@@ -3555,7 +3555,7 @@ func TestResolveRecipe_InheritFromRechecksCRDOwnership(t *testing.T) {
 		t.Fatal("setup: baseline resolved fewer than two Helm components")
 	}
 
-	const crds = "components/agentgateway-crds/manifests/gateway-api-crds.yaml"
+	const crds = "components/gateway-api-crds/manifests/gateway-api-crds.yaml"
 	doc := "kind: RecipeResult\napiVersion: aicr.run/v1\nmetadata:\n  version: test\ncomponentRefs:\n"
 	for _, name := range helm {
 		doc += "  - name: " + name + "\n    type: Helm\n    manifestFiles:\n      - " + crds + "\n"
@@ -3579,7 +3579,7 @@ func TestResolveRecipe_InheritFromRechecksCRDOwnership(t *testing.T) {
 // The CRD ownership warning describes the recipe that is emitted, so it is
 // issued once, after the prior artifact's manifest lists are applied.
 func TestResolveRecipe_InheritFromWarnsOnCRDOwnersOnce(t *testing.T) {
-	const crds = "components/agentgateway-crds/manifests/gateway-api-crds.yaml"
+	const crds = "components/gateway-api-crds/manifests/gateway-api-crds.yaml"
 	ctx := t.Context()
 	embedded := recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "")
 	overlay, err := embedded.ReadFile(ctx, "overlays/eks-inference.yaml")

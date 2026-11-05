@@ -436,56 +436,29 @@ A recipe that enables two inference gateway components fails the check; exactly
 one may be enabled. No shipped recipe uses `gateway-address`; it is covered by
 unit tests and by no CI lane.
 
-A gateway other than agentgateway gets the Gateway API and Inference Extension
-CRDs from the `gateway-api-crds` component: add a ref that lists the two
-manifests, and list it in the gateway's `dependencyRefs` so the CRDs are
-installed before it. Use it for a fresh install. On an existing Helm-managed
-install where `agentgateway-crds` installed these CRDs, they carry that Helm
-release's ownership annotations, AICR does not hand ownership over, and under
-the `helm` deployer the `gateway-api-crds` release fails Helm's ownership
-check on each of them.
+The Gateway API and Inference Extension CRDs come from the `gateway-api-crds`
+component. Every shipped inference recipe declares it; a recipe that is not built
+on those overlays must declare it itself, because naming it in `dependencyRefs`
+does not add it. A gateway other than agentgateway lists it in its own
+`dependencyRefs` so the CRDs are installed before it. `dependencyRefs` orders
+installation only; no deployer waits for the CRDs to report `Established`
+before the next component starts. A cluster where an older bundle installed
+these CRDs under the `agentgateway-crds` release needs the one-time
+[ownership handover](../user/upgrading.md#gateway-api-crds-ownership-handover)
+before it applies a bundle with this component.
 
-```yaml
-componentRefs:
-  - name: gateway-api-crds
-    type: Helm
-    manifestFiles:
-      - components/agentgateway-crds/manifests/gateway-api-crds.yaml
-      - components/agentgateway-crds/manifests/inference-extension-crds.yaml
-```
-
-The files are the ones `agentgateway-crds` installs, so a recipe enables one of
-the two components, never both. Recipe resolution checks this: when two
-enabled components list manifest files that carry the same
-CustomResourceDefinition, it logs a warning that names the CRD and both
-components. Through v1.x the recipe still resolves; from v2.0.0 resolution
-fails with an `INVALID_REQUEST` error, reason `crd-duplicate-owner`
-([deprecation entry](../user/deprecations.md#recipes-in-which-two-components-install-the-same-customresourcedefinition)).
-The check runs wherever a recipe is resolved; `aicr bundle` does not repeat it
-on a recipe file that is already resolved. It reads `manifestFiles` and `preManifestFiles`
-only, without rendering them, so it does not see CRDs an upstream chart
-installs from its own `crds/` directory, CRDs inside a template block, or, in
-a document that uses template actions, CRDs whose name is not a plain `name:`
-line or follows a line with a quote or a flow collection that is not closed on
-that line, or with a flow collection that nests or holds a quote.
-
-To keep both components in a recipe, disable one of them in the overlay with
-`overrides.enabled: false`. While `agentgateway` stays enabled, disable
-`gateway-api-crds`: the `agentgateway-crds` chart also installs agentgateway's
-own CRDs. Disabling `agentgateway-crds` works only where the overlay chain
-itself declares that component. A recipe that takes it from the
-`platform-inference` mixin instead, such as `eks-inference`, can only disable
-`gateway-api-crds`: once an overlay names the component, resolution refuses
-the mixin's ref to it.
-
-For a fresh install of such a recipe with a gateway other than agentgateway,
-replace the mixin instead. A file at `mixins/platform-inference.yaml` in the
-`--data` directory replaces the embedded one (see
-[Precedence rules](#precedence-rules)), so the replacement declares
-`gateway-api-crds` and the other gateway, and no overlay has to name a
-component the mixin carries. The gateway also needs its own entry in the
-directory's `registry.yaml`, and the `inferenceGateway` declaration described
-above, since the replacement removes the one agentgateway carried:
+To use a gateway other than agentgateway, take `agentgateway` and
+`agentgateway-crds` out of the recipe. Where the overlay chain itself declares
+them, disable both with `overrides.enabled: false`. A recipe that takes them
+from the `platform-inference` mixin, such as `eks-inference`, cannot: once an
+overlay names a component the mixin carries, resolution refuses the mixin's
+ref to it. Replace the mixin instead. A file at
+`mixins/platform-inference.yaml` in the `--data` directory replaces the
+embedded one (see [Precedence rules](#precedence-rules)), so the replacement
+declares `gateway-api-crds` and the other gateway. The gateway also needs its
+own entry in the directory's `registry.yaml`, and the `inferenceGateway`
+declaration described above, since the replacement removes the one
+agentgateway carried:
 
 ```yaml
 kind: RecipeMixin
@@ -497,8 +470,8 @@ spec:
     - name: gateway-api-crds
       type: Helm
       manifestFiles:
-        - components/agentgateway-crds/manifests/gateway-api-crds.yaml
-        - components/agentgateway-crds/manifests/inference-extension-crds.yaml
+        - components/gateway-api-crds/manifests/gateway-api-crds.yaml
+        - components/gateway-api-crds/manifests/inference-extension-crds.yaml
 
     - name: example-gateway
       type: Helm
@@ -512,12 +485,21 @@ spec:
 
 The replacement applies to every recipe that uses the mixin.
 
-The bundler drops a dependency edge that points at a disabled
-component, so in a recipe that declares both CRD components, a gateway that
-needs these CRDs should list both in its `dependencyRefs`; the enabled one
-keeps the ordering. A bundle-time
-`--set <component>:enabled=false` does not clear the warning, because bundling
-starts from a recipe that resolution already produced.
+A CustomResourceDefinition belongs to one component. Recipe resolution checks
+this: when two enabled components list manifest files that carry the same
+CustomResourceDefinition, it logs a warning that names the CRD and both
+components. Through v1.x the recipe still resolves; from v2.0.0 resolution
+fails with an `INVALID_REQUEST` error, reason `crd-duplicate-owner`
+([deprecation entry](../user/deprecations.md#recipes-in-which-two-components-install-the-same-customresourcedefinition)).
+The check runs wherever a recipe is resolved; `aicr bundle` does not repeat it
+on a recipe file that is already resolved, so a bundle-time
+`--set <component>:enabled=false` does not clear the warning. It reads
+`manifestFiles` and `preManifestFiles` only, without rendering them, so it
+does not see CRDs an upstream chart installs from its own `crds/` directory,
+CRDs inside a template block, or, in a document that uses template actions,
+CRDs whose name is not a plain `name:` line or follows a line with a quote or
+a flow collection that is not closed on that line, or with a flow collection
+that nests or holds a quote.
 
 The performance validator's `gateway-epp` routing mode attaches its HTTPRoute
 from a per-run namespace named `aicr-inference-perf-<run>`, so the Gateway's

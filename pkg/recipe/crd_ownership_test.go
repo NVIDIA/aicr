@@ -936,7 +936,7 @@ func conflictingInferenceOverlay(t *testing.T, embedded *EmbeddedDataProvider, e
 			"    - name: gateway-api-crds\n"+
 			"      type: Helm\n"+
 			"      manifestFiles:\n"+
-			"        - components/agentgateway-crds/manifests/gateway-api-crds.yaml\n"+extra, 1)
+			"        - components/gateway-api-crds/manifests/gateway-api-crds.yaml\n"+extra, 1)
 	if conflicting == string(overlay) {
 		t.Fatal("eks-inference overlay no longer has an empty componentRefs list to extend")
 	}
@@ -1241,8 +1241,8 @@ func TestYAMLDocuments(t *testing.T) {
 func BenchmarkValidateCRDOwnershipVendoredGatewayAPI(b *testing.B) {
 	ctx := context.Background()
 	refs := []ComponentRef{{Name: "agentgateway-crds", ManifestFiles: []string{
-		"components/agentgateway-crds/manifests/gateway-api-crds.yaml",
-		"components/agentgateway-crds/manifests/inference-extension-crds.yaml",
+		"components/gateway-api-crds/manifests/gateway-api-crds.yaml",
+		"components/gateway-api-crds/manifests/inference-extension-crds.yaml",
 	}}}
 	b.ReportAllocs()
 	for b.Loop() {
@@ -1278,8 +1278,8 @@ spec:
     - name: gateway-api-crds
       type: Helm
       manifestFiles:
-        - components/agentgateway-crds/manifests/gateway-api-crds.yaml
-        - components/agentgateway-crds/manifests/inference-extension-crds.yaml
+        - components/gateway-api-crds/manifests/gateway-api-crds.yaml
+        - components/gateway-api-crds/manifests/inference-extension-crds.yaml
 
     - name: example-gateway
       type: Helm
