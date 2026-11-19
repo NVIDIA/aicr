@@ -51,6 +51,7 @@ func TestParseCriteriaServiceType(t *testing.T) {
 		{"cks", "cks", CriteriaServiceCKS, false},
 		{"CKS whitespace", " CKS ", CriteriaServiceCKS, false},
 		{"CoreWeave alias", " CoreWeave ", CriteriaServiceCKS, false},
+		{"nkp", "nkp", CriteriaServiceNKP, false},
 		{"mistral", " Mistral ", CriteriaServiceMistral, false},
 		{"NVKE whitespace", " NVKE ", CriteriaServiceNVKE, false},
 		{"legacy NKE name", "nke", CriteriaServiceAny, true},
@@ -745,7 +746,7 @@ func TestGetCriteriaServiceTypes(t *testing.T) {
 	types := GetCriteriaServiceTypes()
 
 	// Should return sorted list
-	expected := []string{"aks", "bcm", "cks", "eks", "generic", "gke", "k0s", "kind", "lke", "metal3", "mistral", "mk8s", "nvke", "ocp", "oke", "rke2"}
+	expected := []string{"aks", "bcm", "cks", "eks", "generic", "gke", "k0s", "kind", "lke", "metal3", "mistral", "mk8s", "nkp", "nvke", "ocp", "oke", "rke2"}
 	if len(types) != len(expected) {
 		t.Errorf("GetCriteriaServiceTypes() returned %d types, want %d", len(types), len(expected))
 	}
