@@ -3783,12 +3783,12 @@ h100-eks-ubuntu-inference-dynamo+dynamo-snapshot:
   022-dynamo-platform/values.yaml: f36027861a4bc1576716d7158b373f1eecce90811cdbc10749918949297920eb
   README.md: a414dd5ad888fb29ef84677a3cdbe53884b208b997ff160c346f2b2ffee3f391
   UPGRADING.md: bb1d0b6851ee63749cffbd4669fb62fec7c16c3b48f914be1874a980f2e75176
-  bundle-info.yaml: 7ec26e488896f7d9494750ab893159a851e573f29c2a01045703406ec982cf06
-  checksums.txt: 452e3aee320554589bae032b2dca427274efbd1613a7a8639a39e5a77fcfc7f4
+  bundle-info.yaml: 08fef970b98ce758e32f2629657a8a1722c4359857da711ce18779630b7534de
+  checksums.txt: c6777edaf75e944e2bc3e1dd68c57825907d8ba5d6bce832b1e164c46ed8a58b
   data/overlays/stock-render-opt-in.yaml: 0f887f9a0fb121b8c76921417cab1c6a2b1ba08b365106f44ad081dd97e66815
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
   deploy.sh: d6e626f106c94241382e634998bc9745748f712329b03b52af16361770ccc3f4
-  recipe.yaml: 15f45659b980be3cc5d17617867e227a80555b9b282d4fa76460715516bf2dbe
+  recipe.yaml: 31acbf52f8236ce75ddc3f6ec5a58189d81f7e811e1c42c3d54ac54e153f72b8
 h100-eks-ubuntu-inference-nim:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
