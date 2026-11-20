@@ -1184,7 +1184,7 @@ components:
         x-aicr-builtin-values; a catalog the server serves can define more.
       schema:
         type: string
-        x-aicr-builtin-values: [eks, gke, aks, oke, ocp, kind, lke, bcm, metal3, rke2, generic, k0s, mk8s, nvke, cks, any]
+        x-aicr-builtin-values: [eks, gke, aks, oke, ocp, kind, lke, bcm, metal3, rke2, generic, k0s, mk8s, nvke, cks, mistral, any]
         default: any
     Accelerator:
       name: accelerator
@@ -1702,7 +1702,7 @@ components:
         service:
           type: string
           description: Kubernetes service type
-          x-aicr-builtin-values: [eks, gke, aks, oke, ocp, kind, lke, bcm, metal3, rke2, generic, k0s, mk8s, nvke, cks, any]
+          x-aicr-builtin-values: [eks, gke, aks, oke, ocp, kind, lke, bcm, metal3, rke2, generic, k0s, mk8s, nvke, cks, mistral, any]
           example: eks
         accelerator:
           type: string
