@@ -2,7 +2,9 @@
 
 ## Status
 
-**Proposed** — 2026-09-01.
+**Proposed** — 2026-09-01. Amendment proposed 2026-11-22, pending maintainer
+approval: two stock leaves adopt `lws`, with the open gate recorded; see
+[Amendment: adoption by the Run:ai inference leaves](#amendment-adoption-by-the-runai-inference-leaves).
 
 ## Decision
 
@@ -124,9 +126,49 @@ on `main`.
 8. **Amendment.** Adoption amends this ADR to name the recipe and record
    the Gate 7 outcomes.
 
+## Amendment: adoption by the Run:ai inference leaves
+
+This amendment is proposed with the change that adds it and takes effect on
+maintainer approval. It admits `lws` to two stock recipes,
+`h100-eks-ubuntu-inference-runai` and `h100-gke-cos-inference-runai`
+(`platform: runai`, `intent: inference`). No other overlay, and no mixin,
+changes.
+
+Run:ai's distributed inference workload type is a `LeaderWorkerSet`: the
+control plane composes one for each workload and names `runai-scheduler` in
+its pod templates. The Run:ai cluster operator reports that workload type
+usable only when the `LeaderWorkerSet` API answers and it finds the
+`lws-controller-manager` Deployment in `lws-system`, which is where this
+component installs it. On the same leaves the NIM operator creates a
+`LeaderWorkerSet` for a multi-node `NIMService`, so it deploys after `lws`.
+
+Gate 5's test becomes an allowlist. `TestLWSRegisteredAdoptedOnlyByRunaiInferenceOverlays`
+keeps `lws` installable from the registry and fails when any overlay outside
+those two, or any mixin, declares the `componentRef`. A further recipe is a
+further amendment.
+
+| Adoption gate | Outcome |
+|---|---|
+| 6. Functional verification | **Open.** The UAT runner has the step: `phase_runai_serve` (`tests/uat/lib/runai-serve.sh`) creates a `LeaderWorkerSet` of three pods in a Run:ai Project namespace and asserts it reaches `Available`. No UAT lane has a Run:ai control plane, so no lane runs it yet; until one does, the step runs by hand against a cluster that has one. |
+| 7. Kueue | **Deferred.** `leaderworkerset` stays out of `kueue`'s pinned `integrations.frameworks`. Neither adopting leaf carries `kueue`, so nothing there would queue a `LeaderWorkerSet`. A recipe that carries both makes that decision. |
+| 7. Gang scheduling | **No wiring added.** The chart's `gangSchedulingManagement` stays unset. KAI's pod-grouper groups a leader with its workers itself, into one `PodGroup` per group with `minMember` equal to the group size. On these leaves that is the KAI Scheduler `runai-cluster` bundles, which schedules pods that name `runai-scheduler`; AICR's own `kai-scheduler` is disabled there. The same UAT step asserts that grouping. |
+| 8. Amendment | This section. |
+
+The grouping in Gate 7 was observed once, by hand, on a GKE cluster under
+AICR's own `kai-scheduler` at v0.16.9. It has not been observed under the KAI
+0.18 that `runai-cluster` bundles; its pod-grouper carries the same
+`LeaderWorkerSet` plugin.
+
+Consequences for consumers of these leaves: a bundle installs the `lws` chart
+(the `LeaderWorkerSet` and `DisaggregatedSet` CRDs, cluster-scoped RBAC, and
+its admission webhooks) into `lws-system`, and the upgrade obligations in
+[What AICR Owns](#what-aicr-owns) now reach them without an opt-in, including
+the manual CRD step on a pin bump.
+
 ## Non-Goals
 
-- Adding LWS to any stock overlay, mixin, or base recipe now.
+- Adding LWS to any stock overlay, mixin, or base recipe other than the two in
+  [Amendment: adoption by the Run:ai inference leaves](#amendment-adoption-by-the-runai-inference-leaves).
 - Changing kueue's framework list now.
 - Shipping default `LeaderWorkerSet` CRs.
 - A standing CI e2e lane while no stock recipe references the component

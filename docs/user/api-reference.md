@@ -142,7 +142,7 @@ Generate an optimized configuration recipe based on environment parameters.
 
 > **`service=nvke` is Preview**, covering the `nvke / gb200 / ubuntu / training` and `nvke / gb200 / ubuntu / training / kubeflow` coordinates. See [NVKE GB200 Setup](../integrator/nvke-gb200-setup.md) for its prerequisites and known gaps.
 
-> **`platform=runai` is Preview**, covering the `eks / h100 / ubuntu / training / runai` and `gke / h100 / cos / training / runai` coordinates. See [Run:ai cluster](component-catalog.md#runai-cluster) for its per-cluster inputs and known gaps.
+> **`platform=runai` is Preview**, covering the `eks / h100 / ubuntu / training / runai`, `gke / h100 / cos / training / runai`, `eks / h100 / ubuntu / inference / runai` and `gke / h100 / cos / inference / runai` coordinates. See [Run:ai cluster](component-catalog.md#runai-cluster) for its per-cluster inputs and known gaps.
 
 **Examples:**
 

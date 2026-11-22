@@ -68,6 +68,16 @@ func TestRunaiLeavesDisableAICRKaiScheduler(t *testing.T) {
 				return c
 			},
 		},
+		{
+			name:     "eks ubuntu inference",
+			leaf:     "h100-eks-ubuntu-inference-runai",
+			criteria: runaiInferenceLeafCriteria()["h100-eks-ubuntu-inference-runai"],
+		},
+		{
+			name:     "gke cos inference",
+			leaf:     "h100-gke-cos-inference-runai",
+			criteria: runaiInferenceLeafCriteria()["h100-gke-cos-inference-runai"],
+		},
 	}
 
 	registry, err := GetComponentRegistry()
@@ -120,6 +130,135 @@ func TestRunaiLeavesDisableAICRKaiScheduler(t *testing.T) {
 			}
 			if runai.HealthCheckAsserts == "" {
 				t.Errorf("%s resolved without its health check inlined", runaiClusterComponent)
+			}
+		})
+	}
+}
+
+// runaiInferenceLeafCriteria are the two inference coordinates that resolve to
+// a Run:ai leaf.
+func runaiInferenceLeafCriteria() map[string]func() *Criteria {
+	return map[string]func() *Criteria{
+		"h100-eks-ubuntu-inference-runai": func() *Criteria {
+			c := NewCriteria()
+			c.Service = CriteriaServiceEKS
+			c.Accelerator = CriteriaAcceleratorH100
+			c.OS = CriteriaOSUbuntu
+			c.Intent = CriteriaIntentInference
+			c.Platform = CriteriaPlatformRunai
+			return c
+		},
+		"h100-gke-cos-inference-runai": func() *Criteria {
+			c := NewCriteria()
+			c.Service = CriteriaServiceGKE
+			c.Accelerator = CriteriaAcceleratorH100
+			c.OS = CriteriaOSCOS
+			c.Intent = CriteriaIntentInference
+			c.Platform = CriteriaPlatformRunai
+			return c
+		},
+	}
+}
+
+// TestRunaiInferenceLeavesCarryServingStack pins what makes a Run:ai leaf
+// usable for inference: the three things its inference workload types run on
+// are present and enabled with the shared values files, in the namespaces the
+// Run:ai operator looks two of them up in. LeaderWorkerSet carries distributed
+// inference, Knative Serving carries standard inference, and the NIM operator
+// carries NIM services (#3918).
+//
+// The deployment order is part of it. The KnativeServing resource needs the
+// operator's CRD. The NIM operator decides at start whether to watch
+// LeaderWorkerSet objects, by whether the CRD exists then. runai-cluster comes
+// after lws and knative-serving so its first reconcile reports both available.
+func TestRunaiInferenceLeavesCarryServingStack(t *testing.T) {
+	t.Parallel()
+
+	registry, err := GetComponentRegistry()
+	if err != nil {
+		t.Fatalf("GetComponentRegistry: %v", err)
+	}
+
+	serving := []struct {
+		component string
+		namespace string
+	}{
+		{"lws", lwsNamespace},
+		{knativeOperatorComponent, "knative-operator"},
+		{knativeServingComponent, knativeServingNamespace},
+		{"k8s-nim-operator", "nvidia-nim"},
+	}
+	wantDeps := map[string][]string{
+		knativeServingComponent: {knativeOperatorComponent},
+		"k8s-nim-operator":      {"lws"},
+		runaiClusterComponent:   {"lws", knativeServingComponent},
+	}
+	wantOrder := [][2]string{
+		{knativeOperatorComponent, knativeServingComponent},
+		{"lws", "k8s-nim-operator"},
+		{"lws", runaiClusterComponent},
+		{knativeServingComponent, runaiClusterComponent},
+	}
+
+	for leaf, criteria := range runaiInferenceLeafCriteria() {
+		t.Run(leaf, func(t *testing.T) {
+			t.Parallel()
+
+			result, err := NewBuilder().BuildFromCriteria(context.Background(), criteria())
+			if err != nil {
+				t.Fatalf("BuildFromCriteria: %v", err)
+			}
+			if !slices.Contains(result.Metadata.AppliedOverlays, leaf) {
+				t.Fatalf("criteria resolved to %v, which does not include %s", result.Metadata.AppliedOverlays, leaf)
+			}
+
+			for _, want := range serving {
+				cfg := registry.Get(want.component)
+				if cfg == nil {
+					t.Fatalf("registry has no %q component", want.component)
+				}
+				ref := result.GetComponentRef(want.component)
+				if ref == nil {
+					t.Errorf("%s is absent from the resolved recipe", want.component)
+					continue
+				}
+				if !ref.IsEnabled() {
+					t.Errorf("%s is disabled", want.component)
+				}
+				if ref.Namespace != want.namespace {
+					t.Errorf("%s namespace = %q, want %q", want.component, ref.Namespace, want.namespace)
+				}
+				if wantValues := "components/" + want.component + "/values.yaml"; ref.ValuesFile != wantValues {
+					t.Errorf("%s valuesFile = %q, want %q (values are never discovered by name)",
+						want.component, ref.ValuesFile, wantValues)
+				}
+				if ref.Version != cfg.Helm.DefaultVersion {
+					t.Errorf("%s version = %q, want the registry's %q", want.component, ref.Version, cfg.Helm.DefaultVersion)
+				}
+				if ref.HealthCheckAsserts == "" {
+					t.Errorf("%s resolved without its health check inlined", want.component)
+				}
+			}
+
+			for component, deps := range wantDeps {
+				ref := result.GetComponentRef(component)
+				if ref == nil {
+					t.Errorf("%s is absent from the resolved recipe", component)
+					continue
+				}
+				for _, dep := range deps {
+					if !slices.Contains(ref.DependencyRefs, dep) {
+						t.Errorf("%s dependencyRefs = %v, want it to include %s", component, ref.DependencyRefs, dep)
+					}
+				}
+			}
+
+			for _, pair := range wantOrder {
+				before := slices.Index(result.DeploymentOrder, pair[0])
+				after := slices.Index(result.DeploymentOrder, pair[1])
+				if before < 0 || after < 0 || before >= after {
+					t.Errorf("deploymentOrder %v does not place %s before %s", result.DeploymentOrder, pair[0], pair[1])
+				}
 			}
 		})
 	}

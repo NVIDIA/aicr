@@ -228,6 +228,52 @@ func TestDeploymentOrderGuards(t *testing.T) {
 				{"gpu-operator", "nvsentinel"},
 			},
 		},
+		// The two Run:ai inference leaves order runai-cluster after lws and
+		// knative-serving, which its operator reports as optional
+		// dependencies, the NIM operator after lws, whose CRD it looks for
+		// when it starts, and the KnativeServing resource after the operator
+		// that owns its CRD (#3918).
+		{
+			name:     "h100-eks-ubuntu-inference-runai",
+			criteria: runaiInferenceLeafCriteria()["h100-eks-ubuntu-inference-runai"],
+			requiredDeps: map[string][]string{
+				"runai-cluster":    {"gpu-operator", "kube-prometheus-stack", "prometheus-operator-crds", "cert-manager", "lws", "knative-serving"},
+				"knative-serving":  {"knative-operator"},
+				"k8s-nim-operator": {"cert-manager", "gpu-operator", "lws"},
+			},
+			requiredOrdering: [][2]string{
+				{"gpu-operator", "runai-cluster"},
+				{"kube-prometheus-stack", "runai-cluster"},
+				{"cert-manager", "runai-cluster"},
+				{"lws", "runai-cluster"},
+				{"knative-serving", "runai-cluster"},
+				{"knative-operator", "knative-serving"},
+				{"lws", "k8s-nim-operator"},
+				{"gpu-operator", "nvsentinel"},
+			},
+		},
+		{
+			name:     "h100-gke-cos-inference-runai",
+			criteria: runaiInferenceLeafCriteria()["h100-gke-cos-inference-runai"],
+			requiredDeps: map[string][]string{
+				"runai-cluster":    {"gpu-operator", "kube-prometheus-stack", "prometheus-operator-crds", "cert-manager", "lws", "knative-serving"},
+				"knative-serving":  {"knative-operator"},
+				"k8s-nim-operator": {"cert-manager", "gpu-operator", "lws"},
+				"k8s-aibom":        {"lws", "k8s-nim-operator"},
+			},
+			requiredOrdering: [][2]string{
+				{"gpu-operator", "runai-cluster"},
+				{"kube-prometheus-stack", "runai-cluster"},
+				{"cert-manager", "runai-cluster"},
+				{"lws", "runai-cluster"},
+				{"knative-serving", "runai-cluster"},
+				{"knative-operator", "knative-serving"},
+				{"lws", "k8s-nim-operator"},
+				{"lws", "k8s-aibom"},
+				{"k8s-nim-operator", "k8s-aibom"},
+				{"gpu-operator", "nvsentinel"},
+			},
+		},
 		// The two IMEX-capable Slurm leaves below carry identical dependency
 		// and ordering expectations; only the accelerator differs. The
 		// load-bearing edge in both is nvidia-dra-driver-gpu -> slinky-slurm:

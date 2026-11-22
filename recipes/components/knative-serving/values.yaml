@@ -14,8 +14,8 @@
 
 # Knative Serving values, rendered into the KnativeServing resource in
 # manifests/knative-serving.yaml. The knative-operator component turns that
-# resource into Serving, the Kourier ingress and the HPA autoscaler. Opt-in:
-# no stock recipe references this component.
+# resource into Serving, the Kourier ingress and the HPA autoscaler. Opt-in
+# everywhere except the Run:ai inference leaves, which reference it.
 #
 # No inference domain is set, so Knative serves cluster-local URLs only.
 # External URLs need a domain, a wildcard certificate and a route from the

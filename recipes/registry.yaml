@@ -1539,9 +1539,10 @@ components:
 
   # Knative Serving is two components because it spans two namespaces: the
   # operator chart, and the KnativeServing resource the operator turns into
-  # Serving and Kourier. Both are opt-in: no stock overlay or mixin references
-  # them (TestKnativeRegisteredWithoutOverlay). An adopting overlay adds both,
-  # with knative-serving depending on knative-operator.
+  # Serving and Kourier. Only the Run:ai inference leaves reference them
+  # (TestKnativeRegisteredAdoptedOnlyByRunaiInferenceOverlays); everywhere
+  # else both are opt-in. An adopting overlay adds both, with knative-serving
+  # depending on knative-operator.
   - name: knative-operator
     displayName: Knative Operator
     class: ops
@@ -1625,9 +1626,10 @@ components:
         tolerationPaths:
           - controllerManager.tolerations
 
-  # LeaderWorkerSet (ADR-024): registered so a custom overlay can opt in, but
-  # referenced by no stock overlay or mixin. TestLWSRegisteredWithoutOverlay
-  # keeps it that way until an adopting recipe amends the ADR.
+  # LeaderWorkerSet (ADR-024): registered so a custom overlay can opt in, and
+  # referenced only by the Run:ai inference leaves the ADR's adoption
+  # amendment names. TestLWSRegisteredAdoptedOnlyByRunaiInferenceOverlays
+  # keeps it that way until a further amendment adds a recipe.
   #
   # No ownsCRDs: the LeaderWorkerSet CRD uses spec.conversion.strategy:
   # Webhook, which the ownsCRDs audit excludes. A pin bump therefore needs the

@@ -313,8 +313,13 @@ generate the deployment-specific manifest for a specific deployment.
 > `scalingPodImage` descriptor are the exception: `mirror list` exits nonzero
 > instead of emitting a known-incomplete image set.
 
-> **Run:ai recipes need one image mirrored by hand:** a run with no warnings
-> is still incomplete for a `--platform runai` recipe. The Kubeflow Training
+> **Run:ai recipes need images mirrored by hand:** a run with no warnings
+> is still incomplete for a `--platform runai` recipe. On the inference
+> recipes, Knative Serving's images are started by the Knative Operator at run
+> time and `mirror list` reports none of them; the repositories to copy are
+> listed under
+> [Enabling Knative Serving](component-catalog.md#enabling-knative-serving).
+> On the training recipes, the Kubeflow Training
 > Operator adds an `init-pytorch` init container running
 > `docker.io/library/alpine:3.10` to the workers of every PyTorchJob that has a
 > Master replica. The reference is compiled into the operator, not rendered
