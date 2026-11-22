@@ -48,6 +48,16 @@ check "unset platform still defaults to training behaviour" \
 check "unset platform still defaults to inference behaviour" \
     "serve" "$(cuj_phase_for inference '')"
 
+# A Run:ai inference recipe installs no Dynamo, so the serve CUJ's
+# DynamoGraphDeployment has no CRD there; it has a CUJ of its own.
+check "runai inference runs the Run:ai serve CUJ" \
+    "runai-serve" "$(cuj_phase_for inference runai)"
+check "a capitalised runai platform still routes to the Run:ai serve CUJ" \
+    "runai-serve" "$(cuj_phase_for Inference ' Runai ')"
+# Unchanged by the runai arm: training on Run:ai still takes the intent switch.
+check "runai training keeps the intent default" \
+    "train" "$(cuj_phase_for training runai)"
+
 # Criteria values reach this function from a resolved recipe, where
 # ParsePlatform and ParseIntent have already applied
 # strings.ToLower(strings.TrimSpace(s)) (pkg/recipe/criteria.go). Fold case here
@@ -89,6 +99,7 @@ dispatch_run() {
             source tests/uat/lib/phases.sh
             phase_prep(){ :; }; phase_install(){ :; }; phase_readiness(){ :; }; phase_conformance(){ :; }
             phase_train(){ echo "TRAIN RAN"; }; phase_serve(){ echo "SERVE RAN"; }
+            phase_runai_serve(){ echo "RUNAI SERVE RAN"; }
             phase_verify(){ echo "VERIFY RAN"; }
             yq(){ case "$*" in *intent*) echo training ;; *platform*) echo kubeflow ;; esac; }
             cuj_phase_for(){ printf "%s" "'"${1}"'"; }
@@ -113,5 +124,7 @@ check "the abort names the offending coordinates on stderr" \
 # unhandled value, not because the harness itself is broken.
 check "a handled CUJ phase still runs to completion" \
     "0" "$(dispatch_rc train)"
+check "the Run:ai serve CUJ is a handled phase" \
+    "0" "$(dispatch_rc runai-serve)"
 
 exit "${fail}"

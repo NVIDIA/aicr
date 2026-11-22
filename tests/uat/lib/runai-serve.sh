@@ -1,0 +1,568 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# shellcheck shell=bash
+#
+# The Run:ai inference CUJ (phase_runai_serve), the platform=runai counterpart
+# of phase_serve. A platform=runai inference recipe installs no Dynamo, and
+# Run:ai refuses hand-made Queues, so phase_serve cannot run there. This phase
+# proves instead what those recipes exist for: Run:ai reports LeaderWorkerSet
+# and Knative Serving usable, and a LeaderWorkerSet and a Knative Service in a
+# Run:ai Project namespace are scheduled by runai-scheduler. Both workloads
+# run a small image and load no model. It is also ADR-024 Gate 6 for lws.
+#
+# Needs a cluster registered with a Run:ai control plane and a Project with
+# CPU and memory quota, named by AICR_RUNAI_PROJECT_NAMESPACE, the input the
+# gang-scheduling conformance check already takes on these recipes.
+#
+# Source guard: constants and functions only, no side effects at source time
+# (same contract as kwok/scripts/lib/sync-budget.sh).
+
+# Knobs (overridable for local reproduction).
+RUNAI_SERVE_OPERATOR_NAMESPACE="${RUNAI_SERVE_OPERATOR_NAMESPACE:-runai}"
+RUNAI_SERVE_SCHEDULER="${RUNAI_SERVE_SCHEDULER:-runai-scheduler}"
+RUNAI_SERVE_LWS_NAME="${RUNAI_SERVE_LWS_NAME:-aicr-uat-lws}"
+# Leader plus workers. Three, so the pod group has more than one worker.
+RUNAI_SERVE_LWS_SIZE="${RUNAI_SERVE_LWS_SIZE:-3}"
+RUNAI_SERVE_KSVC_NAME="${RUNAI_SERVE_KSVC_NAME:-aicr-uat-ksvc}"
+RUNAI_SERVE_CLIENT_NAME="${RUNAI_SERVE_CLIENT_NAME:-aicr-uat-ksvc-client}"
+# One image for every pod: it sleeps in the LeaderWorkerSet, serves a static
+# page in the Knative Service, and fetches that page in the client pod. Pinned
+# by digest, which also spares the Knative controller its tag lookup against
+# the registry.
+RUNAI_SERVE_IMAGE="${RUNAI_SERVE_IMAGE:-docker.io/library/busybox:1.38.0@sha256:fd7dc98638c8e305f4dc34e979f1c0fdfdcaeb0fbf8fcff77ae834b6da3d7e6e}"
+# The Run:ai operator rewrites its dependency report on its own reconcile, so
+# a report read right after install may predate lws or Knative.
+RUNAI_SERVE_DEPENDENCY_TIMEOUT_SECONDS="${RUNAI_SERVE_DEPENDENCY_TIMEOUT_SECONDS:-300}"
+RUNAI_SERVE_READY_TIMEOUT_SECONDS="${RUNAI_SERVE_READY_TIMEOUT_SECONDS:-600}"
+RUNAI_SERVE_REQUEST_TIMEOUT_SECONDS="${RUNAI_SERVE_REQUEST_TIMEOUT_SECONDS:-180}"
+# Knative's defaults scale an idle revision to zero about 90 seconds after
+# its last request (60s stable window, 30s grace).
+RUNAI_SERVE_SCALE_TO_ZERO_TIMEOUT_SECONDS="${RUNAI_SERVE_SCALE_TO_ZERO_TIMEOUT_SECONDS:-300}"
+RUNAI_SERVE_POLL_SECONDS="${RUNAI_SERVE_POLL_SECONDS:-10}"
+
+# Every object the phase creates carries this label, so the debug dump and the
+# cleanup select them and nothing else in the Project namespace.
+RUNAI_SERVE_LABEL_KEY="aicr.run/uat-phase"
+RUNAI_SERVE_LABEL_VALUE="runai-serve"
+
+# runai_serve_dependency_gaps <report-file>
+#
+# Reads Run:ai's dependency report (the runai-public key of the runai-public
+# ConfigMap) and prints one line per inference dependency Run:ai does not
+# report available, with Run:ai's reason. Prints nothing when LeaderWorkerSet,
+# Knative Serving, its HPA autoscaler and Kourier are all available.
+#
+# Knative's own `available` covers the Serving controller and the two required
+# feature flags only; the HPA autoscaler and Kourier are reported beside it,
+# so each is read by name. A missing entry counts as unavailable.
+runai_serve_dependency_gaps() {
+    local report="$1" entry name available reason
+    while IFS='=' read -r name entry; do
+        available="$(yq -r "${entry}.available // false" "${report}" 2>/dev/null)" || available="false"
+        if [[ "${available}" == "true" ]]; then
+            continue
+        fi
+        reason="$(yq -r "${entry}.reason // \"\"" "${report}" 2>/dev/null)" || reason=""
+        printf '%s: %s\n' "${name}" "${reason:-not reported available}"
+    done <<'EOF'
+lws=.dependencies.optional.lws
+knative=.dependencies.optional.knative
+knative hpa=.dependencies.optional.knative.components.hpa
+knative kourier=.dependencies.optional.knative.components.kourier
+EOF
+}
+
+# runai_serve_pod_gaps <pods-json-file> <want-count>
+#
+# Prints one line per way the pods in a `kubectl get pods -o json` document
+# fall short of "scheduled together by Run:ai": the count, a pod that names
+# another scheduler, a pod no scheduler has bound, a pod KAI's pod-grouper has
+# not assigned to a PodGroup, or pods spread over more than one PodGroup.
+# Pods being deleted are ignored. Prints nothing when all of it holds. A file
+# that is not one pod list is itself a gap: an empty read must not pass.
+runai_serve_pod_gaps() {
+    local pods="$1" want="$2"
+    jq -rs --arg scheduler "${RUNAI_SERVE_SCHEDULER}" --argjson want "${want}" '
+      if length != 1 or (.[0] | type != "object" or (has("items") | not))
+      then "the pod list could not be read"
+      else
+        [.[0].items[]? | select(.metadata.deletionTimestamp == null)] as $pods
+        | ( if ($pods | length) != $want
+            then ["found \($pods | length) pod(s), want \($want)"] else [] end )
+        + [ $pods[] | select(.spec.schedulerName != $scheduler)
+            | "pod \(.metadata.name) names scheduler \(.spec.schedulerName // "<none>"), want \($scheduler)" ]
+        + [ $pods[] | select((.spec.nodeName // "") == "")
+            | "pod \(.metadata.name) is not bound to a node" ]
+        + [ $pods[] | select((.metadata.annotations["pod-group-name"] // "") == "")
+            | "pod \(.metadata.name) has no pod-group-name annotation" ]
+        + ( [ $pods[] | .metadata.annotations["pod-group-name"] // empty ] | unique
+            | if length > 1 then ["pods are spread over \(length) PodGroups: \(join(", "))"] else [] end )
+        | .[]
+      end' "${pods}"
+}
+
+# runai_serve_pod_group <pods-json-file>
+#
+# Prints the PodGroup the pods belong to: the first pod-group-name annotation.
+# runai_serve_pod_gaps has already established there is exactly one.
+runai_serve_pod_group() {
+    jq -r '[.items[]? | select(.metadata.deletionTimestamp == null)
+            | .metadata.annotations["pod-group-name"] // empty] | first // ""' "$1"
+}
+
+# runai_serve_podgroup_gaps <podgroup-json-file> <queue> <min-member> <owner-kind>
+#
+# Prints one line per way a PodGroup differs from what KAI's pod-grouper builds
+# for the workload: the Project's queue, the gang size, and the owner. The
+# owner tells a gang-scheduled Knative revision (owned by the Revision) from
+# per-pod groups (owned by a Pod). Prints nothing when all three match. A file
+# that is not one PodGroup is itself a gap.
+runai_serve_podgroup_gaps() {
+    local podgroup="$1" queue="$2" min_member="$3" owner_kind="$4"
+    jq -rs --arg queue "${queue}" --argjson min "${min_member}" --arg owner "${owner_kind}" '
+      if length != 1 or (.[0] | type != "object" or (has("spec") | not))
+      then "the PodGroup could not be read"
+      else
+        .[0]
+        | ( if .spec.queue != $queue
+            then ["PodGroup \(.metadata.name) is in queue \(.spec.queue // "<none>"), want \($queue)"] else [] end )
+        + ( if .spec.minMember != $min
+            then ["PodGroup \(.metadata.name) has minMember \(.spec.minMember // "<none>"), want \($min)"] else [] end )
+        + ( if ([.metadata.ownerReferences[]?.kind] | index($owner)) == null
+            then ["PodGroup \(.metadata.name) is owned by \([.metadata.ownerReferences[]?.kind] | join(", ")), want \($owner)"] else [] end )
+        | .[]
+      end' "${podgroup}"
+}
+
+# runai_serve_tolerations
+#
+# Prints the tolerations every pod of the phase carries, as a YAML flow
+# sequence: the taints the UAT clusters put on their node pools. The pods
+# request no GPU and select no node, so they may land on any pool.
+runai_serve_tolerations() {
+    printf '%s' '[{key: dedicated, operator: Equal, value: worker-workload, effect: NoSchedule}, {key: dedicated, operator: Equal, value: worker-workload, effect: NoExecute}, {key: dedicated, operator: Equal, value: gpu-workload, effect: NoSchedule}, {key: dedicated, operator: Equal, value: system-workload, effect: NoSchedule}, {key: dedicated, operator: Equal, value: system-workload, effect: NoExecute}, {key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}]'
+}
+
+# runai_serve_render_lws <namespace>
+#
+# Prints the LeaderWorkerSet and touches no cluster, so the scheduling contract
+# is assertable off-cluster (runai-serve_test.sh). The worker template is also
+# the leader's: with no leaderTemplate, LWS builds the leader from it. It names
+# runai-scheduler the way the Run:ai control plane does in the LeaderWorkerSet
+# it composes for a distributed inference workload.
+runai_serve_render_lws() {
+    local namespace="$1"
+    cat <<EOF
+apiVersion: leaderworkerset.x-k8s.io/v1
+kind: LeaderWorkerSet
+metadata:
+  name: ${RUNAI_SERVE_LWS_NAME}
+  namespace: ${namespace}
+  labels:
+    ${RUNAI_SERVE_LABEL_KEY}: ${RUNAI_SERVE_LABEL_VALUE}
+spec:
+  replicas: 1
+  leaderWorkerTemplate:
+    size: ${RUNAI_SERVE_LWS_SIZE}
+    workerTemplate:
+      metadata:
+        labels:
+          ${RUNAI_SERVE_LABEL_KEY}: ${RUNAI_SERVE_LABEL_VALUE}
+      spec:
+        schedulerName: ${RUNAI_SERVE_SCHEDULER}
+        terminationGracePeriodSeconds: 1
+        tolerations: $(runai_serve_tolerations)
+        containers:
+          - name: main
+            image: ${RUNAI_SERVE_IMAGE}
+            command: ["sleep", "86400"]
+            resources:
+              requests: {cpu: 50m, memory: 32Mi}
+              limits: {cpu: 100m, memory: 64Mi}
+EOF
+}
+
+# runai_serve_render_ksvc <namespace>
+#
+# Prints the Knative Service and touches no cluster. schedulerName and
+# tolerations are pod spec fields Knative rejects unless config-features
+# enables them, which the knative-serving component does. No min-scale, so the
+# revision may scale to zero. The shell traps TERM because httpd as PID 1
+# would ignore it, and a pod scaled away would then sit Terminating for the
+# revision's five-minute grace period while still holding Project quota.
+runai_serve_render_ksvc() {
+    local namespace="$1"
+    cat <<EOF
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: ${RUNAI_SERVE_KSVC_NAME}
+  namespace: ${namespace}
+  labels:
+    ${RUNAI_SERVE_LABEL_KEY}: ${RUNAI_SERVE_LABEL_VALUE}
+spec:
+  template:
+    metadata:
+      labels:
+        ${RUNAI_SERVE_LABEL_KEY}: ${RUNAI_SERVE_LABEL_VALUE}
+    spec:
+      schedulerName: ${RUNAI_SERVE_SCHEDULER}
+      tolerations: $(runai_serve_tolerations)
+      containers:
+        - name: main
+          image: ${RUNAI_SERVE_IMAGE}
+          command:
+            - sh
+            - -c
+            - trap 'exit 0' TERM; mkdir -p /tmp/www; echo ok > /tmp/www/index.html; httpd -f -p 8080 -h /tmp/www & wait
+          ports:
+            - containerPort: 8080
+          resources:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {cpu: 100m, memory: 64Mi}
+EOF
+}
+
+# runai_serve_render_client <namespace> <url>
+#
+# Prints the pod that requests the Knative Service from inside the cluster,
+# which is the only place a cluster-local URL resolves. It retries, because
+# the first request to a revision at zero waits for a pod to start.
+runai_serve_render_client() {
+    local namespace="$1" url="$2"
+    cat <<EOF
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ${RUNAI_SERVE_CLIENT_NAME}
+  namespace: ${namespace}
+  labels:
+    ${RUNAI_SERVE_LABEL_KEY}: ${RUNAI_SERVE_LABEL_VALUE}
+spec:
+  restartPolicy: Never
+  schedulerName: ${RUNAI_SERVE_SCHEDULER}
+  terminationGracePeriodSeconds: 1
+  tolerations: $(runai_serve_tolerations)
+  containers:
+    - name: main
+      image: ${RUNAI_SERVE_IMAGE}
+      command:
+        - sh
+        - -c
+        - i=0; until wget -q -O- -T 30 "${url}"; do i=\$((i+1)); [ "\$i" -ge 10 ] && exit 1; sleep 5; done
+      resources:
+        requests: {cpu: 50m, memory: 32Mi}
+        limits: {cpu: 100m, memory: 64Mi}
+EOF
+}
+
+# runai_serve_debug <namespace>
+#
+# Dumps the phase's objects and Run:ai's dependency report into serve-logs/
+# and the step log. Best-effort; never fails the run. The Project namespace
+# may hold other workloads, so the dump selects the phase's own objects; only
+# PodGroups and events, which carry no workload spec, are listed whole.
+runai_serve_debug() {
+    local namespace="$1" selector="${RUNAI_SERVE_LABEL_KEY}=${RUNAI_SERVE_LABEL_VALUE}"
+    mkdir -p serve-logs
+    {
+        echo "--- Run:ai dependency report (optional) ---"
+        kubectl get configmap runai-public -n "${RUNAI_SERVE_OPERATOR_NAMESPACE}" \
+            -o jsonpath='{.data.runai-public}' 2>&1 | yq '.dependencies.optional' 2>&1 || true
+        echo "--- leaderworkersets ---"
+        kubectl get leaderworkersets.leaderworkerset.x-k8s.io -n "${namespace}" -l "${selector}" -o yaml 2>&1 || true
+        echo "--- knative service and revisions ---"
+        kubectl get services.serving.knative.dev,revisions.serving.knative.dev -n "${namespace}" \
+            -l "serving.knative.dev/service=${RUNAI_SERVE_KSVC_NAME}" -o yaml 2>&1 || true
+        kubectl get services.serving.knative.dev "${RUNAI_SERVE_KSVC_NAME}" -n "${namespace}" -o yaml 2>&1 || true
+        echo "--- pods ---"
+        kubectl get pods -n "${namespace}" -l "${selector}" -o wide 2>&1 || true
+        echo "--- describe pods ---"
+        kubectl describe pods -n "${namespace}" -l "${selector}" 2>&1 || true
+        echo "--- podgroups ---"
+        kubectl get podgroups.scheduling.run.ai -n "${namespace}" -o yaml 2>&1 || true
+        echo "--- events ---"
+        kubectl get events -n "${namespace}" --sort-by=.lastTimestamp 2>&1 || true
+    } | tee serve-logs/runai-serve.log
+}
+
+# runai_serve_cleanup <namespace>
+#
+# Deletes what the phase created. The namespace belongs to the Run:ai Project
+# and is left alone, so no namespace delete sweeps up afterwards. The deletes
+# cascade in the foreground: each returns once the pods it owns are gone, not
+# when the garbage collector gets to them. Returns non-zero if an object could
+# not be deleted, or if a pod of the phase remains that is not already being
+# deleted, so a run cannot leave pods holding the Project's quota unnoticed.
+runai_serve_cleanup() {
+    local namespace="$1" rc=0 leftover
+    kubectl delete pod "${RUNAI_SERVE_CLIENT_NAME}" -n "${namespace}" \
+        --ignore-not-found --cascade=foreground --wait=true --timeout=180s || rc=1
+    kubectl delete services.serving.knative.dev "${RUNAI_SERVE_KSVC_NAME}" -n "${namespace}" \
+        --ignore-not-found --cascade=foreground --wait=true --timeout=180s || rc=1
+    kubectl delete leaderworkersets.leaderworkerset.x-k8s.io "${RUNAI_SERVE_LWS_NAME}" -n "${namespace}" \
+        --ignore-not-found --cascade=foreground --wait=true --timeout=180s || rc=1
+    if leftover="$(kubectl get pods -n "${namespace}" -l "${RUNAI_SERVE_LABEL_KEY}=${RUNAI_SERVE_LABEL_VALUE}" -o json \
+        | jq -rs 'if length != 1 or (.[0] | type != "object" or (has("items") | not))
+                   then error("not a pod list")
+                   else [.[0].items[]? | select(.metadata.deletionTimestamp == null) | .metadata.name] | join(" ") end')"; then
+        if [[ -n "${leftover}" ]]; then
+            echo "::error::pods of the phase remain in ${namespace} and are not being deleted: ${leftover}" >&2
+            rc=1
+        fi
+    else
+        echo "::error::could not list the pods of the phase in ${namespace}" >&2
+        rc=1
+    fi
+    return "${rc}"
+}
+
+# runai_serve_wait_condition <resource> <name> <namespace> <condition-type> <timeout-seconds>
+#
+# Polls until the object reports the condition True. Returns 1 on timeout.
+runai_serve_wait_condition() {
+    local resource="$1" name="$2" namespace="$3" condition="$4" timeout="$5"
+    local deadline=$(( SECONDS + timeout )) status=""
+    while (( SECONDS < deadline )); do
+        status="$(kubectl get "${resource}" "${name}" -n "${namespace}" \
+            -o jsonpath="{.status.conditions[?(@.type==\"${condition}\")].status}" 2>/dev/null || true)"
+        if [[ "${status}" == "True" ]]; then
+            return 0
+        fi
+        echo "${resource}/${name} ${condition}=${status:-<unset>}; retrying in ${RUNAI_SERVE_POLL_SECONDS}s..."
+        sleep "${RUNAI_SERVE_POLL_SECONDS}"
+    done
+    return 1
+}
+
+# runai_serve_check_scheduling <namespace> <pod-selector> <want-count> <queue> <owner-kind> <min-member> <what>
+#
+# Asserts the selected pods were scheduled by Run:ai as one gang: every pod
+# names runai-scheduler and is bound, and they share one PodGroup in the
+# Project's queue with the expected owner and size.
+runai_serve_check_scheduling() {
+    local namespace="$1" selector="$2" want="$3" queue="$4" owner="$5" min_member="$6" what="$7"
+    local work gaps group
+    work="$(mktemp -d "${TMPDIR:-/tmp}/runai-serve.XXXXXX")" || return 1
+
+    if ! kubectl get pods -n "${namespace}" -l "${selector}" -o json > "${work}/pods.json"; then
+        echo "::error::could not list the ${what} pods in ${namespace}" >&2
+        rm -rf "${work}"
+        return 1
+    fi
+    gaps="$(runai_serve_pod_gaps "${work}/pods.json" "${want}")" || gaps="could not read the pod list"
+    if [[ -n "${gaps}" ]]; then
+        echo "::error::${what} pods were not scheduled by ${RUNAI_SERVE_SCHEDULER} as one group:" >&2
+        echo "${gaps}" >&2
+        rm -rf "${work}"
+        return 1
+    fi
+
+    group="$(runai_serve_pod_group "${work}/pods.json")"
+    if ! kubectl get podgroups.scheduling.run.ai "${group}" -n "${namespace}" -o json > "${work}/podgroup.json"; then
+        echo "::error::PodGroup ${group} named by the ${what} pods does not exist in ${namespace}" >&2
+        rm -rf "${work}"
+        return 1
+    fi
+    gaps="$(runai_serve_podgroup_gaps "${work}/podgroup.json" "${queue}" "${min_member}" "${owner}")" \
+        || gaps="could not read PodGroup ${group}"
+    rm -rf "${work}"
+    if [[ -n "${gaps}" ]]; then
+        echo "::error::${what} PodGroup is not the one Run:ai should build:" >&2
+        echo "${gaps}" >&2
+        return 1
+    fi
+    echo "${what}: ${want} pod(s) bound by ${RUNAI_SERVE_SCHEDULER}, PodGroup ${group} in queue ${queue} (minMember ${min_member}, owner ${owner})"
+}
+
+# runai_serve_run <namespace> <queue>
+#
+# The assertions of the phase, in order. Returns 1 at the first that fails;
+# phase_runai_serve owns the debug dump and the cleanup.
+runai_serve_run() {
+    local namespace="$1" queue="$2"
+    local work deadline gaps url phase replicas
+
+    echo "::group::Run:ai dependency report (lws, knative)"
+    work="$(mktemp -d "${TMPDIR:-/tmp}/runai-serve.XXXXXX")" || return 1
+    deadline=$(( SECONDS + RUNAI_SERVE_DEPENDENCY_TIMEOUT_SECONDS ))
+    gaps="not read"
+    while (( SECONDS < deadline )); do
+        if kubectl get configmap runai-public -n "${RUNAI_SERVE_OPERATOR_NAMESPACE}" \
+            -o jsonpath='{.data.runai-public}' > "${work}/report.yaml" 2>/dev/null \
+            && [[ -s "${work}/report.yaml" ]]; then
+            gaps="$(runai_serve_dependency_gaps "${work}/report.yaml")"
+        else
+            gaps="could not read ConfigMap runai-public in ${RUNAI_SERVE_OPERATOR_NAMESPACE}"
+        fi
+        if [[ -z "${gaps}" ]]; then
+            break
+        fi
+        echo "Run:ai does not report every inference dependency available yet; retrying in ${RUNAI_SERVE_POLL_SECONDS}s..."
+        sleep "${RUNAI_SERVE_POLL_SECONDS}"
+    done
+    rm -rf "${work}"
+    if [[ -n "${gaps}" ]]; then
+        echo "::error::Run:ai does not report its inference dependencies available:" >&2
+        echo "${gaps}" >&2
+        echo "::endgroup::"
+        return 1
+    fi
+    echo "Run:ai reports lws, knative, its HPA autoscaler and Kourier available"
+    echo "::endgroup::"
+
+    echo "::group::LeaderWorkerSet ${RUNAI_SERVE_LWS_NAME} (size ${RUNAI_SERVE_LWS_SIZE}) in ${namespace}"
+    if ! runai_serve_render_lws "${namespace}" | kubectl apply -f -; then
+        echo "::error::could not create the LeaderWorkerSet" >&2
+        echo "::endgroup::"
+        return 1
+    fi
+    if ! runai_serve_wait_condition leaderworkersets.leaderworkerset.x-k8s.io "${RUNAI_SERVE_LWS_NAME}" \
+        "${namespace}" Available "${RUNAI_SERVE_READY_TIMEOUT_SECONDS}"; then
+        echo "::error::LeaderWorkerSet ${RUNAI_SERVE_LWS_NAME} did not become Available within ${RUNAI_SERVE_READY_TIMEOUT_SECONDS}s" >&2
+        echo "::endgroup::"
+        return 1
+    fi
+    if ! runai_serve_check_scheduling "${namespace}" "leaderworkerset.sigs.k8s.io/name=${RUNAI_SERVE_LWS_NAME}" \
+        "${RUNAI_SERVE_LWS_SIZE}" "${queue}" LeaderWorkerSet "${RUNAI_SERVE_LWS_SIZE}" LeaderWorkerSet; then
+        echo "::endgroup::"
+        return 1
+    fi
+    echo "::endgroup::"
+
+    echo "::group::Knative Service ${RUNAI_SERVE_KSVC_NAME} in ${namespace}"
+    if ! runai_serve_render_ksvc "${namespace}" | kubectl apply -f -; then
+        echo "::error::could not create the Knative Service" >&2
+        echo "::endgroup::"
+        return 1
+    fi
+    if ! runai_serve_wait_condition services.serving.knative.dev "${RUNAI_SERVE_KSVC_NAME}" \
+        "${namespace}" Ready "${RUNAI_SERVE_READY_TIMEOUT_SECONDS}"; then
+        echo "::error::Knative Service ${RUNAI_SERVE_KSVC_NAME} did not become Ready within ${RUNAI_SERVE_READY_TIMEOUT_SECONDS}s" >&2
+        echo "::endgroup::"
+        return 1
+    fi
+    url="$(kubectl get services.serving.knative.dev "${RUNAI_SERVE_KSVC_NAME}" -n "${namespace}" \
+        -o jsonpath='{.status.url}' 2>/dev/null || true)"
+    if [[ "${url}" != "http://${RUNAI_SERVE_KSVC_NAME}.${namespace}.svc.cluster.local" ]]; then
+        echo "::error::Knative Service URL is '${url}', want the cluster-local http://${RUNAI_SERVE_KSVC_NAME}.${namespace}.svc.cluster.local" >&2
+        echo "::endgroup::"
+        return 1
+    fi
+    echo "::endgroup::"
+
+    echo "::group::Request ${url} from inside the cluster"
+    if ! runai_serve_render_client "${namespace}" "${url}" | kubectl apply -f -; then
+        echo "::error::could not create the client pod" >&2
+        echo "::endgroup::"
+        return 1
+    fi
+    deadline=$(( SECONDS + RUNAI_SERVE_REQUEST_TIMEOUT_SECONDS ))
+    phase=""
+    while (( SECONDS < deadline )); do
+        phase="$(kubectl get pod "${RUNAI_SERVE_CLIENT_NAME}" -n "${namespace}" \
+            -o jsonpath='{.status.phase}' 2>/dev/null || true)"
+        if [[ "${phase}" == "Succeeded" || "${phase}" == "Failed" ]]; then
+            break
+        fi
+        sleep "${RUNAI_SERVE_POLL_SECONDS}"
+    done
+    # The last line: a retried attempt leaves wget's error above the body.
+    if [[ "${phase}" != "Succeeded" ]] \
+        || [[ "$(kubectl logs "${RUNAI_SERVE_CLIENT_NAME}" -n "${namespace}" 2>/dev/null | tail -n 1)" != "ok" ]]; then
+        echo "::error::the Knative Service did not answer on ${url} (client pod phase '${phase:-<none>}')" >&2
+        kubectl logs "${RUNAI_SERVE_CLIENT_NAME}" -n "${namespace}" >&2 || true
+        echo "::endgroup::"
+        return 1
+    fi
+    echo "the Knative Service answered on its cluster-local URL"
+    # Checked after the request, which leaves a pod of the revision running
+    # whether or not the revision had already scaled to zero.
+    if ! runai_serve_check_scheduling "${namespace}" "serving.knative.dev/service=${RUNAI_SERVE_KSVC_NAME}" \
+        1 "${queue}" Revision 1 "Knative Service"; then
+        echo "::endgroup::"
+        return 1
+    fi
+    echo "::endgroup::"
+
+    echo "::group::Scale to zero (timeout ${RUNAI_SERVE_SCALE_TO_ZERO_TIMEOUT_SECONDS}s)"
+    deadline=$(( SECONDS + RUNAI_SERVE_SCALE_TO_ZERO_TIMEOUT_SECONDS ))
+    replicas=""
+    while (( SECONDS < deadline )); do
+        replicas="$(kubectl get deployments -n "${namespace}" \
+            -l "serving.knative.dev/service=${RUNAI_SERVE_KSVC_NAME}" \
+            -o jsonpath='{.items[*].spec.replicas}' 2>/dev/null || true)"
+        if [[ "${replicas}" == "0" ]]; then
+            break
+        fi
+        echo "revision Deployment replicas: ${replicas:-<none>}; retrying in ${RUNAI_SERVE_POLL_SECONDS}s..."
+        sleep "${RUNAI_SERVE_POLL_SECONDS}"
+    done
+    if [[ "${replicas}" != "0" ]]; then
+        echo "::error::the Knative Service did not scale to zero within ${RUNAI_SERVE_SCALE_TO_ZERO_TIMEOUT_SECONDS}s (replicas '${replicas:-<none>}')" >&2
+        echo "::endgroup::"
+        return 1
+    fi
+    echo "the Knative Service scaled to zero"
+    echo "::endgroup::"
+}
+
+# phase_runai_serve
+#
+# Fails closed on a missing Project namespace instead of skipping: a skip here
+# would report the cell green without Run:ai having scheduled anything.
+phase_runai_serve() {
+    local namespace="${AICR_RUNAI_PROJECT_NAMESPACE:-}" queue rc=0
+
+    if [[ -z "${namespace}" ]]; then
+        echo "::error::AICR_RUNAI_PROJECT_NAMESPACE is not set; the Run:ai inference CUJ runs in a Run:ai Project namespace" >&2
+        exit 1
+    fi
+    # go-template, not jsonpath: the label key has a slash and dots.
+    if ! queue="$(kubectl get namespace "${namespace}" \
+        -o go-template='{{ index .metadata.labels "runai/queue" }}' 2>/dev/null)"; then
+        echo "::error::could not read namespace ${namespace}" >&2
+        exit 1
+    fi
+    if [[ -z "${queue}" || "${queue}" == "<no value>" ]]; then
+        echo "::error::namespace ${namespace} has no runai/queue label, so it is not a Run:ai Project namespace" >&2
+        exit 1
+    fi
+    echo "Run:ai Project namespace ${namespace}, queue ${queue}"
+
+    runai_serve_run "${namespace}" "${queue}" || rc=$?
+
+    if (( rc != 0 )); then
+        echo "::group::Run:ai serve failure debug"
+        runai_serve_debug "${namespace}"
+        echo "::endgroup::"
+    else
+        echo "::group::Capture Run:ai serve state"
+        runai_serve_debug "${namespace}" >/dev/null
+        echo "::endgroup::"
+    fi
+
+    echo "::group::Clean up ${namespace}"
+    if ! runai_serve_cleanup "${namespace}"; then
+        echo "::error::could not delete every object the phase created in ${namespace}" >&2
+        rc=1
+    fi
+    echo "::endgroup::"
+
+    if (( rc != 0 )); then
+        exit 1
+    fi
+    echo "Run:ai inference OK: LeaderWorkerSet and Knative Service scheduled by ${RUNAI_SERVE_SCHEDULER}"
+}
