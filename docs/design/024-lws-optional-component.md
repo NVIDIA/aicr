@@ -149,15 +149,18 @@ further amendment.
 
 | Adoption gate | Outcome |
 |---|---|
-| 6. Functional verification | **Open.** The UAT runner has the step: `phase_runai_serve` (`tests/uat/lib/runai-serve.sh`) creates a `LeaderWorkerSet` of three pods in a Run:ai Project namespace and asserts it reaches `Available`. No UAT lane has a Run:ai control plane, so no lane runs it yet; until one does, the step runs by hand against a cluster that has one. |
+| 6. Functional verification | **Passed by hand; no lane yet.** The UAT runner has the step: `phase_runai_serve` (`tests/uat/lib/runai-serve.sh`) creates a `LeaderWorkerSet` of three pods in a Run:ai Project namespace and asserts it reaches `Available`. It passed once, run by hand on 2026-11-23 on a GKE cluster under Run:ai 3.0.26. No UAT lane has a Run:ai control plane, so no lane runs it yet; until one does, the step runs by hand against a cluster that has one. |
 | 7. Kueue | **Deferred.** `leaderworkerset` stays out of `kueue`'s pinned `integrations.frameworks`. Neither adopting leaf carries `kueue`, so nothing there would queue a `LeaderWorkerSet`. A recipe that carries both makes that decision. |
 | 7. Gang scheduling | **No wiring added.** The chart's `gangSchedulingManagement` stays unset. KAI's pod-grouper groups a leader with its workers itself, into one `PodGroup` per group with `minMember` equal to the group size. On these leaves that is the KAI Scheduler `runai-cluster` bundles, which schedules pods that name `runai-scheduler`; AICR's own `kai-scheduler` is disabled there. The same UAT step asserts that grouping. |
 | 8. Amendment | This section. |
 
-The grouping in Gate 7 was observed once, by hand, on a GKE cluster under
-AICR's own `kai-scheduler` at v0.16.9. It has not been observed under the KAI
-0.18 that `runai-cluster` bundles; its pod-grouper carries the same
-`LeaderWorkerSet` plugin.
+The grouping in Gate 7 was first observed by hand on a GKE cluster under
+AICR's own `kai-scheduler` at v0.16.9. The Gate 6 run observed it under the
+KAI 0.18 that `runai-cluster` 3.0.26 bundles: `runai-scheduler` bound the
+three pods, and they shared one `PodGroup` with `minMember` 3, owned by the
+`LeaderWorkerSet`. A `LeaderWorkerSet` that Run:ai created for a distributed
+inference workload submitted through its control plane was grouped the same
+way.
 
 Consequences for consumers of these leaves: a bundle installs the `lws` chart
 (the `LeaderWorkerSet` and `DisaggregatedSet` CRDs, cluster-scoped RBAC, and

@@ -19,8 +19,10 @@ metadata:
 
 spec:
   # PREVIEW: resolves and bundles, and the health checks of the components it
-  # adds are written, but no live run under Run:ai has produced evidence yet.
-  # Qualification on hardware is tracked in NVIDIA/aicr#3302 (Phase 2).
+  # adds are written, but no live run on EKS has produced evidence yet. The
+  # same components ran once under Run:ai 3.0.26 on GKE (see
+  # h100-gke-cos-inference-runai). Qualification on hardware is tracked in
+  # NVIDIA/aicr#3302 (Phase 2).
   #
   # Inherits from h100-eks-ubuntu-inference (H100 + EKS + Ubuntu + inference
   # settings) and adds the Run:ai cluster side with what Run:ai's inference

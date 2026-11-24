@@ -3138,8 +3138,9 @@ for the NIM operator. Those names and namespaces are the ones the three
 components use ([Enabling LWS](#enabling-lws),
 [Enabling Knative Serving](#enabling-knative-serving)). `runai-cluster`
 deploys after `lws` and `knative-serving` so that its first report already
-shows them, and `k8s-nim-operator` deploys after `lws` because it decides
-when it starts whether to watch `LeaderWorkerSet` objects.
+shows them; installed afterwards, they appear when the operator next rewrites
+the report, without a restart. `k8s-nim-operator` deploys after `lws` because
+it decides when it starts whether to watch `LeaderWorkerSet` objects.
 
 Workloads are scheduled by `runai-scheduler`. The control plane writes that
 name into the `LeaderWorkerSet`, Knative `Service` and `NIMService` it
@@ -3157,13 +3158,27 @@ What the first cut leaves out:
   ingress controller or Gateway to the Kourier Service.
 - **Dynamo.** The leaves install no `dynamo-platform`, so the
   `inference-perf` check, which drives Dynamo, is not declared on them.
-- **A run under Run:ai.** `lws` and Knative Serving have each been run on a
-  GKE cluster under AICR's own KAI Scheduler, not yet under Run:ai's. The UAT
-  runner has a step for it, `runai-serve`, which creates a small
-  `LeaderWorkerSet` and Knative `Service` in a Run:ai Project and asserts that
-  `runai-scheduler` bound their pods as one pod group each. No UAT lane has a
-  Run:ai control plane, so the step runs by hand against a cluster that does;
-  see [UAT](../contributor/uat.md#the-runai-inference-cuj).
+- **Two optional Knative flags.** Below `knative`, Run:ai's report lists
+  `kubernetes.podspec-nodeselector` and `multi-container-probing` as
+  unavailable: the recipe does not enable them in `config-features`. Run:ai
+  marks both optional, so `knative` itself stays available. With the first
+  one off, the Run:ai control plane refuses a standard inference workload
+  that sets a node type, a field Run:ai has deprecated. Run:ai's install guide
+  enables that flag; its installer, which these values follow, does not.
+- **A UAT lane, and a one-pass install.** The components ran once, by hand,
+  under Run:ai 3.0.26 on a GKE cluster. They were added to a cluster where
+  `runai-cluster` was already running, and its report then showed `lws` and
+  `knative` available. A standard inference workload submitted through the
+  control plane became a Knative `Service` that `runai-scheduler` scheduled,
+  answered on its cluster-local URL and scaled to zero. A distributed
+  inference workload became a `LeaderWorkerSet` whose three pods
+  `runai-scheduler` bound as one pod group. Not run: the leaf installed in one
+  pass, a `NIMService` under Run:ai, and anything on EKS. The UAT runner's
+  step for these leaves, `runai-serve`, creates a small `LeaderWorkerSet` and
+  Knative `Service` in a Run:ai Project and asserts that `runai-scheduler`
+  bound their pods as one pod group each; it passed on that cluster. No UAT
+  lane has a Run:ai control plane, so the step runs by hand against a cluster
+  that does; see [UAT](../contributor/uat.md#the-runai-inference-cuj).
 
 The NIM operator installs into `nvidia-nim`, as on every AICR recipe; Run:ai's
 own installer uses `nim-operator`. Serving 1.23 refuses to start below

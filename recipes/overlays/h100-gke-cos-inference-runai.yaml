@@ -18,9 +18,11 @@ metadata:
   name: h100-gke-cos-inference-runai
 
 spec:
-  # PREVIEW: resolves and bundles, and the health checks of the components it
-  # adds are written, but no live run under Run:ai has produced evidence yet.
-  # Qualification on hardware is tracked in NVIDIA/aicr#3302 (Phase 2).
+  # PREVIEW: resolves and bundles. The components it adds ran once under
+  # Run:ai 3.0.26, added to a GKE cluster where runai-cluster was already
+  # installed; the leaf has not been installed in one pass, and no UAT lane
+  # runs it. Qualification on hardware is tracked in NVIDIA/aicr#3302
+  # (Phase 2).
   #
   # Inherits from h100-gke-cos-inference (H100 + GKE COS + inference settings)
   # and adds the Run:ai cluster side with what Run:ai's inference workload
