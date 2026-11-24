@@ -46,6 +46,10 @@ config:
     kubernetes.podspec-tolerations: enabled
     kubernetes.podspec-volumes-emptydir: enabled
     multi-container: enabled
+    # Not in Run:ai's installer, but in its install guide. Lets a Knative
+    # Service set a nodeSelector. While it is off, the Run:ai control plane
+    # refuses a standard inference workload that sets a node type.
+    kubernetes.podspec-nodeselector: enabled
   autoscaler:
     enable-scale-to-zero: "true"
   network:

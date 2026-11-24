@@ -1906,7 +1906,7 @@ Keep the `constraints` entry as well. Serving 1.23 checks the cluster version wh
 The values file configures Serving the way Run:ai's own installer does:
 
 - **Version.** Serving 1.23.0, the newest release the pinned operator (v1.23.1) carries. `TestKnativeServingVersionMatchesOperator` fails if the operator pin and this version drift apart, so bump them together.
-- **Features.** The two flags Run:ai requires before it reports Knative available, `kubernetes.podspec-schedulername` and `kubernetes.podspec-affinity`, plus the seven pod-spec features its installer also enables.
+- **Features.** The two flags Run:ai requires before it reports Knative available, `kubernetes.podspec-schedulername` and `kubernetes.podspec-affinity`, plus the seven pod-spec features its installer also enables. One more, [`kubernetes.podspec-nodeselector`](https://knative.dev/docs/serving/configuration/feature-flags/#kubernetes-node-selector), comes from Run:ai's install guide and not its installer: it lets a Knative `Service` set a `nodeSelector`, and while it is off the Run:ai control plane refuses a standard inference workload that sets a node type.
 - **Autoscaling.** Scale to zero is on for Knative's default autoscaler (KPA), which scales on request load. The HPA autoscaler extension is installed as well, for a Service that sets `autoscaling.knative.dev/class: hpa.autoscaling.knative.dev` to scale on CPU, memory or a custom metric. A Service on the HPA class [does not scale to zero](https://knative.dev/docs/serving/autoscaling/autoscaler-types/), so an idle GPU workload keeps its GPU. CPU and memory need the resource metrics API (`metrics-server`), and a custom metric needs an adapter that serves it through the custom metrics API, such as `prometheus-adapter`.
 - **Networking.** Kourier is the ingress, with a `ClusterIP` Service.
 
@@ -3158,13 +3158,14 @@ What the first cut leaves out:
   ingress controller or Gateway to the Kourier Service.
 - **Dynamo.** The leaves install no `dynamo-platform`, so the
   `inference-perf` check, which drives Dynamo, is not declared on them.
-- **Two optional Knative flags.** Below `knative`, Run:ai's report lists
-  `kubernetes.podspec-nodeselector` and `multi-container-probing` as
-  unavailable: the recipe does not enable them in `config-features`. Run:ai
-  marks both optional, so `knative` itself stays available. With the first
-  one off, the Run:ai control plane refuses a standard inference workload
-  that sets a node type, a field Run:ai has deprecated. Run:ai's install guide
-  enables that flag; its installer, which these values follow, does not.
+- **One optional Knative flag.** Below `knative`, Run:ai's report lists
+  `multi-container-probing` as unavailable: the recipe does not enable it in
+  `config-features`, and neither Run:ai's installer nor its install guide
+  does. Run:ai marks it optional, so `knative` itself stays available. The
+  recipe does enable `kubernetes.podspec-nodeselector`, which Run:ai also
+  marks optional but needs for a standard inference workload that sets a node
+  type. That flag was added after the run below, where the report listed it as
+  unavailable; no cluster has run with it on.
 - **A UAT lane, and a one-pass install.** The components ran once, by hand,
   under Run:ai 3.0.26 on a GKE cluster. They were added to a cluster where
   `runai-cluster` was already running, and its report then showed `lws` and

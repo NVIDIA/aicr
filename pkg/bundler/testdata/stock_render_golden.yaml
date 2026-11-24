@@ -3895,8 +3895,8 @@ h100-eks-ubuntu-inference-runai:
   005-knative-serving/Chart.yaml: 164f8c69cf25d53b2c5320a3ab2c73294d9627eadebccb6d1aa66b439f663019
   005-knative-serving/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   005-knative-serving/install.sh: 7a3aea75aefe19291fafd888c25d1e95c70c81ce708e0de6c212024901957d9b
-  005-knative-serving/templates/knative-serving.yaml: 700b20ee48c4898103db01504b221bd9b03d77979fe95b3398ecb24515bc2d40
-  005-knative-serving/values.yaml: 716ac9e3db021fa6708485a4fe601488c103becfc859302811c64eba08609187
+  005-knative-serving/templates/knative-serving.yaml: 17d2540332e225eebb7055bcf8f9a87cd7df8b6d1d1c44306e786529fa00aa2b
+  005-knative-serving/values.yaml: a24c2e1b93a4f4833680a7c466ca39c94409359d47227010971c14440e0d4ac1
   006-lws/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   006-lws/install.sh: cd5289ab75246e8cb42a45b45f0b5fb0b384dc95d936c6974928aeabf8539690
   006-lws/upstream.env: a6493f4dc8f02da76c60ba89142126dd58577daf7c66f9ddb5839d60876b3a75
@@ -3976,7 +3976,7 @@ h100-eks-ubuntu-inference-runai:
   README.md: d1bf2cf242547af5b8cd4e0060943dfb0f9af0166c5be4ec614d28902dec8513
   UPGRADING.md: ef88f4d4df7f7ac5ef9ec455121fd6fa60afcd55c4b92629b7da7c093e46037f
   bundle-info.yaml: 2961b3829683880ed405ca8b26d51e84db944c56b0899ea8fce8d2d6eb051a79
-  checksums.txt: 85573b489347c48ed6e4ee7ca8dc24416674125138eb857b7b000acbb398ab41
+  checksums.txt: 46d229a6167dfcced71942b3ba1dae1294bdc5cd31a3c5dac1301414434b1d31
   deploy.sh: ed5dcd410f2108afb81a7a3a88cb813a58c41010ecec6c1db016c1a84ab6d3fb
   recipe.yaml: d2653af997c6de7e2634226899fa4a70f2c3cd142909346c02d823eca919ef7b
 h100-eks-ubuntu-training-kubeflow:
@@ -4916,8 +4916,8 @@ h100-gke-cos-inference-dynamo+knative:
   005-knative-serving/Chart.yaml: 164f8c69cf25d53b2c5320a3ab2c73294d9627eadebccb6d1aa66b439f663019
   005-knative-serving/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   005-knative-serving/install.sh: 7a3aea75aefe19291fafd888c25d1e95c70c81ce708e0de6c212024901957d9b
-  005-knative-serving/templates/knative-serving.yaml: 700b20ee48c4898103db01504b221bd9b03d77979fe95b3398ecb24515bc2d40
-  005-knative-serving/values.yaml: 716ac9e3db021fa6708485a4fe601488c103becfc859302811c64eba08609187
+  005-knative-serving/templates/knative-serving.yaml: 17d2540332e225eebb7055bcf8f9a87cd7df8b6d1d1c44306e786529fa00aa2b
+  005-knative-serving/values.yaml: a24c2e1b93a4f4833680a7c466ca39c94409359d47227010971c14440e0d4ac1
   006-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   006-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
   006-nodewright-operator/upstream.env: 418814e7a0a1cd7009e81fc8ef57650e708931f00285c3b2a5b6667a12b7e763
@@ -5003,7 +5003,7 @@ h100-gke-cos-inference-dynamo+knative:
   README.md: 4c6bdceb6ebb582c1b3fc0d6af78c710e9ac328052353c3e6b8028c7354bdbb7
   UPGRADING.md: 1ffd0eeefe4bb9195052078c805fb892be3f956220c053c9cfc0ff05ad4b3cb3
   bundle-info.yaml: a27d667c8c4751acbbddec52053627464dbad8d15a628f02d9b61e8c836c77ca
-  checksums.txt: d78f7add50f704a5c53f0a8a22a56f6313b2bbe777799fc42ed71c4b04609ba5
+  checksums.txt: a3d5e53e648c5b92f0c33e7ddd53b9f464b06dca8c21c7b74d6253b141132216
   data/overlays/stock-render-opt-in.yaml: aca45cd707e9340ba67a197f6464662cc8a401d3cd566a58f254a1ea6a325453
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
   deploy.sh: 88b61b485a60390b9943e39d3e3ec72b1881a46692a3f19ab717295888d11a78
@@ -5030,8 +5030,8 @@ h100-gke-cos-inference-runai:
   005-knative-serving/Chart.yaml: 164f8c69cf25d53b2c5320a3ab2c73294d9627eadebccb6d1aa66b439f663019
   005-knative-serving/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   005-knative-serving/install.sh: 7a3aea75aefe19291fafd888c25d1e95c70c81ce708e0de6c212024901957d9b
-  005-knative-serving/templates/knative-serving.yaml: 700b20ee48c4898103db01504b221bd9b03d77979fe95b3398ecb24515bc2d40
-  005-knative-serving/values.yaml: 716ac9e3db021fa6708485a4fe601488c103becfc859302811c64eba08609187
+  005-knative-serving/templates/knative-serving.yaml: 17d2540332e225eebb7055bcf8f9a87cd7df8b6d1d1c44306e786529fa00aa2b
+  005-knative-serving/values.yaml: a24c2e1b93a4f4833680a7c466ca39c94409359d47227010971c14440e0d4ac1
   006-lws/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   006-lws/install.sh: cd5289ab75246e8cb42a45b45f0b5fb0b384dc95d936c6974928aeabf8539690
   006-lws/upstream.env: a6493f4dc8f02da76c60ba89142126dd58577daf7c66f9ddb5839d60876b3a75
@@ -5117,7 +5117,7 @@ h100-gke-cos-inference-runai:
   README.md: c6c6dcafd760d4d0e4d773dd47d7d3e3147f51fcbefd7e1348a5bd2d45fb2403
   UPGRADING.md: 245e95b13e221ec024790a6266d0ac78e57b5536ba3d959c2f656d449b261217
   bundle-info.yaml: ecd428bda0d45b31c04bd4527ca4da100a6a34f2f67a626083eacf744698f801
-  checksums.txt: 33b0c5b069b40714cbb0ff57d5641a933983bdd4117df4ddd55121035cb32225
+  checksums.txt: bb5cee81501a003b7a0b1c14da288240930b2556b01f29f3ed8d5847164899dd
   deploy.sh: 4966c32cd1d493b2527b79e01f8b084c7744b6f291dc7856179b3c3ced5f46bc
   recipe.yaml: 610b28d03b2ec1dce301de212e8395cb55fda5ebde38162c7fb28016f0b40da9
 h100-gke-cos-training-kubeflow:
