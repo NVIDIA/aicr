@@ -2876,10 +2876,10 @@ gb300-mistral-ubuntu-training:
   010-nvsentinel/values.yaml: ac1002082e0256276649ecb0d2138ea8965ebce11eb93212e5d43ad6542a04d0
   README.md: 2f0e4313b9d7c6229eb19dedb35a756f44a8e5956ec3a4d184509554a43d9287
   UPGRADING.md: 8f1f16a4b78fdb7238cbaca1649c66acea75b37a213e4bf32b86c4fc91d62cbf
-  bundle-info.yaml: 4dc77b6f4a4fc15901308a568938ba9387bf26f8eba5332041bf9b44bd7a6860
-  checksums.txt: 94da122fe6d743f49602d5eb1fae72ccf1575076becd7c0ab3baa9ce31548d7b
+  bundle-info.yaml: 27dc425f2bb9a8335822d3c58f964d4016b12a24eca7fe58137afdef0e3159cf
+  checksums.txt: fc12fce2ac1a414d63059c29c53bfb2d7b112ae2be52be3d521071e8fcb0d3a4
   deploy.sh: 0c1785c480e74c22602017c1ee632ef6883fc62a47217aa8621456c5a77e259c
-  recipe.yaml: b72ff8790cd31b545d759090de2a702509844cd7a8e5ad3d648945cf40001e37
+  recipe.yaml: d14c4d1bbdc7a48bbc19f40c4432209b84648869fb869e32372d7807df7eaf51
 gb300-nvke-ubuntu-inference-dynamo:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
