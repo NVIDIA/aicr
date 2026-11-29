@@ -39,9 +39,11 @@ spec:
       Which installer owns the GPU Operator. "mistral-managed" (the default)
       is a cluster created with Mistral's GPU Operator option: the recipe
       installs no GPU Operator, and Mistral's device plugin advertises
-      nvidia.com/gpu. The Network Operator and NFD are Mistral's. A value
-      that installs the GPU Operator waits for a signal that tells Mistral's
-      installation apart from AICR's (ADR-015).
+      nvidia.com/gpu. "operator-managed" is a cluster created without it:
+      the recipe installs the GPU Operator with the generic GB300 values and
+      labels its ClusterPolicy aicr.run/installed-by. The snapshot's
+      K8s.policy.installedBy reading tells the two installers apart. The
+      Network Operator and NFD are Mistral's in both values.
     default: mistral-managed
     values:
       mistral-managed:
@@ -64,13 +66,43 @@ spec:
             value: "true"
             remediation: >-
               mistral-managed expects the GPU driver from Mistral's GPU
-              Operator. Create the cluster with that option.
+              Operator. Create the cluster with that option, or select
+              --profile gpuStack=operator-managed.
           - name: K8s.policy.devicePlugin.enabled
             value: "true"
             remediation: >-
               mistral-managed expects a ClusterPolicy from Mistral's GPU
               Operator with its device plugin enabled. Create the cluster
-              with that option.
+              with that option, or select --profile gpuStack=operator-managed.
+          - name: K8s.policy.installedBy
+            value: foreign
+            remediation: >-
+              mistral-managed expects the ClusterPolicy of Mistral's GPU
+              Operator, which carries no aicr.run/installed-by label. A
+              cluster with no ClusterPolicy, or one AICR installed, needs
+              --profile gpuStack=operator-managed.
+      operator-managed:
+        componentRefs:
+          - name: gpu-operator
+            overrides:
+              install: true
+          - name: prometheus-adapter
+            overrides:
+              install: true
+          - name: nvsentinel
+            optional: true
+            overrides:
+              labeler: {assumeDriverInstalled: false}
+        constraints:
+          - name: K8s.policy.installedBy
+            value: none || aicr
+            remediation: >-
+              operator-managed installs the GPU Operator, but this cluster
+              already has a ClusterPolicy without the aicr.run/installed-by
+              label (foreign), or the snapshot could not list ClusterPolicies
+              (unknown). A cluster created with Mistral's GPU Operator option
+              needs --profile gpuStack=mistral-managed; for unknown, fix
+              cluster access and re-run aicr snapshot.
 
   componentRefs:
     - name: gpu-operator
@@ -80,6 +112,11 @@ spec:
         - prometheus-operator-crds
         - nodewright-customizations
       overrides:
+        # Labels the ClusterPolicy (the chart copies operator.labels onto it)
+        # so K8s.policy.installedBy reads this install as AICR's.
+        operator:
+          labels:
+            aicr.run/installed-by: aicr
         gdrcopy:
           enabled: true
         driver:

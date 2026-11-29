@@ -59,6 +59,7 @@ func TestMistralGPUStackProfile(t *testing.T) {
 	}{
 		{selection: "", wantValue: "mistral-managed", wantAdvertiser: allocpolicy.AdvertiserExternal},
 		{selection: "gpuStack=mistral-managed", wantValue: "mistral-managed", wantAdvertiser: allocpolicy.AdvertiserExternal},
+		{selection: "gpuStack=operator-managed", wantValue: "operator-managed", wantGPUStack: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.wantValue+"/"+tt.selection, func(t *testing.T) {
@@ -102,6 +103,16 @@ func TestMistralGPUStackProfile(t *testing.T) {
 			if hasDeploymentOrder != tt.wantGPUStack {
 				t.Errorf("gpu-operator in deploymentOrder = %v, want %v", hasDeploymentOrder, tt.wantGPUStack)
 			}
+			wantInstalledBy := "foreign"
+			if tt.wantGPUStack {
+				wantInstalledBy = "none || aicr"
+			}
+			hasInstalledBy := slices.ContainsFunc(result.Constraints, func(c Constraint) bool {
+				return c.Name == "K8s.policy.installedBy" && c.Value == wantInstalledBy
+			})
+			if !hasInstalledBy {
+				t.Errorf("missing constraint K8s.policy.installedBy = %q", wantInstalledBy)
+			}
 			for _, path := range []string{"GPU.hardware.driver-loaded", "K8s.policy.devicePlugin.enabled"} {
 				has := slices.ContainsFunc(result.Constraints, func(c Constraint) bool { return c.Name == path && c.Value == "true" })
 				if has == tt.wantGPUStack {
@@ -138,14 +149,21 @@ func TestMistralProfileQualification(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name    string
-		driver  string
-		plugin  string
-		wantErr string
+		name        string
+		profile     string
+		driver      string
+		plugin      string
+		installedBy string
+		wantErr     string
 	}{
-		{name: "provider stack ready", driver: "true", plugin: "true"},
-		{name: "no Mistral GPU Operator", driver: "true", wantErr: "K8s.policy.devicePlugin.enabled"},
-		{name: "driver not loaded", driver: "false", plugin: "true", wantErr: "GPU.hardware.driver-loaded"},
+		{name: "provider stack ready", driver: "true", plugin: "true", installedBy: "foreign"},
+		{name: "no Mistral GPU Operator", driver: "true", installedBy: "none", wantErr: "K8s.policy.devicePlugin.enabled"},
+		{name: "driver not loaded", driver: "false", plugin: "true", installedBy: "foreign", wantErr: "GPU.hardware.driver-loaded"},
+		{name: "GPU Operator installed by AICR", driver: "true", plugin: "true", installedBy: "aicr", wantErr: "K8s.policy.installedBy"},
+		{name: "operator-managed on a fresh cluster", profile: "gpuStack=operator-managed", installedBy: "none"},
+		{name: "operator-managed after AICR installs", profile: "gpuStack=operator-managed", driver: "true", plugin: "true", installedBy: "aicr"},
+		{name: "operator-managed over Mistral's GPU Operator", profile: "gpuStack=operator-managed", driver: "true", plugin: "true", installedBy: "foreign", wantErr: "K8s.policy.installedBy"},
+		{name: "operator-managed without a ClusterPolicy listing", profile: "gpuStack=operator-managed", installedBy: "unknown", wantErr: "K8s.policy.installedBy"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -157,13 +175,15 @@ func TestMistralProfileQualification(t *testing.T) {
 					actual = tt.driver
 				case "K8s.policy.devicePlugin.enabled":
 					actual = tt.plugin
+				case "K8s.policy.installedBy":
+					return ConstraintEvalResult{Passed: slices.Contains(strings.Split(c.Value, " || "), tt.installedBy), Actual: tt.installedBy}
 				}
 				return ConstraintEvalResult{Passed: actual == c.Value, Actual: actual}
 			}
-			_, err := NewBuilder().BuildFromCriteriaWithEvaluatorAndProfile(t.Context(), mistralCriteria(), evaluate, "")
+			_, err := NewBuilder().BuildFromCriteriaWithEvaluatorAndProfile(t.Context(), mistralCriteria(), evaluate, tt.profile)
 			if tt.wantErr == "" {
 				if err != nil {
-					t.Fatalf("ready provider stack rejected: %v", err)
+					t.Fatalf("resolve rejected: %v", err)
 				}
 				return
 			}
@@ -208,15 +228,5 @@ func TestMistralEmittedRecipeReloads(t *testing.T) {
 	}
 	if err := dropped.ValidateProfileValuesWithContext(t.Context()); err == nil {
 		t.Fatal("a recipe without the gated gpu-operator reference must fail")
-	}
-}
-
-// TestMistralRejectsOperatorManaged fails when the Mistral recipe accepts a
-// value that installs the GPU Operator before a signal distinguishes the two
-// installers (ADR-015).
-func TestMistralRejectsOperatorManaged(t *testing.T) {
-	t.Parallel()
-	if _, err := NewBuilder().BuildFromCriteriaWithProfile(t.Context(), mistralCriteria(), "gpuStack=operator-managed"); err == nil {
-		t.Fatal("gpuStack=operator-managed resolved; want an unknown-value error")
 	}
 }

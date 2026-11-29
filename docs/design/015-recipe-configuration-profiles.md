@@ -1131,8 +1131,8 @@ honours:
   already requires.
 
 ```yaml
-# Illustrative: the shipped Mistral GB300 overlay declares only mistral-managed
-# until operator-managed has a signal that distinguishes the two installers.
+# recipes/overlays/gb300-mistral-ubuntu-training.yaml (excerpt; constraints,
+# including the K8s.policy.installedBy signal, omitted)
 profile:
   name: gpuStack
   default: mistral-managed

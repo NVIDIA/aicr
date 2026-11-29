@@ -52,6 +52,8 @@
 //   - DCGM exporter configuration
 //   - MIG manager settings (mode, strategy)
 //   - Node feature discovery configuration
+//   - installedBy: who installed the NVIDIA ClusterPolicy (none, aicr,
+//     foreign, unknown), from its aicr.run/installed-by label
 //
 // 5. slinky-slurm - Slinky Slurm declared topology:
 //   - Fail-closed Controller presence state
@@ -130,7 +132,7 @@
 // # Error Handling
 //
 // The collector continues on non-critical errors:
-//   - No ClusterPolicy found: Emits an empty policy subtype
+//   - No ClusterPolicy found: Emits a policy subtype holding only installedBy=none
 //   - No nodes found: Returns error
 //   - API server unavailable during initialization: Returns an empty K8s
 //     measurement with custom-resource detection marked unknown
