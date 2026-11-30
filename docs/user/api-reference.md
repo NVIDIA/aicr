@@ -672,7 +672,7 @@ These are the recipe **components** in [`recipes/registry.yaml`](https://github.
 | `prometheus-adapter-ocp` | Prometheus Adapter variant for OpenShift (OCP) |
 | `prometheus-operator-crds` | CRDs for the prometheus-operator (`Alertmanager`, `Prometheus`, `ServiceMonitor`, etc.) |
 | `psmdb-operator` | Percona Operator for MongoDB, reconciling `nvsentinel-mongodb`; added only by the NVSentinel remediation step mixins |
-| `rdma-modules` | NodeWright package that loads the in-tree RDMA ULP kernel modules (NVKE overlays) |
+| `rdma-modules` | NodeWright package that loads the in-tree RDMA ULP kernel modules (NVKE GB200 training overlay) |
 | `runai-cluster` | NVIDIA Run:ai cluster side (operator, KAI Scheduler, Karta, agent) registering with a Run:ai control plane you run (`platform=runai` leaves, Preview) |
 | `slinky-drainer` | NVSentinel slinky-drainer plugin; drains quarantined Slurm nodes through Slurm by reconciling `DrainRequest`s (opt-in `nvsentinel-slinky-drainer` mixin) |
 | `slinky-drainer-crds` | `drainrequests.nvsentinel.nvidia.com` CRD required by `node-drainer` and `slinky-drainer` (opt-in `nvsentinel-slinky-drainer` mixin) |
@@ -681,7 +681,7 @@ These are the recipe **components** in [`recipes/registry.yaml`](https://github.
 | `slinky-slurm-operator-crds` | CRDs for the SchedMD Slinky Slurm operator (`slinky.slurm.net`) |
 | `slinky-topograph` | Generates Slurm `topology.conf` from cloud topology APIs for topology-aware Slinky placement |
 | `slurm-accounting-mariadb` | Installation-managed MariaDB instance and Secret generation contract for Slurm accounting; installed only for AICR-provided Slurm accounting |
-| `sriov-ib-networks` | Per-rail SR-IOV InfiniBand networks for the Network Operator (NVKE GB200 overlay) |
+| `sriov-ib-networks` | Per-rail SR-IOV InfiniBand networks for the Network Operator (NVKE GB200 and VR200 training overlays) |
 | `topograph` | Kubernetes-scoped Topograph; writes network-topology node labels for topology-aware Kueue scheduling (`platform=kueue` leaves) |
 
 **Examples:**
