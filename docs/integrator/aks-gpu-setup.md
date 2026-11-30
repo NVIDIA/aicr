@@ -291,6 +291,12 @@ leave driver and container-runtime ownership with AKS. AICR's GPU Operator
 still deploys and owns the rest of the GPU stack: device plugin, DCGM
 exporter, GPU Feature Discovery, and the validator.
 
+Under `azure-managed` the device plugin is held at v0.20.1, below the
+gpu-operator chart's default. Device plugin v0.20.2 adds a CDI mount that the
+AKS node image's container toolkit 1.19.1 rejects, so no GPU pod can start
+([#4096](https://github.com/NVIDIA/aicr/issues/4096)). `operator-managed` runs
+the GPU Operator's own toolkit and keeps the chart default.
+
 Driver lifecycle and compatibility stay with Microsoft's node-image QA —
 driver versions follow the AKS node-image release cadence rather than the
 AICR recipe's pins. `operator.runtimeClass` must match the runtime handler

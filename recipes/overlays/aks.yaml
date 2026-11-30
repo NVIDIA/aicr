@@ -110,6 +110,12 @@ spec:
               driver: {enabled: false}
               toolkit: {enabled: false}
               operator: {runtimeClass: nvidia-container-runtime}
+              # Device plugin v0.20.2 (gpu-operator v26.7.3) adds a
+              # /var/run/nvidia-container-devices/void CDI mount, which the
+              # AKS host toolkit 1.19.1 rejects with volume-mount device
+              # lists, so no GPU pod starts. Hold v0.20.1 until they are
+              # compatible again (#4096).
+              devicePlugin: {version: v0.20.1}
           - name: nvidia-dra-driver-gpu
             overrides:
               nvidiaDriverRoot: /
@@ -131,6 +137,11 @@ spec:
               driver: {enabled: true}
               toolkit: {enabled: true}
               operator: {runtimeClass: nvidia}
+              # The gpu-operator chart default. Restated only because union
+              # totality requires every value to own the path azure-managed
+              # pins; the operator's own toolkit runs v0.20.2 fine (#4096).
+              # Move it with the chart on the next gpu-operator bump.
+              devicePlugin: {version: v0.20.2}
           - name: nvidia-dra-driver-gpu
             overrides:
               nvidiaDriverRoot: /run/nvidia/driver
