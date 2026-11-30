@@ -99,9 +99,11 @@ spec:
   {{- end }}
   # Tuning
   packages:
-    # Install the kernel the nvidia-setup defaults pin (7.0.0-1014-aws on EKS,
-    # the -64k flavor on arm64) unless the node already runs it.
-    # On AKS this package is a designed no-op: the aks defaults omit KERNEL
+    # Install the kernel nvidia-setup's kernel catalog (kernels.conf) selects
+    # for the node's Ubuntu release (7.0.0-1014-aws on EKS Ubuntu 24.04, the
+    # -64k flavor on arm64) unless the node already runs it. The catalog has no
+    # EKS kernel for other Ubuntu releases, so apply fails there.
+    # On AKS this package is a designed no-op: the aks defaults name no kernel
     # (AKS manages its own Ubuntu kernel) and ensure_kernel exits early.
     nvidia-setup-kernel:
       image: ghcr.io/nvidia/nodewright-packages/nvidia-setup
