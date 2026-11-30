@@ -85,12 +85,15 @@ transitions:
               SYS_RESOURCE capability, an emptyDir spool volume and the new
               preStop), so the NodeSet controller replaces worker pods
               according to its updateStrategy. At 1.2.5 with accounting
-              enabled, the slurmdbd pod is also replaced once.
+              enabled, the slurmdbd pod is also replaced, and replaced again
+              when the slinky-slurm chart moves, because that chart's version
+              label reaches the slurmdbd pod too.
           - id: watch-worker-rollout
             description: >-
               Watch the NodeSet rollout until every pod is ready.
     references:
       - https://github.com/SlinkyProject/slurm-operator/blob/v1.2.4/CHANGELOG/CHANGELOG-1.2.md
+      - https://github.com/SlinkyProject/slurm-operator/blob/v1.2.5/CHANGELOG/CHANGELOG-1.2.md
   - from: ">=1.2.4 <1.2.5"
     to: "1.2.5"
     verdict: safe
@@ -107,8 +110,9 @@ transitions:
     summary: >-
       Patch release of fixes. When accounting is enabled, the slurm chart
       fills the Accounting template's metadata with its own labels, which the
-      operator now copies onto the slurmdbd pod, so that pod is replaced once
-      on upgrade. Nothing to change on upgrade.
+      operator now copies onto the slurmdbd pod, so that pod is replaced on
+      upgrade, and again when the slinky-slurm chart moves and its version
+      label changes. Nothing to change on upgrade.
     references:
       - https://github.com/SlinkyProject/slurm-operator/blob/v1.2.5/CHANGELOG/CHANGELOG-1.2.md
       - https://github.com/SlinkyProject/slurm-operator/compare/v1.2.4...v1.2.5
