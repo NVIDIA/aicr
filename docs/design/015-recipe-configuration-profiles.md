@@ -1122,6 +1122,10 @@ honours:
   records the component as not installed, and a bundle-time
   `<component>:install=…` that diverges from it fails closed in both
   directions.
+- A bundle's emitted `recipe.yaml` keeps the gated-off reference with
+  `install: false`, for a single bundle and a split set alike, so a
+  reload checks its absence from the deployment against the selected
+  value. No deployer sees it.
 - `install` must be a bool and cannot be combined with `optional: true`:
   an optional reference does not own presence.
 - Root `enabled` stays rejected in fragments.

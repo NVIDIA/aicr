@@ -423,10 +423,10 @@ func CheckNPDNotDuplicatingProviderNPD(ctx context.Context, componentName string
 const tuningEnabledKey = "tuningEnabled"
 
 // CheckGB300HostKernelGranule warns that the GB300 tuned profile assumes a
-// 64k-granule ARM64 host kernel. Scope it via registry conditions to the leaf
-// that has no nvidia-setup to pin one (service: generic, accelerator: gb300);
-// every other GB300 route runs nvidia-setup-kernel, which installs the pinned
-// 64k kernel itself.
+// 64k-granule ARM64 host kernel. Scope it via registry conditions to the
+// leaves that have no nvidia-setup to pin one (service: generic, mistral or
+// oke, accelerator: gb300); every other GB300 route runs nvidia-setup-kernel,
+// which installs the pinned 64k kernel itself.
 //
 // nvidia-gb300-performance sizes its hugepage pools for that granule
 // (hugepagesz=512M, and no 1G, which a 64k granule cannot register). A

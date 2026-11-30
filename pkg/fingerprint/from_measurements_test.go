@@ -708,6 +708,7 @@ func TestFromMeasurements_Mistral(t *testing.T) {
 		{"mistral", "metal3", "mistralcompute.ai/node-pool", "gpu-pool1", "mistral"},
 		{"raw provider", "metal3://c834d919-ede8-49da-b6a2-19fd754d262d", "mistralcompute.ai/node-pool", "gpu-pool1", "mistral"},
 		{"plain metal3", "metal3", "topology.kubernetes.io/zone", "z1", "metal3"},
+		{"empty label value", "metal3", "mistralcompute.ai/node-pool", "", "metal3"},
 		{"prefix collision", "metal3", "mistralcompute.ai/node-pool-extra", "gpu-pool1", "metal3"},
 		{"wrong provider", "eks", "mistralcompute.ai/node-pool", "gpu-pool1", "eks"},
 	}

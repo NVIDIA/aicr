@@ -66,9 +66,10 @@ type OSDimension struct {
 // criteria matched the cluster on which validate ran.
 type Fingerprint struct {
 	// Service is the Kubernetes service / cloud platform
-	// (eks, gke, aks, oke, kind, lke, bcm, mk8s). Sourced from
+	// (eks, gke, aks, oke, kind, lke, bcm, mk8s, mistral). Sourced from
 	// k8s.node.provider (parsed from spec.providerID); mk8s additionally
-	// requires a Nebius managed node-group label.
+	// requires a Nebius managed node-group label, and mistral a Metal3
+	// provider with a non-empty mistralcompute.ai/node-pool label.
 	Service Dimension `json:"service" yaml:"service"`
 
 	// Accelerator is the recipe-supported GPU SKU used for criteria
