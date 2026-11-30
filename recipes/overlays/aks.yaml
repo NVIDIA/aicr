@@ -111,11 +111,16 @@ spec:
               toolkit: {enabled: false}
               operator: {runtimeClass: nvidia-container-runtime}
               # Device plugin v0.20.2 (gpu-operator v26.7.3) adds a
-              # /var/run/nvidia-container-devices/void CDI mount, which the
-              # AKS host toolkit 1.19.1 rejects with volume-mount device
-              # lists, so no GPU pod starts. Hold v0.20.1 until they are
-              # compatible again; revisit on the next gpu-operator bump
-              # (tracked in #4096).
+              # /var/run/nvidia-container-devices/void CDI mount. The AKS
+              # host toolkit 1.19.1 reads entries there as device requests
+              # only with accept-nvidia-visible-devices-as-volume-mounts =
+              # true, which AICR's toolkit hardening sets (nvidia-setup
+              # aks-any; the stock node image ships false). It then rejects
+              # "void", so no GPU pod starts. Lift the hold once the host
+              # toolkit ignores the void entry, as toolkit v1.20.2 does.
+              # A v0.20.2 test on a stock node without the hardening passes
+              # and is not evidence for lifting it. Revisit on the next
+              # gpu-operator bump (tracked in #4096).
               devicePlugin: {version: v0.20.1}
           - name: nvidia-dra-driver-gpu
             overrides:
@@ -140,8 +145,10 @@ spec:
               operator: {runtimeClass: nvidia}
               # Explicit null: union totality requires every value to own
               # the path azure-managed pins, and null leaves the chart
-              # default in place, so it moves with the chart. The operator's
-              # own toolkit is expected to be unaffected (#4096).
+              # default in place (the v26.7.3 chart default, v0.20.2), so it
+              # moves with the chart. The operator's own toolkit is expected
+              # to be unaffected, because toolkit v1.20.2 ignores the void
+              # entry; this was not run on AKS (#4096).
               devicePlugin: {version: null}
           - name: nvidia-dra-driver-gpu
             overrides:

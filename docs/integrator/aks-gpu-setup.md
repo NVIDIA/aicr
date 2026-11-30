@@ -163,8 +163,8 @@ advertise zero `nvidia.com/gpu`.
 
 | Mode | Nodepool | GPU Operator values |
 |------|----------|---------------------|
-| AKS azure-managed (default) | AKS "Driver only" install profile (`--enable-managed-gpu=false`, the AKS default) | `driver.enabled=false`, `toolkit.enabled=false`, `operator.runtimeClass=nvidia-container-runtime` (recipe defaults) |
-| GPU Operator-managed | `--gpu-driver none` (AKS "None/BYO" install profile) | `driver.enabled=true`, `toolkit.enabled=true`, `operator.runtimeClass=nvidia`, plus `dradriver:nvidiaDriverRoot=/run/nvidia/driver` (all together) |
+| AKS azure-managed (default) | AKS "Driver only" install profile (`--enable-managed-gpu=false`, the AKS default) | `driver.enabled=false`, `toolkit.enabled=false`, `operator.runtimeClass=nvidia-container-runtime`, `devicePlugin.version=v0.20.1` (recipe defaults) |
+| GPU Operator-managed | `--gpu-driver none` (AKS "None/BYO" install profile) | `driver.enabled=true`, `toolkit.enabled=true`, `operator.runtimeClass=nvidia`, `devicePlugin.version=null` (chart default), plus `dradriver:nvidiaDriverRoot=/run/nvidia/driver` (all together) |
 
 AICR's default follows the CSP default: an `az aks nodepool add` without GPU
 driver flags preinstalls the NVIDIA driver and container toolkit from the AKS
@@ -291,11 +291,31 @@ leave driver and container-runtime ownership with AKS. AICR's GPU Operator
 still deploys and owns the rest of the GPU stack: device plugin, DCGM
 exporter, GPU Feature Discovery, and the validator.
 
-Under `azure-managed` the device plugin is held at v0.20.1, below the
-gpu-operator chart's default. Device plugin v0.20.2 adds a CDI mount that the
-AKS node image's container toolkit 1.19.1 rejects, so no GPU pod can start
-([#4096](https://github.com/NVIDIA/aicr/issues/4096)). `operator-managed` runs
-the GPU Operator's own toolkit and keeps the chart default.
+**Device plugin hold under `azure-managed`.** The device plugin is held at
+v0.20.1, below the gpu-operator v26.7.3 chart default, v0.20.2
+([#4096](https://github.com/NVIDIA/aicr/issues/4096)).
+
+- Device plugin v0.20.2 adds a `/var/run/nvidia-container-devices/void` mount
+  to every container's CDI spec.
+- The AKS node image's toolkit 1.19.1 reads entries under that directory as
+  device requests only when `accept-nvidia-visible-devices-as-volume-mounts =
+  true`. The stock node image ships `false`. AICR's toolkit hardening sets it
+  to `true` (see "Device-isolation hardening under the azure-managed profile"
+  below).
+- With the hardening applied, the toolkit rejects `void` as a device ID, so no
+  GPU pod can start.
+
+Lift the hold once the host toolkit ignores the `void` entry, as toolkit
+v1.20.2 does. Testing v0.20.2 on a stock node without the hardening passes,
+and is not evidence for lifting the hold.
+
+Both `gpuStack` values own `gpu-operator:devicePlugin.version`.
+`operator-managed` sets it to null, so the chart default (v0.20.2 with
+v26.7.3) applies. As with the other owned paths:
+
+- a bundle-time `--set` that diverges from the selected value is rejected;
+- a value set by an external overlay is overwritten;
+- an external `gpuStack` value that omits the path fails catalog load.
 
 **Migration from v1.4.0-rc1.** The pin is written into the recipe when it is
 generated. An AKS recipe generated with v1.4.0-rc1 still selects v0.20.2, even
@@ -702,12 +722,13 @@ aicr bundle -r recipe.yaml -o ./bundles \
 ```
 
 The `operator-managed` value sets `driver.enabled=true`, `toolkit.enabled=true`,
-`operator.runtimeClass=nvidia`, and retargets `nvidia-dra-driver-gpu`'s
+`operator.runtimeClass=nvidia`, and `devicePlugin.version=null` (the chart
+default), and retargets `nvidia-dra-driver-gpu`'s
 `nvidiaDriverRoot` from the AKS default (`/`, the host-installed driver
 location) to the GPU Operator driver container's install root
 (`/run/nvidia/driver`) — nothing installs a driver at the host root in this
 mode. A partial configuration is impossible by construction: the profile
-owns all four paths, so per-path `--set` overrides that diverge from the
+owns all five paths, so per-path `--set` overrides that diverge from the
 selected value are rejected at bundle time (identical values are accepted;
 legacy pre-profile recipes without `metadata.selectedProfile` still take
 the old four-flag `--set` tuple).
