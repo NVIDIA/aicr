@@ -72,9 +72,9 @@ AICR cannot say that a recipe works at a given number of nodes.
   that passed together, and the AICR version each was measured on. A
   consumer can tell from the claim alone whether it covers their
   cluster's size and density.
-- Every point names the environment it was measured in and the criteria
-  that environment validates. With AICR's shipped environments file, no
-  reader can mistake a simulated count for a real one.
+- Every count in a claim names the environment it was measured in and
+  what that environment validates. With AICR's shipped environments file,
+  no reader can mistake a simulated count for a real one.
 - AICR builds no environment and knows no simulator. Anyone can define a
   new kind of environment as data.
 - Every run is signed by whoever ran it and is verifiable offline. Each
@@ -94,10 +94,10 @@ AICR cannot say that a recipe works at a given number of nodes.
 - **Changing deployed values.** Sizing stays as ADR-030 defines it.
 - **Building environments.** Real GPU capacity, simulated nodes and the
   tools that make them are provided by whoever runs the check. NVIDIA's
-  are listed under NVIDIA's own runs.
+  are in Appendix A.
 - **Deciding whose runs are admitted, how often runs happen, or how old a
-  point may be.** These are the consumer's choices. NVIDIA's are listed under
-  NVIDIA's own runs.
+  point may be.** These are the consumer's choices. NVIDIA's are in
+  Appendix A.
 
 ## Context
 
@@ -214,6 +214,23 @@ Adopt option D, as described below.
 
 ## Proposal
 
+### Terms
+
+- **Scenario:** a kube-burner config that creates load or restarts a
+  controller. A recipe lists its scenarios under `checks`.
+- **Run:** one `aicr validate --phase scale` against one cluster, signed
+  as one bundle.
+- **Environment:** a definition, declared by the signer, of what kind of
+  nodes the cluster has and which criteria it can validate.
+- **Criterion:** one pass/fail condition of a run, such as API read
+  latency. It is unrelated to a recipe's `criteria`, the service and
+  accelerator a recipe is selected by.
+- **Admitted:** accepted by the claim's trust inputs.
+- **Current:** nothing the run measured has changed in the recipe the
+  binary resolves.
+- **Point:** a passing run's node counts and densities, as a claim lists
+  them.
+
 ### The contract
 
 An overlay opts in with `validation.scale`. It is ordinary recipe data:
@@ -238,10 +255,9 @@ spec:
         - {component: nodewright-operator, kind: Deployment, name: nodewright-manager, unit: pods}
 ```
 
-- **`checks`** are catalog entries of phase `scale`. Each entry's
-  kube-burner config lives under `recipes/validators/scale/<scenario>/`,
-  so a new scenario is a data change. `timeout` works as in the other
-  phases.
+- **`checks`** lists scenarios: catalog entries of phase `scale`, each a
+  kube-burner config under `recipes/validators/scale/<scenario>/`, so a
+  new scenario is a data change. `timeout` works as in the other phases.
 - **`workloads`** lists what the `workload-stability` criteria watch,
   each in its component's namespace. A Deployment is a central
   controller and a DaemonSet a per-node agent. `unit` is one of
@@ -630,6 +646,24 @@ Scale validation: gb300-generic-ubuntu-training, AICR vX.Y
   Not admitted: 2 runs from unlisted signers
 ```
 
+**How a claim is computed.** The steps apply in this order. The sections
+above and the bullets below define them.
+
+1. **Verify** every pointer's bundle. Any that cannot be fetched or
+   verified fails the claim.
+2. **Admit** the runs whose signers the trust inputs accept (see Trust).
+   The others go on the `Not admitted` line.
+3. **Match** each run to the environment block with the same name and
+   criteria list (see Bringing your own). The others go on the
+   `Not matched` line.
+4. **Cap** each run at its signer's `maxEnvironment`, if any.
+5. **Set stale runs aside** (see Current and stale below).
+6. **Judge** each run in its environment and in each lower-fidelity one:
+   it passes, fails, or is ignored there (see Criteria).
+7. **List** each environment's passing points that no other point
+   dominates, each with its `(N failures below)` count. Then print the
+   `Stale`, `Failed` and `Ignored` lines.
+
 - **The inputs are printed.** The `Signers` line names the trust inputs:
   `any valid signature`, the pinning flags, or the allowlist's digest. The
   `Environments` line names the environments file. The same pointers give
@@ -650,9 +684,6 @@ Scale validation: gb300-generic-ubuntu-training, AICR vX.Y
 - **Dominance.** One point dominates another when it is at least as
   large in every number and larger in at least one. Two points with the
   same numbers are one point, shown with the newest run's version.
-- **Computing a block.** For each environment, take the points of the
-  admitted, current runs that pass there, and list those no other point
-  dominates.
 - **Runs combine.** A claim combines runs from any number of
   environments, clusters and days, and higher fidelity counts toward lower
   (see Environments). A 50,000-node `api-only` run and a 2,100-node `real`
@@ -689,63 +720,6 @@ Scale validation: gb300-generic-ubuntu-training, AICR vX.Y
   carry simulated environments only. Which recipes keep a real point is up
   to whoever publishes the claim; this ADR names none.
 
-### NVIDIA's own runs
-
-NVIDIA publishes claims for its recipes as one consumer of the mechanism
-above. These choices are project practice, not rules of the tool, and
-another consumer may make different ones.
-
-- **Environments.** The project builds its own with its own tools: KWOK
-  clusters for `api-only`, Mokka fleets for `gpu-simulated`, and reserved
-  GPU capacity for `real`. Its workflows provision them; `aicr validate`
-  only runs against them.
-- **Signers.** `recipes/scale-evidence/allowlist.yaml` lists the project's
-  workflows, each with its `maxEnvironment`. Workflow names are proposals:
-
-  | Signer | `maxEnvironment` |
-  |---|---|
-  | `scale-api-only.yaml` in NVIDIA/aicr | `api-only` |
-  | `scale-gpu-simulated.yaml` in NVIDIA/aicr | `gpu-simulated` |
-  | `scale-real.yaml` in NVIDIA/aicr | `real` |
-
-  Partners and contributors join it as they join the recipe-test
-  allowlist: a pull request adding an entry, with maintainer review as the
-  trust gate.
-- **Workflow refs.** Each workflow signs from `main` or a release tag,
-  and its allowlist entry's identity pattern pins exactly those refs. The
-  recipe-test first-party patterns accept any branch, which here would let
-  any pushed branch sign as `real`.
-- **Runners and clusters.** Clusters outside GitHub-hosted runners, such
-  as large simulated fleets and reserved GPU hardware, are reached through
-  self-hosted runners registered to NVIDIA/aicr.
-  - The scale workflows run only on `workflow_dispatch`, schedules,
-    `main` and release tags, never on pull requests.
-  - Each reaches its cluster through a reservation in
-    `infra/uat/reservations.yaml`, as the UAT workflows do, never through
-    a cluster address passed in as input.
-  - Their self-hosted runners serve only these workflows.
-- **Pointers.** Each run of these workflows, passing or failing, is
-  committed as an ADR-007 pointer under
-  `recipes/scale-evidence/<recipe>/<source>/` through a bot pull request.
-  The claim NVIDIA publishes is therefore reviewed and kept in git
-  history. The scale tree has its own tree check. It accepts pointers from
-  first-party signers, which the recipe-test tree rejects because
-  first-party recipe-test evidence is ingested directly, while a claim
-  reads only pointers. Its other rules are the recipe-test tree's.
-- **Cadence.**
-  - API-only: every release, on its release candidate, for every recipe
-    with a contract, at each band point the available control plane can
-    hold.
-  - GPU-simulated and real: whenever capacity allows.
-  - Nightly: the 500-node band also runs nightly on KWOK in CI, as an
-    unsigned regression signal.
-- **Releases.** A scale failure does not block a release. It is listed in
-  the published claim and filed as an issue. A regression gate, such as
-  failing a release at a band the previous one passed, can be added later
-  as project practice, with no change to the tool.
-- **The published claim** is
-  `aicr evidence claim <recipe> --pointers recipes/scale-evidence --allowlist recipes/scale-evidence/allowlist.yaml`.
-
 ### Sizing
 
 ADR-030's sizing files extend to the other values #2430 names, under
@@ -771,19 +745,6 @@ merges. No criteria axis is added.
 Scale runs use default sizing (see The scale check), so a claim covers
 default-sized deployments only, and says so. Lower tiers rest on
 ADR-030's readings near their bounds.
-
-### The #2429 requirements
-
-| Requirement | How it is met |
-|---|---|
-| Selecting the contract requires explicit intent | The recipe opts in through data, the run through `--phase scale`, and sized values through a stated count (ADR-030). The contract changes no deployed value |
-| Node count alone never silently specializes a recipe | The check reads node counts only to report them. No count from a snapshot or from `criteria.nodes` selects anything |
-| Identical inputs give byte-stable output | The contract is digest-covered recipe data, bundles do not change, and the claim depends only on its pointers, the binary, the trust flags and the environments file |
-| Each value has one source of truth | Workloads, units and scenarios: the recipe. Load density: the run that reached it. Criterion kinds: AICR. Thresholds and budgets: the bands file. What each environment validates: its definition, embedded in every run that declares it. Sized values: the sizing files. Points: the signed runs. Which runs are admitted: the consumer's trust flags |
-| Overrides compose or fail clearly | `--set*` and `--dynamic` compose as ADR-030 and #3712 define. A claim covers the recipe's own values; a bundle that overrides a listed workload's resources is outside it, and `aicr bundle` warns |
-| Unsupported deployer and `--dynamic` combinations fail before bundle output | The contract renders nothing into a bundle, so it adds no combination. ADR-030's rules stand |
-| Existing queries and bundles are unchanged without opt-in | A recipe without `validation.scale` resolves and bundles byte-identically, and `--phase all` runs what it runs today |
-| Actual size differs from the declared size | Scale runs use default sizing and refuse a bundle sized for a stated count, so no declared size is involved. The claim reports measured counts |
 
 ## Consequences
 
@@ -904,3 +865,73 @@ Each step updates the pages it affects:
   show. Readings from production clusters could, once memory history has
   no scrape gaps ([#3265](https://github.com/NVIDIA/aicr/issues/3265) to
   [#3269](https://github.com/NVIDIA/aicr/issues/3269)).
+
+## Appendix A: NVIDIA's own runs
+
+NVIDIA publishes claims for its recipes as one consumer of the mechanism
+above. These choices are project practice, not rules of the tool, and
+another consumer may make different ones.
+
+- **Environments.** The project builds its own with its own tools: KWOK
+  clusters for `api-only`, Mokka fleets for `gpu-simulated`, and reserved
+  GPU capacity for `real`. Its workflows provision them; `aicr validate`
+  only runs against them.
+- **Signers.** `recipes/scale-evidence/allowlist.yaml` lists the project's
+  workflows, each with its `maxEnvironment`. Workflow names are proposals:
+
+  | Signer | `maxEnvironment` |
+  |---|---|
+  | `scale-api-only.yaml` in NVIDIA/aicr | `api-only` |
+  | `scale-gpu-simulated.yaml` in NVIDIA/aicr | `gpu-simulated` |
+  | `scale-real.yaml` in NVIDIA/aicr | `real` |
+
+  Partners and contributors join it as they join the recipe-test
+  allowlist: a pull request adding an entry, with maintainer review as the
+  trust gate.
+- **Workflow refs.** Each workflow signs from `main` or a release tag,
+  and its allowlist entry's identity pattern pins exactly those refs. The
+  recipe-test first-party patterns accept any branch, which here would let
+  any pushed branch sign as `real`.
+- **Runners and clusters.** Clusters outside GitHub-hosted runners, such
+  as large simulated fleets and reserved GPU hardware, are reached through
+  self-hosted runners registered to NVIDIA/aicr.
+  - The scale workflows run only on `workflow_dispatch`, schedules,
+    `main` and release tags, never on pull requests.
+  - Each reaches its cluster through a reservation in
+    `infra/uat/reservations.yaml`, as the UAT workflows do, never through
+    a cluster address passed in as input.
+  - Their self-hosted runners serve only these workflows.
+- **Pointers.** Each run of these workflows, passing or failing, is
+  committed as an ADR-007 pointer under
+  `recipes/scale-evidence/<recipe>/<source>/` through a bot pull request.
+  The claim NVIDIA publishes is therefore reviewed and kept in git
+  history. The scale tree has its own tree check. It accepts pointers from
+  first-party signers, which the recipe-test tree rejects because
+  first-party recipe-test evidence is ingested directly, while a claim
+  reads only pointers. Its other rules are the recipe-test tree's.
+- **Cadence.**
+  - API-only: every release, on its release candidate, for every recipe
+    with a contract, at each band point the available control plane can
+    hold.
+  - GPU-simulated and real: whenever capacity allows.
+  - Nightly: the 500-node band also runs nightly on KWOK in CI, as an
+    unsigned regression signal.
+- **Releases.** A scale failure does not block a release. It is listed in
+  the published claim and filed as an issue. A regression gate, such as
+  failing a release at a band the previous one passed, can be added later
+  as project practice, with no change to the tool.
+- **The published claim** is
+  `aicr evidence claim <recipe> --pointers recipes/scale-evidence --allowlist recipes/scale-evidence/allowlist.yaml`.
+
+## Appendix B: The #2429 requirements
+
+| Requirement | How it is met |
+|---|---|
+| Selecting the contract requires explicit intent | The recipe opts in through data, the run through `--phase scale`, and sized values through a stated count (ADR-030). The contract changes no deployed value |
+| Node count alone never silently specializes a recipe | The check reads node counts only to report them. No count from a snapshot or from `criteria.nodes` selects anything |
+| Identical inputs give byte-stable output | The contract is digest-covered recipe data, bundles do not change, and the claim depends only on its pointers, the binary, the trust flags and the environments file |
+| Each value has one source of truth | Workloads, units and scenarios: the recipe. Load density: the run that reached it. Criterion kinds: AICR. Thresholds and budgets: the bands file. What each environment validates: its definition, embedded in every run that declares it. Sized values: the sizing files. Points: the signed runs. Which runs are admitted: the consumer's trust flags |
+| Overrides compose or fail clearly | `--set*` and `--dynamic` compose as ADR-030 and #3712 define. A claim covers the recipe's own values; a bundle that overrides a listed workload's resources is outside it, and `aicr bundle` warns |
+| Unsupported deployer and `--dynamic` combinations fail before bundle output | The contract renders nothing into a bundle, so it adds no combination. ADR-030's rules stand |
+| Existing queries and bundles are unchanged without opt-in | A recipe without `validation.scale` resolves and bundles byte-identically, and `--phase all` runs what it runs today |
+| Actual size differs from the declared size | Scale runs use default sizing and refuse a bundle sized for a stated count, so no declared size is involved. The claim reports measured counts |
