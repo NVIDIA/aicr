@@ -17,6 +17,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"strings"
 
 	"aicr.run/pkg/defaults"
 	aicrErrors "aicr.run/pkg/errors"
@@ -25,19 +27,33 @@ import (
 	"aicr.run/validators"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/dynamic"
 )
 
+// creNCCLCheckNames are the CRE-driven NCCL checks. They share one
+// implementation and differ only in the qualification entry each reads.
+var creNCCLCheckNames = []string{checkNameCRENCCLAllReduceBW, checkNameCRENCCLAllReduceBWNET}
+
 func checkCRENCCLAllReduceBW(ctx *validators.Context) error {
-	constraint, found := findPerformanceConstraint(ctx, checkNameCRENCCLAllReduceBW)
+	return checkCRENCCLAllReduce(ctx, checkNameCRENCCLAllReduceBW)
+}
+
+func checkCRENCCLAllReduceBWNET(ctx *validators.Context) error {
+	return checkCRENCCLAllReduce(ctx, checkNameCRENCCLAllReduceBWNET)
+}
+
+func checkCRENCCLAllReduce(ctx *validators.Context, checkName string) error {
+	constraint, found := findPerformanceConstraint(ctx, checkName)
 	if !found {
-		return validators.SkipWithReason(validators.SkipReasonNoConstraint, fmt.Sprintf("no %s constraint in recipe", checkNameCRENCCLAllReduceBW))
+		return validators.SkipWithReason(validators.SkipReasonNoConstraint, fmt.Sprintf("no %s constraint in recipe", checkName))
 	}
-	actual, passed, err := validateCRENcclAllReduceBw(ctx, constraint)
-	return classifyNCCLAllReduceBWResult(checkNameCRENCCLAllReduceBW, constraint, actual, passed, err)
+	actual, passed, err := validateCRENcclAllReduceBw(ctx, checkName, constraint)
+	return classifyNCCLAllReduceBWResult(checkName, constraint, actual, passed, err)
 }
 
 func validateCRENcclAllReduceBw(
 	ctx *validators.Context,
+	checkName string,
 	constraint recipe.Constraint,
 ) (actual string, passed bool, err error) {
 
@@ -49,14 +65,14 @@ func validateCRENcclAllReduceBw(
 	// Before the qualification lookup, so a constraint the check cannot honor
 	// is reported rather than hidden behind a skip on an unqualified
 	// combination. It needs no cluster access, and the docs promise it fails.
-	threshold, err := creThreshold(checkNameCRENCCLAllReduceBW, constraint.Value)
+	threshold, err := creThreshold(checkName, constraint.Value)
 	if err != nil {
 		return "", false, err
 	}
 
-	entry, qualified := lookupCREQualification(checkNameCRENCCLAllReduceBW, service, accelerator)
+	entry, qualified := lookupCREQualification(checkName, service, accelerator)
 	if !qualified {
-		return ncclSkip(fmt.Sprintf("skipped - %s is not qualified on %s × %s", checkNameCRENCCLAllReduceBW, service, accelerator),
+		return ncclSkip(fmt.Sprintf("skipped - %s is not qualified on %s × %s", checkName, service, accelerator),
 			validators.SkipReasonUnsupportedTarget)
 	}
 
@@ -89,7 +105,7 @@ func validateCRENcclAllReduceBw(
 	}
 
 	defer func() {
-		actual, passed, err = creNCCLCleanupResult(actual, passed, err,
+		actual, passed, err = creNCCLCleanupResult(checkName, actual, passed, err,
 			teardownCRECertification(context.Background(), dyn, ctx.Clientset, ctx.Namespace, objName))
 	}()
 
@@ -112,23 +128,94 @@ func validateCRENcclAllReduceBw(
 	if err != nil {
 		return "", false, err
 	}
-	bw, err := listMaxBusBandwidth(ctx.Ctx, dyn, ctx.Namespace, workflowName, run.GetCreationTimestamp())
+	return judgeCRENCCLRun(ctx, dyn, workflowName, run.GetCreationTimestamp(), threshold)
+}
+
+// judgeCRENCCLRun reads a completed run's final measurements, asserts the
+// transport that carried it, and judges its peak bus bandwidth against
+// threshold.
+func judgeCRENCCLRun(
+	ctx *validators.Context,
+	dyn dynamic.Interface,
+	workflowName string,
+	createdAt metav1.Time,
+	threshold float64,
+) (actual string, passed bool, err error) {
+
+	reading, err := readCREBandwidth(ctx.Ctx, dyn, ctx.Namespace, workflowName, createdAt)
 	if err != nil {
 		return "", false, err
 	}
+	emitCREBandwidthExtras(reading.MaxBusGBps, threshold)
 
-	emitCREBandwidthExtras(bw, threshold)
-
-	logs, logErr := creLauncherLogs(ctx, workflowName, run.GetCreationTimestamp())
-	if logErr != nil {
-		return "", false, aicrErrors.Wrap(aicrErrors.ErrCodeInternal, "CRE launcher logs required for transport assertion", logErr)
-	}
-	if err := verifyTransportFromLogs(logs, variantNET); err != nil {
+	logs, logErr := creLauncherLogs(ctx, workflowName, createdAt)
+	evidence, err := verifyCRETransport(logs, logErr, reading.Transports)
+	if err != nil {
 		return "", false, err
 	}
+	fmt.Printf("NCCL transport asserted from %s: %s\n", evidence.Source, strings.Join(evidence.Transports, ", "))
 
-	actual, passed = creNCCLVerdict(bw, threshold)
+	actual, passed = creNCCLVerdict(reading.MaxBusGBps, threshold)
 	return actual, passed, nil
+}
+
+// creTransportEvidence is the transport a run's assertion accepted and the
+// record it was read from.
+type creTransportEvidence struct {
+	Source     string
+	Transports []string
+}
+
+const (
+	creTransportSourceLauncherLog = "launcher log"
+	creTransportSourceMeasurement = "BandwidthMeasurement status.transport"
+)
+
+// verifyCRETransport asserts that a network transport, not Socket, carried the
+// run. The launcher log's "Using network" banner is the authority when it is
+// there. It is printed once at initialization, so kubelet rotating a long
+// launcher log, as the TCPXO teardown output does on GKE, can drop it from the
+// one segment the logs API returns. That only reaches this assertion when
+// rotation keeps the results table: when the table goes too, CRE completes the
+// measurement NoDataCollected and readCREBandwidth fails first (#3590).
+//
+// When the banner is missing, or the log cannot be read, the assertion falls
+// back to status.transport, which CRE records from the same banner only while
+// the nccl-bandwidth LogProfile defines networkTransport; a profile without
+// that pattern leaves nothing recorded, and the run fails as it would without
+// the fallback. Nothing recorded is a failure, and on the fallback a recorded
+// Socket is always a failure.
+func verifyCRETransport(logs string, logErr error, recorded []string) (creTransportEvidence, error) {
+	if logErr == nil {
+		if m := ncclUsingNetRe.FindStringSubmatch(logs); m != nil {
+			if err := verifyTransportFromLogs(logs, variantNET); err != nil {
+				return creTransportEvidence{}, err
+			}
+			return creTransportEvidence{Source: creTransportSourceLauncherLog, Transports: []string{m[1]}}, nil
+		}
+	}
+	if len(recorded) == 0 {
+		if logErr != nil {
+			return creTransportEvidence{}, aicrErrors.Wrap(aicrErrors.ErrCodeInternal,
+				"CRE launcher logs required for transport assertion", logErr)
+		}
+		return creTransportEvidence{}, verifyTransportFromLogs(logs, variantNET)
+	}
+	for _, name := range recorded {
+		if name == "Socket" {
+			return creTransportEvidence{}, aicrErrors.New(aicrErrors.ErrCodeInternal,
+				"NET variant selected but CRE recorded 'Using network Socket' — "+
+					"provider plugin (e.g. AWS Libfabric) did not load")
+		}
+	}
+	if logErr != nil {
+		slog.Warn("CRE launcher log unreadable; transport asserted from BandwidthMeasurement status",
+			"error", logErr, "transport", recorded)
+	} else {
+		slog.Info("CRE launcher log has no network banner; transport asserted from BandwidthMeasurement status",
+			"transport", recorded)
+	}
+	return creTransportEvidence{Source: creTransportSourceMeasurement, Transports: recorded}, nil
 }
 
 // creNCCLVerdict judges bw with the verdict the TrainJob check uses, so one
@@ -155,11 +242,11 @@ func emitCREBandwidthExtras(bw, threshold float64) {
 //
 // Split out of the deferred call so a test can reach the case where both the
 // check and its teardown failed.
-func creNCCLCleanupResult(actual string, passed bool, primary, delErr error) (string, bool, error) {
+func creNCCLCleanupResult(checkName, actual string, passed bool, primary, delErr error) (string, bool, error) {
 	if delErr == nil {
 		return actual, passed, primary
 	}
-	return "", false, creCleanupFailure(checkNameCRENCCLAllReduceBW, primary, delErr)
+	return "", false, creCleanupFailure(checkName, primary, delErr)
 }
 
 func creLauncherLogs(ctx *validators.Context, workflowName string, createdAt metav1.Time) (string, error) {

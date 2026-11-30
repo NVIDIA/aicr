@@ -62,10 +62,7 @@ type BuildOptions struct {
 	AICRVersion             string
 	AICRCommit              string
 	ValidatorCatalogVersion string
-
-	// Digest fields stay blank: the catalog tracks refs by tag and
-	// resolving to digest would require a registry round-trip per image.
-	ValidatorImages []ValidatorImage
+	ValidatorImages         []ValidatorImage
 
 	// Redaction records the minimal-bundle redaction policy in the
 	// predicate. nil for full bundles.
@@ -216,6 +213,7 @@ func Build(ctx context.Context, opts BuildOptions) (*Bundle, error) {
 			Passed:     pr.Report.Results.Summary.Passed,
 			Failed:     pr.Report.Results.Summary.Failed,
 			Skipped:    pr.Report.Results.Summary.Skipped,
+			Other:      pr.Report.Results.Summary.Other,
 			CTRFDigest: HashBytesSHA256(body),
 		}
 	}

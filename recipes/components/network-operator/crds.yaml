@@ -26,18 +26,9 @@
 # component's manifests. TestHealthCheckCRDAssertionsAnchored enforces this.
 charts:
   - chart: network-operator
-    crds:
-      - cidrpools.nv-ipam.nvidia.com
-      - hostdevicenetworks.mellanox.com
-      - ipoibnetworks.mellanox.com
-      - ippools.nv-ipam.nvidia.com
-      - macvlannetworks.mellanox.com
-      - network-attachment-definitions.k8s.cni.cncf.io
-      - nicclusterpolicies.mellanox.com
-      - nicnodepolicies.mellanox.com
-    image: nvcr.io/nvidia/cloud-native/network-operator:v26.7.0
+    image: nvcr.io/nvidia/cloud-native/network-operator:v26.10.0
     repository: https://helm.ngc.nvidia.com/nvidia
-    sourceVersion: 26.7.0
+    sourceVersion: 26.10.0
     variants:
       - crds:
           - cidrpools.nv-ipam.nvidia.com
@@ -61,6 +52,21 @@ charts:
           - sriovresourcepolicies.sriovnetwork.k8snetworkplumbingwg.io
         recipes:
           - gb200-nvke-ubuntu-training-kubeflow
+          - vr200-nvke-ubuntu-training-kubeflow
+  - chart: network-operator
+    crds:
+      - cidrpools.nv-ipam.nvidia.com
+      - hostdevicenetworks.mellanox.com
+      - ipoibnetworks.mellanox.com
+      - ippools.nv-ipam.nvidia.com
+      - macvlannetworks.mellanox.com
+      - network-attachment-definitions.k8s.cni.cncf.io
+      - nicclusterpolicies.mellanox.com
+      - nicnodepolicies.mellanox.com
+    image: nvcr.io/nvidia/cloud-native/network-operator:v26.7.1
+    repository: https://helm.ngc.nvidia.com/nvidia
+    sourceVersion: 26.7.1
+    variants:
       - crds:
           - cidrpools.nv-ipam.nvidia.com
           - hostdevicenetworks.mellanox.com
@@ -74,33 +80,6 @@ charts:
           - nodemaintenances.maintenance.nvidia.com
         recipes:
           - gb300-generic-ubuntu-training
-  - chart: network-operator
-    image: nvcr.io/nvidia/cloud-native/network-operator:v26.7.1
-    repository: https://helm.ngc.nvidia.com/nvidia
-    sourceVersion: 26.7.1
-    variants:
-      - crds:
-          - cidrpools.nv-ipam.nvidia.com
-          - deviceattributes.sriovnetwork.k8snetworkplumbingwg.io
-          - hostdevicenetworks.mellanox.com
-          - ipoibnetworks.mellanox.com
-          - ippools.nv-ipam.nvidia.com
-          - macvlannetworks.mellanox.com
-          - maintenanceoperatorconfigs.maintenance.nvidia.com
-          - network-attachment-definitions.k8s.cni.cncf.io
-          - nicclusterpolicies.mellanox.com
-          - nicnodepolicies.mellanox.com
-          - nodemaintenances.maintenance.nvidia.com
-          - ovsnetworks.sriovnetwork.openshift.io
-          - sriovibnetworks.sriovnetwork.openshift.io
-          - sriovnetworknodepolicies.sriovnetwork.openshift.io
-          - sriovnetworknodestates.sriovnetwork.openshift.io
-          - sriovnetworkpoolconfigs.sriovnetwork.openshift.io
-          - sriovnetworks.sriovnetwork.openshift.io
-          - sriovoperatorconfigs.sriovnetwork.openshift.io
-          - sriovresourcepolicies.sriovnetwork.k8snetworkplumbingwg.io
-        recipes:
-          - vr200-nvke-ubuntu-training-kubeflow
   - chart: network-operator
     image: cr.eu-north1.nebius.cloud/marketplace/nebius/nvidia-network-operator/image/network-operator:v25.1.0
     repository: oci://cr.eu-north1.nebius.cloud/marketplace/nebius/nvidia-network-operator/chart

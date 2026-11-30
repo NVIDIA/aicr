@@ -36,6 +36,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	v1alpha1 "aicr.run/api/operator/v1alpha1"
 	"aicr.run/pkg/operator/aicrjob"
@@ -44,6 +45,7 @@ import (
 	"aicr.run/pkg/operator/engine/argocd"
 	operrors "aicr.run/pkg/operator/errors"
 	"aicr.run/pkg/operator/evidence"
+	"aicr.run/pkg/operator/lifecycle"
 	"aicr.run/pkg/operator/plan"
 	"aicr.run/pkg/operator/registry"
 )
@@ -88,6 +90,9 @@ const (
 	// change an Application's automated sync for spec.suspendEngine, so the
 	// engine is not suspended or resumed as declared.
 	ReasonEngineSuspensionRefused = "EngineSuspensionRefused"
+	// ReasonStepUnknown: a rollout step names a release its target plan
+	// does not have.
+	ReasonStepUnknown = "StepUnknown"
 )
 
 // resyncInterval re-observes a steady runtime: it covers what no watch
@@ -143,6 +148,9 @@ type Engine interface {
 	Suspend(ctx context.Context, runtimeUID string, suspended bool) ([]string, error)
 	Orphan(ctx context.Context, runtimeUID string) ([]string, error)
 	Foreign(ctx context.Context, runtimeUID string) (map[string][]string, error)
+	// Unowned returns those of names that are engine objects without this
+	// runtime's ownership.
+	Unowned(ctx context.Context, runtimeUID string, names []string) ([]string, error)
 	Adopt(ctx context.Context, fromUID, toUID, name, uid string) error
 }
 
@@ -171,9 +179,17 @@ type RolloutReconciler struct {
 	// Operator reports the operator's own image and the digest it runs as,
 	// for the evidence; nil records none.
 	Operator func(context.Context) (evidence.Image, error)
+	// Liveness tracks each reconcile and serves the rollout-reconcile health
+	// check; nil does neither.
+	Liveness *Liveness
 
 	// steps holds the step Events of transitions not yet stored.
 	steps pendingEvents
+	// plans holds the content each plan references, for retention.
+	plans planRefs
+	// wrap, when set, wraps the reconciler SetupWithManager registers, so a
+	// test can see each request a watch enqueues.
+	wrap func(reconcile.Reconciler) reconcile.Reconciler
 }
 
 // pendingEvents are step Events held until the status that records their
@@ -208,8 +224,14 @@ type runtimeView struct {
 	availableMessage          string
 	reconciling               bool
 	reconcilingReason         string
+	reconcilingMessage        string
 	stalled                   bool
 	stalledReason, stalledMsg string
+	// awaitingApprovalSince is when the rollout in progress started waiting
+	// for its approval; zero while none waits. approvalUnknown is set when
+	// the rollouts could not be read to tell.
+	awaitingApprovalSince time.Time
+	approvalUnknown       bool
 	// suspensionRefused names the Applications whose automated sync the API
 	// server refused for good to set as spec.suspendEngine declares.
 	suspensionRefused           string
@@ -235,6 +257,9 @@ func (r *RolloutReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	if err := r.Reader.Get(ctx, req.NamespacedName, rt); err != nil {
 		if apierrors.IsNotFound(err) {
 			// The runtime is gone: its unfinished rollouts are orphaned.
+			if req.Name == v1alpha1.SingletonName {
+				runtimeState.clear()
+			}
 			return ctrl.Result{}, r.orphan(ctx, req.Name, "")
 		}
 		return ctrl.Result{}, operrors.WrapCtxErr(err, operrors.ErrCodeUnavailable, "read ClusterRuntime "+req.Name)
@@ -387,6 +412,21 @@ func (r *RolloutReconciler) reconcile(ctx context.Context, rt *v1alpha1.ClusterR
 	return v, nil
 }
 
+// pendingApproval reports the approval wait of the rollout in progress,
+// removals included, while the engine is unavailable, which stops the
+// reconcile before advance does.
+func (r *RolloutReconciler) pendingApproval(ctx context.Context, rt *v1alpha1.ClusterRuntime, v *runtimeView) {
+	rollouts, err := r.rollouts(ctx, rt)
+	if err != nil {
+		v.approvalUnknown = true
+		log.FromContext(ctx).Info("approval wait not observed", "error", err.Error())
+		return
+	}
+	if _, current, _ := classify(rollouts); current != nil && r.approval(current, r.Now()) == v1alpha1.ApprovalPending {
+		v.awaitingApprovalSince = current.CreationTimestamp.Time
+	}
+}
+
 // unreadableRollouts stops the runtime when any of its rollouts, of any
 // runtime UID, has a schema this operator does not read, as after a
 // downgrade past a newer operator: it reports Stalled with
@@ -446,6 +486,7 @@ func (r *RolloutReconciler) prepare(ctx context.Context, rt *v1alpha1.ClusterRun
 		v.stalled, v.stalledReason, v.stalledMsg = true, v.engineReason, v.engineMessage
 		v.readyReason, v.readyMessage = v.engineReason, v.engineMessage
 		keepObserved(rt, v)
+		r.pendingApproval(ctx, rt, v)
 		return false, nil
 	}
 	if err = r.orphan(ctx, rt.Name, string(rt.UID)); err != nil {
@@ -618,7 +659,7 @@ func (r *RolloutReconciler) judge(ctx context.Context, rt *v1alpha1.ClusterRunti
 	var assessment *v1alpha1.DigestedConfigMapRef
 	if assessed(base.from, p) {
 		var wait time.Duration
-		if report, assessment, wait, err = r.assess(ctx, rt, base.from, p); err != nil {
+		if report, assessment, wait, err = r.assess(ctx, rt, base.from, p, v); err != nil {
 			if isTerminal(err) {
 				v.stalled, v.stalledReason, v.stalledMsg = true, reasonOf(err), errorMessage(err)
 				return nil, false, nil, nil
@@ -681,14 +722,16 @@ func (r *RolloutReconciler) create(ctx context.Context, rt *v1alpha1.ClusterRunt
 	if err != nil {
 		return err
 	}
+	if taken, takenErr := r.namesTaken(ctx, rt, p, inventory, v); takenErr != nil || taken {
+		return takenErr
+	}
 	var from *plan.Document
 	if active != "" {
 		if from, err = readPlan(ctx, r.Reader, r.Config.OperatorNamespace, active); err != nil {
 			if !operrors.IsPermanent(err) {
 				return err
 			}
-			// Without the active plan nothing is verified and removals
-			// follow the inventory.
+			// Without the active plan nothing is verified.
 			from = nil
 		}
 	}
@@ -756,11 +799,41 @@ func (r *RolloutReconciler) create(ctx context.Context, rt *v1alpha1.ClusterRunt
 	return nil
 }
 
+// namesTaken stalls the runtime when an engine object it does not own has
+// the name of a release p would install: the rollout would fail at that
+// release's step, after its approval and the steps before it. It reports
+// whether it stalled. An object that takes a name later still fails the step.
+func (r *RolloutReconciler) namesTaken(ctx context.Context, rt *v1alpha1.ClusterRuntime, p *plan.Document,
+	inventory []argocd.InventoryItem, v *runtimeView) (bool, error) {
+
+	owned := make(map[string]bool, len(inventory))
+	for _, i := range inventory {
+		owned[i.Name] = true
+	}
+	var names []string
+	for i := range p.Releases {
+		if id := p.Releases[i].ID; !owned[id] {
+			names = append(names, id)
+		}
+	}
+	if len(names) == 0 {
+		return false, nil
+	}
+	taken, err := r.Engine.Unowned(ctx, string(rt.UID), names)
+	if err != nil || len(taken) == 0 {
+		return false, err
+	}
+	v.stalled, v.stalledReason = true, argocd.ReasonForeignObject
+	v.stalledMsg = fmt.Sprintf("engine objects not owned by this runtime have the names of releases in plan %s: %s; remove or rename them",
+		p.DesiredStateDigest, strings.Join(taken, ", "))
+	return true, nil
+}
+
 // steps orders a transition: in the target plan's order, installs
 // for releases the inventory lacks and upgrades for the others, where a
 // readiness release that is unchanged while its parent changes is a Verify
 // that re-runs its gate; then removals of releases the target plan lacks,
-// in reverse order of the active plan, each bound to the object's UID.
+// in removalOrder, each bound to the object's UID.
 func steps(p, from *plan.Document, inventory []argocd.InventoryItem) []v1alpha1.RolloutStep {
 	live := map[string]bool{}
 	for _, i := range inventory {
@@ -786,30 +859,63 @@ func steps(p, from *plan.Document, inventory []argocd.InventoryItem) []v1alpha1.
 		}
 		out = append(out, step)
 	}
-	var removed []argocd.InventoryItem
-	for _, i := range inventory {
+	for _, i := range removalOrder(from, inventory) {
 		if release(p, i.ReleaseID) == nil {
-			removed = append(removed, i)
+			out = append(out, v1alpha1.RolloutStep{Release: i.ReleaseID, Operation: v1alpha1.OperationRemove,
+				Assessment: v1alpha1.AssessmentNotApplicable, UID: i.UID})
 		}
 	}
-	// Reverse active-plan order; releases the active plan lacks go first,
-	// in reverse inventory order.
-	position := func(id string) int {
-		if from != nil {
-			for k := range from.Releases {
-				if from.Releases[k].ID == id {
-					return k
-				}
+	return out
+}
+
+// removalOrder is the order the inventory's objects would be removed in:
+// each before every object its Application follows, directly or through
+// others. It is the reverse of an install order that takes the active
+// plan's releases in its order, then the rest in inventory order, and
+// places each object after those it follows. It never fails: a followed
+// release the inventory lacks orders nothing, and a cycle is cut where it
+// closes.
+func removalOrder(from *plan.Document, inventory []argocd.InventoryItem) []argocd.InventoryItem {
+	position := map[string]int{}
+	if from != nil {
+		for k := range from.Releases {
+			position[from.Releases[k].ID] = k
+		}
+	}
+	order := make([]int, len(inventory))
+	byRelease := make(map[string][]int, len(inventory))
+	for k := range inventory {
+		order[k] = k
+		byRelease[inventory[k].ReleaseID] = append(byRelease[inventory[k].ReleaseID], k)
+	}
+	sort.SliceStable(order, func(i, j int) bool {
+		a, listedA := position[inventory[order[i]].ReleaseID]
+		b, listedB := position[inventory[order[j]].ReleaseID]
+		if listedA && listedB {
+			return a < b
+		}
+		return listedA && !listedB
+	})
+	out := make([]argocd.InventoryItem, 0, len(inventory))
+	placed, visiting := make([]bool, len(inventory)), make([]bool, len(inventory))
+	var place func(k int)
+	place = func(k int) {
+		if placed[k] || visiting[k] {
+			return
+		}
+		visiting[k] = true
+		for _, id := range inventory[k].Follows {
+			for _, dep := range byRelease[id] {
+				place(dep)
 			}
 		}
-		return len(inventory)
+		visiting[k], placed[k] = false, true
+		out = append(out, inventory[k])
 	}
-	slices.Reverse(removed)
-	sort.SliceStable(removed, func(i, j int) bool { return position(removed[i].ReleaseID) > position(removed[j].ReleaseID) })
-	for _, i := range removed {
-		out = append(out, v1alpha1.RolloutStep{Release: i.ReleaseID, Operation: v1alpha1.OperationRemove,
-			Assessment: v1alpha1.AssessmentNotApplicable, UID: i.UID})
+	for _, k := range order {
+		place(k)
 	}
+	slices.Reverse(out)
 	return out
 }
 
@@ -853,6 +959,9 @@ func (r *RolloutReconciler) advance(ctx context.Context, rt *v1alpha1.ClusterRun
 	if approval == v1alpha1.ApprovalPending {
 		ro.Status.Approval, ro.Status.Phase = approval, v1alpha1.PhaseAwaitingApproval
 		v.stalled, v.stalledReason, v.stalledMsg = true, ReasonAwaitingApproval, "rollout "+ro.Name+" needs approval"
+		// The approval is set once and never required later, so the
+		// rollout has waited since it was created.
+		v.awaitingApprovalSince = ro.CreationTimestamp.Time
 		return r.saveStatus(ctx, ro, "")
 	}
 	ro.Status.Approval = approval
@@ -940,7 +1049,7 @@ func (r *RolloutReconciler) step(ctx context.Context, p *plan.Document, ro *v1al
 	rel := release(p, step.Release)
 	if rel == nil {
 		ro.Status.Phase = v1alpha1.PhaseStalled
-		v.stalled, v.stalledReason, v.stalledMsg = true, "StepUnknown", "step "+step.Release+" is not in the target plan"
+		v.stalled, v.stalledReason, v.stalledMsg = true, ReasonStepUnknown, "step "+step.Release+" is not in the target plan"
 		return false, r.saveStatus(ctx, ro, v.stalledMsg)
 	}
 	values, err := r.values(ctx, rel)
@@ -1000,16 +1109,20 @@ func (r *RolloutReconciler) step(ctx context.Context, p *plan.Document, ro *v1al
 	if err == nil {
 		err = r.prompt(ctx, p, rel, values, verify, obs.Reason)
 	}
-	if err == nil && !verify && (obs.State == argocd.StateMissing || obs.Reason == argocd.ReasonSpecNotWritten) {
+	if err == nil && (obs.State == argocd.StateMissing || obs.Reason == argocd.ReasonSpecNotWritten) &&
+		now.Sub(timeoutFrom(cur)) <= ro.Spec.ActionTimeout.Duration {
 		// The step was recorded, then the operator stopped before its write
 		// landed: make it now, unless the approval ended since,
-		// which no landed mutation outlives.
+		// which no landed mutation outlives. A step that syncs writes its
+		// spec and its sync together, but the engine writes neither while
+		// an earlier sync of the release is pending or running, so the
+		// write is asked for again only within the action timeout.
 		if stop != nil {
 			return false, r.finish(ctx, ro, stop.phase, stop.message)
 		}
 		if err = r.mutate(ctx, p, rel, step, values); err == nil {
 			v.requeue = pollInterval
-			return false, r.saveStatus(ctx, ro, "release "+step.Release+": written again after an interrupted step")
+			return false, r.saveStatus(ctx, ro, "release "+step.Release+": its write did not land; asked for it again")
 		}
 	}
 	if err != nil {
@@ -1109,10 +1222,27 @@ func (r *RolloutReconciler) awaitAcknowledgement(ctx context.Context, ro *v1alph
 	if stop != nil {
 		return r.finish(ctx, ro, stop.phase, stop.message)
 	}
-	message := "release " + step.Release + " is applied; acknowledge its post-apply steps: " + strings.Join(step.PostApplySteps, ", ")
+	message := "release " + step.Release + " is applied; " + r.heldSteps(ctx, ro, step) + ": " + strings.Join(step.PostApplySteps, ", ")
 	ro.Status.Phase = v1alpha1.PhaseAwaitingAcknowledgement
 	v.stalled, v.stalledReason, v.stalledMsg = true, ReasonAwaitingAcknowledgement, "rollout "+ro.Name+": "+message
 	return r.saveStatus(ctx, ro, message)
+}
+
+// heldSteps says what the approver acknowledges for step: its record's steps
+// after the apply, or all of them when the record names no apply step. When
+// it cannot tell, as for a plan or report it cannot read or steps carried
+// from an earlier rollout, the wording is true either way.
+func (r *RolloutReconciler) heldSteps(ctx context.Context, ro *v1alpha1.RuntimeRollout, step v1alpha1.RolloutStep) string {
+	every, err := lifecycle.HoldsEveryStep(ctx, r.Reader, r.Config.OperatorNamespace, ro, step)
+	switch {
+	case err != nil:
+		log.FromContext(ctx).Info("cannot tell whether a record names an apply step", "release", step.Release, "error", err.Error())
+		return "acknowledge the steps its record holds"
+	case every:
+		return "its record names no apply step, so acknowledge all of its steps"
+	default:
+		return "acknowledge its post-apply steps"
+	}
 }
 
 // timeoutFrom is when the step's action timeout started: the step's start,
@@ -1857,9 +1987,14 @@ func (r *RolloutReconciler) applyStatus(ctx context.Context, rt *v1alpha1.Cluste
 			readyReason = v.stalledReason
 		}
 	}
-	reconcilingReason := v.reconcilingReason
+	reconcilingReason, reconcilingMessage := v.reconcilingReason, ""
 	if reconcilingReason == "" {
 		reconcilingReason = ReasonRolledOut
+	}
+	// The message belongs to the work the reason names; a terminal failure
+	// of that work is reported on Stalled instead.
+	if v.reconciling {
+		reconcilingMessage = v.reconcilingMessage
 	}
 	stalledReason := v.stalledReason
 	if stalledReason == "" {
@@ -1868,7 +2003,7 @@ func (r *RolloutReconciler) applyStatus(ctx context.Context, rt *v1alpha1.Cluste
 	conditions := []any{
 		condition(rt, v1alpha1.ConditionReady, boolStatus(v.ready), readyReason, v.readyMessage),
 		condition(rt, v1alpha1.ConditionAvailable, boolStatus(v.available), availableReason, availableMessage),
-		condition(rt, v1alpha1.ConditionReconciling, boolStatus(v.reconciling), reconcilingReason, ""),
+		condition(rt, v1alpha1.ConditionReconciling, boolStatus(v.reconciling), reconcilingReason, reconcilingMessage),
 		condition(rt, v1alpha1.ConditionStalled, boolStatus(v.stalled), stalledReason, v.stalledMsg),
 		condition(rt, v1alpha1.ConditionEngineAvailable, boolStatus(v.engineOK), v.engineReason, v.engineMessage),
 	}
@@ -1883,6 +2018,7 @@ func (r *RolloutReconciler) applyStatus(ctx context.Context, rt *v1alpha1.Cluste
 	if err := applyRuntimeStatus(ctx, r.Client, rt, status, RolloutFieldManager); err != nil {
 		return err
 	}
+	runtimeState.record(rt, v, r.Now())
 	if v.stalled && r.Events != nil && (before == nil || before.Status != metav1.ConditionTrue || before.Reason != stalledReason) {
 		// Each stall, and each new cause, is a durable record.
 		emit(r.Events, rt, corev1.EventTypeWarning, EventStalled, "Stall", "%s: %s", stalledReason, v.stalledMsg)

@@ -3,7 +3,9 @@
 AICR has **four** distinct validation surfaces. Picking the wrong one
 is the single most common source of wasted PRs. Read the table first,
 then jump to the matching section. The rest of this page is the
-contributor view for all four.
+contributor view for all four. For where validation fits among the other
+parts of an integration, see
+[Authoring an integration](../integrator/recipe-development.md#authoring-an-integration).
 
 | Surface | When it runs | Where it lives | Mechanism |
 |---------|-------------|----------------|-----------|
@@ -91,12 +93,13 @@ which does not establish a MUST (`StatusObserved`) unless
 `spec.validate.evidence.cncf.documented` attests it. A check the aggregation
 knows to be observation-only (`v1.IsObservationOnlyCheck`, today
 `cluster-autoscaling`) is observed too when its `passed` result carries no
-marker, whatever its `resultSchema` stamp says: no stamp means the image
-predates the marker, the known version means the marker line was dropped, an
-unknown version means this reader cannot interpret its markers; none of them
-is a demonstration, and `CheckResult.Reason` records which. `Aggregate.Passed` is
-scoped by level: every applicable MUST established (passed, or observed and
-documented), SHOULDs excluded; `NOT APPLICABLE` comes only from
+marker, whatever its `resultSchema` stamp says. No stamp means the image
+predates the marker or the kubelet rotated the log past the stamp. A known
+version means the marker line was dropped, and an unknown version means this
+reader cannot interpret its markers. None of them is a demonstration, and
+`CheckResult.Reason` records which. `Aggregate.Passed` is scoped by level. It
+requires every applicable MUST to be established (passed, or observed and
+documented) and excludes SHOULDs. `NOT APPLICABLE` comes only from
 `spec.validate.evidence.cncf.notApplicable` and only for the conditional
 MUSTs in `conditionalMusts` (`ValidateNotApplicable`). The requirement set it
 aggregates is the upstream checklist for the selected version
@@ -365,7 +368,22 @@ Service's in-cluster name for a `service-endpoints` data plane, the first
 declared `gateway-address` profile the probe connects to that status address
 from inside the cluster, so the address's `loadBalancerSourceRanges` and the
 load balancer's hairpin behavior apply to it; no shipped recipe declares that
-profile (agentgateway is `service-endpoints`). In a per-run namespace
+profile (agentgateway is `service-endpoints`).
+
+For a `service-endpoints` data plane the probe pod is scheduled onto a node
+running one of the proxy Service's pods: a required pod affinity on the Service
+selector in the Gateway's namespace, with `kubernetes.io/hostname` topology,
+plus the tolerations of the youngest live proxy pod, added to the context
+tolerations (a tolerate-all set is left as is). With the single proxy replica
+AICR ships, the
+probe's requests to the gateway then stay on that node, so node-group network
+rules such as EKS per-node-group security groups cannot block them. A
+NetworkPolicy still applies. If the probe cannot fit on that node, it fails as
+Unschedulable, and the error names the affinity. A selector-less Service, or
+one with no live pod, leaves the probe's placement unconstrained. A
+`gateway-address` data plane has no proxy pod, so its probe is not constrained.
+
+In a per-run namespace
 (`gateway-traffic-<token>`, the shared ownership token and UID-guarded
 cleanup, labeled `app.kubernetes.io/component=inference-perf` so a listener
 whose `allowedRoutes` selector admits the performance validator's namespaces
@@ -542,15 +560,15 @@ probe image needs a Secret of the same name already in the Project namespace.
 And no namespace delete sweeps up after the check, so it confirms its pods
 and PodGroups are gone and fails, even when both phases passed, if any remain
 that are not already being deleted. A run killed before its cleanup still
-leaves its pods and PodGroups behind,
-where `tools/cleanup` does not look (it sweeps the `gang-scheduling-test-`
-namespace prefix); the negative-phase pods stay `Pending` against the
-Project's quota until deleted. Every pod and PodGroup the check creates
-carries two labels: `aicr.run/gpu-test-run`, set to the run's suffix, which
-scopes each phase's observation and the check's own cleanup to that run, so a
-second validation of the same Project or an earlier run's leftovers cannot
-fail a healthy scheduler; and `gang-scheduling.aicr.nvidia.com/phase`, which
-every run shares. Remove the leftovers of all runs with:
+leaves its pods and PodGroups behind;
+the negative-phase pods stay `Pending` against the Project's quota until
+deleted. Every pod and PodGroup the check creates carries two labels:
+`aicr.run/gpu-test-run`, set to the run's suffix, which scopes each phase's
+observation and the check's own cleanup to that run, so a second validation
+of the same Project or an earlier run's leftovers cannot fail a healthy
+scheduler; and `gang-scheduling.aicr.nvidia.com/phase`, which every run
+shares. `aicr sweep` removes the leftovers of all runs — object-level only;
+the Project namespace is never touched — or do it directly with:
 
 ```shell
 PROJECT_NAMESPACE="runai-team-a"  # replace with your Run:ai Project namespace
@@ -624,6 +642,7 @@ validators.Run(map[string]validators.CheckFunc{
 | `1` | failed | `failed` |
 | `2` | skipped | `skipped` — return `validators.Skip(reason)` |
 | `3` | interrupted by SIGTERM | `other` — written by `validators.Run` whenever SIGTERM arrived before the check returned, whatever it returned (see [Cancellation and cleanup lifecycle](#cancellation-and-cleanup-lifecycle)) |
+| `4` | panicked | `other`. `validators.Run` recovers a panic in the check function and writes `check panicked: <value>`, even when SIGTERM arrived first. At the Job deadline the Job controller deletes the pod, so the result stays `failed` and `check panicked` appears only in its message (see [Cancellation and cleanup lifecycle](#cancellation-and-cleanup-lifecycle)). A panic in a goroutine the check starts is not recovered and exits `2`, which reads as `skipped`. |
 
 Any other exit code also maps to CTRF `other`.
 
@@ -712,32 +731,84 @@ non-blocking), letting a broken or unauthorized cluster clear conformance.
 A check runs inside a pod; the only channels that reach the orchestrator are the
 exit code, `/dev/termination-log`, and the captured stdout (pod logs). To move
 *more* than a pass/fail verdict across that boundary, checks emit **sentinel
-lines** — stdout lines with a reserved prefix that a specific parser recognizes
-and pulls out. Plain (non-prefixed) stdout is unaffected and flows into the CTRF
-`stdout` array as before.
+lines**. These are stdout lines with a reserved prefix that a specific parser
+recognizes and pulls out. Plain (non-prefixed) stdout flows into the CTRF
+`stdout` array through the filter described next. The structured sentinels below
+share the `##AICR-` prefix (`ctrf.ReservedLinePrefix`). `validators.Run` passes
+what the check writes to `os.Stdout` and `os.Stderr` through a filter that
+breaks every occurrence of it, at any offset (`##AICR-` becomes `# #AICR-`), so
+output a check relays from another pod stays in `stdout` and is not parsed. The
+filter writes whole lines only, adding a newline to a partial line when the
+check returns, before a sentinel line, or at
+`defaults.ValidatorOutputLineLimit`, so a line from the other stream cannot
+complete a prefix between two of its writes. A process that exits before the
+check returns, such as on a panic in a goroutine the check started, loses the
+output the filter still holds. The `validators.Emit*` functions and the runner's
+own stamps write past the filter, and so does `slog`, which is safe because its
+text handler quotes any value that contains a newline. Writes that go to file
+descriptors 1 and 2 directly, such as `println`, are not filtered.
 
-Three sentinels exist today, with deliberately different lifecycles:
+For structured CTRF metadata, these markers supersede the log-parsing
+restriction in ADR-002's
+[Result Protocol](https://github.com/NVIDIA/aicr/blob/main/docs/design/002-validatorv2-adr.md#result-protocol).
+
+Five sentinels exist today, with deliberately different lifecycles:
 
 | Prefix | Emitted by | Parsed by | Payload | Kept in CTRF `stdout`? | Survives minimal redaction? |
 |--------|-----------|-----------|---------|------------------------|-----------------------------|
 | `RESULT:` + one space | any check (`fmt.Printf`) | `extractResultSummaries` (`pkg/validator/validator.go`) | free-form human text (throughput, bandwidth, TTFT…) | **yes** — line stays; trailing text is *also* echoed to the live CLI at INFO | **no** — dies with `stdout` under the default policy |
-| `##AICR-EXTRA##` + one space | `validators.EmitExtra` | `parseExtraSentinels` (`pkg/validator/job/result.go`) | one JSON object → `TestResult.Extra` (counts / enum codes) | **no** — stripped as transport, not evidence | **yes** — allowlisted keys are published (see below) |
-| `##AICR-PROVENANCE##` + one space | `validators.EmitRuntimeProvenance` | `parseExtraSentinels` (same pass) | one JSON object → `TestResult.RuntimeProvenance` (template digests + key paths) | **no** — stripped as transport | **yes** — bounded by `redact.boundRuntimeProvenance` (see "NCCL benchmark runtime provenance") |
+| `##AICR-EXTRA##` + one space | `validators.EmitExtra` | `parseSentinels` (`pkg/validator/job/result.go`) | one JSON object, decoded into `TestResult.Extra` (counts and enum codes) | **no**, stripped as transport, not evidence | **yes**, allowlisted keys are published (see below) |
+| `##AICR-PROVENANCE##` + one space | `validators.EmitRuntimeProvenance` | `parseSentinels` (same pass) | one JSON object, decoded into `TestResult.RuntimeProvenance` (template digests and key paths) | **no**, stripped as transport | **yes**, bounded by `redact.boundRuntimeProvenance` (see [NCCL benchmark runtime provenance](#nccl-benchmark-runtime-provenance)) |
+| `##AICR-IMAGE##` + one space | `validators.EmitImage` | `parseSentinels` (same pass) | one `ctrf.PodImage` (image, digest and platform), appended to `TestResult.Images` | **no**, stripped as transport | **yes**, unaliased, up to `defaults.ValidatorMaxImageRecords` valid records |
+| `##AICR-PLATFORM##` + one space | `validators.Run`, `aiperf_entrypoint.py` | `parseSentinels` (same pass), `ctrf.ReportedPlatform` | one JSON string, the image's `os/arch`, set on that image's record | **no**, stripped as transport | **yes**, in that record |
 
-The runner (`validators.Run`) emits one `##AICR-EXTRA##` line before the check
-starts, `resultSchema: "1"` (`ctrf.ResultSchemaVersion`): the result-contract
-version this image speaks. The stamp is written before anything else, so a
-result carries it whenever the stamp write succeeded, a skip, a failure or a
-context-load failure included; a stamp that cannot be written fails the check
-(exit 1, no marker), and a pod whose logs the orchestrator could not read
-carries no markers at all and is reported `other`. A `passed` result read
-from its logs therefore carries the stamp unless the image predates it.
-`pkg/evidence/cncf` reads the stamp to word the reason when a check known to
-be observation-only passed without its marker: no stamp, the image predates
-the marker; the known version, the marker line was dropped; an unknown
-version, this reader cannot interpret its markers. In every one of these
-cases the pass is read as an observation, never a demonstration (see
-[Structured evidence that survives redaction](#structured-evidence-that-survives-redaction)).
+The orchestrator lists the validator container's own image first in
+`TestResult.Images`. Its digest comes from the container status `imageID` when
+that names the spec image's repository. Runtimes report either the index or the
+platform manifest digest, so a digest identifies an image only together with
+its platform. A record has no digest when the runtime reports none for that
+repository or the pod could not be read. The platform comes only from the
+image's `##AICR-PLATFORM##` lines, and is empty when they were not read, are
+missing, or conflict. The inference performance check reports its aiperf-bench
+pod's image the same way, with the platform from the first line of that pod's
+log, which `aiperf_entrypoint.py` prints before it starts aiperf. Later platform
+lines in that log, such as any aiperf relays, are ignored. See
+[Recorded validator digests](evidence-publishing.md#recorded-validator-digests).
+
+The runner (`validators.Run`) sets up its output filter, then writes two stamps
+before the check starts. One is an `##AICR-EXTRA##` line with
+`resultSchema: "2"` (`ctrf.ResultSchemaVersion`), the result-contract version
+this image speaks, and `resultNonce`, the random value the orchestrator gave
+the Job in `AICR_RESULT_NONCE` (`v1.ResultNonceEnv`). The other is an
+`##AICR-PLATFORM##` line with the binary's `GOOS/GOARCH`, which is the image's
+platform because the validator Dockerfiles copy the binary built for it. The
+runner unsets `AICR_RESULT_NONCE` before the check starts. A result carries both
+stamps on a pass, a skip, a failure
+or a context-load failure. If the filter cannot be set up, the check exits 1
+before either stamp. If a write fails, the check exits 1 without the remaining
+stamps. A passed check whose logs the orchestrator could not read carries no
+markers and is reported `other`. A `passed` result read from its logs therefore
+carries the `resultSchema` stamp unless the image predates it or the kubelet
+rotated the log past it. `pkg/evidence/cncf` reads the stamp to word the reason
+when a check known to be observation-only passed without its marker. No stamp
+means the image predates the marker or the kubelet rotated the log past the
+stamp. A known version means the marker line was dropped, and an unknown version
+means this reader cannot interpret its markers. In every one of these cases the
+pass is read as an observation, never a demonstration (see [Structured evidence
+that survives redaction](#structured-evidence-that-survives-redaction)).
+
+Version 2 images neutralize relayed output, so the orchestrator records
+`##AICR-IMAGE##` and `##AICR-PLATFORM##` lines only when the first
+`##AICR-EXTRA##` line that parses carries the Job's `resultNonce` and is
+stamped 2 or later (`ctrf.TrustsReportedImages`). In a validator built on
+`validators.Run`, relayed output cannot supply that line, and processes the
+check starts do not inherit the nonce.
+Otherwise the orchestrator keeps only the validator image and digest it read
+from the pod. That covers an image that predates the nonce, a version 1 image
+whose relayed output follows its stamp, and a log the kubelet rotated past its
+first lines, where a relayed `##AICR-EXTRA##` line might otherwise come first.
+The orchestrator strips `resultNonce` from every `##AICR-EXTRA##` line, so it
+is never published.
 
 All are parsed with `strings.CutPrefix` and the parsers are pure, unit-tested
 functions. They are separate channels on purpose: `RESULT:` surfaces live
@@ -750,6 +821,8 @@ template key paths — under its own bounding rule rather than the `Extra`
 allowlist. Do not route structured outcome data through
 `RESULT:` (it would not survive publication) or human prose through
 `##AICR-EXTRA##` (it would be dropped by the allowlist or leak identifiers).
+`##AICR-IMAGE##` carries image records and `##AICR-PLATFORM##` the platform
+set on one, both bounded by `PodImage.Valid` and a record cap.
 
 ### Structured evidence that survives redaction
 
@@ -784,7 +857,9 @@ code and termination log. Provenance travels the same way as
 `stdout`.
 
 - `Extra` lines merge key-wise, a later value winning per key, so a check can
-  publish its scope before a run and its measurement after.
+  publish its scope before a run and its measurement after. `resultSchema` is
+  the exception. It comes from the first `Extra` line that parses, the
+  runner's own stamp.
 - Provenance is last valid wins.
 - A malformed line is logged and skipped. It never discards an earlier
   payload or changes the verdict.
@@ -812,7 +887,7 @@ fails its key's shape (an IP under `nodesTotal`, `305.44` under
 | signed decimal (`+1.8`, `-12.3`) | `passMargin` (percent above or below `thresholdGbps`) |
 | `true` or `false` | `nodeLocal`, `versionSatisfied`, `observationOnly` |
 | `v` plus one to three numeric parts, optional `-alpha`, `-beta`, or `-rc` suffix (`v25.3.0-rc.1`) | `detectedVersion` |
-| closed set | `skipReason` (below), `runtimeSource` (`delivered-artifact`, `recipe-supplied-runtime`, `cluster-capability`), `transport` (`default`, `net`, `nvls`), `fabric` (`efa`), `configuredPolicy` (every GPU allocation policy), `resolvedMode` (`device-plugin-extended-resource`, `dra-resource-claim`), `resultSchema` (the versions a reader knows, today `1`) |
+| closed set | `skipReason` (below), `runtimeSource` (`delivered-artifact`, `recipe-supplied-runtime`, `cluster-capability`), `transport` (`default`, `net`, `nvls`), `fabric` (`efa`), `configuredPolicy` (every GPU allocation policy), `resolvedMode` (`device-plugin-extended-resource`, `dra-resource-claim`), `resultSchema` (the versions a reader knows, today `1` and `2`) |
 
 Codes are closed sets rather than a shape regex, because a kebab-case regex
 would still pass an identifier like `customer-prod-cluster`. The `skipReason`
@@ -823,7 +898,7 @@ codes are:
 `profile-lacks-variant`, `unsupported-service`, `unrecognized-platform`,
 `no-gpu-backed-nodeset`, `no-verifiable-nodes`, `dra-driver-not-installed`,
 `slurm-managed-gpus`, `simulated-nodes`, `no-metrics-backend`,
-`named-in-skip-checks`
+`superseded-by-cre`, `named-in-skip-checks`
 
 `named-in-skip-checks` is the one code minted by a *caller* (`--skip-check`)
 rather than a check.
@@ -838,7 +913,7 @@ page are the contract.
 | Check | Keys |
 |-------|------|
 | `nccl-all-reduce-bw*` | `runtimeSource`, `transport`, `workerNodes`, `gpusInvolved`, `fabric`, `achievedGbps`, `thresholdGbps`, `tolerancePct`, `passMargin` |
-| `nccl-cre-all-reduce-bw` | `achievedGbps`, `thresholdGbps`, `tolerancePct`, `passMargin` |
+| `nccl-cre-all-reduce-bw*` | `achievedGbps`, `thresholdGbps`, `tolerancePct`, `passMargin` |
 | `gke-gpu-nic-topology` | `nodesValidated`, `nodesTotal` |
 | `expected-resources` | `namespacesActive`, `namespacesExpected`, `draReady`, `draDesired`, `nodewrightComplete`, `nodewrightExpected`, and the RDMA gate's `nodesValidated`, `nodesTotal`, `nodesFailed`, `nodesSkipped` |
 | `inference-perf` | `throughputTokPerSec`, `ttftP99Ms`, `throughputThreshold`, `scaledThreshold`, `ttftThresholdMs`, `gpusBenchmarked`, `gpusPerNode` |
@@ -846,9 +921,10 @@ page are the contract.
 | `dra-support` | `configuredPolicy` |
 | `gpu-operator-version` | `detectedVersion`, `versionSatisfied` |
 | `check-nvidia-smi` | `nodesValidated`, `nodesTotal`, `nodesFailed`, `nodesSkipped` |
+| `secondary-network-attachment` | `nodesValidated`, `nodesTotal`, `nodesFailed`, `nodesSkipped`, counting networks |
 | `cluster-autoscaling`, on every passing path | `observationOnly` |
 | any check, on an in-pod skip | `skipReason` |
-| any check, on every result whose stamp write succeeded (every `passed` and `skipped` result an image that stamps produces) | `resultSchema`, stamped by the runner before the check starts |
+| any check, on every result whose stamp write succeeded, whose logs the orchestrator read, and whose log the kubelet did not rotate past the stamp | `resultSchema`, stamped by the runner before the check starts |
 
 - NCCL publishes `transport`, `workerNodes`, and `gpusInvolved` before the
   benchmark runs, so a failed run still records its scope. `fabric` appears
@@ -861,6 +937,16 @@ page are the contract.
 - `gke-gpu-nic-topology` publishes `nodesValidated` and `nodesTotal` on every
   exit once the node list succeeds, including an empty list and a
   `no-verifiable-nodes` skip. A failed node list publishes neither.
+- `secondary-network-attachment` attaches each secondary network on one node,
+  so its counts are counts of networks, not of nodes: `nodesTotal` is the
+  number of networks the recipe ships, `nodesValidated` the networks whose
+  probe passed, `nodesFailed` the networks that failed (a probe failure, a
+  resource no node advertises, or only NotReady candidates), and
+  `nodesSkipped` the networks skipped as busy or because every candidate is
+  cordoned. It publishes them once every network has an outcome, on a pass, a
+  failure, or a `nodes-busy` or `no-schedulable-gpu-nodes` skip. It publishes
+  none when the recipe ships no network, the nodes are simulated, or the check
+  fails before it has a verdict per network.
 - `draReady` and `draDesired` come from the last observed DRA kubelet-plugin
   DaemonSet, and are absent if none was found. `nodewrightComplete` and
   `nodewrightExpected` are `0`/`0` when every Skyhook CR is suppressed.
@@ -998,6 +1084,7 @@ appended after these):
 | `AICR_VALIDATOR_IMAGE_TAG` | Override the resolved tag when the binary's stamped commit has no published image (e.g. `edge` or `sha-<commit>`). See [Validator image tags](#validator-image-tags). Forwarded to inner workloads (including `aiperf-bench`). |
 | `AICR_NODE_SELECTOR` | Comma-separated `key=value`; read via `ctx.NodeSelector` |
 | `AICR_TOLERATIONS` | Comma-separated `key=value:effect`; read via `ctx.Tolerations` |
+| `AICR_RESULT_NONCE` | Random per-Job value `validators.Run` echoes in its result stamp and unsets before the check runs. A catalog entry cannot set it. A validator not built on `validators.Run` must keep it from the processes it starts, or their relayed output can carry a stamp the orchestrator trusts. See [Stdout sentinels](#stdout-sentinels). |
 
 **Forwarded from the orchestrator's shell.** These variables are read from the
 environment of the process running `aicr validate` and forwarded only to the
@@ -1135,10 +1222,11 @@ SHA="0123456789abcdef0123456789abcdef01234567"  # replace with the full SHA of a
 AICR_VALIDATOR_IMAGE_TAG="sha-${SHA}" aicr validate -r recipe.yaml -s snapshot.yaml --phase performance
 ```
 
-**Not when emitting evidence.** `aicr validate --emit-attestation` refuses a
-mutable validator tag and fails closed, because the attestation records
-validator images by tag alone — so the `:edge` form above is rejected there
-while the `:sha-<commit>` form is accepted. See
+**Not when emitting evidence.** `aicr validate --emit-attestation` fails
+closed on a mutable tag for any image it lists without both a recorded
+digest and platform, such as the image of a check whose pod could not be
+read. So the `:edge` form above
+can be rejected there and the `:sha-<commit>` form is accepted. See
 [Validator image provenance](evidence-publishing.md#validator-image-provenance).
 Drop the override for an evidence run, or pass
 `--allow-mutable-validator-tags` if the evidence is disposable.
@@ -1193,7 +1281,8 @@ type Context struct {
 `ctx.Timeout(d)` returns a child context with a shorter deadline.
 `validators.Run(map)` is the container entry point; it dispatches by
 `os.Args[1]`, maps `Skip` → exit 2, errors → exit 1, nil → exit 0. A check
-interrupted by SIGTERM exits 3 instead, regardless of its result.
+interrupted by SIGTERM exits 3 instead, regardless of its result, and a
+check function that panics exits 4.
 
 **Scheduling overrides.** When creating inner workloads, check
 `ctx.NodeSelector` and `ctx.Tolerations` before applying hardcoded
@@ -1225,8 +1314,9 @@ flush margin intact. Other paths are not guaranteed to complete within grace:
 AIPerf/workload cleanups can consume sequential 30s windows, and CRE's
 `teardownCRECertification` allows 10m. These existing paths may be SIGKILLed
 before cleanup returns or the termination message is written. Their bounds are
-not changed here. SIGKILL, OOM and crashes cannot run defers; an external orphan
-sweeper remains outside this implementation.
+not changed here. SIGKILL, OOM and crashes cannot run defers; the orphaned
+per-run resources those paths leave are reclaimed by `aicr sweep` (see
+[Sweeping orphaned per-run resources](#sweeping-orphaned-per-run-resources-aicr-sweep)).
 
 The Job's `activeDeadlineSeconds` is the catalog timeout plus
 `ValidatorJobDeadlineHeadroom` (3m = `ValidatorStartupGrace` 2m +
@@ -1244,14 +1334,67 @@ arithmetic is pinned in `pkg/defaults/timeouts_test.go` and
 `pkg/validator/catalog/catalog_test.go`; see ADR 002 for the table.
 
 The client facade's `ValidationOperationTimeout` cap (75m) covers a check only
-while its catalog timeout `c` satisfies `c + 6m05s < 75m`, that is
-`c < 68m55s`: the envelope (`c` + 4m05s) plus the 30s result capture and the 90s
-pod termination wait. The embedded catalog's longest check (65m) fits. The 75m is
-a total budget shared with snapshot and setup work and any earlier checks in the
-same run, so `c < 68m55s` is a necessary per-check condition, not a guarantee the
-check fits in the remaining budget. A `--data` catalog override above that
-ceiling, run through the facade without its own deadline, reaches the facade cap
-before the check reports its verdict.
+while its catalog timeout `c` satisfies `c + 9m05s < 75m`, that is
+`c < 65m55s`: the envelope (`c` + 4m05s) plus the 30s result capture, the 90s
+pod termination wait and, when the wait failed, the 3m workload-namespace
+cleanup described below. The embedded catalog's longest check (65m) fits. The
+75m is a total budget shared with snapshot and setup work and any earlier
+checks in the same run, so `c < 65m55s` is a necessary per-check condition, not
+a guarantee the check fits in the remaining budget. A `--data` catalog override
+above that ceiling, run through the facade without its own deadline, can reach
+the facade cap during the workload-namespace cleanup of an abandoned check: the
+check's verdict is already recorded, but the cleanup is cut short and the run
+ends with a deadline error. With `c` of 68m55s or more, the cap can expire
+before the check's verdict is recorded at all.
+
+When the wait for a check's Job fails without cancellation (a timeout, or an
+API connection lost mid-run), the orchestrator records what it can read of the
+check: `other` with the wait cause, unless the validator container had already
+terminated, in which case the check keeps the verdict of that exit code. It then
+deletes the Job and waits for the pod to terminate. The check's pod dies with
+the Job, so a check that runs its workload in a namespace of its own never gets
+to delete it, and the orchestrator does, within
+`ValidatorWorkloadNamespaceCleanupTimeout` (3m). It deletes a namespace only
+when all of these hold:
+
+- it carries `aicr.run/run-id=<run-id>`;
+- it carries the ownership labels `inference-perf` and the
+  `nccl-all-reduce-bw*` checks stamp on the namespace they create
+  (`app.kubernetes.io/managed-by=aicr-validator` and
+  `app.kubernetes.io/component` of `inference-perf` or `nccl-perf`);
+- its name is one those checks derive for the run
+  (`aicr-inference-perf-<h>` or `aicr-nccl-perf-<variant>-<h>`, where `<h>`
+  is the first 4 bytes of the run ID's SHA-256 in hex; see
+  `pkg/validator/v1.IsRunWorkloadNamespace`).
+
+A namespace that carries the labels but not such a name is left in place and
+named in the check's message. Each delete is pinned to the listed UID, and
+transient API failures are retried within the 3m. The step does not run with
+`--no-cleanup` or on the interrupted (canceled) paths; the namespaces then stay,
+and the check's message says nothing about them. When
+`AICR_INFERENCE_PERF_NO_CLEANUP` keeps the `inference-perf` workload for
+inspection, its namespace is created without the run-ID label, so no abandoned
+check in the same run deletes it.
+
+The outcome is appended to the check's CTRF message, whatever its status, and
+never changes the status. A refused List, Delete or Watch appends
+`workload namespace cleanup failed: <cause>`, naming the namespaces still
+present when they could be listed. Deletions that were accepted but outlast
+the 3m append
+`workload namespace deletion requested but still terminating after 3m0s: <names>`;
+the apiserver finishes them on its own.
+
+The identity running `aicr validate` needs `list`, `watch` and `delete` on
+namespaces for this step. Two supported setups do not grant them: the AICR
+Operator's validation launcher (the `aicr-validation` ServiceAccount) and a
+caller holding only the Role documented for `--validator-service-account-name`.
+In both, the List is refused first with `Forbidden`, so nothing is deleted and
+no namespace can be named: the namespaces stay until someone deletes them, and
+the abandoned check's message ends with
+`workload namespace cleanup failed: <cause>`. When even the pod lookup fails
+after a failed wait, the message says
+`validator pod could not be read: <cause>` rather than claiming the pod never
+reached running state.
 
 On operator cancellation, the orchestrator uses one fresh 30s deadline for the
 in-flight Job's result capture, deletion and partial CTRF persistence, in that
@@ -1310,6 +1453,76 @@ in evidence handling. Neither interruption path renders,
 signs or pushes evidence. A second SIGINT/SIGTERM force-terminates the CLI and
 may cut cleanup or blocked output short. `--no-cleanup` still leaves resources
 for inspection.
+
+#### Sweeping orphaned per-run resources (`aicr sweep`)
+
+The cooperative paths above cannot run on SIGKILL, OOM or node loss, and
+`--no-cleanup` skips them deliberately. The orphans those paths leave are
+reclaimed by `aicr sweep`, the label-based sweeper in `pkg/validator/sweep`
+(CLI reference: [`aicr sweep`](../user/cli-reference.md#aicr-sweep)). It
+selects, per family, by label AND shape: the `aicr.run/gpu-test-run` test
+namespaces (name must reconstruct from the label value's hex token), the
+gang-scheduling pods and PodGroups in Run:ai Project namespaces (objects only;
+the Project namespace is never touched), and the validation namespace's
+run-scoped RBAC and ConfigMaps, including the per-run cluster-admin
+ClusterRoleBinding. For the run-scoped families the shape half is the exact
+name the producer writes for the label's run ID: the data ConfigMaps
+(`defaults.SnapshotConfigMapPrefix` / `defaults.ValidationConfigMapPrefix` +
+run ID) and the three per-phase CTRF reports (`ctrf.ConfigMapName`), the
+snapshot agent's namespaced objects (the bare run ID or a name ending in
+`-<run-id>` — its prefix is caller-configurable), and its ClusterRole and
+ClusterRoleBinding (exactly `defaults.AgentClusterRoleName` + `-` + run ID).
+A candidate must be older than the age floor
+(`defaults.ValidationSweepMinAge`, 2h — above `ValidationOperationTimeout` and
+every embedded catalog wait envelope, pinned in `pkg/defaults/timeouts_test.go`
+and `pkg/validator/catalog/catalog_test.go`; a `--data` catalog that raises a
+check's `timeout` keeps the default unless `v1.WaitEnvelopeFor` of that
+timeout, i.e. the timeout plus 4m5s, exceeds it, and then needs an
+`--older-than` above that envelope) and pass a liveness guard: below the
+default floor, no non-terminal pods in a test namespace, and no validator Job
+carrying the run's
+`aicr.run/run-id` label in any namespace for run-scoped objects (a run started
+with `-n another-ns` still owns cluster-scoped agent RBAC). The namespace pod
+guard applies only below the floor: at or above it an aged namespace cannot
+belong to a live check, and the workloads a killed run leaks never go
+terminal (a RestartPolicyAlways Deployment's pods keep Running, gang members
+the scheduler holds Pending), so the namespace is deleted with its pods. Run:ai
+gang residue follows the same rule: below the floor a residue pod or PodGroup
+is kept while any gang pod of its run token is non-terminal. The floor bounds a
+test namespace's life, not a whole `aicr validate` — the CLI uncaps the
+facade timeout, so an all-phase run can outlive 2h. And Job existence is a
+point-in-time signal: with cleanup on, the validator deletes each Job right
+after its check — a foreground delete, so the Job stays visible, with a
+deletion timestamp, while its pods terminate — and the next check's Job
+appears only after the remaining pod-termination wait, the up to 3m
+workload-namespace cleanup that follows a check whose wait failed and,
+between phases, the result ConfigMap write, the dependency-affinity scan and
+the Job apply, so a live run can show no Job at all. `Execute` therefore re-plans
+against current cluster state before deleting and, while run-scoped
+candidates remain, lists the run-labeled Jobs and watches from the list's
+ResourceVersion for the settle window
+(`defaults.ValidationSweepSettleWindow`, ~5m30s — a conservative margin over
+the usual between-checks gap; that gap has no proven bound, since not all of
+the work in it is budgeted) for a Job to appear; a run that reappears keeps
+all of its objects, and a run suspended
+while idle between checks for longer than the window cannot be told from a
+dead one. The observation fails closed: an apiserver watch outlasts the
+window by far, so a watch that ends early (a closed channel or an error
+event) aborts the apply with `ErrCodeUnavailable` and nothing is deleted.
+And because the wait sits between the re-plan's reads and the deletes,
+`Execute` re-plans once more after it, re-applying every guard against
+current state. Deletes are pinned with
+`Preconditions{UID}`; a NotFound means the object was already gone, and a
+Conflict — the delete was refused, which does not by itself prove the object
+was replaced — leaves it alone with a skipped status, so a re-run is safe.
+Terminating namespaces are reported with their
+remaining finalizers and never force-stripped. The facade entry points are
+`Client.PlanValidationSweep` (read-only) and `Client.ApplyValidationSweep`
+(re-plans with the plan's namespace and floor before AND after the settle
+observation, then deletes only the intersection — so a stale or tampered
+report cannot
+widen the deletion set; a report `PlanValidationSweep` did not produce is
+rejected outright).
 
 ### `PodLifecycle` helper
 
@@ -1457,15 +1670,73 @@ Unlike `check-nvidia-smi`, the RDMA gate never *skips* — it either
 certifies the cohort or fails closed — so it mints no `skipReason`
 enum.
 
+`secondary-network-attachment` places one probe per secondary network
+rather than one per node, so it applies the same rules to the node it picks.
+For each network it considers the nodes that advertise the network's
+resource, and picks the first by name that is Ready, not cordoned, free of
+any `NoSchedule` or `NoExecute` taint the run's `--toleration` override does
+not cover (with no override the probe tolerates every taint), and has a unit
+of the resource that no unfinished pod requests. Units are reserved as
+they are assigned, so two networks sharing a resource never count the same
+unit. The probe reaches that node through a required node affinity on
+`metadata.name`, not a `nodeName` bind, so the scheduler accounts its unit
+with every other pod's and a probe can never make a workload lose a VF at
+kubelet admission. KWOK nodes (`kwok.x-k8s.io/node`) are never picked, and a
+cluster whose GPU and network nodes are all KWOK skips with
+`simulated-nodes`.
+
+- A network that no node advertises fails: no pod can request its device.
+- A network whose uncordoned advertising nodes are all NotReady fails: a node
+  that should serve the fabric and cannot is a fault (#2122), not a reason to
+  skip. On OKE GB300, CRI-O waits for Multus, so a Multus that never wrote its
+  config shows up here.
+- A network whose advertising nodes are all cordoned or excluded by the
+  run's tolerations, both an operator's deliberate choice, is
+  `SKIPPED (unschedulable)`.
+- A network whose Ready nodes have every unit requested by other workloads
+  is `SKIPPED (busy)`. A VR200 rail has one VF per node, so a training job
+  holding the rails must not fail the check. Units held by the check's own
+  probes, in the probe namespace or reserved for another network in the same
+  plan, are not workloads: a network waiting only on them is deferred and
+  planned again once the probes ahead of it finish, within the same probe
+  budget, and one still waiting when the budget runs out is reported with
+  that cause.
+- Two later signals of the same race are busy only with evidence that other
+  workloads request at least one unit and every allocatable unit: the
+  scheduler leaving the probe `Unschedulable` with `Insufficient <resource>`
+  at the end of the probe budget, and the kubelet's device manager rejecting
+  it with `UnexpectedAdmissionError` and a message naming
+  `requested number of devices unavailable for <resource>`. Without that
+  evidence a unit may have turned unhealthy, or allocatable dropped, since
+  planning, and the network fails. The scheduler's verdict is read from a
+  fresh read of the pod at the deadline, never from the last watch event; a
+  wait stopped by an API error, or a fresh read that fails, fails the
+  network. Any other `Unschedulable` message fails with the scheduler's text,
+  and `OutOf<resource>` fails too: the device manager admits a device-plugin
+  resource before the resource predicate runs, so that reason means the
+  plugin is not registered on the node.
+- Any network failing fails the check. At least one passing, with none
+  failing, passes, with the skipped networks disclosed. When every network
+  is skipped, the check skips with `nodes-busy` if at least one was busy,
+  and with `no-schedulable-gpu-nodes` if every one was skipped because its
+  candidates are cordoned or excluded by the run's tolerations.
+- Reading a node's pod requests failing is an error, never `busy`.
+
+The probes run in a per-run `aicr-gpu-test-<token>` namespace labeled
+`aicr.run/gpu-test-run`, so `aicr sweep` reclaims it after a SIGKILL. A
+cleanup that cannot delete the namespace turns a pass or a skip into a
+failure, since a leaked probe stuck in sandbox creation holds a VF.
+
 Cluster-aggregate checks that assert on an operator's aggregate status
 (`gpu-operator-health`) remain unaffected — DaemonSet operands ignore
 cordons.
 
 **Structured coverage survives redaction.** Minimal redaction strips the
-`RESULT:` stdout line, so `check-nvidia-smi` and the RDMA gate also
-publish coverage in `extra` as `nodesValidated`, `nodesTotal`,
-`nodesFailed`, and `nodesSkipped`, and `check-nvidia-smi` adds a
-`skipReason` code when it skips. A signed bundle records a pass on a
+`RESULT:` stdout line, so `check-nvidia-smi`, the RDMA gate and
+`secondary-network-attachment` also publish coverage in `extra` as
+`nodesValidated`, `nodesTotal`, `nodesFailed`, and `nodesSkipped`, and
+`check-nvidia-smi` and `secondary-network-attachment` add a `skipReason`
+code when they skip. A signed bundle records a pass on a
 partly busy or cordoned cluster as partial coverage. Node names appear
 only in stdout, never in `extra`.
 
@@ -1488,8 +1759,10 @@ silently fall back.
 Full list (defaults, semantics) is in the `validators/performance`
 package godoc. NCCL variants exposed today: `nccl-all-reduce-bw`,
 `nccl-all-reduce-bw-net`, `nccl-all-reduce-bw-nvls`. Inference:
-`inference-perf` (Dynamo + AIPerf). Opt-in public CRE
-checks: `nccl-cre-all-reduce-bw` and `cre-training-goodput`. Neither branches on
+`inference-perf` (Dynamo + AIPerf). Public CRE
+checks: `nccl-cre-all-reduce-bw`, `nccl-cre-all-reduce-bw-net` (the same run with NVLS and
+MNNVL disabled, and `NCCL_ALGO=Tree` forced, through the entry's `Env`) and `cre-training-goodput`; only the EKS GB300
+kubeflow recipe declares any (see below), and the rest are opt-in. None branches on
 service or accelerator — `creQualifiedEntries` in
 `validators/performance/cre_qualification.go` records which combinations are
 qualified and the catalog entry, node cap and workload image each was measured
@@ -1498,9 +1771,11 @@ than a new code path. The image is pinned by digest and submitted as the
 category's `options.image`; it must match
 `recipes/components/nvcre/workload-images.yaml`, which
 `TestCREQualifiedImagesMatchWorkloadClosure` enforces, so a chart bump that
-re-derives that file also moves the pins. `nccl-cre-all-reduce-bw` is qualified on `eks` x `h100` with
-`communication/nccl-all-reduce`, and `cre-training-goodput` on the same
-combination with `training/nemotron5-8b`, each capped at two nodes. A
+re-derives that file also moves the pins. `nccl-cre-all-reduce-bw` is qualified on `eks` x `h100`, `eks` x `gb300` and `gke` x `h100` with
+`communication/nccl-all-reduce`; the `gke` x `h100` entry sets no image, because CRE derives it from the
+cluster's TCPXO plugin release, and `TestCREQualifiedImagesMatchWorkloadClosure` requires it to stay
+unpinned. `cre-training-goodput` is qualified on `eks` x `h100` with `training/nemotron5-8b`. Every
+entry is capped at two nodes. A
 combination with no entry skips. Both create the
 CR on an explicitly named set of nodes, wait with a timeout, and tear it down on
 success or failure — deleting the CR and then confirming the `TrainJob`s and
@@ -1584,8 +1859,8 @@ Resolution is split across the two-stage design:
   `validateNcclAllReduceBw` bypasses the `ncclCombinationSupported` applicability
   gate entirely (applicability is granted by the recipe's explicit opt-in, keyed
   on its own criteria) and `applyNCCLResources` skips every service-specific step
-  — EFA/TCPXO/RDMA discovery, the GB200-NVreg / GKE-TCPXO preflights, and
-  NVLS/IMEX provisioning — because the supplied runtime owns its
+  — EFA/TCPXO/RDMA discovery, the GB200-NVreg / GKE-TCPXO / GB10 shared-RDMA
+  preflights, and NVLS/IMEX provisioning — because the supplied runtime owns its
   fabric wiring. Transport verification still runs (the `-net` / `-nvls` markers
   are transport-internal and fabric-agnostic), so a runtime paired with a named
   variant must still prove its transport rather than pass on bandwidth alone; the
@@ -1880,14 +2155,14 @@ unrecognized value, which keeps a typo'd severity non-silent.
 | `CheckNVSentinelRemediationPipelineCoherent` | NVSentinel's fault pipeline can work as configured: no quarantine, drain or remediation stage, `health-events-analyzer`, `event-exporter` or `csp-health-monitor` with the embedded `mongodbStore` or without a supported `global.datastore.provider`; each stage has the one before it (`node-drainer` needs `fault-quarantine`, `fault-remediation` needs `node-drainer`), `global.dryRun` is a boolean when `fault-remediation` is on, a live `fault-remediation` has `janitor`, `janitor` has `janitor-provider`, and `fault-remediation` has `metadata-collector`; janitor's GPU reset Job reads the driver from the root the GPU Operator populates, with a clean `driverRoot`, a RuntimeClass coherent with the enabled GPU Operator variant (none under CDI with NRI), and a service manager that waits only for operands the GPU Operator runs, in its namespace, with a custom spec's timeouts set; the GPU reset is rejected on GKE COS. With the `nvsentinel-mongodb-uri` datastore it also requires x509 auth with the `nvsentinel-mongodb-app-client` certificate and both Percona components deployed, enabled and in NVSentinel's namespace. Rejects `--dynamic` on any path it verifies. Wired at `severity: error`. |
 | `CheckNVSentinelMongoDBCoherent` | `nvsentinel-mongodb` is usable by NVSentinel: NVSentinel is deployed, TLS is `requireTLS`, sharding is off, the `$external` x509 app user has `readWrite` on `HealthEventsDatabase` and the `nvsentinelTTLIndex` role, `psmdb-operator` is deployed with `watchAllNamespaces: false` and `disableTelemetry: true`, and `crVersion` and `initImage` are at the operator image's minor. Dependencies are read from the declared component set, so a `bundlers=` subset still sees them. Rejects `--dynamic` on any path it verifies. Wired at `severity: error`. |
 | `CheckNVSentinelSlurmDrainMonitorRequiresSlinky` | NVSentinel's `slurm-drain-monitor` is not enabled without `slinky-slurm` (absent or disabled), or watching a blank namespace or one `slinky-slurm` does not deploy to: the monitor reads the `SlurmNodeStateDrain` condition off Slinky worker pods, which only `slinky-slurm`'s NodeSets create, so it would run and never see a pod. Rejects `--dynamic` on the monitor's toggle and namespace and on `slinky-slurm`'s `enabled`, even with the monitor off. Wired at `severity: error`. |
-| `CheckNVSentinelSlurmCustomDrainCoherent` | NVSentinel drains Slurm nodes through the slinky-drainer plugin: a recipe with `slinky-slurm` and a live (not dry-run) `fault-remediation` has `node-drainer.customDrain` on, while quarantine alone passes; `customDrain` is only on with a live `node-drainer`, a boolean `global.dryRun` that is false, `slinky-slurm`, the `slinky-drainer-crds` component, and the `slinky-drainer` component in NVSentinel's namespace watching the namespace `slinky-slurm` deploys to; and its values match the plugin's contract (DrainRequest kind, resource and `DrainComplete` condition, the `slinky-drain-template` template, NVSentinel's namespace, a positive whole-seconds `timeout`, and empty `userNamespaces` and `podDrainPolicies` with an empty `nodeSelector`, since a scope could leave slurmd nodes on pod eviction); and the slurmd NodeSet and every Slurm control pod in the Slurm namespace (slinky-slurm's controller, REST API, login and enabled accounting, and `slurm-accounting-mariadb` there) render non-empty node selectors (modelled on the bundler's order: `--set`, then node-selector injection unless the overlay opts out with an empty or null value, then `--set-json`), each control pod's giving some label key a different value from slurmd's, since the plugin waits for every Ready pod in that namespace on a drained node to report Slurm DRAIN. Rejects `--dynamic` on any path a rule that can still fire reads, so a monitoring-only Slurm recipe keeps its `--dynamic` paths. Wired at `severity: error`. |
+| `CheckNVSentinelSlurmCustomDrainCoherent` | NVSentinel drains Slurm nodes through the slinky-drainer plugin: a recipe with `slinky-slurm` and a live (not dry-run) `fault-remediation` has `node-drainer.customDrain` on, while quarantine alone passes; `customDrain` is only on with a live `node-drainer`, a boolean `global.dryRun` that is false, `slinky-slurm`, the `slinky-drainer-crds` component, and the `slinky-drainer` component in NVSentinel's namespace watching the namespace `slinky-slurm` deploys to; and its values match the plugin's contract (DrainRequest kind, resource and `DrainComplete` condition, the `slinky-drain-template` template, NVSentinel's namespace, and empty `userNamespaces` and `podDrainPolicies` with an empty `nodeSelector`, since a scope could leave slurmd nodes on pod eviction); and the slurmd NodeSet and every Slurm control pod in the Slurm namespace (slinky-slurm's controller, REST API, login and enabled accounting, and `slurm-accounting-mariadb` there) render non-empty node selectors (modelled on the bundler's order: `--set`, then node-selector injection unless the overlay opts out with an empty or null value, then `--set-json`), each control pod's giving some label key a different value from slurmd's, since the plugin waits for every Ready pod in that namespace on a drained node to report Slurm DRAIN. Rejects `--dynamic` on any path a rule that can still fire reads, so a monitoring-only Slurm recipe keeps its `--dynamic` paths. Wired at `severity: error`. |
 | `CheckNVSentinelEventExporterCoherent` | NVSentinel's Event Exporter can deliver: `sink.endpoint` and `oidc.tokenUrl` are `http` or `https` URLs with a host that is not an `example.com`, `.org` or `.net` placeholder; `oidc.clientId`, `oidc.scope`, `metadata.cluster` (not the chart's `my-cluster`) and `metadata.environment` are set by AICR's values as strings; no metadata value holds a double quote, backslash or control character other than tab, and every metadata key is a TOML bare key, since the chart writes them into its config unescaped; both `insecureSkipVerify` settings are `false`; and `oidcSecretName` is a valid Secret name. A no-op unless `global.eventExporter.enabled`; then rejects `--dynamic` on any `event-exporter` value. Wired at `severity: error`. |
 | `CheckNVSentinelLogCollectorCoherent` | NVSentinel's log collector can capture and upload a node's diagnostics: `fault-remediation.logCollector.enabled` and `global.inclusterFileServer.enabled` are on together, `fault-remediation` runs live (not dry run, with a boolean `global.dryRun` and `logCollector.enabled`), the file server keeps the mixin's `fullnameOverride` and the upload URL names its Service, and the collector can reach `nvidia-bug-report` (the GPU Operator installs the driver in the namespace `logCollector.gpuOperatorNamespaces` names, or GKE's managed install; not AKS or OKE at their default `gpuStack`, Kind, EKS on Amazon Linux, or the VR200 RKE2 and H200 k0s leaves). An `env` entry that replaces the upload URL or namespace is read in its place; `MOCK_MODE=true` skips the driver rule. A no-op unless either setting is on; rejects `--dynamic` on the paths it verifies. Wired at `severity: error`. |
 | `CheckNVSentinelExternalRemediationCoherent` | NVSentinel routes health events to an `ExternalRemediationRequest` only as upstream's contract allows. A request action is any `fault-remediation.maintenance.actions` entry whose `kind` is `ExternalRemediationRequest`, whatever its key, and the mixin's key `external-remediation`, whatever its `kind`. Errors: a request action while `global.faultRemediation.enabled` does not render `fault-remediation` (dry run passes); a request action whose `kind` is not `ExternalRemediationRequest`, `apiGroup` not `nvsentinel.dgxc.nvidia.com`, `version` not `v1`, `scope` not `Cluster` (unset renders as `Cluster`), `completeConditionType` not `ExternalRemediationComplete` (unset renders as `NodeReady`) or `equivalenceGroup` not `external-remediation`, that sets a non-empty `namespace` (upstream's contract says not to) or `impactedEntityScope`, or whose `templateFileName` names no non-null `fault-remediation.maintenance.templates` entry in AICR's values, or one with no line declaring `kind: ExternalRemediationRequest`, since `fault-remediation` creates the kind its template renders; with kubernetes-object-monitor enabled, any policy, enabled or not, with `recommendedAction: CUSTOM` and no `customRecommendedAction`, or whose `enabled` or `healthEvent.isFatal` does not render as `true` or `false` (unset included), either of which makes the monitor refuse its whole config; and, with a request action, or a `CUSTOM` policy under an enabled kubernetes-object-monitor, present, `--dynamic` on, under or above `fault-remediation.maintenance`, `global.faultRemediation.enabled`, `global.kubernetesObjectMonitor.enabled`, `kubernetes-object-monitor.policies` or `kubernetes-object-monitor.processingStrategy`, which is then the only finding. Warnings, with `fault-remediation` enabled (live or dry run): a request action while kubernetes-object-monitor is not enabled, or that no enabled `CUSTOM` policy names, unless its key is a built-in `recommendedAction` other than `CUSTOM` and `NONE`, since `fault-remediation` routes an event with that `recommendedAction` straight to the action of that name, with no policy naming it; an enabled policy routing to a request action (by `customRecommendedAction` for `CUSTOM`, else by its `recommendedAction` name) whose `isFatal` is `false` without `healthEvent.quarantineOverrides.force: true`, or whose effective `processingStrategy` (policy, else monitor, else `EXECUTE_REMEDIATION`; `UNSPECIFIED` counts as `EXECUTE_REMEDIATION`) is not `EXECUTE_REMEDIATION`; an enabled `CUSTOM` policy whose `customRecommendedAction` is not a non-null key of AICR's actions or one of the chart's `COMPONENT_RESET`, `RESTART_VM`, `RESTART_BM` and `REPLACE_VM` not set to null, which `fault-remediation` labels `remediation-failed` without repair. A policy is enabled only when `enabled` renders as `true`. A no-op unless a request action is present, or kubernetes-object-monitor is enabled with a `CUSTOM` policy. Wired at `severity: warning`, so its warnings stay non-blocking while its errors still block. |
 | `CheckNVSentinelFileServerStorageClass` | The in-cluster file server's report volume can bind, from snapshot evidence, by the rule `CheckNVSentinelDatastorePrerequisites` applies to the datastore: `metadata.defaultStorageClassState` `absent` and `unknown` block and `multiple` or no evidence warns, unless `--storage-class` or `incluster-file-server.persistence.storageClassName` names a class; an unrecognized state blocks either way. A no-op unless the file server renders with persistence on. Registered apart from `CheckNVSentinelLogCollectorCoherent`, at `severity: warning`, so its warnings stay non-blocking while its errors still block. |
 | `CheckNVSentinelDrainScopeCoherent` | NVSentinel's node-drainer drains with a validated scope and timing. It reads the values the bundle emits, which `aicr bundle` and `Client.BundleComponents` produce through `pkg/bundler/drainscope`: `systemNamespaces` generated from every namespace the recipe declares, and the mode defaulted to `DeleteAfterTimeout`. The scope and the drain entries are checked as emitted; the other values with bundle-time `--set`/`--set-json` applied again on top. With `global.nodeDrainer.enabled` on: the emitted `systemNamespaces` protects every declared namespace and the chart's own list and, with the operator's pattern merged in, does not match every namespace, and an operator-set pattern is a non-empty pattern that compiles and provably does not match every namespace (one too complex to check is rejected); the node has some `userNamespaces` entry, `podDrainPolicies` entry or custom drain owning every node, since with none `node-drainer` marks it drained at once (a `podDrainPolicies` list drains only the pods its selectors and owner kinds match, which the gate does not check), `userNamespaces` is not left to the chart's `AllowCompletion`, and a `userNamespaces` list has a `"*"` entry, without which `node-drainer` never drains an unlisted namespace, and no entry with a weaker mode than it, which it would override; every entry has a name and a mode node-drainer knows, every `userNamespaces` name is a valid namespace glob, and `podDrainPolicies` names are unique with a valid `namespace` glob and a `podSelector`, `ownerKinds` or both (every owner kind non-empty, with no surrounding whitespace, and none a `Deployment` or `CronJob`, which own pods only through a `ReplicaSet` or `Job`: use those), and the two lists are not both set; `deleteAfterTimeoutMinutes` is a whole number from 10 to 1440 and `evictionTimeoutInSeconds` whole seconds from 30 to 3600; `drainGPUPods` and `partialDrainEnabled` are explicit booleans, `global.partialDrainEnabled` (which overrides it in the rendered config) agrees, and partial drain is on only with fault-quarantine's copy on. Rejects `--dynamic` on the drain paths, including the `customDrain` toggle and selector, while node-drainer is on; `CheckNVSentinelRemediationPipelineCoherent` guards `global.nodeDrainer.enabled` itself. Bundling fails when a declared component has no namespace in the recipe or registry. Wired at `severity: error`. |
 | `CheckNVSentinelNodeValidationCoherent` | NVSentinel's new-node validation can run. With lifecycle-manager on: `fullNameOverride` leaves the Deployment named `lifecycle-manager`, as the health check expects; `controllers.validationRequest.enabled` is a boolean; with that controller on, `lifecycle-manager.config.tests` and each test in it are maps and at least one test remains once null entries are dropped, a test's `command`, when set, is a non-empty list of strings, its `image` a non-empty string, and its `provider` one the config defines, where each provider, the chart's `k8s-job-provider` merged with AICR's overrides, is a map with the fields lifecycle-manager requires at startup and condition statuses of `True`, `False` or `Unknown` (image and provider required on a test AICR adds; on the chart's `dcgm-diag-test` an explicit null deletes the chart's value and is rejected), `newNodeTests` and `defaultTests` name only defined tests, each once, and are not both empty (a null list counts as empty), and `newNodeValidation` is a map, null or false, since lifecycle-manager exits at startup on any of these; when new-node validation runs (`newNodeValidation` a map), its criteria keep one named `cordoned` with the chart's expression and one named `not-under-quarantine` with the mixin's; and when the new-node tests include `dcgm-diag-test` with the chart's command, an enabled GPU Operator runs in `gpu-operator` with `dcgm.enabled: true`. Warns when `global.dryRun` is true and new-node validation runs, since lifecycle-manager ignores dry run, and when the bundle deploys no cert-manager and `webhook.certProvider` is not `openshift-service-ca`. Rejects `--dynamic` on `global.lifecycleManager`, on any `lifecycle-manager` value while it is on, and on the GPU Operator's `enabled` and `dcgm.enabled` while the DCGM rule applies. Wired at `severity: warning`; its blocking findings are errors. |
-| `CheckNVSentinelPostRemediationValidationCoherent` | NVSentinel's post-reboot validation can release a repaired node. `fault-quarantine.validation` is a map when set and its `enabled` a boolean. When it is on with `fault-quarantine` rendering: lifecycle-manager and its ValidationRequest controller run; `node-drainer` runs, since `fault-quarantine` validates only a fully drained node; `schedulingGate` and `schedulingGate.cordon` are maps when set and `cordon.remove` is true or unset; `readinessCriteria`, when set, is a list that keeps one named `not-under-quarantine` with the chart's expression; `ruleSets` is a non-empty list of maps with at least one enabled rule set and no two rule sets, disabled ones included, sharing a name; a rule set's `enabled` is a boolean when set (the chart defaults it to true); each enabled rule set has at least one `match.all` or `match.any` rule (a null list is skipped, as the chart does), each a `HealthEvent` rule with an expression, and names tests lifecycle-manager's config defines; `dcgm-diag-test` with the chart's command has an enabled GPU Operator in `gpu-operator` with `dcgm.enabled: true`; `fault-quarantine` and lifecycle-manager share a cordon label prefix, each a non-empty string when set; every `lifecycle-manager.config.schedulingGate.taints` entry's value is a string, since lifecycle-manager decodes it as one and exits at startup otherwise, and, while a requested test renders through the chart's Job template (NVSentinel v1.31.0, unchanged since v1.28.0), which writes it unquoted, is not a string such as `true`, `yes` or `1` that turns into a bool or number there and breaks every test Job; and every `NoSchedule` or `NoExecute` taint an enabled `fault-quarantine` rule set applies has such an entry with the same key, value and effect and `remove: true`, since `fault-quarantine` keeps its taints on the hand-over (with `fault-quarantine.ruleSets` unset, the chart's NVCRE certification taint counts while `global.nvcreCertificationMonitor` is on, and cannot be released at v1.31.0). Rejects `--dynamic` on `fault-quarantine.validation.enabled`, on `fault-quarantine.validation`, `fault-quarantine.labelPrefix` and `fault-quarantine.ruleSets` while validation is on, on `global.nvcreCertificationMonitor.enabled` while validation is on and `fault-quarantine.ruleSets` is unset, and on the GPU Operator's `enabled` and `dcgm.enabled` while the DCGM rule applies. Warns, without blocking, that the release values in a test Job are unverified when a requested test renders through a `lifecycle-manager.config.templates` override, which the bundle does not render; an override no requested test uses changes nothing. Wired at `severity: warning` to carry that note; every other finding is returned as an error and blocks. |
+| `CheckNVSentinelPostRemediationValidationCoherent` | NVSentinel's post-reboot validation can release a repaired node. `fault-quarantine.validation` is a map when set and its `enabled` a boolean. When it is on with `fault-quarantine` rendering: lifecycle-manager and its ValidationRequest controller run; `node-drainer` runs, since `fault-quarantine` validates only a fully drained node; `schedulingGate` and `schedulingGate.cordon` are maps when set and `cordon.remove` is true or unset; `readinessCriteria`, when set, is a list that keeps one named `not-under-quarantine` with the chart's expression; `ruleSets` is a non-empty list of maps with at least one enabled rule set and no two rule sets, disabled ones included, sharing a name; a rule set's `enabled` is a boolean when set (the chart defaults it to true); each enabled rule set has at least one `match.all` or `match.any` rule (a null list is skipped, as the chart does), each a `HealthEvent` rule with an expression, and names tests lifecycle-manager's config defines; `dcgm-diag-test` with the chart's command has an enabled GPU Operator in `gpu-operator` with `dcgm.enabled: true`; `fault-quarantine` and lifecycle-manager share a cordon label prefix, each a non-empty string when set; every `lifecycle-manager.config.schedulingGate.taints` entry's value is a string, since lifecycle-manager decodes it as one and exits at startup otherwise, and, while a requested test renders through the chart's Job template (NVSentinel v1.32.0, unchanged since v1.28.0), which writes it unquoted, is not a string such as `true`, `yes` or `1` that turns into a bool or number there and breaks every test Job; and every `NoSchedule` or `NoExecute` taint an enabled `fault-quarantine` rule set applies has such an entry with the same key, value and effect and `remove: true`, since `fault-quarantine` keeps its taints on the hand-over (with `fault-quarantine.ruleSets` unset, the chart's NVCRE certification taint counts while `global.nvcreCertificationMonitor` is on, and cannot be released at v1.32.0). Rejects `--dynamic` on `fault-quarantine.validation.enabled`, on `fault-quarantine.validation`, `fault-quarantine.labelPrefix` and `fault-quarantine.ruleSets` while validation is on, on `global.nvcreCertificationMonitor.enabled` while validation is on and `fault-quarantine.ruleSets` is unset, and on the GPU Operator's `enabled` and `dcgm.enabled` while the DCGM rule applies. Warns, without blocking, that the release values in a test Job are unverified when a requested test renders through a `lifecycle-manager.config.templates` override, which the bundle does not render; an override no requested test uses changes nothing. Wired at `severity: warning` to carry that note; every other finding is returned as an error and blocks. |
 | `CheckNVSentinelMaintenanceRequestCoherent` | A MaintenanceRequest would cordon and drain its node. `lifecycle-manager.controllers.maintenanceRequest.enabled` is a boolean; when it is true, lifecycle-manager (`global.lifecycleManager.enabled`), `fault-quarantine` and `node-drainer` render, `global.dryRun` is a boolean and not true, and `fault-quarantine.ruleSets`, when set, keeps the chart's `MaintenanceRequest ruleset` shape: enabled, `cordon.shouldCordon: true`, no `match.any`, and a `match.all` holding only the chart's `HealthEvent` rule and, optionally, its `Node` rule, compared with whitespace collapsed rather than evaluated; and every rule set's `enabled`, when set, is a boolean. The datastore is `CheckNVSentinelRemediationPipelineCoherent`'s. Rejects `--dynamic` on the controller toggle and, while it is on, on `global.lifecycleManager.enabled`, `global.faultQuarantine.enabled`, `global.nodeDrainer.enabled`, `global.dryRun` and `fault-quarantine.ruleSets`. Wired at `severity: error`. |
 | `CheckNVSentinelCSPHealthMonitorCoherent` | NVSentinel's CSP Health Monitor can poll its cloud's maintenance API: `cspName` is `aws` on an `eks` recipe or `gcp` on a `gke` recipe; `processingStrategy` is `STORE_ONLY`, `--set` included, since at NVSentinel v1.28.0 `fault-quarantine` keys a maintenance quarantine by agent, check, node and instance, among other fields, never by notice, so one notice's end can release a node another notice still holds; `configToml.clusterName` is a string that is not blank; every timing value present is a whole number below 1,000,000 (Helm prints larger ones in exponent form), and the shared ones and the active provider's poll interval are at or above the monitor's startup minimum (10 for `maintenanceEventPollIntervalSeconds` and 1 for the three minute values, where 0 takes the default for each of these four; 30 for the active provider's `aws.pollingIntervalSeconds` or `gcp.apiPollingIntervalSeconds`); on aws, `accountId` is a 12-digit string, `region` is `us-east-1` or `us-east-2` (the only AWS Health API endpoints, and NVSentinel filters events by the same value), and the IRSA role name (`iamRoleName`, else `<clusterName>-nvsentinel-health-monitor-assume-role-policy`) is a valid IAM role name behind an optional IAM path, checked apart (the path printable ASCII with no leading `/`), and, without `iamRoleName`, `clusterName` has no `/`; on gcp, `targetProjectId` and `logFilter` are non-empty strings and `gcpServiceAccountName` is a service account ID. Rejects `--dynamic` on `global.cspHealthMonitor.enabled`; otherwise a no-op unless the monitor is on, then also rejects `--dynamic` on any `csp-health-monitor` value. It cannot confirm the cloud identity exists. Wired at `severity: error`. |
 | `CheckNPDNotDuplicatingProviderNPD` | `node-problem-detector` is bundled only on an allowlist of verified platforms — never where the provider already runs its own NPD (GKE, AKS), on OpenShift (no privileged SCC binding), or on Talos (restricted namespace) |

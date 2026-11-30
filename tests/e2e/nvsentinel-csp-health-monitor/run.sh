@@ -33,15 +33,16 @@
 #     CSPMaintenance quarantine.
 #
 # EXECUTION SCENARIOS, run only with CSP_EXECUTION_SCENARIOS=true. The gate
-# rejects EXECUTE_REMEDIATION because at NVSentinel v1.31.0 one maintenance
+# rejects EXECUTE_REMEDIATION because at NVSentinel v1.32.0 one maintenance
 # notice can release a hold another notice still needs. These scenarios
 # enable it anyway, by editing the bundle's values past the gate, on
 # nvsentinel-quarantine, and assert the behavior execution needs: one notice
 # cordons the node and its completion uncordons it; with two notices for the
 # node, the first to complete leaves it cordoned; and a notice stored under
 # STORE_ONLY that completes after the switch does not release a quarantine a
-# newer notice set. The last two fail at v1.28.0; the code they exercise is
-# unchanged in v1.31.0, but they have not been re-run. All must pass before the
+# newer notice set. The last two fail at v1.28.0; the hold logic they exercise
+# is unchanged through v1.32.0 (v1.32.0 changed only fault-quarantine's taint
+# handling), but they have not been re-run on every bump. All must pass before the
 # gate may allow EXECUTE_REMEDIATION.
 #
 # WHY THE EVENTS ARE INSERTED. Kind has no AWS Health API to poll, and the
@@ -61,7 +62,7 @@
 # off, since cordoning Kind's only node trips it, and local-path-storage added
 # to node-drainer's system namespaces, as in tests/e2e/nvsentinel-remediation.
 #
-# PREREQUISITES: go, kind, kubectl, helm, yq, jq, timeout
+# PREREQUISITES: go, kind, kubectl, helm, yq, jq, timeout, openssl
 #
 # ENVIRONMENT VARIABLES:
 #   CLUSTER_NAME   Kind cluster name (default: aicr-nvsentinel-csp-e2e).
@@ -79,6 +80,8 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "${DIR}/../../.." && pwd)"
 # shellcheck source=/dev/null
 . "${ROOT}/tools/common"
+# shellcheck source=/dev/null
+. "${ROOT}/tests/e2e/lib/nvsentinel-mongodb.sh"
 
 CLUSTER_NAME="${CLUSTER_NAME:-aicr-nvsentinel-csp-e2e}"
 KEEP_CLUSTER="${KEEP_CLUSTER:-false}"
@@ -298,6 +301,8 @@ install_bundle() {
   ((remaining > 0)) || err "nvsentinel's MongoDB client certificate was never issued"
   kc -n nvsentinel wait --for=condition=Ready certificate/nvsentinel-mongodb-app-client \
     --timeout="${remaining}s" || err "nvsentinel's MongoDB client certificate was never issued"
+  nvsentinel_mongodb_ensure_tls_chain "${KUBE_CONTEXT}" nvsentinel "${deadline}" ||
+    err "nvsentinel-mongodb: the client and server certificates do not chain to one CA"
 
   install_component "${BUNDLE_DIR}"
 
@@ -631,7 +636,7 @@ msg "=========================================="
 msg "nvsentinel-csp-health-monitor mixins e2e"
 msg "=========================================="
 
-has_tools go kind kubectl helm yq jq timeout
+has_tools go kind kubectl helm yq jq timeout openssl
 WORK=$(mktemp -d)
 export KUBECONFIG="${WORK}/kubeconfig"
 

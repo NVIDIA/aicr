@@ -34,6 +34,52 @@ aicr bundle --recipe recipe.yaml --deployer argocd \
   --output ./bundles
 ```
 
+## Output directory
+
+`--output` defaults to the current directory. The bundle renders in a private
+`.aicr-stage-*` directory, inside the output directory when it exists and
+beside it when it does not, and reaches the output directory only once it is
+complete. A run that fails while rendering, or that a first Ctrl-C or
+`SIGTERM` interrupts before the bundle starts moving into place, leaves the
+output directory as it found it. A first interrupt that arrives after that
+does not stop the move.
+
+Bundling into a directory that holds an earlier bundle replaces it. Every
+top-level folder named like a component folder, three digits and a hyphen such
+as `001-gpu-operator/`, is replaced or removed whatever it holds, even one you
+created. So is a top-level file the new bundle also writes, such as
+`README.md`, along with
+`provenance.yaml`, `undeploy.sh` and an empty `static/` or `sources/`. Any
+other file, including one under a directory such as `data/`, is replaced or
+removed only when the new bundle writes a file at the same path, or the
+earlier bundle's `checksums.txt` lists it and its content still matches, such
+as a dropped `--data` file. The earlier bundle's attestation files are
+replaced or removed whatever they hold, because `checksums.txt` cannot list
+the files that sign it. The run fails and changes nothing if the directory
+holds anything else, such as a file you added under `data/`, because
+`checksums.txt` must list the whole tree. An earlier bundle is recognized only
+when its `checksums.txt` lists `bundle-info.yaml` and that file still matches.
+One with no `checksums.txt`, such as one made through the Go library with
+checksums off, is not recognized, so any of its files the new bundle does not
+write, such as a dropped `--data` file, fail the run. Bundle into a new
+directory, or remove the earlier bundle first. An `argocd-helm` bundle that
+omits the GPU Operator or the NVIDIA DRA driver also fails, before anything is
+written, when the directory holds that component's output from an earlier
+bundle. Bundle it into a new directory.
+
+A run that is killed outright, for example by `SIGKILL`, the out-of-memory
+killer, or a second Ctrl-C or `SIGTERM`, cannot clean up after itself. A run
+that fails while moving the finished bundle into an existing output directory
+keeps what it has not moved yet, and its error names the directory holding
+it. Either can leave a `.aicr-stage-*` directory behind, and the output
+directory partly replaced. Delete the `.aicr-stage-*` directory and bundle
+again. If that run reports an unexpected file, the partial replacement
+removed the `checksums.txt` that listed it, so bundle into a new directory
+instead.
+
+A `--split` set needs a path that does not exist yet. See
+[Split a bundle by class](#split-a-bundle-by-class).
+
 ## Bundle layout
 
 This is the canonical description of what a bundle contains. The trees below
@@ -385,7 +431,7 @@ version describes the wrapper instead of what it wraps.
 
 So for the `gpu-operator-post` release generated alongside gpu-operator, a
 `helm list` reports chart `gpu-operator-post-0.22.0` — the AICR version — while
-its app version and `aicr.run/component-version` both read `v26.7.2`, the
+its app version and `aicr.run/component-version` both read `v26.7.3`, the
 gpu-operator pin those manifests accompany.
 
 A component with no upstream pin — a manifest-only component, and the injected
@@ -711,6 +757,33 @@ rejected like any other ineffective override, and the `enabled` key is
 never honored from `--set-json`/`--set-file` (present or absent — the
 typed path would write a literal `enabled:` chart value instead of
 toggling the component).
+
+**`--dynamic` on a component rendered at bundle time is rejected.** Every
+deployer that accepts a manifest-only or Kustomize component, except
+`flux`, renders its templates when the bundle is built, so a value
+supplied at install time through `cluster-values.yaml` reaches no
+template. `aicr bundle` therefore rejects
+`--dynamic` on a manifest-only component under the `helm`, `helmfile`,
+`terraform` and `fleet` deployers, and on a Kustomize component under
+`helm`, `helmfile` and `fleet`, as `argocd-helm` already does. `flux`
+packages a manifest-only component as a chart it renders at reconcile
+time, so `--dynamic` on one works there. (`terraform` and `flux` reject a
+Kustomize component whether or not it has `--dynamic`.)
+
+- **Manifest-only component:** set the value at bundle time instead, with
+  `--set`, `--set-json`, or the node scheduling flags such as
+  `--system-node-selector` and `--system-node-toleration`.
+- **Kustomize component:** component values do not reach a Kustomize
+  build, so change the setting in its Kustomize source.
+
+A component that installs an upstream chart keeps `--dynamic`, including
+one that also carries manifests. Its chart receives the install-time value.
+Under every deployer except `flux`, its own manifests (the `-pre` and
+`-post` releases) are rendered when the bundle is built, so a path that
+only those manifests read does not change them; set such a value at bundle
+time. `flux` renders those manifests at reconcile time, with the dynamic
+values from the ConfigMap that each `-pre` or `-post` HelmRelease
+references.
 
 A component whose presence a configuration profile owns cannot be removed
 at all — `enabled=false` on it is rejected regardless of the rule above.
@@ -1118,6 +1191,15 @@ before installing it:
 ```bash
 cd bundles && aicr verify . && chmod +x deploy.sh && ./deploy.sh
 ```
+
+`deploy.sh` needs `helm` and `kubectl` on `PATH`. A bundle with a component
+that owns its CRDs also needs `timeout` from GNU coreutils (or `gtimeout`):
+that component's `apply-crds.sh` bounds the CRD step with it and refuses to
+run without it. Stock macOS ships neither, so install coreutils first
+(`brew install coreutils`); `deploy.sh`'s pre-flight checks for it before
+installing anything. In a bundle set, each class directory's `deploy.sh`
+checks only its own components, so a set can install `core/` before `ops/`
+stops on it.
 
 For a bundle set generated with `--split`, verify at the set root, then run
 each class's own `deploy.sh` in the order `split.yaml` lists under

@@ -130,7 +130,7 @@ components:
       defaultRepository: https://helm.ngc.nvidia.com/nvidia
       defaultChart: nvidia/gpu-operator
       # renovate: datasource=helm depName=gpu-operator registryUrl=https://helm.ngc.nvidia.com/nvidia
-      defaultVersion: v26.7.2
+      defaultVersion: v26.7.3
       defaultNamespace: gpu-operator
     nodeScheduling:
       system:
@@ -222,7 +222,7 @@ components:
       defaultRepository: https://helm.ngc.nvidia.com/nvidia
       defaultChart: nvidia/network-operator
       # renovate: datasource=helm depName=network-operator registryUrl=https://helm.ngc.nvidia.com/nvidia
-      defaultVersion: "26.7.0"
+      defaultVersion: "26.7.1"
       defaultNamespace: nvidia-network-operator
     nodeScheduling:
       system:
@@ -345,11 +345,13 @@ components:
       - certmanager
     healthCheck:
       assertFile: checks/cert-manager/health-check.yaml
+    upgrades:
+      file: components/cert-manager/upgrades.yaml
     helm:
       defaultRepository: https://charts.jetstack.io
       defaultChart: jetstack/cert-manager
       # renovate: datasource=helm depName=cert-manager registryUrl=https://charts.jetstack.io
-      defaultVersion: v1.20.2
+      defaultVersion: v1.20.5
       defaultNamespace: cert-manager
     nodeScheduling:
       system:
@@ -372,11 +374,13 @@ components:
       - nodeproblemdetector
     healthCheck:
       assertFile: checks/node-problem-detector/health-check.yaml
+    upgrades:
+      file: components/node-problem-detector/upgrades.yaml
     helm:
       defaultRepository: oci://ghcr.io/deliveryhero/helm-charts
       defaultChart: node-problem-detector
       # renovate: datasource=docker depName=ghcr.io/deliveryhero/helm-charts/node-problem-detector
-      defaultVersion: "2.4.1"
+      defaultVersion: "2.4.2"
       defaultNamespace: node-problem-detector
     # No nodeScheduling block on purpose. The only toleration path this chart
     # exposes is `tolerations`, which components/node-problem-detector/
@@ -421,13 +425,16 @@ components:
       # DNS prefix or over 53 characters, and stops releasing cordons it did not
       # place (#3207). v0.21.0 drains kube-system pods like any other
       # namespace, honoring any PodDisruptionBudget that covers them, rather
-      # than leaving them to be killed by the reboot (#3694). Every boundary here carries a
-      # transition record. The legacy skyhook.nvidia.com group, taint key, and
-      # metrics remain served through v0.21.x and are removed in v0.22.0, which
-      # is not reachable until the remaining skyhook.nvidia.com references in
-      # health checks and overlays are migrated.
+      # than leaving them to be killed by the reboot (#3694). v0.22.0 rejects
+      # dependsOn cycles at admission and paces a package version bump through
+      # the interruption budget, and its chart cannot be upgraded with
+      # --reuse-values from v0.21.0. Every boundary here carries a transition
+      # record. The legacy skyhook.nvidia.com group, taint key, and metrics
+      # remain served through v0.22.x and are removed in v0.23.0, which is not
+      # reachable until the remaining skyhook.nvidia.com references in health
+      # checks and overlays are migrated.
       # renovate: datasource=docker depName=ghcr.io/nvidia/nodewright/charts/nodewright
-      defaultVersion: v0.21.0
+      defaultVersion: v0.22.0
       defaultNamespace: nodewright
     nodeScheduling:
       nodeCountPaths:
@@ -602,7 +609,7 @@ components:
       defaultRepository: oci://ghcr.io/nvidia
       defaultChart: nvsentinel
       # renovate: datasource=docker depName=ghcr.io/nvidia/nvsentinel
-      defaultVersion: v1.31.0
+      defaultVersion: v1.32.0
       defaultNamespace: nvsentinel
     nodeScheduling:
       system:
@@ -721,6 +728,9 @@ components:
       - node-drainer.customDrain.resource
       - node-drainer.customDrain.statusConditionType
       - node-drainer.customDrain.statusConditionStatus
+      # Unread since NVSentinel v1.32.0; still allowed so an external copy of
+      # nvsentinel-slinky-drainer written for v1.31.0, which had to set it,
+      # keeps composing.
       - node-drainer.customDrain.timeout
       - global.healthEventsAnalyzer.enabled
       - health-events-analyzer.processingStrategy
@@ -951,11 +961,13 @@ components:
       - nvsentinelmongodb
     healthCheck:
       assertFile: checks/nvsentinel-mongodb/health-check.yaml
+    upgrades:
+      file: components/nvsentinel-mongodb/upgrades.yaml
     helm:
       defaultRepository: https://percona.github.io/percona-helm-charts/
       defaultChart: psmdb-db
       # renovate: datasource=helm depName=psmdb-db registryUrl=https://percona.github.io/percona-helm-charts/
-      defaultVersion: "1.23.3"
+      defaultVersion: "1.23.4"
       defaultNamespace: nvsentinel
     manifestFiles:
       - components/nvsentinel-mongodb/manifests/client-certificate.yaml
@@ -986,7 +998,7 @@ components:
 
   # NVSentinel's slinky-drainer plugin, added only by the
   # nvsentinel-slinky-drainer mixin. Manifest-only: upstream ships it as
-  # Kustomize, and vendoring the v1.31.0 manifests keeps its image pinned,
+  # Kustomize, and vendoring the v1.32.0 manifests keeps its image pinned,
   # inventoried and mirrored under every deployer. Its DrainRequest CRD is
   # the separate slinky-drainer-crds component, which the plugin and
   # nvsentinel declare as a dependencyRef, so the CRD is installed and
@@ -1093,11 +1105,13 @@ components:
     # now ships with `crds.enabled: false` and depends on this chart
     # via DependencyRefs, so the DAG-stratified helmfile layout
     # installs CRDs first automatically. Issue #914.
+    upgrades:
+      file: components/prometheus-operator-crds/upgrades.yaml
     helm:
       defaultRepository: https://prometheus-community.github.io/helm-charts
       defaultChart: prometheus-community/prometheus-operator-crds
       # renovate: datasource=helm depName=prometheus-operator-crds registryUrl=https://prometheus-community.github.io/helm-charts
-      defaultVersion: 28.0.1
+      defaultVersion: 31.0.1
       defaultNamespace: monitoring
 
   - name: kube-prometheus-stack
@@ -1119,7 +1133,7 @@ components:
       defaultRepository: https://prometheus-community.github.io/helm-charts
       defaultChart: prometheus-community/kube-prometheus-stack
       # renovate: datasource=helm depName=kube-prometheus-stack registryUrl=https://prometheus-community.github.io/helm-charts
-      defaultVersion: 84.5.0
+      defaultVersion: 88.6.5
       defaultNamespace: monitoring
     # Prometheus stores to an emptyDir, so there are no storageClassPaths.
     nodeScheduling:
@@ -1257,11 +1271,13 @@ components:
       - awsebscsidriver
     healthCheck:
       assertFile: checks/aws-ebs-csi-driver/health-check.yaml
+    upgrades:
+      file: components/aws-ebs-csi-driver/upgrades.yaml
     helm:
       defaultRepository: https://kubernetes-sigs.github.io/aws-ebs-csi-driver
       defaultChart: aws-ebs-csi-driver/aws-ebs-csi-driver
       # renovate: datasource=helm depName=aws-ebs-csi-driver registryUrl=https://kubernetes-sigs.github.io/aws-ebs-csi-driver
-      defaultVersion: 2.59.0
+      defaultVersion: 2.68.1
       defaultNamespace: kube-system
     nodeScheduling:
       system:
@@ -1347,7 +1363,7 @@ components:
       defaultRepository: oci://ghcr.io/kai-scheduler/kai-scheduler
       defaultChart: kai-scheduler
       # renovate: datasource=docker depName=ghcr.io/kai-scheduler/kai-scheduler/kai-scheduler
-      defaultVersion: v0.16.9
+      defaultVersion: v0.18.8
       defaultNamespace: kai-scheduler
     nodeScheduling:
       system:
@@ -1374,7 +1390,7 @@ components:
       defaultRepository: oci://ghcr.io/ai-dynamo/grove
       defaultChart: grove-charts
       # renovate: datasource=docker depName=ghcr.io/ai-dynamo/grove/grove-charts
-      defaultVersion: "v0.1.0-alpha.13"
+      defaultVersion: "v0.1.0-alpha.14"
       defaultNamespace: dynamo-system
     nodeScheduling:
       system:
@@ -1397,8 +1413,28 @@ components:
       defaultRepository: https://helm.ngc.nvidia.com/nvidia/ai-dynamo
       defaultChart: dynamo-platform
       # renovate: datasource=helm depName=dynamo-platform registryUrl=https://helm.ngc.nvidia.com/nvidia/ai-dynamo
-      defaultVersion: "1.4.2"
+      defaultVersion: "1.6.2"
       defaultNamespace: dynamo-system
+    # The chart's Grove preflight hook (an Argo CD PreSync Job, backoffLimit 2,
+    # activeDeadlineSeconds 120) fails until grove-operator has rolled out.
+    # Sync waves create grove's Application first but do not wait for it to
+    # become healthy. With no syncPolicy.retry, the Argo CD AICR tests against
+    # (v3.x, argo-cd chart 9.5.14) already retries a failed automated sync 5
+    # times, but at a 5s base backoff those retries end after about 2.5
+    # minutes, too short for a slow grove rollout; once they run out, Argo CD
+    # starts no new auto-sync of the same revision. This retry keeps the 5
+    # attempts and widens the backoff to 30s, 1m, 2m, 3m, 3m, about 10 minutes
+    # of waits. Factor 2 and maxDuration 3m match Argo CD's defaults, written
+    # out so the Application does not depend on them.
+    argocd:
+      syncRetry:
+        whenComponents:
+          - grove
+        limit: 5
+        backoff:
+          duration: 30s
+          factor: 2
+          maxDuration: 3m
     nodeScheduling:
       system:
         nodeSelectorPaths:
@@ -1407,7 +1443,7 @@ components:
         tolerationPaths:
           - dynamo-operator.controllerManager.tolerations
           - nats.podTemplate.merge.spec.tolerations
-    # What the planner queries at ai-dynamo/dynamo v1.4.2
+    # What the planner queries at ai-dynamo/dynamo v1.6.2
     # (components/src/dynamo/planner/monitoring/traffic_metrics.py), in
     # frontend and router mode, plus the engines' speculative-decoding
     # acceptance. The operator's PodMonitors live in this release's namespace
@@ -1433,6 +1469,8 @@ components:
       - agentgatewaycrds
     healthCheck:
       assertFile: checks/agentgateway-crds/health-check.yaml
+    upgrades:
+      file: components/agentgateway-crds/upgrades.yaml
     # CRDs-only chart; agentgateway consumes the kinds it registers
     # via its templates, so agentgateway must declare this chart as a
     # DependencyRef for the DAG-stratified helmfile layout to install
@@ -1448,7 +1486,7 @@ components:
       defaultRepository: oci://cr.agentgateway.dev/charts
       defaultChart: agentgateway-crds
       # renovate: datasource=docker depName=cr.agentgateway.dev/charts/agentgateway-crds
-      defaultVersion: v1.5.0
+      defaultVersion: v1.7.0
       defaultNamespace: agentgateway-system
 
   - name: agentgateway
@@ -1458,13 +1496,15 @@ components:
       - agentgateway
     healthCheck:
       assertFile: checks/agentgateway/health-check.yaml
+    upgrades:
+      file: components/agentgateway/upgrades.yaml
     helm:
       defaultRepository: oci://cr.agentgateway.dev/charts
       defaultChart: agentgateway
       # Keep in lockstep with agentgateway-crds above; see the version floor
       # note there before changing this pin.
       # renovate: datasource=docker depName=cr.agentgateway.dev/charts/agentgateway
-      defaultVersion: v1.5.0
+      defaultVersion: v1.7.0
       defaultNamespace: agentgateway-system
     nodeScheduling:
       system:
@@ -1481,11 +1521,13 @@ components:
       - nim
     healthCheck:
       assertFile: checks/k8s-nim-operator/health-check.yaml
+    upgrades:
+      file: components/k8s-nim-operator/upgrades.yaml
     helm:
       defaultRepository: https://helm.ngc.nvidia.com/nvidia
       defaultChart: k8s-nim-operator
       # renovate: datasource=helm depName=k8s-nim-operator registryUrl=https://helm.ngc.nvidia.com/nvidia
-      defaultVersion: "3.1.0"
+      defaultVersion: "3.1.4"
       defaultNamespace: nvidia-nim
     nodeScheduling:
       system:
@@ -1493,6 +1535,58 @@ components:
           - operator.nodeSelector
         tolerationPaths:
           - operator.tolerations
+
+  # Knative Serving is two components because it spans two namespaces: the
+  # operator chart, and the KnativeServing resource the operator turns into
+  # Serving and Kourier. Both are opt-in: no stock overlay or mixin references
+  # them (TestKnativeRegisteredWithoutOverlay). An adopting overlay adds both,
+  # with knative-serving depending on knative-operator.
+  - name: knative-operator
+    displayName: Knative Operator
+    class: ops
+    valueOverrideKeys:
+      - knativeoperator
+    # No nodeScheduling. The chart renders no nodeSelector for either
+    # Deployment, so --system-node-selector could not pin them. Declaring
+    # tolerationPaths alone would give both a toleration of every taint by
+    # default, which lets them land on tainted GPU nodes (seen on a GKE UAT
+    # cluster). Without the paths they carry no tolerations, so taints keep
+    # them off. Tolerations and affinity are set through componentRef
+    # overrides; see "Enabling Knative Serving" in the component catalog.
+    healthCheck:
+      assertFile: checks/knative-operator/health-check.yaml
+    helm:
+      defaultRepository: https://knative.github.io/operator
+      defaultChart: knative-operator
+      # The operator image bundles the Serving and Kourier manifests it
+      # installs, so this pin also caps the Serving versions knative-serving
+      # can request (TestKnativeServingVersionMatchesOperator).
+      # renovate: datasource=helm depName=knative-operator registryUrl=https://knative.github.io/operator
+      defaultVersion: v1.23.1
+      defaultNamespace: knative-operator
+
+  - name: knative-serving
+    displayName: Knative Serving
+    class: ops
+    valueOverrideKeys:
+      - knativeserving
+    healthCheck:
+      assertFile: checks/knative-serving/health-check.yaml
+    helm:
+      # Manifest-only component - no external Helm chart, uses manifestFiles
+      defaultRepository: ""
+      # Not a free choice: Run:ai finds Knative by the controller Deployment
+      # and config-features ConfigMap in this namespace, and the operator
+      # installs Serving into the KnativeServing resource's own namespace.
+      defaultNamespace: knative-serving
+    manifestFiles:
+      - components/knative-serving/manifests/knative-serving.yaml
+    nodeScheduling:
+      system:
+        nodeSelectorPaths:
+          - nodeSelector
+        tolerationPaths:
+          - tolerations
 
   - name: kueue
     displayName: kueue
@@ -1521,7 +1615,7 @@ components:
       defaultRepository: oci://registry.k8s.io/kueue/charts
       defaultChart: kueue
       # renovate: datasource=docker depName=registry.k8s.io/kueue/charts/kueue
-      defaultVersion: "0.19.6"
+      defaultVersion: "0.19.14"
       defaultNamespace: kueue-system
     nodeScheduling:
       system:
@@ -1536,12 +1630,14 @@ components:
     valueOverrideKeys:
       - kubeflowtrainer
       - trainer
-    # Ships TrainJob / TrainingRuntime / ClusterTrainingRuntime CRDs in
-    # `crds/` AND default ClusterTrainingRuntime CRs (torch-distributed,
-    # mlx-distributed, deepspeed-distributed, jax-distributed, xgboost-
-    # distributed, ...) in templates/runtimes/. helm-diff on a fresh
-    # cluster fails to resolve the CR kind. disableValidation: true
-    # on this release tells helm-diff to skip the live-mapper check.
+    # Chart 2.2.x ships TrainJob / TrainingRuntime / ClusterTrainingRuntime
+    # CRDs in `crds/` AND default ClusterTrainingRuntime CRs
+    # (torch-distributed, mlx-distributed, deepspeed-distributed, ...) in
+    # templates/runtimes/, so helm-diff on a fresh cluster fails to resolve
+    # the CR kind. disableValidation: true on this release tells helm-diff
+    # to skip the live-mapper check. From 2.3 the CRDs are templates and the
+    # default runtimes are applied by a post-install hook Job instead; the
+    # flag stays for the recipe that holds 2.2.1 (#3949).
     # See https://github.com/NVIDIA/aicr/issues/914.
     hasSelfRefCRDs: true
     # recipes/mixins/platform-kubeflow.yaml additionally attaches
@@ -1555,11 +1651,13 @@ components:
     manifestsUseChartCRDs: true
     healthCheck:
       assertFile: checks/kubeflow-trainer/health-check.yaml
+    upgrades:
+      file: components/kubeflow-trainer/upgrades.yaml
     helm:
       defaultRepository: oci://ghcr.io/kubeflow/charts
       defaultChart: kubeflow-trainer
       # renovate: datasource=docker depName=ghcr.io/kubeflow/charts/kubeflow-trainer
-      defaultVersion: 2.2.0
+      defaultVersion: 2.4.0
       defaultNamespace: kubeflow
     nodeScheduling:
       system:
@@ -1593,6 +1691,82 @@ components:
           accelerator:
             - h100
 
+  # Kubeflow Training Operator v1: the kubeflow.org/v1 PyTorchJob, TFJob,
+  # XGBoostJob, PaddleJob and JAXJob controller, which Run:ai 3.0
+  # submits distributed training through and whose Deployment its operator
+  # looks up by name (training-operator in kubeflow). Not Kubeflow Trainer v2
+  # (kubeflow-trainer, trainer.kubeflow.org): the two install different CRD
+  # groups and differently named objects, no recipe installs both, and the
+  # combination is not qualified. Upstream ships v1 only as Kustomize, so the
+  # manifests are vendored from tag v1.9.4 (see
+  # components/kubeflow-training-operator/manifests/training-operator.yaml for
+  # provenance and the deliberate differences). The CRDs are in the vendored
+  # manifests, so the health check's CRD assertions anchor there and the
+  # component has no crds.yaml. Added by the Run:ai leaves, which also map the
+  # image tag to its version for the Run:ai operator in
+  # components/runai-cluster/values.yaml. See #3302 (Phase 1.3).
+  - name: kubeflow-training-operator
+    displayName: Kubeflow Training Operator
+    class: ops
+    valueOverrideKeys:
+      - kubeflowtrainingoperator
+      - trainingoperator
+    healthCheck:
+      assertFile: checks/kubeflow-training-operator/health-check.yaml
+    helm:
+      defaultRepository: ""
+      # Fixed, not a preference: the Run:ai operator reads the Deployment at
+      # kubeflow/training-operator.
+      defaultNamespace: kubeflow
+    manifestFiles:
+      - components/kubeflow-training-operator/manifests/kubeflow.org_jaxjobs.yaml
+      - components/kubeflow-training-operator/manifests/kubeflow.org_paddlejobs.yaml
+      - components/kubeflow-training-operator/manifests/kubeflow.org_pytorchjobs.yaml
+      - components/kubeflow-training-operator/manifests/kubeflow.org_tfjobs.yaml
+      - components/kubeflow-training-operator/manifests/kubeflow.org_xgboostjobs.yaml
+      - components/kubeflow-training-operator/manifests/training-operator.yaml
+    nodeScheduling:
+      system:
+        nodeSelectorPaths:
+          - systemNodeSelector
+        tolerationPaths:
+          - systemTolerations
+
+  # Kubeflow MPI Operator v2: the kubeflow.org/v2beta1 MPIJob controller,
+  # which Run:ai 3.0 runs MPI workloads through. The companion of
+  # kubeflow-training-operator, whose MPI v1 scheme and CRD are left out so
+  # the two do not fight over mpijobs.kubeflow.org. Upstream ships a single
+  # manifest and no chart, so it is vendored from tag v0.8.2, the version
+  # Run:ai's installer pins inside the 0.6.0 to 0.8.2 its support matrix lists
+  # (see components/mpi-operator/manifests/mpi-operator.yaml for provenance
+  # and the deliberate differences). The CRD is in the vendored manifests, so
+  # the health check's CRD assertion anchors there and the component has no
+  # crds.yaml. Run:ai needs no value in components/runai-cluster/values.yaml
+  # for it: unlike the training operator, it reads this operator's version
+  # straight from the image reference. Added by the Run:ai leaves. See #3302
+  # (Phase 3).
+  - name: mpi-operator
+    displayName: Kubeflow MPI Operator
+    class: ops
+    valueOverrideKeys:
+      - mpioperator
+    healthCheck:
+      assertFile: checks/mpi-operator/health-check.yaml
+    helm:
+      defaultRepository: ""
+      # Fixed, not a preference: the Run:ai operator reads the Deployment at
+      # mpi-operator/mpi-operator and scrapes the pods in this namespace.
+      defaultNamespace: mpi-operator
+    manifestFiles:
+      - components/mpi-operator/manifests/kubeflow.org_mpijobs.yaml
+      - components/mpi-operator/manifests/mpi-operator.yaml
+    nodeScheduling:
+      system:
+        nodeSelectorPaths:
+          - systemNodeSelector
+        tolerationPaths:
+          - systemTolerations
+
   - name: runai-cluster
     displayName: Run:ai cluster
     class: ops
@@ -1619,15 +1793,25 @@ components:
     hasSelfRefCRDs: true
     healthCheck:
       assertFile: checks/runai-cluster/health-check.yaml
+    upgrades:
+      file: components/runai-cluster/upgrades.yaml
     helm:
       defaultRepository: https://helm.ngc.nvidia.com/nvidia/runai-oss
       defaultChart: runai-cluster
+      # A chart in the repository index is not proof its images exist: NGC
+      # serves chart 3.0.24 without the images it references. Before moving
+      # this pin, check that two sets of images can be pulled at the new
+      # version: every image the chart renders, and every operand image
+      # runai-operator deploys (agent, cluster-sync and the other
+      # nvcr.io/nvidia/runai-oss images it runs). The chart does not render
+      # the operands, so the BOM does not list them, and NGC tags the two
+      # sets independently.
       # renovate: datasource=helm depName=runai-cluster registryUrl=https://helm.ngc.nvidia.com/nvidia/runai-oss
-      defaultVersion: "3.0.20"
-      # SHA-256 of runai-cluster-3.0.20.tgz as served by NGC (matches the
+      defaultVersion: "3.0.26"
+      # SHA-256 of runai-cluster-3.0.26.tgz as served by NGC (matches the
       # repository index). The repo publishes no .prov file, so this is the
       # only integrity anchor --vendor-charts has.
-      defaultDigest: sha256:bc30d1a688206b33ce02232a116143f556031e9f8f482ea5458131f01f9252ab
+      defaultDigest: sha256:7cff4219036645668f9b0488e1e7a4e70e663fe6e03e5d013b3050cfa7782723
       # The chart's templates name this namespace outright, so the release
       # cannot live anywhere else. Its pre-install hook labels the namespace
       # pod-security.kubernetes.io/enforce=privileged itself.
@@ -1635,7 +1819,7 @@ components:
     # global.tolerations reaches the operator, the hook Jobs and the KAI
     # operator and KRM subcharts; karta and gpu-fractioning read only their
     # own tolerations value, so all three paths are needed to cover every
-    # pod the chart renders (verified by render at 3.0.20). global.nodeSelector
+    # pod the chart renders (verified by render at 3.0.26). global.nodeSelector
     # reaches only the KAI subcharts, so no nodeSelector path is mapped until
     # the chart threads one through.
     nodeScheduling:
@@ -1654,8 +1838,9 @@ components:
   # TrainingRuntime); the chart does not install Trainer. A referencing
   # recipe therefore needs two things this registry entry cannot supply:
   #
-  #   1. kubeflow-trainer in componentRefs — via the platform-kubeflow
-  #      mixin, or a base that already carries it. dependencyRefs only
+  #   1. kubeflow-trainer in componentRefs, declared in the overlay at the
+  #      version NVCRE supports (below); the platform-kubeflow mixin brings
+  #      the registry default instead. dependencyRefs only
   #      orders components that are already present; it does not add one,
   #      and naming an absent component fails resolution outright
   #      (ValidateDependencies: "references unknown dependency").
@@ -1677,13 +1862,13 @@ components:
   # off. Re-enable it only when prometheus-operator-crds are already on
   # the cluster (base.yaml or a dependencyRef).
   #
-  # NVCRE v0.2.0 pins kubeflowTrainerVersion = "v2.2.1" and its
-  # `setup status` reports the 2.2.0 this registry defaults to as
-  # unsupported. No functional break is known between the two: the CRD
-  # delta is documentation text plus one embedded PodSpec field NVCRE does
-  # not set. Aligning the global Trainer default is tracked separately.
+  # NVCRE pins kubeflowTrainerVersion = "v2.2.1", and its `setup status`
+  # reports any other Trainer as unsupported. The registry's kubeflow-trainer
+  # default is newer, so an NVCRE overlay declares Trainer at 2.2.1 rather
+  # than taking it from platform-kubeflow (#3949).
   #
-  # No shipped overlay references this component (TestNVCRERegisteredWithoutOverlay).
+  # Only the overlays in nvcreAdoptingOverlays reference this component
+  # (TestNVCRERegisteredAdoptedOnlyByQualifiedOverlays); ADR-025 admits them.
   - name: nvcre
     displayName: NVIDIA Cluster Readiness Engine
     class: ops
@@ -1707,7 +1892,7 @@ components:
       defaultRepository: oci://ghcr.io/nvidia
       defaultChart: cluster-readiness-engine
       # renovate: datasource=docker depName=ghcr.io/nvidia/cluster-readiness-engine
-      defaultVersion: v0.8.2
+      defaultVersion: v0.12.0
       defaultNamespace: nvcre
     nodeScheduling:
       # tolerationPaths only: the Deployment template has no nodeSelector
@@ -1744,7 +1929,7 @@ components:
       defaultRepository: oci://ghcr.io/slinkyproject/charts
       defaultChart: slurm-operator-crds
       # renovate: datasource=docker depName=ghcr.io/slinkyproject/charts/slurm-operator-crds
-      defaultVersion: "1.2.2"
+      defaultVersion: "1.2.5"
       defaultNamespace: slinky
 
   - name: mariadb-operator-crds
@@ -1760,7 +1945,7 @@ components:
       defaultRepository: oci://ghcr.io/mariadb-operator/charts
       defaultChart: mariadb-operator-crds
       # renovate: datasource=docker depName=ghcr.io/mariadb-operator/charts/mariadb-operator-crds
-      defaultVersion: "26.10.1"
+      defaultVersion: "26.10.2"
       defaultNamespace: mariadb-system
 
   - name: mariadb-operator
@@ -1776,7 +1961,7 @@ components:
       defaultRepository: oci://ghcr.io/mariadb-operator/charts
       defaultChart: mariadb-operator
       # renovate: datasource=docker depName=ghcr.io/mariadb-operator/charts/mariadb-operator
-      defaultVersion: "26.10.1"
+      defaultVersion: "26.10.2"
       defaultNamespace: mariadb-system
     nodeScheduling:
       system:
@@ -1809,7 +1994,7 @@ components:
       defaultRepository: oci://ghcr.io/mariadb-operator/charts
       defaultChart: mariadb-cluster
       # renovate: datasource=docker depName=ghcr.io/mariadb-operator/charts/mariadb-cluster
-      defaultVersion: "26.10.1"
+      defaultVersion: "26.10.2"
       defaultNamespace: slurm
     storageClassPaths:
       - mariadb.storage.storageClassName
@@ -1851,7 +2036,7 @@ components:
       # file mirrors the chart defaults explicitly for documentation, but
       # an upstream default flip would otherwise pass through unnoticed.
       # renovate: datasource=docker depName=ghcr.io/slinkyproject/charts/slurm-operator
-      defaultVersion: "1.2.2"
+      defaultVersion: "1.2.5"
       defaultNamespace: slinky
     nodeScheduling:
       system:
@@ -1883,7 +2068,7 @@ components:
       # pkg/recipe TestComponentRegistry_SlinkySlurm_NodeSchedulingPaths
       # enforces their alignment with the scheduling paths below.
       # renovate: datasource=docker depName=ghcr.io/slinkyproject/charts/slurm
-      defaultVersion: "1.2.2"
+      defaultVersion: "1.2.5"
       defaultNamespace: slurm
     sharedStorageClassPaths:
       - storage.home.storageClassName
@@ -1998,11 +2183,13 @@ components:
       - gatekeeper
     healthCheck:
       assertFile: checks/gatekeeper/health-check.yaml
+    upgrades:
+      file: components/gatekeeper/upgrades.yaml
     helm:
       defaultRepository: https://open-policy-agent.github.io/gatekeeper/charts
       defaultChart: gatekeeper/gatekeeper
       # renovate: datasource=helm depName=gatekeeper registryUrl=https://open-policy-agent.github.io/gatekeeper/charts
-      defaultVersion: 3.22.2
+      defaultVersion: 3.23.1
       defaultNamespace: gatekeeper-system
     nodeScheduling:
       # Gatekeeper is an admission controller — it has no GPU-bound workload,
@@ -2196,11 +2383,13 @@ components:
       # components/k8s-nim-operator-ocp/values.yaml for the
       # nameOverride/fullnameOverride pin that makes this safe.
       assertFile: checks/k8s-nim-operator/health-check.yaml
+    upgrades:
+      file: components/k8s-nim-operator-ocp/upgrades.yaml
     helm:
       defaultRepository: https://helm.ngc.nvidia.com/nvidia
       defaultChart: k8s-nim-operator
       # renovate: datasource=helm depName=k8s-nim-operator registryUrl=https://helm.ngc.nvidia.com/nvidia
-      defaultVersion: "3.1.0"
+      defaultVersion: "3.1.4"
       defaultNamespace: nvidia-nim
     nodeScheduling:
       system:

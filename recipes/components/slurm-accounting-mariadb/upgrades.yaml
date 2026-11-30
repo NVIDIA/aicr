@@ -54,7 +54,7 @@ transitions:
     stepsByDeployer:
       - deployers: [helm, helmfile]
         steps:
-          - id: upgrade-after-operator
+          - id: apply
             description: >-
               Once mariadb-operator-crds and mariadb-operator are at 26.10.1,
               re-run this component's install.sh (helm) or helmfile apply
@@ -84,7 +84,7 @@ transitions:
               again.
       - deployers: [terraform]
         steps:
-          - id: apply-after-operator
+          - id: apply
             description: >-
               Regenerate the bundle at the new pins and run terraform apply,
               the same apply that moves mariadb-operator-crds and
@@ -115,7 +115,7 @@ transitions:
               it. Ready on the new pod is when slurmdbd can reach its database
               again.
       - steps:
-          - id: sync-after-operator
+          - id: apply
             description: >-
               Sync or reconcile the slurm-accounting-mariadb release after the
               mariadb-operator-crds and mariadb-operator releases reach
@@ -146,3 +146,16 @@ transitions:
     references:
       - https://github.com/NVIDIA/aicr/blob/main/docs/user/component-catalog.md#mariadb-operator-2630-or-2660-to-26101
       - https://github.com/mariadb-operator/mariadb-operator/blob/main/docs/releases/UPGRADE_26.10.1.md
+  - from: ">=26.10.1 <26.10.2"
+    to: "26.10.2"
+    verdict: safe
+    verifiedBy: >-
+      The mariadb-cluster chart at 26.10.2 differs from 26.10.1 only in its
+      Chart.yaml version and README (diff -r of the two pulled charts), so
+      the MariaDB resource it renders is unchanged. Upstream
+      UPGRADE_26.10.2.md lists no breaking change.
+    summary: >-
+      Chart version bump only; the rendered MariaDB resource is unchanged.
+      Nothing to change on upgrade.
+    references:
+      - https://github.com/mariadb-operator/mariadb-operator/blob/main/docs/releases/UPGRADE_26.10.2.md

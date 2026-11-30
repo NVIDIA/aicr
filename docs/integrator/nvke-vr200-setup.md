@@ -88,7 +88,7 @@ implementation (MetalLB, kube-vip) is what gives it an external address.
 Without one the Service stays at `EXTERNAL-IP <pending>` and the gateway is
 reachable only in-cluster or through its NodePort.
 
-That is a reachability limit, not a conformance one. agentgateway v1.5.0
+That is a reachability limit, not a conformance one. agentgateway v1.7.0
 reports `Programmed=True` when no negative condition is present, regardless of
 address allocation, and `inference_gateway_check.go` gates readiness on ready
 endpoints rather than an external address — its LoadBalancer handling inspects
@@ -114,7 +114,7 @@ bundle with `--set agentgateway:serviceType=ClusterIP`. The controller then
 programs the Gateway onto a ClusterIP Service, the shape the NVKE GB200
 cluster runs, and the conformance check records "No LoadBalancer Service".
 The knob is not what makes the health check pass: as noted above, agentgateway
-v1.5.0 reports `Programmed=True` without an address. It avoids a Service that
+v1.7.0 reports `Programmed=True` without an address. It avoids a Service that
 sits at `EXTERNAL-IP <pending>` forever and a LoadBalancer-only field the
 cluster cannot honor; with `ClusterIP` the rendered Service carries no
 `loadBalancerSourceRanges`. Never edit the generated bundle to get there;
@@ -223,6 +223,22 @@ DPU-side work outside the tenant cluster. So the `>= 50` floor is a
 placeholder, and the only collective path proven here is MNNVL inside one
 NVLink domain.
 
+**The deployment phase checks the attachment, not the traffic.** The leaf
+declares `secondary-network-attachment`, which attaches each
+`default/roce-network-rail-<n>` network to a short-lived probe pod requesting
+that rail's VF, and requires the interface, an nv-ipam address inside the
+rail's pool and outside the pod network, and the VF's PCI address. Each worker
+has one VF per rail, and the check probes a rail on any Ready worker whose VF
+is free. A rail is skipped rather than failed when running workloads hold its
+VF on every Ready worker (busy), or when every worker advertising it is
+cordoned or carries a taint the run's `--toleration` does not cover
+(unschedulable); with every rail busy the check skips with `nodes-busy`. It
+sends no
+packet between nodes, so it is expected to pass on a tenant whose DPU bridges
+no spare port, as the manual attachment above did. The check has run only
+against fake clusters so far, not on this cluster. See
+[Secondary network attachment](../user/validation.md#secondary-network-attachment).
+
 **These `SriovNetwork`s set no VF attributes, deliberately.** GB200's set
 `linkState: enable`; on this platform the PF driver refuses it, and `trust` and
 `spoofChk` too, failing the attachment with `operation not permitted`. The PF
@@ -242,7 +258,14 @@ RBAC but leaves `/etc/cni/net.d/00-multus.conflist` on every node, which sorts
 ahead of OVN-Kubernetes and fails every subsequent pod creation cluster-wide
 with `Unauthorized`. This was observed on this cluster.
 
-**It pins network-operator 26.7.1, not the registry default of 26.7.0.** The
+**It pins network-operator 26.10.0, for thick multus.** NVKE's API server runs
+`--service-account-extend-token-expiration=false`. Thin multus copies the
+service-account token into `multus.kubeconfig` once, so after an hour every
+new pod on the node fails sandbox creation with `Unauthorized`. The thick
+daemon (`deploymentType: thick`, first available in 26.10.0) reads the token
+kubelet rotates instead.
+
+**It needs network-operator 26.7.1 or later in any case.** The
 daemon in 26.7.0 has no firmware-discovery fallback, so a `flint` failure is
 fatal — and `flint` cannot read ConnectX-9 here. Measured on a worker: 26.7.0
 exits with `failed to discover NIC devices`, while 26.7.1 logs `flint failed,
@@ -250,8 +273,10 @@ falling back to sysfs` and discovers every port. The fix is Mellanox
 [c27f7ae](https://github.com/Mellanox/nic-configuration-operator/commit/c27f7ae71bb65caa93a7142e06e0343156648684)
 (#499/#533), which is absent from the `ghcr.io/mellanox` `v1.3.1` images the
 other in-tree policies pin, so this leaf pins the `nvcr.io/nvidia/mellanox`
-`network-operator-v26.7.1` images instead. ConnectX-7 and ConnectX-8 platforms
-never hit this, because `flint` works there.
+`network-operator` release images instead (now `network-operator-v26.10.0`,
+whose release branch carries the same fallback; it has not been measured on
+this cluster). ConnectX-7 and ConnectX-8 platforms never hit this, because
+`flint` works there.
 
 Verified on the reference cluster: the daemon discovered all eight ConnectX-9
 ports and wrote a `NicDevice` per port, each carrying firmware 82.48.4222,
@@ -292,6 +317,9 @@ does a signed recipe attestation (`--emit-attestation`), which carries the
 - ConnectX-9 qualification and an SR-IOV/RDMA east-west fabric for
   multi-domain training.
 - A kernel-flavour measurement so `nvidia-bos-64k` can be a constraint.
+- A run of thick multus (network-operator 26.10.0) on this cluster: no
+  measurement yet shows pods still starting more than an hour after multus
+  starts, or the 26.10.0 nic-configuration-daemon discovering ConnectX-9.
 - A stable VR200 product matcher; until then, mixed GPU pools need
   `--node-selector`.
 

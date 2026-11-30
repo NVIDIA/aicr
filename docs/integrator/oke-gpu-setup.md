@@ -264,7 +264,9 @@ value:
 Both values pass deployment, conformance and NCCL performance validation on a
 4-node GB300 pool: `oci-managed` on Oracle's 6.17-kernel image, which runs the
 RDMA subsystem in shared network namespace mode, and `operator-managed` in both
-shared and exclusive mode (see [Fabric](#fabric)).
+shared and exclusive mode (see [Fabric](#fabric)). Those runs predate the
+`secondary-network-attachment` deployment check, which has not yet run on this
+pool.
 
 Pass `--accelerated-node-selector` at bundle time with a label only the GB300
 pool carries: the recipe's Nodewright CR reboots every node it matches, and
@@ -328,9 +330,10 @@ mode on the GB300 nodes, set by the `ib_core` module parameter `netns_mode`:
 | shared (`netns_mode=1`, reads `Y`) | Oracle's GB300 images with the 6.17 kernel, and images that do not set the parameter | `host-device` alone; every namespace already sees the RDMA device | default (`rdmaCni.enabled: false`) |
 | exclusive (`netns_mode=0`, reads `N`) | images configured with `options ib_core netns_mode=0` | `host-device`, then the `rdma` CNI, which moves the VF's RDMA device into the pod; the recipe installs it with a DaemonSet | `--set networkoperator:rdmaCni.enabled=true` |
 
-The `rdma` CNI refuses to run in shared mode, and in exclusive mode
-`host-device` alone leaves the RDMA device in the host namespace. Either
-mismatch keeps NCCL pods that attach `rdma-net` from starting. Exclusive mode
+The `rdma` CNI refuses to run in shared mode, so NCCL pods that attach
+`rdma-net` do not start. In exclusive mode, `host-device` alone leaves the RDMA
+device in the host namespace: the pods start, but NCCL finds no RDMA device in
+the pod and cannot use the fabric. Exclusive mode
 is the more isolated of the two: a pod sees only the RDMA devices moved into
 it. To use it, add `options ib_core netns_mode=0` to
 `/etc/modprobe.d/ib_core.conf` on each GB300 node, rebuild the initramfs
@@ -346,6 +349,20 @@ reading comes from the one node the snapshot agent runs on, so keep every
 GB300 node in the same mode: check each with
 `cat /sys/module/ib_core/parameters/netns_mode`.
 
+The deployment phase's `secondary-network-attachment` check attaches
+`rdma-net` to a short-lived probe pod that requests one `nvidia.com/mlnxnics`
+VF, and requires Multus to report the attachment with an interface the pod
+can see. A Multus that is running but failing fails the check with the
+kubelet's `FailedCreatePodSandBox` message. A Multus that never wrote its
+config leaves the node `NotReady`, because CRI-O waits for it (see
+[Node preparation](#node-preparation)), and the check fails because no Ready
+node advertises `nvidia.com/mlnxnics`. Because `rdma-net` declares no IPAM, the
+check asserts no address, and it does not look for the RDMA device, so a
+namespace-mode mismatch that leaves the device on the host still passes it and
+shows up in `nccl-all-reduce-bw-net`. The check has run only against fake
+clusters so far. See
+[Secondary network attachment](../user/validation.md#secondary-network-attachment).
+
 ### Node preparation
 
 Beside the OKE-wide `toolkit-hardening` CR, a GB300 tuning CR prepares each
@@ -355,16 +372,14 @@ GB300 node:
   waits for Multus instead of starting pods on the primary network alone. Multus
   comes from `network-operator`, so `aicr bundle` rejects a GB300 bundle that
   leaves `network-operator` out.
-- A systemd unit holds kubelet until the RDMA VFs have their driver bound and
-  have stopped changing. Oracle Cloud Agent rebinds each VF seconds after
-  creating it, and the SR-IOV device plugin scans once at start, so a scan
-  inside a rebind would advertise fewer `nvidia.com/mlnxnics`. This is a
-  workaround until `nvidia-tuned`'s VF gate waits for the VFs to settle
-  ([nodewright-packages#186](https://github.com/NVIDIA/nodewright-packages/issues/186)).
 - `nvidia-tuned` with `service: oci` corrects PCIe ACS on the RoCE root ports
-  (required for DMA-BUF GPUDirect RDMA), holds boot until the RDMA VFs are
-  ready, and writes the GB300 NCCL topology to `/etc/nccl/topo.xml`. Point
-  NCCL workloads at it with `NCCL_TOPO_FILE`. Each node reboots once.
+  (required for DMA-BUF GPUDirect RDMA), holds kubelet until the RDMA VFs have
+  their driver bound and have stopped changing, and writes the GB300 NCCL
+  topology to `/etc/nccl/topo.xml`. Oracle Cloud Agent rebinds each VF seconds
+  after creating it, and the SR-IOV device plugin scans once at start, so
+  without the wait a scan inside a rebind would advertise fewer
+  `nvidia.com/mlnxnics`. Point NCCL workloads at the topology with
+  `NCCL_TOPO_FILE`. Each node reboots once.
 
 The CR reboots one node at a time, and a GB300 node takes about 8 minutes to
 tune and reboot. `deploy.sh` waits on the CR within its retry budget for the

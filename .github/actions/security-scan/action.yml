@@ -40,9 +40,13 @@ inputs:
 runs:
   using: 'composite'
   steps:
+    - name: Load versions
+      id: versions
+      uses: ./.github/actions/load-versions
+
     - name: Run Anchore Security Scan
       id: scan
-      uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439  # v7.4.2
+      uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6  # v7.4.3
       with:
         path: ${{ inputs.image == '' && inputs.path || '' }}
         image: ${{ inputs.image }}
@@ -50,6 +54,8 @@ runs:
         output-format: sarif
         only-fixed: true
         fail-build: false
+        # The Grype pinned in .settings.yaml, not the one scan-action bundles.
+        grype-version: ${{ steps.versions.outputs.grype }}
       continue-on-error: true
 
     - name: Check SARIF file exists
@@ -67,7 +73,7 @@ runs:
     - name: Upload SARIF to GitHub Security
       if: steps.check_sarif.outputs.exists == 'true'
       id: upload_sarif
-      uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066  # v4.39.3
+      uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
       with:
         sarif_file: ${{ inputs.output_file }}
         category: ${{ inputs.category }}

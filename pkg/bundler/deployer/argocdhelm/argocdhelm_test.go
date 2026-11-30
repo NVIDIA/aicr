@@ -350,6 +350,16 @@ func TestGenerate_ProfileLockTemplate(t *testing.T) {
 				wantErr:   true,
 			},
 			{
+				name:      "null ancestor the defaults lack still intersects",
+				extraArgs: []string{"--set-json", "gpuoperator.driver=null"},
+				wantErr:   true,
+			},
+			{
+				name:      "null component key the defaults lack still intersects",
+				extraArgs: []string{"--set-json", "gpuoperator=null"},
+				wantErr:   true,
+			},
+			{
 				name:      "synthetic presence intersects",
 				extraArgs: []string{"--set", "gpuoperator.enabled=true"},
 				wantErr:   true,
@@ -545,6 +555,86 @@ func TestGenerate_ProfileLockTemplateBytes(t *testing.T) {
 	guard := readBundleFile(t, outputDir, "templates/"+profileLockTemplateName+".yaml")
 	if got := fmt.Sprintf("%x", sha256.Sum256(guard)); got != wantHash {
 		t.Fatalf("profile lock bytes changed: sha256 = %s, want %s\n%s", got, wantHash, guard)
+	}
+}
+
+// TestHelmTemplate_ProfileLockDynamicSiblings covers a profile-owned path whose
+// ancestors the root defaults populate, because a --dynamic sibling lives under
+// them. Helm coalescing erases an install-time null against those defaults
+// before the guard runs, so the guard must reject the ancestor's absence.
+func TestHelmTemplate_ProfileLockDynamicSiblings(t *testing.T) {
+	helmtest.RequireBinary(t)
+
+	result := newRecipeResult("v1.0.0", []recipe.ComponentRef{{
+		Name: "gpu-operator", Namespace: "gpu-operator", Chart: "gpu-operator",
+		Version: "v25.3.3", Type: recipe.ComponentTypeHelm,
+		Source: "https://helm.ngc.nvidia.com/nvidia",
+	}})
+	result.APIVersion = recipe.RecipeProfileAPIVersion
+	result.Metadata.SelectedProfile = &recipe.SelectedProfile{
+		Name:       "gpuStack",
+		Value:      "driver-installed",
+		OwnedPaths: map[string][]string{"gpu-operator": {"operator.runtimeClass"}},
+	}
+	g := &Generator{
+		RecipeResult: result,
+		ComponentValues: map[string]map[string]any{
+			"gpu-operator": {"operator": map[string]any{
+				"runtimeClass":      "nvidia",
+				"priorityClassName": "system-node-critical",
+			}},
+		},
+		DynamicValues: map[string][]string{"gpu-operator": {"operator.priorityClassName"}},
+		Version:       "v0.0.0-test",
+	}
+	outputDir := t.TempDir()
+	if _, err := g.Generate(t.Context(), outputDir); err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+
+	var root map[string]any
+	if err := yaml.Unmarshal(readBundleFile(t, outputDir, "values.yaml"), &root); err != nil {
+		t.Fatalf("parse root defaults: %v", err)
+	}
+	if _, present := component.GetValueByPath(root, "gpuoperator.operator.priorityClassName"); !present {
+		t.Fatal("dynamic sibling missing from root defaults; the null-ancestor cases would not exercise coalescing")
+	}
+	if _, present := component.GetValueByPath(root, "gpuoperator.operator.runtimeClass"); present {
+		t.Fatal("profile-owned path leaked into root defaults")
+	}
+
+	render := func(t *testing.T, args ...string) (string, error) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), helmTemplateTimeout)
+		defer cancel()
+		args = append([]string{"template", "test", outputDir, "--set", "repoURL=oci://example.test/aicr"}, args...)
+		out, err := exec.CommandContext(ctx, "helm", args...).CombinedOutput() //nolint:gosec // controlled test arguments
+		return string(out), err
+	}
+	for _, tt := range []struct {
+		name string
+		args []string
+	}{
+		{name: "no override"},
+		{name: "bundle defaults", args: []string{"-f", filepath.Join(outputDir, "values.yaml")}},
+		{name: "dynamic sibling", args: []string{"--set", "gpuoperator.operator.priorityClassName=other"}},
+		// The sibling is a leaf, not an ancestor of the owned path, so erasing it
+		// leaves the guard nothing to protect.
+		{name: "null dynamic sibling", args: []string{"--set-json", "gpuoperator.operator.priorityClassName=null"}},
+	} {
+		t.Run("allowed/"+tt.name, func(t *testing.T) {
+			if out, err := render(t, tt.args...); err != nil {
+				t.Fatalf("helm template error = %v\n%s", err, out)
+			}
+		})
+	}
+	for _, ancestor := range []string{"gpuoperator", "gpuoperator.operator"} {
+		t.Run("null/"+ancestor, func(t *testing.T) {
+			out, err := render(t, "--set-json", ancestor+"=null")
+			if err == nil || !strings.Contains(out, "install-time value intersects profile-owned path gpu-operator.operator.runtimeClass") {
+				t.Fatalf("null ancestor not rejected by the profile lock: err=%v\n%s", err, out)
+			}
+		})
 	}
 }
 
@@ -1368,7 +1458,7 @@ func TestWriteProfileLockTemplateRejectsUnownedExistingFile(t *testing.T) {
 			},
 		},
 	}}
-	_, _, err := g.writeProfileLockTemplate(templatesDir)
+	_, _, err := g.writeProfileLockTemplate(templatesDir, nil)
 	if err == nil {
 		t.Fatal("writeProfileLockTemplate() accepted a user-owned template collision")
 	}
@@ -1888,9 +1978,8 @@ func TestGenerate_StaticDirCreatedOnlyWhenPopulated(t *testing.T) {
 			wantStaticDir: false,
 		},
 		{
-			// A pre-fix failed run leaves an empty static/ in --output, and
-			// generation does not clear the directory between runs, so the
-			// retry must remove it rather than fail the same way again.
+			// A Generator called directly can write into a directory where an
+			// earlier run left an empty static/, which fails validateExactTree.
 			name:           "stale empty static dir from a prior run is removed",
 			refs:           localOnlyRefs,
 			values:         localOnlyValues,
@@ -2033,15 +2122,6 @@ func TestGenerate_StaleStaticPathIsNotDestroyed(t *testing.T) {
 			// checkStaticPath's own message and DO pin the error code in both
 			// directions -- including the no-ErrCodeInternal check that keeps
 			// the CLI exit code at 2. Do not relax those.
-			//
-			// For the validator subtest only: production builds this Generator
-			// with IncludeChecksums false (the argocdhelm.Generator literal in
-			// DefaultBundler.buildDeployer) and reaches the same validator from
-			// DefaultBundler.runDeployer instead, so the wrapper around that
-			// failure differs from the shipped CLI. Its assertion is on
-			// validateExactTree's message, identical on both routes; its
-			// surrounding error code is not pinned. End-to-end coverage of the
-			// production path lives in tests/chainsaw/cli/bundle-ocp.
 			IncludeChecksums: true,
 		}
 	}
@@ -2589,6 +2669,7 @@ func TestBundleGolden_HelmAndManifestOnly(t *testing.T) {
 	}
 
 	for _, rel := range []string{
+		"README.md", // inline README: install commands and Dynamic Values
 		"Chart.yaml",
 		"values.yaml",
 		"values.schema.json",        // install-time deployer.* schema gate
@@ -2659,6 +2740,7 @@ func TestBundleGolden_MixedComponent(t *testing.T) {
 	}
 
 	for _, rel := range []string{
+		"README.md", // inline README: --set flag and Dynamic Values for a nested path
 		"Chart.yaml",
 		"values.yaml",
 		"templates/aicr-stack.yaml",        // parent App, Helm-templated
@@ -2836,6 +2918,83 @@ func TestBundleGolden_SyncRetry(t *testing.T) {
 		"templates/gpu-operator-readiness.yaml",
 	} {
 		assertGolden(t, outputDir, "testdata/sync_retry", rel)
+	}
+}
+
+// TestGenerate_RegistryDefaultSyncRetry pins that the dynamo-platform retry
+// the embedded registry declares for Grove recipes survives the
+// transformApplication round-trip, and that a bundle-wide retry replaces it.
+func TestGenerate_RegistryDefaultSyncRetry(t *testing.T) {
+	const groveDefault = "        retry:\n" +
+		"            backoff:\n" +
+		"                duration: 30s\n" +
+		"                factor: 2\n" +
+		"                maxDuration: 3m\n" +
+		"            limit: 5\n"
+	const userRetry = "        retry:\n            limit: 2\n"
+
+	tests := []struct {
+		name       string
+		withGrove  bool
+		retry      *config.SyncRetry
+		wantDynamo string // empty: no retry block
+		wantGrove  string
+	}{
+		{name: "grove present", withGrove: true, wantDynamo: groveDefault},
+		{name: "grove absent", withGrove: false},
+		{name: "bundle retry replaces the default", withGrove: true,
+			retry: &config.SyncRetry{Limit: 2}, wantDynamo: userRetry, wantGrove: userRetry},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dynamo := recipe.ComponentRef{
+				Name: "dynamo-platform", Namespace: "dynamo-system", Chart: "dynamo-platform",
+				Version: "1.6.2", Type: recipe.ComponentTypeHelm,
+				Source: "https://helm.ngc.nvidia.com/nvidia/ai-dynamo",
+			}
+			var refs []recipe.ComponentRef
+			if tt.withGrove {
+				dynamo.DependencyRefs = []string{"grove"}
+				refs = append(refs, recipe.ComponentRef{
+					Name: "grove", Namespace: "dynamo-system", Chart: "grove-charts",
+					Version: "v0.1.0-alpha.14", Type: recipe.ComponentTypeHelm,
+					Source: "oci://ghcr.io/ai-dynamo/grove",
+				})
+			}
+			refs = append(refs, dynamo)
+			rr := newRecipeResult("v1.0.0", refs)
+			for _, ref := range refs {
+				rr.DeploymentOrder = append(rr.DeploymentOrder, ref.Name)
+			}
+
+			outputDir := t.TempDir()
+			g := &Generator{RecipeResult: rr, Version: "v0.0.0-test", SyncRetry: tt.retry}
+			if _, err := g.Generate(context.Background(), outputDir); err != nil {
+				t.Fatalf("Generate() error = %v", err)
+			}
+
+			check := func(name, want string) {
+				t.Helper()
+				raw, err := os.ReadFile(filepath.Join(outputDir, "templates", name+".yaml"))
+				if err != nil {
+					t.Fatalf("read %s template: %v", name, err)
+				}
+				got := string(raw)
+				if want == "" {
+					if strings.Contains(got, "retry:") {
+						t.Errorf("%s template has a retry, want none:\n%s", name, got)
+					}
+					return
+				}
+				if !strings.Contains(got, want) {
+					t.Errorf("%s template missing retry %q:\n%s", name, want, got)
+				}
+			}
+			check("dynamo-platform", tt.wantDynamo)
+			if tt.withGrove {
+				check("grove", tt.wantGrove)
+			}
+		})
 	}
 }
 

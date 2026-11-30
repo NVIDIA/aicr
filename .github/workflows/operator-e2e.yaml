@@ -93,6 +93,37 @@ jobs:
           fi
           echo "releases=$(yq -o=json -I=0 '.operator.aicr_e2e' .settings.yaml)" >> "$GITHUB_OUTPUT"
 
+  # Each pinned AICR image must be its published release's, with provenance
+  # from attest-images.yaml at the release's tag. `make test` checks that the
+  # pins agree.
+  aicr-pins:
+    name: AICR pin provenance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Load versions
+        id: versions
+        uses: ./.github/actions/load-versions
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version: ${{ steps.versions.outputs.go }}
+          cache: false
+
+      - name: Verify the pinned AICR images
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: make operator-aicr-pins
+
   # Pulls the ECR Public images every kind job needs once, into the cache the
   # KWOK lanes share (kwok/scripts/lib/image-cache.sh, #2483), so the matrix
   # does not hit the per-IP anonymous pull limit. A cache hit pulls nothing.
@@ -233,12 +264,14 @@ jobs:
           kubernetes: ${{ matrix.kubernetes }}
 
       # Two candidates of this commit, one to install and one to upgrade to
-      # mid-rollout; placeholder versions, never published.
+      # mid-rollout; placeholder versions, never published. Built as the
+      # release builds them, with no module fetch after the deps step.
       - name: Build the candidates
         run: |
           set -euo pipefail
-          CANDIDATE_VERSION=v0.0.0-rc.0 make operator-candidate
-          CANDIDATE_DIR=dist/candidate-next CANDIDATE_VERSION=v0.0.0-rc.1 make operator-candidate
+          make operator-candidate-deps
+          CANDIDATE_VERSION=v0.0.0-rc.0 GOPROXY=off make operator-candidate
+          CANDIDATE_DIR=dist/candidate-next CANDIDATE_VERSION=v0.0.0-rc.1 GOPROXY=off make operator-candidate
 
       - name: Run the qualification suite
         env:
@@ -262,9 +295,9 @@ jobs:
   # The lifecycle scenarios from the newest published release: its chart and
   # images, attestations verified, upgraded mid-rollout to this commit's
   # candidate, rolled back with helm rollback and uninstalled in the documented
-  # order (docs/operator/lifecycle.md). Each release keeps its own AICR
-  # default, so when the two defaults differ the upgrade also moves AICR
-  # within v1.
+  # order (docs/operator/lifecycle.md). Each side runs its own AICR, unless
+  # this commit's .settings.yaml pin is older than the published release's;
+  # then both run the published release's (tools/operator-qualify).
   qualify-published:
     name: Qualify an upgrade from the published release on Kubernetes newest
     needs: [matrix, prime-images]
@@ -284,7 +317,10 @@ jobs:
           kubernetes: newest
 
       - name: Build the candidate
-        run: CANDIDATE_VERSION=v0.0.0-rc.0 make operator-candidate
+        run: |
+          set -euo pipefail
+          make operator-candidate-deps
+          CANDIDATE_VERSION=v0.0.0-rc.0 GOPROXY=off make operator-candidate
 
       - name: Qualify the upgrade from the published release
         env:

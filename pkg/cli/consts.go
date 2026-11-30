@@ -54,6 +54,10 @@ const (
 	// flagValidatorSA names the existing ServiceAccount `aicr validate` runs
 	// its validator Jobs as, in place of per-run RBAC.
 	flagValidatorSA = "validator-service-account-name"
+
+	// flagNamespace is the shared -n/--namespace flag name used by the
+	// cluster-touching commands.
+	flagNamespace = "namespace"
 )
 
 // criteriaAny is the wildcard value for any criteria dimension.
@@ -91,8 +95,7 @@ const (
 	// minimized (sensitive snapshot fields and CTRF logs removed).
 	flagFull = "full"
 	// flagAllowMutableValidatorTags emits evidence even when a validator image
-	// resolves to a moving tag, which emission otherwise refuses because the
-	// predicate identifies validators by tag alone (#2873).
+	// lacks a recorded digest or platform and has a moving tag.
 	flagAllowMutableValidatorTags = "allow-mutable-validator-tags"
 	// flagAssumeYes bypasses the interactive keyless-signing identity
 	// disclosure prompt (see confirmKeylessSigningDisclosure). The banner is
