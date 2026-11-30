@@ -279,9 +279,10 @@ transitions:
     references:
       - https://github.com/NVIDIA/aicr/blob/main/docs/user/component-catalog.md#grove-v010-alpha13-to-v010-alpha14
       - https://github.com/ai-dynamo/grove/releases/tag/v0.1.0-alpha.14
-  # from starts at alpha.13, the release every shipped AICR version pins, and
-  # skips alpha.14: the alpha.17 CRD apply below also carries the alpha.14
-  # schema, so one step serves a jump from either.
+  # from starts at alpha.13, the release AICR v1.0.0 pins; older releases
+  # (alpha.8, then alpha.12) reach it through the alpha.12 and alpha.13
+  # records. It skips alpha.14: the alpha.17 CRD apply below also carries the
+  # alpha.14 schema, so one step serves a jump from either.
   - from: ">=0.1.0-alpha.13 <0.1.0-alpha.17"
     to: "0.1.0-alpha.17"
     skips: ["0.1.0-alpha.14"]
@@ -336,6 +337,15 @@ transitions:
             reason: >-
               The release picks the new chart up once the CRDs are
               Established.
+      - deployers: [argocd, argocd-helm]
+        steps:
+          - id: apply
+            description: >-
+              Sync grove and wait for the grove-operator rollout to finish
+              before syncing dynamo-platform.
+            reason: >-
+              Argo CD applies the chart's CRDs as ordinary manifests on every
+              sync, so the sync itself installs the alpha.17 schema.
       - steps:
           - id: apply-new-crds
             description: >-
@@ -343,13 +353,12 @@ transitions:
               --version v0.1.0-alpha.17 | sed -n '/^---$/,$p' |
               kubectl apply --server-side --force-conflicts -f -
             reason: >-
-              Neither Flux, Argo CD, nor Fleet applies a changed crds/
-              directory on upgrade, so the CRDs are installed out of band
-              here too.
+              Neither Flux nor Fleet applies a changed crds/ directory on
+              upgrade, so the CRDs are installed out of band here too.
           - id: apply
             description: >-
-              Reconcile or sync grove and wait for the grove-operator rollout
-              to finish before reconciling dynamo-platform.
+              Reconcile grove and wait for the grove-operator rollout to
+              finish before reconciling dynamo-platform.
             reason: >-
               Moves grove to alpha.17 once the new CRDs are Established.
     references:
