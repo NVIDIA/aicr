@@ -1710,7 +1710,9 @@ spec:
         - gpu-operator
 ```
 
-Leave `platform-kubeflow` out of the overlay's `mixins` and out of its whole `base:` chain. Its `kubeflow-trainer` ref sets `type` and `valuesFile`, which a mixin may not set on a component the overlay already declares, and overlay chains merge before mixins, so the two collide rather than override. Mixins from every overlay in the chain are merged, so basing the overlay on a `*-training-kubeflow` leaf fails resolution the same way; base it on the matching training leaf without `platform-kubeflow`, as `gb300-eks-ubuntu-training-kubeflow` does with `gb300-eks-ubuntu-training`.
+Leave `platform-kubeflow` out of the overlay's `mixins` and out of its whole `base:` chain. Its `kubeflow-trainer` ref sets `type` and `valuesFile`, which a mixin may not set on a component the overlay already declares, and overlay chains merge before mixins, so the two collide rather than override. Mixins from every overlay in the chain are merged, so basing the overlay on a leaf whose chain includes `platform-kubeflow` fails resolution the same way; base it on the matching training leaf without `platform-kubeflow`, as `gb300-eks-ubuntu-training-kubeflow` does with `gb300-eks-ubuntu-training`.
+
+An overlay written from an earlier version of this fragment, with `mixins: [platform-kubeflow]` and no `kubeflow-trainer` ref of its own, now resolves Trainer to the registry's `2.4.0`, which NVCRE v0.12.0 reports as unsupported. Switch it to the fragment above before regenerating; see [`kubeflow-trainer`: `2.2.x` to `2.4.0`](#kubeflow-trainer-22x-to-240).
 
 Prerequisites: NVIDIA GPU Operator and cert-manager, both inherited from `base.yaml` by every stock recipe, plus Kubeflow Trainer, which is not; see the fragment above.
 
@@ -2766,7 +2768,9 @@ prevents that, so it stays opt-in.
 A component qualifies only if it solely owns every CRD it ships and ships none
 using `spec.conversion.strategy: Webhook`, since forcing or replacing the CRD
 can overwrite a `caBundle` injected at runtime. `kubeflow-trainer` is
-excluded for that second reason.
+excluded for that second reason: its `lws` subchart's LeaderWorkerSet CRD uses
+a conversion webhook. The JobSet CRD it also ships does not, so its upgrade
+notes apply that one CRD by hand with `EXCLUDE_SUBCHARTS=lws`.
 Currently `gatekeeper`, `k8s-aibom`, `nktp`, `nvcre`, `nvsentinel`, and
 `psmdb-operator` qualify; the audited chart version for each is pinned in
 `pkg/recipe/ownscrds_audit_test.go`, so bumping a pin without re-auditing fails
@@ -4324,12 +4328,18 @@ upstream expects to turn it on later, so prefer `locationType: Secret` or
 `2.4.0` bundles JobSet `0.13.0`, whose webhook certificate Secret no longer declares `data`, which ends the Argo CD reconcile loop on it ([#3425](https://github.com/NVIDIA/aicr/issues/3425)); the trainer's own Secret stopped declaring `data` in `2.3.0`. An existing `2.2.x` install cannot move to it in one step. Upstream requires every `2.0` to `2.2` install to run `2.3.0` first, and `2.3.0` moves the Trainer CRDs out of the chart's `crds/` directory into its templates, so Helm now owns them as release resources.
 
 1. **Helm, Helmfile, Flux, Fleet and Terraform:** mark the three Trainer CRDs as belonging to the release before upgrading, or the upgrade fails with `invalid ownership metadata`. Argo CD needs no preparation.
-2. Set the `kubeflow-trainer` componentRef version to `2.3.0` in the recipe file you generated with `aicr recipe`, regenerate the bundle from it (`aicr bundle --recipe`), deploy it, and wait for the controller to become available. Edit the generated recipe, not an overlay: an overlay that inherits `platform-kubeflow` cannot set the version, because the mixin's ref for `kubeflow-trainer` collides with one the overlay declares. Under Argo CD, `2.3.0` still bundles JobSet `0.12.0`, so the reconcile loop on `jobset-webhook-server-cert` and its TLS failures persist until step 3 is synced.
-3. Then deploy the `2.4.0` bundle, once no MPI-based TrainJob is suspended and every replicatedJob in a runtime you authored has a name of 20 characters or fewer, which `2.4.0`'s CRDs enforce when a runtime is created or changed. On Helm, Helmfile, Flux, Fleet and Terraform, first upgrade the JobSet CRD with the command under [Upgrading components that own CRDs](#upgrading-components-that-own-crds), with `CHART=oci://ghcr.io/kubeflow/charts/kubeflow-trainer`, `VERSION=2.4.0` and `EXCLUDE_SUBCHARTS=lws`: it ships in the JobSet subchart's `crds/` directory, which Helm never upgrades, so without this the API server prunes fields JobSet `0.13.0` writes. Argo CD applies it itself.
+2. Set the `kubeflow-trainer` componentRef version to `2.3.0` in the recipe file you generated with `aicr recipe`, regenerate the bundle from it (`aicr bundle --recipe`) and deploy it. Under Flux, Fleet and Argo CD, which apply it on their next reconcile, first wait until `kubectl get deployment kubeflow-trainer-controller-manager -n <NAMESPACE> -o jsonpath='{.spec.template.spec.containers[*].image}'` shows `trainer-controller-manager:v2.3.0`. On every deployer, then wait for `kubectl rollout status deployment/kubeflow-trainer-controller-manager -n <NAMESPACE>` to complete. A Deployment reports available while the old controller pod still serves mid-rollout. Use the Trainer release namespace for `<NAMESPACE>`. Edit the generated recipe, not an overlay: an overlay that inherits `platform-kubeflow` cannot set the version, because the mixin's ref for `kubeflow-trainer` collides with one the overlay declares. Under Argo CD with JobSet installed by Trainer, `2.3.0` still bundles JobSet `0.12.0`, so the reconcile loop on `jobset-webhook-server-cert` and its TLS failures persist until step 3 is synced.
+3. Before deploying the `2.4.0` bundle, make sure no MPI-based TrainJob is suspended and every `replicatedJob` in a runtime you authored has a name of 20 characters or fewer. The `2.4.0` CRDs enforce the name limit when a runtime is created or changed.
+
+   **JobSet installed by Trainer.** On Helm, Helmfile, Flux, Fleet and Terraform, use the command under [Upgrading components that own CRDs](#upgrading-components-that-own-crds) with `CHART=oci://ghcr.io/kubeflow/charts/kubeflow-trainer`, `VERSION=2.4.0` and `EXCLUDE_SUBCHARTS=lws`. Helm leaves the CRD in `crds/` at its old schema, which prunes fields JobSet `0.13.0` writes. The JobSet CRD has no conversion webhook. The exclusion leaves out the LeaderWorkerSet CRD, which uses one. Argo CD applies the bundled JobSet CRD on sync.
+
+   **Separately managed JobSet (`jobset.install: false`).** On every deployer, bring the standalone JobSet release to at least `0.13.0` before applying the Trainer bundle. Use the standalone release's CRD upgrade workflow. If that workflow leaves CRDs in place, as Helm does, run the same CRD-apply command with `CHART=oci://registry.k8s.io/jobset/charts/jobset`, `VERSION` set to the target JobSet chart version, and `MANAGER` set to the standalone CRD's field manager. Leave `EXCLUDE_SUBCHARTS` unset. Apply the matching CRD before upgrading the standalone controller. If the installed CRD already matches, skip reapplying it.
+
+   Deploy the `2.4.0` bundle once those prerequisites are met.
 
 Do not roll back or uninstall while on `2.3.0`, and leave Terraform's `atomic` off for that step: its CRD templates lack the `helm.sh/resource-policy: keep` annotation `2.4.0` adds, so a rollback to `2.2.x` deletes the CRDs and every TrainJob with them. `aicr upgrade-check` and the bundle's `UPGRADING.md` print the exact commands for each deployer.
 
-`gb300-eks-ubuntu-training-kubeflow` stays on `2.2.1` because NVCRE v0.12.0 supports no other Trainer version (see [Enabling NVCRE](#enabling-nvcre)), so its upgrade path is unchanged for now.
+`gb300-eks-ubuntu-training-kubeflow` stays on `2.2.1` because NVCRE v0.12.0 supports no other Trainer version (see [Enabling NVCRE](#enabling-nvcre)), so its upgrade path is unchanged for now. An overlay that enabled nvcre with the earlier fragment (`mixins: [platform-kubeflow]` and no `kubeflow-trainer` ref of its own) now resolves Trainer to `2.4.0`, which NVCRE v0.12.0 reports as unsupported. Switch to the current fragment before regenerating. Keep Trainer on `2.2.1` and remove `platform-kubeflow` from the overlay's chain.
 
 ### `nodewright-operator`: `v0.18.0` renames `Skyhook` to `NodeWright`
 

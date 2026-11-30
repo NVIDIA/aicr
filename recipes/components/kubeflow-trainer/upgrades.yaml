@@ -151,17 +151,26 @@ transitions:
           - id: land-on-2-3-0
             description: >-
               Set the kubeflow-trainer componentRef version to 2.3.0 in the
-              recipe file you generated with aicr recipe, not in an overlay:
-              one that inherits platform-kubeflow cannot set it. Regenerate
-              the bundle from it, deploy it, and wait for the
-              kubeflow-trainer-controller-manager Deployment to become
-              available. Do not roll back or uninstall while on 2.3.0, and on
+              recipe file you generated with aicr recipe, not in an overlay: one
+              that inherits platform-kubeflow cannot set it. Regenerate the
+              bundle from it and deploy it. Under flux and fleet, wait until
+              `kubectl get deployment kubeflow-trainer-controller-manager -n
+              <NAMESPACE> -o jsonpath='{.spec.template.spec.containers[*].image}'`
+              (use the Trainer release namespace) shows
+              trainer-controller-manager:v2.3.0, since the controller applies
+              the bundle on its next reconcile. On every deployer, then wait for
+              `kubectl rollout status
+              deployment/kubeflow-trainer-controller-manager -n <NAMESPACE>` to
+              complete. Do not roll back or uninstall while on 2.3.0, and on
               terraform leave atomic off for this apply.
             reason: >-
-              2.3.0's CRD templates lack the keep annotation 2.4.0 adds, so a
-              rollback or uninstall there deletes the CRDs and every TrainJob
-              with them. Terraform's atomic = true rolls a failed upgrade back
-              on its own.
+              A Deployment reports available while the 2.2 controller pod still
+              serves mid-rollout, and rollout status passes at once on a
+              Deployment the 2.3.0 bundle has not reached yet, so only the 2.3.0
+              image with a completed rollout shows 2.3.0 is running. 2.3.0's CRD
+              templates lack the keep annotation 2.4.0 adds, so a rollback or
+              uninstall there deletes the CRDs and every TrainJob with them.
+              Terraform's atomic = true rolls a failed upgrade back on its own.
           - id: apply-jobset-crd
             description: >-
               Upgrade the JobSet CRD with the CRD-apply command under
@@ -171,8 +180,16 @@ transitions:
               VERSION=2.4.0, EXCLUDE_SUBCHARTS=lws, and MANAGER set to the
               field manager that installed it (helm under helm and helmfile,
               terraform-provider-helm under terraform; that section shows how
-              to check). The lws exclusion leaves out a CRD AICR's values do
-              not install.
+              to check). The lws exclusion leaves out the LeaderWorkerSet CRD,
+              which AICR's values do not install and which has a conversion
+              webhook; the JobSet CRD has none, so applying it cannot overwrite
+              an injected caBundle. Skip the bundled chart command with
+              jobset.install: false. In that case, upgrade the separately
+              managed JobSet to at least 0.13.0 before deploying Trainer
+              2.4.0. If its deployer leaves CRDs in place, apply the CRD from
+              the selected JobSet release before upgrading its controller.
+              See the standalone JobSet instructions in the catalog's Trainer
+              upgrade notes.
             reason: >-
               jobsets.jobset.x-k8s.io ships in the JobSet subchart's crds/
               directory, which Helm installs once and never upgrades, and
@@ -195,33 +212,45 @@ transitions:
           - id: land-on-2-3-0
             description: >-
               Set the kubeflow-trainer componentRef version to 2.3.0 in the
-              recipe file you generated with aicr recipe, not in an overlay:
-              one that inherits platform-kubeflow cannot set it. Regenerate
-              the bundle from it, sync it, and wait for the
-              kubeflow-trainer-controller-manager Deployment to become
-              available. No CRD preparation is needed. Expect the Application
-              to stay OutOfSync on jobset-webhook-server-cert until the next
-              step.
+              recipe file you generated with aicr recipe, not in an overlay: one
+              that inherits platform-kubeflow cannot set it. Regenerate the
+              bundle from it and sync it. Wait until `kubectl get deployment
+              kubeflow-trainer-controller-manager -n <NAMESPACE> -o
+              jsonpath='{.spec.template.spec.containers[*].image}'` (use the
+              Trainer release namespace) shows trainer-controller-manager:v2.3.0, then
+              for `kubectl rollout status
+              deployment/kubeflow-trainer-controller-manager -n <NAMESPACE>` to
+              complete. No Trainer CRD preparation is needed. If Trainer
+              manages JobSet, expect the Application to stay OutOfSync on
+              jobset-webhook-server-cert until the 2.4.0 sync.
             reason: >-
               Upstream requires a 2.2 install to run 2.3.0 before any later
-              release. Argo CD applies the chart's manifests itself and does
-              not check Helm ownership metadata, so it takes over the existing
-              CRDs on sync. 2.3.0 still bundles JobSet 0.12.0, whose webhook
-              Secret declares data, so selfHeal keeps resetting it and JobSet
-              webhook calls can fail TLS until this bundle is synced
-              (NVIDIA/aicr#3425).
+              release. A Deployment reports available while the 2.2 controller
+              pod still serves mid-rollout, and rollout status passes at once on
+              a Deployment the sync has not reached yet, so only the 2.3.0 image
+              with a completed rollout shows 2.3.0 is running. Argo CD applies
+              the chart's manifests itself and does not check Helm ownership
+              metadata, so it takes over the existing Trainer CRDs on sync.
+              The bundled JobSet 0.12.0 webhook Secret still declares data,
+              so if Trainer manages JobSet, selfHeal keeps resetting it and
+              webhook calls can fail TLS until the 2.4.0 sync (NVIDIA/aicr#3425).
           - id: apply-this-bundle
             description: >-
-              Once no MPI-based TrainJob is suspended and every replicatedJob
-              in a runtime you authored has a name of 20 characters or fewer,
-              sync this bundle as usual.
+              With jobset.install: false, upgrade the separately managed JobSet
+              to at least 0.13.0 before deploying Trainer 2.4.0. Apply the CRD
+              from the selected JobSet release before upgrading its controller
+              if its deployer leaves CRDs in place. See the standalone JobSet
+              instructions in the catalog's Trainer upgrade notes. Once no
+              MPI-based TrainJob is suspended and every replicatedJob in a
+              runtime you authored has a name of 20 characters or fewer, sync
+              this bundle.
             reason: >-
               2.4.0 sets new environment variables on MPI-based TrainJobs, and
               a suspended one created earlier cannot take them, so it fails to
               resume. Its CRDs also reject a longer replicatedJob name when
               the runtime is created or changed. AICR's own runtimes meet
-              both. Syncing 2.4.0 also ends the selfHeal loop on
-              jobset-webhook-server-cert.
+              both. If Trainer manages JobSet, syncing 2.4.0 also ends the
+              selfHeal loop on jobset-webhook-server-cert.
     references:
       - https://github.com/kubeflow/trainer/releases/tag/v2.3.0
       - https://github.com/kubeflow/trainer/pull/3655#issuecomment-4864247007
@@ -266,8 +295,16 @@ transitions:
               VERSION=2.4.0, EXCLUDE_SUBCHARTS=lws, and MANAGER set to the
               field manager that installed it (helm under helm and helmfile,
               terraform-provider-helm under terraform; that section shows how
-              to check). The lws exclusion leaves out a CRD AICR's values do
-              not install.
+              to check). The lws exclusion leaves out the LeaderWorkerSet CRD,
+              which AICR's values do not install and which has a conversion
+              webhook; the JobSet CRD has none, so applying it cannot overwrite
+              an injected caBundle. Skip the bundled chart command with
+              jobset.install: false. In that case, upgrade the separately
+              managed JobSet to at least 0.13.0 before deploying Trainer
+              2.4.0. If its deployer leaves CRDs in place, apply the CRD from
+              the selected JobSet release before upgrading its controller.
+              See the standalone JobSet instructions in the catalog's Trainer
+              upgrade notes.
             reason: >-
               jobsets.jobset.x-k8s.io ships in the JobSet subchart's crds/
               directory, which Helm installs once and never upgrades, and
@@ -278,8 +315,8 @@ transitions:
           - id: apply
             description: Regenerate the bundle at the new pin and deploy it as usual.
             reason: >-
-              The JobSet CRD is at the 0.13.0 schema by now, so the new
-              controller's writes are kept.
+              The JobSet CRD now matches its controller, so the API server
+              preserves the fields the controller writes.
       - steps:
           - id: drain-suspended-mpi-trainjobs
             description: >-
@@ -293,13 +330,20 @@ transitions:
               Upstream's 2.4.0 notes flag this as needing action before the
               upgrade; the affected TrainJob otherwise stays stuck after it.
           - id: apply
-            description: Regenerate the bundle at the new pin and sync it as usual.
+            description: >-
+              With jobset.install: false, upgrade the separately managed JobSet
+              to at least 0.13.0 before deploying Trainer 2.4.0. Apply the CRD
+              from the selected JobSet release before upgrading its controller
+              if its deployer leaves CRDs in place. See the standalone JobSet
+              instructions in the catalog's Trainer upgrade notes.
+              Regenerate the bundle at the new pin and sync it.
             reason: >-
-              Argo CD applies the JobSet CRD from the rendered chart itself.
-              2.4.0 bundles JobSet 0.13.0, whose webhook certificate Secret no
-              longer declares data, which ends the Argo CD selfHeal reset loop
-              on it (NVIDIA/aicr#3425). Trainer's own Secret stopped declaring
-              data in 2.3.0.
+              With jobset.install enabled, Argo CD applies the bundled JobSet
+              CRD on sync. Bundled JobSet 0.13.0 leaves data out of its webhook
+              certificate Secret, ending the Argo CD selfHeal reset loop
+              (NVIDIA/aicr#3425). With jobset.install disabled, the Trainer
+              chart renders neither the JobSet CRD nor its controller, so
+              the separately managed release must supply both.
     references:
       - https://github.com/kubeflow/trainer/releases/tag/v2.4.0
       - https://github.com/NVIDIA/aicr/blob/main/docs/user/component-catalog.md#kubeflow-trainer-22x-to-240
