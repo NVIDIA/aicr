@@ -494,7 +494,6 @@ allowlisted in `pkg/evidence/redact`, with a `PolicyVersion` bump:
 | `scaleEnvironment` | Digest of the declared definition, since environment names are free text |
 | `gpuNodes`, `totalNodes` | Count, as defined above |
 | `podsTotal`, `nicDevicesTotal`, `nodeFeaturesTotal` | Count: totals reached |
-| `evidenceKind` | `qualified` or `observed` |
 | `controlPlane` | Closed set of distribution codes |
 | `apiMutatingP99Ms`, `apiReadObjectP99Ms`, `apiReadListP99Ms`, `podStartupP99Ms`, `convergenceSeconds` | Decimal; absent when not measured |
 | `oomKills`, `restarts` | Count, summed over the listed workloads |
@@ -523,8 +522,7 @@ It reuses ADR-007's bundle layout and signing, and records:
   values and sizing file;
 - the digest of the recipe's `validation.scale` block, the band it was
   judged against, the kube-burner version, and the digest of each
-  scenario config;
-- `evidenceKind`.
+  scenario config.
 
 **Verifier steps.** A scale bundle goes through ADR-007's verifier steps
 1–5, 6b, 9, 10 and 12. Step 6a's hard fail on a changed recipe is
@@ -545,21 +543,6 @@ through a private Sigstore. AICR does not decide whose runs are
 admitted. The consumer decides when it verifies runs or computes a claim
 (see Trust).
 
-**Observed readings.** A production cluster running the recipe can add an
-`observed` reading from the `observe` scenario, which adds no load. It
-requires all of the following:
-
-- the cluster runs the recipe's exact digest;
-- no listed workload's values are overridden;
-- every listed workload ran for at least 7 days without an OOMKill or
-  restart.
-
-The check verifies pod age, restart history and versions; the signer
-attests the rest. Observed readings never become points. The
-claim shows them on their own line, and they are the only signal for
-drift over weeks, such as maintenance-operator's growth at a constant node
-count (ADR-030).
-
 ### Trust
 
 AICR follows ADR-007's trust model. A signature binds a run to its
@@ -577,14 +560,12 @@ tool holds no list of its own.
   `aicr evidence claim` also takes `--allowlist <file>`. The file uses the
   `pkg/evidence/allowlist` schema of `recipes/evidence/allowlist.yaml`,
   with its classes and anti-sybil rules, plus a `maxEnvironment` field per
-  entry: `observed`, or an environment name from the environments file
-  the claim uses. A run the trust inputs accept is *admitted*. With the
+  entry: an environment name from the environments file the claim uses. A run the trust inputs accept is *admitted*. With the
   flag set:
   - a listed signer's run is admitted in its declared environment if that
     environment's fidelity is at most the `maxEnvironment`'s. Otherwise it
     is admitted in the `maxEnvironment`, and judged as if it had run
     there;
-  - `maxEnvironment: observed` admits only the signer's observed readings;
   - an unlisted signer's run is not admitted, and is listed as reported,
     as ADR-007's allowlist does for unlisted signers;
   - an entry without `maxEnvironment` fails closed with
@@ -640,7 +621,6 @@ Scale validation: gb300-generic-ubuntu-training, AICR vX.Y
     20,000      19,000          10                     0                   0   vX.Y   (1 failure below)
     10,000       9,600          40                     2                   1   vX.Y
 
-  Observed: 2,100 nodes, 2,000 GPU nodes, 35 pods/node (7 days; measured on vX.Y)
   Stale: real 4,200 nodes, 4,000 GPU nodes, 40 pods/node (measured on vX.Y-3; gpu-operator changed)
   Not covered: driver/firmware, NCCL/fabric, image distribution, provider control plane,
                sizing tiers below the defaults
@@ -735,9 +715,15 @@ another consumer may make different ones.
   and its allowlist entry's identity pattern pins exactly those refs. The
   recipe-test first-party patterns accept any branch, which here would let
   any pushed branch sign as `real`.
-- **Runners.** Clusters outside GitHub-hosted runners, such as large
-  simulated fleets and reserved GPU hardware, are reached through
+- **Runners and clusters.** Clusters outside GitHub-hosted runners, such
+  as large simulated fleets and reserved GPU hardware, are reached through
   self-hosted runners registered to NVIDIA/aicr.
+  - The scale workflows run only on `workflow_dispatch`, schedules,
+    `main` and release tags, never on pull requests.
+  - Each reaches its cluster through a reservation in
+    `infra/uat/reservations.yaml`, as the UAT workflows do, never through
+    a cluster address passed in as input.
+  - Their self-hosted runners serve only these workflows.
 - **Pointers.** Each run of these workflows, passing or failing, is
   committed as an ADR-007 pointer under
   `recipes/scale-evidence/<recipe>/<source>/` through a bot pull request.
@@ -753,6 +739,10 @@ another consumer may make different ones.
   - GPU-simulated and real: whenever capacity allows.
   - Nightly: the 500-node band also runs nightly on KWOK in CI, as an
     unsigned regression signal.
+- **Releases.** A scale failure does not block a release. It is listed in
+  the published claim and filed as an issue. A regression gate, such as
+  failing a release at a band the previous one passed, can be added later
+  as project practice, with no change to the tool.
 - **The published claim** is
   `aicr evidence claim <recipe> --pointers recipes/scale-evidence --allowlist recipes/scale-evidence/allowlist.yaml`.
 
@@ -878,7 +868,7 @@ ADR-030's readings near their bounds.
    in with data alone.
 4. **API-only runs at 25,000 and then 50,000 nodes**, on a control plane
    that can hold them.
-5. **The real-node workflow and observed readings.**
+5. **The real-node workflow.**
 
 Each step updates the pages it affects:
 
@@ -909,6 +899,8 @@ Each step updates the pages it affects:
 - **Reference sizes for NodeFeature and NicDevice objects**, so the sizes
   a run records can be judged real or not.
 - **A scale view on the evidence site.**
-- **Memory history for observed readings**, which needs the scrape gaps
-  closed ([#3265](https://github.com/NVIDIA/aicr/issues/3265) to
+- **Drift over weeks at a constant node count**, such as
+  maintenance-operator's growth (ADR-030), which a run of hours cannot
+  show. Readings from production clusters could, once memory history has
+  no scrape gaps ([#3265](https://github.com/NVIDIA/aicr/issues/3265) to
   [#3269](https://github.com/NVIDIA/aicr/issues/3269)).
