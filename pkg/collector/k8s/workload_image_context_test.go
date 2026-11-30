@@ -15,9 +15,11 @@
 package k8s
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -287,4 +289,32 @@ func TestWorkloadImagesProducedFieldsAreRegistered(t *testing.T) {
 	for key := range item.Data {
 		assert.NoError(t, measurement.ValidatePath("K8s.workload-images[0]."+key), key)
 	}
+}
+
+func TestWorkloadImagesNodeReadFailureLogsRepresentativeError(t *testing.T) {
+	t.Setenv("NODE_NAME", testNodeName)
+	pods := makePods(2)
+	pods[0].Spec.NodeName = "workload-denied-a"
+	pods[1].Spec.NodeName = "workload-denied-b"
+	collector := createTestCollector(pods...)
+	baseNodes := collector.ClientSet.CoreV1().Nodes()
+	withWorkloadNodeReads(collector, func(ctx context.Context, name string, opts metav1.GetOptions) (*corev1.Node, error) {
+		if strings.HasPrefix(name, "workload-denied-") {
+			return nil, errors.New("nodes forbidden for " + name)
+		}
+		return baseNodes.Get(ctx, name, opts)
+	})
+
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	result, err := collector.Collect(t.Context())
+	require.NoError(t, err)
+	observations := result.GetSubtype(measurement.SubtypeK8sWorkloadImages)
+	require.NotNil(t, observations)
+	assert.Equal(t, "complete", observations.Data["coverage"].Any())
+	assert.Contains(t, logs.String(), "failed-reads=2")
+	assert.Contains(t, logs.String(), `first-error="nodes forbidden for workload-denied-a"`)
 }

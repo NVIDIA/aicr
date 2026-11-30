@@ -19,6 +19,7 @@ import (
 	_ "crypto/sha256" // Register the OCI digest algorithm.
 	_ "crypto/sha512" // Register SHA-384 and SHA-512 with go-digest.
 	"encoding/json"
+	stderrors "errors"
 	"log/slog"
 	"slices"
 	"strings"
@@ -213,6 +214,7 @@ func (o *workloadImageObservations) enrichNodes(ctx context.Context, nodes typed
 
 	observed := make([]*corev1.Node, len(names))
 	var failures atomic.Int32
+	readErrs := make([]error, len(names))
 	var reads sync.WaitGroup
 	for i, name := range names {
 		reads.Go(func() {
@@ -224,12 +226,26 @@ func (o *workloadImageObservations) enrichNodes(ctx context.Context, nodes typed
 				observed[i] = node
 			} else if err == nil || !errors.IsTransient(err) {
 				failures.Add(1)
+				if err == nil {
+					err = stderrors.New("node response did not match the requested name")
+				}
+				readErrs[i] = err
 			}
 		})
 	}
 	reads.Wait()
 	if failed := failures.Load(); failed > 0 {
-		slog.Warn("workload image Node facts unavailable", "failed-reads", failed)
+		// Report the first failure in Pod order so the log is deterministic.
+		var first error
+		for _, err := range readErrs {
+			if err != nil {
+				first = err
+				break
+			}
+		}
+		slog.Warn("workload image Node facts unavailable",
+			slog.Int("failed-reads", int(failed)),
+			slog.String("first-error", first.Error()))
 	}
 
 	for _, item := range o.items {
