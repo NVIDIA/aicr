@@ -26,7 +26,7 @@ which is kept apart from recipe-test evidence. Any consumer can compute a
 recipe's claim from its signed runs at any time: for each environment,
 the node counts and load densities that passed every criterion that
 environment validates, together in one run. The consumer chooses whose
-runs count, with the same flags as `aicr evidence verify` and an
+runs are admitted, with the same flags as `aicr evidence verify` and an
 allowlist that caps the environment each signer may declare.
 Simulated counts are part of the claim and are always labelled, so a
 recipe can be qualified by simulation alone. A recipe without the block
@@ -96,8 +96,8 @@ AICR cannot say that a recipe works at a given number of nodes.
 - **Building environments.** Real GPU capacity, simulated nodes and the
   tools that make them are provided by whoever runs the check. NVIDIA's
   are listed under NVIDIA's own runs.
-- **Deciding whose runs count, how often runs happen, or how old a count
-  may be.** These are the consumer's choices. NVIDIA's are listed under
+- **Deciding whose runs are admitted, how often runs happen, or how old a
+  point may be.** These are the consumer's choices. NVIDIA's are listed under
   NVIDIA's own runs.
 
 ## Context
@@ -300,10 +300,13 @@ kinds it can validate (see Environments).
   `not measured` means the data was not available: no API server metrics,
   no nodes added during a node-join scenario, or no baseline yet for a
   band's budget.
-- **Only an explicit pass counts.** A run counts only if every criterion
-  it has is `pass`. A run with any `fail` withdraws the points it does not
-  exceed (see The claim). Every other run is ignored, and the claim says
-  only how many it ignored.
+- **A run's result per environment.** A run is judged in its own
+  environment and in each environment of lower fidelity, every time on
+  the criteria that environment lists (see Environments). In each, it
+  passes if all of those criteria are `pass`, and fails if any of them is
+  `fail`. Otherwise it is ignored there, because only an explicit pass
+  counts. A pass makes a point in that environment, and a failure can
+  withdraw points there (see The claim).
 
 ### Environments
 
@@ -378,8 +381,8 @@ fails closed with `ErrCodeInvalidRequest`. The declaration covers the
 whole cluster. AICR cannot check it, so it rests on the signer (see
 Trust). A cluster that combines kinds of node, such as simulated GPU
 nodes beside API-only ones, needs a definition of its own, with its own
-criteria. A failure is therefore never charged to an environment that
-did not cause it.
+criteria. A result is therefore never charged to a kind of node that did
+not produce it.
 
 **GPU nodes.** A GPU node is a node that advertises GPU capacity, in any
 environment, so the simulated GPU nodes of an `api-only` run are its GPU
@@ -387,13 +390,14 @@ nodes for sizing and for the `gpuNodes` unit. An environment with
 `nodes: all`, such as `api-only`, counts every node, because central
 controllers cache them all.
 
-**Higher fidelity counts toward lower.** A run's results count in its own
-environment and in every environment of lower fidelity, for the criteria
-each of those lists. This holds for failures as well as passes. A `real`
-run with 2,000 GPU nodes and 2,100 nodes in all counts 2,000 in `real`
-and `gpu-simulated`, and 2,100 in `api-only`. A per-node agent failing on
-that run does not block the `api-only` count, because `api-only` does not
-list per-node agents.
+**Higher fidelity counts toward lower.** A run is judged in its own
+environment and in every environment of lower fidelity, each time on the
+criteria that environment lists (see Criteria). A passing `real` run with
+2,000 GPU nodes and 2,100 nodes in all makes a 2,000-node point in
+`real` and `gpu-simulated`, and a 2,100-node point in `api-only`. If a
+per-node agent fails on that run, the run fails in `real` and
+`gpu-simulated` but still passes in `api-only`, because `api-only` does
+not list per-node agents.
 
 **Bringing your own.** Both ends take an environments file, by default
 the shipped one:
@@ -405,7 +409,7 @@ the shipped one:
 - `aicr evidence claim --environments <file>` uses that file as the
   consumer's view. It decides which environment blocks the claim shows,
   how fidelity orders them, and which names `maxEnvironment` may use. A
-  run counts toward a block only if its embedded definition is identical
+  run is matched to a block only if its embedded definition is identical
   to the block's definition (see The claim for the other cases). The
   claim prints the file's digest.
 
@@ -426,11 +430,12 @@ Each band sets the thresholds the criteria are judged against:
   - Pod startup is measured from the API.
   - API latency needs the API server's metrics in a Prometheus the check
     can query. Without them the API latency criteria are not measured, and
-    the run does not count.
+    the run is ignored in every environment that lists them.
 - **Convergence kinds** use a budget per band: its first baseline plus a
   margin, recorded in the bands file with the run that set it. Until a
   band has a baseline, its convergence criteria are not measured, so the
-  run that sets the baseline does not count.
+  run that sets the baseline is ignored in every environment that lists
+  them.
 - **`workload-stability` and `snapshot`** have no threshold.
 
 A node-join criterion is not measured when the environment adds no nodes,
@@ -524,8 +529,9 @@ recipe-test evidence keeps its rule that simulated runs never reach it.
 
 **Signing.** Whoever runs the check signs the bundle, in the same ways as
 recipe-test evidence: keyless through Sigstore, with `--signing-key`, or
-through a private Sigstore. AICR does not decide whose runs count. The
-consumer decides when it verifies runs or computes a claim (see Trust).
+through a private Sigstore. AICR does not decide whose runs are
+admitted. The consumer decides when it verifies runs or computes a claim
+(see Trust).
 
 **Observed readings.** A production cluster running the recipe can add an
 `observed` reading from the `observe` scenario, which adds no load. It
@@ -560,20 +566,21 @@ tool holds no list of its own.
   `pkg/evidence/allowlist` schema of `recipes/evidence/allowlist.yaml`,
   with its classes and anti-sybil rules, plus a `maxEnvironment` field per
   entry: `observed`, or an environment name from the environments file
-  the claim uses. With the flag set:
-  - a listed signer's run counts in its declared environment or the
-    entry's `maxEnvironment`, whichever has the lower fidelity, as if it
-    had run there;
+  the claim uses. A run the trust inputs accept is *admitted*. With the
+  flag set:
+  - a listed signer's run is admitted in its declared environment or the
+    entry's `maxEnvironment`, whichever has the lower fidelity, and judged
+    as if it had run there;
   - `maxEnvironment: observed` admits only the signer's observed readings;
-  - an unlisted signer's run is left out of the counts and listed as
-    reported, as ADR-007's allowlist does for unlisted signers;
+  - an unlisted signer's run is not admitted, and is listed as reported,
+    as ADR-007's allowlist does for unlisted signers;
   - an entry without `maxEnvironment` fails closed with
     `ErrCodeInvalidRequest`. The field is optional in the shared schema,
     and the recipe-test readers ignore it.
 - **No allowlist.** Without `--allowlist`, every run that passes
-  verification counts in the environment it declared.
-- **What stays fixed.** The trust inputs choose which runs count, and the
-  environments file chooses how they are grouped and ordered. Neither
+  verification is admitted in the environment it declared.
+- **What stays fixed.** The trust inputs choose which runs are admitted,
+  and the environments file chooses how they are grouped and ordered. Neither
   changes what a run recorded. The criterion kinds and how each is
   measured, the separation from recipe-test evidence, and the rule that a
   claim prints every input it used are the same for every consumer.
@@ -613,8 +620,10 @@ Scale validation: gb300-generic-ubuntu-training @ <digest>, AICR vX.Y
   Observed: 2,100 GPU nodes, 35 pods/node (7 days; measured on vX.Y-3)
   Stale: real 4,000 GPU nodes, 40 pods/node (measured on vX.Y-3; gpu-operator changed)
   Not covered: driver/firmware, NCCL/fabric, image distribution, provider control plane
-  Not counted: 3 runs that did not pass every criterion, 1 run from an environment not in the file
-  Reported, not counted: 2 runs from unlisted signers
+  Failed: api-only run at 15,000 nodes, 8 pods/node, withdrawing 1 point (20,000 nodes, 10 pods/node)
+  Ignored: 3 runs with a criterion not measured
+  Not matched: 1 run from an environment not in the file
+  Not admitted: 2 runs from unlisted signers
 ```
 
 - **The inputs are printed.** The `Signers` line names the trust inputs:
@@ -625,14 +634,19 @@ Scale validation: gb300-generic-ubuntu-training @ <digest>, AICR vX.Y
 - **Each block says what it validates.** It prints the definition's
   caveat and its criterion kinds, so a reader sees what a row proves
   without opening the environments file.
-- **Points, not maximums.** Every counted run is a point: its node count,
-  and its density for each unit the recipe's workloads use. Per
-  environment the claim lists the points no other counted run beats. A
-  point beats another when it has at least as many nodes and at least the
-  same density in every unit. The numbers in a row always come from one
-  run, so a consumer reads off whether some row covers their own cluster's
-  size and density. A row from a higher-fidelity environment names it.
-  The JSON carries the same points, for filtering with any tool.
+- **Points, not maximums.** A run that passes in an environment is a
+  point there: its node count, and its density for each unit the recipe's
+  workloads use. The numbers in a row always come from one run, so a
+  consumer reads off whether some row covers their own cluster's size and
+  density. A row from a higher-fidelity environment names it. The JSON
+  carries the same points, for filtering with any tool.
+- **Dominance.** One point dominates another when it is at least as
+  large in every number and larger in at least one. Two points with the
+  same numbers are one point, shown with the newest run's version.
+- **Computing a block.** For each environment, in this order:
+  1. take the points of the admitted, current runs that pass there;
+  2. withdraw every point that a failure reaches (next bullet);
+  3. list the remaining points that no other remaining point dominates.
 - **Runs combine.** A claim combines runs from any number of
   environments, clusters and days, and higher fidelity counts toward lower
   (see Environments). A 50,000-node `api-only` run and a 2,000-node `real`
@@ -641,16 +655,18 @@ Scale validation: gb300-generic-ubuntu-training @ <digest>, AICR vX.Y
   Environments are never shown in combination unless a definition combines
   them: no run here shows a per-node agent under the control-plane load of
   the largest `api-only` point.
-- **A point stands** only if its run is current, counted under the trust
-  inputs, and passed every criterion it had. It is withdrawn if a
-  current, counted run in that environment failed with at most its node
-  count and at most its density in every unit.
+- **Withdrawal.** A failure reaches a point when an admitted, current run
+  fails in the same environment with at most the point's node count and
+  at most its density in every unit. A failure therefore withdraws only
+  points at or above it in every number, never a point that is smaller in
+  some number. The claim lists each failing run and the points it
+  withdrew.
 - **Matching environments.** A run's embedded definition is compared with
   the claim's environments file:
-  - identical to a definition there: the run counts toward that block;
+  - identical to a definition there: the run is matched to that block;
   - same name, different content: the run is stale, with "environment
     definition changed";
-  - name not in the file: the run is not counted, and the claim says how
+  - name not in the file: the run is not matched, and the claim says how
     many such runs it skipped.
 - **Current and stale.** A run is current for the release when nothing it
   measured has changed since: each listed workload's version, resolved
@@ -658,8 +674,9 @@ Scale validation: gb300-generic-ubuntu-training @ <digest>, AICR vX.Y
   environment, and each scenario config it used. The predicate's digests
   make this a direct comparison. Any other run is stale.
   - A stale run never sets a point.
-  - A stale point that no current point beats is printed on its own line,
-    with what changed. Whether to act on it is the consumer's choice.
+  - A stale point that no listed point dominates or equals is printed on
+    its own line, with what changed. Whether to act on it is the
+    consumer's choice.
 - **No age limit.** AICR sets none. Every point states the AICR version it
   was measured on, and the JSON adds the run's `attestedAt`, so a consumer
   that wants a limit applies its own.
@@ -742,7 +759,7 @@ smallest band rest on ADR-030's readings alone.
 | Selecting the contract requires explicit intent | The recipe opts in through data, the run through `--phase scale`, and sized values through a stated count (ADR-030). The contract changes no deployed value |
 | Node count alone never silently specializes a recipe | The check reads node counts only to report them. No count from a snapshot or from `criteria.nodes` selects anything |
 | Identical inputs give byte-stable output | The contract is digest-covered recipe data, bundles do not change, and the claim depends only on its pointers, the release, the trust flags and the environments file |
-| Each value has one source of truth | Workloads, units and scenarios: the recipe. Load density: the run that reached it. Criterion kinds: AICR. Thresholds and budgets: the bands file. What each environment validates: its definition, embedded in every run that declares it. Sized values: the sizing files. Counts: the signed runs. Which runs count: the consumer's trust flags |
+| Each value has one source of truth | Workloads, units and scenarios: the recipe. Load density: the run that reached it. Criterion kinds: AICR. Thresholds and budgets: the bands file. What each environment validates: its definition, embedded in every run that declares it. Sized values: the sizing files. Points: the signed runs. Which runs are admitted: the consumer's trust flags |
 | Overrides compose or fail clearly | `--set*` and `--dynamic` compose as ADR-030 and #3712 define. A claim covers the recipe's own values; a bundle that overrides a listed workload's resources is outside it, and `aicr bundle` warns |
 | Unsupported deployer and `--dynamic` combinations fail before bundle output | The contract renders nothing into a bundle, so it adds no combination. ADR-030's rules stand |
 | Existing queries and bundles are unchanged without opt-in | A recipe without `validation.scale` resolves and bundles byte-identically, and `--phase all` runs what it runs today |
@@ -781,7 +798,7 @@ smallest band rest on ADR-030's readings alone.
   claim about API latency or pod startup, and `gpu-simulated` none about
   pod startup or node-join. Each environment can only list or leave out a
   criterion; finer distinctions can come later as an additive change.
-- **Only fully passing runs count.** The run that sets a band's
+- **Only fully passing runs make points.** The run that sets a band's
   baseline, a run on a control plane without API server metrics, and a
   node-join scenario in which the environment adds no nodes all count
   for nothing.
@@ -843,7 +860,7 @@ Each step updates the pages it affects:
 - **Positive evidence of an environment**, such as proof that a node is
   real, so a declaration need not rest on the signer alone.
 - **Superseding a failed run**, such as an infrastructure flake, so one
-  failure does not block a count until the run goes stale.
+  failure does not withdraw points until the run goes stale.
 - **Per-node agents under cluster-sized load**, which no environment
   defined today shows. A definition that combines simulated GPU nodes with
   API-only ones could.
