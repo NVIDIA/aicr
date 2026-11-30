@@ -47,3 +47,31 @@ transitions:
       Nothing to change on upgrade.
     references:
       - https://github.com/SlinkyProject/slurm-operator/blob/v1.2.4/CHANGELOG/CHANGELOG-1.2.md
+  - from: ">=1.2.4 <1.2.5"
+    to: "1.2.5"
+    verdict: manual
+    summary: >-
+      The chart writes its version into the helm.sh/chart label of every pod
+      template it renders, and the operator copies that metadata onto the pods
+      and into the NodeSet revision. Moving the chart therefore replaces every
+      slurmd worker under the NodeSet's updateStrategy (RollingUpdate, 25% at
+      a time, unless you set otherwise) and recreates the controller, restapi
+      and login pods, plus slurmdbd when accounting is enabled.
+    stepsByDeployer:
+      - steps:
+          - id: apply
+            description: >-
+              Apply the regenerated bundle with your deployer in a window where
+              slurmd worker pods may be replaced and the controller, restapi and
+              login pods restarted.
+            reason: >-
+              Each worker's Slurm node is out of service while its pod is
+              replaced, so capacity drops for the length of the rollout, and the
+              controller restart briefly pauses scheduling.
+          - id: watch-nodeset-rollout
+            description: >-
+              Watch the NodeSet rollout until every worker pod is ready and its
+              Slurm node is back in service.
+    references:
+      - https://github.com/SlinkyProject/slurm-operator/blob/v1.2.5/CHANGELOG/CHANGELOG-1.2.md
+      - https://github.com/SlinkyProject/slurm-operator/blob/v1.2.5/internal/controller/nodeset/nodeset_history.go
