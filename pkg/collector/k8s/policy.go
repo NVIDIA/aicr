@@ -20,9 +20,11 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"strings"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/header"
 	"aicr.run/pkg/measurement"
 
 	"golang.org/x/sync/errgroup"
@@ -36,6 +38,22 @@ import (
 // Each call is a network RTT; small bound keeps the apiserver QPS reasonable
 // while collapsing N×RTT to roughly N/policyListConcurrency rounds.
 const policyListConcurrency = 4
+
+// The installedBy reading reports who installed the NVIDIA GPU Operator's
+// ClusterPolicy: InstalledByNone when there is none, InstalledByAICR when it
+// carries the InstalledByLabel that AICR's GPU Operator values stamp,
+// InstalledByForeign when it does not, and InstalledByUnknown when the
+// ClusterPolicy API exists but could not be listed.
+const (
+	PolicyKeyInstalledBy = "installedBy"
+	InstalledByLabel     = header.Domain + "/installed-by"
+	InstalledByNone      = "none"
+	InstalledByAICR      = "aicr"
+	InstalledByForeign   = "foreign"
+	InstalledByUnknown   = "unknown"
+
+	nvidiaClusterPolicyGroup = "nvidia.com"
+)
 
 // collectClusterPolicies retrieves ClusterPolicy custom resources from all API groups and namespaces.
 // It dynamically discovers all ClusterPolicy CRDs regardless of their API group.
@@ -104,6 +122,7 @@ func (k *Collector) collectClusterPolicies(
 	// slot so the post-Wait merge happens in stable GVR order — overlapping
 	// keys are not last-writer-wins on goroutine completion order.
 	results := make([]map[string]measurement.Reading, len(gvrs))
+	installers := make([]string, len(gvrs))
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(policyListConcurrency)
 
@@ -123,7 +142,13 @@ func (k *Collector) collectClusterPolicies(
 				slog.Debug("failed to list clusterpolicy",
 					slog.String("group", gvr.Group),
 					slog.String("error", err.Error()))
+				if gvr.Group == nvidiaClusterPolicyGroup {
+					installers[i] = InstalledByUnknown
+				}
 				return nil
+			}
+			if gvr.Group == nvidiaClusterPolicyGroup {
+				installers[i] = clusterPolicyInstaller(policies.Items)
 			}
 			local := make(map[string]measurement.Reading)
 			for _, policy := range policies.Items {
@@ -152,9 +177,35 @@ func (k *Collector) collectClusterPolicies(
 	for _, m := range results {
 		maps.Copy(policyData, m)
 	}
+	policyData[PolicyKeyInstalledBy] = measurement.Str(mergeInstallers(installers))
 
 	slog.Debug("collected cluster policies", slog.Int("count", len(policyData)))
 	return policyData, nil
+}
+
+// clusterPolicyInstaller classifies the NVIDIA ClusterPolicies of one API
+// version: foreign if any lacks the AICR label, none if there are none.
+func clusterPolicyInstaller(items []unstructured.Unstructured) string {
+	if len(items) == 0 {
+		return InstalledByNone
+	}
+	for i := range items {
+		if items[i].GetLabels()[InstalledByLabel] == "" {
+			return InstalledByForeign
+		}
+	}
+	return InstalledByAICR
+}
+
+// mergeInstallers combines the per-version readings, most severe first, so
+// an unlisted or unlabeled ClusterPolicy is never masked by another version.
+func mergeInstallers(installers []string) string {
+	for _, want := range []string{InstalledByUnknown, InstalledByForeign, InstalledByAICR} {
+		if slices.Contains(installers, want) {
+			return want
+		}
+	}
+	return InstalledByNone
 }
 
 // flattenSpec recursively flattens a nested map into dot-notation keys.
