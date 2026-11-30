@@ -17,15 +17,17 @@ A recipe opts in with a `validation.scale` block that names the workloads
 whose cost grows with cluster size, the unit each grows with, and the
 scenarios to run. The block changes no deployed value.
 `aicr validate --phase scale` runs the scenarios with kube-burner against
-an environment that whoever runs it provides and declares: one of the
-environments AICR defines as data, such as API-only, GPU-simulated or
-real. AICR builds no environment and depends on no simulator. The signer
-signs the result as a new evidence kind, `scale-evidence/v1`, which is
-kept apart from recipe-test evidence. Any consumer can compute a recipe's
-claim from its signed runs at any time: for each environment, the largest
-node count that passed the checks that environment can show. The consumer
-chooses whose runs count, with the same flags as `aicr evidence verify`
-and an allowlist that caps the environment each signer may declare.
+an environment that whoever runs it provides and declares. Environments
+are defined as data, in AICR's shipped file or the tester's own, and each
+lists the criteria it can validate, such as API latency or controller
+stability. AICR builds no environment and depends on no simulator. The
+signer signs the result as a new evidence kind, `scale-evidence/v1`,
+which is kept apart from recipe-test evidence. Any consumer can compute a
+recipe's claim from its signed runs at any time: for each environment,
+the node counts and load densities that passed every criterion that
+environment validates, together in one run. The consumer chooses whose
+runs count, with the same flags as `aicr evidence verify` and an
+allowlist that caps the environment each signer may declare.
 Simulated counts are part of the claim and are always labelled, so a
 recipe can be qualified by simulation alone. A recipe without the block
 is unchanged.
@@ -66,11 +68,15 @@ AICR cannot say that a recipe works at a given number of nodes.
 
 - Any recipe opts in with data alone. A second recipe needs no code
   change.
-- The claim states, for each environment, the largest node count passed,
-  and the AICR version each count was measured on.
-- No reader can mistake a simulated count for a real one.
-- AICR builds no environment and knows no simulator. A new kind of
-  environment is a data change.
+- The claim states, for each environment, the node counts and densities
+  that passed together, and the AICR version each was measured on. A
+  consumer can tell from the claim alone whether it covers their
+  cluster's size and density.
+- Every point names the environment it was measured in and the criteria
+  that environment validates. With AICR's shipped environments file, no
+  reader can mistake a simulated count for a real one.
+- AICR builds no environment and knows no simulator. Anyone can define a
+  new kind of environment as data.
 - Every run is signed by whoever ran it and is verifiable offline. Each
   consumer chooses which signers to trust, as with `aicr evidence verify`;
   AICR holds no trust opinion of its own.
@@ -125,13 +131,13 @@ AICR.
 | Failure | Grows with | Cheapest environment expected to reproduce it |
 |---|---|---|
 | NFD master OOM (#3038) | NodeFeature count × size | API-only, with real-size NodeFeature objects |
-| Controller OOM (#3148) | GPU nodes, or pods | API-only, with pods at the recipe's density |
+| Controller OOM (#3148) | GPU nodes, or pods | API-only, with pods at a production density |
 | NIC daemon OOM (#3149, #3698) | NicDevices in the cluster | GPU-simulated, with real-size NicDevices written for the simulated nodes |
 | Snapshot overflow (#3253) | Distinct label values | API-only, with realistic per-node labels |
 
 The right-hand column is an expectation. Back-testing each failure at the
-version pin where it occurred will confirm or replace it, and the coverage
-table below will follow the results.
+version pin where it occurred will confirm or replace it, and the
+environment definitions below will follow the results.
 
 ### What AICR already has
 
@@ -226,11 +232,8 @@ spec:
     scale:
       timeout: 8h
       checks: [scale-control-plane, scale-controller-restart, scale-node-join]
-      load:
-        podsPerNode: 40           # 18k pods on 436 nodes (ADR-030)
-        nicDevicesPerGPUNode: 2   # 4,965 NicDevices on ~2,500 GPU nodes (#3149)
       workloads:
-        - {component: nfd, kind: Deployment, name: nfd-master, unit: totalNodes}
+        - {component: nfd, kind: Deployment, name: nfd-master, unit: nodeFeatures}
         - {component: gpu-operator, kind: Deployment, name: gpu-operator, unit: gpuNodes}
         - {component: network-operator, kind: DaemonSet, name: nic-configuration-daemon, unit: nicDevices}
         - {component: nodewright-operator, kind: Deployment, name: nodewright-manager, unit: pods}
@@ -240,17 +243,20 @@ spec:
   kube-burner config lives under `recipes/validators/scale/<scenario>/`,
   so a new scenario is a data change. `timeout` works as in the other
   phases.
-- **`load`** gives the recipe's densities, so units other than nodes are
-  exercised as the recipe expects. The scenarios create `podsPerNode` pods
-  on each node. Every other density, such as `nicDevicesPerGPUNode`,
-  describes objects the environment must provide; the check verifies them
-  and records what it found.
-- **`workloads`** lists what the pass criteria watch, each in its
-  component's namespace. `unit` is one of `gpuNodes`, `totalNodes`, `pods`
-  or `nicDevices`. It sets two things:
-  - what the run reports beside node counts;
-  - which objects must exist at the recipe's density and real size before
-    an environment that simulates nodes may count the workload.
+- **`workloads`** lists what the `workload-stability` criteria watch,
+  each in its component's namespace. A Deployment is a central
+  controller and a DaemonSet a per-node agent. `unit` is one of
+  `gpuNodes`, `totalNodes`, `pods`, `nicDevices` or `nodeFeatures`, and
+  sets which density the claim reports beside node counts: pods per node,
+  NicDevices per GPU node or NodeFeatures per node. `gpuNodes` and
+  `totalNodes` add none.
+
+The contract sets no load. How many pods each node carries, and how many
+agent objects each node has, depend on how a cluster is used, not on the
+recipe. The tester chooses them, the run records them, and the claim
+reports them beside every node count (see The claim). An environment
+that provides none of a unit's objects shows a density of 0, so its rows
+cover no cluster that has them.
 
 The loader fails closed with `ErrCodeInvalidRequest` on:
 
@@ -263,6 +269,42 @@ its `recipe.yaml`. Profile-bearing recipes decode strictly, so a release
 that reads the block must ship before one writes it into such a recipe
 ([ADR-022](022-artifact-maturity-and-deprecation.md) §3).
 
+### Criteria
+
+A criterion is one pass/fail condition that the check evaluates once per
+run and records by name in the predicate. AICR defines the kinds of
+criterion and how each is measured, so a new kind is a code change. The
+bands file sets each kind's threshold, and each environment lists the
+kinds it can validate (see Environments).
+
+| Kind | One per | Passes when |
+|---|---|---|
+| `api-mutating-latency` | run | p99 of mutating API calls is within the band's threshold |
+| `api-read-object-latency` | run | p99 of single-object reads is within the threshold |
+| `api-read-list-latency` | run | p99 of namespace and cluster lists is within the threshold |
+| `pod-startup-latency` | run | p99 startup of the pods the scenarios create, excluding image pull, is within the threshold |
+| `workload-stability/central` | listed Deployment | the workload has no OOMKill and no restart during the run |
+| `workload-stability/agent` | listed DaemonSet | the workload has no OOMKill and no restart during the run |
+| `convergence/controller-restart` | scenario that restarts a controller | the restarted controller is Ready within the band's budget |
+| `convergence/node-join` | scenario that measures joining nodes | the nodes the environment adds are labelled and Ready within the budget |
+| `snapshot` | run | `aicr snapshot` completes at peak size |
+
+- **Which criteria a run has.** The recipe and the declared environment
+  decide, and nothing else. A run has one instance of each per-run kind,
+  one `workload-stability` instance per listed workload, and one
+  `convergence` instance per listed scenario of that kind, limited to the
+  kinds its environment lists. A kind the environment does not list is
+  not evaluated. A recipe that lists no node-join scenario has no
+  node-join criterion.
+- **Results.** Each criterion records `pass`, `fail` or `not measured`.
+  `not measured` means the data was not available: no API server metrics,
+  no nodes added during a node-join scenario, or no baseline yet for a
+  band's budget.
+- **Only an explicit pass counts.** A run counts only if every criterion
+  it has is `pass`. A run with any `fail` withdraws the points it does not
+  exceed (see The claim). Every other run is ignored, and the claim says
+  only how many it ignored.
+
 ### Environments
 
 AICR builds no environment. Whoever runs the check provides the cluster:
@@ -270,73 +312,104 @@ real GPU nodes, simulated nodes, or Node objects alone, built with any
 tool. The check runs against what it finds, and reads no simulator's
 annotation or marker.
 
-The environments a run can declare are defined in
-`recipes/validators/scale/environments.yaml`, a `ScaleEnvironments` file
-at `aicr.run/v1beta1`. Each definition has:
+An environment is defined as data, in a `ScaleEnvironments` file at
+`aicr.run/v1beta1`. AICR ships one,
+`recipes/validators/scale/environments.yaml`, and anyone can bring their
+own (see Bringing your own). Each definition has:
 
-- a `name`, which the signer declares with
-  `aicr validate --phase scale --environment <name>`;
+- a `name`;
 - a `description` of what is simulated;
 - a `fidelity` rank;
-- `counts`: whether its count is GPU nodes or all nodes;
-- its row of the coverage table below;
-- the `caveat` the claim prints beside its count.
+- `nodes`: whether its count is GPU nodes (`gpu`) or all nodes (`all`);
+- `criteria`: the criterion kinds it can validate;
+- the `caveat` the claim prints beside it.
 
-The first three definitions follow the environments available today:
+The shipped file starts with three definitions:
 
-| Name | Fidelity | Counts | Describes | Caveat |
-|---|---|---|---|---|
-| `api-only` | 1 | All nodes | Node objects with no kubelet, with the objects their agents would write written for them | API load is a lower bound; no per-node agent ran |
-| `gpu-simulated` | 2 | GPU nodes | Real kubelets and agents, without real GPUs | Timings are upper bounds |
-| `real` | 3 | GPU nodes | Real GPU nodes | None |
+```yaml
+apiVersion: aicr.run/v1beta1
+kind: ScaleEnvironments
+environments:
+  - name: api-only
+    description: Node objects with no kubelet; the objects their agents would write are written for them.
+    fidelity: 1
+    nodes: all
+    criteria: [workload-stability/central, convergence/controller-restart, snapshot]
+    caveat: No kubelet or agent ran
+  - name: gpu-simulated
+    description: Real kubelets and agents, without real GPUs.
+    fidelity: 2
+    nodes: gpu
+    criteria: [api-mutating-latency, api-read-object-latency, api-read-list-latency,
+      workload-stability/central, workload-stability/agent,
+      convergence/controller-restart, snapshot]
+    caveat: No real GPUs; timings not validated
+  - name: real
+    description: Real GPU nodes.
+    fidelity: 3
+    nodes: gpu
+    criteria: [api-mutating-latency, api-read-object-latency, api-read-list-latency,
+      pod-startup-latency, workload-stability/central, workload-stability/agent,
+      convergence/controller-restart, convergence/node-join, snapshot]
+```
 
-A new kind of environment is a new definition: a reviewed data change
-with no code change. The predicate records the digest of the declared
-definition, and the claim prints the caveat from it.
+- `api-only` leaves out API latency, because without kubelets and agents
+  the API load is lower than real, so a pass would prove less than it
+  says. It leaves out pod startup and node-join, because simulated pods
+  and nodes are Ready at once, and per-node agents, because none run.
+- `gpu-simulated` leaves out pod startup and node-join, because its
+  overcommitted VMs make timings slower than real.
 
-**One environment per run.** An unknown name fails closed with
-`ErrCodeInvalidRequest`. The declaration covers the whole cluster. AICR
-cannot check it, so it rests on the signer (see Trust). A cluster that
-combines kinds of node, such as simulated GPU nodes beside API-only ones,
-needs a definition of its own, with its own coverage row. A failure is
-therefore never charged to an environment that did not cause it.
+These lists are the first version. Back-testing the known failures
+confirms or replaces them.
+
+The loader validates `kind` and `apiVersion` as ADR-022 §8 requires, and
+fails closed with `ErrCodeInvalidRequest` on:
+
+- an unknown criterion kind;
+- two definitions with the same name or the same fidelity;
+- a definition that leaves out a kind that a lower-fidelity definition
+  in the same file lists, so higher fidelity can always count toward
+  lower.
+
+**One environment per run.** The signer declares it with
+`aicr validate --phase scale --environment <name>`, and an unknown name
+fails closed with `ErrCodeInvalidRequest`. The declaration covers the
+whole cluster. AICR cannot check it, so it rests on the signer (see
+Trust). A cluster that combines kinds of node, such as simulated GPU
+nodes beside API-only ones, needs a definition of its own, with its own
+criteria. A failure is therefore never charged to an environment that
+did not cause it.
 
 **GPU nodes.** A GPU node is a node that advertises GPU capacity, in any
 environment, so the simulated GPU nodes of an `api-only` run are its GPU
-nodes for sizing and for the `gpuNodes` unit. `api-only` counts all
-nodes, because central controllers cache them all.
+nodes for sizing and for the `gpuNodes` unit. An environment with
+`nodes: all`, such as `api-only`, counts every node, because central
+controllers cache them all.
 
 **Higher fidelity counts toward lower.** A run's results count in its own
 environment and in every environment of lower fidelity, for the criteria
-each of those counts. This holds for failures as well as passes. A `real`
+each of those lists. This holds for failures as well as passes. A `real`
 run with 2,000 GPU nodes and 2,100 nodes in all counts 2,000 in `real`
 and `gpu-simulated`, and 2,100 in `api-only`. A per-node agent failing on
 that run does not block the `api-only` count, because `api-only` does not
-count per-node agents.
+list per-node agents.
 
-### Coverage
+**Bringing your own.** Both ends take an environments file, by default
+the shipped one:
 
-A result counts in an environment only if the environment can show it.
-Each definition carries its row of this table. This is the first version,
-to be replaced by the back-test results:
+- `aicr validate --phase scale --environments <file>` reads the declared
+  definition from that file. The predicate embeds the definition,
+  serialized deterministically, with its digest, so a run carries exactly
+  what it was declared as.
+- `aicr evidence claim --environments <file>` uses that file as the
+  consumer's view. It decides which environment blocks the claim shows,
+  how fidelity orders them, and which names `maxEnvironment` may use. A
+  run counts toward a block only if its embedded definition is identical
+  to the block's definition (see The claim for the other cases). The
+  claim prints the file's digest.
 
-| Criterion | `api-only` | `gpu-simulated` | `real` |
-|---|---|---|---|
-| API latency SLOs | Counts, at a lower-bound load | Counts | Counts |
-| Pod startup SLO | Does not count | A pass counts; a miss is inconclusive | Counts |
-| No OOMKill or restart of a listed central controller | Counts | Counts | Counts |
-| No OOMKill or restart of a listed per-node agent | Does not count | Counts | Counts |
-| Convergence budgets | Central controllers only | A pass counts; a miss is inconclusive | Counts |
-| `aicr snapshot` completes | Counts | Counts | Counts |
-
-In an environment that simulates nodes, a listed workload counts only if
-the objects its unit names exist at the recipe's density and real size.
-The check verifies the count and records the sizes it found. Until an
-environment provides real-size NodeFeature and NicDevice objects, the NFD
-master and the NIC daemon count only in `real`, and the claim lists them
-as not covered below it.
-
-### Bands and pass criteria
+### Bands and thresholds
 
 Band points are 500, 2,500 and 8,000 nodes, then 25,000 and 50,000. They
 live in `recipes/validators/scale/bands.yaml`, a `ScaleBands` file at
@@ -345,25 +418,24 @@ its total node count, so it is never held to a budget set for a larger
 cluster. A run smaller than the smallest band is judged against the
 smallest. The claim reports the measured count, not the band.
 
-Every band requires:
+Each band sets the thresholds the criteria are judged against:
 
-- **Upstream SLOs** at the thresholds above, where AICR can measure them.
+- **Latency kinds** use the upstream SLO thresholds above. Above 5,000
+  nodes the thresholds are AICR's targets, since upstream promises
+  nothing there.
   - Pod startup is measured from the API.
   - API latency needs the API server's metrics in a Prometheus the check
-    can query. Without them it is recorded as not measured, never as
-    passed, and the claim says so.
-  - Above 5,000 nodes the thresholds are AICR's targets, since upstream
-    promises nothing there.
-- **No OOMKill and no restart** of a listed workload during the run.
-- **Convergence budgets** per scenario: the time for a restarted
-  controller to be Ready, and for nodes the environment adds during the
-  run to be labelled and Ready.
-  - When no nodes are added, node-join convergence is recorded as not
-    measured.
-  - A band's budget is its first baseline plus a margin, recorded in the
-    bands file with the run that set it.
-  - Until a band has a baseline, convergence is reported but not gated,
-    and the claim says so.
+    can query. Without them the API latency criteria are not measured, and
+    the run does not count.
+- **Convergence kinds** use a budget per band: its first baseline plus a
+  margin, recorded in the bands file with the run that set it. Until a
+  band has a baseline, its convergence criteria are not measured, so the
+  run that sets the baseline does not count.
+- **`workload-stability` and `snapshot`** have no threshold.
+
+A node-join criterion is not measured when the environment adds no nodes,
+so a recipe that lists `scale-node-join` needs an environment that adds
+nodes.
 
 A run above 5,000 total nodes records its control plane: distribution,
 Kubernetes version, and API server and etcd layout. The claim prints it.
@@ -379,16 +451,17 @@ includes `scale` may include no other phase.
 - The Job runs kube-burner, which is embedded in the validator image and
   pinned per AICR release.
 - kube-burner's pod latency measurement and its threshold exit code
-  decide the pod startup criterion.
+  decide `pod-startup-latency`.
 - Its metrics profiles read API latency, memory and restarts from
   Prometheus.
-- The scenarios create the recipe's pods and restart its controllers.
-  They create no node and no object that stands in for a node's agent;
-  those come from the environment. `scale-node-join` measures nodes the
-  environment adds during the run.
+- The scenarios top pods up to the density the tester sets with
+  `--pods-per-node`, counting pods that already exist, and restart the
+  recipe's controllers. They create no node and no object that stands in
+  for a node's agent; those come from the environment. `scale-node-join`
+  measures nodes the environment adds during the run.
 - The check reads OOMKills and restarts from the API, counts GPU nodes
-  and total nodes, and verifies the densities `load` requires of the
-  environment.
+  and total nodes, and records the density of every unit the recipe's
+  workloads use.
 - The run takes an `aicr snapshot` at peak size, so #3253 must be fixed
   first.
 
@@ -413,19 +486,20 @@ allowlisted in `pkg/evidence/redact`, with a `PolicyVersion` bump:
 | Key | Shape |
 |---|---|
 | `scaleBand` | Count: the band point |
-| `scaleEnvironment` | Closed set: the names the release's environments file defines |
+| `scaleEnvironment` | Digest of the declared definition, since environment names are free text |
 | `gpuNodes`, `totalNodes` | Count, as defined above |
-| `podsTotal`, `nicDevicesTotal` | Count: totals reached |
+| `podsTotal`, `nicDevicesTotal`, `nodeFeaturesTotal` | Count: totals reached |
 | `evidenceKind` | `qualified` or `observed` |
 | `controlPlane` | Closed set of distribution codes |
-| `apiMutatingP99Ms`, `apiReadP99Ms`, `podStartupP99Ms`, `convergenceSeconds` | Decimal; absent when not measured |
+| `apiMutatingP99Ms`, `apiReadObjectP99Ms`, `apiReadListP99Ms`, `podStartupP99Ms`, `convergenceSeconds` | Decimal; absent when not measured |
 | `oomKills`, `restarts` | Count, summed over the listed workloads |
 
-Two of these keys need something today's rules lack:
+Two things need more than today's rules allow:
 
 - pod totals above 99,999 need a count shape wider than five digits;
-- per-workload readings cannot travel in `Extra`, whose values may not
-  name a workload, so milestone 2 designs their transport.
+- per-workload criterion results cannot travel in `Extra`, whose values
+  may not name a workload. The predicate records every criterion's
+  result, so milestone 2 must design their transport.
 
 ### Scale evidence and signing
 
@@ -433,9 +507,11 @@ Two of these keys need something today's rules lack:
 writes a bundle of predicate type `https://aicr.run/scale-evidence/v1`.
 It reuses ADR-007's layout, signing and verifier steps, and records:
 
-- the declared environment and the digest of its definition;
-- the GPU and total node counts, the densities found, the totals and the
-  band;
+- the declared environment's full definition and its digest;
+- the GPU and total node counts, the pod density the tester set, the
+  densities found, the totals and the band;
+- the result of every criterion, by instance name, such as
+  `workload-stability/nfd-master`;
 - the stated GPU node count and the control plane;
 - for each listed workload, its version and the digests of its resolved
   values and sizing file;
@@ -461,7 +537,7 @@ requires all of the following:
   restart.
 
 The check verifies pod age, restart history and versions; the signer
-attests the rest. Observed counts never enter an environment's count. The
+attests the rest. Observed readings never become points. The
 claim shows them on their own line, and they are the only signal for
 drift over weeks, such as maintenance-operator's growth at a constant node
 count (ADR-030).
@@ -483,7 +559,8 @@ tool holds no list of its own.
   `aicr evidence claim` also takes `--allowlist <file>`. The file uses the
   `pkg/evidence/allowlist` schema of `recipes/evidence/allowlist.yaml`,
   with its classes and anti-sybil rules, plus a `maxEnvironment` field per
-  entry: `observed` or an environment name. With the flag set:
+  entry: `observed`, or an environment name from the environments file
+  the claim uses. With the flag set:
   - a listed signer's run counts in its declared environment or the
     entry's `maxEnvironment`, whichever has the lower fidelity, as if it
     had run there;
@@ -495,66 +572,100 @@ tool holds no list of its own.
     and the recipe-test readers ignore it.
 - **No allowlist.** Without `--allowlist`, every run that passes
   verification counts in the environment it declared.
-- **What stays fixed.** The trust inputs choose which runs count, never
-  what a run means. The environment definitions, with their coverage rows
-  and caveats, and the separation from recipe-test evidence are the same
-  for every consumer.
+- **What stays fixed.** The trust inputs choose which runs count, and the
+  environments file chooses how they are grouped and ordered. Neither
+  changes what a run recorded. The criterion kinds and how each is
+  measured, the separation from recipe-test evidence, and the rule that a
+  claim prints every input it used are the same for every consumer.
 
 ### The claim
 
 `aicr evidence claim <recipe> --pointers <dir>` verifies the recipe's
 scale pointers under `<dir>`, laid out as ADR-007's
 (`<dir>/<recipe>/<source>/*.yaml`). It prints the recipe's claim for an
-AICR release, by default the running binary's, and takes the trust flags
-above. A claim can be computed at any time; how often runs happen is the
-consumer's choice. The same pointers, release and flags give the same
-bytes, as text or JSON. All values below are illustrative:
+AICR release, by default the running binary's. It takes the trust flags
+above, and `--environments <file>`, by default AICR's shipped file. A
+claim can be computed at any time; how often runs happen is the
+consumer's choice. The same pointers, release, flags and environments
+file give the same bytes, as text or JSON. All values below are
+illustrative:
 
 ```text
 Scale validation: gb300-generic-ubuntu-training @ <digest>, AICR vX.Y
   Signers: allowlist sha256:<digest>
-  real             2,000 GPU nodes   (measured on vX.Y-1)
-  gpu-simulated    2,500 GPU nodes   (timings are upper bounds)
-  api-only        50,000 nodes       (API load is a lower bound; control plane: <name>)
-  Observed           <n> GPU nodes   (7 days; measured on vX.Y-3)
-  Stale: real 4,000 GPU nodes (measured on vX.Y-3; gpu-operator changed)
+  Environments: AICR vX.Y shipped file, sha256:<digest>
+
+  real
+    validates: all criterion kinds
+    GPU nodes   pods/node   NicDevices/GPU node   NodeFeatures/node   measured on
+        2,000          38                     2                   1   vX.Y-1
+  gpu-simulated   (No real GPUs; timings not validated)
+    validates: API latency, central controllers, per-node agents, controller restart, snapshot
+    GPU nodes   pods/node   NicDevices/GPU node   NodeFeatures/node   measured on
+        2,500          40                     0                   0   vX.Y
+        2,000          38                     2                   1   vX.Y-1 (real)
+  api-only   (No kubelet or agent ran; control plane: <name>)
+    validates: central controllers, controller restart, snapshot
+        nodes   pods/node   NicDevices/GPU node   NodeFeatures/node   measured on
+       50,000           3                     0                   0   vX.Y
+       10,000          40                     2                   1   vX.Y
+
+  Observed: 2,100 GPU nodes, 35 pods/node (7 days; measured on vX.Y-3)
+  Stale: real 4,000 GPU nodes, 40 pods/node (measured on vX.Y-3; gpu-operator changed)
   Not covered: driver/firmware, NCCL/fabric, image distribution, provider control plane
-  Not covered below real: nfd-master, nic-configuration-daemon
-  Convergence: not gated at band 8,000 (no baseline)
+  Not counted: 3 runs that did not pass every criterion, 1 run from an environment not in the file
   Reported, not counted: 2 runs from unlisted signers
 ```
 
-- **The trust inputs are printed.** The `Signers` line names them:
+- **The inputs are printed.** The `Signers` line names the trust inputs:
   `any valid signature`, the pinning flags, or the allowlist's digest. The
-  same pointers give different claims under different trust inputs, so a
-  claim always says which it used.
+  `Environments` line names the environments file. The same pointers give
+  different claims under different inputs, so a claim always says which
+  it used.
+- **Each block says what it validates.** It prints the definition's
+  caveat and its criterion kinds, so a reader sees what a row proves
+  without opening the environments file.
+- **Points, not maximums.** Every counted run is a point: its node count,
+  and its density for each unit the recipe's workloads use. Per
+  environment the claim lists the points no other counted run beats. A
+  point beats another when it has at least as many nodes and at least the
+  same density in every unit. The numbers in a row always come from one
+  run, so a consumer reads off whether some row covers their own cluster's
+  size and density. A row from a higher-fidelity environment names it.
+  The JSON carries the same points, for filtering with any tool.
 - **Runs combine.** A claim combines runs from any number of
   environments, clusters and days, and higher fidelity counts toward lower
-  (see Environments). A recipe with a 50,000-node `api-only` run and a
-  2,000-node `real` run claims about 50,000 in `api-only` and 2,000 in
-  `real` and `gpu-simulated`. Environments are never shown in combination
-  unless a definition combines them: no run here shows a per-node agent
-  under the control-plane load of the largest `api-only` count.
-- **The count per environment** is the largest count from a current,
-  counted run that passed every criterion the environment counts. It
-  stands only if no other current, counted run failed at a smaller count
-  in that environment.
+  (see Environments). A 50,000-node `api-only` run and a 2,000-node `real`
+  run give a 50,000-node point in `api-only`, and a 2,000-node point in
+  `real` and `gpu-simulated` that is also listed in `api-only`.
+  Environments are never shown in combination unless a definition combines
+  them: no run here shows a per-node agent under the control-plane load of
+  the largest `api-only` point.
+- **A point stands** only if its run is current, counted under the trust
+  inputs, and passed every criterion it had. It is withdrawn if a
+  current, counted run in that environment failed with at most its node
+  count and at most its density in every unit.
+- **Matching environments.** A run's embedded definition is compared with
+  the claim's environments file:
+  - identical to a definition there: the run counts toward that block;
+  - same name, different content: the run is stale, with "environment
+    definition changed";
+  - name not in the file: the run is not counted, and the claim says how
+    many such runs it skipped.
 - **Current and stale.** A run is current for the release when nothing it
   measured has changed since: each listed workload's version, resolved
   values and sizing file, the bands file, the definition of its
   environment, and each scenario config it used. The predicate's digests
   make this a direct comparison. Any other run is stale.
-  - A stale run never sets an environment's count.
-  - A stale count larger than the current one is printed on its own line,
+  - A stale run never sets a point.
+  - A stale point that no current point beats is printed on its own line,
     with what changed. Whether to act on it is the consumer's choice.
-- **No age limit.** AICR sets none. Every count states the AICR version it
+- **No age limit.** AICR sets none. Every point states the AICR version it
   was measured on, and the JSON adds the run's `attestedAt`, so a consumer
   that wants a limit applies its own.
-- **An environment with no counted run** prints `not measured`. A claim
-  may carry simulated environments only. Which recipes keep a real count
-  is up to whoever publishes the claim; this ADR names none.
-- **Every environment carries the caveat its definition gives**, whatever
-  the trust inputs.
+- **An environment with no point** prints `not measured`. A claim may
+  carry simulated environments only. Which recipes keep a real point is up
+  to whoever publishes the claim; this ADR names none.
 
 ### NVIDIA's own runs
 
@@ -630,8 +741,8 @@ smallest band rest on ADR-030's readings alone.
 |---|---|
 | Selecting the contract requires explicit intent | The recipe opts in through data, the run through `--phase scale`, and sized values through a stated count (ADR-030). The contract changes no deployed value |
 | Node count alone never silently specializes a recipe | The check reads node counts only to report them. No count from a snapshot or from `criteria.nodes` selects anything |
-| Identical inputs give byte-stable output | The contract is digest-covered recipe data, bundles do not change, and the claim depends only on its pointers, the release and the trust flags |
-| Each value has one source of truth | Workloads, units, scenarios and densities: the recipe. Thresholds and budgets: the bands file. What each environment can show: the environments file. Sized values: the sizing files. Counts: the signed runs. Which runs count: the consumer's trust flags |
+| Identical inputs give byte-stable output | The contract is digest-covered recipe data, bundles do not change, and the claim depends only on its pointers, the release, the trust flags and the environments file |
+| Each value has one source of truth | Workloads, units and scenarios: the recipe. Load density: the run that reached it. Criterion kinds: AICR. Thresholds and budgets: the bands file. What each environment validates: its definition, embedded in every run that declares it. Sized values: the sizing files. Counts: the signed runs. Which runs count: the consumer's trust flags |
 | Overrides compose or fail clearly | `--set*` and `--dynamic` compose as ADR-030 and #3712 define. A claim covers the recipe's own values; a bundle that overrides a listed workload's resources is outside it, and `aicr bundle` warns |
 | Unsupported deployer and `--dynamic` combinations fail before bundle output | The contract renders nothing into a bundle, so it adds no combination. ADR-030's rules stand |
 | Existing queries and bundles are unchanged without opt-in | A recipe without `validation.scale` resolves and bundles byte-identically, and `--phase all` runs what it runs today |
@@ -657,11 +768,23 @@ smallest band rest on ADR-030's readings alone.
 **Negative:**
 
 - **A simulated count is only as good as its calibration.** Until the
-  back-tests confirm the coverage table, a simulated count can overstate
-  what it shows. Labels limit the harm; they do not remove it.
+  back-tests confirm the environment definitions, a simulated count can
+  overstate what it shows. Labels limit the harm; they do not remove it.
 - **Every environment rests on trusting the signer**, because AICR does
   not inspect the environment a run declares. `--allowlist` is how a
   consumer limits that trust.
+- **An environment name means only what its file says.** Anyone can
+  define an environment called `real` on simulated nodes. A claim names
+  the environments file it used, and NVIDIA's claims use the shipped one,
+  but a reader of someone else's claim must check that file.
+- **Lower environments validate less for now.** `api-only` makes no
+  claim about API latency or pod startup, and `gpu-simulated` none about
+  pod startup or node-join. Each environment can only list or leave out a
+  criterion; finer distinctions can come later as an additive change.
+- **Only fully passing runs count.** The run that sets a band's
+  baseline, a run on a control plane without API server metrics, and a
+  node-join scenario in which the environment adds no nodes all count
+  for nothing.
 - **Claims differ by consumer.** The same pointers give different claims
   under different trust inputs, so a claim means something only together
   with the inputs it prints.
@@ -690,7 +813,9 @@ smallest band rest on ADR-030's readings alone.
 2. **The check:**
    - kube-burner in the validator image, with the first scenarios exported
      from kaps-bench;
-   - the new keys and the `--environment` flag;
+   - the new keys, and `--environment` and `--environments` on
+     `aicr validate`;
+   - the transport for per-workload criterion results;
    - the scale predicate and its `aicr evidence verify` dispatch,
      `maxEnvironment` in the allowlist schema, `aicr evidence claim`, and
      NVIDIA's scale allowlist;
@@ -722,11 +847,13 @@ Each step updates the pages it affects:
 - **Per-node agents under cluster-sized load**, which no environment
   defined today shows. A definition that combines simulated GPU nodes with
   API-only ones could.
-- **Per-workload results through redaction** (milestone 2).
+- **Finer environment coverage**, such as a criterion whose pass counts
+  in an environment but whose miss does not, if the criteria the lower
+  environments leave out turn out to be needed.
 - **Budget margins**, once baselines exist.
 - **Whether 500 KWOK nodes fit a GitHub-hosted runner.**
-- **API latency on managed control planes** without API server metrics:
-  accept "not measured", or require the metrics above some band.
+- **Reference sizes for NodeFeature and NicDevice objects**, so the sizes
+  a run records can be judged real or not.
 - **A scale view on the evidence site.**
 - **Memory history for observed readings**, which needs the scrape gaps
   closed ([#3265](https://github.com/NVIDIA/aicr/issues/3265) to
