@@ -14,9 +14,12 @@ and its NFD install drive the fabric and the storage clients, which select
 nodes by the Network Operator's MOFED readiness label. The recipe therefore
 never installs the Network Operator or NFD.
 
-The GPU Operator option is the `gpuStack` profile. Its one value,
-`mistral-managed` (the default), is a cluster created with that option: the
-recipe installs no GPU Operator.
+The GPU Operator option is the `gpuStack` profile:
+
+| Value | Cluster created with | Recipe installs the GPU Operator |
+|---|---|---|
+| `mistral-managed` (default) | the GPU Operator option | no |
+| `operator-managed` | no GPU Operator option | yes, with the generic GB300 values |
 
 Under `mistral-managed` the recipe records an external `nvidia.com/gpu`
 advertiser and also leaves out Prometheus Adapter, pending a qualified scrape
@@ -25,12 +28,20 @@ of Mistral's DCGM exporter. Snapshot-based generation requires
 `true`, so a cluster created without Mistral's GPU Operator fails closed
 instead of resolving to a bundle with no GPU stack.
 
-A cluster created without Mistral's GPU Operator option is not covered yet.
-A value that installs the GPU Operator needs a snapshot check that tells
-Mistral's installation apart from AICR's. Mistral's GPU Operator installs as
-Helm release `gpu-operator` in namespace `gpu-operator` with plain Helm
-labels, the same coordinates the recipe would use, so no such check exists
-today.
+Mistral's GPU Operator installs as Helm release `gpu-operator` in namespace
+`gpu-operator`, the coordinates the recipe also uses. To tell the two apart,
+the recipe labels the `ClusterPolicy` it installs `aicr.run/installed-by: aicr`,
+and the snapshot's `K8s.policy.installedBy` reading reports:
+
+| Reading | Cluster | `mistral-managed` | `operator-managed` |
+|---|---|---|---|
+| `none` | no `ClusterPolicy` yet | fails | passes |
+| `aicr` | GPU Operator installed by AICR | fails | passes |
+| `foreign` | `ClusterPolicy` without the label (Mistral's) | passes | fails |
+| `unknown` | `ClusterPolicy` API present but not listable | fails | fails |
+
+A cluster where AICR installed the GPU Operator before this label existed
+reads `foreign` until it is bundled and installed again with this recipe.
 
 ## Generate and inspect
 
@@ -42,6 +53,17 @@ Mistral nodes are provisioned by Metal3. A snapshot resolves
 aicr snapshot --node-selector nvidia.com/gpu.present=true --output snapshot.yaml
 aicr recipe --snapshot snapshot.yaml --intent training --output recipe.yaml
 aicr bundle --recipe recipe.yaml --deployer argocd --output ./bundle
+```
+
+For a cluster created without Mistral's GPU Operator, select the opt-in value
+and target a node by name, since `nvidia.com/gpu.present` is set only once a
+GPU Operator runs:
+
+```bash
+GPU_NODE="gb300-node-1"  # replace with a GB300 node name
+aicr snapshot --node-selector "kubernetes.io/hostname=${GPU_NODE}" --output snapshot.yaml
+aicr recipe --snapshot snapshot.yaml --intent training \
+  --profile gpuStack=operator-managed --output recipe.yaml
 ```
 
 Criteria-only generation records the provider checks without observing a

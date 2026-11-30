@@ -179,7 +179,8 @@ func TestPolicyCollector_EmptyCluster(t *testing.T) {
 	policies, err := collector.collectClusterPolicies(ctx, collector.ClientSet.Discovery())
 	assert.NoError(t, err)
 	assert.NotNil(t, policies)
-	assert.Empty(t, policies, "Expected no policies in empty cluster")
+	assert.Len(t, policies, 1, "Expected only the installedBy reading in an empty cluster")
+	assert.Contains(t, policies, PolicyKeyInstalledBy)
 }
 
 func TestPolicyCollector_WithCanceledContext(t *testing.T) {
@@ -302,7 +303,10 @@ func TestPolicyCollector_MalformedDiscoveryAndPolicyAreSkipped(t *testing.T) {
 	if err != nil {
 		t.Fatalf("collectClusterPolicies() error = %v", err)
 	}
-	assert.Empty(t, data)
+	// The spec-less policy adds no spec keys, but it is still an unlabeled
+	// NVIDIA ClusterPolicy.
+	assert.Len(t, data, 1)
+	assert.Equal(t, InstalledByForeign, data[PolicyKeyInstalledBy].Any())
 }
 
 func TestPolicyCollector_ParsesClusterPolicySpec(t *testing.T) {
@@ -475,4 +479,77 @@ func TestPolicyCollector_SpecSerialization(t *testing.T) {
 	err = json.Unmarshal(specJSON, &deserializedSpec)
 	assert.NoError(t, err)
 	assert.NotNil(t, deserializedSpec)
+}
+
+// TestPolicyCollector_InstalledBy fails when the installedBy reading does not
+// tell an AICR-labeled NVIDIA ClusterPolicy from an unlabeled one, reads
+// anything but none without one, or reads none when the list failed.
+func TestPolicyCollector_InstalledBy(t *testing.T) {
+	labeled := func(name string) *unstructured.Unstructured {
+		p := createMockClusterPolicy(name)
+		p.SetLabels(map[string]string{InstalledByLabel: "aicr"})
+		return p
+	}
+	kyverno := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "example.test/v1", "kind": "ClusterPolicy",
+		"metadata": map[string]any{"name": "require-labels"},
+		"spec":     map[string]any{"background": true},
+	}}
+	tests := []struct {
+		name     string
+		objects  []runtime.Object
+		failList bool
+		want     string
+	}{
+		{name: "no NVIDIA ClusterPolicy", objects: []runtime.Object{kyverno}, want: InstalledByNone},
+		{name: "AICR-labeled", objects: []runtime.Object{labeled("cluster-policy"), kyverno}, want: InstalledByAICR},
+		{name: "unlabeled", objects: []runtime.Object{createMockClusterPolicy("cluster-policy")}, want: InstalledByForeign},
+		{name: "one unlabeled among labeled", objects: []runtime.Object{labeled("a"), createMockClusterPolicy("b")}, want: InstalledByForeign},
+		{name: "NVIDIA list failure", objects: []runtime.Object{labeled("cluster-policy")}, failList: true, want: InstalledByUnknown},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			policyDiscovery := &preferredResourceDiscovery{
+				FakeDiscovery: &fakediscovery.FakeDiscovery{},
+				resources: []*metav1.APIResourceList{
+					clusterPolicyResourceList("nvidia.com/v1"),
+					clusterPolicyResourceList("example.test/v1"),
+				},
+			}
+			collector := policyTestCollector(tt.objects...)
+			if tt.failList {
+				collector.DynamicClient.(*dynamicfake.FakeDynamicClient).PrependReactor("list", "clusterpolicies",
+					func(action ktesting.Action) (bool, runtime.Object, error) {
+						if action.GetResource().Group == "nvidia.com" {
+							return true, nil, stderrors.New("forbidden")
+						}
+						return false, nil, nil
+					})
+			}
+			data, err := collector.collectClusterPolicies(context.Background(), policyDiscovery)
+			if err != nil {
+				t.Fatalf("collectClusterPolicies() error = %v", err)
+			}
+			reading, ok := data[PolicyKeyInstalledBy]
+			if !ok {
+				t.Fatalf("no %s reading", PolicyKeyInstalledBy)
+			}
+			if got := reading.Any(); got != tt.want {
+				t.Errorf("%s = %v, want %s", PolicyKeyInstalledBy, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestPolicyCollector_InstalledByWithoutClusterPolicyAPI(t *testing.T) {
+	collector := policyTestCollector()
+	policyDiscovery := &preferredResourceDiscovery{FakeDiscovery: &fakediscovery.FakeDiscovery{},
+		resources: []*metav1.APIResourceList{{GroupVersion: "v1"}}}
+	data, err := collector.collectClusterPolicies(context.Background(), policyDiscovery)
+	if err != nil {
+		t.Fatalf("collectClusterPolicies() error = %v", err)
+	}
+	if got := data[PolicyKeyInstalledBy].Any(); got != InstalledByNone {
+		t.Errorf("%s = %v, want %s", PolicyKeyInstalledBy, got, InstalledByNone)
+	}
 }
