@@ -1755,6 +1755,8 @@ The component has no dependencies. The controller manages its own webhook certif
 - **Gang scheduling.** The chart's `gangSchedulingManagement` is unset. That option makes LWS create a scheduler's pod groups itself, and at this pin its only provider is Volcano. KAI Scheduler does not need it: for pods that name it in `schedulerName`, KAI groups each leader with its workers itself and schedules the group together. The `kai-scheduler` component has that grouping at its pinned version, the same KAI 0.18 release Run:ai's cluster chart bundles. A manual run on a GKE cluster at KAI v0.16.9 showed one pod group per leader and its workers, and a group whose workers did not fit kept its leader Pending. That run has not been repeated at the current pin; ADR-024 leaves the standing check to the first recipe that adopts `lws`.
 - **Queueing.** Kueue does not queue `LeaderWorkerSet` workloads: the `kueue` component's pinned `integrations.frameworks` leaves `leaderworkerset` out.
 
+**Privileges.** The chart binds its `lws-manager-role` ClusterRole to the `lws-controller-manager` ServiceAccount cluster-wide. Among its grants are get, list, watch and update on Secrets in every namespace, update on every mutating and validating webhook configuration, delete, patch and update on any pod, and patch and update on Nodes. That reaches every Secret in the cluster, Run:ai's included, so treat `lws-system` and that ServiceAccount as highly privileged.
+
 The release must stay in `lws-system`. The chart does not enforce that: its templates follow the release namespace, so a `componentRef` that sets another namespace still renders and installs, and AICR does not reject it. Three things expect `lws-system` all the same:
 
 - The `LeaderWorkerSet` CRD hard-codes `lws-system` as the namespace of its conversion webhook Service. At this pin the CRD serves and stores only `v1`, so the API server has nothing to convert and never calls that webhook. A release in another namespace would break conversion as soon as a later chart serves a second version.
@@ -1766,12 +1768,12 @@ The release must stay in `lws-system`. The chart does not enforce that: its temp
 **Taking over a release installed at 0.7.0 or earlier.** That step is enough only for a release first installed at 0.8.0 or later. An older release is a real case: Run:ai supports LWS 0.7.0 to 0.10.0, and upstream's own instructions install the release as `lws` in `lws-system`. What the first AICR deploy does to that release depends on the deployer:
 
 - `helm`, `helmfile` and `fleet` use that same release name and namespace, so their first deploy upgrades the release in place.
+- `terraform` also names the release `lws`, but its `helm_release` creates the release rather than adopting one. Once you import the existing release into Terraform state, the next apply upgrades it in place, as the three deployers above do.
 - `flux`, `argocd` and `argocd-helm` do not take it over. Flux names its release `lws-system-lws`: a second release, whose objects have the same names as the ones the `lws` release owns, so Helm refuses to install it. Argo CD runs no Helm upgrade: it renders the chart and applies the objects itself, and leaves the existing release where it is. With those deployers, either leave `lws` out of the overlay and keep managing that release yourself, or move the release as described at the end of this section.
-- `terraform` also names the release `lws`, but was not tried against a release it did not create.
 
 Chart versions up to 0.7.0 render the `LeaderWorkerSet` CRD from `templates/`, which makes it part of the Helm release. From 0.8.0 the CRD ships under `crds/` and is not. The first `helm upgrade` across that boundary therefore sees the CRD as removed from the release and deletes it, and Kubernetes deletes every `LeaderWorkerSet` in the cluster with it. Applying the new CRDs beforehand does not prevent this. `helm uninstall` of such a release deletes the CRD too, because the CRD is one of the release's objects.
 
-Before the first `helm`, `helmfile` or `fleet` deploy over such a release, run upstream's one-time step, which tells Helm to keep the CRD when it leaves the release:
+Before the first deploy that upgrades such a release in place (`helm`, `helmfile`, `fleet`, or `terraform` after an import), run upstream's one-time step, which tells Helm to keep the CRD when it leaves the release:
 
 ```shell
 kubectl annotate crd leaderworkersets.leaderworkerset.x-k8s.io \
@@ -1788,7 +1790,9 @@ helm upgrade lws oci://registry.k8s.io/lws/charts/lws --version "${VERSION}" --n
 helm uninstall lws --namespace lws-system
 ```
 
-The CRDs, the `LeaderWorkerSet` objects and their pods stay, with no controller until the new release is up. Then deploy `lws` with `flux` or Argo CD. A release first installed at 0.8.0 or later needs only the uninstall.
+The CRDs, the `LeaderWorkerSet` objects and their pods stay, with no controller until the new release is up. Then deploy `lws` with `flux` or Argo CD.
+
+A release first installed at 0.8.0 or later needs neither the annotation nor the in-place upgrade, but it still needs the CRD apply. Its CRDs ship under `crds/`, so the uninstall leaves them at their old schema, and a new `flux` release does not replace a CRD that already exists. Apply the new chart's CRDs as above, then uninstall.
 
 ## NIM Workload Credentials
 
