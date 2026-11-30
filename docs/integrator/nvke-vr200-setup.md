@@ -88,7 +88,7 @@ implementation (MetalLB, kube-vip) is what gives it an external address.
 Without one the Service stays at `EXTERNAL-IP <pending>` and the gateway is
 reachable only in-cluster or through its NodePort.
 
-That is a reachability limit, not a conformance one. agentgateway v1.5.0
+That is a reachability limit, not a conformance one. agentgateway v1.7.0
 reports `Programmed=True` when no negative condition is present, regardless of
 address allocation, and `inference_gateway_check.go` gates readiness on ready
 endpoints rather than an external address — its LoadBalancer handling inspects
@@ -114,7 +114,7 @@ bundle with `--set agentgateway:serviceType=ClusterIP`. The controller then
 programs the Gateway onto a ClusterIP Service, the shape the NVKE GB200
 cluster runs, and the conformance check records "No LoadBalancer Service".
 The knob is not what makes the health check pass: as noted above, agentgateway
-v1.5.0 reports `Programmed=True` without an address. It avoids a Service that
+v1.7.0 reports `Programmed=True` without an address. It avoids a Service that
 sits at `EXTERNAL-IP <pending>` forever and a LoadBalancer-only field the
 cluster cannot honor; with `ClusterIP` the rendered Service carries no
 `loadBalancerSourceRanges`. Never edit the generated bundle to get there;
@@ -123,9 +123,9 @@ cluster cannot honor; with `ClusterIP` the rendered Service carries no
 ### Evidence
 
 Collected on a two-worker VR200 tenant cluster with no LoadBalancer present,
-with `ai_inference` PASS and `Programmed=True`. The set is pending in
-[#3695](https://github.com/NVIDIA/aicr/pull/3695) and is being recollected
-against the current collector, so no result count is quoted here.
+with `ai_inference` PASS and `Programmed=True`. The set is recorded in
+[#3695](https://github.com/NVIDIA/aicr/pull/3695). It was collected under an
+earlier version of the collector, so no result count is quoted here.
 `cluster_autoscaling` skips on bare metal. #3695 also records two narrower
 results — `robust_controller` was credited to an operator this recipe does not
 declare, which the collector it ran under allowed and the current one does not,
