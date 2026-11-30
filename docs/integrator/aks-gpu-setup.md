@@ -297,6 +297,11 @@ AKS node image's container toolkit 1.19.1 rejects, so no GPU pod can start
 ([#4096](https://github.com/NVIDIA/aicr/issues/4096)). `operator-managed` runs
 the GPU Operator's own toolkit and keeps the chart default.
 
+**Migration from v1.4.0-rc1.** The pin is written into the recipe when it is
+generated. An AKS recipe generated with v1.4.0-rc1 still selects v0.20.2, even
+when it is re-bundled with a later `aicr`. Regenerate the recipe with
+`aicr recipe` before bundling to pick up v0.20.1.
+
 Driver lifecycle and compatibility stay with Microsoft's node-image QA —
 driver versions follow the AKS node-image release cadence rather than the
 AICR recipe's pins. `operator.runtimeClass` must match the runtime handler
