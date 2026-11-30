@@ -39,8 +39,8 @@ _Rendering fidelity:_ `catalog-parity: charts are rendered with the shared recip
 
 | Component | Type | Chart | Pinned Version | Images |
 |-----------|------|-------|----------------|--------|
-| agentgateway | helm | agentgateway | v1.5.0 | 1 |
-| agentgateway-crds | helm | agentgateway-crds | v1.5.0 | 0 |
+| agentgateway | helm | agentgateway | v1.7.0 | 1 |
+| agentgateway-crds | helm | agentgateway-crds | v1.7.0 | 0 |
 | aws-ebs-csi-driver | helm | aws-ebs-csi-driver/aws-ebs-csi-driver | 2.68.0 | 6 |
 | aws-efa | helm | aws-efa-k8s-device-plugin | v0.5.29 | 1 |
 | cert-manager | helm | jetstack/cert-manager | v1.20.5 | 4 |
@@ -117,7 +117,7 @@ from the component's registry default above.
 
 ### agentgateway
 
-- `cr.agentgateway.dev/controller:v1.5.0`
+- `cr.agentgateway.dev/controller:v1.7.0`
 
 ### agentgateway-crds
 
@@ -161,7 +161,7 @@ _No images extracted._
 
 ### dynamo-platform
 
-- `docker.io/library/python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b`
+- `docker.io/library/python:3.12-slim@sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b`
 - `nvcr.io/nvidia/ai-dynamo/kubernetes-operator:1.6.2`
 
 ### gatekeeper
