@@ -51,10 +51,20 @@ credentials.
 
 CKS workers have a RAM-backed root filesystem, so a reboot clears the host
 changes NodeWright packages make. The recipe therefore sets NodeWright's
-`reapplyOnReboot`: any NodeWright package you add runs again on a worker
-after every reboot, so write it to be safe to reapply. To keep the previous
-behavior, generate the bundle with
+`reapplyOnReboot`, and any NodeWright package you add runs again on a worker
+after every reboot:
+
+- Its scripts must be safe to rerun.
+- A package with an interrupt cordons and drains the worker again after every
+  reboot.
+- A package whose interrupt is `reboot` reboots the worker on every reapply,
+  in a loop: the marker that records the completed reboot does not survive
+  it.
+
+To turn this off, generate the bundle with
 `--set nodewright:controllerManager.manager.env.reapplyOnReboot=false`.
+NodeWright then only records the new boot and does not rerun packages, so
+their host changes stay lost after a reboot.
 
 This recipe includes cert-manager by default.
 
