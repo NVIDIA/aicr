@@ -65,7 +65,12 @@ See the [Tuning status](#tuning-and-setup) table below for the current service +
 
 The [version overview](https://github.com/NVIDIA/nodewright-packages/blob/main/nvidia-setup/VERSION_OVERVIEW.md) has all of the information about what each version for a service + accelerator pair will install or configure.
 
-**Retry budget on AKS H100.** The AKS H100 recipes (`h100-aks-training`, `h100-aks-inference` and their leaves) raise `controllerManager.manager.env.jobBackoffLimit` above the chart default `"3"`. A package stage that exhausts it parks as `erroring` and needs `kubectl nodewright package rerun`. The pinned nvidia-setup's aks-h100 apply-check reports a loaded `ib_umad` module as missing on many attempts ([NVIDIA/nodewright-packages#203](https://github.com/NVIDIA/nodewright-packages/issues/203)). The larger budget makes a stranded node less likely but does not rule it out.
+**Retry budget on AKS H100.** The AKS H100 recipes (`h100-aks-training`, `h100-aks-inference` and their leaves) raise `controllerManager.manager.env.jobBackoffLimit` above the chart default `"3"`. A package stage that exhausts it parks as `erroring` and needs `kubectl nodewright package rerun`. The override is permanent for AKS H100 and covers two causes:
+
+- **OFED startup ordering.** The aks-h100 apply-check needs the `ib_umad` module, which on AKS comes from the network-operator OFED driver. Tuning installs before network-operator, and nothing makes it wait for OFED. On a fresh node the check fails until OFED is up, which takes longer than the default budget allows ([#4097](https://github.com/NVIDIA/aicr/issues/4097)).
+- **An `ib_umad` false negative.** The pinned nvidia-setup's apply-check reports a loaded `ib_umad` module as missing on many attempts ([NVIDIA/nodewright-packages#203](https://github.com/NVIDIA/nodewright-packages/issues/203)).
+
+A future nvidia-setup release with the false-negative fix does not remove the ordering cause, so keep the override after that pin bump. The larger budget makes a stranded node less likely but does not rule it out.
 
 The cost is that a stage that fails for real parks later. Job retry backoff doubles from 10 seconds to a 10-minute cap, so 20 promptly failing retries add about 2.5 hours. That is on top of each attempt's own run time: a stage that hangs until `jobStageTimeout` (default 1 hour) on every attempt takes about a day to park. Reboot interrupts, the only interrupts in the AKS H100 tuning manifest, are bounded by `jobStageTimeout` instead and do not spend this budget. To restore the chart default, pass `--set nodewright:controllerManager.manager.env.jobBackoffLimit=3` to `aicr bundle`.
 
