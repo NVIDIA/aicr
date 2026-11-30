@@ -305,8 +305,8 @@ kinds it can validate (see Environments).
   the criteria that environment lists (see Environments). In each, it
   passes if all of those criteria are `pass`, and fails if any of them is
   `fail`. Otherwise it is ignored there, because only an explicit pass
-  counts. A pass makes a point in that environment, and a failure can
-  withdraw points there (see The claim).
+  counts. A pass makes a point in that environment. A failure is listed
+  in the claim and never removes a point (see The claim).
 
 ### Environments
 
@@ -615,12 +615,13 @@ Scale validation: gb300-generic-ubuntu-training @ <digest>, AICR vX.Y
     validates: central controllers, controller restart, snapshot
         nodes   pods/node   NicDevices/GPU node   NodeFeatures/node   measured on
        50,000           3                     0                   0   vX.Y
+       20,000          10                     0                   0   vX.Y   (1 failure below)
        10,000          40                     2                   1   vX.Y
 
   Observed: 2,100 GPU nodes, 35 pods/node (7 days; measured on vX.Y-3)
   Stale: real 4,000 GPU nodes, 40 pods/node (measured on vX.Y-3; gpu-operator changed)
   Not covered: driver/firmware, NCCL/fabric, image distribution, provider control plane
-  Failed: api-only run at 15,000 nodes, 8 pods/node, withdrawing 1 point (20,000 nodes, 10 pods/node)
+  Failed: api-only run at 15,000 nodes, 8 pods/node (vX.Y)
   Ignored: 3 runs with a criterion not measured
   Not matched: 1 run from an environment not in the file
   Not admitted: 2 runs from unlisted signers
@@ -643,10 +644,9 @@ Scale validation: gb300-generic-ubuntu-training @ <digest>, AICR vX.Y
 - **Dominance.** One point dominates another when it is at least as
   large in every number and larger in at least one. Two points with the
   same numbers are one point, shown with the newest run's version.
-- **Computing a block.** For each environment, in this order:
-  1. take the points of the admitted, current runs that pass there;
-  2. withdraw every point that a failure reaches (next bullet);
-  3. list the remaining points that no other remaining point dominates.
+- **Computing a block.** For each environment, take the points of the
+  admitted, current runs that pass there, and list those no other point
+  dominates.
 - **Runs combine.** A claim combines runs from any number of
   environments, clusters and days, and higher fidelity counts toward lower
   (see Environments). A 50,000-node `api-only` run and a 2,000-node `real`
@@ -655,12 +655,12 @@ Scale validation: gb300-generic-ubuntu-training @ <digest>, AICR vX.Y
   Environments are never shown in combination unless a definition combines
   them: no run here shows a per-node agent under the control-plane load of
   the largest `api-only` point.
-- **Withdrawal.** A failure reaches a point when an admitted, current run
-  fails in the same environment with at most the point's node count and
-  at most its density in every unit. A failure therefore withdraws only
-  points at or above it in every number, never a point that is smaller in
-  some number. The claim lists each failing run and the points it
-  withdrew.
+- **Failures are listed, never subtracted.** A failure removes no point.
+  The claim lists every admitted, current run that fails in an
+  environment, with its numbers. Each row also shows how many of those
+  failures lie at or below it in every number, as `(N failures below)`,
+  so a reader sees which rows have a failure underneath and decides what
+  it means for them.
 - **Matching environments.** A run's embedded definition is compared with
   the claim's environments file:
   - identical to a definition there: the run is matched to that block;
@@ -805,6 +805,9 @@ smallest band rest on ADR-030's readings alone.
 - **Claims differ by consumer.** The same pointers give different claims
   under different trust inputs, so a claim means something only together
   with the inputs it prints.
+- **Failures do not remove points.** A row can stand above a failed run.
+  The claim marks the row and lists the failure, and the reader decides
+  what it means.
 - **A claim sees only the runs it is given.** Whoever assembles the
   pointers can leave failed runs out. NVIDIA commits every run of its own
   workflows; other publishers must say what they do.
@@ -859,8 +862,9 @@ Each step updates the pages it affects:
 
 - **Positive evidence of an environment**, such as proof that a node is
   real, so a declaration need not rest on the signer alone.
-- **Superseding a failed run**, such as an infrastructure flake, so one
-  failure does not withdraw points until the run goes stale.
+- **Weighing failures**, such as letting a failure withdraw the points
+  above it until a later passing run supersedes it, if listing failures
+  beside points proves too weak.
 - **Per-node agents under cluster-sized load**, which no environment
   defined today shows. A definition that combines simulated GPU nodes with
   API-only ones could.
