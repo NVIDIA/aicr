@@ -171,9 +171,11 @@ transitions:
       with two counter or capacity sources for the same driver and name, so
       such a configuration crash-loops after the upgrade.
     precondition: >-
-      Know whether anything on the cluster patches spec.priority on Workloads
-      directly and relies on it sticking; if not, the keep-direct-priority and
-      reapply-direct-priorities steps do not apply. Know whether your kueue override sets
+      Know whether any Workload whose spec.priorityClassRef names a
+      WorkloadPriorityClass carries a spec.priority that differs from the
+      class value and must keep it; if none does, the keep-direct-priority,
+      record-direct-priorities and reapply-direct-priorities steps do not
+      apply. Know whether your kueue override sets
       resources.deviceClassMappings in
       managerConfig.controllerManagerConfigYaml; if not, the
       fix-device-class-mappings step does not apply. A type Pod LimitRange
@@ -201,7 +203,8 @@ transitions:
               WorkloadPriorityClass value on its next reconcile. With it off,
               the priority holds only until the class is reconciled again,
               which the controller restart in this upgrade does, so the
-              reapply-direct-priorities step is still needed. kueue refuses to
+              record-direct-priorities and reapply-direct-priorities steps are
+              still needed. kueue refuses to
               start when feature gates are set in both places.
           - id: fix-device-class-mappings
             description: >-
@@ -211,6 +214,17 @@ transitions:
             reason: >-
               0.19.14 rejects such an entry at configuration validation and
               does not start.
+          - id: record-direct-priorities
+            description: >-
+              Only if such priorities must be kept: before applying, record
+              the namespace, name, spec.priorityClassRef.name and
+              spec.priority of each Workload whose spec.priorityClassRef has
+              kind WorkloadPriorityClass and whose spec.priority differs from
+              that class's value.
+            reason: >-
+              Reconciling the class overwrites spec.priority with the class
+              value and nothing else keeps the old one, so the
+              reapply-direct-priorities step needs this record.
           - id: apply
             description: >-
               Re-run install.sh (helm), helmfile apply (helmfile), or
@@ -218,13 +232,16 @@ transitions:
             reason: Moves kueue to 0.19.14.
           - id: reapply-direct-priorities
             description: >-
-              Only if Workload priorities are set directly and must be kept:
-              once the kueue controller runs 0.19.14, set those priorities on
-              the Workloads again.
+              Only if such priorities must be kept: wait until each recorded
+              Workload shows its class value in spec.priority, then set the
+              recorded priority again and check that it holds.
             reason: >-
               The controller reconciles every WorkloadPriorityClass when it
               starts and puts each Workload that references one back to the
-              class value, with the gate on or off.
+              class value, with the gate on or off. kueue reports Ready before
+              the new pod holds the leader lease, which AICR's values turn on,
+              so a priority restored as soon as the pod is Ready can be
+              overwritten by that startup reconcile.
       - steps:
           - id: keep-direct-priority
             description: >-
@@ -243,7 +260,8 @@ transitions:
               WorkloadPriorityClass value on its next reconcile. With it off,
               the priority holds only until the class is reconciled again,
               which the controller restart in this upgrade does, so the
-              reapply-direct-priorities step is still needed. kueue refuses to
+              record-direct-priorities and reapply-direct-priorities steps are
+              still needed. kueue refuses to
               start when feature gates are set in both places.
           - id: fix-device-class-mappings
             description: >-
@@ -254,20 +272,35 @@ transitions:
             reason: >-
               0.19.14 rejects such an entry at configuration validation and
               does not start.
+          - id: record-direct-priorities
+            description: >-
+              Only if such priorities must be kept: before applying, record
+              the namespace, name, spec.priorityClassRef.name and
+              spec.priority of each Workload whose spec.priorityClassRef has
+              kind WorkloadPriorityClass and whose spec.priority differs from
+              that class's value.
+            reason: >-
+              Reconciling the class overwrites spec.priority with the class
+              value and nothing else keeps the old one, so the
+              reapply-direct-priorities step needs this record.
           - id: apply
             description: >-
               Sync or reconcile the kueue release.
             reason: Moves kueue to 0.19.14.
           - id: reapply-direct-priorities
             description: >-
-              Only if Workload priorities are set directly and must be kept:
-              once the kueue controller runs 0.19.14, set those priorities on
-              the Workloads again.
+              Only if such priorities must be kept: wait until each recorded
+              Workload shows its class value in spec.priority, then set the
+              recorded priority again and check that it holds.
             reason: >-
               The controller reconciles every WorkloadPriorityClass when it
               starts and puts each Workload that references one back to the
-              class value, with the gate on or off.
+              class value, with the gate on or off. kueue reports Ready before
+              the new pod holds the leader lease, which AICR's values turn on,
+              so a priority restored as soon as the pod is Ready can be
+              overwritten by that startup reconcile.
     references:
       - https://github.com/kubernetes-sigs/kueue/releases/tag/v0.19.14
       - https://github.com/kubernetes-sigs/kueue/blob/v0.19.14/CHANGELOG/CHANGELOG-0.19.md
       - https://github.com/kubernetes-sigs/kueue/blob/v0.19.14/pkg/controller/core/workloadpriorityclass_controller.go
+      - https://github.com/kubernetes-sigs/kueue/blob/v0.19.14/cmd/kueue/main.go
