@@ -32,14 +32,14 @@ transitions:
       SCRAPE_MISS_TOLERANCE=2. No values path AICR sets is removed.
     summary: >-
       The exporter now publishes two more metric families by default,
-      container rootfs and logs usage; set
+      container rootfs and logs usage. AICR's bundled Prometheus keeps only
+      the series its consumers declare, but NKTP, where it is installed,
+      collects both through the exporter's ServiceMonitor; set
       metrics.ephemeral_storage_container_rootfs_usage and
       metrics.ephemeral_storage_container_logs_usage to false in the values
-      override to keep the old set. AICR's bundled Prometheus keeps only the
-      series its consumers declare, so these reach it only where a recipe
-      declares them. AICR never enabled the chart's periodic garbage
-      collection; 1.21 adds dropping a series after two missed scrapes.
-      Nothing to change on upgrade.
+      override to keep the old set. AICR never enabled the chart's periodic
+      garbage collection; 1.21 adds dropping a series after two missed
+      scrapes. Nothing to change on upgrade.
     references:
       - https://github.com/jmcgrath207/k8s-ephemeral-storage-metrics/releases/tag/1.20.0
       - https://github.com/jmcgrath207/k8s-ephemeral-storage-metrics/releases/tag/1.21.0

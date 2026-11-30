@@ -3910,14 +3910,21 @@ that replica's resources are gone. From alpha.13 the jump also crosses the
 alpha.14 changes in the section above, so until the new CRDs are applied the
 alpha.13 CEL rule rejects every `Anchor` PodGangMap write.
 
-Apply the new CRDs before upgrading:
+Apply the new CRDs before upgrading, where your deployer needs it:
 
-1. Apply the alpha.17 CRDs directly from the chart:
-   ```bash
-   helm show crds oci://ghcr.io/ai-dynamo/grove/grove-charts --version v0.1.0-alpha.17 \
-     | sed -n '/^---$/,$p' \
-     | kubectl apply --server-side --force-conflicts -f -
-   ```
+1. Install the alpha.17 CRDs:
+   - **helm, helmfile, Flux and Fleet:** apply them directly from the chart:
+     ```bash
+     helm show crds oci://ghcr.io/ai-dynamo/grove/grove-charts --version v0.1.0-alpha.17 \
+       | sed -n '/^---$/,$p' \
+       | kubectl apply --server-side --force-conflicts -f -
+     ```
+   - **terraform:** run the CRD-apply command under
+     [Upgrading components that own CRDs](#upgrading-components-that-own-crds)
+     with `CHART=oci://ghcr.io/ai-dynamo/grove/grove-charts`,
+     `VERSION=v0.1.0-alpha.17` and `MANAGER=terraform-provider-helm`.
+   - **argocd and argocd-helm:** skip this step. Argo CD applies the chart's
+     CRDs as ordinary manifests on every sync.
 2. Resume whichever deployer you use, as in the sections above. The
    `dynamo-platform` ordering in the previous section still applies.
 
