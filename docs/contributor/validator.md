@@ -1413,9 +1413,14 @@ typically about 65s, and about 125s plus normal overhead in the worst case
 If privileged RBAC
 revocation also fails, both `ValidatePhase` and `ValidatePhases` return
 `ErrCodeInternal` with joined cancellation and cleanup causes and an explicit
-warning that the cluster-admin binding may be orphaned. Ordinary cancellation
-with successful privileged cleanup remains `ErrCodeCanceled`; other existing
-error precedence is unchanged. Resource deletion and ConfigMap persistence
+warning that the cluster-admin binding may be orphaned. A timeout
+(`ErrCodeTimeout`) with a failed revocation is escalated the same way, since a
+possibly orphaned binding outranks why the run stopped. That timeout comes only
+from a deadline on the run's context, such as `ValidateState`'s default
+75-minute cap; `aicr validate` sets no run deadline, so the CLI never reaches
+this case. Ordinary cancellation or timeout with successful privileged cleanup
+remains `ErrCodeCanceled` or `ErrCodeTimeout`; other existing error precedence
+is unchanged. Resource deletion and ConfigMap persistence
 remain best effort; a partial report is still returned when persistence fails.
 Unstarted checks in the current phase are `skipped` with
 `not run: validation canceled`; a deadline instead says `not run: validation timed out`.
