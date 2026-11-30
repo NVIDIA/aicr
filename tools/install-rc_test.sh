@@ -166,8 +166,9 @@ fi
 cmp -s "${root}/before-binary" "${root}/install dir/aicr" || fail "checksum mismatch replaced the existing binary"
 cmp -s "${root}/before-attestation" "${root}/install dir/${ATTESTATION}" || fail "checksum mismatch changed the existing attestation"
 
-# These fixtures exercise invocation and warning policy, not cryptographic
-# verification: the provenance payloads above deliberately contain no signature.
+# These fixtures exercise invocation, the skip path for an old cosign, and the
+# fail-closed path, not cryptographic verification: the provenance payloads
+# above deliberately contain no signature.
 make_cosign() {
   local root="$1"
   mkdir -p "${root}/bin"
@@ -195,14 +196,14 @@ STUB
   chmod +x "${root}/bin/cosign"
 }
 
-for version in v3.0.4 v3.10.0 v4.0.0 v3.0.3; do
+for version in v3.1.0 v3.10.0 v4.0.0 v3.0.6; do
   root="${SCRATCH}/cosign-${version}"
   make_release "${root}" true
   make_cosign "${root}"
   if INSTALL_RC_COSIGN_VERSION="${version}" run_installer "${root}"; then
     assert_binary "${root}"
     assert_attestation "${root}"
-    if [[ "${version}" == v3.0.3 ]]; then
+    if [[ "${version}" == v3.0.6 ]]; then
       [[ ! -e "${root}/cosign-calls" ]] || fail "unsupported cosign was used for verification"
       grep -q 'older than the minimum required' "${root}/install.log" || fail "unsupported cosign was not reported"
     else
@@ -226,7 +227,7 @@ printf 'old binary\n' > "${root}/install dir/aicr"
 printf 'old attestation\n' > "${root}/install dir/${ATTESTATION}"
 cp "${root}/install dir/aicr" "${root}/before-binary"
 cp "${root}/install dir/${ATTESTATION}" "${root}/before-attestation"
-if INSTALL_RC_COSIGN_VERSION=v3.0.4 INSTALL_RC_COSIGN_RESULT=1 run_installer "${root}"; then
+if INSTALL_RC_COSIGN_VERSION=v3.1.0 INSTALL_RC_COSIGN_RESULT=1 run_installer "${root}"; then
   fail "failed provenance verification still installed the binary"
 elif ! grep -q 'Provenance verification failed' "${root}/install.log"; then
   fail "provenance failure was not reported"
