@@ -1830,12 +1830,32 @@ func applyRegistryDefaults(provider DataProvider, refs []ComponentRef) error {
 
 	for i := range refs {
 		config := registry.Get(refs[i].Name)
-		if config != nil {
-			refs[i].ApplyRegistryDefaults(config)
+		if config == nil {
+			continue
+		}
+		refs[i].ApplyRegistryDefaults(config)
+		if err := checkFixedNamespace(&refs[i], config); err != nil {
+			return err
 		}
 	}
 
 	return hydrateHealthCheckAsserts(provider, registry, refs)
+}
+
+// checkFixedNamespace rejects a Helm ref whose namespace differs from a
+// registry namespace marked helm.namespaceFixed. It runs after defaults, so an
+// unset namespace has already taken the default and passes.
+func checkFixedNamespace(ref *ComponentRef, config *ComponentConfig) error {
+	if ref.Type != ComponentTypeHelm || !config.Helm.NamespaceFixed || config.Helm.DefaultNamespace == "" {
+		return nil
+	}
+	if ref.Namespace == config.Helm.DefaultNamespace {
+		return nil
+	}
+	return aicrerrors.NewWithContext(aicrerrors.ErrCodeInvalidRequest,
+		fmt.Sprintf("component %q must be installed in namespace %q, not %q: the chart hard-codes that namespace",
+			ref.Name, config.Helm.DefaultNamespace, ref.Namespace),
+		map[string]any{"component": ref.Name, "namespace": ref.Namespace, "required": config.Helm.DefaultNamespace})
 }
 
 // hydrateHealthCheckAsserts loads each registry-declared healthCheck.assertFile

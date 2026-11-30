@@ -1757,7 +1757,7 @@ The component has no dependencies. The controller manages its own webhook certif
 
 **Privileges.** The chart binds its `lws-manager-role` ClusterRole to the `lws-controller-manager` ServiceAccount cluster-wide. Among its grants are get, list, watch and update on Secrets in every namespace, update on every mutating and validating webhook configuration, delete, patch and update on any pod, and patch and update on Nodes. That reaches every Secret in the cluster, Run:ai's included, so treat `lws-system` and that ServiceAccount as highly privileged.
 
-The release must stay in `lws-system`. The chart does not enforce that: its templates follow the release namespace, so a `componentRef` that sets another namespace still renders and installs, and AICR does not reject it. Three things expect `lws-system` all the same:
+The release must stay in `lws-system`. The chart does not enforce that, because its templates follow the release namespace, so AICR does: recipe resolution rejects an `lws` `componentRef` that sets any other namespace. Three things expect `lws-system`:
 
 - The `LeaderWorkerSet` CRD hard-codes `lws-system` as the namespace of its conversion webhook Service. At this pin the CRD serves and stores only `v1`, so the API server has nothing to convert and never calls that webhook. A release in another namespace would break conversion as soon as a later chart serves a second version.
 - Run:ai looks for the `lws-controller-manager` Deployment there, by that exact name.
