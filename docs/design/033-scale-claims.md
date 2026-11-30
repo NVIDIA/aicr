@@ -247,7 +247,7 @@ spec:
   validation:
     scale:
       timeout: 8h
-      checks: [scale-control-plane, scale-controller-restart, scale-node-join]
+      checks: [scale-control-plane, scale-controller-restart]
       workloads:
         - {component: nfd, kind: Deployment, name: nfd-master, unit: nodeFeatures}
         - {component: gpu-operator, kind: Deployment, name: gpu-operator, unit: gpuNodes}
@@ -264,7 +264,8 @@ spec:
   `gpuNodes`, `totalNodes`, `pods`, `nicDevices` or `nodeFeatures`, and
   sets which density the claim reports beside node counts: pods per node,
   NicDevices per GPU node or NodeFeatures per node, each as found at the
-  run's peak. `gpuNodes` and `totalNodes` add none.
+  run's peak. `gpuNodes` and `totalNodes` add none. When recipes inherit,
+  `workloads` entries merge by component and name.
 
 The contract sets no load. How many pods each node carries, and how many
 agent objects each node has, depend on how a cluster is used, not on the
@@ -301,22 +302,20 @@ kinds it can validate (see Environments).
 | `pod-startup-latency` | run | p99 startup of the pods the scenarios create, excluding image pull, is within the threshold |
 | `workload-stability/central` | listed Deployment | the workload has no OOMKill and no restart during the run |
 | `workload-stability/agent` | listed DaemonSet | the workload has no OOMKill and no restart during the run |
-| `convergence/controller-restart` | scenario that restarts a controller | the restarted controller is Ready within the band's budget |
-| `convergence/node-join` | scenario that measures joining nodes | the nodes the environment adds are labelled and Ready within the budget |
 | `snapshot` | run | `aicr snapshot` completes at peak size |
 
+Convergence times, such as how long a restarted controller takes to be
+Ready, are measured and recorded but are not criteria in this iteration.
+
 - **Which criteria a run has.** The recipe and the declared environment
-  decide, and nothing else. A run has one instance of each per-run kind,
-  one `workload-stability` instance per listed workload, and one
-  `convergence` instance per listed scenario of that kind, limited to the
-  kinds its environment lists. A kind the environment does not list is
-  not evaluated. A recipe that lists no node-join scenario has no
-  node-join criterion.
+  decide, and nothing else. A run has one instance of each per-run kind
+  and one `workload-stability` instance per listed workload, limited to
+  the kinds its environment lists. A kind the environment does not list
+  is not evaluated.
 - **Results.** Each criterion records `pass`, `fail` or `not measured`.
-  `not measured` means the data was not available: no API server metrics,
-  no nodes added during a node-join scenario, or no baseline yet for a
-  band's budget. A criterion the run did not evaluate also counts as
-  `not measured`.
+  `not measured` means the data was not available, such as API latency
+  without API server metrics. A criterion the run did not evaluate also
+  counts as `not measured`.
 - **Watching workloads.** The check watches the listed workloads' pods for
   the whole run, so an OOMKill on a pod that is later deleted still
   counts. A restart that the run's own restart scenario causes does not.
@@ -325,7 +324,8 @@ kinds it can validate (see Environments).
   `workload-stability/<component>/<name>`.
 - **A run's result per environment.** A run is judged in its own
   environment and in each environment of lower fidelity, every time on
-  the criteria that environment lists (see Environments). In each, it
+  the criteria that environment lists, using the results the run
+  recorded; nothing is measured again (see Environments). In each, it
   passes if all of those criteria are `pass`, and fails if any of them is
   `fail`. Otherwise it is ignored there, because only an explicit pass
   counts. A pass makes a point in that environment. A failure is listed
@@ -358,32 +358,33 @@ environments:
   - name: api-only
     description: Node objects with no kubelet; the objects their agents would write are written for them.
     fidelity: 1
-    criteria: [workload-stability/central, convergence/controller-restart, snapshot]
+    criteria: [workload-stability/central, snapshot]
     caveat: No kubelet or agent ran
   - name: gpu-simulated
     description: Real kubelets and agents, without real GPUs.
     fidelity: 2
     criteria: [api-mutating-latency, api-read-object-latency, api-read-list-latency,
-      workload-stability/central, workload-stability/agent,
-      convergence/controller-restart, snapshot]
+      workload-stability/central, workload-stability/agent, snapshot]
     caveat: No real GPUs; timings not validated
   - name: real
     description: Real GPU nodes.
     fidelity: 3
     criteria: [api-mutating-latency, api-read-object-latency, api-read-list-latency,
-      pod-startup-latency, workload-stability/central, workload-stability/agent,
-      convergence/controller-restart, convergence/node-join, snapshot]
+      pod-startup-latency, workload-stability/central, workload-stability/agent, snapshot]
 ```
 
 - `api-only` leaves out API latency, because without kubelets and agents
   the API load is lower than real, so a pass would prove less than it
-  says. It leaves out pod startup and node-join, because simulated pods
-  and nodes are Ready at once, and per-node agents, because none run.
-- `gpu-simulated` leaves out pod startup and node-join, because its
-  overcommitted VMs make timings slower than real.
+  says. It leaves out pod startup, because simulated pods are Ready at
+  once, and per-node agents, because none run.
+- `gpu-simulated` leaves out pod startup, because its overcommitted VMs
+  make timings slower than real.
 
 These lists are the first version. Back-testing the known failures
-confirms or replaces them.
+confirms or replaces them. Revising a list strands every earlier run of
+that environment: the runs no longer match it (see Bringing your own),
+because they did not validate the revised list. Lists compare as sets,
+so their order does not matter.
 
 The loader validates `kind` and `apiVersion` as ADR-022 §8 requires, and
 fails closed with `ErrCodeInvalidRequest` on:
@@ -407,13 +408,16 @@ criteria. A result is therefore never charged to a kind of node that did
 not produce it.
 
 **Node counts.** Every run records both its total node count and its GPU
-node count. A GPU node is a node that advertises GPU capacity, in any
-environment, so the simulated GPU nodes of an `api-only` run count for
-the `gpuNodes` unit.
+node count, at the run's peak. A GPU node is a node labelled
+`nvidia.com/gpu.present=true`, as ADR-030 counts them, in any
+environment. Simulated GPU nodes that carry the label count for the
+`gpuNodes` unit, and nodes that expose GPUs through DRA alone are still
+counted.
 
 **Higher fidelity counts toward lower.** A run is judged in its own
 environment and in every environment of lower fidelity, each time on the
-criteria that environment lists (see Criteria). A passing `real` run with
+criteria that environment lists, from its recorded results (see
+Criteria). A passing `real` run with
 2,100 nodes, 2,000 of them GPU nodes, makes the same point in `real`,
 `gpu-simulated` and `api-only`. If a per-node agent fails on that run,
 the run fails in `real` and `gpu-simulated` but still passes in
@@ -430,7 +434,7 @@ the shipped one:
   consumer's view. It decides which environment blocks the claim shows,
   how fidelity orders them, and which names `maxEnvironment` may use. A
   run matches a block when its embedded definition has the same name and
-  the same criteria list. Fidelity, description and caveat come from the
+  the same set of criteria. Fidelity, description and caveat come from the
   claim's file, so reordering or rewording a file does not strand old
   runs. The claim prints the file's digest.
 
@@ -439,31 +443,23 @@ the shipped one:
 Band points are 500, 2,500 and 8,000 nodes, then 25,000 and 50,000. They
 live in `recipes/validators/scale/bands.yaml`, a `ScaleBands` file at
 `aicr.run/v1beta1`. A run is judged against the largest band at or below
-its total node count, so it is never held to a budget set for a larger
-cluster. A run smaller than the smallest band is judged against the
-smallest. The claim reports the measured count, not the band.
+its total node count at peak, so it is never held to a threshold set for
+a larger cluster. A run smaller than the smallest band is judged against
+the smallest. The claim reports the measured count, not the band.
 
 Each band sets the thresholds the criteria are judged against:
 
-- **Latency kinds** use the upstream SLO thresholds above. Above 5,000
-  nodes the thresholds are AICR's targets, since upstream promises
-  nothing there.
+- **Latency kinds** use the upstream SLO thresholds above up to the
+  2,500 band. From the 8,000 band on, the thresholds are AICR's targets,
+  since upstream promises nothing above 5,000 nodes.
   - Pod startup is measured from the API.
   - API latency needs the API server's metrics in a Prometheus the check
     can query. Without them the API latency criteria are not measured, and
     the run is ignored in every environment that lists them.
-- **Convergence kinds** use a budget per band and environment: the first
-  baseline in that environment at that band plus a margin, recorded in
-  the bands file with the run that set it. A baseline from `api-only`,
-  where nodes are Ready at once, therefore never judges a `real` run.
-  Until a band has a baseline in an environment, its convergence criteria
-  there are not measured, so the run that sets the baseline is ignored in
-  every environment that lists them.
 - **`workload-stability` and `snapshot`** have no threshold.
 
-A node-join criterion is not measured when the environment adds no nodes,
-so a recipe that lists `scale-node-join` needs an environment that adds
-nodes.
+Thresholds are the same in every environment, so a lower environment
+reuses a run's recorded results as they are.
 
 Every run records its control plane: distribution, Kubernetes version,
 and API server and etcd layout. The claim's JSON carries it with each
@@ -480,14 +476,17 @@ includes `scale` may include no other phase.
 - The Job runs kube-burner, which is embedded in the validator image and
   pinned per AICR release.
 - kube-burner's pod latency measurement and its threshold exit code
-  decide `pod-startup-latency`.
+  decide `pod-startup-latency`. The check passes kube-burner the
+  threshold from the bands file, so scenario configs carry none.
 - Its metrics profiles read API latency, memory and restarts from
   Prometheus.
 - The scenarios top pods up to the density the tester sets with
-  `--pods-per-node`, counting pods that already exist, and restart the
-  recipe's controllers. They create no node and no object that stands in
-  for a node's agent; those come from the environment. `scale-node-join`
-  measures nodes the environment adds during the run.
+  `--pods-per-node`, counting pods that already exist. They always also
+  create a batch of pods to time, set in the scenario config, so pod
+  startup is measured even on a cluster already at density. They restart
+  the recipe's controllers and record how long each takes to be Ready.
+  They create no node and no object that stands in for a node's agent;
+  those come from the environment.
 - The check watches the listed workloads' pods for OOMKills and restarts
   (see Criteria), counts GPU nodes and total nodes, and records the
   density of every unit the recipe's workloads use.
@@ -495,11 +494,12 @@ includes `scale` may include no other phase.
   first.
 
 **Default sizing.** A scale run uses the recipe's default sizing, so a
-claim covers default-sized deployments (see Sizing). When the bundle
-carries the `aicr.run/sizing-node-count` annotation of an `argocd-helm`
-bundle sized for a stated count, the check stops with
-`ErrCodeInvalidRequest` before running. A bundle without that annotation
-is taken as default-sized, on the signer's word.
+claim covers default-sized deployments (see Sizing). ADR-030 stamps
+`aicr.run/sizing-tier` on an `argocd-helm` child Application whose values
+a tier changed. If any Application of the deployment carries it, the
+check stops with `ErrCodeInvalidRequest` before running. Sizing applied
+at bundle generation and `--set` overrides of a listed workload leave no
+such mark, so their absence rests on the signer's word.
 
 **Output.** One CTRF test per scenario. These new `EmitExtra` keys are
 allowlisted in `pkg/evidence/redact`, with a `PolicyVersion` bump:
@@ -530,9 +530,11 @@ It reuses ADR-007's bundle layout and signing, and records:
 
 - the declared environment's full definition and its digest;
 - the GPU and total node counts, the pod density the tester set, the
-  densities found, the totals and the band;
+  densities found, the mean size of the NodeFeature and NicDevice objects,
+  the totals and the band;
 - the result of every criterion, by instance name, such as
-  `workload-stability/nfd-master`;
+  `workload-stability/nfd/nfd-master`, and the convergence times
+  measured;
 - the control plane;
 - for each listed workload, its version and the digests of its resolved
   values and sizing file;
@@ -540,11 +542,18 @@ It reuses ADR-007's bundle layout and signing, and records:
   judged against, the kube-burner version, and the digest of each
   scenario config.
 
-**Verifier steps.** A scale bundle goes through ADR-007's verifier steps
-1–5, 6b, 9, 10 and 12. Step 6a's hard fail on a changed recipe is
-replaced by the current and stale rule (see The claim). Steps 7 and 8
-do not apply, because a simulated cluster need not match the recipe's
-criteria or constraints, and scale evidence does not claim it does.
+A scale bundle carries the signed statement, the resolved `recipe.yaml`,
+one CTRF report per scenario, and the manifest that hashes them.
+
+**Verifier.** A scale bundle goes through the checks
+`aicr evidence verify` implements today: materialize the bundle, verify
+the signature, parse the predicate, check the manifest hashes, and render
+the summary. The recipe identity binds to the bundle's own `recipe.yaml`;
+whether the run is still current for the recipe a binary resolves is
+the claim's question (see The claim). ADR-007's other proposed steps,
+such as fingerprint matching and constraint replay, do not apply: a
+simulated cluster need not match the recipe's criteria or constraints,
+and scale evidence does not claim it does.
 
 **Kept out of recipe-test evidence.** Scale bundles must never reach
 recipe-test ingest or the corroboration site. Today that holds because
@@ -572,31 +581,40 @@ tool holds no list of its own.
     signer.
   - `--key` pins a KMS or PEM key.
   - `--trust-root` adds a private Sigstore.
+- **Verification and admission in a claim.** `aicr evidence claim`
+  checks each bundle's signature against the trust roots only. The pins
+  decide which runs are *admitted*, and a run they reject is listed as
+  not admitted instead of failing the claim. A claim uses one way of
+  admitting, and combining two fails closed with `ErrCodeInvalidRequest`:
+  - no pin: every run whose signature verifies is admitted, in the
+    environment it declared;
+  - `--expected-issuer` and `--expected-identity-regexp`: the keyless
+    runs whose signer matches;
+  - `--key`: the runs signed with that key, through `--signing-key` or
+    KMS;
+  - `--allowlist`: the runs of the keyless signers it lists, each capped
+    at an environment (next bullet).
 - **Capping environments.** AICR cannot check a declared environment, so
-  `aicr evidence claim` also takes `--allowlist <file>`. The file uses the
+  `--allowlist <file>` caps each signer. The file uses the
   `pkg/evidence/allowlist` schema of `recipes/evidence/allowlist.yaml`,
-  with its classes and anti-sybil rules, plus a `maxEnvironment` field per
-  entry: an environment name from the environments file the claim uses. A run the trust inputs accept is *admitted*. With the
-  flag set:
-  - a listed signer's run is admitted in its declared environment if that
-    environment's fidelity is at most the `maxEnvironment`'s. Otherwise it
-    is admitted in the `maxEnvironment`, and judged as if it had run
-    there;
-  - an unlisted signer's run is not admitted, and is listed as reported,
-    as ADR-007's allowlist does for unlisted signers;
-  - an entry without `maxEnvironment` fails closed with
+  with its anti-sybil rules, plus a `maxEnvironment` field per entry: an
+  environment name from the environments file the claim uses. The
+  entry's class (`firstParty`, `community`, `partner`) plays no part in a
+  claim.
+  - A listed signer's run is admitted in its declared environment if that
+    is the `maxEnvironment` or has a lower fidelity. Otherwise it is
+    admitted in the `maxEnvironment`. Either way it is judged on that
+    environment's criteria, from its recorded results.
+  - An unlisted signer's run is not admitted, as ADR-007's allowlist
+    reports unlisted signers.
+  - An entry without `maxEnvironment`, or with one the claim's
+    environments file does not define, fails closed with
     `ErrCodeInvalidRequest`.
 
   The field bumps the allowlist schema to 1.1.0. The shared loader
   accepts 1.0.x and 1.1.x, and the recipe-test readers ignore the field.
-- **Key-signed runs.** Allowlist entries are keyless OIDC identities, so
-  `--allowlist` covers keyless signers only. A run signed with a key, through
-  `--signing-key` or KMS, is admitted only through `--key`, in the
-  environment it declared. `--key` already rejects keyless runs, so
-  combining it with `--allowlist` fails closed with
-  `ErrCodeInvalidRequest`.
-- **No allowlist.** Without `--allowlist`, every run that passes
-  verification is admitted in the environment it declared.
+  Allowlist entries are keyless OIDC identities, so key-signed runs can
+  only be admitted through `--key`, which cannot cap them.
 - **What stays fixed.** The trust inputs choose which runs are admitted,
   and the environments file chooses how they are grouped and ordered. Neither
   changes what a run recorded. The criterion kinds and how each is
@@ -612,9 +630,10 @@ as the running binary resolves it, and takes the trust flags above and
 `--environments <file>`, by default AICR's shipped file. A claim can be
 computed at any time; how often runs happen is the consumer's choice.
 The same pointers, binary, flags and environments file give the same
-bytes, as text or JSON. If any pointer's bundle cannot be fetched or
-verified, the claim fails instead of skipping it; dropping a dead bundle
-means removing its pointer. All values below are illustrative:
+bytes, as text or JSON. If any pointer's bundle cannot be fetched, or its
+signature does not verify against the trust roots, the claim fails
+instead of skipping it; dropping a dead bundle means removing its
+pointer. All values below are illustrative:
 
 ```text
 Scale validation: gb300-generic-ubuntu-training, AICR vX.Y
@@ -626,21 +645,23 @@ Scale validation: gb300-generic-ubuntu-training, AICR vX.Y
      nodes   GPU nodes   pods/node   NicDevices/GPU node   NodeFeatures/node   measured on
      2,100       2,000          38                     2                   1   vX.Y-1
   gpu-simulated   (No real GPUs; timings not validated)
-    validates: API latency, central controllers, per-node agents, controller restart, snapshot
+    validates: API latency, central controllers, per-node agents, snapshot
      nodes   GPU nodes   pods/node   NicDevices/GPU node   NodeFeatures/node   measured on
      2,600       2,500          40                     0                   0   vX.Y
      2,100       2,000          38                     2                   1   vX.Y-1 (real)
   api-only   (No kubelet or agent ran)
-    validates: central controllers, controller restart, snapshot
+    validates: central controllers, snapshot
      nodes   GPU nodes   pods/node   NicDevices/GPU node   NodeFeatures/node   measured on
     50,000      48,000           3                     0                   0   vX.Y
     20,000      19,000          10                     0                   0   vX.Y   (1 failure below)
     10,000       9,600          40                     2                   1   vX.Y
 
-  Stale: real 4,200 nodes, 4,000 GPU nodes, 40 pods/node (measured on vX.Y-3; gpu-operator changed)
+  Stale: real 4,200 nodes, 4,000 GPU nodes, 40 pods/node, 2 NicDevices/GPU node,
+         1 NodeFeature/node (measured on vX.Y-3; gpu-operator changed)
   Not covered: driver/firmware, NCCL/fabric, image distribution, provider control plane,
                sizing tiers below the defaults
-  Failed: api-only run at 15,000 nodes, 14,400 GPU nodes, 8 pods/node (vX.Y)
+  Failed: api-only run at 15,000 nodes, 14,400 GPU nodes, 8 pods/node, 0 NicDevices/GPU node,
+          0 NodeFeatures/node (vX.Y)
   Ignored: 3 runs with a criterion not measured
   Not matched: 1 run from an environment not in the file
   Not admitted: 2 runs from unlisted signers
@@ -649,20 +670,21 @@ Scale validation: gb300-generic-ubuntu-training, AICR vX.Y
 **How a claim is computed.** The steps apply in this order. The sections
 above and the bullets below define them.
 
-1. **Verify** every pointer's bundle. Any that cannot be fetched or
-   verified fails the claim.
-2. **Admit** the runs whose signers the trust inputs accept (see Trust).
-   The others go on the `Not admitted` line.
+1. **Verify** every pointer's bundle against the trust roots. Any that
+   cannot be fetched or does not verify fails the claim.
+2. **Admit** the runs the trust inputs accept (see Trust). The others go
+   on the `Not admitted` line.
 3. **Match** each run to the environment block with the same name and
-   criteria list (see Bringing your own). The others go on the
+   set of criteria (see Bringing your own). The others go on the
    `Not matched` line.
 4. **Cap** each run at its signer's `maxEnvironment`, if any.
-5. **Set stale runs aside** (see Current and stale below).
-6. **Judge** each run in its environment and in each lower-fidelity one:
-   it passes, fails, or is ignored there (see Criteria).
-7. **List** each environment's passing points that no other point
-   dominates, each with its `(N failures below)` count. Then print the
-   `Stale`, `Failed` and `Ignored` lines.
+5. **Judge** each run in its environment and in each lower-fidelity one,
+   from its recorded results: it passes, fails, or is ignored there (see
+   Criteria).
+6. **Split** current runs from stale ones (see Current and stale below).
+7. **List** each environment's current passing points that no other
+   point dominates, each with its `(N failures below)` count. Then print
+   the `Stale`, `Failed` and `Ignored` lines.
 
 - **The inputs are printed.** The `Signers` line names the trust inputs:
   `any valid signature`, the pinning flags, or the allowlist's digest. The
@@ -682,8 +704,9 @@ above and the bullets below define them.
   dominates. The JSON lists every admitted run, passing and failing, with
   all its numbers and its control plane, for filtering with any tool.
 - **Dominance.** One point dominates another when it is at least as
-  large in every number and larger in at least one. Two points with the
-  same numbers are one point, shown with the newest run's version.
+  large in every number and larger in at least one. Densities are
+  compared at two decimal places. Two points with the same numbers are
+  one point, shown with the newest run's version.
 - **Runs combine.** A claim combines runs from any number of
   environments, clusters and days, and higher fidelity counts toward lower
   (see Environments). A 50,000-node `api-only` run and a 2,100-node `real`
@@ -699,20 +722,24 @@ above and the bullets below define them.
   below it in every number, as `(N failures below)`. A reader sees which
   rows have a failure underneath and decides what it means for them.
   Failures in lower environments appear only on the `Failed` lines.
+- **Counting runs.** The `Failed` line lists each failing run once, under
+  the highest environment it fails in. The `Ignored`, `Not matched` and
+  `Not admitted` lines count runs, each once.
 - **Matching environments.** A run matches a block when its embedded
-  definition has the block's name and criteria list (see Bringing your
+  definition has the block's name and set of criteria (see Bringing your
   own). Any other run is not matched, and the claim says how many it
   skipped.
 - **Current and stale.** A run is current when nothing it measured has
   changed in the recipe the binary resolves: the recipe's
   `validation.scale` block, each listed workload's version, resolved
-  values and sizing file, the band it was judged against, the kube-burner
-  version, and each scenario config it used. The predicate's digests make
-  this a direct comparison. Any other run is stale.
+  values and sizing file, the digest of the band entry it was judged
+  against, the kube-burner version, and each scenario config it used. The
+  predicate's digests make this a direct comparison. Any other run is
+  stale.
   - A stale run never sets a point.
-  - A stale point that no listed point dominates or equals is printed on
-    its own line, with what changed. Whether to act on it is the
-    consumer's choice.
+  - A stale run that passed, and that no listed point dominates or
+    equals, is printed on the `Stale` line, with what changed. Whether to
+    act on it is the consumer's choice.
 - **No age limit.** AICR sets none. Every point states the AICR version it
   was measured on, and the JSON adds the run's `attestedAt`, so a consumer
   that wants a limit applies its own.
@@ -739,8 +766,8 @@ The extensions:
   request rate and throttling.
 
 Today's values stay the top tier, the defaults. Raising a default is an
-ordinary default change, backed by a scale run at the top band before it
-merges. No criteria axis is added.
+ordinary default change, backed by a scale run at the largest band point
+before it merges. No criteria axis is added.
 
 Scale runs use default sizing (see The scale check), so a claim covers
 default-sized deployments only, and says so. Lower tiers rest on
@@ -777,12 +804,12 @@ ADR-030's readings near their bounds.
   but a reader of someone else's claim must check that file.
 - **Lower environments validate less for now.** `api-only` makes no
   claim about API latency or pod startup, and `gpu-simulated` none about
-  pod startup or node-join. Each environment can only list or leave out a
-  criterion; finer distinctions can come later as an additive change.
-- **Only fully passing runs make points.** The run that sets a band's
-  baseline, a run on a control plane without API server metrics, and a
-  node-join scenario in which the environment adds no nodes all count
-  for nothing.
+  pod startup. No environment judges convergence times yet. Each
+  environment can only list or leave out a criterion; finer distinctions
+  can come later as an additive change.
+- **Only fully passing runs make points.** A run on a control plane
+  without API server metrics counts for nothing in an environment that
+  lists API latency.
 - **Claims differ by consumer.** The same pointers give different claims
   under different trust inputs, so a claim means something only together
   with the inputs it prints.
@@ -792,8 +819,10 @@ ADR-030's readings near their bounds.
 - **A claim sees only the runs it is given.** Whoever assembles the
   pointers can leave failed runs out. NVIDIA commits every run of its own
   workflows; other publishers must say what they do.
-- **Opting in changes the recipe's digest once**, so its recipe-test
-  evidence must be regenerated.
+- **Opting in, and every later edit to the block, changes the recipe's
+  digest.** That includes an edit to a base or mixin that carries the
+  block, and each one means regenerating the recipe-test evidence of
+  every recipe that inherits it.
 - **Above 5,000 nodes a result holds only for the control plane it ran
   on.**
 - **New upkeep:** a phase, an evidence kind, allowlist schema 1.1.0 and
@@ -814,8 +843,8 @@ ADR-030's readings near their bounds.
 2. **The check:**
    - kube-burner in the validator image, with the first scenarios exported
      from kaps-bench;
-   - the new keys, and `--environment` and `--environments` on
-     `aicr validate`;
+   - the new keys, and `--environment`, `--environments` and
+     `--pods-per-node` on `aicr validate`;
    - the transport for per-workload criterion results;
    - the scale predicate and its `aicr evidence verify` dispatch, with
      the test that keeps it out of recipe-test ingest;
@@ -855,7 +884,9 @@ Each step updates the pages it affects:
 - **Finer environment coverage**, such as a criterion whose pass counts
   in an environment but whose miss does not, if the criteria the lower
   environments leave out turn out to be needed.
-- **Budget margins**, once baselines exist.
+- **Convergence budgets**, so convergence times can be judged and not
+  only recorded. A budget would need to be keyed at least by band point,
+  environment and workload to give consistent verdicts.
 - **Whether 500 KWOK nodes fit a GitHub-hosted runner.**
 - **Reference sizes for NodeFeature and NicDevice objects**, so the sizes
   a run records can be judged real or not.
@@ -930,8 +961,8 @@ another consumer may make different ones.
 | Selecting the contract requires explicit intent | The recipe opts in through data, the run through `--phase scale`, and sized values through a stated count (ADR-030). The contract changes no deployed value |
 | Node count alone never silently specializes a recipe | The check reads node counts only to report them. No count from a snapshot or from `criteria.nodes` selects anything |
 | Identical inputs give byte-stable output | The contract is digest-covered recipe data, bundles do not change, and the claim depends only on its pointers, the binary, the trust flags and the environments file |
-| Each value has one source of truth | Workloads, units and scenarios: the recipe. Load density: the run that reached it. Criterion kinds: AICR. Thresholds and budgets: the bands file. What each environment validates: its definition, embedded in every run that declares it. Sized values: the sizing files. Points: the signed runs. Which runs are admitted: the consumer's trust flags |
-| Overrides compose or fail clearly | `--set*` and `--dynamic` compose as ADR-030 and #3712 define. A claim covers the recipe's own values; a bundle that overrides a listed workload's resources is outside it, and `aicr bundle` warns |
+| Each value has one source of truth | Workloads, units and scenarios: the recipe. Load density: the run that reached it. Criterion kinds: AICR. Thresholds: the bands file. What each environment validates: its definition, embedded in every run that declares it. Sized values: the sizing files. Points: the signed runs. Which runs are admitted: the consumer's trust flags |
+| Overrides compose or fail clearly | `--set*` and `--dynamic` compose as ADR-030 and #3712 define. A claim covers the recipe's own values; a bundle that overrides a listed workload's resources is outside it, and `aicr bundle` warns. The scale check cannot see every override, so their absence rests on the signer's word (see Default sizing) |
 | Unsupported deployer and `--dynamic` combinations fail before bundle output | The contract renders nothing into a bundle, so it adds no combination. ADR-030's rules stand |
 | Existing queries and bundles are unchanged without opt-in | A recipe without `validation.scale` resolves and bundles byte-identically, and `--phase all` runs what it runs today |
 | Actual size differs from the declared size | Scale runs use default sizing and refuse a bundle sized for a stated count, so no declared size is involved. The claim reports measured counts |
