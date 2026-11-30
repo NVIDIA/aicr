@@ -81,7 +81,7 @@ spec:
     #
     # SLES 16 enforces SELinux by default and RKE2 runs with selinux: true,
     # so confined (container_t) NVSentinel pods cannot use their host paths.
-    # In the pinned chart this setting covers platform-connectors, which
+    # In chart `v1.32.0` this setting covers platform-connectors, which
     # otherwise cannot create /var/run/nvsentinel.sock (NVIDIA/NVSentinel#1953),
     # and the syslog and NIC health monitors. The Deployments that publish
     # through the socket and, with audit logging on, the Deployments that
