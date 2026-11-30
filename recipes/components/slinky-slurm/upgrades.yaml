@@ -47,7 +47,11 @@ transitions:
       Nothing to change on upgrade.
     references:
       - https://github.com/SlinkyProject/slurm-operator/blob/v1.2.4/CHANGELOG/CHANGELOG-1.2.md
-  - from: ">=1.2.4 <1.2.5"
+  # from starts at 1.2.0 because AICR v1.0.0 pins 1.2.0 and v1.1.0 through
+  # v1.3.0 pin 1.2.2; every chart move rolls the same pods, so these steps
+  # hold from each of them, and the check reports this record directly
+  # instead of a route through 1.2.4, which no release pins.
+  - from: ">=1.2.0 <1.2.5"
     to: "1.2.5"
     verdict: manual
     summary: >-
