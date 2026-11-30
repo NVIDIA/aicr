@@ -1646,8 +1646,10 @@ components:
       # renovate: datasource=docker depName=registry.k8s.io/lws/charts/lws
       defaultVersion: "0.10.0"
       # Not a free choice: the chart's CRD names lws-system, not the release
-      # namespace, as its conversion webhook Service's namespace.
+      # namespace, as its conversion webhook Service's namespace, so recipe
+      # resolution rejects any other namespace.
       defaultNamespace: lws-system
+      namespaceFixed: true
     nodeScheduling:
       system:
         nodeSelectorPaths:

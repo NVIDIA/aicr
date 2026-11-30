@@ -391,6 +391,11 @@ type HelmConfig struct {
 
 	// DefaultNamespace is the Kubernetes namespace for deploying this component.
 	DefaultNamespace string `yaml:"defaultNamespace,omitempty"`
+
+	// NamespaceFixed makes DefaultNamespace the only namespace recipe
+	// resolution accepts, for a chart whose objects name that namespace
+	// whatever the release namespace is.
+	NamespaceFixed bool `yaml:"namespaceFixed,omitempty"`
 }
 
 // KustomizeConfig contains default Kustomize settings for a component.

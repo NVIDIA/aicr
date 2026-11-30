@@ -17,6 +17,8 @@ package recipe
 import (
 	"testing"
 
+	aicrerrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/recipes"
 	"gopkg.in/yaml.v3"
 )
@@ -50,6 +52,9 @@ func TestLWSRegisteredWithoutOverlay(t *testing.T) {
 	if comp.Helm.DefaultNamespace != lwsNamespace {
 		t.Errorf("lws defaultNamespace = %q, want %q (the chart's CRD hard-codes it)",
 			comp.Helm.DefaultNamespace, lwsNamespace)
+	}
+	if !comp.Helm.NamespaceFixed {
+		t.Error("lws must set helm.namespaceFixed: the chart's CRD hard-codes lws-system")
 	}
 	if comp.OwnsCRDs {
 		t.Error("ownsCRDs must stay false: the LeaderWorkerSet CRD uses webhook conversion, which the ownsCRDs audit excludes")
@@ -98,5 +103,109 @@ func TestLWSHealthCheckMatchesValues(t *testing.T) {
 	}
 	if gotNamespace != lwsNamespace {
 		t.Errorf("health check asserts namespace %q, want %q", gotNamespace, lwsNamespace)
+	}
+}
+
+// TestLWSRejectsNamespaceOverride resolves lws refs through the same
+// registry-defaults pass recipe resolution uses: an unset or lws-system
+// namespace resolves to lws-system, and any other namespace is rejected.
+func TestLWSRejectsNamespaceOverride(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		namespace string
+		disabled  bool
+		wantErr   bool
+	}{
+		{"unset takes the default", "", false, false},
+		{"explicit lws-system", lwsNamespace, false, false},
+		{"other namespace", "tenant-a", false, true},
+		{"other namespace, disabled", "tenant-a", true, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			refs := []ComponentRef{{Name: "lws", Type: ComponentTypeHelm, Namespace: tt.namespace}}
+			if tt.disabled {
+				refs[0].Overrides = map[string]any{"enabled": false}
+			}
+			err := applyRegistryDefaults(nil, refs)
+			if tt.wantErr {
+				errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+				return
+			}
+			if err != nil {
+				t.Fatalf("applyRegistryDefaults: %v", err)
+			}
+			if !tt.disabled && refs[0].Namespace != lwsNamespace {
+				t.Errorf("namespace = %q, want %q", refs[0].Namespace, lwsNamespace)
+			}
+		})
+	}
+}
+
+// TestCheckFixedNamespace covers the rule apart from any registry entry.
+func TestCheckFixedNamespace(t *testing.T) {
+	t.Parallel()
+
+	fixed := &ComponentConfig{Helm: HelmConfig{DefaultNamespace: "fixed-ns", NamespaceFixed: true}}
+	tests := []struct {
+		name    string
+		ref     ComponentRef
+		config  *ComponentConfig
+		wantErr bool
+	}{
+		{"fixed, matching", ComponentRef{Name: "c", Type: ComponentTypeHelm, Namespace: "fixed-ns"}, fixed, false},
+		{"fixed, other", ComponentRef{Name: "c", Type: ComponentTypeHelm, Namespace: "other"}, fixed, true},
+		{"not fixed, other", ComponentRef{Name: "c", Type: ComponentTypeHelm, Namespace: "other"},
+			&ComponentConfig{Helm: HelmConfig{DefaultNamespace: "fixed-ns"}}, false},
+		{"fixed without a default", ComponentRef{Name: "c", Type: ComponentTypeHelm, Namespace: "other"},
+			&ComponentConfig{Helm: HelmConfig{NamespaceFixed: true}}, false},
+		{"kustomize ref", ComponentRef{Name: "c", Type: ComponentTypeKustomize, Namespace: "other"}, fixed, false},
+		{"disabled ref", ComponentRef{Name: "c", Type: ComponentTypeHelm, Namespace: "other",
+			Overrides: map[string]any{"enabled": false}}, fixed, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := checkFixedNamespace(&tt.ref, tt.config)
+			if tt.wantErr {
+				errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+				return
+			}
+			if err != nil {
+				t.Errorf("unexpected error: %v", err)
+			}
+		})
+	}
+}
+
+// TestCheckFixedNamespaces checks already-defaulted refs against the embedded
+// registry, the way a caller that sets a namespace after defaulting uses it.
+func TestCheckFixedNamespaces(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		refs    []ComponentRef
+		wantErr bool
+	}{
+		{"lws in lws-system", []ComponentRef{{Name: "lws", Type: ComponentTypeHelm, Namespace: lwsNamespace}}, false},
+		{"lws elsewhere", []ComponentRef{{Name: "lws", Type: ComponentTypeHelm, Namespace: "tenant-a"}}, true},
+		{"unregistered component", []ComponentRef{{Name: "not-in-registry", Type: ComponentTypeHelm, Namespace: "x"}}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := CheckFixedNamespaces(nil, tt.refs)
+			if tt.wantErr {
+				errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+				return
+			}
+			if err != nil {
+				t.Errorf("unexpected error: %v", err)
+			}
+		})
 	}
 }
