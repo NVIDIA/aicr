@@ -379,3 +379,65 @@ func TestWorkloadImagesCallerCancellationDuringNodeRead(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Nil(t, result)
 }
+
+func TestWorkloadImagesCancellationAfterFinalPageFailsCollection(t *testing.T) {
+	t.Parallel()
+	collector := createTestCollector()
+	clientSet := collector.ClientSet.(*fake.Clientset)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	pageCalls := 0
+	clientSet.PrependReactor("list", "pods", func(_ clienttesting.Action) (bool, runtime.Object, error) {
+		pageCalls++
+		cancel() // The final page is empty, so no per-Pod check can observe this.
+		return true, &corev1.PodList{}, nil
+	})
+
+	images, observations, err := collector.collectContainerImages(ctx)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Nil(t, images)
+	assert.Equal(t, 1, pageCalls)
+	assert.Equal(t, "unavailable", observations.subtype().Data["coverage"].Any())
+	assert.Empty(t, observations.items)
+}
+
+func TestWorkloadImagesByteLimitIncludesArrayDelimiters(t *testing.T) {
+	t.Parallel()
+	// One row is admitted when its size, separator and the two array delimiters
+	// add up to exactly the cap, and rejected one byte beyond it.
+	podWithPadding := func(padding int) []corev1.Pod {
+		pods := makePods(1)
+		pods[0].Spec.Containers[0].Image = "repo/img" + strings.Repeat("x", padding) + ":v1"
+		return pods
+	}
+	probe := workloadImageObservations{bytes: 2}
+	probe.recordPod(&podWithPadding(0)[0])
+	require.Len(t, probe.items, 1)
+	exact := defaults.K8sWorkloadImageMaxBytes - probe.bytes
+
+	for _, tc := range []struct {
+		name      string
+		padding   int
+		wantItems int
+		coverage  string
+	}{
+		{name: "exactly at cap", padding: exact, wantItems: 1, coverage: "complete"},
+		{name: "one byte over cap", padding: exact + 1, coverage: "limited"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			collector := createTestCollector(podWithPadding(tc.padding)...)
+			_, observations, err := collector.collectContainerImages(t.Context())
+			require.NoError(t, err)
+			if tc.wantItems == 1 {
+				assert.Equal(t, defaults.K8sWorkloadImageMaxBytes, observations.bytes)
+			}
+			observation := observations.subtype()
+			assert.Equal(t, tc.coverage, observation.Data["coverage"].Any())
+			assert.Len(t, observation.Items, tc.wantItems)
+			raw, marshalErr := json.Marshal(observation.Items)
+			require.NoError(t, marshalErr)
+			assert.LessOrEqual(t, len(raw), defaults.K8sWorkloadImageMaxBytes)
+		})
+	}
+}
