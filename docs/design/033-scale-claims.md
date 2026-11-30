@@ -510,7 +510,7 @@ Two things need more than today's rules allow:
 
 `aicr validate --phase scale --environment <name> --emit-attestation`
 writes a bundle of predicate type `https://aicr.run/scale-evidence/v1`.
-It reuses ADR-007's layout, signing and verifier steps, and records:
+It reuses ADR-007's bundle layout and signing, and records:
 
 - the declared environment's full definition and its digest;
 - the GPU and total node counts, the pod density the tester set, the
@@ -523,9 +523,18 @@ It reuses ADR-007's layout, signing and verifier steps, and records:
 - the digests of the bands file and of each scenario config;
 - `evidenceKind`.
 
-The recipe-test verifier rejects unknown predicate types. Scale bundles
-therefore cannot enter its ingest path or the corroboration site, and
-recipe-test evidence keeps its rule that simulated runs never reach it.
+**Verifier steps.** A scale bundle goes through ADR-007's verifier steps
+1–5, 6b, 9, 10 and 12. Step 6a's hard fail on a changed recipe is
+replaced by the current and stale rule (see The claim). Steps 7 and 8
+do not apply, because a simulated cluster need not match the recipe's
+criteria or constraints, and scale evidence does not claim it does.
+
+**Kept out of recipe-test evidence.** Scale bundles must never reach
+recipe-test ingest or the corroboration site. Today that holds because
+the recipe-test pointer verifier accepts only `recipe-evidence` predicate
+types and `attestation.AllPhases` has no `scale` phase. Milestone 2
+extends the same verifier, so it adds a test that recipe-test ingest
+rejects `scale-evidence/v1` and the `scale` phase.
 
 **Signing.** Whoever runs the check signs the bundle, in the same ways as
 recipe-test evidence: keyless through Sigstore, with `--signing-key`, or
@@ -554,9 +563,9 @@ AICR follows ADR-007's trust model. A signature binds a run to its
 signer's identity, and the reader decides which signers to believe. The
 tool holds no list of its own.
 
-- **Verifying a run.** `aicr evidence verify` dispatches
-  `scale-evidence/v1` bundles like the other kinds, with the same flags.
-  With no pinning flag it accepts any valid signature.
+- **Verifying a run.** `aicr evidence verify` gains a dispatch for
+  `scale-evidence/v1` bundles, with its existing flags. With no pinning
+  flag it accepts any valid signature.
   - `--expected-issuer` and `--expected-identity-regexp` pin a keyless
     signer.
   - `--key` pins a KMS or PEM key.
@@ -575,8 +584,16 @@ tool holds no list of its own.
   - an unlisted signer's run is not admitted, and is listed as reported,
     as ADR-007's allowlist does for unlisted signers;
   - an entry without `maxEnvironment` fails closed with
-    `ErrCodeInvalidRequest`. The field is optional in the shared schema,
-    and the recipe-test readers ignore it.
+    `ErrCodeInvalidRequest`.
+
+  The field bumps the allowlist schema to 1.1.0. The shared loader
+  accepts 1.0.x and 1.1.x, and the recipe-test readers ignore the field.
+- **Key-signed runs.** Allowlist entries are keyless OIDC identities, so
+  `--allowlist` covers keyless signers only. A run signed with a key, through
+  `--signing-key` or KMS, is admitted only through `--key`, in the
+  environment it declared. `--key` already rejects keyless runs, so
+  combining it with `--allowlist` fails closed with
+  `ErrCodeInvalidRequest`.
 - **No allowlist.** Without `--allowlist`, every run that passes
   verification is admitted in the environment it declared.
 - **What stays fixed.** The trust inputs choose which runs are admitted,
@@ -706,8 +723,10 @@ another consumer may make different ones.
   Partners and contributors join it as they join the recipe-test
   allowlist: a pull request adding an entry, with maintainer review as the
   trust gate.
-- **Workflow refs.** Each workflow signs from the default branch or a
-  release tag.
+- **Workflow refs.** Each workflow signs from `main` or a release tag,
+  and its allowlist entry's identity pattern pins exactly those refs. The
+  recipe-test first-party patterns accept any branch, which here would let
+  any pushed branch sign as `real`.
 - **Runners.** Clusters outside GitHub-hosted runners, such as large
   simulated fleets and reserved GPU hardware, are reached through
   self-hosted runners registered to NVIDIA/aicr.
@@ -715,7 +734,10 @@ another consumer may make different ones.
   committed as an ADR-007 pointer under
   `recipes/scale-evidence/<recipe>/<source>/` through a bot pull request.
   The claim NVIDIA publishes is therefore reviewed and kept in git
-  history.
+  history. The scale tree has its own tree check. It accepts pointers from
+  first-party signers, which the recipe-test tree rejects because
+  first-party recipe-test evidence is ingested directly, while a claim
+  reads only pointers. Its other rules are the recipe-test tree's.
 - **Cadence.**
   - API-only: every release, on its release candidate, for every recipe
     with a contract, at each band point the available control plane can
@@ -815,8 +837,8 @@ smallest band rest on ADR-030's readings alone.
   evidence must be regenerated.
 - **Above 5,000 nodes a result holds only for the control plane it ran
   on.**
-- **New upkeep:** a phase, an evidence kind, `maxEnvironment` in the
-  allowlist schema and NVIDIA's scale allowlist, the bands and
+- **New upkeep:** a phase, an evidence kind, allowlist schema 1.1.0 and
+  NVIDIA's scale allowlist, a scale tree check, the bands and
   environments files, scenarios kept in step with kaps-bench, and a
   kube-burner pin per release.
 
@@ -836,9 +858,10 @@ smallest band rest on ADR-030's readings alone.
    - the new keys, and `--environment` and `--environments` on
      `aicr validate`;
    - the transport for per-workload criterion results;
-   - the scale predicate and its `aicr evidence verify` dispatch,
-     `maxEnvironment` in the allowlist schema, `aicr evidence claim`, and
-     NVIDIA's scale allowlist;
+   - the scale predicate and its `aicr evidence verify` dispatch, with
+     the test that keeps it out of recipe-test ingest;
+   - allowlist schema 1.1.0 with `maxEnvironment`, `aicr evidence claim`,
+     NVIDIA's scale allowlist, and the scale tree check;
    - the API-only workflow and the nightly lane;
    - the #3253 fix.
 3. **The reference recipe**, proposed as `gb300-generic-ubuntu-training`:
@@ -862,6 +885,8 @@ Each step updates the pages it affects:
 
 - **Positive evidence of an environment**, such as proof that a node is
   real, so a declaration need not rest on the signer alone.
+- **Key entries in the allowlist**, so key-signed runs can be capped like
+  keyless ones.
 - **Weighing failures**, such as letting a failure withdraw the points
   above it until a later passing run supersedes it, if listing failures
   beside points proves too weak.
