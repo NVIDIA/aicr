@@ -42,6 +42,20 @@ spec:
         - prometheus-operator-crds
         - nodewright-customizations
 
+    # Retries per package stage before it parks as erroring (chart default
+    # "3"). A mitigation, not a fix: nvidia-setup 0.10.0's aks-h100
+    # apply-check (check_ib_rdma.sh) reports a loaded ib_umad as missing on
+    # many attempts, from a pipefail/SIGPIPE race
+    # (NVIDIA/nodewright-packages#203). Revert once AICR pins an
+    # nvidia-setup release containing NVIDIA/nodewright-packages#204.
+    - name: nodewright-operator
+      type: Helm
+      overrides:
+        controllerManager:
+          manager:
+            env:
+              jobBackoffLimit: "20"
+
     # Same tuning manifest as EKS: nvidia-setup 0.8.0 supports service: aks
     # (aks-h100), covering host IB RDMA + memlock setup that the
     # ib-node-config-aks DaemonSet used to perform. nvidia-tuned (which would
