@@ -160,7 +160,10 @@ KAI 0.18 that `runai-cluster` 3.0.26 bundles: `runai-scheduler` bound the
 three pods, and they shared one `PodGroup` with `minMember` 3, owned by the
 `LeaderWorkerSet`. A `LeaderWorkerSet` that Run:ai created for a distributed
 inference workload submitted through its control plane was grouped the same
-way.
+way. One that the NIM operator created for a multi-node `NIMService`
+(2026-11-26, same Run:ai version) was not: its two pods shared one `PodGroup`
+owned by the `NIMService`, with `minMember` 1, so that pair is not scheduled
+as an all-or-nothing group.
 
 Consequences for consumers of these leaves: a bundle installs the `lws` chart
 (the `LeaderWorkerSet` and `DisaggregatedSet` CRDs, cluster-scoped RBAC, and

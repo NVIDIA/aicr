@@ -3149,6 +3149,20 @@ every pod in a Project namespace while the Project enforces Run:ai's
 scheduler, which Run:ai documents as the default; outside a Project namespace
 nothing routes a pod to Run:ai.
 
+The NIM operator's admission webhook is off on these leaves, through an
+override on the `k8s-nim-operator` `componentRef`
+(`operator.admissionController.enabled: false`). Run:ai 3.0.26 composes every
+NIM service with `metrics.enabled: true` and an empty `serviceMonitor`, and the
+webhook rejects that object (`serviceMonitor: Required value`). With the
+webhook on, Run:ai accepts the request, the `NIMService` is never created, and
+Run:ai lists the workload as failed with the webhook's message. The operator's
+controller accepts the same object and builds the `ServiceMonitor` itself. The
+cost: an invalid `NIMService` or `NIMCache` is not refused when it is applied
+and fails later, in the controller. A `NIMService` applied with `kubectl` works
+with the webhook on or off. To keep the webhook and create NIM services with
+`kubectl` only, set `--set nimoperator:operator.admissionController.enabled=true`
+at bundle time.
+
 What the first cut leaves out:
 
 - **External access.** No domain is configured, so Knative Services get
@@ -3164,22 +3178,39 @@ What the first cut leaves out:
   does. Run:ai marks it optional, so `knative` itself stays available. The
   recipe does enable `kubernetes.podspec-nodeselector`, which Run:ai also
   marks optional but needs for a standard inference workload that sets a node
-  type. That flag was added after the run below, where the report listed it as
-  unavailable; no cluster has run with it on.
-- **A UAT lane, and a one-pass install.** The components ran once, by hand,
-  under Run:ai 3.0.26 on a GKE cluster. They were added to a cluster where
-  `runai-cluster` was already running, and its report then showed `lws` and
-  `knative` available. A standard inference workload submitted through the
-  control plane became a Knative `Service` that `runai-scheduler` scheduled,
-  answered on its cluster-local URL and scaled to zero. A distributed
-  inference workload became a `LeaderWorkerSet` whose three pods
-  `runai-scheduler` bound as one pod group. Not run: the leaf installed in one
-  pass, a `NIMService` under Run:ai, and anything on EKS. The UAT runner's
-  step for these leaves, `runai-serve`, creates a small `LeaderWorkerSet` and
-  Knative `Service` in a Run:ai Project and asserts that `runai-scheduler`
-  bound their pods as one pod group each; it passed on that cluster. No UAT
-  lane has a Run:ai control plane, so the step runs by hand against a cluster
-  that does; see [UAT](../contributor/uat.md#the-runai-inference-cuj).
+  type. The report lists that flag as available; a workload that sets a node
+  type has not been run.
+- **A UAT lane.** The UAT runner's step for these leaves, `runai-serve`,
+  creates a small `LeaderWorkerSet` and Knative `Service` in a Run:ai Project
+  and asserts that `runai-scheduler` bound their pods as one pod group each.
+  No UAT lane has a Run:ai control plane, so the step runs by hand against a
+  cluster that does; see [UAT](../contributor/uat.md#the-runai-inference-cuj).
+
+What has run, all by hand on GKE under Run:ai 3.0.26:
+
+- **The components, added to a cluster where `runai-cluster` was already
+  running.** Run:ai's report then showed `lws` and `knative` available. The
+  `runai-serve` step passed. A standard inference workload submitted through
+  the control plane became a Knative `Service` that `runai-scheduler`
+  scheduled, answered on its cluster-local URL and scaled to zero. A
+  distributed inference workload became a `LeaderWorkerSet` whose three pods
+  `runai-scheduler` bound as one pod group.
+- **The GKE leaf, installed in one pass from its own bundle.** `RunaiConfig`
+  reached Available and the deployment checks passed. A `NIMService` applied
+  with `kubectl` in a Project namespace was scheduled by `runai-scheduler`,
+  listed by Run:ai as running, and answered a request. A multi-node
+  `NIMService` applied the same way became a `LeaderWorkerSet` that reached
+  Available.
+- **A NIM service submitted through Run:ai's API,** once the NIM operator's
+  admission webhook was turned off on that cluster, for the reason given
+  above. Its pod was bound by `runai-scheduler` and the model answered.
+
+On that GKE cluster every NIM container also needed `/usr/local/nvidia/lib64`
+on `LD_LIBRARY_PATH` to find the GPU driver GKE installs, with or without
+Run:ai.
+
+Not run: a fresh install with the webhook already off, a multi-node NIM
+service created through Run:ai, Run:ai's UI, and anything on EKS.
 
 The NIM operator installs into `nvidia-nim`, as on every AICR recipe; Run:ai's
 own installer uses `nim-operator`. Serving 1.23 refuses to start below

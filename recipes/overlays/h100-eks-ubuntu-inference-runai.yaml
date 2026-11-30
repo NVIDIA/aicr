@@ -20,7 +20,7 @@ metadata:
 spec:
   # PREVIEW: resolves and bundles, and the health checks of the components it
   # adds are written, but no live run on EKS has produced evidence yet. The
-  # same components ran once under Run:ai 3.0.26 on GKE (see
+  # same components ran under Run:ai 3.0.26 on GKE (see
   # h100-gke-cos-inference-runai). Qualification on hardware is tracked in
   # NVIDIA/aicr#3302 (Phase 2).
   #
@@ -103,6 +103,19 @@ spec:
       type: Helm
       source: https://helm.ngc.nvidia.com/nvidia
       valuesFile: components/k8s-nim-operator/values.yaml
+      # The operator's admission webhook is off on this leaf. Run:ai 3.0.26
+      # composes every NIM service with metrics.enabled: true and an empty
+      # serviceMonitor, and the webhook rejects that ("serviceMonitor:
+      # Required value"), so a NIM service submitted through Run:ai is never
+      # created. The operator's controller accepts the empty value and builds
+      # the ServiceMonitor itself. Off is also the chart's default. The cost:
+      # an invalid NIMService or NIMCache is no longer refused when it is
+      # applied; it fails later, in the controller. Remove this once Run:ai
+      # fills serviceMonitor.
+      overrides:
+        operator:
+          admissionController:
+            enabled: false
       dependencyRefs:
         - cert-manager
         - gpu-operator

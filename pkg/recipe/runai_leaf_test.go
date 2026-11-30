@@ -264,6 +264,52 @@ func TestRunaiInferenceLeavesCarryServingStack(t *testing.T) {
 	}
 }
 
+// TestRunaiInferenceLeavesTurnOffNIMAdmissionWebhook pins the override that
+// lets Run:ai create NIM services. Run:ai 3.0.26 composes every NIMService
+// with metrics.enabled: true and an empty serviceMonitor, which the NIM
+// operator's validating webhook rejects, so with the webhook on (the
+// component's default in AICR) a NIM service submitted through Run:ai is
+// never created. Dropping the override fails here instead of on a cluster.
+// Remove the override and this test together once Run:ai fills serviceMonitor.
+func TestRunaiInferenceLeavesTurnOffNIMAdmissionWebhook(t *testing.T) {
+	t.Parallel()
+
+	for leaf, criteria := range runaiInferenceLeafCriteria() {
+		t.Run(leaf, func(t *testing.T) {
+			t.Parallel()
+
+			result, err := NewBuilder().BuildFromCriteria(context.Background(), criteria())
+			if err != nil {
+				t.Fatalf("BuildFromCriteria: %v", err)
+			}
+			if !slices.Contains(result.Metadata.AppliedOverlays, leaf) {
+				t.Fatalf("criteria resolved to %v, which does not include %s", result.Metadata.AppliedOverlays, leaf)
+			}
+
+			ref := result.GetComponentRef("k8s-nim-operator")
+			if ref == nil {
+				t.Fatal("k8s-nim-operator is absent from the resolved recipe")
+			}
+			if !ref.IsEnabled() {
+				t.Error("k8s-nim-operator is disabled; only its admission webhook should be off")
+			}
+
+			var current any = ref.Overrides
+			for _, key := range []string{"operator", "admissionController", "enabled"} {
+				m, ok := current.(map[string]any)
+				if !ok {
+					t.Fatalf("k8s-nim-operator overrides = %v, want operator.admissionController.enabled: false", ref.Overrides)
+				}
+				current = m[key]
+			}
+			if enabled, ok := current.(bool); !ok || enabled {
+				t.Errorf("k8s-nim-operator override operator.admissionController.enabled = %v, want false: "+
+					"the webhook rejects the NIMService Run:ai composes", current)
+			}
+		})
+	}
+}
+
 // TestRunaiPlatformNeedsAMatchingLeaf guards the other side of the coverage
 // contract in RELEASE.md: platform=runai is a recognized enum value, and a
 // coordinate it has no leaf for must still fail resolution naming the gap

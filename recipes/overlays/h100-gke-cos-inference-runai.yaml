@@ -18,11 +18,11 @@ metadata:
   name: h100-gke-cos-inference-runai
 
 spec:
-  # PREVIEW: resolves and bundles. The components it adds ran once under
-  # Run:ai 3.0.26, added to a GKE cluster where runai-cluster was already
-  # installed; the leaf has not been installed in one pass, and no UAT lane
-  # runs it. Qualification on hardware is tracked in NVIDIA/aicr#3302
-  # (Phase 2).
+  # PREVIEW: resolves and bundles, and has been installed in one pass from its
+  # own bundle on GKE under Run:ai 3.0.26. That install predates the
+  # k8s-nim-operator override below, which was tried on the live release only.
+  # No UAT lane runs this leaf. Qualification on hardware is tracked in
+  # NVIDIA/aicr#3302 (Phase 2).
   #
   # Inherits from h100-gke-cos-inference (H100 + GKE COS + inference settings)
   # and adds the Run:ai cluster side with what Run:ai's inference workload
@@ -102,6 +102,19 @@ spec:
       type: Helm
       source: https://helm.ngc.nvidia.com/nvidia
       valuesFile: components/k8s-nim-operator/values.yaml
+      # The operator's admission webhook is off on this leaf. Run:ai 3.0.26
+      # composes every NIM service with metrics.enabled: true and an empty
+      # serviceMonitor, and the webhook rejects that ("serviceMonitor:
+      # Required value"), so a NIM service submitted through Run:ai is never
+      # created. The operator's controller accepts the empty value and builds
+      # the ServiceMonitor itself. Off is also the chart's default. The cost:
+      # an invalid NIMService or NIMCache is no longer refused when it is
+      # applied; it fails later, in the controller. Remove this once Run:ai
+      # fills serviceMonitor.
+      overrides:
+        operator:
+          admissionController:
+            enabled: false
       dependencyRefs:
         - cert-manager
         - gpu-operator
