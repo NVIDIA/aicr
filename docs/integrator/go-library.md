@@ -707,7 +707,11 @@ return res.Aggregate.Outcome(report, true)
   under the rule the CLI applies (`CNCFRequirementAggregate.Outcome`): a
   check that failed or errored fails it, as in any run, and so does an
   applicable MUST requirement that is not established; the aggregation
-  itself never fails it on a SHOULD. Flags never change check execution: the
+  itself never fails it on a SHOULD. If the validator run is canceled or
+  reaches its deadline, the call returns `ValidateState`'s error before
+  rendering; when privileged RBAC revocation also failed, that error is
+  `ErrCodeInternal` too, wrapping both causes and warning that the
+  cluster-admin binding may be orphaned. Flags never change check execution: the
   verdicts are those `ValidateState` produces.
 
   Until #3602 the method ran a bash collector that scoped sections with

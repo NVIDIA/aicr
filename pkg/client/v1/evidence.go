@@ -572,6 +572,10 @@ func resolveConformanceVersion(opts RenderCNCFEvidenceOptions) (cncf.Version, er
 //     unresolved or owned by another Client.
 //   - The snapshot, validator and render errors propagate with their own
 //     codes (ErrCodeTimeout when a stage's deadline expires).
+//   - ErrCodeInternal instead when privileged RBAC revocation also fails
+//     after the validation run is canceled or reaches its deadline; it
+//     preserves both causes and warns that the cluster-admin binding may be
+//     orphaned.
 //   - ErrCodeInternal when a check failed or errored, or an applicable MUST
 //     requirement is not established.
 func (c *Client) CollectCNCFEvidence(ctx context.Context, rec *RecipeResult, opts CNCFCollectOptions) error {

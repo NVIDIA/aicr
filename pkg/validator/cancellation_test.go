@@ -764,7 +764,10 @@ func validateStoppedRunWithRBACCleanup(t *testing.T, deadline, singlePhase, clea
 }
 
 func TestClusterCleanupErrorPrecedence(t *testing.T) {
-	cleanupErr := errors.New(errors.ErrCodeInternal, "revocation failed")
+	// errors.Is on a *StructuredError matches any error with the same code, so
+	// only the plain cause shows that the cleanup error itself was kept.
+	revokeErr := stderrors.New("revocation failed")
+	cleanupErr := errors.Wrap(errors.ErrCodeInternal, "failed to revoke privileged RBAC", revokeErr)
 	canceled := errors.WrapCtxErr(context.Canceled, errors.ErrCodeTimeout, "canceled")
 	timedOut := errors.WrapCtxErr(context.DeadlineExceeded, errors.ErrCodeTimeout, "timeout")
 	for _, tt := range []struct {
@@ -786,7 +789,7 @@ func TestClusterCleanupErrorPrecedence(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			err := New().clusterCleanupError(tt.runErr, tt.cleanupErr)
 			errorstest.WantReportedCode(t, err, tt.code)
-			if kept := tt.cleanupErr != nil && stderrors.Is(err, tt.cleanupErr); kept != tt.keepsCleanup {
+			if kept := stderrors.Is(err, revokeErr); kept != tt.keepsCleanup {
 				t.Errorf("cleanup cause kept = %v, want %v: %v", kept, tt.keepsCleanup, err)
 			}
 			if tt.runErr != nil && !stderrors.Is(err, tt.runErr) {

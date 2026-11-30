@@ -1406,9 +1406,11 @@ If privileged RBAC
 revocation also fails, both `ValidatePhase` and `ValidatePhases` return
 `ErrCodeInternal` with joined cancellation and cleanup causes and an explicit
 warning that the cluster-admin binding may be orphaned. A timeout
-(`ErrCodeTimeout`, such as the run's deadline) with a failed revocation is
-escalated the same way, since a possibly orphaned binding outranks why the run
-stopped. Ordinary cancellation or timeout with successful privileged cleanup
+(`ErrCodeTimeout`) with a failed revocation is escalated the same way, since a
+possibly orphaned binding outranks why the run stopped. That timeout comes only
+from a deadline on the run's context, such as `ValidateState`'s default
+75-minute cap; `aicr validate` sets no run deadline, so the CLI never reaches
+this case. Ordinary cancellation or timeout with successful privileged cleanup
 remains `ErrCodeCanceled` or `ErrCodeTimeout`; other existing error precedence
 is unchanged. Resource deletion and ConfigMap persistence
 remain best effort; a partial report is still returned when persistence fails.
@@ -1438,7 +1440,7 @@ intact. The budget is checked before the output writer is created, never after,
 because creating a file output truncates it. Partial output is written only for
 an interruption (`ErrCodeCanceled`, or the combined cancellation-plus-revocation
 failure). Any other error that comes with results returns without output, as
-before; that includes a timeout, with or without a failed revocation. Context deadlines bound cooperative I/O, not arbitrary blocking
+before. Context deadlines bound cooperative I/O, not arbitrary blocking
 file/stdout writes. Ordinary cancellation before the last phase completed exits `9`;
 the combined privileged cleanup failure exits `8`, regardless of
 `--fail-on-error`. A signal that arrives after the last phase completed
