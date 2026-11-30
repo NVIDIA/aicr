@@ -16,17 +16,19 @@ component requalification under
 A recipe opts in with a `validation.scale` block that names the workloads
 whose cost grows with cluster size, the unit each grows with, and the
 scenarios to run. The block changes no deployed value.
-`aicr validate --phase scale` runs the scenarios with kube-burner on a
-cluster whose GPU nodes are all at one fidelity level: API-only (KWOK),
-GPU-simulated (Mokka) or real. Whoever runs it signs the result as a new
-evidence kind, `scale-evidence/v1`, which is kept apart from recipe-test
-evidence. Any consumer can compute a recipe's claim from its signed runs
-at any time: for each level, the largest node count that passed the
-checks that level can show. The consumer chooses whose runs count, with
-the same flags as `aicr evidence verify` and an allowlist that caps each
-signer's level. Simulated counts are part of the claim and are always
-labelled, so a recipe can be qualified by simulation alone. A recipe
-without the block is unchanged.
+`aicr validate --phase scale` runs the scenarios with kube-burner against
+an environment that whoever runs it provides and declares: one of the
+environments AICR defines as data, such as API-only, GPU-simulated or
+real. AICR builds no environment and depends on no simulator. The signer
+signs the result as a new evidence kind, `scale-evidence/v1`, which is
+kept apart from recipe-test evidence. Any consumer can compute a recipe's
+claim from its signed runs at any time: for each environment, the largest
+node count that passed the checks that environment can show. The consumer
+chooses whose runs count, with the same flags as `aicr evidence verify`
+and an allowlist that caps the environment each signer may declare.
+Simulated counts are part of the claim and are always labelled, so a
+recipe can be qualified by simulation alone. A recipe without the block
+is unchanged.
 
 ## Problem
 
@@ -64,9 +66,11 @@ AICR cannot say that a recipe works at a given number of nodes.
 
 - Any recipe opts in with data alone. A second recipe needs no code
   change.
-- The claim states, for each fidelity level, the largest node count
-  passed, and the AICR version each count was measured on.
+- The claim states, for each environment, the largest node count passed,
+  and the AICR version each count was measured on.
 - No reader can mistake a simulated count for a real one.
+- AICR builds no environment and knows no simulator. A new kind of
+  environment is a data change.
 - Every run is signed by whoever ran it and is verifiable offline. Each
   consumer chooses which signers to trust, as with `aicr evidence verify`;
   AICR holds no trust opinion of its own.
@@ -83,23 +87,28 @@ AICR cannot say that a recipe works at a given number of nodes.
 - **Partner acceptance** on partner clusters.
 - **A claim for every recipe**, or a real-node count in every claim.
 - **Changing deployed values.** Sizing stays as ADR-030 defines it.
+- **Building environments.** Real GPU capacity, simulated nodes and the
+  tools that make them are provided by whoever runs the check. NVIDIA's
+  are listed under NVIDIA's own runs.
 - **Deciding whose runs count, how often runs happen, or how old a count
   may be.** These are the consumer's choices. NVIDIA's are listed under
   NVIDIA's own runs.
 
 ## Context
 
-### Fidelity levels
+### Environments available today
 
-The control plane is real at every level. Only the node is simulated.
+The control plane is real in each of them. Only the node is simulated.
 
-| Level | Node | Can show | Cannot show |
+| Environment | Node | Can show | Cannot show |
 |---|---|---|---|
 | API-only | KWOK: a Node object and its pods, with no kubelet. Its GPU capacity, labels, ResourceSlices and agent objects (NodeFeature, NicDevice) are written for it | Load on central controllers and the control plane as object count grows. The API load is a lower bound, because no kubelet or agent runs | Per-node agents, pod startup, anything a kubelet does |
 | GPU-simulated | Mokka: a real kubelet and real agents on a CPU VM, with a mocked GPU | Per-node agent cost, rollouts, API load from N agents | Real timings: the VMs are overcommitted 4:1, so pod startup and rollout times are upper bounds |
 | Real | A GPU node | Driver, fabric and real timings | |
 
-All of a run's GPU nodes are at one level (see Coverage).
+These are the tools NVIDIA uses today. They inform the first three
+environment definitions (see Environments), but AICR depends on none of
+them.
 
 Mokka's KWOK support
 ([MEP-0008](https://github.com/NVIDIA/k8s-test-infra/blob/main/enhancements/meps/0008-fgo-integration/README.md))
@@ -107,11 +116,13 @@ is merged as a design, and its implementation
 ([NVIDIA/k8s-test-infra#1244](https://github.com/NVIDIA/k8s-test-infra/issues/1244))
 is open. It publishes GPU capacity, GFD and NFD labels and ResourceSlices
 for KWOK nodes, but no NodeFeature or NicDevice objects, which are what
-the NFD master and the NIC daemon cache.
+the NFD master and the NIC daemon cache. Once it lands, a cluster that
+combines the two needs a new environment definition, not a change to
+AICR.
 
 ### The known failures
 
-| Failure | Grows with | Cheapest level expected to reproduce it |
+| Failure | Grows with | Cheapest environment expected to reproduce it |
 |---|---|---|
 | NFD master OOM (#3038) | NodeFeature count × size | API-only, with real-size NodeFeature objects |
 | Controller OOM (#3148) | GPU nodes, or pods | API-only, with pods at the recipe's density |
@@ -215,7 +226,6 @@ spec:
     scale:
       timeout: 8h
       checks: [scale-control-plane, scale-controller-restart, scale-node-join]
-      bands: [500, 2500, 8000]
       load:
         podsPerNode: 40           # 18k pods on 436 nodes (ADR-030)
         nicDevicesPerGPUNode: 2   # 4,965 NicDevices on ~2,500 GPU nodes (#3149)
@@ -230,87 +240,110 @@ spec:
   kube-burner config lives under `recipes/validators/scale/<scenario>/`,
   so a new scenario is a data change. `timeout` works as in the other
   phases.
-- **`bands`** name points defined in the bands file (see Bands).
-- **`load`** sets how many pods and NicDevices a scenario creates per
-  node, so units other than nodes are exercised at the recipe's density.
+- **`load`** gives the recipe's densities, so units other than nodes are
+  exercised as the recipe expects. The scenarios create `podsPerNode` pods
+  on each node. Every other density, such as `nicDevicesPerGPUNode`,
+  describes objects the environment must provide; the check verifies them
+  and records what it found.
 - **`workloads`** lists what the pass criteria watch, each in its
   component's namespace. `unit` is one of `gpuNodes`, `totalNodes`, `pods`
-  or `nicDevices`. It sets three things:
-  - what the scenarios grow;
+  or `nicDevices`. It sets two things:
   - what the run reports beside node counts;
-  - which objects must exist at real count and size before a simulated
-    level may count the workload.
+  - which objects must exist at the recipe's density and real size before
+    an environment that simulates nodes may count the workload.
 
 The loader fails closed with `ErrCodeInvalidRequest` on:
 
 - an unknown unit;
 - a workload whose component is not in the recipe;
-- a check that is not a `scale` entry;
-- a band the bands file does not define.
+- a check that is not a `scale` entry.
 
 The block selects nothing and renders nothing, so a bundle changes only in
 its `recipe.yaml`. Profile-bearing recipes decode strictly, so a release
 that reads the block must ship before one writes it into such a recipe
 ([ADR-022](022-artifact-maturity-and-deprecation.md) §3).
 
+### Environments
+
+AICR builds no environment. Whoever runs the check provides the cluster:
+real GPU nodes, simulated nodes, or Node objects alone, built with any
+tool. The check runs against what it finds, and reads no simulator's
+annotation or marker.
+
+The environments a run can declare are defined in
+`recipes/validators/scale/environments.yaml`, a `ScaleEnvironments` file
+at `aicr.run/v1beta1`. Each definition has:
+
+- a `name`, which the signer declares with
+  `aicr validate --phase scale --environment <name>`;
+- a `description` of what is simulated;
+- a `fidelity` rank;
+- `counts`: whether its count is GPU nodes or all nodes;
+- its row of the coverage table below;
+- the `caveat` the claim prints beside its count.
+
+The first three definitions follow the environments available today:
+
+| Name | Fidelity | Counts | Describes | Caveat |
+|---|---|---|---|---|
+| `api-only` | 1 | All nodes | Node objects with no kubelet, with the objects their agents would write written for them | API load is a lower bound; no per-node agent ran |
+| `gpu-simulated` | 2 | GPU nodes | Real kubelets and agents, without real GPUs | Timings are upper bounds |
+| `real` | 3 | GPU nodes | Real GPU nodes | None |
+
+A new kind of environment is a new definition: a reviewed data change
+with no code change. The predicate records the digest of the declared
+definition, and the claim prints the caveat from it.
+
+**One environment per run.** An unknown name fails closed with
+`ErrCodeInvalidRequest`. The declaration covers the whole cluster. AICR
+cannot check it, so it rests on the signer (see Trust). A cluster that
+combines kinds of node, such as simulated GPU nodes beside API-only ones,
+needs a definition of its own, with its own coverage row. A failure is
+therefore never charged to an environment that did not cause it.
+
+**GPU nodes.** A GPU node is a node that advertises GPU capacity, in any
+environment, so the simulated GPU nodes of an `api-only` run are its GPU
+nodes for sizing and for the `gpuNodes` unit. `api-only` counts all
+nodes, because central controllers cache them all.
+
+**Higher fidelity counts toward lower.** A run's results count in its own
+environment and in every environment of lower fidelity, for the criteria
+each of those counts. This holds for failures as well as passes. A `real`
+run with 2,000 GPU nodes and 2,100 nodes in all counts 2,000 in `real`
+and `gpu-simulated`, and 2,100 in `api-only`. A per-node agent failing on
+that run does not block the `api-only` count, because `api-only` does not
+count per-node agents.
+
 ### Coverage
 
-A result counts at a level only if the level can show it. This is the
-first version, to be replaced by the back-test results:
+A result counts in an environment only if the environment can show it.
+Each definition carries its row of this table. This is the first version,
+to be replaced by the back-test results:
 
-| Criterion | API-only | GPU-simulated | Real |
+| Criterion | `api-only` | `gpu-simulated` | `real` |
 |---|---|---|---|
-| API latency SLOs | Counts, at KWOK's lower-bound load | Counts | Counts |
+| API latency SLOs | Counts, at a lower-bound load | Counts | Counts |
 | Pod startup SLO | Does not count | A pass counts; a miss is inconclusive | Counts |
 | No OOMKill or restart of a listed central controller | Counts | Counts | Counts |
 | No OOMKill or restart of a listed per-node agent | Does not count | Counts | Counts |
 | Convergence budgets | Central controllers only | A pass counts; a miss is inconclusive | Counts |
 | `aicr snapshot` completes | Counts | Counts | Counts |
 
-At the simulated levels, a listed workload counts only if the objects its
-unit names exist at real count and size. Until real-size NodeFeature and
-NicDevice objects can be written for simulated nodes, the NFD master and
-the NIC daemon count only at the real level, and the claim lists them as
-not covered below it.
-
-**One level per run.** Every GPU node in a run is at the same level.
-Nodes without GPUs, such as those that host the central controllers, may
-also be present, and count toward the total only. A run whose GPU nodes
-span more than one level is rejected before anything is signed. A run
-therefore counts only at levels it actually ran at, and a failure caused
-by load at one level is never charged to another.
-
-**What each level counts.** The real and GPU-simulated counts are GPU
-nodes. The API-only count is every node, because central controllers
-cache them all. A node that advertises GPU capacity is a GPU node at
-every level, so the KWOK nodes of an API-only run are its GPU nodes for
-sizing and for the `gpuNodes` unit.
-
-**Higher levels count toward lower ones.** A run's results count at its
-own level and at every lower level, for the criteria each lower level
-counts. This holds for failures as well as passes. A real run with 2,000
-GPU nodes and 2,100 nodes in all counts 2,000 at the real and
-GPU-simulated levels and 2,100 at the API-only level. A per-node agent
-failing on that run does not block the API-only count, because API-only
-does not count per-node agents.
-
-**Classifying a run.** The check assigns each GPU node a level:
-
-- a node with the `kwok.x-k8s.io/node` annotation is API-only;
-- a node Mokka marks as simulated is GPU-simulated. The marker is to be
-  agreed with the Mokka maintainers; the UAT lane uses
-  `mokka.nvidia.com/type`;
-- every other GPU node is real.
-
-The API cannot prove a node is real, so whether to believe a signer's
-real level is the consumer's decision (see Trust).
+In an environment that simulates nodes, a listed workload counts only if
+the objects its unit names exist at the recipe's density and real size.
+The check verifies the count and records the sizes it found. Until an
+environment provides real-size NodeFeature and NicDevice objects, the NFD
+master and the NIC daemon count only in `real`, and the claim lists them
+as not covered below it.
 
 ### Bands and pass criteria
 
 Band points are 500, 2,500 and 8,000 nodes, then 25,000 and 50,000. They
 live in `recipes/validators/scale/bands.yaml`, a `ScaleBands` file at
-`aicr.run/v1beta1`. A run is judged against the smallest band at or above
-its total node count. The claim reports the measured count, not the band.
+`aicr.run/v1beta1`. A run is judged against the largest band at or below
+its total node count, so it is never held to a budget set for a larger
+cluster. A run smaller than the smallest band is judged against the
+smallest. The claim reports the measured count, not the band.
 
 Every band requires:
 
@@ -323,7 +356,10 @@ Every band requires:
     promises nothing there.
 - **No OOMKill and no restart** of a listed workload during the run.
 - **Convergence budgets** per scenario: the time for a restarted
-  controller to be Ready, and for joined nodes to be labelled and Ready.
+  controller to be Ready, and for nodes the environment adds during the
+  run to be labelled and Ready.
+  - When no nodes are added, node-join convergence is recorded as not
+    measured.
   - A band's budget is its first baseline plus a margin, recorded in the
     bands file with the run that set it.
   - Until a band has a baseline, convergence is reported but not gated,
@@ -346,8 +382,13 @@ includes `scale` may include no other phase.
   decide the pod startup criterion.
 - Its metrics profiles read API latency, memory and restarts from
   Prometheus.
-- The check reads OOMKills and restarts from the API, classifies the
-  run's level, and counts its GPU nodes and total nodes.
+- The scenarios create the recipe's pods and restart its controllers.
+  They create no node and no object that stands in for a node's agent;
+  those come from the environment. `scale-node-join` measures nodes the
+  environment adds during the run.
+- The check reads OOMKills and restarts from the API, counts GPU nodes
+  and total nodes, and verifies the densities `load` requires of the
+  environment.
 - The run takes an `aicr snapshot` at peak size, so #3253 must be fixed
   first.
 
@@ -372,7 +413,7 @@ allowlisted in `pkg/evidence/redact`, with a `PolicyVersion` bump:
 | Key | Shape |
 |---|---|
 | `scaleBand` | Count: the band point |
-| `scaleLevel` | `api-only`, `gpu-simulated` or `real` |
+| `scaleEnvironment` | Closed set: the names the release's environments file defines |
 | `gpuNodes`, `totalNodes` | Count, as defined above |
 | `podsTotal`, `nicDevicesTotal` | Count: totals reached |
 | `evidenceKind` | `qualified` or `observed` |
@@ -388,11 +429,13 @@ Two of these keys need something today's rules lack:
 
 ### Scale evidence and signing
 
-`aicr validate --phase scale --emit-attestation` writes a bundle of
-predicate type `https://aicr.run/scale-evidence/v1`. It reuses ADR-007's
-layout, signing and verifier steps, and records:
+`aicr validate --phase scale --environment <name> --emit-attestation`
+writes a bundle of predicate type `https://aicr.run/scale-evidence/v1`.
+It reuses ADR-007's layout, signing and verifier steps, and records:
 
-- the run's level, its GPU and total node counts, the totals and the band;
+- the declared environment and the digest of its definition;
+- the GPU and total node counts, the densities found, the totals and the
+  band;
 - the stated GPU node count and the control plane;
 - for each listed workload, its version and the digests of its resolved
   values and sizing file;
@@ -418,7 +461,7 @@ requires all of the following:
   restart.
 
 The check verifies pod age, restart history and versions; the signer
-attests the rest. Observed counts never enter the three level counts. The
+attests the rest. Observed counts never enter an environment's count. The
 claim shows them on their own line, and they are the only signal for
 drift over weeks, such as maintenance-operator's growth at a constant node
 count (ADR-030).
@@ -436,26 +479,26 @@ tool holds no list of its own.
     signer.
   - `--key` pins a KMS or PEM key.
   - `--trust-root` adds a private Sigstore.
-- **Capping levels.** The API cannot prove a node is real, so
+- **Capping environments.** AICR cannot check a declared environment, so
   `aicr evidence claim` also takes `--allowlist <file>`. The file uses the
   `pkg/evidence/allowlist` schema of `recipes/evidence/allowlist.yaml`,
-  with its classes and anti-sybil rules, plus a `maxLevel` field per
-  entry: `observed`, `api-only`, `gpu-simulated` or `real`. With the flag
-  set:
-  - a listed signer's run counts at its recorded level or the entry's
-    `maxLevel`, whichever is lower, as if it had run at that level;
-  - `maxLevel: observed` admits only the signer's observed readings;
+  with its classes and anti-sybil rules, plus a `maxEnvironment` field per
+  entry: `observed` or an environment name. With the flag set:
+  - a listed signer's run counts in its declared environment or the
+    entry's `maxEnvironment`, whichever has the lower fidelity, as if it
+    had run there;
+  - `maxEnvironment: observed` admits only the signer's observed readings;
   - an unlisted signer's run is left out of the counts and listed as
     reported, as ADR-007's allowlist does for unlisted signers;
-  - an entry without `maxLevel` fails closed with
+  - an entry without `maxEnvironment` fails closed with
     `ErrCodeInvalidRequest`. The field is optional in the shared schema,
     and the recipe-test readers ignore it.
 - **No allowlist.** Without `--allowlist`, every run that passes
-  verification counts at the level it recorded.
+  verification counts in the environment it declared.
 - **What stays fixed.** The trust inputs choose which runs count, never
-  what a run means. The level a run recorded, the coverage table, each
-  level's caveat, and the separation from recipe-test evidence are the
-  same for every consumer.
+  what a run means. The environment definitions, with their coverage rows
+  and caveats, and the separation from recipe-test evidence are the same
+  for every consumer.
 
 ### The claim
 
@@ -470,11 +513,11 @@ bytes, as text or JSON. All values below are illustrative:
 ```text
 Scale validation: gb300-generic-ubuntu-training @ <digest>, AICR vX.Y
   Signers: allowlist sha256:<digest>
-  Real GPU nodes          2,000   (measured on vX.Y-1)
-  GPU-simulated nodes     2,500   (Mokka; timings are upper bounds)
-  API-only nodes         50,000   (KWOK; control plane: <name>)
-  Observed                  <n>   (7 days; measured on vX.Y-3)
-  Stale: real 4,000 (measured on vX.Y-3; gpu-operator changed)
+  real             2,000 GPU nodes   (measured on vX.Y-1)
+  gpu-simulated    2,500 GPU nodes   (timings are upper bounds)
+  api-only        50,000 nodes       (API load is a lower bound; control plane: <name>)
+  Observed           <n> GPU nodes   (7 days; measured on vX.Y-3)
+  Stale: real 4,000 GPU nodes (measured on vX.Y-3; gpu-operator changed)
   Not covered: driver/firmware, NCCL/fabric, image distribution, provider control plane
   Not covered below real: nfd-master, nic-configuration-daemon
   Convergence: not gated at band 8,000 (no baseline)
@@ -485,31 +528,33 @@ Scale validation: gb300-generic-ubuntu-training @ <digest>, AICR vX.Y
   `any valid signature`, the pinning flags, or the allowlist's digest. The
   same pointers give different claims under different trust inputs, so a
   claim always says which it used.
-- **Runs combine.** A claim combines single-level runs from any number of
-  clusters and days, and higher levels count toward lower ones (see
-  Coverage). A recipe with a 50,000-node API-only run and a 2,000-node
-  real run claims about 50,000 at the API-only level and 2,000 at the real
-  and GPU-simulated levels. The levels are never shown in combination: no
-  run shows a per-node agent under the control-plane load of the largest
-  API-only count.
-- **The count per level** is the largest count from a current, counted
-  run that passed every criterion the level counts. It stands only if no
-  other current, counted run failed at a smaller count of that level.
+- **Runs combine.** A claim combines runs from any number of
+  environments, clusters and days, and higher fidelity counts toward lower
+  (see Environments). A recipe with a 50,000-node `api-only` run and a
+  2,000-node `real` run claims about 50,000 in `api-only` and 2,000 in
+  `real` and `gpu-simulated`. Environments are never shown in combination
+  unless a definition combines them: no run here shows a per-node agent
+  under the control-plane load of the largest `api-only` count.
+- **The count per environment** is the largest count from a current,
+  counted run that passed every criterion the environment counts. It
+  stands only if no other current, counted run failed at a smaller count
+  in that environment.
 - **Current and stale.** A run is current for the release when nothing it
   measured has changed since: each listed workload's version, resolved
-  values and sizing file, the bands file, and each scenario config it
-  used. The predicate's digests make this a direct comparison. Any other
-  run is stale.
-  - A stale run never sets a level's count.
+  values and sizing file, the bands file, the definition of its
+  environment, and each scenario config it used. The predicate's digests
+  make this a direct comparison. Any other run is stale.
+  - A stale run never sets an environment's count.
   - A stale count larger than the current one is printed on its own line,
     with what changed. Whether to act on it is the consumer's choice.
 - **No age limit.** AICR sets none. Every count states the AICR version it
   was measured on, and the JSON adds the run's `attestedAt`, so a consumer
   that wants a limit applies its own.
-- **A level with no counted run** prints `not measured`. A claim may carry
-  simulated levels only. Which recipes keep a real count is up to whoever
-  publishes the claim; this ADR names none.
-- **Every level carries its fixed caveat**, whatever the trust inputs.
+- **An environment with no counted run** prints `not measured`. A claim
+  may carry simulated environments only. Which recipes keep a real count
+  is up to whoever publishes the claim; this ADR names none.
+- **Every environment carries the caveat its definition gives**, whatever
+  the trust inputs.
 
 ### NVIDIA's own runs
 
@@ -517,10 +562,14 @@ NVIDIA publishes claims for its recipes as one consumer of the mechanism
 above. These choices are project practice, not rules of the tool, and
 another consumer may make different ones.
 
+- **Environments.** The project builds its own with its own tools: KWOK
+  clusters for `api-only`, Mokka fleets for `gpu-simulated`, and reserved
+  GPU capacity for `real`. Its workflows provision them; `aicr validate`
+  only runs against them.
 - **Signers.** `recipes/scale-evidence/allowlist.yaml` lists the project's
-  workflows, each with its `maxLevel`. Workflow names are proposals:
+  workflows, each with its `maxEnvironment`. Workflow names are proposals:
 
-  | Signer | `maxLevel` |
+  | Signer | `maxEnvironment` |
   |---|---|
   | `scale-api-only.yaml` in NVIDIA/aicr | `api-only` |
   | `scale-gpu-simulated.yaml` in NVIDIA/aicr | `gpu-simulated` |
@@ -582,7 +631,7 @@ smallest band rest on ADR-030's readings alone.
 | Selecting the contract requires explicit intent | The recipe opts in through data, the run through `--phase scale`, and sized values through a stated count (ADR-030). The contract changes no deployed value |
 | Node count alone never silently specializes a recipe | The check reads node counts only to report them. No count from a snapshot or from `criteria.nodes` selects anything |
 | Identical inputs give byte-stable output | The contract is digest-covered recipe data, bundles do not change, and the claim depends only on its pointers, the release and the trust flags |
-| Each value has one source of truth | Workloads, units and scenarios: the recipe. Thresholds and budgets: the bands file. Load shape: the scenario configs. Sized values: the sizing files. Counts: the signed runs. Which runs count: the consumer's trust flags |
+| Each value has one source of truth | Workloads, units, scenarios and densities: the recipe. Thresholds and budgets: the bands file. What each environment can show: the environments file. Sized values: the sizing files. Counts: the signed runs. Which runs count: the consumer's trust flags |
 | Overrides compose or fail clearly | `--set*` and `--dynamic` compose as ADR-030 and #3712 define. A claim covers the recipe's own values; a bundle that overrides a listed workload's resources is outside it, and `aicr bundle` warns |
 | Unsupported deployer and `--dynamic` combinations fail before bundle output | The contract renders nothing into a bundle, so it adds no combination. ADR-030's rules stand |
 | Existing queries and bundles are unchanged without opt-in | A recipe without `validation.scale` resolves and bundles byte-identically, and `--phase all` runs what it runs today |
@@ -596,7 +645,9 @@ smallest band rest on ADR-030's readings alone.
   warrants: simulated counts for most recipes, real counts where
   maintainers keep them.
 - Simulated runs become evidence without weakening recipe-test evidence,
-  and every simulated number carries its level.
+  and every simulated number carries its environment.
+- A new kind of environment, such as a simulator AICR has never heard of,
+  is a data change.
 - Anyone can produce scale evidence, such as a partner on a bring-up
   cluster, and any consumer can choose to trust it with the flags it
   already uses for `aicr evidence verify`.
@@ -608,8 +659,9 @@ smallest band rest on ADR-030's readings alone.
 - **A simulated count is only as good as its calibration.** Until the
   back-tests confirm the coverage table, a simulated count can overstate
   what it shows. Labels limit the harm; they do not remove it.
-- **The real level rests on trusting the signer**, because the API cannot
-  prove a node is real. `--allowlist` is how a consumer limits that trust.
+- **Every environment rests on trusting the signer**, because AICR does
+  not inspect the environment a run declares. `--allowlist` is how a
+  consumer limits that trust.
 - **Claims differ by consumer.** The same pointers give different claims
   under different trust inputs, so a claim means something only together
   with the inputs it prints.
@@ -620,25 +672,28 @@ smallest band rest on ADR-030's readings alone.
   evidence must be regenerated.
 - **Above 5,000 nodes a result holds only for the control plane it ran
   on.**
-- **New upkeep:** a phase, an evidence kind, `maxLevel` in the allowlist
-  schema and NVIDIA's scale allowlist, the bands file, scenarios kept in step with kaps-bench, and a kube-burner pin per
-  release.
+- **New upkeep:** a phase, an evidence kind, `maxEnvironment` in the
+  allowlist schema and NVIDIA's scale allowlist, the bands and
+  environments files, scenarios kept in step with kaps-bench, and a
+  kube-burner pin per release.
 
 ## Adoption plan
 
 1. **This ADR and its first change:**
    - the `validation.scale` schema and loader checks;
    - the `scale` phase name, excluded from `all`;
-   - the `ScaleBands` kind and its ADR-022 §2 row;
+   - the `ScaleBands` and `ScaleEnvironments` kinds, with the first three
+     environment definitions, and their ADR-022 §2 rows;
    - query support.
 
    No check runs yet.
 2. **The check:**
    - kube-burner in the validator image, with the first scenarios exported
      from kaps-bench;
-   - the new keys, the scale predicate and its `aicr evidence verify`
-     dispatch, `maxLevel` in the allowlist schema, `aicr evidence claim`,
-     and NVIDIA's scale allowlist;
+   - the new keys and the `--environment` flag;
+   - the scale predicate and its `aicr evidence verify` dispatch,
+     `maxEnvironment` in the allowlist schema, `aicr evidence claim`, and
+     NVIDIA's scale allowlist;
    - the API-only workflow and the nightly lane;
    - the #3253 fix.
 3. **The reference recipe**, proposed as `gb300-generic-ubuntu-training`:
@@ -660,12 +715,13 @@ Each step updates the pages it affects:
 
 ## Open questions
 
-- **Positive evidence of a real node**, so the real level need not rest
-  on the signer alone.
+- **Positive evidence of an environment**, such as proof that a node is
+  real, so a declaration need not rest on the signer alone.
 - **Superseding a failed run**, such as an infrastructure flake, so one
   failure does not block a count until the run goes stale.
-- **Per-node agents under cluster-sized load**, which single-level runs
-  cannot show, if MEP-0008 makes it cheap to test.
+- **Per-node agents under cluster-sized load**, which no environment
+  defined today shows. A definition that combines simulated GPU nodes with
+  API-only ones could.
 - **Per-workload results through redaction** (milestone 2).
 - **Budget margins**, once baselines exist.
 - **Whether 500 KWOK nodes fit a GitHub-hosted runner.**
