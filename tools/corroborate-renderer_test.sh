@@ -17,6 +17,10 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if ! command -v node >/dev/null 2>&1; then
+  if [[ -z "${CI:-}" && -z "${GITHUB_ACTIONS:-}" ]]; then
+    echo "SKIP: node not available; corroboration renderer tests are CI-enforced"
+    exit 0
+  fi
   echo "node is required for the corroboration renderer tests" >&2
   exit 1
 fi

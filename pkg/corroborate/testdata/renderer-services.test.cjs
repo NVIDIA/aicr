@@ -34,7 +34,10 @@ class Element {
   setAttribute(name, value) { this.attributes[name] = value; }
   addEventListener() {}
   querySelector() { return this.part ??= new Element(); }
-  querySelectorAll() { return []; }
+  querySelectorAll(selector) {
+    if (selector === 'tr.recipe-row') return this.children.filter(child => child.className === 'recipe-row');
+    return [];
+  }
 }
 function renderer(index) {
   const elements = {};
@@ -47,14 +50,15 @@ function renderer(index) {
     currentRecipeIdx: null, criteria: {}, CRIT_AXES: ['service'], SERVICE_ORDER: [],
     PHASES: [], STATE_META: { UNTESTED: { label: 'untested' } }, STATE_COLOR: {},
     collapsedGroups: new Set(), collapsedDashes: new Set(),
-    anyCriteria: () => false, recipeMatchesK8s: () => true,
+    collapsedCatalogDashes: new Set(), landingMode: 'cards',
+    anyCriteria: () => Object.values(context.criteria).some(Boolean), recipeMatchesK8s: () => true,
     versionView: recipe => recipe, rollupRecipe: () => ({ state: 'UNTESTED' }),
     syncTreeToggle() {},
   });
   const names = [
     'esc', 'coordParts', 'routeSegs', 'coordPath', 'hashSegs', 'buildModelFromIndex',
     'serviceDisplayName', 'serviceLabel', 'criteriaLabel',
-    'renderLandingCards', 'renderLandingEmpty', 'renderTree', 'bindTreeDestination',
+    'renderLanding', 'renderLandingCards', 'renderLandingEmpty', 'renderTree', 'bindTreeDestination',
     'renderCatalog', 'announceResults', 'recipeMatchesCriteria', 'groupMatchesCriteria',
     'renderLandingRecipeGrid', 'overviewRecipeNameHTML', 'overviewStateCell', 'overviewChip',
   ];
@@ -150,4 +154,22 @@ test('empty index renders without service assumptions', () => {
   c.renderTree();
   assert.ok(markup(host).includes('No recipes match'));
   assert.equal(c.currentGroup, null);
+});
+
+test('landing filter and catalog messages use the full service label at each site', () => {
+  const id = 'eks', name = 'Amazon Elastic Kubernetes Service';
+  const full = name + ' (' + id + ')';
+  const { context: c, elements } = renderer(fixture(id, name, true));
+  c.criteria.service = id;
+  c.renderLanding();
+  assert.equal(elements['landing-crit-note'].textContent,
+    'Filtered: service ' + full + '. Groups and counts reflect matching recipes.');
+  c.renderCatalog();
+  assert.equal(elements['results-status'].textContent, '1 recipe shown for ' + full);
+  c.criteria.service = 'other';
+  c.renderCatalog();
+  const empty = elements['catalog-host'].children.at(-1).innerHTML;
+  assert.ok(empty.includes('<h3>No matching recipes for <span style="color:var(--green)">' + full + '</span></h3>'), empty);
+  assert.ok(empty.includes('<p>No <span class="mono">' + full + '</span> recipes match the current criteria selection.'), empty);
+  assert.ok(empty.includes('a signer attests an\n         <span class="mono">' + full + '</span> recipe'), empty);
 });

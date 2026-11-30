@@ -56,7 +56,8 @@ name map, and `GetCriteriaServiceTypes` in sync; the declaration-based test
 checks all three. Do not add another name map in JavaScript or documentation.
 The renderer regressions run during `make test` through
 `tools/corroborate-renderer_test.sh`. They require Node.js but no additional
-packages and can also run with
+packages. Without Node.js, the wrapper skips locally and fails in CI.
+They can also run with
 `node --test pkg/corroborate/testdata/renderer-services.test.cjs`; browser layout
 checks remain separate.
 

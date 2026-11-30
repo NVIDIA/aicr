@@ -21,13 +21,13 @@ It is the live complement to two **offline, structural** surfaces:
 
 Neither of those reports live pass/fail; the TestGrid will. The three surfaces coexist and never duplicate each other — see [How it relates to recipe health](#how-it-relates-to-recipe-health) below. The full design contract is recorded in [ADR-012](https://github.com/NVIDIA/aicr/blob/main/docs/design/012-recipe-coordinate-mapping.md).
 
-## How to read it — CSP-first navigation
+## How to read it — service-first navigation
 
-The board is a five-level addressing space. You navigate it the way you reason about a deployment: start from your cloud, narrow to your hardware and OS, then your workload.
+The board is a five-level addressing space. You navigate it the way you reason about a deployment: start from your Kubernetes service or platform, narrow to your hardware and OS, then your workload.
 
 | Level | Value | Example |
 |-------|-------|---------|
-| **Group** | service (the CSP) | `eks` |
+| **Group** | Kubernetes service or platform | `eks` |
 | **Dashboard** | accelerator + OS | `h100-ubuntu` |
 | **Tab** | intent, optionally with platform | `training-kubeflow` |
 | **Row** | validation `<phase>/<check>` | `conformance/gpu-operator-health` |
@@ -35,7 +35,7 @@ The board is a five-level addressing space. You navigate it the way you reason a
 
 The first three levels (group, dashboard, tab) come from the **recipe** — they identify *which cell* a result belongs in. The last two (row, column) come from the **validation run** — they describe *what is in that cell*: which checks ran, in which build. A recipe never decides its own rows or columns.
 
-This split is why the board is CSP-first even though recipe names are accelerator-first: the recipe `h100-eks-ubuntu-training-kubeflow` lands at the coordinate `eks/h100-ubuntu/training-kubeflow`. The mapping is derived from the recipe's resolved criteria, never from string-parsing its name, so the two stay independently correct.
+This split is why the board is service-first even though recipe names are accelerator-first: the recipe `h100-eks-ubuntu-training-kubeflow` lands at the coordinate `eks/h100-ubuntu/training-kubeflow`. The mapping is derived from the recipe's resolved criteria, never from string-parsing its name, so the two stay independently correct.
 
 ### The coordinate
 

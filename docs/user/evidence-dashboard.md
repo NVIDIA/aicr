@@ -30,9 +30,9 @@ the [AICR TestGrid](./testgrid.md), which adds live workers, an AICR-native
 API, a greenfield UI, and an always-on GKE cluster; that epic is built in
 parallel and is not a replacement or deferral of either surface.
 
-## How to read it — CSP-first navigation
+## How to read it — service-first navigation
 
-The dashboard shares its first four CSP-first addressing levels with the
+The dashboard shares its first four service-first addressing levels with the
 [TestGrid](./testgrid.md); the fifth column is organized per-signer here (see
 [Consensus model](#consensus-model)) rather than per-build:
 
