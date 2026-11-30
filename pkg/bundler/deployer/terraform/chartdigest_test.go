@@ -51,6 +51,7 @@ func TestGenerate_VendorChartsVerifiesRegistryDigest(t *testing.T) {
 		{name: "version override", digest: mismatch, mutate: func(r *recipe.ComponentRef) { r.Version = "9.9.9" }},
 		{name: "normalized version still pinned", digest: mismatch, mutate: func(r *recipe.ComponentRef) { r.Version = "v1.2.3" }, wantCode: errors.ErrCodeConflict},
 		{name: "non-vendored mismatch", digest: mismatch, noVendor: true},
+		{name: "non-vendored malformed pin", digest: "sha256:abc", noVendor: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
