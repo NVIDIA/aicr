@@ -64,11 +64,12 @@ spec:
         - nodewright-customizations
 
     # Retries per package stage before it parks as erroring (chart default
-    # "3"). A mitigation, not a fix: nvidia-setup 0.10.0's aks-h100
-    # apply-check (check_ib_rdma.sh) reports a loaded ib_umad as missing on
-    # many attempts, from a pipefail/SIGPIPE race
-    # (NVIDIA/nodewright-packages#203). Revert once AICR pins an
-    # nvidia-setup release containing NVIDIA/nodewright-packages#204.
+    # "3"). nvidia-setup 0.10.0's aks-h100 apply-check (check_ib_rdma.sh)
+    # reported a loaded ib_umad as missing on many attempts, from a
+    # pipefail/SIGPIPE race (NVIDIA/nodewright-packages#203). The pinned
+    # 0.11.0 carries the fix (NVIDIA/nodewright-packages#204); the larger
+    # budget stays as a margin until AKS H100 tuning is validated at the
+    # chart default, then reverts (NVIDIA/aicr#4097).
     - name: nodewright-operator
       type: Helm
       overrides:

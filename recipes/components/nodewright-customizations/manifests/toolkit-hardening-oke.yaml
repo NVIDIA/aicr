@@ -78,8 +78,8 @@ spec:
   packages:
     nvidia-setup-toolkit:
       image: ghcr.io/nvidia/nodewright-packages/nvidia-setup
-      version: "0.10.0"
-      containerSHA: sha256:090b17713059b9d2a96a6eecb7540c98ec7f4603eaa9f9f3d5514b87b7c13e0d
+      version: "0.11.0"
+      containerSHA: sha256:9fa79659a5301614201d92061a76914cb0b1cb64106fa7edc5665f5aa63097fe
       configMap:
         service: oci
         accelerator: any
