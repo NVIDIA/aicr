@@ -26,7 +26,8 @@
 # time:
 #   aicr recipe --service aks ... --profile gpuStack=operator-managed
 # The gpuStack profile declaration on the aks overlay owns these paths
-# (plus nvidia-dra-driver-gpu's nvidiaDriverRoot), so flipping them via
+# (plus devicePlugin.version, which azure-managed holds at v0.20.1 for
+# #4096, and nvidia-dra-driver-gpu's nvidiaDriverRoot), so flipping them via
 # per-path --set overrides diverging from the selected value is rejected
 # at bundle time.
 # See docs/integrator/aks-gpu-setup.md and
