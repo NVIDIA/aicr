@@ -49,6 +49,13 @@ Installing NodeWright Operator alone does not install host customization
 packages. This recipe requires no private package images or image-pull
 credentials.
 
+CKS workers have a RAM-backed root filesystem, so a reboot clears the host
+changes NodeWright packages make. The recipe therefore sets NodeWright's
+`reapplyOnReboot`: any NodeWright package you add runs again on a worker
+after every reboot, so write it to be safe to reapply. To keep the previous
+behavior, generate the bundle with
+`--set nodewright:controllerManager.manager.env.reapplyOnReboot=false`.
+
 CoreWeave does not preinstall cert-manager on bare CKS H100 clusters. This
 recipe includes it by default, as does the CKS RTX PRO 6000 recipe. Finding
 cert-manager in a snapshot can reflect a manual installation rather than a
