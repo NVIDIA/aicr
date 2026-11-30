@@ -55,6 +55,10 @@ spec:
     os: ubuntu
     intent: training
 
+  mixins:
+    # NVKE trays expose ConnectX-7 rails.
+    - nvsentinel-nic-health-monitor
+
   # No os-ubuntu mixin: it pins VERSION_ID 24.04 / kernel >= 6.8, while VR200
   # on NVKE runs Ubuntu 26.04 on a 7.0.0-*-nvidia-bos-64k arm64 kernel. The
   # osrelease constraint is written on the version, not the flavour, so it
@@ -159,12 +163,17 @@ spec:
     # ofedDriver: NVKE runs the host's inbox mlx5_core, and DOCA-OFED must not
     # be installed on these nodes.
     #
-    # Pinned to chart 26.7.1 rather than the registry default of 26.7.0. The
-    # daemon in 26.7.0 has no firmware-discovery fallback, so a flint failure
-    # is fatal, and flint cannot read ConnectX-9 here. Measured on a VR200
-    # worker: 26.7.0 dies with "failed to discover NIC devices", 26.7.1 logs
-    # "flint failed, falling back to sysfs" and discovers every port. The
-    # manifest pins the matching daemon image and says why.
+    # Pinned to chart 26.10.0, ahead of the registry default, for thick multus
+    # (the first release with secondaryNetwork.multus.deploymentType): NVKE
+    # disables service-account token extension, so thin multus loses its
+    # token after an hour and pod creation on the node stops (#3482).
+    #
+    # Needs chart 26.7.1 or later in any case. The daemon in 26.7.0 has no
+    # firmware-discovery fallback, so a flint failure is fatal, and flint
+    # cannot read ConnectX-9 here. Measured on a VR200 worker: 26.7.0 dies
+    # with "failed to discover NIC devices", 26.7.1 logs "flint failed,
+    # falling back to sysfs" and discovers every port. The manifest pins the
+    # matching daemon image and says why.
     #
     # The rails below are RoCE, not IB. gb200-nvke's policy and its
     # sriov-ib-networks pair hardcode four ConnectX-7 IB rails per tray, and
@@ -178,7 +187,7 @@ spec:
     # and the default route, so it cannot be carved.
     - name: network-operator
       type: Helm
-      version: "26.7.1"
+      version: "26.10.0"
       valuesFile: components/network-operator/values-nvke-gb200.yaml
       manifestFiles:
         - components/network-operator/manifests/nic-cluster-policy-nvke-vr200.yaml
@@ -268,6 +277,10 @@ spec:
         - expected-resources
         - gpu-operator-version
         - check-nvidia-smi
+        # Proves each RoCE rail attaches (interface, nv-ipam address, VF). It
+        # does not exercise traffic between nodes, which these rails have not
+        # carried.
+        - secondary-network-attachment
       constraints:
         # Gates gpu-operator only. No per-component deployment version check
         # exists for nvidia-dra-driver-gpu, so its version is not asserted.

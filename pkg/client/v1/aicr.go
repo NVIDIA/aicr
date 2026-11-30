@@ -39,6 +39,8 @@
 //     return facade-owned field-level changes for drift detection.
 //   - ValidateState — evaluate a resolved recipe against a snapshot,
 //     running deployment / conformance / performance phases.
+//   - PlanValidationSweep / ApplyValidationSweep — list, then delete, the
+//     per-run resources an interrupted validation leaves behind.
 //   - LoadConfig — read and validate the AICRConfig a team commits, from a
 //     file or an HTTP(S) URL. WrapConfig lifts one already parsed elsewhere;
 //     it does no parsing itself. Either way the resulting Config DERIVES
@@ -68,7 +70,7 @@
 //     CTRF report. CollectCNCFEvidence collects behavioral submission
 //     evidence from a live cluster.
 //   - VerifyBinaryAttestation — package-level; prove an aicr binary was
-//     built by NVIDIA CI.
+//     built by the AICR release workflow in NVIDIA/aicr.
 //
 // All facade types (Snapshot, SnapshotDiff, SnapshotChange, AgentConfig,
 // Criteria, RecipeRequest, RecipeResult, ComponentBundle, ComponentRef,
@@ -177,8 +179,11 @@ import (
 	"aicr.run/pkg/recipe/ocisource"
 	"aicr.run/pkg/snapshotter"
 	"aicr.run/pkg/validator"
+	"aicr.run/pkg/validator/sweep"
 	validatorv1 "aicr.run/pkg/validator/v1"
 	"golang.org/x/sync/errgroup"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/yaml"
 )
 
@@ -277,6 +282,13 @@ type clientDependencies struct {
 	// actually crossed, is otherwise observable only from a live apiserver.
 	readInventory func(context.Context, inventory.Options) (inventory.Result, error)
 	scanAtRisk    func(context.Context, inventory.AtRiskOptions) (inventory.AtRiskResult, error)
+
+	// sweepPlan and sweepApply are the validation-residue sweep's entry
+	// points. They are seams for the reason readInventory is: what the facade
+	// decides — the option defaults and the report mapping — is otherwise
+	// observable only from a live apiserver.
+	sweepPlan  func(context.Context, kubernetes.Interface, dynamic.Interface, sweep.Options) (*sweep.Report, error)
+	sweepApply func(context.Context, kubernetes.Interface, dynamic.Interface, *sweep.Report) error
 }
 
 func defaultClientDependencies() clientDependencies {
@@ -292,6 +304,8 @@ func defaultClientDependencies() clientDependencies {
 		deployAndCollect: snapshotter.DeployAndCollect,
 		readInventory:    inventory.Read,
 		scanAtRisk:       inventory.ScanAtRisk,
+		sweepPlan:        sweep.Plan,
+		sweepApply:       sweep.Execute,
 	}
 }
 
@@ -2642,7 +2656,8 @@ func (c *Client) ValidateState(
 	// per-check envelope: the 65m inference-perf catalog timeout plus the 3m
 	// ValidatorJobDeadlineHeadroom, the 60s SIGTERM window and 5s margin
 	// (v1.WaitEnvelopeFor, 69m05s), the 30s result capture and the 90s pod
-	// termination wait, i.e. 71m05s; the CheckExecutionTimeout fallback is
+	// termination wait, i.e. 71m05s, plus the 3m workload-namespace cleanup
+	// after a failed wait (74m05s); the CheckExecutionTimeout fallback is
 	// 55m. A single hung check therefore reaches its own verdict first and
 	// surfaces as a structured check failure
 	// rather than a wrapping deadline-exceeded that loses the per-check signal —

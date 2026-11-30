@@ -1,6 +1,6 @@
 # Nodewright
 
-Nodewright and nodewright-customizations are two halves of the integration. [Nodewright](https://github.com/NVIDIA/nodewright) is a Kubernetes Operator that applies [nodewright packages](https://github.com/NVIDIA/nodewright-packages) with consistent, repeatable, and tested lifecycles within a cluster. Nodewright-customizations are instances of the [NodeWright Custom Resource](https://github.com/NVIDIA/nodewright/blob/main/chart/templates/nodewright-crd.yaml) (`nodewright.nvidia.com/v1alpha1`) that define one or more nodewright packages to deploy. Operator v0.18.0 renamed the kind from `Skyhook`, and AICR's manifests now declare `NodeWright`; the registry pins v0.21.0. On a cluster that predates the rename the operator mirrors each legacy Skyhook into a NodeWright of the same name and writes status only on the NodeWright, so applying these manifests adopts the mirrored object rather than creating a second one. The legacy kind is read-only from v0.18.0 on: its admission webhook rejects any spec, `pause` or `disable` change, which is why the manifests moved. See the [upstream migration guide](https://github.com/NVIDIA/nodewright/blob/main/docs/getting-started/migration.md).
+Nodewright and nodewright-customizations are two halves of the integration. [Nodewright](https://github.com/NVIDIA/nodewright) is a Kubernetes Operator that applies [nodewright packages](https://github.com/NVIDIA/nodewright-packages) with consistent, repeatable, and tested lifecycles within a cluster. Nodewright-customizations are instances of the [NodeWright Custom Resource](https://github.com/NVIDIA/nodewright/blob/main/chart/templates/nodewright-crd.yaml) (`nodewright.nvidia.com/v1alpha1`) that define one or more nodewright packages to deploy. Operator v0.18.0 renamed the kind from `Skyhook`, and AICR's manifests now declare `NodeWright`; the registry pins v0.22.0. On a cluster that predates the rename the operator mirrors each legacy Skyhook into a NodeWright of the same name and writes status only on the NodeWright, so applying these manifests adopts the mirrored object rather than creating a second one. The legacy kind is read-only from v0.18.0 on: its admission webhook rejects any spec, `pause` or `disable` change, which is why the manifests moved. See the [upstream migration guide](https://github.com/NVIDIA/nodewright/blob/main/docs/getting-started/migration.md).
 
 The registry default namespace is `nodewright`. A deployment made before that moved still runs in `skyhook`, and Helm cannot relocate a release, so pass `aicr recipe --inherit-from <prior recipe or bundle> --inherit=namespace` to keep it where it is while using the new release's chart, source, manifests and object names; the health-check assertions follow the inherited namespace. These packages were selected to provide two main functions:
 1. Optimize a node for inference or training workloads via grub, sysctl and systemd service settings.
@@ -100,7 +100,7 @@ The table below is generated from the recipes by `make tuning-docs` — **do not
 | gke     | h100         | -       | -                   | nvidia-tuning-gke 0.1.2 |
 | oke     | a100         | -       | nvidia-setup 0.10.0 | -                       |
 | oke     | gb200        | -       | nvidia-setup 0.10.0 | -                       |
-| oke     | gb300        | -       | -                   | nvidia-tuned 0.11.0     |
+| oke     | gb300        | -       | -                   | nvidia-tuned 0.11.2     |
 | oke     | l40s         | -       | nvidia-setup 0.10.0 | -                       |
 | rke2    | *            | generic | -                   | nvidia-tuned 0.11.0     |
 | rke2    | vr200        | -       | -                   | nvidia-tuned 0.11.0     |
@@ -127,9 +127,12 @@ single-package manifests (`tuning-gke.yaml`, `tuning-generic.yaml`,
 `tuning-gb300.yaml`) it suppresses the whole tuning CR, since the tuning
 package is that CR's only content. On `tuning-rke2.yaml` it does the same
 unless the RDMA package below is enabled. On `tuning-oke-gb300.yaml` it drops
-`nvidia-tuned` and keeps the CR with the CRI-O and VF settle packages described
-below. No recipe sets it outside AKS today, so default renderings are unchanged
-elsewhere.
+`nvidia-tuned` and keeps the CR with the CRI-O package described below. That
+also drops the RDMA VF gate, and nothing else on OKE GB300 holds kubelet for
+the VFs: with tuning off, the host image must provide that hold, or the SR-IOV
+device plugin can scan before the VFs settle and advertise fewer
+`nvidia.com/mlnxnics` than the node has. No recipe sets it outside AKS today,
+so default renderings are unchanged elsewhere.
 
 `tuning-rke2.yaml` also carries an optional `rdma-netns-exclusive` package,
 gated by `rdmaNetnsExclusive` (default `false`; only an explicit `true`
@@ -147,24 +150,34 @@ that already have it: the package has no uninstall step, so that takes
 removing `/etc/modprobe.d/dranet-rdma-netns-exclusive.conf` and a reboot.
 
 `tuning-oke-gb300.yaml` (OKE GB300) carries a `crio-multus-default-network`
-package and an `rdma-vfs-settled` package ahead of `nvidia-tuned`. The CRI-O
-package writes `/etc/crio/crio.conf.d/99-cni-default-network.conf`, which sets
+package ahead of `nvidia-tuned`. It writes
+`/etc/crio/crio.conf.d/99-cni-default-network.conf`, which sets
 `cni_default_network = "multus-cni-network"` so CRI-O waits for Multus before
-starting pods, and restarts CRI-O. `rdma-vfs-settled` installs a systemd unit
-that holds kubelet until the RDMA VFs have their driver bound and have stopped
-changing, so the SR-IOV device plugin's one-time scan sees all of them; it is a
-workaround until `nvidia-tuned`'s own VF gate waits for the VFs to settle
-([nodewright-packages#186](https://github.com/NVIDIA/nodewright-packages/issues/186)).
-`nvidia-tuned` runs there with `service: oci`, which takes the OCI GB300
-profile and a reboot. Its DOCA Spectrum-X congestion control is set off with
-`spcx_cc: "off"`, because Oracle Cloud Agent 1.64 runs congestion control on
-the rails itself. With `--set nodewrightcustomizations:spcxCC=on`,
-`nvidia-tuned` (0.11.0 or later) defers to OCA's units when they are running,
-and otherwise runs congestion control itself, which fails on NICs whose
-firmware lacks `USER_PROGRAMMABLE_CC`. Neither shellscript package has an
-uninstall step. Before removing `network-operator` or disabling this component,
-delete the CRI-O drop-in and restart CRI-O on each node, or CRI-O keeps waiting
-for a Multus network that no longer exists and the node stays not ready.
+starting pods, and restarts CRI-O. `nvidia-tuned` runs there with
+`service: oci`, which takes the OCI GB300 profile and a reboot; its RDMA VF
+gate holds kubelet until the VFs have their driver bound and have stopped
+changing, so the SR-IOV device plugin's one-time scan sees all of them. Its
+DOCA Spectrum-X congestion control is set off with `spcx_cc: "off"`, because
+Oracle Cloud Agent 1.64 runs congestion control on the rails itself. With
+`--set nodewrightcustomizations:spcxCC=on`, `nvidia-tuned` (0.11.0 or later)
+defers to OCA's units when they are running, and otherwise runs congestion
+control itself, which fails on NICs whose firmware lacks
+`USER_PROGRAMMABLE_CC`. The CRI-O package has no uninstall step. Before
+removing `network-operator` or disabling this component, delete the CRI-O
+drop-in and restart CRI-O on each node, or CRI-O keeps waiting for a Multus
+network that no longer exists and the node stays not ready.
+
+Nodes tuned by a bundle that predates `nvidia-tuned` 0.11.2 also carry an
+`rdma-vfs-settled` unit, which Nodewright does not remove on upgrade. It holds
+kubelet for about 15 seconds on every boot after `nvidia-tuned`'s gate has
+already released. Once `nvidia-tuned` 0.11.2 has completed on a node, remove
+it there:
+
+```shell
+systemctl disable rdma-vfs-settled.service
+rm /etc/systemd/system/rdma-vfs-settled.service /usr/local/sbin/wait-rdma-vfs-settled.sh
+systemctl daemon-reload
+```
 
 The tuning CR is a normal release-managed resource (no Helm hooks), so once
 its gates leave no package to render (`tuningEnabled=false`, plus
@@ -215,8 +228,8 @@ is unaffected by `tuningEnabled: false`: its `tuning` CR still renders with the
 Workload-gate taint key: operator v0.18.0 changed the chart default
 `runtimeRequiredTaint` from `skyhook.nvidia.com=runtime-required:NoSchedule`
 to `nodewright.nvidia.com=runtime-required:NoSchedule`. The operator recognizes
-both through v0.21.x (tolerates, removes on completion, never double-taints)
-and drops the legacy key in v0.22.0, but auto-taints newly joined nodes with
+both through v0.22.x (tolerates, removes on completion, never double-taints)
+and drops the legacy key in v0.23.0, but auto-taints newly joined nodes with
 the configured key only. The key must have no DNS prefix and be at most 53
 characters, since it names the `nodewright.nvidia.com/autoTaint_<key>` node
 annotation; `aicr bundle` rejects any other key, which operator v0.20.0 refuses

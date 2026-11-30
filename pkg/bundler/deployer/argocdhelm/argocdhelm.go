@@ -277,9 +277,10 @@ type Generator struct {
 	// overridable. See #1628.
 	CascadeDelete bool
 
-	// SyncRetry sets spec.syncPolicy.retry on every child Application.
-	// Baked at bundle time like CascadeDelete, not an install-time value.
-	// See #3264.
+	// SyncRetry sets spec.syncPolicy.retry on every child Application, and
+	// replaces the registry argocd.syncRetry defaults that apply when it is
+	// nil (see argocd.Generator.SyncRetry). Baked at bundle time like
+	// CascadeDelete, not an install-time value. See #3264.
 	SyncRetry *bundlercfg.SyncRetry
 
 	// DynamicValues maps component names to their dynamic value paths.
@@ -527,8 +528,8 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 // break, without writing to outputDir: a dynamic path that intersects a
 // guarded path, whose stub in the root values.yaml the lock would reject on
 // every render, and stale artifacts of a guarded component the bundle omits.
-// Generate runs it for direct callers; the bundler runs it before copying
-// --data files, which a rejection inside Generate would leave behind.
+// Generate runs it against its own outputDir, so a caller that generates into
+// a staging directory must also run it against the real output directory.
 func ValidateDriverOwnership(
 	ctx context.Context, result *recipe.RecipeResult, dynamicValues map[string][]string,
 	vendorCharts bool, outputDir string,
@@ -648,7 +649,9 @@ func (g *Generator) writeLockTemplates(
 		return err
 	}
 	for _, writeLock := range []func(string) (string, int64, error){
-		g.writeProfileLockTemplate,
+		func(dir string) (string, int64, error) {
+			return g.writeProfileLockTemplate(dir, rootDefaults)
+		},
 		func(dir string) (string, int64, error) {
 			return g.writeDriverOwnershipLockTemplate(dir, rootDefaults, subcharts)
 		},
@@ -670,8 +673,9 @@ func (g *Generator) writeLockTemplates(
 // parent chart's .Values; the guard rejects any install-time key whose path
 // equals, contains, or is contained by a profile-owned path. Key existence is
 // used throughout, so false, null, empty maps, and empty lists cannot bypass
-// the lock. Unprofiled bundles emit no profile guard.
-func (g *Generator) writeProfileLockTemplate(templatesDir string) (string, int64, error) {
+// the lock, and an ancestor rootDefaults populates must stay present, so a
+// null cannot erase it either. Unprofiled bundles emit no profile guard.
+func (g *Generator) writeProfileLockTemplate(templatesDir string, rootDefaults map[string]any) (string, int64, error) {
 	if g.RecipeResult == nil || g.RecipeResult.Metadata.SelectedProfile == nil {
 		return writeGuardTemplate(templatesDir, profileLockTemplate, "", false)
 	}
@@ -709,7 +713,7 @@ func (g *Generator) writeProfileLockTemplate(templatesDir string) (string, int64
 				append([]string{overrideKey}, strings.Split(lockedPath, ".")...),
 				fmt.Sprintf("aicrProfile%d_%d", componentIndex, pathIndex),
 				"install-time value intersects profile-owned path "+displayPath,
-				nil,
+				rootDefaults,
 			)
 		}
 	}
@@ -915,7 +919,6 @@ func hasGeneratedGuardHeader(reader io.Reader, header string) (bool, error) {
 // writePathGuard rejects a guarded leaf or a non-map ancestor. An ancestor
 // present in defaults must remain present: Helm coalescing erases null values
 // against defaults before templates see them, so disappearance is a violation.
-// Nil defaults preserve the profile guard's existing byte representation.
 func writePathGuard(
 	buf *strings.Builder,
 	parent string,
@@ -955,7 +958,8 @@ func writePathGuard(
 // static/<name>.yaml files, the root values.yaml (with appName, repoURL,
 // targetRevision, and deployer defaults injected), and values.schema.json.
 // Each written file is appended to output.Files/TotalSize. The returned root
-// defaults let the driver-ownership guard detect null-coalesced ancestors.
+// defaults let the profile and driver-ownership guards detect null-coalesced
+// ancestors.
 func (g *Generator) writeValuesFiles(outputDir string, output *deployer.Output) (map[string]any, error) {
 	// PropagateOrWrap rather than Wrap: writeStaticValuesAndBuildStubs now
 	// reports a non-directory at the static path as ErrCodeInvalidRequest, and
@@ -1150,10 +1154,8 @@ func (g *Generator) writeStaticValuesAndBuildStubs(outputDir string) ([]string, 
 		totalSize += staticSize
 	}
 
-	// Generation writes directly into --output and the directory is not
-	// cleared between runs, so a failed pre-fix run leaves its empty static/
-	// behind. Without this, retrying into that same directory reproduces the
-	// original failure even though nothing new is created.
+	// A Generator called directly can write into a reused output directory,
+	// where an empty static/ from an earlier run fails validateExactTree.
 	if !staticDirReady {
 		if err := removeStaleStaticDir(staticDir); err != nil {
 			return nil, 0, nil, err
@@ -1172,16 +1174,8 @@ func (g *Generator) writeStaticValuesAndBuildStubs(outputDir string) ([]string, 
 // an upstream chart.
 //
 // The check matters most before removal, since os.Remove unlinks regular files
-// as readily as it removes empty directories. A pre-existing regular file at
-// this path reaches generation on every route: checksum.ValidateOutputRoot
-// runs first on the DefaultBundler path but permits regular files, rejecting
-// only symlinks and special objects.
-//
-// Lstat rather than Stat additionally rejects a symlink here. On the
-// DefaultBundler path that is redundant, since ValidateOutputRoot already
-// rejects a symlink anywhere under the output root before any deployer runs;
-// it still holds for a caller that constructs this Generator directly and
-// bypasses that check.
+// as readily as it removes empty directories. Lstat rather than Stat
+// additionally rejects a symlink here.
 //
 // The guarantee stops there. This is a check-then-act on a path, so a symlink
 // planted between this call and the MkdirAll or Remove that follows is not

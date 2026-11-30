@@ -12,6 +12,7 @@ YAML_FILES         := $(shell find . -type f \( -iname "*.yml" -o -iname "*.yaml
 COMMIT             := $(shell git rev-parse HEAD)
 BRANCH             := $(shell git rev-parse --abbrev-ref HEAD)
 GO_VERSION         := $(shell cat .go-version 2>/dev/null)
+NVCRE_CLOSURE_GB300_FLAGS := -arch gb300 -entries communication/nccl-all-reduce -out recipes/components/nvcre/workload-images-gb300.yaml
 export GOTOOLCHAIN  = go$(GO_VERSION)
 GOLINT_VERSION      = $(shell golangci-lint --version 2>/dev/null | awk '{print $$4}' | sed 's/golangci-lint version //' || echo "not installed")
 KO_VERSION          = $(shell ko version 2>/dev/null || echo "not installed")
@@ -25,6 +26,7 @@ ifeq ($(LINT_TIMEOUT),)
 LINT_TIMEOUT       := 5m
 endif
 TEST_TIMEOUT       ?= $(shell yq -r '.quality.test_timeout' .settings.yaml 2>/dev/null)
+SETUP_ENVTEST_VERSION ?= $(shell yq -r '.testing_tools.setup_envtest' .settings.yaml 2>/dev/null)
 ifeq ($(TEST_TIMEOUT),)
 TEST_TIMEOUT       := 10m
 endif
@@ -339,8 +341,8 @@ test-tool-pins: ## Checks go.mod is the only pin for tools built from this modul
 	@GOFLAGS="-mod=readonly" go test -count=1 -run '^TestToolPinsLiveOnlyInGoMod$$' ./tests/architecture/
 
 .PHONY: test-shell
-test-shell: ## Runs shell unit tests (tools/*_test.sh, tools/component-test/*_test.sh, tests/uat/lib/*_test.sh, tests/uat/kind/*_test.sh; hermetic, no cluster)
-	@set -e; for t in tools/*_test.sh tools/component-test/*_test.sh tests/uat/lib/*_test.sh tests/uat/kind/*_test.sh; do [ -e "$$t" ] || continue; echo "Running $$t..."; bash "$$t"; done
+test-shell: ## Runs shell unit tests (tools/*_test.sh, tools/component-test/*_test.sh, tests/uat/lib/*_test.sh, tests/uat/kind/*_test.sh, tests/e2e/lib/*_test.sh; hermetic, no cluster)
+	@set -e; for t in tools/*_test.sh tools/component-test/*_test.sh tests/uat/lib/*_test.sh tests/uat/kind/*_test.sh tests/e2e/lib/*_test.sh; do [ -e "$$t" ] || continue; echo "Running $$t..."; bash "$$t"; done
 
 # validators/ tests run as part of `make test` but are excluded from the
 # coverage.out this target emits: per-package coverage there runs 41-92%
@@ -380,7 +382,14 @@ test-go:
 	@set -e; \
 	echo "Running tests with race detector..."; \
 	packages=$$($(MAKE) --no-print-directory test-packages); \
-	KUBEBUILDER_ASSETS=$$(setup-envtest use -p path 2>/dev/null || echo "") \
+	assets=$$(setup-envtest use -p path || true); \
+	if [ -z "$$assets" ]; then \
+		echo "make test runs the envtest suites, which need setup-envtest and its binaries:" >&2; \
+		echo "  go install sigs.k8s.io/controller-runtime/tools/setup-envtest@$(SETUP_ENVTEST_VERSION)" >&2; \
+		echo "  setup-envtest use -p path" >&2; \
+		exit 1; \
+	fi; \
+	KUBEBUILDER_ASSETS=$$assets \
 	AICR_CRITERIA_STRICT=1 \
 	$(GO_TEST_COMMAND) -coverprofile=coverage.full.out $$packages || exit 1; \
 	grep -v '^aicr.run/validators/' coverage.full.out > coverage.out; \
@@ -772,12 +781,14 @@ bom-pinning-check: ## Verifies every Helm component in the registry has a pinned
 	  -skip-helm
 
 .PHONY: nvcre-closure
-nvcre-closure: ## Regenerates the NVCRE workload runtime closure from the registry's pinned chart version
+nvcre-closure: ## Regenerates the NVCRE workload runtime closures (aws x h100, aws x gb300) from the registry's pinned chart version
 	@GOFLAGS="-mod=readonly" go run ./tools/nvcre-closure
+	@GOFLAGS="-mod=readonly" go run ./tools/nvcre-closure $(NVCRE_CLOSURE_GB300_FLAGS)
 
 .PHONY: nvcre-closure-check
-nvcre-closure-check: ## Verifies the committed NVCRE workload closure matches the pinned chart version
+nvcre-closure-check: ## Verifies the committed NVCRE workload closures match the pinned chart version
 	@GOFLAGS="-mod=readonly" go run ./tools/nvcre-closure -check
+	@GOFLAGS="-mod=readonly" go run ./tools/nvcre-closure -check $(NVCRE_CLOSURE_GB300_FLAGS)
 
 .PHONY: crd-inventory
 crd-inventory: ## Regenerates recipes/components/*/crds.yaml, the CRDs each pinned chart installs (needs helm and network)
@@ -1240,6 +1251,10 @@ operator-kind-up-floor: ## Creates the operator's kind cluster on the Kubernetes
 operator-kind-down: ## Deletes the operator's kind cluster
 	@./tools/operator-kind down
 
+.PHONY: operator-candidate-deps
+operator-candidate-deps: ## Fetches the operator candidate's modules and installs its ko, so the build can run with GOPROXY=off
+	@./tools/operator-candidate deps
+
 .PHONY: operator-candidate
 operator-candidate: ## Builds an operator candidate into dist/candidate (CANDIDATE_VERSION=v0.1.0-rc.1)
 	@./tools/operator-candidate build
@@ -1247,6 +1262,10 @@ operator-candidate: ## Builds an operator candidate into dist/candidate (CANDIDA
 .PHONY: operator-candidate-verify
 operator-candidate-verify: ## Builds the operator candidate twice and requires identical bytes
 	@./tools/operator-candidate verify
+
+.PHONY: operator-aicr-pins
+operator-aicr-pins: ## Checks the operator's AICR pins agree and that each pinned image is its published release's, with provenance (gh signed in)
+	@GOFLAGS="-mod=readonly" go run ./tools/operator-release pins -settings .settings.yaml -attestations
 
 .PHONY: operator-e2e
 operator-e2e: ## Runs the pinned AICR images as operator-built Jobs on the operator's kind cluster
@@ -1256,6 +1275,18 @@ operator-e2e: ## Runs the pinned AICR images as operator-built Jobs on the opera
 	AICR_OPERATOR_E2E_AICR_VERSION=$(AICR_E2E_VERSION) \
 	AICR_OPERATOR_E2E_VALIDATOR_IMAGES=$(AICR_E2E_VALIDATOR_IMAGES) \
 	GOFLAGS="-mod=readonly" go test -count=1 -v -timeout=30m ./tests/operator/e2e/...
+
+.PHONY: operator-e2e-commit
+operator-e2e-commit: ## Runs operator-e2e against AICR built from the commit, on the operator's kind cluster
+	@./tools/operator-e2e-commit
+
+.PHONY: operator-main-aicr-e2e
+operator-main-aicr-e2e: ## Runs operator-e2e against AICR built from main with main's validators, validation test included
+	@./tools/operator-main-aicr e2e
+
+.PHONY: operator-main-aicr-qualify
+operator-main-aicr-qualify: ## Qualifies the upgrade from the newest published release to a candidate running AICR built from main
+	@./tools/operator-main-aicr qualify
 
 .PHONY: operator-skeleton
 operator-skeleton: ## Runs the operator with the pinned Argo CD on its kind cluster, one release end to end

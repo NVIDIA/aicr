@@ -25,7 +25,7 @@ digests it qualified, with the AICR image digest they were qualified against.
 
 | Component | Supported | Tested in CI |
 | --- | --- | --- |
-| AICR | `>=1.0.0, <2.0.0`, enforced by the chart and checked against the version AICR records in its snapshot, recipe, bundle and evidence | v1.0.0 and v1.2.0 |
+| AICR | `>=1.0.0, <2.0.0`, enforced by the chart and checked against the version AICR records in its snapshot, recipe, bundle and evidence | v1.0.0 and v1.3.0 |
 | Kubernetes | 1.34 or later (the chart's `kubeVersion`) | The newest 1.34 patch and 1.37 |
 | Argo CD | v3.4.2 (Argo Helm chart 9.5.14), the release AICR's own CI pins | v3.4.2 |
 | Deployment engine | Argo CD; a Flux adapter follows | — |
@@ -76,8 +76,16 @@ published evidence.
 ### Evidence on a running cluster
 
 With `spec.validation.deployment: Required`, each rollout runs AICR's
-deployment validation once and, when it passes, records the evidence reference
-on the rollout:
+deployment validation and, when it passes, records the evidence reference on
+the rollout. A run that ends on a transient AICR exit (5, 6, 7 or 9) is run
+again, up to three runs in all, when it pushed no evidence, when its evidence
+cannot be read as a verdict, or when its evidence records a pass. Evidence
+that records failed or unfinished (`other`) checks, or a phase in which no
+check passed, ends the rollout `Failed` on that run, as does any other failed
+run or a third transient exit; while the registry cannot be asked for the
+evidence, no new run starts
+([troubleshooting](troubleshooting.md#validation)). Only the last run's
+evidence is recorded:
 
 ```shell
 kubectl get runtimerollouts -l operator.aicr.run/outcome=Succeeded \

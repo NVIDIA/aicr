@@ -50,7 +50,7 @@ than in yours.
 | `ExampleClient_VerifyEvidence` | Evidence verification and exit classes | no |
 | `ExampleClient_VerifyCatalog` / `ExampleClient_SignCatalog` | Checking and producing the catalog signature | no |
 | `ExampleClient_PublishEvidence` | Signing and pushing an evidence bundle | no |
-| `ExampleVerifyBinaryAttestation` | Proving a binary came from NVIDIA CI | no |
+| `ExampleVerifyBinaryAttestation` | Proving a binary came from the AICR release workflow | no |
 
 **What "runs" means, and what it does not.** Examples marked *yes* print an
 `Output:` block, so `go test` executes them and asserts the output. The rest
@@ -1017,6 +1017,70 @@ data, not errors: `WriteUpgradeReportTable` renders the table the CLI prints,
 and `FailsRun` makes the CLI's `--fail-on-error` decision. A record that cannot
 be read or is malformed fails the call rather than reporting `unknown`.
 
+### Sweeping stale validation resources
+
+`PlanValidationSweep` and `ApplyValidationSweep` are the SDK form of
+[`aicr sweep`](../user/cli-reference.md#aicr-sweep): they find and delete the
+per-run resources an interrupted or `--no-cleanup` validation run leaves
+behind. The split exists so the caller confirms the exact list that is
+deleted:
+
+```go
+plan, err := client.PlanValidationSweep(ctx, aicr.SweepOptions{
+	Kubeconfig: "", // empty follows the standard chain: flag, KUBECONFIG, ~/.kube/config, in-cluster
+	Namespace:  "aicr-validation",
+	OlderThan:  2 * time.Hour,
+})
+if err != nil {
+	log.Fatalf("sweep plan: %v", err)
+}
+for _, o := range plan.Objects {
+	fmt.Printf("%s %s/%s: %s (%s)\n", o.Kind, o.Namespace, o.Name, o.Status, o.Reason)
+}
+// plan.Candidates() is the exact set the apply step attempts. Confirm with
+// the operator first — ClusterContext and Server name the cluster — then:
+result, err := client.ApplyValidationSweep(ctx, plan)
+```
+
+- `PlanValidationSweep` is read-only. `ApplyValidationSweep` re-plans
+  against the cluster's current state with the plan's namespace and age
+  floor, then deletes only the intersection — candidates a fresh plan still
+  marks would-delete — with UID-pinned deletes, so an object recreated
+  between plan and apply is left alone and a re-run is idempotent. Before
+  deleting run-scoped objects it also lists the run-labeled Jobs and
+  watches from the list's ResourceVersion for the
+  `defaults.ValidationSweepSettleWindow` (~5m30s — a conservative margin
+  over the usual between-checks gap, not a proven bound) for a validator
+  Job to appear, because a live run with cleanup on shows no Job between
+  its checks; the wait sits between the re-plan's reads and the deletes, so
+  a second re-plan re-applies every guard after it. The observation fails
+  closed: a watch the apiserver ends before the window elapses aborts the
+  apply with `ErrCodeUnavailable` and nothing is deleted. A partial failure
+  still returns the report, with the failed objects marked `SweepFailed`,
+  alongside an `ErrCodeInternal` naming them.
+- `SweepOptions.OlderThan` defaults to `defaults.ValidationSweepMinAge` (2h)
+  when zero; negative is rejected. The floor outlasts the facade's whole-run
+  cap and the largest embedded single-check envelope (which bounds a test
+  namespace's life), not a whole uncapped CLI run; a `--data` catalog that
+  raises a check's `timeout` keeps the default unless that timeout plus 4m5s
+  exceeds it, and then needs `OlderThan` above that sum; the liveness guards
+  (below the default floor, no non-terminal pods in a test namespace — at
+  or above the floor an aged namespace cannot belong to a live check and
+  leaked workloads never go terminal, so it is deleted with its pods; below
+  the floor, no non-terminal gang pod for a Run:ai residue object's run
+  token; no
+  validator Job carrying the
+  run's `aicr.run/run-id` label in any namespace) plus the settle
+  observation cover run-scoped objects.
+- `SweepReport` and `SweepObject` are facade-owned (not aliases of
+  `pkg/validator/sweep`), with the JSON/YAML shape the CLI's `--format`
+  output publishes.
+- `ApplyValidationSweep` accepts only a report `PlanValidationSweep`
+  produced: the marker and the sweep target are unexported fields, so a
+  hand-built `SweepReport` — or a plan that round-tripped through JSON,
+  which drops unexported fields — is rejected with `ErrCodeInvalidRequest`.
+  Re-plan instead of reusing a serialized report.
+
 ### Criteria relaxation on the snapshot path
 
 A snapshot resolve is strict by default — every criteria dimension you state
@@ -1377,6 +1441,31 @@ caller-supplied regardless of `Config`, which is why the REST `/v1/bundle`
 handler can set `Config` and `OutputDir`/`Timeout` in the same struct
 literal and have all three take effect.
 
+`MakeBundle` renders into a private `.aicr-stage-*` directory, inside
+`OutputDir` when it exists and beside it when it does not, and moves the
+bundle into `OutputDir` only once it is complete. A call that fails while
+rendering removes the stage and leaves `OutputDir` as it found it. A call
+that is killed leaves the stage behind. A stage inside an existing
+`OutputDir` fails a later call with checksums on until you delete it. A stage
+beside a missing `OutputDir` is not detected, so delete it by hand. An
+`OutputDir` that holds an earlier bundle is replaced when that bundle's
+`checksums.txt` lists a matching `bundle-info.yaml`. An earlier bundle made with
+`config.WithIncludeChecksums(false)` is not recognized, so a later call with
+checksums on fails on any of its files the new bundle does not write.
+Every top-level folder named like a component folder, such as
+`001-notes/`, is removed whatever it holds, even when the new bundle does not
+write it, and so are the other leftover entries
+[Output directory](../user/bundling.md#output-directory) lists. Other content
+that is neither part of the earlier bundle nor named like the new bundle's
+output fails the call. With `config.WithIncludeChecksums(false)`, nothing
+else is checked. A top-level entry the new bundle also writes is replaced
+whole, so a directory such as `data/` loses every file the new bundle does
+not write, and other top-level entries are kept. A recognized earlier
+bundle's `checksums.txt` and attestation files are removed, because they
+describe content the new bundle replaced and it carries none of its own. A
+`checksums.txt` that does not list a matching `bundle-info.yaml` is kept.
+Copy out any file you need before reusing `OutputDir`.
+
 To generate a class-partitioned bundle set ([ADR-018](https://github.com/NVIDIA/aicr/blob/main/docs/design/018-class-partitioned-bundles.md)),
 set `Split` and give `OutputDir` a path that does not exist yet; the set is
 published there atomically, and the helm deployer is the only one supported:
@@ -1640,7 +1729,7 @@ rest of `EvidenceOptions` stays yours, and the reasons differ:
 
 | Field | Why it is not derived |
 |---|---|
-| `Commit` | Names the running binary, not the document. It selects the validator catalog the bundle's BOM is built against. Set it after deriving. |
+| `Commit` | Names the running binary, not the document. The predicate records it as `aicrCommit`. Set it after deriving. |
 | `OIDCResolve` | Excluded by the spec itself. A keyless-signing identity token is a short-lived secret and must not sit in a version-controlled file, and the signing mode it selects (a KMS `SigningKey`, private Sigstore endpoints) is set per invocation; resolve it at sign time. |
 | `NoSign`, `Full`, `AllowMutableValidatorTags` | Command-line-only, for the same reason as `IgnoreTLog` and `failOnError`. All three weaken the **artifact** — `NoSign` pushes an unsigned bundle, `Full` ships unredacted payloads, `AllowMutableValidatorTags` lets the predicate name validator images that can later resolve to different code — and a checked-in file that can silently disable signing or provenance is a supply-chain downgrade no reviewer would see in a diff. |
 
@@ -1965,16 +2054,16 @@ log.Printf("catalog sha256:%s signed by %s", catalog.Digest, catalog.Identity)
 
 The digest is computed over **this Client's** `DataProvider`, not the
 process-wide embedded catalog. A Client built on `EmbeddedSource()`
-verifies the catalog NVIDIA signed. A Client whose source layers
-external data over the embedded tree is verifying different content, so
+verifies the catalog the AICR release workflow signed. A Client whose source
+layers external data over the embedded tree is verifying different content, so
 verification will not match the released signature — that is the
 correct answer to "is the catalog I am resolving against the signed
 one", not a bug.
 
 ### Verifying the binary
 
-`VerifyBinaryAttestation` proves an `aicr` binary was built by NVIDIA
-CI. It is package-level rather than a `Client` method because it
+`VerifyBinaryAttestation` proves an `aicr` binary was built by the AICR
+release workflow (`on-tag.yaml`) in `NVIDIA/aicr`. It is package-level rather than a `Client` method because it
 involves no recipe catalog and no configurable policy:
 
 ```go
@@ -1991,7 +2080,7 @@ Override the pinned identity with `IdentityRegexp` (defaults to
 pre-validates operator-supplied input against the same rule the verify
 entry points apply internally.
 
-An override must be *confined* to the NVIDIA repository, not merely
+An override must be *confined* to the `NVIDIA/aicr` repository, not merely
 mention it. Two rules enforce that, and they are load-bearing together:
 the pattern must **begin with** `https://github.com/NVIDIA/aicr/` (a
 leading `^` is allowed, and `github\.com` is accepted too), and it must

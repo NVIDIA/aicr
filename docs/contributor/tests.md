@@ -604,6 +604,12 @@ clusters is covered by [UAT](uat.md).
 - artifact schemas — `tools/schemagen` tests gate freshness, real-artifact
   validity, and breaking changes against `api/aicr/v1/schemas/baseline/`. See
   [API server](api-server.md#artifact-schema-gate).
+- operator contract — `TestOperatorReadsCommitAICR` in
+  `pkg/operator/resolver` builds `aicr` from the commit, runs `recipe`,
+  `bundle` and `upgrade-check` with the arguments the operator passes, and
+  feeds the output to the operator's parsers and plan builder. A field the
+  operator reads that the output no longer carries fails, naming the field and
+  the command.
 - `openapi-diff` — the REST contract in `api/aicr/v1/server.yaml` against its
   committed baseline, failing on unacknowledged breaking changes and on stale
   acknowledgements. See [API server](api-server.md#rest-contract-gate).
@@ -614,6 +620,25 @@ clusters is covered by [UAT](uat.md).
 CI runs the equivalent, plus a few checks that exist only there — the lychee
 link check on `docs/**`, CodeQL, and the GPU test lanes — so a green local
 `make qualify` makes CI likely to pass, not certain.
+
+`.github/workflows/operator-e2e-commit.yaml` runs the operator's kind e2e
+suite (`make operator-e2e-commit`) against `aicr` built from the commit, on
+pull requests that change AICR or the operator. It extends the operator
+contract check above to the Jobs the operator runs, and is informational, not
+part of `gate`. It skips the deployment-validation test, which binds evidence
+to the pinned release validators; AICR built from a commit names its own.
+
+`.github/workflows/operator-main-aicr.yaml` runs nightly against `aicr` built
+from the newest `main` commit whose validator images `on-push.yaml` published
+(`tools/operator-main-aicr`): the e2e suite with those validators, the
+deployment-validation test included, and the upgrade from the newest published
+release to a candidate running that `aicr` (`make operator-qualify-published`).
+The upgrade resolves, renders and assesses `main`'s whole kind recipe from the
+published one and rolls out cert-manager, so `main`'s `aicr` failing on the
+recipe, an `upgrade-check` failure or a blocked addition or removal fails
+there before a release candidate does. It syncs no other component and
+resolves no other recipe. A failed scheduled run posts to Slack, as a red
+`main` does; it is not part of `gate`.
 
 **Branch lint gate for Go changes.** If a PR changes any `.go` file,
 you must also run:

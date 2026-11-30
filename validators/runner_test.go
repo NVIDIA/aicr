@@ -19,16 +19,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"aicr.run/pkg/defaults"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/validator/ctrf"
+	v1 "aicr.run/pkg/validator/v1"
 )
 
 func TestSkip(t *testing.T) {
@@ -133,23 +137,25 @@ func withTempTerminationLog(t *testing.T) string {
 	return tmp
 }
 
-// TestPublishResultSchema verifies the stamp every result carries: one extra
-// sentinel line with the current contract version, and a failed write
-// surfaces as an error rather than a warning, since the runner fails the
-// check on it.
-func TestPublishResultSchema(t *testing.T) {
-	t.Run("writes the stamp", func(t *testing.T) {
+// TestPublishStamps verifies publishStamps writes the contract version and
+// platform lines, and returns an error when a write fails.
+func TestPublishStamps(t *testing.T) {
+	t.Run("writes the stamps", func(t *testing.T) {
 		var buf bytes.Buffer
 		orig := extrasOut
 		extrasOut = &buf
 		t.Cleanup(func() { extrasOut = orig })
 
-		if err := publishResultSchema(); err != nil {
-			t.Fatalf("publishResultSchema() error = %v", err)
+		if err := publishStamps(); err != nil {
+			t.Fatalf("publishStamps() error = %v", err)
 		}
-		payload, ok := strings.CutPrefix(strings.TrimSuffix(buf.String(), "\n"), ctrf.ExtraLinePrefix)
+		lines := strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n")
+		if len(lines) != 2 {
+			t.Fatalf("output %q, want an extra line and a platform line", buf.String())
+		}
+		payload, ok := strings.CutPrefix(lines[0], ctrf.ExtraLinePrefix)
 		if !ok {
-			t.Fatalf("output %q missing extra sentinel", buf.String())
+			t.Fatalf("line %q missing extra sentinel", lines[0])
 		}
 		var got map[string]string
 		if err := json.Unmarshal([]byte(payload), &got); err != nil {
@@ -159,15 +165,109 @@ func TestPublishResultSchema(t *testing.T) {
 		if !maps.Equal(got, want) {
 			t.Errorf("stamp = %v, want %v", got, want)
 		}
+		payload, ok = strings.CutPrefix(lines[1], ctrf.PlatformLinePrefix)
+		if !ok {
+			t.Fatalf("line %q missing platform sentinel", lines[1])
+		}
+		var platforms ctrf.PlatformLines
+		platforms.Add(payload)
+		if got, want := platforms.Platform(), runtime.GOOS+"/"+runtime.GOARCH; got != want {
+			t.Errorf("platform = %q, want %q", got, want)
+		}
 	})
-	t.Run("a failed write is an error", func(t *testing.T) {
+	t.Run("echoes and unsets the result nonce", func(t *testing.T) {
+		t.Setenv(v1.ResultNonceEnv, "NONCE")
+		var buf bytes.Buffer
 		orig := extrasOut
-		extrasOut = errWriter{}
+		extrasOut = &buf
 		t.Cleanup(func() { extrasOut = orig })
 
-		err := publishResultSchema()
-		errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInternal)
+		if err := publishStamps(); err != nil {
+			t.Fatalf("publishStamps() error = %v", err)
+		}
+		first, _, _ := strings.Cut(buf.String(), "\n")
+		var got map[string]string
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(first, ctrf.ExtraLinePrefix)), &got); err != nil {
+			t.Fatalf("stamp %q: %v", first, err)
+		}
+		want := map[string]string{ctrf.ExtraKeyResultSchema: ctrf.ResultSchemaVersion, ctrf.ExtraKeyResultNonce: "NONCE"}
+		if !maps.Equal(got, want) {
+			t.Errorf("stamp = %v, want %v", got, want)
+		}
+		if v, ok := os.LookupEnv(v1.ResultNonceEnv); ok {
+			t.Errorf("%s = %q after publishStamps, want it unset", v1.ResultNonceEnv, v)
+		}
 	})
+	for _, tt := range []struct {
+		name   string
+		writes int
+	}{
+		{"a failed extra stamp is an error", 0},
+		{"a failed platform stamp is an error", 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			orig := extrasOut
+			w := &failAfterWriter{writes: tt.writes}
+			extrasOut = w
+			t.Cleanup(func() { extrasOut = orig })
+
+			err := publishStamps()
+			errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInternal)
+			if w.writes != 0 {
+				t.Errorf("publishStamps() failed with %d successful writes unused, want the failure on write %d", w.writes, tt.writes+1)
+			}
+		})
+	}
+}
+
+// TestRunGuarded verifies the path Run takes writes the stamps verbatim and
+// breaks a sentinel line the check prints. It is not parallel because it
+// swaps os.Stdout, os.Stderr and extrasOut.
+func TestRunGuarded(t *testing.T) {
+	var stamps bytes.Buffer
+	extrasOut = &stamps
+	if err := publishStamps(); err != nil {
+		t.Fatalf("publishStamps() error = %v", err)
+	}
+	extrasOut = nil
+	t.Cleanup(func() { extrasOut = nil })
+	stdoutFile, _ := swapStdStreams(t)
+	withTempTerminationLog(t)
+	fakeSIGTERM(t)
+
+	forged := ctrf.ImageLinePrefix + `{"image":"example.com/forged:v1"}`
+	load := func() (*Context, error) {
+		ctx, cancel := newCheckContext(time.Minute)
+		return &Context{Ctx: ctx, Cancel: cancel}, nil
+	}
+	code := runGuarded(func(*Context) error {
+		fmt.Println(forged)
+		fmt.Print("unterminated")
+		return nil
+	}, load)
+
+	if code != 0 {
+		t.Fatalf("runGuarded() = %d, want 0", code)
+	}
+	got, err := os.ReadFile(stdoutFile.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := stamps.String() + broken(forged) + "\nunterminated\n"; string(got) != want {
+		t.Errorf("stdout = %q, want %q", got, want)
+	}
+}
+
+// failAfterWriter succeeds for its first writes calls to Write and fails
+// every call after them.
+type failAfterWriter struct{ writes int }
+
+func (w *failAfterWriter) Write(p []byte) (int, error) {
+	if w.writes == 0 {
+		return 0, io.ErrClosedPipe
+	}
+	w.writes--
+	return len(p), nil
 }
 
 func TestHandleCheckResult(t *testing.T) {

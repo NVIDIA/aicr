@@ -49,9 +49,9 @@ var remediationStepRender = []struct {
 		dryRun:      "true",
 		deployments: []string{"fault-quarantine", "node-drainer", "fault-remediation"},
 		images: append([]string{
-			"ghcr.io/nvidia/nvsentinel/fault-quarantine:v1.31.0",
-			"ghcr.io/nvidia/nvsentinel/node-drainer:v1.31.0",
-			"ghcr.io/nvidia/nvsentinel/fault-remediation:v1.31.0",
+			"ghcr.io/nvidia/nvsentinel/fault-quarantine:v1.32.0",
+			"ghcr.io/nvidia/nvsentinel/node-drainer:v1.32.0",
+			"ghcr.io/nvidia/nvsentinel/fault-remediation:v1.32.0",
 		}, perconaSetupImage),
 	},
 	{
@@ -59,8 +59,8 @@ var remediationStepRender = []struct {
 		dryRun:      "false",
 		deployments: []string{"fault-quarantine", "node-drainer"},
 		images: append([]string{
-			"ghcr.io/nvidia/nvsentinel/fault-quarantine:v1.31.0",
-			"ghcr.io/nvidia/nvsentinel/node-drainer:v1.31.0",
+			"ghcr.io/nvidia/nvsentinel/fault-quarantine:v1.32.0",
+			"ghcr.io/nvidia/nvsentinel/node-drainer:v1.32.0",
 		}, perconaSetupImage),
 	},
 	{
@@ -69,12 +69,12 @@ var remediationStepRender = []struct {
 		deployments: remediationDeployments,
 		maxAttempts: "3",
 		images: append([]string{
-			"ghcr.io/nvidia/nvsentinel/fault-quarantine:v1.31.0",
-			"ghcr.io/nvidia/nvsentinel/node-drainer:v1.31.0",
-			"ghcr.io/nvidia/nvsentinel/fault-remediation:v1.31.0",
-			"ghcr.io/nvidia/nvsentinel/janitor:v1.31.0",
-			"ghcr.io/nvidia/nvsentinel/janitor-provider:v1.31.0",
-			"ghcr.io/nvidia/nvsentinel/gpu-reset:v1.31.0",
+			"ghcr.io/nvidia/nvsentinel/fault-quarantine:v1.32.0",
+			"ghcr.io/nvidia/nvsentinel/node-drainer:v1.32.0",
+			"ghcr.io/nvidia/nvsentinel/fault-remediation:v1.32.0",
+			"ghcr.io/nvidia/nvsentinel/janitor:v1.32.0",
+			"ghcr.io/nvidia/nvsentinel/janitor-provider:v1.32.0",
+			"ghcr.io/nvidia/nvsentinel/gpu-reset:v1.32.0",
 		}, perconaSetupImage),
 	},
 }
@@ -86,7 +86,7 @@ var renderedSetupJob = regexp.MustCompile(`^release-nvsentinel-external-mongodb-
 
 // perconaSetupImage runs NVSentinel's external-datastore setup Job: the
 // mongod image, which ships mongosh.
-const perconaSetupImage = "docker.io/percona/percona-server-mongodb:8.0.32-14@sha256:5ba5f240d2dc98bc6236ab1d79c0862c4b62dba9d98cd0ffdf716c30473d2d11"
+const perconaSetupImage = "docker.io/percona/percona-server-mongodb:8.0.38-16@sha256:60ec65283ad2108622762910fc964ed4a2617efd05301c691dcb203a04566d97"
 
 // perconaImages are every image the separately bundled datastore renders,
 // pinned in recipes/components/{psmdb-operator,nvsentinel-mongodb}.
@@ -103,7 +103,7 @@ var perconaImages = []string{
 // The chart passes it as an env var, which aicr mirror cannot discover.
 const genericRebootImage = "docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4"
 
-// chartDefaultRuleSets are fault-quarantine's rule sets at chart v1.31.0, in
+// chartDefaultRuleSets are fault-quarantine's rule sets at chart v1.32.0, in
 // evaluation order. AICR overrides none of them.
 var chartDefaultRuleSets = []string{
 	"GPU fatal error ruleset",

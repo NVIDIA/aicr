@@ -79,6 +79,38 @@ identifies who contributed a given source file — an overlay, a mixin, a values
 file — but that describes the layer, not the resolved recipe. See
 [Observable RecipeResult Surfaces](../contributor/recipe.md#observable-reciperesult-surfaces).
 
+### Authoring an integration
+
+An integration for a new environment can touch four mechanisms today. Each
+has its own guide:
+
+| Mechanism | What you add | Guide |
+|-----------|--------------|-------|
+| Recipe data | Overlays, mixins, component values, and registry entries | This guide; [Recipes](../contributor/recipe.md) for resolution internals |
+| Discovery | A collector that emits Measurements, needed when snapshots should detect the new hardware or platform automatically | [Collectors](../contributor/collector.md), [Measurement Schema](measurement-api.md) |
+| Validation | Declarative constraints, or validator checks that probe a live cluster | [Validators](../contributor/validator.md), [Validator Extension](validator-extension.md) |
+| Evidence | A signed record of a validation run on real hardware | [Publishing Recipe Evidence](../contributor/evidence-publishing.md) |
+
+When users state the criteria with query flags, recipe data is the core of the
+work; a `--data` catalog can register new criteria values through its overlays
+(see [Data Extension](data-extension.md)). Snapshot auto-detection reads NVIDIA GPU
+signals today, so detecting other hardware automatically also needs collector
+code.
+
+Hardware-specific components, such as the GPU Operator, Network Operator, or a
+DRA driver, come from their upstream projects. AICR pins the upstream Helm
+chart, or vendors the upstream install manifests as a manifest-only component
+when there is no chart (DraNet, for example). It supplies values and install
+order and can add a health check; it does not fork the component. The
+[Component Catalog](../user/component-catalog.md) names the upstream source
+where there is one.
+
+[ADR-032](https://github.com/NVIDIA/aicr/blob/main/docs/design/032-portable-integrations.md)
+(Proposed) and epic [#3920](https://github.com/NVIDIA/aicr/issues/3920) track
+common contracts for catalogs, discovery, and validation, so platform teams and
+community contributors can maintain integrations for the environments they
+know.
+
 ## Recipe Structure
 
 ### Multi-Level Inheritance
@@ -148,7 +180,7 @@ The case to watch for is copying an embedded overlay and adding a mixin to your 
 
 A mixin that some other applied overlay in the chain already contributes is not reported, since its content did reach the recipe.
 
-Some platforms declare their full component stack inline per leaf overlay rather than via a platform mixin. This is the case for `--platform slurm` and `--platform dynamo`, where each leaf carries hardware-specific tuning (GPU GRES strings, accelerator resource limits) that the mixin merge path cannot represent cleanly, and for `--platform runai`, whose leaves must also turn off the base chain's `kai-scheduler` (`overrides.enabled: false`), which a mixin may not do because it only adds to a component that is already present. Other shapes like `--platform kubeflow` and `--intent inference` still use the `platform-kubeflow` / `platform-inference` mixins shown above, since their leaf-specific tuning is minimal.
+Some platforms declare their full component stack inline per leaf overlay rather than via a platform mixin. This is the case for `--platform slurm` and `--platform dynamo`, where each leaf carries hardware-specific tuning (GPU GRES strings, accelerator resource limits) that the mixin merge path cannot represent cleanly, and for `--platform runai`, whose leaves must also turn off the base chain's `kai-scheduler` (`overrides.enabled: false`), which a mixin may not do because it only adds to a component that is already present (those leaves also declare `kubeflow-training-operator` and `runai-cluster` inline). Other shapes like `--platform kubeflow` and `--intent inference` still use the `platform-kubeflow` / `platform-inference` mixins shown above, since their leaf-specific tuning is minimal.
 
 For example, `--platform slurm` leaves inline three `componentRefs`:
 
@@ -502,6 +534,10 @@ land later; none is implied by Preview alone.
 | `nvke / gb300 / ubuntu / training / kubeflow` | [NVKE GB300 Setup](nvke-gb300-setup.md) | pending: adds Kubeflow Trainer to the training leaf; no evidence collected yet |
 | `nvke / gb300 / ubuntu / inference` | [NVKE GB300 Setup](nvke-gb300-setup.md) | pending: the Dynamo leaf's run covers its components; no external LoadBalancer, so the gateway is in-cluster only |
 | `nvke / gb300 / ubuntu / inference / dynamo` | [NVKE GB300 Setup](nvke-gb300-setup.md) | pending: validated on hardware from this leaf's own bundle; signed evidence to follow |
+| `nvke / gb10 / ubuntu / training` | [NVKE GB10 Setup](nvke-gb10-setup.md) | [validation.aicr.run/#/nvke/gb10-ubuntu/training](https://validation.aicr.run/#/nvke/gb10-ubuntu/training). Published from two Sparks linked by ConnectX-7. A single-Spark cluster needs its ConnectX-7 kept powered to pass `expected-resources` (see the setup guide) |
+| `nvke / gb10 / ubuntu / training / kubeflow` | [NVKE GB10 Setup](nvke-gb10-setup.md) | [validation.aicr.run/#/nvke/gb10-ubuntu/training-kubeflow](https://validation.aicr.run/#/nvke/gb10-ubuntu/training-kubeflow). Adds Kubeflow Trainer to the training leaf. The default `torch-distributed` runtime image is amd64-only, so set `spec.trainer.image` to an arm64 image such as NGC PyTorch 25.11 |
+| `nvke / gb10 / ubuntu / inference` | [NVKE GB10 Setup](nvke-gb10-setup.md) | pending: dashboard publication to `validation.aicr.run/#/nvke/gb10-ubuntu/inference`. [Signed evidence](https://github.com/NVIDIA/aicr/blob/main/recipes/evidence/gb10-nvke-ubuntu-inference/40e71d0acb503921edf04eb40233699c/sha256-6e8d7e449d85b321bd898d94c14a78b694ba4665d2173f18d574be7b732a0e74.yaml): deployment 4/4 and conformance 7/7 on two DGX Sparks. The gateway uses ClusterIP and is tested from inside the cluster; the recipe declares no performance checks |
+| `nvke / gb10 / ubuntu / inference / dynamo` | [NVKE GB10 Setup](nvke-gb10-setup.md#inference-validation-environment) | pending: dashboard publication to `validation.aicr.run/#/nvke/gb10-ubuntu/inference-dynamo`. [Signed evidence](https://github.com/NVIDIA/aicr/blob/main/recipes/evidence/gb10-nvke-ubuntu-inference-dynamo/40e71d0acb503921edf04eb40233699c/sha256-00bbc64bd9cd149c165b86b5f613a9f327da364dd8c4af0161585be117e03097.yaml): deployment 4/4 and conformance 8/8 from this leaf's own bundle on two DGX Sparks. |
 | `eks / h100 / ubuntu / training / runai` | [Run:ai cluster](../user/component-catalog.md#runai-cluster) | pending: live qualification against a Run:ai control plane tracked in [#3302](https://github.com/NVIDIA/aicr/issues/3302) |
 | `gke / h100 / cos / training / runai` | [Run:ai cluster](../user/component-catalog.md#runai-cluster) | pending: live qualification against a Run:ai control plane tracked in [#3302](https://github.com/NVIDIA/aicr/issues/3302) |
 
@@ -1208,7 +1244,7 @@ spec:
 # recipes/registry.yaml
 - name: gpu-operator
   helm:
-    defaultVersion: v26.7.2  # Changed from v26.7.1
+    defaultVersion: v26.7.3  # Changed from v26.7.2
 ```
 
 **Adding components:**

@@ -23,9 +23,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"aicr.run/pkg/validator/ctrf"
 )
 
 // The benchmark pod's runtime contract lives in aiperf_entrypoint.py, outside
@@ -334,6 +337,61 @@ func TestAIPerfEntrypointFramingFeedsParser(t *testing.T) {
 	}
 	if result.ttftP99Ms != 84.1 {
 		t.Errorf("ttftP99Ms = %v, want 84.1", result.ttftP99Ms)
+	}
+
+	platform := ctrf.ReportedPlatform(got.stdout)
+	if !ctrf.ValidPlatform(platform) {
+		t.Errorf("reported platform = %q, want the os/arch form", platform)
+	}
+	// The wrapper reports the platform of the python3 running it. A dev machine
+	// can run python3 and the test binary as different architectures, as under
+	// Rosetta, so only CI runners pin it to the test binary's platform.
+	if want := runtime.GOOS + "/" + runtime.GOARCH; os.Getenv("CI") != "" && platform != want {
+		t.Errorf("reported platform = %q, want %q", platform, want)
+	}
+}
+
+// reportPlatformProgram imports the wrapper, reports platform.machine() as
+// its first argument on linux, and prints the wrapper's platform line.
+const reportPlatformProgram = `import platform, sys
+import aiperf_entrypoint
+platform.machine = lambda: sys.argv[1]
+sys.platform = "linux"
+aiperf_entrypoint._report_platform()
+`
+
+// TestAIPerfEntrypointReportsGoPlatform verifies the wrapper reports each
+// machine name as its Go GOARCH, whatever architecture the test runs on, and
+// reports nothing for a machine with no Go name.
+func TestAIPerfEntrypointReportsGoPlatform(t *testing.T) {
+	python := requirePython3(t)
+	tests := []struct {
+		machine string
+		want    string
+	}{
+		{"x86_64", "linux/amd64"},
+		{"AMD64", "linux/amd64"},
+		{"aarch64", "linux/arm64"},
+		{"arm64", "linux/arm64"},
+		{"riscv64", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.machine, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), wrapperRunTimeout)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, python, "-B", "-c", reportPlatformProgram, tt.machine)
+			cmd.Env = []string{}
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("report platform for %q: %v", tt.machine, err)
+			}
+			if got := ctrf.ReportedPlatform(string(out)); got != tt.want {
+				t.Errorf("reported platform = %q, want %q (stdout %q)", got, tt.want, out)
+			}
+			if tt.want == "" && len(out) != 0 {
+				t.Errorf("stdout = %q, want nothing for a machine with no Go name", out)
+			}
+		})
 	}
 }
 

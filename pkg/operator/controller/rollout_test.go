@@ -22,6 +22,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -63,6 +64,7 @@ type fakeEngine struct {
 	drifted       map[string]bool   // release -> Observe reports SpecDrifted
 	missing       map[string]bool   // release -> Observe reports Missing
 	priorFailed   map[string]bool   // release -> Observe reports PriorSyncFailed until a Verify
+	verifyIdle    bool              // Verify writes nothing, as the adapter does while an earlier sync is pending or running
 	unhealthy     map[string]string // release -> Observe reports Progressing with this reason at its written plan
 	detail        map[string]string // release -> the Argo CD error text Observe carries with that reason
 	observeErr    error             // Observe fails with it
@@ -75,6 +77,10 @@ type fakeEngine struct {
 	suspendErr    error                             // Suspend fails with it
 	foreign       map[string][]argocd.InventoryItem // runtime UID -> objects it owns
 	rebuildErr    error
+	unowned       map[string]bool // name -> an object this runtime does not own has it
+	unownedErr    error           // Unowned fails with it
+	askedMu       sync.Mutex      // guards asked: concurrent creators share an engine
+	asked         [][]string      // the names each Unowned call asked about
 }
 
 func newEngine() *fakeEngine {
@@ -108,11 +114,17 @@ func (f *fakeEngine) Ensure(_ context.Context, p *plan.Document, r *plan.Release
 
 // Verify writes the Application with a sync, as the adapter does.
 func (f *fakeEngine) Verify(_ context.Context, p *plan.Document, r *plan.Release, _ []byte) error {
+	if err := f.inject("Verify "+r.ID, false); err != nil {
+		return err
+	}
+	if f.verifyIdle {
+		return nil
+	}
 	f.ensured[r.ID] = p.DesiredStateDigest
 	f.verified[r.ID]++
 	f.order = append(f.order, "Verify "+r.ID)
 	f.track(r.ID, p.DesiredStateDigest)
-	return nil
+	return f.inject("Verify "+r.ID, true)
 }
 
 func (f *fakeEngine) inject(op string, landed bool) error {
@@ -172,12 +184,15 @@ func (f *fakeEngine) Observe(_ context.Context, p *plan.Document, r *plan.Releas
 }
 
 func (f *fakeEngine) Remove(_ context.Context, _, name, uid, _ string) error {
+	if err := f.inject("Remove "+name, false); err != nil {
+		return err
+	}
 	f.order = append(f.order, "Remove "+name)
 	if err := f.removeRefused[name]; err != nil {
 		return err
 	}
 	f.removed[name] = uid
-	return nil
+	return f.inject("Remove "+name, true)
 }
 
 func (f *fakeEngine) Retired(_ context.Context, name, uid string) (argocd.Observation, error) {
@@ -188,7 +203,9 @@ func (f *fakeEngine) Retired(_ context.Context, name, uid string) (argocd.Observ
 		f.inventory = slices.DeleteFunc(f.inventory, func(i argocd.InventoryItem) bool { return i.ReleaseID == name })
 		return argocd.Observation{State: argocd.StateReady, Reason: argocd.ReasonRetired}, nil
 	}
-	if f.deletePending[name] {
+	if f.deletePending[name] || f.removed[name] != uid {
+		// As the adapter reports an Application without a deletion
+		// timestamp: its delete never landed.
 		return argocd.Observation{State: argocd.StateProgressing, Reason: "DeletePending"}, nil
 	}
 	return argocd.Observation{State: argocd.StateProgressing, Reason: "Deleting"}, nil
@@ -237,6 +254,24 @@ func (f *fakeEngine) Foreign(context.Context, string) (map[string][]string, erro
 	for owner, items := range f.foreign {
 		for _, i := range items {
 			out[owner] = append(out[owner], i.ReleaseID)
+		}
+	}
+	return out, nil
+}
+
+// Unowned records the names asked about and returns those the test says
+// are taken.
+func (f *fakeEngine) Unowned(_ context.Context, _ string, names []string) ([]string, error) {
+	f.askedMu.Lock()
+	f.asked = append(f.asked, slices.Clone(names))
+	f.askedMu.Unlock()
+	if f.unownedErr != nil {
+		return nil, f.unownedErr
+	}
+	var out []string
+	for _, name := range names {
+		if f.unowned[name] {
+			out = append(out, name)
 		}
 	}
 	return out, nil
@@ -918,6 +953,121 @@ func TestSteps(t *testing.T) {
 	}
 }
 
+// Removals run dependents first, by what the live Applications follow, with
+// or without an active plan; the release IDs sort the other way.
+func TestStepsOrderRemovalsByLiveDependencies(t *testing.T) {
+	t.Parallel()
+	item := func(id string, follows ...string) argocd.InventoryItem {
+		return argocd.InventoryItem{ReleaseID: id, UID: "u-" + id, Follows: follows}
+	}
+	releases := func(ids ...string) *plan.Document {
+		doc := &plan.Document{}
+		for _, id := range ids {
+			doc.Releases = append(doc.Releases, plan.Release{ID: id})
+		}
+		return doc
+	}
+	tests := []struct {
+		name      string
+		to, from  *plan.Document
+		inventory []argocd.InventoryItem
+		want      []string
+	}{
+		{
+			name: "no active plan",
+			to:   releases(),
+			inventory: []argocd.InventoryItem{
+				item("cert-manager"), item("gpu-operator", "nfd", "cert-manager"), item("gpu-operator-readiness", "gpu-operator"),
+				item("kai-scheduler", "gpu-operator"), item("nfd"),
+			},
+			want: []string{"u-kai-scheduler", "u-gpu-operator-readiness", "u-gpu-operator", "u-nfd", "u-cert-manager"},
+		},
+		{
+			name:      "a release that stays still orders the removals around it",
+			to:        releases("kai-scheduler"),
+			inventory: []argocd.InventoryItem{item("dynamo", "kai-scheduler"), item("kai-scheduler", "nfd"), item("nfd")},
+			want:      []string{"u-dynamo", "u-nfd"},
+		},
+		{
+			name:      "the active plan orders its own releases, after the others",
+			to:        releases(),
+			from:      releases("cert-manager", "nfd"),
+			inventory: []argocd.InventoryItem{item("cert-manager"), item("dynamo", "kai-scheduler"), item("kai-scheduler"), item("nfd")},
+			want:      []string{"u-dynamo", "u-kai-scheduler", "u-nfd", "u-cert-manager"},
+		},
+		{
+			name:      "a release the inventory lacks orders nothing",
+			to:        releases(),
+			inventory: []argocd.InventoryItem{item("gpu-operator", "gone"), item("nfd")},
+			want:      []string{"u-nfd", "u-gpu-operator"},
+		},
+		{
+			name:      "a cycle is cut and every release still removed",
+			to:        releases(),
+			inventory: []argocd.InventoryItem{item("dynamo", "kai-scheduler"), item("kai-scheduler", "dynamo"), item("nfd")},
+			want:      []string{"u-nfd", "u-dynamo", "u-kai-scheduler"},
+		},
+		{
+			name:      "a baseline that lists a dependent before the release it follows",
+			to:        releases("cert-manager"),
+			from:      releases("cert-manager", "dynamo", "kai-scheduler"),
+			inventory: []argocd.InventoryItem{item("cert-manager"), item("dynamo", "kai-scheduler"), item("kai-scheduler")},
+			want:      []string{"u-dynamo", "u-kai-scheduler"},
+		},
+		{
+			name: "live dependencies that agree with the active plan leave its reverse order",
+			to:   releases(),
+			from: releases("nfd", "cert-manager", "gpu-operator", "dynamo"),
+			inventory: []argocd.InventoryItem{
+				item("cert-manager"), item("dynamo", "gpu-operator"), item("gpu-operator", "nfd", "cert-manager"), item("nfd"),
+			},
+			want: []string{"u-dynamo", "u-gpu-operator", "u-cert-manager", "u-nfd"},
+		},
+		{
+			name:      "a release the active plan lacks goes first, however long the plan",
+			to:        releases(),
+			from:      releases("cert-manager", "gpu-operator", "nfd", "kai-scheduler", "dynamo"),
+			inventory: []argocd.InventoryItem{item("dynamo"), item("stray")},
+			want:      []string{"u-stray", "u-dynamo"},
+		},
+		{
+			name:      "a release that follows itself",
+			to:        releases(),
+			inventory: []argocd.InventoryItem{item("gpu-operator", "gpu-operator", "nfd"), item("nfd")},
+			want:      []string{"u-gpu-operator", "u-nfd"},
+		},
+		{
+			name:      "a release of the active plan that now follows one it lacks",
+			to:        releases(),
+			from:      releases("gpu-operator"),
+			inventory: []argocd.InventoryItem{item("gpu-operator", "nfd"), item("nfd")},
+			want:      []string{"u-gpu-operator", "u-nfd"},
+		},
+		{
+			name: "objects sharing a release ID are all removed after their dependent",
+			to:   releases(),
+			inventory: []argocd.InventoryItem{
+				{ReleaseID: "dynamo", UID: "u-3", Follows: []string{"nfd"}}, {ReleaseID: "nfd", UID: "u-1"}, {ReleaseID: "nfd", UID: "u-2"},
+			},
+			want: []string{"u-3", "u-2", "u-1"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var got []string
+			for _, step := range steps(tt.to, tt.from, tt.inventory) {
+				if step.Operation == v1alpha1.OperationRemove {
+					got = append(got, step.UID)
+				}
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("removals = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 // succeedTo records a succeeded rollout to digest, making it the active plan.
 func succeedTo(t *testing.T, ctx context.Context, rt *v1alpha1.ClusterRuntime, digest string) {
 	t.Helper()
@@ -988,6 +1138,80 @@ func TestRolloutVerifiesAndRemoves(t *testing.T) {
 	}
 	if got := getRuntime(t, ctx); got.Status.ActivePlanDigest != target || cond(got, v1alpha1.ConditionReady).Status != metav1.ConditionTrue {
 		t.Fatalf("runtime = %+v", got.Status)
+	}
+}
+
+// A syncing step whose write does not land is written again, but only
+// within its action timeout: while an earlier sync of the release is still
+// pending or running, the adapter's Verify writes nothing, and the step
+// fails at its action timeout as before, naming the spec it never saw.
+func TestSyncingStepWrittenAgainWithinItsActionTimeout(t *testing.T) {
+	ctx := testContext(t)
+	rt := freshRuntime(t, ctx, func(rt *v1alpha1.ClusterRuntime) {
+		rt.Spec.Rollout.StabilizationWindow = &metav1.Duration{Duration: time.Millisecond}
+	})
+	gate := testRelease("gpu-operator-readiness", plan.PhaseReadiness, "gpu-operator", `{}`)
+	active := putReleases(t, ctx, rt, testRelease("gpu-operator", plan.PhasePrimary, "", `{"v":1}`), gate)
+	succeedTo(t, ctx, rt, active)
+	target := putReleases(t, ctx, rt, testRelease("gpu-operator", plan.PhasePrimary, "", `{"v":2}`), gate)
+	resolved(t, ctx, target)
+	engine := newEngine()
+	engine.verifyIdle = true
+	r, clk := newRollout(t, engine, true)
+	clk.now = time.Now().Add(2 * time.Second)
+	for range 6 {
+		reconcileRollout(t, ctx, r)
+	}
+	ros := rolloutsTo(t, ctx, target)
+	if len(ros) != 1 || ros[0].Labels[v1alpha1.LabelOutcome] != "" {
+		t.Fatalf("rollout before its action timeout = %+v", ros)
+	}
+	clk.now = clk.now.Add(defaults.RolloutActionTimeout + time.Minute)
+	for range 3 {
+		reconcileRollout(t, ctx, r)
+	}
+	ros = rolloutsTo(t, ctx, target)
+	if len(ros) != 1 || ros[0].Labels[v1alpha1.LabelOutcome] != string(v1alpha1.PhaseFailed) ||
+		!strings.Contains(ros[0].Status.Message, "not ready within") || !strings.Contains(ros[0].Status.Message, argocd.ReasonSpecNotWritten) {
+
+		t.Fatalf("rollout past its action timeout = %s %q, want Failed naming %s", ros[0].Status.Phase, ros[0].Status.Message, argocd.ReasonSpecNotWritten)
+	}
+}
+
+// A revoked approval stops a recorded syncing step whose write never
+// landed: the step is not written after the revocation.
+func TestRevokedSyncingStepIsNotWrittenAgain(t *testing.T) {
+	ctx := testContext(t)
+	rt := freshRuntime(t, ctx, func(rt *v1alpha1.ClusterRuntime) {
+		rt.Spec.Rollout.StabilizationWindow = &metav1.Duration{Duration: time.Millisecond}
+	})
+	gate := testRelease("gpu-operator-readiness", plan.PhaseReadiness, "gpu-operator", `{}`)
+	active := putReleases(t, ctx, rt, testRelease("gpu-operator", plan.PhasePrimary, "", `{"v":1}`), gate)
+	succeedTo(t, ctx, rt, active)
+	target := putReleases(t, ctx, rt, testRelease("gpu-operator", plan.PhasePrimary, "", `{"v":2}`), gate)
+	resolved(t, ctx, target)
+	engine := newEngine()
+	engine.verifyIdle = true
+	r, clk := newRollout(t, engine, false)
+	clk.now = time.Now().Add(2 * time.Second)
+	reconcileRollout(t, ctx, r)
+	ro := onlyRollout(t, ctx, target)
+	approve(t, ctx, ro.Name, clk.now.Add(time.Hour))
+	for range 4 {
+		reconcileRollout(t, ctx, r)
+	}
+	if ro = onlyRollout(t, ctx, target); ro.Status.Current == nil || ro.Status.Current.Release != gate.ID {
+		t.Fatalf("the gate's step is not recorded: %+v", ro.Status.Current)
+	}
+	revoke(t, ctx, ro.Name)
+	engine.verifyIdle = false
+	reconcileRollout(t, ctx, r)
+	reconcileRollout(t, ctx, r)
+	if ro = onlyRollout(t, ctx, target); ro.Labels[v1alpha1.LabelOutcome] != string(v1alpha1.PhaseRevoked) {
+		t.Fatalf("after the revocation: %v %+v", ro.Labels, ro.Status)
+	}
+	if slices.Contains(engine.order, "Verify "+gate.ID) {
+		t.Fatalf("the gate was written after the revocation: %v", engine.order)
 	}
 }
 

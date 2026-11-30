@@ -484,15 +484,15 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/load-versions
         id: versions
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version: ${{ steps.versions.outputs.go }}
           cache: true
-      - uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066  # v4.39.3
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
           languages: go
       - run: go build ./...
-      - uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066  # v4.39.3
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
 
   analyze-skip:
     needs: [check-paths]
@@ -553,7 +553,7 @@ jobs:
         # checksum verification (the upstream installer pipes
         # `curl … | tar xvz` directly).
         env:
-          ACTIONLINT_VERSION: '1.7.11'
+          ACTIONLINT_VERSION: '1.7.12'
         run: |
           set -euo pipefail
           BASE="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}"
@@ -605,7 +605,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/load-versions
         id: versions
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version: ${{ steps.versions.outputs.go }}
           cache: true
@@ -751,7 +751,7 @@ jobs:
         run: make check-docs-shell
       - uses: ./.github/actions/load-versions
         id: versions
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version: ${{ steps.versions.outputs.go }}
           cache: true
@@ -782,7 +782,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/load-versions
         id: versions
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version: ${{ steps.versions.outputs.go }}
           cache: true
@@ -831,25 +831,27 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/load-versions
         id: versions
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version: ${{ steps.versions.outputs.go }}
           cache: true
       - name: Verify the documented NVCRE wiring still resolves
         # `go test -run <name>` exits 0 with "no tests to run" if a test is
         # renamed or removed, which would let this gate silently no-op. Assert
-        # the named test actually executed by requiring its PASS line.
+        # each named test actually executed by requiring its PASS line.
         run: |
           set -uo pipefail
-          out=$(go test ./pkg/recipe/... -run '^TestNVCREDocumentedWiringResolves$' -v -count=1 2>&1) && rc=0 || rc=$?
+          out=$(go test ./pkg/recipe/... -run '^(TestNVCREDocumentedWiringResolves|TestNVCRETrainerRefMatchesMixin)$' -v -count=1 2>&1) && rc=0 || rc=$?
           echo "$out"
           if [ "$rc" -ne 0 ]; then
             exit "$rc"
           fi
-          if ! grep -q "^--- PASS: TestNVCREDocumentedWiringResolves" <<<"$out"; then
-            echo "::error::TestNVCREDocumentedWiringResolves did not execute (renamed or removed?); the NVCRE wiring gate would silently pass. Update this job to run the guard."
-            exit 1
-          fi
+          for name in TestNVCREDocumentedWiringResolves TestNVCRETrainerRefMatchesMixin; do
+            if ! grep -q "^--- PASS: ${name} " <<<"$out"; then
+              echo "::error::${name} did not execute (renamed or removed?); the NVCRE wiring gate would silently pass. Update this job to run the guard."
+              exit 1
+            fi
+          done
 
   nvcre-wiring-skip:
     needs: [check-paths]
@@ -876,7 +878,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/load-versions
         id: versions
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version: ${{ steps.versions.outputs.go }}
           cache: true
@@ -937,7 +939,7 @@ jobs:
         uses: ./.github/actions/ghcr-login
       - uses: ./.github/actions/load-versions
         id: versions
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version: ${{ steps.versions.outputs.go }}
           cache: true
@@ -975,7 +977,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/load-versions
         id: versions
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version: ${{ steps.versions.outputs.go }}
           cache: true
@@ -1019,7 +1021,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/load-versions
         id: versions
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version: ${{ steps.versions.outputs.go }}
           cache: true
@@ -1060,7 +1062,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/load-versions
         id: versions
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version: ${{ steps.versions.outputs.go }}
           cache: true
@@ -1109,7 +1111,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/load-versions
         id: versions
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version: ${{ steps.versions.outputs.go }}
           cache: true
@@ -1146,7 +1148,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/load-versions
         id: versions
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version: ${{ steps.versions.outputs.go }}
           cache: true

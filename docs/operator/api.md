@@ -100,9 +100,11 @@ prerelease, is outside `>=1.0.0, <2.0.0`, or is a prerelease without
 `aicr.allowPrerelease: true`. The operator exits at startup on a malformed
 `--aicr-version`, or on a prerelease without `--allow-prerelease-aicr`.
 
-A prerelease, such as a release candidate or a build from a commit, counts as
-the release it precedes: `v1.1.0-rc.1` gets the v1.1.0 behavior and is in range
-because v1.1.0 is.
+A prerelease counts as the release with the same major.minor.patch. A release
+candidate such as `v1.1.0-rc.1` gets the behavior of the v1.1.0 it precedes and
+is in range because v1.1.0 is. A build from a commit is stamped with the last
+release and `-next`, such as `v1.3.0-next`, and gets the behavior of the v1.3.0
+it follows.
 
 The operator also checks the version each AICR Job reports and stops on a
 mismatch. `engine.type` accepts only `ArgoCD` in this release; the chart schema
@@ -413,9 +415,9 @@ spec:                                 # immutable, except the set-once approval 
     operation: Upgrade
     assessment: Manual
     crdChange: false
-    postApplySteps: [reset-breaker, verify]   # a manual record's steps after the apply; acknowledged before the plan is active
+    postApplySteps: [reset-breaker, verify]   # a manual record's steps after its apply step (all of them when it names none); acknowledged before the plan is active
   - release: nvsentinel
-    operation: Remove                 # after installs and upgrades, in reverse active-plan order
+    operation: Remove                 # after installs and upgrades, dependents first
     assessment: NotApplicable
     uid: 3f2b…                        # the engine object to delete; set exactly on Remove steps
   approval:                           # written by an approver, never by the operator
@@ -568,8 +570,8 @@ operator-owned ConfigMap or Job, carries:
 | `operator.aicr.run/schema-version` | label | Plan document schema version (plan ConfigMaps) |
 | `operator.aicr.run/orphaned-from` | annotation | Runtime UID, set only by Orphan deletion |
 
-Engine objects also carry the plan graph, so a plan can be rebuilt from live
-state:
+Engine objects also carry the plan graph. A plan can be rebuilt from it, and
+it orders removals:
 
 | Key | Kind | Value |
 | --- | --- | --- |

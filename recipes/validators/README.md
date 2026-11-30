@@ -39,6 +39,7 @@ Applied by `catalog.Load` (`pkg/validator/catalog/catalog.go`) in order:
 |------|-------------|---------|
 | `operator-health` | Verify GPU operator pods are running and healthy | 2m |
 | `expected-resources` | Verify expected Kubernetes resources exist and are healthy (runs ExpectedResources + Chainsaw assert paths side-by-side) | 8m |
+| `secondary-network-attachment` | Attach every secondary network the recipe ships (each `NetworkAttachmentDefinition`, including those rendered from a `SriovNetwork` or `SriovIBNetwork`) to a short-lived probe pod, and verify from Multus `network-status` that the interface exists in the pod, each address is configured on it, inside the network's declared range and outside the pod network, and an SR-IOV VF carries a PCI address. A network is skipped when every unit of its resource is requested (busy) or every node advertising it is cordoned or excluded by the run's tolerations (unschedulable); with nothing passed or failed, the check skips with `nodes-busy` when any network was busy and `no-schedulable-gpu-nodes` when all were unschedulable, and with `component-not-in-recipe` when the recipe ships no network | 1m45s |
 | `gpu-operator-version` | Validate GPU Operator version against recipe constraints | 2m |
 | `check-nvidia-smi` | Verify nvidia-smi works on every schedulable GPU node that is not busy (busy and cordoned nodes are reported as skipped, per node) | 10m |
 | `gke-gpu-nic-networks` | Verify the GKE cluster has the GPU NIC networks GPUDirect TCPXO requires, and that each is Ready with an intact GKENetworkParamSet binding (skipped unless the recipe declares `gke-nccl-tcpxo`) | 2m |
@@ -52,8 +53,9 @@ Applied by `catalog.Load` (`pkg/validator/catalog/catalog.go`) in order:
 | `nccl-all-reduce-bw-net` | Verify NCCL All Reduce Bus Bandwidth on the NET transport (EFA on EKS) | 30m |
 | `nccl-all-reduce-bw-nvls` | Verify NCCL All Reduce Bus Bandwidth on the NVLS transport (MNNVL across an NVL72 IMEX domain) | 30m |
 | `inference-perf` | Verify inference throughput and TTFT p99 meet thresholds using AIPerf | 65m |
-| `nccl-cre-all-reduce-bw` | NCCL bus bandwidth via a CRE `Certification` (opt-in). Qualified on EKS H100 — live UAT 2026-10-23 on the pinned CRE v0.8.2, 2× p5.48xlarge: 489.70 GB/s vs `>= 300` (passes at 90%, like `nccl-all-reduce-bw`). | 50m |
-| `cre-training-goodput` | Training goodput via a CRE `Certification` (opt-in). Qualified on EKS H100 — live UAT 2026-10-23 on the pinned CRE v0.8.2 and a NodeWright-tuned cluster, 2× p5.48xlarge: goodput 0.5723, 462.05 TFLOPS per GPU. | 50m |
+| `nccl-cre-all-reduce-bw` | NCCL bus bandwidth via a CRE `Certification` (declared by `gb300-eks-ubuntu-training-kubeflow`, opt-in elsewhere). Qualified on EKS H100 — live UAT 2026-10-23 on CRE v0.8.2 (the pin at the time; not re-measured on v0.12.0), 2× p5.48xlarge: 489.70 GB/s vs `>= 300` (passes at 90%, like `nccl-all-reduce-bw`); and on EKS GB300 — 2026-11-18 on CRE v0.12.0 with `spec.fabric: efa`, 2× p6e-gb300.36xlarge: 840.83 GB/s vs `>= 700`, where it supersedes `nccl-all-reduce-bw-nvls`; and on GKE H100 — 2026-11-19 on CRE v0.12.0, 2× a3-megagpu-8g, three runs of 337.06, 338.02 and 338.09 GB/s against 336.98 GB/s from the TrainJob check on the same nodes, and 337.90 GB/s through the check itself on a fresh cluster on 2026-11-20; opt-in with a `>= 300` floor. | 50m |
+| `nccl-cre-all-reduce-bw-net` | The same run with NVLS and MNNVL disabled through `spec.env`, so the peak is the EFA/NET path; supersedes `nccl-all-reduce-bw-net` where declared (`gb300-eks-ubuntu-training-kubeflow`). Qualified on EKS GB300 only: about 31 GB/s on CRE v0.12.0 (2026-11-18, 2× p6e-gb300.36xlarge) with NCCL's default algorithm, and about 46 GB/s with `NCCL_ALGO=Tree` in the #3911 diagnostic run (a run through this check is pending), which the entry sets until NVIDIA/nccl#2630 is fixed, against a recipe floor of `>= 40`. | 50m |
+| `cre-training-goodput` | Training goodput via a CRE `Certification` (opt-in). Qualified on EKS H100 — live UAT 2026-10-23 on CRE v0.8.2 (the pin at the time; not re-measured on v0.12.0) and a NodeWright-tuned cluster, 2× p5.48xlarge: goodput 0.5723, 462.05 TFLOPS per GPU. | 50m |
 
 The TrainJob-path NCCL checks (`nccl-all-reduce-bw`, `-net`, `-nvls`) derive
 applicability from the recipe's `criteria` by default;
@@ -65,8 +67,8 @@ or, when its fabric matches no embedded template, with the
 `nccl-benchmark-runtime-ref` constraint (ship a Kubeflow `TrainingRuntime` as a
 `--data` file and reference it — see
 [Supplying a benchmark runtime for a private service](../../docs/user/validation.md#supplying-a-benchmark-runtime-for-a-private-service)).
-Neither constraint applies to `nccl-cre-all-reduce-bw` or
-`cre-training-goodput`, which build a CRE `Certification` instead of a
+Neither constraint applies to `nccl-cre-all-reduce-bw`,
+`nccl-cre-all-reduce-bw-net` or `cre-training-goodput`, which build a CRE `Certification` instead of a
 `TrainJob` and are gated only by `creQualifiedEntries`.
 
 ### Conformance Phase

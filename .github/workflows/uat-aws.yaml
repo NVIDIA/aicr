@@ -381,7 +381,7 @@ jobs:
         # Main cells only: release cells install a prebuilt binary and must not
         # depend on the source Go toolchain (a broken Go pin shouldn't fail them).
         if: inputs.aicr_version == '' && inputs.skip_tests != true
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version: '${{ steps.versions.outputs.go }}'
           cache: true
@@ -507,7 +507,7 @@ jobs:
       # default, so we deliberately do NOT set role-duration-seconds here.
       - name: Configure AWS credentials
         id: auth
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd  # v6.3.0
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5  # v6.3.1
         with:
           role-to-assume: "arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/${{ env.GITHUB_ACTIONS_ROLE_NAME }}"
           aws-region: ${{ env.AWS_REGION }}
@@ -778,6 +778,42 @@ jobs:
           yq -i '.deployment.id = strenv(DEPLOYMENT_ID)' "$CLUSTER_CONFIG"
           cat "$CLUSTER_CONFIG"
 
+      # A re-run attempt reuses the run ID, so DEPLOYMENT_ID and the VPC
+      # flow-logs log group name repeat. A flow-log delivery still in flight
+      # when the previous attempt was destroyed recreates the group behind the
+      # destroy, with no flow log attached, and Bringup's create of the same
+      # group then fails minutes in. Delete that orphan. A group a flow log
+      # still uses belongs to the previous attempt's deployment, which
+      # Terraform's state still holds, so it is left for Bringup to converge on
+      # and for teardown to remove. Flow logs are matched by group name or by
+      # destination ARN, since one created with a destination ARN may not
+      # report a group name. Guarded by
+      # tests/uat/lib/aws-flow-logs-preflight_test.sh.
+      - name: Clear an orphaned flow-logs log group
+        if: inputs.lifecycle != 'daytime-down'
+        run: |
+          set -euo pipefail
+          group="/aws/vpc/${DEPLOYMENT_ID}-flow-logs"
+          found=$(aws logs describe-log-groups --region "${AWS_REGION}" \
+            --log-group-name-prefix "${group}" --output json \
+            | jq -r --arg g "${group}" '.logGroups[] | select(.logGroupName == $g) | .logGroupName')
+          if [[ -z "${found}" ]]; then
+            echo "No log group ${group}."
+            exit 0
+          fi
+          used=$(aws ec2 describe-flow-logs --region "${AWS_REGION}" --output json \
+            | jq -r --arg g "${group}" '.FlowLogs[]
+                | select(.LogGroupName == $g
+                    or ((.LogDestination // "") | endswith(":log-group:" + $g))
+                    or ((.LogDestination // "") | endswith(":log-group:" + $g + ":*")))
+                | .FlowLogId')
+          if [[ -n "${used}" ]]; then
+            echo "::notice::Log group ${group} is still used by flow logs ${used//$'\n'/, } of an earlier attempt; Terraform's state holds it, so Bringup proceeds and teardown removes it."
+            exit 0
+          fi
+          aws logs delete-log-group --region "${AWS_REGION}" --log-group-name "${group}"
+          echo "Deleted the orphaned log group ${group}."
+
       # Bringup — skipped for daytime-down (teardown-only; nothing to provision).
       - name: Bringup Infra
         id: infra
@@ -839,7 +875,7 @@ jobs:
       # paths, matching the install step's own gate.
       - name: Refresh AWS credentials before install
         if: steps.prep.outcome == 'success'
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd  # v6.3.0
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5  # v6.3.1
         with:
           role-to-assume: "arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/${{ env.GITHUB_ACTIONS_ROLE_NAME }}"
           aws-region: ${{ env.AWS_REGION }}
@@ -884,7 +920,7 @@ jobs:
       # tests/uat/aws/run), so this only has to cover the first interval.
       - name: Refresh AWS credentials before readiness gate
         if: steps.install.outcome == 'success'
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd  # v6.3.0
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5  # v6.3.1
         with:
           role-to-assume: "arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/${{ env.GITHUB_ACTIONS_ROLE_NAME }}"
           aws-region: ${{ env.AWS_REGION }}
@@ -917,7 +953,7 @@ jobs:
       # handoff.
       - name: Refresh AWS credentials before validate
         if: steps.readiness.outcome == 'success' && inputs.lifecycle != 'daytime-up'
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd  # v6.3.0
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5  # v6.3.1
         with:
           role-to-assume: "arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/${{ env.GITHUB_ACTIONS_ROLE_NAME }}"
           aws-region: ${{ env.AWS_REGION }}
@@ -965,7 +1001,7 @@ jobs:
       # shares this same gate, so exactly one CUJ runs per cell.
       - name: Refresh AWS credentials before CUJ
         if: steps.conformance.outcome == 'success'
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd  # v6.3.0
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5  # v6.3.1
         with:
           role-to-assume: "arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/${{ env.GITHUB_ACTIONS_ROLE_NAME }}"
           aws-region: ${{ env.AWS_REGION }}
@@ -1120,7 +1156,7 @@ jobs:
       # configure-aws-credentials can re-assume here.
       - name: Refresh AWS credentials before debug collection
         if: failure() && steps.prep.outcome != 'skipped'
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd  # v6.3.0
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5  # v6.3.1
         with:
           role-to-assume: "arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/${{ env.GITHUB_ACTIONS_ROLE_NAME }}"
           aws-region: ${{ env.AWS_REGION }}
@@ -1296,7 +1332,7 @@ jobs:
             (inputs.lifecycle == 'nightly' && inputs.skip_delete != true && steps.infra.outcome != 'skipped') ||
             (inputs.lifecycle == 'daytime-up' && (failure() || cancelled()) && steps.infra.outcome != 'skipped')
           )
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd  # v6.3.0
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5  # v6.3.1
         with:
           role-to-assume: "arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/${{ env.GITHUB_ACTIONS_ROLE_NAME }}"
           aws-region: ${{ env.AWS_REGION }}

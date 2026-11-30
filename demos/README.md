@@ -9,6 +9,7 @@ needs one only for its snapshot step.
 
 | Demo | Description |
 |------|-------------|
+| [AICR video series](videos/README.md) | One-minute walkthroughs with editable sources and local rebuild instructions |
 | [cuj1-training.md](cuj1-training.md) | CUJ1 (training) - EKS + GKE end-to-end, plus a config-driven GKE + signed-evidence variant |
 | [cuj1-slinky-slurm.md](cuj1-slinky-slurm.md) | CUJ1 - Slinky Slurm on EKS / GKE / Kind (recipe → bundle → validate → `srun`) |
 | [slinky-slurm-demo.html](slinky-slurm-demo.html) | CUJ1 Slinky Slurm — slide deck |
@@ -20,7 +21,7 @@ needs one only for its snapshot step.
 | [query.md](query.md) | Querying hydrated recipes with dot-path selectors |
 | [evidence.md](evidence.md) | Recipe evidence demo (validate emit + verify) |
 | [evidence-demo-slides.html](evidence-demo-slides.html) | Recipe evidence demo — slide deck |
-| [evidence-demo.sh](evidence-demo.sh) | Interactive split-leg evidence walkthrough (validate on VPN → publish off VPN → verify) |
+| [evidence-demo.sh](evidence-demo.sh) | Interactive split-leg evidence walkthrough (validate with cluster access → publish with Sigstore and registry access → verify) |
 | [provenance.md](provenance.md) | Binary & image SLSA provenance demo (verify, SBOM, Rekor, in-cluster enforcement) |
 | [provenance-demo-slides.html](provenance-demo-slides.html) | Build provenance — slide deck |
 | [provenance-demo.sh](provenance-demo.sh) | Interactive consumer-side verification walkthrough |

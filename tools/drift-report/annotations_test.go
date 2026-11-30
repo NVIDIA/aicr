@@ -27,24 +27,26 @@ import (
 // than silently rotting — the versionPinExemptions pattern in
 // pkg/recipe/version_pin_guard_test.go.
 var untrackedComponents = map[string]string{
-	"gke-nccl-tcpxo":            "manifest-only: in-tree manifests, no upstream chart",
-	"gke-gb200-rdma":            "manifest-only: in-tree manifests, no upstream chart",
-	"dranet":                    "manifest-only: in-tree manifests, no upstream chart",
-	"dra-node-labeler":          "manifest-only: in-tree manifests, no upstream chart",
-	"gcp-driver-installer":      "manifest-only: in-tree manifests, no upstream chart",
-	"nodewright-customizations": "manifest-only: in-tree customization manifests",
-	"rdma-modules":              "manifest-only: in-tree NodeWright CR, no upstream chart",
-	"sriov-ib-networks":         "manifest-only: in-tree SR-IOV objects, no upstream chart",
-	"slinky-drainer":            "manifest-only: vendored from NVSentinel; image moves with nvsentinel's pin",
-	"slinky-drainer-crds":       "manifest-only: vendored from NVSentinel; moves with nvsentinel's pin",
-	"gpu-operator-ocp-olm":      "OpenShift OLM variant: subscription manifests, no chart",
-	"gpu-operator-ocp":          "OpenShift manifest variant, no chart",
-	"network-operator-ocp-olm":  "OpenShift OLM variant: subscription manifests, no chart",
-	"network-operator-ocp":      "OpenShift manifest variant, no chart",
-	"nfd-ocp-olm":               "OpenShift OLM variant: subscription manifests, no chart",
-	"nfd-ocp":                   "OpenShift manifest variant, no chart",
-	"cert-manager-ocp-olm":      "OpenShift OLM variant: subscription manifests, no chart",
-	"cert-manager-ocp":          "OpenShift manifest variant, no chart",
+	"gke-nccl-tcpxo":             "manifest-only: in-tree manifests, no upstream chart",
+	"gke-gb200-rdma":             "manifest-only: in-tree manifests, no upstream chart",
+	"dranet":                     "manifest-only: in-tree manifests, no upstream chart",
+	"dra-node-labeler":           "manifest-only: in-tree manifests, no upstream chart",
+	"gcp-driver-installer":       "manifest-only: in-tree manifests, no upstream chart",
+	"nodewright-customizations":  "manifest-only: in-tree customization manifests",
+	"rdma-modules":               "manifest-only: in-tree NodeWright CR, no upstream chart",
+	"sriov-ib-networks":          "manifest-only: in-tree SR-IOV objects, no upstream chart",
+	"knative-serving":            "manifest-only: in-tree KnativeServing resource; Serving moves with knative-operator's pin",
+	"slinky-drainer":             "manifest-only: vendored from NVSentinel; image moves with nvsentinel's pin",
+	"slinky-drainer-crds":        "manifest-only: vendored from NVSentinel; moves with nvsentinel's pin",
+	"kubeflow-training-operator": "manifest-only: vendored from kubeflow/training-operator v1.9.4 (Kustomize upstream, no chart)",
+	"gpu-operator-ocp-olm":       "OpenShift OLM variant: subscription manifests, no chart",
+	"gpu-operator-ocp":           "OpenShift manifest variant, no chart",
+	"network-operator-ocp-olm":   "OpenShift OLM variant: subscription manifests, no chart",
+	"network-operator-ocp":       "OpenShift manifest variant, no chart",
+	"nfd-ocp-olm":                "OpenShift OLM variant: subscription manifests, no chart",
+	"nfd-ocp":                    "OpenShift manifest variant, no chart",
+	"cert-manager-ocp-olm":       "OpenShift OLM variant: subscription manifests, no chart",
+	"cert-manager-ocp":           "OpenShift manifest variant, no chart",
 }
 
 func testRepoRoot(t *testing.T) string {
@@ -115,8 +117,8 @@ func TestRegistryPinsAreRenovateTracked(t *testing.T) {
 		}
 	}
 
-	if tracked != 40 {
-		t.Errorf("tracked chart pins = %d, want 40; update this count and the spec deliberately", tracked)
+	if tracked != 41 {
+		t.Errorf("tracked chart pins = %d, want 41; update this count and the spec deliberately", tracked)
 	}
 
 	// report.go joins Renovate's lookups by DepName alone (lookups[p.DepName]),

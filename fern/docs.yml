@@ -16,7 +16,7 @@ instances:
   - url: aicr.docs.buildwithfern.com/aicr
     custom-domain: docs.nvidia.com/aicr
     multi-source: true
-title: NVIDIA AI Cluster Runtime
+title: AI Cluster Runtime
 global-theme: nvidia
 metadata:
   canonical-host: "docs.nvidia.com/aicr"
@@ -29,6 +29,10 @@ products:
       - display-name: "Latest"
         path: ../docs/index.yml
         slug: latest
+        availability: stable
+      - display-name: v1.3.0
+        path: versions/v1.3.0.yml
+        slug: v1.3.0
         availability: stable
 redirects:
   - source: "/aicr/index.html"

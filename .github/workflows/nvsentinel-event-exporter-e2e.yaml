@@ -50,8 +50,10 @@ on:
       - 'pkg/bundler/validations/nvsentinel_drain_scope.go'
       - 'tests/e2e/nvsentinel-event-exporter/**'
       - 'pkg/bundler/deployer/localformat/templates/**'
-      # run.sh sources tools/common and is invoked through a make target.
+      # run.sh sources tools/common and tests/e2e/lib/nvsentinel-mongodb.sh, and is
+      # invoked through a make target.
       - 'tools/common'
+      - 'tests/e2e/lib/nvsentinel-mongodb.sh'
       - 'Makefile'
       - '.github/workflows/nvsentinel-event-exporter-e2e.yaml'
       - '.github/actions/setup-build-tools/**'
@@ -73,10 +75,7 @@ concurrency:
 jobs:
   test:
     name: NVSentinel Event Exporter E2E
-    # mongod 8.0 before 8.0.35 exits at startup on the ubuntu-24.04 image's
-    # 7.0 kernel (https://jira.mongodb.org/browse/SERVER-131779). Return to
-    # ubuntu-24.04 once the Percona MongoDB pin is 8.0.35 or newer.
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     # The script's bounded waits sum to ~92 minutes worst case (node Ready 2,
     # mock 5, cert-manager 10, Percona datastore 15, nvsentinel rollout 15,
     # event pods 12, event delivery 12, filter settle 1, stop and restart 10,
@@ -97,7 +96,7 @@ jobs:
         uses: ./.github/actions/prep-kind-runner
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e  # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
           go-version: ${{ steps.versions.outputs.go }}
           cache: false

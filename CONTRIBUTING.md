@@ -1,4 +1,4 @@
-# Contributing to NVIDIA AI Cluster Runtime (AICR)
+# Contributing to AICR
 
 We welcome contributions from developers of all backgrounds and experience levels.
 
@@ -15,6 +15,13 @@ Before contributing:
 3. Review the [security policy](SECURITY.md) for security-related contributions
 4. Set up your development environment following [DEVELOPMENT.md](DEVELOPMENT.md)
 5. If using coding assistants, review [AGENTS.md](AGENTS.md) for project rules and workflows
+
+You don't need write access to `NVIDIA/aicr` or a GPU to contribute. Fork the
+repository, push branches to your fork, and open pull requests from it
+([DEVELOPMENT.md](DEVELOPMENT.md#quick-start) shows the setup). Building,
+testing, linting, and generating deployment artifacts need no GPU or cloud
+credentials, and [KWOK simulated clusters](kwok/README.md) test recipe
+deployments without GPU hardware.
 
 ## How to Contribute
 
@@ -44,6 +51,40 @@ Before contributing:
 
 - GPU providers and operators can contribute capacity for AICR's real-hardware validation runs
 - See [Contributing Validation Capacity](docs/integrator/validation-capacity.md) for requirements, access, and onboarding
+
+### Contributing an Integration
+
+An integration brings an environment you know (a cloud service, an
+accelerator, an OS, or a workload platform) into AICR's catalog. It moves
+through these steps:
+
+1. **Propose it.** Open a [feature request](https://github.com/NVIDIA/aicr/issues/new?template=feature_request.yml)
+   that names the recipe criteria (service, accelerator, OS, intent, platform),
+   the components the environment needs, and the hardware you can test on.
+2. **Author it.** Add overlays, mixins, and component values as described in
+   the [recipe development guide](docs/integrator/recipe-development.md). If
+   snapshots should detect the new hardware automatically, that can also need a
+   [collector](docs/contributor/collector.md), not only recipe data.
+   Environment-specific checks go through the
+   [validator extension](docs/integrator/validator-extension.md) path.
+3. **Pass the static checks.** `aicr recipe validate` checks catalog files
+   without a cluster, `make test` and `make qualify` run the repository gates,
+   and `make kwok-e2e RECIPE=<name>` deploys the recipe on simulated nodes.
+4. **Validate on real hardware.** Deploy the bundle and run
+   [`aicr validate`](docs/user/validation.md) on a cluster with the target
+   hardware.
+5. **Publish signed evidence.** Sign the validation result and submit it as
+   described in [Publishing Recipe Evidence](docs/contributor/evidence-publishing.md),
+   including your signer's allowlist entry.
+6. **Keep it current.** Re-run validation and publish fresh evidence when
+   pinned components move, and answer issues about your environment. The
+   [maturity policy](ROADMAP.md#maturity) defines when a coordinate counts as
+   Supported or Preview.
+
+[ADR-032](docs/design/032-portable-integrations.md) (Proposed) and epic
+[#3920](https://github.com/NVIDIA/aicr/issues/3920) track common contracts for
+catalogs, discovery, and validation, so platform teams and community
+contributors can maintain integrations for the environments they know.
 
 ### Contributing Code
 
@@ -178,11 +219,17 @@ Trust is established through evidence, not assertions. Every released artifact c
    - **Testing**: What testing was performed
    - **Risk Assessment**: Low / Medium / High, with rollout notes
    - **Checklist**: Verify all items
-3. Do not add a priority label (`P0`, `P1`, `P2`) to the PR. Priority is a field on the AICR Project board rather than a repository label, and the PR Label Guard workflow strips any `P<number>` label from a pull request. See [Issue Priority](#issue-priority).
+3. Track priority in the linked issue’s GitHub **Priority** field. The PR Label Guard workflow strips legacy `P<number>` labels from pull requests. See [Issue Priority](#issue-priority).
 
 ### Review Process
 
 1. **Automated Checks** run via GitHub Actions — the same gate `make qualify` runs locally. See [Full Qualification](DEVELOPMENT.md#7-full-qualification) and the [Make Targets Reference](DEVELOPMENT.md#make-targets-reference) in the development guide.
+
+   On a pull request from a fork, GitHub holds these workflows until someone
+   with write access to the repository approves them, and each new push needs another
+   approval. Maintainers get a reminder for pull requests that are waiting, so
+   you don't need to ask. Draft pull requests are left out of the reminder until
+   you mark them ready for review.
 
 2. **Maintainer Review** covers:
    - Correctness and functionality
@@ -222,7 +269,7 @@ Automated bots manage the lifecycle of issues and pull requests:
 
 | When | Action |
 |------|--------|
-| On open | `needs-triage` label added to issues |
+| On open or reopen | `needs-triage` label added to issues |
 | 14 days of PR inactivity | PR author receives a reminder comment (once per PR) |
 | 30 days of PR inactivity | PR marked `lifecycle/stale` |
 | 30 days after being marked stale | Stale PR auto-closed |
@@ -242,6 +289,9 @@ automated action on that PR is the day-30 stale mark.
 Each bot runs on a daily schedule, so an action lands on its next scheduled run
 rather than the moment a threshold is crossed — expect up to ~24 hours of lag.
 
+Stale automation leaves issues open through their active fix targets. The target
+clock starts when the issue is created. See [Issue Priority](#issue-priority).
+
 **To stay out of the stale process entirely:** Add the `lifecycle/frozen` label.
 Exempt items are never marked `lifecycle/stale` in the first place, not merely
 spared from closing. `good first issue` also exempts issues, and `do-not-merge`
@@ -249,36 +299,45 @@ exempts pull requests.
 
 #### Issue Priority
 
-Maintainers track priority as a `Priority` field on the AICR Project board, with
-the values `P0`, `P1`, and `P2`. It is a board field, not a repository label, so
-it does not show up in an issue's labels and setting it needs a project-scoped
-token. Contributors cannot set that field, and there is no `P0`/`P1`/`P2` label
-to apply instead: the PR Label Guard workflow removes any `P<number>` label that
-lands on a pull request.
+Maintainers and triagers with field edit access set the native GitHub **Priority**
+field in the issue sidebar. Only members of the `NVIDIA` GitHub organization and
+repository collaborators can see that field. Everyone else sees the tier as a
+public label, and everyone can browse the
+[repository’s shared issue views](https://github.com/NVIDIA/aicr/issues/views).
 
-Two of the issue templates also ask for a Priority, and that one is yours to set.
-The feature request scale runs from `Nice to have` up to `Critical`, and the
-documentation request scale from `Low` up to `Critical`. The dropdown records how
-important the change is to you, and triage reads it with the rest of the issue
-body. It is not the board field: the values differ, and the `P0` to `P2` below is
-set by maintainers.
+| GitHub Priority | Public label | Applies to | Target from issue creation |
+|-----------------|--------------|------------|----------------------------|
+| `Urgent` or `High` | `priority/P0` | Major functionality is broken, with significant impact and no workaround | Fix within 1 month |
+| `Medium` | `priority/P1` | Functionality falls short of expected behavior, with limited impact and a workaround | Fix within 6 months |
+| `Low` | `priority/P2` | Minor impact on users, tenants, or performance | No fix commitment |
+| Blank | None | Awaiting a priority decision | Review within 7 days |
 
-What the values mean when maintainers triage:
+Issue Triage keeps the public label in sync with the field. Clearing the native
+field removes the public label. To
+resync an existing issue, maintainers can run Issue Triage with its issue number.
 
-| Value | Applies to |
-|-------|------------|
-| `P0` | Active incidents only: data loss, a broken CI gate, or a security breach |
-| `P1` | Confirmed regressions, security issues, and anything blocking a contributor or an imminent release |
-| `P2` | The default for everything else |
+The feature and documentation request templates ask how important the change is
+to the reporter. The feature request scale runs from `Nice to have` up to
+`Critical`, and the documentation request scale from `Low` up to `Critical`.
+Describe the impact and any available workaround in the issue body or a comment.
+Triage reviews the discussion before changing an assigned priority.
 
-When the choice is between `P0` and `P1`, triage uses `P1`.
+#### Issue Queues
 
-To argue for a different priority, say what the impact is: that it is a confirmed
-regression, that it carries security impact, or that it is blocking your work. On
-a new issue that goes in the template's Priority dropdown and in the body; on an
-issue that already exists, comment on it. Triage reads the full comment thread
-before changing a priority that is already set, so the case belongs there rather
-than in a label or a pull request.
+Use [Ready](https://github.com/NVIDIA/aicr/issues?q=is%3Aissue+is%3Aopen+label%3Aready+no%3Aassignee+-label%3Ablocked+-label%3Aneeds-info+-label%3Aneeds-triage)
+to find unassigned issues approved for work.
+[Triage](https://github.com/NVIDIA/aicr/issues?q=is%3Aissue+is%3Aopen+label%3Aneeds-triage)
+tracks issues awaiting a triage decision.
+[Blocked](https://github.com/NVIDIA/aicr/issues?q=is%3Aissue+is%3Aopen+label%3Ablocked)
+and [Waiting](https://github.com/NVIDIA/aicr/issues?q=is%3Aissue+is%3Aopen+label%3Aneeds-info)
+show issues awaiting a dependency or more information.
+Use [Bugs](https://github.com/NVIDIA/aicr/issues?q=is%3Aissue+is%3Aopen+type%3ABug)
+and [Epics](https://github.com/NVIDIA/aicr/issues?q=is%3Aissue+is%3Aopen+type%3AEpic)
+to browse open work by issue type.
+
+Triagers clear `needs-triage` after recording a disposition. Reopening an issue
+returns it to triage for a fresh workflow-state decision and preserves its
+Priority.
 
 ### Claiming an Issue
 
@@ -298,9 +357,9 @@ pending ([#3014](https://github.com/NVIDIA/aicr/issues/3014)):
 - **Pull requests:** at most 3 open, drafts included. A fourth may be closed;
   open it again when a slot frees up.
 - **Expiry:** an issue may be unassigned after 7 days without activity from you
-  (3 for [`P0`/`P1`](#issue-priority)). Activity is a comment on the issue until
-  you open the pull request, then a push to it; time a ready, green,
-  conflict-free pull request waits on a reviewer does not count. The pull
+  (3 days for [`Urgent`, `High`, or `Medium`](#issue-priority)). Activity is a
+  comment on the issue until you open the pull request, then a push to it. Time
+  a ready, green, conflict-free pull request waits on a reviewer does not count. The pull
   request stays open and counts toward your cap, but does not merge until you
   reclaim the issue.
 
@@ -426,7 +485,7 @@ By making a contribution to this project, I certify that:
 
 **Recommended starting points:**
 
-1. Start with issues labeled `good first issue`
+1. Start with the [Ready queue](#issue-queues)
 2. Read existing code in the package you're modifying before writing
 3. Run `make tools-check` to verify your environment; run `make tools-update` if any tool is behind
 4. Study the [Design Principles](#design-principles) section
