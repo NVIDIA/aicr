@@ -6984,3 +6984,53 @@ func TestEmittedRecipeKeepsProfileGatedRefs(t *testing.T) {
 		t.Error("without gated references the recipe should pass through unchanged")
 	}
 }
+
+// TestMakeRecipeReloadsWithProfileGatedComponents fails when the recipe.yaml
+// a bundle writes for a profile that gates components off cannot be loaded
+// and bundled again, for a single bundle and for a split set.
+func TestMakeRecipeReloadsWithProfileGatedComponents(t *testing.T) {
+	for _, split := range []bool{false, true} {
+		t.Run(fmt.Sprintf("split=%v", split), func(t *testing.T) {
+			ctx := t.Context()
+			rr, err := recipe.NewBuilder().BuildFromCriteriaWithProfile(ctx, &recipe.Criteria{
+				Service: recipe.CriteriaServiceMistral, Accelerator: recipe.CriteriaAcceleratorGB300,
+				OS: recipe.CriteriaOSUbuntu, Intent: recipe.CriteriaIntentTraining,
+			}, "gpuStack=mistral-managed")
+			if err != nil {
+				t.Fatalf("resolve Mistral recipe: %v", err)
+			}
+			bundle := func(in *recipe.RecipeResult) string {
+				t.Helper()
+				b, newErr := New(WithConfig(config.NewConfig(config.WithSplit(split))))
+				if newErr != nil {
+					t.Fatalf("New: %v", newErr)
+				}
+				dir := filepath.Join(t.TempDir(), "bundle")
+				if _, makeErr := b.Make(ctx, in, dir); makeErr != nil {
+					t.Fatalf("Make: %v", makeErr)
+				}
+				return dir
+			}
+			first := bundle(rr)
+			loaded, err := recipe.LoadFromFileWithProvider(ctx, filepath.Join(first, RecipeFileName), "", "test", nil)
+			if err != nil {
+				t.Fatalf("reload %s: %v", RecipeFileName, err)
+			}
+			ref := loaded.GetComponentRef("gpu-operator")
+			if ref == nil || ref.IsEnabled() {
+				t.Fatalf("reloaded gpu-operator = %+v, want it present and gated off", ref)
+			}
+			second := bundle(loaded)
+			for _, dir := range []string{first, second} {
+				matches, globErr := filepath.Glob(filepath.Join(dir, "*", "*gpu-operator*"))
+				if globErr != nil {
+					t.Fatal(globErr)
+				}
+				top, _ := filepath.Glob(filepath.Join(dir, "*gpu-operator*"))
+				if len(matches)+len(top) != 0 {
+					t.Errorf("%s deploys gpu-operator: %v %v", dir, matches, top)
+				}
+			}
+		})
+	}
+}

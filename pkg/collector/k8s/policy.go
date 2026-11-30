@@ -74,6 +74,9 @@ func (k *Collector) collectClusterPolicies(
 
 	// Discover all API resources
 	apiResourceLists, err := discoveryClient.ServerPreferredResources()
+	// A failed discovery can hide the nvidia.com group, so "no NVIDIA
+	// ClusterPolicy API" is then unknown, not none.
+	discoveryIncomplete := err != nil
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, errors.Wrap(errors.ErrCodeTimeout, "policy discovery cancelled", ctxErr)
@@ -86,7 +89,9 @@ func (k *Collector) collectClusterPolicies(
 		slog.Debug("error discovering API resources (continuing with partial results)", slog.String("error", err.Error()))
 		if len(apiResourceLists) == 0 {
 			slog.Warn("no API resources discovered", slog.String("error", err.Error()))
-			return make(map[string]measurement.Reading), nil
+			return map[string]measurement.Reading{
+				PolicyKeyInstalledBy: measurement.Str(InstalledByUnknown),
+			}, nil
 		}
 	}
 
@@ -177,7 +182,14 @@ func (k *Collector) collectClusterPolicies(
 	for _, m := range results {
 		maps.Copy(policyData, m)
 	}
-	policyData[PolicyKeyInstalledBy] = measurement.Str(mergeInstallers(installers))
+	installer := mergeInstallers(installers)
+	nvidiaDiscovered := slices.ContainsFunc(gvrs, func(gvr schema.GroupVersionResource) bool {
+		return gvr.Group == nvidiaClusterPolicyGroup
+	})
+	if discoveryIncomplete && !nvidiaDiscovered {
+		installer = InstalledByUnknown
+	}
+	policyData[PolicyKeyInstalledBy] = measurement.Str(installer)
 
 	slog.Debug("collected cluster policies", slog.Int("count", len(policyData)))
 	return policyData, nil

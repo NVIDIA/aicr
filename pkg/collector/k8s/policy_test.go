@@ -272,7 +272,39 @@ func TestPolicyCollector_DiscoveryFailureWithoutResourcesIsIgnored(t *testing.T)
 	if err != nil {
 		t.Fatalf("collectClusterPolicies() error = %v", err)
 	}
-	assert.Empty(t, data)
+	assert.Len(t, data, 1)
+	assert.Equal(t, InstalledByUnknown, data[PolicyKeyInstalledBy].Any())
+}
+
+// TestPolicyCollector_InstalledByAfterPartialDiscovery fails when a failed
+// discovery that returned no nvidia.com group reads as "no ClusterPolicy".
+func TestPolicyCollector_InstalledByAfterPartialDiscovery(t *testing.T) {
+	tests := []struct {
+		name      string
+		resources []*metav1.APIResourceList
+		want      string
+	}{
+		{name: "NVIDIA group missing from the partial result",
+			resources: []*metav1.APIResourceList{clusterPolicyResourceList("example.test/v1")}, want: InstalledByUnknown},
+		{name: "NVIDIA group present in the partial result",
+			resources: []*metav1.APIResourceList{clusterPolicyResourceList("nvidia.com/v1")}, want: InstalledByNone},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			policyDiscovery := &preferredResourceDiscovery{
+				FakeDiscovery: &fakediscovery.FakeDiscovery{},
+				resources:     tt.resources,
+				err:           stderrors.New("group discovery failed"),
+			}
+			data, err := policyTestCollector().collectClusterPolicies(context.Background(), policyDiscovery)
+			if err != nil {
+				t.Fatalf("collectClusterPolicies() error = %v", err)
+			}
+			if got := data[PolicyKeyInstalledBy].Any(); got != tt.want {
+				t.Errorf("%s = %v, want %s", PolicyKeyInstalledBy, got, tt.want)
+			}
+		})
+	}
 }
 
 func TestPolicyCollector_MalformedDiscoveryAndPolicyAreSkipped(t *testing.T) {

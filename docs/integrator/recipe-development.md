@@ -542,7 +542,7 @@ land later; none is implied by Preview alone.
 | `nvke / vera-rubin-nvl72 / ubuntu / training / kubeflow` | [NVKE Vera Rubin NVL72 Setup](nvke-vera-rubin-nvl72-setup.md) | [validation dashboard](https://validation.aicr.run/#/nvke/vera-rubin-nvl72-ubuntu/training-kubeflow) (historical: the recipe has changed since publication) |
 | `nvke / vera-rubin-nvl72 / ubuntu / inference` | [NVKE Vera Rubin NVL72 Setup](nvke-vera-rubin-nvl72-setup.md) | pending: the Dynamo leaf's run covers its components; CNCF conformance evidence in [#3695](https://github.com/NVIDIA/aicr/pull/3695); no external LoadBalancer, so the gateway is reachable only in-cluster or through its NodePort |
 | `nvke / vera-rubin-nvl72 / ubuntu / inference / dynamo` | [NVKE Vera Rubin NVL72 Setup](nvke-vera-rubin-nvl72-setup.md) | [validation dashboard](https://validation.aicr.run/#/nvke/vera-rubin-nvl72-ubuntu/inference-dynamo) (historical: the recipe has changed since publication) |
-| `mistral / gb300 / ubuntu / training` | [Mistral GB300 Setup](mistral-gb300-setup.md) | pending: snapshot detection and both `gpuStack` values resolved on a Mistral GB300 cluster; no signed evidence yet |
+| `mistral / gb300 / ubuntu / training` | [Mistral GB300 Setup](mistral-gb300-setup.md) | pending: on a Mistral GB300 cluster created with the provider's GPU Operator, snapshot detection and `gpuStack=mistral-managed` resolved and `operator-managed` failed closed; no `operator-managed` install and no signed evidence yet |
 | `nvke / gb300 / ubuntu / training` | [NVKE GB300 Setup](nvke-gb300-setup.md) | pending: MNNVL measured across two trays with this pairing's runtime; no east-west NIC path |
 | `nvke / gb300 / ubuntu / training / kubeflow` | [NVKE GB300 Setup](nvke-gb300-setup.md) | pending: adds Kubeflow Trainer to the training leaf; no evidence collected yet |
 | `nvke / gb300 / ubuntu / inference` | [NVKE GB300 Setup](nvke-gb300-setup.md) | pending: the Dynamo leaf's run covers its components; no external LoadBalancer, so the gateway is in-cluster only |
@@ -912,6 +912,14 @@ proof of the provider stack's health. See
 [CoreWeave H100 Setup](cks-h100-setup.md) and
 [CoreWeave RTX PRO 6000 Setup](cks-rtx-pro-6000-setup.md).
 
+**Mistral** declares `gpuStack` over who installs the GPU Operator, through the
+root `install` key: `mistral-managed` (default, `advertiser: external`) gates
+`gpu-operator` off, and `operator-managed` installs it. The values are told
+apart by `K8s.policy.installedBy`, the installer of the NVIDIA `ClusterPolicy`:
+`mistral-managed` requires `foreign` beside a loaded driver and an enabled
+device plugin, and `operator-managed` requires `none || aicr`. An `unknown`
+reading fails both. See [Mistral GB300 Setup](mistral-gb300-setup.md).
+
 For other services, introduce selectable driver-ownership modes only once
 a signal distinguishing those modes exists, and give both values symmetric
 constraints over it. Do not substitute a signal
@@ -941,7 +949,9 @@ Profile declarations are intentionally narrow:
 - A value permits only `constraints` and
   `componentRefs{name,optional,overrides}` in the core mechanism. `valuesFile`,
   component identity/deployment fields, literal dotted keys, nested empty
-  maps, and root `overrides.enabled` are rejected.
+  maps, and root `overrides.enabled` are rejected. Root `overrides.install`
+  is accepted as a bool on a non-optional reference; `install: false` on
+  `gpu-operator` or `gpu-operator-ocp` requires `advertiser: external`.
 - Override leaves must be JSON/YAML scalar values. Finite numbers and YAML
   timestamps are supported; non-finite `.nan`/`.inf` values are rejected
   because every resolved recipe must remain JSON-serializable. Integers must
@@ -997,9 +1007,14 @@ lock on owned paths is enforced per surface:
   closed at Helm render time, even when the value is identical.
 - **Component presence** (the synthetic `enabled` owned path): removal of
   an owned component fails closed, and profile fragments cannot assign
-  `enabled` — so reselecting a profile changes owned **value** paths
-  only, never which components are present. Presence changes are
-  catalog/composition changes.
+  `enabled` — so reselecting a profile never adds a component. Presence
+  changes are catalog/composition changes.
+- **Install gate** (the root `install` owned path): a value may set
+  `install: false` to keep a composed component out of the deployment.
+  The reference stays in the recipe and in the bundle's emitted
+  `recipe.yaml` with `install: false`; a bundle that ships it, or a
+  bundle-time `install` override that differs from the selected value,
+  fails closed.
 - **Optional references**: a `componentRefs` entry with `optional: true`
   owns its override paths but not presence. The bundle may omit the
   component (`--set <component>:enabled=false` or a `bundlers=` list);

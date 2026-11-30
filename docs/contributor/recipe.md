@@ -304,7 +304,10 @@ so an unknown field cannot silently disappear.
 The core `ProfileValue` contract is closed to `advertiser`, `constraints`,
 `readinessConstraints`, and `componentRefs{name,optional,overrides}`. It rejects `valuesFile`, component
 identity/deployment fields, root `overrides.enabled`, literal dotted keys,
-and nested empty maps. The `advertiser` field accepts exactly one non-empty
+and nested empty maps. Root `overrides.install` is accepted as a bool on a
+non-optional reference (ADR-015's install-gate amendment): `false` keeps the
+component in the recipe but out of the deployment, and on `gpu-operator` or
+`gpu-operator-ocp` it requires `advertiser: external`. The `advertiser` field accepts exactly one non-empty
 value, `external` (validated against `pkg/allocpolicy`, the canonical
 append-only #1327 descriptor). A profile that owns advertisement — a
 declared `advertiser: external`, or explicit ownership of a non-synthetic

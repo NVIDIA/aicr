@@ -2589,7 +2589,7 @@ gb300-generic-ubuntu-training:
   002-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   002-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   002-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  002-nodewright-customizations/templates/tuning-gb300.yaml: d05bcb919e53d890c92c1bfa31b7721bb4374c7bf4da2a200fe9babaebefc31a
+  002-nodewright-customizations/templates/tuning-gb300.yaml: d02435ef56842f86b770ffa15ca27fe12f7c3dd22efdc23781376c4c9685371b
   002-nodewright-customizations/values.yaml: e394db9af9f703dac18a0339d6450f3016624601ba072b19abe20d04123778c2
   003-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -2649,7 +2649,7 @@ gb300-generic-ubuntu-training:
   README.md: 931cb058fd6a311b44793b182633fe1b9073aaaf87ccd12c2864b21213e5a278
   UPGRADING.md: 28241bd6177ca8d0ca5f3a7d8a17440e57628dcd5bc786933ed0d8e34c2d143e
   bundle-info.yaml: 265cda3444ca8abf766f8316ae14b2089167ced2b99518e84387b95ae32fc408
-  checksums.txt: ede1db8daaa786185942a866212511113624704993861daebdb0ecfca6fd2b5c
+  checksums.txt: 76cb9acbaa245ec92edd85aadf915307d57572d2ef0d844459c7bd7a208b8449
   deploy.sh: 21371477dae04e3a4c8bf7af21f03f87d582825bfeee5244c8d88b37f1cc3999
   recipe.yaml: e5ee6b57849e3d58d8bd5f42b9ad86a08ebc1c1be3b8d77fa16d6c5510a09f36
 gb300-gke-cos-inference-dynamo:
@@ -2842,7 +2842,7 @@ gb300-mistral-ubuntu-training:
   003-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   003-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  003-nodewright-customizations/templates/tuning-gb300.yaml: d05bcb919e53d890c92c1bfa31b7721bb4374c7bf4da2a200fe9babaebefc31a
+  003-nodewright-customizations/templates/tuning-gb300.yaml: d02435ef56842f86b770ffa15ca27fe12f7c3dd22efdc23781376c4c9685371b
   003-nodewright-customizations/values.yaml: e394db9af9f703dac18a0339d6450f3016624601ba072b19abe20d04123778c2
   004-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-nvidia-dra-driver-gpu/install.sh: de3850a471fce9565ff715d9dee990b48ec22c474a7065e499234c090d0cb167
@@ -2877,7 +2877,7 @@ gb300-mistral-ubuntu-training:
   README.md: 7bc792014820cd0f0b6064b70898c502fca1da0d461addcde77b5522ef4c665d
   UPGRADING.md: 8f1f16a4b78fdb7238cbaca1649c66acea75b37a213e4bf32b86c4fc91d62cbf
   bundle-info.yaml: 2e9e5638509f504b57ffb30bd3a05f338e110c855d93d6f0e7992cd47bbf82bf
-  checksums.txt: a429bbba1a8ccf91f53b3f1ad555b47c063ebf7c67e67124e312000a35fc8ab6
+  checksums.txt: 2528741fa3707efd551802144fd32d09e3f19e9e9374e1873271ff81b06a7087
   deploy.sh: 0c1785c480e74c22602017c1ee632ef6883fc62a47217aa8621456c5a77e259c
   recipe.yaml: bbb55537b7f5e8450c0866fdfa64da8ec065fa90e67759660591633bed8e2605
 gb300-nvke-ubuntu-inference-dynamo:

@@ -43,17 +43,40 @@ and the snapshot's `K8s.policy.installedBy` reading reports:
 A cluster where AICR installed the GPU Operator before this label existed
 reads `foreign` until it is bundled and installed again with this recipe.
 
+## Cluster prerequisites
+
+- Kubernetes 1.35.0 or newer.
+- A Mistral cluster created with the Network Operator option (assumed in
+  both `gpuStack` values).
+- For `mistral-managed`, the default: created with the GPU Operator option
+  as well. For `operator-managed`: created without it.
+- GB300 nodes on Ubuntu, in a node pool of their own.
+
 ## Generate and inspect
 
 Mistral nodes are provisioned by Metal3. A snapshot resolves
 `service=mistral` when its nodes also carry a non-empty
 `mistralcompute.ai/node-pool` label; without one it reports `metal3`.
 
+Earlier AICR releases resolved these clusters as `service: metal3`. A
+`--data` overlay keyed on `service: metal3` for a Mistral cluster no longer
+matches a snapshot of it: rekey that overlay to `service: mistral`.
+
 ```bash
+GPU_POOL="gpu-pool1"  # replace with the name of the GB300 node pool
 aicr snapshot --node-selector nvidia.com/gpu.present=true --output snapshot.yaml
 aicr recipe --snapshot snapshot.yaml --intent training --output recipe.yaml
-aicr bundle --recipe recipe.yaml --deployer argocd --output ./bundle
+aicr bundle --recipe recipe.yaml --deployer argocd \
+  --accelerated-node-selector "mistralcompute.ai/node-pool=${GPU_POOL}" \
+  --output ./bundle
 ```
+
+`--accelerated-node-selector` is required. Without it the GB300 node tuning
+selects every node and tolerates every taint, and its bootloader profile
+reboots the nodes it tunes, so any non-GB300 node in the cluster would be
+retuned and rebooted. Select the GB300 pool by its
+`mistralcompute.ai/node-pool` label, which exists under both `gpuStack`
+values; `nvidia.com/gpu.present` is set only once a GPU Operator runs.
 
 For a cluster created without Mistral's GPU Operator, select the opt-in value
 and target a node by name, since `nvidia.com/gpu.present` is set only once a

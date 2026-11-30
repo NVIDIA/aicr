@@ -524,18 +524,22 @@ profile's owned paths are locked. The lock is enforced per surface:
   directory. An existing install that sets these values at install time
   fails after upgrading; see the
   [upgrade note](component-catalog.md#gpu-operator-and-nvidia-dra-driver-gpu-argocd-helm-rejects-install-time-driver-ownership-values).
-- **Component presence (the synthetic `enabled` owned path)**: not
-  changeable by selecting a different profile value — profile fragments
-  cannot assign `enabled`, so no `--profile` choice adds or removes a
+- **Component presence (the synthetic `enabled` owned path)**: profile
+  fragments cannot assign `enabled`, so no `--profile` choice adds a
   component. The lock rejects removing (or bundle-subsetting away) an
   owned component; changing which components are present is a
   catalog/composition change. A component the profile references as
   `optional` has no presence lock: it may be removed, and its owned
   value paths are enforced only when it ships.
+- **Install gate (the root `install` owned path)**: a profile value may
+  set `install: false` on a composed component, as Mistral's
+  `mistral-managed` does for the GPU Operator. The component stays in
+  the recipe, and in the bundle's `recipe.yaml`, but is not deployed. A
+  bundle-time `<component>:install=…` that differs from the selected
+  value is rejected in both directions.
 
-Change owned **value** paths by regenerating with
-`aicr recipe --profile name=value` instead; component presence is not
-affected by reselection.
+Change owned **value** paths, including an `install` gate, by
+regenerating with `aicr recipe --profile name=value` instead.
 
 `--set` is scalar-only. For list or object values use `--set-json` (inline JSON)
 or `--set-file` (value read from a file); both deep-merge objects and replace

@@ -702,6 +702,22 @@ func TestPlatformWorkerScheduling(t *testing.T) {
 			t.Errorf("NVKE tolerations = %v, want tolerate-all", tols)
 		}
 	})
+	t.Run("Mistral pins to shared gpu.product and tolerates taints", func(t *testing.T) {
+		nodes := []corev1.Node{
+			{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{gpuProductLabel: "NVIDIA-GB300"}}},
+			{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{gpuProductLabel: "NVIDIA-GB300"}}},
+		}
+		ns, tols, err := platformWorkerScheduling(recipe.CriteriaServiceMistral, "", nodes)
+		if err != nil {
+			t.Fatalf("platformWorkerScheduling() error = %v", err)
+		}
+		if ns[gpuProductLabel] != "NVIDIA-GB300" {
+			t.Errorf("Mistral nodeSelector = %v, want %s=NVIDIA-GB300", ns, gpuProductLabel)
+		}
+		if len(tols) != 1 || tols[0].Operator != corev1.TolerationOpExists {
+			t.Errorf("Mistral tolerations = %v, want tolerate-all", tols)
+		}
+	})
 	t.Run("unknown service returns nil", func(t *testing.T) {
 		ns, tols, err := platformWorkerScheduling("unknown", "", nil)
 		if err != nil {

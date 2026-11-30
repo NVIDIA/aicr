@@ -280,9 +280,10 @@ Restore the budget before the cluster starts taking work.
 `nvidia-setup-kernel` installs the pinned 64k kernel, so profile and host agree
 by construction.
 
-On `--service generic` there is no `nvidia-setup` to pin one: it dispatches on
-`<service>-<accelerator>` and ships no `generic-*` config, so a bare-metal GB300
-node takes its kernel from the host image. A **64k-granule host kernel is the
+On `--service generic` and `--service mistral` there is no `nvidia-setup` to pin
+one: it dispatches on `<service>-<accelerator>` and ships no `generic-*` or
+`mistral-*` config, so a bare-metal GB300 node takes its kernel from the host
+image. A **64k-granule host kernel is the
 recommended image** there.
 
 A 4k-granule kernel is not fatal. Linux rejects the invalid `hugepagesz=512M`
