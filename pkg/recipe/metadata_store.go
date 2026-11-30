@@ -1842,6 +1842,27 @@ func applyRegistryDefaults(provider DataProvider, refs []ComponentRef) error {
 	return hydrateHealthCheckAsserts(provider, registry, refs)
 }
 
+// CheckFixedNamespaces applies checkFixedNamespace to refs against the
+// provider's registry. Callers that set a namespace after registry defaulting,
+// such as --inherit-from, run it on the final refs. A nil provider uses the
+// embedded registry.
+func CheckFixedNamespaces(provider DataProvider, refs []ComponentRef) error {
+	registry, err := GetComponentRegistryFor(provider)
+	if err != nil {
+		return aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInternal, "failed to get component registry for namespace check")
+	}
+	for i := range refs {
+		config := registry.Get(refs[i].Name)
+		if config == nil {
+			continue
+		}
+		if err := checkFixedNamespace(&refs[i], config); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // checkFixedNamespace rejects a Helm ref whose namespace differs from a
 // registry namespace marked helm.namespaceFixed. It runs after defaults, so an
 // unset namespace has already taken the default and passes.

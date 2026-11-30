@@ -1013,6 +1013,12 @@ func (c *Client) inheritIdentity(
 			return namesErr
 		}
 	}
+	// An inherited namespace lands after registry defaulting checked it, so a
+	// prior artifact could otherwise move a component out of a namespace its
+	// chart hard-codes.
+	if nsErr := recipe.CheckFixedNamespaces(dp, resolved.ComponentRefs); nsErr != nil {
+		return nsErr
+	}
 	// The inherited fields land after the resolved recipe was last validated,
 	// and a prior artifact can carry a combination the current registry's
 	// shape rejects, so check again before anything is emitted or bundled.

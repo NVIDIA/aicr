@@ -173,3 +173,32 @@ func TestCheckFixedNamespace(t *testing.T) {
 		})
 	}
 }
+
+// TestCheckFixedNamespaces checks already-defaulted refs against the embedded
+// registry, the way a caller that sets a namespace after defaulting uses it.
+func TestCheckFixedNamespaces(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		refs    []ComponentRef
+		wantErr bool
+	}{
+		{"lws in lws-system", []ComponentRef{{Name: "lws", Type: ComponentTypeHelm, Namespace: lwsNamespace}}, false},
+		{"lws elsewhere", []ComponentRef{{Name: "lws", Type: ComponentTypeHelm, Namespace: "tenant-a"}}, true},
+		{"unregistered component", []ComponentRef{{Name: "not-in-registry", Type: ComponentTypeHelm, Namespace: "x"}}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := CheckFixedNamespaces(nil, tt.refs)
+			if tt.wantErr {
+				errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+				return
+			}
+			if err != nil {
+				t.Errorf("unexpected error: %v", err)
+			}
+		})
+	}
+}
