@@ -75,6 +75,54 @@ Each `ItemEntry` mirrors a Subtype's scalar contract: `data` holds `Reading`
 scalars; `context` holds string-typed descriptive fields. `ItemEntry` does
 NOT support nested `items` — the scalar Reading model is preserved.
 
+## K8s node Topology Manager keys
+
+`K8s.node` describes the node the snapshot agent runs on. Four of its keys
+record the kubelet Topology Manager policy and scope, which decide whether the
+kubelet aligns a pod's GPUs and NICs on one NUMA node. They come from the
+node's `NodeResourceTopology` (`topology.node.k8s.io/v1alpha2`), which the NFD
+topology-updater publishes from the running kubelet's configuration, command
+line flags included. AICR reads that one object and nothing else.
+
+```yaml
+- subtype: node
+  data:
+    topology-manager-policy: single-numa-node
+    topology-manager-scope: container
+    topology-manager-source: noderesourcetopology
+```
+
+When nothing answers, the policy and scope are absent and the snapshot says
+why:
+
+```yaml
+- subtype: node
+  data:
+    topology-manager-source: unavailable
+    topology-manager-unavailable: api-not-installed
+```
+
+The fields are:
+
+- `topology-manager-policy`: the kubelet's `topologyManagerPolicy` (`none`,
+  `best-effort`, `restricted` or `single-numa-node`). Absent when unknown.
+- `topology-manager-scope`: the kubelet's `topologyManagerScope` (`container`
+  or `pod`). Absent when unknown.
+- `topology-manager-source`: `noderesourcetopology` when the values came from
+  the node's NodeResourceTopology, otherwise `unavailable`.
+- `topology-manager-unavailable`: why, when the source is `unavailable`.
+  `api-not-installed` means the cluster does not serve NodeResourceTopology
+  v1alpha2, usually because the NFD topology-updater is not deployed.
+  `not-found` means no NodeResourceTopology exists for this node.
+  `attributes-missing` means the object carries neither value. `forbidden`
+  means the agent may not read it, and `error` covers any other API failure,
+  which the agent logs.
+
+The policy and scope are absent rather than set to a placeholder, so a
+constraint such as `K8s.node.topology-manager-policy: "!= single-numa-node"`
+evaluates as NotFound on a snapshot without the value instead of passing. Read
+`topology-manager-source` to tell a missing value from a recorded one.
+
 ## K8s slinky-slurm shape
 
 When a `K8s` measurement is emitted, it includes a `slinky-slurm` subtype that

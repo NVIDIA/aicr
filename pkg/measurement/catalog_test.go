@@ -37,6 +37,10 @@ func TestValidatePath(t *testing.T) {
 		// --- accepted ---
 		{name: "closed scalar key", path: "K8s.server.version"},
 		{name: "closed scalar key on node", path: "K8s.node.kubelet-version"},
+		{name: "topology manager policy on node", path: "K8s.node.topology-manager-policy"},
+		{name: "topology manager scope on node", path: "K8s.node.topology-manager-scope"},
+		{name: "topology manager source on node", path: "K8s.node.topology-manager-source"},
+		{name: "topology manager unavailable reason on node", path: "K8s.node.topology-manager-unavailable"},
 		{name: "closed scalar key on aks pools", path: "K8s.aks-gpu-pools.gpu-driver"},
 		{name: "closed scalar key on gke pools", path: "K8s.gke-gpu-pools.gpu-driver-installation"},
 		{name: "closed scalar key on gpu hardware", path: "GPU.hardware.driver-loaded"},

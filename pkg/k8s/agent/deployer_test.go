@@ -180,10 +180,10 @@ func TestDeployer_EnsureRBAC(t *testing.T) {
 
 		// Default: nodes, pods, clusterpolicies, read-only Slinky CRs,
 		// official MariaDB CRs, read-only apps/daemonsets (OKE legacy
-		// device-plugin conflict evidence), StorageClasses, and Percona
-		// PerconaServerMongoDB CRs.
-		if len(cr.Rules) != 8 {
-			t.Errorf("expected 8 rules, got %d", len(cr.Rules))
+		// device-plugin conflict evidence), StorageClasses, Percona
+		// PerconaServerMongoDB CRs, and NodeResourceTopologies.
+		if len(cr.Rules) != 9 {
+			t.Errorf("expected 9 rules, got %d", len(cr.Rules))
 		}
 		ruleTests := []struct {
 			name      string
@@ -226,6 +226,12 @@ func TestDeployer_EnsureRBAC(t *testing.T) {
 				apiGroups: []string{"apps"},
 				resources: []string{"daemonsets"},
 				verbs:     []string{verbGet, verbList},
+			},
+			{
+				name:      "NodeResourceTopologies",
+				apiGroups: []string{nodeResourceTopologyAPIGroup},
+				resources: []string{nodeResourceTopologyResource},
+				verbs:     []string{verbGet},
 			},
 		}
 		for _, tt := range ruleTests {
