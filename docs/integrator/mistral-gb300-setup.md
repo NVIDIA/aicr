@@ -63,20 +63,19 @@ Earlier AICR releases resolved these clusters as `service: metal3`. A
 matches a snapshot of it: rekey that overlay to `service: mistral`.
 
 ```bash
-GPU_POOL="gpu-pool1"  # replace with the name of the GB300 node pool
 aicr snapshot --node-selector nvidia.com/gpu.present=true --output snapshot.yaml
 aicr recipe --snapshot snapshot.yaml --intent training --output recipe.yaml
 aicr bundle --recipe recipe.yaml --deployer argocd \
-  --accelerated-node-selector "mistralcompute.ai/node-pool=${GPU_POOL}" \
+  --accelerated-node-selector nvidia.com/gpu.present=true \
   --output ./bundle
 ```
 
 `--accelerated-node-selector` is required. Without it the GB300 node tuning
 selects every node and tolerates every taint, and its bootloader profile
 reboots the nodes it tunes, so any non-GB300 node in the cluster would be
-retuned and rebooted. Select the GB300 pool by its
-`mistralcompute.ai/node-pool` label, which exists under both `gpuStack`
-values; `nvidia.com/gpu.present` is set only once a GPU Operator runs.
+retuned and rebooted. The GPU Operator sets `nvidia.com/gpu.present=true` on
+GPU nodes under both `gpuStack` values; under `operator-managed` the tuning
+therefore starts once the recipe's GPU Operator has labeled them.
 
 For a cluster created without Mistral's GPU Operator, select the opt-in value
 and target a node by name, since `nvidia.com/gpu.present` is set only once a
