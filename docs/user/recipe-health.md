@@ -135,8 +135,8 @@ Today every committed pointer is `community`, published from a contributor fork 
 | gb200-nvke-ubuntu-training-kubeflow | nvke | gb200 | ubuntu | training | kubeflow | pass | R:0 D:5 P:2 C:6 | pending | community |
 | gb300-nvke-ubuntu-inference-dynamo | nvke | gb300 | ubuntu | inference | dynamo | pass | R:0 D:4 P:0 C:11 | pending | community |
 | gb300-nvke-ubuntu-training-kubeflow | nvke | gb300 | ubuntu | training | kubeflow | pass | R:0 D:4 P:1 C:6 | pending | community |
-| vr200-nvke-ubuntu-inference-dynamo | nvke | vr200 | ubuntu | inference | dynamo | pass | R:0 D:4 P:0 C:10 | pending | community |
-| vr200-nvke-ubuntu-training-kubeflow | nvke | vr200 | ubuntu | training | kubeflow | pass | R:0 D:5 P:2 C:5 | pending | community |
+| vr200-nvke-ubuntu-inference-dynamo | nvke | vr200 | ubuntu | inference | dynamo | pass | R:0 D:4 P:0 C:10 | [nvke/vr200-ubuntu/inference-dynamo](https://validation.aicr.run/#/nvke/vr200-ubuntu/inference-dynamo) | community |
+| vr200-nvke-ubuntu-training-kubeflow | nvke | vr200 | ubuntu | training | kubeflow | pass | R:0 D:5 P:2 C:5 | [nvke/vr200-ubuntu/training-kubeflow](https://validation.aicr.run/#/nvke/vr200-ubuntu/training-kubeflow) | community |
 | ocp-inference-nim | ocp | — | — | inference | nim | pass | R:0 D:3 P:0 C:12 | pending | — |
 | ocp-training | ocp | — | — | training | — | pass | R:0 D:3 P:0 C:1 | pending | — |
 | a100-oke-ubuntu-training-kubeflow | oke | a100 | ubuntu | training | kubeflow | pass | R:0 D:4 P:0 C:11 | pending | — |

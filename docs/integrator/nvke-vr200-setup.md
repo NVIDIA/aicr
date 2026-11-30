@@ -123,9 +123,9 @@ cluster cannot honor; with `ClusterIP` the rendered Service carries no
 ### Evidence
 
 Collected on a two-worker VR200 tenant cluster with no LoadBalancer present,
-with `ai_inference` PASS and `Programmed=True`. The set is pending in
-[#3695](https://github.com/NVIDIA/aicr/pull/3695) and is being recollected
-against the current collector, so no result count is quoted here.
+with `ai_inference` PASS and `Programmed=True`. The set is recorded in
+[#3695](https://github.com/NVIDIA/aicr/pull/3695). It was collected under an
+earlier version of the collector, so no result count is quoted here.
 `cluster_autoscaling` skips on bare metal. #3695 also records two narrower
 results — `robust_controller` was credited to an operator this recipe does not
 declare, which the collector it ran under allowed and the current one does not,
