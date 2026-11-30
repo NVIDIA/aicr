@@ -57,14 +57,17 @@ after every reboot:
 - Its scripts must be safe to rerun.
 - A package with an interrupt cordons and drains the worker again after every
   reboot.
-- A package whose interrupt is `reboot` reboots the worker on every reapply,
-  in a loop: the marker that records the completed reboot does not survive
-  it.
 
-To turn this off, generate the bundle with
+To turn reapply off, generate the bundle with
 `--set nodewright:controllerManager.manager.env.reapplyOnReboot=false`.
 NodeWright then only records the new boot and does not rerun packages, so
 their host changes stay lost after a reboot.
+
+A package whose interrupt is `reboot` does not complete on a CKS worker,
+whether or not reapply is on. NodeWright records the pending reboot in a
+marker on the worker's root filesystem, and the reboot clears it, so the
+worker reboots again. Only the stage timeout ends the loop: the package's
+`stageTimeout`, or the operator's `jobStageTimeout` (default 1h).
 
 This recipe includes cert-manager by default.
 
