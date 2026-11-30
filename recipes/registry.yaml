@@ -474,8 +474,9 @@ components:
         tolerationPaths:
           - acceleratedTolerations
 
-  # Per-rail SR-IOV InfiniBand objects (nv-ipam IPPool, SriovNetworkNodePolicy,
-  # SriovIBNetwork) for the Network Operator's sriov-network-operator subchart.
+  # Per-rail SR-IOV networks (one nv-ipam IPPool, SriovNetworkNodePolicy and
+  # network object per ConnectX rail) for the Network Operator's
+  # sriov-network-operator subchart.
   # Manifest-only; requires network-operator as a componentRef dependency
   # (why it is separate: see its manifest header).
   - name: sriov-ib-networks
