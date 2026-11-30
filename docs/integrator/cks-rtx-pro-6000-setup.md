@@ -63,11 +63,11 @@ To turn reapply off, generate the bundle with
 NodeWright then only records the new boot and does not rerun packages, so
 their host changes stay lost after a reboot.
 
-A package whose interrupt is `reboot` does not complete on a CKS worker,
-whether or not reapply is on. NodeWright records the pending reboot in a
-marker on the worker's root filesystem, and the reboot clears it, so the
-worker reboots again. Only the stage timeout ends the loop: the package's
-`stageTimeout`, or the operator's `jobStageTimeout` (default 1h).
+A package whose interrupt is `reboot` can keep rebooting a CKS worker,
+whether or not reapply is on: NodeWright records the pending reboot on the
+worker's root filesystem, which the reboot clears. For how NodeWright bounds
+such an interrupt and how to end it, see
+[A failing interrupt](https://github.com/NVIDIA/nodewright/blob/chart/v0.22.0/docs/user-guide/custom-resource.md#a-failing-interrupt).
 
 This recipe includes cert-manager by default.
 
