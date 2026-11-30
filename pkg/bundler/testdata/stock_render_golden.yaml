@@ -1506,10 +1506,10 @@ gb200-eks-ubuntu-training-slurm:
   020-slinky-slurm/install.sh: e42da451f77183abb1fee67e9e4709cc88f905480c8d5b037e7e5f9c94082bb3
   020-slinky-slurm/upstream.env: 8f14c622fc81ef6fce0cee9b3eb48b60cf8da07881f14ead4e3ff7c8a76a5523
   020-slinky-slurm/values.yaml: 3a2dd1888df27899c573b67f06a75fc8eff8cb4ae9f0efd681c0fa09b57c0117
-  README.md: 45fd1449fe87e9d8199f80285cebbb820ded3829871aad4a36f951b8ae95c4f8
-  UPGRADING.md: 500114bf3f454afdb58190d6f02f7b5a9aeb7c54ab16c63430993d66b2f88a8e
+  README.md: 63ffbc5ad7ed871aa7d463169f5be1260368fe87d103e0c82e05018a8fdfc764
+  UPGRADING.md: 7560473c0c03ec088d1d0203f9f7c99b0829c25e8ca25d3b75c4311b5ed4329b
   bundle-info.yaml: 5f3b72e9624fd1d9ec45096b932c4bde7e3ba8620061fadc0fa34d13cb3339e6
-  checksums.txt: 15fa06ba792039dd5a6a6bf23e45651635853774c1395c0f23d037da89c1ef59
+  checksums.txt: 5da7fc40b5c9751827590f07f26bb09127e755f0ab94fe174a3b68e73f851d2a
   deploy.sh: bef08882eafd47a1adefe5a6d101da276bcfb9f9e82b94112b6e39733fdbd1f4
   recipe.yaml: b45e911969b65669529363974350b81e4cd368ba1fa12e90bdb0b661ef44d190
 gb200-gke-cos-inference-dynamo:
@@ -1797,10 +1797,10 @@ gb200-gke-cos-training-slurm:
   020-slinky-slurm/install.sh: e42da451f77183abb1fee67e9e4709cc88f905480c8d5b037e7e5f9c94082bb3
   020-slinky-slurm/upstream.env: 8f14c622fc81ef6fce0cee9b3eb48b60cf8da07881f14ead4e3ff7c8a76a5523
   020-slinky-slurm/values.yaml: 3a2dd1888df27899c573b67f06a75fc8eff8cb4ae9f0efd681c0fa09b57c0117
-  README.md: b6be8dc0dc45a2cd5304f72b873eb63d395e73208b147f4d3e9593daabbdcf9b
-  UPGRADING.md: 528964e9f73fd842042d74120600f689bd4985f40a9278cbbaa2fc2cd17e9beb
+  README.md: cb76c00950bbc5c7079b4b27fa1812b3627e099e9e7565e042a864979db1bd25
+  UPGRADING.md: 517ae1b08f8b1ca546b4b5f533521f53993a4579571ceaae2b312a4ca6498a50
   bundle-info.yaml: 1f16cef28b933234b18d1055483cf803d88a0b4dbb4e619284c1ef5e412b4415
-  checksums.txt: c5d6df176d05d6aec7d46e73d7ab592550034866a660393213b20933292079f0
+  checksums.txt: 1e6f8d777a3e0201c491c595aa103777caec223bffb0ab735d04db6ef8c7cc2a
   deploy.sh: 2110682552472b15a081a2b3c6d50b805f094e4ed206115702b63515b2c7ba67
   recipe.yaml: ec4f851cc4ad41866fdc615e984ecedd230c53d95aabd3507c4f057672fe448d
 gb200-nvke-ubuntu-inference-dynamo:
@@ -2575,10 +2575,10 @@ gb300-eks-ubuntu-training-slurm:
   020-slinky-slurm/install.sh: e42da451f77183abb1fee67e9e4709cc88f905480c8d5b037e7e5f9c94082bb3
   020-slinky-slurm/upstream.env: 8f14c622fc81ef6fce0cee9b3eb48b60cf8da07881f14ead4e3ff7c8a76a5523
   020-slinky-slurm/values.yaml: 7156ebcc98d8c91ea1f3792ccbf7c21dfc612ad2652909d3d626f5499e4eb16f
-  README.md: 811241593df03cc258f75b962da415dd044c2a869df776c6c782a80a23e34e3e
-  UPGRADING.md: 500114bf3f454afdb58190d6f02f7b5a9aeb7c54ab16c63430993d66b2f88a8e
+  README.md: 5280e5305fa54a1b85669705aa65d0f97adfee42d6ab2e45c3b81dc437ee3111
+  UPGRADING.md: 7560473c0c03ec088d1d0203f9f7c99b0829c25e8ca25d3b75c4311b5ed4329b
   bundle-info.yaml: 8ba7b6598e62cb0f74315756fa79ba571e31f4bd04e96bc34a2c6bc93a3ee7b0
-  checksums.txt: 776488faea92f05d31dc2eccafaaea6ea6bc1fb41a43320a2dfa599300c8db06
+  checksums.txt: aafaf36596a0dc860b3a1bad0a710a82d31974cf76388fb83d1379732282ea33
   deploy.sh: bef08882eafd47a1adefe5a6d101da276bcfb9f9e82b94112b6e39733fdbd1f4
   recipe.yaml: 8eea4c20d8307cd04bc485de51fe5ec0fb441a5479e9f2858d2da5f226a270c3
 gb300-generic-ubuntu-training:
@@ -3322,10 +3322,10 @@ h100-aks-ubuntu-training-slurm:
   019-slinky-slurm/install.sh: e42da451f77183abb1fee67e9e4709cc88f905480c8d5b037e7e5f9c94082bb3
   019-slinky-slurm/upstream.env: 8f14c622fc81ef6fce0cee9b3eb48b60cf8da07881f14ead4e3ff7c8a76a5523
   019-slinky-slurm/values.yaml: efd9525d04fb69ffea430a76aae43654b7ac9ab8970fcff9f32dbf9b01c06de5
-  README.md: d1deecbf276b48293732d96538378b0dd9d4167009ccdf5ed3ae1d319a8d3bd1
-  UPGRADING.md: 98e5d78efe25bab00722c068fcb0b63459d269b4b4c7e5f08726e78399892348
+  README.md: eefb56ce59dd1d3079a54a3f629f531adcee024e9817b1d8fff38aa15cda2124
+  UPGRADING.md: 508d197dab45ee5328ed2c9d6b7778c175b6a466e073d7f8902b194516e7a5e8
   bundle-info.yaml: 0a063bfeb54b2a038d27779e33fc7651cfa165fc7bdb0b28cc3fe8e160e0e05d
-  checksums.txt: daf69f247f9500ac0b4b7cc23080da8310e72c5e15ee760f790f5945a75137cc
+  checksums.txt: 0f2d483c14436d8473171d6b2b68f0da2aeeea52be60a89b848904154854719e
   deploy.sh: 1cf208b96951418838837b8f582324165495e8e2c59900ea9fd2c7fa3aac549b
   recipe.yaml: 3b1efc893cf2b74bb7dbb36e2a81fdcbcaa658957e961fc7692981f6d039f57b
 h100-any:
@@ -4293,9 +4293,9 @@ h100-eks-ubuntu-training-kueue:
   018-kueue-post/templates/topology-tiers-3.yaml: b5bb53f7c4dcbedb14332f5309913fe5252db2756081ddbea64d2148be4331d7
   018-kueue-post/values.yaml: 9ae0af1abd28154ef1efc514bd20ee1daf35cfccbfaa0c6d97e08092b211d6fc
   README.md: a49b83c76908b304a2bb81f73e0a25584fa69a73bb860232ad231a589c2034d2
-  UPGRADING.md: 3585fef9a1f573a05e51da02dd6bbb7152c37da134c9451d8de251763e521f83
+  UPGRADING.md: a4aa7f675aef82c822a5927deac5b6791f478b5b1aed484e7b3f7eef463c92a1
   bundle-info.yaml: 7ec67a170660b2f1bad095984c3378ceec94d859760389f920a01653090d818f
-  checksums.txt: b5e5955ad017541e0b6cc174c89fdf07fceb8818cae33d39f12174a9bb603994
+  checksums.txt: 2477e0ffa0066ec548026d90181fcf43835d877725bfede4876bb50d155438ee
   deploy.sh: e9df16c4b37f4c6e5202f795b3988ba540715d8204c274eaf9312994051f9cd5
   recipe.yaml: 1185607d69cfbff328559ff2af9933feb68b1fbc26af6a94b232da1c161ed6ad
 h100-eks-ubuntu-training-runai:
@@ -4465,10 +4465,10 @@ h100-eks-ubuntu-training-slurm:
   019-slinky-slurm/install.sh: e42da451f77183abb1fee67e9e4709cc88f905480c8d5b037e7e5f9c94082bb3
   019-slinky-slurm/upstream.env: 8f14c622fc81ef6fce0cee9b3eb48b60cf8da07881f14ead4e3ff7c8a76a5523
   019-slinky-slurm/values.yaml: efd9525d04fb69ffea430a76aae43654b7ac9ab8970fcff9f32dbf9b01c06de5
-  README.md: 494791dbe88a409c6aa8548c8217059a8000f8c438626fd50da48262eec7cb72
-  UPGRADING.md: 500114bf3f454afdb58190d6f02f7b5a9aeb7c54ab16c63430993d66b2f88a8e
+  README.md: e667e746c454c74b60d139de20b875cd20f286be412bdca132d0b5433b09b916
+  UPGRADING.md: 7560473c0c03ec088d1d0203f9f7c99b0829c25e8ca25d3b75c4311b5ed4329b
   bundle-info.yaml: dab33ed9f33be14bd0c1340efea9d28dbef8087f19fa643015848a8f8539b4a9
-  checksums.txt: a14dd66fe55bb9b703405474150c1d7148d1687a47041e47c6f69c9d3dedca73
+  checksums.txt: a304d1a3fe1c3239fa36c1da2be490fa982d9c1efa094f90c380e54067d83ba6
   deploy.sh: bef08882eafd47a1adefe5a6d101da276bcfb9f9e82b94112b6e39733fdbd1f4
   recipe.yaml: a4cfb4b96d72393dfc4024290b64142b60ec92abb1ff920e47d2a339cc30c4ea
 h100-eks-ubuntu-training-slurm+nvsentinel-slinky-drainer:
@@ -4578,10 +4578,10 @@ h100-eks-ubuntu-training-slurm+nvsentinel-slinky-drainer:
   024-slinky-slurm/install.sh: e42da451f77183abb1fee67e9e4709cc88f905480c8d5b037e7e5f9c94082bb3
   024-slinky-slurm/upstream.env: 8f14c622fc81ef6fce0cee9b3eb48b60cf8da07881f14ead4e3ff7c8a76a5523
   024-slinky-slurm/values.yaml: 24b4418eae1e7dec15ae641661f5a21b925dd268b28304b18ad7639269e288a2
-  README.md: 6ce6401beb45139198179901c1002a083d8c587910d37c62b085f086e82923a6
-  UPGRADING.md: 116456913eb8750f4075a23f9a0944d4a7accc0bb0bdcf752dbc6fce7c0a9a30
+  README.md: 6c1acf1c2fd5475ebb84fc70c7f3e1dde9984101868e6a67587c5eb56b54afd8
+  UPGRADING.md: b6b72e1758b4b16fb26ed2a818b3a2836afe1cf6ec967c3d1f39aad9e9817e90
   bundle-info.yaml: 20c6fb0f3237ce2e7e06b118517942c4ec620a8ad4193c46f6335d52ecb6521f
-  checksums.txt: 56b2898baededddf73a33c47a30dab0f68985aa341f321e014ed173818e05728
+  checksums.txt: 5a520b6a793326b498b5b578b7ec5c8670297be26988001b44ede116465a6eef
   data/overlays/stock-render-opt-in.yaml: 328e7217055d4c00c950d690a1579830a95456e9953214a1ec0803416edaaaf3
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
   deploy.sh: 02352012f161b6f88f35548c7b68e842c9dc603839aa95e22bae37f8bc7aa0ff
@@ -4679,10 +4679,10 @@ h100-eks-ubuntu-training-slurm+slurm-accounting-aicr-provided:
   022-slinky-slurm/install.sh: e42da451f77183abb1fee67e9e4709cc88f905480c8d5b037e7e5f9c94082bb3
   022-slinky-slurm/upstream.env: 8f14c622fc81ef6fce0cee9b3eb48b60cf8da07881f14ead4e3ff7c8a76a5523
   022-slinky-slurm/values.yaml: b97df3268a17dd1b4d1d963c6e003ab30b6b5ead510207f2a1476140143f6ea8
-  README.md: 98a4dd480f73a1ee5551d2832195c3a4ee803b35022e7e2bafcd3ea4e4236898
-  UPGRADING.md: 5a5c81bf21bb059ea809d34e7cc1b74b9f97044a06d83a1d370233638642d3d5
+  README.md: d81057d4921fcb64885b355d7e9614e6a341c7b5f2aa6e9a6f4ed5f2c4ce0cde
+  UPGRADING.md: 5817ed3c244889fb5f972ca73b4a8eac3f6ef9e5c9a0ccda0514d0d2b038ed81
   bundle-info.yaml: 18ccfa1f4eadedf58f64151523a896c999cb5bb51765b3cadf6eff5cc0262020
-  checksums.txt: c6f663c3eb58488eeb58b1b45be09379dd09f15bdbe2770e8b6344990fcef303
+  checksums.txt: 1ccf699e091b51d49496f4b5622a0fdc058dcfc73a0bdbbb332c5ba8e5c56c94
   deploy.sh: 024cf94e53bc8def4c616126dcc2df617c3c28b4fec7978adc4c26db89aa77f5
   recipe.yaml: 9062ad5295a8413cb55cb0c1c10afb5fe44ab2a41a12204f5c9dcd938965e56f
 h100-gke-cos-inference-dynamo:
@@ -5165,9 +5165,9 @@ h100-gke-cos-training-kueue:
   019-kueue-post/templates/topology-tiers-3.yaml: b5bb53f7c4dcbedb14332f5309913fe5252db2756081ddbea64d2148be4331d7
   019-kueue-post/values.yaml: 9ae0af1abd28154ef1efc514bd20ee1daf35cfccbfaa0c6d97e08092b211d6fc
   README.md: 31ef462f54ecd9d4a0891d8ffc7625c62dd1dca4d018e39e6ad264861e8de2b5
-  UPGRADING.md: bd696be41bfcff9f9d214b719a7e3847f016117a5e866c0fefde03994077784a
+  UPGRADING.md: 36d10e15557204488ab462ea1f5de0467946ccf00eeeac229db39daf007a3d0b
   bundle-info.yaml: 372f57f5e7db9de548e0f08927bb8739b16e5553330e34d21fd6feb0423d1535
-  checksums.txt: c1ed0cbbde0e583a4832228299d0c572f83a2a9de62a0f543cebe41d93f03cf7
+  checksums.txt: 5ce87c51dfeae9ac1379da740b6892d6f00808debf1e37570f53ad05a58ec59a
   deploy.sh: cfcc5fa1fa64bfd3ca8f45c8c1a3a5627f270eedc9bf7f7b35c2677e1f09fe57
   recipe.yaml: c606b7a657a3f076801da22a3f6b588753df2b388650922041882e524689de07
 h100-gke-cos-training-runai:
@@ -5355,10 +5355,10 @@ h100-gke-cos-training-slurm:
   021-slinky-topograph/install.sh: a9032e234a557bd3b089d34005689e9e385682c085676ff137c8b532b3423dc6
   021-slinky-topograph/upstream.env: dda993ee795d95551c98e5e1f97587c6cf1e2c5a722f61fb90726a097788cfba
   021-slinky-topograph/values.yaml: f11e2c423e180afd7141528eabed1ea9f0c1a81839f9b8218e194b7a61726bdb
-  README.md: 0ef9698ac19da01a453358bd7dd5a53f1c17e6d6c57f2f18fecee50dfc04fc07
-  UPGRADING.md: 528964e9f73fd842042d74120600f689bd4985f40a9278cbbaa2fc2cd17e9beb
+  README.md: e44d078825f7748f967a3e997866d1fc65ac5e92a4102cffa99306e6ab5240ef
+  UPGRADING.md: 517ae1b08f8b1ca546b4b5f533521f53993a4579571ceaae2b312a4ca6498a50
   bundle-info.yaml: bbdc05c79ce92255ff52711fb387f9307bb55252f4e03d89b5b848a535891326
-  checksums.txt: 47c9091fc924e47fd785a97fa3bcaeb2af890063fb6bed5acd008eebb1ada673
+  checksums.txt: e51acf6edb8ba3fd4835d2a119ea268cd3e07ce4944e1d5c10ca02d85e17b6f1
   deploy.sh: 85b4a4005787e90b0b641665314da8aeadef25c14fdbef8ec958b1396a0ba1b0
   recipe.yaml: c885ae46dac4c96ed3263374774728a48b18ef785fc4ec552eb40c94766c0a8c
 h100-kind-inference-dynamo:
@@ -5591,9 +5591,9 @@ h100-kind-training-kueue:
   016-kueue-post/templates/topology-accelerator.yaml: 1ca4ffa711704422d5ec1796cac645bfc0e10d0b1538e2d48c22013300609ea9
   016-kueue-post/values.yaml: 9ae0af1abd28154ef1efc514bd20ee1daf35cfccbfaa0c6d97e08092b211d6fc
   README.md: d5c51a2d1236194a58983f5eca63a4145824e0b4f7a8b0370f4765f1f9db80ee
-  UPGRADING.md: 94c2f0e9bac40c04b446ae5e34c53541803c1246923a68fbc78edb307e55e012
+  UPGRADING.md: e003764a975e499f05935f941b8334b1750e2bcb9267f5fb121fd5838eb56c1f
   bundle-info.yaml: 9cb4ccb94bd374f4ce95858e49e0d268ea15af52f656dcfdaf6d5dcc8e5151e1
-  checksums.txt: 32fe761f1f8d2dd77bb3ccfb5d296619b36c37bfe0ea43b44adccee3571a6014
+  checksums.txt: 78bdff88b196255a34e114c683cb4b05c51cf7c047d114596cbec397f3138f5e
   deploy.sh: fd0def74bf39cc7d68982a6ed92c506f0c042dde5e19fc57f66a21e9bd4fab2b
   recipe.yaml: e43e4460326519a7454c5b74b117cca54d1f920fe416a236ef32ff46a9c73d86
 h100-kind-training-slurm:
@@ -5672,10 +5672,10 @@ h100-kind-training-slurm:
   018-slinky-topograph/install.sh: a9032e234a557bd3b089d34005689e9e385682c085676ff137c8b532b3423dc6
   018-slinky-topograph/upstream.env: dda993ee795d95551c98e5e1f97587c6cf1e2c5a722f61fb90726a097788cfba
   018-slinky-topograph/values.yaml: c9015074818102d8727cfd38e96941c5c285175852fa71f81182c4323f751e05
-  README.md: e88d4b6612297862450a8524bf5f00f1792b16ed9df77fe69d8d7c4fec378879
-  UPGRADING.md: 7b4b264d737067595374da797359bccb2656928c6d3e9baf15894a4e8f3459b3
+  README.md: 4df3be5e652652be7e762d5bc3a14dc2bc0637fbed05bd3999d401a76b0d78e4
+  UPGRADING.md: 59f3129a0f330acd9e066ca60ee29dd870b8f0132631b467f362725a689b89be
   bundle-info.yaml: 01e00da1570ce86ba767d289b596f6df6ac1932f4de03c10161c81faf479a981
-  checksums.txt: eac1b5ec2bc35ae8961af19b5367396d9e3b51bc1ee504d7bd6bea98f9a89a26
+  checksums.txt: f66323ef7267f19224536824f00f6022d383da73e5179b328947fc5f1277b9df
   deploy.sh: 189d0cfd11ca7309b6da113ddaf36bf314036352e35037c91f3335b2e937e2e5
   recipe.yaml: 04c9626ba6b1746e9d10a4e00f1a31e268bd9b80d8b3e50d0e7ac7a3c4b1fe33
 h200-any:
