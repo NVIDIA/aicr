@@ -179,9 +179,21 @@ spec:
     # nfd-worker labels the InfiniBand VFs (pci-15b3.present) that the
     # NicClusterPolicy and the nvidia-peermem reloader select on; see the
     # values file.
+    #
+    # The worker tolerates every taint because it must run under nodewright's
+    # runtime-required taint: tuning needs ib_umad from OFED, and OFED only
+    # lands on nodes this worker has labeled (#4093). Keyless, because the
+    # taint key follows --workload-gate. Set inline rather than in the values
+    # file so the bundler appends its --*-node-toleration lists instead of
+    # replacing this one. The AKS wildcard hazard (nodewright#296) concerns
+    # drained pods; DaemonSet pods are exempt from drain.
     - name: nfd
       type: Helm
       valuesFile: components/nfd/values-nvidia-nics-aks.yaml
+      overrides:
+        worker:
+          tolerations:
+            - operator: Exists
 
     # NVIDIA Network Operator for InfiniBand RDMA on AKS ND-series.
     # Manifests deliver the full RDMA stack that the Helm chart does not template:
