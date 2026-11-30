@@ -1863,11 +1863,12 @@ func CheckFixedNamespaces(provider DataProvider, refs []ComponentRef) error {
 	return nil
 }
 
-// checkFixedNamespace rejects a Helm ref whose namespace differs from a
-// registry namespace marked helm.namespaceFixed. It runs after defaults, so an
-// unset namespace has already taken the default and passes.
+// checkFixedNamespace rejects an enabled Helm ref whose namespace differs from
+// a registry namespace marked helm.namespaceFixed. It runs after defaults, so
+// an unset namespace has already taken the default and passes. A disabled ref
+// is never deployed, so like ValidateCoherence it cannot fail the recipe.
 func checkFixedNamespace(ref *ComponentRef, config *ComponentConfig) error {
-	if ref.Type != ComponentTypeHelm || !config.Helm.NamespaceFixed || config.Helm.DefaultNamespace == "" {
+	if !ref.IsEnabled() || ref.Type != ComponentTypeHelm || !config.Helm.NamespaceFixed || config.Helm.DefaultNamespace == "" {
 		return nil
 	}
 	if ref.Namespace == config.Helm.DefaultNamespace {

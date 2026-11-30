@@ -115,16 +115,21 @@ func TestLWSRejectsNamespaceOverride(t *testing.T) {
 	tests := []struct {
 		name      string
 		namespace string
+		disabled  bool
 		wantErr   bool
 	}{
-		{"unset takes the default", "", false},
-		{"explicit lws-system", lwsNamespace, false},
-		{"other namespace", "tenant-a", true},
+		{"unset takes the default", "", false, false},
+		{"explicit lws-system", lwsNamespace, false, false},
+		{"other namespace", "tenant-a", false, true},
+		{"other namespace, disabled", "tenant-a", true, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			refs := []ComponentRef{{Name: "lws", Type: ComponentTypeHelm, Namespace: tt.namespace}}
+			if tt.disabled {
+				refs[0].Overrides = map[string]any{"enabled": false}
+			}
 			err := applyRegistryDefaults(nil, refs)
 			if tt.wantErr {
 				errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
@@ -133,7 +138,7 @@ func TestLWSRejectsNamespaceOverride(t *testing.T) {
 			if err != nil {
 				t.Fatalf("applyRegistryDefaults: %v", err)
 			}
-			if refs[0].Namespace != lwsNamespace {
+			if !tt.disabled && refs[0].Namespace != lwsNamespace {
 				t.Errorf("namespace = %q, want %q", refs[0].Namespace, lwsNamespace)
 			}
 		})
@@ -158,6 +163,8 @@ func TestCheckFixedNamespace(t *testing.T) {
 		{"fixed without a default", ComponentRef{Name: "c", Type: ComponentTypeHelm, Namespace: "other"},
 			&ComponentConfig{Helm: HelmConfig{NamespaceFixed: true}}, false},
 		{"kustomize ref", ComponentRef{Name: "c", Type: ComponentTypeKustomize, Namespace: "other"}, fixed, false},
+		{"disabled ref", ComponentRef{Name: "c", Type: ComponentTypeHelm, Namespace: "other",
+			Overrides: map[string]any{"enabled": false}}, fixed, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
