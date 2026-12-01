@@ -15,14 +15,73 @@
 package bom
 
 import (
+	// go-digest treats a sha512 digest as unsupported unless crypto/sha512 is
+	// linked, which would reject it before isSHA256Digest's algorithm check.
+	_ "crypto/sha512"
+	stderrors "errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
+
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 )
+
+func TestEachYAMLDocument(t *testing.T) {
+	// A plain sentinel, so stderrors.Is matches only stop itself, not another
+	// error with the same text or code.
+	stop := stderrors.New("stop")
+	tests := []struct {
+		name     string
+		in       string
+		stopAt   string // value of a at which fn returns stop, empty for never
+		want     []string
+		wantStop bool
+		wantCode errors.ErrorCode // empty when no decode error is expected
+	}{
+		{name: "every document once", in: "a: 1\n---\na: 2\n---\na: 3\n", want: []string{"1", "2", "3"}},
+		{name: "empty input", in: ""},
+		{name: "fn error stops iteration", in: "a: 1\n---\na: 2\n---\na: 3\n", stopAt: "2",
+			want: []string{"1", "2"}, wantStop: true},
+		{name: "malformed document", in: "a: 1\n---\na: [b\n", want: []string{"1"},
+			wantCode: errors.ErrCodeInvalidRequest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got []string
+			err := EachYAMLDocument([]byte(tt.in), func(doc *yaml.Node) error {
+				v := mappingScalar(doc.Content[0], "a")
+				got = append(got, v)
+				if v == tt.stopAt {
+					return stop
+				}
+				return nil
+			})
+			switch {
+			case tt.wantStop:
+				// stop's dynamic type rules out any wrapper that still holds
+				// stop, such as stderrors.Join or a StructuredError.
+				if !stderrors.Is(err, stop) || reflect.TypeOf(err) != reflect.TypeOf(stop) {
+					t.Errorf("EachYAMLDocument() error = %v, want fn's error unchanged", err)
+				}
+			case tt.wantCode != "":
+				errorstest.WantReportedCode(t, err, tt.wantCode)
+			case err != nil:
+				t.Fatalf("EachYAMLDocument() error = %v", err)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("EachYAMLDocument() visited %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
 
 func TestExtractImagesFromYAML(t *testing.T) {
 	tests := []struct {
@@ -790,6 +849,28 @@ func TestExtractImagesFromYAML_InvalidDigestInMapping(t *testing.T) {
       repository: docker.io/library/postgres
       tag: "17.4"
       digest: sha256:304AB813518754228F9F792F79D6DA36359B82D8ECF418096C636725F8C930AD
+`,
+			wantSub: `field "digest"`,
+		},
+		{
+			name: "sha512 digest in digest field",
+			in: `spec:
+  db:
+    image:
+      repository: docker.io/library/postgres
+      tag: "17.4"
+      digest: sha512:` + strings.Repeat("ab", 64) + `
+`,
+			wantSub: `field "digest"`,
+		},
+		{
+			name: "sha256 digest with trailing content in digest field",
+			in: `spec:
+  db:
+    image:
+      repository: docker.io/library/postgres
+      tag: "17.4"
+      digest: sha256:304ab813518754228f9f792f79d6da36359b82d8ecf418096c636725f8c930adx
 `,
 			wantSub: `field "digest"`,
 		},
