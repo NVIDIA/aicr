@@ -247,26 +247,33 @@ transitions:
               for each Workload marked to keep whose metadata.uid and
               spec.priorityClassRef still match the record and whose
               spec.priority equals its class value, set the recorded priority
-              again. Check each again a minute after restoring it; one back at
-              its class value was reset by a retried pass for its class, so
-              set it again and check it a minute later, repeating until a
-              check finds it held.
+              again. A minute after each restore, check the Workload: one that
+              no longer has its recorded metadata.uid and
+              spec.priorityClassRef is done and left alone; one that still has
+              them and is back at its class value was reset by a retried pass
+              for its class, so set the recorded priority again; one that
+              holds is done once kueue's controller log shows no "Failed to
+              update workload priority" for its class in the last 20 minutes.
+              Check the rest again a minute later until each is done.
             reason: >-
               The controller reconciles every WorkloadPriorityClass when it
-              starts and puts each Workload that references one back to the
-              class value, with the gate on or off. kueue reports Ready before
-              the new pod holds the leader lease, which AICR's values turn on,
-              and a failed update requeues the class for a pass that resets
-              restored priorities too, so the restore waits until every
-              recorded Workload has left its recorded value. A Workload that
-              was not recorded never holds the wait. kueue retries a failed
-              pass after 5 milliseconds and doubles the delay with each
-              failure in a row, so a retry lands within a minute unless the
-              passes for that class keep failing; kueue logs each failure as
-              "Failed to update workload priority" with the Workload it could
-              not update. Checking metadata.uid, spec.priorityClassRef and the
-              current priority leaves alone a Workload recreated under the same name,
-              moved to another class or reprioritized during the rollout.
+              starts and puts each Workload that references one, other than a
+              MultiKueue remote Workload, back to the class value, with the
+              gate on or off. kueue reports Ready before the new pod holds the
+              leader lease, which AICR's values turn on, and a failed update
+              requeues the class for a pass that resets restored priorities
+              too, so the restore waits until every recorded Workload has left
+              its recorded value. A Workload that was not recorded never holds
+              the wait. kueue retries a failed pass after 5 milliseconds and
+              doubles the delay with each failure in a row, up to 1000
+              seconds, and logs each failure as "Failed to update workload
+              priority" with the Workload it could not update, so a class with
+              no such failure in the last 20 minutes has no retry pending.
+              Checking metadata.uid, spec.priorityClassRef and the current
+              priority leaves alone a Workload recreated under the same name,
+              moved to another class or reprioritized after kueue's reset
+              pass; one reprioritized before that pass is reset by it and gets
+              the recorded priority back.
       - steps:
           - id: keep-direct-priority
             description: >-
@@ -328,26 +335,33 @@ transitions:
               for each Workload marked to keep whose metadata.uid and
               spec.priorityClassRef still match the record and whose
               spec.priority equals its class value, set the recorded priority
-              again. Check each again a minute after restoring it; one back at
-              its class value was reset by a retried pass for its class, so
-              set it again and check it a minute later, repeating until a
-              check finds it held.
+              again. A minute after each restore, check the Workload: one that
+              no longer has its recorded metadata.uid and
+              spec.priorityClassRef is done and left alone; one that still has
+              them and is back at its class value was reset by a retried pass
+              for its class, so set the recorded priority again; one that
+              holds is done once kueue's controller log shows no "Failed to
+              update workload priority" for its class in the last 20 minutes.
+              Check the rest again a minute later until each is done.
             reason: >-
               The controller reconciles every WorkloadPriorityClass when it
-              starts and puts each Workload that references one back to the
-              class value, with the gate on or off. kueue reports Ready before
-              the new pod holds the leader lease, which AICR's values turn on,
-              and a failed update requeues the class for a pass that resets
-              restored priorities too, so the restore waits until every
-              recorded Workload has left its recorded value. A Workload that
-              was not recorded never holds the wait. kueue retries a failed
-              pass after 5 milliseconds and doubles the delay with each
-              failure in a row, so a retry lands within a minute unless the
-              passes for that class keep failing; kueue logs each failure as
-              "Failed to update workload priority" with the Workload it could
-              not update. Checking metadata.uid, spec.priorityClassRef and the
-              current priority leaves alone a Workload recreated under the same name,
-              moved to another class or reprioritized during the rollout.
+              starts and puts each Workload that references one, other than a
+              MultiKueue remote Workload, back to the class value, with the
+              gate on or off. kueue reports Ready before the new pod holds the
+              leader lease, which AICR's values turn on, and a failed update
+              requeues the class for a pass that resets restored priorities
+              too, so the restore waits until every recorded Workload has left
+              its recorded value. A Workload that was not recorded never holds
+              the wait. kueue retries a failed pass after 5 milliseconds and
+              doubles the delay with each failure in a row, up to 1000
+              seconds, and logs each failure as "Failed to update workload
+              priority" with the Workload it could not update, so a class with
+              no such failure in the last 20 minutes has no retry pending.
+              Checking metadata.uid, spec.priorityClassRef and the current
+              priority leaves alone a Workload recreated under the same name,
+              moved to another class or reprioritized after kueue's reset
+              pass; one reprioritized before that pass is reset by it and gets
+              the recorded priority back.
     references:
       - https://github.com/kubernetes-sigs/kueue/releases/tag/v0.19.14
       - https://github.com/kubernetes-sigs/kueue/blob/v0.19.14/CHANGELOG/CHANGELOG-0.19.md
