@@ -19,17 +19,36 @@
 {{- $driver := $vals.driver }}
 {{- $nvidiaDriver := $vals.nvidiaDriver }}
 {{- if and (ne (toString $driver.enabled) "false") $driver.nvidiaDriverCRD.enabled (eq (toString $driver.nvidiaDriverCRD.deployDefaultCR) "false") }}
+{{- $scoped := or (hasKey $nvidiaDriver "name") (hasKey $nvidiaDriver "nodeSelector") }}
+{{- if $scoped }}
+{{- if or (not (kindIs "string" $nvidiaDriver.name)) (not $nvidiaDriver.name) }}
+{{- fail "pool-specific nvidiaDriver requires a nonempty name and nodeSelector" }}
+{{- end }}
+{{- if or (eq $nvidiaDriver.name "default") (gt (len $nvidiaDriver.name) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $nvidiaDriver.name)) }}
+{{- fail "pool-specific nvidiaDriver.name must be a DNS label other than default (at most 63 characters)" }}
+{{- end }}
+{{- if not (kindIs "map" $nvidiaDriver.nodeSelector) }}
+{{- fail "pool-specific nvidiaDriver.nodeSelector must be a nonempty label map" }}
+{{- end }}
+{{- if not $nvidiaDriver.nodeSelector }}
+{{- fail "pool-specific nvidiaDriver.nodeSelector must be a nonempty label map" }}
+{{- end }}
+{{- end }}
 ---
 apiVersion: nvidia.com/v1alpha1
 kind: NVIDIADriver
 metadata:
-  name: default
+  name: {{ if $scoped }}{{ $nvidiaDriver.name }}{{ else }}default{{ end }}
   annotations:
     # This CR is already ordered after the GPU Operator release by each
     # deployer; it must not become a Helm hook with separate lifecycle rules.
     aicr/skip-hook-validation: "true"
 spec:
-  default: true
+  default: {{ not $scoped }}
+  {{- if $scoped }}
+  nodeSelector:
+    {{- toYaml $nvidiaDriver.nodeSelector | nindent 4 }}
+  {{- end }}
   repository: {{ $nvidiaDriver.repository }}
   image: {{ $nvidiaDriver.image }}
   version: {{ $nvidiaDriver.version | quote }}

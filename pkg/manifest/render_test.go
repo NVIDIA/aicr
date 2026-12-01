@@ -265,3 +265,27 @@ func TestRenderFail(t *testing.T) {
 		})
 	}
 }
+
+func TestRenderPoolPolicyHelpers(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, want string
+		values           map[string]any
+	}{
+		{name: "present key", body: `{{ hasKey .Values.app "name" }}`, want: "true", values: map[string]any{"name": "pool-a"}},
+		{name: "missing key", body: `{{ hasKey .Values.app "name" }}`, want: "false", values: map[string]any{}},
+		{name: "map selector", body: `{{ kindIs "map" .Values.app.selector }}`, want: "true", values: map[string]any{"selector": map[string]any{"pool": "a"}}},
+		{name: "scalar selector", body: `{{ kindIs "map" .Values.app.selector }}`, want: "false", values: map[string]any{"selector": "pool=a"}},
+		{name: "valid name", body: `{{ regexMatch "^[a-z0-9-]+$" .Values.app.name }}`, want: "true", values: map[string]any{"name": "pool-a"}},
+		{name: "invalid name", body: `{{ regexMatch "^[a-z0-9-]+$" .Values.app.name }}`, want: "false", values: map[string]any{"name": "Pool A"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := Render([]byte(tc.body), RenderInput{ComponentName: "app", Values: tc.values})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
