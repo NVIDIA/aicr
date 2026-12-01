@@ -591,6 +591,31 @@ Tab-completion for `--service` / `--accelerator` / `--os` / `--intent` /
 rendered. Run with `--data` early in the command line to populate it before
 shell completion kicks in.
 
+## Catalog identity in recipes
+
+Every recipe records which catalog it was resolved from, in `metadata.catalog`:
+
+```yaml
+metadata:
+  catalog:
+    mode: layered
+    digest: sha256:4f0c...
+```
+
+- **`mode`** is `embedded` without `--data`, `layered` with `--data`, and
+  `standalone` with `--data --external-only`.
+- **`digest`** covers every regular file in the catalog, including files no
+  recipe references. It is computed like the artifact inventory's
+  `baseCatalogDigest`, so the two match when an inventory is active.
+- **The directory location does not count.** The same files in another
+  directory produce the same digest. Any edit, addition or removal under
+  `--data` changes it.
+
+Commands that resolve a recipe read the `--data` directory once, when they
+start, and use those bytes throughout. Edits made to the directory while such
+a command runs do not reach it. The capture is limited to 20,000 files and
+128 MiB.
+
 ## Pinning your extension catalog
 
 Treat your `--data` directory like any other artifact: tag it (git tag, OCI

@@ -459,6 +459,10 @@ func isRenderErrorLeaf(files map[string]string) bool {
 // applied after them and carries an opt-in fixture's flags.
 func renderLeafFileDigests(ctx context.Context, t *testing.T, rr *recipe.RecipeResult, extra ...config.Option) (map[string]string, error) {
 	t.Helper()
+	// The catalog digest covers every catalog file, so any catalog edit
+	// changes it in every leaf's recipe.yaml. It has its own tests; the
+	// golden pins per-leaf output.
+	rr.Metadata.Catalog = nil
 
 	opts := []config.Option{
 		config.WithDeployer(config.DeployerHelm),

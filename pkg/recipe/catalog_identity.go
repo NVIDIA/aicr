@@ -1,0 +1,222 @@
+// Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package recipe
+
+import (
+	"bytes"
+	"context"
+	"io/fs"
+	"path"
+	"path/filepath"
+	"sort"
+	"sync"
+
+	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/errors"
+)
+
+// Catalog modes recorded in CatalogIdentity.Mode: the embedded catalog alone,
+// an external directory layered on the embedded catalog, or an external
+// directory used without the embedded catalog.
+const (
+	CatalogModeEmbedded   = "embedded"
+	CatalogModeLayered    = "layered"
+	CatalogModeStandalone = "standalone"
+)
+
+// CatalogIdentity identifies the catalog a recipe was resolved from.
+//
+// Digest is computed like ADR-031's baseCatalogDigest: a digest of the
+// embedded file set and the external file set, each listed by path, size and
+// content digest. It covers every regular file in the catalog, including files
+// no recipe references, except artifact inventory and bindings documents that
+// no other catalog file uses as data.
+type CatalogIdentity struct {
+	Mode   string `json:"mode" yaml:"mode"`
+	Digest string `json:"digest" yaml:"digest"`
+}
+
+// Clone returns an independent copy, or nil for a nil identity.
+func (c *CatalogIdentity) Clone() *CatalogIdentity {
+	if c == nil {
+		return nil
+	}
+	out := *c
+	return &out
+}
+
+// catalogIdentifier is implemented by providers whose catalog bytes are fixed
+// for their lifetime, so an identity computed once describes every read.
+type catalogIdentifier interface {
+	CatalogIdentity() (*CatalogIdentity, error)
+}
+
+// computeCatalogIdentity derives the identity from captured layers. files is
+// the merged view consumers read; it decides which artifact documents count
+// as catalog data.
+func computeCatalogIdentity(embedded, external, files map[string][]byte) (*CatalogIdentity, error) {
+	excluded := artifactExcludedFiles(files)
+	embeddedDigest, err := canonicalArtifactDigest(artifactFileList(embedded, excluded))
+	if err != nil {
+		return nil, err
+	}
+	digest, err := canonicalArtifactDigest(map[string]any{"embedded": embeddedDigest, "external": artifactFileList(external, excluded)})
+	if err != nil {
+		return nil, err
+	}
+	return &CatalogIdentity{Mode: catalogMode(embedded, external), Digest: digest}, nil
+}
+
+func catalogMode(embedded, external map[string][]byte) string {
+	switch {
+	case len(external) == 0:
+		return CatalogModeEmbedded
+	case len(embedded) == 0:
+		return CatalogModeStandalone
+	default:
+		return CatalogModeLayered
+	}
+}
+
+// embeddedIdentity caches an EmbeddedDataProvider's identity. Embedded bytes
+// cannot change, so the first result holds for the provider's lifetime.
+type embeddedIdentity struct {
+	once     sync.Once
+	identity *CatalogIdentity
+	err      error
+}
+
+// CatalogIdentity returns the identity of the embedded catalog. It is computed
+// once, under its own bounded context, so one caller's cancellation is never
+// cached for later callers.
+func (p *EmbeddedDataProvider) CatalogIdentity() (*CatalogIdentity, error) {
+	p.identity.once.Do(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), defaults.FileReadTimeout)
+		defer cancel()
+		files, err := captureArtifactFiles(ctx, p, nil)
+		if err != nil {
+			p.identity.err = err
+			return
+		}
+		p.identity.identity, p.identity.err = computeCatalogIdentity(files, map[string][]byte{}, files)
+	})
+	return p.identity.identity.Clone(), p.identity.err
+}
+
+// CatalogIdentity returns the identity of the catalog the artifact inventory
+// was composed over, before any binding was applied.
+func (p *ArtifactProvider) CatalogIdentity() (*CatalogIdentity, error) { //nolint:unparam // catalogIdentifier: the embedded provider's identity can fail
+	return &CatalogIdentity{Mode: catalogMode(p.embedded, p.external), Digest: p.provenance.BaseCatalogDigest}, nil
+}
+
+// CatalogSnapshot serves a layered or standalone catalog from bytes captured
+// once, so every read during its lifetime sees the catalog its identity
+// describes. Edits to the external directory after capture are not seen.
+type CatalogSnapshot struct {
+	files    map[string][]byte
+	origins  map[string]string
+	embedded map[string][]byte
+	external map[string][]byte
+	execBits map[string]fs.FileMode
+	identity *CatalogIdentity
+}
+
+// NewCatalogSnapshot captures the catalog behind a layered provider: the
+// embedded layer unless the provider is external-only, and the external
+// directory. The capture is bounded by the artifact catalog limits.
+func NewCatalogSnapshot(ctx context.Context, layered *LayeredDataProvider) (*CatalogSnapshot, error) {
+	ctx, cancel := context.WithTimeout(ctx, defaults.FileReadTimeout)
+	defer cancel()
+	modes := map[string]fs.FileMode{}
+	embedded, external, err := captureLayers(ctx, layered, modes)
+	if err != nil {
+		return nil, err
+	}
+	origins := map[string]string{}
+	files, err := mergeCapturedCatalog(embedded, external, origins)
+	if err != nil {
+		return nil, err
+	}
+	identity, err := computeCatalogIdentity(embedded, external, files)
+	if err != nil {
+		return nil, err
+	}
+	execBits := map[string]fs.FileMode{}
+	for name, mode := range modes {
+		if bits := mode.Perm() & 0o111; bits != 0 {
+			execBits[name] = bits
+		}
+	}
+	return &CatalogSnapshot{files: files, origins: origins, embedded: embedded, external: external, execBits: execBits, identity: identity}, nil
+}
+
+// ReadFile returns a copy of a captured file.
+func (s *CatalogSnapshot) ReadFile(ctx context.Context, name string) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "read captured catalog")
+	}
+	data, ok := s.files[path.Clean(filepath.ToSlash(name))]
+	if !ok {
+		return nil, &fs.PathError{Op: "read", Path: name, Err: fs.ErrNotExist}
+	}
+	return bytes.Clone(data), nil
+}
+
+// WalkDir walks the captured files.
+func (s *CatalogSnapshot) WalkDir(ctx context.Context, root string, fn fs.WalkDirFunc) error {
+	return walkCapturedFiles(ctx, s.files, root, fn)
+}
+
+// Source reports where a captured file came from, as LayeredDataProvider.Source does.
+func (s *CatalogSnapshot) Source(name string) string {
+	if source, ok := s.origins[path.Clean(filepath.ToSlash(name))]; ok {
+		return source
+	}
+	return sourceEmbedded
+}
+
+// CatalogIdentity returns the identity computed at capture.
+func (s *CatalogSnapshot) CatalogIdentity() (*CatalogIdentity, error) {
+	return s.identity.Clone(), nil
+}
+
+// ExternalFiles returns the sorted paths captured from the external directory.
+func (s *CatalogSnapshot) ExternalFiles() []string {
+	names := make([]string, 0, len(s.external))
+	for name := range s.external {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// ReadExternalFile returns a copy of the unmerged captured bytes of an
+// external file.
+func (s *CatalogSnapshot) ReadExternalFile(ctx context.Context, name string) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "read captured external file")
+	}
+	data, ok := s.external[path.Clean(filepath.ToSlash(name))]
+	if !ok {
+		return nil, errors.New(errors.ErrCodeNotFound, "external data file "+name+" not found")
+	}
+	return bytes.Clone(data), nil
+}
+
+// ExternalFileExecBits returns the execute bits an external file had when it
+// was captured.
+func (s *CatalogSnapshot) ExternalFileExecBits(name string) fs.FileMode {
+	return s.execBits[path.Clean(filepath.ToSlash(name))]
+}

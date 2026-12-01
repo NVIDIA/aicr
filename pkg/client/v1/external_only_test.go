@@ -15,11 +15,14 @@
 package aicr
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	bundleconfig "aicr.run/pkg/bundler/config"
 	appconfig "aicr.run/pkg/config"
+	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/providertest"
 	"aicr.run/pkg/validator/catalog"
 )
@@ -116,5 +119,91 @@ func TestExternalOnlyConfigRequiresDirectory(t *testing.T) {
 	}
 	if err == nil || !strings.Contains(err.Error(), "requires an external data directory") {
 		t.Fatalf("missing data directory: %v", err)
+	}
+}
+
+func TestClientRecordsCatalogIdentity(t *testing.T) {
+	standaloneFiles := standaloneIdentityCatalog()
+	layeredFiles := map[string][]byte{"registry.yaml": []byte(providertest.EmptyRegistryYAML)}
+
+	tests := []struct {
+		name     string
+		source   func(dir string) RecipeSourceOption
+		files    map[string][]byte
+		wantMode string
+	}{
+		{name: "embedded", source: func(string) RecipeSourceOption { return EmbeddedSource() }, wantMode: recipe.CatalogModeEmbedded},
+		{name: "layered", source: FilesystemSource, files: layeredFiles, wantMode: recipe.CatalogModeLayered},
+		{name: "standalone", source: ExternalFilesystemSource, files: standaloneFiles, wantMode: recipe.CatalogModeStandalone},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := ""
+			if tt.files != nil {
+				dir = providertest.WriteDir(t, tt.files)
+			}
+			client, err := NewClientContext(t.Context(), WithRecipeSource(tt.source(dir)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = client.Close() })
+			result, err := client.ResolveRecipe(t.Context(), RecipeRequest{Service: "eks"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			identity := result.internal.Metadata.Catalog
+			if identity == nil || identity.Mode != tt.wantMode || !strings.HasPrefix(identity.Digest, "sha256:") {
+				t.Fatalf("metadata.catalog = %+v, want mode %q with a digest", identity, tt.wantMode)
+			}
+		})
+	}
+}
+
+func TestClientReadsCapturedCatalog(t *testing.T) {
+	files := standaloneIdentityCatalog()
+	dir := providertest.WriteDir(t, files)
+	client, err := NewClientContext(t.Context(), WithRecipeSource(ExternalFilesystemSource(dir)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	valuesPath := filepath.Join(dir, "components", "custom", "values.yaml")
+	if writeErr := os.WriteFile(valuesPath, []byte("externalMarker: edited\n"), 0o600); writeErr != nil {
+		t.Fatalf("edit values file: %v", writeErr)
+	}
+	result, err := client.ResolveRecipe(t.Context(), RecipeRequest{Service: "eks"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	values, err := result.internal.GetValuesForComponentWithContext(t.Context(), "custom")
+	if err != nil || values["externalMarker"] != "captured" {
+		t.Fatalf("values = %v, error = %v; want the bytes captured at client construction", values, err)
+	}
+
+	output := t.TempDir()
+	artifact, err := client.MakeBundle(t.Context(), result, BundleOptions{
+		Config:    bundleconfig.NewConfig(bundleconfig.WithDeployer(bundleconfig.DeployerHelm)),
+		OutputDir: output,
+	})
+	if err != nil || artifact.HasErrors() {
+		t.Fatalf("MakeBundle() = %+v, %v", artifact, err)
+	}
+	copied, err := os.ReadFile(filepath.Join(output, "data", "components", "custom", "values.yaml"))
+	if err != nil || string(copied) != "externalMarker: captured\n" {
+		t.Fatalf("bundle data/ values = %q, %v; want the captured bytes", copied, err)
+	}
+}
+
+func standaloneIdentityCatalog() map[string][]byte {
+	return map[string][]byte{
+		"registry.yaml": []byte("apiVersion: aicr.run/v1beta1\nkind: ComponentRegistry\ncomponents:\n" +
+			"  - name: custom\n    displayName: Custom\n    helm:\n      defaultRepository: https://example.invalid/charts\n" +
+			"      defaultChart: custom\n      defaultVersion: 1.2.3\n"),
+		"overlays/base.yaml": []byte("apiVersion: aicr.run/v1beta1\nkind: RecipeMetadata\nmetadata:\n  name: base\nspec:\n" +
+			"  componentRefs:\n    - name: custom\n      type: helm\n      valuesFile: components/custom/values.yaml\n"),
+		"overlays/eks.yaml": []byte("apiVersion: aicr.run/v1beta1\nkind: RecipeMetadata\nmetadata:\n  name: external-eks\n" +
+			"spec:\n  base: base\n  criteria:\n    service: eks\n"),
+		"components/custom/values.yaml": []byte("externalMarker: captured\n"),
 	}
 }

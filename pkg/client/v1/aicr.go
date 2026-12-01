@@ -400,6 +400,15 @@ func newClientWithContextAndDependencies(
 		return nil, joinDataProviderCleanup(composeErr, dp)
 	}
 	dp = composed
+	// Serve a --data catalog from bytes captured once, so the identity
+	// recorded in a recipe describes every file this Client reads.
+	if layered, ok := dp.(*recipe.LayeredDataProvider); ok {
+		snapshot, snapshotErr := recipe.NewCatalogSnapshot(ctx, layered)
+		if snapshotErr != nil {
+			return nil, errors.PropagateOrWrap(snapshotErr, errors.ErrCodeInvalidRequest, "capture recipe catalog")
+		}
+		dp = snapshot
+	}
 	if err = clientConstructionContextError(ctx); err != nil {
 		return nil, joinDataProviderCleanup(err, dp)
 	}

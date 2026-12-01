@@ -1,0 +1,195 @@
+// Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package recipe
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"testing"
+
+	"aicr.run/pkg/recipe/providertest"
+)
+
+var catalogDigestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+const identityTestRegistry = "apiVersion: " + ComponentRegistryAPIVersion + "\nkind: ComponentRegistry\ncomponents:\n" +
+	"  - name: identity-test\n    displayName: Identity Test\n"
+
+func newIdentitySnapshot(t *testing.T, files map[string][]byte, externalOnly bool) (*CatalogSnapshot, string) {
+	t.Helper()
+	dir := providertest.WriteDir(t, files)
+	layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
+		LayeredProviderConfig{ExternalDir: dir, ExternalOnly: externalOnly})
+	if err != nil {
+		t.Fatalf("NewLayeredDataProvider() error = %v", err)
+	}
+	snapshot, err := NewCatalogSnapshot(t.Context(), layered)
+	if err != nil {
+		t.Fatalf("NewCatalogSnapshot() error = %v", err)
+	}
+	return snapshot, dir
+}
+
+func mustIdentity(t *testing.T, p catalogIdentifier) *CatalogIdentity {
+	t.Helper()
+	identity, err := p.CatalogIdentity()
+	if err != nil {
+		t.Fatalf("CatalogIdentity() error = %v", err)
+	}
+	if identity == nil || !catalogDigestPattern.MatchString(identity.Digest) {
+		t.Fatalf("CatalogIdentity() = %+v, want a sha256 digest", identity)
+	}
+	return identity
+}
+
+func TestCatalogIdentityModes(t *testing.T) {
+	base := map[string][]byte{registryFileName: []byte(identityTestRegistry)}
+	layered, _ := newIdentitySnapshot(t, base, false)
+	standalone, _ := newIdentitySnapshot(t, base, true)
+
+	tests := []struct {
+		name     string
+		provider catalogIdentifier
+		wantMode string
+	}{
+		{name: "embedded", provider: NewEmbeddedDataProvider(GetEmbeddedFS(), "."), wantMode: CatalogModeEmbedded},
+		{name: "layered", provider: layered, wantMode: CatalogModeLayered},
+		{name: "standalone", provider: standalone, wantMode: CatalogModeStandalone},
+	}
+	digests := map[string]string{}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			identity := mustIdentity(t, tt.provider)
+			if identity.Mode != tt.wantMode {
+				t.Errorf("Mode = %q, want %q", identity.Mode, tt.wantMode)
+			}
+			for other, digest := range digests {
+				if digest == identity.Digest {
+					t.Errorf("digest equals the %s catalog's digest", other)
+				}
+			}
+			digests[tt.name] = identity.Digest
+		})
+	}
+}
+
+func TestCatalogIdentityEmbeddedIsStable(t *testing.T) {
+	first := mustIdentity(t, NewEmbeddedDataProvider(GetEmbeddedFS(), "."))
+	second := mustIdentity(t, NewEmbeddedDataProvider(GetEmbeddedFS(), "."))
+	if *first != *second {
+		t.Errorf("two embedded providers report %+v and %+v", first, second)
+	}
+}
+
+func TestCatalogIdentityTracksExternalContent(t *testing.T) {
+	base := map[string][]byte{
+		registryFileName:     []byte(identityTestRegistry),
+		"notes/unreferenced": []byte("first"),
+	}
+	original, _ := newIdentitySnapshot(t, base, false)
+	sameContentElsewhere, _ := newIdentitySnapshot(t, base, false)
+	changed, _ := newIdentitySnapshot(t, map[string][]byte{
+		registryFileName:     []byte(identityTestRegistry),
+		"notes/unreferenced": []byte("second"),
+	}, false)
+
+	want := mustIdentity(t, original).Digest
+	if got := mustIdentity(t, sameContentElsewhere).Digest; got != want {
+		t.Errorf("identical catalog in another directory: digest %s, want %s", got, want)
+	}
+	if got := mustIdentity(t, changed).Digest; got == want {
+		t.Error("changing a file no recipe references left the digest unchanged")
+	}
+}
+
+func TestCatalogSnapshotIgnoresLaterEdits(t *testing.T) {
+	snapshot, dir := newIdentitySnapshot(t, map[string][]byte{
+		registryFileName:     []byte(identityTestRegistry),
+		"notes/unreferenced": []byte("captured"),
+	}, false)
+	before := mustIdentity(t, snapshot)
+
+	if err := os.WriteFile(filepath.Join(dir, "notes", "unreferenced"), []byte("edited"), 0o600); err != nil {
+		t.Fatalf("edit external file: %v", err)
+	}
+	data, err := snapshot.ReadFile(t.Context(), "notes/unreferenced")
+	if err != nil {
+		t.Fatalf("ReadFile() error = %v", err)
+	}
+	if string(data) != "captured" {
+		t.Errorf("ReadFile() = %q, want the captured bytes", data)
+	}
+	external, err := snapshot.ReadExternalFile(t.Context(), "notes/unreferenced")
+	if err != nil || string(external) != "captured" {
+		t.Errorf("ReadExternalFile() = %q, %v; want the captured bytes", external, err)
+	}
+	if after := mustIdentity(t, snapshot); *after != *before {
+		t.Errorf("identity changed after capture: %+v, want %+v", after, before)
+	}
+}
+
+func TestCatalogSnapshotMatchesLayeredReads(t *testing.T) {
+	files := map[string][]byte{
+		registryFileName:     []byte(identityTestRegistry),
+		"notes/unreferenced": []byte("external"),
+	}
+	snapshot, dir := newIdentitySnapshot(t, files, false)
+	layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
+		LayeredProviderConfig{ExternalDir: dir})
+	if err != nil {
+		t.Fatalf("NewLayeredDataProvider() error = %v", err)
+	}
+
+	for _, name := range []string{registryFileName, "notes/unreferenced", catalogFileName} {
+		want, wantErr := layered.ReadFile(t.Context(), name)
+		got, gotErr := snapshot.ReadFile(t.Context(), name)
+		if (wantErr == nil) != (gotErr == nil) || string(got) != string(want) {
+			t.Errorf("ReadFile(%q): snapshot = (%d bytes, %v), layered = (%d bytes, %v)", name, len(got), gotErr, len(want), wantErr)
+		}
+		if snapshot.Source(name) != layered.Source(name) {
+			t.Errorf("Source(%q) = %q, layered reports %q", name, snapshot.Source(name), layered.Source(name))
+		}
+	}
+	if got, want := snapshot.ExternalFiles(), layered.ExternalFiles(); len(got) != len(want) {
+		t.Errorf("ExternalFiles() = %v, layered reports %v", got, want)
+	}
+}
+
+func TestCatalogSnapshotRecordsExecBits(t *testing.T) {
+	dir := providertest.WriteDir(t, map[string][]byte{
+		registryFileName:  []byte(identityTestRegistry),
+		"scripts/hook.sh": []byte("#!/bin/sh\n"),
+	})
+	if err := os.Chmod(filepath.Join(dir, "scripts", "hook.sh"), 0o750); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
+	layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
+		LayeredProviderConfig{ExternalDir: dir})
+	if err != nil {
+		t.Fatalf("NewLayeredDataProvider() error = %v", err)
+	}
+	snapshot, err := NewCatalogSnapshot(t.Context(), layered)
+	if err != nil {
+		t.Fatalf("NewCatalogSnapshot() error = %v", err)
+	}
+
+	if got := snapshot.ExternalFileExecBits("scripts/hook.sh"); got != 0o110 {
+		t.Errorf("ExternalFileExecBits(hook.sh) = %o, want 110", got)
+	}
+	if got := snapshot.ExternalFileExecBits(registryFileName); got != 0 {
+		t.Errorf("ExternalFileExecBits(registry.yaml) = %o, want 0", got)
+	}
+}

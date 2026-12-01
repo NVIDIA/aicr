@@ -183,8 +183,9 @@ type DataProvider interface {
 
 // EmbeddedDataProvider wraps an embed.FS to implement DataProvider.
 type EmbeddedDataProvider struct {
-	fs     embed.FS
-	prefix string // e.g., "data" to strip from paths
+	fs       embed.FS
+	prefix   string // e.g., "data" to strip from paths
+	identity embeddedIdentity
 }
 
 // NewEmbeddedDataProvider creates a provider from an embedded filesystem.
