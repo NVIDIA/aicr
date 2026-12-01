@@ -1,4 +1,4 @@
-# ADR-033: Configure multiple GPU pools in one cluster
+# ADR-034: Configure multiple GPU pools in one cluster
 
 ## Status
 
