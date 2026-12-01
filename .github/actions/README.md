@@ -115,6 +115,13 @@ Installs the ClamAV `.deb` pinned in `.settings.yaml`. Fails closed: a missing s
 
 `tools/image-unpack` verifies the layout and unpacks each layer separately, so files a later layer deletes are still on disk. ClamAV must read every non-empty file the layers ship. Gitleaks reads the layers, the image config and the strings of AICR executables, except the paths its default allowlist skips (third-party package trees, binaries and documents by extension) and executables not built from AICR; `RELEASE.md` lists that scope and `checks.json` records it. Grype catalogs the image's final filesystem and must report the manifest digest the unpack verified. All three checks run whatever the others conclude; the last step fails if any did not pass. A `checks.json` summary and the scanner reports upload as the `image-checks-<key>-<arch>-attempt-<n>` artifact; the Grype report is an allowlisted projection without the raw image config.
 
+#### `check-results-attest/`
+**Purpose**: Sign the five release check results on one platform's manifest digest as an in-toto Test Result attestation
+**When to use**: Only from the `attest` jobs of `.github/workflows/check-images.yaml` and `check-operator.yaml`, which makes that reusable workflow the signer: `check-images.yaml` ran all five checks; `check-operator.yaml` ran the three image checks and binds the source summary from `check-images.yaml`'s run by digest
+**Inputs**: `image`, `index`, `platform`, `manifest` (the platform manifest digest the caller resolved from the index or `candidate.json`; the subject), `image_summaries` (every attempt of that leg's `image-checks-<key>-<arch>-attempt-<n>` artifact; the latest is used), `source_summary` and `source_digest` (the `source-checks.json` from `check-images.yaml`), `push_to_registry` (`false` for the operator's images, which are not pushed yet)
+
+Refuses unless the image summary is for that image, index, platform and manifest, the source summary matches its digest and names this repository, commit and ref, and all five checks passed. The predicate embeds both summaries and binds `.grype.yaml`, `.openvex.json`, `.gitleaks.toml` and the `Makefile` by digest. `release-images.sh preflight` and the `operator-check-results` job verify it before promotion.
+
 ### Development Environment Actions
 
 #### `install-e2e-tools/`
@@ -392,7 +399,9 @@ Pull requests run the same `qualification.yaml` through `merge-gate.yaml`.
 2. **Candidate Builds**: Draft release artifacts and all seven images under one
    run-unique candidate tag
 3. **Digest Resolution**: One authoritative seven-image digest map
-4. **Image Security**: Both platforms of every resolved digest are scanned
+4. **Release Checks**: Both platforms of every resolved digest are scanned, the
+   tagged commit's licenses and CodeQL alerts are checked, and the five
+   results are signed on each platform digest
 5. **Attestation**: Platform SBOMs and reusable-workflow provenance for the same digests
 6. **Promotion**: Read-only preflight, then the validator and gate version
    aliases the operator gate reads; after the release integrity check, the

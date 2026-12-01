@@ -21,8 +21,17 @@
 # registry repository. check-operator.yaml does the same for the operator's
 # two images, from the candidate's local layouts.
 #
+# It also runs the two source checks on the tagged commit, the Go dependency
+# license allowlist and CodeQL, so this one workflow ran all five checks it
+# signs: once every check passes, it attests the five results on each
+# platform's manifest digest as an in-toto Test Result
+# (.github/actions/check-results-attest), and release-images.sh preflight
+# refuses to promote a digest without one. check-operator.yaml binds the same
+# source results, by digest, into the operator's attestations.
+#
 # A reusable workflow, like attest-images.yaml, so the checks run under one
-# workflow identity that callers cannot change.
+# workflow identity that callers cannot change; that identity is the signer
+# preflight requires.
 #
 # One job downloads the ClamAV signature database and every check reads that
 # copy, so all fourteen scans record the same database revision and the
@@ -37,6 +46,13 @@ on:
         description: 'Canonical seven-image candidate digest map'
         required: true
         type: string
+    outputs:
+      source_checks_artifact:
+        description: 'Artifact holding source-checks.json, the passing source checks summary'
+        value: ${{ jobs.source-summary.outputs.artifact }}
+      source_checks_digest:
+        description: 'Digest of source-checks.json (sha256:...)'
+        value: ${{ jobs.source-summary.outputs.digest }}
 
 permissions: {}
 
@@ -72,6 +88,282 @@ jobs:
             exit 1
           fi
           echo "digest_map=${canonical}" >> "$GITHUB_OUTPUT"
+
+  # Source checks on the tagged commit: the Go dependency license allowlist and
+  # CodeQL. The merge gate runs both on pull requests and main pushes, but a
+  # commit merged with GITHUB_TOKEN triggers no push workflow and a patch tag
+  # can be cut from a commit main never checked, so the release checks its own
+  # commit. They need nothing from the images and run beside the image checks.
+  # Each passes its summary on as a job output, which a rerun of failed jobs
+  # still reads from the attempt that wrote it.
+  license-check:
+    name: License Check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      summary: ${{ steps.summary.outputs.summary }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Load versions
+        id: versions
+        uses: ./.github/actions/load-versions
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version: ${{ steps.versions.outputs.go }}
+          cache: true
+          cache-dependency-path: |
+            go.sum
+
+      - name: Install go-licenses
+        uses: ./.github/actions/install-go-licenses
+        with:
+          version: ${{ steps.versions.outputs.go_licenses }}
+
+      - name: Record the start
+        id: start
+        run: echo "started=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+      - name: Check dependency licenses
+        id: license
+        continue-on-error: true
+        run: make license-check
+
+      - name: Write the license check summary
+        id: summary
+        if: ${{ !cancelled() }}
+        env:
+          OUTCOME: ${{ steps.license.outcome }}
+          STARTED: ${{ steps.start.outputs.started }}
+          VERSION: ${{ steps.versions.outputs.go_licenses }}
+        run: |
+          set -euo pipefail
+          case "${OUTCOME}" in
+            success) result=passed ;;
+            failure) result=failed ;;
+            *) result=error ;;
+          esac
+          # The allowlist and the exclusions live in the license-check target,
+          # so the summary records them and binds the Makefile by digest.
+          recipe="$(make -n license-check)"
+          allowed="$(sed -n 's/.*--allowed_licenses=\([^ ]*\).*/\1/p' <<<"${recipe}" | head -n 1)"
+          if [[ -z "${allowed}" ]]; then
+            echo "::error::could not read --allowed_licenses from the license-check target"
+            exit 1
+          fi
+          ignored="$( (grep -o -- '--ignore=[^ ]*' <<<"${recipe}" || true) | sed 's/^--ignore=//' | (grep -v '^\$' || true) | paste -sd, -)"
+          stdlib=false
+          if grep -qF -- "--ignore=\$STDLIB_IGNORE" <<<"${recipe}"; then stdlib=true; fi
+          summary="$(jq -cn --arg result "${result}" --arg started "${STARTED}" --arg version "${VERSION#v}" \
+            --arg makefile "sha256:$(sha256sum Makefile | awk '{print $1}')" --arg allowed "${allowed}" \
+            --arg ignored "${ignored}" --argjson stdlib "${stdlib}" \
+            '{name: "source-license-check", result: $result, startedAt: $started,
+              scanner: {name: "go-licenses", version: $version},
+              policy: {makefile: $makefile, target: "license-check", allowedLicenses: ($allowed | split(","))},
+              scope: {packages: "./...",
+                ignoredModules: (if $ignored == "" then [] else ($ignored | split(",")) end),
+                standardLibraryIgnored: $stdlib}}')"
+          jq . <<<"${summary}"
+          echo "summary=${summary}" >> "$GITHUB_OUTPUT"
+
+      - name: Enforce the license check
+        if: always()
+        env:
+          OUTCOME: ${{ steps.license.outcome }}
+          SUMMARY: ${{ steps.summary.outcome }}
+        run: |
+          set -euo pipefail
+          if [[ "${OUTCOME}" != success || "${SUMMARY}" != success ]]; then
+            echo "::error::license check did not pass (check: ${OUTCOME}, summary: ${SUMMARY})"
+            exit 1
+          fi
+
+  codeql:
+    name: CodeQL (Go)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    outputs:
+      summary: ${{ steps.summary.outputs.summary }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Load versions
+        id: versions
+        uses: ./.github/actions/load-versions
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version: ${{ steps.versions.outputs.go }}
+          cache: true
+
+      - name: Record the start
+        id: start
+        run: echo "started=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+      - name: Initialize CodeQL
+        id: init
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
+        with:
+          languages: go
+
+      - name: Build
+        run: go build ./...
+
+      - name: Analyze
+        id: analyze
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
+
+      - name: Block on open High or Critical alerts
+        id: gate
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref }}
+          REPO: ${{ github.repository }}
+          SARIF_ID: ${{ steps.analyze.outputs.sarif-id }}
+          PROCESSING_TIMEOUT_SECONDS: '900'
+          POLL_SECONDS: '15'
+        run: |
+          set -euo pipefail
+          if [[ -z "${SARIF_ID}" ]]; then
+            echo "::error::analyze reported no SARIF upload to wait for"
+            exit 1
+          fi
+          deadline=$((SECONDS + PROCESSING_TIMEOUT_SECONDS))
+          while :; do
+            status="$(gh api "repos/${REPO}/code-scanning/sarifs/${SARIF_ID}" --jq .processing_status)"
+            case "${status}" in
+              complete) break ;;
+              pending) ;;
+              *)
+                echo "::error::CodeQL upload ${SARIF_ID} processing status is '${status}'"
+                exit 1
+                ;;
+            esac
+            if (( SECONDS >= deadline )); then
+              echo "::error::CodeQL upload ${SARIF_ID} still pending after ${PROCESSING_TIMEOUT_SECONDS}s"
+              exit 1
+            fi
+            sleep "${POLL_SECONDS}"
+          done
+          alerts="$(gh api -X GET "repos/${REPO}/code-scanning/alerts" \
+            -f ref="${REF}" -f state=open -f tool_name=CodeQL -f per_page=100 --paginate \
+            --jq '.[] | select(.rule.security_severity_level == "high" or .rule.security_severity_level == "critical")
+              | "#\(.number) \(.rule.security_severity_level) \(.rule.id) \(.most_recent_instance.location.path):\(.most_recent_instance.location.start_line)"')"
+          if [[ -n "${alerts}" ]]; then
+            echo "::error::Open CodeQL alerts of High or Critical security severity on ${REF}:"
+            printf '%s\n' "${alerts}"
+            exit 1
+          fi
+          echo "No open High or Critical CodeQL alerts on ${REF}"
+
+      # The coverage is the code scanning analysis this upload produced: the
+      # commit and ref it covered, its category, how many rules ran, and any
+      # warning GitHub recorded for it.
+      - name: Write the CodeQL summary
+        id: summary
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          OUTCOME: ${{ steps.gate.outcome }}
+          STARTED: ${{ steps.start.outputs.started }}
+          VERSION: ${{ steps.init.outputs.codeql-version }}
+          SARIF_ID: ${{ steps.analyze.outputs.sarif-id }}
+        run: |
+          set -euo pipefail
+          case "${OUTCOME}" in
+            success) result=passed ;;
+            failure) result=failed ;;
+            *) result=error ;;
+          esac
+          analysis=null
+          if [[ -n "${SARIF_ID}" ]]; then
+            analysis="$(gh api "repos/${REPO}/code-scanning/analyses?sarif_id=${SARIF_ID}" \
+              --jq '[.[] | {id, commit: .commit_sha, ref, category, rules: .rules_count, results: .results_count, warning}] | first // null')"
+            if [[ "${analysis}" == null ]]; then
+              echo "::error::no code scanning analysis found for CodeQL upload ${SARIF_ID}"
+              exit 1
+            fi
+          fi
+          summary="$(jq -cn --arg result "${result}" --arg started "${STARTED}" --arg version "${VERSION}" \
+            --arg sarif "${SARIF_ID}" --argjson analysis "${analysis}" \
+            '{name: "source-codeql", result: $result, startedAt: $started,
+              scanner: {name: "codeql", version: (if $version == "" then null else $version end)},
+              policy: {languages: ["go"], blockOn: ["critical", "high"], alertState: "open"},
+              analysis: ({sarifId: (if $sarif == "" then null else $sarif end)} + ($analysis // {}))}')"
+          jq . <<<"${summary}"
+          echo "summary=${summary}" >> "$GITHUB_OUTPUT"
+
+      - name: Enforce the CodeQL gate
+        if: always()
+        env:
+          OUTCOME: ${{ steps.gate.outcome }}
+          SUMMARY: ${{ steps.summary.outcome }}
+        run: |
+          set -euo pipefail
+          if [[ "${OUTCOME}" != success || "${SUMMARY}" != success ]]; then
+            echo "::error::CodeQL gate did not pass (gate: ${OUTCOME}, summary: ${SUMMARY})"
+            exit 1
+          fi
+
+  # Only reached when both source checks passed. The summary is one file so
+  # every image's attestation, and the operator's, binds the same bytes.
+  source-summary:
+    name: Source Checks Summary
+    runs-on: ubuntu-24.04
+    needs: [license-check, codeql]
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      artifact: ${{ steps.write.outputs.artifact }}
+      digest: ${{ steps.write.outputs.digest }}
+    steps:
+      - name: Write the source checks summary
+        id: write
+        env:
+          LICENSE: ${{ needs.license-check.outputs.summary }}
+          CODEQL: ${{ needs.codeql.outputs.summary }}
+        run: |
+          set -euo pipefail
+          dir="${RUNNER_TEMP}/source-checks"
+          mkdir -p "${dir}"
+          jq -n --argjson license "${LICENSE}" --argjson codeql "${CODEQL}" \
+            --arg repository "${GITHUB_REPOSITORY}" --arg commit "${GITHUB_SHA}" --arg ref "${GITHUB_REF}" \
+            '{subject: {repository: $repository, commit: $commit, ref: $ref}, checks: [$license, $codeql]}' \
+            > "${dir}/source-checks.json"
+          if ! jq -e '([.checks[].name] | sort) == ["source-codeql", "source-license-check"] and
+              all(.checks[]; .result == "passed")' "${dir}/source-checks.json" > /dev/null; then
+            echo "::error::source checks summary does not hold two passing checks"
+            exit 1
+          fi
+          {
+            echo "artifact=source-checks-attempt-${GITHUB_RUN_ATTEMPT}"
+            echo "digest=sha256:$(sha256sum "${dir}/source-checks.json" | awk '{print $1}')"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Upload the source checks summary
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ${{ steps.write.outputs.artifact }}
+          path: ${{ runner.temp }}/source-checks/source-checks.json
+          if-no-files-found: error
+          retention-days: 30
 
   clamav-database:
     name: ClamAV Signature Database
@@ -191,3 +483,98 @@ jobs:
           platform: ${{ matrix.platform.name }}
           clamav_database: ${{ runner.temp }}/clamav-db
           grype_source: registry
+
+  # Runs only once every image check and both source checks passed, so a
+  # failure anywhere leaves that digest without an attestation.
+  attest:
+    name: Attest ${{ matrix.image.key }}/${{ matrix.platform.arch }} Check Results
+    runs-on: ubuntu-24.04
+    needs: [validate-inputs, check, source-summary]
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - key: aicr
+            ref: ghcr.io/nvidia/aicr
+          - key: aicrd
+            ref: ghcr.io/nvidia/aicrd
+          - key: deployment
+            ref: ghcr.io/nvidia/aicr-validators/deployment
+          - key: performance
+            ref: ghcr.io/nvidia/aicr-validators/performance
+          - key: conformance
+            ref: ghcr.io/nvidia/aicr-validators/conformance
+          - key: aiperf-bench
+            ref: ghcr.io/nvidia/aicr-validators/aiperf-bench
+          - key: gate
+            ref: ghcr.io/nvidia/aicr-gate
+        platform:
+          - name: linux/amd64
+            arch: amd64
+          - name: linux/arm64
+            arch: arm64
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Load versions
+        id: versions
+        uses: ./.github/actions/load-versions
+
+      - name: Authenticate to registry
+        uses: ./.github/actions/ghcr-login
+
+      - name: Setup crane
+        uses: ./.github/actions/setup-build-tools
+        with:
+          install_crane: 'true'
+          crane_version: ${{ steps.versions.outputs.crane }}
+
+      # The subject comes from the content-addressed index, not from the
+      # summary, which any job in the run could have uploaded.
+      - name: Resolve the platform manifest
+        id: manifest
+        env:
+          IMAGE: ${{ matrix.image.ref }}
+          INDEX: ${{ fromJSON(needs.validate-inputs.outputs.digest_map)[matrix.image.key] }}
+          PLATFORM: ${{ matrix.platform.name }}
+        run: |
+          set -euo pipefail
+          digest="$(timeout --foreground 120s crane digest --platform "${PLATFORM}" "${IMAGE}@${INDEX}")"
+          if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::${IMAGE}@${INDEX} has no ${PLATFORM} manifest digest"
+            exit 1
+          fi
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+
+      - name: Download the image checks summaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: image-checks-${{ matrix.image.key }}-${{ matrix.platform.arch }}-attempt-*
+          path: ${{ runner.temp }}/image-checks
+
+      - name: Download the source checks summary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: ${{ needs.source-summary.outputs.artifact }}
+          path: ${{ runner.temp }}/source-checks
+
+      - name: Attest ${{ matrix.image.key }} ${{ matrix.platform.name }}
+        uses: ./.github/actions/check-results-attest
+        with:
+          image: ${{ matrix.image.ref }}
+          index: ${{ fromJSON(needs.validate-inputs.outputs.digest_map)[matrix.image.key] }}
+          platform: ${{ matrix.platform.name }}
+          manifest: ${{ steps.manifest.outputs.digest }}
+          image_summaries: ${{ runner.temp }}/image-checks
+          source_summary: ${{ runner.temp }}/source-checks/source-checks.json
+          source_digest: ${{ needs.source-summary.outputs.digest }}
+          push_to_registry: 'true'
