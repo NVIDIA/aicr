@@ -151,6 +151,63 @@ func TestCheckNVSentinelPostRemediationValidationRunaiLeaves(t *testing.T) {
 	}
 }
 
+// runaiQuarantineRuleSetsVerifiedAt is the nvsentinel chart version the Run:ai
+// leaves' copy of fault-quarantine.ruleSets was last compared with, by
+// TestNVSentinelRunaiQuarantineTaintChartRender.
+const runaiQuarantineRuleSetsVerifiedAt = "v1.32.0"
+
+// TestRunaiQuarantineRuleSetsPinnedToVerifiedVersion fails a pull request
+// that moves nvsentinel's pin while the Run:ai leaves still carry the rule
+// sets of the version they were copied from.
+//
+// The comparison with the chart, TestNVSentinelRunaiQuarantineTaintChartRender,
+// pulls the chart and so runs only in the scheduled render-check workflow. A
+// bump that adds, drops or rewrites a rule set would pass every pull request
+// check, and both leaves would keep overriding the new chart's list with the
+// old one until the next scheduled run. Binding the copy to the version it was
+// verified against turns that into a step the bump has to take.
+func TestRunaiQuarantineRuleSetsPinnedToVerifiedVersion(t *testing.T) {
+	t.Parallel()
+	registry, err := recipe.GetComponentRegistry()
+	if err != nil {
+		t.Fatalf("GetComponentRegistry: %v", err)
+	}
+	comp := registry.Get(nvsentinelComponent)
+	if comp == nil {
+		t.Fatalf("%s not found in component registry", nvsentinelComponent)
+	}
+	if got := comp.Helm.DefaultVersion; got != runaiQuarantineRuleSetsVerifiedAt {
+		t.Errorf("%s is pinned at %q but the Run:ai leaves' fault-quarantine.ruleSets were only verified against %q.\n"+
+			"Re-verify before shipping this bump:\n"+
+			"  go test -count=1 -run '^TestNVSentinelRunaiQuarantineTaintChartRender$' ./pkg/bundler/validations/\n"+
+			"If it fails, update the list in each Run:ai leaf under recipes/overlays/ to the chart's, keeping\n"+
+			"the %s taint on every rule set that cordons. Then update runaiQuarantineRuleSetsVerifiedAt\n"+
+			"here and the version the leaves' comments name.",
+			nvsentinelComponent, got, runaiQuarantineRuleSetsVerifiedAt, runaiGPUFaultTaint)
+	}
+
+	// The pin means something only while a leaf restates the list. Without
+	// this, the pin would outlive the copy and block bumps for nothing.
+	for leaf, criteria := range runaiLeaves() {
+		t.Run(leaf, func(t *testing.T) {
+			t.Parallel()
+			result, err := recipe.NewBuilder().BuildFromCriteria(t.Context(), criteria)
+			if err != nil {
+				t.Fatalf("BuildFromCriteria: %v", err)
+			}
+			ref := result.GetComponentRef(nvsentinelComponent)
+			if ref == nil {
+				t.Fatalf("%s is absent from the recipe %v resolves to", nvsentinelComponent, result.Metadata.AppliedOverlays)
+			}
+			quarantine, _ := ref.Overrides[faultQuarantineName].(map[string]any)
+			if _, present := quarantine["ruleSets"]; !present {
+				t.Errorf("%s no longer sets %s.ruleSets; drop runaiQuarantineRuleSetsVerifiedAt and this test with it",
+					leaf, faultQuarantineName)
+			}
+		})
+	}
+}
+
 // TestNVSentinelRunaiQuarantineTaintChartRender is the guard that makes
 // restating fault-quarantine.ruleSets on the Run:ai leaves acceptable.
 //
@@ -165,7 +222,9 @@ func TestCheckNVSentinelPostRemediationValidationRunaiLeaves(t *testing.T) {
 //
 // Pulls the chart over the network by mutable tag, so it is excluded from
 // `make test`/`make qualify` (always -short) and runs in the scheduled
-// render-check workflow. Run on demand:
+// render-check workflow, which no pull request triggers.
+// TestRunaiQuarantineRuleSetsPinnedToVerifiedVersion covers that gap. Run on
+// demand:
 // `go test ./pkg/bundler/validations/... -run TestNVSentinelRunaiQuarantineTaintChartRender`.
 func TestNVSentinelRunaiQuarantineTaintChartRender(t *testing.T) {
 	if testing.Short() {

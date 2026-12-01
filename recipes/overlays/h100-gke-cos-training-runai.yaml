@@ -112,15 +112,18 @@ spec:
     # case, does. fault-quarantine lifts it together with the cordon once every
     # fault on the node has recovered.
     #
-    # Inert as shipped: fault-quarantine renders only once nvsentinel-quarantine
-    # or nvsentinel-remediation is composed, and applies no taint in
-    # nvsentinel-observe's dry run.
+    # Inert as shipped: fault-quarantine renders only once a remediation step
+    # is composed (nvsentinel-observe, nvsentinel-quarantine or
+    # nvsentinel-remediation), and applies no taint in nvsentinel-observe's
+    # dry run.
     #
     # Helm replaces lists, so this restates the chart's whole default list
     # (NVSentinel v1.32.0) and adds the taint to each rule set that cordons.
     # The NVCRE rule set does not cordon and keeps its own taint.
     # TestNVSentinelRunaiQuarantineTaintChartRender diffs the list against the
-    # chart's.
+    # chart's; it pulls the chart, so it runs weekly and on demand, not on a PR.
+    # TestRunaiQuarantineRuleSetsPinnedToVerifiedVersion fails a PR that moves
+    # the nvsentinel pin until that diff has been rerun at the new version.
     #
     # Not yet with nvsentinel-remediation's post-reboot validation, which hands
     # the taint to lifecycle-manager: the taint would have to be listed under
