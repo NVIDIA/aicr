@@ -19,6 +19,7 @@ import (
 	"strings"
 	"testing"
 
+	"aicr.run/pkg/version"
 	"aicr.run/recipes"
 	"gopkg.in/yaml.v3"
 )
@@ -207,13 +208,15 @@ func readKnativeServingValues(t *testing.T) map[string]any {
 	return values
 }
 
-// majorMinor returns "1.23" for "v1.23.1" or "1.23.0".
-func majorMinor(version string) string {
-	parts := strings.SplitN(strings.TrimPrefix(version, "v"), ".", 3)
-	if len(parts) < 2 {
-		return version
+// majorMinor returns "1.23" for "v1.23.1" or "1.23.0", and "" for a version
+// that does not parse.
+func majorMinor(s string) string {
+	v, err := version.ParseVersion(s)
+	if err != nil {
+		return ""
 	}
-	return parts[0] + "." + parts[1]
+	v.Precision = 2
+	return v.String()
 }
 
 // healthCheckDeployments returns the names of every Deployment the health
