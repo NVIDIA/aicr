@@ -1257,7 +1257,7 @@ kubectl get node "${NODE}" -o json | \
   kubectl replace -f - --subresource=status
 ```
 
-Removing the condition does not release the node. Where a fatal derived event cordoned it (v1.31.0 and later, with a quarantine or remediation step composed), the quarantine and the cordon stay until NVSentinel gets a healthy event for the fault, and the analyzer never sends one. Once the node is safe to return, release it with `kubectl uncordon "${NODE}"`, which cancels the quarantine as described under **Failure behavior and recovery** in [Graded Remediation](#graded-remediation). Check the hardware first, because the uncordon puts the node back in service.
+Removing the condition does not release the node. Where a fatal derived event cordoned it (v1.31.0 and later, with a quarantine or remediation step composed), the quarantine and the cordon stay until NVSentinel gets a healthy event for the fault, and the analyzer never sends one. Once the node is safe to return, release it with `kubectl uncordon "${NODE}"`, which cancels the quarantine as described under **Failure behavior and recovery** in [Graded Remediation](#graded-remediation). Check the hardware first, because the uncordon puts the node back in service. On the Run:ai leaves the uncordon alone does not: it leaves the `runai/gpu-fault` taint the rule set applied, so also run `kubectl taint node "${NODE}" runai/gpu-fault-` (see **NVSentinel quarantine** under [Run:ai cluster](#runai-cluster)).
 
 **Resources and privileges.** One replica on a system node, requesting and limited to 1 CPU and 1Gi. With a MongoDB datastore the chart runs it as root (`runAsUser: 0`), and it has a namespaced Role to read and write its own `resume-control` ConfigMap. It publishes through the platform-connector socket; the chart admits its service account for events about any node. For each unhealthy event the analyzer receives, it runs one datastore query per enabled rule whose `when` condition matches the event. `MultipleRemediations` has no `when`, so it queries on every event, and the datastore load grows with the event rate.
 
@@ -1505,7 +1505,7 @@ Bind it to the requester's ServiceAccount with a ClusterRoleBinding.
 
 - **A forgotten request keeps its node cordoned.** Nothing reclaims it, and AICR ships no alert for it: alert routing and paging differ per cluster, so alerting is left to the operator. lifecycle-manager exports no metric for a request's age or `startTime`, so an alert needs your own collection, such as kube-state-metrics custom-resource state on `spec.startTime`. Until then, check for requests left open past their `startTime` yourself, for example with `kubectl get maintenancerequests -o 'custom-columns=NAME:.metadata.name,NODE:.spec.healthEvent.nodeName,CREATED:.metadata.creationTimestamp,START:.spec.startTime'`. Delete a stale request only once its maintenance is done, since deleting it uncordons the node.
 - **`HealthEventEmitted=False` with reason `Blocked`:** a janitor operation, such as a reboot, holds the node's lock, or a request for the node is still being deleted. lifecycle-manager retries every 30 seconds. With reason `Rejected`, the node already has an open request; delete this one.
-- **A deleted request stays `Terminating`:** lifecycle-manager could not publish the clearing event, usually because no platform-connector runs on its node, or lifecycle-manager is down. Fix that and the finalizer is removed. Only as a last resort remove the finalizer by hand, `kubectl patch maintenancerequest <name> --type=merge -p '{"metadata":{"finalizers":null}}'`; no clearing event is published, so the node stays cordoned until you uncordon it, and an uncordon cancels every other active fault on the node, so check `kubectl get node <node> -o jsonpath='{.metadata.annotations.quarantineHealthEvent}'` first. While lifecycle-manager is down its webhook rejects this patch too.
+- **A deleted request stays `Terminating`:** lifecycle-manager could not publish the clearing event, usually because no platform-connector runs on its node, or lifecycle-manager is down. Fix that and the finalizer is removed. Only as a last resort remove the finalizer by hand, `kubectl patch maintenancerequest <name> --type=merge -p '{"metadata":{"finalizers":null}}'`; no clearing event is published, so the node stays cordoned until you uncordon it, and an uncordon cancels every other active fault on the node, so check `kubectl get node <node> -o jsonpath='{.metadata.annotations.quarantineHealthEvent}'` first. On the Run:ai leaves the uncordon leaves the `runai/gpu-fault` taint the rule set applied, so also run `kubectl taint node <node> runai/gpu-fault-` (see **NVSentinel quarantine** under [Run:ai cluster](#runai-cluster)). While lifecycle-manager is down its webhook rejects this patch too.
 - **The circuit breaker counts these cordons.** On a small cluster a request can trip it, which halts every cordon and uncordon until an operator resets it (see the [circuit breaker](#graded-remediation) notes).
 - **No history is kept.** A deleted request leaves no record. With [audit logging](#audit-logging-and-tracing), the cordon and uncordon are recorded.
 
@@ -3207,11 +3207,16 @@ would have made to the node's annotations and logs it.
 - **Leave the taint to NVSentinel while it holds the node.** Removing it by
   hand, or uncordoning the node, ends the quarantine: `fault-quarantine` stops
   tracking the node and cancels the pending drain, and whichever of the cordon
-  and the taint you did not remove stays until you remove it too. A taint you
-  applied yourself before the fault is recorded as yours and is not removed.
-  A node that is schedulable again and still carries `runai/gpu-fault` is one
-  NVSentinel no longer tracks: remove the taint with
-  `kubectl taint node <node> runai/gpu-fault-`.
+  and the taint you did not remove stays until you remove it too. So after you
+  uncordon a node NVSentinel quarantined, remove the taint it applied with
+  `kubectl taint node <node> runai/gpu-fault-`; until then the node stays
+  closed to new work. Keep a `runai/gpu-fault` that you or Run:ai's manual
+  steps applied until the node is repaired. NVSentinel records one that was on
+  the node before the fault as yours and does not remove it. To tell the two
+  apart, read the node's `quarantineHealthEventAppliedTaints` annotation
+  before you uncordon, because the uncordon deletes it. It lists the
+  quarantine's taints and marks one that was already there
+  `"preExisting": true`.
 - **Pods already on the node stay.** `NoSchedule` evicts nothing, and
   `node-drainer` does not delete DaemonSet pods. A Run:ai pod stuck on the
   node stops counting against the cluster once the count is recomputed, but it
@@ -3225,8 +3230,10 @@ would have made to the node's annotations and logs it.
   the node to `lifecycle-manager`, which lifts only the taints listed under
   `lifecycle-manager.config.schedulingGate.taints`, and the chart's test Job
   template writes a listed value unquoted, so `true` reaches the API server as
-  a boolean and the Job is rejected. `aicr bundle` refuses the combination and
-  names the taint.
+  a boolean and the Job is rejected. `aicr bundle` refuses the combination. On
+  the EKS leaf the error names the taint. On the GKE COS leaf an earlier check
+  refuses the bundle first, because janitor's GPU reset does not support GKE's
+  managed driver install, so that error does not name the taint.
 
 **Kubeflow Training Operator.** Run:ai submits distributed training as
 `kubeflow.org/v1` jobs (PyTorchJob, TFJob, XGBoostJob, JAXJob), so
