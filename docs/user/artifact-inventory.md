@@ -192,5 +192,5 @@ The HTTP server rejects artifact-bearing recipes with `artifact-inputs-required`
 Provenance is marked `metadata-only`.
 It records the supplied identities and composition, not publisher authentication, chart archive verification or runtime image completeness.
 Mirror discovery guards final identities but its version-fetched renders are not verified against the pinned archive.
-Terraform and Fleet GitRepo archive verification remains tracked separately in [issue 3653](https://github.com/NVIDIA/aicr/issues/3653).
+Terraform and Fleet GitRepo verify registry chart archive digest pins when vendoring is enabled ([issue 3653](https://github.com/NVIDIA/aicr/issues/3653)); non-vendored installation does not verify an archive.
 For the complete format and trust boundary, see [ADR-031](https://github.com/NVIDIA/aicr/blob/main/docs/design/031-artifact-inventory-and-bindings.md).
