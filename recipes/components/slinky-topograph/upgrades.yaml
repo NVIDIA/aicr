@@ -73,9 +73,10 @@ transitions:
       node-observer /healthz port; commented nodeLabels and nodeReadiness
       options). No CRDs, no renamed or removed values, no RBAC changes, and no
       change to the Deployment names AICR's health checks assert on.
-      Upstream PR 673 (v1.2.0 notes) changes the k8s and nfd engines'
-      handling of nodes with no provider topology; this component runs the
-      slinky engine, which that change does not touch.
+      Upstream v1.2.0 notes change the k8s engine (clearing managed labels on
+      selected nodes a successful graph omits; PR 673, which also covers the
+      nfd engine, drops the shared no-topology tier); this component runs the
+      slinky engine, which those changes do not touch.
       Evidence is the rendered diff plus the upstream v1.2.0 release notes (a
       PR list, not a breaking-change statement); not exercised by a UAT or
       KWOK run.
