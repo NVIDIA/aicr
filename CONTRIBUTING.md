@@ -351,8 +351,7 @@ assigning users with triage/write access or prior activity in the repository;
 the bot comments if it cannot assign a requested user.
 
 Limits apply to every author except bot accounts; a pull request an agent opens
-for you counts as yours. These limits are policy; automated enforcement is
-pending ([#3014](https://github.com/NVIDIA/aicr/issues/3014)):
+for you counts as yours. These limits are project policy; no bot enforces them:
 
 - **Claims:** at most 3 issues assigned to you, however assigned.
 - **Pull requests:** at most 3 open, drafts included. A fourth may be closed;
@@ -365,7 +364,7 @@ pending ([#3014](https://github.com/NVIDIA/aicr/issues/3014)):
   reclaim the issue.
 
 Maintainers can release or reassign any claim. Existing pull requests and claims
-count toward the caps; inactivity counts from when these limits take effect.
+count toward the caps.
 
 ### After Merging
 
