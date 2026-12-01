@@ -15,14 +15,66 @@
 package bom
 
 import (
+	stderrors "errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
+
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 )
+
+func TestEachYAMLDocument(t *testing.T) {
+	stop := errors.New(errors.ErrCodeConflict, "stop")
+	tests := []struct {
+		name     string
+		in       string
+		stopAt   string // value of a at which fn returns stop, empty for never
+		want     []string
+		wantStop bool
+		wantCode errors.ErrorCode // empty when no decode error is expected
+	}{
+		{name: "every document once", in: "a: 1\n---\na: 2\n---\na: 3\n", want: []string{"1", "2", "3"}},
+		{name: "empty input", in: ""},
+		{name: "fn error stops iteration", in: "a: 1\n---\na: 2\n---\na: 3\n", stopAt: "2",
+			want: []string{"1", "2"}, wantStop: true},
+		{name: "malformed document", in: "a: 1\n---\na: [b\n", want: []string{"1"},
+			wantCode: errors.ErrCodeInvalidRequest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got []string
+			err := EachYAMLDocument([]byte(tt.in), func(doc *yaml.Node) error {
+				v := mappingScalar(doc.Content[0], "a")
+				got = append(got, v)
+				if v == tt.stopAt {
+					return stop
+				}
+				return nil
+			})
+			switch {
+			case tt.wantStop:
+				if !stderrors.Is(err, stop) || err.Error() != stop.Error() {
+					t.Errorf("EachYAMLDocument() error = %v, want fn's error unchanged", err)
+				}
+			case tt.wantCode != "":
+				errorstest.WantReportedCode(t, err, tt.wantCode)
+			case err != nil:
+				t.Fatalf("EachYAMLDocument() error = %v", err)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("EachYAMLDocument() visited %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
 
 func TestExtractImagesFromYAML(t *testing.T) {
 	tests := []struct {
