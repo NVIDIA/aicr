@@ -326,10 +326,7 @@ func walkForImages(n *yaml.Node, parentKey string, x *extraction) error {
 		)
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			k, v := n.Content[i], n.Content[i+1]
-			target := v
-			if v.Kind == yaml.AliasNode && v.Alias != nil {
-				target = v.Alias
-			}
+			target := dealias(v)
 			if isStructuredImageKey(k.Value) && target.Kind == yaml.MappingNode {
 				imgMappings = append(imgMappings, target)
 				continue
@@ -568,9 +565,7 @@ func imageReferenceFromMapping(n *yaml.Node) (string, error) {
 const yamlNullTag = "!!null"
 
 func nonNullImageMappingScalar(n *yaml.Node) (string, bool) {
-	if n.Kind == yaml.AliasNode && n.Alias != nil {
-		n = n.Alias
-	}
+	n = dealias(n)
 	if n.Kind != yaml.ScalarNode || n.Tag == yamlNullTag {
 		return "", false
 	}
@@ -582,9 +577,7 @@ func nonNullImageMappingScalar(n *yaml.Node) (string, bool) {
 // the shapes a Helm chart's `tag: ""` appVersion default renders to. A
 // non-scalar node is not covered; that stays a descriptor error.
 func isNullOrEmptyScalar(n *yaml.Node) bool {
-	if n.Kind == yaml.AliasNode && n.Alias != nil {
-		n = n.Alias
-	}
+	n = dealias(n)
 	return n.Kind == yaml.ScalarNode &&
 		(n.Tag == yamlNullTag || strings.TrimSpace(n.Value) == "")
 }
