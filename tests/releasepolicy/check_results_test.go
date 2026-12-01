@@ -655,6 +655,7 @@ jq -c "${expr}" %q
 	}{
 		"no upload records no analysis": {sarif: "", path: "/nonexistent"},
 		"analysis lookup fails":         {sarif: "abc", path: fakeBin(t, "gh", "exit 1\n"), wantErr: true},
+		"no analysis for the upload":    {sarif: "abc", path: fakeBin(t, "gh", "echo null\n"), wantErr: true},
 	} {
 		outputs, log, err := runStep(t, step("codeql", "Write the CodeQL summary"), t.TempDir(),
 			"OUTCOME=failure", "STARTED=2026-12-01T00:00:00Z", "VERSION=2.23.1", "SARIF_ID="+tc.sarif,

@@ -296,6 +296,10 @@ jobs:
           if [[ -n "${SARIF_ID}" ]]; then
             analysis="$(gh api "repos/${REPO}/code-scanning/analyses?sarif_id=${SARIF_ID}" \
               --jq '[.[] | {id, commit: .commit_sha, ref, category, rules: .rules_count, results: .results_count, warning}] | first // null')"
+            if [[ "${analysis}" == null ]]; then
+              echo "::error::no code scanning analysis found for CodeQL upload ${SARIF_ID}"
+              exit 1
+            fi
           fi
           summary="$(jq -cn --arg result "${result}" --arg started "${STARTED}" --arg version "${VERSION}" \
             --arg sarif "${SARIF_ID}" --argjson analysis "${analysis}" \
