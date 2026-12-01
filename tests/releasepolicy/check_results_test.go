@@ -303,8 +303,8 @@ func assertTestResultPredicate(t *testing.T, data, imageSummary, sourceSummary [
 		t.Errorf("predicate result = %s passed=%v warned=%v failed=%v, want PASSED with exactly %v",
 			predicate.Result, predicate.PassedTests, predicate.WarnedTests, predicate.FailedTests, allChecks)
 	}
-	if predicate.URL != "https://github.com/NVIDIA/aicr/actions/runs/42/attempts/3" {
-		t.Errorf("url = %q, want the run attempt", predicate.URL)
+	if predicate.URL != "https://github.com/NVIDIA/aicr/actions/runs/42" {
+		t.Errorf("url = %q, want the run, not the signing attempt", predicate.URL)
 	}
 	want := map[string]struct {
 		digest  string
@@ -581,6 +581,15 @@ func TestSourceCheckSummaries(t *testing.T) {
 
 	root := repositoryRoot(t)
 	makefile := "sha256:" + sha256Hex(readFileAt(t, filepath.Join(root, "Makefile")))
+	analyses := filepath.Join(t.TempDir(), "analyses.json")
+	if err := os.WriteFile(analyses, fmt.Appendf(nil, `[{"id":7,"commit_sha":%q,"ref":%q,"category":".github/workflows/on-tag.yaml:codeql",`+
+		`"rules_count":42,"results_count":3,"warning":"","tool":{"name":"CodeQL"}}]`, checkResultsCommit, checkResultsReference), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	analysesGH := fakeBin(t, "gh", fmt.Sprintf(`[[ "$2" == "repos/NVIDIA/aicr/code-scanning/analyses?sarif_id=abc" ]] || exit 3
+while [[ $# -gt 0 ]]; do if [[ "$1" == --jq ]]; then expr="$2"; fi; shift; done
+jq -c "${expr}" %q
+`, analyses))
 	for outcome, want := range map[string]string{"success": "passed", "failure": "failed", "skipped": "error"} {
 		outputs, log, err := runStep(t, step("license-check", "Write the license check summary"), root,
 			"OUTCOME="+outcome, "STARTED=2026-12-01T00:00:00Z", "VERSION=v2.0.1")
@@ -597,6 +606,10 @@ func TestSourceCheckSummaries(t *testing.T) {
 				Makefile        string   `json:"makefile"`
 				AllowedLicenses []string `json:"allowedLicenses"`
 			} `json:"policy"`
+			Scope struct {
+				IgnoredModules         []string `json:"ignoredModules"`
+				StandardLibraryIgnored bool     `json:"standardLibraryIgnored"`
+			} `json:"scope"`
 		}
 		if jsonErr := json.Unmarshal([]byte(outputs["summary"]), &summary); jsonErr != nil {
 			t.Fatalf("license summary output: %v\n%s", jsonErr, outputs["summary"])
@@ -606,18 +619,51 @@ func TestSourceCheckSummaries(t *testing.T) {
 
 			t.Errorf("license summary for %s = %+v, want result %s, version 2.0.1, Makefile %s and the allowlist", outcome, summary, want, makefile)
 		}
+		if !slices.Contains(summary.Scope.IgnoredModules, "github.com/hashicorp/vault/api") || !summary.Scope.StandardLibraryIgnored ||
+			slices.ContainsFunc(summary.Scope.IgnoredModules, func(module string) bool { return strings.HasPrefix(module, "$") }) {
+
+			t.Errorf("license summary scope = %+v, want the target's ignored modules and the standard library exclusion", summary.Scope)
+		}
 
 		outputs, log, err = runStep(t, step("codeql", "Write the CodeQL summary"), t.TempDir(),
-			"OUTCOME="+outcome, "STARTED=2026-12-01T00:00:00Z", "VERSION=2.23.1", "SARIF_ID=abc")
+			"OUTCOME="+outcome, "STARTED=2026-12-01T00:00:00Z", "VERSION=2.23.1", "SARIF_ID=abc",
+			"PATH="+analysesGH, "GH_TOKEN=x", "REPO=NVIDIA/aicr")
 		if err != nil {
 			t.Fatalf("CodeQL summary (%s): %v\n%s", outcome, err, log)
 		}
-		var codeql map[string]any
+		var codeql struct {
+			Name     string         `json:"name"`
+			Result   string         `json:"result"`
+			Analysis map[string]any `json:"analysis"`
+		}
 		if err := json.Unmarshal([]byte(outputs["summary"]), &codeql); err != nil {
 			t.Fatalf("CodeQL summary output: %v\n%s", err, outputs["summary"])
 		}
-		if codeql["name"] != "source-codeql" || codeql["result"] != want {
-			t.Errorf("CodeQL summary for %s = %v, want result %s", outcome, codeql, want)
+		if codeql.Name != "source-codeql" || codeql.Result != want {
+			t.Errorf("CodeQL summary for %s = %+v, want result %s", outcome, codeql, want)
+		}
+		if fmt.Sprint(codeql.Analysis["sarifId"]) != "abc" || fmt.Sprint(codeql.Analysis["id"]) != "7" ||
+			fmt.Sprint(codeql.Analysis["commit"]) != checkResultsCommit || fmt.Sprint(codeql.Analysis["rules"]) != "42" ||
+			fmt.Sprint(codeql.Analysis["category"]) != ".github/workflows/on-tag.yaml:codeql" {
+
+			t.Errorf("CodeQL summary analysis = %v, want this upload's analysis", codeql.Analysis)
+		}
+	}
+	for name, tc := range map[string]struct {
+		sarif, path string
+		wantErr     bool
+	}{
+		"no upload records no analysis": {sarif: "", path: "/nonexistent"},
+		"analysis lookup fails":         {sarif: "abc", path: fakeBin(t, "gh", "exit 1\n"), wantErr: true},
+	} {
+		outputs, log, err := runStep(t, step("codeql", "Write the CodeQL summary"), t.TempDir(),
+			"OUTCOME=failure", "STARTED=2026-12-01T00:00:00Z", "VERSION=2.23.1", "SARIF_ID="+tc.sarif,
+			"PATH="+tc.path+string(os.PathListSeparator)+os.Getenv("PATH"), "GH_TOKEN=x", "REPO=NVIDIA/aicr")
+		if (err != nil) != tc.wantErr {
+			t.Errorf("CodeQL summary, %s: err = %v, wantErr %v\n%s", name, err, tc.wantErr, log)
+		}
+		if !tc.wantErr && !strings.Contains(outputs["summary"], `"analysis":{"sarifId":null}`) {
+			t.Errorf("CodeQL summary, %s = %s, want no analysis", name, outputs["summary"])
 		}
 	}
 
@@ -812,6 +858,15 @@ printf '%%s\n' %q
 			calls := strings.Split(strings.TrimSpace(string(readFileAt(t, log))), "\n")
 			if len(calls) != 4 {
 				t.Fatalf("verified %d platform digests, want 4:\n%s", len(calls), strings.Join(calls, "\n"))
+			}
+			verified := make([]string, 0, len(calls))
+			for _, call := range calls {
+				verified = append(verified, filepath.Join(dir, strings.Fields(call)[2]))
+			}
+			slices.Sort(verified)
+			slices.Sort(blobs)
+			if !slices.Equal(verified, blobs) {
+				t.Errorf("verified manifests %v, want each of %v exactly once", verified, blobs)
 			}
 			for _, call := range calls {
 				for _, want := range []string{

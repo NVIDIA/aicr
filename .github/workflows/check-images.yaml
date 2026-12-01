@@ -150,19 +150,26 @@ jobs:
             failure) result=failed ;;
             *) result=error ;;
           esac
-          # The allowlist lives in the license-check target, so the summary
-          # records it and binds the Makefile by digest.
-          allowed="$(make -n license-check | sed -n 's/.*--allowed_licenses=\([^ ]*\).*/\1/p' | head -n 1)"
+          # The allowlist and the exclusions live in the license-check target,
+          # so the summary records them and binds the Makefile by digest.
+          recipe="$(make -n license-check)"
+          allowed="$(sed -n 's/.*--allowed_licenses=\([^ ]*\).*/\1/p' <<<"${recipe}" | head -n 1)"
           if [[ -z "${allowed}" ]]; then
             echo "::error::could not read --allowed_licenses from the license-check target"
             exit 1
           fi
+          ignored="$( (grep -o -- '--ignore=[^ ]*' <<<"${recipe}" || true) | sed 's/^--ignore=//' | (grep -v '^\$' || true) | paste -sd, -)"
+          stdlib=false
+          if grep -qF -- "--ignore=\$STDLIB_IGNORE" <<<"${recipe}"; then stdlib=true; fi
           summary="$(jq -cn --arg result "${result}" --arg started "${STARTED}" --arg version "${VERSION#v}" \
             --arg makefile "sha256:$(sha256sum Makefile | awk '{print $1}')" --arg allowed "${allowed}" \
+            --arg ignored "${ignored}" --argjson stdlib "${stdlib}" \
             '{name: "source-license-check", result: $result, startedAt: $started,
               scanner: {name: "go-licenses", version: $version},
               policy: {makefile: $makefile, target: "license-check", allowedLicenses: ($allowed | split(","))},
-              scope: {packages: "./..."}}')"
+              scope: {packages: "./...",
+                ignoredModules: (if $ignored == "" then [] else ($ignored | split(",")) end),
+                standardLibraryIgnored: $stdlib}}')"
           jq . <<<"${summary}"
           echo "summary=${summary}" >> "$GITHUB_OUTPUT"
 
@@ -265,10 +272,15 @@ jobs:
           fi
           echo "No open High or Critical CodeQL alerts on ${REF}"
 
+      # The coverage is the code scanning analysis this upload produced: the
+      # commit and ref it covered, its category, how many rules ran, and any
+      # warning GitHub recorded for it.
       - name: Write the CodeQL summary
         id: summary
         if: ${{ !cancelled() }}
         env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
           OUTCOME: ${{ steps.gate.outcome }}
           STARTED: ${{ steps.start.outputs.started }}
           VERSION: ${{ steps.init.outputs.codeql-version }}
@@ -280,12 +292,17 @@ jobs:
             failure) result=failed ;;
             *) result=error ;;
           esac
+          analysis=null
+          if [[ -n "${SARIF_ID}" ]]; then
+            analysis="$(gh api "repos/${REPO}/code-scanning/analyses?sarif_id=${SARIF_ID}" \
+              --jq '[.[] | {id, commit: .commit_sha, ref, category, rules: .rules_count, results: .results_count, warning}] | first // null')"
+          fi
           summary="$(jq -cn --arg result "${result}" --arg started "${STARTED}" --arg version "${VERSION}" \
-            --arg sarif "${SARIF_ID}" \
+            --arg sarif "${SARIF_ID}" --argjson analysis "${analysis}" \
             '{name: "source-codeql", result: $result, startedAt: $started,
               scanner: {name: "codeql", version: (if $version == "" then null else $version end)},
               policy: {languages: ["go"], blockOn: ["critical", "high"], alertState: "open"},
-              analysis: {sarifId: (if $sarif == "" then null else $sarif end)}}')"
+              analysis: ({sarifId: (if $sarif == "" then null else $sarif end)} + ($analysis // {}))}')"
           jq . <<<"${summary}"
           echo "summary=${summary}" >> "$GITHUB_OUTPUT"
 

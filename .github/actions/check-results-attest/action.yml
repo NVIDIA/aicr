@@ -133,6 +133,8 @@ runs:
         gitleaks_config="$(hex "$(jq -r '.checks[] | select(.name == "image-secret-scan") | .policy.ruleset' "${INPUT_IMAGE_SUMMARY}")")"
         makefile="$(hex "$(jq -r '.checks[] | select(.name == "source-license-check") | .policy.makefile' "${INPUT_SOURCE_SUMMARY}")")"
 
+        # The run, not this attempt: a rerun of a failed signing job reuses the
+        # checks of the attempt that ran them.
         predicate="${RUNNER_TEMP}/test-result-$(tr '/' '-' <<<"${INPUT_IMAGE}")-${INPUT_PLATFORM#linux/}.json"
         source_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}"
         jq -n \
@@ -142,7 +144,7 @@ runs:
           --arg grype_config "${grype_config}" --arg openvex "${openvex}" \
           --arg gitleaks_config "${gitleaks_config}" --arg makefile "${makefile}" \
           --arg source_url "${source_url}" \
-          --arg url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}" \
+          --arg url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
           '{
             result: "PASSED",
             passedTests: ((($image_summary | fromjson).checks + ($source_summary | fromjson).checks) | map(.name) | sort),

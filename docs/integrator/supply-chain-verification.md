@@ -753,9 +753,10 @@ which ran the three image checks and embeds the source checks summary that
 `check-images.yaml` produced in the same release run, bound by digest. An
 attestation exists only when all five checks passed, and the release refuses
 to promote an image or publish the operator without one. The predicate embeds
-each check's summary (scanner and version, database, policy, start time,
-coverage and result) and binds every policy file by digest, so it stays
-complete after the run's own artifacts expire.
+each check's summary (scanner and version, policy, start time, coverage and
+result, plus the vulnerability database for the image vulnerability scan and
+the code scanning analysis for CodeQL) and binds every policy file by digest,
+so it stays complete after the run's own artifacts expire.
 
 Verify it on a per-platform manifest digest, resolved from the pinned index as
 above. This is the API-based path; for the seven AICR images, add
@@ -764,6 +765,8 @@ above. This is the API-based path; for the seven AICR images, add
 ```shell
 set -o pipefail
 
+# Start clean, so a failed verification cannot leave an earlier result behind.
+rm -f aicr-check-results.json
 results=$(gh attestation verify "oci://${IMAGE}@${DIGEST_AMD64}" \
   --repo NVIDIA/aicr \
   --signer-workflow NVIDIA/aicr/.github/workflows/check-images.yaml \
