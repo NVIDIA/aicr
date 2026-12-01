@@ -130,7 +130,9 @@ func TestKnativeServingVersionMatchesOperator(t *testing.T) {
 		t.Fatalf("%s must set version as a string, got %v", knativeServingValuesFile, values["version"])
 	}
 
-	if got, want := majorMinor(version), majorMinor(operator.Helm.DefaultVersion); got != want {
+	got := majorMinor(t, knativeServingValuesFile+" version", version)
+	want := majorMinor(t, "knative-operator defaultVersion", operator.Helm.DefaultVersion)
+	if got != want {
 		t.Errorf("%s version %s is Serving %s, but knative-operator is pinned at %s (%s); bump them together",
 			knativeServingValuesFile, version, got, operator.Helm.DefaultVersion, want)
 	}
@@ -208,12 +210,14 @@ func readKnativeServingValues(t *testing.T) map[string]any {
 	return values
 }
 
-// majorMinor returns "1.23" for "v1.23.1" or "1.23.0", and "" for a version
-// that does not parse.
-func majorMinor(s string) string {
+// majorMinor returns "1.23" for "v1.23.1" or "1.23.0". It fails the test,
+// naming source, when s does not parse.
+func majorMinor(t *testing.T, source, s string) string {
+	t.Helper()
+
 	v, err := version.ParseVersion(s)
 	if err != nil {
-		return ""
+		t.Fatalf("%s %q is not a parseable version: %v", source, s, err)
 	}
 	v.Precision = 2
 	return v.String()
