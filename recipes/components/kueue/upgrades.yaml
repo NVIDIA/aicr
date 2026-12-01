@@ -247,10 +247,10 @@ transitions:
               for each Workload marked to keep whose metadata.uid and
               spec.priorityClassRef still match the record and whose
               spec.priority equals its class value, set the recorded priority
-              again. Check after a short wait that each
-              holds; one back at its class value was reset by a pass still
-              pending, so repeat the wait and the restore for it until it
-              holds.
+              again. Check each again a minute after restoring it; one back at
+              its class value was reset by a retried pass for its class, so
+              set it again and check it a minute later, repeating until a
+              check finds it held.
             reason: >-
               The controller reconciles every WorkloadPriorityClass when it
               starts and puts each Workload that references one back to the
@@ -259,8 +259,13 @@ transitions:
               and a failed update requeues the class for a pass that resets
               restored priorities too, so the restore waits until every
               recorded Workload has left its recorded value. A Workload that
-              was not recorded never holds the wait. Checking metadata.uid, spec.priorityClassRef and the current
-              priority leaves alone a Workload recreated under the same name,
+              was not recorded never holds the wait. kueue retries a failed
+              pass after 5 milliseconds and doubles the delay with each
+              failure in a row, so a retry lands within a minute unless the
+              passes for that class keep failing; kueue logs each failure as
+              "Failed to update workload priority" with the Workload it could
+              not update. Checking metadata.uid, spec.priorityClassRef and the
+              current priority leaves alone a Workload recreated under the same name,
               moved to another class or reprioritized during the rollout.
       - steps:
           - id: keep-direct-priority
@@ -323,10 +328,10 @@ transitions:
               for each Workload marked to keep whose metadata.uid and
               spec.priorityClassRef still match the record and whose
               spec.priority equals its class value, set the recorded priority
-              again. Check after a short wait that each
-              holds; one back at its class value was reset by a pass still
-              pending, so repeat the wait and the restore for it until it
-              holds.
+              again. Check each again a minute after restoring it; one back at
+              its class value was reset by a retried pass for its class, so
+              set it again and check it a minute later, repeating until a
+              check finds it held.
             reason: >-
               The controller reconciles every WorkloadPriorityClass when it
               starts and puts each Workload that references one back to the
@@ -335,8 +340,13 @@ transitions:
               and a failed update requeues the class for a pass that resets
               restored priorities too, so the restore waits until every
               recorded Workload has left its recorded value. A Workload that
-              was not recorded never holds the wait. Checking metadata.uid, spec.priorityClassRef and the current
-              priority leaves alone a Workload recreated under the same name,
+              was not recorded never holds the wait. kueue retries a failed
+              pass after 5 milliseconds and doubles the delay with each
+              failure in a row, so a retry lands within a minute unless the
+              passes for that class keep failing; kueue logs each failure as
+              "Failed to update workload priority" with the Workload it could
+              not update. Checking metadata.uid, spec.priorityClassRef and the
+              current priority leaves alone a Workload recreated under the same name,
               moved to another class or reprioritized during the rollout.
     references:
       - https://github.com/kubernetes-sigs/kueue/releases/tag/v0.19.14
