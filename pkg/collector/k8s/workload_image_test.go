@@ -154,7 +154,7 @@ func TestWorkloadImagesMatchStatusByCategoryAndName(t *testing.T) {
 
 func TestWorkloadImagesLimitsAndCoverage(t *testing.T) {
 	t.Parallel()
-	const rowCap = 256
+	rowCap := defaults.K8sWorkloadImageMaxRows
 	for _, tc := range []struct {
 		name, coverage string
 		pods           []corev1.Pod
@@ -183,6 +183,98 @@ func TestWorkloadImagesLimitsAndCoverage(t *testing.T) {
 			assert.LessOrEqual(t, len(raw), defaults.K8sWorkloadImageMaxBytes)
 		})
 	}
+}
+
+func TestWorkloadImagesRowsStayAnAPIOrderPrefixAfterTruncation(t *testing.T) {
+	t.Parallel()
+	pod := corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "pod", Namespace: "default"},
+		Spec: corev1.PodSpec{Containers: []corev1.Container{
+			{Name: "first", Image: "repo/first:v1"},
+			{Name: "oversize", Image: strings.Repeat("x", defaults.K8sWorkloadImageMaxBytes)},
+			{Name: "small", Image: "repo/small:v1"},
+		}},
+	}
+	later := corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "later", Namespace: "default"},
+		Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "c", Image: "repo/later:v1"}}},
+	}
+	observations := workloadImageObservations{bytes: 2, coverage: workloadImageCoverageComplete}
+	observations.recordPod(&pod)
+	observations.recordPod(&later)
+
+	observation := observations.subtype()
+	assert.Equal(t, "limited", observation.Data["coverage"].Any())
+	require.Len(t, observation.Items, 1)
+	assert.Equal(t, "first", observation.Items[0].Context["container"])
+}
+
+func TestWorkloadImagesPartialCoverageWinsOverBudgetLimit(t *testing.T) {
+	t.Parallel()
+	rowCap := defaults.K8sWorkloadImageMaxRows
+	collector := createTestCollector()
+	clientSet := collector.ClientSet.(*fake.Clientset)
+	pageCalls := 0
+	clientSet.PrependReactor("list", "pods", func(_ clienttesting.Action) (bool, runtime.Object, error) {
+		pageCalls++
+		if pageCalls == 1 {
+			return true, &corev1.PodList{
+				ListMeta: metav1.ListMeta{Continue: "next"},
+				Items:    makePods(rowCap + 1),
+			}, nil
+		}
+		return true, nil, stderrors.New("pod list unavailable")
+	})
+
+	_, observations, err := collector.collectContainerImages(t.Context())
+	require.Error(t, err)
+	observation := observations.subtype()
+	assert.Equal(t, "partial", observation.Data["coverage"].Any())
+	assert.Len(t, observation.Items, rowCap)
+}
+
+func TestWorkloadImagesRowOrderAcrossNamespaces(t *testing.T) {
+	t.Parallel()
+	newPod := func(namespace, name, uid string, regular, init []string) *corev1.Pod {
+		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+			Namespace: namespace, Name: name, UID: types.UID(uid),
+		}}
+		for _, container := range regular {
+			pod.Spec.Containers = append(pod.Spec.Containers, corev1.Container{Name: container, Image: "repo/img:v1"})
+		}
+		for _, container := range init {
+			pod.Spec.InitContainers = append(pod.Spec.InitContainers, corev1.Container{Name: container, Image: "repo/init:v1"})
+		}
+		return pod
+	}
+	// Admit in reverse of the expected order so a missing sort key leaves
+	// its tied rows in admission order and fails the assertion.
+	observations := workloadImageObservations{bytes: 2, coverage: workloadImageCoverageComplete}
+	for _, pod := range []*corev1.Pod{
+		newPod("b", "p1", "u1", []string{"c1"}, nil),
+		newPod("a", "p2", "u1", []string{"c1"}, nil),
+		newPod("a", "p1", "u2", []string{"c1"}, nil),
+		newPod("a", "p1", "u1", []string{"c2", "c1"}, []string{"c1"}),
+	} {
+		observations.recordPod(pod)
+	}
+
+	items := observations.subtype().Items
+	got := make([]string, 0, len(items))
+	for _, item := range items {
+		c := item.Context
+		got = append(got, strings.Join([]string{
+			c["namespace"], c["pod"], c["pod-uid"], c["container-type"], c["container"],
+		}, "/"))
+	}
+	assert.Equal(t, []string{
+		"a/p1/u1/init/c1",
+		"a/p1/u1/regular/c1",
+		"a/p1/u1/regular/c2",
+		"a/p1/u2/regular/c1",
+		"a/p2/u1/regular/c1",
+		"b/p1/u1/regular/c1",
+	}, got)
 }
 
 func TestWorkloadImagesPodReadFailure(t *testing.T) {
