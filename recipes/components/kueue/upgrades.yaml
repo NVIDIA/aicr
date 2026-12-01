@@ -239,10 +239,11 @@ transitions:
           - id: reapply-direct-priorities
             description: >-
               Only if such priorities must be kept: wait until no recorded
-              Workload that still has its recorded metadata.uid shows its
-              recorded spec.priority, unless that value is now its class's
-              value; one that shows any other value was reset, or was changed
-              on purpose during the rollout, and does not hold the wait. Then,
+              Workload that still has its recorded metadata.uid and
+              spec.priorityClassRef shows its recorded spec.priority, unless
+              that value is now its class's value; one moved to another class,
+              or showing any other value, was reset or changed on purpose
+              during the rollout and does not hold the wait. Then,
               for each Workload marked to keep whose metadata.uid and
               spec.priorityClassRef still match the record and whose
               spec.priority equals its class value, set the recorded priority
@@ -314,10 +315,11 @@ transitions:
           - id: reapply-direct-priorities
             description: >-
               Only if such priorities must be kept: wait until no recorded
-              Workload that still has its recorded metadata.uid shows its
-              recorded spec.priority, unless that value is now its class's
-              value; one that shows any other value was reset, or was changed
-              on purpose during the rollout, and does not hold the wait. Then,
+              Workload that still has its recorded metadata.uid and
+              spec.priorityClassRef shows its recorded spec.priority, unless
+              that value is now its class's value; one moved to another class,
+              or showing any other value, was reset or changed on purpose
+              during the rollout and does not hold the wait. Then,
               for each Workload marked to keep whose metadata.uid and
               spec.priorityClassRef still match the record and whose
               spec.priority equals its class value, set the recorded priority
