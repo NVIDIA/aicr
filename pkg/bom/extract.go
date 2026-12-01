@@ -193,9 +193,9 @@ func ExtractImageSetFromYAML(data []byte) (ImageSet, error) {
 	return set, nil
 }
 
-// EachYAMLDocument calls fn with each YAML document in data, stopping at the
-// first error fn returns. A document that does not decode is an
-// ErrCodeInvalidRequest error.
+// EachYAMLDocument calls fn with each YAML document in data. It returns fn's
+// first error unchanged, an ErrCodeInvalidRequest error for a document that
+// does not decode, and nil after the last document.
 func EachYAMLDocument(data []byte, fn func(*yaml.Node) error) error {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	for {
