@@ -231,6 +231,7 @@ jobs:
               - 'pkg/constraints/expr/*.go'
               - 'pkg/defaults/*.go'
               - 'pkg/errors/*.go'
+              - 'pkg/fileformat/*.go'
               - 'pkg/header/*.go'
               - 'pkg/helm/**'
               - 'pkg/inventory/*.go'

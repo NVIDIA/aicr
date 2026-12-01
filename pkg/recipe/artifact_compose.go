@@ -31,6 +31,7 @@ import (
 	"aicr.run/pkg/artifact"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/fileformat"
 	"gopkg.in/yaml.v3"
 )
 
@@ -569,7 +570,7 @@ func validateStaticArtifactInput(ctx context.Context, provider DataProvider, opt
 }
 
 func encodeComposedArtifactFile(name string, value any) ([]byte, error) {
-	if path.Ext(name) == ".json" {
+	if fileformat.IsJSON(name) {
 		return json.Marshal(value)
 	}
 	return yaml.Marshal(value)

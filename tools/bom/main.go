@@ -40,6 +40,7 @@ import (
 
 	"aicr.run/pkg/bom"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/fileformat"
 	"aicr.run/pkg/helm"
 	"aicr.run/pkg/recipe"
 )
@@ -422,7 +423,7 @@ func surveyComponent(
 			if d.IsDir() {
 				return nil
 			}
-			if ext := filepath.Ext(path); ext != ".yaml" && ext != ".yml" {
+			if !fileformat.IsYAML(path) {
 				return nil
 			}
 			data, rerr := os.ReadFile(path) //nolint:gosec // path is bounded by manifestsDir under the repo root

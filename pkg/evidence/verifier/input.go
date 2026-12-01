@@ -22,6 +22,7 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/evidence/internal/boundedio"
+	"aicr.run/pkg/fileformat"
 )
 
 // DetectInputForm classifies a user-supplied input string into one of
@@ -67,7 +68,7 @@ func DetectInputFormContext(ctx context.Context, input string) (InputForm, error
 		if info.IsDir() {
 			return InputFormDir, nil
 		}
-		if strings.HasSuffix(input, ".yaml") || strings.HasSuffix(input, ".yml") {
+		if fileformat.IsYAML(input) {
 			return InputFormPointer, nil
 		}
 		return "", errors.New(errors.ErrCodeInvalidRequest,

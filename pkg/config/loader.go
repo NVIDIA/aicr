@@ -29,6 +29,7 @@ import (
 
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/fileformat"
 )
 
 // configMapURIScheme matches the prefix used by the snapshot/recipe loaders
@@ -117,7 +118,7 @@ func detectFormat(source string) sourceFormat {
 	if i := strings.IndexAny(lower, "?#"); i >= 0 {
 		lower = lower[:i]
 	}
-	if strings.HasSuffix(lower, ".json") {
+	if fileformat.IsJSON(lower) {
 		return formatJSON
 	}
 	return formatYAML

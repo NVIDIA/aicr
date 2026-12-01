@@ -29,6 +29,7 @@ import (
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/fileformat"
 	"aicr.run/tools/internal/imagefs"
 )
 
@@ -111,8 +112,7 @@ func crdsInTar(r io.Reader, dir string) ([]string, error) {
 			return nil, errors.Wrap(errors.ErrCodeInternal, "read image filesystem", err)
 		}
 		file := strings.TrimPrefix(path.Clean("/"+hdr.Name), "/")
-		ext := path.Ext(file)
-		if hdr.Typeflag != tar.TypeReg || path.Dir(file) != dir || (ext != ".yaml" && ext != ".yml") {
+		if hdr.Typeflag != tar.TypeReg || path.Dir(file) != dir || !fileformat.IsYAML(file) {
 			continue
 		}
 		data, err := io.ReadAll(io.LimitReader(tr, maxCRDFileBytes+1))
