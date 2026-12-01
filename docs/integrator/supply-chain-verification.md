@@ -66,7 +66,7 @@ docker login ghcr.io
 ## Unified Metadata Retrieval
 
 Release metadata AICR publishes for a container image is attached to that image
-as an OCI referrer. The first three kinds below are signed in-toto attestations.
+as an OCI referrer. The first four kinds below are signed in-toto attestations.
 The source archive is a plain OCI artifact rather than an attestation, but it is
 Sigstore-signed like the rest, so it is verified with `cosign verify` instead of
 `cosign verify-attestation`. There is one retrieval command per kind, and each
@@ -77,6 +77,7 @@ has a fixed subject:
 | SLSA build provenance | `https://slsa.dev/provenance/v1` | index digest **and** each per-platform manifest digest | `gh attestation verify` |
 | CycloneDX SBOM | `https://cyclonedx.org/bom` | per-platform manifest digest | `cosign verify-attestation --type cyclonedx` |
 | OpenVEX | `https://openvex.dev/ns` | per-platform manifest digest | `cosign verify-attestation --type openvex` |
+| Release check results (from the first release after v1.4.0) | `https://in-toto.io/attestation/test-result/v0.1` | per-platform manifest digest | `gh attestation verify --predicate-type` — see [Release check results](#release-check-results) |
 | Third-party source (`aiperf-bench` only) | `application/vnd.nvidia.aicr.source.v1+tar` | multi-platform index digest | `oras pull` — see [Third-Party Source Code](#third-party-source-code) |
 
 The subjects differ because the claims differ. The SBOM and the VEX each
@@ -187,7 +188,9 @@ openvex=$(cosign verify-attestation --type openvex \
 ```
 
 Each of the seven released images (`aicr`, `aicrd`, `aicr-gate`, and the four
-`aicr-validators/*` images) carries the same three kinds; substitute the image
+`aicr-validators/*` images) carries the same three kinds, and the release
+check results described under [Release check results](#release-check-results);
+substitute the image
 name in `IMAGE` and re-resolve the digests. Commands 2 and 3 retrieve the
 `linux/amd64` evidence; repeat them with `PLATFORM=linux-arm64` and
 `DIGEST_PLATFORM="${DIGEST_ARM64}"` for the other platform, which carries its
@@ -723,6 +726,78 @@ openvex=$(cosign verify-attestation \
   --certificate-github-workflow-repository NVIDIA/aicr \
   ${IMAGE}@${DIGEST_AMD64} | jq -r '.payload' | base64 -d | jq '.predicate') \
   && printf '%s\n' "${openvex}" > aicr-openvex.json
+```
+
+### Release check results
+
+Each platform manifest of every release image carries an in-toto
+[Test Result](https://github.com/in-toto/attestation/blob/main/spec/predicates/test-result.md)
+attestation recording the five checks the release ran before promoting it.
+Releases up to and including v1.4.0 carry none, so verifying one of them
+reports no matching attestation by design.
+
+| Check | Covers |
+|---|---|
+| `source-license-check` | The tagged commit's Go dependency licenses against the allowlist in the `Makefile`'s `license-check` target |
+| `source-codeql` | CodeQL (Go) on the tagged commit; open High or Critical alerts fail it |
+| `image-vulnerability-scan` | Grype on the platform image, with `.grype.yaml` and the OpenVEX statements |
+| `image-malware-scan` | ClamAV over every non-empty file in every layer |
+| `image-secret-scan` | Gitleaks over the layers, the image config and history, and the strings of AICR executables, within the path scope [RELEASE.md](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#release-checks) describes and `checks.json` records |
+
+For the seven AICR images the signer is
+[`check-images.yaml`](https://github.com/NVIDIA/aicr/blob/main/.github/workflows/check-images.yaml),
+which ran all five checks, and the attestation is also pushed to the registry
+beside the image. For `aicr-operator` and `aicr-registry` the signer is
+[`check-operator.yaml`](https://github.com/NVIDIA/aicr/blob/main/.github/workflows/check-operator.yaml),
+which ran the three image checks and embeds the source checks summary that
+`check-images.yaml` produced in the same release run, bound by digest. An
+attestation exists only when all five checks passed, and the release refuses
+to promote an image or publish the operator without one. The predicate embeds
+each check's summary (scanner and version, policy, start time, coverage and
+result, plus the vulnerability database for the image vulnerability scan and
+the code scanning analysis for CodeQL) and binds every policy file by digest,
+so it stays complete after the run's own artifacts expire.
+
+Verify it on a per-platform manifest digest, resolved from the pinned index as
+above. This is the API-based path; for the seven AICR images, add
+`--bundle-from-oci` to verify the registry copy instead.
+
+```shell
+set -o pipefail
+
+# Read the results only when this verification succeeded and its output was
+# saved, so a failure cannot show an earlier run's file as current evidence.
+if results=$(gh attestation verify "oci://${IMAGE}@${DIGEST_AMD64}" \
+  --repo NVIDIA/aicr \
+  --signer-workflow NVIDIA/aicr/.github/workflows/check-images.yaml \
+  --source-ref "refs/tags/${TAG}" \
+  --predicate-type https://in-toto.io/attestation/test-result/v0.1 \
+  --format json) \
+  && printf '%s\n' "${results}" > aicr-check-results.json; then
+  # The result and the checks that passed
+  jq '.[0].verificationResult.statement.predicate | {result, passedTests, failedTests}' aicr-check-results.json
+
+  # The image checks summary, as the release wrote it
+  jq -r '.[0].verificationResult.statement.predicate.configuration[]
+    | select(.name == "checks.json") | .content | @base64d' aicr-check-results.json | jq .
+else
+  echo "check results for ${IMAGE}@${DIGEST_AMD64} did not verify or could not be saved" >&2
+  false
+fi
+```
+
+For the operator images, use
+`--signer-workflow NVIDIA/aicr/.github/workflows/check-operator.yaml`. Their
+attestations are in GitHub's attestations API only, because the checks run
+before the images are pushed, so `--bundle-from-oci` does not find them. Their
+source results were not produced under `check-operator.yaml`'s identity; to
+confirm where they came from, compare the `source-checks.json` digest in the
+operator attestation with the one in any AICR image's attestation for the
+same tag:
+
+```shell
+jq -r '.[0].verificationResult.statement.predicate.configuration[]
+  | select(.name == "source-checks.json") | .digest.sha256' aicr-check-results.json
 ```
 
 ### CLI binary attestation

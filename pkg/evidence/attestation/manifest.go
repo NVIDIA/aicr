@@ -27,6 +27,7 @@ import (
 
 	"aicr.run/pkg/bundler/checksum"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/fileformat"
 )
 
 // BuildManifest walks bundleDir and computes a deterministic manifest
@@ -164,9 +165,9 @@ func detectMediaType(rel string) string {
 		return "application/vnd.cyclonedx+json"
 	case strings.HasSuffix(rel, ".intoto.jsonl"):
 		return "application/vnd.in-toto+jsonl"
-	case strings.HasSuffix(rel, ".json"):
+	case fileformat.IsJSON(rel):
 		return "application/json"
-	case strings.HasSuffix(rel, ".yaml"), strings.HasSuffix(rel, ".yml"):
+	case fileformat.IsYAML(rel):
 		return "application/yaml"
 	case strings.HasSuffix(rel, ".log"):
 		return "text/plain"

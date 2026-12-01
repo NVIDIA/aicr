@@ -303,9 +303,10 @@ runs:
         } >> "$GITHUB_OUTPUT"
         [[ "${result}" == passed ]]
 
-    # Unsigned and kept with the run. It names the subject, each scanner with
-    # its version and database, the policy files by digest, the scope each
-    # scan covered and its result.
+    # Kept with the run and embedded in the signed Test Result
+    # (.github/actions/check-results-attest). It names the subject, each
+    # scanner with its version and database, the policy files by digest, the
+    # scope each scan covered and its result.
     - name: Write the checks summary
       id: summary
       if: ${{ !cancelled() && steps.unpack.outcome == 'success' }}

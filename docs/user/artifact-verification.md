@@ -42,7 +42,10 @@ AICR releases carry their own metadata, and all of it is retrievable from the
 registry as signed OCI referrers on the image: SLSA build provenance on the
 multi-platform index, plus a CycloneDX SBOM and an OpenVEX document on each
 platform's own manifest digest, recording the CVEs AICR has triaged as not
-affected. One command per kind:
+affected. From the first release after v1.4.0, each platform manifest also
+carries the signed results of the release's checks; see
+[Release check results](../integrator/supply-chain-verification.md#release-check-results).
+One command per kind:
 
 ```shell
 # Extract under pipefail, and only write a predicate file once the whole
