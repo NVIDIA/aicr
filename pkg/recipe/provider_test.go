@@ -1541,3 +1541,51 @@ func TestLayeredDataProvider_MergeCacheKeepsDeterministicError(t *testing.T) {
 		t.Fatal("ReadFile() error = nil after rewrite, want the first deterministic error to stay cached")
 	}
 }
+
+func TestMergeCacheGet(t *testing.T) {
+	transient := aicrerrors.Wrap(aicrerrors.ErrCodeTimeout, "read interrupted", context.Canceled)
+	deadline := aicrerrors.Wrap(aicrerrors.ErrCodeTimeout, "read interrupted", context.DeadlineExceeded)
+	invalid := aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, "malformed registry")
+
+	tests := []struct {
+		name      string
+		firstErr  error
+		wantCalls int
+	}{
+		{name: "success is cached", wantCalls: 1},
+		{name: "deterministic error is cached", firstErr: invalid, wantCalls: 1},
+		{name: "cancellation is retried", firstErr: transient, wantCalls: 2},
+		{name: "deadline is retried", firstErr: deadline, wantCalls: 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var cache mergeCache
+			calls := 0
+			merge := func() ([]byte, error) {
+				calls++
+				if calls == 1 && tt.firstErr != nil {
+					return nil, tt.firstErr
+				}
+				return []byte("merged"), nil
+			}
+
+			_, firstErr := cache.get(merge)
+			if !stderrors.Is(firstErr, tt.firstErr) {
+				t.Fatalf("first get() error = %v, want %v", firstErr, tt.firstErr)
+			}
+			data, secondErr := cache.get(merge)
+			if calls != tt.wantCalls {
+				t.Errorf("merge ran %d times, want %d", calls, tt.wantCalls)
+			}
+			if tt.wantCalls == 1 {
+				if !stderrors.Is(secondErr, tt.firstErr) {
+					t.Errorf("second get() error = %v, want cached %v", secondErr, tt.firstErr)
+				}
+				return
+			}
+			if secondErr != nil || string(data) != "merged" {
+				t.Errorf("second get() = %q, %v; want merged result", data, secondErr)
+			}
+		})
+	}
+}

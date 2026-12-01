@@ -705,8 +705,7 @@ func mergeEmbeddedAndExternal[T any](
 // The first successful merge, or the first deterministic failure (a missing
 // or malformed file), is cached. A context cancellation or deadline is not:
 // it belongs to the caller whose context ended, so the next caller merges
-// again with its own context. Without that, one canceled request would fail
-// every later request served by a long-lived provider.
+// again with its own context.
 type mergeCache struct {
 	mu   sync.Mutex
 	done bool
