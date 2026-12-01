@@ -9,20 +9,22 @@ const repo = { owner: 'NVIDIA', repo: 'aicr' };
 const users = (...logins) => logins.map(login => ({ login }));
 
 function fixture({ payloadAssignees = [], liveAssignees = [], getError, addError, addedAssignees }) {
-  const calls = { get: [], add: [] };
+  const calls = { get: [], add: [], signals: [] };
   const logs = { info: [], warning: [] };
   const github = {
     rest: {
       issues: {
-        get: async params => {
+        get: async ({ request, ...params }) => {
           calls.get.push(params);
+          calls.signals.push(request?.signal);
           if (getError) {
             throw getError;
           }
           return { data: { assignees: users(...liveAssignees) } };
         },
-        addAssignees: async params => {
+        addAssignees: async ({ request, ...params }) => {
           calls.add.push(params);
+          calls.signals.push(request?.signal);
           if (addError) {
             throw addError;
           }
@@ -77,6 +79,23 @@ test('warns instead of failing when reading the pull request fails', async () =>
   await assignAuthor(f);
   assert.deepEqual(f.calls.add, []);
   assert.deepEqual(f.logs.warning, ['Could not assign alice to #42: HTTP 502']);
+});
+
+test('bounds every API call with a deadline', async () => {
+  const f = fixture({});
+  await assignAuthor(f);
+  assert.equal(f.calls.signals.length, 2);
+  for (const signal of f.calls.signals) {
+    assert.ok(signal instanceof AbortSignal);
+    assert.equal(signal.aborted, false);
+  }
+});
+
+test('warns instead of failing when a request times out', async () => {
+  const f = fixture({ getError: new DOMException('The operation timed out.', 'TimeoutError') });
+  await assignAuthor(f);
+  assert.deepEqual(f.calls.add, []);
+  assert.deepEqual(f.logs.warning, ['Could not assign alice to #42: The operation timed out.']);
 });
 
 test('warns instead of failing when the assignment fails', async () => {
