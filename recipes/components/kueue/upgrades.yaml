@@ -219,14 +219,16 @@ transitions:
             description: >-
               Only if such priorities must be kept: before applying, record
               the namespace, name, metadata.uid, spec.priorityClassRef.name
-              and spec.priority of each Workload whose spec.priorityClassRef
+              and spec.priority of every Workload whose spec.priorityClassRef
               has kind WorkloadPriorityClass, whose spec.priority differs from
               that class's value, and which does not carry the
-              kueue.x-k8s.io/multikueue-origin label.
+              kueue.x-k8s.io/multikueue-origin label, and mark the ones whose
+              priority must be kept.
             reason: >-
               Reconciling the class overwrites spec.priority with the class
               value and nothing else keeps the old one, so the
-              reapply-direct-priorities step needs this record. The
+              reapply-direct-priorities step needs this record; the Workloads
+              not kept tell that step when the reset has finished. The
               reconciler skips Workloads with the MultiKueue origin label, so
               a remote Workload keeps its priority and needs no step.
           - id: apply
@@ -236,22 +238,23 @@ transitions:
             reason: Moves kueue to 0.19.14.
           - id: reapply-direct-priorities
             description: >-
-              Only if such priorities must be kept: wait until every Workload
-              that references a recorded class and lacks the
-              kueue.x-k8s.io/multikueue-origin label shows the class value in
-              spec.priority, not only the recorded ones. Then, for each
-              recorded Workload whose metadata.uid still matches the record and
-              whose spec.priority still equals its class value, set the
-              recorded priority again, and check after a short wait that it
-              holds.
+              Only if such priorities must be kept: wait until no recorded
+              Workload that still has its recorded metadata.uid shows its
+              recorded spec.priority; one that shows any other value was
+              reset, or was changed on purpose during the rollout, and does
+              not hold the wait. Then, for each Workload marked to keep whose
+              metadata.uid still matches and whose spec.priority equals its
+              class value, set the recorded priority again, and check after a
+              short wait that it holds.
             reason: >-
               The controller reconciles every WorkloadPriorityClass when it
               starts and puts each Workload that references one back to the
               class value, with the gate on or off. kueue reports Ready before
               the new pod holds the leader lease, which AICR's values turn on,
               and a failed update requeues the class for a pass that resets
-              restored priorities too, so the restore waits until the whole
-              class shows its value. Checking metadata.uid and the current
+              restored priorities too, so the restore waits until every
+              recorded Workload has left its recorded value. A Workload that
+              was not recorded never holds the wait. Checking metadata.uid and the current
               priority leaves alone a Workload recreated under the same name or
               reprioritized during the rollout.
       - steps:
@@ -288,14 +291,16 @@ transitions:
             description: >-
               Only if such priorities must be kept: before applying, record
               the namespace, name, metadata.uid, spec.priorityClassRef.name
-              and spec.priority of each Workload whose spec.priorityClassRef
+              and spec.priority of every Workload whose spec.priorityClassRef
               has kind WorkloadPriorityClass, whose spec.priority differs from
               that class's value, and which does not carry the
-              kueue.x-k8s.io/multikueue-origin label.
+              kueue.x-k8s.io/multikueue-origin label, and mark the ones whose
+              priority must be kept.
             reason: >-
               Reconciling the class overwrites spec.priority with the class
               value and nothing else keeps the old one, so the
-              reapply-direct-priorities step needs this record. The
+              reapply-direct-priorities step needs this record; the Workloads
+              not kept tell that step when the reset has finished. The
               reconciler skips Workloads with the MultiKueue origin label, so
               a remote Workload keeps its priority and needs no step.
           - id: apply
@@ -304,22 +309,23 @@ transitions:
             reason: Moves kueue to 0.19.14.
           - id: reapply-direct-priorities
             description: >-
-              Only if such priorities must be kept: wait until every Workload
-              that references a recorded class and lacks the
-              kueue.x-k8s.io/multikueue-origin label shows the class value in
-              spec.priority, not only the recorded ones. Then, for each
-              recorded Workload whose metadata.uid still matches the record and
-              whose spec.priority still equals its class value, set the
-              recorded priority again, and check after a short wait that it
-              holds.
+              Only if such priorities must be kept: wait until no recorded
+              Workload that still has its recorded metadata.uid shows its
+              recorded spec.priority; one that shows any other value was
+              reset, or was changed on purpose during the rollout, and does
+              not hold the wait. Then, for each Workload marked to keep whose
+              metadata.uid still matches and whose spec.priority equals its
+              class value, set the recorded priority again, and check after a
+              short wait that it holds.
             reason: >-
               The controller reconciles every WorkloadPriorityClass when it
               starts and puts each Workload that references one back to the
               class value, with the gate on or off. kueue reports Ready before
               the new pod holds the leader lease, which AICR's values turn on,
               and a failed update requeues the class for a pass that resets
-              restored priorities too, so the restore waits until the whole
-              class shows its value. Checking metadata.uid and the current
+              restored priorities too, so the restore waits until every
+              recorded Workload has left its recorded value. A Workload that
+              was not recorded never holds the wait. Checking metadata.uid and the current
               priority leaves alone a Workload recreated under the same name or
               reprioritized during the rollout.
     references:
