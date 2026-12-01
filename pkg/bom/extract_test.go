@@ -15,6 +15,9 @@
 package bom
 
 import (
+	// go-digest treats a sha512 digest as unsupported unless crypto/sha512 is
+	// linked, which would reject it before isSHA256Digest's algorithm check.
+	_ "crypto/sha512"
 	stderrors "errors"
 	"fmt"
 	"os"
