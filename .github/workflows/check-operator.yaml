@@ -23,6 +23,15 @@
 # checks each layout against its digest. Grype reads the layout too, since
 # nothing is in the registry yet; .openvex.json carries no statement for these
 # images. A reusable workflow for the same reason as check-images.yaml.
+#
+# Once every check passes, it attests the results on each platform's manifest
+# digest as an in-toto Test Result (.github/actions/check-results-attest),
+# signed by this workflow. The two source checks ran in check-images.yaml, so
+# their summary arrives by artifact name and digest, and the attestation
+# embeds exactly those bytes. Nothing is in the registry yet, so the
+# attestation lives only in the repository's attestation store, keyed by
+# digest; on-tag.yaml's operator-check-results job verifies it before
+# release-check lets anything be promoted or pushed.
 
 name: Check Operator Images (reusable)
 
@@ -31,6 +40,14 @@ on:
     inputs:
       artifact:
         description: 'Name of the operator candidate artifact (dist/candidate)'
+        required: true
+        type: string
+      source_checks_artifact:
+        description: 'Artifact holding source-checks.json from check-images.yaml'
+        required: true
+        type: string
+      source_checks_digest:
+        description: 'Digest of source-checks.json (sha256:...)'
         required: true
         type: string
 
@@ -44,18 +61,34 @@ jobs:
     permissions: {}
     outputs:
       artifact: ${{ steps.validate.outputs.artifact }}
+      source_checks_artifact: ${{ steps.validate.outputs.source_checks_artifact }}
+      source_checks_digest: ${{ steps.validate.outputs.source_checks_digest }}
     steps:
       - name: Validate inputs
         id: validate
         env:
           INPUT_ARTIFACT: ${{ inputs.artifact }}
+          INPUT_SOURCE_CHECKS_ARTIFACT: ${{ inputs.source_checks_artifact }}
+          INPUT_SOURCE_CHECKS_DIGEST: ${{ inputs.source_checks_digest }}
         run: |
           set -euo pipefail
           if [[ ! "${INPUT_ARTIFACT}" =~ ^aicr-operator-candidate-candidate-[0-9]+-[0-9]+-attempt-[0-9]+$ ]]; then
             echo "::error::artifact is not an operator candidate artifact name"
             exit 1
           fi
-          echo "artifact=${INPUT_ARTIFACT}" >> "$GITHUB_OUTPUT"
+          if [[ ! "${INPUT_SOURCE_CHECKS_ARTIFACT}" =~ ^source-checks-attempt-[0-9]+$ ]]; then
+            echo "::error::source_checks_artifact is not a source checks artifact name"
+            exit 1
+          fi
+          if [[ ! "${INPUT_SOURCE_CHECKS_DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::source_checks_digest is not a sha256 digest"
+            exit 1
+          fi
+          {
+            echo "artifact=${INPUT_ARTIFACT}"
+            echo "source_checks_artifact=${INPUT_SOURCE_CHECKS_ARTIFACT}"
+            echo "source_checks_digest=${INPUT_SOURCE_CHECKS_DIGEST}"
+          } >> "$GITHUB_OUTPUT"
 
   clamav-database:
     name: ClamAV Signature Database
@@ -156,3 +189,91 @@ jobs:
           index: ${{ steps.digest.outputs.index }}
           platform: ${{ matrix.platform.name }}
           clamav_database: ${{ runner.temp }}/clamav-db
+
+  # Runs only once every check passed, so a failure leaves that digest without
+  # an attestation and operator-publish refuses to push it.
+  attest:
+    name: Attest ${{ matrix.image.key }}/${{ matrix.platform.arch }} Check Results
+    runs-on: ubuntu-24.04
+    needs: [validate-inputs, check]
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - key: aicr-operator
+            ref: ghcr.io/nvidia/aicr-operator
+            field: operator
+          - key: aicr-registry
+            ref: ghcr.io/nvidia/aicr-registry
+            field: registry
+        platform:
+          - name: linux/amd64
+            arch: amd64
+            candidate: linux/amd64
+          - name: linux/arm64
+            arch: arm64
+            candidate: linux/arm64/v8
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: ${{ needs.validate-inputs.outputs.artifact }}
+          path: ${{ runner.temp }}/candidate
+
+      # The subject is the platform manifest candidate.json records, the digest
+      # operator-publish pushes, not the summary's, which any job in the run
+      # could have uploaded.
+      - name: Read the index and platform digests
+        id: digest
+        env:
+          CANDIDATE: ${{ runner.temp }}/candidate/candidate.json
+          FIELD: ${{ matrix.image.field }}
+          PLATFORM: ${{ matrix.platform.candidate }}
+        run: |
+          set -euo pipefail
+          index="$(jq -er --arg field "${FIELD}" '.[$field].digest' "${CANDIDATE}")"
+          manifest="$(jq -er --arg field "${FIELD}" --arg platform "${PLATFORM}" '.[$field].platforms[$platform]' "${CANDIDATE}")"
+          for digest in "${index}" "${manifest}"; do
+            if [[ ! "${digest}" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+              echo "::error::candidate.json has no ${FIELD} index or ${PLATFORM} digest"
+              exit 1
+            fi
+          done
+          {
+            echo "index=${index}"
+            echo "manifest=${manifest}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Download the image checks summaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: image-checks-${{ matrix.image.key }}-${{ matrix.platform.arch }}-attempt-*
+          path: ${{ runner.temp }}/image-checks
+
+      - name: Download the source checks summary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: ${{ needs.validate-inputs.outputs.source_checks_artifact }}
+          path: ${{ runner.temp }}/source-checks
+
+      - name: Attest ${{ matrix.image.key }} ${{ matrix.platform.name }}
+        uses: ./.github/actions/check-results-attest
+        with:
+          image: ${{ matrix.image.ref }}
+          index: ${{ steps.digest.outputs.index }}
+          platform: ${{ matrix.platform.name }}
+          manifest: ${{ steps.digest.outputs.manifest }}
+          image_summaries: ${{ runner.temp }}/image-checks
+          source_summary: ${{ runner.temp }}/source-checks/source-checks.json
+          source_digest: ${{ needs.validate-inputs.outputs.source_checks_digest }}
+          push_to_registry: 'false'
