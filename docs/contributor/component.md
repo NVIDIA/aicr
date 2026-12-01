@@ -553,6 +553,118 @@ bom-check` (a full re-render comparison) is its **opt-in** blocking
 check, and the weekly BOM-refresh workflow auto-detects it and opens a
 PR. Still run `make bom-docs` locally on any chart-touching change.
 
+### Checking a cluster's running images
+
+`aicr mirror list` finds only the images a rendered chart or manifest names,
+so it misses images an operator launches or injects at run time.
+`tools/declared-images-diff` prints each image a cluster's pods run that the
+list does not cover. It compares every regular, init and ephemeral container,
+injected ones such as `grove-initc` included. Pods absent at export time are
+not compared, such as those of a Deployment or GPU node pool scaled to zero,
+or a Helm hook Job deleted after it succeeds.
+
+#### Running the comparison
+
+Generate the mirror list to match the deployed bundle:
+
+- Use the aicr release that built the bundle, since `mirror list` reads the
+  recipe's values files and manifests from its own embedded data.
+- Pass the bundle's `--data` directory.
+- Pass each image-affecting override as a scalar `--set`, including each
+  entry of a config file's `spec.bundle.deployment.set`, which `mirror list`
+  does not read, and each install-time value for a `--dynamic` path. An
+  override that needs `--set-json` or `--set-file` cannot be reproduced, so
+  its image prints as uncovered unless another listed image covers it.
+
+Then, from a clone of this repository:
+
+```shell
+OUT="$(mktemp -d)"
+aicr mirror list --recipe recipe.yaml --format json > "$OUT/mirror.json"
+kubectl get pods -A -o json > "$OUT/pods.json"
+go build -o "$OUT/declared-images-diff" ./tools/declared-images-diff
+"$OUT/declared-images-diff" -mirror-list "$OUT/mirror.json" -pods "$OUT/pods.json"
+```
+
+The export needs `list` on pods, which the built-in `view` ClusterRole grants
+when bound cluster-wide. The export
+holds pod specs, including inline environment values, so keep it out of the
+repository and remove `$OUT` afterward.
+
+The tool exits 0 when every image is covered, and 1 after printing those
+that are not. It exits 2 on an invalid argument, an input it cannot read
+within 30 seconds, parse or compare, no container in any input, or a failed
+write to stdout. Build the binary, since `go run` exits 1 for both 1 and 2.
+
+#### How images match
+
+Zarf, and Hauler before v2.1.0, mirror an image listed with both a tag and a
+digest under its digest only, so they serve a pull by tag only for an image
+listed by tag alone. Hauler v2.1.0 and later also publish the tag, so pass
+`-mirror-tool hauler` when mirroring with it. The default, `zarf`, never
+reports a gap Hauler would fill as covered. A running image is covered by:
+
+- a listed image with its repository and digest, when pulled by digest
+- a tag the mirror serves, logged with "digest not verified", since the tag
+  may have moved. A tag Hauler publishes for an image listed with a digest
+  covers only a pull by tag, since the mirror holds that tag at the listed
+  digest alone.
+- its digest listed under another repository, when pulled by digest, logged
+  with "repository not verified", since a registry serves a manifest only
+  under its own repository
+
+`-require-digest` reports both logged matches as not covered. It also
+reports a running container pinned by digest whose status reports another
+digest, printed with that digest, unless the list has its repository with
+that digest too, since the container may be a replaced one. A pull by a
+tag the mirror does not serve, from a repository listed with a digest, is
+not covered and is logged with "from a repository listed with a digest".
+
+Pods must name the upstream references. If an admission webhook such as
+Zarf's agent rewrites them, every pull by tag prints as uncovered, so
+compare a cluster that pulls through a registry mirror configured in the
+nodes' container runtime instead.
+
+#### Reading the output
+
+Each image prints once per reference its pods request, normalized, such as
+`docker.io/library/nats:2.10` for `nats:2.10`. With `-require-digest`, a
+pinned container whose status reports another digest also prints its
+requested reference with that digest. Mirror an uncovered image by hand by
+the printed reference. Its log line lists the digests it ran, each pod's
+requested digest or else the runtime digest the kubelet reports, so each
+digest of a rollout shows. Two logs flag a digest to check:
+
+- "no usable runtime digest" marks a container pulled by tag whose digest is
+  not logged, such as one still pulling, or a stopped one whose status names
+  another image, which after an in-place image change can be the earlier
+  container's.
+- "Export again once it stops" marks a running container whose status
+  reports another image. Pulled by tag, its runtime digest is logged when it
+  is usable, since containerd names the first of several tags an image has,
+  and otherwise "no usable runtime digest" is logged too. Pinned by digest,
+  its pinned digest is logged.
+
+The output also lists images no component deploys, such as a model server,
+the CNI, kube-proxy and a managed provider's add-ons. Images mounted as pod
+volumes are not compared. The tool logs each `mirror list` discovery
+warning, since that component may be missing images.
+
+#### Splitting a large export
+
+Each input is capped at 8 MiB. Split a larger export as far as needed, and
+pass each file with its own `-pods`:
+
+1. Per namespace, with `kubectl get pods -n <namespace> -o json`.
+2. Per node, with `--field-selector spec.nodeName=<node>`, plus
+   `spec.nodeName=` for unscheduled pods. `view` grants no access to nodes,
+   so take node names from
+   `kubectl get pods -n <namespace> -o jsonpath='{.items[*].spec.nodeName}'`.
+3. Per pod, with `--field-selector metadata.name=<pod>`.
+
+An input with no container, such as the export of a mistyped namespace, is
+logged with "adds nothing to the comparison".
+
 ## Boundary: Components Are Metadata
 
 A component entry describes *what* to deploy and where its values

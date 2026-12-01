@@ -73,3 +73,28 @@ func TestWantReportedCode(t *testing.T) {
 		t.Error("WantReportedCode failed on the outermost code")
 	}
 }
+
+func TestWantError(t *testing.T) {
+	err := errors.New(errors.ErrCodeNotFound, "gpu missing")
+	tests := []struct {
+		name     string
+		err      error
+		code     errors.ErrorCode
+		substr   string
+		wantFail bool
+	}{
+		{"matches", err, errors.ErrCodeNotFound, "gpu", false},
+		{"nil error", nil, errors.ErrCodeNotFound, "gpu", true},
+		{"other code", err, errors.ErrCodeInternal, "gpu", true},
+		{"other message", err, errors.ErrCodeNotFound, "cpu", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := &recordingTB{TB: t}
+			WantError(rec, tt.err, tt.code, tt.substr)
+			if rec.failed != tt.wantFail {
+				t.Errorf("WantError() failed = %v, want %v", rec.failed, tt.wantFail)
+			}
+		})
+	}
+}

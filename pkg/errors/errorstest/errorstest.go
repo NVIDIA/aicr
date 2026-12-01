@@ -26,6 +26,7 @@ package errorstest
 
 import (
 	stderrors "errors"
+	"strings"
 	"testing"
 
 	"aicr.run/pkg/errors"
@@ -47,5 +48,19 @@ func WantReportedCode(t testing.TB, err error, code errors.ErrorCode) {
 	t.Helper()
 	if got := ReportedCode(err); got != code {
 		t.Errorf("reported code = %q, want %q: %v", got, code, err)
+	}
+}
+
+// WantError fails t unless err is non-nil, reports code, and has a message
+// containing substr.
+func WantError(t testing.TB, err error, code errors.ErrorCode, substr string) {
+	t.Helper()
+	if err == nil {
+		t.Errorf("error = nil, want a %s error containing %q", code, substr)
+		return
+	}
+	WantReportedCode(t, err, code)
+	if !strings.Contains(err.Error(), substr) {
+		t.Errorf("error = %q, want it to contain %q", err, substr)
 	}
 }
