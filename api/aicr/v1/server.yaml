@@ -1537,7 +1537,8 @@ components:
               description: >
                 Identity of the catalog the recipe was resolved from. The
                 digest covers every regular file of the embedded and external
-                catalog layers.
+                catalog layers, except artifact inventory and bindings
+                documents that no other catalog file uses as data.
               additionalProperties: false
               required: [mode, digest]
               properties:

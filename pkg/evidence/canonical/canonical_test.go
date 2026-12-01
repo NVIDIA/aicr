@@ -247,3 +247,23 @@ func TestSubjectDigestV3_IgnoresMetadataVersion(t *testing.T) {
 		t.Errorf("expected V1/V2 digest to remain sensitive to metadata.version, both %q", da1)
 	}
 }
+
+func TestCanonicalizeRecipeYAMLV3_StripsMetadataCatalog(t *testing.T) {
+	withCatalog := []byte("metadata:\n  catalog:\n    mode: embedded\n    digest: sha256:aaaa\n  name: foo\nfoo: bar\n")
+	otherCatalog := []byte("metadata:\n  catalog:\n    mode: layered\n    digest: sha256:bbbb\n  name: foo\nfoo: bar\n")
+	without := []byte("metadata:\n  name: foo\nfoo: bar\n")
+
+	want, err := CanonicalizeRecipeYAMLV3(without)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	for _, in := range [][]byte{withCatalog, otherCatalog} {
+		got, err := CanonicalizeRecipeYAMLV3(in)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if string(got) != string(want) {
+			t.Errorf("metadata.catalog changed the canonical form:\n%s\n---\n%s", got, want)
+		}
+	}
+}

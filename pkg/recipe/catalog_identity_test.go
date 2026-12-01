@@ -15,11 +15,15 @@
 package recipe
 
 import (
+	stderrors "errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"testing"
 
+	aicrerrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe/providertest"
 )
 
@@ -191,5 +195,29 @@ func TestCatalogSnapshotRecordsExecBits(t *testing.T) {
 	}
 	if got := snapshot.ExternalFileExecBits(registryFileName); got != 0 {
 		t.Errorf("ExternalFileExecBits(registry.yaml) = %o, want 0", got)
+	}
+}
+
+func TestCatalogSnapshotMissingFileCode(t *testing.T) {
+	files := map[string][]byte{registryFileName: []byte(identityTestRegistry)}
+	tests := []struct {
+		name         string
+		externalOnly bool
+		wantCode     aicrerrors.ErrorCode
+	}{
+		{name: "layered keeps the bare not-exist error", externalOnly: false, wantCode: ""},
+		{name: "standalone reports an invalid request", externalOnly: true, wantCode: aicrerrors.ErrCodeInvalidRequest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			snapshot, _ := newIdentitySnapshot(t, files, tt.externalOnly)
+			_, err := snapshot.ReadFile(t.Context(), "components/missing/values.yaml")
+			if !stderrors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("ReadFile() error = %v, want fs.ErrNotExist", err)
+			}
+			if got := errorstest.ReportedCode(err); got != tt.wantCode {
+				t.Errorf("reported code = %q, want %q", got, tt.wantCode)
+			}
+		})
 	}
 }

@@ -42,9 +42,11 @@ func CanonicalizeRecipeYAML(input []byte) ([]byte, error) {
 }
 
 // CanonicalizeRecipeYAMLV3 applies CanonicalizeRecipeYAML, then strips the
-// top-level metadata.version field (the CLI version that generated the
-// recipe, not recipe content) so two binaries built differently for the
-// same commit and the same recipe produce identical output.
+// top-level metadata.version and metadata.catalog fields. Neither is recipe
+// content: version is the CLI version that generated the recipe, and catalog
+// identifies the whole catalog, so it changes with any catalog file. Two
+// binaries built differently for the same commit and the same recipe produce
+// identical output.
 func CanonicalizeRecipeYAMLV3(input []byte) ([]byte, error) {
 	return canonicalizeRecipeYAML(input, true)
 }
@@ -61,7 +63,7 @@ func canonicalizeRecipeYAML(input []byte, stripVersion bool) ([]byte, error) {
 
 	canonicalize(&doc)
 	if stripVersion {
-		stripMetadataVersion(&doc)
+		stripMetadataProvenance(&doc)
 	}
 
 	out, err := yaml.Marshal(&doc)
@@ -147,15 +149,15 @@ type mapEntry struct {
 	value *yaml.Node
 }
 
-// stripMetadataVersion removes the top-level metadata.version entry from
-// doc, in place. doc must already be canonicalized, so its root is a
-// mapping node. If removing version empties the metadata mapping, the
-// metadata key is removed too, so a recipe whose only metadata field was
-// version canonicalizes identically to one with no metadata key at all. A
-// document with no metadata mapping, no version key within it, or a
-// metadata mapping that stays non-empty after removal, is otherwise left
-// unchanged.
-func stripMetadataVersion(doc *yaml.Node) {
+// stripMetadataProvenance removes the top-level metadata.version and
+// metadata.catalog entries from doc, in place. doc must already be
+// canonicalized, so its root is a mapping node. If removing them empties the
+// metadata mapping, the metadata key is removed too, so a recipe whose only
+// metadata fields were these canonicalizes identically to one with no
+// metadata key at all. A document with no metadata mapping, neither key
+// within it, or a metadata mapping that stays non-empty after removal, is
+// otherwise left unchanged.
+func stripMetadataProvenance(doc *yaml.Node) {
 	if doc == nil || doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
 		return
 	}
@@ -171,7 +173,7 @@ func stripMetadataVersion(doc *yaml.Node) {
 		filtered := make([]*yaml.Node, 0, len(metadata.Content))
 		removedVersion := false
 		for j := 0; j+1 < len(metadata.Content); j += 2 {
-			if metadata.Content[j].Value == "version" {
+			if key := metadata.Content[j].Value; key == "version" || key == "catalog" {
 				removedVersion = true
 				continue
 			}

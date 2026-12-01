@@ -38,11 +38,10 @@ const (
 
 // CatalogIdentity identifies the catalog a recipe was resolved from.
 //
-// Digest is computed like ADR-031's baseCatalogDigest: a digest of the
-// embedded file set and the external file set, each listed by path, size and
-// content digest. It covers every regular file in the catalog, including files
-// no recipe references, except artifact inventory and bindings documents that
-// no other catalog file uses as data.
+// Digest is ADR-031's baseCatalogDigest (see catalogDigest). It covers every
+// regular file in the catalog, including files no recipe references, except
+// artifact inventory and bindings documents that no other catalog file uses
+// as data.
 type CatalogIdentity struct {
 	Mode   string `json:"mode" yaml:"mode"`
 	Digest string `json:"digest" yaml:"digest"`
@@ -67,16 +66,22 @@ type catalogIdentifier interface {
 // the merged view consumers read; it decides which artifact documents count
 // as catalog data.
 func computeCatalogIdentity(embedded, external, files map[string][]byte) (*CatalogIdentity, error) {
-	excluded := artifactExcludedFiles(files)
-	embeddedDigest, err := canonicalArtifactDigest(artifactFileList(embedded, excluded))
-	if err != nil {
-		return nil, err
-	}
-	digest, err := canonicalArtifactDigest(map[string]any{"embedded": embeddedDigest, "external": artifactFileList(external, excluded)})
+	digest, err := catalogDigest(embedded, external, artifactExcludedFiles(files))
 	if err != nil {
 		return nil, err
 	}
 	return &CatalogIdentity{Mode: catalogMode(embedded, external), Digest: digest}, nil
+}
+
+// catalogDigest is ADR-031's baseCatalogDigest: a digest of the embedded file
+// list's digest and the external file list, each without the excluded paths.
+// Recipe catalog identity and artifact provenance both use it.
+func catalogDigest(embedded, external map[string][]byte, excluded map[string]bool) (string, error) {
+	embeddedDigest, err := canonicalArtifactDigest(artifactFileList(embedded, excluded))
+	if err != nil {
+		return "", err
+	}
+	return canonicalArtifactDigest(map[string]any{"embedded": embeddedDigest, "external": artifactFileList(external, excluded)})
 }
 
 func catalogMode(embedded, external map[string][]byte) string {
@@ -169,7 +174,12 @@ func (s *CatalogSnapshot) ReadFile(ctx context.Context, name string) ([]byte, er
 	}
 	data, ok := s.files[path.Clean(filepath.ToSlash(name))]
 	if !ok {
-		return nil, &fs.PathError{Op: "read", Path: name, Err: fs.ErrNotExist}
+		missing := &fs.PathError{Op: "read", Path: name, Err: fs.ErrNotExist}
+		if len(s.embedded) == 0 {
+			// Matches LayeredDataProvider in external-only mode.
+			return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "failed to read external catalog file "+name, missing)
+		}
+		return nil, missing
 	}
 	return bytes.Clone(data), nil
 }

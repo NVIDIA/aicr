@@ -227,8 +227,6 @@ func captureArtifactLayers(ctx context.Context, provider DataProvider) (map[stri
 		return embedded, map[string][]byte{}, err
 	case *LayeredDataProvider:
 		return captureLayers(ctx, p, nil)
-	case *CatalogSnapshot:
-		return cloneArtifactFiles(p.embedded), cloneArtifactFiles(p.external), nil
 	default:
 		return nil, nil, artifact.Invalid("artifact-source-unsupported", "artifact composition requires an embedded or filesystem source")
 	}

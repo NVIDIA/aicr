@@ -405,7 +405,7 @@ func newClientWithContextAndDependencies(
 	if layered, ok := dp.(*recipe.LayeredDataProvider); ok {
 		snapshot, snapshotErr := recipe.NewCatalogSnapshot(ctx, layered)
 		if snapshotErr != nil {
-			return nil, errors.PropagateOrWrap(snapshotErr, errors.ErrCodeInvalidRequest, "capture recipe catalog")
+			return nil, joinDataProviderCleanup(errors.PropagateOrWrap(snapshotErr, errors.ErrCodeInvalidRequest, "capture recipe catalog"), dp)
 		}
 		dp = snapshot
 	}

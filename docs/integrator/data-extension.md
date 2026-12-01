@@ -607,9 +607,15 @@ metadata:
 - **`digest`** covers every regular file in the catalog, including files no
   recipe references. It is computed like the artifact inventory's
   `baseCatalogDigest`, so the two match when an inventory is active.
+- **One exception.** `artifacts/inventory.yaml` and `artifacts/bindings.yaml`
+  count only when another catalog file uses them as data, as for
+  `baseCatalogDigest`.
 - **The directory location does not count.** The same files in another
-  directory produce the same digest. Any edit, addition or removal under
-  `--data` changes it.
+  directory produce the same digest. Any other edit, addition or removal
+  under `--data` changes it.
+- **Evidence digests ignore it.** `aicr evidence digest` strips
+  `metadata.catalog`, like `metadata.version`, so a catalog edit elsewhere
+  does not make a recipe's evidence stale.
 
 Commands that resolve a recipe read the `--data` directory once, when they
 start, and use those bytes throughout. Edits made to the directory while such

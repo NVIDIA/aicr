@@ -277,15 +277,8 @@ func (p *ArtifactProvider) initializeProvenance(options artifact.Options, byName
 			p.relocatedInventories = append(p.relocatedInventories, name)
 		}
 	}
-	embeddedDigest, err := canonicalArtifactDigest(artifactFileList(p.embedded, excluded))
-	if err != nil {
-		return err
-	}
-	p.provenance.BaseCatalogDigest, err = canonicalArtifactDigest(map[string]any{"embedded": embeddedDigest, "external": artifactFileList(p.external, excluded)})
-	if err != nil {
-		return err
-	}
-	return nil
+	p.provenance.BaseCatalogDigest, err = catalogDigest(p.embedded, p.external, excluded)
+	return err
 }
 
 func (p *ArtifactProvider) excludedInputs(inventoryPaths ...string) map[string]bool {
