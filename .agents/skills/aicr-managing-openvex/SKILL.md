@@ -183,14 +183,15 @@ the next editor has to remember. `last_updated` would always equal the
 document `timestamp`, because the stale audit below re-verifies every
 statement on every edit.
 
-### 6. Each product carries the affected package as a versioned `subcomponents` entry
+### 6. Each product carries every affected package as a versioned `subcomponents` entry
 
 A statement that names only the image does not say which package or version
 its reasoning covers, and downstream VEX consumers cannot use it. Add
-`subcomponents` to every product, with the package purl and version taken from
-the scan output (the matched artifact's purl, for example
-`.matches[].artifact.purl` in grype's JSON). Do not guess the version or leave
-it out:
+`subcomponents` to every product, one versioned entry for each package the
+scan matches for the finding. One advisory can match several packages, and a
+statement that names only one leaves the others unsuppressed. Take each
+package purl and version from the matched artifact in the scan output. Do not
+guess a version or leave one out:
 
 ```json
 "products": [
@@ -369,8 +370,8 @@ For each ID:
      glibc-only-on-certain-locales conditions are inert).
 3. **Author the statement** with both PURLs (see invariant 1), the
    correct primary ID (see invariant 2), a v0.2.0 justification (see
-   invariant 3), concrete evidence (see invariant 4), and the affected package as a
-   versioned subcomponent (see invariant 6).
+   invariant 3), concrete evidence (see invariant 4), and one versioned
+   subcomponent per affected package (see invariant 6).
 4. **Reproduce locally**, confirm step-4 returns `[]` for the new ID.
 5. **Run the stale audit** (next section) — every edit to the file MUST
    include it, so dead statements never accumulate alongside new ones.
