@@ -272,12 +272,13 @@ and `gdrcopy` trees are projected into the CR so enabling CR ownership does not
 silently drop those driver sidecars. Their image identities are not pinned in
 the shared GPU Operator values; an overlay adopting this mixin must supply each
 complete tree it uses (`enabled`, `repository`, `image`, `version`,
-`imagePullPolicy`, `imagePullSecrets`, `env`, and `args`). Without pool inputs, the resource remains the cluster-wide default and omits
-`nodeSelector`: the upstream CRD forbids a default `NVIDIADriver` from selecting
-nodes. To render a pool-specific resource, set both `nvidiaDriver.name` and
-`nvidiaDriver.nodeSelector` in the consuming overlay. The name must be a DNS
-label of at most 63 characters other than `default`; the selector must be a
-nonempty map of Kubernetes Node labels. For example:
+`imagePullPolicy`, `imagePullSecrets`, `env`, and `args`). Without pool
+inputs, the resource remains the cluster-wide default and omits
+`nodeSelector`: the upstream CRD forbids a default `NVIDIADriver` from
+selecting nodes. To render a pool-specific resource, set both
+`nvidiaDriver.name` and `nvidiaDriver.nodeSelector` in the consuming overlay.
+The name must be a DNS label of at most 63 characters other than `default`;
+the selector must be a nonempty map of Kubernetes Node labels. For example:
 
 ```yaml
 nvidiaDriver:
