@@ -783,6 +783,7 @@ if results=$(gh attestation verify "oci://${IMAGE}@${DIGEST_AMD64}" \
     | select(.name == "checks.json") | .content | @base64d' aicr-check-results.json | jq .
 else
   echo "check results did not verify for ${IMAGE}@${DIGEST_AMD64}" >&2
+  false
 fi
 ```
 
