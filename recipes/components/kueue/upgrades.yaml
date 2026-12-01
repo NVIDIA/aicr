@@ -240,12 +240,15 @@ transitions:
             description: >-
               Only if such priorities must be kept: wait until no recorded
               Workload that still has its recorded metadata.uid shows its
-              recorded spec.priority; one that shows any other value was
-              reset, or was changed on purpose during the rollout, and does
-              not hold the wait. Then, for each Workload marked to keep whose
-              metadata.uid still matches and whose spec.priority equals its
-              class value, set the recorded priority again, and check after a
-              short wait that it holds.
+              recorded spec.priority, unless that value is now its class's
+              value; one that shows any other value was reset, or was changed
+              on purpose during the rollout, and does not hold the wait. Then,
+              for each Workload marked to keep whose metadata.uid still
+              matches and whose spec.priority equals its class value, set the
+              recorded priority again. Check after a short wait that each
+              holds; one back at its class value was reset by a pass still
+              pending, so repeat the wait and the restore for it until it
+              holds.
             reason: >-
               The controller reconciles every WorkloadPriorityClass when it
               starts and puts each Workload that references one back to the
@@ -311,12 +314,15 @@ transitions:
             description: >-
               Only if such priorities must be kept: wait until no recorded
               Workload that still has its recorded metadata.uid shows its
-              recorded spec.priority; one that shows any other value was
-              reset, or was changed on purpose during the rollout, and does
-              not hold the wait. Then, for each Workload marked to keep whose
-              metadata.uid still matches and whose spec.priority equals its
-              class value, set the recorded priority again, and check after a
-              short wait that it holds.
+              recorded spec.priority, unless that value is now its class's
+              value; one that shows any other value was reset, or was changed
+              on purpose during the rollout, and does not hold the wait. Then,
+              for each Workload marked to keep whose metadata.uid still
+              matches and whose spec.priority equals its class value, set the
+              recorded priority again. Check after a short wait that each
+              holds; one back at its class value was reset by a pass still
+              pending, so repeat the wait and the restore for it until it
+              holds.
             reason: >-
               The controller reconciles every WorkloadPriorityClass when it
               starts and puts each Workload that references one back to the
