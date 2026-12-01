@@ -220,6 +220,7 @@ Trust is established through evidence, not assertions. Every released artifact c
    - **Risk Assessment**: Low / Medium / High, with rollout notes
    - **Checklist**: Verify all items
 3. Track priority in the linked issue’s GitHub **Priority** field. The PR Label Guard workflow strips legacy `P<number>` labels from pull requests. See [Issue Priority](#issue-priority).
+4. A pull request with no assignee when it is opened, reopened, or marked ready for review is assigned to its author. An existing assignee is kept, and pull requests opened by bots are not assigned.
 
 ### Review Process
 
