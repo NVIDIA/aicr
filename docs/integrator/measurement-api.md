@@ -81,8 +81,11 @@ NOT support nested `items` — the scalar Reading model is preserved.
 record the kubelet Topology Manager policy and scope, which decide whether the
 kubelet aligns a pod's GPUs and NICs on one NUMA node. They come from the
 node's `NodeResourceTopology` (`topology.node.k8s.io/v1alpha2`), which the NFD
-topology-updater publishes from the running kubelet's configuration, command
-line flags included. AICR reads that one object and nothing else.
+topology-updater publishes. By default the updater reads the running kubelet's
+configuration from its `/configz` endpoint, command line flags included. Set to
+read the kubelet's configuration file instead (`-kubelet-config-uri=file://...`),
+it publishes that file's values, which a command line flag may override. AICR
+records the attributes the object carries and reads nothing else.
 
 ```yaml
 - subtype: node

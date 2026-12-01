@@ -16,7 +16,8 @@
 AICR's own identities: the Job ServiceAccount for recipe, bundle
 and upgrade-check, and the snapshot launcher and agent. The agent's cluster
 read rules are those aicr snapshot --add-roles-to-service-account generates
-for AICR v1.0.0, under the name it generates.
+for AICR v1.0.0, under the name it generates, plus the get on
+NodeResourceTopologies that later versions read.
 */}}
 {{- $discovery := .Values.namespaces.discovery }}
 apiVersion: v1
@@ -179,8 +180,8 @@ subjects:
     name: aicr-snapshot-agent
     namespace: {{ $discovery }}
 ---
-# Cluster reads only: Nodes, Pods, DaemonSets, GPU stack state and the node's
-# NodeResourceTopology; nothing writes Nodes or reads Secrets.
+# Cluster reads only: Nodes, Pods, DaemonSets, GPU stack state and
+# NodeResourceTopologies (get only); nothing writes Nodes or reads Secrets.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -204,8 +205,10 @@ rules:
     resources: [daemonsets]
     verbs: [get, list]
   # The kubelet Topology Manager policy and scope of the agent's node: one
-  # named get of its NodeResourceTopology. AICR versions without that collector
-  # never make the call.
+  # named get of its NodeResourceTopology. The grant covers every node's object,
+  # with no list or watch: the agent's node is not known when this role is
+  # created, so resourceNames cannot narrow it. AICR versions without that
+  # collector never make the call.
   - apiGroups: [topology.node.k8s.io]
     resources: [noderesourcetopologies]
     verbs: [get]

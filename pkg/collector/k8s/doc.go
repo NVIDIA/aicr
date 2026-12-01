@@ -143,6 +143,10 @@
 //     measurement with custom-resource detection marked unknown
 //   - Slinky, MariaDB, StorageClass, or Percona discovery/List failure:
 //     Preserves other subtypes and reports unknown or partial state
+//   - NodeResourceTopology discovery or Get failure: Keeps the rest of the
+//     node subtype and records topology-manager-source unavailable, with the
+//     reason in topology-manager-unavailable; only a canceled or expired
+//     context stops the collection
 //
 // Partial data is returned when possible.
 //
