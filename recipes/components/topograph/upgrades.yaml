@@ -75,11 +75,13 @@ transitions:
       change to the Deployment names AICR's health checks assert on.
       Behavior changes not visible in a render (upstream v1.2.0 notes). First,
       the k8s engine now also clears managed labels on selected nodes that a
-      successful topology graph omits, including nodes excluded by readiness
-      or missing-label filtering. The shipped leaves set neither nodeReadiness
-      nor nodeLabels nor an engine nodeSelector, so no selected node is
-      filtered out, and only a node the provider returned nothing for is
-      omitted, which is the case below. Second (upstream PR 673), the k8s
+      successful topology graph omits. On the EKS (aws) and GKE (gcp)
+      leaves the providers keep nodes they return nothing for in the graph
+      under no-topology, so nothing is cleared there. On the Kind dra leaf
+      a node that carries the annotation but no clique label is omitted and
+      loses accelerator.topograph.run/domain; nodeReadiness and nodeLabels
+      are node-observer triggers, not node filters, and are unset on the
+      shipped leaves. Second (upstream PR 673), the k8s
       engine no longer writes fabric.topograph.run/tier-0=no-topology for a
       node the provider returned no topology for, and removes any fabric
       labels such a node already carried. Those nodes now carry no tier
