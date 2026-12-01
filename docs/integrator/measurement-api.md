@@ -118,7 +118,12 @@ is present only for a recognized runtime ID form.
 Recipe constraints can address `K8s.workload-images.coverage` and individual
 items. An item predicate resolves only when it matches exactly one row. For
 example, `K8s.workload-images[container-type=init].runtime-digest` returns a
-conflict when more than one init container matches. Raw
+conflict when more than one init container matches. Item constraints are
+reliable only when `K8s.workload-images.coverage` is `complete`. When a row is
+omitted (for `limited`, `partial`, or `unavailable` coverage), the predicate
+matches nothing and the lookup returns not found. Overlay resolution treats
+that as an absent reading, excludes the overlay, and fails readiness, which is
+indistinguishable from the container not running. Raw
 and full-evidence snapshots retain Pod and Node identities and private image
 references. The minimal evidence policy drops the subtype. See the
 [Go library guide](go-library.md#workload-image-observations) for collection

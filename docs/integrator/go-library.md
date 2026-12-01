@@ -214,7 +214,9 @@ depending on reference and field lengths. The collector admits rows in the
 order returned by the Pod API, so earlier namespaces can fill the budget
 before later ones appear. It sorts the retained rows for output.
 
-Node enrichment attempts up to eight distinct referenced Nodes concurrently
+Node enrichment runs only after a completed Pod scan (`complete` or `limited`
+coverage); `partial` and `unavailable` results carry no Node facts. It attempts
+up to eight distinct referenced Nodes concurrently
 within two seconds or the remaining collector deadline, whichever is shorter.
 Missing node fields can reflect an omitted, failed, or incomplete Node read,
 even with `complete` row coverage. If the collector reads Node facts that
