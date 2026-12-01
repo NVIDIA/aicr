@@ -179,8 +179,8 @@ subjects:
     name: aicr-snapshot-agent
     namespace: {{ $discovery }}
 ---
-# Cluster reads only: Nodes, Pods, DaemonSets and GPU stack state; nothing
-# writes Nodes or reads Secrets.
+# Cluster reads only: Nodes, Pods, DaemonSets, GPU stack state and the node's
+# NodeResourceTopology; nothing writes Nodes or reads Secrets.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -203,6 +203,12 @@ rules:
   - apiGroups: [apps]
     resources: [daemonsets]
     verbs: [get, list]
+  # The kubelet Topology Manager policy and scope of the agent's node: one
+  # named get of its NodeResourceTopology. AICR versions without that collector
+  # never make the call.
+  - apiGroups: [topology.node.k8s.io]
+    resources: [noderesourcetopologies]
+    verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

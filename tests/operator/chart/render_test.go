@@ -259,6 +259,34 @@ func TestSnapshotNamespaceGrant(t *testing.T) {
 	}
 }
 
+// The snapshot agent's ClusterRole grants the one read the agent's Topology
+// Manager collector makes, as the CLI's generated rules do: get on the node's
+// NodeResourceTopology (pkg/collector/k8s/topologymanager.go). Without it the
+// operator path records topology-manager-unavailable: forbidden.
+func TestSnapshotAgentReadsNodeResourceTopology(t *testing.T) {
+	ctx := ctxFor(t)
+	for _, version := range []string{"v1.0.0", "v1.1.0"} {
+		objs, out, err := render(ctx, "aicr.version="+version)
+		if err != nil {
+			t.Fatal(out)
+		}
+		var verbs []string
+		for _, r := range decodeKinds[rbacv1.ClusterRole](t, objs, "ClusterRole") {
+			if !strings.HasSuffix(r.Name, ".aicr-snapshot-agent") {
+				continue
+			}
+			for _, rule := range r.Rules {
+				if slices.Contains(rule.APIGroups, "topology.node.k8s.io") && slices.Contains(rule.Resources, "noderesourcetopologies") {
+					verbs = append(verbs, rule.Verbs...)
+				}
+			}
+		}
+		if !slices.Equal(verbs, []string{"get"}) {
+			t.Errorf("%s: snapshot agent verbs on noderesourcetopologies %v, want [get]", version, verbs)
+		}
+	}
+}
+
 // A binding keeps its roleRef across the supported AICR versions: the API
 // server refuses a roleRef change, so an AICR upgrade by values could not
 // apply the chart. Charts before v0.1.0-rc.10 bound the validation launcher

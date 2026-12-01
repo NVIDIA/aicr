@@ -71,6 +71,7 @@ func TestInstallation(t *testing.T) {
 	t.Run("the operator cannot change a set outcome or evidence", operatorOutcome)
 	t.Run("the operator changes a runtime only through its cleanup finalizer", operatorRuntime)
 	t.Run("the operator holds no Secret listing, Namespace writes or escalation", operatorRBAC)
+	t.Run("the snapshot agent may get a node's NodeResourceTopology and nothing else of it", snapshotAgentTopologyRBAC)
 	t.Run("only approvers approve or revoke, as themselves, and change nothing else", approvals)
 	t.Run("kubectl aicr describes, approves and revokes as the signed-in approver", pluginCommands)
 	t.Run("only the operator writes operator-labeled ConfigMaps", operatorState)
@@ -603,6 +604,28 @@ func operatorRBAC(t *testing.T) {
 	for _, a := range allow {
 		if !allowed(ctx, t, operatorUser, groups, a) {
 			t.Errorf("the operator may not %s %s in %q", a.Verb, a.Resource, a.Namespace)
+		}
+	}
+}
+
+// snapshotAgentTopologyRBAC checks the one read the agent's Topology Manager
+// collector makes: a named get of its node's NodeResourceTopology. Without it
+// the operator path records topology-manager-unavailable: forbidden.
+func snapshotAgentTopologyRBAC(t *testing.T) {
+	ctx := ctxFor(t)
+	agent := "system:serviceaccount:" + discoveryNS + ":aicr-snapshot-agent"
+	groups := []string{"system:serviceaccounts", "system:serviceaccounts:" + discoveryNS}
+	topology := func(verb, name string) authorizationv1.ResourceAttributes {
+		return authorizationv1.ResourceAttributes{
+			Verb: verb, Group: "topology.node.k8s.io", Version: "v1alpha2", Resource: "noderesourcetopologies", Name: name,
+		}
+	}
+	if !allowed(ctx, t, agent, groups, topology("get", "gpu-node-1")) {
+		t.Error("the snapshot agent may not get its node's NodeResourceTopology")
+	}
+	for _, verb := range []string{"list", "watch", "create", "update", "delete"} {
+		if allowed(ctx, t, agent, groups, topology(verb, "")) {
+			t.Errorf("the snapshot agent may %s NodeResourceTopologies", verb)
 		}
 	}
 }

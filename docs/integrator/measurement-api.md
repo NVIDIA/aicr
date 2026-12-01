@@ -123,6 +123,10 @@ constraint such as `K8s.node.topology-manager-policy: "!= single-numa-node"`
 evaluates as NotFound on a snapshot without the value instead of passing. Read
 `topology-manager-source` to tell a missing value from a recorded one.
 
+All four keys remain in raw snapshots and `--full` evidence, and constraint
+evaluation reads them from the raw snapshot. The default minimal evidence
+policy drops them, because its `K8s.node` allowlist does not include them.
+
 ## K8s slinky-slurm shape
 
 When a `K8s` measurement is emitted, it includes a `slinky-slurm` subtype that
