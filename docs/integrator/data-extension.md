@@ -610,17 +610,18 @@ metadata:
 - **One exception.** `artifacts/inventory.yaml` and `artifacts/bindings.yaml`
   count only when another catalog file uses them as data, as for
   `baseCatalogDigest`.
-- **The directory location does not count.** The same files in another
-  directory produce the same digest. Any other edit, addition or removal
-  under `--data` changes it.
+- **Only regular files' paths, sizes and contents count.** The same files in
+  another directory produce the same digest. Adding, removing or editing a
+  file changes it. An empty directory or a changed execute bit does not, even
+  though the bundle's `data/` copy keeps execute bits.
 - **Evidence digests ignore it.** `aicr evidence digest` strips
   `metadata.catalog`, like `metadata.version`, so a catalog edit elsewhere
   does not make a recipe's evidence stale.
 
 Commands that resolve a recipe read the `--data` directory once, when they
 start, and use those bytes throughout. Edits made to the directory while such
-a command runs do not reach it. The capture is limited to 20,000 files and
-128 MiB.
+a command runs do not reach it. The `--data` directory may hold at most 20,000
+files and 128 MiB; the embedded catalog is counted separately.
 
 ## Pinning your extension catalog
 

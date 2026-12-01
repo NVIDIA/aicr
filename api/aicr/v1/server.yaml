@@ -1985,6 +1985,7 @@ components:
               propertyNames:
                 enum:
                   - version
+                  - catalog
                   - appliedOverlays
                   - excludedOverlays
                   - constraintWarnings
@@ -2143,6 +2144,7 @@ components:
                   propertyNames:
                     enum:
                       - version
+                      - catalog
                       - appliedOverlays
                       - excludedOverlays
                       - constraintWarnings
