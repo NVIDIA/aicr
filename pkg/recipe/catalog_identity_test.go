@@ -15,6 +15,7 @@
 package recipe
 
 import (
+	"context"
 	stderrors "errors"
 	"io/fs"
 	"os"
@@ -218,6 +219,68 @@ func TestCatalogSnapshotMissingFileCode(t *testing.T) {
 			if got := errorstest.ReportedCode(err); got != tt.wantCode {
 				t.Errorf("reported code = %q, want %q", got, tt.wantCode)
 			}
+		})
+	}
+}
+
+func TestCatalogIdentityEmbeddedRetriesTimeout(t *testing.T) {
+	provider := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
+	saved := embeddedIdentityTimeout
+	t.Cleanup(func() { embeddedIdentityTimeout = saved })
+
+	embeddedIdentityTimeout = 0
+	if _, err := provider.CatalogIdentity(); !stderrors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("CatalogIdentity() with an expired budget error = %v, want context.DeadlineExceeded", err)
+	}
+	embeddedIdentityTimeout = saved
+	mustIdentity(t, provider)
+}
+
+func TestCatalogSnapshotRechecksCapturedFiles(t *testing.T) {
+	tests := []struct {
+		name     string
+		change   func(t *testing.T, dir string)
+		wantCode aicrerrors.ErrorCode
+	}{
+		{
+			name: "registry removed after the provider was built",
+			change: func(t *testing.T, dir string) {
+				t.Helper()
+				if err := os.Remove(filepath.Join(dir, registryFileName)); err != nil {
+					t.Fatalf("remove registry: %v", err)
+				}
+			},
+			wantCode: aicrerrors.ErrCodeInvalidRequest,
+		},
+		{
+			name: "inventory added after the provider was built",
+			change: func(t *testing.T, dir string) {
+				t.Helper()
+				path := filepath.Join(dir, filepath.FromSlash(artifactInventoryPath))
+				if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+					t.Fatalf("create artifacts dir: %v", err)
+				}
+				if err := os.WriteFile(path, []byte("artifacts: []\n"), 0o600); err != nil {
+					t.Fatalf("write inventory: %v", err)
+				}
+			},
+			wantCode: aicrerrors.ErrCodeConflict,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := providertest.WriteDir(t, map[string][]byte{
+				registryFileName:     []byte(identityTestRegistry),
+				"notes/unreferenced": []byte("kept"),
+			})
+			layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
+				LayeredProviderConfig{ExternalDir: dir})
+			if err != nil {
+				t.Fatalf("NewLayeredDataProvider() error = %v", err)
+			}
+			tt.change(t, dir)
+			_, err = NewCatalogSnapshot(t.Context(), layered)
+			errorstest.WantReportedCode(t, err, tt.wantCode)
 		})
 	}
 }

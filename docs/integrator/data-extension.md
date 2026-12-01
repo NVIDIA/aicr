@@ -593,7 +593,9 @@ shell completion kicks in.
 
 ## Catalog identity in recipes
 
-Every recipe records which catalog it was resolved from, in `metadata.catalog`:
+A recipe records which catalog it was resolved from, in `metadata.catalog`.
+Recipes resolved from an OCI catalog source carry no `metadata.catalog` yet,
+so do not rely on the field being present.
 
 ```yaml
 metadata:
@@ -619,9 +621,16 @@ metadata:
   does not make a recipe's evidence stale.
 
 Commands that resolve a recipe read the `--data` directory once, when they
-start, and use those bytes throughout. Edits made to the directory while such
-a command runs do not reach it. The `--data` directory may hold at most 20,000
-files and 128 MiB; the embedded catalog is counted separately.
+start, and use those bytes throughout:
+
+- **Edits after startup do not reach the command.**
+- **Edits during startup can.** Files are read one at a time, so an edit made
+  while the directory is being read can leave some files old and others new.
+  Do not change the directory while a command starts.
+- **Two changes are detected.** Startup fails if `registry.yaml` disappears or
+  `artifacts/inventory.yaml` appears after the catalog was opened.
+- **Size limit.** The `--data` directory may hold at most 20,000 files and
+  128 MiB. The embedded catalog is counted separately.
 
 ## Pinning your extension catalog
 

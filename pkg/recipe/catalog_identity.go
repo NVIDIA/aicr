@@ -96,28 +96,41 @@ func catalogMode(embedded, external map[string][]byte) string {
 }
 
 // embeddedIdentity caches an EmbeddedDataProvider's identity. Embedded bytes
-// cannot change, so the first result holds for the provider's lifetime.
+// cannot change, so the first result holds for the provider's lifetime,
+// unless it timed out: the next caller computes it again.
 type embeddedIdentity struct {
-	once     sync.Once
+	mu       sync.Mutex
+	done     bool
 	identity *CatalogIdentity
 	err      error
 }
 
-// CatalogIdentity returns the identity of the embedded catalog. It is computed
-// once, under its own bounded context, so one caller's cancellation is never
-// cached for later callers.
+// CatalogIdentity returns the identity of the embedded catalog, computed under
+// its own bounded context.
 func (p *EmbeddedDataProvider) CatalogIdentity() (*CatalogIdentity, error) {
-	p.identity.once.Do(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), defaults.FileReadTimeout)
-		defer cancel()
-		files, err := captureArtifactFiles(ctx, p, nil)
-		if err != nil {
-			p.identity.err = err
-			return
+	p.identity.mu.Lock()
+	defer p.identity.mu.Unlock()
+	if !p.identity.done {
+		identity, err := p.computeIdentity()
+		if err != nil && isTransientLoadError(err) {
+			return nil, err
 		}
-		p.identity.identity, p.identity.err = computeCatalogIdentity(files, map[string][]byte{}, files)
-	})
+		p.identity.identity, p.identity.err, p.identity.done = identity, err, true
+	}
 	return p.identity.identity.Clone(), p.identity.err
+}
+
+// embeddedIdentityTimeout bounds one embedded identity computation.
+var embeddedIdentityTimeout = defaults.FileReadTimeout
+
+func (p *EmbeddedDataProvider) computeIdentity() (*CatalogIdentity, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), embeddedIdentityTimeout)
+	defer cancel()
+	files, err := captureArtifactFiles(ctx, p, nil)
+	if err != nil {
+		return nil, err
+	}
+	return computeCatalogIdentity(files, map[string][]byte{}, files)
 }
 
 // CatalogIdentity returns the identity of the catalog the artifact inventory
@@ -141,6 +154,11 @@ type CatalogSnapshot struct {
 // NewCatalogSnapshot captures the catalog behind a layered provider: the
 // embedded layer unless the provider is external-only, and the external
 // directory. The capture is bounded by the artifact catalog limits.
+//
+// It is for catalogs without an active artifact inventory, which
+// ComposeArtifacts captures instead. The captured files are checked again,
+// because the directory can change after the provider was built: the capture
+// must hold the external registry.yaml and no artifact inventory.
 func NewCatalogSnapshot(ctx context.Context, layered *LayeredDataProvider) (*CatalogSnapshot, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaults.FileReadTimeout)
 	defer cancel()
@@ -148,6 +166,14 @@ func NewCatalogSnapshot(ctx context.Context, layered *LayeredDataProvider) (*Cat
 	embedded, external, err := captureLayers(ctx, layered, modes)
 	if err != nil {
 		return nil, err
+	}
+	if _, ok := external[registryFileName]; !ok {
+		return nil, errors.New(errors.ErrCodeInvalidRequest,
+			"external catalog has no "+registryFileName+" at capture; it was removed after the catalog was opened")
+	}
+	if _, ok := external[artifactInventoryPath]; ok {
+		return nil, errors.New(errors.ErrCodeConflict,
+			"external catalog gained "+artifactInventoryPath+" after the catalog was opened; run the command again")
 	}
 	origins := map[string]string{}
 	files, err := mergeCapturedCatalog(embedded, external, origins)
