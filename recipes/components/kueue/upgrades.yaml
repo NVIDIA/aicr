@@ -253,8 +253,12 @@ transitions:
               them and is back at its class value was reset by a retried pass
               for its class, so set the recorded priority again; one that
               holds is done once kueue's controller log shows no "Failed to
-              update workload priority" for its class in the last 20 minutes.
-              Check the rest again a minute later until each is done.
+              update workload priority" for its class in the last 20 minutes;
+              one showing any other value was changed on purpose and is done
+              and left alone. Check the rest again a minute later until each
+              is done. If that log line keeps naming the same Workload, the
+              wait and these checks for its class cannot finish until the
+              error it logs is fixed and kueue can update that Workload.
             reason: >-
               The controller reconciles every WorkloadPriorityClass when it
               starts and puts each Workload that references one, other than a
@@ -341,8 +345,12 @@ transitions:
               them and is back at its class value was reset by a retried pass
               for its class, so set the recorded priority again; one that
               holds is done once kueue's controller log shows no "Failed to
-              update workload priority" for its class in the last 20 minutes.
-              Check the rest again a minute later until each is done.
+              update workload priority" for its class in the last 20 minutes;
+              one showing any other value was changed on purpose and is done
+              and left alone. Check the rest again a minute later until each
+              is done. If that log line keeps naming the same Workload, the
+              wait and these checks for its class cannot finish until the
+              error it logs is fixed and kueue can update that Workload.
             reason: >-
               The controller reconciles every WorkloadPriorityClass when it
               starts and puts each Workload that references one, other than a
