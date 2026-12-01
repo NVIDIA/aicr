@@ -374,11 +374,13 @@ components:
       - nodeproblemdetector
     healthCheck:
       assertFile: checks/node-problem-detector/health-check.yaml
+    upgrades:
+      file: components/node-problem-detector/upgrades.yaml
     helm:
       defaultRepository: oci://ghcr.io/deliveryhero/helm-charts
       defaultChart: node-problem-detector
       # renovate: datasource=docker depName=ghcr.io/deliveryhero/helm-charts/node-problem-detector
-      defaultVersion: "2.4.1"
+      defaultVersion: "2.4.2"
       defaultNamespace: node-problem-detector
     # No nodeScheduling block on purpose. The only toleration path this chart
     # exposes is `tolerations`, which components/node-problem-detector/
@@ -423,13 +425,16 @@ components:
       # DNS prefix or over 53 characters, and stops releasing cordons it did not
       # place (#3207). v0.21.0 drains kube-system pods like any other
       # namespace, honoring any PodDisruptionBudget that covers them, rather
-      # than leaving them to be killed by the reboot (#3694). Every boundary here carries a
-      # transition record. The legacy skyhook.nvidia.com group, taint key, and
-      # metrics remain served through v0.21.x and are removed in v0.22.0, which
-      # is not reachable until the remaining skyhook.nvidia.com references in
-      # health checks and overlays are migrated.
+      # than leaving them to be killed by the reboot (#3694). v0.22.0 rejects
+      # dependsOn cycles at admission and paces a package version bump through
+      # the interruption budget, and its chart cannot be upgraded with
+      # --reuse-values from v0.21.0. Every boundary here carries a transition
+      # record. The legacy skyhook.nvidia.com group, taint key, and metrics
+      # remain served through v0.22.x and are removed in v0.23.0, which is not
+      # reachable until the remaining skyhook.nvidia.com references in health
+      # checks and overlays are migrated.
       # renovate: datasource=docker depName=ghcr.io/nvidia/nodewright/charts/nodewright
-      defaultVersion: v0.21.0
+      defaultVersion: v0.22.0
       defaultNamespace: nodewright
     nodeScheduling:
       nodeCountPaths:
@@ -469,8 +474,9 @@ components:
         tolerationPaths:
           - acceleratedTolerations
 
-  # Per-rail SR-IOV InfiniBand objects (nv-ipam IPPool, SriovNetworkNodePolicy,
-  # SriovIBNetwork) for the Network Operator's sriov-network-operator subchart.
+  # Per-rail SR-IOV networks (one nv-ipam IPPool, SriovNetworkNodePolicy and
+  # network object per ConnectX rail) for the Network Operator's
+  # sriov-network-operator subchart.
   # Manifest-only; requires network-operator as a componentRef dependency
   # (why it is separate: see its manifest header).
   - name: sriov-ib-networks
@@ -956,11 +962,13 @@ components:
       - nvsentinelmongodb
     healthCheck:
       assertFile: checks/nvsentinel-mongodb/health-check.yaml
+    upgrades:
+      file: components/nvsentinel-mongodb/upgrades.yaml
     helm:
       defaultRepository: https://percona.github.io/percona-helm-charts/
       defaultChart: psmdb-db
       # renovate: datasource=helm depName=psmdb-db registryUrl=https://percona.github.io/percona-helm-charts/
-      defaultVersion: "1.23.3"
+      defaultVersion: "1.23.4"
       defaultNamespace: nvsentinel
     manifestFiles:
       - components/nvsentinel-mongodb/manifests/client-certificate.yaml
@@ -1270,7 +1278,7 @@ components:
       defaultRepository: https://kubernetes-sigs.github.io/aws-ebs-csi-driver
       defaultChart: aws-ebs-csi-driver/aws-ebs-csi-driver
       # renovate: datasource=helm depName=aws-ebs-csi-driver registryUrl=https://kubernetes-sigs.github.io/aws-ebs-csi-driver
-      defaultVersion: 2.68.0
+      defaultVersion: 2.68.1
       defaultNamespace: kube-system
     nodeScheduling:
       system:
@@ -1462,6 +1470,8 @@ components:
       - agentgatewaycrds
     healthCheck:
       assertFile: checks/agentgateway-crds/health-check.yaml
+    upgrades:
+      file: components/agentgateway-crds/upgrades.yaml
     # CRDs-only chart; agentgateway consumes the kinds it registers
     # via its templates, so agentgateway must declare this chart as a
     # DependencyRef for the DAG-stratified helmfile layout to install
@@ -1477,7 +1487,7 @@ components:
       defaultRepository: oci://cr.agentgateway.dev/charts
       defaultChart: agentgateway-crds
       # renovate: datasource=docker depName=cr.agentgateway.dev/charts/agentgateway-crds
-      defaultVersion: v1.5.0
+      defaultVersion: v1.7.0
       defaultNamespace: agentgateway-system
 
   - name: agentgateway
@@ -1487,13 +1497,15 @@ components:
       - agentgateway
     healthCheck:
       assertFile: checks/agentgateway/health-check.yaml
+    upgrades:
+      file: components/agentgateway/upgrades.yaml
     helm:
       defaultRepository: oci://cr.agentgateway.dev/charts
       defaultChart: agentgateway
       # Keep in lockstep with agentgateway-crds above; see the version floor
       # note there before changing this pin.
       # renovate: datasource=docker depName=cr.agentgateway.dev/charts/agentgateway
-      defaultVersion: v1.5.0
+      defaultVersion: v1.7.0
       defaultNamespace: agentgateway-system
     nodeScheduling:
       system:
@@ -1604,7 +1616,7 @@ components:
       defaultRepository: oci://registry.k8s.io/kueue/charts
       defaultChart: kueue
       # renovate: datasource=docker depName=registry.k8s.io/kueue/charts/kueue
-      defaultVersion: "0.19.13"
+      defaultVersion: "0.19.14"
       defaultNamespace: kueue-system
     nodeScheduling:
       system:
@@ -1612,6 +1624,38 @@ components:
           - controllerManager.nodeSelector
         tolerationPaths:
           - controllerManager.tolerations
+
+  # LeaderWorkerSet (ADR-024): registered so a custom overlay can opt in, but
+  # referenced by no stock overlay or mixin. TestLWSRegisteredWithoutOverlay
+  # keeps it that way until an adopting recipe amends the ADR.
+  #
+  # No ownsCRDs: the LeaderWorkerSet CRD uses spec.conversion.strategy:
+  # Webhook, which the ownsCRDs audit excludes. A pin bump therefore needs the
+  # manual CRD step on every deployer except argocd and argocd-helm.
+  - name: lws
+    displayName: LeaderWorkerSet
+    class: ops
+    valueOverrideKeys:
+      - lws
+      - leaderworkerset
+    healthCheck:
+      assertFile: checks/lws/health-check.yaml
+    helm:
+      defaultRepository: oci://registry.k8s.io/lws/charts
+      defaultChart: lws
+      # renovate: datasource=docker depName=registry.k8s.io/lws/charts/lws
+      defaultVersion: "0.10.0"
+      # Not a free choice: the chart's CRD names lws-system, not the release
+      # namespace, as its conversion webhook Service's namespace, so recipe
+      # resolution rejects any other namespace.
+      defaultNamespace: lws-system
+      namespaceFixed: true
+    nodeScheduling:
+      system:
+        nodeSelectorPaths:
+          - nodeSelector
+        tolerationPaths:
+          - tolerations
 
   - name: kubeflow-trainer
     displayName: kubeflow-trainer
@@ -1714,6 +1758,41 @@ components:
       - components/kubeflow-training-operator/manifests/kubeflow.org_tfjobs.yaml
       - components/kubeflow-training-operator/manifests/kubeflow.org_xgboostjobs.yaml
       - components/kubeflow-training-operator/manifests/training-operator.yaml
+    nodeScheduling:
+      system:
+        nodeSelectorPaths:
+          - systemNodeSelector
+        tolerationPaths:
+          - systemTolerations
+
+  # Kubeflow MPI Operator v2: the kubeflow.org/v2beta1 MPIJob controller,
+  # which Run:ai 3.0 runs MPI workloads through. The companion of
+  # kubeflow-training-operator, whose MPI v1 scheme and CRD are left out so
+  # the two do not fight over mpijobs.kubeflow.org. Upstream ships a single
+  # manifest and no chart, so it is vendored from tag v0.8.2, the version
+  # Run:ai's installer pins inside the 0.6.0 to 0.8.2 its support matrix lists
+  # (see components/mpi-operator/manifests/mpi-operator.yaml for provenance
+  # and the deliberate differences). The CRD is in the vendored manifests, so
+  # the health check's CRD assertion anchors there and the component has no
+  # crds.yaml. Run:ai needs no value in components/runai-cluster/values.yaml
+  # for it: unlike the training operator, it reads this operator's version
+  # straight from the image reference. Added by the Run:ai leaves. See #3302
+  # (Phase 3).
+  - name: mpi-operator
+    displayName: Kubeflow MPI Operator
+    class: ops
+    valueOverrideKeys:
+      - mpioperator
+    healthCheck:
+      assertFile: checks/mpi-operator/health-check.yaml
+    helm:
+      defaultRepository: ""
+      # Fixed, not a preference: the Run:ai operator reads the Deployment at
+      # mpi-operator/mpi-operator and scrapes the pods in this namespace.
+      defaultNamespace: mpi-operator
+    manifestFiles:
+      - components/mpi-operator/manifests/kubeflow.org_mpijobs.yaml
+      - components/mpi-operator/manifests/mpi-operator.yaml
     nodeScheduling:
       system:
         nodeSelectorPaths:
@@ -1883,7 +1962,7 @@ components:
       defaultRepository: oci://ghcr.io/slinkyproject/charts
       defaultChart: slurm-operator-crds
       # renovate: datasource=docker depName=ghcr.io/slinkyproject/charts/slurm-operator-crds
-      defaultVersion: "1.2.4"
+      defaultVersion: "1.2.5"
       defaultNamespace: slinky
 
   - name: mariadb-operator-crds
@@ -1990,7 +2069,7 @@ components:
       # file mirrors the chart defaults explicitly for documentation, but
       # an upstream default flip would otherwise pass through unnoticed.
       # renovate: datasource=docker depName=ghcr.io/slinkyproject/charts/slurm-operator
-      defaultVersion: "1.2.4"
+      defaultVersion: "1.2.5"
       defaultNamespace: slinky
     nodeScheduling:
       system:
@@ -2022,7 +2101,7 @@ components:
       # pkg/recipe TestComponentRegistry_SlinkySlurm_NodeSchedulingPaths
       # enforces their alignment with the scheduling paths below.
       # renovate: datasource=docker depName=ghcr.io/slinkyproject/charts/slurm
-      defaultVersion: "1.2.4"
+      defaultVersion: "1.2.5"
       defaultNamespace: slurm
     sharedStorageClassPaths:
       - storage.home.storageClassName

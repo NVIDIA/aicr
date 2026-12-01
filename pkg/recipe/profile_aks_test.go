@@ -42,7 +42,8 @@ func aksCriteria() *Criteria {
 func TestAKSGPUStackProfile(t *testing.T) {
 	wantOwned := map[string][]string{
 		"gpu-operator": {
-			"driver.enabled", "enabled", "operator.runtimeClass", "toolkit.enabled",
+			"devicePlugin.version", "driver.enabled", "enabled", "operator.runtimeClass",
+			"toolkit.enabled",
 		},
 		"nvidia-dra-driver-gpu": {"enabled", "nvidiaDriverRoot"},
 		// nvsentinel's paths follow from who installs the driver:
@@ -66,6 +67,7 @@ func TestAKSGPUStackProfile(t *testing.T) {
 		wantDriver     bool
 		wantToolkit    bool
 		wantRuntime    string
+		wantPlugin     any
 		wantDriverRoot string
 		wantAssume     bool
 		wantConstraint string
@@ -79,6 +81,7 @@ func TestAKSGPUStackProfile(t *testing.T) {
 			wantDriver:     false,
 			wantToolkit:    false,
 			wantRuntime:    "nvidia-container-runtime",
+			wantPlugin:     "v0.20.1",
 			wantDriverRoot: "/",
 			wantAssume:     true,
 			wantConstraint: "Install",
@@ -90,6 +93,7 @@ func TestAKSGPUStackProfile(t *testing.T) {
 			wantDriver:     true,
 			wantToolkit:    true,
 			wantRuntime:    "nvidia",
+			wantPlugin:     nil, // explicit null: the chart default applies
 			wantDriverRoot: "/run/nvidia/driver",
 			wantAssume:     false,
 			wantConstraint: "None",
@@ -135,6 +139,14 @@ func TestAKSGPUStackProfile(t *testing.T) {
 			}
 			if enabled, _ := toolkit["enabled"].(bool); enabled != tt.wantToolkit {
 				t.Fatalf("toolkit.enabled = %v, want %v", toolkit["enabled"], tt.wantToolkit)
+			}
+			plugin, ok := operator.Overrides["devicePlugin"].(map[string]any)
+			if !ok {
+				t.Fatalf("gpu-operator overrides.devicePlugin = %#v, want map", operator.Overrides["devicePlugin"])
+			}
+			version, present := plugin["version"]
+			if !present || version != tt.wantPlugin {
+				t.Fatalf("devicePlugin.version = %#v (present=%v), want %#v", version, present, tt.wantPlugin)
 			}
 			if rc, _ := op["runtimeClass"].(string); rc != tt.wantRuntime {
 				t.Fatalf("operator.runtimeClass = %v, want %q", op["runtimeClass"], tt.wantRuntime)
@@ -299,7 +311,12 @@ func TestAKSDefaultKeepsPreProfileEffectiveValues(t *testing.T) {
 	// every metadata-collector pod rejected at admission (#2176). The
 	// profile now supplies both, plus the GPU reset Job's RuntimeClass and
 	// driver root.
-	// The delta is asserted exactly rather than waived, so any further
+	//
+	// gpu-operator is the other: azure-managed holds the device plugin at
+	// v0.20.1, because v0.20.2's void CDI mount is rejected by the AKS host
+	// toolkit (#4096).
+	//
+	// Both deltas are asserted exactly rather than waived, so any further
 	// drift still fails.
 	for _, name := range profiledNames {
 		got, err := profiled.GetValuesForComponentWithContext(ctx, name)
@@ -309,6 +326,27 @@ func TestAKSDefaultKeepsPreProfileEffectiveValues(t *testing.T) {
 		want, err := legacy.GetValuesForComponentWithContext(ctx, name)
 		if err != nil {
 			t.Fatalf("legacy values for %s: %v", name, err)
+		}
+		if name == "gpu-operator" {
+			wantPlugin, _ := want["devicePlugin"].(map[string]any)
+			if _, preexisting := wantPlugin["version"]; preexisting {
+				t.Fatal("pre-profile catalog already sets gpu-operator devicePlugin.version; " +
+					"fold the value back into the component values file instead of the profile")
+			}
+			gotPlugin, gotOK := got["devicePlugin"].(map[string]any)
+			if !gotOK {
+				t.Fatalf("gpu-operator devicePlugin = %#v, want a map", got["devicePlugin"])
+			}
+			if version, _ := gotPlugin["version"].(string); version != "v0.20.1" {
+				t.Fatalf("gpu-operator devicePlugin.version = %#v, want v0.20.1 (#4096)", gotPlugin["version"])
+			}
+			rest := make(map[string]any, len(gotPlugin))
+			for k, v := range gotPlugin {
+				if k != "version" {
+					rest[k] = v
+				}
+			}
+			got["devicePlugin"] = rest
 		}
 		if name == "nvsentinel" {
 			// The base values also set labeler (expectedDeviceCounts), so the

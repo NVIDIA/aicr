@@ -220,6 +220,7 @@ Trust is established through evidence, not assertions. Every released artifact c
    - **Risk Assessment**: Low / Medium / High, with rollout notes
    - **Checklist**: Verify all items
 3. Track priority in the linked issue’s GitHub **Priority** field. The PR Label Guard workflow strips legacy `P<number>` labels from pull requests. See [Issue Priority](#issue-priority).
+4. A pull request with no assignee when it is opened, reopened, or marked ready for review is assigned to its author. An existing assignee is kept, and pull requests opened by bots are not assigned.
 
 ### Review Process
 
@@ -350,8 +351,7 @@ assigning users with triage/write access or prior activity in the repository;
 the bot comments if it cannot assign a requested user.
 
 Limits apply to every author except bot accounts; a pull request an agent opens
-for you counts as yours. These limits are policy; automated enforcement is
-pending ([#3014](https://github.com/NVIDIA/aicr/issues/3014)):
+for you counts as yours. These limits are project policy; no bot enforces them:
 
 - **Claims:** at most 3 issues assigned to you, however assigned.
 - **Pull requests:** at most 3 open, drafts included. A fourth may be closed;
@@ -364,7 +364,7 @@ pending ([#3014](https://github.com/NVIDIA/aicr/issues/3014)):
   reclaim the issue.
 
 Maintainers can release or reassign any claim. Existing pull requests and claims
-count toward the caps; inactivity counts from when these limits take effect.
+count toward the caps.
 
 ### After Merging
 

@@ -113,7 +113,7 @@ const nodewrightRenameVersion = "0.18.0"
 var (
 	// nodewrightGVR is the CR kind nodewright-operator v0.18.0+ reconciles and
 	// writes status on; legacySkyhookGVR is the pre-rename kind, mirrored from
-	// but never written to, and removed upstream in v0.22.0.
+	// but never written to, and removed upstream in v0.23.0.
 	nodewrightGVR = schema.GroupVersionResource{
 		Group: "nodewright.nvidia.com", Version: "v1alpha1", Resource: "nodewrights",
 	}
@@ -1177,7 +1177,7 @@ func taintStrings(taints []corev1.Taint) string {
 // newly-joined node — the taint is applied once and removed once as the
 // monotone terminal step, so "taint absent" is a durable "done, won't reboot
 // again" signal (see issue #1775). The operator re-applies it across reboots
-// only under REAPPLY_ON_REBOOT (the gke-cos and bcm overlays); there the taint
+// only under REAPPLY_ON_REBOOT; there the taint
 // flaps like the status and the stability window rides through it, so gating
 // on the taint is never weaker than gating on the status.
 //

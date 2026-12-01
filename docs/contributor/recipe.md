@@ -153,7 +153,7 @@ only (see `nvsentinel-datastore-eks` under
 [Mixin Composition](#mixin-composition)).
 
 `HelmConfig`: `defaultRepository`, `defaultChart`, `defaultVersion`,
-`defaultDigest`, `defaultNamespace`. `KustomizeConfig`: `defaultSource`, `defaultPath`,
+`defaultDigest`, `defaultNamespace`, `namespaceFixed`. `KustomizeConfig`: `defaultSource`, `defaultPath`,
 `defaultTag`. A component must have *either* `helm` or `kustomize`,
 not both.
 

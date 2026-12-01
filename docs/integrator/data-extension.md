@@ -494,8 +494,9 @@ mechanics:
   candidate follow-up; it is not shipped.
 - **Static assignments to now-owned paths are superseded.** Descendant or
   external overlays that statically assign profile-owned paths (for the AKS
-  declaration: `gpu-operator` `driver.enabled`, `operator.runtimeClass`,
-  `toolkit.enabled`; `nvidia-dra-driver-gpu` `nvidiaDriverRoot`) are
+  declaration: `gpu-operator` `devicePlugin.version`, `driver.enabled`,
+  `operator.runtimeClass`, `toolkit.enabled`; `nvidia-dra-driver-gpu`
+  `nvidiaDriverRoot`) are
   overwritten by the selected value's fragment at resolution. The `enabled`
   entries in `ownedPaths` are different: they are the SYNTHETIC
   component-presence locks — fragments are forbidden from assigning

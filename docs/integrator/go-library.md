@@ -348,7 +348,7 @@ discards them. When the run is interrupted (`ErrCodeCanceled` for a canceled
 `ctx`, `ErrCodeTimeout` for a deadline), the results hold every completed phase
 plus the partial current phase. Unstarted checks in it are `skipped`, and the
 phase reports a blocking status (`other` unless already `failed`). If
-privileged RBAC revocation also fails after a cancellation, the error is
+privileged RBAC revocation also fails after either interruption, the error is
 `ErrCodeInternal`, wrapping both causes and warning that the cluster-admin
 binding may be orphaned. Other errors, such as a later phase's pre-flight
 rejection, can also arrive alongside the phases completed before it. Partial
@@ -707,7 +707,11 @@ return res.Aggregate.Outcome(report, true)
   under the rule the CLI applies (`CNCFRequirementAggregate.Outcome`): a
   check that failed or errored fails it, as in any run, and so does an
   applicable MUST requirement that is not established; the aggregation
-  itself never fails it on a SHOULD. Flags never change check execution: the
+  itself never fails it on a SHOULD. If the validator run is canceled or
+  reaches its deadline, the call returns `ValidateState`'s error before
+  rendering; when privileged RBAC revocation also failed, that error is
+  `ErrCodeInternal` too, wrapping both causes and warning that the
+  cluster-admin binding may be orphaned. Flags never change check execution: the
   verdicts are those `ValidateState` produces.
 
   Until #3602 the method ran a bash collector that scoped sections with
@@ -1729,7 +1733,7 @@ rest of `EvidenceOptions` stays yours, and the reasons differ:
 
 | Field | Why it is not derived |
 |---|---|
-| `Commit` | Names the running binary, not the document. It selects the validator catalog the bundle's BOM is built against. Set it after deriving. |
+| `Commit` | Names the running binary, not the document. The predicate records it as `aicrCommit`. Set it after deriving. |
 | `OIDCResolve` | Excluded by the spec itself. A keyless-signing identity token is a short-lived secret and must not sit in a version-controlled file, and the signing mode it selects (a KMS `SigningKey`, private Sigstore endpoints) is set per invocation; resolve it at sign time. |
 | `NoSign`, `Full`, `AllowMutableValidatorTags` | Command-line-only, for the same reason as `IgnoreTLog` and `failOnError`. All three weaken the **artifact** — `NoSign` pushes an unsigned bundle, `Full` ships unredacted payloads, `AllowMutableValidatorTags` lets the predicate name validator images that can later resolve to different code — and a checked-in file that can silently disable signing or provenance is a supply-chain downgrade no reviewer would see in a diff. |
 

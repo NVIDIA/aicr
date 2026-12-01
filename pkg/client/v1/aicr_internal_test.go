@@ -2220,3 +2220,39 @@ func TestBundleComponents_NVSentinelDrainScope(t *testing.T) {
 		})
 	}
 }
+
+// TestInheritIdentityRejectsFixedNamespace covers the inheritance path around
+// registry defaulting: a prior recipe that placed lws outside lws-system must
+// not move it there again, in either inheritance mode.
+func TestInheritIdentityRejectsFixedNamespace(t *testing.T) {
+	t.Parallel()
+
+	client, err := NewClient(WithRecipeSource(EmbeddedSource()))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	prior := filepath.Join(t.TempDir(), "prior.yaml")
+	doc := "kind: RecipeResult\napiVersion: aicr.run/v1\nmetadata:\n  version: test\ncomponentRefs:\n" +
+		"  - name: lws\n    type: Helm\n    source: oci://registry.k8s.io/lws/charts\n    version: 0.10.0\n    namespace: tenant-a\n"
+	if writeErr := os.WriteFile(prior, []byte(doc), 0o600); writeErr != nil {
+		t.Fatalf("setup: write prior: %v", writeErr)
+	}
+
+	for _, mode := range []recipe.InheritMode{recipe.InheritAll, recipe.InheritNamespace} {
+		t.Run(string(mode), func(t *testing.T) {
+			t.Parallel()
+			resolved := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{
+				Name: "lws", Type: recipe.ComponentTypeHelm, Chart: "lws",
+				Source: "oci://registry.k8s.io/lws/charts", Version: "0.10.0", Namespace: "lws-system",
+			}}}
+			m := mode
+			err := client.inheritIdentity(t.Context(), prior, &m, nil, resolved)
+			errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+			if err != nil && !strings.Contains(err.Error(), `"lws-system"`) {
+				t.Errorf("error = %v, want it to name lws-system", err)
+			}
+		})
+	}
+}

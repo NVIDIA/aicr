@@ -326,6 +326,10 @@ main() {
   # Fetch latest version (uses redirect, no API rate limit)
   local archive_name
   version=$(fetch_latest_version)
+  # The tag is spliced into URLs, paths and the provenance identity regexp, so
+  # accept only the release-tag grammar tools/install-rc enforces.
+  [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z]+)*$ ]] \
+    || err "Latest release tag '$version' does not look like a release tag (expected vMAJOR.MINOR.PATCH[-rcN])"
   archive_name=$(get_archive_name "$version" "$os" "$arch")
 
   msg ""
@@ -355,8 +359,10 @@ main() {
   step "Extracting archive..."
   tar -xzf "${temp_dir}/${archive_name}" -C "$temp_dir"
 
-  # Optional: verify attestation if cosign is available
-  COSIGN_MIN_VERSION="v3.0.4"
+  # Optional: verify attestation if cosign is available. Release provenance is
+  # logged to Rekor v2, which cosign verifies only from v3.1.0 (#1650); an older
+  # cosign would always fail, so it takes the skip-with-warning path instead.
+  COSIGN_MIN_VERSION="v3.1.0"
   if command -v cosign &>/dev/null && [[ -f "${temp_dir}/${BIN_NAME}-attestation.sigstore.json" ]]; then
     cosign_version=$(cosign version 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -1) || true
 
@@ -367,21 +373,24 @@ main() {
       step "Verifying provenance attestation (Sigstore cosign)..."
       info "Confirms this binary was built by the AICR release workflow in NVIDIA/aicr, not a third-party rebuild"
       cosign_stderr=$(mktemp)
+      tag_re=${version//./\\.}
+      identity_re="^https://github\.com/NVIDIA/aicr/\.github/workflows/on-tag\.yaml@refs/tags/${tag_re}\$"
       if cosign verify-blob-attestation \
         --bundle "${temp_dir}/${BIN_NAME}-attestation.sigstore.json" \
         --type https://slsa.dev/provenance/v1 \
         --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-        --certificate-identity-regexp 'https://github.com/NVIDIA/aicr/.github/workflows/on-tag\.yaml@refs/tags/.*' \
+        --certificate-identity-regexp "$identity_re" \
         "${temp_dir}/${BIN_NAME}" 2>"${cosign_stderr}"; then
         ok "Provenance verified — binary built by the AICR release workflow in NVIDIA/aicr"
       else
         warn "Attestation verification failed — cannot confirm binary provenance"
-        info "The binary may still be valid, but its build origin could not be cryptographically verified"
         if [[ -s "${cosign_stderr}" ]]; then
           while IFS= read -r line; do
             info "cosign: $line"
           done < "${cosign_stderr}"
         fi
+        rm -f "${cosign_stderr}"
+        err "Provenance verification failed — refusing to install ${BIN_NAME}"
       fi
       rm -f "${cosign_stderr}"
     fi
