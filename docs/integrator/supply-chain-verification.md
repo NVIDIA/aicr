@@ -765,16 +765,15 @@ above. This is the API-based path; for the seven AICR images, add
 ```shell
 set -o pipefail
 
-# Read the results only when this verification succeeded, so a failed one
-# cannot show an earlier run's file as current evidence.
+# Read the results only when this verification succeeded and its output was
+# saved, so a failure cannot show an earlier run's file as current evidence.
 if results=$(gh attestation verify "oci://${IMAGE}@${DIGEST_AMD64}" \
   --repo NVIDIA/aicr \
   --signer-workflow NVIDIA/aicr/.github/workflows/check-images.yaml \
   --source-ref "refs/tags/${TAG}" \
   --predicate-type https://in-toto.io/attestation/test-result/v0.1 \
-  --format json); then
-  printf '%s\n' "${results}" > aicr-check-results.json
-
+  --format json) \
+  && printf '%s\n' "${results}" > aicr-check-results.json; then
   # The result and the checks that passed
   jq '.[0].verificationResult.statement.predicate | {result, passedTests, failedTests}' aicr-check-results.json
 
@@ -782,7 +781,7 @@ if results=$(gh attestation verify "oci://${IMAGE}@${DIGEST_AMD64}" \
   jq -r '.[0].verificationResult.statement.predicate.configuration[]
     | select(.name == "checks.json") | .content | @base64d' aicr-check-results.json | jq .
 else
-  echo "check results did not verify for ${IMAGE}@${DIGEST_AMD64}" >&2
+  echo "check results for ${IMAGE}@${DIGEST_AMD64} did not verify or could not be saved" >&2
   false
 fi
 ```
