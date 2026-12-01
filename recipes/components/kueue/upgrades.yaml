@@ -243,9 +243,10 @@ transitions:
               recorded spec.priority, unless that value is now its class's
               value; one that shows any other value was reset, or was changed
               on purpose during the rollout, and does not hold the wait. Then,
-              for each Workload marked to keep whose metadata.uid still
-              matches and whose spec.priority equals its class value, set the
-              recorded priority again. Check after a short wait that each
+              for each Workload marked to keep whose metadata.uid and
+              spec.priorityClassRef still match the record and whose
+              spec.priority equals its class value, set the recorded priority
+              again. Check after a short wait that each
               holds; one back at its class value was reset by a pass still
               pending, so repeat the wait and the restore for it until it
               holds.
@@ -257,9 +258,9 @@ transitions:
               and a failed update requeues the class for a pass that resets
               restored priorities too, so the restore waits until every
               recorded Workload has left its recorded value. A Workload that
-              was not recorded never holds the wait. Checking metadata.uid and the current
-              priority leaves alone a Workload recreated under the same name or
-              reprioritized during the rollout.
+              was not recorded never holds the wait. Checking metadata.uid, spec.priorityClassRef and the current
+              priority leaves alone a Workload recreated under the same name,
+              moved to another class or reprioritized during the rollout.
       - steps:
           - id: keep-direct-priority
             description: >-
@@ -317,9 +318,10 @@ transitions:
               recorded spec.priority, unless that value is now its class's
               value; one that shows any other value was reset, or was changed
               on purpose during the rollout, and does not hold the wait. Then,
-              for each Workload marked to keep whose metadata.uid still
-              matches and whose spec.priority equals its class value, set the
-              recorded priority again. Check after a short wait that each
+              for each Workload marked to keep whose metadata.uid and
+              spec.priorityClassRef still match the record and whose
+              spec.priority equals its class value, set the recorded priority
+              again. Check after a short wait that each
               holds; one back at its class value was reset by a pass still
               pending, so repeat the wait and the restore for it until it
               holds.
@@ -331,9 +333,9 @@ transitions:
               and a failed update requeues the class for a pass that resets
               restored priorities too, so the restore waits until every
               recorded Workload has left its recorded value. A Workload that
-              was not recorded never holds the wait. Checking metadata.uid and the current
-              priority leaves alone a Workload recreated under the same name or
-              reprioritized during the rollout.
+              was not recorded never holds the wait. Checking metadata.uid, spec.priorityClassRef and the current
+              priority leaves alone a Workload recreated under the same name,
+              moved to another class or reprioritized during the rollout.
     references:
       - https://github.com/kubernetes-sigs/kueue/releases/tag/v0.19.14
       - https://github.com/kubernetes-sigs/kueue/blob/v0.19.14/CHANGELOG/CHANGELOG-0.19.md
