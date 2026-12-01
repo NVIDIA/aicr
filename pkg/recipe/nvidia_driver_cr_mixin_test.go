@@ -16,6 +16,7 @@ package recipe
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,6 +27,7 @@ import (
 	"aicr.run/pkg/helm/helmtest"
 	"aicr.run/pkg/manifest"
 	"gopkg.in/yaml.v3"
+	sigsyaml "sigs.k8s.io/yaml"
 )
 
 const (
@@ -299,7 +301,7 @@ func TestNVIDIADriverCRManifestHelmRenderWithoutDaemonsets(t *testing.T) {
 			if !strings.Contains(string(rendered), "kind: NVIDIADriver") {
 				t.Fatalf("helm template did not render NVIDIADriver:\n%s", rendered)
 			}
-			if tc.scoped && (!strings.Contains(string(rendered), "name: h100-a") || !strings.Contains(string(rendered), "default: false") || !strings.Contains(string(rendered), "example.com/pool: a")) {
+			if tc.scoped && (!strings.Contains(string(rendered), `name: "h100-a"`) || !strings.Contains(string(rendered), "default: false") || !strings.Contains(string(rendered), "example.com/pool: a")) {
 				t.Fatalf("Helm lost pool selection: %s", rendered)
 			}
 		})
@@ -398,6 +400,10 @@ func TestNVIDIADriverCRPoolSelection(t *testing.T) {
 		wantError  bool
 	}{
 		{name: "legacy", version: "580.173.02"},
+		{name: "numeric name", policyName: "123", selector: map[string]any{"example.com/pool": "a"}, version: "580.173.02"},
+		{name: "boolean name", policyName: "true", selector: map[string]any{"example.com/pool": "a"}, version: "580.173.02"},
+		{name: "YAML 1.1 boolean name", policyName: "on", selector: map[string]any{"example.com/pool": "a"}, version: "580.173.02"},
+		{name: "null-like name", policyName: "null", selector: map[string]any{"example.com/pool": "a"}, version: "580.173.02"},
 		{name: "pool a", policyName: "h100-a", selector: map[string]any{"example.com/pool": "a"}, version: "580.173.02"},
 		{name: "pool b", policyName: "h100-b", selector: map[string]any{"example.com/pool": "b"}, version: "595.91.07"},
 		{name: "selector without name", selector: map[string]any{"example.com/pool": "a"}, wantError: true},
@@ -430,6 +436,23 @@ func TestNVIDIADriverCRPoolSelection(t *testing.T) {
 			}
 			if renderErr != nil {
 				t.Fatal(renderErr)
+			}
+			// A typed YAML string field can coerce scalars; check the wire type
+			// after Kubernetes' YAML-to-JSON conversion instead.
+			wireJSON, err := sigsyaml.YAMLToJSON(rendered)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var wire struct {
+				Metadata struct {
+					Name any `json:"name"`
+				} `json:"metadata"`
+			}
+			if err := json.Unmarshal(wireJSON, &wire); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := wire.Metadata.Name.(string); !ok {
+				t.Fatalf("metadata.name has wire type %T, want string", wire.Metadata.Name)
 			}
 			var resource struct {
 				Metadata struct {

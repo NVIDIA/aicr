@@ -38,7 +38,7 @@
 apiVersion: nvidia.com/v1alpha1
 kind: NVIDIADriver
 metadata:
-  name: {{ if $scoped }}{{ $nvidiaDriver.name }}{{ else }}default{{ end }}
+  name: {{ if $scoped }}{{ $nvidiaDriver.name | quote }}{{ else }}default{{ end }}
   annotations:
     # This CR is already ordered after the GPU Operator release by each
     # deployer; it must not become a Helm hook with separate lifecycle rules.

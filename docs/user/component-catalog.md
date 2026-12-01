@@ -296,6 +296,11 @@ Operator. A caller assembling several policies must use unique names and
 disjoint selectors and reconcile shared component settings. Automatic AICR
 operator management of multiple pools remains separate work.
 
+Switching between the default and a scoped policy, or renaming a policy,
+replaces the Kubernetes resource identity. This renderer does not coordinate
+the handoff, cleanup or rollback. The deployer must manage superseded policies
+and verify driver coverage during the transition.
+
 The following replacement for the stock H100/EKS/Ubuntu training leaf is a
 complete example. Put it at
 `<data-dir>/overlays/h100-eks-ubuntu-training.yaml` and resolve with
