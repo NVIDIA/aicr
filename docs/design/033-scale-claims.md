@@ -28,9 +28,9 @@ the node counts and load densities that passed every criterion that
 environment validates, together in one run. The consumer chooses whose
 runs are admitted, with the same flags as `aicr evidence verify` and an
 allowlist that caps the environment each signer may declare.
-Simulated counts are part of the claim and are always labelled, so a
-recipe can be qualified by simulation alone. A recipe without the
-contract is unchanged.
+Each count carries the signer-declared environment, subject to any
+admission cap. A recipe can carry a labelled simulated scale claim
+without a real-node run. A recipe without the contract is unchanged.
 
 ## Problem
 
@@ -232,8 +232,8 @@ Adopt option D, as described below.
   latency. It is unrelated to a recipe's `criteria`, the service and
   accelerator a recipe is selected by.
 - **Admitted:** accepted by the claim's trust inputs.
-- **Current:** none of the inputs the run recorded has changed in the
-  recipe the binary resolves (see Current and stale).
+- **Current:** the recorded inputs match the recipe this binary resolves
+  and the validation inputs it ships (see Current and stale).
 - **Point:** a passing run's node counts and densities, as a claim lists
   them.
 
@@ -287,6 +287,7 @@ cover no cluster that has them.
 
 The loader fails closed with `ErrCodeInvalidRequest` on:
 
+- empty `checks` or `workloads` after inheritance and merging;
 - an unknown unit, or a workload with no unit;
 - a workload `kind` other than `Deployment` or `DaemonSet`;
 - a workload whose component is not in the resolved recipe;
@@ -337,13 +338,17 @@ Ready, are measured and recorded but are not criteria in this iteration.
   counts. A restart that the run's own restart scenario causes does not.
   A listed workload of a kind the declared environment lists, with no
   Ready pod when the run starts, stops the check with `ErrCodeNotFound`
-  before anything is signed. An instance is named
+  before anything is signed. Ready status alone does not prove execution.
+  A pass requires runtime evidence (such as kubelet container metrics by
+  pod UID) covering every watched pod, including replacements, for its
+  observed lifetime. Without that coverage, record `not measured`.
+  An instance is named
   `workload-stability/<component>/<name>`.
 - **A run's result per environment.** A run is judged in its own
   environment and in each environment of lower fidelity, every time on
   the criteria that environment lists, using the results the run
   recorded; nothing is measured again (see Environments). In each, it
-  passes if all of those criteria are `pass`, and fails if any of them is
+  passes if all applicable instances are `pass`, and fails if any is
   `fail`. Otherwise it is ignored there, because only an explicit pass
   counts. A pass makes a point in that environment. A failure is listed
   in the claim and never removes a point (see The claim).
@@ -364,7 +369,7 @@ own (see Bringing your own). Each definition has:
 - a `description` of what is simulated;
 - a `fidelity` rank;
 - `criteria`: the criterion kinds it can validate;
-- the `caveat` the claim prints beside it.
+- an optional `caveat` the claim prints when present.
 
 The shipped file starts with three definitions:
 
@@ -376,7 +381,7 @@ environments:
     description: Node objects with no kubelet; the objects their agents would write are written for them.
     fidelity: 1
     criteria: [workload-stability/central, snapshot]
-    caveat: No kubelet or agent ran
+    caveat: No kubelet or agent ran on simulated nodes
   - name: gpu-simulated
     description: Real kubelets and agents, without real GPUs.
     fidelity: 2
@@ -405,8 +410,10 @@ that environment: the runs no longer match it (see Bringing your own),
 because they did not validate the revised list. Lists compare as sets,
 so their order does not matter.
 
-The loader validates `kind` and `apiVersion` as ADR-022 §8 requires, and
-fails closed with `ErrCodeInvalidRequest` on:
+Both this loader and the `ScaleBands` loader validate raw `kind` and
+`apiVersion` before hydration and reject invalid values with
+`ErrCodeInvalidRequest` (ADR-022 §8). The environments loader also
+rejects the following with the same code:
 
 - an unknown criterion kind;
 - two definitions with the same name;
@@ -423,8 +430,7 @@ fails closed with `ErrCodeInvalidRequest`. The declaration covers the
 whole cluster. AICR cannot check it, so it rests on the signer (see
 Trust). A cluster that combines kinds of node, such as simulated GPU
 nodes beside API-only ones, needs a definition of its own, with its own
-criteria. A result is therefore never charged to a kind of node that did
-not produce it.
+criteria.
 
 **Node counts.** Every run records both its total node count and its GPU
 node count, at the run's peak. A GPU node is a node labelled
@@ -471,7 +477,9 @@ Each band sets the thresholds the criteria are judged against:
   2,500 band. From the 8,000 band on, the thresholds are AICR's targets,
   since upstream promises nothing above 5,000 nodes.
   - Pod startup is measured from the API.
-  - API latency needs the API server's metrics in a Prometheus the check
+  - API latency borrows only the numeric thresholds: one p99 per call
+    class per scenario does not establish upstream SLO compliance.
+    API latency needs the API server's metrics in a Prometheus the check
     can query. Without them the API latency criteria are not measured, and
     the run is ignored in every environment that lists them.
 - **`workload-stability` and `snapshot`** have no threshold.
@@ -495,12 +503,16 @@ GPU or OS constraints, and a scale run does not claim it does.
 
 **Execution.** Each scenario is one validator Job.
 
-- The Job runs kube-burner, which is embedded in the validator image and
-  pinned per AICR release.
-- kube-burner's pod latency measurement and its threshold exit code
-  decide `pod-startup-latency`. The check passes kube-burner the
-  threshold from the bands file, so scenario configs carry none.
-- Its metrics profiles read API latency and memory from Prometheus.
+- The Job image, `ghcr.io/nvidia/aicr-validators/scale`, embeds
+  kube-burner. Its build verifies the per-architecture SHA-256 against
+  the checksum pinned with the version in `.settings.yaml`.
+- For `pod-startup-latency`, compare kube-burner's Ready latencies with
+  the band's threshold, counting every timed pod still unready at the
+  measurement deadline as over threshold in the p99 population. Use this
+  threshold-specific result, not the Job exit code; unrelated measurement
+  errors yield `not measured`. The check supplies the band threshold to
+  kube-burner; scenario configs carry none.
+- kube-burner's metrics profiles read API latency and memory from Prometheus.
   Restarts and OOMKills come from the pod watch (see Criteria).
 - The scenarios top pods up to the density the tester sets with
   `--pods-per-node`, counting pods that already exist. They always also
@@ -515,13 +527,17 @@ GPU or OS constraints, and a scale run does not claim it does.
   (see Criteria), counts GPU nodes and total nodes, and records the
   density of every unit the recipe's workloads use.
 - The run takes an `aicr snapshot` at peak size, so #3253 must be fixed
-  first.
+  first. For both pre-run live capture (when used) and peak capture, the
+  tester supplies `--node-selector` matching only real-kubelet nodes
+  where the snapshot agent can run.
 
 **Default sizing.** A scale run uses the recipe's default sizing, so a
 claim covers default-sized deployments (see Sizing). ADR-030 stamps
 `aicr.run/sizing-tier` on an `argocd-helm` child Application whose values
-a tier changed. If any Application of the deployment carries it, the
-check stops with `ErrCodeInvalidRequest` before running. Sizing applied
+a tier changed. If the check sees that stamp on a deployment Application,
+it stops with `ErrCodeInvalidRequest` before running. When Applications
+live on a separate management cluster, default sizing rests on the
+signer's word unless the check inspects that cluster too. Sizing applied
 at bundle generation and `--set` overrides of a listed workload leave no
 such mark, so their absence rests on the signer's word.
 
@@ -563,8 +579,8 @@ It reuses ADR-007's bundle layout and signing, and records:
 - for each listed workload, its version and the digests of its resolved
   values and sizing file;
 - the digest of the recipe's `validation.scale` contract, the band entry
-  it was judged against, the runner and its version, and the digest of
-  each scenario config.
+  it was judged against and its digest (band point and thresholds), the
+  runner and its version, and the digest of each scenario config.
 
 A scale bundle carries the signed statement, the resolved `recipe.yaml`,
 one CTRF report per scenario, and the manifest that hashes them.
@@ -605,7 +621,8 @@ tool holds no list of its own.
   - `--expected-issuer` and `--expected-identity-regexp` pin a keyless
     signer.
   - `--key` pins a KMS or PEM key.
-  - `--trust-root` adds a private Sigstore.
+  - `--trust-root` adds a private root alongside the public roots. Trust
+    a matching identity only if you trust every accepted root to attest it.
 - **Verification and admission in a claim.** `aicr evidence claim`
   fails only on what it cannot check: a bundle it cannot fetch, or a
   keyless signature that does not verify against the trust roots.
@@ -683,7 +700,7 @@ Scale validation: gb300-generic-ubuntu-training, AICR vX.Y
      nodes   GPU nodes   pods/node   NicDevices/GPU node   NodeFeatures/node   control plane   measured on
      2,600       2,500        40.0                   0.0                 0.0   kubeadm         vX.Y
      2,100       2,000        38.0                   2.0                 1.0   eks             vX.Y-1 (real)
-  api-only   (No kubelet or agent ran)
+  api-only   (No kubelet or agent ran on simulated nodes)
     validates: central controllers, snapshot
      nodes   GPU nodes   pods/node   NicDevices/GPU node   NodeFeatures/node   control plane   measured on
     50,000      48,000         3.0                   0.0                 0.0   kubeadm         vX.Y
@@ -727,13 +744,13 @@ above and the bullets below define them.
 
 - **The inputs are printed.** The `Signers` line names the trust inputs:
   `any valid keyless signature`, the pinning flags, the key, or the
-  allowlist's digest. The
-  `Environments` line names the environments file. The same pointers give
-  different claims under different inputs, so a claim always says which
-  it used.
+  allowlist's digest. With `--trust-root`, text and JSON also print the
+  SHA-256 digest of the added root's contents. The `Environments` line
+  names the environments file. The same pointers give different claims
+  under different inputs, so a claim always says which it used.
 - **Each block says what it validates.** It prints the definition's
-  caveat and its criterion kinds, so a reader sees what a row proves
-  without opening the environments file.
+  caveat if present and its criterion kinds, listing a workload kind as
+  validated only if the passing run evaluated an instance of that kind.
 - **Points, not maximums.** A run that passes in an environment is a
   point there: its total and GPU node counts, and its density for each
   unit the recipe's workloads use. A point has the same numbers in every
@@ -775,15 +792,14 @@ above and the bullets below define them.
   definition has the block's name and set of criteria (see Bringing your
   own). Any other run is not matched, and the claim says how many it
   skipped.
-- **Current and stale.** A run is current when none of the inputs it
-  recorded has changed in the recipe the binary resolves: the recipe's
-  `validation.scale` contract, each listed workload's version, resolved
-  values and sizing file, the band entry it was judged against, the
-  runner version, and each scenario config it used. The predicate's
-  digests make this a direct comparison. Any other run is stale.
-  Currency covers only these inputs: adding an unlisted controller, or a
-  band point that would now judge the run differently, does not make a
-  run stale.
+- **Current and stale.** Compare the signed inputs with the recipe this
+  binary resolves (`validation.scale` and each listed workload's version,
+  resolved values and sizing file) and the validation inputs it ships
+  (runner version, scenario configs used and band entry). Select the band
+  anew for the recorded peak total node count: its digest must match the
+  signed band-entry digest. A run is current only if all comparisons
+  match. Adding an unlisted controller or changing an unselected band
+  does not by itself make a run stale.
   - A stale run never sets a point.
   - A stale run that passed is printed on the `Stale` line, with what
     changed, if no listed point in the highest environment it passed in
@@ -819,7 +835,8 @@ to integer values such as replicas or client QPS is left to #2430.
   warrants: simulated counts for most recipes, real counts where
   maintainers keep them.
 - Simulated runs become evidence without weakening recipe-test evidence,
-  and every simulated number carries its environment.
+  and every count carries its signer-declared environment, subject to any
+  admission cap. The cap does not verify the declaration.
 - A new kind of environment, such as a simulator AICR has never heard of,
   is a data change.
 - Anyone can produce scale evidence, such as a partner on a bring-up
@@ -878,13 +895,16 @@ to integer values such as replicas or client QPS is left to #2430.
    - the `validation.scale` schema and loader checks;
    - the `scale` phase name, excluded from `all`;
    - the `ScaleBands` and `ScaleEnvironments` kinds, with the first three
-     environment definitions, and their ADR-022 §2 rows;
+     environment definitions, an ADR-022 §2 row and a read-gate entry
+     for each kind in the same change (§7);
    - query support.
 
    No check runs yet.
 2. **The check:**
-   - kube-burner in the validator image, with the first scenarios exported
-     from kaps-bench;
+   - the scale Job image with pinned kube-burner (see Execution) and the
+     first scenarios from kaps-bench; add `scale` to `VALIDATOR_PHASES`
+     and the phase matrices in `on-push.yaml`, `on-tag.yaml` and
+     `vuln-scan-images.yaml`;
    - the new keys, and `--environment`, `--environments` and
      `--pods-per-node` on `aicr validate`;
    - the transport for per-workload criterion results;
@@ -906,10 +926,11 @@ Each step updates the pages it affects:
 
 - `docs/user/cli-reference.md`;
 - `docs/user/validation.md`;
+- `docs/user/artifact-verification.md` (verification and CTRF redaction);
 - the recipe-development pages;
 - `docs/contributor/validator.md`;
 - `docs/contributor/uat.md`;
-- `docs/contributor/component-sizing.md`.
+- `docs/contributor/component-sizing.md` (added by #3712, once merged).
 
 ## Open questions
 
@@ -979,16 +1000,20 @@ another consumer may make different ones.
   as large simulated fleets and reserved GPU hardware, are reached through
   self-hosted runners registered to NVIDIA/aicr.
   - The scale workflows run only on `workflow_dispatch` and schedules
-    from `main`, never on pull requests.
-  - `scale-real` reaches its cluster through a reservation in
-    `infra/uat/reservations.yaml`, as the UAT workflows do, never through
-    a cluster address passed in as input. The simulated workflows build
-    their own clusters.
-  - Their self-hosted runners serve only these workflows.
+    from `main`, never on pull requests. Guard dispatched signing jobs
+    with `github.ref == 'refs/heads/main'`.
+  - `scale-real` provisions its cluster on GPU capacity reserved in
+    `infra/uat/reservations.yaml`, never at a cluster address passed as
+    input. Set `nightly-intents: []` on a scale-only GPU reservation. The
+    simulated workflows build their own clusters.
+  - Restrict the self-hosted runner group to the three workflow paths
+    above under `NVIDIA/aicr/.github/workflows/`, each at `refs/heads/main`.
+    Provision a fresh host for each job and discard it afterward; no
+    mirrored PR push or other workflow may schedule on these runners.
 - **Pointers.** Each run of these workflows, passing or failing, is
   committed as an ADR-007 pointer under
   `recipes/scale-evidence/<recipe>/<source>/` through a bot pull request.
-  The claim NVIDIA publishes is therefore reviewed and kept in git
+  The pointers used for publication are therefore reviewed and kept in git
   history. The scale tree has its own tree check. It accepts pointers from
   first-party signers, which the recipe-test tree rejects because
   first-party recipe-test evidence is ingested directly, while a claim
@@ -1007,8 +1032,13 @@ another consumer may make different ones.
   the published claim and filed as an issue. A regression gate, such as
   failing a release at a band the previous one passed, can be added later
   as project practice, with no change to the tool.
-- **The published claim** is
+- **The published claim.** Resolve the recipe with the GA release binary.
+  From a separate checkout at an immutable `main` commit containing the
+  merged RC pointers and allowlist, run that binary's
   `aicr evidence claim <recipe> --pointers recipes/scale-evidence --allowlist recipes/scale-evidence/allowlist.yaml`.
+  Publish the claim as a GA release asset with the binary's digest and
+  the full evidence checkout SHA; the GA source tag need not contain
+  those pointers.
 
 ## Appendix B: The #2429 requirements
 
@@ -1016,9 +1046,9 @@ another consumer may make different ones.
 |---|---|
 | Selecting the contract requires explicit intent | The recipe opts in through data, the run through `--phase scale`, and sized values through a stated count (ADR-030). The contract changes no deployed value |
 | Node count alone never silently specializes a recipe | The check reads node counts only to report them. No count from a snapshot or from `criteria.nodes` selects anything |
-| Identical inputs give byte-stable output | The contract is digest-covered recipe data, bundles do not change, and the claim depends only on its pointers, the binary, the trust flags and the environments file |
+| Identical inputs give byte-stable output | Opted-in deployment bundles change only in their `recipe.yaml`. The contract is digest-covered recipe data and the claim depends only on its pointers, the binary, the trust flags and the environments file |
 | Each value has one source of truth | Workloads, units and scenarios: the recipe. Load density: the run that reached it. Criterion kinds: AICR. Thresholds: the bands file. What each environment validates: its definition, embedded in every run that declares it. Sized values: the sizing files. Points: the signed runs. Which runs are admitted: the consumer's trust flags |
 | Overrides compose or fail clearly | `--set*` and `--dynamic` compose as ADR-030 and #3712 define. A claim covers the recipe's own values; a bundle that overrides a listed workload's resources is outside it. The scale check cannot see such overrides, so their absence rests on the signer's word (see Default sizing) |
 | Unsupported deployer and `--dynamic` combinations fail before bundle output | The contract renders nothing into a bundle, so it adds no combination. ADR-030's rules stand |
 | Existing queries and bundles are unchanged without opt-in | A recipe without `validation.scale` resolves and bundles byte-identically, and `--phase all` runs what it runs today |
-| Actual size differs from the declared size | Scale runs use default sizing. The check refuses a deployment whose Argo CD Applications carry `aicr.run/sizing-tier`; other sizing rests on the signer's word. The claim reports measured counts |
+| Actual size differs from the declared size | Scale runs use default sizing. The check refuses a deployment if it sees `aicr.run/sizing-tier` on one of its Argo CD Applications; other sizing rests on the signer's word. The claim reports measured counts |
