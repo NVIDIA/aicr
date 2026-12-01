@@ -16,6 +16,8 @@ package releasepolicy
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -818,6 +820,42 @@ func TestReleasePreflightFailureModesHaveNoMutations(t *testing.T) {
 			},
 		},
 		{
+			name: "check results missing on seventh image",
+			setup: func(_ *testing.T, _ releaseFixture, _ map[string]string) []string {
+				return []string{"FAKE_CHECK_RESULTS_FAIL=" + releaseImages["performance"]}
+			},
+		},
+		{
+			name: "check results failed on seventh image",
+			setup: func(_ *testing.T, _ releaseFixture, _ map[string]string) []string {
+				return checkResultsOverride(releaseImages["performance"], "FAILED", allChecks[:4], allChecks[4:])
+			},
+		},
+		{
+			name: "check results report failed with every check passed",
+			setup: func(_ *testing.T, _ releaseFixture, _ map[string]string) []string {
+				return checkResultsOverride(releaseImages["performance"], "FAILED", allChecks, nil)
+			},
+		},
+		{
+			name: "check results omit a check",
+			setup: func(_ *testing.T, _ releaseFixture, _ map[string]string) []string {
+				return checkResultsOverride(releaseImages["performance"], "PASSED", allChecks[1:], nil)
+			},
+		},
+		{
+			name: "check results pass but list a failed check",
+			setup: func(_ *testing.T, _ releaseFixture, _ map[string]string) []string {
+				return checkResultsOverride(releaseImages["performance"], "PASSED", allChecks, allChecks[:1])
+			},
+		},
+		{
+			name: "check results verify to no attestation",
+			setup: func(_ *testing.T, _ releaseFixture, _ map[string]string) []string {
+				return []string{"FAKE_CHECK_RESULTS_REF=" + releaseImages["performance"], "FAKE_CHECK_RESULTS_JSON=[]"}
+			},
+		},
+		{
 			name: "malformed authoritative digest",
 			setup: func(_ *testing.T, _ releaseFixture, digests map[string]string) []string {
 				digests["performance"] = "sha256:short"
@@ -847,6 +885,69 @@ func TestReleasePreflightFailureModesHaveNoMutations(t *testing.T) {
 				t.Errorf("failed preflight published validated state: %v", err)
 			}
 		})
+	}
+}
+
+// allChecks are the five checks a release image's Test Result must pass.
+var allChecks = []string{"image-malware-scan", "image-secret-scan", "image-vulnerability-scan", "source-codeql", "source-license-check"}
+
+// checkResultsOverride makes the fake gh answer Test Result verification for
+// image with one attestation carrying result, passed and failed.
+func checkResultsOverride(image, result string, passed, failed []string) []string {
+	predicate, err := json.Marshal([]map[string]any{{"verificationResult": map[string]any{"statement": map[string]any{
+		"predicate": map[string]any{"result": result, "passedTests": passed, "warnedTests": []string{}, "failedTests": append([]string{}, failed...)},
+	}}}})
+	if err != nil {
+		panic(err)
+	}
+	return []string{"FAKE_CHECK_RESULTS_REF=" + image, "FAKE_CHECK_RESULTS_JSON=" + string(predicate)}
+}
+
+// Preflight verifies a Test Result on both platform digests of every image,
+// signed by the workflow that ran the checks, for this tag and commit.
+func TestReleasePreflightVerifiesCheckResultsOnEveryPlatform(t *testing.T) {
+	t.Parallel()
+	fixture := newReleaseFixture(t)
+	mapPath := filepath.Join(fixture.dir, "digests.json")
+	writeDigestMap(t, mapPath, fixture.digests)
+	validated := filepath.Join(fixture.dir, "validated.json")
+	log := filepath.Join(fixture.dir, "gh.log")
+	result := runScript(t, append(fixture.environment(), "FAKE_GH_LOG="+log), ".github/scripts/release-images.sh", "preflight", mapPath, validated)
+	if result.err != nil {
+		t.Fatalf("preflight: %v\n%s", result.err, result.output)
+	}
+	calls := strings.Split(strings.TrimSpace(string(readFileAt(t, log))), "\n")
+	if len(calls) != 2*len(fixture.digests) {
+		t.Fatalf("verified %d check results, want %d (two platforms of each image):\n%s", len(calls), 2*len(fixture.digests), strings.Join(calls, "\n"))
+	}
+	subjects := map[string]bool{}
+	for _, call := range calls {
+		for _, want := range []string{
+			"--repo NVIDIA/aicr",
+			"--signer-workflow NVIDIA/aicr/.github/workflows/check-images.yaml",
+			"--source-ref refs/tags/" + fixture.releaseTag,
+			"--source-digest " + fixture.revision,
+			"--deny-self-hosted-runners",
+		} {
+			if !strings.Contains(call, want) {
+				t.Errorf("check results verification missing %q: %s", want, call)
+			}
+		}
+		fields := strings.Fields(call)
+		subjects[fields[2]] = true
+	}
+	for key, image := range releaseImages {
+		index := image + "@" + fixture.digests[key]
+		for _, arch := range []string{"amd64", "arm64"} {
+			sum := sha256.Sum256([]byte(index + "|" + arch))
+			subject := "oci://" + image + "@sha256:" + hex.EncodeToString(sum[:])
+			if !subjects[subject] {
+				t.Errorf("no check results verified for %s %s platform digest %s", key, arch, subject)
+			}
+		}
+		if subjects["oci://"+index] {
+			t.Errorf("check results were verified on the %s index digest, not its platform digests", key)
+		}
 	}
 }
 
@@ -2141,8 +2242,11 @@ case "${command}" in
     if [[ -n "${FAKE_BAD_PLATFORM_REF:-}" && "${ref}" == *"${FAKE_BAD_PLATFORM_REF}"* ]]; then
       second_arch=ppc64le
     fi
+    amd64="sha256:$(printf '%s|amd64' "${ref}" | sha256sum | awk '{print $1}')"
+    second="sha256:$(printf '%s|%s' "${ref}" "${second_arch}" | sha256sum | awk '{print $1}')"
     jq -cn --arg media "${FAKE_MEDIA_TYPE:-application/vnd.oci.image.index.v1+json}" --arg second_arch "${second_arch}" \
-      '{mediaType:$media,manifests:[{platform:{os:"linux",architecture:"amd64"}},{platform:{os:"linux",architecture:$second_arch}}]}'
+      --arg amd64 "${amd64}" --arg second "${second}" \
+      '{mediaType:$media,manifests:[{digest:$amd64,platform:{os:"linux",architecture:"amd64"}},{digest:$second,platform:{os:"linux",architecture:$second_arch}}]}'
     ;;
   config)
     ref="$1"
@@ -2190,6 +2294,17 @@ const fakeGH = `#!/usr/bin/env bash
 set -euo pipefail
 if [[ "$1" == "attestation" && "$2" == "verify" ]]; then
   if [[ -n "${FAKE_ATTEST_FAIL:-}" && "$*" == *"${FAKE_ATTEST_FAIL}"* ]]; then exit 1; fi
+  if [[ "$*" == *"--predicate-type https://in-toto.io/attestation/test-result/v0.1"* ]]; then
+    [[ -z "${FAKE_GH_LOG:-}" ]] || printf '%s\n' "$*" >> "${FAKE_GH_LOG}"
+    if [[ -n "${FAKE_CHECK_RESULTS_FAIL:-}" && "$*" == *"${FAKE_CHECK_RESULTS_FAIL}"* ]]; then exit 1; fi
+    if [[ -n "${FAKE_CHECK_RESULTS_JSON:-}" && "$*" == *"${FAKE_CHECK_RESULTS_REF:-}"* ]]; then
+      printf '%s\n' "${FAKE_CHECK_RESULTS_JSON}"
+      exit 0
+    fi
+    jq -cn '[{verificationResult:{statement:{predicate:{result:"PASSED",
+      passedTests:["source-license-check","source-codeql","image-vulnerability-scan","image-malware-scan","image-secret-scan"],
+      warnedTests:[],failedTests:[]}}}}]'
+  fi
   exit 0
 fi
 if [[ "$1" == "api" ]]; then
