@@ -154,7 +154,7 @@ _No images extracted._
 
 ### dra-node-labeler
 
-- `docker.io/alpine/kubectl:1.37.2@sha256:06c6e028a77b54849182acb93e77f91f6312db02c6232e053212add91309349a`
+- `docker.io/alpine/kubectl:1.37.3@sha256:266a17d072fcee990846c7058d5c4857c73c3f6aec1f33a12036aea2b597e0df`
 
 ### dranet
 
@@ -162,7 +162,7 @@ _No images extracted._
 
 ### dynamo-platform
 
-- `docker.io/library/python:3.12-slim@sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b`
+- `docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016`
 - `nvcr.io/nvidia/ai-dynamo/kubernetes-operator:1.6.2`
 
 ### gatekeeper
