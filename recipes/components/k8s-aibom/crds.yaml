@@ -30,5 +30,5 @@ charts:
       - aibomcontrollerconfigs.aibom.k8saibom.dev
       - aiboms.aibom.k8saibom.dev
     repository: oci://ghcr.io/googlecloudplatform/charts
-    sourceVersion: 1.6.2
+    sourceVersion: 1.7.0
 component: k8s-aibom
