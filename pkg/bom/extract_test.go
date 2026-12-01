@@ -32,8 +32,8 @@ import (
 )
 
 func TestEachYAMLDocument(t *testing.T) {
-	// A plain sentinel, so stderrors.Is matches it by identity rather than by
-	// code as it would a StructuredError.
+	// A plain sentinel, so stderrors.Is matches only stop itself, not another
+	// error with the same text or code.
 	stop := stderrors.New("stop")
 	tests := []struct {
 		name     string
@@ -63,7 +63,9 @@ func TestEachYAMLDocument(t *testing.T) {
 			})
 			switch {
 			case tt.wantStop:
-				if !stderrors.Is(err, stop) || stderrors.Unwrap(err) != nil {
+				// stop's dynamic type rules out any wrapper that still holds
+				// stop, such as stderrors.Join or a StructuredError.
+				if !stderrors.Is(err, stop) || reflect.TypeOf(err) != reflect.TypeOf(stop) {
 					t.Errorf("EachYAMLDocument() error = %v, want fn's error unchanged", err)
 				}
 			case tt.wantCode != "":
