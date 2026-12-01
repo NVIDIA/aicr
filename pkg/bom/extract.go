@@ -16,6 +16,8 @@ package bom
 
 import (
 	"bytes"
+	// go-digest rejects a sha256 digest unless crypto/sha256 is linked.
+	_ "crypto/sha256"
 	stderrors "errors"
 	"fmt"
 	"io"
@@ -24,8 +26,10 @@ import (
 	"sort"
 	"strings"
 
-	"aicr.run/pkg/errors"
+	"github.com/opencontainers/go-digest"
 	"gopkg.in/yaml.v3"
+
+	"aicr.run/pkg/errors"
 )
 
 // helmTemplatePlaceholder replaces Go-template directives ({{...}}) before
@@ -172,20 +176,13 @@ type ImageSet struct {
 func ExtractImageSetFromYAML(data []byte) (ImageSet, error) {
 	data = stripHelmTemplates(data)
 	x := &extraction{seen: map[string]struct{}{}}
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	for {
-		var node yaml.Node
-		if err := dec.Decode(&node); err != nil {
-			if stderrors.Is(err, io.EOF) {
-				break
-			}
-			return ImageSet{}, errors.Wrap(errors.ErrCodeInvalidRequest, "decode yaml", err)
-		}
-		x.kind = documentKind(&node)
-		x.driverOff = x.kind == kindClusterPolicy && clusterPolicyDriverOff(&node)
-		if err := walkForImages(&node, "", x); err != nil {
-			return ImageSet{}, err
-		}
+	err := EachYAMLDocument(data, func(node *yaml.Node) error {
+		x.kind = documentKind(node)
+		x.driverOff = x.kind == kindClusterPolicy && clusterPolicyDriverOff(node)
+		return walkForImages(node, "", x)
+	})
+	if err != nil {
+		return ImageSet{}, err
 	}
 	set := ImageSet{Images: make([]string, 0, len(x.seen)), Drivers: x.drivers}
 	for img := range x.seen {
@@ -194,6 +191,25 @@ func ExtractImageSetFromYAML(data []byte) (ImageSet, error) {
 	sort.Strings(set.Images)
 	slices.SortStableFunc(set.Drivers, func(a, b DriverImage) int { return strings.Compare(a.Ref, b.Ref) })
 	return set, nil
+}
+
+// EachYAMLDocument calls fn with each YAML document in data, stopping at the
+// first error fn returns. A document that does not decode is an
+// ErrCodeInvalidRequest error.
+func EachYAMLDocument(data []byte, fn func(*yaml.Node) error) error {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	for {
+		var doc yaml.Node
+		if err := dec.Decode(&doc); err != nil {
+			if stderrors.Is(err, io.EOF) {
+				return nil
+			}
+			return errors.Wrap(errors.ErrCodeInvalidRequest, "decode yaml", err)
+		}
+		if err := fn(&doc); err != nil {
+			return err
+		}
+	}
 }
 
 // extraction accumulates the results of one walk. kind is the `kind` of the
@@ -230,13 +246,17 @@ func mappingValue(n *yaml.Node, key string) *yaml.Node {
 		if n.Content[i].Value != key {
 			continue
 		}
-		v := n.Content[i+1]
-		if v.Kind == yaml.AliasNode && v.Alias != nil {
-			v = v.Alias
-		}
-		return v
+		return dealias(n.Content[i+1])
 	}
 	return nil
+}
+
+// dealias returns the node alias n refers to, or n when it is not an alias.
+func dealias(n *yaml.Node) *yaml.Node {
+	if n.Kind == yaml.AliasNode && n.Alias != nil {
+		return n.Alias
+	}
+	return n
 }
 
 // mappingScalar returns the trimmed scalar value of key in mapping n, or "".
@@ -530,7 +550,7 @@ func imageReferenceFromMapping(n *yaml.Node) (string, error) {
 	if digest == "" || strings.Contains(ref, "@") {
 		return ref, nil
 	}
-	if !containerSHARE.MatchString(digest) {
+	if !isSHA256Digest(digest) {
 		return "", errors.Wrap(
 			errors.ErrCodeInvalidRequest,
 			"invalid image descriptor member",
@@ -545,11 +565,13 @@ func imageReferenceFromMapping(n *yaml.Node) (string, error) {
 	return ref + "@" + digest, nil
 }
 
+const yamlNullTag = "!!null"
+
 func nonNullImageMappingScalar(n *yaml.Node) (string, bool) {
 	if n.Kind == yaml.AliasNode && n.Alias != nil {
 		n = n.Alias
 	}
-	if n.Kind != yaml.ScalarNode || n.Tag == "!!null" {
+	if n.Kind != yaml.ScalarNode || n.Tag == yamlNullTag {
 		return "", false
 	}
 	value := strings.TrimSpace(n.Value)
@@ -564,7 +586,7 @@ func isNullOrEmptyScalar(n *yaml.Node) bool {
 		n = n.Alias
 	}
 	return n.Kind == yaml.ScalarNode &&
-		(n.Tag == "!!null" || strings.TrimSpace(n.Value) == "")
+		(n.Tag == yamlNullTag || strings.TrimSpace(n.Value) == "")
 }
 
 type invalidStructuredImageDescriptorError struct {
@@ -628,13 +650,12 @@ func combineCRDTriplet(image, repository, version string) string {
 	return out
 }
 
-// containerSHARE matches a well-formed sha256 OCI digest payload
-// (`sha256:` + 64 lowercase hex chars). The recipes/ digest-pin test
-// uses the same shape downstream; validating at extraction time means
-// a bogus digest in `containerSHA` or a digest `version` fails fast at
-// BOM render rather than silently shipping a malformed ref into the
-// SBOM/PURL output.
-var containerSHARE = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
+// isSHA256Digest reports whether s is a well-formed sha256 OCI digest,
+// sha256: followed by 64 lowercase hex characters.
+func isSHA256Digest(s string) bool {
+	d, err := digest.Parse(s)
+	return err == nil && d.Algorithm() == digest.SHA256
+}
 
 // appendCRDDigest folds a digest carried in a sibling CRD field onto a
 // CRD-style combined image ref as an `@<digest>` suffix. field names the
@@ -660,7 +681,7 @@ func appendCRDDigest(image, field, digest string, node *yaml.Node) (string, erro
 	if digest == "" || strings.Contains(digest, helmTemplatePlaceholder) {
 		return image, nil
 	}
-	if !containerSHARE.MatchString(digest) {
+	if !isSHA256Digest(digest) {
 		return "", invalidDescriptorMember(field, node,
 			fmt.Sprintf("must match sha256:<64 lowercase hex chars>, got %q", digest))
 	}

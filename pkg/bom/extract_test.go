@@ -793,6 +793,28 @@ func TestExtractImagesFromYAML_InvalidDigestInMapping(t *testing.T) {
 `,
 			wantSub: `field "digest"`,
 		},
+		{
+			name: "sha512 digest in digest field",
+			in: `spec:
+  db:
+    image:
+      repository: docker.io/library/postgres
+      tag: "17.4"
+      digest: sha512:` + strings.Repeat("ab", 64) + `
+`,
+			wantSub: `field "digest"`,
+		},
+		{
+			name: "sha256 digest with trailing content in digest field",
+			in: `spec:
+  db:
+    image:
+      repository: docker.io/library/postgres
+      tag: "17.4"
+      digest: sha256:304ab813518754228f9f792f79d6da36359b82d8ecf418096c636725f8c930adx
+`,
+			wantSub: `field "digest"`,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
