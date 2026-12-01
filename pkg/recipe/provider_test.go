@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	aicrerrors "aicr.run/pkg/errors"
@@ -1447,5 +1448,96 @@ func TestDataProvider_HonorsContextCancellation(t *testing.T) {
 				t.Errorf("WalkDir with canceled ctx returned %v, want context.Canceled", err)
 			}
 		})
+	}
+}
+
+// cancelAfterFirstErrCheck reports no error on its first Err call and
+// context.Canceled after that.
+type cancelAfterFirstErrCheck struct {
+	context.Context
+	checks atomic.Int32
+}
+
+func (c *cancelAfterFirstErrCheck) Err() error {
+	if c.checks.Add(1) == 1 {
+		return nil
+	}
+	return context.Canceled
+}
+
+// TestLayeredDataProvider_MergeCacheRetriesCanceledLoad checks that a merge
+// aborted by its caller's context is not cached, so a long-lived provider
+// serves the next caller instead of replaying the cancellation.
+func TestLayeredDataProvider_MergeCacheRetriesCanceledLoad(t *testing.T) {
+	registry := "apiVersion: " + ComponentRegistryAPIVersion + "\nkind: ComponentRegistry\ncomponents:\n" +
+		"  - name: external-only\n    displayName: External Only\n"
+	catalog := "apiVersion: validator.nvidia.com/v1alpha1\nkind: ValidatorCatalog\nvalidators:\n" +
+		"  - name: external-validator\n"
+
+	tests := []struct {
+		name string
+		file string
+		want string
+	}{
+		{name: "registry", file: registryFileName, want: "external-only"},
+		{name: "validator catalog", file: catalogFileName, want: "external-validator"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmpDir := providertest.WriteDir(t, map[string][]byte{
+				registryFileName: []byte(registry),
+				catalogFileName:  []byte(catalog),
+			})
+			provider, err := NewLayeredDataProvider(
+				NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
+				LayeredProviderConfig{ExternalDir: tmpDir},
+			)
+			if err != nil {
+				t.Fatalf("NewLayeredDataProvider() error = %v", err)
+			}
+
+			// The context ends after ReadFile's own entry check, while the
+			// merge is reading the embedded file.
+			canceled := &cancelAfterFirstErrCheck{Context: t.Context()}
+			if _, cancelErr := provider.ReadFile(canceled, tt.file); !stderrors.Is(cancelErr, context.Canceled) {
+				t.Fatalf("ReadFile(canceled ctx) error = %v, want context.Canceled", cancelErr)
+			}
+
+			data, err := provider.ReadFile(t.Context(), tt.file)
+			if err != nil {
+				t.Fatalf("ReadFile() after canceled load error = %v, want the merge to rerun", err)
+			}
+			if !strings.Contains(string(data), tt.want) {
+				t.Errorf("merged %s does not contain %q", tt.file, tt.want)
+			}
+		})
+	}
+}
+
+// TestLayeredDataProvider_MergeCacheKeepsDeterministicError checks that a
+// failure caused by the catalog itself stays cached rather than being
+// recomputed on every read.
+func TestLayeredDataProvider_MergeCacheKeepsDeterministicError(t *testing.T) {
+	tmpDir := providertest.WriteDir(t, map[string][]byte{
+		registryFileName: []byte("apiVersion: aicr.run/v9\nkind: ComponentRegistry\ncomponents: []\n"),
+	})
+	provider, err := NewLayeredDataProvider(
+		NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
+		LayeredProviderConfig{ExternalDir: tmpDir},
+	)
+	if err != nil {
+		t.Fatalf("NewLayeredDataProvider() error = %v", err)
+	}
+
+	if _, err := provider.ReadFile(t.Context(), registryFileName); err == nil {
+		t.Fatal("ReadFile() error = nil, want unsupported apiVersion rejection")
+	}
+
+	fixed := "apiVersion: " + ComponentRegistryAPIVersion + "\nkind: ComponentRegistry\ncomponents: []\n"
+	if err := os.WriteFile(filepath.Join(tmpDir, registryFileName), []byte(fixed), 0o600); err != nil {
+		t.Fatalf("rewrite registry: %v", err)
+	}
+	if _, err := provider.ReadFile(t.Context(), registryFileName); err == nil {
+		t.Fatal("ReadFile() error = nil after rewrite, want the first deterministic error to stay cached")
 	}
 }
