@@ -6,6 +6,8 @@ The registry default namespace is `nodewright`. A deployment made before that mo
 1. Optimize a node for inference or training workloads via grub, sysctl and systemd service settings.
 2. Be able to install all of the necessary software to bring a vanilla Kubernetes node to the AICR spec.
 
+On CoreWeave Kubernetes Service (CKS), a worker with a RAM-backed root can lose installed packages and host configuration on reboot. The CKS recipes enable `controllerManager.manager.env.reapplyOnReboot` so NodeWright reapplies the packages that select the rebooted worker.
+
 ## References
 
 1. [Nodewright documentation](https://github.com/NVIDIA/nodewright/blob/main/docs)
@@ -63,6 +65,10 @@ See the [Tuning status](#tuning-and-setup) table below for the current service +
 
 The [version overview](https://github.com/NVIDIA/nodewright-packages/blob/main/nvidia-setup/VERSION_OVERVIEW.md) has all of the information about what each version for a service + accelerator pair will install or configure.
 
+**Retry budget on AKS H100.** The AKS H100 recipes (`h100-aks-training`, `h100-aks-inference` and their leaves) raise `controllerManager.manager.env.jobBackoffLimit` above the chart default `"3"`. A package stage that exhausts it parks as `erroring` and needs `kubectl nodewright package rerun`. The budget was raised because nvidia-setup 0.10.0's aks-h100 apply-check reported a loaded `ib_umad` module as missing on many attempts ([NVIDIA/nodewright-packages#203](https://github.com/NVIDIA/nodewright-packages/issues/203)). The pinned nvidia-setup 0.11.0 fixes that check, but it is not yet validated on a fresh AKS H100 node, so the larger budget stays until one finishes tuning and clears its taint at the default `"3"` without a manual rerun ([#4097](https://github.com/NVIDIA/aicr/issues/4097)).
+
+The cost is that a stage that fails for real parks later. Job retry backoff doubles from 10 seconds to a 10-minute cap, so 20 promptly failing retries add about 2.5 hours. That is on top of each attempt's own run time: a stage that hangs until `jobStageTimeout` (default 1 hour) on every attempt takes about a day to park. Reboot interrupts, the only interrupts in the AKS H100 tuning manifest, are bounded by `jobStageTimeout` instead and do not spend this budget. To restore the chart default, pass `--set nodewright:controllerManager.manager.env.jobBackoffLimit=3` to `aicr bundle`.
+
 ## Manifests
 
 ### Tuning and Setup
@@ -82,15 +88,15 @@ The table below is generated from the recipes by `make tuning-docs` — **do not
 | Service | Accelerator  | Profile | Setup               | Tuning                  |
 |---------|--------------|---------|---------------------|-------------------------|
 | aks     | *            | -       | nvidia-setup 0.10.0 | -                       |
-| aks     | a100         | h100    | nvidia-setup 0.10.0 | nvidia-tuned 0.11.1     |
-| aks     | h100         | -       | nvidia-setup 0.10.0 | nvidia-tuned 0.11.1     |
+| aks     | a100         | h100    | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
+| aks     | h100         | -       | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
 | bcm     | *            | h100    | nvidia-setup 0.3.0  | -                       |
 | bcm     | h100         | -       | nvidia-setup 0.3.0  | -                       |
-| eks     | a100         | h100    | nvidia-setup 0.10.0 | nvidia-tuned 0.11.1     |
-| eks     | gb200        | -       | nvidia-setup 0.10.0 | nvidia-tuned 0.11.1     |
-| eks     | gb300        | -       | nvidia-setup 0.10.0 | nvidia-tuned 0.11.1     |
-| eks     | h100         | -       | nvidia-setup 0.10.0 | nvidia-tuned 0.11.1     |
-| eks     | h200         | h100    | nvidia-setup 0.10.0 | nvidia-tuned 0.11.1     |
+| eks     | a100         | h100    | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
+| eks     | gb200        | -       | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
+| eks     | gb300        | -       | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
+| eks     | h100         | -       | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
+| eks     | h200         | h100    | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
 | eks     | rtx-pro-6000 | generic | -                   | nvidia-tuned 0.11.0     |
 | generic | gb300        | -       | -                   | nvidia-tuned 0.11.0     |
 | gke     | a100         | h100    | -                   | nvidia-tuning-gke 0.1.2 |

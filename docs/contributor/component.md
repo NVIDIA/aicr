@@ -148,6 +148,7 @@ One-liner per field:
 | `helm.defaultVersion` | Default chart version |
 | `helm.defaultDigest` | Optional `sha256:<hex>` of the pinned chart archive (the `.tgz`, for OCI charts too). `--vendor-charts` refuses a pulled chart whose bytes differ, for refs that keep the registry's source, chart and version |
 | `helm.defaultNamespace` | Install namespace |
+| `helm.namespaceFixed` | Make `helm.defaultNamespace` the only namespace a recipe may set; resolution rejects any other with `ErrCodeInvalidRequest`. For charts whose objects hard-code their namespace (`lws`) |
 | `kustomize.defaultSource` | Git or OCI source URL |
 | `kustomize.defaultPath` | Subpath within the source |
 | `kustomize.defaultTag` | Git ref / OCI tag |

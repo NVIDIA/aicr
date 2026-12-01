@@ -474,8 +474,9 @@ components:
         tolerationPaths:
           - acceleratedTolerations
 
-  # Per-rail SR-IOV InfiniBand objects (nv-ipam IPPool, SriovNetworkNodePolicy,
-  # SriovIBNetwork) for the Network Operator's sriov-network-operator subchart.
+  # Per-rail SR-IOV networks (one nv-ipam IPPool, SriovNetworkNodePolicy and
+  # network object per ConnectX rail) for the Network Operator's
+  # sriov-network-operator subchart.
   # Manifest-only; requires network-operator as a componentRef dependency
   # (why it is separate: see its manifest header).
   - name: sriov-ib-networks
@@ -1624,6 +1625,38 @@ components:
         tolerationPaths:
           - controllerManager.tolerations
 
+  # LeaderWorkerSet (ADR-024): registered so a custom overlay can opt in, but
+  # referenced by no stock overlay or mixin. TestLWSRegisteredWithoutOverlay
+  # keeps it that way until an adopting recipe amends the ADR.
+  #
+  # No ownsCRDs: the LeaderWorkerSet CRD uses spec.conversion.strategy:
+  # Webhook, which the ownsCRDs audit excludes. A pin bump therefore needs the
+  # manual CRD step on every deployer except argocd and argocd-helm.
+  - name: lws
+    displayName: LeaderWorkerSet
+    class: ops
+    valueOverrideKeys:
+      - lws
+      - leaderworkerset
+    healthCheck:
+      assertFile: checks/lws/health-check.yaml
+    helm:
+      defaultRepository: oci://registry.k8s.io/lws/charts
+      defaultChart: lws
+      # renovate: datasource=docker depName=registry.k8s.io/lws/charts/lws
+      defaultVersion: "0.10.0"
+      # Not a free choice: the chart's CRD names lws-system, not the release
+      # namespace, as its conversion webhook Service's namespace, so recipe
+      # resolution rejects any other namespace.
+      defaultNamespace: lws-system
+      namespaceFixed: true
+    nodeScheduling:
+      system:
+        nodeSelectorPaths:
+          - nodeSelector
+        tolerationPaths:
+          - tolerations
+
   - name: kubeflow-trainer
     displayName: kubeflow-trainer
     class: ops
@@ -1725,6 +1758,41 @@ components:
       - components/kubeflow-training-operator/manifests/kubeflow.org_tfjobs.yaml
       - components/kubeflow-training-operator/manifests/kubeflow.org_xgboostjobs.yaml
       - components/kubeflow-training-operator/manifests/training-operator.yaml
+    nodeScheduling:
+      system:
+        nodeSelectorPaths:
+          - systemNodeSelector
+        tolerationPaths:
+          - systemTolerations
+
+  # Kubeflow MPI Operator v2: the kubeflow.org/v2beta1 MPIJob controller,
+  # which Run:ai 3.0 runs MPI workloads through. The companion of
+  # kubeflow-training-operator, whose MPI v1 scheme and CRD are left out so
+  # the two do not fight over mpijobs.kubeflow.org. Upstream ships a single
+  # manifest and no chart, so it is vendored from tag v0.8.2, the version
+  # Run:ai's installer pins inside the 0.6.0 to 0.8.2 its support matrix lists
+  # (see components/mpi-operator/manifests/mpi-operator.yaml for provenance
+  # and the deliberate differences). The CRD is in the vendored manifests, so
+  # the health check's CRD assertion anchors there and the component has no
+  # crds.yaml. Run:ai needs no value in components/runai-cluster/values.yaml
+  # for it: unlike the training operator, it reads this operator's version
+  # straight from the image reference. Added by the Run:ai leaves. See #3302
+  # (Phase 3).
+  - name: mpi-operator
+    displayName: Kubeflow MPI Operator
+    class: ops
+    valueOverrideKeys:
+      - mpioperator
+    healthCheck:
+      assertFile: checks/mpi-operator/health-check.yaml
+    helm:
+      defaultRepository: ""
+      # Fixed, not a preference: the Run:ai operator reads the Deployment at
+      # mpi-operator/mpi-operator and scrapes the pods in this namespace.
+      defaultNamespace: mpi-operator
+    manifestFiles:
+      - components/mpi-operator/manifests/kubeflow.org_mpijobs.yaml
+      - components/mpi-operator/manifests/mpi-operator.yaml
     nodeScheduling:
       system:
         nodeSelectorPaths:

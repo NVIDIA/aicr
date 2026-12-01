@@ -27,8 +27,8 @@ The catalog lists the driver version that the default chart render carries. Vers
 <!-- BEGIN AICR-BOM -->
 ## Summary
 
-- Components: **61**
-- Unique images: **148**
+- Components: **63**
+- Unique images: **151**
 - Distinct registries: **12**
 
 Registries: `602401143452.dkr.ecr.us-west-2.amazonaws.com`, `cr.agentgateway.dev`, `cr.eu-north1.nebius.cloud`, `docker.io`, `gcr.io`, `ghcr.io`, `gke.gcr.io`, `nvcr.io`, `public.ecr.aws`, `quay.io`, `registry.k8s.io`, `us-docker.pkg.dev`
@@ -68,8 +68,10 @@ _Rendering fidelity:_ `catalog-parity: charts are rendered with the shared recip
 | kubeflow-trainer | helm | kubeflow-trainer | 2.4.0 | 4 |
 | kubeflow-training-operator | manifest | — | — | 1 |
 | kueue | helm | kueue | 0.19.14 | 1 |
+| lws | helm | lws | 0.10.0 | 1 |
 | mariadb-operator | helm | mariadb-operator | 26.10.2 | 1 |
 | mariadb-operator-crds | helm | mariadb-operator-crds | 26.10.2 | 0 |
+| mpi-operator | manifest | — | — | 1 |
 | network-operator | helm | nvidia/network-operator | 26.7.1 | 20 |
 | network-operator-ocp | manifest | — | — | 0 |
 | network-operator-ocp-olm | manifest | — | — | 0 |
@@ -78,7 +80,7 @@ _Rendering fidelity:_ `catalog-parity: charts are rendered with the shared recip
 | nfd-ocp-olm | manifest | — | — | 0 |
 | nktp | helm | nktp | 0.2.0 | 8 |
 | node-problem-detector | helm | node-problem-detector | 2.4.2 | 1 |
-| nodewright-customizations | manifest | — | — | 7 |
+| nodewright-customizations | manifest | — | — | 8 |
 | nodewright-operator | helm | nodewright | v0.22.0 | 2 |
 | nvcre | helm | cluster-readiness-engine | v0.12.0 | 5 |
 | nvidia-dra-driver-gpu | helm | dra-driver-nvidia-gpu | 0.5.1 | 1 |
@@ -277,6 +279,10 @@ _No images extracted._
 
 - `registry.k8s.io/kueue/kueue:v0.19.14`
 
+### lws
+
+- `registry.k8s.io/lws/lws:v0.10.0`
+
 ### mariadb-operator
 
 - `ghcr.io/mariadb-operator/mariadb-operator:26.10.2`
@@ -284,6 +290,10 @@ _No images extracted._
 ### mariadb-operator-crds
 
 _No images extracted._
+
+### mpi-operator
+
+- `docker.io/mpioperator/mpi-operator:0.8.2@sha256:2740913e1802cbd24c9b16e143fbbfa99f0049e6d2946c8015bfd87c45ba6caa`
 
 ### network-operator
 
@@ -346,6 +356,7 @@ _No images extracted._
 ### nodewright-customizations
 
 - `ghcr.io/nvidia/nodewright-packages/nvidia-setup:0.10.0@sha256:090b17713059b9d2a96a6eecb7540c98ec7f4603eaa9f9f3d5514b87b7c13e0d`
+- `ghcr.io/nvidia/nodewright-packages/nvidia-setup:0.11.0@sha256:9fa79659a5301614201d92061a76914cb0b1cb64106fa7edc5665f5aa63097fe`
 - `ghcr.io/nvidia/nodewright-packages/nvidia-setup:0.3.0@sha256:f17c951d60b519d097c20a3d9f49668f043a996adb31b9bb4db24a112a8f60a2`
 - `ghcr.io/nvidia/nodewright-packages/nvidia-tuned:0.11.0@sha256:38e56b645a6e3234904e813c81b80dd79db3ba87721609eb6b6f452672b8a40a`
 - `ghcr.io/nvidia/nodewright-packages/nvidia-tuned:0.11.1@sha256:d70ce00c80181d8fdeab29941a8370aced758aa6a9db9afdc5c095b6a142032a`
@@ -532,7 +543,7 @@ Air-gapped OpenShift deployments must separately mirror the relevant Red Hat cer
 
 The trade-off is intentional. Pinning an image gives reproducibility; deferring to the upstream chart lets security patches flow without an AICR release. The split is policy, not oversight — see the [supply chain epic](https://github.com/NVIDIA/aicr/issues/739) for how each component's policy is being made explicit.
 
-**Opt-in values enabled by a leaf override or mixin are a fourth gap.** A handful of images only appear once a component's *values*, not just its enablement, are overridden outside the shared `recipes/components/<name>/values.yaml` this BOM renders (`tools/bom/main.go`'s `renderHelmComponent` resolves each component against only its base values file, so it cannot see leaf or mixin overrides). Eleven known cases, none counted in the `nvsentinel` row's image count above. Nine set a `global.*` toggle:
+**Opt-in values enabled by a leaf override or mixin are a fourth gap.** A handful of images only appear once a component's *values*, not just its enablement, are overridden outside the shared `recipes/components/<name>/values.yaml` this BOM renders (`tools/bom/main.go`'s `renderHelmComponent` resolves each component against only its base values file, so it cannot see leaf or mixin overrides). Twelve known cases. Eleven are NVSentinel's, none counted in the `nvsentinel` row's image count above, and the twelfth is the AKS device plugin. Nine set a `global.*` toggle:
 
 - The [`nvsentinel-observability` mixin](component-catalog.md#audit-logging-and-tracing) sets `global.auditLogging.enabled: true`, which conditionally adds a `fix-audit-log-permissions` init container (`docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4`) to the `platform-connectors` DaemonSet and `labeler` Deployment. The chart's own default for this init container is `docker.io/bitnamilegacy/os-shell:12-debian-12-r30`, which sits in Bitnami's frozen archive and will never be patched; AICR overrides `global.initContainerImage` in `recipes/components/nvsentinel/values.yaml` to the same digest-pinned busybox it already ships in the `network-operator` manifests.
 - The [`nvsentinel-object-monitor` mixin](component-catalog.md#kubernetes-object-monitor) sets `global.kubernetesObjectMonitor.enabled`, turning on the chart's `kubernetes-object-monitor` subchart and pulling in `ghcr.io/nvidia/nvsentinel/kubernetes-object-monitor:v1.32.0`. That image is in AICR's weekly image scan despite not being built here, since nothing else would surface a CVE in it.
@@ -574,6 +585,8 @@ Every step also adds the `psmdb-operator` and `nvsentinel-mongodb` components, N
 The `nvsentinel-remediation` mixin pins the reboot Job image through `janitor-provider.csp.generic.rebootImage`, replacing the chart's `public.ecr.aws/docker/library/busybox:1.37.0` with the busybox already in the scan. `aicr mirror` cannot discover it, because janitor-provider passes it as the `GENERIC_REBOOT_IMAGE` environment variable rather than an `image:` field; mirror it yourself unless another component in the recipe already pulls it.
 
 The opt-in `nvsentinel-slinky-drainer` mixin (see [Slurm Drain Through Slinky](component-catalog.md#slurm-drain-through-slinky)) adds the image-less `slinky-drainer-crds` component and the `slinky-drainer` component, whose one image, `ghcr.io/nvidia/nvsentinel/slinky-drainer:v1.32.0`, is digest-pinned in its vendored manifest, so the BOM above lists it. Only recipes that compose the mixin deploy it. It is in the weekly image scan and the mirror lane, and `TestSlinkyDrainerImagePinnedEverywhere` keeps its tag at `nvsentinel`'s chart version.
+
+The AKS `gpuStack` profile is the twelfth case. Its default value, `azure-managed`, holds the GPU Operator device plugin at `nvcr.io/nvidia/k8s-device-plugin:v0.20.1` instead of the chart's v0.20.2 ([#4096](https://github.com/NVIDIA/aicr/issues/4096)), so every default AKS recipe deploys v0.20.1, which the `gpu-operator` row above does not list. GPU Feature Discovery in those recipes still runs the chart's `k8s-device-plugin:v0.20.2`, so mirror both tags. AKS `operator-managed` recipes and the other families deploy only v0.20.2.
 
 **An image an operator injects at run time is a fifth gap.** The `kubeflow-training-operator` row above lists one image, the operator itself. The operator also adds an `init-pytorch` init container to the worker pods of every PyTorchJob that has a Master replica, and that container runs `alpine:3.10`, which the container runtime resolves to `docker.io/library/alpine:3.10`. The reference is a default compiled into the operator (its `--pytorch-init-container-image` flag, which the vendored Deployment does not set), not an `image:` field in any manifest, so neither this BOM nor `aicr mirror` can discover it, and `aicr mirror list` on a Run:ai recipe returns only the operator image, with no warning. On a cluster that cannot pull from Docker Hub the operator installs and passes its health check, and PyTorch workers then wait in `Init:ImagePullBackOff`. Mirror `docker.io/library/alpine:3.10` yourself. AICR has no value that rewrites the reference, so the nodes' container runtime must redirect `docker.io` to your registry, for example with a containerd registry mirror for that host; keep the `library/alpine` path and the `3.10` tag in the mirror. The tag is upstream's default, not an AICR pin. Only the Run:ai leaves deploy this component. Declaring such images so the BOM and `aicr mirror` include them is tracked in [#3659](https://github.com/NVIDIA/aicr/issues/3659).
 

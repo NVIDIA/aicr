@@ -743,8 +743,12 @@ cosign verify-blob-attestation \
   aicr
 ```
 
-The install script (`./install`) runs this verification automatically when
-Cosign is available. The `Build Attested Binaries` workflow
+The install script (`./install`) and the RC installer (`tools/install-rc`) run
+this verification automatically when Cosign v3.1.0 or newer is on `PATH`, with
+the identity pinned to the tag being installed. If verification fails, the
+installer stops without installing and leaves any existing `aicr` binary and
+attestation in place. If Cosign is missing or older than v3.1.0, the installer
+skips the check with a warning and installs. The `Build Attested Binaries` workflow
 (`.github/workflows/build-attested.yaml`) can be triggered manually from the
 Actions tab to produce attested binaries from any branch without cutting a
 release.

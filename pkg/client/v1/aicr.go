@@ -1013,6 +1013,12 @@ func (c *Client) inheritIdentity(
 			return namesErr
 		}
 	}
+	// An inherited namespace lands after registry defaulting checked it, so a
+	// prior artifact could otherwise move a component out of a namespace its
+	// chart hard-codes.
+	if nsErr := recipe.CheckFixedNamespaces(dp, resolved.ComponentRefs); nsErr != nil {
+		return nsErr
+	}
 	// The inherited fields land after the resolved recipe was last validated,
 	// and a prior artifact can carry a combination the current registry's
 	// shape rejects, so check again before anything is emitted or bundled.
@@ -2556,8 +2562,8 @@ func (c *Client) PreflightValidatorServiceAccount(ctx context.Context, opts ...V
 // restrict the run to a subset. On interruption, the returned results include
 // completed checks and the partial current phase alongside ErrCodeCanceled
 // (operator abort) or ErrCodeTimeout (deadline). If privileged RBAC revocation
-// also fails after an operator abort, ErrCodeInternal preserves both causes and
-// warns that the cluster-admin binding may be orphaned. Other errors may also
+// also fails after either interruption, ErrCodeInternal preserves both causes
+// and warns that the cluster-admin binding may be orphaned. Other errors may also
 // arrive with the results of phases completed before them. Callers must inspect
 // both results and error; partial results do not mean the run succeeded.
 //

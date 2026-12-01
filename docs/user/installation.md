@@ -41,6 +41,7 @@ Optional: if you hit GitHub API rate limits, set `GITHUB_TOKEN` before running t
 This script:
 - Detects your OS and architecture automatically
 - Downloads the appropriate binary from GitHub releases
+- Verifies the archive's SHA-256 checksum, and the binary's provenance attestation when [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/) v3.1.0 or newer is installed. If the provenance check fails, the script stops and leaves any existing `aicr` in place. Without Cosign, or with an older version, it skips the check with a warning.
 - Installs to `/usr/local/bin/aicr` by default (use `-d <dir>` for a custom location)
 - Installs shell completions for bash, zsh, and fish (set `AICR_NO_COMPLETIONS=1` to skip)
 - Verifies the installation
