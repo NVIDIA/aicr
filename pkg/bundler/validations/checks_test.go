@@ -15,8 +15,10 @@
 package validations
 
 import (
+	"bytes"
 	"context"
 	stderrors "errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -852,6 +854,29 @@ func TestCheckGB300HostKernelGranule(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestGB300HostKernelGranuleAdvisoryOnMistral fails when bundling the Mistral
+// GB300 recipe no longer runs the host kernel granule advisory.
+func TestGB300HostKernelGranuleAdvisoryOnMistral(t *testing.T) {
+	previousLogger := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+	var logs bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo})))
+
+	result, err := recipe.NewBuilder().BuildFromCriteriaWithProfile(t.Context(), &recipe.Criteria{
+		Service: recipe.CriteriaServiceMistral, Accelerator: recipe.CriteriaAcceleratorGB300,
+		OS: recipe.CriteriaOSUbuntu, Intent: recipe.CriteriaIntentTraining,
+	}, "")
+	if err != nil {
+		t.Fatalf("resolve Mistral recipe: %v", err)
+	}
+	if _, err := RunComponentValidations(t.Context(), result, config.NewConfig()); err != nil {
+		t.Fatalf("RunComponentValidations: %v", err)
+	}
+	if !strings.Contains(logs.String(), "64k-page ARM64") {
+		t.Errorf("no host kernel granule advisory in: %s", logs.String())
 	}
 }
 
