@@ -28,6 +28,7 @@ import (
 	"aicr.run/pkg/validator/labels"
 	validatorv1 "aicr.run/pkg/validator/v1"
 	"aicr.run/validators"
+	"aicr.run/validators/helper"
 	"aicr.run/validators/internal/allocmode"
 	"aicr.run/validators/internal/dynamoimage"
 	corev1 "k8s.io/api/core/v1"
@@ -35,6 +36,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	k8slabels "k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -283,11 +285,28 @@ func restoreTargetOf(n *corev1.Node) restoreTarget {
 	}
 }
 
-// restoreCompatibleNodes returns the largest group of the device-plugin GPU
-// nodes that are alike in what Snapshot compares, and the evidence text. The
-// graph is confined to that group, so the capture and the restore land on alike
-// nodes and Snapshot does not refuse the restore as incompatible on a mixed GPU
-// pool. A tie goes to the group of the first node by name.
+// nodeGroup is a set of device-plugin GPU nodes alike in what Snapshot compares,
+// with the nvidia.com/gpu they have unallocated between them.
+type nodeGroup struct {
+	target restoreTarget
+	nodes  []string
+	free   int64
+}
+
+func (g *nodeGroup) String() string {
+	return fmt.Sprintf("(%s): %s; %d unallocated %s", g.target, strings.Join(g.nodes, ", "), g.free, resourceNVIDIAGPU)
+}
+
+// restoreCompatibleNodes returns the GPU nodes the graph may run on, and the
+// evidence text. It takes the device-plugin GPU nodes that match
+// --node-selector, groups them by what Snapshot compares before a restore, and
+// picks the group with the most unallocated nvidia.com/gpu. The graph is
+// confined to that group, so the capture and the restore land on alike nodes,
+// Snapshot does not refuse the restore as incompatible on a mixed GPU pool, and
+// the worker has a GPU to start on. A tie goes to the group with more nodes,
+// then to the group of the first node by name. It fails before the graph is
+// created when no node matches the selector or no group has a free GPU, since
+// the worker would otherwise wait out the capture timeout unscheduled.
 func restoreCompatibleNodes(ctx *validators.Context, names []string) ([]string, string, error) {
 	list, err := ctx.Clientset.CoreV1().Nodes().List(ctx.Ctx, metav1.ListOptions{})
 	if err != nil {
@@ -301,38 +320,113 @@ func restoreCompatibleNodes(ctx *validators.Context, names []string) ([]string, 
 	for i := range list.Items {
 		byName[list.Items[i].Name] = &list.Items[i]
 	}
-	groups := map[restoreTarget][]string{}
-	var order []restoreTarget
+	selector := k8slabels.SelectorFromSet(ctx.NodeSelector)
+	var listed, unselected []string
+	var candidates []*corev1.Node
 	for _, name := range names {
 		n, ok := byName[name]
 		if !ok {
 			continue
 		}
-		t := restoreTargetOf(n)
-		if _, seen := groups[t]; !seen {
-			order = append(order, t)
+		listed = append(listed, name)
+		if !selector.Matches(k8slabels.Set(n.Labels)) {
+			unselected = append(unselected, name)
+			continue
 		}
-		groups[t] = append(groups[t], name)
+		candidates = append(candidates, n)
 	}
-	if len(order) == 0 {
+	if len(listed) == 0 {
 		return nil, "", errors.New(errors.ErrCodeUnavailable,
 			"none of the device-plugin GPU nodes ("+strings.Join(names, ", ")+") is in the node list")
 	}
-	best := order[0]
-	for _, t := range order[1:] {
-		if len(groups[t]) > len(groups[best]) {
-			best = t
+	if len(candidates) == 0 {
+		return nil, "", errors.New(errors.ErrCodeInternal, fmt.Sprintf(
+			"none of the device-plugin GPU nodes (%s) matches --node-selector %s", strings.Join(listed, ", "), selector))
+	}
+
+	free, err := unallocatedGPUs(ctx, candidates)
+	if err != nil {
+		return nil, "", err
+	}
+	byTarget := map[restoreTarget]*nodeGroup{}
+	var groups []*nodeGroup
+	for _, n := range candidates {
+		t := restoreTargetOf(n)
+		g, seen := byTarget[t]
+		if !seen {
+			g = &nodeGroup{target: t}
+			byTarget[t] = g
+			groups = append(groups, g)
 		}
+		g.nodes = append(g.nodes, n.Name)
+		g.free += free[n.Name]
+	}
+	var best *nodeGroup
+	for _, g := range groups {
+		if g.free > 0 && (best == nil || g.free > best.free || (g.free == best.free && len(g.nodes) > len(best.nodes))) {
+			best = g
+		}
+	}
+	if best == nil {
+		busy := make([]string, 0, len(groups))
+		for _, g := range groups {
+			busy = append(busy, g.String())
+		}
+		return nil, "", errors.New(errors.ErrCodeUnavailable, fmt.Sprintf(
+			"no device-plugin GPU node has an unallocated %s for the Dynamo worker, which would wait for one until the capture timeout; free a GPU on one of these nodes: %s",
+			resourceNVIDIAGPU, strings.Join(busy, " | ")))
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "the graph runs on %d of %d device-plugin GPU node(s), alike in what Snapshot compares before a restore (%s): %s",
-		len(groups[best]), len(names), best, strings.Join(groups[best], ", "))
-	for _, t := range order {
-		if t != best {
-			fmt.Fprintf(&b, "\nleft out (%s): %s", t, strings.Join(groups[t], ", "))
+	fmt.Fprintf(&b, "the graph runs on %d of %d device-plugin GPU node(s), alike in what Snapshot compares before a restore %s",
+		len(best.nodes), len(names), best)
+	for _, g := range groups {
+		if g != best {
+			fmt.Fprintf(&b, "\nleft out %s", g)
 		}
 	}
-	return groups[best], b.String(), nil
+	if len(unselected) > 0 {
+		fmt.Fprintf(&b, "\nleft out by --node-selector %s: %s", selector, strings.Join(unselected, ", "))
+	}
+	return best.nodes, b.String(), nil
+}
+
+// unallocatedGPUs returns the nvidia.com/gpu each node has unallocated: its
+// allocatable less the effective requests (helper.PodEffectiveRequests) of the
+// pods bound to it that have not ended, which is how the scheduler counts it.
+// An over-committed node reads 0.
+func unallocatedGPUs(ctx *validators.Context, nodes []*corev1.Node) (map[string]int64, error) {
+	listCtx, cancel := context.WithTimeout(ctx.Ctx, defaults.DiagnosticTimeout)
+	defer cancel()
+	// Fake clients and older API servers may ignore the field selector, so the
+	// phase is checked below as well.
+	pods, err := ctx.Clientset.CoreV1().Pods("").List(listCtx, metav1.ListOptions{
+		FieldSelector: "status.phase!=" + string(corev1.PodSucceeded) + ",status.phase!=" + string(corev1.PodFailed),
+	})
+	if err != nil {
+		if k8serrors.IsForbidden(err) {
+			return nil, errors.Wrap(errors.ErrCodeUnauthorized,
+				"not permitted to list pods in all namespaces (verb list, resource pods), which the check reads to find a free GPU: grant it to the validator", err)
+		}
+		return nil, classifyK8sReadError(err, "pods")
+	}
+	gpu := corev1.ResourceName(resourceNVIDIAGPU)
+	free := make(map[string]int64, len(nodes))
+	for _, n := range nodes {
+		allocatable := n.Status.Allocatable[gpu]
+		free[n.Name] = allocatable.Value()
+	}
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		if _, ok := free[pod.Spec.NodeName]; !ok || pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
+			continue
+		}
+		requested := helper.PodEffectiveRequests(pod)[gpu]
+		free[pod.Spec.NodeName] -= requested.Value()
+	}
+	for name, n := range free {
+		free[name] = max(n, 0)
+	}
+	return free, nil
 }
 
 // dgdWorkBudgetFor derives the work budget from the check's deadline: what is
