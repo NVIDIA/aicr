@@ -43,7 +43,7 @@ import (
 //	predicate name   == RecipeNameFor(recipe)
 //	predicate digest == canonical digest of recipe.yaml, computed with the
 //	  algorithm predicateType requires (SubjectDigestForType), the legacy
-//	  algorithm for V1/V2 evidence and the content-only one for V3. This
+//	  algorithm for V1/V2 evidence and the content-only ones for V3 and V4. This
 //	  keeps historic evidence verifying under the algorithm it was signed
 //	  with.
 //	predicate profile block == recipe's metadata.selectedProfile
@@ -130,8 +130,8 @@ func checkPredicateProfileBinding(rec *recipe.RecipeResult, pred *attestation.Pr
 		return errors.New(errors.ErrCodeInvalidRequest,
 			"bundle recipe carries selectedProfile "+wantSel+
 				" but the predicate has no profile block. Profiled evidence requires a predicate "+
-				"profile block ("+attestation.PredicateTypeV2+" or "+attestation.PredicateTypeV3+
-				"). Regenerate and re-sign it (ADR-015)")
+				"profile block ("+attestation.PredicateTypeV2+", "+attestation.PredicateTypeV3+
+				" or "+attestation.PredicateTypeV4+"). Regenerate and re-sign it (ADR-015)")
 	}
 	if pred.Profile.Selection != wantSel {
 		return errors.New(errors.ErrCodeInvalidRequest,

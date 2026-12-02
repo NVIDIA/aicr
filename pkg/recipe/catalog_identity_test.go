@@ -351,6 +351,100 @@ func TestCatalogIdentityArtifactProviderMatchesProvenance(t *testing.T) {
 				t.Errorf("catalog digest = %s, want baseCatalogDigest %s",
 					result.Metadata.Catalog.Digest, result.Metadata.Artifacts.BaseCatalogDigest)
 			}
+
+			// The same files without the inventory, captured as a snapshot,
+			// must identify as the same catalog: both providers compute
+			// ADR-031's baseCatalogDigest.
+			plain, _ := artifactCatalogFixture()
+			snapshot, _ := newIdentitySnapshot(t, plain, tt.externalOnly)
+			if got := mustIdentity(t, snapshot); *got != *result.Metadata.Catalog {
+				t.Errorf("snapshot identity = %+v, want the artifact provider's %+v", got, result.Metadata.Catalog)
+			}
+		})
+	}
+}
+
+func TestCatalogIdentityEmbeddedIsCached(t *testing.T) {
+	provider := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
+	first := mustIdentity(t, provider)
+
+	saved := embeddedIdentityTimeout
+	t.Cleanup(func() { embeddedIdentityTimeout = saved })
+	embeddedIdentityTimeout = 0
+	if second := mustIdentity(t, provider); *second != *first {
+		t.Errorf("second CatalogIdentity() = %+v, want the cached %+v", second, first)
+	}
+}
+
+func TestNewCatalogSnapshotNotCaptured(t *testing.T) {
+	tests := []struct {
+		name    string
+		prepare func(t *testing.T, dir string)
+		ctx     func(t *testing.T) context.Context
+		want    bool
+	}{
+		{
+			name: "unreadable file",
+			prepare: func(t *testing.T, dir string) {
+				if os.Geteuid() == 0 {
+					t.Skip("root reads files regardless of mode")
+				}
+				name := filepath.Join(dir, "unreferenced.txt")
+				if err := os.WriteFile(name, []byte("x"), 0o000); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(name, 0o600) })
+			},
+			want: true,
+		},
+		{
+			name: "capture budget expires",
+			prepare: func(t *testing.T, _ string) {
+				saved := catalogCaptureTimeout
+				t.Cleanup(func() { catalogCaptureTimeout = saved })
+				catalogCaptureTimeout = 0
+			},
+			want: true,
+		},
+		{
+			name: "registry removed after the provider opened",
+			prepare: func(t *testing.T, dir string) {
+				if err := os.Remove(filepath.Join(dir, registryFileName)); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "context canceled",
+			ctx: func(t *testing.T) context.Context {
+				ctx, cancel := context.WithCancel(t.Context())
+				cancel()
+				return ctx
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := providertest.WriteDir(t, map[string][]byte{registryFileName: []byte(identityTestRegistry)})
+			layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
+				LayeredProviderConfig{ExternalDir: dir})
+			if err != nil {
+				t.Fatalf("NewLayeredDataProvider() error = %v", err)
+			}
+			if tt.prepare != nil {
+				tt.prepare(t, dir)
+			}
+			ctx := t.Context()
+			if tt.ctx != nil {
+				ctx = tt.ctx(t)
+			}
+			_, err = NewCatalogSnapshot(ctx, layered)
+			if err == nil {
+				t.Fatal("NewCatalogSnapshot() succeeded, want an error")
+			}
+			if got := IsCatalogNotCaptured(err); got != tt.want {
+				t.Errorf("IsCatalogNotCaptured(%v) = %v, want %v", err, got, tt.want)
+			}
 		})
 	}
 }

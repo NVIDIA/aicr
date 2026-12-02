@@ -788,7 +788,9 @@ without disturbing other providers. Use after rewriting a `--data`
 overlay on disk. An SDK `Client` serves `--data` from bytes captured at
 construction: an `ArtifactProvider` when an artifact inventory is active,
 otherwise a `CatalogSnapshot`. Either way it sees a rewrite only when a new
-Client is built.
+Client is built. A directory the snapshot refuses for its contents
+(`recipe.IsCatalogNotCaptured`) is served by its `LayeredDataProvider`
+instead, without a catalog identity, until v2.0.0.
 
 ## Observable RecipeResult Surfaces
 

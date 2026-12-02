@@ -15,13 +15,18 @@
 package aicr
 
 import (
+	"bytes"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
 	bundleconfig "aicr.run/pkg/bundler/config"
 	appconfig "aicr.run/pkg/config"
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/providertest"
 	"aicr.run/pkg/validator/catalog"
@@ -231,6 +236,120 @@ func TestClientReadsCapturedCatalog(t *testing.T) {
 	if got := bundledCatalogIdentity(t, adoptedOutput); got == nil || *got != *want {
 		t.Errorf("adopted bundle recipe.yaml metadata.catalog = %+v, want %+v", got, want)
 	}
+}
+
+func TestClientBundlesExternalRegistryBytes(t *testing.T) {
+	dir := providertest.WriteDir(t, map[string][]byte{"registry.yaml": []byte(providertest.EmptyRegistryYAML)})
+	client, err := NewClientContext(t.Context(), WithRecipeSource(FilesystemSource(dir)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	result, err := client.ResolveRecipe(t.Context(), RecipeRequest{Service: "eks"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := t.TempDir()
+	artifact, err := client.MakeBundle(t.Context(), result, BundleOptions{
+		Config:    bundleconfig.NewConfig(bundleconfig.WithDeployer(bundleconfig.DeployerHelm)),
+		OutputDir: output,
+	})
+	if err != nil || artifact.HasErrors() {
+		t.Fatalf("MakeBundle() = %+v, %v", artifact, err)
+	}
+	// A layered catalog's merged registry differs from its external file;
+	// data/ must hold the external bytes so a reload reproduces the digest.
+	copied, err := os.ReadFile(filepath.Join(output, "data", "registry.yaml"))
+	if err != nil || string(copied) != providertest.EmptyRegistryYAML {
+		t.Fatalf("bundle data/registry.yaml = %q, %v; want the external file's bytes", copied, err)
+	}
+}
+
+func TestClientLoadsUncapturableCatalog(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	tests := []struct {
+		name    string
+		prepare func(t *testing.T, dir string)
+	}{
+		{
+			name: "file count over the limit",
+			prepare: func(t *testing.T, dir string) {
+				extra := filepath.Join(dir, "extra")
+				if err := os.MkdirAll(extra, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				for i := range defaults.ArtifactCatalogFiles + 1 {
+					if err := os.WriteFile(filepath.Join(extra, strconv.Itoa(i)), nil, 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			},
+		},
+		{
+			name: "unreadable file",
+			prepare: func(t *testing.T, dir string) {
+				if os.Geteuid() == 0 {
+					t.Skip("root reads files regardless of mode")
+				}
+				name := filepath.Join(dir, "unreferenced.txt")
+				if err := os.WriteFile(name, []byte("x"), 0o000); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(name, 0o600) })
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logs.Reset()
+			dir := providertest.WriteDir(t, standaloneIdentityCatalog())
+			tt.prepare(t, dir)
+			client, err := NewClientContext(t.Context(), WithRecipeSource(ExternalFilesystemSource(dir)))
+			if err != nil {
+				t.Fatalf("NewClientContext() error = %v; a directory v1.4 accepted must still load", err)
+			}
+			t.Cleanup(func() { _ = client.Close() })
+			result, err := client.ResolveRecipe(t.Context(), RecipeRequest{Service: "eks"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.internal.Metadata.Catalog != nil {
+				t.Errorf("metadata.catalog = %+v, want none for an uncaptured catalog", result.internal.Metadata.Catalog)
+			}
+			values, err := result.internal.GetValuesForComponentWithContext(t.Context(), "custom")
+			if err != nil || values["externalMarker"] != "captured" {
+				t.Fatalf("values = %v, error = %v; want the --data values", values, err)
+			}
+			if !strings.Contains(logs.String(), "--data catalog not captured") {
+				t.Errorf("log = %q, want the not-captured warning", logs.String())
+			}
+		})
+	}
+}
+
+// TestUncapturedCatalogNoticeAnchor keeps the warning's link on its
+// deprecations.md entry when the heading changes.
+func TestUncapturedCatalogNoticeAnchor(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "user", "deprecations.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	drop := regexp.MustCompile(`[^a-z0-9 _-]`)
+	for _, line := range strings.Split(string(data), "\n") {
+		heading, ok := strings.CutPrefix(line, "### ")
+		if !ok {
+			continue
+		}
+		slug := strings.ReplaceAll(drop.ReplaceAllString(strings.ToLower(heading), ""), " ", "-")
+		if slug == uncapturedCatalogNotice.Anchor {
+			return
+		}
+	}
+	t.Errorf("no deprecations.md heading has anchor %q", uncapturedCatalogNotice.Anchor)
 }
 
 func bundledCatalogIdentity(t *testing.T, bundleDir string) *recipe.CatalogIdentity {

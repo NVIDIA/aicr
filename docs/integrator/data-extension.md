@@ -617,16 +617,24 @@ metadata:
   file changes it. An empty directory or a changed execute bit does not, even
   though the bundle's `data/` copy keeps execute bits.
 - **Every file under `--data` counts, including VCS metadata.** In a git
-  clone, files under `.git/` enter the digest and the size limit below, so two
+  clone, files under `.git/` enter the digest and the limits below, so two
   clones of the same commit record different digests and a `git fetch`
   changes it. Point `--data` at a directory without VCS metadata, such as a
   `git archive` export or a subdirectory of the clone.
 - **It identifies the catalog, not a bundle.** A bundle's `data/` copy can
   include files the digest skips, such as an unused `artifacts/bindings.yaml`,
   and keeps execute bits the digest ignores.
-- **Evidence digests ignore it.** `aicr evidence digest` strips
-  `metadata.catalog`, like `metadata.version`, so a catalog edit elsewhere
-  does not make a recipe's evidence stale.
+- **Evidence digests ignore it.** New recipe evidence uses predicateType v4,
+  whose recipe digest strips `metadata.catalog` as well as
+  `metadata.version`, so a catalog edit elsewhere does not make a recipe's
+  evidence stale. `aicr evidence digest` computes the same digest. For a
+  recipe without `metadata.catalog` it equals the v3 digest.
+- **Older aicr releases.** A release that predates this field rejects v4
+  evidence as an unknown predicateType. It also strictly decodes
+  `aicr.run/v1beta2` (profile) recipes, so it rejects one carrying
+  `metadata.catalog` as an unknown field in `aicr evidence verify`,
+  `bundle -r` and `validate -r`. It still loads an `aicr.run/v1` recipe
+  carrying the field.
 
 `aicr recipe`, `recipe list`, `query`, `bundle`, `validate` and `mirror list`
 read the `--data` directory once, when they start, and use those bytes
@@ -640,13 +648,22 @@ throughout. So does an SDK `Client` built with `FilesystemSource` or
 - **Two changes are detected.** When no artifact inventory was active at
   startup, the capture fails if it is missing `registry.yaml` or includes
   `artifacts/inventory.yaml`.
-- **Size limit.** The `--data` directory may hold at most 20,000 files and
-  128 MiB. The embedded catalog is counted separately.
+- **Limits.** The capture takes at most 20,000 files and 128 MiB from the
+  `--data` directory, and only regular files it can read. The embedded
+  catalog is counted separately.
+- **A directory the capture refuses still loads, for now.** Without an
+  artifact inventory, a directory over a limit, holding a file that is not a
+  regular file or cannot be read, or too large to read within 30 seconds,
+  loads as before this change: files are read as they are needed, recipes
+  carry no `metadata.catalog`, and the command warns. This is deprecated,
+  and v2.0.0 fails such a directory instead; see
+  [Deprecations](../user/deprecations.md#--data-directories-the-startup-capture-refuses).
+  With an inventory, the directory was already captured under these limits,
+  and exceeding them fails the command.
 - **`aicr recipe validate` is different.** Without an artifact inventory, it
-  reads files as it needs them, records no catalog identity and applies
-  neither limit. A catalog that passes `recipe validate --data` can still
-  fail the commands above at startup. With an inventory, it captures the
-  directory and applies both limits, as the commands above do.
+  reads files as it needs them, records no catalog identity and applies none
+  of the limits. With an inventory, it captures the directory and applies
+  them, as the commands above do.
 
 ## Pinning your extension catalog
 

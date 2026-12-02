@@ -127,9 +127,9 @@ func TestComputeRecipeDigestWithProfile_MatchesBuilderHydration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MarshalYAMLDeterministic: %v", err)
 	}
-	builderDigest, err := SubjectDigestV3(recipeYAML)
+	builderDigest, err := SubjectDigestV4(recipeYAML)
 	if err != nil {
-		t.Fatalf("SubjectDigestV3: %v", err)
+		t.Fatalf("SubjectDigestV4: %v", err)
 	}
 	if overlayDigest != builderDigest {
 		t.Errorf("overlay-path digest %q != builder-hydrated digest %q", overlayDigest, builderDigest)

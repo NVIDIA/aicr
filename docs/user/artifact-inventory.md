@@ -12,7 +12,7 @@ The inventory and bindings use `aicr.run/v1beta1`; generated recipes with artifa
 
 Place the inventory at `<data>/artifacts/inventory.yaml`, or select a local file with `spec.recipe.artifacts.inventory` in an [AICRConfig](cli-config.md).
 Bindings alone do not activate composition.
-Without an inventory, ordinary recipe loading and resolution retain their existing behavior.
+Without an inventory, recipe loading and resolution resolve the same recipes as before. A `--data` directory is still read once at startup, under the same file-count and size limits, so that recipes record their catalog identity; a directory over the limits loads as before, without that identity. See [Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes).
 
 ```yaml
 apiVersion: aicr.run/v1beta1

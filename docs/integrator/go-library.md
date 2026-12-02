@@ -811,8 +811,11 @@ bundled recipe data and no local overrides. `FilesystemSource`
 layers an external directory over that same embedded data, so files in
 the directory override their embedded equivalents. The Client reads the
 directory once, at construction, and serves every later read from those
-bytes. The directory may hold at most 20,000 files and 128 MiB, VCS
-metadata included, and edits after construction are not seen. See
+bytes, so edits after construction are not seen. The capture takes at most
+20,000 files and 128 MiB, VCS metadata included, and only regular files it
+can read. Without an artifact inventory, a directory it refuses still loads
+uncaptured, with no `metadata.catalog` and a logged warning, until v2.0.0.
+`ExternalFilesystemSource` behaves the same way. See
 [Catalog identity in recipes](data-extension.md#catalog-identity-in-recipes).
 
 ### Digest-pinned OCI recipe sources

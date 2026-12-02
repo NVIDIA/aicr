@@ -17,6 +17,7 @@ package recipe
 import (
 	"bytes"
 	"context"
+	stderrors "errors"
 	"io/fs"
 	"path"
 	"path/filepath"
@@ -151,21 +152,47 @@ type CatalogSnapshot struct {
 	identity *CatalogIdentity
 }
 
+// catalogCaptureTimeout bounds one NewCatalogSnapshot capture.
+var catalogCaptureTimeout = defaults.FileReadTimeout
+
+// catalogNotCapturedReason marks a capture refused for what the external
+// directory holds, as opposed to a directory that changed after it was opened
+// or a caller's context that ended.
+const catalogNotCapturedReason = "catalog-not-captured"
+
+// IsCatalogNotCaptured reports whether err is NewCatalogSnapshot refusing the
+// external directory for its contents: more files or bytes than the artifact
+// catalog limits allow, a file that is not a regular file, a file it cannot
+// read, or more than it can read within catalogCaptureTimeout. Such a
+// directory still loads through its LayeredDataProvider.
+func IsCatalogNotCaptured(err error) bool {
+	var structured *errors.StructuredError
+	return stderrors.As(err, &structured) && structured.Context["reason"] == catalogNotCapturedReason
+}
+
 // NewCatalogSnapshot captures the catalog behind a layered provider: the
 // embedded layer unless the provider is external-only, and the external
-// directory. The capture is bounded by the artifact catalog limits.
+// directory. The capture is bounded by the artifact catalog limits; a
+// directory refused for its contents reports IsCatalogNotCaptured.
 //
 // It is for catalogs without an active artifact inventory, which
 // ComposeArtifacts captures instead. The captured files are checked again,
 // because the directory can change after the provider was built: the capture
 // must hold the external registry.yaml and no artifact inventory.
-func NewCatalogSnapshot(ctx context.Context, layered *LayeredDataProvider) (*CatalogSnapshot, error) {
-	ctx, cancel := context.WithTimeout(ctx, defaults.FileReadTimeout)
+func NewCatalogSnapshot(parent context.Context, layered *LayeredDataProvider) (*CatalogSnapshot, error) {
+	ctx, cancel := context.WithTimeout(parent, catalogCaptureTimeout)
 	defer cancel()
 	modes := map[string]fs.FileMode{}
 	embedded, external, err := captureLayers(ctx, layered, modes)
 	if err != nil {
-		return nil, err
+		// Only the caller's context ending fails the capture outright. A
+		// directory too large to read within the capture's own budget is
+		// refused like one over the limits.
+		if parent.Err() != nil {
+			return nil, err
+		}
+		return nil, errors.WrapWithContext(errors.ErrCodeInvalidRequest, "external catalog cannot be captured", err,
+			map[string]any{"reason": catalogNotCapturedReason})
 	}
 	if _, ok := external[registryFileName]; !ok {
 		return nil, errors.New(errors.ErrCodeInvalidRequest,

@@ -19,7 +19,9 @@ import (
 )
 
 func TestSubjectDigestForType_DispatchesOnPredicateType(t *testing.T) {
-	in := []byte("metadata:\n  version: 1.0.0\nfoo: bar\n")
+	// metadata.version and metadata.catalog make the three algorithms
+	// disagree, so a wrong dispatch cannot pass by coincidence.
+	in := []byte("metadata:\n  catalog:\n    digest: sha256:aaaa\n  version: 1.0.0\nfoo: bar\n")
 
 	v3, err := SubjectDigestForType(in, PredicateTypeV3)
 	if err != nil {
@@ -27,6 +29,16 @@ func TestSubjectDigestForType_DispatchesOnPredicateType(t *testing.T) {
 	}
 	if want, _ := SubjectDigestV3(in); v3 != want {
 		t.Errorf("SubjectDigestForType(v3) = %q, want %q", v3, want)
+	}
+	v4, err := SubjectDigestForType(in, PredicateTypeV4)
+	if err != nil {
+		t.Fatalf("SubjectDigestForType(v4) error = %v", err)
+	}
+	if want, _ := SubjectDigestV4(in); v4 != want {
+		t.Errorf("SubjectDigestForType(v4) = %q, want %q", v4, want)
+	}
+	if v3 == v4 {
+		t.Fatalf("test input must give different V3 and V4 digests, both %q", v3)
 	}
 
 	for _, pt := range []string{PredicateTypeV1, PredicateTypeV2, "unknown"} {

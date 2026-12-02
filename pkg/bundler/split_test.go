@@ -164,8 +164,8 @@ func TestMake_SplitRendersVerifiedSet(t *testing.T) {
 		t.Errorf("components = %v, want exactly %d entries", split.Components, len(wantClasses))
 	}
 	recipeBytes, _ := os.ReadFile(filepath.Join(dest, RecipeFileName))
-	if wantDigest, _ := canonical.SubjectDigestV3(recipeBytes); split.RecipeDigest != "sha256:"+wantDigest {
-		t.Errorf("recipeDigest = %s, want sha256:%s (SubjectDigestV3 of the set-root recipe.yaml)", split.RecipeDigest, wantDigest)
+	if wantDigest, _ := canonical.SubjectDigestV4(recipeBytes); split.RecipeDigest != "sha256:"+wantDigest {
+		t.Errorf("recipeDigest = %s, want sha256:%s (SubjectDigestV4 of the set-root recipe.yaml)", split.RecipeDigest, wantDigest)
 	}
 
 	// bundle-info.yaml at the set root points into the class directories, so

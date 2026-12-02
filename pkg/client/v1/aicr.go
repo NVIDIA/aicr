@@ -171,6 +171,7 @@ import (
 	"aicr.run/pkg/bundler/validations"
 	"aicr.run/pkg/constraints"
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/fingerprint"
 	"aicr.run/pkg/inventory"
@@ -186,6 +187,16 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/yaml"
 )
+
+// uncapturedCatalogNotice announces that a --data directory the startup
+// capture refuses (over the artifact catalog limits, or holding a file that is
+// not a regular file or cannot be read) still loads uncaptured.
+var uncapturedCatalogNotice = deprecation.Notice{
+	Subject:     "a --data directory the startup catalog capture refuses",
+	Replacement: "a --data directory holding only readable catalog files within the capture limits",
+	RemovedIn:   "v2.0.0",
+	Anchor:      "--data-directories-the-startup-capture-refuses",
+}
 
 // Compile-time assertion that *Client satisfies io.Closer. Anchoring the
 // Close() error signature against the standard interface documents its
@@ -401,13 +412,22 @@ func newClientWithContextAndDependencies(
 	}
 	dp = composed
 	// Serve a --data catalog from bytes captured once, so the identity
-	// recorded in a recipe describes every file this Client reads.
+	// recorded in a recipe describes every file this Client reads. A
+	// directory the capture refuses for its contents was accepted before the
+	// capture existed, so it keeps loading uncaptured, without an identity,
+	// until uncapturedCatalogNotice's removal release.
 	if layered, ok := dp.(*recipe.LayeredDataProvider); ok {
 		snapshot, snapshotErr := recipe.NewCatalogSnapshot(ctx, layered)
-		if snapshotErr != nil {
+		switch {
+		case snapshotErr == nil:
+			dp = snapshot
+		case recipe.IsCatalogNotCaptured(snapshotErr):
+			slog.Warn("--data catalog not captured; recipes resolved from it record no metadata.catalog",
+				"dataDir", layered.ExternalDir(), "error", snapshotErr)
+			deprecation.Warn(uncapturedCatalogNotice)
+		default:
 			return nil, joinDataProviderCleanup(errors.PropagateOrWrap(snapshotErr, errors.ErrCodeInvalidRequest, "capture recipe catalog"), dp)
 		}
-		dp = snapshot
 	}
 	if err = clientConstructionContextError(ctx); err != nil {
 		return nil, joinDataProviderCleanup(err, dp)
@@ -2017,8 +2037,9 @@ func (c *Client) BundleComponents(ctx context.Context, r *RecipeResult) ([]Compo
 	//  1. Accounting ownership spans multiple charts, so validating one chart
 	//     at a time could return a partial SDK bundle that
 	//     DefaultBundler.Make rejects.
-	//  2. Read-once coherence (#1873 item A). A LayeredDataProvider re-reads
-	//     external --data files on every call, so a gate that resolves values
+	//  2. Read-once coherence (#1873 item A). A --data catalog the Client
+	//     could not capture is served by a LayeredDataProvider, which re-reads
+	//     external files on every call, so a gate that resolves values
 	//     independently can validate one set and let a different set be
 	//     emitted. Pinning the resolved maps onto the recipe result the gates
 	//     see makes the values they examine, by construction, the values

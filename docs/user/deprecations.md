@@ -236,38 +236,38 @@ validation, or treat verdict `1` the way the gate already treats a `failed`
 check.
 
 
-### `--data` directories above the catalog capture limits
+### `--data` directories the startup capture refuses
 
 **Surface:** CLI, Go SDK ·
-**Deprecated in:** v1.5 · **Removed in:** v1.5 (entry moves to Removed when its tag lands)
+**Deprecated in:** v1.5 · **Removed in:** v2.0.0
 
 Recipes now record the catalog they were resolved from (`metadata.catalog`).
 To make that record describe every file a command reads, the `--data`
-directory is read once, at startup, by `aicr recipe`, `recipe list`, `query`,
-`bundle`, `validate` and `mirror list`, and by a Go SDK `Client` built with
-`FilesystemSource` or `ExternalFilesystemSource`. That read applies the
-artifact catalog limits, which until now applied only when an artifact
-inventory was active. Startup fails with `INVALID_REQUEST` (reason
-`artifact-invalid`) when the `--data` directory:
+directory is captured once, at startup, by `aicr recipe`, `recipe list`,
+`query`, `bundle`, `validate` and `mirror list`, and by a Go SDK `Client`
+built with `FilesystemSource` or `ExternalFilesystemSource`. Without an
+artifact inventory, the capture refuses a directory that:
 
 - holds more than 20,000 files;
-- holds more than 128 MiB in total; or
-- contains anything other than regular files and directories, such as a
-  symbolic link.
+- holds more than 128 MiB in total;
+- contains a file that is not a regular file, such as a named pipe, a socket
+  or a device file;
+- contains a file it cannot read, even one no recipe references; or
+- cannot be read in full within 30 seconds.
 
 The embedded catalog is counted separately. Every file under `--data` counts,
 VCS metadata included, so a git clone's `.git/` directory counts toward both
-limits.
+limits. Symbolic links are not part of this change: `--data` already rejected
+them. A catalog with an artifact inventory is unchanged too, since it was
+already captured under the same limits.
 
-This tightens validation that every path previously accepted, so it is a
-breaking change. It ships without a notice window, and it is recorded here so
-an operator upgrading can find the cause. `aicr recipe validate` without an
-artifact inventory does not apply the limits, so a catalog that passes it can
-still fail the commands above.
+Through v1.x, a directory the capture refuses still loads as before, reading
+files as they are needed. Recipes resolved from it carry no
+`metadata.catalog`, and each command warns once, naming the reason. From
+v2.0.0 the command fails instead.
 
 **What to do.** Point `--data` at a directory that holds only the catalog: no
-`.git/`, build output or other files, and no symbolic links. Copy linked files
-in instead. See
+`.git/`, build output or other files, and every file readable. See
 [Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes).
 
 ## Removed
