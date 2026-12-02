@@ -29,19 +29,63 @@ spec:
     intent: training
     platform: kubeflow
 
-  # Ubuntu OS constraints + Kubeflow platform via mixins
+  # Ubuntu OS constraints via mixin. Not platform-kubeflow: holding the Trainer
+  # version means declaring kubeflow-trainer here, and the mixin's own ref for
+  # it sets type and valuesFile, which a mixin may not set on a component the
+  # overlay already declares, so the two cannot be combined.
   mixins:
     - os-ubuntu
-    - platform-kubeflow
 
   # DRA requires Kubernetes 1.34+ (GA)
   constraints:
     - name: K8s.server.version
       value: ">= 1.34"
 
-  componentRefs: []
+  componentRefs:
+    # recipes/mixins/platform-kubeflow.yaml's ref, held at 2.2.1 because NVCRE
+    # v0.12.0 supports no other Trainer version. Return to the mixin once NVCRE
+    # supports the registry pin (#3949). TestNVCRETrainerRefMatchesMixin
+    # keeps this copy in step with the mixin's.
+    - name: kubeflow-trainer
+      type: Helm
+      version: 2.2.1
+      valuesFile: components/kubeflow-trainer/values.yaml
+      manifestFiles:
+        - components/kubeflow-trainer/manifests/torch-distributed-cluster-training-runtime.yaml
+      dependencyRefs:
+        - cert-manager
+        - prometheus-operator-crds
+        - gpu-operator
+
+    # Drives the performance checks below.
+    - name: nvcre
+      type: Helm
+      valuesFile: components/nvcre/values.yaml
+      dependencyRefs:
+        - kubeflow-trainer
 
   validation:
+    performance:
+      # nccl-cre-all-reduce-bw replaces the inherited TrainJob
+      # nccl-all-reduce-bw check, which stays listed and is skipped as
+      # superseded-by-cre while this check is declared and qualified for the
+      # combination. Measured 461.86 GB/s on CRE v0.12.0 (2x
+      # Standard_ND96isr_H100_v5, NodeWright-tuned, transport IBext_v11). The
+      # inherited floor of 150 is provisional, set from an untuned 157 GB/s
+      # TrainJob run (#1337); this floor is the >= 300 the EKS and GKE H100
+      # leaves hold, and leaves the TrainJob check's own floor untouched.
+      #
+      # cre-training-goodput measured 0.6272 (427.20 TFLOPS per GPU) on the
+      # same cluster. Startup time counts against the ratio, so the floor sits
+      # well below that single measurement.
+      checks:
+        - nccl-cre-all-reduce-bw
+        - cre-training-goodput
+      constraints:
+        - name: nccl-cre-all-reduce-bw
+          value: ">= 300"
+        - name: cre-training-goodput
+          value: ">= 0.4"
     conformance:
       checks:
         - robust-controller

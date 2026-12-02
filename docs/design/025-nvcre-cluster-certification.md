@@ -9,6 +9,9 @@ see [Amendment: AICR's limits](#amendment-aicrs-limits). Amendment proposed
 2026-11-18, pending maintainer approval: one stock leaf adopts `nvcre`, with open
 gates recorded;
 see [Amendment: stock adoption on EKS GB300 kubeflow](#amendment-stock-adoption-on-eks-gb300-kubeflow).
+Amendment proposed 2026-12-02, pending maintainer approval: the EKS and AKS H100
+kubeflow leaves adopt `nvcre` as well;
+see [Amendment: stock adoption on EKS and AKS H100 kubeflow](#amendment-stock-adoption-on-eks-and-aks-h100-kubeflow).
 
 Reviews upstream
 [`NVIDIA/cluster-readiness-engine`](https://github.com/NVIDIA/cluster-readiness-engine)
@@ -491,10 +494,87 @@ Consequences for consumers of this leaf: a bundle installs the `nvcre` chart
 (CRDs, `ClusterRole`s, `ClusterRoleBinding`s and `LogProfile`s) and a performance
 run uses two nodes' GPUs for the CRE `Certification` as well as the TrainJob.
 
+## Amendment: stock adoption on EKS and AKS H100 kubeflow
+
+This amendment is proposed with the change that adds it and takes effect on
+maintainer approval. It admits `nvcre` to two more stock recipes,
+`h100-eks-ubuntu-training-kubeflow` and `h100-aks-ubuntu-training-kubeflow`
+(`h100`, `ubuntu`, `training`, `kubeflow`; service `eks` and `aks`), and has each
+declare `nccl-cre-all-reduce-bw` with `>= 300` and `cre-training-goodput` with
+`>= 0.4`. No other overlay changes. `h100-gke-cos-training-kubeflow` is not
+admitted: no committed closure covers `gcp`, because CRE derives that image from
+the cluster's TCPXO plugin release, so the closure gate below would not be met.
+
+Each CRE NCCL check stands in for the leaf's inherited TrainJob
+`nccl-all-reduce-bw` on the same terms as the GB300 amendment: the TrainJob
+check stays listed and is skipped as `superseded-by-cre`, and the CRE check
+asserts the transport from the launcher log. `cre-training-goodput` has no
+TrainJob counterpart, so it adds coverage rather than replacing any.
+
+Both leaves drop the `platform-kubeflow` mixin and declare `kubeflow-trainer`
+themselves at `2.2.1`, because NVCRE v0.12.0 supports that Trainer version only
+(#3949) and a mixin may not set `type` and `valuesFile` on a component the
+overlay already declares. This lowers Trainer from the registry's `2.4.0` for
+every consumer of these two leaves, which is the largest consequence of the
+amendment, and is recorded in `versionPinExemptions`. A live run on AKS
+installed Trainer `2.4.0` and both checks passed, so the hold may be stricter
+than the checks require; that was not isolated, and the hold follows what NVCRE's
+own `setup status` reports.
+
+The AKS entries set `spec.nicResourceName: rdma/hca_shared_devices_a`. CRE
+requests `nvidia.com/mlnxnics` by default and does not detect the NIC resource on
+Azure, and the Network Operator's shared RDMA device plugin advertises the
+ND-series InfiniBand NICs under the `rdma/` name, so without it the workers stay
+Pending. Both H100 combinations pin their images by digest from committed
+closures: `workload-images.yaml` (`aws` / `h100`) and
+`workload-images-azure.yaml` (`azure` / `h100`).
+
+Measurements on CRE v0.12.0, 2026-12-02, 2 nodes each, on NodeWright-tuned
+clusters:
+
+| Leaf | Hardware | `nccl-cre-all-reduce-bw` | `cre-training-goodput` |
+|---|---|---|---|
+| `h100-eks-ubuntu-training-kubeflow` | 2× p5.48xlarge, `Libfabric` | 490.00 GB/s | 0.5761 and 0.5807 |
+| `h100-aks-ubuntu-training-kubeflow` | 2× Standard_ND96isr_H100_v5, `IBext_v11` | 461.86 GB/s | 0.6272 |
+
+A later EKS run on a cluster installed from the shipped
+`h100-eks-ubuntu-training-kubeflow` recipe, so Kubeflow Trainer 2.2.1 and CRE
+v0.12.0 came from the bundle rather than a manual install, measured 489.64 GB/s
+and a goodput ratio of 0.6128 (459.3 TFLOPS per GPU). That run disabled
+`dcgmExporter` in the gpu-operator values, because the exporter crash-loops on
+the NodeWright-tuned `7.0.0-1014-aws` kernel and blocks the chart's wait; neither
+check uses it.
+
+The AKS leaf's inherited TrainJob floor of 150 is provisional, taken from an
+untuned 157 GB/s run (#1337); the CRE floor of 300 is the figure the EKS and GKE
+H100 leaves hold and sits below the tuned measurement. Goodput figures are single
+measurements, and startup time counts against the ratio, so `>= 0.4` is a floor
+well below them.
+
+Gate status for this adoption:
+
+| Gate | Status |
+|---|---|
+| Release and supply chain, chart and CRD lifecycle, security | Not re-adjudicated; as in the GB300 amendment |
+| Benchmark execution safety: node cap, run deadline, cleanup | Met by AICR's own limits |
+| Benchmark execution safety: runtime closure inventoried and digest-qualified | Met for `aws` / `h100` and `azure` / `h100` |
+| Benchmark execution safety: bounded fault-isolation bisection | Not asserted: the checks drive `communication/nccl-all-reduce` and `training/nemotron5-8b` only |
+| AICR qualification: real GPU run on the expected transport | Met for both checks on both leaves, run end to end with teardown confirmed |
+
+The rows marked not re-adjudicated or not asserted are accepted risk if the
+maintainers adopt, not passed gates.
+
+Consequences for consumers of these leaves: a bundle installs the `nvcre` chart
+(CRDs, `ClusterRole`s, `ClusterRoleBinding`s and `LogProfile`s), installs
+Kubeflow Trainer `2.2.1` instead of the registry's `2.4.0`, and a performance run
+uses two nodes' GPUs for the CRE `Certification`s as well as the TrainJob.
+
 ## Non-Goals
 
-- Adding `nvcre` to any stock recipe other than the one in
-  [Amendment: stock adoption on EKS GB300 kubeflow](#amendment-stock-adoption-on-eks-gb300-kubeflow).
+- Adding `nvcre` to any stock recipe other than the ones in
+  [Amendment: stock adoption on EKS GB300 kubeflow](#amendment-stock-adoption-on-eks-gb300-kubeflow)
+  and
+  [Amendment: stock adoption on EKS and AKS H100 kubeflow](#amendment-stock-adoption-on-eks-and-aks-h100-kubeflow).
 - Introducing certification results into [ADR-007](007-recipe-evidence.md)
   recipe evidence.
 - Vendoring, patching, or republishing the upstream chart.

@@ -1776,10 +1776,17 @@ than a new code path. The image is pinned by digest and submitted as the
 category's `options.image`; it must match
 `recipes/components/nvcre/workload-images.yaml`, which
 `TestCREQualifiedImagesMatchWorkloadClosure` enforces, so a chart bump that
-re-derives that file also moves the pins. `nccl-cre-all-reduce-bw` is qualified on `eks` x `h100`, `eks` x `gb300` and `gke` x `h100` with
+re-derives that file also moves the pins. `nccl-cre-all-reduce-bw` is qualified on `eks` x `h100`, `eks` x `gb300`, `gke` x `h100` and `aks` x `h100` with
 `communication/nccl-all-reduce`; the `gke` x `h100` entry sets no image, because CRE derives it from the
 cluster's TCPXO plugin release, and `TestCREQualifiedImagesMatchWorkloadClosure` requires it to stay
-unpinned. `cre-training-goodput` is qualified on `eks` x `h100` with `training/nemotron5-8b`. Every
+unpinned. `cre-training-goodput` is qualified on `eks` x `h100`, `eks` x `gb300`, `gke` x `h100` and `aks` x `h100` with
+`training/nemotron5-8b`; the `eks` entries pin `pytorch:25.08-py3` by digest from their closures, and the `gke`
+entry stays unpinned because no committed closure covers `gcp`. The `aks` entries pin
+`pytorch:26.01-py3` (NCCL) and `pytorch:25.08-py3` (goodput) from
+`recipes/components/nvcre/workload-images-azure.yaml`, and set `NicResource` so
+the Certification carries `spec.nicResourceName: rdma/hca_shared_devices_a`;
+CRE does not detect the NIC resource on Azure and would otherwise request
+`nvidia.com/mlnxnics`, which AKS nodes do not advertise. Every
 entry is capped at two nodes. A
 combination with no entry skips. Both create the
 CR on an explicitly named set of nodes, wait with a timeout, and tear it down on

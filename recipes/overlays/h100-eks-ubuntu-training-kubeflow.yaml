@@ -29,19 +29,63 @@ spec:
     intent: training
     platform: kubeflow
 
-  # Ubuntu OS constraints + Kubeflow platform via mixins
+  # Ubuntu OS constraints via mixin. Not platform-kubeflow: holding the Trainer
+  # version means declaring kubeflow-trainer here, and the mixin's own ref for
+  # it sets type and valuesFile, which a mixin may not set on a component the
+  # overlay already declares, so the two cannot be combined.
   mixins:
     - os-ubuntu
-    - platform-kubeflow
 
   # H100 + EKS specific constraints (not covered by mixin)
   constraints:
     - name: K8s.server.version
       value: ">= 1.32.4"
 
-  componentRefs: []
+  componentRefs:
+    # recipes/mixins/platform-kubeflow.yaml's ref, held at 2.2.1 because NVCRE
+    # v0.12.0 supports no other Trainer version. Return to the mixin once NVCRE
+    # supports the registry pin (#3949). TestNVCRETrainerRefMatchesMixin
+    # keeps this copy in step with the mixin's.
+    - name: kubeflow-trainer
+      type: Helm
+      version: 2.2.1
+      valuesFile: components/kubeflow-trainer/values.yaml
+      manifestFiles:
+        - components/kubeflow-trainer/manifests/torch-distributed-cluster-training-runtime.yaml
+      dependencyRefs:
+        - cert-manager
+        - prometheus-operator-crds
+        - gpu-operator
+
+    # Drives the performance checks below.
+    - name: nvcre
+      type: Helm
+      valuesFile: components/nvcre/values.yaml
+      dependencyRefs:
+        - kubeflow-trainer
 
   validation:
+    performance:
+      # nccl-cre-all-reduce-bw replaces the inherited TrainJob
+      # nccl-all-reduce-bw check. An overlay cannot drop an inherited check (a
+      # non-empty checks list is unioned with the parent's), so that check
+      # stays listed and the validator skips it as superseded-by-cre while this
+      # check is declared and qualified for the combination. Measured 490.00
+      # GB/s on CRE v0.12.0 (2x p5.48xlarge, NodeWright-tuned). The floor equals
+      # the inherited one and passes at 90% of it like the TrainJob check, so
+      # the same figure means the same under either.
+      #
+      # cre-training-goodput measured 0.5761 and 0.5807 on the same cluster,
+      # and 0.5723 on v0.8.2. Startup time counts against the ratio, so the
+      # floor sits well below those single measurements.
+      checks:
+        - nccl-cre-all-reduce-bw
+        - cre-training-goodput
+      constraints:
+        - name: nccl-cre-all-reduce-bw
+          value: ">= 300"
+        - name: cre-training-goodput
+          value: ">= 0.4"
     conformance:
       checks:
         - robust-controller

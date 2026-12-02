@@ -3206,9 +3206,9 @@ h100-aks-ubuntu-training-kubeflow:
   011-kai-scheduler/values.yaml: 228a01377933bb03d4b9fe4e495016e4e4c15a8f8a441e7d61de89bb910ca0f3
   012-kubeflow-trainer/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   012-kubeflow-trainer/install.sh: 7c4025432526b5d721c02616275fbfd8125b3a97ccc0998f35d60932891aae67
-  012-kubeflow-trainer/upstream.env: 9f60f41b0557c21414c6399399eb220f40a1364da8cf4c0f7f7b9a15f1207e6d
+  012-kubeflow-trainer/upstream.env: c5ec949e9f4ddb9965f2c0f6735bfc67b23043db374c2c456de372f8febca92a
   012-kubeflow-trainer/values.yaml: a6691e2d4436ac71d5e0b454e0a0e190e1978b310e8c53153c9cb31ac8d6bb14
-  013-kubeflow-trainer-post/Chart.yaml: 7ec4f029945a90ea458e611c985b3233212b4d0426c23184ebb62eec35c6d096
+  013-kubeflow-trainer-post/Chart.yaml: 9283b9b30f64031c76a89ef82db83f6f92207dffd50d813675ab78bfbfa6bb09
   013-kubeflow-trainer-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   013-kubeflow-trainer-post/install.sh: a59e7faa920328b311d4d44322e45e6a3c9f2d8e316946aaf74061384f250dcb
   013-kubeflow-trainer-post/templates/torch-distributed-cluster-training-runtime.yaml: 43469066cda97ab45e7391317079de3d546ecc575c7a037b2f44d5deda146af5
@@ -3218,25 +3218,30 @@ h100-aks-ubuntu-training-kubeflow:
   014-nktp/install.sh: 2c38177e4d3c6307da8ee646a2cbfc4ab453a15e2066b251a1e712259d298b09
   014-nktp/upstream.env: 94169fe94a82d7b5544e2cb69c55ee3e1d009d7704307622fcfd074e002bcc2b
   014-nktp/values.yaml: e4c2bd99dce19c7892758c5a0bd2339f1f33fa84c8593e18e0142edf859f57a4
-  015-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  015-nvidia-dra-driver-gpu/install.sh: de3850a471fce9565ff715d9dee990b48ec22c474a7065e499234c090d0cb167
-  015-nvidia-dra-driver-gpu/upstream.env: fc1019a4630e9d067748cfa7cc1ac5fbb62e7374485dbdd87a69c2db3dd0dc5e
-  015-nvidia-dra-driver-gpu/values.yaml: 92b3f57d477ddeac8a5d0290b133a5fb8b44929eacd1686a21cdc6a325d41bb4
-  016-nvsentinel/apply-crds.sh: d78ef055738ddea3a85ff07e8e55e96866a3a0396beff37414a3439f52c5fe33
-  016-nvsentinel/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  016-nvsentinel/install.sh: 88363f6321e491211026e8aca9a99a75ed1893e7f6e576b9912697269cf15f95
-  016-nvsentinel/upstream.env: 079db624d9c126203ae99d20234a64b0040992f6fb6e3da4d5822a7aeeac3d8e
-  016-nvsentinel/values.yaml: 34248024f58f44a25b7f15bd45003e9d8d07b32d8a8cb23a0be147686f6673d7
-  017-prometheus-adapter/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  017-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
-  017-prometheus-adapter/upstream.env: 9ab918b32522baca13cd37bad7f420a206a19bb763b81041e174fffffe3da724
-  017-prometheus-adapter/values.yaml: 0bd5bfcf4947a30ea12ccfcee961eae880524a1fcc02778ca04861b021408a02
-  README.md: 185bdacd2e71ca78efce3d58160ca08239a6f3ae390ac3bf81778105afad24db
-  UPGRADING.md: c2188bcb8d42dd4576b5ef1aaa157a1df543443805b288feab359b3be77cde78
-  bundle-info.yaml: b243bbb4e3cd229a747ffec1bf358f26d53dca6f4279fd4f6c9a1d7f2ca8fd7d
-  checksums.txt: 6d43e9c68eb405cd175f4319376b6704b9a4d8b9e0891211f5ac457599946287
-  deploy.sh: 8d779afe107d794903106237adfb375711f0f38c3e26c2276f4bcd19d7157b42
-  recipe.yaml: 51f83bb5e58de82fabda770898b5437e8982be10367edc44c3eb816b1493b761
+  015-nvcre/apply-crds.sh: 4f8ccc8fc9987885bf48366bc3c20ceb2f17c14e19f5ebc153172252722ac302
+  015-nvcre/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  015-nvcre/install.sh: ddc06a43cecddb0289d472e0208f2383c93f84a756a2e815c411909890e86fba
+  015-nvcre/upstream.env: 1516d9d9b44093d7761cd5f0001b0436ac435f5398ab0c2ef880b74be3be6440
+  015-nvcre/values.yaml: 213c38a661cf5606f0e061303a022580ef57046d254abdf2ebe6b620efc8c451
+  016-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  016-nvidia-dra-driver-gpu/install.sh: de3850a471fce9565ff715d9dee990b48ec22c474a7065e499234c090d0cb167
+  016-nvidia-dra-driver-gpu/upstream.env: fc1019a4630e9d067748cfa7cc1ac5fbb62e7374485dbdd87a69c2db3dd0dc5e
+  016-nvidia-dra-driver-gpu/values.yaml: 92b3f57d477ddeac8a5d0290b133a5fb8b44929eacd1686a21cdc6a325d41bb4
+  017-nvsentinel/apply-crds.sh: d78ef055738ddea3a85ff07e8e55e96866a3a0396beff37414a3439f52c5fe33
+  017-nvsentinel/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  017-nvsentinel/install.sh: 88363f6321e491211026e8aca9a99a75ed1893e7f6e576b9912697269cf15f95
+  017-nvsentinel/upstream.env: 079db624d9c126203ae99d20234a64b0040992f6fb6e3da4d5822a7aeeac3d8e
+  017-nvsentinel/values.yaml: 34248024f58f44a25b7f15bd45003e9d8d07b32d8a8cb23a0be147686f6673d7
+  018-prometheus-adapter/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  018-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
+  018-prometheus-adapter/upstream.env: 9ab918b32522baca13cd37bad7f420a206a19bb763b81041e174fffffe3da724
+  018-prometheus-adapter/values.yaml: 0bd5bfcf4947a30ea12ccfcee961eae880524a1fcc02778ca04861b021408a02
+  README.md: 678452245cffd91f178b08d5589797f7e7c26af17d79c8829971c159fd0e2492
+  UPGRADING.md: cda419300c8ff6244055d11d36c357949fba5f594f2da511a1d61c479a3fed95
+  bundle-info.yaml: dad40fce64949802833f96c694f3a966ccb1b2d270ae3e70ffeb6923934ddc57
+  checksums.txt: 879c5b33990051ecdbcf06c8fc2422083e6844b5f6db53cad9804b777a9de515
+  deploy.sh: d960b1843c23ac8475ed4062327f36d7e9ae62f2533e93e2d337ae16e58868a4
+  recipe.yaml: c7c3029d1c0a6e0e4d148addbc451f963a3ea9d7e93662c0ec27e443b7c73956
 h100-aks-ubuntu-training-slurm:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
@@ -3921,9 +3926,9 @@ h100-eks-ubuntu-training-kubeflow:
   011-kai-scheduler/values.yaml: 228a01377933bb03d4b9fe4e495016e4e4c15a8f8a441e7d61de89bb910ca0f3
   012-kubeflow-trainer/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   012-kubeflow-trainer/install.sh: 7c4025432526b5d721c02616275fbfd8125b3a97ccc0998f35d60932891aae67
-  012-kubeflow-trainer/upstream.env: 9f60f41b0557c21414c6399399eb220f40a1364da8cf4c0f7f7b9a15f1207e6d
+  012-kubeflow-trainer/upstream.env: c5ec949e9f4ddb9965f2c0f6735bfc67b23043db374c2c456de372f8febca92a
   012-kubeflow-trainer/values.yaml: a6691e2d4436ac71d5e0b454e0a0e190e1978b310e8c53153c9cb31ac8d6bb14
-  013-kubeflow-trainer-post/Chart.yaml: 7ec4f029945a90ea458e611c985b3233212b4d0426c23184ebb62eec35c6d096
+  013-kubeflow-trainer-post/Chart.yaml: 9283b9b30f64031c76a89ef82db83f6f92207dffd50d813675ab78bfbfa6bb09
   013-kubeflow-trainer-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   013-kubeflow-trainer-post/install.sh: a59e7faa920328b311d4d44322e45e6a3c9f2d8e316946aaf74061384f250dcb
   013-kubeflow-trainer-post/templates/torch-distributed-cluster-training-runtime.yaml: 43469066cda97ab45e7391317079de3d546ecc575c7a037b2f44d5deda146af5
@@ -3933,25 +3938,30 @@ h100-eks-ubuntu-training-kubeflow:
   014-nktp/install.sh: 2c38177e4d3c6307da8ee646a2cbfc4ab453a15e2066b251a1e712259d298b09
   014-nktp/upstream.env: 94169fe94a82d7b5544e2cb69c55ee3e1d009d7704307622fcfd074e002bcc2b
   014-nktp/values.yaml: 1e07de644620a6405256863f12d6608f3f47c2688e46598990cabb32e91152d1
-  015-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  015-nvidia-dra-driver-gpu/install.sh: de3850a471fce9565ff715d9dee990b48ec22c474a7065e499234c090d0cb167
-  015-nvidia-dra-driver-gpu/upstream.env: fc1019a4630e9d067748cfa7cc1ac5fbb62e7374485dbdd87a69c2db3dd0dc5e
-  015-nvidia-dra-driver-gpu/values.yaml: 7bf8985108e1da33b92ff8b0f697a28c1e4e1d40f1d29745036e0074c3ddfed0
-  016-nvsentinel/apply-crds.sh: d78ef055738ddea3a85ff07e8e55e96866a3a0396beff37414a3439f52c5fe33
-  016-nvsentinel/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  016-nvsentinel/install.sh: 88363f6321e491211026e8aca9a99a75ed1893e7f6e576b9912697269cf15f95
-  016-nvsentinel/upstream.env: 079db624d9c126203ae99d20234a64b0040992f6fb6e3da4d5822a7aeeac3d8e
-  016-nvsentinel/values.yaml: b597218adaa6789a1458cc1dd1df95d0959db62bd80076cf31d8284c9e73f282
-  017-prometheus-adapter/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  017-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
-  017-prometheus-adapter/upstream.env: 9ab918b32522baca13cd37bad7f420a206a19bb763b81041e174fffffe3da724
-  017-prometheus-adapter/values.yaml: 0bd5bfcf4947a30ea12ccfcee961eae880524a1fcc02778ca04861b021408a02
-  README.md: 0ca63a11c285d884f038f26cba7a501ca1a2ed99f893870c7869611bafdd1573
-  UPGRADING.md: 4c66d80bfe237ba0d4930d4a7c8d43f6d8f27d12d355d99c523140126e9e5ade
-  bundle-info.yaml: 6548bb44b695dbea11d7912ad02d0f79801ab538ee046069eb98a5846dcb0a2f
-  checksums.txt: 4ccff60f382ac4269657a051b86ec5c4da3c1ca22f59639c5afddad2f67229f0
-  deploy.sh: 9f6fea7fc8568ab8837436b7ec9feebf259c0d92f8ae0d66a89d6d7d6c38aca9
-  recipe.yaml: 6a3ae8159a45d5ad9c11e6cbc8784a8a6224f8ab61be599c7baa58fab5d80210
+  015-nvcre/apply-crds.sh: 4f8ccc8fc9987885bf48366bc3c20ceb2f17c14e19f5ebc153172252722ac302
+  015-nvcre/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  015-nvcre/install.sh: ddc06a43cecddb0289d472e0208f2383c93f84a756a2e815c411909890e86fba
+  015-nvcre/upstream.env: 1516d9d9b44093d7761cd5f0001b0436ac435f5398ab0c2ef880b74be3be6440
+  015-nvcre/values.yaml: 213c38a661cf5606f0e061303a022580ef57046d254abdf2ebe6b620efc8c451
+  016-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  016-nvidia-dra-driver-gpu/install.sh: de3850a471fce9565ff715d9dee990b48ec22c474a7065e499234c090d0cb167
+  016-nvidia-dra-driver-gpu/upstream.env: fc1019a4630e9d067748cfa7cc1ac5fbb62e7374485dbdd87a69c2db3dd0dc5e
+  016-nvidia-dra-driver-gpu/values.yaml: 7bf8985108e1da33b92ff8b0f697a28c1e4e1d40f1d29745036e0074c3ddfed0
+  017-nvsentinel/apply-crds.sh: d78ef055738ddea3a85ff07e8e55e96866a3a0396beff37414a3439f52c5fe33
+  017-nvsentinel/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  017-nvsentinel/install.sh: 88363f6321e491211026e8aca9a99a75ed1893e7f6e576b9912697269cf15f95
+  017-nvsentinel/upstream.env: 079db624d9c126203ae99d20234a64b0040992f6fb6e3da4d5822a7aeeac3d8e
+  017-nvsentinel/values.yaml: b597218adaa6789a1458cc1dd1df95d0959db62bd80076cf31d8284c9e73f282
+  018-prometheus-adapter/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  018-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
+  018-prometheus-adapter/upstream.env: 9ab918b32522baca13cd37bad7f420a206a19bb763b81041e174fffffe3da724
+  018-prometheus-adapter/values.yaml: 0bd5bfcf4947a30ea12ccfcee961eae880524a1fcc02778ca04861b021408a02
+  README.md: a81484eb9b6807d537807cf0f0f3f7e50912c0335b695070e5e0c2ca8788a061
+  UPGRADING.md: 096ecb44730196979f14bf7b2c715c4bc94e9f68585d21794ca1352e0b684f42
+  bundle-info.yaml: a0f0e5076daa07a1203487e9b23b037b8867e19f02a95a2d96ecf7c316e61b7f
+  checksums.txt: 30ccfaf4c857bbfea3703fbb5fdbb4ae3f2115084cfa607bbc41138e642ebaf3
+  deploy.sh: e708c427f523dc36fdd8464953e38228cf243897e9e7bdef3a2ed50d837bc902
+  recipe.yaml: 60ed08b003ba70b25dd2d927b1a68e5b46987fccd0d7deb431340797017a1199
 h100-eks-ubuntu-training-kubeflow+dra-eviction-node-label:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
@@ -4005,9 +4015,9 @@ h100-eks-ubuntu-training-kubeflow+dra-eviction-node-label:
   012-kai-scheduler/values.yaml: 228a01377933bb03d4b9fe4e495016e4e4c15a8f8a441e7d61de89bb910ca0f3
   013-kubeflow-trainer/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   013-kubeflow-trainer/install.sh: 7c4025432526b5d721c02616275fbfd8125b3a97ccc0998f35d60932891aae67
-  013-kubeflow-trainer/upstream.env: 9f60f41b0557c21414c6399399eb220f40a1364da8cf4c0f7f7b9a15f1207e6d
+  013-kubeflow-trainer/upstream.env: c5ec949e9f4ddb9965f2c0f6735bfc67b23043db374c2c456de372f8febca92a
   013-kubeflow-trainer/values.yaml: a6691e2d4436ac71d5e0b454e0a0e190e1978b310e8c53153c9cb31ac8d6bb14
-  014-kubeflow-trainer-post/Chart.yaml: 7ec4f029945a90ea458e611c985b3233212b4d0426c23184ebb62eec35c6d096
+  014-kubeflow-trainer-post/Chart.yaml: 9283b9b30f64031c76a89ef82db83f6f92207dffd50d813675ab78bfbfa6bb09
   014-kubeflow-trainer-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   014-kubeflow-trainer-post/install.sh: a59e7faa920328b311d4d44322e45e6a3c9f2d8e316946aaf74061384f250dcb
   014-kubeflow-trainer-post/templates/torch-distributed-cluster-training-runtime.yaml: 43469066cda97ab45e7391317079de3d546ecc575c7a037b2f44d5deda146af5
@@ -4017,25 +4027,30 @@ h100-eks-ubuntu-training-kubeflow+dra-eviction-node-label:
   015-nktp/install.sh: 2c38177e4d3c6307da8ee646a2cbfc4ab453a15e2066b251a1e712259d298b09
   015-nktp/upstream.env: 94169fe94a82d7b5544e2cb69c55ee3e1d009d7704307622fcfd074e002bcc2b
   015-nktp/values.yaml: 1e07de644620a6405256863f12d6608f3f47c2688e46598990cabb32e91152d1
-  016-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  016-nvidia-dra-driver-gpu/install.sh: de3850a471fce9565ff715d9dee990b48ec22c474a7065e499234c090d0cb167
-  016-nvidia-dra-driver-gpu/upstream.env: fc1019a4630e9d067748cfa7cc1ac5fbb62e7374485dbdd87a69c2db3dd0dc5e
-  016-nvidia-dra-driver-gpu/values.yaml: e6c72edbc862e4a2f9b19873c59208e5c91f37428ed5483646a0555bb1d3b2b5
-  017-nvsentinel/apply-crds.sh: d78ef055738ddea3a85ff07e8e55e96866a3a0396beff37414a3439f52c5fe33
-  017-nvsentinel/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  017-nvsentinel/install.sh: 88363f6321e491211026e8aca9a99a75ed1893e7f6e576b9912697269cf15f95
-  017-nvsentinel/upstream.env: 079db624d9c126203ae99d20234a64b0040992f6fb6e3da4d5822a7aeeac3d8e
-  017-nvsentinel/values.yaml: b597218adaa6789a1458cc1dd1df95d0959db62bd80076cf31d8284c9e73f282
-  018-prometheus-adapter/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  018-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
-  018-prometheus-adapter/upstream.env: 9ab918b32522baca13cd37bad7f420a206a19bb763b81041e174fffffe3da724
-  018-prometheus-adapter/values.yaml: 0bd5bfcf4947a30ea12ccfcee961eae880524a1fcc02778ca04861b021408a02
-  README.md: 574f602392625a5bcb4acaf3f02f7b474a6d39c1b6ed5e73de841f2e0beb2445
-  UPGRADING.md: 4c66d80bfe237ba0d4930d4a7c8d43f6d8f27d12d355d99c523140126e9e5ade
-  bundle-info.yaml: 73a86c6e110d26f6c76c7a475bf8816275881387c0aafcdf39daaed3fe0f7139
-  checksums.txt: 0c904efc86e9f78625bb6abce582aee19385bc41f9e15b0009922da9c1c283b4
-  deploy.sh: 7f14d795578c79e1faf4bfcfd77e11c0acb74f0fac891d6101c614c49371dc89
-  recipe.yaml: bf98382432bbce0f94e06b26773af0a243e481caf325b68a3baed5f8da33b98d
+  016-nvcre/apply-crds.sh: 4f8ccc8fc9987885bf48366bc3c20ceb2f17c14e19f5ebc153172252722ac302
+  016-nvcre/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  016-nvcre/install.sh: ddc06a43cecddb0289d472e0208f2383c93f84a756a2e815c411909890e86fba
+  016-nvcre/upstream.env: 1516d9d9b44093d7761cd5f0001b0436ac435f5398ab0c2ef880b74be3be6440
+  016-nvcre/values.yaml: 213c38a661cf5606f0e061303a022580ef57046d254abdf2ebe6b620efc8c451
+  017-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  017-nvidia-dra-driver-gpu/install.sh: de3850a471fce9565ff715d9dee990b48ec22c474a7065e499234c090d0cb167
+  017-nvidia-dra-driver-gpu/upstream.env: fc1019a4630e9d067748cfa7cc1ac5fbb62e7374485dbdd87a69c2db3dd0dc5e
+  017-nvidia-dra-driver-gpu/values.yaml: e6c72edbc862e4a2f9b19873c59208e5c91f37428ed5483646a0555bb1d3b2b5
+  018-nvsentinel/apply-crds.sh: d78ef055738ddea3a85ff07e8e55e96866a3a0396beff37414a3439f52c5fe33
+  018-nvsentinel/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  018-nvsentinel/install.sh: 88363f6321e491211026e8aca9a99a75ed1893e7f6e576b9912697269cf15f95
+  018-nvsentinel/upstream.env: 079db624d9c126203ae99d20234a64b0040992f6fb6e3da4d5822a7aeeac3d8e
+  018-nvsentinel/values.yaml: b597218adaa6789a1458cc1dd1df95d0959db62bd80076cf31d8284c9e73f282
+  019-prometheus-adapter/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  019-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
+  019-prometheus-adapter/upstream.env: 9ab918b32522baca13cd37bad7f420a206a19bb763b81041e174fffffe3da724
+  019-prometheus-adapter/values.yaml: 0bd5bfcf4947a30ea12ccfcee961eae880524a1fcc02778ca04861b021408a02
+  README.md: 8a73d342c9de587dbf78f019d24d65f7bfe3129a3c24663db0dc5564a433b582
+  UPGRADING.md: 096ecb44730196979f14bf7b2c715c4bc94e9f68585d21794ca1352e0b684f42
+  bundle-info.yaml: 23ba8f25f9f0c3c44e8f30ba7485b795847b64c25d4ba904fd5b912cfd06430c
+  checksums.txt: 7ea3e5273f1673b516aecab18b81a3c77366675b255f6334159de19176f6f5ad
+  deploy.sh: 611717b6d28fd734d7e5132488024075d208db68a16fdc2fefa2853c7ff1d000
+  recipe.yaml: 50dac2f02c2a7d7c4abeb0cbb69be839c36ce7c4d59c577c4ff69803f186aecc
 h100-eks-ubuntu-training-kubeflow+nktp:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
@@ -4084,9 +4099,9 @@ h100-eks-ubuntu-training-kubeflow+nktp:
   011-kai-scheduler/values.yaml: 228a01377933bb03d4b9fe4e495016e4e4c15a8f8a441e7d61de89bb910ca0f3
   012-kubeflow-trainer/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   012-kubeflow-trainer/install.sh: 7c4025432526b5d721c02616275fbfd8125b3a97ccc0998f35d60932891aae67
-  012-kubeflow-trainer/upstream.env: 9f60f41b0557c21414c6399399eb220f40a1364da8cf4c0f7f7b9a15f1207e6d
+  012-kubeflow-trainer/upstream.env: c5ec949e9f4ddb9965f2c0f6735bfc67b23043db374c2c456de372f8febca92a
   012-kubeflow-trainer/values.yaml: a6691e2d4436ac71d5e0b454e0a0e190e1978b310e8c53153c9cb31ac8d6bb14
-  013-kubeflow-trainer-post/Chart.yaml: 7ec4f029945a90ea458e611c985b3233212b4d0426c23184ebb62eec35c6d096
+  013-kubeflow-trainer-post/Chart.yaml: 9283b9b30f64031c76a89ef82db83f6f92207dffd50d813675ab78bfbfa6bb09
   013-kubeflow-trainer-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   013-kubeflow-trainer-post/install.sh: a59e7faa920328b311d4d44322e45e6a3c9f2d8e316946aaf74061384f250dcb
   013-kubeflow-trainer-post/templates/torch-distributed-cluster-training-runtime.yaml: 43469066cda97ab45e7391317079de3d546ecc575c7a037b2f44d5deda146af5
@@ -4096,27 +4111,32 @@ h100-eks-ubuntu-training-kubeflow+nktp:
   014-nktp/install.sh: 2c38177e4d3c6307da8ee646a2cbfc4ab453a15e2066b251a1e712259d298b09
   014-nktp/upstream.env: 94169fe94a82d7b5544e2cb69c55ee3e1d009d7704307622fcfd074e002bcc2b
   014-nktp/values.yaml: 1e07de644620a6405256863f12d6608f3f47c2688e46598990cabb32e91152d1
-  015-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  015-nvidia-dra-driver-gpu/install.sh: de3850a471fce9565ff715d9dee990b48ec22c474a7065e499234c090d0cb167
-  015-nvidia-dra-driver-gpu/upstream.env: fc1019a4630e9d067748cfa7cc1ac5fbb62e7374485dbdd87a69c2db3dd0dc5e
-  015-nvidia-dra-driver-gpu/values.yaml: 7bf8985108e1da33b92ff8b0f697a28c1e4e1d40f1d29745036e0074c3ddfed0
-  016-nvsentinel/apply-crds.sh: d78ef055738ddea3a85ff07e8e55e96866a3a0396beff37414a3439f52c5fe33
-  016-nvsentinel/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  016-nvsentinel/install.sh: 88363f6321e491211026e8aca9a99a75ed1893e7f6e576b9912697269cf15f95
-  016-nvsentinel/upstream.env: 079db624d9c126203ae99d20234a64b0040992f6fb6e3da4d5822a7aeeac3d8e
-  016-nvsentinel/values.yaml: b597218adaa6789a1458cc1dd1df95d0959db62bd80076cf31d8284c9e73f282
-  017-prometheus-adapter/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  017-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
-  017-prometheus-adapter/upstream.env: 9ab918b32522baca13cd37bad7f420a206a19bb763b81041e174fffffe3da724
-  017-prometheus-adapter/values.yaml: 0bd5bfcf4947a30ea12ccfcee961eae880524a1fcc02778ca04861b021408a02
-  README.md: 0ca63a11c285d884f038f26cba7a501ca1a2ed99f893870c7869611bafdd1573
-  UPGRADING.md: 4c66d80bfe237ba0d4930d4a7c8d43f6d8f27d12d355d99c523140126e9e5ade
-  bundle-info.yaml: f708e4ba4ed4d4fcb5051ceaca6cb84d7556a7e44034ec633a95e3345e49afbf
-  checksums.txt: a677162a86966ee9c1fdd77242d9c9ba496853b02e1135a6e038b967e773997f
+  015-nvcre/apply-crds.sh: 4f8ccc8fc9987885bf48366bc3c20ceb2f17c14e19f5ebc153172252722ac302
+  015-nvcre/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  015-nvcre/install.sh: ddc06a43cecddb0289d472e0208f2383c93f84a756a2e815c411909890e86fba
+  015-nvcre/upstream.env: 1516d9d9b44093d7761cd5f0001b0436ac435f5398ab0c2ef880b74be3be6440
+  015-nvcre/values.yaml: 213c38a661cf5606f0e061303a022580ef57046d254abdf2ebe6b620efc8c451
+  016-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  016-nvidia-dra-driver-gpu/install.sh: de3850a471fce9565ff715d9dee990b48ec22c474a7065e499234c090d0cb167
+  016-nvidia-dra-driver-gpu/upstream.env: fc1019a4630e9d067748cfa7cc1ac5fbb62e7374485dbdd87a69c2db3dd0dc5e
+  016-nvidia-dra-driver-gpu/values.yaml: 7bf8985108e1da33b92ff8b0f697a28c1e4e1d40f1d29745036e0074c3ddfed0
+  017-nvsentinel/apply-crds.sh: d78ef055738ddea3a85ff07e8e55e96866a3a0396beff37414a3439f52c5fe33
+  017-nvsentinel/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  017-nvsentinel/install.sh: 88363f6321e491211026e8aca9a99a75ed1893e7f6e576b9912697269cf15f95
+  017-nvsentinel/upstream.env: 079db624d9c126203ae99d20234a64b0040992f6fb6e3da4d5822a7aeeac3d8e
+  017-nvsentinel/values.yaml: b597218adaa6789a1458cc1dd1df95d0959db62bd80076cf31d8284c9e73f282
+  018-prometheus-adapter/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
+  018-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
+  018-prometheus-adapter/upstream.env: 9ab918b32522baca13cd37bad7f420a206a19bb763b81041e174fffffe3da724
+  018-prometheus-adapter/values.yaml: 0bd5bfcf4947a30ea12ccfcee961eae880524a1fcc02778ca04861b021408a02
+  README.md: a81484eb9b6807d537807cf0f0f3f7e50912c0335b695070e5e0c2ca8788a061
+  UPGRADING.md: 096ecb44730196979f14bf7b2c715c4bc94e9f68585d21794ca1352e0b684f42
+  bundle-info.yaml: c7c87b81b17dea9c603029727d37d7161f179730ca56fb86062598619910bd29
+  checksums.txt: bfbd9f198b1f3dbdf6ec36183fa869702e68b49f0ff6f5f3b2163403a48a0fb0
   data/overlays/stock-render-opt-in.yaml: 28518490ca46ac3ecf1b7cb220cfc55c3c4d3e3f595446b6aab9894f15f80557
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
-  deploy.sh: 9f6fea7fc8568ab8837436b7ec9feebf259c0d92f8ae0d66a89d6d7d6c38aca9
-  recipe.yaml: bda083f5107d7d7acee6fea776bc08bd90a0c000a1a3cb2c4b33a402aa6d8371
+  deploy.sh: e708c427f523dc36fdd8464953e38228cf243897e9e7bdef3a2ed50d837bc902
+  recipe.yaml: 1bea798a95183fcab5e386bde270cb18ebb20df2b01101ee0458429b6fb1fcbd
 h100-eks-ubuntu-training-kubeflow+user-overlay-components:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
@@ -4170,9 +4190,9 @@ h100-eks-ubuntu-training-kubeflow+user-overlay-components:
   012-kai-scheduler/values.yaml: 228a01377933bb03d4b9fe4e495016e4e4c15a8f8a441e7d61de89bb910ca0f3
   013-kubeflow-trainer/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   013-kubeflow-trainer/install.sh: 7c4025432526b5d721c02616275fbfd8125b3a97ccc0998f35d60932891aae67
-  013-kubeflow-trainer/upstream.env: 9f60f41b0557c21414c6399399eb220f40a1364da8cf4c0f7f7b9a15f1207e6d
+  013-kubeflow-trainer/upstream.env: c5ec949e9f4ddb9965f2c0f6735bfc67b23043db374c2c456de372f8febca92a
   013-kubeflow-trainer/values.yaml: a6691e2d4436ac71d5e0b454e0a0e190e1978b310e8c53153c9cb31ac8d6bb14
-  014-kubeflow-trainer-post/Chart.yaml: 7ec4f029945a90ea458e611c985b3233212b4d0426c23184ebb62eec35c6d096
+  014-kubeflow-trainer-post/Chart.yaml: 9283b9b30f64031c76a89ef82db83f6f92207dffd50d813675ab78bfbfa6bb09
   014-kubeflow-trainer-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   014-kubeflow-trainer-post/install.sh: a59e7faa920328b311d4d44322e45e6a3c9f2d8e316946aaf74061384f250dcb
   014-kubeflow-trainer-post/templates/torch-distributed-cluster-training-runtime.yaml: 43469066cda97ab45e7391317079de3d546ecc575c7a037b2f44d5deda146af5
@@ -4204,14 +4224,14 @@ h100-eks-ubuntu-training-kubeflow+user-overlay-components:
   020-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   020-prometheus-adapter/upstream.env: 9ab918b32522baca13cd37bad7f420a206a19bb763b81041e174fffffe3da724
   020-prometheus-adapter/values.yaml: 0bd5bfcf4947a30ea12ccfcee961eae880524a1fcc02778ca04861b021408a02
-  README.md: 96e50ed0f221b4f1c97005e00d877ee3b8aa3b2777413c5432a3caf89e245ca0
-  UPGRADING.md: a71eab506897fce6ae33eae78ea7b1ee6c95dc557961b006e15e51c003df8745
-  bundle-info.yaml: 63ccdec413d0ef6d78cc1c13060dfe558d03d288a158b3ccc995117017635683
-  checksums.txt: 9367c102e37fda8c84d0c2edb3f775d70e4b64bc58a799fd186084075d5f0fa8
+  README.md: 8ce5e732b5648d96412996775fc0e177dfac365951ab7bd21edfcefabfea5ae2
+  UPGRADING.md: 096ecb44730196979f14bf7b2c715c4bc94e9f68585d21794ca1352e0b684f42
+  bundle-info.yaml: 17ac9daf2d67e0af1301855c345cb7e0515b62cd0f1a336a83e9377dda5338e5
+  checksums.txt: d1403038baba84e7455b4208d82b2c356a0b6ee6bbb7763bb2d05dff50ee4b1b
   data/overlays/stock-render-opt-in.yaml: 100a230e36a3fe11b9678bb4ad0dcd59fe8ae0a51534814dace25056bb9a2ba3
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
   deploy.sh: f512b054d9378db2e1fb4149b0f2db0961e6658c963da7154c17ecc916d57ab7
-  recipe.yaml: 1730ebcb0fdd49ba25dc2f264661528c225c9c1a254b44473d07e3260de294ac
+  recipe.yaml: e592d460c2029df0a87e8b5356cbfe9d8f566b108d0fef1f75b771c19293309e
 h100-eks-ubuntu-training-kueue:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
