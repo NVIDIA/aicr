@@ -11,7 +11,7 @@ CLI, API server and bundles work as they always have without it
 hardware profile is qualified yet. The configuration it deploys is not a preview. The
 operator renders nothing itself: every bundle it rolls out is the one the
 pinned AICR release renders, with zero diff, from the same validated and
-optimized recipes as the AICR CLI. The operator supports AICR `>=1.0.0, <2.0.0`,
+optimized recipes as the AICR CLI. The operator supports AICR `>=1.3.0, <2.0.0`,
 Kubernetes 1.34 or later, Argo CD as the deployment engine, and one homogeneous
 accelerator and OS profile per cluster. A GB200 profile, a Flux adapter and
 greenfield bootstrap follow later ([support policy](support.md)).

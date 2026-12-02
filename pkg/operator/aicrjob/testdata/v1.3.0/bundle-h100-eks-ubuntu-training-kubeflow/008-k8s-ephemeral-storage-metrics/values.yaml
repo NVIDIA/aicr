@@ -11,8 +11,13 @@ metrics:
   ephemeral_storage_node_capacity: true
   ephemeral_storage_node_percentage: true
   ephemeral_storage_pod_usage: true
+nodeSelector:
+  pool: system
 prometheus:
   enable: true
   release: kube-prometheus-stack
 tolerations:
-  - operator: Exists
+  - effect: NoSchedule
+    key: dedicated
+    operator: Equal
+    value: system

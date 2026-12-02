@@ -40,8 +40,9 @@ import (
 	"aicr.run/pkg/operator/manager"
 )
 
-// The chart renders exactly the AICR versions the operator supports, and
-// its range is the one .settings.yaml pins.
+// The chart renders exactly the AICR versions the operator supports. Its
+// range, the operator's, and its source default version are the ones
+// .settings.yaml pins.
 func TestAICRVersionRange(t *testing.T) {
 	ctx := ctxFor(t)
 	raw, err := os.ReadFile(filepath.Join(chartDir, "templates", "_helpers.tpl"))
@@ -51,7 +52,8 @@ func TestAICRVersionRange(t *testing.T) {
 	chartRange := regexp.MustCompile(`define "aicr-operator.aicrRange" -}}([^{]+){{`).FindSubmatch(raw)
 	settings := struct {
 		Operator struct {
-			Range string `yaml:"aicr_version_range"`
+			Range   string `yaml:"aicr_version_range"`
+			Version string `yaml:"aicr_version"`
 		} `yaml:"operator"`
 	}{}
 	if raw, err = os.ReadFile(filepath.Join("..", "..", "..", ".settings.yaml")); err == nil {
@@ -63,9 +65,15 @@ func TestAICRVersionRange(t *testing.T) {
 	if chartRange == nil || string(chartRange[1]) != settings.Operator.Range {
 		t.Errorf("chart range %q, .settings.yaml operator.aicr_version_range %q", chartRange, settings.Operator.Range)
 	}
+	if aicrjob.SupportedRange != settings.Operator.Range {
+		t.Errorf("aicrjob.SupportedRange %q, .settings.yaml operator.aicr_version_range %q", aicrjob.SupportedRange, settings.Operator.Range)
+	}
+	if aicr, _ := readValues(t, filepath.Join(chartDir, "values.yaml"))["aicr"].(map[string]any); aicr["version"] != settings.Operator.Version {
+		t.Errorf("chart default aicr.version %v, .settings.yaml operator.aicr_version %q", aicr["version"], settings.Operator.Version)
+	}
 
-	versions := []string{"v0.9.9", "v1.0.0", "v1.0.1", "v1.1.0", "v1.42.7", "v2.0.0", "v2.1.0", "1.0.0", "v1.1",
-		"v1.1.0-rc.1", "v1.3.0-rc1", "v1.3.0-next", "v1.2.0-12-gabcdef0", "v0.9.9-rc.1", "v2.0.0-rc.1", "v1.1.0+build.1", "v1.3.0-rc.01", "v1.3.0-01"}
+	versions := []string{"v0.9.9", "v1.0.0", "v1.2.9", "v1.3.0", "v1.3.1", "v1.4.0", "v1.42.7", "v2.0.0", "v2.1.0", "1.3.0", "v1.3",
+		"v1.2.0-rc.1", "v1.3.0-rc.1", "v1.4.0-rc1", "v1.5.0-next", "v1.4.0-12-gabcdef0", "v0.9.9-rc.1", "v2.0.0-rc.1", "v1.3.0+build.1", "v1.5.0-rc.01", "v1.5.0-01"}
 	for _, allow := range []bool{false, true} {
 		for _, v := range versions {
 			_, out, renderErr := render(ctx, "aicr.version="+v, fmt.Sprintf("aicr.allowPrerelease=%t", allow))
@@ -124,7 +132,7 @@ func TestLayoutChecks(t *testing.T) {
 		{"in-cluster registry with a static Secret", operatorNS,
 			[]string{"registry.mode=inCluster", "registry.repository=", "registry.inCluster.image=x", "registry.auth.staticSecretRef=x"},
 			"registry.mode: external only"},
-		{"unpinned AICR image", operatorNS, []string{"aicr.image=ghcr.io/nvidia/aicr:v1.0.0"}, "/aicr/image"},
+		{"unpinned AICR image", operatorNS, []string{"aicr.image=ghcr.io/nvidia/aicr:v1.4.0"}, "/aicr/image"},
 		{"registry without oci", operatorNS, []string{"registry.repository=https://example.com/aicr"}, "/registry/repository"},
 		{"unknown engine", operatorNS, []string{"engine.type=Flux"}, "/engine/type"},
 		{"unknown value", operatorNS, []string{"aicr.gateImage=x"}, "gateImage"},
@@ -133,9 +141,8 @@ func TestLayoutChecks(t *testing.T) {
 		{"validator repository pinned twice", operatorNS, []string{"aicr.validatorImages[0]=" + validatorImage, "aicr.validatorImages[1]=" + otherValidatorTag},
 			"pins the validator repository ghcr.io/nvidia/aicr-validators/deployment twice"},
 		{"aws provider outside ECR", operatorNS, []string{"registry.repository=oci://ghcr.io/nvidia/aicr"}, "a private Amazon ECR registry"},
-		{"signing key without validation", operatorNS, []string{"aicr.version=v1.1.0", "validation.enabled=false", "validation.signingKey=" + signingKey}, "needs validation.enabled"},
-		{"signing key not a KMS key", operatorNS, []string{"aicr.version=v1.1.0", "validation.signingKey=file:///cosign.key"}, "key URI"},
-		{"signing key on AICR v1.0.x", operatorNS, []string{"validation.signingKey=" + signingKey}, "needs AICR v1.1.0"},
+		{"signing key without validation", operatorNS, []string{"validation.enabled=false", "validation.signingKey=" + signingKey}, "needs validation.enabled"},
+		{"signing key not a KMS key", operatorNS, []string{"validation.signingKey=file:///cosign.key"}, "key URI"},
 	}
 	for _, tc := range cases {
 		if _, out, err := renderIn(ctx, tc.ns, tc.set...); err == nil || !strings.Contains(out, tc.want) {
@@ -195,9 +202,8 @@ func TestJobPlacementValues(t *testing.T) {
 	}
 }
 
-// Validation identities follow the AICR version: v1.0.x binds the
-// launcher to cluster-admin; from v1.1.0 only the validator ServiceAccount
-// is, and the launcher gets namespaced rights and SubjectAccessReviews.
+// Only the validator ServiceAccount is bound to cluster-admin; the launcher
+// gets namespaced rights and SubjectAccessReviews.
 func TestValidationIdentities(t *testing.T) {
 	ctx := ctxFor(t)
 	clusterAdmins := func(objs []unstructured.Unstructured) []string {
@@ -217,11 +223,10 @@ func TestValidationIdentities(t *testing.T) {
 		set  []string
 		want []string
 	}{
-		{[]string{"aicr.version=v1.0.0"}, []string{"aicr-validation"}},
-		{[]string{"aicr.version=v1.1.0"}, []string{"aicr-validator"}},
-		{[]string{"aicr.version=v1.1.0", "validation.enabled=false"}, nil},
-		{[]string{"aicr.version=v1.0.9-rc.1", "aicr.allowPrerelease=true"}, []string{"aicr-validation"}},
-		{[]string{"aicr.version=v1.1.0-rc.1", "aicr.allowPrerelease=true"}, []string{"aicr-validator"}},
+		{[]string{"aicr.version=v1.3.0"}, []string{"aicr-validator"}},
+		{[]string{"aicr.version=v1.4.0"}, []string{"aicr-validator"}},
+		{[]string{"validation.enabled=false"}, nil},
+		{[]string{"aicr.version=v1.5.0-rc.1", "aicr.allowPrerelease=true"}, []string{"aicr-validator"}},
 	}
 	for _, tc := range cases {
 		objs, out, err := render(ctx, tc.set...)
@@ -234,13 +239,11 @@ func TestValidationIdentities(t *testing.T) {
 	}
 }
 
-// The snapshot launcher holds cluster-scoped namespace create only for AICR
-// v1.0.x; from v1.1.0 exact-ServiceAccount mode sends no namespace request
-// (NVIDIA/aicr#3255).
-func TestSnapshotNamespaceGrant(t *testing.T) {
+// No chart ClusterRole grants namespace rules: AICR's exact-ServiceAccount
+// snapshot mode sends no namespace request (NVIDIA/aicr#3255).
+func TestNoNamespaceGrant(t *testing.T) {
 	ctx := ctxFor(t)
-	for version, want := range map[string]bool{"v1.0.0": true, "v1.0.9": true, "v1.1.0": false, "v1.7.2": false,
-		"v1.0.9-rc.1": true, "v1.1.0-rc.1": false} {
+	for _, version := range []string{"v1.3.0", "v1.4.0", "v1.7.2", "v1.5.0-rc.1"} {
 		objs, out, err := render(ctx, "aicr.version="+version, "aicr.allowPrerelease=true")
 		if err != nil {
 			t.Fatal(out)
@@ -253,8 +256,8 @@ func TestSnapshotNamespaceGrant(t *testing.T) {
 				}
 			}
 		}
-		if got := len(namespaceRules) > 0; got != want {
-			t.Errorf("%s: ClusterRoles with namespace rules %v, want present %t", version, namespaceRules, want)
+		if len(namespaceRules) > 0 {
+			t.Errorf("%s: ClusterRoles with namespace rules %v", version, namespaceRules)
 		}
 	}
 }
@@ -294,7 +297,7 @@ func TestSnapshotAgentReadsNodeResourceTopology(t *testing.T) {
 func TestBindingsKeepTheirRoleRef(t *testing.T) {
 	ctx := ctxFor(t)
 	roleRefs := map[string]*rbacv1.RoleRef{"ClusterRoleBinding//aicr-validation": nil}
-	for _, version := range []string{"v1.0.0", "v1.1.0"} {
+	for _, version := range []string{"v1.3.0", "v1.4.0"} {
 		objs, out, err := render(ctx, "aicr.version="+version)
 		if err != nil {
 			t.Fatal(out)
@@ -314,7 +317,7 @@ func TestBindingsKeepTheirRoleRef(t *testing.T) {
 // wildcard or escalation verb.
 func TestRolesStayExplicit(t *testing.T) {
 	ctx := ctxFor(t)
-	objs, out, err := render(ctx, "aicr.version=v1.1.0")
+	objs, out, err := render(ctx)
 	if err != nil {
 		t.Fatal(out)
 	}
@@ -380,7 +383,7 @@ func TestDeploymentFlags(t *testing.T) {
 	}
 	args := deploymentArgs(t, objs)
 	for _, want := range []string{
-		"--aicr-version=v1.0.0", "--allow-prerelease-aicr=false", "--aicr-image=" + aicrImage, "--operator-namespace=" + operatorNS,
+		"--aicr-version=v1.4.0", "--allow-prerelease-aicr=false", "--aicr-image=" + aicrImage, "--operator-namespace=" + operatorNS,
 		"--jobs-namespace=" + jobsNS, "--discovery-namespace=" + discoveryNS, "--validation-namespace=" + validationNS,
 		"--engine=ArgoCD", "--engine-namespace=" + engineNS, "--engine-project=aicr",
 		"--registry-repository=" + registry, "--registry-auth-provider=aws", "--engine-repo-creds-secret=aicr-registry",
@@ -393,7 +396,7 @@ func TestDeploymentFlags(t *testing.T) {
 			t.Errorf("missing %s in %v", want, args)
 		}
 	}
-	objs, out, err = render(ctx, "aicr.version=v1.1.0", "validation.signingKey="+signingKey, "validation.transparencyLog=false")
+	objs, out, err = render(ctx, "validation.signingKey="+signingKey, "validation.transparencyLog=false")
 	if err != nil {
 		t.Fatal(out)
 	}
@@ -488,7 +491,7 @@ func TestRenderedConfigurationsStart(t *testing.T) {
 		{"validation disabled", nil, []string{"validation.enabled=false"}},
 		{"validator image without a tag", nil, []string{"aicr.validatorImages[0]=" + untaggedValidator}},
 		{"validator repository pinned twice", nil, []string{"aicr.validatorImages[0]=" + validatorImage, "aicr.validatorImages[1]=" + otherValidatorTag}},
-		{"signing key", nil, []string{"aicr.version=v1.1.0", "validation.signingKey=" + signingKey}},
+		{"signing key", nil, []string{"validation.signingKey=" + signingKey}},
 		{"no AICR version", nil, []string{"aicr.version="}},
 		{"aws provider with a registry outside ECR", nil, []string{"registry.repository=oci://ghcr.io/nvidia/aicr"}},
 		{"aws provider without a repo-creds Secret", nil, []string{"registry.auth.repoCredsSecret="}},

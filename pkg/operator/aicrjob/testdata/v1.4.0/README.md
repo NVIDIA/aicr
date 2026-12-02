@@ -37,4 +37,4 @@ Notes:
   accelerator and `crdOwnership` under `metadata.artifacts`, which the lane
   recipes do not carry; `Snapshot` is unchanged.
 - No snapshot fixture: the operator's snapshot parsing is unchanged, and the
-  v1.0.0 captures still cover it.
+  v1.3.0 snapshot fixtures still cover it.

@@ -448,19 +448,36 @@ neither migration, so keep such a runtime on its current AICR:
    (`status.activePlanDigest`), so the blocked candidate cannot become a
    rollout target while the runtime resolves again.
 2. Set `aicr.version`, `aicr.image` and `aicr.validatorImages` back to that
-   release's.
+   release's. The operator refuses a release before v1.3.0; for a runtime on
+   one, see below.
 3. Once `status.candidatePlanDigest` equals `status.activePlanDigest`, return
    to automatic selection.
 
+A runtime on a release before v1.3.0 cannot go back to it. On v1.1.x or
+v1.2.x, set the three values to v1.3.0's instead, with that move's
+prerequisites below in the same chart upgrade, then return to automatic
+selection without waiting for step 3: the v1.3.0 plan differs from the active
+plan, so the two digests never match, and the pin keeps the v1.3.0 plan from
+becoming the target. Its rollout needs approval like any other. On v1.0.x,
+which cannot move to v1.3.0 directly, roll the operator back to its last
+revision on an earlier chart (find it with `helm history`, then pass it to
+`helm rollback`), then do step 2 with that operator, which accepts the v1.0.x
+release; the restored revision can carry another release's values. Once step 3
+is done, follow the order below.
+
 On later operator upgrades, keep setting all three values to that release's
-rather than removing them. Unless the [support policy](support.md) lists that
+rather than removing them; a release before v1.3.0 is refused, so such a
+runtime follows the order below first. Unless the [support policy](support.md) lists that
 release as tested in CI, the pairing is in range but unqualified. A new
 installation on v1.4.0 is not affected.
 
-A runtime on v1.2.0 or earlier can go no further than v1.3.0, and one on
-v1.0.x must first move to v1.1.2 or v1.2.0: AICR v1.3.0 assesses nvsentinel's
-move from v1.25.0 `blocked`, since it crosses three recorded boundaries and
-takes two `manual` upgrades, to 1.28.0 and then to v1.31.0.
+The operator supports AICR v1.3.0 and later: the chart refuses a lower
+`aicr.version`, and an operator given one stops with `AICRVersionMismatch`.
+Move a runtime on v1.2.x or earlier to v1.3.0 with the operator it runs now,
+then upgrade the operator. A runtime on v1.0.x must first move to v1.1.2 or
+v1.2.0: AICR v1.3.0 assesses nvsentinel's move from v1.25.0 `blocked`, since it
+crosses three recorded boundaries and takes two `manual` upgrades, to 1.28.0
+and then to v1.31.0. With the operator it runs now, set:
 
 ```yaml
 aicr:
@@ -504,11 +521,7 @@ the topology-updater RBAC is managed outside the chart
 approving, and after the pause do `narrow-nrt-rbac` once every topology-updater
 Pod runs 0.20.x and you no longer need a rollback path.
 
-From v1.0.x, the same chart upgrade also moves validation to the v1.1
-identities: the launcher loses `cluster-admin`, the `aicr-validator`
-ServiceAccount gains it, and the snapshot launcher loses its namespace grant.
-
-The chart refuses a version outside `>=1.0.0, <2.0.0`, and the operator stops
+The chart refuses a version outside `>=1.3.0, <2.0.0`, and the operator stops
 on an image that reports a version other than `aicr.version`
 (`AICRVersionMismatch`). If the new AICR renders the same output, no rollout
 results. Otherwise the new plan follows the usual path: stabilization,
@@ -519,7 +532,6 @@ To go back to an older AICR, pin an earlier plan first, while the newer AICR is
 still installed ([rolling back by pinning](#rolling-back-by-pinning)), and lower
 `aicr.version` only once that rollout has succeeded. Lowering it first stalls
 assessment with `AICRInvalidRequest`: upgrade-check runs from the recipe the
-live releases carry, and an older AICR rejects a recipe a newer one wrote (from
-v1.1.2 to v1.0.0: `ownedPaths["nvsentinel"] must include synthetic path
-"enabled"`). Nothing is written while it stalls; raising
+live releases carry, and an older AICR can reject a recipe a newer one wrote.
+Nothing is written while it stalls; raising
 `aicr.version` again clears it.

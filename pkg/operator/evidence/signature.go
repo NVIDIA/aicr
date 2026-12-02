@@ -26,9 +26,8 @@ import (
 
 // KeyFingerprint is the fingerprint of the KMS key that signed AICR's
 // evidence, read from the Sigstore bundle AICR attaches to the evidence as a
-// referrer. AICR
-// v1.1.0 and later record a key signature's public-key hint as the base64
-// SHA-256 of the key's PKIX DER encoding, and name the key by the same hash
+// referrer. AICR records a key signature's public-key hint as the base64
+// SHA-256 of the key's PKIX DER encoding, and names the key by the same hash
 // as "sha256:<hex>" (`aicr evidence verify --key`). It identifies the key and
 // verifies nothing: the operator runs no Sigstore verification.
 func KeyFingerprint(attestation []byte) (string, error) {

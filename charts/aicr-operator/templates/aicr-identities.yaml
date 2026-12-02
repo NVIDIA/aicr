@@ -113,41 +113,6 @@ subjects:
   - kind: ServiceAccount
     name: aicr-snapshot
     namespace: {{ $discovery }}
-{{- if semverCompare "<1.1.0" (include "aicr-operator.aicrCore" .) }}
----
-# AICR v1.0.x's exact-ServiceAccount mode creates its namespace when missing,
-# and needs namespace create even when it exists. From v1.1.0 it sends no
-# namespace request (NVIDIA/aicr#3255).
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: aicr-snapshot-namespace
-  labels:
-    {{- include "aicr-operator.labels" . | nindent 4 }}
-rules:
-  - apiGroups: [""]
-    resources: [namespaces]
-    verbs: [create]
-  - apiGroups: [""]
-    resources: [namespaces]
-    resourceNames: [{{ $discovery | quote }}]
-    verbs: [get, patch]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: aicr-snapshot-namespace
-  labels:
-    {{- include "aicr-operator.labels" . | nindent 4 }}
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: aicr-snapshot-namespace
-subjects:
-  - kind: ServiceAccount
-    name: aicr-snapshot
-    namespace: {{ $discovery }}
-{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -240,10 +205,9 @@ metadata:
   annotations:
     {{- toYaml . | nindent 4 }}
   {{- end }}
-{{- if semverCompare ">=1.1.0" (include "aicr-operator.aicrCore" .) }}
 ---
-# AICR >= v1.1.0: the launcher runs validators as a pre-provisioned
-# ServiceAccount and cannot create bindings.
+# The launcher runs validators as a pre-provisioned ServiceAccount and cannot
+# create bindings.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -336,26 +300,4 @@ subjects:
   - kind: ServiceAccount
     name: aicr-validator
     namespace: {{ .Values.namespaces.validation }}
-{{- else }}
----
-# AICR v1.0.x binds cluster-admin to its validators per run, so the launcher
-# itself needs cluster-admin. Each AICR version range names its
-# launcher binding apart, and apart from charts before v0.1.0-rc.10
-# (aicr-validation): a roleRef cannot change, so a changed AICR version
-# replaces the binding instead.
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: aicr-validation-cluster-admin
-  labels:
-    {{- include "aicr-operator.labels" . | nindent 4 }}
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: cluster-admin
-subjects:
-  - kind: ServiceAccount
-    name: aicr-validation
-    namespace: {{ .Values.namespaces.validation }}
-{{- end }}
 {{- end }}
