@@ -50,6 +50,19 @@ func newIdentitySnapshot(t *testing.T, files map[string][]byte, externalOnly boo
 	return snapshot, dir
 }
 
+// zeroEmbeddedIdentityBudget sets the embedded identity budget to zero and
+// clears the process-wide identity cache, restoring both after the test.
+func zeroEmbeddedIdentityBudget(t *testing.T) {
+	t.Helper()
+	saved := embeddedIdentityTimeout
+	embeddedIdentities.Clear()
+	t.Cleanup(func() {
+		embeddedIdentityTimeout = saved
+		embeddedIdentities.Clear()
+	})
+	embeddedIdentityTimeout = 0
+}
+
 func mustIdentity(t *testing.T, p catalogIdentifier) *CatalogIdentity {
 	t.Helper()
 	identity, err := p.CatalogIdentity()
@@ -228,9 +241,7 @@ func TestCatalogSnapshotMissingFileCode(t *testing.T) {
 func TestCatalogIdentityEmbeddedRetriesTimeout(t *testing.T) {
 	provider := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
 	saved := embeddedIdentityTimeout
-	t.Cleanup(func() { embeddedIdentityTimeout = saved })
-
-	embeddedIdentityTimeout = 0
+	zeroEmbeddedIdentityBudget(t)
 	if _, err := provider.CatalogIdentity(); !stderrors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("CatalogIdentity() with an expired budget error = %v, want context.DeadlineExceeded", err)
 	}
@@ -366,14 +377,18 @@ func TestCatalogIdentityArtifactProviderMatchesProvenance(t *testing.T) {
 }
 
 func TestCatalogIdentityEmbeddedIsCached(t *testing.T) {
-	provider := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
-	first := mustIdentity(t, provider)
+	embeddedIdentities.Clear()
+	t.Cleanup(func() { embeddedIdentities.Clear() })
+	first := mustIdentity(t, NewEmbeddedDataProvider(GetEmbeddedFS(), "."))
 
+	// With no budget left, only the cache can answer: for the same provider
+	// and for a new provider over the same embedded filesystem, as each
+	// Client builds.
 	saved := embeddedIdentityTimeout
 	t.Cleanup(func() { embeddedIdentityTimeout = saved })
 	embeddedIdentityTimeout = 0
-	if second := mustIdentity(t, provider); *second != *first {
-		t.Errorf("second CatalogIdentity() = %+v, want the cached %+v", second, first)
+	if second := mustIdentity(t, NewEmbeddedDataProvider(GetEmbeddedFS(), ".")); *second != *first {
+		t.Errorf("CatalogIdentity() on a new provider = %+v, want the cached %+v", second, first)
 	}
 }
 
@@ -476,9 +491,7 @@ func TestNewCatalogSnapshotNotCaptured(t *testing.T) {
 func TestCatalogIdentityErrorFailsResolution(t *testing.T) {
 	t.Cleanup(ResetMetadataStoreForTesting)
 	t.Cleanup(ResetComponentRegistryForTesting)
-	saved := embeddedIdentityTimeout
-	t.Cleanup(func() { embeddedIdentityTimeout = saved })
-	embeddedIdentityTimeout = 0
+	zeroEmbeddedIdentityBudget(t)
 
 	provider := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
 	result, err := NewBuilder(WithDataProvider(provider)).BuildFromCriteria(t.Context(), &Criteria{Service: CriteriaServiceEKS})

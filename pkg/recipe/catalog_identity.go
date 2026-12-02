@@ -17,6 +17,7 @@ package recipe
 import (
 	"bytes"
 	"context"
+	"embed"
 	stderrors "errors"
 	"io/fs"
 	"path"
@@ -96,9 +97,10 @@ func catalogMode(embedded, external map[string][]byte) string {
 	}
 }
 
-// embeddedIdentity caches an EmbeddedDataProvider's identity. Embedded bytes
-// cannot change, so the first result holds for the provider's lifetime,
-// unless it timed out: the next caller computes it again.
+// embeddedIdentity caches the identity of one embedded filesystem and prefix.
+// Embedded bytes cannot change within a process, so the first result holds for
+// every provider over them, unless it timed out: the next caller computes it
+// again.
 type embeddedIdentity struct {
 	mu       sync.Mutex
 	done     bool
@@ -106,19 +108,31 @@ type embeddedIdentity struct {
 	err      error
 }
 
+type embeddedIdentityKey struct {
+	fs     embed.FS
+	prefix string
+}
+
+// embeddedIdentities maps an embeddedIdentityKey to its *embeddedIdentity. It is
+// process-wide because every Client builds its own EmbeddedDataProvider, and
+// hashing the whole embedded catalog per provider is costly.
+var embeddedIdentities sync.Map
+
 // CatalogIdentity returns the identity of the embedded catalog, computed under
 // its own bounded context.
 func (p *EmbeddedDataProvider) CatalogIdentity() (*CatalogIdentity, error) {
-	p.identity.mu.Lock()
-	defer p.identity.mu.Unlock()
-	if !p.identity.done {
+	entry, _ := embeddedIdentities.LoadOrStore(embeddedIdentityKey{fs: p.fs, prefix: p.prefix}, &embeddedIdentity{})
+	cached := entry.(*embeddedIdentity) //nolint:forcetypeassert,errcheck // embeddedIdentities holds only *embeddedIdentity
+	cached.mu.Lock()
+	defer cached.mu.Unlock()
+	if !cached.done {
 		identity, err := p.computeIdentity()
 		if err != nil && isTransientLoadError(err) {
 			return nil, err
 		}
-		p.identity.identity, p.identity.err, p.identity.done = identity, err, true
+		cached.identity, cached.err, cached.done = identity, err, true
 	}
-	return p.identity.identity.Clone(), p.identity.err
+	return cached.identity.Clone(), cached.err
 }
 
 // embeddedIdentityTimeout bounds one embedded identity computation.
