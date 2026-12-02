@@ -2025,8 +2025,17 @@ timeout is 35 minutes. The worker needs one free `nvidia.com/gpu` on a
 device-plugin node, and the cluster needs egress to Hugging Face. The model is
 downloaded anonymously, so its rate limits apply. The restore can land on another
 GPU node, which needs a shared checkpoint store. DRA-allocated GPUs and backends
-other than vLLM are not covered. The worker runs Dynamo's entrypoint unwrapped, so
-the GKE `LD_LIBRARY_PATH` wrapper `inference-perf` uses cannot be applied.
+other than vLLM are not covered. The graph runs without Grove
+(`nvidia.com/enable-grove: "false"`), so a pass covers the non-Grove path only,
+also on recipes that install Grove.
+
+The check is not supported on GKE with the managed device plugin, which the
+`gke-cos` overlays use by default. The worker runs Dynamo's entrypoint
+unwrapped, so the `LD_LIBRARY_PATH` wrapper `inference-perf` uses cannot be
+applied, and vLLM fails with `Failed to infer device type`.
+
+It evidences no CNCF requirement, so in a run used for `aicr evidence` a failure
+stays a failure in the exported `junit.xml`, as for `platform-health`.
 
 The artifacts (`DynamoGraphDeployment after capture`, `Checkpoint`, `Restored
 worker`, `Frontend answer`) name the failing step:
@@ -2035,10 +2044,12 @@ worker`, `Frontend answer`) name the failing step:
 |-----------------|-----------------|
 | `... is not available`, `... is not ready`, `the DynamoGraphDeployment API is not served` | A component is not running. Look at the pods in the namespaces `dynamo-platform` and `snapshot` install into |
 | `the Dynamo operator has checkpointing disabled` | Set `dynamo-operator.checkpoint.enabled` to `true` on `dynamo-platform` (the `dynamo-snapshot` mixin does) |
-| `no device-plugin GPU node for the Dynamo worker` | The worker asks for `nvidia.com/gpu` and no node advertises it, or the recipe's GPU allocation policy is DRA |
-| `the Dynamo checkpoint did not complete: ...` | The message names the pod, SnapshotJob or graph state that failed. For an image pull see the image note below; for `Unschedulable`, free a GPU; for a SnapshotJob, read the `snapshot-agent` log on that node |
-| `Dynamo did not report the worker's checkpoint ready` | The capture did not finish in time. The message lists the graph and every pod, so look for a slow image pull or model download, or a pod waiting for a GPU |
-| `... did not restore from checkpoint ...` or `... did not come up from the checkpoint` | The agent refused or lost the restore. Read the agent log on that node. A CRIU failure such as `cgroupd: recv req error` has needed `config.criu.mntnsCompatMode` ([ai-dynamo/snapshot#144](https://github.com/ai-dynamo/snapshot/issues/144)) |
+| `no device-plugin GPU node for the Dynamo worker` | The worker asks for `nvidia.com/gpu` and no node advertises it |
+| `the Dynamo worker of this check is allocated through the device plugin ... but the recipe's GPU allocation policy is ...` | The recipe allocates GPUs through DRA, which the check does not cover |
+| `the Dynamo checkpoint did not complete: ...` | The message names the pod, SnapshotJob or graph state that failed. For an image pull see the image note below; for a SnapshotJob, read the `snapshot-agent` log on that node |
+| `Dynamo did not report the worker's checkpoint ready` | The capture did not finish in time. The message lists the graph and every pod, so look for a slow image pull or model download, or a pod waiting for a GPU. If it adds that the SnapshotJobs could not be listed, a failed SnapshotJob may be hidden, so read the `snapshot-agent` log |
+| `... did not restore from checkpoint ...` | The agent refused or lost the restore. Read the agent log on that node. A CRIU failure such as `cgroupd: recv req error` has needed `config.criu.mntnsCompatMode` ([ai-dynamo/snapshot#144](https://github.com/ai-dynamo/snapshot/issues/144)) |
+| `the Dynamo graph did not come up from the checkpoint: ...` | The message names the failing pod (frontend included), SnapshotJob or graph state, for example an image pull or a crash loop |
 | `the Dynamo graph was not Ready with a restored worker` | The worker did not become Ready, was not marked `Restored`, or was restored from another checkpoint. An empty `restore-from` means it started without a restore |
 | `the restored Dynamo graph answered ... want "paris"`, `the frontend gave no answer` | The graph is Ready but the answer is wrong or missing. Read the worker's log |
 
@@ -2046,9 +2057,16 @@ The runtime image is `nvcr.io/nvidia/ai-dynamo/vllm-runtime` at the recipe's
 `dynamo-platform` version, the same image `inference-perf` uses.
 `AICR_VALIDATOR_IMAGE_REGISTRY` redirects it (see the
 [air-gapped mirror guide](air-gap-mirror.md)), and the `--image-pull-secret`
-Secrets are copied into the per-run namespace. The check deletes the graph and
-waits until its pods are gone, which frees the GPU, then deletes the per-run
-namespace. A canceled check stops waiting and deletes the namespace at once.
+Secrets are copied into the per-run namespace. The capture pod also runs the
+Snapshot agent image (`ghcr.io/ai-dynamo/snapshot/agent`) as an init container
+that Snapshot injects. That image follows the `snapshot` chart, not
+`AICR_VALIDATOR_IMAGE_REGISTRY`. On a private registry, mirror it through the
+chart and pass a Secret that can pull it with `--image-pull-secret`. The
+frontend runs on the worker's GPU nodes, since it runs the same image.
+
+The check deletes the graph and waits until its pods are gone, which frees the
+GPU, then deletes the per-run namespace. A canceled check stops waiting and
+deletes the namespace at once.
 
 ### `pod-autoscaling` fails with "Prometheus did not load the PodMonitor"
 

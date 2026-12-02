@@ -168,7 +168,7 @@ check-docs-filenames: ## Enforces lowercase kebab-case filenames in docs/
 	@./tools/check-docs-filenames
 
 .PHONY: check-dynamo-runtime-image
-check-dynamo-runtime-image: ## Verifies the inference-perf Dynamo runtime image tag matches the dynamo-platform chart version
+check-dynamo-runtime-image: ## Verifies the Dynamo runtime image tag (inference-perf, dynamo-snapshot-restore) matches the dynamo-platform chart version
 	@GOFLAGS="-mod=readonly" go run ./tools/check-dynamo-runtime-image
 
 .PHONY: check-upgrade-records
