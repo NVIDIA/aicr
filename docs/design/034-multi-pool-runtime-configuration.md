@@ -73,6 +73,9 @@ Source was reviewed at
 - General fixes for single-node sampling, continuous per-node compliance,
   replacement-capacity gates or uninterrupted-workload guarantees. Pool
   scoping must be correct and coverage limitations must remain visible.
+- New monitoring collectors, dashboards or alerting systems. Pool-specific
+  configuration, installation and validation failures must still be identifiable
+  in AICR results and, where applicable, AICR operator status.
 - Migrating existing ClusterPolicy-managed drivers to NVIDIADriver ownership
   in the first POC. Fresh pools are the proposed starting point; maintainers
   must confirm whether migration is a prerequisite for the intended consumer.
@@ -182,12 +185,22 @@ sampling limitations and avoid relabeling a scoped observation as a
 whole-cluster verdict. Correcting general sampling coverage is separate work,
 not an implicit prerequisite to composing pool configurations.
 
+Configuration and validation diagnostics identify the affected pool and
+whether the failure concerns selection, conflicting shared settings,
+installation or validation. The AICR operator preserves that identity in the
+status it owns; a successful pool must not conceal another pool's failure.
+These are reporting requirements for the selected workflow, not a new
+continuous monitoring or compliance service.
+
 Updates compare both shared and pool-specific resources using
 [ADR-021](021-component-upgrade-safety.md). A pool change cannot silently
 change another pool's desired driver or delete a shared release. A shared
 change must expose the affected pools and keep the existing upgrade approval
 rules. Infrastructure pool deletion and general drain/replacement policy
 remain with the integration and existing lifecycle owners.
+Existing guarantees must continue to hold across pools. A demonstrated
+multi-pool regression or dependency remains in scope; general lifecycle
+hardening is not added without establishing that connection.
 
 ## GPU Operator feasibility and qualification
 
@@ -199,9 +212,13 @@ whether the pinned release supports it, needs pool-specific configuration,
 requires an upstream change, or must be excluded from the supported matrix.
 Do not assume AICR rendering changes can overcome a component limitation.
 
-Before committing to the implementation scope, record a small compatibility
-matrix with exact component versions, intended pool differences and the
-evidence still needed. Start with fresh pools and explicit placement. Which
+Before committing to the implementation scope, record a small set of tested
+combinations with exact component versions, intended pool differences and the
+evidence still needed. This record documents qualification, not a configuration
+allowlist: absence from it is not, by itself, a reason to reject an otherwise
+valid configuration. Existing recipe constraints and known component
+incompatibilities still apply; untested configurations gain no support claim.
+Start with fresh pools and explicit placement. Which
 physical combinations qualify the first support claim, including whether
 same-model/two-driver operation is required, remains to be agreed with the
 integration and component maintainers.
@@ -235,7 +252,16 @@ PR boundaries:
    retain configuration identity, checked-node scope and coverage limits.
 6. Existing single-pool inputs retain their documented behavior. Simulation
    demonstrates control behavior; physical results identify exact tested
-   recipes, bundles, component versions and remaining limitations.
+   recipes, bundles, component versions and remaining limitations. For each
+   selected physical pool, compare intended and observed driver/software
+   settings and run a GPU workload on that pool. Record which nodes were
+   checked; this is not a new exhaustive per-node coverage guarantee.
+
+Reuse existing AICR renderer, component and validator tests for behavior they
+already cover. NVKE integration tests demonstrate that pool provisioning,
+selection and the chosen deployment path work together; they do not duplicate
+the full AICR qualification suite. Reuse the established simulated baseline
+and add runtime-specific cases where integration introduces new behavior.
 
 Coordinate discovery/placement with
 [#3922](https://github.com/NVIDIA/aicr/issues/3922) and validation/evidence
