@@ -149,7 +149,7 @@ further amendment.
 
 | Adoption gate | Outcome |
 |---|---|
-| 6. Functional verification | **Passed by hand; no lane yet.** The UAT runner has the step: `phase_runai_serve` (`tests/uat/lib/runai-serve.sh`) creates a `LeaderWorkerSet` of three pods in a Run:ai Project namespace and asserts it reaches `Available`. It passed once, run by hand on 2026-11-23 on a GKE cluster under Run:ai 3.0.26. No UAT lane has a Run:ai control plane, so no lane runs it yet; until one does, the step runs by hand against a cluster that has one. |
+| 6. Functional verification | **Open: met once by hand, no lane.** The gate asks for the adopting recipe's UAT lane, and there is none. The UAT runner has the step: `phase_runai_serve` (`tests/uat/lib/runai-serve.sh`) creates a `LeaderWorkerSet` of three pods in a Run:ai Project namespace and asserts it reaches `Available`. It passed once, run by hand on 2026-11-23 on a GKE cluster under Run:ai 3.0.26. No UAT lane has a Run:ai control plane, so no lane runs it. The gate stays open until one does; the lane is part of the Run:ai qualification tracked in [#3302](https://github.com/NVIDIA/aicr/issues/3302). Until then the step runs by hand against a cluster that has a control plane. |
 | 7. Kueue | **Deferred.** `leaderworkerset` stays out of `kueue`'s pinned `integrations.frameworks`. Neither adopting leaf carries `kueue`, so nothing there would queue a `LeaderWorkerSet`. A recipe that carries both makes that decision. |
 | 7. Gang scheduling | **No wiring added.** The chart's `gangSchedulingManagement` stays unset. KAI's pod-grouper groups a leader with its workers itself, into one `PodGroup` per group with `minMember` equal to the group size. On these leaves that is the KAI Scheduler `runai-cluster` bundles, which schedules pods that name `runai-scheduler`; AICR's own `kai-scheduler` is disabled there. The same UAT step asserts that grouping. |
 | 8. Amendment | This section. |
@@ -177,8 +177,10 @@ the manual CRD step on a pin bump.
   [Amendment: adoption by the Run:ai inference leaves](#amendment-adoption-by-the-runai-inference-leaves).
 - Changing kueue's framework list now.
 - Shipping default `LeaderWorkerSet` CRs.
-- A standing CI e2e lane while no stock recipe references the component
-  (`make component-test COMPONENT=lws` is the on-demand check).
+- A standing CI e2e lane for the component by itself
+  (`make component-test COMPONENT=lws` is the on-demand check). This is
+  separate from the UAT lane Gate 6 asks of the adopting recipes, which is
+  owed and open; see the amendment.
 
 ## References
 

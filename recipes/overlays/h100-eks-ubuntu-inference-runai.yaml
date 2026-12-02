@@ -129,9 +129,12 @@ spec:
     # bundle time; the bootstrap token is declared with --dynamic and written
     # into cluster-values.yaml at install time. See
     # components/runai-cluster/values.yaml. Ordered after lws and
-    # knative-serving so the Run:ai operator finds them on its first reconcile
-    # instead of reporting distributed and standard inference unavailable
-    # until the next one.
+    # knative-serving. For lws that is after its controller is up, so the
+    # Run:ai operator finds it on its first reconcile. For knative-serving it
+    # is only after the KnativeServing resource is applied: the deployer does
+    # not wait for the Knative operator to roll Serving out, so the first
+    # report may still list standard inference unavailable until the Run:ai
+    # operator's next reconcile.
     - name: runai-cluster
       type: Helm
       valuesFile: components/runai-cluster/values.yaml
