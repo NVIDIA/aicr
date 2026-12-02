@@ -40,6 +40,20 @@ spec:
         - cert-manager
         - prometheus-operator-crds
         - nodewright-customizations
+      overrides:
+        # Temporary operand pin, EKS H100 only (#4135). Mirrors
+        # h100-eks-training.yaml; see that overlay for the full rationale.
+        # dcgm-exporter 4.9.0 treats a refused NVLink field watch as fatal, so
+        # where DCGM enumerates NVSwitch entities the exporter crashloops and
+        # the deployment readiness gate never passes. Scoped here rather than
+        # in the shared component values because a global pin would drop the
+        # per-link TX/RX series that AKS H100 and EKS GB300 export today.
+        # Remove once a gpu-operator release ships the newer operands with
+        # matching health-probe paths.
+        dcgm:
+          version: 4.6.1-1-ubuntu24.04
+        dcgmExporter:
+          version: 4.6.1-4.8.4-distroless
 
     - name: nodewright-customizations
       type: Helm

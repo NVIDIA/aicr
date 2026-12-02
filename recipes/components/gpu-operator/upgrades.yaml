@@ -68,24 +68,45 @@ transitions:
     to: "=26.7.3"
     verdict: safe
     verifiedBy: >-
-      Upstream v26.7.3 release notes and the v26.7.2 to v26.7.3 chart and
-      source diff: driver and k8s-driver-manager (v0.12.1) defaults are
-      unchanged, the only CRD change is descriptions in the bundled NFD
-      subchart's CRDs, which AICR disables, and every DCGM field name in
-      AICR's dcgm-exporter metrics CSV still resolves in DCGM 4.7, the renamed
-      ones as deprecated aliases.
+      EKS H100 UAT lane (aws-h100-ct-2), training and inference, with the
+      h100-eks-training and h100-eks-inference overlays pinning dcgm 4.6.1-1
+      and dcgm-exporter 4.6.1-4.8.4: ClusterPolicy ready and two consecutive
+      deployment-phase readiness passes. AKS H100 and EKS GB300 verified
+      separately to keep exporting NVLink TX/RX with both aggregate and
+      per-link samples on the chart default 4.9.0. Upstream
+      v26.7.3 release notes and the v26.7.2 to v26.7.3 chart and source diff:
+      driver and k8s-driver-manager (v0.12.1) defaults are unchanged, and the
+      only CRD change is descriptions in the bundled NFD subchart's CRDs, which
+      AICR disables.
     summary: >-
-      Patch release. As in v26.7.2, the chart version label changes the driver
-      DaemonSet while its install config digest does not, so with
-      driver.upgradePolicy.autoUpgrade each node is cordoned and its driver pod
-      restarted in place without evicting GPU workloads; a node missing the
-      digest or waiting for safe driver load takes the full, evicting flow.
-      DCGM Exporter 4.9.0 renames its default metrics and changes some units,
-      but AICR's own metrics CSV keeps the names it exports; a cluster that
-      replaces it with the chart default gets the new names. k8s-driver-manager
-      stays at v0.12.1, as in v26.7.2; upstream's DRA fixes need v0.13.0, an
-      opt-in override that restarts the driver on every node.
+      Patch release, safe only because AICR pins the DCGM operands. The chart
+      version label changes the driver DaemonSet while its install config
+      digest does not, so with driver.upgradePolicy.autoUpgrade each node is
+      cordoned and its driver pod restarted in place without evicting GPU
+      workloads; a node missing the digest or waiting for safe driver load
+      takes the full, evicting flow. k8s-driver-manager stays at v0.12.1, as in
+      v26.7.2; upstream's DRA fixes need v0.13.0, an opt-in override that
+      restarts the driver on every node.
+      The hazard is the chart's default operand bump to DCGM Exporter 4.9.0
+      (#4135). 4.9.0 builds a separate NVLink collector and treats a refused
+      field watch as fatal, so on a node where DCGM enumerates NVSwitch
+      entities the exporter exits about a second after start, ClusterPolicy
+      stays notReady on state-dcgm-exporter, and every metric that exporter
+      serves disappears from the node. The h100-eks-training and
+      h100-eks-inference overlays therefore pin dcgm 4.6.1-1 and dcgm-exporter
+      4.6.1-4.8.4, the v26.7.2 pair. The pin is scoped to those overlays
+      because DCGM 4.6.1 classifies fields 1011/1012 as GPU fields, so 4.8.4
+      watches them per GPU and skips links: pinning globally would drop the
+      per-link TX/RX series that AKS H100 and EKS GB300 export today. Any other
+      recipe, or a cluster supplying its own values, runs the chart default
+      4.9.0 and is exposed wherever DCGM enumerates NVSwitch entities. An earlier
+      revision of this record read safe on the grounds that every DCGM field
+      name in AICR's metrics CSV still resolves in DCGM 4.7. That is true and
+      was not sufficient: the regression is in the entity scope the fields are
+      watched on, not in name resolution.
     references:
       - https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/latest/release-notes.html#v26-7-3
       - https://github.com/NVIDIA/gpu-operator/compare/v26.7.2...v26.7.3
       - https://github.com/NVIDIA/dcgm-exporter/releases/tag/4.9.0
+      - https://github.com/NVIDIA/dcgm-exporter/issues/777
+      - https://github.com/NVIDIA/aicr/issues/4135
