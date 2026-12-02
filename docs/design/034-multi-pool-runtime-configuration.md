@@ -9,10 +9,11 @@ implemented behavior, accepted estimates or hardware support claims.
 
 ## Introduction
 
-AICR currently resolves one GPU configuration at a time. A cluster may need
-H100 nodes for training and L40S nodes for inference, or two pools of the same
-GPU model with different drivers or tuning. GPU model alone cannot identify
-these pools.
+AICR’s cluster configuration needs to support multiple GPU node pools, each
+with its own hardware and software settings. For example, a cluster might have
+H100 nodes for training and L40S nodes for inference, or separate pools using
+the same GPU model with different drivers or tuning. Each pool therefore needs
+its own identity and configuration, alongside settings shared by the cluster.
 
 This proposal extends AICR’s cluster configuration to include named GPU
 pools, each with its own criteria, placement and software settings, while
