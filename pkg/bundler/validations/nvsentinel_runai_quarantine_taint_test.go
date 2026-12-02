@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	"aicr.run/pkg/bundler/config"
+	"aicr.run/pkg/component"
 	"aicr.run/pkg/helm/helmtest"
 	"aicr.run/pkg/recipe"
 )
@@ -145,6 +146,68 @@ func TestCheckNVSentinelPostRemediationValidationRunaiLeaves(t *testing.T) {
 				}
 				if !named {
 					t.Errorf("got errors %v, want one that names %s and the test Job template", errs, runaiGPUFaultTaint)
+				}
+			})
+		}
+	}
+}
+
+// TestCheckNVSentinelPostRemediationValidationRunaiLeavesTemplateOverride
+// applies the override the component catalog documents for running the
+// remediation step on a Run:ai leaf: a lifecycle-manager Job template of the
+// operator's own, which the bundle does not render, and schedulingGate.taints
+// entries with remove: true. The leaves restate the whole
+// fault-quarantine.ruleSets list, so the gate wants every enabled rule set's
+// NoSchedule taint released: Run:ai's taint and the NVCRE certification
+// taint, whose monitor is off. With both listed the gate only warns that the
+// custom template is unverified; with Run:ai's alone it still refuses.
+func TestCheckNVSentinelPostRemediationValidationRunaiLeavesTemplateOverride(t *testing.T) {
+	t.Parallel()
+	store, err := recipe.LoadMetadataStoreFor(t.Context(), nil)
+	if err != nil {
+		t.Fatalf("LoadMetadataStoreFor: %v", err)
+	}
+	gpuOperator := recipe.ComponentRef{Name: "gpu-operator", Namespace: nodeValidationDCGMNamespace,
+		Overrides: map[string]any{"dcgm": map[string]any{"enabled": true}}}
+	templateFile, _ := nodeValidationChartProviderDefaults["templateFile"].(string)
+	release := func(key string) map[string]any {
+		return map[string]any{"key": key, "value": "true", "effect": "NoSchedule", "remove": true}
+	}
+	const nvcreKey = "nvsentinel.dgxc.nvidia.com/nvcre-cert-failed"
+
+	cases := []struct {
+		name    string
+		taints  []any
+		refused string
+	}{
+		{name: "both taints listed", taints: []any{release("runai/gpu-fault"), release(nvcreKey)}},
+		{name: "only the Run:ai taint listed", taints: []any{release("runai/gpu-fault")}, refused: nvcreKey},
+	}
+	for leaf, criteria := range runaiLeaves() {
+		for _, tc := range cases {
+			t.Run(leaf+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				values := runaiLeafNVSentinelValues(t, store, criteria,
+					"nvsentinel-remediation", healthEventsAnalyzerMixinName, nodeValidationMixin)
+				component.SetValueByPath(values, postRemediationTemplatesPath,
+					map[string]any{templateFile: "tolerations:\n  - value: {{quote .Value}}\n"})
+				component.SetValueByPath(values, postRemediationReleaseTaintsPath, tc.taints)
+				rr := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{
+					{Name: nvsentinelComponent, Overrides: values}, gpuOperator,
+				}}
+				warnings, errs := CheckNVSentinelPostRemediationValidationCoherent(t.Context(), nvsentinelComponent, rr,
+					config.NewConfig(), nil)
+				if tc.refused == "" {
+					if len(errs) != 0 {
+						t.Errorf("got errors %v, want none", errs)
+					}
+					if !strings.Contains(strings.Join(warnings, "\n"), postRemediationTemplatesPath) {
+						t.Errorf("got warnings %v, want one that names %s", warnings, postRemediationTemplatesPath)
+					}
+					return
+				}
+				if len(errs) != 1 || !strings.Contains(errs[0].Error(), tc.refused) {
+					t.Errorf("got errors %v, want exactly one, naming %s", errs, tc.refused)
 				}
 			})
 		}

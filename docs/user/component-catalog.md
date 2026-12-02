@@ -949,7 +949,7 @@ With a step composed, the datastore is in NVSentinel's event path, not only its 
 - Custom cluster domains: the connection URI names `svc.cluster.local`.
 - The remediation step on Kind, unless `lifecycle-manager.config.tests.dcgm-diag-test.command` is overridden: Kind runs no standalone DCGM hostengine for the post-reboot diagnostic to call, and the bundle fails (see [Node Validation](#node-validation) prerequisites).
 - The remediation step on GKE COS, under every `gpuStack` profile value (`gke-default`, `bundle-installer`, or `dra`). In all of them, the driver comes from outside the GPU Operator and lives in `/home/kubernetes/bin/nvidia`. The GPU reset Job runs `nvidia-smi` by chrooting into the driver root, and that directory holds only driver files, not a complete filesystem; the `gpu-reset` image ships no `nvidia-smi` of its own. The bundle fails. The observe and quarantine steps work there.
-- The remediation step on a Run:ai training leaf, as shipped. Those leaves have every cordon also apply Run:ai's `runai/gpu-fault=true:NoSchedule` taint, and the chart's own test Job template cannot carry a listed taint whose value is `true`, so post-reboot validation cannot release it. On the EKS leaf the bundle fails for that reason; the GKE COS leaf is refused by the GKE COS item above first. This holds for the chart's template only: with a `lifecycle-manager.config.templates` override that quotes the value, and the taint listed under `lifecycle-manager.config.schedulingGate.taints` with `remove: true`, the bundle is generated with a warning that the custom template is unverified (see **After a reboot** under [Node Validation](#node-validation)). The observe and quarantine steps work there (see [Run:ai cluster](#runai-cluster)).
+- The remediation step on a Run:ai training leaf, as shipped. Those leaves have every cordon also apply Run:ai's `runai/gpu-fault=true:NoSchedule` taint, and the chart's own test Job template cannot carry a listed taint whose value is `true`, so post-reboot validation cannot release it. On the EKS leaf the bundle fails for that reason; the GKE COS leaf is refused by the GKE COS item above first. This holds for the chart's template only: with a `lifecycle-manager.config.templates` override that quotes the value, and both `runai/gpu-fault=true:NoSchedule` and the NVCRE certification taint `nvsentinel.dgxc.nvidia.com/nvcre-cert-failed=true:NoSchedule` listed under `lifecycle-manager.config.schedulingGate.taints` with `remove: true`, the bundle is generated with a warning that the custom template is unverified (see **After a reboot** under [Node Validation](#node-validation)). The NVCRE taint must be listed although its monitor is off, because these leaves restate the whole `fault-quarantine.ruleSets` list and the bundle requires every enabled rule set's `NoSchedule` taint to be released. The observe and quarantine steps work there (see [Run:ai cluster](#runai-cluster)).
 
 **Bundle-time gates.** `CheckNVSentinelPostRemediationValidationCoherent` blocks post-reboot validation that would strand or skip a repaired node (see [Node Validation](#node-validation)). `CheckNVSentinelRemediationPipelineCoherent` blocks a bundle whose pipeline cannot work: quarantine, drain or remediation with the embedded `mongodbStore` on, with no `global.datastore.provider`, or with one other than `mongodb` or `postgresql`; a stage without the one before it (`node-drainer` without `fault-quarantine`, `fault-remediation` without `node-drainer`); a live `fault-remediation` without `janitor`, or without the [health events analyzer](#health-events-analyzer) and its `MultipleRemediations` rule; `janitor` without `janitor-provider`; janitor's GPU reset Job requesting a RuntimeClass other than the GPU Operator's, or any RuntimeClass where the GPU Operator runs CDI with the NRI plugin; the reset Job reading the driver from a path the GPU Operator does not populate (`/run/nvidia/driver`, or its `hostPaths.driverInstallDir`, when it installs the driver; `/` when the node image does), a reset `driverRoot` that is not an absolute, clean path, or is `/`, or the reset on GKE COS under either `gpuStack` profile; a reset service manager that waits for an operand the GPU Operator does not run, in a namespace it does not use, or with a custom spec missing its timeouts; `fault-remediation` without `metadata-collector`. When NVSentinel reads the `nvsentinel-mongodb-uri` Secret, it also requires x509 auth with the `nvsentinel-mongodb-app-client` certificate, and both Percona components deployed, enabled and in NVSentinel's namespace. `CheckNVSentinelMongoDBCoherent` blocks an `nvsentinel-mongodb` with no NVSentinel to use it, TLS below `requireTLS`, no `$external` app user or one without `readWrite` on `HealthEventsDatabase` and the `nvsentinelTTLIndex` role, sharding on, no enabled `psmdb-operator`, a `psmdb-operator` with `watchAllNamespaces` on or `disableTelemetry` off, or a `crVersion` or `initImage` off the operator image's minor. `CheckNVSentinelDatastorePrerequisites` reads the snapshot evidence above: it blocks no default StorageClass (unless one is named), another Percona cluster or operator, or unreadable evidence, and warns when the recipe carries no evidence, as a criteria-only recipe does. `CheckNVSentinelRemediationPipelineCoherent` and `CheckNVSentinelMongoDBCoherent` also reject `--dynamic` on any path they verify, since install-time edits to `cluster-values.yaml` would bypass them. The mixins satisfy those two by construction, so they catch `--set` edits and overlays that disable a dependency; `CheckNVSentinelDatastorePrerequisites` depends on the cluster. On a Slurm recipe `CheckNVSentinelSlurmCustomDrainCoherent` also applies; see [Slurm Drain Through Slinky](#slurm-drain-through-slinky). `CheckNVSentinelDrainScopeCoherent` checks the drain timing and scope; see [Drain Scope and Timing](#drain-scope-and-timing).
 
@@ -3176,8 +3176,7 @@ DaemonSets tolerate only `nvidia.com/gpu`, so Kubernetes stops expecting them
 on a node that carries it. It recomputes that count the next time one of the
 DaemonSet's pods changes state: a pod that keeps failing drops out within
 about a minute, and a node whose pods are healthy keeps its place until one of
-them changes. The Run:ai training leaves have NVSentinel apply that taint;
-the inference leaves do not.
+them changes. The Run:ai training leaves have NVSentinel apply that taint.
 Every `fault-quarantine` rule set that cordons a node also taints it, and
 `fault-quarantine` removes the taint together with the cordon once every fault
 on the node has recovered. Nothing is tainted as shipped: the rule sets take
@@ -3243,12 +3242,16 @@ would have made to the node's annotations and logs it.
   template writes a listed value unquoted, so `true` reaches the API server as
   a boolean and the Job is rejected. With that template, `aicr bundle` refuses
   the combination on the EKS leaf, and the error names the taint. A
-  `lifecycle-manager.config.templates` override that quotes the value, with
-  the taint listed under `schedulingGate.taints` with `remove: true`, is
-  accepted with a warning that
-  the custom template is unverified (see **After a reboot** under
-  [Node Validation](#node-validation)). On the GKE COS leaf an earlier check
-  refuses the bundle first, because janitor's GPU reset does not support GKE's
+  `lifecycle-manager.config.templates` override that quotes the value is
+  accepted, with a warning that the custom template is unverified, once
+  `schedulingGate.taints` lists two taints with `remove: true`:
+  `runai/gpu-fault=true:NoSchedule` and the NVCRE certification taint
+  `nvsentinel.dgxc.nvidia.com/nvcre-cert-failed=true:NoSchedule`. The leaves
+  restate the whole `fault-quarantine.ruleSets` list, so the bundle requires
+  the NVCRE taint to be released although its monitor is off (see **After a
+  reboot** under [Node Validation](#node-validation)). On the GKE COS leaf an
+  earlier check refuses the bundle first, because janitor's GPU reset does not
+  support GKE's
   managed driver install, so that error does not name the taint.
 
 **Kubeflow Training Operator.** Run:ai submits distributed training as
