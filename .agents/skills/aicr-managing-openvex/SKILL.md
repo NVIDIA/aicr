@@ -195,7 +195,7 @@ scan matches for the finding. One advisory can match several packages, and a
 statement that names only one leaves the others unsuppressed. Take each
 package purl and version from the matched artifact in the scan output, and
 drop its `?...` qualifiers (such as `?arch=amd64&distro=...` on a deb
-package). Keep `pkg:<type>/<namespace>/<name>@<version>`: grype matches that on
+package). Keep `pkg:<type>/[<namespace>/]<name>@<version>`: grype matches that on
 both platforms, while a statement that keeps the arch qualifier passes the
 amd64 scan but fails the linux/arm64 release check. Do not guess a version or
 leave one out:
@@ -383,7 +383,9 @@ For each ID:
    subcomponent per affected package (see invariant 6). If a statement for
    the ID already exists, update it (stale-audit case 4) rather than adding a
    second one.
-4. **Reproduce locally**, confirm step-4 returns `[]` for the new ID.
+4. **Reproduce locally**, confirm step-4 returns `[]` for the new ID on both
+   linux/amd64 and linux/arm64. The release check scans arm64, so an
+   amd64-only pass does not show the statement is correct.
 5. **Run the stale audit** (next section) — every edit to the file MUST
    include it, so dead statements never accumulate alongside new ones.
 6. **Commit and dispatch the workflow** to confirm CI matches local.
@@ -426,12 +428,15 @@ comm -23 /tmp/declared.txt /tmp/applied.txt   # stale candidates
 The comparison above is per advisory ID, not per package. One advisory can
 match several packages, and if only one of them is upgraded, the other still
 keeps the ID in the applied list, so `comm` reports nothing. For every
-statement, also check each declared subcomponent against the scan: its package
-and version must still appear in a suppressed row. A subcomponent with no such
-row is stale for that package. If other subcomponents of the statement still
-have suppressed rows, remove only the stale subcomponent (or update its
-version, case 4 below) and keep the statement. Delete the whole statement
-only when none of its subcomponents has a suppressed row.
+statement, also check each declared subcomponent against the scan: its package and version must appear in an `.ignoredMatches[]` row whose
+`.vulnerability.id` equals the statement's `vulnerability.name`, with an applied
+rule in the `vex` namespace, and whose artifact name and version equal the
+subcomponent's. A row that belongs to another statement does not count:
+statements often share packages (the seven openssl CVEs below). Send a
+subcomponent with no such row to classification: case 4 when its ID is in
+`.matches[]` at a new version, otherwise remove it. If other subcomponents
+still have such rows, keep the statement and remove only the stale one; delete
+the whole statement only when none does.
 
 For each candidate, classify before deleting — four distinct cases:
 
