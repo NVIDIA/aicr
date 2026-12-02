@@ -2023,8 +2023,13 @@ A cold run takes minutes: the capture pulls the runtime image (about 10 GB),
 downloads the model, starts the engine and takes the checkpoint. The catalog
 timeout is 35 minutes. The worker needs one free `nvidia.com/gpu` on a
 device-plugin node, and the cluster needs egress to Hugging Face. The model is
-downloaded anonymously, so its rate limits apply. The restore can land on another
-GPU node, which needs a shared checkpoint store. DRA-allocated GPUs and backends
+downloaded anonymously, so its rate limits apply. Snapshot refuses a restore onto
+a node that differs from the capture node in GPU model, driver, kernel or CPU
+architecture, so the graph runs only on the largest group of device-plugin GPU
+nodes alike in those, read from the `nvidia.com/gpu.product` and
+`nvidia.com/cuda.driver-version.full` labels and the kubelet's node info. The
+evidence names the nodes left out. Within that group the restore can land on
+another node, which needs a shared checkpoint store. DRA-allocated GPUs and backends
 other than vLLM are not covered. The graph runs without Grove
 (`nvidia.com/enable-grove: "false"`), so a pass covers the non-Grove path only,
 also on recipes that install Grove.
@@ -2062,7 +2067,7 @@ Snapshot agent image (`ghcr.io/ai-dynamo/snapshot/agent`) as an init container
 that Snapshot injects. That image follows the `snapshot` chart, not
 `AICR_VALIDATOR_IMAGE_REGISTRY`. On a private registry, mirror it through the
 chart and pass a Secret that can pull it with `--image-pull-secret`. The
-frontend runs on the worker's GPU nodes, since it runs the same image.
+frontend runs on the same GPU nodes as the worker, since it runs the same image.
 
 The check deletes the graph and waits until its pods are gone, which frees the
 GPU, then deletes the per-run namespace. A canceled check stops waiting and
