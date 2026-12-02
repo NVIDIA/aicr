@@ -34,7 +34,9 @@ spec:
         - gpu-operator
 
     # The checkpoint feature watches the Snapshot CRDs, so Snapshot goes first.
-    # The override path is allowlisted in mixinSafeOverridePaths.
+    # The override path is allowlisted in mixinSafeOverridePaths. With no type,
+    # this entry cannot introduce dynamo-platform, so a recipe without it fails
+    # resolution.
     - name: dynamo-platform
       dependencyRefs:
         - snapshot

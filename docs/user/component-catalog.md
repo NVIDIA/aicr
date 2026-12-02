@@ -1709,7 +1709,7 @@ spec:
     - dynamo-snapshot
 ```
 
-Use it only on a recipe that already includes `dynamo-platform`. The overlay must be in the resolved catalog (see [Audit Logging and Tracing](#audit-logging-and-tracing)): place it at `<dir>/overlays/`, add `<dir>/registry.yaml` with the [minimal stub](../integrator/data-extension.md#registryyaml-is-required) (`apiVersion: aicr.run/v1beta1`, `kind: ComponentRegistry`, `components: []`), and load it with `--data <dir>`. Passing the overlay file to `aicr bundle -r` or `aicr validate -r` never reads `spec.mixins`.
+The mixin needs a recipe that already includes `dynamo-platform`; on any other recipe, resolution fails. The overlay must be in the resolved catalog (see [Audit Logging and Tracing](#audit-logging-and-tracing)): place it at `<dir>/overlays/`, add `<dir>/registry.yaml` with the [minimal stub](../integrator/data-extension.md#registryyaml-is-required) (`apiVersion: aicr.run/v1beta1`, `kind: ComponentRegistry`, `components: []`), and load it with `--data <dir>`. Passing the overlay file to `aicr bundle -r` or `aicr validate -r` never reads `spec.mixins`.
 
 ```shell
 aicr recipe --service eks --accelerator h100 --os ubuntu --intent inference --platform dynamo \
@@ -1729,17 +1729,21 @@ aicr bundle -r recipe.yaml \
   -o ./bundles
 ```
 
+Only the Snapshot agent and operator may write to the checkpoint store. The agent restores those checkpoints into workloads, so anyone who can write to a shared NFS or EFS export controls what restored replicas run. Upstream requires the store to prevent unauthorized modification through filesystem permissions or the storage server's access controls ([storage.md](https://github.com/ai-dynamo/snapshot/blob/v0.2.0/docs/operations/storage.md)).
+
 The chart's claim carries `helm.sh/resource-policy: keep`, so uninstalling Snapshot leaves the claim and its checkpoints behind. Delete it by hand.
 
 **GPU stacks.** The agent runs under the RuntimeClass the GPU Operator creates as `nvidia`. These Dynamo leaves do not provide it by default and are not supported: `h100-aks-ubuntu-inference-dynamo` (the azure-managed GPU stack names it `nvidia-container-runtime`), `gb200-oke-ubuntu-inference-dynamo` (the oci-managed stack runs `runc` on CRI-O), and `vr200-rke2-ubuntu-inference-dynamo` and `b300-mk8s-ubuntu-inference-dynamo` (the GPU Operator runs in NRI mode, which creates no RuntimeClass).
 
 **Sizing.** The agent's defaults suit large GPU nodes, and the PageBroker reserves a transfer ring of host memory (4 GiB per visible GPU by default) that a lower `pageBroker.resources` does not shrink. Size it with `pageBroker.transferBufferCount` and `pageBroker.transferChunkBytes`, and override `pageBroker.resources`, `daemonset.resources` and `pageBroker.staging.sizeLimit` to match.
 
-**RKE2.** Set `snapshot:runtime.socketPath=/run/k3s/containerd/containerd.sock` and `snapshot:runtime.storageDir=/var/lib/rancher/rke2/agent/containerd`.
+**RKE2.** AICR's RKE2 recipes run the GPU Operator in NRI mode, so the agent has no RuntimeClass there and Snapshot is not supported on them. On an RKE2 cluster whose GPU Operator creates the `nvidia` RuntimeClass, also set `snapshot:runtime.socketPath=/run/k3s/containerd/containerd.sock` and `snapshot:runtime.storageDir=/var/lib/rancher/rke2/agent/containerd`.
 
 **Privileged agent.** The `snapshot-agent` DaemonSet runs privileged with `hostPID`, `hostIPC` and `hostNetwork`, so the `snapshot` namespace must allow privileged pods. Where Pod Security Standards are enforced, label it `pod-security.kubernetes.io/enforce=privileged` before the install.
 
-**Requirements** (Snapshot's README at v0.2.0): Linux kernel 5.13 or newer, containerd or CRI-O, GPU Operator 26.3 or newer with CUDA driver 580 or newer and MIG disabled, and a ReadWriteMany storage class.
+**Requirements** (Snapshot's [README](https://github.com/ai-dynamo/snapshot/blob/v0.2.0/README.md) at v0.2.0): Linux kernel 5.13 or newer, containerd or CRI-O, GPU Operator 26.3 or newer with CUDA driver 580 or newer and MIG disabled, and a ReadWriteMany storage class. The chart defaults to containerd; on CRI-O, set `snapshot:runtime.type=crio`.
+
+**Maturity and limitations** (as of v0.2.0). Upstream says Snapshot's APIs may still change, so it is not yet recommended for production-critical workloads. It supports single-node workloads only, not vGPU, and a restore needs a node with matching GPU hardware and driver versions ([Limitations](https://github.com/ai-dynamo/snapshot/blob/v0.2.0/docs/limitations.md)). In a Dynamo deployment, that means workers that run on one node.
 
 **Restore failures.** On some nodes a restore fails inside CRIU unless `config.criu.mntnsCompatMode` is `true` ([ai-dynamo/snapshot#144](https://github.com/ai-dynamo/snapshot/issues/144)). Set it before the checkpoint is taken: checkpoints taken earlier keep failing.
 
