@@ -43,11 +43,38 @@ uat-dashboard \
 |---|---|
 | `--registry` | The reservation registry — the authoritative lane set |
 | `--notes` | `lane-notes.yaml`; a missing file is fine, an unknown lane is not |
-| `--runs` | `gh run list --workflow uat-run.yaml --json databaseId,displayTitle,conclusion,status,createdAt,url` |
+| `--runs` | `gh run list --workflow uat-run.yaml --json databaseId,displayTitle,conclusion,status,createdAt,url,headBranch` |
 | `--details-dir` | Per-failing-run `<run-id>.json`, each `{"jobs": [...], "annotations": {"<job-id>": [...]}}`. Optional, and a missing file costs only the Detail column its specifics |
+
+`headBranch` is required, not optional: the `@ main` token in a run title is
+the `aicr_version` input, not the source ref, so it is the only field that
+distinguishes a run dispatched from `main` from one dispatched off a feature
+branch. Omit it and every run is treated as off-branch, which reports all
+enrolled lanes as `no-run`.
+
+## What counts as evidence
+
+Only a **qualifying** run establishes a lane's health. Absent or pending
+evidence never implies success, so each rule drops a run rather than letting
+it stand in for one:
+
+- **A nightly-batch cell.** `uat-run.yaml`'s run-name carries no lifecycle, so
+  the daytime provision-and-hold and the evening teardown are titled
+  identically to a nightly CUJ run — and a teardown succeeds for every
+  non-kind reservation every working day without running prep or validate.
+  The batch's dispatch key ends in a numeric cell index
+  (`<run-id>-<attempt>-<reservation>-<cell>`) while the daytime scheduler's
+  ends in `up` or `down`; that suffix is the only discriminator available.
+- **Dispatched from `main`**, per `headBranch` above.
+- **Reached a conclusion.** A canceled run counts for nothing: the batch and
+  the reservation lease both cancel superseded runs routinely. A lane whose
+  runs all ended that way is `no-run`, not `in-progress`.
 
 Only `main` cells are reported. Release cells answer a different question and
 belong to the on-demand `aicr-uat-report` skill.
+
+Both exclusion counts are rendered on the page under "Runs not counted", so a
+filter is visible rather than silent.
 
 ### Outputs
 
