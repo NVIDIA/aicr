@@ -66,31 +66,46 @@ transitions:
       - https://github.com/NVIDIA/gpu-operator/compare/v26.7.1...v26.7.2
   - from: ">=26.7.2 <26.7.3"
     to: "=26.7.3"
-    verdict: safe
+    verdict: manual
     verifiedBy: >-
       Upstream v26.7.3 release notes and the v26.7.2 to v26.7.3 chart and
       source diff: driver and k8s-driver-manager (v0.12.1) defaults are
       unchanged, and the only CRD change is descriptions in the bundled NFD
-      subchart's CRDs, which AICR disables. The EKS H100 overlays pin the
-      operand pair v26.7.2 shipped, which those lanes ran before the bump.
-      Every other recipe keeps the chart default exporter 4.9.0, measured on
-      live AKS H100 and EKS GB300 clusters to export NVLink TX/RX with both
-      aggregate and per-link samples.
+      subchart's CRDs, which AICR disables. Exporter 4.9.0 observed
+      crashlooping on a p5.48xlarge EKS H100 cluster (#4135) and observed
+      healthy on live AKS H100 and EKS GB300 clusters, where it exports NVLink
+      TX/RX with both aggregate and per-link samples.
     summary: >-
-      Patch release. The chart version label changes the driver DaemonSet while
+      Patch release, but it moves dcgm-exporter from 4.8.4 to 4.9.0 and that
+      bump is not safe everywhere. 4.9.0 treats a refused NVLink field watch as
+      fatal. On EKS H100 (p5.48xlarge) DCGM refuses the watch, so the exporter
+      exits about a second after start, ClusterPolicy stays notReady on
+      state-dcgm-exporter, and every metric that exporter serves disappears
+      from the node (#4135). The shipped EKS H100 recipes pin the v26.7.2
+      operand pair to avoid it, so a freshly generated recipe is fine, but a
+      recipe saved before that fix is not and the chart-version transition
+      looks identical either way. Check the target's pins before applying.
+      Separately, the chart version label changes the driver DaemonSet while
       its install config digest does not, so with driver.upgradePolicy.autoUpgrade
       each node is cordoned and its driver pod restarted in place without
       evicting GPU workloads; a node missing the digest or waiting for safe
-      driver load takes the full, evicting flow. k8s-driver-manager stays at
-      v0.12.1; upstream's DRA fixes need v0.13.0, an opt-in override that
-      restarts the driver on every node.
-      DCGM Exporter 4.9.0 renames its default metrics and changes some units,
-      but AICR's own metrics CSV keeps the names it exports; a cluster that
-      replaces it with the chart default gets the new names. 4.9.0 also treats
-      a refused NVLink field watch as fatal, which crashloops the exporter
-      wherever DCGM enumerates NVSwitch entities (#4135), so the EKS H100
-      overlays pin the v26.7.2 operand pair. A cluster that supplies its own
-      values instead of a shipped recipe does not get that pin.
+      driver load takes the full, evicting flow.
+    stepsByDeployer:
+      - steps:
+          - id: check-dcgm-operand-pins
+            description: >-
+              On an EKS H100 target, confirm the recipe you are applying pins
+              components.gpu-operator.values.dcgmExporter.version to
+              4.6.1-4.8.4-distroless and .dcgm.version to 4.6.1-1-ubuntu24.04.
+              Regenerate the recipe from the current catalog if it does not.
+            reason: >-
+              A recipe generated before #4135 carries the chart default
+              exporter 4.9.0, which crashloops on this hardware and takes all
+              dcgm-exporter metrics on the node down with it. The upgrade
+              verdict cannot distinguish the two recipes: both are the same
+              chart-version transition.
+          - id: apply
+            description: Apply the regenerated bundle with your deployer.
     references:
       - https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/latest/release-notes.html#v26-7-3
       - https://github.com/NVIDIA/gpu-operator/compare/v26.7.2...v26.7.3
