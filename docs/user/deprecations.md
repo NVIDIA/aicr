@@ -236,6 +236,40 @@ validation, or treat verdict `1` the way the gate already treats a `failed`
 check.
 
 
+### `--data` directories above the catalog capture limits
+
+**Surface:** CLI, Go SDK ·
+**Deprecated in:** v1.5 · **Removed in:** v1.5 (entry moves to Removed when its tag lands)
+
+Recipes now record the catalog they were resolved from (`metadata.catalog`).
+To make that record describe every file a command reads, the `--data`
+directory is read once, at startup, by `aicr recipe`, `recipe list`, `query`,
+`bundle`, `validate` and `mirror list`, and by a Go SDK `Client` built with
+`FilesystemSource` or `ExternalFilesystemSource`. That read applies the
+artifact catalog limits, which until now applied only when an artifact
+inventory was active. Startup fails with `INVALID_REQUEST` (reason
+`artifact-invalid`) when the `--data` directory:
+
+- holds more than 20,000 files;
+- holds more than 128 MiB in total; or
+- contains anything other than regular files and directories, such as a
+  symbolic link.
+
+The embedded catalog is counted separately. Every file under `--data` counts,
+VCS metadata included, so a git clone's `.git/` directory counts toward both
+limits.
+
+This tightens validation that every path previously accepted, so it is a
+breaking change. It ships without a notice window, and it is recorded here so
+an operator upgrading can find the cause. `aicr recipe validate` without an
+artifact inventory does not apply the limits, so a catalog that passes it can
+still fail the commands above.
+
+**What to do.** Point `--data` at a directory that holds only the catalog: no
+`.git/`, build output or other files, and no symbolic links. Copy linked files
+in instead. See
+[Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes).
+
 ## Removed
 
 ### Alpha artifact `apiVersion` values

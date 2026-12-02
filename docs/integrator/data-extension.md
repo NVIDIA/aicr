@@ -642,10 +642,11 @@ throughout. So does an SDK `Client` built with `FilesystemSource` or
   `artifacts/inventory.yaml`.
 - **Size limit.** The `--data` directory may hold at most 20,000 files and
   128 MiB. The embedded catalog is counted separately.
-- **`aicr recipe validate` is different.** It reads files as it needs them,
-  records no catalog identity and applies neither limit. A catalog that
-  passes `recipe validate --data` can still fail the commands above at
-  startup.
+- **`aicr recipe validate` is different.** Without an artifact inventory, it
+  reads files as it needs them, records no catalog identity and applies
+  neither limit. A catalog that passes `recipe validate --data` can still
+  fail the commands above at startup. With an inventory, it captures the
+  directory and applies both limits, as the commands above do.
 
 ## Pinning your extension catalog
 
