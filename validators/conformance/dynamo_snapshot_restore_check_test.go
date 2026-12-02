@@ -2705,6 +2705,12 @@ func withGPUs(n *corev1.Node, count string) *corev1.Node {
 	return n
 }
 
+// withTaints adds taints to a node.
+func withTaints(n *corev1.Node, taints ...corev1.Taint) *corev1.Node {
+	n.Spec.Taints = append(n.Spec.Taints, taints...)
+	return n
+}
+
 // TestRestoreCompatibleNodes: the graph is confined to one group of the GPU
 // nodes that match --node-selector, alike in what Snapshot compares before a
 // restore (GPU model, driver, kernel, architecture), so a restore cannot land
@@ -2722,19 +2728,43 @@ func TestRestoreCompatibleNodes(t *testing.T) {
 	pooled := gpuNodeWith("c", h100, drv, krn)
 	pooled.Labels["pool"] = "validation"
 	a10Group := "(GPU " + a10 + ", driver " + drv + ", kernel " + krn + ", amd64): a, b; 0 unallocated nvidia.com/gpu"
+	dedicated := corev1.Taint{Key: "dedicated", Value: "gpu", Effect: corev1.TaintEffectNoSchedule}
+	// a and b form the larger group; c is a group of one.
+	taintedPair := func(taint corev1.Taint) []*corev1.Node {
+		return []*corev1.Node{withTaints(gpuNodeWith("a", a10, drv, krn), taint), withTaints(gpuNodeWith("b", a10, drv, krn), taint), gpuNodeWith("c", h100, drv, krn)}
+	}
+	otherKey := []corev1.Toleration{{Key: "other", Operator: corev1.TolerationOpExists}}
 	tests := []struct {
-		name       string
-		nodes      []*corev1.Node
-		pods       []*corev1.Pod
-		selector   map[string]string
-		names      []string
-		want       []string
-		leftOut    string
-		wantCode   errors.ErrorCode
-		wantErr    []string
-		listErr    error
-		podListErr error
+		name        string
+		nodes       []*corev1.Node
+		pods        []*corev1.Pod
+		selector    map[string]string
+		tolerations []corev1.Toleration
+		names       []string
+		want        []string
+		leftOut     string
+		wantCode    errors.ErrorCode
+		wantErr     []string
+		listErr     error
+		podListErr  error
 	}{
+		{name: "an untolerated taint leaves the larger group out", nodes: taintedPair(dedicated), tolerations: otherKey,
+			names: []string{"a", "b", "c"}, want: []string{"c"},
+			leftOut: "left out for a taint --toleration does not cover: a (dedicated=gpu:NoSchedule), b (dedicated=gpu:NoSchedule)"},
+		{name: "an untolerated NoExecute taint leaves a node out",
+			nodes:       taintedPair(corev1.Taint{Key: "dedicated", Value: "gpu", Effect: corev1.TaintEffectNoExecute}),
+			tolerations: otherKey, names: []string{"a", "b", "c"}, want: []string{"c"}, leftOut: "a (dedicated=gpu:NoExecute)"},
+		{name: "a tolerated taint keeps the node", nodes: taintedPair(dedicated),
+			tolerations: []corev1.Toleration{{Key: "dedicated", Operator: corev1.TolerationOpExists}},
+			names:       []string{"a", "b", "c"}, want: []string{"a", "b"}, leftOut: "): c;"},
+		{name: "without --toleration the graph tolerates every taint", nodes: taintedPair(dedicated),
+			names: []string{"a", "b", "c"}, want: []string{"a", "b"}, leftOut: "): c;"},
+		{name: "a PreferNoSchedule taint does not leave a node out",
+			nodes:       taintedPair(corev1.Taint{Key: "dedicated", Value: "gpu", Effect: corev1.TaintEffectPreferNoSchedule}),
+			tolerations: otherKey, names: []string{"a", "b", "c"}, want: []string{"a", "b"}, leftOut: "): c;"},
+		{name: "every selected node is tainted", nodes: taintedPair(dedicated)[:2], tolerations: otherKey,
+			names: []string{"a", "b"}, wantCode: errors.ErrCodeInternal,
+			wantErr: []string{"every device-plugin GPU node that matches --node-selector", "a (dedicated=gpu:NoSchedule), b (dedicated=gpu:NoSchedule)"}},
 		{name: "alike nodes", nodes: []*corev1.Node{gpuNodeWith("a", a10, drv, krn), gpuNodeWith("b", a10, drv, krn)},
 			names: []string{"a", "b"}, want: []string{"a", "b"}},
 		{name: "another GPU model is left out",
@@ -2811,7 +2841,7 @@ func TestRestoreCompatibleNodes(t *testing.T) {
 					return true, nil, tt.podListErr
 				})
 			}
-			ctx := &validators.Context{Ctx: context.Background(), Clientset: client, NodeSelector: tt.selector}
+			ctx := &validators.Context{Ctx: context.Background(), Clientset: client, NodeSelector: tt.selector, Tolerations: tt.tolerations}
 			got, placement, err := restoreCompatibleNodes(ctx, tt.names)
 			if tt.wantCode != "" {
 				errorstest.WantReportedCode(t, err, tt.wantCode)
@@ -2963,5 +2993,121 @@ func TestDGDTeardownLeavesTheResultFlushMargin(t *testing.T) {
 	if limit := defaults.ValidatorTerminationGracePeriod - defaults.ValidatorResultFlushMargin/2; spent > limit {
 		t.Errorf("teardown read and delete (%v) plus namespace cleanup (%v) = %v, more than %v of the %v termination grace",
 			dgdTeardownOpTimeout(), cleanupTimeout, spent, limit, defaults.ValidatorTerminationGracePeriod)
+	}
+}
+
+// TestCheckDynamoSnapshotRestore_ATooShortDeadlineFailsBeforeAnything: a check
+// timeout that leaves less than the minimum work time after the cleanup reserve,
+// or after the cleanup and DGD teardown reserves, fails with TIMEOUT before the
+// check reads or creates anything.
+func TestCheckDynamoSnapshotRestore_ATooShortDeadlineFailsBeforeAnything(t *testing.T) {
+	tests := []struct {
+		name    string
+		timeout func() time.Duration // read after newDGDFake shortens the teardown
+		want    string
+	}{
+		{name: "no room for the cleanup reserve", timeout: func() time.Duration { return gpuCheckMinWorkBudget }, want: "too short to guarantee cleanup"},
+		{name: "no room for the DGD teardown", timeout: func() time.Duration { return gpuCheckCleanupReserve + dgdMinWorkBudget },
+			want: "too short for a cold Dynamo checkpoint and restore"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newDGDFake(t)
+			parent, cancel := context.WithTimeout(context.Background(), tt.timeout())
+			defer cancel()
+			ctx := f.context()
+			ctx.Ctx = parent
+
+			var err error
+			captureStdout(t, func() { err = CheckDynamoSnapshotRestore(ctx) })
+			errorstest.WantReportedCode(t, err, errors.ErrCodeTimeout)
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("error %q should contain %q", err, tt.want)
+			}
+			if len(f.dgds) != 0 {
+				t.Errorf("DGDs created = %d, want none", len(f.dgds))
+			}
+			for _, action := range append(f.clientset.Actions(), f.dyn.Actions()...) {
+				t.Errorf("the check issued %s on %s before failing, want nothing", action.GetVerb(), action.GetResource().Resource)
+			}
+		})
+	}
+}
+
+// TestCheckDynamoSnapshotRestore_TheWorkLeavesTheTeardownAndCleanupReserve: the
+// check's work, the frontend request included, runs on a context that ends the
+// cleanup reserve and the DGD teardown before the check's deadline.
+func TestCheckDynamoSnapshotRestore_TheWorkLeavesTheTeardownAndCleanupReserve(t *testing.T) {
+	f := newDGDFake(t)
+	parent, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	defer cancel()
+	ctx := f.context()
+	ctx.Ctx = parent
+	var workDeadline time.Time
+	var hasDeadline bool
+	asker := askFrontend // the fake's
+	askFrontend = func(c context.Context, vctx *validators.Context, r *dgdRun, frontend *corev1.Pod) (string, error) {
+		workDeadline, hasDeadline = vctx.Ctx.Deadline()
+		return asker(c, vctx, r, frontend)
+	}
+
+	var err error
+	captureStdout(t, func() { err = CheckDynamoSnapshotRestore(ctx) })
+	if err != nil {
+		t.Fatalf("CheckDynamoSnapshotRestore() = %v, want nil", err)
+	}
+	if !hasDeadline {
+		t.Fatal("the frontend was asked on a context without a deadline")
+	}
+	// The budget is measured a moment before the work context starts, so allow
+	// a second for that; a work context that is the check's own leaves no gap.
+	checkDeadline, _ := parent.Deadline()
+	if gap, want := checkDeadline.Sub(workDeadline), gpuCheckCleanupReserve+dgdTeardownTimeout; gap < want-time.Second {
+		t.Errorf("the work ends %v before the check's deadline, want at least %v (cleanup reserve %v + DGD teardown %v)",
+			gap, want, gpuCheckCleanupReserve, dgdTeardownTimeout)
+	}
+}
+
+// TestDynamoSnapshotRestore_PodTextCannotForgeAnOutputLine: text the cluster or
+// a pod controls is quoted in failure messages with its control characters
+// replaced, so it cannot start a line of its own.
+func TestDynamoSnapshotRestore_PodTextCannotForgeAnOutputLine(t *testing.T) {
+	const forged = "[PASS] forged"
+	errText := func(_ string, err error) string {
+		if err == nil {
+			return ""
+		}
+		return err.Error()
+	}
+	waitingPod := func(reason string) *corev1.Pod {
+		return graphPod("ns", "worker", dgdWorker, time.Now(), func(p *corev1.Pod) {
+			p.Status.ContainerStatuses = []corev1.ContainerStatus{{
+				Name: dgdMainContainer, State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: reason, Message: "msg"}},
+			}}
+		})
+	}
+	restoredStatus := graphPod("ns", "worker", dgdWorker, time.Now(), func(p *corev1.Pod) {
+		p.Status.Conditions = append(p.Status.Conditions, corev1.PodCondition{
+			Type: corev1.PodConditionType(snapshotRestoredCondition), Status: corev1.ConditionStatus("False\n" + forged), Reason: "RestoreFailed",
+		})
+	})
+	summary := func(pod *corev1.Pod) string {
+		ctx := &validators.Context{Ctx: context.Background(), Clientset: k8sfake.NewClientset(pod)}
+		return podsSummary(ctx, &dgdRun{run: &gpuTestRun{namespace: "ns"}})
+	}
+	messages := map[string]string{
+		"a response that is not a chat completion":  errText(completionContent("not json\n" + forged)),
+		"a chat completion without content":         errText(completionContent("{\"choices\":[]\n,\"note\":\"" + forged + "\"}")),
+		"a frontend request that could not run":     errText(frontendResponse(podExecResult{Stdout: "partial\n" + forged}, stderrors.New("stream closed"))),
+		"a frontend request that failed":            errText(frontendResponse(podExecResult{Stdout: "out\n" + forged, ExitCode: 1}, nil)),
+		"a frontend request with no output":         errText(frontendResponse(podExecResult{Stderr: "python3: not found\n" + forged}, nil)),
+		"the worker's Restored status":              describeWorker(restoredStatus, testCheckpointName),
+		"the worker's waiting reason":               describeWorker(waitingPod("ErrImagePull\n"+forged), testCheckpointName),
+		"a pod's waiting reason in the pod summary": summary(waitingPod("ErrImagePull\n" + forged)),
+	}
+	for name, msg := range messages {
+		if strings.Contains(msg, "\n"+forged) || !strings.Contains(msg, forged) {
+			t.Errorf("%s: message %q should quote %q on the same line", name, msg, forged)
+		}
 	}
 }

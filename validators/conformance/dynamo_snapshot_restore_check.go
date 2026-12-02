@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -31,6 +32,7 @@ import (
 	"aicr.run/validators/helper"
 	"aicr.run/validators/internal/allocmode"
 	"aicr.run/validators/internal/dynamoimage"
+	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -299,14 +301,16 @@ func (g *nodeGroup) String() string {
 
 // restoreCompatibleNodes returns the GPU nodes the graph may run on, and the
 // evidence text. It takes the device-plugin GPU nodes that match
-// --node-selector, groups them by what Snapshot compares before a restore, and
+// --node-selector and carry no NoSchedule or NoExecute taint the graph's
+// tolerations miss, groups them by what Snapshot compares before a restore, and
 // picks the group with the most unallocated nvidia.com/gpu. The graph is
 // confined to that group, so the capture and the restore land on alike nodes,
 // Snapshot does not refuse the restore as incompatible on a mixed GPU pool, and
 // the worker has a GPU to start on. A tie goes to the group with more nodes,
 // then to the group of the first node by name. It fails before the graph is
-// created when no node matches the selector or no group has a free GPU, since
-// the worker would otherwise wait out the capture timeout unscheduled.
+// created when no node matches the selector, every matching node is tainted
+// against the graph, or no group has a free GPU, since the worker would
+// otherwise wait out the capture timeout unscheduled.
 func restoreCompatibleNodes(ctx *validators.Context, names []string) ([]string, string, error) {
 	list, err := ctx.Clientset.CoreV1().Nodes().List(ctx.Ctx, metav1.ListOptions{})
 	if err != nil {
@@ -321,7 +325,9 @@ func restoreCompatibleNodes(ctx *validators.Context, names []string) ([]string, 
 		byName[list.Items[i].Name] = &list.Items[i]
 	}
 	selector := k8slabels.SelectorFromSet(ctx.NodeSelector)
-	var listed, unselected []string
+	// The graph's pods get these tolerations (tolerate-all without --toleration).
+	tolerations := podTolerations(ctx.Tolerations)
+	var listed, unselected, untolerated []string
 	var candidates []*corev1.Node
 	for _, name := range names {
 		n, ok := byName[name]
@@ -333,15 +339,24 @@ func restoreCompatibleNodes(ctx *validators.Context, names []string) ([]string, 
 			unselected = append(unselected, name)
 			continue
 		}
+		if taint, found := untoleratedTaint(n, tolerations); found {
+			untolerated = append(untolerated, fmt.Sprintf("%s (%s)", name, taint))
+			continue
+		}
 		candidates = append(candidates, n)
 	}
 	if len(listed) == 0 {
 		return nil, "", errors.New(errors.ErrCodeUnavailable,
 			"none of the device-plugin GPU nodes ("+strings.Join(names, ", ")+") is in the node list")
 	}
-	if len(candidates) == 0 {
+	if len(candidates) == 0 && len(untolerated) == 0 {
 		return nil, "", errors.New(errors.ErrCodeInternal, fmt.Sprintf(
 			"none of the device-plugin GPU nodes (%s) matches --node-selector %s", strings.Join(listed, ", "), selector))
+	}
+	if len(candidates) == 0 {
+		return nil, "", errors.New(errors.ErrCodeInternal, fmt.Sprintf(
+			"every device-plugin GPU node that matches --node-selector %s carries a NoSchedule or NoExecute taint --toleration does not cover, so the worker could not be scheduled: %s",
+			selector, strings.Join(untolerated, ", ")))
 	}
 
 	free, err := unallocatedGPUs(ctx, candidates)
@@ -387,7 +402,28 @@ func restoreCompatibleNodes(ctx *validators.Context, names []string) ([]string, 
 	if len(unselected) > 0 {
 		fmt.Fprintf(&b, "\nleft out by --node-selector %s: %s", selector, strings.Join(unselected, ", "))
 	}
+	if len(untolerated) > 0 {
+		fmt.Fprintf(&b, "\nleft out for a taint --toleration does not cover: %s", strings.Join(untolerated, ", "))
+	}
 	return best.nodes, b.String(), nil
+}
+
+// untoleratedTaint returns the first NoSchedule or NoExecute taint on node that
+// no toleration covers, which keeps the scheduler from placing a pod there.
+func untoleratedTaint(node *corev1.Node, tolerations []corev1.Toleration) (string, bool) {
+	for i := range node.Spec.Taints {
+		taint := &node.Spec.Taints[i]
+		if taint.Effect != corev1.TaintEffectNoSchedule && taint.Effect != corev1.TaintEffectNoExecute {
+			continue
+		}
+		tolerated := slices.ContainsFunc(tolerations, func(t corev1.Toleration) bool {
+			return t.ToleratesTaint(logr.Discard(), taint, false)
+		})
+		if !tolerated {
+			return taint.ToString(), true
+		}
+	}
+	return "", false
 }
 
 // unallocatedGPUs returns the nvidia.com/gpu each node has unallocated: its
@@ -1148,11 +1184,11 @@ func describeWorker(pod *corev1.Pod, checkpointName string) string {
 		pod.Namespace, pod.Name, valueOrUnknown(pod.Spec.NodeName), pod.Status.Phase, podIsReady(pod), restoredFrom, checkpointName)
 	for _, cond := range pod.Status.Conditions {
 		if string(cond.Type) == snapshotRestoredCondition {
-			msg += fmt.Sprintf("\nRestored: %s (%s) %s", cond.Status, sanitizeLine(cond.Reason), sanitizeLine(cond.Message))
+			msg += fmt.Sprintf("\nRestored: %s (%s) %s", sanitizeLine(string(cond.Status)), sanitizeLine(cond.Reason), sanitizeLine(cond.Message))
 		}
 	}
 	if waiting := podWaitingStatus(pod); waiting != valueNone {
-		msg += "\nwaiting: " + waiting
+		msg += "\nwaiting: " + sanitizeLine(waiting)
 	}
 	return msg
 }
@@ -1171,7 +1207,7 @@ func podsSummary(ctx *validators.Context, r *dgdRun) string {
 		if isCapturePod(&pod) {
 			role += " (capture)"
 		}
-		fmt.Fprintf(&b, "\n  pod %s [%s]: phase=%s, %s", pod.Name, role, pod.Status.Phase, podWaitingStatus(&pod))
+		fmt.Fprintf(&b, "\n  pod %s [%s]: phase=%s, %s", pod.Name, role, pod.Status.Phase, sanitizeLine(podWaitingStatus(&pod)))
 		for _, cond := range pod.Status.Conditions {
 			if cond.Type == corev1.PodScheduled && cond.Status == corev1.ConditionFalse {
 				fmt.Fprintf(&b, "; not scheduled: %s", sanitizeLine(cond.Message))
@@ -1238,7 +1274,7 @@ func waitForAnswer(ctx *validators.Context, r *dgdRun) (string, error) {
 		}
 		if normalizeAnswer(content) != dgdExpectedAnswer {
 			return false, errors.New(errors.ErrCodeInternal, fmt.Sprintf(
-				"the restored Dynamo graph answered %q to %q, want %q", truncate(sanitizeLine(content)), dgdPrompt, dgdExpectedAnswer))
+				"the restored Dynamo graph answered %q to %q, want %q", truncate(content), dgdPrompt, dgdExpectedAnswer))
 		}
 		answer = strings.TrimSpace(content)
 		return true, nil
@@ -1281,8 +1317,11 @@ func completionContent(body string) (string, error) {
 	return resp.Choices[0].Message.Content, nil
 }
 
+// truncate quotes pod text in a message: control characters become spaces
+// (sanitizeLine), so the text cannot forge an output line, and it is cut at
+// truncateLimit.
 func truncate(s string) string {
-	s = strings.TrimSpace(s)
+	s = strings.TrimSpace(sanitizeLine(s))
 	if len(s) <= truncateLimit {
 		return s
 	}
@@ -1297,13 +1336,19 @@ func execFrontendCompletion(c context.Context, ctx *validators.Context, r *dgdRu
 	res, err := execPodCommand(execCtx, ctx, r.run.namespace, frontend.Name,
 		[]string{gatewayTrafficInterpreter, "-c", frontendScript, dgdModel, dgdPrompt, fmt.Sprint(dgdFrontendPort)},
 		podExecOptions{PreferredContainerName: dgdMainContainer})
+	return frontendResponse(res, err)
+}
+
+// frontendResponse returns the body of the frontend request run by
+// execFrontendCompletion, or why there is none.
+func frontendResponse(res podExecResult, err error) (string, error) {
 	if err != nil {
 		return "", errors.Wrap(errors.ErrCodeInternal, "could not ask the frontend: "+truncate(res.Stdout+res.Stderr), err)
 	}
 	if res.ExitCode != 0 {
 		// A process that flushed a completion and then failed is not a clean answer.
 		return "", errors.New(errors.ErrCodeInternal, fmt.Sprintf(
-			"the frontend request exited with status %d: %s", res.ExitCode, truncate(sanitizeLine(res.Stdout+" "+res.Stderr))))
+			"the frontend request exited with status %d: %s", res.ExitCode, truncate(res.Stdout+" "+res.Stderr)))
 	}
 	if strings.TrimSpace(res.Stdout) == "" {
 		return "", errors.New(errors.ErrCodeInternal, "the frontend returned nothing (is python3 missing from the image, or the frontend not listening?): "+truncate(res.Stderr))
