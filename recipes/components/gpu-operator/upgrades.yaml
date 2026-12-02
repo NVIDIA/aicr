@@ -84,12 +84,13 @@ transitions:
       state-dcgm-exporter, and every metric that exporter serves disappears
       from the node (#4135).
       AICR therefore pins the DCGM operands to the pair v26.7.2 shipped --
-      dcgm 4.6.1-1 and dcgm-exporter 4.6.1-4.8.4 -- for every recipe, not just
-      the one observed to fail. The trigger is whether DCGM refuses the watch
-      on a given node, which depends on whether the fabric is enumerated there,
-      not on which cloud or GPU the recipe targets. AKS, GKE and GB300 all run
-      NVSwitch-capable hardware, so a cluster that exposes the fabric
-      differently can hit this on any of them.
+      dcgm 4.6.1-1 and dcgm-exporter 4.6.1-4.8.4 -- for every recipe that uses
+      the gpu-operator Helm component, not just the one observed to fail. What
+      decides whether a node is affected is whether DCGM refuses the watch
+      there; that is not predicted by which cloud or GPU the recipe targets,
+      and an upstream report hit the same failure on hardware with no NVSwitch
+      at all. AKS, GKE and GB300 all run NVSwitch-capable hardware, so none of
+      them can be assumed safe.
       The cost of pinning everywhere is real and accepted: 4.8.4 watches fields
       1011/1012 per GPU and skips links, so per-link NVLink TX/RX series are no
       longer emitted. Measured live, that is 288 samples lost per exporter pod
@@ -108,11 +109,12 @@ transitions:
               either is absent or different, regenerate the bundle from the current
               catalog.
             reason: >-
-              A recipe generated before #4135 carries the chart default exporter
-              4.9.0, which crashloops wherever DCGM refuses the NVLink watch and
-              takes all dcgm-exporter metrics on the node down with it. The
-              upgrade verdict cannot distinguish the two recipes: both are the
-              same chart-version transition.
+              A bundle rendered before this pin landed carries the chart default
+              exporter 4.9.0, which crashloops wherever DCGM refuses the NVLink
+              watch and takes all dcgm-exporter metrics on the node down with it.
+              A saved recipe picks the pins up on re-render, so the artifact to
+              check is the bundle. The upgrade verdict cannot tell the two apart:
+              both are the same chart-version transition.
           - id: note-per-link-nvlink-loss
             description: >-
               If you rely on per-link NVLink TX/RX series -- the samples labelled
