@@ -93,10 +93,10 @@ const perconaSetupImage = "docker.io/percona/percona-server-mongodb:8.0.38-16@sh
 var perconaImages = []string{
 	"docker.io/percona/percona-server-mongodb-operator:1.23.1@sha256:78c87b933e184b9af36dbb0078751862c75934c1521c33d3be4d0a38aa58dd0a",
 	perconaSetupImage,
-	"docker.io/percona/mongodb_exporter:0.54.0@sha256:934e9db87e85e0fa63654e73c3504845993a254e898783ca905e65a68848b5a4",
+	"docker.io/percona/mongodb_exporter:0.55.0@sha256:97036738a551ced8134e4fb5e742df9dcac1a94a654b3a4cd9027c20ce59bb2a",
 	"docker.io/percona/percona-backup-mongodb:2.17.0@sha256:d3b1f82393991542ca1222c8c80a83830383a2fd51f064f6da939af776b9c01d",
 	"docker.io/percona/fluentbit:5.1.4-1@sha256:037b5ea087dffd844f619c61f4d211a32bec73dae0971143795579db1a3a6992",
-	"docker.io/percona/pmm-client:3.10.0@sha256:b407188b183bc61ab202914f2128f171dd2d0cd411396a05bb92f3e73348a416",
+	"docker.io/percona/pmm-client:3.11.0@sha256:e38678bc3b16eba0b0a823ddb26d31f0e85bc960b579deaba00fdd74cabd5587",
 }
 
 // genericRebootImage is the image janitor-provider's generic reboot Job runs.

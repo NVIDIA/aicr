@@ -4084,9 +4084,9 @@ the operator moves, then upgrade CRDs first and the operator second:
    desired configuration, commit it, and sync, only after step 4 passes.
 
 `26.10.0` also changes the operator's default server image to
-`mariadb:12.3.3`, and `26.10.1` keeps it. AICR pins `mariadb:11.8.9` by tag
+`mariadb:12.3.3`, and `26.10.1` keeps it. AICR pins `mariadb:11.8.10` by tag
 and index digest in `recipes/components/slurm-accounting-mariadb/values.yaml`,
-so a cluster bundled from this recipe stays on `11.8.9`; the pin also puts the
+so a cluster bundled from this recipe stays on `11.8.10`; the pin also puts the
 server image into the rendered `MariaDB` resource, where the BOM records it.
 Where the accounting database already runs, the first bundle that carries the
 digest changes that resource's `spec.image` string, so the operator restarts the
@@ -4098,8 +4098,9 @@ shipped, was given that release's default,
 `docker-registry1.mariadb.com/library/mariadb:11.8.5`, so it also moves registry
 and patch version.
 
-AICR v1.1.0 through v1.1.2 pinned `mariadb:11.8.8`. Moving from one of those
-releases to a bundle that pins `11.8.9` changes the rendered `spec.image` while
+AICR v1.1.0 through v1.1.2 pinned `mariadb:11.8.8`, and releases before the
+`11.8.10` pin carry `11.8.9`. Moving from one of those releases to a bundle that
+pins `11.8.10` changes the rendered `spec.image` while
 the chart stays at `26.10.1`, so the operator recreates `mariadb-0` and, with one
 replica, the accounting database is unavailable until the new pod is Ready.
 `aicr upgrade-check` does not report this, because no chart version moves. It

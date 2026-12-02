@@ -83,7 +83,8 @@ Every statement in this repo therefore carries **both** product entries:
 ]
 ```
 
-If you add a statement, include both. If you rename the image or add a
+If you add a statement, include both, each with its `subcomponents` (see
+invariant 6 for the complete form). If you rename the image or add a
 new image to the VEX scope, derive the new PURL by repeating the local
 reproduction below and checking `.source.target.userInput` against the
 generated PURL — do not guess from labels.
@@ -182,6 +183,48 @@ it was introduced at, so either reading is a field no consumer reads and
 the next editor has to remember. `last_updated` would always equal the
 document `timestamp`, because the stale audit below re-verifies every
 statement on every edit.
+
+### 6. Each product carries every affected package as a versioned `subcomponents` entry
+
+A statement that names only the image does not say which package or version
+its reasoning covers, so grype applies it to every package that matches the
+vulnerability, at any version. That over-suppresses, and downstream VEX
+consumers cannot use it either. Add
+`subcomponents` to every product, one versioned entry for each package the
+scan matches for the finding. One advisory can match several packages, and a
+statement that names only one leaves the others unsuppressed. Take each
+package purl and version from the matched artifact in the scan output, and
+drop its `?...` qualifiers (such as `?arch=amd64&distro=...` on a deb
+package). Keep `pkg:<type>/[<namespace>/]<name>@<version>`: grype matches that on
+both platforms, while a statement that keeps the arch qualifier passes the
+amd64 scan but fails the linux/arm64 release check. Do not guess a version or
+leave one out:
+
+```json
+"products": [
+  { "@id": "pkg:oci/aicr-aiperf-bench", "identifiers": { "purl": "pkg:oci/aicr-aiperf-bench" },
+    "subcomponents": [ { "@id": "pkg:pypi/pillow@12.2.0" } ] },
+  { "@id": "pkg:oci/aiperf-bench",      "identifiers": { "purl": "pkg:oci/aiperf-bench" },
+    "subcomponents": [ { "@id": "pkg:pypi/pillow@12.2.0" } ] }
+]
+```
+
+The version also makes a statement expire on its own. #2945 measured this
+against a real HIGH finding, varying only the subcomponent purl:
+
+| subcomponent purl | suppressed |
+| --- | --- |
+| `pkg:golang/<module>@<exact version>` | yes |
+| `pkg:golang/<module>` (no version) | yes |
+| `pkg:golang/<module>@<wrong version>` | no |
+| `pkg:golang/<other module>@<version>` | no |
+
+With a version, bumping the package stops the statement applying. Without one,
+the suppression silently carries over to a version nobody assessed.
+`tools/openvex-bind` passes `subcomponents` through untouched and drops an empty list, and
+`openvex-guard.sh` only rejects a value that is present and malformed. CI does
+not check that subcomponents are present or versioned, so review has to catch
+a missing or unversioned one.
 
 ## Where rationale goes
 
@@ -336,8 +379,13 @@ For each ID:
      glibc-only-on-certain-locales conditions are inert).
 3. **Author the statement** with both PURLs (see invariant 1), the
    correct primary ID (see invariant 2), a v0.2.0 justification (see
-   invariant 3), and concrete evidence (see invariant 4).
-4. **Reproduce locally**, confirm step-4 returns `[]` for the new ID.
+   invariant 3), concrete evidence (see invariant 4), and one versioned
+   subcomponent per affected package (see invariant 6). If a statement for
+   the ID already exists, update it (stale-audit case 4) rather than adding a
+   second one.
+4. **Reproduce locally**, confirm step-4 returns `[]` for the new ID on both
+   linux/amd64 and linux/arm64. The release check scans arm64, so an
+   amd64-only pass does not show the statement is correct.
 5. **Run the stale audit** (next section) — every edit to the file MUST
    include it, so dead statements never accumulate alongside new ones.
 6. **Commit and dispatch the workflow** to confirm CI matches local.
@@ -377,7 +425,20 @@ jq -r '.statements[] | select([.products[]["@id"]] | any(test("<image>")))
 comm -23 /tmp/declared.txt /tmp/applied.txt   # stale candidates
 ```
 
-For each candidate, classify before deleting — three distinct cases:
+The comparison above is per advisory ID, not per package. One advisory can
+match several packages, and if only one of them is upgraded, the other still
+keeps the ID in the applied list, so `comm` reports nothing. For every
+statement, also check each declared subcomponent against the scan: its package and version must appear in an `.ignoredMatches[]` row whose
+`.vulnerability.id` equals the statement's `vulnerability.name`, with an applied
+rule in the `vex` namespace, and whose artifact name and version equal the
+subcomponent's. A row that belongs to another statement does not count:
+statements often share packages (the seven openssl CVEs below). Send a
+subcomponent with no such row to classification: case 4 when its ID is in
+`.matches[]` at a new version, otherwise remove it. If other subcomponents
+still have such rows, keep the statement and remove only the stale one; delete
+the whole statement only when none does.
+
+For each candidate, classify before deleting — four distinct cases:
 
 1. **Gone entirely** (`grep <id> /tmp/scan-<image>.json` → 0 hits,
    including aliases): the finding no longer exists (package upgraded
@@ -392,6 +453,16 @@ For each candidate, classify before deleting — three distinct cases:
 3. **Present in `.matches[]` under a different primary ID** (a CVE
    statement while grype emits the GHSA, or vice versa): NOT stale — a
    name mismatch. Fix `vulnerability.name` per invariant 2.
+4. **Present in `.matches[]` under its own ID, but its subcomponent version
+   no longer matches** (the package was bumped, so the versioned subcomponent
+   stopped applying and the finding is back): NOT stale. Re-verify the
+   reasoning at the new version, then update the subcomponent version, or
+   delete the statement if the new version is fixed.
+
+Cases 1 and 2 apply to a statement as a whole. When only some of a statement's
+subcomponents are gone or ignored by `wont-fix`, remove just those
+subcomponents and keep the statement, so the suppression for the packages that
+still match is not lost.
 
 After deleting, re-run the scans for **all** covered images and confirm
 the vex-suppressed counts still match the latest CI run for the
