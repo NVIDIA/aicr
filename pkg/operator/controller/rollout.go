@@ -403,12 +403,13 @@ func (r *RolloutReconciler) reconcile(ctx context.Context, rt *v1alpha1.ClusterR
 	return v, nil
 }
 
-// holdReason names why no rollout starts and the one in progress starts no
-// further step, recording it in v: a stalled resolution, such as a cluster
-// that no longer matches its criteria, or an aicr.version outside the
-// supported range. The resolver refuses that version too, but a target
-// resolved under an earlier one stays Resolved until the resolver runs
-// again, and assessment and validation run the configured image.
+// holdReason names why no rollout to the target is created and a rollout in
+// progress, an Adopt one included, starts no further step, recording it in
+// v: a stalled resolution, such as a cluster that no longer matches its
+// criteria, or an aicr.version outside the supported range. The resolver
+// refuses that version too, but a target resolved under an earlier one
+// stays Resolved until the resolver runs again, and assessment and
+// validation run the configured image.
 func (r *RolloutReconciler) holdReason(resolved *metav1.Condition, resolvedNow bool, v *runtimeView) string {
 	switch unsupported := checkAICRVersion(r.Config); {
 	case resolved != nil && resolved.Status == metav1.ConditionFalse && resolved.Reason != ReasonResolving:

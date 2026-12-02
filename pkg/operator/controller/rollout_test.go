@@ -788,8 +788,9 @@ func TestResolutionStallHoldsTheRollout(t *testing.T) {
 
 // An aicr.version outside the supported range holds the runtime as a
 // stalled resolution does, before the resolver has run under it: no
-// rollout is created, no transition is assessed, and a rollout in progress
-// starts no further step until the version is supported again. The
+// rollout to the target is created, no transition is assessed, and a
+// rollout in progress starts no further step until the version is
+// supported again. The
 // operator also refuses a prerelease without the opt-in at startup.
 func TestUnsupportedAICRHoldsTheRuntime(t *testing.T) {
 	for _, version := range []string{"v1.2.0", "v2.0.0", "v1.4.0-rc.1"} {
