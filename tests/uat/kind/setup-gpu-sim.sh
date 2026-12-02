@@ -152,8 +152,8 @@ DEVICE_PLUGIN_NAMESPACE="kube-system"
 # Printed sha256:42bdc582... for 4.7.0-ubuntu24.04 on 2026-11-18 (crane
 # digest agreed), a multi-arch index (linux/amd64 and linux/arm64).
 DCGM_REPOSITORY="nvcr.io/nvidia/cloud-native/dcgm"
-DCGM_VERSION="4.7.0-ubuntu24.04"
-DCGM_DIGEST="sha256:42bdc58249e05e963ac16d4c1437de4e00a9b258ae55bfc478a2e0de216f42cd"
+DCGM_VERSION="4.6.1-1-ubuntu24.04"
+DCGM_DIGEST="sha256:48464e50aa76671f5b204264cb4999739591112bf74330a727523f5655c6d7f2"
 # The Service name and port are NVSentinel's contract, not a preference: the
 # monitor dials nvidia-dcgm.<namespace>.svc:5555.
 DCGM_NAME="nvidia-dcgm"
