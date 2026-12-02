@@ -7,39 +7,43 @@
 This is a design proposal, not implemented behavior or a support claim.
 Maintainers have not accepted its model, scope or implementation estimates.
 
+## Context and Problem
+
+AICR currently describes a cluster using one GPU configuration. Multi-pool
+support requires a cluster configuration containing a list of named node
+pools, each with its own GPU model and software settings, such as driver
+version and tuning options.
+
+For example, a cluster could use H100 nodes for training and L40S nodes for
+inference. Training and inference pools could also use the same GPU model but
+need different driver versions or tuning. The GPU model alone therefore
+cannot identify a pool: each pool needs its own identity and configuration.
+These examples motivate the model; they do not promise support for every
+hardware and software combination.
+
+Some settings still belong to the cluster as a whole, including the shared
+GPU Operator installation. Giving each pool a complete, independent stack
+could install that operator twice, overwrite its settings, or remove
+resources another pool needs. AICR must distinguish shared configuration
+from pool-specific configuration and check that they can coexist.
+
 ## Decision Summary
 
-Resolve the configuration for a cluster's GPU pools as one operation before
-generating deployment artifacts. Each named pool has its own recipe criteria,
-node selection and software settings. Shared components have one explicit
-owner and one compatible configuration; pool-specific objects target only
-their pool. Reject conflicts before producing a deployable result.
+Represent the cluster's GPU configuration as named node pools with explicit
+pool settings and shared cluster settings. Keep single-pool workflows
+compatible. Shared components have one owner and one compatible
+configuration; pool-specific objects target only their pool.
 
 The proposed approach composes pool-specific recipe resolutions into one
-cluster configuration. Independent, complete bundles for each pool are not a
-safe substitute: they can install or update the same shared component with
-different settings. Whether the composition extends `RecipeResult` or uses a
-new versioned aggregate is an open API decision. The alternative of resolving
-one recipe with embedded pool sections is described below.
+cluster configuration before generating deployment artifacts, rejecting
+conflicts across the pools. Whether this extends `RecipeResult` or uses a new
+versioned aggregate is an open API decision. The alternative of resolving one
+recipe with embedded pool sections is described below.
 
-Keep single-pool workflows compatible. Use the same composition behavior
-through the CLI, SDK and REST API. If an integration uses the AICR operator,
-its discovery, planning and reconciliation must consume the same cluster
-configuration; generated-file tests alone do not qualify that path.
-
-## Problem
-
-A cluster can have an H100 training pool and an L40S inference pool. It may
-also need two pools of the same GPU model with different software settings.
-A scalar accelerator and a cluster-wide driver setting cannot express both
-requirements. A pool's identity therefore cannot be its GPU model alone.
-These are motivating cases, not a promise to support every combination.
-
-Resolving a recipe separately for each pool is not sufficient. Each result
-can contain GPU Operator, NFD and other components shared by the cluster.
-Deploying both may create release conflicts, overwrite settings, or remove a
-resource that another pool still needs. Conversely, installing one shared
-stack with default placement can apply one pool's settings to unrelated nodes.
+Use the same composition behavior through the CLI, SDK and REST API. If an
+integration uses the AICR operator, its discovery, planning and reconciliation
+must consume the same cluster configuration; generated-file tests alone do
+not qualify that path.
 
 ## Current behavior
 
