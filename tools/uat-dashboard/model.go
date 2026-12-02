@@ -37,9 +37,15 @@ const (
 	StatusOptedOut = "opted-out"
 )
 
-// Failure signal classification, ported from the aicr-uat-report skill's step
-// table. It answers "is this a product bug or CI noise?" without opening the
-// run.
+// Failure signal classification. It answers "is this a product bug or CI
+// noise?" without opening the run.
+//
+// This is an INDEPENDENT Go implementation, not a port: the aicr-uat-report
+// skill classifies the same failures in Python from its own step table, and
+// the two tables are maintained separately. The constraint in #4159
+// asked for shared logic; nothing here shares it, so the step tables can
+// drift. TestStepPrefixesMatchRealWorkflowSteps anchors this side to the
+// per-cloud workflows, which is what keeps the drift from being silent.
 const (
 	SignalProduct   = "product"
 	SignalInfra     = "infra"
@@ -47,9 +53,17 @@ const (
 )
 
 // GitHub run and job conclusions this report reasons about.
+//
+// ConclusionCancelled is deliberately NOT a silent conclusion. A job that
+// exceeds its `timeout-minutes` reaches it, and the nightly batch scores such
+// a cell as failed; only a cancel that landed before any job started is a
+// supersede. See runIsResult.
 const (
-	ConclusionSuccess = "success"
-	ConclusionFailure = "failure"
+	ConclusionSuccess        = "success"
+	ConclusionFailure        = "failure"
+	ConclusionTimedOut       = "timed_out"
+	ConclusionStartupFailure = "startup_failure"
+	ConclusionCancelled      = "cancelled"
 )
 
 // Service is the managed-Kubernetes product name for a reservation's cloud,
@@ -86,6 +100,11 @@ type Excluded struct {
 	// OffBranch ran from a ref other than main. The "@ main" title token is
 	// the aicr_version input, not the source ref.
 	OffBranch int `json:"offBranch"`
+	// OffEvent was not a workflow_dispatch. A `pull_request` run from a
+	// fork whose branch is called main reports headBranch "main", so the
+	// branch check alone lets an approved fork PR write a lane's status and
+	// put its step names into the digest and the pinned issue.
+	OffEvent int `json:"offEvent"`
 	// Stale fell outside the --days window. Non-zero means the caller passed
 	// a wider run list than the window it asked for; the report trims rather
 	// than letting an out-of-window success keep a silent lane green.

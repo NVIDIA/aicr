@@ -126,3 +126,70 @@ func TestRenderMarkdownOmitsTimestampLineWhenUnset(t *testing.T) {
 		t.Error("timestamp line rendered despite an empty generatedAt")
 	}
 }
+
+// Every cell is pipe-escaped because the page is a Markdown table: a failing
+// step name or a lane note containing "|" would otherwise split the row and
+// shift every column after it.
+func TestRenderEscapesPipesInCells(t *testing.T) {
+	page := RenderMarkdown(Report{
+		GeneratedAt: "2026-12-02T10:00:00Z", WindowDays: 3,
+		Summary: Summary{Total: 1, Fail: 1},
+		Lanes: []Lane{{
+			ID: "aws-h100/training", Service: "EKS", Accelerator: "h100",
+			Status: StatusFail,
+			Detail: "grep 'a|b' failed",
+			Note:   "see run | then the bundle",
+		}},
+	}, nil)
+
+	for _, row := range strings.Split(page, "\n") {
+		if !strings.HasPrefix(row, "| `aws-h100/training`") {
+			continue
+		}
+		// Header: Lane, Service/GPU, Status, Window, Last run, Detail, Notes
+		// — 7 columns, so 8 pipes once the row's leading and trailing ones
+		// are counted.
+		if got := strings.Count(row, "|") - strings.Count(row, `\|`); got != 8 {
+			t.Errorf("row has %d unescaped pipes, want 8 — an unescaped pipe shifts every later column:\n%s", got, row)
+		}
+		return
+	}
+	t.Fatal("the lane row was not rendered")
+}
+
+// Each exclusion count is rendered so a filter is visible rather than silent.
+// A sudden jump in one means the run population changed shape.
+func TestRenderReportsEveryExclusionCount(t *testing.T) {
+	page := RenderMarkdown(Report{
+		GeneratedAt: "2026-12-02T10:00:00Z", WindowDays: 3,
+		Summary:  Summary{Total: 1, Pass: 1},
+		Excluded: Excluded{NonNightly: 34, OffBranch: 3, OffEvent: 2, Stale: 7},
+		Lanes: []Lane{{
+			ID: "aws-h100/training", Service: "EKS", Accelerator: "h100", Status: StatusPass,
+		}},
+	}, nil)
+
+	if !strings.Contains(page, "## Runs not counted") {
+		t.Fatal("the exclusions section was not rendered")
+	}
+	for _, want := range []string{"**34**", "**3**", "**2**", "**7**"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page is missing the exclusion count %s", want)
+		}
+	}
+}
+
+// The section must not appear when nothing was excluded, or every page
+// carries a heading with nothing under it.
+func TestRenderOmitsExclusionsWhenThereAreNone(t *testing.T) {
+	page := RenderMarkdown(Report{
+		GeneratedAt: "2026-12-02T10:00:00Z", WindowDays: 3,
+		Summary: Summary{Total: 1, Pass: 1},
+		Lanes: []Lane{{
+			ID: "aws-h100/training", Service: "EKS", Accelerator: "h100", Status: StatusPass,
+		}},
+	}, nil)
+	if strings.Contains(page, "## Runs not counted") {
+		t.Error("the exclusions section was rendered with no exclusions to report")
+	}
+}

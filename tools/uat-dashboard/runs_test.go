@@ -334,3 +334,111 @@ func TestStepPrefixesMatchRealWorkflowSteps(t *testing.T) {
 		}
 	}
 }
+
+// "Build and push validator images" and "Build and push snapshot-agent image"
+// compile the main source under test, so a break there is a product break.
+// Calling it infra renders "(infra)" on a real regression and sends it to be
+// triaged as a runner flake — the misdirection the Detail column exists to
+// prevent. These steps must fall through to ambiguous.
+func TestClassifyDoesNotCallImageBuildsInfra(t *testing.T) {
+	tests := []struct {
+		name       string
+		step       string
+		wantSignal string
+	}{
+		{"validator images", "Build and push validator images", SignalAmbiguous},
+		{"snapshot agent image", "Build and push snapshot-agent image", SignalAmbiguous},
+		// The genuine infra steps still classify, so the fix is not just
+		// "stop classifying anything".
+		{"cluster bring-up", "Bringup Infra (aws)", SignalInfra},
+		{"teardown", "Destroy Cluster", SignalInfra},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := &Detail{Jobs: []Job{{
+				Name: "aws (training)", Conclusion: ConclusionFailure, DatabaseID: 1,
+				Steps: []Step{{Name: tt.step, Conclusion: ConclusionFailure}},
+			}}}
+			detail, signal := Classify(d)
+			if signal != tt.wantSignal {
+				t.Errorf("Classify(%q) signal = %q, want %q", tt.step, signal, tt.wantSignal)
+			}
+			if detail == "" {
+				t.Errorf("Classify(%q) produced no detail", tt.step)
+			}
+		})
+	}
+}
+
+// A single token longer than the slack must still be cut, or the cap is not a
+// cap. Backing up to a word boundary is only worth it when it discards little.
+func TestTruncateWordBoundarySlack(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		n    int
+		want string
+	}{
+		{
+			// The last space is 3 runes back, well inside the slack, so the
+			// cut backs up to it rather than splitting "words".
+			name: "backs up to a near word boundary",
+			in:   "alpha beta gamma words",
+			n:    20,
+			want: "alpha beta gamma…",
+		},
+		{
+			// One unbroken token far longer than the slack: there is no
+			// boundary close enough, so the hard cut has to stand.
+			name: "falls back to a hard cut on a long token",
+			in:   strings.Repeat("x", 60),
+			n:    20,
+			want: strings.Repeat("x", 19) + "…",
+		},
+		{
+			// THE case the cap is for, and the only shape that exercises it:
+			// a word boundary exists but is 27 runes back, far outside the
+			// slack. Backing up to it would discard almost the whole line to
+			// avoid splitting one token, so the hard cut must stand.
+			// Without the bound this renders as "ab…".
+			name: "ignores a word boundary beyond the slack",
+			in:   "ab " + strings.Repeat("x", 40),
+			n:    30,
+			want: "ab " + strings.Repeat("x", 26) + "…",
+		},
+		{
+			name: "shorter than the cap is untouched",
+			in:   "readiness gate failed",
+			n:    40,
+			want: "readiness gate failed",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := truncate(tt.in, tt.n); got != tt.want {
+				t.Errorf("truncate(%q, %d) = %q, want %q", tt.in, tt.n, got, tt.want)
+			}
+			if len([]rune(truncate(tt.in, tt.n))) > tt.n {
+				t.Errorf("truncate(%q, %d) exceeded the cap", tt.in, tt.n)
+			}
+		})
+	}
+}
+
+// os.ReadFile allocates the whole file before anything can check its size.
+// The cap turns a runaway input into a named error instead of an OOM, and
+// must REJECT rather than truncate: a truncated JSON prefix can still parse
+// into a silently partial report.
+func TestReadBoundedRejectsAnOversizeFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "big.json")
+	if err := os.WriteFile(path, []byte(strings.Repeat("x", 128)), 0o600); err != nil {
+		t.Fatalf("write fixture: %v", err)
+	}
+	if _, err := readBounded(path, 64); err == nil {
+		t.Error("expected an error for a file over the cap, got none")
+	}
+	if got, err := readBounded(path, 128); err != nil || len(got) != 128 {
+		t.Errorf("a file exactly at the cap must be read: got %d bytes, err %v", len(got), err)
+	}
+}

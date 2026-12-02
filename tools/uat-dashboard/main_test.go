@@ -39,10 +39,10 @@ func fixture(t *testing.T, runsJSON, notesYAML string) string {
 
 func TestRunWritesEveryOutput(t *testing.T) {
 	dir := fixture(t, `[
-	  {"databaseId": 1, "displayTitle": "UAT aws-h100 training @ main #900-1-aws-h100-1", "headBranch": "main",
+	  {"databaseId": 1, "displayTitle": "UAT aws-h100 training @ main #900-1-aws-h100-1", "headBranch": "main", "event": "workflow_dispatch",
 	   "conclusion": "success", "status": "completed",
 	   "createdAt": "2026-12-02T04:10:00Z", "url": "https://example.invalid/1"},
-	  {"databaseId": 2, "displayTitle": "UAT gcp-h100 training @ main #900-1-gcp-h100-1", "headBranch": "main",
+	  {"databaseId": 2, "displayTitle": "UAT gcp-h100 training @ main #900-1-gcp-h100-1", "headBranch": "main", "event": "workflow_dispatch",
 	   "conclusion": "failure", "status": "completed",
 	   "createdAt": "2026-12-02T04:20:00Z", "url": "https://example.invalid/2"}
 	]`, "notes:\n  - lane: gcp-h100/training\n    note: \"tracked in #1234\"\n")
@@ -50,12 +50,14 @@ func TestRunWritesEveryOutput(t *testing.T) {
 	md := filepath.Join(dir, "out", "uat-status.md")
 	js := filepath.Join(dir, "out", "uat-status.json")
 	slack := filepath.Join(dir, "out", "slack.json")
+	state := filepath.Join(dir, "out", "uat-state.json")
 
 	err := run(
 		filepath.Join(dir, "reservations.yaml"),
 		filepath.Join(dir, "lane-notes.yaml"),
 		filepath.Join(dir, "runs.json"),
-		md, js, slack, "https://example.invalid/page",
+		outputPaths{markdown: md, json: js, state: state, slack: slack,
+			pageURL: "https://example.invalid/page"},
 		Options{Repo: "NVIDIA/aicr", WindowDays: 3, GeneratedAt: "2026-12-02T10:00:00Z"},
 	)
 	if err != nil {
@@ -90,6 +92,9 @@ func TestRunWritesEveryOutput(t *testing.T) {
 	if _, err := os.Stat(slack); err != nil {
 		t.Errorf("Slack payload was not written: %v", err)
 	}
+	if _, err := os.Stat(state); err != nil {
+		t.Errorf("state projection was not written: %v", err)
+	}
 }
 
 // Omitting --slack-out must write no payload, so a run can render the page
@@ -101,8 +106,9 @@ func TestRunSkipsSlackPayloadWhenUnset(t *testing.T) {
 		filepath.Join(dir, "reservations.yaml"),
 		filepath.Join(dir, "lane-notes.yaml"),
 		filepath.Join(dir, "runs.json"),
-		filepath.Join(out, "uat-status.md"), filepath.Join(out, "uat-status.json"),
-		"", "", Options{Repo: "NVIDIA/aicr", WindowDays: 3},
+		outputPaths{markdown: filepath.Join(out, "uat-status.md"),
+			json: filepath.Join(out, "uat-status.json")},
+		Options{Repo: "NVIDIA/aicr", WindowDays: 3},
 	); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -124,9 +130,9 @@ func TestRunFailsOnAStaleLaneNote(t *testing.T) {
 		filepath.Join(dir, "reservations.yaml"),
 		filepath.Join(dir, "lane-notes.yaml"),
 		filepath.Join(dir, "runs.json"),
-		filepath.Join(dir, "out", "uat-status.md"),
-		filepath.Join(dir, "out", "uat-status.json"),
-		"", "", Options{Repo: "NVIDIA/aicr", WindowDays: 3},
+		outputPaths{markdown: filepath.Join(dir, "out", "uat-status.md"),
+			json: filepath.Join(dir, "out", "uat-status.json")},
+		Options{Repo: "NVIDIA/aicr", WindowDays: 3},
 	)
 	if err == nil {
 		t.Fatal("expected an error for the stale note, got none")
@@ -140,7 +146,7 @@ func TestRunFailsOnAStaleLaneNote(t *testing.T) {
 // what lets the publish step skip an unchanged day instead of committing noise.
 func TestRunIsDeterministic(t *testing.T) {
 	dir := fixture(t, `[
-	  {"databaseId": 1, "displayTitle": "UAT aws-h100 training @ main #900-1-aws-h100-1", "headBranch": "main",
+	  {"databaseId": 1, "displayTitle": "UAT aws-h100 training @ main #900-1-aws-h100-1", "headBranch": "main", "event": "workflow_dispatch",
 	   "conclusion": "success", "status": "completed",
 	   "createdAt": "2026-12-02T04:10:00Z", "url": "https://example.invalid/1"}
 	]`, "notes: []\n")
@@ -151,8 +157,8 @@ func TestRunIsDeterministic(t *testing.T) {
 			filepath.Join(dir, "reservations.yaml"),
 			filepath.Join(dir, "lane-notes.yaml"),
 			filepath.Join(dir, "runs.json"),
-			md, filepath.Join(dir, n, "uat-status.json"),
-			"", "", Options{Repo: "NVIDIA/aicr", WindowDays: 3},
+			outputPaths{markdown: md, json: filepath.Join(dir, n, "uat-status.json")},
+			Options{Repo: "NVIDIA/aicr", WindowDays: 3},
 		); err != nil {
 			t.Fatalf("run: %v", err)
 		}
@@ -173,10 +179,38 @@ func TestRunRejectsAMissingRegistry(t *testing.T) {
 		filepath.Join(dir, "absent.yaml"),
 		filepath.Join(dir, "lane-notes.yaml"),
 		filepath.Join(dir, "runs.json"),
-		filepath.Join(dir, "out", "uat-status.md"),
-		filepath.Join(dir, "out", "uat-status.json"),
-		"", "", Options{Repo: "NVIDIA/aicr", WindowDays: 3},
+		outputPaths{markdown: filepath.Join(dir, "out", "uat-status.md"),
+			json: filepath.Join(dir, "out", "uat-status.json")},
+		Options{Repo: "NVIDIA/aicr", WindowDays: 3},
 	); err == nil {
 		t.Error("expected an error for a missing registry, got none")
+	}
+}
+
+// --days under 1 names a window that cannot describe anything. The guard used
+// to live in main() where no test could reach it, so deleting it failed
+// nothing; run() enforces it now.
+func TestRunRejectsAnEmptyWindow(t *testing.T) {
+	for _, days := range []int{0, -1} {
+		dir := fixture(t, "[]", "notes: []\n")
+		err := run(
+			filepath.Join(dir, "reservations.yaml"),
+			filepath.Join(dir, "lane-notes.yaml"),
+			filepath.Join(dir, "runs.json"),
+			outputPaths{markdown: filepath.Join(dir, "out", "uat-status.md")},
+			Options{Repo: "NVIDIA/aicr", WindowDays: days},
+		)
+		if err == nil {
+			t.Errorf("--days %d was accepted; expected an error", days)
+			continue
+		}
+		if !strings.Contains(err.Error(), "--days") {
+			t.Errorf("error = %v, want it to name the flag", err)
+		}
+		// Nothing may be written: a rejected invocation that still produced a
+		// page would publish a report built on a nonsense window.
+		if _, statErr := os.Stat(filepath.Join(dir, "out")); statErr == nil {
+			t.Errorf("--days %d wrote output despite being rejected", days)
+		}
 	}
 }

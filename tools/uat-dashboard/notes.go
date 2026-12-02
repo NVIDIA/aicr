@@ -51,7 +51,7 @@ func LoadNotes(path string) (*Notes, error) {
 	if path == "" {
 		return &Notes{}, nil
 	}
-	data, err := os.ReadFile(path) //nolint:gosec // operator-supplied path
+	data, err := readBounded(path, maxNotesBytes)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return &Notes{}, nil

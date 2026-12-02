@@ -18,8 +18,10 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"aicr.run/pkg/uatbroker"
 )
@@ -189,10 +191,10 @@ func TestBuildReportOptOutIsItsOwnStatus(t *testing.T) {
 
 func TestBuildReportStatusFollowsLatestCompletedRun(t *testing.T) {
 	runs := []Run{
-		{DatabaseID: 1, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1", HeadBranch: "main", Conclusion: "failure",
+		{DatabaseID: 1, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1", HeadBranch: "main", Event: "workflow_dispatch", Conclusion: "failure",
 			CreatedAt: "2026-12-01T04:10:00Z", URL: "https://example.invalid/1"},
 		// Newer, and green: a lane fixed last night must read green now.
-		{DatabaseID: 2, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1", HeadBranch: "main", Conclusion: "success",
+		{DatabaseID: 2, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1", HeadBranch: "main", Event: "workflow_dispatch", Conclusion: "success",
 			CreatedAt: "2026-12-02T04:10:00Z", URL: "https://example.invalid/2"},
 	}
 	rep, _, err := BuildReport(mustRegistry(t), runs, &Notes{}, Options{WindowDays: 3})
@@ -216,7 +218,7 @@ func TestBuildReportStatusFollowsLatestCompletedRun(t *testing.T) {
 // An in-progress run must not be read as a result in either direction.
 func TestBuildReportInProgressRunIsNotAResult(t *testing.T) {
 	runs := []Run{{
-		DatabaseID: 7, DisplayTitle: "UAT gcp-h100 training @ main #900-1-gcp-h100-1", HeadBranch: "main",
+		DatabaseID: 7, DisplayTitle: "UAT gcp-h100 training @ main #900-1-gcp-h100-1", HeadBranch: "main", Event: "workflow_dispatch",
 		Status: "in_progress", Conclusion: "",
 		CreatedAt: "2026-12-02T04:10:00Z", URL: "https://example.invalid/7",
 	}}
@@ -237,7 +239,7 @@ func TestBuildReportInProgressRunIsNotAResult(t *testing.T) {
 // report, not the daily "is main healthy" page.
 func TestBuildReportIgnoresReleaseCells(t *testing.T) {
 	runs := []Run{{
-		DatabaseID: 9, DisplayTitle: "UAT aws-h100 training @ v1.3.0 #900-1-aws-h100-1", HeadBranch: "main", Conclusion: "failure",
+		DatabaseID: 9, DisplayTitle: "UAT aws-h100 training @ v1.3.0 #900-1-aws-h100-1", HeadBranch: "main", Event: "workflow_dispatch", Conclusion: "failure",
 		CreatedAt: "2026-12-02T04:10:00Z", URL: "https://example.invalid/9",
 	}}
 	rep, _, err := BuildReport(mustRegistry(t), runs, &Notes{}, Options{WindowDays: 3})
@@ -251,7 +253,7 @@ func TestBuildReportIgnoresReleaseCells(t *testing.T) {
 
 func TestBuildReportReportsUnparsedTitles(t *testing.T) {
 	runs := []Run{{
-		DatabaseID: 11, DisplayTitle: "UAT aws-h100 @ main", HeadBranch: "main", Conclusion: "success",
+		DatabaseID: 11, DisplayTitle: "UAT aws-h100 @ main", HeadBranch: "main", Event: "workflow_dispatch", Conclusion: "success",
 		CreatedAt: "2026-12-02T04:10:00Z", URL: "https://example.invalid/11",
 	}}
 	_, unparsed, err := BuildReport(mustRegistry(t), runs, &Notes{}, Options{WindowDays: 3})
@@ -288,7 +290,7 @@ func TestBuildReportSurfacesFailingValidators(t *testing.T) {
 	}
 
 	runs := []Run{{
-		DatabaseID: 42, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1", HeadBranch: "main", Conclusion: "failure",
+		DatabaseID: 42, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1", HeadBranch: "main", Event: "workflow_dispatch", Conclusion: "failure",
 		CreatedAt: "2026-12-02T04:10:00Z", URL: "https://example.invalid/42",
 	}}
 	rep, _, err := BuildReport(mustRegistry(t), runs, &Notes{}, Options{WindowDays: 3, DetailDir: dir})
@@ -311,7 +313,7 @@ func TestBuildReportSurfacesFailingValidators(t *testing.T) {
 // report must degrade rather than error.
 func TestBuildReportFailureWithoutDetailStillFails(t *testing.T) {
 	runs := []Run{{
-		DatabaseID: 99, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1", HeadBranch: "main", Conclusion: "failure",
+		DatabaseID: 99, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1", HeadBranch: "main", Event: "workflow_dispatch", Conclusion: "failure",
 		CreatedAt: "2026-12-02T04:10:00Z", URL: "https://example.invalid/99",
 	}}
 	rep, _, err := BuildReport(mustRegistry(t), runs, &Notes{}, Options{WindowDays: 3, DetailDir: t.TempDir()})
@@ -332,9 +334,9 @@ func TestBuildReportFailureWithoutDetailStillFails(t *testing.T) {
 // one as a failure would invent red lanes out of normal scheduling.
 func TestBuildReportIgnoresCanceledRuns(t *testing.T) {
 	runs := []Run{
-		{DatabaseID: 1, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1", HeadBranch: "main", Conclusion: "success",
+		{DatabaseID: 1, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1", HeadBranch: "main", Event: "workflow_dispatch", Conclusion: "success",
 			CreatedAt: "2026-12-01T04:10:00Z", URL: "https://example.invalid/1"},
-		{DatabaseID: 2, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1", HeadBranch: "main", Conclusion: "cancelled",
+		{DatabaseID: 2, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1", HeadBranch: "main", Event: "workflow_dispatch", Conclusion: "cancelled",
 			CreatedAt: "2026-12-02T04:10:00Z", URL: "https://example.invalid/2"},
 	}
 	rep, _, err := BuildReport(mustRegistry(t), runs, &Notes{}, Options{WindowDays: 3})
@@ -356,7 +358,7 @@ func TestBuildReportIgnoresCanceledRuns(t *testing.T) {
 // A timed-out run is genuinely an unsuccessful outcome and must count as one.
 func TestBuildReportCountsTimedOutAsFailure(t *testing.T) {
 	runs := []Run{{
-		DatabaseID: 3, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1", HeadBranch: "main", Conclusion: "timed_out",
+		DatabaseID: 3, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1", HeadBranch: "main", Event: "workflow_dispatch", Conclusion: "timed_out",
 		CreatedAt: "2026-12-02T04:10:00Z", URL: "https://example.invalid/3",
 	}}
 	rep, _, err := BuildReport(mustRegistry(t), runs, &Notes{}, Options{WindowDays: 3})
@@ -375,7 +377,7 @@ func TestBuildReportCountsTimedOutAsFailure(t *testing.T) {
 func TestBuildReportOptedOutLaneClaimsNoResult(t *testing.T) {
 	runs := []Run{{
 		DatabaseID: 5, DisplayTitle: "UAT aws-gb300-1 training @ main #46794563922-1-aws-gb300-1-down",
-		HeadBranch: "main", Conclusion: "success", Status: "completed",
+		HeadBranch: "main", Event: "workflow_dispatch", Conclusion: "success", Status: "completed",
 		CreatedAt: "2026-12-02T02:23:00Z", URL: "https://example.invalid/5",
 	}}
 	rep, _, err := BuildReport(mustRegistry(t), runs, &Notes{}, Options{WindowDays: 3})
@@ -402,7 +404,7 @@ func TestBuildReportOptedOutLaneClaimsNoResult(t *testing.T) {
 func TestBuildReportDaytimeTeardownCannotMakeALaneGreen(t *testing.T) {
 	runs := []Run{{
 		DatabaseID: 20, DisplayTitle: "UAT azure-h100 training @ main #46794563922-1-azure-h100-down",
-		HeadBranch: "main", Conclusion: "success", Status: "completed",
+		HeadBranch: "main", Event: "workflow_dispatch", Conclusion: "success", Status: "completed",
 		CreatedAt: "2026-12-02T02:23:00Z", URL: "https://example.invalid/20",
 	}}
 	reg, err := uatbroker.ParseRegistry([]byte(testRegistry + `  - name: azure-h100
@@ -436,7 +438,7 @@ func TestBuildReportDaytimeTeardownCannotMakeALaneGreen(t *testing.T) {
 func TestBuildReportIgnoresRunsFromOtherBranches(t *testing.T) {
 	runs := []Run{{
 		DatabaseID: 30, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1",
-		HeadBranch: "test/uat", Conclusion: "success", Status: "completed",
+		HeadBranch: "test/uat", Event: "workflow_dispatch", Conclusion: "success", Status: "completed",
 		CreatedAt: "2026-12-02T06:13:00Z", URL: "https://example.invalid/30",
 	}}
 	rep, _, err := BuildReport(mustRegistry(t), runs, &Notes{}, Options{WindowDays: 3})
@@ -457,9 +459,9 @@ func TestBuildReportIgnoresRunsFromOtherBranches(t *testing.T) {
 // failure the dashboard exists to surface.
 func TestBuildReportCanceledOnlyLaneIsNoRun(t *testing.T) {
 	runs := []Run{
-		{DatabaseID: 1, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1", HeadBranch: "main", Conclusion: "cancelled",
+		{DatabaseID: 1, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1", HeadBranch: "main", Event: "workflow_dispatch", Conclusion: "cancelled",
 			Status: "completed", CreatedAt: "2026-12-01T04:10:00Z", URL: "https://example.invalid/1"},
-		{DatabaseID: 2, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1", HeadBranch: "main", Conclusion: "cancelled",
+		{DatabaseID: 2, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1", HeadBranch: "main", Event: "workflow_dispatch", Conclusion: "cancelled",
 			Status: "completed", CreatedAt: "2026-12-02T04:10:00Z", URL: "https://example.invalid/2"},
 	}
 	rep, _, err := BuildReport(mustRegistry(t), runs, &Notes{}, Options{WindowDays: 3})
@@ -485,9 +487,9 @@ func TestBuildReportCanceledOnlyLaneIsNoRun(t *testing.T) {
 // fix above cannot be satisfied by dropping the status altogether.
 func TestBuildReportActiveRunBesideCanceledOnesIsInProgress(t *testing.T) {
 	runs := []Run{
-		{DatabaseID: 1, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1", HeadBranch: "main", Conclusion: "cancelled",
+		{DatabaseID: 1, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1", HeadBranch: "main", Event: "workflow_dispatch", Conclusion: "cancelled",
 			Status: "completed", CreatedAt: "2026-12-01T04:10:00Z", URL: "https://example.invalid/1"},
-		{DatabaseID: 2, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1", HeadBranch: "main", Conclusion: "",
+		{DatabaseID: 2, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1", HeadBranch: "main", Event: "workflow_dispatch", Conclusion: "",
 			Status: "in_progress", CreatedAt: "2026-12-02T04:10:00Z", URL: "https://example.invalid/2"},
 	}
 	rep, _, err := BuildReport(mustRegistry(t), runs, &Notes{}, Options{WindowDays: 3})
@@ -510,10 +512,10 @@ func TestBuildReportActiveRunBesideCanceledOnesIsInProgress(t *testing.T) {
 func TestBuildReportGroupsLanesByStatus(t *testing.T) {
 	runs := []Run{
 		{DatabaseID: 1, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1",
-			HeadBranch: "main", Conclusion: "failure", Status: "completed",
+			HeadBranch: "main", Event: "workflow_dispatch", Conclusion: "failure", Status: "completed",
 			CreatedAt: "2026-12-02T04:00:00Z", URL: "https://example.invalid/1"},
 		{DatabaseID: 2, DisplayTitle: "UAT gcp-h100 training @ main #900-1-gcp-h100-1",
-			HeadBranch: "main", Conclusion: "success", Status: "completed",
+			HeadBranch: "main", Event: "workflow_dispatch", Conclusion: "success", Status: "completed",
 			CreatedAt: "2026-12-02T04:00:00Z", URL: "https://example.invalid/2"},
 		// aws-h100/inference gets no run at all, so it lands in no-run.
 	}
@@ -549,7 +551,7 @@ func TestBuildReportDropsRunsOutsideTheWindow(t *testing.T) {
 	runs := []Run{
 		// 10 days old, and green — would have masked the silence.
 		{DatabaseID: 1, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1",
-			HeadBranch: "main", Conclusion: "success", Status: "completed",
+			HeadBranch: "main", Event: "workflow_dispatch", Conclusion: "success", Status: "completed",
 			CreatedAt: "2026-11-22T04:00:00Z", URL: "https://example.invalid/1"},
 	}
 	opts := Options{WindowDays: 3, GeneratedAt: "2026-12-02T10:00:00Z"}
@@ -571,8 +573,10 @@ func TestBuildReportDropsRunsOutsideTheWindow(t *testing.T) {
 func TestBuildReportKeepsRunsInsideTheWindow(t *testing.T) {
 	runs := []Run{{
 		DatabaseID: 2, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1",
-		HeadBranch: "main", Conclusion: "success", Status: "completed",
-		CreatedAt: "2026-12-01T04:00:00Z", URL: "https://example.invalid/2",
+		HeadBranch: "main", Event: "workflow_dispatch", Conclusion: "success", Status: "completed",
+		// From the most recent batch, so this isolates the window filter
+		// rather than also tripping the staleness rule.
+		CreatedAt: "2026-12-02T04:05:00Z", URL: "https://example.invalid/2",
 	}}
 	opts := Options{WindowDays: 3, GeneratedAt: "2026-12-02T10:00:00Z"}
 	rep, _, err := BuildReport(mustRegistry(t), runs, &Notes{}, opts)
@@ -584,5 +588,331 @@ func TestBuildReportKeepsRunsInsideTheWindow(t *testing.T) {
 	}
 	if rep.Excluded.Stale != 0 {
 		t.Errorf("excluded.stale = %d, want 0", rep.Excluded.Stale)
+	}
+}
+
+// writeDetail writes a per-run detail fixture into dir, as the workflow's
+// collection step does.
+func writeDetail(t *testing.T, dir string, runID int64, d Detail) {
+	t.Helper()
+	data, err := json.Marshal(d)
+	if err != nil {
+		t.Fatalf("marshal detail for %d: %v", runID, err)
+	}
+	path := filepath.Join(dir, strconv.FormatInt(runID, 10)+".json")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatalf("write detail for %d: %v", runID, err)
+	}
+}
+
+// nightlyRun builds a qualifying nightly cell for aws-h100/training.
+func nightlyRun(id int64, conclusion, createdAt string) Run {
+	return Run{
+		DatabaseID:   id,
+		DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1",
+		HeadBranch:   mainBranch,
+		Event:        requiredEvent,
+		Conclusion:   conclusion,
+		Status:       "completed",
+		CreatedAt:    createdAt,
+		URL:          "https://example.invalid/" + strconv.FormatInt(id, 10),
+	}
+}
+
+func TestLastExpectedBatch(t *testing.T) {
+	tests := []struct {
+		name        string
+		generatedAt string
+		want        string
+	}{
+		{
+			// The workflow_run trigger fires as the batch finishes, hours
+			// after 04:00; the batch it is reporting on is today's.
+			name:        "after the batch hour, today's batch",
+			generatedAt: "2026-12-02T10:00:00Z",
+			want:        "2026-12-02T04:00:00Z",
+		},
+		{
+			// Before 04:00 the night has not come round yet, so the most
+			// recent batch due is yesterday's.
+			name:        "before the batch hour, yesterday's batch",
+			generatedAt: "2026-12-02T01:30:00Z",
+			want:        "2026-12-01T04:00:00Z",
+		},
+		{
+			name:        "exactly the batch hour counts as due",
+			generatedAt: "2026-12-02T04:00:00Z",
+			want:        "2026-12-02T04:00:00Z",
+		},
+		{
+			// A non-UTC offset must be normalized, not read as wall clock:
+			// 23:30-07:00 is already 06:30Z on the 3rd.
+			name:        "offset timestamps are normalized to UTC",
+			generatedAt: "2026-12-02T23:30:00-07:00",
+			want:        "2026-12-03T04:00:00Z",
+		},
+		{
+			// No timestamp means no "now", so nothing can be judged stale.
+			name:        "no timestamp yields the zero time",
+			generatedAt: "",
+			want:        "",
+		},
+		{
+			name:        "unparseable timestamp yields the zero time",
+			generatedAt: "last tuesday",
+			want:        "",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := lastExpectedBatch(tt.generatedAt)
+			if tt.want == "" {
+				if !got.IsZero() {
+					t.Errorf("lastExpectedBatch(%q) = %v, want the zero time", tt.generatedAt, got)
+				}
+				return
+			}
+			if got.Format(time.RFC3339) != tt.want {
+				t.Errorf("lastExpectedBatch(%q) = %v, want %s", tt.generatedAt, got, tt.want)
+			}
+		})
+	}
+}
+
+// THE false all-clear. A lane whose newest run is two days old held that
+// success under today's date, so the page said `pass` and the digest said
+// "all N lanes green" — on exactly the night the 11:00 backstop exists to
+// report. Status must follow the most recent batch that was DUE, not merely
+// the newest run inside the window.
+func TestBuildReportStaleSuccessDoesNotKeepALaneGreen(t *testing.T) {
+	runs := []Run{nightlyRun(1, ConclusionSuccess, "2026-11-30T04:10:00Z")}
+	opts := Options{WindowDays: 3, GeneratedAt: "2026-12-02T10:00:00Z"}
+
+	rep, _, err := BuildReport(mustRegistry(t), runs, &Notes{}, opts)
+	if err != nil {
+		t.Fatalf("BuildReport: %v", err)
+	}
+	lane := laneByID(t, rep, "aws-h100/training")
+	if lane.Status != StatusNoRun {
+		t.Errorf("status = %q, want %q — a two-day-old success is not tonight's result",
+			lane.Status, StatusNoRun)
+	}
+	if rep.Summary.Pass != 0 {
+		t.Errorf("summary.pass = %d, want 0; the digest would read \"all lanes green\"", rep.Summary.Pass)
+	}
+	// The stale run is still linked: the reader needs to know what the lane
+	// last did and when it stopped, which is the whole triage lead.
+	if lane.LastRun == nil || lane.LastRun.ID != "1" {
+		t.Errorf("lastRun = %+v, want the stale run still linked", lane.LastRun)
+	}
+	if !strings.Contains(lane.Detail, "no run since") {
+		t.Errorf("detail = %q, want it to say the lane missed the batch", lane.Detail)
+	}
+	// The window tallies still describe the window, so "it passed twice in
+	// three days, then went quiet" remains readable.
+	if lane.Passed != 1 || lane.Completed != 1 {
+		t.Errorf("window = %d/%d, want 1/1 — staleness changes the status, not the tallies",
+			lane.Passed, lane.Completed)
+	}
+}
+
+// The mirror of the above: a result from the most recent batch is current,
+// so the staleness rule cannot be satisfied by calling everything stale.
+func TestBuildReportResultFromTheLatestBatchIsCurrent(t *testing.T) {
+	runs := []Run{nightlyRun(1, ConclusionSuccess, "2026-12-02T04:10:00Z")}
+	opts := Options{WindowDays: 3, GeneratedAt: "2026-12-02T10:00:00Z"}
+
+	rep, _, err := BuildReport(mustRegistry(t), runs, &Notes{}, opts)
+	if err != nil {
+		t.Fatalf("BuildReport: %v", err)
+	}
+	if got := laneByID(t, rep, "aws-h100/training").Status; got != StatusPass {
+		t.Errorf("status = %q, want %q", got, StatusPass)
+	}
+}
+
+// A job that exceeds its timeout-minutes ends as ConclusionCancelled, and
+// uat-nightly-batch.yaml scores that cell as failed. Dropping every cancel as
+// a supersede let a lane whose cells time out every night hold an older
+// success, then fall to no-run "canceled or superseded" — never to `fail`.
+func TestBuildReportCancelledAfterAJobStartedIsAFailure(t *testing.T) {
+	dir := t.TempDir()
+	writeDetail(t, dir, 2, Detail{Jobs: []Job{{
+		Name:       "aws (training)",
+		Conclusion: ConclusionCancelled,
+		DatabaseID: 777,
+		StartedAt:  "2026-12-02T04:12:00Z",
+		Steps:      []Step{{Name: "UAT - train", Conclusion: ConclusionCancelled}},
+	}}})
+
+	runs := []Run{
+		nightlyRun(1, ConclusionSuccess, "2026-12-01T04:10:00Z"),
+		nightlyRun(2, ConclusionCancelled, "2026-12-02T04:10:00Z"),
+	}
+	opts := Options{WindowDays: 3, GeneratedAt: "2026-12-02T10:00:00Z", DetailDir: dir}
+
+	rep, _, err := BuildReport(mustRegistry(t), runs, &Notes{}, opts)
+	if err != nil {
+		t.Fatalf("BuildReport: %v", err)
+	}
+	lane := laneByID(t, rep, "aws-h100/training")
+	if lane.Status != StatusFail {
+		t.Fatalf("status = %q, want %q — a cancel that killed a running job is a failure",
+			lane.Status, StatusFail)
+	}
+	if lane.LastRun == nil || lane.LastRun.ID != "2" {
+		t.Errorf("lastRun = %+v, want the cancelled run, not the older success", lane.LastRun)
+	}
+	if !strings.Contains(lane.Detail, "canceled after a job had started") {
+		t.Errorf("detail = %q, want it to name the started-then-cancelled cause", lane.Detail)
+	}
+	if lane.Completed != 2 || lane.Passed != 1 {
+		t.Errorf("window = %d/%d, want 1/2 — the cancel counts as a completed run",
+			lane.Passed, lane.Completed)
+	}
+}
+
+// The other half of the same rule: the reservation lease drops queued
+// contenders routinely, and scoring those as failures would invent red lanes
+// out of normal scheduling. No job started, so the run says nothing.
+func TestBuildReportCancelledBeforeAnyJobStartedIsNotAResult(t *testing.T) {
+	dir := t.TempDir()
+	writeDetail(t, dir, 2, Detail{Jobs: []Job{{
+		Name:       "aws (training)",
+		Conclusion: ConclusionCancelled,
+		DatabaseID: 778,
+		StartedAt:  "", // never began
+	}}})
+
+	runs := []Run{
+		nightlyRun(1, ConclusionSuccess, "2026-12-02T04:10:00Z"),
+		nightlyRun(2, ConclusionCancelled, "2026-12-02T05:10:00Z"),
+	}
+	opts := Options{WindowDays: 3, GeneratedAt: "2026-12-02T10:00:00Z", DetailDir: dir}
+
+	rep, _, err := BuildReport(mustRegistry(t), runs, &Notes{}, opts)
+	if err != nil {
+		t.Fatalf("BuildReport: %v", err)
+	}
+	lane := laneByID(t, rep, "aws-h100/training")
+	if lane.Status != StatusPass {
+		t.Errorf("status = %q, want %q — a supersede must not mask the real result",
+			lane.Status, StatusPass)
+	}
+	if lane.Completed != 1 {
+		t.Errorf("completed = %d, want 1 — the supersede is not a completed run", lane.Completed)
+	}
+}
+
+// headBranch is not provenance on its own: a fork whose default branch is
+// called main reports headBranch "main" on a pull_request run, so without the
+// event check an approved fork PR could set a lane's status and put its own
+// step names into the digest and the pinned issue.
+func TestBuildReportRejectsRunsFromOtherEvents(t *testing.T) {
+	forkPR := nightlyRun(1, ConclusionSuccess, "2026-12-02T04:10:00Z")
+	forkPR.Event = "pull_request"
+
+	rep, _, err := BuildReport(mustRegistry(t), []Run{forkPR}, &Notes{},
+		Options{WindowDays: 3, GeneratedAt: "2026-12-02T10:00:00Z"})
+	if err != nil {
+		t.Fatalf("BuildReport: %v", err)
+	}
+	if got := laneByID(t, rep, "aws-h100/training").Status; got != StatusNoRun {
+		t.Errorf("status = %q, want %q — a pull_request run must not establish a lane", got, StatusNoRun)
+	}
+	if rep.Excluded.OffEvent != 1 {
+		t.Errorf("excluded.offEvent = %d, want 1", rep.Excluded.OffEvent)
+	}
+}
+
+// sort.Slice is not stable and two cells of one reservation can share a
+// createdAt, so the tie-break must be deterministic — and must not depend on
+// the order the run list happened to arrive in.
+func TestBuildReportBreaksCreatedAtTiesOnRunID(t *testing.T) {
+	const same = "2026-12-02T04:10:00Z"
+	lower := nightlyRun(10, ConclusionFailure, same)
+	higher := nightlyRun(11, ConclusionSuccess, same)
+
+	for _, tt := range []struct {
+		name string
+		runs []Run
+	}{
+		{"lower ID first", []Run{lower, higher}},
+		{"higher ID first", []Run{higher, lower}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rep, _, err := BuildReport(mustRegistry(t), tt.runs, &Notes{},
+				Options{WindowDays: 3, GeneratedAt: "2026-12-02T10:00:00Z"})
+			if err != nil {
+				t.Fatalf("BuildReport: %v", err)
+			}
+			lane := laneByID(t, rep, "aws-h100/training")
+			if lane.LastRun == nil || lane.LastRun.ID != "11" {
+				t.Fatalf("lastRun = %+v, want run 11 (the higher ID) regardless of input order", lane.LastRun)
+			}
+			if lane.Status != StatusPass {
+				t.Errorf("status = %q, want %q", lane.Status, StatusPass)
+			}
+		})
+	}
+}
+
+// startup_failure is a result like any other unsuccessful conclusion: the run
+// never produced evidence, but it certainly did not pass.
+func TestBuildReportCountsStartupFailureAsFailure(t *testing.T) {
+	runs := []Run{nightlyRun(1, ConclusionStartupFailure, "2026-12-02T04:10:00Z")}
+	rep, _, err := BuildReport(mustRegistry(t), runs, &Notes{},
+		Options{WindowDays: 3, GeneratedAt: "2026-12-02T10:00:00Z", DetailDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("BuildReport: %v", err)
+	}
+	lane := laneByID(t, rep, "aws-h100/training")
+	if lane.Status != StatusFail {
+		t.Errorf("status = %q, want %q", lane.Status, StatusFail)
+	}
+	if lane.Detail != ConclusionStartupFailure {
+		t.Errorf("detail = %q, want the bare conclusion when no job detail exists", lane.Detail)
+	}
+}
+
+// An in-progress lane must link the RUNNING run, not whichever run happened
+// to sort first — the link is there so a reader can go watch it.
+func TestBuildReportInProgressLinksTheActiveRun(t *testing.T) {
+	superseded := nightlyRun(1, ConclusionCancelled, "2026-12-02T05:00:00Z")
+	active := nightlyRun(2, "", "2026-12-02T04:10:00Z")
+	active.Status = "in_progress"
+
+	dir := t.TempDir()
+	writeDetail(t, dir, 1, Detail{Jobs: []Job{{Conclusion: ConclusionCancelled, DatabaseID: 9}}})
+
+	rep, _, err := BuildReport(mustRegistry(t), []Run{superseded, active}, &Notes{},
+		Options{WindowDays: 3, GeneratedAt: "2026-12-02T10:00:00Z", DetailDir: dir})
+	if err != nil {
+		t.Fatalf("BuildReport: %v", err)
+	}
+	lane := laneByID(t, rep, "aws-h100/training")
+	if lane.Status != StatusInProgress {
+		t.Fatalf("status = %q, want %q", lane.Status, StatusInProgress)
+	}
+	// Run 1 is newer by createdAt; the active run is what must be linked.
+	if lane.LastRun == nil || lane.LastRun.ID != "2" {
+		t.Errorf("lastRun = %+v, want the active run 2, not the newer superseded run 1", lane.LastRun)
+	}
+}
+
+// The opt-out row states only what the registry knows. aws-h100 is out on
+// capacity and aws-h100-ct-1 holds the daytime slot, so asserting "bring-up
+// mode" printed a falsehood on two rows every day.
+func TestBuildReportOptOutDetailClaimsNoReason(t *testing.T) {
+	rep, _, err := BuildReport(mustRegistry(t), nil, &Notes{}, Options{WindowDays: 3})
+	if err != nil {
+		t.Fatalf("BuildReport: %v", err)
+	}
+	detail := laneByID(t, rep, "aws-gb300-1").Detail
+	if strings.Contains(strings.ToLower(detail), "bring-up") {
+		t.Errorf("detail = %q, must not assert a reason the registry does not record", detail)
+	}
+	if !strings.Contains(detail, "nightly-intents: []") {
+		t.Errorf("detail = %q, want it to name the registry field it came from", detail)
 	}
 }

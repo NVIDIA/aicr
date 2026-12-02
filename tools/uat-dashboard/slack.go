@@ -95,17 +95,32 @@ func SlackPayload(r Report, pageURL string) ([]byte, error) {
 	return payload, nil
 }
 
+// escapeMrkdwn neutralizes the three characters Slack treats as control
+// syntax. Order matters: & must be replaced first, or the entities written by
+// the later replacements would themselves be escaped.
+func escapeMrkdwn(s string) string {
+	s = strings.ReplaceAll(s, "&", "&amp;")
+	s = strings.ReplaceAll(s, "<", "&lt;")
+	return strings.ReplaceAll(s, ">", "&gt;")
+}
+
 func laneLine(l Lane) string {
 	var b strings.Builder
 	b.WriteString(l.ID)
 	b.WriteString(" — ")
 	b.WriteString(l.Status)
+	// Detail and Note are the only free text in the digest: a failing step
+	// name from a workflow, and a human-written annotation. Both go through
+	// mrkdwn escaping, because Slack reads `<...>` as control syntax — an
+	// unescaped `<!here>` in a lane note would ping the channel on every
+	// digest, and `<url|text>` would render a link whose visible text says
+	// something other than where it goes.
 	if l.Detail != "" {
 		b.WriteString(": ")
-		b.WriteString(l.Detail)
+		b.WriteString(escapeMrkdwn(l.Detail))
 	}
 	if l.Note != "" {
-		fmt.Fprintf(&b, " (note: %s)", l.Note)
+		fmt.Fprintf(&b, " (note: %s)", escapeMrkdwn(l.Note))
 	}
 	if l.LastRun != nil && l.LastRun.URL != "" {
 		fmt.Fprintf(&b, " <%s|run>", l.LastRun.URL)

@@ -45,7 +45,9 @@ func RenderMarkdown(r Report, unparsed []string) string {
 	fmt.Fprintf(&b, "Status of each nightly UAT lane on `main`, over the last %s.\n",
 		days(r.WindowDays))
 	b.WriteString("A lane is one reservation (`infra/uat/reservations.yaml`) run at one intent.\n")
-	b.WriteString("Status follows the lane's most recent completed run; the pass count covers the whole window.\n\n")
+	b.WriteString("Status follows the lane's most recent result, which must come from the\n")
+	b.WriteString("most recent nightly batch that was due — a lane that missed it reads `no-run`\n")
+	b.WriteString("with its last result still linked. The pass count covers the whole window.\n\n")
 
 	if r.GeneratedAt != "" {
 		fmt.Fprintf(&b, "Generated %s", r.GeneratedAt)
@@ -104,28 +106,7 @@ func RenderMarkdown(r Report, unparsed []string) string {
 	b.WriteString("- **Notes** come from `infra/uat/lane-notes.yaml`. ")
 	b.WriteString("Add one there when a lane's state has a known cause, so the next reader does not re-triage it.\n")
 
-	if r.Excluded.NonNightly > 0 || r.Excluded.OffBranch > 0 || r.Excluded.Stale > 0 {
-		b.WriteString("\n## Runs not counted\n\n")
-		b.WriteString("Only a nightly-batch cell dispatched from `main` establishes a lane's health. ")
-		b.WriteString("These runs carried a matching title but did not qualify:\n\n")
-		if r.Excluded.NonNightly > 0 {
-			fmt.Fprintf(&b, "- **%d** not a nightly cell — a daytime provision-and-hold or teardown, "+
-				"or a manual dispatch. The run-name carries no lifecycle, and a teardown succeeds "+
-				"every working day without running prep or validate, so counting one would paint a "+
-				"lane green after its CUJ stopped running.\n", r.Excluded.NonNightly)
-		}
-		if r.Excluded.OffBranch > 0 {
-			fmt.Fprintf(&b, "- **%d** dispatched from a ref other than `main`. "+
-				"The `@ main` token in the title is the `aicr_version` input, not the source ref.\n",
-				r.Excluded.OffBranch)
-		}
-		if r.Excluded.Stale > 0 {
-			fmt.Fprintf(&b, "- **%d** older than the %s window. "+
-				"The report trims to the window it reports on, so a success from outside it "+
-				"cannot keep a lane green after it went silent.\n",
-				r.Excluded.Stale, days(r.WindowDays))
-		}
-	}
+	renderExclusions(&b, r)
 
 	if len(unparsed) > 0 {
 		b.WriteString("\n## Unrecognized run titles\n\n")
@@ -166,4 +147,42 @@ func short(sha string) string {
 		return sha[:9]
 	}
 	return sha
+}
+
+// renderExclusions reports the runs that matched a lane's title but did not
+// qualify. They are counted rather than dropped silently: a sudden jump in
+// any of these means the run population changed shape, and a reader deserves
+// to know the table was built from fewer runs than the window held.
+func renderExclusions(b *strings.Builder, r Report) {
+	if r.Excluded.NonNightly == 0 && r.Excluded.OffBranch == 0 &&
+		r.Excluded.OffEvent == 0 && r.Excluded.Stale == 0 {
+
+		return
+	}
+	b.WriteString("\n## Runs not counted\n\n")
+	b.WriteString("Only a nightly-batch cell dispatched from `main`, by `workflow_dispatch`, ")
+	b.WriteString("establishes a lane's health. ")
+	b.WriteString("These runs carried a matching title but did not qualify:\n\n")
+	if r.Excluded.NonNightly > 0 {
+		fmt.Fprintf(b, "- **%d** not a nightly cell — a daytime provision-and-hold or teardown, "+
+			"or a manual dispatch. The run-name carries no lifecycle, and a teardown succeeds "+
+			"every working day without running prep or validate, so counting one would paint a "+
+			"lane green after its CUJ stopped running.\n", r.Excluded.NonNightly)
+	}
+	if r.Excluded.OffBranch > 0 {
+		fmt.Fprintf(b, "- **%d** dispatched from a ref other than `main`. "+
+			"The `@ main` token in the title is the `aicr_version` input, not the source ref.\n",
+			r.Excluded.OffBranch)
+	}
+	if r.Excluded.OffEvent > 0 {
+		fmt.Fprintf(b, "- **%d** started by something other than `workflow_dispatch`. "+
+			"A fork's own `main` reports `headBranch: main`, so the branch check alone "+
+			"would let a pull-request run set a lane's status.\n", r.Excluded.OffEvent)
+	}
+	if r.Excluded.Stale > 0 {
+		fmt.Fprintf(b, "- **%d** older than the %s window. "+
+			"The report trims to the window it reports on, so a success from outside it "+
+			"cannot keep a lane green after it went silent.\n",
+			r.Excluded.Stale, days(r.WindowDays))
+	}
 }

@@ -139,3 +139,86 @@ func TestSlackPayloadDoesNotCallARunningLaneGreen(t *testing.T) {
 		t.Errorf("running lane was not listed\ngot: %s", text)
 	}
 }
+
+// Detail and Note are the only free text in the digest, and Slack reads
+// `<...>` as control syntax. An unescaped `<!here>` in a lane note would ping
+// the whole channel on every digest, and `<url|text>` would render a link
+// whose visible text says something other than where it goes.
+func TestSlackPayloadEscapesMrkdwnControlCharacters(t *testing.T) {
+	tests := []struct {
+		name     string
+		lane     Lane
+		wantGone string
+		wantSeen string
+	}{
+		{
+			name: "a channel ping in a note",
+			lane: Lane{ID: "aws-h100/training", Status: StatusFail,
+				Note: "paging <!here> until this is triaged"},
+			wantGone: "<!here>",
+			wantSeen: "&lt;!here&gt;",
+		},
+		{
+			name: "a disguised link in a note",
+			lane: Lane{ID: "aws-h100/training", Status: StatusFail,
+				Note: "<https://example.invalid/evil|the run>"},
+			wantGone: "|the run>",
+			wantSeen: "&lt;https://example.invalid/evil|the run&gt;",
+		},
+		{
+			name: "an ampersand in a failing step name",
+			lane: Lane{ID: "aws-h100/training", Status: StatusFail,
+				Detail: "Build & push failed"},
+			wantSeen: "Build &amp; push failed",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			payload, err := SlackPayload(Report{
+				GeneratedAt: "2026-12-02T10:00:00Z",
+				Summary:     Summary{Total: 1, Fail: 1},
+				Lanes:       []Lane{tt.lane},
+			}, "")
+			if err != nil {
+				t.Fatalf("SlackPayload: %v", err)
+			}
+			var got struct {
+				Text string `json:"text"`
+			}
+			if err := json.Unmarshal(payload, &got); err != nil {
+				t.Fatalf("payload is not valid JSON: %v", err)
+			}
+			if tt.wantGone != "" && strings.Contains(got.Text, tt.wantGone) {
+				t.Errorf("digest still carries %q:\n%s", tt.wantGone, got.Text)
+			}
+			if !strings.Contains(got.Text, tt.wantSeen) {
+				t.Errorf("digest is missing the escaped form %q:\n%s", tt.wantSeen, got.Text)
+			}
+		})
+	}
+}
+
+// Escaping must not reach the links the digest builds itself, or every run
+// link would render as literal text.
+func TestSlackPayloadKeepsItsOwnLinksIntact(t *testing.T) {
+	payload, err := SlackPayload(Report{
+		GeneratedAt: "2026-12-02T10:00:00Z",
+		Summary:     Summary{Total: 1, Fail: 1},
+		Lanes: []Lane{{
+			ID: "aws-h100/training", Status: StatusFail,
+			LastRun: &RunRef{ID: "1", URL: "https://example.invalid/1"},
+		}},
+	}, "https://example.invalid/page")
+	if err != nil {
+		t.Fatalf("SlackPayload: %v", err)
+	}
+	// Decoded, not raw: Go's JSON encoder writes < and > as \u003c / \u003e,
+	// which Slack unescapes on receipt. The assertion belongs on the text
+	// Slack will actually render.
+	text := decodeSlack(t, payload)
+	for _, want := range []string{"<https://example.invalid/1|run>", "<https://example.invalid/page|full dashboard>"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("payload is missing the link %q:\n%s", want, text)
+		}
+	}
+}

@@ -15,8 +15,12 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"aicr.run/pkg/uatbroker"
 )
 
 func TestParseNotes(t *testing.T) {
@@ -98,5 +102,54 @@ func TestLoadNotesMissingFileIsNotAnError(t *testing.T) {
 	}
 	if len(notes.Notes) != 0 {
 		t.Errorf("got %d notes from a missing file, want 0", len(notes.Notes))
+	}
+}
+
+// The committed lane-notes.yaml must validate against the committed
+// reservations.yaml — HERE, at merge time, not at 04:00 in the scheduled
+// render.
+//
+// Validate() only runs inside BuildReport, so a note naming a lane the
+// registry does not have used to merge green and then fail every subsequent
+// run: branch, pinned issue and digest would all stop updating at once, with
+// nothing pointing at the note that caused it. The trap is cheap to fall
+// into — the file's own worked example uses a bare reservation name, which is
+// a valid lane ID only while that reservation is opted out, so merely
+// enrolling it in the nightly batch breaks the dashboard.
+func TestCommittedLaneNotesValidateAgainstTheCommittedRegistry(t *testing.T) {
+	notes, err := LoadNotes(filepath.Join("..", "..", "infra", "uat", "lane-notes.yaml"))
+	if err != nil {
+		t.Fatalf("load the committed lane notes: %v", err)
+	}
+	regBody, err := os.ReadFile(filepath.Join("..", "..", "infra", "uat", "reservations.yaml")) //nolint:gosec // repo-relative test fixture
+	if err != nil {
+		t.Fatalf("read the committed registry: %v", err)
+	}
+	reg, err := uatbroker.ParseRegistry(regBody)
+	if err != nil {
+		t.Fatalf("parse the committed registry: %v", err)
+	}
+
+	// The lane set exactly as BuildReport derives it, so this test cannot
+	// pass against a lane vocabulary the report does not use.
+	known := map[string]bool{}
+	for i := range reg.Reservations {
+		res := &reg.Reservations[i]
+		intents := res.NightlyIntentsOrDefault()
+		if len(intents) == 0 {
+			known[res.Name] = true
+			continue
+		}
+		for _, intent := range intents {
+			known[laneID(res.Name, intent)] = true
+		}
+	}
+	if len(known) == 0 {
+		t.Fatal("the committed registry produced no lanes; this test would pass vacuously")
+	}
+
+	if err := notes.Validate(known); err != nil {
+		t.Errorf("the committed lane-notes.yaml does not validate against the committed registry: %v\n"+
+			"Merging this would break every scheduled dashboard render.", err)
 	}
 }

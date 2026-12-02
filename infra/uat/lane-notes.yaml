@@ -14,10 +14,11 @@
 
 # Human annotations for the nightly UAT dashboard (#4159).
 #
-# This is the ONLY hand-written input to docs/contributor/uat-status.md —
-# everything else on that page is derived from infra/uat/reservations.yaml and
-# the run list, and the page is overwritten wholesale on every run. Edit here,
-# never there.
+# This is the ONLY hand-written input to the dashboard page — `uat-status.md`
+# on the `ci/uat-status` branch, mirrored into pinned issue #4161. Everything
+# else on that page is derived from infra/uat/reservations.yaml and the run
+# list, and the page is overwritten wholesale on every run. Edit here, never
+# there.
 #
 # Write a note when a lane's state has a known cause, so the next person to
 # read the table does not re-triage it from scratch. Delete the note when the

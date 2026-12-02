@@ -37,6 +37,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/uatbroker"
@@ -49,6 +50,7 @@ func main() {
 	detailsDir := flag.String("details-dir", "", "directory of per-run <run-id>.json job breakdowns (optional)")
 	outMarkdown := flag.String("out-markdown", "uat-status.md", "Markdown dashboard to write")
 	outJSON := flag.String("out-json", "uat-status.json", "machine-readable report to write")
+	outState := flag.String("out-state", "", "status-bearing projection used as the publish change-detection guard (optional)")
 	slackOut := flag.String("slack-out", "", "Slack webhook payload to write (optional)")
 	pageURL := flag.String("page-url", "", "URL of the committed dashboard, linked from the Slack digest")
 	repo := flag.String("repo", "NVIDIA/aicr", "repository the runs came from")
@@ -62,11 +64,6 @@ func main() {
 		slog.Error("uat-dashboard takes no positional arguments", "args", flag.Args())
 		os.Exit(2)
 	}
-	if *windowDays < 1 {
-		slog.Error("--days must be at least 1", "days", *windowDays)
-		os.Exit(2)
-	}
-
 	opts := Options{
 		Repo:        *repo,
 		WindowDays:  *windowDays,
@@ -75,13 +72,44 @@ func main() {
 		RunURL:      *runURL,
 		DetailDir:   *detailsDir,
 	}
-	if err := run(*registry, *notesPath, *runsPath, *outMarkdown, *outJSON, *slackOut, *pageURL, opts); err != nil {
+	paths := outputPaths{
+		markdown: *outMarkdown,
+		json:     *outJSON,
+		state:    *outState,
+		slack:    *slackOut,
+		pageURL:  *pageURL,
+	}
+	if err := run(*registry, *notesPath, *runsPath, paths, opts); err != nil {
 		slog.Error("uat-dashboard failed", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run(registry, notesPath, runsPath, outMarkdown, outJSON, slackOut, pageURL string, opts Options) error {
+// outputPaths groups the artifacts a run may write. It is a struct rather
+// than five more positional strings so a caller cannot transpose two of them.
+type outputPaths struct {
+	markdown string
+	json     string
+	state    string
+	slack    string
+	pageURL  string
+}
+
+// validateOptions rejects a window that cannot describe anything. It lives
+// here rather than beside the flag parsing so a test can reach it: a guard
+// only main() enforces is a guard no test can break.
+func validateOptions(opts Options) error {
+	if opts.WindowDays < 1 {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"--days must be at least 1, got "+strconv.Itoa(opts.WindowDays))
+	}
+	return nil
+}
+
+func run(registry, notesPath, runsPath string, out outputPaths, opts Options) error {
+	if err := validateOptions(opts); err != nil {
+		return err
+	}
 	reg, err := uatbroker.LoadRegistryFile(registry)
 	if err != nil {
 		return err
@@ -100,22 +128,35 @@ func run(registry, notesPath, runsPath, outMarkdown, outJSON, slackOut, pageURL 
 		return err
 	}
 
-	if werr := writeFile(outMarkdown, []byte(RenderMarkdown(report, unparsed))); werr != nil {
-		return werr
+	if out.markdown != "" {
+		if werr := writeFile(out.markdown, []byte(RenderMarkdown(report, unparsed))); werr != nil {
+			return werr
+		}
 	}
-	data, err := json.MarshalIndent(report, "", "  ")
-	if err != nil {
-		return errors.Wrap(errors.ErrCodeInternal, "encode UAT status report", err)
+	if out.json != "" {
+		data, err := json.MarshalIndent(report, "", "  ")
+		if err != nil {
+			return errors.Wrap(errors.ErrCodeInternal, "encode UAT status report", err)
+		}
+		if err := writeFile(out.json, append(data, '\n')); err != nil {
+			return err
+		}
 	}
-	if err := writeFile(outJSON, append(data, '\n')); err != nil {
-		return err
+	if out.state != "" {
+		data, err := json.MarshalIndent(State(report), "", "  ")
+		if err != nil {
+			return errors.Wrap(errors.ErrCodeInternal, "encode UAT status state", err)
+		}
+		if err := writeFile(out.state, append(data, '\n')); err != nil {
+			return err
+		}
 	}
-	if slackOut != "" {
-		payload, err := SlackPayload(report, pageURL)
+	if out.slack != "" {
+		payload, err := SlackPayload(report, out.pageURL)
 		if err != nil {
 			return err
 		}
-		if err := writeFile(slackOut, append(payload, '\n')); err != nil {
+		if err := writeFile(out.slack, append(payload, '\n')); err != nil {
 			return err
 		}
 	}

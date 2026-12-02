@@ -42,6 +42,12 @@ type Run struct {
 	// "@ main" while its code came from elsewhere. Branch provenance has to be
 	// checked separately.
 	HeadBranch string `json:"headBranch"`
+	// Event is the trigger that started the run. The nightly batch dispatches
+	// every cell with workflow_dispatch, so anything else reaching this report
+	// is an impostor — and HeadBranch does not catch one: a pull_request run
+	// from a fork whose default branch is called main reports
+	// headBranch "main" too.
+	Event string `json:"event"`
 }
 
 // Detail is the per-run job breakdown the workflow collects for a failing run
@@ -60,6 +66,23 @@ type Job struct {
 	Conclusion string `json:"conclusion"`
 	DatabaseID int64  `json:"databaseId"`
 	Steps      []Step `json:"steps"`
+	// StartedAt is empty for a job that never began. It is what separates a
+	// cancel that superseded a queued run from a cancel that killed a run
+	// already doing work — uat-superseded-notice.yaml draws the same line.
+	StartedAt string `json:"startedAt"`
+}
+
+// AnyJobStarted reports whether any job of this run began executing.
+func (d *Detail) AnyJobStarted() bool {
+	if d == nil {
+		return false
+	}
+	for _, j := range d.Jobs {
+		if j.StartedAt != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // Step is one step of a job.
@@ -134,7 +157,7 @@ func ParseTitle(title string) (ParsedTitle, bool) {
 
 // LoadRuns reads the `gh run list --json ...` array the workflow captured.
 func LoadRuns(path string) ([]Run, error) {
-	data, err := os.ReadFile(path) //nolint:gosec // operator-supplied path
+	data, err := readBounded(path, maxRunsBytes)
 	if err != nil {
 		return nil, errors.Wrap(errors.ErrCodeNotFound, "read runs file", err)
 	}
@@ -157,9 +180,12 @@ func LoadDetail(dir string, runID int64) (*Detail, error) {
 		return &Detail{}, nil
 	}
 	path := filepath.Join(dir, fmt.Sprintf("%d.json", runID))
-	data, err := os.ReadFile(path) //nolint:gosec // path built from a numeric run ID
+	data, err := readBounded(path, maxDetailBytes)
 	if err != nil {
-		return &Detail{}, nil //nolint:nilerr // absence is expected; see doc comment
+		if os.IsNotExist(err) {
+			return &Detail{}, nil //nolint:nilerr // absence is expected; see doc comment
+		}
+		return nil, errors.Wrap(errors.ErrCodeInternal, "read run detail "+path, err)
 	}
 	var d Detail
 	if err := json.Unmarshal(data, &d); err != nil {
@@ -215,10 +241,14 @@ var productStepPrefixes = []string{
 // rather than in the product under test. Same reality constraint as above:
 // the earlier "Buildx" and "Teardown" entries matched no step that exists,
 // so the commonest pure-infra failure rendered as "ambiguous".
+// "Build and push" is deliberately ABSENT. It matches "Build and push
+// validator images" and "Build and push snapshot-agent image", which compile
+// the main source under test — a product break there would render "(infra)"
+// and be triaged as a runner flake, the exact misdirection this column is
+// meant to prevent. Those steps fall through to ambiguous.
 var infraStepPrefixes = []string{
 	"Bringup Infra",
 	"Set up Docker Buildx",
-	"Build and push",
 	"Destroy Cluster",
 	"Delete LoadBalancer Services",
 	"Re-authenticate to",

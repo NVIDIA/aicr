@@ -24,18 +24,46 @@ import (
 	"aicr.run/pkg/uatbroker"
 )
 
-// Run conclusions that count as a result.
+// Run conclusions that count as a result on their own.
 //
-// A canceled run says nothing about lane health — the nightly batch cancels
-// superseded runs as a matter of course, and the uat-run.yaml lease cancels
-// contenders — so scoring one as a failure would invent red lanes out of
-// normal scheduling. Skipped and neutral are silent for the same reason.
-// Everything that is genuinely an unsuccessful outcome counts as one.
+// ConclusionCancelled is absent because it is the one conclusion that cannot
+// be read from the run list alone — runIsResult decides it from the run's jobs.
+// Skipped and neutral are silent: neither says anything about lane health.
 var conclusionIsResult = map[string]bool{
-	ConclusionSuccess: true,
-	ConclusionFailure: true,
-	"timed_out":       true,
-	"startup_failure": true,
+	ConclusionSuccess:        true,
+	ConclusionFailure:        true,
+	ConclusionTimedOut:       true,
+	ConclusionStartupFailure: true,
+}
+
+// runIsResult reports whether a run established a lane outcome.
+//
+// The whole subtlety is ConclusionCancelled. Treating every cancel as benign
+// is wrong: a job that exceeds its `timeout-minutes` reaches that conclusion,
+// and uat-nightly-batch.yaml scores exactly that cell as failed. Treating
+// every cancel as a failure is also wrong: the single-slot reservation lease drops
+// pending contenders routinely, which would invent red lanes out of normal
+// scheduling. The line both of those workflows draw is whether any job
+// started — uat-superseded-notice.yaml calls a run superseded only when no job
+// has a startedAt — so this draws it in the same place.
+//
+// A canceled run whose detail was not collected reads as NOT a result, the
+// conservative direction for THIS decision: it leaves the lane showing
+// "no run produced a result" rather than inventing a failure. It cannot
+// produce a false green, because a lane with no fresh result is caught by the
+// staleness rule in fillStatus.
+func runIsResult(r *Run, opts Options) (bool, error) {
+	if conclusionIsResult[r.Conclusion] {
+		return true, nil
+	}
+	if r.Conclusion != ConclusionCancelled {
+		return false, nil
+	}
+	d, err := LoadDetail(opts.DetailDir, r.DatabaseID)
+	if err != nil {
+		return false, err
+	}
+	return d.AnyJobStarted(), nil
 }
 
 // mainVersion is the run-name token for a tip-of-main cell. Release cells
@@ -46,6 +74,20 @@ const mainVersion = "main"
 
 // mainBranch is the ref a qualifying run must have been dispatched against.
 const mainBranch = "main"
+
+// requiredEvent is the trigger a qualifying run must have come from. Every
+// nightly cell is a workflow_dispatch from uat-nightly-batch.yaml.
+//
+// The branch check does not subsume this. A `pull_request` run from a fork
+// whose default branch is named main reports headBranch "main", so an
+// approved fork PR that gives uat-run.yaml a nightly-shaped run-name could
+// otherwise set a lane's status and put its own step names into the digest
+// and the pinned issue. main-red-notify.yaml checks the event for this reason.
+const requiredEvent = "workflow_dispatch"
+
+// nightlyBatchHourUTC is uat-nightly-batch.yaml's cron hour. It anchors the
+// staleness rule: see lastExpectedBatch.
+const nightlyBatchHourUTC = 4
 
 // statusOrder groups the table by status, healthy first, with lanes sorted by
 // ID inside each group. Grouping beats a flat alphabetical list because the
@@ -87,7 +129,7 @@ type observation struct {
 func BuildReport(reg *uatbroker.Registry, runs []Run, notes *Notes, opts Options) (Report, []string, error) {
 	byLane := map[string][]observation{}
 	var unparsed []string
-	var excludedBranch, excludedNonNightly, excludedStale int
+	var excludedBranch, excludedEvent, excludedNonNightly, excludedStale int
 
 	// Enforce the window here rather than trusting the caller to have passed
 	// a correctly-filtered run list. --days named the window but filtered
@@ -106,6 +148,9 @@ func BuildReport(reg *uatbroker.Registry, runs []Run, notes *Notes, opts Options
 			cutoff = t.AddDate(0, 0, -opts.WindowDays)
 		}
 	}
+	// The staleness anchor: a lane's newest result must come from the most
+	// recent batch that was due, not merely from somewhere in the window.
+	batchCutoff := lastExpectedBatch(opts.GeneratedAt)
 	for _, r := range runs {
 		t, ok := ParseTitle(r.DisplayTitle)
 		if !ok {
@@ -121,6 +166,13 @@ func BuildReport(reg *uatbroker.Registry, runs []Run, notes *Notes, opts Options
 		// enrolled lane's real main status.
 		if r.HeadBranch != mainBranch {
 			excludedBranch++
+			continue
+		}
+		// headBranch alone is not provenance: a fork's own `main` reports
+		// headBranch "main" on a pull_request run. Only the nightly batch's
+		// workflow_dispatch establishes a lane.
+		if r.Event != requiredEvent {
+			excludedEvent++
 			continue
 		}
 		// Only the nightly batch's cells are CUJ runs. The run-name carries
@@ -151,7 +203,14 @@ func BuildReport(reg *uatbroker.Registry, runs []Run, notes *Notes, opts Options
 		if len(intents) == 0 {
 			lane := newLane(res, "")
 			lane.Status = StatusOptedOut
-			lane.Detail = "nightly-intents: [] — bring-up mode, manual dispatch only"
+			// Deliberately neutral. The registry records THAT a reservation
+			// is out of the batch, never why, and the reasons genuinely
+			// differ — aws-gb300-1/2 are in bring-up, aws-h100 is out on
+			// capacity, aws-h100-ct-1 holds the daytime slot. Asserting
+			// "bring-up mode" for all of them stated a falsehood on two rows
+			// every day. A real reason belongs in lane-notes.yaml, where it
+			// can be correct per lane.
+			lane.Detail = "not in the nightly batch (nightly-intents: [])"
 			known[lane.ID] = true
 			lanes = append(lanes, lane)
 			continue
@@ -159,7 +218,7 @@ func BuildReport(reg *uatbroker.Registry, runs []Run, notes *Notes, opts Options
 		for _, intent := range intents {
 			lane := newLane(res, intent)
 			known[lane.ID] = true
-			if err := fillStatus(&lane, byLane[lane.ID], opts); err != nil {
+			if err := fillStatus(&lane, byLane[lane.ID], opts, batchCutoff); err != nil {
 				return Report{}, nil, err
 			}
 			lanes = append(lanes, lane)
@@ -189,6 +248,7 @@ func BuildReport(reg *uatbroker.Registry, runs []Run, notes *Notes, opts Options
 		Lanes:       lanes,
 		Excluded: Excluded{
 			OffBranch:  excludedBranch,
+			OffEvent:   excludedEvent,
 			NonNightly: excludedNonNightly,
 			Stale:      excludedStale,
 		},
@@ -248,13 +308,45 @@ func newLane(res *uatbroker.Reservation, intent string) Lane {
 	}
 }
 
+// lastExpectedBatch returns the start of the most recent nightly batch that
+// was due at generatedAt, or the zero time when there is no timestamp to
+// measure from (the reproducible mode the tests use, where "now" is
+// undefined and no lane can be judged stale).
+//
+// uat-nightly-batch.yaml runs at 04:00 UTC, so the most recent batch due at
+// any instant is today's 04:00 if that has passed, else yesterday's.
+func lastExpectedBatch(generatedAt string) time.Time {
+	if generatedAt == "" {
+		return time.Time{}
+	}
+	t, err := time.Parse(time.RFC3339, generatedAt)
+	if err != nil {
+		return time.Time{}
+	}
+	t = t.UTC()
+	b := time.Date(t.Year(), t.Month(), t.Day(), nightlyBatchHourUTC, 0, 0, 0, time.UTC)
+	if b.After(t) {
+		b = b.AddDate(0, 0, -1)
+	}
+	return b
+}
+
 // fillStatus sets a lane's status from its observations.
 //
-// Status follows the LATEST completed run, not an aggregate: "did it work
-// last night" is the question a reader has, and a lane that has just been
-// fixed should read green immediately. The window's pass/total counts ride
+// Status follows the LATEST result, not an aggregate: "did it work last
+// night" is the question a reader has, and a lane that has just been fixed
+// should read green immediately. The window's pass/total counts ride
 // alongside so a flapping lane is still visible as one.
-func fillStatus(lane *Lane, obs []observation, opts Options) error {
+//
+// A result from BEFORE the most recent expected batch does not make a lane
+// green. Without that rule the newest run anywhere in the window set the
+// status, so a lane whose dispatch stopped kept yesterday's success under
+// today's date and the digest said "all N lanes green" — for up to
+// WindowDays-1 more nights, on precisely the night the 11:00 cron exists to
+// report. The rule is also what makes the conservative reading of an
+// undetermined cancel safe: a lane with no fresh result reads no-run rather
+// than holding an older success.
+func fillStatus(lane *Lane, obs []observation, opts Options, batchCutoff time.Time) error {
 	if len(obs) == 0 {
 		lane.Status = StatusNoRun
 		lane.Detail = fmt.Sprintf("no run in the last %s", days(opts.WindowDays))
@@ -270,8 +362,12 @@ func fillStatus(lane *Lane, obs []observation, opts Options) error {
 
 	var latest *Run
 	for i := range obs {
-		r := obs[i].run
-		if !conclusionIsResult[r.Conclusion] {
+		r := &obs[i].run
+		isResult, err := runIsResult(r, opts)
+		if err != nil {
+			return err
+		}
+		if !isResult {
 			continue
 		}
 		lane.Completed++
@@ -279,14 +375,14 @@ func fillStatus(lane *Lane, obs []observation, opts Options) error {
 			lane.Passed++
 		}
 		if latest == nil {
-			latest = &obs[i].run
+			latest = r
 		}
 	}
 
 	if latest == nil {
 		// No result. Distinguish a lane that is still working from one whose
-		// runs all ended without producing one (every run canceled as
-		// superseded, say). Reporting the second as in-progress would hide a
+		// runs all ended without producing one (every run canceled before a
+		// job started, say). Reporting the second as in-progress would hide a
 		// silent lane behind an active-looking status, which is the exact
 		// failure this dashboard exists to surface.
 		newest := obs[0].run
@@ -301,26 +397,27 @@ func fillStatus(lane *Lane, obs []observation, opts Options) error {
 		if active {
 			lane.Status = StatusInProgress
 			lane.Detail = "run in progress"
-			lane.LastRun = &RunRef{
-				ID: strconv.FormatInt(newest.DatabaseID, 10), URL: newest.URL,
-				CreatedAt: newest.CreatedAt, Conclusion: newest.Status,
-			}
+			lane.LastRun = runRef(&newest, newest.Status)
 			return nil
 		}
 		lane.Status = StatusNoRun
-		lane.Detail = fmt.Sprintf("%s in the last %s, none produced a result (canceled or superseded)",
+		lane.Detail = fmt.Sprintf("%s in the last %s, none produced a result (canceled before any job started)",
 			runCount(len(obs)), days(opts.WindowDays))
-		lane.LastRun = &RunRef{
-			ID: strconv.FormatInt(newest.DatabaseID, 10), URL: newest.URL,
-			CreatedAt: newest.CreatedAt, Conclusion: newest.Conclusion,
-		}
+		lane.LastRun = runRef(&newest, newest.Conclusion)
 		return nil
 	}
 
-	lane.LastRun = &RunRef{
-		ID: strconv.FormatInt(latest.DatabaseID, 10), URL: latest.URL,
-		CreatedAt: latest.CreatedAt, Conclusion: latest.Conclusion,
+	lane.LastRun = runRef(latest, latest.Conclusion)
+
+	// Stale: the newest result predates the batch that was most recently due,
+	// so this lane did not report on the night the page claims to describe.
+	if stale, when := isStale(latest, batchCutoff); stale {
+		lane.Status = StatusNoRun
+		lane.Detail = fmt.Sprintf("no run since the %s batch was due; newest result is %s from %s",
+			batchCutoff.Format("2006-01-02 15:04")+"Z", latest.Conclusion, when)
+		return nil
 	}
+
 	if latest.Conclusion == ConclusionSuccess {
 		lane.Status = StatusPass
 		return nil
@@ -332,10 +429,49 @@ func fillStatus(lane *Lane, obs []observation, opts Options) error {
 	}
 	detail, signal := Classify(d)
 	if detail == "" {
-		detail = latest.Conclusion
+		detail = cancelFallbackDetail(latest, d)
 	}
 	lane.Detail, lane.Signal = detail, signal
 	return nil
+}
+
+// isStale reports whether a run predates the given batch deadline, and
+// renders the run's own date for the message.
+func isStale(r *Run, batchCutoff time.Time) (bool, string) {
+	if batchCutoff.IsZero() {
+		return false, ""
+	}
+	created, err := time.Parse(time.RFC3339, r.CreatedAt)
+	if err != nil {
+		// An unparseable timestamp must not silently certify a lane as
+		// current; it also must not invent staleness out of a format change.
+		// The window filter already dropped runs it could not date, so this
+		// is unreachable in practice and fails toward the status quo.
+		return false, ""
+	}
+	return created.Before(batchCutoff), created.UTC().Format("2006-01-02 15:04") + "Z"
+}
+
+// cancelFallbackDetail names the cause when Classify found no failing step.
+//
+// A canceled run has no `failure` job for Classify to read, so without this
+// the Detail column would read the bare conclusion — which is exactly what
+// the old blanket-drop behavior implied was benign. Saying that a job was
+// already running is the whole point of counting it.
+func cancelFallbackDetail(r *Run, d *Detail) string {
+	if r.Conclusion == ConclusionCancelled && d.AnyJobStarted() {
+		return "canceled after a job had started (job timeout, or a manual cancel)"
+	}
+	return r.Conclusion
+}
+
+func runRef(r *Run, conclusion string) *RunRef {
+	return &RunRef{
+		ID:         strconv.FormatInt(r.DatabaseID, 10),
+		URL:        r.URL,
+		CreatedAt:  r.CreatedAt,
+		Conclusion: conclusion,
+	}
 }
 
 // runCount renders a run tally for prose, so a lane with one run does not
