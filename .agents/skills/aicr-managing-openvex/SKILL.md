@@ -83,7 +83,8 @@ Every statement in this repo therefore carries **both** product entries:
 ]
 ```
 
-If you add a statement, include both. If you rename the image or add a
+If you add a statement, include both, each with its `subcomponents` (see
+invariant 6 for the complete form). If you rename the image or add a
 new image to the VEX scope, derive the new PURL by repeating the local
 reproduction below and checking `.source.target.userInput` against the
 generated PURL — do not guess from labels.
@@ -186,12 +187,18 @@ statement on every edit.
 ### 6. Each product carries every affected package as a versioned `subcomponents` entry
 
 A statement that names only the image does not say which package or version
-its reasoning covers, and downstream VEX consumers cannot use it. Add
+its reasoning covers, so grype applies it to every package that matches the
+vulnerability, at any version. That over-suppresses, and downstream VEX
+consumers cannot use it either. Add
 `subcomponents` to every product, one versioned entry for each package the
 scan matches for the finding. One advisory can match several packages, and a
 statement that names only one leaves the others unsuppressed. Take each
-package purl and version from the matched artifact in the scan output. Do not
-guess a version or leave one out:
+package purl and version from the matched artifact in the scan output, and
+drop its `?...` qualifiers (such as `?arch=amd64&distro=...` on a deb
+package). Keep `pkg:<type>/<namespace>/<name>@<version>`: grype matches that on
+both platforms, while a statement that keeps the arch qualifier passes the
+amd64 scan but fails the linux/arm64 release check. Do not guess a version or
+leave one out:
 
 ```json
 "products": [
@@ -214,8 +221,10 @@ against a real HIGH finding, varying only the subcomponent purl:
 
 With a version, bumping the package stops the statement applying. Without one,
 the suppression silently carries over to a version nobody assessed.
-`tools/openvex-bind` passes `subcomponents` through untouched, and
-`openvex-guard.sh` requires an array of objects.
+`tools/openvex-bind` passes `subcomponents` through untouched and drops an empty list, and
+`openvex-guard.sh` only rejects a value that is present and malformed. CI does
+not check that subcomponents are present or versioned, so review has to catch
+a missing or unversioned one.
 
 ## Where rationale goes
 
@@ -371,7 +380,9 @@ For each ID:
 3. **Author the statement** with both PURLs (see invariant 1), the
    correct primary ID (see invariant 2), a v0.2.0 justification (see
    invariant 3), concrete evidence (see invariant 4), and one versioned
-   subcomponent per affected package (see invariant 6).
+   subcomponent per affected package (see invariant 6). If a statement for
+   the ID already exists, update it (stale-audit case 4) rather than adding a
+   second one.
 4. **Reproduce locally**, confirm step-4 returns `[]` for the new ID.
 5. **Run the stale audit** (next section) — every edit to the file MUST
    include it, so dead statements never accumulate alongside new ones.
@@ -412,7 +423,7 @@ jq -r '.statements[] | select([.products[]["@id"]] | any(test("<image>")))
 comm -23 /tmp/declared.txt /tmp/applied.txt   # stale candidates
 ```
 
-For each candidate, classify before deleting — three distinct cases:
+For each candidate, classify before deleting — four distinct cases:
 
 1. **Gone entirely** (`grep <id> /tmp/scan-<image>.json` → 0 hits,
    including aliases): the finding no longer exists (package upgraded
@@ -427,6 +438,11 @@ For each candidate, classify before deleting — three distinct cases:
 3. **Present in `.matches[]` under a different primary ID** (a CVE
    statement while grype emits the GHSA, or vice versa): NOT stale — a
    name mismatch. Fix `vulnerability.name` per invariant 2.
+4. **Present in `.matches[]` under its own ID, but its subcomponent version
+   no longer matches** (the package was bumped, so the versioned subcomponent
+   stopped applying and the finding is back): NOT stale. Re-verify the
+   reasoning at the new version, then update the subcomponent version, or
+   delete the statement if the new version is fixed.
 
 After deleting, re-run the scans for **all** covered images and confirm
 the vex-suppressed counts still match the latest CI run for the
