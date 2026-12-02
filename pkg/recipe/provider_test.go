@@ -25,6 +25,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	aicrerrors "aicr.run/pkg/errors"
 	"golang.org/x/sys/unix"
@@ -1593,27 +1594,40 @@ func TestMergeCacheGet(t *testing.T) {
 
 func TestMergeCacheGetConcurrentCallersShareOneMerge(t *testing.T) {
 	const callers = 16
+	// contentionWindow is how long the first merge stays blocked so the other
+	// callers reach get while it is in flight. Without the lock they all enter
+	// the merge and release it early.
+	const contentionWindow = 200 * time.Millisecond
 	var cache mergeCache
 	var calls atomic.Int32
+	entered := make(chan struct{})
+	everyoneEntered := make(chan struct{})
 	release := make(chan struct{})
 
-	var started, done sync.WaitGroup
+	var done sync.WaitGroup
 	results := make([][]byte, callers)
 	errs := make([]error, callers)
 	for i := range callers {
-		started.Add(1)
 		done.Add(1)
 		go func() {
 			defer done.Done()
-			started.Done()
 			results[i], errs[i] = cache.get(func() ([]byte, error) {
-				calls.Add(1)
+				switch calls.Add(1) {
+				case 1:
+					close(entered)
+				case callers:
+					close(everyoneEntered)
+				}
 				<-release
 				return []byte("merged"), nil
 			})
 		}()
 	}
-	started.Wait()
+	<-entered
+	select {
+	case <-everyoneEntered:
+	case <-time.After(contentionWindow):
+	}
 	close(release)
 	done.Wait()
 
