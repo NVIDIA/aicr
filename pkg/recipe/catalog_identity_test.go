@@ -378,10 +378,11 @@ func TestCatalogIdentityEmbeddedIsCached(t *testing.T) {
 
 func TestNewCatalogSnapshotNotCaptured(t *testing.T) {
 	tests := []struct {
-		name    string
-		prepare func(t *testing.T, dir string)
-		ctx     func(t *testing.T) context.Context
-		want    bool
+		name     string
+		prepare  func(t *testing.T, dir string)
+		ctx      func(t *testing.T) context.Context
+		want     bool
+		wantCode aicrerrors.ErrorCode
 	}{
 		{
 			name: "unreadable file",
@@ -415,12 +416,22 @@ func TestNewCatalogSnapshotNotCaptured(t *testing.T) {
 			},
 		},
 		{
+			name: "directory removed after the provider opened",
+			prepare: func(t *testing.T, dir string) {
+				if err := os.Rename(dir, dir+".moved"); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.RemoveAll(dir + ".moved") })
+			},
+		},
+		{
 			name: "context canceled",
 			ctx: func(t *testing.T) context.Context {
 				ctx, cancel := context.WithCancel(t.Context())
 				cancel()
 				return ctx
 			},
+			wantCode: aicrerrors.ErrCodeCanceled,
 		},
 	}
 	for _, tt := range tests {
@@ -444,6 +455,9 @@ func TestNewCatalogSnapshotNotCaptured(t *testing.T) {
 			}
 			if got := IsCatalogNotCaptured(err); got != tt.want {
 				t.Errorf("IsCatalogNotCaptured(%v) = %v, want %v", err, got, tt.want)
+			}
+			if tt.wantCode != "" {
+				errorstest.WantReportedCode(t, err, tt.wantCode)
 			}
 		})
 	}

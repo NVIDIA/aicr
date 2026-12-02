@@ -170,6 +170,24 @@ func IsCatalogNotCaptured(err error) bool {
 	return stderrors.As(err, &structured) && structured.Context["reason"] == catalogNotCapturedReason
 }
 
+// refusedForContents reports whether a capture failed for what the directory
+// holds: an artifact catalog limit or a non-regular file (reason
+// artifact-invalid), a file or directory it may not read, or more than it can
+// read before its own budget, ctx, expires. Any other failure, such as the
+// directory disappearing, is not a reason to load it uncaptured.
+func refusedForContents(ctx context.Context, err error) bool {
+	if stderrors.Is(ctx.Err(), context.DeadlineExceeded) || stderrors.Is(err, fs.ErrPermission) {
+		return true
+	}
+	var structured *errors.StructuredError
+	for target := err; stderrors.As(target, &structured); target = structured.Cause {
+		if structured.Context["reason"] == "artifact-invalid" {
+			return true
+		}
+	}
+	return false
+}
+
 // NewCatalogSnapshot captures the catalog behind a layered provider: the
 // embedded layer unless the provider is external-only, and the external
 // directory. The capture is bounded by the artifact catalog limits; a
@@ -185,10 +203,10 @@ func NewCatalogSnapshot(parent context.Context, layered *LayeredDataProvider) (*
 	modes := map[string]fs.FileMode{}
 	embedded, external, err := captureLayers(ctx, layered, modes)
 	if err != nil {
-		// Only the caller's context ending fails the capture outright. A
-		// directory too large to read within the capture's own budget is
-		// refused like one over the limits.
-		if parent.Err() != nil {
+		if parentErr := parent.Err(); parentErr != nil {
+			return nil, errors.WrapCtxErr(parentErr, errors.ErrCodeTimeout, "capture recipe catalog")
+		}
+		if !refusedForContents(ctx, err) {
 			return nil, err
 		}
 		return nil, errors.WrapWithContext(errors.ErrCodeInvalidRequest, "external catalog cannot be captured", err,
