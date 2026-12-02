@@ -2438,6 +2438,56 @@ func TestGenerate_ApplyCRDsExcludeSubcharts(t *testing.T) {
 	}
 }
 
+// TestGenerate_OrphanedCRDScanSkipsUninstalledNFD fails when deploy.sh scans
+// the NFD CRD group, and so offers to delete those CRDs, in a bundle that
+// installs the GPU Operator without NFD.
+func TestGenerate_OrphanedCRDScanSkipsUninstalledNFD(t *testing.T) {
+	t.Parallel()
+	gpuOperator := recipe.ComponentRef{Name: "gpu-operator", Namespace: "gpu-operator", Chart: "gpu-operator", Version: "v26.7.3", Source: "https://helm.ngc.nvidia.com/nvidia"}
+	nfd := recipe.ComponentRef{Name: "nfd", Namespace: "node-feature-discovery", Chart: "node-feature-discovery", Version: "0.18.3", Source: "https://kubernetes-sigs.github.io/node-feature-discovery/charts"}
+	tests := []struct {
+		name string
+		refs []recipe.ComponentRef
+		want string
+	}{
+		{name: "NFD installed", refs: []recipe.ComponentRef{nfd, gpuOperator},
+			want: `ORPHANED_CRD_GROUPS="${ORPHANED_CRD_GROUPS} nvidia.com nfd.k8s-sigs.io"`},
+		{name: "NFD left to the provider", refs: []recipe.ComponentRef{gpuOperator},
+			want: `ORPHANED_CRD_GROUPS="${ORPHANED_CRD_GROUPS} nvidia.com"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			order := make([]string, 0, len(tt.refs))
+			for _, ref := range tt.refs {
+				order = append(order, ref.Name)
+			}
+			outDir := t.TempDir()
+			g := &Generator{
+				RecipeResult: &recipe.RecipeResult{
+					Kind:            "RecipeResult",
+					APIVersion:      "aicr.run/v1",
+					Metadata:        recipe.RecipeResultMetadata{Version: "v0.1.0"},
+					ComponentRefs:   tt.refs,
+					DeploymentOrder: order,
+				},
+				ComponentValues: map[string]map[string]any{},
+				Version:         "test",
+			}
+			if _, err := g.Generate(t.Context(), outDir); err != nil {
+				t.Fatalf("Generate() error = %v", err)
+			}
+			deploy, err := os.ReadFile(filepath.Join(outDir, "deploy.sh"))
+			if err != nil {
+				t.Fatalf("read deploy.sh: %v", err)
+			}
+			if !strings.Contains(string(deploy), tt.want) {
+				t.Errorf("deploy.sh lacks %s", tt.want)
+			}
+		})
+	}
+}
+
 // TestGenerate_SplitContextShapesClassDirectory pins what a class directory
 // of a bundle set carries beyond an ordinary bundle: deploy.sh keys its
 // orphaned-CRD scan on the component that ships the monitoring CRDs and

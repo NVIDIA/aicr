@@ -311,9 +311,12 @@ fi
 # Scoped to CRD groups belonging to components in this bundle to avoid
 # false positives from unrelated platform installs on shared clusters.
 ORPHANED_CRD_GROUPS=""
+{{- /* Without the nfd component, NFD's CRDs belong to whoever provides NFD on the cluster. */}}
+{{- $installsNFD := false }}
+{{- range .Components }}{{ if eq .Name "nfd" }}{{ $installsNFD = true }}{{ end }}{{ end }}
 {{- range .Components }}
 {{- if eq .Name "kai-scheduler" }} ORPHANED_CRD_GROUPS="${ORPHANED_CRD_GROUPS} kai.scheduler scheduling.run.ai"{{ end }}
-{{- if eq .Name "gpu-operator" }} ORPHANED_CRD_GROUPS="${ORPHANED_CRD_GROUPS} nvidia.com nfd.k8s-sigs.io"{{ end }}
+{{- if eq .Name "gpu-operator" }} ORPHANED_CRD_GROUPS="${ORPHANED_CRD_GROUPS} nvidia.com{{ if $installsNFD }} nfd.k8s-sigs.io{{ end }}"{{ end }}
 {{- if eq .Name "dynamo-platform" }} ORPHANED_CRD_GROUPS="${ORPHANED_CRD_GROUPS} grove.io scheduler.grove.io"{{ end }}
 {{- if eq .Name $.MonitoringCRDsOwner }} ORPHANED_CRD_GROUPS="${ORPHANED_CRD_GROUPS} monitoring.coreos.com"{{ end }}
 {{- if eq .Name "k8s-nim-operator" }} ORPHANED_CRD_GROUPS="${ORPHANED_CRD_GROUPS} apps.nvidia.com"{{ end }}
