@@ -52,9 +52,8 @@ func (r *tags) Resolve(_ context.Context, _ registry.Repository, tag string) (st
 	return "", operrors.New(operrors.ErrCodeNotFound, "no tag "+tag)
 }
 
-// A pushing run's digest comes from its termination message on AICR v1.1.0
-// and later, with no registry lookup; on v1.0.x, or when the message holds
-// no digest, from the run's tag.
+// A pushing run's digest comes from its termination message, with no
+// registry lookup; when the message holds no digest, from the run's tag.
 func TestPushedDigest(t *testing.T) {
 	ctx := testContext(t)
 	rt := freshRuntime(t, ctx, nil)
@@ -81,22 +80,23 @@ func TestPushedDigest(t *testing.T) {
 	succeedReporting(t, ctx, reporting, reported)
 	silent := newJob("0123456789a2")
 	succeed(t, ctx, silent, nil)
-	reg := &tags{digests: map[string]string{"run-0123456789a1": tagged, "run-0123456789a2": tagged}}
+	logTail := newJob("0123456789a3")
+	succeedReporting(t, ctx, logTail, "pushed "+reported)
+	reg := &tags{digests: map[string]string{"run-0123456789a1": tagged, "run-0123456789a2": tagged, "run-0123456789a3": tagged}}
 	for _, tc := range []struct {
-		version string
 		job     *batchv1.Job
 		want    string
 		lookups int
 	}{
-		{"v1.1.2", reporting, reported, 0},
-		{"v1.1.2", silent, tagged, 1},
-		{"v1.0.0", reporting, tagged, 1},
+		{reporting, reported, 0},
+		{silent, tagged, 1},
+		{logTail, tagged, 1},
 	} {
-		cfg.AICRVersion, reg.lookups = tc.version, 0
+		reg.lookups = 0
 		got, err := st.pushed(ctx, reg, aicrjob.StageRender, tc.job, repo)
 		if err != nil || got != tc.want || reg.lookups != tc.lookups {
-			t.Errorf("%s run %s: pushed() = %s, %v after %d lookups; want %s after %d",
-				tc.version, tc.job.Labels[v1alpha1.LabelRunID], got, err, reg.lookups, tc.want, tc.lookups)
+			t.Errorf("run %s: pushed() = %s, %v after %d lookups; want %s after %d",
+				tc.job.Labels[v1alpha1.LabelRunID], got, err, reg.lookups, tc.want, tc.lookups)
 		}
 	}
 	delete(reg.digests, "run-0123456789a2")
@@ -105,8 +105,8 @@ func TestPushedDigest(t *testing.T) {
 	}
 }
 
-// Render runs ask AICR v1.1.0 and later to report the bundle digest; the
-// flag is I/O, not render shape, so the plan's recorded flags omit it.
+// Render runs ask AICR to report the bundle digest; the flag is I/O, not
+// render shape, so the plan's recorded flags omit it.
 func TestRenderRunReportsDigest(t *testing.T) {
 	ctx := testContext(t)
 	rt := freshRuntime(t, ctx, nil)
@@ -114,15 +114,12 @@ func TestRenderRunReportsDigest(t *testing.T) {
 	rs := &renderStage{stage: aicrjob.StageRender, spec: &rt.Spec}
 	req := &aicrjob.Request{Stage: aicrjob.StageRender, RunID: "0123456789ab", Namespaces: r.Config.Namespaces()}
 	refs := []string{"--image-refs", aicrjob.TerminationMessagePath}
-	for version, want := range map[string]bool{"v1.0.0": false, "v1.1.2": true} {
-		r.Config.AICRVersion = version
-		args, err := r.renderRun(rs, "input", nil, r.Config.Registry().Child("bundles/"+rt.Name)).args(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := slices.Equal(args[max(0, len(args)-2):], refs); got != want {
-			t.Errorf("%s render args %v: --image-refs %v, want %v", version, args, got, want)
-		}
+	args, err := r.renderRun(rs, "input", nil, r.Config.Registry().Child("bundles/"+rt.Name)).args(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(args[max(0, len(args)-2):], refs) {
+		t.Errorf("render args %v do not end with %v", args, refs)
 	}
 }
 

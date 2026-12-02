@@ -405,8 +405,9 @@ testing:
     health_check_timeout: '5m'
 
 operator:
-  # Supported AICR range; the chart and the operator enforce it.
-  aicr_version_range: '>=1.0.0, <2.0.0'
+  # Supported AICR range; the chart and the operator enforce it. The floor
+  # moves only by decision, never with aicr_e2e.
+  aicr_version_range: '>=1.3.0, <2.0.0'
   # AICR release the operator is built and qualified against outside a
   # release; a release tag's chart defaults to that tag's own AICR. Digests resolved
   # from ghcr.io on 2026-12-01; v1.4.0 is commit 6760b116fb73b2f09c283179dbbcefd032d26949.
@@ -420,9 +421,9 @@ operator:
   # AICR releases `make operator-e2e` runs against in CI: the lowest and the
   # newest supported.
   aicr_e2e:
-    - version: 'v1.0.0'
-      image: 'ghcr.io/nvidia/aicr:v1.0.0@sha256:e91ba6f4916a5bfcd19d05933b5b4d07a4dd05a738a1ffebfab243a32cbff433'
-      validator_images: 'ghcr.io/nvidia/aicr-validators/deployment:v1.0.0@sha256:3c0a8553a346e6ba5a273a10f0b91574945b8b23cffc9d83db3107701e467790,ghcr.io/nvidia/aicr-validators/conformance:v1.0.0@sha256:e091d51f600255c2166e5c1b42afd556880d498f2a9bb913a32da38fa28e038b,ghcr.io/nvidia/aicr-validators/performance:v1.0.0@sha256:96af7b9e4362917e081d7152efd063d10ba6a213825aae44a4b6fd826da4c4fe'
+    - version: 'v1.3.0'
+      image: 'ghcr.io/nvidia/aicr:v1.3.0@sha256:4c7ac0f9461c14b7d9a4e86d7742b968a25149ed83bcbc52cd87e11d22871304'
+      validator_images: 'ghcr.io/nvidia/aicr-validators/deployment:v1.3.0@sha256:46f13d013f73280f216c531d6cb758ec15442aa832310635a0d62f81c7c50b51,ghcr.io/nvidia/aicr-validators/conformance:v1.3.0@sha256:1f40feb5e8be3f86dd9cf21cdda7701cf552bb915b8687c952de7604c9446e5a,ghcr.io/nvidia/aicr-validators/performance:v1.3.0@sha256:3e6377cffd2f640c7e201cadd1f18d6a87bcdcb38b1672c4626a89e0dacef98e'
     - version: 'v1.4.0'
       image: 'ghcr.io/nvidia/aicr:v1.4.0@sha256:7589bf9c78a02960baef8fe8d9560bd93d57ed8d58b1e751c7b34cda1848c0df'
       validator_images: 'ghcr.io/nvidia/aicr-validators/deployment:v1.4.0@sha256:a9038812834a13256ac1d331cf765fbb9d51fc87f5f783e6d849e050fb1e7266,ghcr.io/nvidia/aicr-validators/conformance:v1.4.0@sha256:c32cc5e12a29dd48b3868a687b522db26f5e50ca50c783f14e4118adfa83d727,ghcr.io/nvidia/aicr-validators/performance:v1.4.0@sha256:aba6995832184327ad8b102d41186001d25c39e647b43e730f548953e447d58c'

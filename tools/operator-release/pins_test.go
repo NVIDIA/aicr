@@ -34,7 +34,7 @@ func pinRef(repo, version, digit string) string {
 	return "ghcr.io/nvidia/" + repo + ":" + version + "@sha256:" + strings.Repeat(digit, 64)
 }
 
-// testPins pins release v1.3.0 and tests v1.0.0 and v1.3.0.
+// testPins pins release v1.4.0 and tests v1.3.0 and v1.4.0.
 func testPins() *pins {
 	validators := func(version, digit string) map[string]string {
 		return map[string]string{
@@ -47,12 +47,12 @@ func testPins() *pins {
 		return m["deployment"] + "," + m["conformance"] + "," + m["performance"]
 	}
 	p := &pins{}
-	p.Operator.AICRVersion = "v1.3.0"
-	p.Operator.AICRImage = pinRef("aicr", "v1.3.0", "b")
-	p.Operator.AICRValidatorImages = validators("v1.3.0", "b")
+	p.Operator.AICRVersion = "v1.4.0"
+	p.Operator.AICRImage = pinRef("aicr", "v1.4.0", "b")
+	p.Operator.AICRValidatorImages = validators("v1.4.0", "b")
 	p.Operator.AICRE2E = []e2eRelease{
-		{Version: "v1.0.0", Image: pinRef("aicr", "v1.0.0", "a"), ValidatorImages: joined(validators("v1.0.0", "a"))},
-		{Version: "v1.3.0", Image: pinRef("aicr", "v1.3.0", "b"), ValidatorImages: joined(validators("v1.3.0", "b"))},
+		{Version: "v1.3.0", Image: pinRef("aicr", "v1.3.0", "a"), ValidatorImages: joined(validators("v1.3.0", "a"))},
+		{Version: "v1.4.0", Image: pinRef("aicr", "v1.4.0", "b"), ValidatorImages: joined(validators("v1.4.0", "b"))},
 	}
 	return p
 }
@@ -90,13 +90,13 @@ func TestPinsCheck(t *testing.T) {
 		"no pinned version":   {func(p *pins) { p.Operator.AICRVersion = "" }, "operator.aicr_version is empty"},
 		"no pinned image":     {func(p *pins) { p.Operator.AICRImage = "" }, "operator.aicr_image is empty"},
 		"no pinned validator": {func(p *pins) { p.Operator.AICRValidatorImages = nil }, "operator.aicr_validator_images is empty"},
-		"image tagged with another release": {func(p *pins) { p.Operator.AICRImage = retag(p.Operator.AICRImage, "v1.3.0", "v1.2.0") },
+		"image tagged with another release": {func(p *pins) { p.Operator.AICRImage = retag(p.Operator.AICRImage, "v1.4.0", "v1.2.0") },
 			`operator.aicr_*: AICR image "ghcr.io/nvidia/aicr:v1.2.0`},
 		"validator tagged with another release": {func(p *pins) {
-			p.Operator.AICRValidatorImages["conformance"] = retag(p.Operator.AICRValidatorImages["conformance"], "v1.3.0", "v1.2.0")
+			p.Operator.AICRValidatorImages["conformance"] = retag(p.Operator.AICRValidatorImages["conformance"], "v1.4.0", "v1.2.0")
 		}, `operator.aicr_*: AICR image "ghcr.io/nvidia/aicr-validators/conformance:v1.2.0`},
 		"a validator pinned as the aicr image": {func(p *pins) { p.Operator.AICRImage = p.Operator.AICRValidatorImages["deployment"] },
-			"operator.aicr_*: " + pinRef("aicr-validators/deployment", "v1.3.0", "b") + " is not an aicr image"},
+			"operator.aicr_*: " + pinRef("aicr-validators/deployment", "v1.4.0", "b") + " is not an aicr image"},
 		"validator pinned under another name": {func(p *pins) {
 			v := p.Operator.AICRValidatorImages
 			v["deployment"], v["conformance"] = v["conformance"], v["deployment"]
@@ -110,30 +110,30 @@ func TestPinsCheck(t *testing.T) {
 			p.Operator.AICRValidatorImages["extra"] = redigest(p.Operator.AICRValidatorImages["deployment"])
 		}, "operator.aicr_* pins the deployment validator twice"},
 		"pinned version not vX.Y.Z": {func(p *pins) { p.Operator.AICRVersion = "1.3.0" }, `operator.aicr_*: version "1.3.0" is not vX.Y.Z`},
-		"a prerelease pinned":       {func(p *pins) { retagPinned(p, "v1.3.0", "v1.3.0-rc.1") }, "operator.aicr_*: v1.3.0-rc.1 is a prerelease"},
-		"a release the operator does not support": {func(p *pins) { retagPinned(p, "v1.3.0", "v2.0.0") },
+		"a prerelease pinned":       {func(p *pins) { retagPinned(p, "v1.4.0", "v1.4.0-rc.1") }, "operator.aicr_*: v1.4.0-rc.1 is a prerelease"},
+		"a release the operator does not support": {func(p *pins) { retagPinned(p, "v1.4.0", "v2.0.0") },
 			"AICR version v2.0.0 is outside"},
-		"pinned release not tested":         {func(p *pins) { p.Operator.AICRE2E = p.Operator.AICRE2E[:1] }, "operator.aicr_e2e lacks v1.3.0"},
+		"pinned release not tested":         {func(p *pins) { p.Operator.AICRE2E = p.Operator.AICRE2E[:1] }, "operator.aicr_e2e lacks v1.4.0"},
 		"tested release without a version":  {func(p *pins) { p.Operator.AICRE2E[0].Version = "" }, "operator.aicr_e2e[0].version is empty"},
 		"tested release without an image":   {func(p *pins) { p.Operator.AICRE2E[0].Image = "" }, "operator.aicr_e2e[0].image is empty"},
 		"tested release without validators": {func(p *pins) { p.Operator.AICRE2E[0].ValidatorImages = "" }, "operator.aicr_e2e[0].validator_images is empty"},
 		"tested image tagged with another release": {func(p *pins) {
-			p.Operator.AICRE2E[0].Image = retag(p.Operator.AICRE2E[0].Image, "v1.0.0", "v1.0.1")
-		}, `operator.aicr_e2e[0]: AICR image "ghcr.io/nvidia/aicr:v1.0.1`},
+			p.Operator.AICRE2E[0].Image = retag(p.Operator.AICRE2E[0].Image, "v1.3.0", "v1.3.1")
+		}, `operator.aicr_e2e[0]: AICR image "ghcr.io/nvidia/aicr:v1.3.1`},
 		"tested image differs": {func(p *pins) { p.Operator.AICRE2E[1].Image = redigest(p.Operator.AICRE2E[1].Image) },
-			"operator.aicr_e2e[1] pins other v1.3.0 images"},
+			"operator.aicr_e2e[1] pins other v1.4.0 images"},
 		"tested validator differs": {func(p *pins) { e := &p.Operator.AICRE2E[1]; e.ValidatorImages = redigest(e.ValidatorImages) },
-			"operator.aicr_e2e[1] pins other v1.3.0 images"},
+			"operator.aicr_e2e[1] pins other v1.4.0 images"},
 		"tested validator twice": {func(p *pins) {
-			p.Operator.AICRE2E[0].ValidatorImages += "," + redigest(pinRef("aicr-validators/deployment", "v1.0.0", "a"))
+			p.Operator.AICRE2E[0].ValidatorImages += "," + redigest(pinRef("aicr-validators/deployment", "v1.3.0", "a"))
 		}, "operator.aicr_e2e[0] pins the deployment validator twice"},
 		"a tested prerelease": {func(p *pins) {
 			e := &p.Operator.AICRE2E[0]
-			e.Version, e.Image = "v1.0.0-rc.1", retag(e.Image, "v1.0.0", "v1.0.0-rc.1")
-			e.ValidatorImages = strings.ReplaceAll(e.ValidatorImages, ":v1.0.0@", ":v1.0.0-rc.1@")
-		}, "operator.aicr_e2e[0]: v1.0.0-rc.1 is a prerelease"},
+			e.Version, e.Image = "v1.3.0-rc.1", retag(e.Image, "v1.3.0", "v1.3.0-rc.1")
+			e.ValidatorImages = strings.ReplaceAll(e.ValidatorImages, ":v1.3.0@", ":v1.3.0-rc.1@")
+		}, "operator.aicr_e2e[0]: v1.3.0-rc.1 is a prerelease"},
 		"a release tested twice": {func(p *pins) { p.Operator.AICRE2E = append(p.Operator.AICRE2E, p.Operator.AICRE2E[0]) },
-			"operator.aicr_e2e[2] repeats v1.0.0"},
+			"operator.aicr_e2e[2] repeats v1.3.0"},
 	}
 	for name, tt := range tests {
 		p := testPins()
@@ -208,7 +208,7 @@ func (f *fakeNetwork) verifier(t *testing.T) verifier {
 				return "", err
 			}
 			digit := "b"
-			if strings.HasSuffix(ref, ":v1.0.0") {
+			if strings.HasSuffix(ref, ":v1.3.0") {
 				digit = "a"
 			}
 			if ref == f.moved {
@@ -231,9 +231,9 @@ func TestPinsVerify(t *testing.T) {
 	}
 	want := make([]string, 0, 18)
 	want = append(want,
-		"gh release view v1.0.0 --repo NVIDIA/aicr --json isDraft --jq .isDraft",
-		"gh release view v1.3.0 --repo NVIDIA/aicr --json isDraft --jq .isDraft")
-	for version, digit := range map[string]string{"v1.0.0": "a", "v1.3.0": "b"} {
+		"gh release view v1.3.0 --repo NVIDIA/aicr --json isDraft --jq .isDraft",
+		"gh release view v1.4.0 --repo NVIDIA/aicr --json isDraft --jq .isDraft")
+	for version, digit := range map[string]string{"v1.3.0": "a", "v1.4.0": "b"} {
 		for _, repo := range []string{"aicr", "aicr-validators/deployment", "aicr-validators/conformance", "aicr-validators/performance"} {
 			want = append(want, "digest ghcr.io/nvidia/"+repo+":"+version,
 				"gh attestation verify oci://ghcr.io/nvidia/"+repo+"@sha256:"+strings.Repeat(digit, 64)+
@@ -253,11 +253,11 @@ func TestPinsVerify(t *testing.T) {
 		f    *fakeNetwork
 		want string
 	}{
-		"a draft release": {&fakeNetwork{draft: "v1.3.0"}, "AICR v1.3.0 is not a published release"},
-		"a tag at another digest": {&fakeNetwork{moved: "ghcr.io/nvidia/aicr-validators/performance:v1.0.0"},
-			"ghcr.io/nvidia/aicr-validators/performance:v1.0.0 is sha256:cccc"},
+		"a draft release": {&fakeNetwork{draft: "v1.4.0"}, "AICR v1.4.0 is not a published release"},
+		"a tag at another digest": {&fakeNetwork{moved: "ghcr.io/nvidia/aicr-validators/performance:v1.3.0"},
+			"ghcr.io/nvidia/aicr-validators/performance:v1.3.0 is sha256:cccc"},
 		"no attestation": {&fakeNetwork{unattested: "aicr-validators/conformance"},
-			"verify the provenance of ghcr.io/nvidia/aicr-validators/conformance:v1.0.0"},
+			"verify the provenance of ghcr.io/nvidia/aicr-validators/conformance:v1.3.0"},
 	} {
 		if err := testPins().verify(context.Background(), tt.f.verifier(t), &out); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: verify() = %v, want an error containing %q", name, err, tt.want)
@@ -310,14 +310,14 @@ func TestRunPins(t *testing.T) {
 	}
 	file := write("settings.yaml", marshal(testPins()))
 	var out bytes.Buffer
-	if err := run([]string{"pins", "-settings", file}, &out); err != nil || !strings.Contains(out.String(), "v1.3.0 pinned; v1.0.0, v1.3.0 tested") {
+	if err := run([]string{"pins", "-settings", file}, &out); err != nil || !strings.Contains(out.String(), "v1.4.0 pinned; v1.3.0, v1.4.0 tested") {
 		t.Errorf("run(pins) = %v, printed %q", err, out.String())
 	}
 	out.Reset()
 	if err := pinsCmd([]string{"-settings", file, "-attestations"}, &out, (&fakeNetwork{}).verifier(t)); err != nil || strings.Count(out.String(), "verified ") != 8 {
 		t.Errorf("pins -attestations = %v, printed %q", err, out.String())
 	}
-	if err := pinsCmd([]string{"-settings", file, "-attestations"}, &out, (&fakeNetwork{draft: "v1.0.0"}).verifier(t)); err == nil {
+	if err := pinsCmd([]string{"-settings", file, "-attestations"}, &out, (&fakeNetwork{draft: "v1.3.0"}).verifier(t)); err == nil {
 		t.Error("pins -attestations accepted a draft release")
 	}
 	bad := testPins()

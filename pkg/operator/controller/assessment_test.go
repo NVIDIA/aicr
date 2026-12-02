@@ -154,34 +154,6 @@ func TestAssessSteps(t *testing.T) {
 	}
 }
 
-// AICR v1.2.0's nfd record (0.19.0 to 0.20.1) names its deployer step
-// sync-nfd, not apply, so the operator cannot tell which steps follow the
-// apply: the upgrade needs approval, and every step waits to be acknowledged
-// after the apply.
-func TestAssessStepsV120NFDRecord(t *testing.T) {
-	t.Parallel()
-	nfd := func(chart string) *plan.Document {
-		return &plan.Document{Releases: []plan.Release{{ID: "nfd", Component: "nfd", TargetNamespace: "node-feature-discovery",
-			Chart:  plan.Chart{Repository: "oci://r/charts/node-feature-discovery", Digest: plan.DigestOf([]byte(chart))},
-			Values: plan.DigestedRef{Digest: plan.DigestOf([]byte("v1"))}}}}
-	}
-	for _, lane := range []string{"eks", "gke"} {
-		t.Run(lane, func(t *testing.T) {
-			t.Parallel()
-			report, err := aicrjob.ParseUpgradeReport(fixture(t, "..", "aicrjob", "testdata", "v1.2.0", "upgrade-check-v1.1.2-to-v1.2.0-"+lane+".json"), "argocd")
-			if err != nil {
-				t.Fatal(err)
-			}
-			steps := []v1alpha1.RolloutStep{{Release: "nfd", Operation: v1alpha1.OperationUpgrade}}
-			approval, err := assessSteps(steps, nfd("0.19.0"), nfd("0.20.1"), report)
-			want := []string{"widen-nrt-rbac", "sync-nfd", "narrow-nrt-rbac"}
-			if err != nil || !approval || steps[0].Assessment != v1alpha1.AssessmentManual || !slices.Equal(steps[0].PostApplySteps, want) {
-				t.Fatalf("assessSteps() = %v, %v; step %+v", approval, err, steps[0])
-			}
-		})
-	}
-}
-
 // AICR v1.3.0's kube-prometheus-stack record (84.4.0 to 84.5.0) names no
 // apply step, so every step waits to be acknowledged after the apply.
 // nvsentinel's record (1.28.0 to 1.31.0) ends with its apply step, so
@@ -787,7 +759,7 @@ func TestAssessmentIsRunAgainForAnotherAICRImage(t *testing.T) {
 		t.Fatalf("a refused assessment: Stalled %+v", c)
 	}
 
-	r.Config.AICRImage = "ghcr.io/nvidia/aicr:v1.0.1@sha256:" + strings.Repeat("b", 64)
+	r.Config.AICRImage = "ghcr.io/nvidia/aicr:v1.3.1@sha256:" + strings.Repeat("b", 64)
 	reconcileRollout(t, ctx, r)
 	again := slices.DeleteFunc(liveJobs(t, ctx, "assessment"), func(j batchv1.Job) bool { return j.Name == first[0].Name })
 	if len(again) != 1 || again[0].Spec.Template.Spec.Containers[0].Image != r.Config.AICRImage {

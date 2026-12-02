@@ -188,29 +188,29 @@ func TestInputsDigest(t *testing.T) {
 	t.Parallel()
 	rt := &v1alpha1.ClusterRuntime{Spec: *spec()}
 	rt.UID = uid
-	in := NewInputs(rt, "img@sha256:1", "v1.0.0", "dev", plan.EngineArgoCD, "argocd.v1", "oci://reg/x")
+	in := NewInputs(rt, "img@sha256:1", "v1.3.0", "dev", plan.EngineArgoCD, "argocd.v1", "oci://reg/x")
 	d1, err := in.Digest()
 	if err != nil || len(ShortDigest(d1)) != 16 {
 		t.Fatalf("Digest() = %s, %v", d1, err)
 	}
 	rt.Spec.Overrides[0].Value = apiextensionsv1.JSON{Raw: []byte(`true`)}
-	d2, _ := NewInputs(rt, "img@sha256:1", "v1.0.0", "dev", plan.EngineArgoCD, "argocd.v1", "oci://reg/x").Digest()
+	d2, _ := NewInputs(rt, "img@sha256:1", "v1.3.0", "dev", plan.EngineArgoCD, "argocd.v1", "oci://reg/x").Digest()
 	if d1 == d2 {
 		t.Fatal("an override change kept the inputDigest")
 	}
-	d3, _ := NewInputs(rt, "img@sha256:2", "v1.0.0", "dev", plan.EngineArgoCD, "argocd.v1", "oci://reg/x").Digest()
+	d3, _ := NewInputs(rt, "img@sha256:2", "v1.3.0", "dev", plan.EngineArgoCD, "argocd.v1", "oci://reg/x").Digest()
 	if d3 == d2 {
 		t.Fatal("an AICR image change kept the inputDigest")
 	}
 	// An unset configuration is absent from the inputs, so runtimes from
 	// before the field keep their inputDigest; setting one resolves again.
-	if data, _ := json.Marshal(NewInputs(rt, "img@sha256:2", "v1.0.0", "dev", plan.EngineArgoCD, "argocd.v1", "oci://reg/x")); strings.Contains(string(data), "configuration") {
+	if data, _ := json.Marshal(NewInputs(rt, "img@sha256:2", "v1.3.0", "dev", plan.EngineArgoCD, "argocd.v1", "oci://reg/x")); strings.Contains(string(data), "configuration") {
 		t.Fatalf("unset configuration encoded: %s", data)
 	}
 	rt.Spec.Configuration = &v1alpha1.RecipeConfiguration{GKE: &v1alpha1.GKEConfiguration{
 		TCPXOInterfaces: []v1alpha1.NetworkInterfaceMapping{{InterfaceName: "eth1", Network: "c-gpu-nic-0"}},
 	}}
-	if d4, _ := NewInputs(rt, "img@sha256:2", "v1.0.0", "dev", plan.EngineArgoCD, "argocd.v1", "oci://reg/x").Digest(); d4 == d3 {
+	if d4, _ := NewInputs(rt, "img@sha256:2", "v1.3.0", "dev", plan.EngineArgoCD, "argocd.v1", "oci://reg/x").Digest(); d4 == d3 {
 		t.Fatal("a configuration change kept the inputDigest")
 	}
 }
@@ -579,9 +579,9 @@ func buildInput(t *testing.T) *BuildInput {
 	recipe := plan.RecipeContent([]byte(`{}`))
 	return &BuildInput{
 		Bundle: readBundle(t, filepath.Join("testdata", "bundle-cert-manager")), BundleURI: "oci://registry.local:5000/aicr/cluster/bundles/cluster@sha256:x",
-		DeclaredVersion: "v1.0.0", RuntimeUID: uid, Engine: plan.EngineArgoCD, EnginePolicy: "argocd.v1",
+		DeclaredVersion: "v1.3.0", RuntimeUID: uid, Engine: plan.EngineArgoCD, EnginePolicy: "argocd.v1",
 		Charts: charts, Wrappers: wrappers, InputDigest: plan.DigestOf([]byte("in")),
-		Provenance: plan.Provenance{AICRVersion: "v1.0.0", OperatorVersion: "dev"},
+		Provenance: plan.Provenance{AICRVersion: "v1.3.0", OperatorVersion: "dev"},
 		Recipe:     &plan.Recipe{Name: "h100-eks-ubuntu-training-kubeflow", ConfigMapRef: recipe.Ref()},
 	}
 }
@@ -698,21 +698,22 @@ func TestBuildDigestIgnoresAICRPatchRelease(t *testing.T) {
 	}
 
 	patch := buildInput(t)
-	recipe := bytes.Replace(patch.Bundle.Files["recipe.yaml"], []byte("\n  version: 1.0.0\n"), []byte("\n  version: 1.0.1\n"), 1)
+	was := sha256.Sum256(patch.Bundle.Files["recipe.yaml"])
+	recipe := bytes.Replace(patch.Bundle.Files["recipe.yaml"], []byte("\n  version: 1.3.0\n"), []byte("\n  version: 1.3.1\n"), 1)
 	sum := sha256.Sum256(recipe)
-	info := strings.ReplaceAll(string(patch.Bundle.Files[aicrjob.BundleInfoFile]), "version: 1.0.0", "version: 1.0.1")
-	info = strings.Replace(info, "sha256:9f3f0ba334e85d5ae3afa2b9b3c19c920428b5ffb7b82aeffd02d8823e30d345", "sha256:"+hex.EncodeToString(sum[:]), 1)
+	info := strings.ReplaceAll(string(patch.Bundle.Files[aicrjob.BundleInfoFile]), "version: 1.3.0", "version: 1.3.1")
+	info = strings.Replace(info, "sha256:"+hex.EncodeToString(was[:]), "sha256:"+hex.EncodeToString(sum[:]), 1)
 	patch.Bundle.Files["recipe.yaml"], patch.Bundle.Files[aicrjob.BundleInfoFile] = recipe, []byte(info)
-	patch.DeclaredVersion = "v1.0.1"
+	patch.DeclaredVersion = "v1.3.1"
 	patch.BundleURI = "oci://registry.local:5000/aicr/cluster/bundles/cluster@sha256:y"
 	patch.InputDigest = plan.DigestOf([]byte("patch"))
-	patch.Provenance.AICRVersion, patch.Provenance.AICRImage = "v1.0.1", "ghcr.io/nvidia/aicr@sha256:patch"
+	patch.Provenance.AICRVersion, patch.Provenance.AICRImage = "v1.3.1", "ghcr.io/nvidia/aicr@sha256:patch"
 
 	again, err := Build(context.Background(), &fakeDelivery{archive: delivery.archive}, patch)
 	if err != nil {
-		t.Fatalf("Build(v1.0.1) = %v", err)
+		t.Fatalf("Build(v1.3.1) = %v", err)
 	}
-	if again.Plan.DesiredStateDigest != built.Plan.DesiredStateDigest || again.Plan.Provenance.AICRVersion != "v1.0.1" {
+	if again.Plan.DesiredStateDigest != built.Plan.DesiredStateDigest || again.Plan.Provenance.AICRVersion != "v1.3.1" {
 		t.Fatalf("patch release digest = %s (provenance %s), want %s", again.Plan.DesiredStateDigest,
 			again.Plan.Provenance.AICRVersion, built.Plan.DesiredStateDigest)
 	}
@@ -761,17 +762,17 @@ func TestBuildFailsClosed(t *testing.T) {
 // of a dependency, injected releases depend on their primary.
 func TestDependencies(t *testing.T) {
 	t.Parallel()
-	dir := filepath.Join("..", "aicrjob", "testdata", "v1.0.0", "bundle-h100-eks-ubuntu-training-kubeflow")
+	dir := filepath.Join("..", "aicrjob", "testdata", "v1.3.0", "bundle-h100-eks-ubuntu-training-kubeflow")
 	raw, err := os.ReadFile(filepath.Join(dir, aicrjob.BundleInfoFile))
 	if err != nil {
 		t.Fatal(err)
 	}
-	info, err := aicrjob.ParseBundleInfo(raw, "v1.0.0")
+	info, err := aicrjob.ParseBundleInfo(raw, "v1.3.0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	recipeRaw, _ := os.ReadFile(filepath.Join(dir, "recipe.yaml"))
-	recipe, err := info.ParseBundleRecipe(recipeRaw, "v1.0.0")
+	recipe, err := info.ParseBundleRecipe(recipeRaw, "v1.3.0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -813,13 +814,13 @@ func TestDependencies(t *testing.T) {
 func TestBuildLaneBundle(t *testing.T) {
 	t.Parallel()
 	in := buildInput(t)
-	in.Bundle = readBundle(t, filepath.Join("..", "aicrjob", "testdata", "v1.0.0", "bundle-h100-eks-ubuntu-training-kubeflow"))
+	in.Bundle = readBundle(t, filepath.Join("..", "aicrjob", "testdata", "v1.3.0", "bundle-h100-eks-ubuntu-training-kubeflow"))
 	delivery := &fakeDelivery{archive: registrytest.TarGz(t, map[string]string{"c/Chart.yaml": "name: c"})}
 	built, err := Build(context.Background(), delivery, in)
 	if err != nil {
 		t.Fatalf("Build() = %v", err)
 	}
-	if len(built.Plan.Releases) != 17 || len(delivery.got) != 9 || len(delivery.oci) != 5 || len(delivery.wrapped) != 3 {
+	if len(built.Plan.Releases) != 18 || len(delivery.got) != 10 || len(delivery.oci) != 5 || len(delivery.wrapped) != 3 {
 		t.Fatalf("releases=%d http=%d oci=%d wrappers=%d", len(built.Plan.Releases), len(delivery.got), len(delivery.oci), len(delivery.wrapped))
 	}
 	byID := map[string]plan.Release{}
@@ -834,7 +835,7 @@ func TestBuildLaneBundle(t *testing.T) {
 	}
 	readiness := byID["gpu-operator-readiness"]
 	if readiness.Chart.Source != plan.ChartWrapper || readiness.Chart.Upstream != nil || readiness.ReadinessFor != "gpu-operator" ||
-		readiness.Chart.Repository != "oci://registry.local:5000/aicr/cluster/wrappers/gpu-operator-readiness" || readiness.Chart.Version != "1.0.0" {
+		readiness.Chart.Repository != "oci://registry.local:5000/aicr/cluster/wrappers/gpu-operator-readiness" || readiness.Chart.Version != "1.3.0" {
 
 		t.Errorf("readiness chart = %+v", readiness)
 	}
@@ -855,8 +856,7 @@ func TestBuildLaneBundle(t *testing.T) {
 // the plan's recipe for upgrade-check and reproduce.
 func TestBuildRecordsTheBundleRecipeForValidation(t *testing.T) {
 	t.Parallel()
-	// v1.3.0 adds nktp to the lane bundle.
-	for version, components := range map[string]int{"v1.0.0": 15, "v1.1.2": 15, "v1.2.0": 15, "v1.3.0": 16, "v1.4.0": 16} {
+	for version, components := range map[string]int{"v1.3.0": 16, "v1.4.0": 16} {
 		t.Run(version, func(t *testing.T) {
 			t.Parallel()
 			in := buildInput(t)
