@@ -460,8 +460,9 @@ selection without waiting for step 3: the v1.3.0 plan differs from the active
 plan, so the two digests never match, and the pin keeps the v1.3.0 plan from
 becoming the target. Its rollout needs approval like any other. On v1.0.x,
 which cannot move to v1.3.0 directly, roll the operator back with
-`helm rollback` in place of step 2; the earlier operator renders the active
-plan again, so step 3 holds. Then follow the order below.
+`helm rollback`, then do step 2 with the earlier operator, which accepts that
+release; the restored revision can carry another release's values. Once step 3
+is done, follow the order below.
 
 On later operator upgrades, keep setting all three values to that release's
 rather than removing them; a release before v1.3.0 is refused, so such a
