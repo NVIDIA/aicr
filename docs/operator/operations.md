@@ -448,10 +448,20 @@ neither migration, so keep such a runtime on its current AICR:
    (`status.activePlanDigest`), so the blocked candidate cannot become a
    rollout target while the runtime resolves again.
 2. Set `aicr.version`, `aicr.image` and `aicr.validatorImages` back to that
-   release's. The operator refuses a release before v1.3.0; a runtime on one
-   follows the order below instead.
+   release's. The operator refuses a release before v1.3.0; for a runtime on
+   one, see below.
 3. Once `status.candidatePlanDigest` equals `status.activePlanDigest`, return
    to automatic selection.
+
+A runtime on a release before v1.3.0 cannot go back to it. On v1.1.x or
+v1.2.x, set the three values to v1.3.0's instead, with that move's
+prerequisites below in the same chart upgrade, then return to automatic
+selection without waiting for step 3: the v1.3.0 plan differs from the active
+plan, so the two digests never match, and the pin keeps the v1.3.0 plan from
+becoming the target. Its rollout needs approval like any other. On v1.0.x,
+which cannot move to v1.3.0 directly, roll the operator back with
+`helm rollback` in place of step 2; the earlier operator renders the active
+plan again, so step 3 holds. Then follow the order below.
 
 On later operator upgrades, keep setting all three values to that release's
 rather than removing them; a release before v1.3.0 is refused, so such a

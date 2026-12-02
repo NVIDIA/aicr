@@ -17,7 +17,7 @@ package main
 import (
 	"bytes"
 	"context"
-	"errors"
+	stderrors "errors"
 	"flag"
 	"fmt"
 	"io"
@@ -36,6 +36,7 @@ import (
 	"go.yaml.in/yaml/v4"
 	"golang.org/x/mod/semver"
 
+	"aicr.run/pkg/errors"
 	"aicr.run/pkg/operator/aicrjob"
 )
 
@@ -96,11 +97,11 @@ func (p *pins) check() error {
 	o := &p.Operator
 	switch {
 	case o.AICRVersion == "":
-		return errors.New("operator.aicr_version is empty")
+		return stderrors.New("operator.aicr_version is empty")
 	case o.AICRImage == "":
-		return errors.New("operator.aicr_image is empty")
+		return stderrors.New("operator.aicr_image is empty")
 	case len(o.AICRValidatorImages) == 0:
-		return errors.New("operator.aicr_validator_images is empty")
+		return stderrors.New("operator.aicr_validator_images is empty")
 	}
 	for _, key := range slices.Sorted(maps.Keys(o.AICRValidatorImages)) {
 		if ref := o.AICRValidatorImages[key]; !pinnedRef.MatchString(ref) {
@@ -155,7 +156,7 @@ func checkWindow(pinned string, tested []string) error {
 		oldest = max(oldest, minor(aicrjob.MinAICRVersion))
 	}
 	want := make([]string, 0, e2eMinors)
-	for m := oldest; m <= newest; m++ {
+	for m := oldest; m <= newest && len(want) < e2eMinors; m++ {
 		want = append(want, fmt.Sprintf("%s.%d", major, m))
 	}
 	got := make([]string, 0, len(tested))
@@ -164,8 +165,8 @@ func checkWindow(pinned string, tested []string) error {
 	}
 	slices.SortFunc(got, semver.Compare)
 	if !slices.Equal(got, want) {
-		return fmt.Errorf("operator.aicr_e2e tests %s; it must test one release of each of %s: the newest %d minors ending at operator.aicr_version, none below %s",
-			strings.Join(tested, ", "), strings.Join(want, ", "), e2eMinors, aicrjob.MinAICRVersion)
+		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("operator.aicr_e2e tests %s; it must test one release of each of %s: the newest %d minors ending at operator.aicr_version, none below %s",
+			strings.Join(tested, ", "), strings.Join(want, ", "), e2eMinors, aicrjob.MinAICRVersion))
 	}
 	return nil
 }

@@ -166,6 +166,8 @@ func TestPinsCheck(t *testing.T) {
 			"it must test one release of each of v1.3, v1.4:"},
 		"two releases of one minor": {func(p *pins) { p.Operator.AICRE2E = append(p.Operator.AICRE2E, testRelease("v1.3.1", "d")) },
 			"operator.aicr_e2e tests v1.3.0, v1.3.1, v1.4.0;"},
+		"a minor beyond int": {func(p *pins) { retagPinned(p, "v1.4.0", "v1.9223372036854775807.0") },
+			"it must test one release of each of v1.9223372036854775805, v1.9223372036854775806, v1.9223372036854775807:"},
 	}
 	for name, tt := range tests {
 		p := testPins()
