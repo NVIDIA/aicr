@@ -630,8 +630,9 @@ start, and use those bytes throughout:
 - **Edits during startup can.** Files are read one at a time, so an edit made
   while the directory is being read can leave some files old and others new.
   Do not change the directory while a command starts.
-- **Two changes are detected.** Startup fails if `registry.yaml` disappears or
-  `artifacts/inventory.yaml` appears after the catalog was opened.
+- **Two changes are detected.** When no artifact inventory was active at
+  startup, the capture fails if it is missing `registry.yaml` or includes
+  `artifacts/inventory.yaml`.
 - **Size limit.** The `--data` directory may hold at most 20,000 files and
   128 MiB. The embedded catalog is counted separately.
 
