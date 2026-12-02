@@ -416,14 +416,14 @@ The CKS family declares `gpuStack=coreweave` as its default and only value.
 CoreWeave supplies the GPU stack and the external `nvidia.com/gpu` advertiser;
 AICR disables its duplicate GPU controllers. Snapshot-based generation requires
 `GPU.hardware.driver-loaded` and `K8s.policy.devicePlugin.enabled` to be `true`.
+These prerequisites do not establish comprehensive provider-stack health; see
+[CoreWeave H100 Setup](../integrator/cks-h100-setup.md) and
+[CoreWeave RTX PRO 6000 Setup](../integrator/cks-rtx-pro-6000-setup.md).
 The Mistral family declares `gpuStack` with values `mistral-managed` (default;
 Mistral's GPU Operator, so the recipe installs none and records an external
 advertiser) and `operator-managed` (the recipe installs the GPU Operator). The
 snapshot's `K8s.policy.installedBy` reading tells the two installers apart —
 see [Mistral GB300 Setup](../integrator/mistral-gb300-setup.md).
-These prerequisites do not establish comprehensive provider-stack health; see
-[CoreWeave H100 Setup](../integrator/cks-h100-setup.md) and
-[CoreWeave RTX PRO 6000 Setup](../integrator/cks-rtx-pro-6000-setup.md).
 Profiles can also be exercised through a versioned external overlay.
 
 Selection and verification are independent: `--profile` (or the default)

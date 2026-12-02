@@ -1023,8 +1023,8 @@ lock on owned paths is enforced per surface:
   `optional` for a component, an optional reference must assign at least
   one override, and GPU allocation-policy components (`gpu-operator`,
   `nvidia-dra-driver-gpu` and their OCP variants) cannot be optional.
-  The GKE-COS and OKE `gpuStack` profiles reference `nvsentinel` this
-  way.
+  The GKE-COS, OKE and Mistral `gpuStack` profiles reference `nvsentinel`
+  this way.
 
 **Snapshot-driven override — `gpu-operator.driver.enabled`.** When a recipe is
 resolved from a snapshot (via `aicr recipe --snapshot` or
