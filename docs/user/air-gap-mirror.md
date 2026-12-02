@@ -393,11 +393,13 @@ conformance checks (override it with `AICR_DRIVER_RUNTIME_IMAGE` and
 override variable, so mirror them at the digests the closure for your
 combination records: `recipes/components/nvcre/workload-images.yaml` for
 `eks` x `h100`, and `recipes/components/nvcre/workload-images-gb300.yaml` for
-`eks` x `gb300` (`gb300-eks-ubuntu-training-kubeflow`); see the CRE section
+`eks` x `gb300` (`gb300-eks-ubuntu-training-kubeflow`), and
+`recipes/components/nvcre/workload-images-azure.yaml` for `aks` x `h100`; see the CRE section
 of [Validation](validation.md). The `gke` x `h100` entry pins no digest, so
 mirror `nvcr.io/nvidia/pytorch:25.06-py3` (TCPXO plugin v1.0.15 and v1.0.16) or
 `nvcr.io/nvidia/pytorch:26.01-py3` (v1.0.17) by tag, whichever your cluster's
-plugin selects, together with the `tcpxo-daemon` image CRE pairs with that
+plugin selects, plus `nvcr.io/nvidia/pytorch:25.08-py3` by tag for
+`cre-training-goodput`, together with the `tcpxo-daemon` image CRE pairs with that
 plugin release:
 `us-docker.pkg.dev/gce-ai-infra/gpudirect-tcpxo/tcpgpudmarxd-dev` at `v1.0.21`
 (plugin v1.0.15), `v1.0.22` (v1.0.16) or `v1.0.23` (v1.0.17), pulled with
