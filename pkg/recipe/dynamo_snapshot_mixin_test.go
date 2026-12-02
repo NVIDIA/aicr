@@ -16,6 +16,7 @@ package recipe
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -25,6 +26,10 @@ import (
 // way Dynamo's own chart does: Snapshot installs as its own component, ahead of
 // dynamo-platform, and the Dynamo operator's checkpoint feature is switched on.
 const dynamoSnapshotMixin = "dynamo-snapshot"
+
+// snapshotAgentRuntimeClass is the chart default for daemonset.runtimeClassName
+// and the GPU Operator's default operator.runtimeClass.
+const snapshotAgentRuntimeClass = "nvidia"
 
 // dynamoSnapshotStore loads the real embedded catalog, so these tests exercise
 // the shipped mixin rather than a fixture. The store is cached and shared:
@@ -66,6 +71,41 @@ func checkpointEnabled(ref ComponentRef) (enabled, present bool) {
 	value, present := checkpoint["enabled"]
 	enabled, _ = value.(bool)
 	return enabled, present
+}
+
+// snapshotUnsupportedDynamoLeaves are the Dynamo leaves whose GPU stack, as
+// resolved by default, cannot admit the Snapshot agent. The catalog's
+// "Enabling Snapshot with Dynamo" section lists the same leaves.
+var snapshotUnsupportedDynamoLeaves = map[string]string{
+	"b300-mk8s-ubuntu-inference-dynamo":  "GPU Operator in NRI mode",
+	"gb200-oke-ubuntu-inference-dynamo":  "oci-managed GPU stack runs runc on CRI-O",
+	"h100-aks-ubuntu-inference-dynamo":   "azure-managed GPU stack names its RuntimeClass nvidia-container-runtime",
+	"vr200-rke2-ubuntu-inference-dynamo": "GPU Operator in NRI mode",
+}
+
+// snapshotRuntimeMismatch says why a leaf's GPU stack cannot run the Snapshot
+// agent, or returns "" when it can. The agent asks for the chart's
+// daemonset.runtimeClassName (nvidia unless set), which must be the RuntimeClass
+// the GPU Operator creates; NRI mode creates none.
+func snapshotRuntimeMismatch(gpuOperator, snapshot map[string]any) string {
+	if gpuOperator == nil {
+		return "no gpu-operator, so nothing creates the agent's RuntimeClass"
+	}
+	if nri, _ := lookupPath(gpuOperator, "cdi.nriPluginEnabled").(bool); nri {
+		return "the GPU Operator runs in NRI mode, which creates no RuntimeClass"
+	}
+	operatorClass, _ := lookupPath(gpuOperator, "operator.runtimeClass").(string)
+	if operatorClass == "" {
+		operatorClass = snapshotAgentRuntimeClass
+	}
+	agentClass, ok := lookupPath(snapshot, "daemonset.runtimeClassName").(string)
+	if !ok {
+		agentClass = snapshotAgentRuntimeClass
+	}
+	if agentClass != operatorClass {
+		return fmt.Sprintf("the agent asks for RuntimeClass %q, but the GPU Operator creates %q", agentClass, operatorClass)
+	}
+	return ""
 }
 
 // TestDynamoSnapshotMixin_ComposesCleanly proves the shipped mixin merges onto
@@ -174,6 +214,26 @@ func TestDynamoSnapshotMixin_ComposesOntoEveryDynamoLeaf(t *testing.T) {
 			}
 			if gpuAt := slices.Index(order, "gpu-operator"); gpuAt >= 0 && gpuAt > snapshotAt {
 				t.Errorf("%s: gpu-operator is deployed after snapshot (%v)", name, order)
+			}
+
+			var gpuValues map[string]any
+			if result.GetComponentRef("gpu-operator") != nil {
+				gpuValues, err = result.GetValuesForComponentWithContext(ctx, "gpu-operator")
+				if err != nil {
+					t.Fatalf("%s: gpu-operator values: %v", name, err)
+				}
+			}
+			snapshotValues, err := result.GetValuesForComponentWithContext(ctx, snapshotComponent)
+			if err != nil {
+				t.Fatalf("%s: snapshot values: %v", name, err)
+			}
+			problem := snapshotRuntimeMismatch(gpuValues, snapshotValues)
+			reason, unsupported := snapshotUnsupportedDynamoLeaves[name]
+			switch {
+			case problem != "" && !unsupported:
+				t.Errorf("%s: %s; make the agent run there or list the leaf in snapshotUnsupportedDynamoLeaves and the catalog", name, problem)
+			case problem == "" && unsupported:
+				t.Errorf("%s is listed as unsupported (%s), but its GPU stack admits the agent", name, reason)
 			}
 		})
 	}

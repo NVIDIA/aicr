@@ -1709,7 +1709,7 @@ spec:
     - dynamo-snapshot
 ```
 
-Use it only on a recipe that already includes `dynamo-platform`. The overlay must be in the resolved catalog (see [Audit Logging and Tracing](#audit-logging-and-tracing)): place it at `<dir>/overlays/` with a `registry.yaml` that declares `components: []`, and load it with `--data <dir>`. Passing the overlay file to `aicr bundle -r` or `aicr validate -r` never reads `spec.mixins`.
+Use it only on a recipe that already includes `dynamo-platform`. The overlay must be in the resolved catalog (see [Audit Logging and Tracing](#audit-logging-and-tracing)): place it at `<dir>/overlays/`, add `<dir>/registry.yaml` with the [minimal stub](../integrator/data-extension.md#registryyaml-is-required) (`apiVersion: aicr.run/v1beta1`, `kind: ComponentRegistry`, `components: []`), and load it with `--data <dir>`. Passing the overlay file to `aicr bundle -r` or `aicr validate -r` never reads `spec.mixins`.
 
 ```shell
 aicr recipe --service eks --accelerator h100 --os ubuntu --intent inference --platform dynamo \
@@ -1718,7 +1718,7 @@ aicr recipe --service eks --accelerator h100 --os ubuntu --intent inference --pl
 
 The mixin adds `snapshot` after `gpu-operator` and ahead of `dynamo-platform`, and sets `dynamo-operator.checkpoint.enabled: true`. The version is the registry default, which is the one the pinned `dynamo-platform` declares (`0.2.0` for Dynamo 1.6.2). Snapshot 0.3.0 breaks Dynamo 1.6.2's restore, so bump the two together.
 
-**Storage.** The chart creates a ReadWriteMany claim for checkpoints, and AICR ships no shared storage. On a block-only default class, such as stock EKS, that claim cannot bind, so pass a class or an existing claim in the `snapshot` namespace:
+**Storage.** The chart creates a ReadWriteMany claim for checkpoints, sized by `storage.pvc.size` (default `1Ti`), and AICR ships no shared storage. On a block-only default class, such as stock EKS, that claim cannot bind, so pass a class or an existing claim in the `snapshot` namespace. An existing claim must itself be ReadWriteMany, because a restore can land on another node:
 
 ```shell
 aicr bundle -r recipe.yaml --shared-storage-class my-rwx-class -o ./bundles
@@ -1728,6 +1728,10 @@ aicr bundle -r recipe.yaml \
   --set snapshot:storage.pvc.name=my-checkpoint-claim \
   -o ./bundles
 ```
+
+The chart's claim carries `helm.sh/resource-policy: keep`, so uninstalling Snapshot leaves the claim and its checkpoints behind. Delete it by hand.
+
+**GPU stacks.** The agent runs under the RuntimeClass the GPU Operator creates as `nvidia`. These Dynamo leaves do not provide it by default and are not supported: `h100-aks-ubuntu-inference-dynamo` (the azure-managed GPU stack names it `nvidia-container-runtime`), `gb200-oke-ubuntu-inference-dynamo` (the oci-managed stack runs `runc` on CRI-O), and `vr200-rke2-ubuntu-inference-dynamo` and `b300-mk8s-ubuntu-inference-dynamo` (the GPU Operator runs in NRI mode, which creates no RuntimeClass).
 
 **Sizing.** The agent's defaults suit large GPU nodes, and the PageBroker reserves a transfer ring of host memory (4 GiB per visible GPU by default) that a lower `pageBroker.resources` does not shrink. Size it with `pageBroker.transferBufferCount` and `pageBroker.transferChunkBytes`, and override `pageBroker.resources`, `daemonset.resources` and `pageBroker.staging.sizeLimit` to match.
 

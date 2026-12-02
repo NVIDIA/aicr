@@ -3771,7 +3771,7 @@ h100-eks-ubuntu-inference-dynamo+dynamo-snapshot:
   021-snapshot/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   021-snapshot/install.sh: 4ee7e2811ad050dcbc873881f11ef19fac843fbcadb7f5a956cab7cd78eaccdf
   021-snapshot/upstream.env: 3c604ec3bfde40a3290b34b267fad6f3e6ef00d34f98abf908e0bf2e896e925e
-  021-snapshot/values.yaml: cbc9653663a269149da84eb6044b11e6e6d09cb63f0d47e5acfdad97df9ee97e
+  021-snapshot/values.yaml: b83609b4d3e4101e600ffbac94e9e6a021c03f05a673886d9bf83a5b7f762dbf
   022-dynamo-platform/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   022-dynamo-platform/install.sh: 406031b93913d35623fa03f917e48e0f84e1bf191bff50bb81f69fe0d1a0fdc6
   022-dynamo-platform/upstream.env: 5def06082a3b9d09b8e5038d44449acd93c805122d38ffdd84b5000b15d761e4
@@ -3779,7 +3779,7 @@ h100-eks-ubuntu-inference-dynamo+dynamo-snapshot:
   README.md: b715482eed25d0b5a357b35428d3febf9f18f7016656d1c9a8e514b5e20c3291
   UPGRADING.md: 3bb2b14c40b5076f08b8e4026a50d1ad37fbe6e5153125458ee3d6418cfb9f9a
   bundle-info.yaml: 389fe505c44cabae1c4b6c35c25d43de644e1a569b783a7fab784e941533271c
-  checksums.txt: f8a8a26760b1cb2b86b3ae32fae4dad2c9fabe7db537b42b77515c62c3b63bc7
+  checksums.txt: 9135822d1e3f49c4f10f97ea02a5266b90f59269e4e81ac987124b99495bfbb7
   data/overlays/stock-render-opt-in.yaml: 0f887f9a0fb121b8c76921417cab1c6a2b1ba08b365106f44ad081dd97e66815
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
   deploy.sh: d6e626f106c94241382e634998bc9745748f712329b03b52af16361770ccc3f4
