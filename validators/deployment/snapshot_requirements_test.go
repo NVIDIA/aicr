@@ -17,8 +17,12 @@ package main
 import (
 	"context"
 	stderrors "errors"
+	"net"
+	"net/url"
+	"os"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1252,6 +1256,11 @@ func TestCheckSnapshotRequirements_ForbiddenReadsAreUnauthorized(t *testing.T) {
 		{name: "operator deployment forbidden", resource: "deployments", namespace: "snapshot", err: forbidden("deployments"), want: errors.ErrCodeUnauthorized, detail: operatorUnknown},
 		{name: "operator deployment read times out", resource: "deployments", namespace: "snapshot", err: apierrors.NewTimeoutError("slow", 1), want: errors.ErrCodeTimeout, detail: operatorUnknown},
 		{name: "claim read unavailable", resource: "persistentvolumeclaims", err: apierrors.NewServiceUnavailable("try again later"), want: errors.ErrCodeUnavailable},
+		// A connection to the API server that is refused, reset or lost is
+		// SERVICE_UNAVAILABLE as a 503 is, not INTERNAL.
+		{name: "claim read connection refused", resource: "persistentvolumeclaims", err: connectionError("dial", "connect", syscall.ECONNREFUSED), want: errors.ErrCodeUnavailable},
+		{name: "claim read connection reset", resource: "persistentvolumeclaims", err: connectionError("read", "read", syscall.ECONNRESET), want: errors.ErrCodeUnavailable},
+		{name: "claim read HTTP/2 connection lost", resource: "persistentvolumeclaims", err: &url.Error{Op: "Get", URL: "https://10.0.0.1/api", Err: stderrors.New("http2: client connection lost")}, want: errors.ErrCodeUnavailable},
 		// Only the GPU Operator's namespace fails; its later namespaces answer
 		// NotFound, which must not replace the denied or timed-out read.
 		{name: "GPU Operator deployment forbidden", resource: "deployments", namespace: "gpu-operator", err: forbidden("deployments"), want: errors.ErrCodeUnauthorized, detail: gpuOperatorUnknown},
@@ -1291,6 +1300,13 @@ func TestCheckSnapshotRequirements_ForbiddenReadsAreUnauthorized(t *testing.T) {
 			}
 		})
 	}
+}
+
+// connectionError is the error client-go returns when the connection to the
+// API server fails in op: a dial refused, or a read reset.
+func connectionError(op, syscallName string, errno syscall.Errno) error {
+	return &url.Error{Op: "Get", URL: "https://10.0.0.1/api",
+		Err: &net.OpError{Op: op, Net: "tcp", Err: os.NewSyscallError(syscallName, errno)}}
 }
 
 // TestCheckSnapshotRequirements_AdmissionDryRunErrors: only a Pod Security
@@ -1672,6 +1688,30 @@ func failedCreateEvent(name, uid, message string, at time.Time) *corev1.Event {
 	}
 }
 
+// eventTimeOnly is e as an events.k8s.io recorder writes it: its time in
+// EventTime, with no LastTimestamp.
+func eventTimeOnly(e *corev1.Event) *corev1.Event {
+	e.EventTime = metav1.NewMicroTime(e.LastTimestamp.Time)
+	e.LastTimestamp = metav1.Time{}
+	return e
+}
+
+// firstTimestampOnly is e with its time in FirstTimestamp alone.
+func firstTimestampOnly(e *corev1.Event) *corev1.Event {
+	e.FirstTimestamp = e.LastTimestamp
+	e.LastTimestamp = metav1.Time{}
+	return e
+}
+
+// otherEvent is e recorded on another object or for another reason; uid ""
+// leaves the object's UID unset, so only its kind, name or reason tells it
+// apart from the agent's refusals.
+func otherEvent(e *corev1.Event, kind, name, reason, uid string) *corev1.Event {
+	e.InvolvedObject.Kind, e.InvolvedObject.Name, e.InvolvedObject.UID = kind, name, types.UID(uid)
+	e.Reason = reason
+	return e
+}
+
 // TestCheckSnapshotRequirements_PrivilegedNamespaceRestsOnTheAgentsPods: the
 // DaemonSet controller, not the validator, creates the agent's pods, and
 // admission can weigh who creates a pod. So once the agent targets a node, the
@@ -1726,7 +1766,22 @@ func TestCheckSnapshotRequirements_PrivilegedNamespaceRestsOnTheAgentsPods(t *te
 			notWant: []string{labelAdvice},
 		},
 		{
-			name:   "the newest refusal is reported",
+			name:    "a baseline namespace fails before the agent's pods are consulted",
+			labels:  map[string]string{snapshotPodSecurityLabel: "baseline"},
+			objects: []runtime.Object{snapshotAgentSet(1, 1)},
+			want:    []string{`enforces the "baseline" Pod Security level`},
+		},
+		{
+			name:    "a Pod Security refusal in a privileged namespace gets no label advice",
+			labels:  privileged,
+			objects: []runtime.Object{snapshotAgentSet(1, 0), failedCreateEvent("e1", "agent-uid", podSecurity, earlier)},
+			want:    []string{"the API server refused its pods: " + podSecurity},
+			notWant: []string{labelAdvice},
+		},
+		// The fake lists events by name, so the newest refusal is listed last
+		// in one row and first in the next: neither list order passes both.
+		{
+			name:   "the newest refusal is reported when it is listed last",
 			labels: map[string]string{},
 			objects: []runtime.Object{snapshotAgentSet(1, 0),
 				failedCreateEvent("e1", "agent-uid", podSecurity, earlier), failedCreateEvent("e2", "agent-uid", webhook, later)},
@@ -1734,11 +1789,65 @@ func TestCheckSnapshotRequirements_PrivilegedNamespaceRestsOnTheAgentsPods(t *te
 			notWant: []string{podSecurity, labelAdvice},
 		},
 		{
+			name:   "the newest refusal is reported when it is listed first",
+			labels: map[string]string{},
+			objects: []runtime.Object{snapshotAgentSet(1, 0),
+				failedCreateEvent("e1", "agent-uid", webhook, later), failedCreateEvent("e2", "agent-uid", podSecurity, earlier)},
+			want:    []string{webhook},
+			notWant: []string{podSecurity, labelAdvice},
+		},
+		{
+			name:   "an event with only EventTime set is dated by it",
+			labels: map[string]string{},
+			objects: []runtime.Object{snapshotAgentSet(1, 0),
+				eventTimeOnly(failedCreateEvent("e1", "agent-uid", webhook, later)), failedCreateEvent("e2", "agent-uid", podSecurity, earlier)},
+			want:    []string{webhook},
+			notWant: []string{podSecurity},
+		},
+		{
+			name:   "an event with only FirstTimestamp set is dated by it",
+			labels: map[string]string{},
+			objects: []runtime.Object{snapshotAgentSet(1, 0),
+				firstTimestampOnly(failedCreateEvent("e1", "agent-uid", webhook, later)), failedCreateEvent("e2", "agent-uid", podSecurity, earlier)},
+			want:    []string{webhook},
+			notWant: []string{podSecurity},
+		},
+		{
+			// Each newer event passes all but one of the filters: the agent's
+			// own SuccessfulCreate, and FailedCreate events with no UID on a
+			// ReplicaSet of the agent's name and on another DaemonSet.
+			name:   "only a FailedCreate on the agent DaemonSet is reported",
+			labels: map[string]string{},
+			objects: []runtime.Object{snapshotAgentSet(1, 0),
+				failedCreateEvent("e1", "agent-uid", podSecurity, earlier),
+				otherEvent(failedCreateEvent("e2", "agent-uid", "Created pod: snapshot-agent-x7k2p", later), "DaemonSet", "snapshot-agent", "SuccessfulCreate", "agent-uid"),
+				otherEvent(failedCreateEvent("e3", "", "replicaset refused", later), "ReplicaSet", "snapshot-agent", "FailedCreate", ""),
+				otherEvent(failedCreateEvent("e4", "", "other daemonset refused", later), "DaemonSet", "other-agent", "FailedCreate", "")},
+			want:    []string{"the API server refused its pods: " + podSecurity, labelAdvice},
+			notWant: []string{"Created pod", "replicaset refused", "other daemonset refused"},
+		},
+		{
 			name:    "a refusal of an earlier DaemonSet of the same name is not this one's",
 			labels:  map[string]string{},
 			objects: []runtime.Object{snapshotAgentSet(1, 0), failedCreateEvent("e1", "old-uid", podSecurity, earlier)},
 			want:    []string{"no FailedCreate event says why"},
 			notWant: []string{podSecurity},
+		},
+		{
+			name:    "a refusal recorded without a UID is the agent's",
+			labels:  map[string]string{},
+			objects: []runtime.Object{snapshotAgentSet(1, 0), failedCreateEvent("e1", "", podSecurity, earlier)},
+			want:    []string{"the API server refused its pods: " + podSecurity},
+		},
+		{
+			name:   "an agent read without a UID takes its refusals by name",
+			labels: map[string]string{},
+			objects: []runtime.Object{func() *appsv1.DaemonSet {
+				agent := snapshotAgentSet(1, 0)
+				agent.UID = ""
+				return agent
+			}(), failedCreateEvent("e1", "agent-uid", podSecurity, earlier)},
+			want: []string{"the API server refused its pods: " + podSecurity},
 		},
 		{
 			name:    "no event says why",
