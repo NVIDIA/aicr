@@ -28,6 +28,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/version"
+	"k8s.io/client-go/discovery"
 	fakediscovery "k8s.io/client-go/discovery/fake"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	fakeclient "k8s.io/client-go/kubernetes/fake"
@@ -277,24 +278,37 @@ func TestPolicyCollector_DiscoveryFailureWithoutResourcesIsIgnored(t *testing.T)
 }
 
 // TestPolicyCollector_InstalledByAfterPartialDiscovery fails when a failed
-// discovery that returned no nvidia.com group reads as "no ClusterPolicy".
+// discovery that may have hidden the nvidia.com group reads as "no
+// ClusterPolicy", or when one that names only other groups reads as unknown.
 func TestPolicyCollector_InstalledByAfterPartialDiscovery(t *testing.T) {
+	groupFailure := func(group string) error {
+		return &discovery.ErrGroupDiscoveryFailed{Groups: map[schema.GroupVersion]error{
+			{Group: group, Version: "v1"}: stderrors.New("stale aggregated API"),
+		}}
+	}
+	other := []*metav1.APIResourceList{clusterPolicyResourceList("example.test/v1")}
 	tests := []struct {
 		name      string
 		resources []*metav1.APIResourceList
+		err       error
 		want      string
 	}{
-		{name: "NVIDIA group missing from the partial result",
-			resources: []*metav1.APIResourceList{clusterPolicyResourceList("example.test/v1")}, want: InstalledByUnknown},
-		{name: "NVIDIA group present in the partial result",
-			resources: []*metav1.APIResourceList{clusterPolicyResourceList("nvidia.com/v1")}, want: InstalledByNone},
+		{name: "unnamed failure, NVIDIA group missing",
+			resources: other, err: stderrors.New("group discovery failed"), want: InstalledByUnknown},
+		{name: "unnamed failure, NVIDIA group present",
+			resources: []*metav1.APIResourceList{clusterPolicyResourceList("nvidia.com/v1")},
+			err:       stderrors.New("group discovery failed"), want: InstalledByNone},
+		{name: "NVIDIA group named as failed",
+			resources: other, err: groupFailure("nvidia.com"), want: InstalledByUnknown},
+		{name: "only another group named as failed",
+			resources: other, err: groupFailure("metrics.k8s.io"), want: InstalledByNone},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			policyDiscovery := &preferredResourceDiscovery{
 				FakeDiscovery: &fakediscovery.FakeDiscovery{},
 				resources:     tt.resources,
-				err:           stderrors.New("group discovery failed"),
+				err:           tt.err,
 			}
 			data, err := policyTestCollector().collectClusterPolicies(context.Background(), policyDiscovery)
 			if err != nil {
@@ -514,30 +528,34 @@ func TestPolicyCollector_SpecSerialization(t *testing.T) {
 }
 
 // TestPolicyCollector_InstalledBy fails when the installedBy reading does not
-// tell an AICR-labeled NVIDIA ClusterPolicy from an unlabeled one, reads
-// anything but none without one, or reads none when the list failed.
+// tell an AICR-labeled NVIDIA ClusterPolicy from an unlabeled or otherwise
+// labeled one, reads anything but none without one, reads none when the
+// NVIDIA list failed, or reads unknown when only another group's list failed.
 func TestPolicyCollector_InstalledBy(t *testing.T) {
-	labeled := func(name string) *unstructured.Unstructured {
+	labeledAs := func(name, value string) *unstructured.Unstructured {
 		p := createMockClusterPolicy(name)
-		p.SetLabels(map[string]string{InstalledByLabel: "aicr"})
+		p.SetLabels(map[string]string{InstalledByLabel: value})
 		return p
 	}
+	labeled := func(name string) *unstructured.Unstructured { return labeledAs(name, InstalledByAICR) }
 	kyverno := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "example.test/v1", "kind": "ClusterPolicy",
 		"metadata": map[string]any{"name": "require-labels"},
 		"spec":     map[string]any{"background": true},
 	}}
 	tests := []struct {
-		name     string
-		objects  []runtime.Object
-		failList bool
-		want     string
+		name      string
+		objects   []runtime.Object
+		failGroup string
+		want      string
 	}{
 		{name: "no NVIDIA ClusterPolicy", objects: []runtime.Object{kyverno}, want: InstalledByNone},
 		{name: "AICR-labeled", objects: []runtime.Object{labeled("cluster-policy"), kyverno}, want: InstalledByAICR},
 		{name: "unlabeled", objects: []runtime.Object{createMockClusterPolicy("cluster-policy")}, want: InstalledByForeign},
 		{name: "one unlabeled among labeled", objects: []runtime.Object{labeled("a"), createMockClusterPolicy("b")}, want: InstalledByForeign},
-		{name: "NVIDIA list failure", objects: []runtime.Object{labeled("cluster-policy")}, failList: true, want: InstalledByUnknown},
+		{name: "labeled with another value", objects: []runtime.Object{labeledAs("cluster-policy", "mistral")}, want: InstalledByForeign},
+		{name: "NVIDIA list failure", objects: []runtime.Object{labeled("cluster-policy")}, failGroup: "nvidia.com", want: InstalledByUnknown},
+		{name: "other group's list failure", objects: []runtime.Object{labeled("cluster-policy"), kyverno}, failGroup: "example.test", want: InstalledByAICR},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -549,10 +567,10 @@ func TestPolicyCollector_InstalledBy(t *testing.T) {
 				},
 			}
 			collector := policyTestCollector(tt.objects...)
-			if tt.failList {
+			if tt.failGroup != "" {
 				collector.DynamicClient.(*dynamicfake.FakeDynamicClient).PrependReactor("list", "clusterpolicies",
 					func(action ktesting.Action) (bool, runtime.Object, error) {
-						if action.GetResource().Group == "nvidia.com" {
+						if action.GetResource().Group == tt.failGroup {
 							return true, nil, stderrors.New("forbidden")
 						}
 						return false, nil, nil

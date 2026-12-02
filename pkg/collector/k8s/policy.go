@@ -76,7 +76,7 @@ func (k *Collector) collectClusterPolicies(
 	apiResourceLists, err := discoveryClient.ServerPreferredResources()
 	// A failed discovery can hide the nvidia.com group, so "no NVIDIA
 	// ClusterPolicy API" is then unknown, not none.
-	discoveryIncomplete := err != nil
+	discoveryIncomplete := discoveryMayHideNVIDIA(err)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, errors.Wrap(errors.ErrCodeTimeout, "policy discovery cancelled", ctxErr)
@@ -195,14 +195,33 @@ func (k *Collector) collectClusterPolicies(
 	return policyData, nil
 }
 
+// discoveryMayHideNVIDIA reports whether a discovery error leaves the
+// nvidia.com group unaccounted for. An error that names its failed groups
+// hides it only when nvidia.com is among them; any other error may.
+func discoveryMayHideNVIDIA(err error) bool {
+	if err == nil {
+		return false
+	}
+	failed, named := discovery.GroupDiscoveryFailedErrorGroups(err)
+	if !named {
+		return true
+	}
+	for gv := range failed {
+		if gv.Group == nvidiaClusterPolicyGroup {
+			return true
+		}
+	}
+	return false
+}
+
 // clusterPolicyInstaller classifies the NVIDIA ClusterPolicies of one API
-// version: foreign if any lacks the AICR label, none if there are none.
+// version: foreign if any lacks the AICR label value, none if there are none.
 func clusterPolicyInstaller(items []unstructured.Unstructured) string {
 	if len(items) == 0 {
 		return InstalledByNone
 	}
 	for i := range items {
-		if items[i].GetLabels()[InstalledByLabel] == "" {
+		if items[i].GetLabels()[InstalledByLabel] != InstalledByAICR {
 			return InstalledByForeign
 		}
 	}
