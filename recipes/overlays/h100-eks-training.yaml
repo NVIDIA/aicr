@@ -54,34 +54,6 @@ spec:
           enabled: true
         gdrcopy:
           enabled: true
-        # Temporary operand pin, EKS H100 only (#4135). The v26.7.3 chart
-        # defaults to dcgm 4.7.0 with dcgm-exporter 4.9.0. 4.9.0 builds a
-        # separate NVLink collector and treats a refused field watch as fatal.
-        # On p5.48xlarge DCGM refuses the watch, so the exporter exits about a
-        # second after start, ClusterPolicy stays notReady on
-        # state-dcgm-exporter, and the deployment readiness gate never passes.
-        # The logs do not say whether the refused group held GPU links or
-        # switch links; NVSwitch visibility is the leading hypothesis, since
-        # AKS H100 and EKS GB300 see no switches and are unaffected.
-        #
-        # Scoped to this overlay rather than the shared component values on
-        # purpose. DCGM 4.6.1 classifies fields 1011/1012 as GPU fields, so
-        # exporter 4.8.4 watches them per GPU and skips links; applying this
-        # pin globally would drop the per-link TX/RX series that AKS H100 and
-        # EKS GB300 export today.
-        #
-        # Both operands move together: no 4.7.0-4.8.4 image is published, and
-        # running the exporter's embedded DCGM against a different hostengine
-        # version is untested. Do not swap this for dcgm-exporter 4.10.0 as an
-        # image override — v26.7.3 probes /health on 9400 while 4.10.0 serves
-        # /healthz and /readyz, so the probes would fail instead. Remove once a
-        # gpu-operator release ships the newer operands with matching probes.
-        #
-        # Upstream: NVIDIA/dcgm-exporter#777, fix proposed in #778.
-        dcgm:
-          version: 4.6.1-1-ubuntu24.04
-        dcgmExporter:
-          version: 4.6.1-4.8.4-distroless
 
     - name: nodewright-customizations
       type: Helm
