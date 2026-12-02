@@ -27,6 +27,16 @@ could install that operator twice, overwrite its settings, or remove
 resources another pool needs. AICR must distinguish shared configuration
 from pool-specific configuration and check that they can coexist.
 
+### Existing AICR workflow
+
+- **Recipe resolution** matches inputs such as GPU model, operating system
+  and workload intent against the catalog and merges the selected layers
+  into one concrete component configuration. See
+  [Recipes, Overlays, and Mixins](../contributor/recipe.md).
+- **Bundling** turns that resolved configuration into deployment artifacts,
+  such as Helm values or Argo CD applications. The selected deployment tool
+  applies them to the cluster. See [Generating Bundles](../user/bundling.md).
+
 ## Decision Summary
 
 Represent the cluster's GPU configuration as named node pools with explicit
