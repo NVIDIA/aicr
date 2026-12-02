@@ -78,25 +78,20 @@ transitions:
       passes.
     summary: >-
       Patch release, but it moves dcgm-exporter from 4.8.4 to 4.9.0 and that
-      bump is not safe. 4.9.0 treats a refused NVLink field watch as fatal. On
-      EKS H100 (p5.48xlarge) DCGM refuses the watch, so the exporter exits
-      about a second after start, ClusterPolicy stays notReady on
-      state-dcgm-exporter, and every metric that exporter serves disappears
-      from the node (#4135).
-      AICR therefore pins the DCGM operands to the pair v26.7.2 shipped --
-      dcgm 4.6.1-1 and dcgm-exporter 4.6.1-4.8.4 -- for every recipe that uses
-      the gpu-operator Helm component, not just the one observed to fail. What
-      decides whether a node is affected is whether DCGM refuses the watch
-      there; that is not predicted by which cloud or GPU the recipe targets,
-      and an upstream report hit the same failure on hardware with no NVSwitch
-      at all. AKS, GKE and GB300 all run NVSwitch-capable hardware, so none of
-      them can be assumed safe.
-      The cost of pinning everywhere is real and accepted: 4.8.4 watches fields
-      1011/1012 per GPU and skips links, so per-link NVLink TX/RX series are no
-      longer emitted. Measured live, that is 288 samples lost per exporter pod
-      on AKS H100 and 144 on EKS GB300. GPU-level NVLink TX/RX is retained. A
-      cluster supplying its own values instead of a shipped recipe does not get
-      the pin and remains exposed.
+      bump is not safe. 4.9.0 treats a refused NVLink field watch as fatal: on
+      EKS H100 (p5.48xlarge) DCGM refuses the watch, the exporter exits about a
+      second after start, ClusterPolicy stays notReady on state-dcgm-exporter,
+      and every metric that exporter serves disappears from the node (#4135).
+      AICR pins the DCGM operands to the pair v26.7.2 shipped -- dcgm 4.6.1-1
+      and dcgm-exporter 4.6.1-4.8.4 -- for every recipe that uses the
+      gpu-operator Helm component, so a bundle rendered from the current
+      catalog carries both operands across this hop unchanged.
+      The chart still stamps its version (helm.sh/chart) on every operand pod
+      template, so the driver DaemonSet changes. Its install config digest does
+      not, so with driver.upgradePolicy.autoUpgrade the operator cordons each
+      node in turn and restarts the driver pod in place without draining or
+      evicting GPU workloads; a node missing the digest or waiting for safe
+      driver load takes the full, evicting flow.
     stepsByDeployer:
       - steps:
           - id: check-dcgm-operand-pins
@@ -115,16 +110,6 @@ transitions:
               A saved recipe picks the pins up on re-render, so the artifact to
               check is the bundle. The upgrade verdict cannot tell the two apart:
               both are the same chart-version transition.
-          - id: note-per-link-nvlink-loss
-            description: >-
-              If you rely on per-link NVLink TX/RX series -- the samples labelled
-              nvlink="N" -- expect them to stop after this upgrade. Aggregate
-              per-GPU NVLink TX/RX is unaffected. Re-point any dashboard, alert or
-              recording rule that breaks out individual links.
-            reason: >-
-              Exporter 4.8.4 classifies fields 1011/1012 as GPU fields and watches
-              them per GPU only. Measured on live clusters, per-link samples go
-              from 288 to 0 on AKS H100 and 144 to 0 on EKS GB300.
           - id: apply
             description: Apply the regenerated bundle with your deployer.
     references:
