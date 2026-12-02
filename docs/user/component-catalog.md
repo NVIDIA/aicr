@@ -14,7 +14,7 @@ Every component has a bundle class, `core` or `ops` ([ADR-018](https://github.co
 
 | Component | Class | Description | Source |
 |-----------|-------|-------------|--------|
-| **gpu-operator** | `core` | Manages the GPU driver and runtime lifecycle on Kubernetes nodes. Handles driver installation, container runtime configuration, device plugin, and GPU feature discovery. The DCGM operands are pinned below the v26.7.3 chart defaults; re-rendering an unpinned v26.7.3 bundle drops the per-link NVLink series — see [Upgrade Notes](#gpu-operator-dcgm-operands-pinned-to-the-v2672-pair) below. | [NVIDIA GPU Operator](https://github.com/NVIDIA/gpu-operator) |
+| **gpu-operator** | `core` | Manages the GPU driver and runtime lifecycle on Kubernetes nodes. Handles driver installation, container runtime configuration, device plugin, and GPU feature discovery. The DCGM operands are pinned below the v26.7.3 chart defaults; re-rendering an unpinned v26.7.3 bundle drops the per-link NVLink series — see [Upgrade Notes](#gpu-operator-dcgm-operands-pinned-to-the-v2672-pair) below. A bundle whose dcgm-exporter metrics CSV changed needs a DaemonSet restart to take effect — see [Upgrade Notes](#gpu-operator-restart-dcgm-exporter-after-a-metrics-csv-change) below. | [NVIDIA GPU Operator](https://github.com/NVIDIA/gpu-operator) |
 | **network-operator** | `core` | Manages high-performance networking for GPU workloads. Configures RDMA, SR-IOV, and host networking for multi-node communication. | [NVIDIA Network Operator](https://github.com/Mellanox/network-operator) |
 | **sriov-ib-networks** | `core` | Per-rail SR-IOV networks for the Network Operator's sriov-network-operator subchart: one nv-ipam `IPPool`, one `SriovNetworkNodePolicy` and one network object per ConnectX rail, rendered from an AICR manifest in the shape k8s-launch-kit generates. Separate from `network-operator` because the operator creates the IPPool CRD only while reconciling the `NicClusterPolicy`, after that release is validated; with `--readiness-hooks` the `network-operator` gate holds this release until the policy is `ready`, and its health check asserts the CRD is Established. The network object is an InfiniBand `SriovIBNetwork` on GB200 and a RoCE `SriovNetwork` on VR200. Ships only in the NVKE GB200 and VR200 training overlays and their Kubeflow variants. CLI alias: `sriovibnetworks`. | AICR |
 | **nfd** | `core` | Node Feature Discovery. Labels nodes with hardware features (PCI device IDs, kernel modules, CPU capabilities). Both gpu-operator and network-operator consume these labels. Uninstalling nfd leaves its node labels in place because the chart's post-delete prune hook is disabled (`postDeleteCleanup: false`), so the GPU, network and DRA DaemonSets that select on them keep running. To clear them when retiring nfd for good, see [NFD Permanent Removal](#nfd-permanent-removal). On production GPU recipes, the Topology Updater publishes per-node `NodeResourceTopology` CRDs describing NUMA zones and GPU/NIC affinity for downstream NUMA-aware schedulers. | [Node Feature Discovery](https://github.com/kubernetes-sigs/node-feature-discovery) |
@@ -3499,6 +3499,25 @@ kubectl get configmap dcgm-exporter -n gpu-operator \
   -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}'
 # Expected: gpu-operator
 ```
+
+### `gpu-operator`: restart `dcgm-exporter` after a metrics-CSV change
+
+The exporter's metric list ships as the `dcgm-metrics.csv` key of a ConfigMap rendered from `dcgmExporter.config.data`. Two things together mean a change to that list does not reach a running cluster on its own:
+
+- The ClusterPolicy carries only `dcgmExporter.config.name`, not the CSV body, so editing the metric list leaves the ClusterPolicy spec byte-identical and the operator never rolls the `nvidia-dcgm-exporter` DaemonSet.
+- The DaemonSet mounts the key with `subPath`, and Kubernetes never refreshes a `subPath` ConfigMap mount in a running container.
+
+So an existing install keeps serving the previous metric list until its pods are replaced. A fresh install is unaffected.
+
+**After upgrading to a bundle whose metrics CSV changed, restart the exporter:**
+
+```shell
+kubectl rollout restart daemonset/nvidia-dcgm-exporter -n gpu-operator
+```
+
+With `os-talos`, substitute `-n privileged-gpu-operator`: that mixin relocates the GPU Operator into a `privileged-`-prefixed namespace for Pod Security Admission, so the command above matches nothing and the exporter keeps serving the old list.
+
+The most recent such change corrected the PCIe TX/RX declarations: `DCGM_FI_PROF_PCIE_TX_BYTES` and `DCGM_FI_PROF_PCIE_RX_BYTES` were each declared twice, once with an NVML HELP string, and are now declared once as `gauge` rather than `counter`. Nothing fails while the restart is outstanding — the exporter tolerates the duplicate rows and takes the first definition, so the scrape succeeds and the series are exported normally. What is wrong is the metadata: `/metrics` keeps reporting both metrics as `counter` with the old NVML HELP text, which can lead a dashboard author to wrap them in `rate()`. These metrics already report bytes per second, so query them directly. Note that the restart fixes the published type, not any query already written against it — PromQL evaluates `rate()` on the samples regardless of the declared type, so an existing `rate()` over these series keeps computing the wrong quantity until the query itself is changed. To confirm the restart took effect, scrape a GPU node and check that both now report `gauge` with HELP text giving bytes per second.
 
 ### `gpu-operator`: DCGM operands pinned to the v26.7.2 pair
 
