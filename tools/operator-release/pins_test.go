@@ -57,12 +57,36 @@ func testPins() *pins {
 	return p
 }
 
+// testRelease is an Operator E2E release whose images have a digest of
+// digit.
+func testRelease(version, digit string) e2eRelease {
+	return e2eRelease{Version: version, Image: pinRef("aicr", version, digit), ValidatorImages: pinRef("aicr-validators/deployment", version, digit) +
+		"," + pinRef("aicr-validators/conformance", version, digit) + "," + pinRef("aicr-validators/performance", version, digit)}
+}
+
 // Each way the pins can disagree is refused, and the error names the field.
 // Releases may pin different validators.
 func TestPinsCheck(t *testing.T) {
 	t.Parallel()
 	if err := testPins().check(); err != nil {
 		t.Fatalf("check() of agreeing pins = %v", err)
+	}
+	// The window of three minors ending at the pinned one, cut short only by
+	// the floor.
+	for _, tested := range [][]string{{"v1.3.0", "v1.4.0", "v1.5.0"}, {"v1.4.2", "v1.5.0", "v1.6.0"}, {"v1.9.0", "v1.10.0", "v1.11.0"}} {
+		p := testPins()
+		pinned := tested[len(tested)-1]
+		p.Operator.AICRVersion, p.Operator.AICRImage = pinned, pinRef("aicr", pinned, "e")
+		for k := range p.Operator.AICRValidatorImages {
+			p.Operator.AICRValidatorImages[k] = pinRef("aicr-validators/"+k, pinned, "e")
+		}
+		p.Operator.AICRE2E = nil
+		for _, v := range tested {
+			p.Operator.AICRE2E = append(p.Operator.AICRE2E, testRelease(v, "e"))
+		}
+		if err := p.check(); err != nil {
+			t.Errorf("check() of pins testing %v = %v", tested, err)
+		}
 	}
 	fewer := testPins()
 	e := &fewer.Operator.AICRE2E[0]
@@ -134,6 +158,14 @@ func TestPinsCheck(t *testing.T) {
 		}, "operator.aicr_e2e[0]: v1.3.0-rc.1 is a prerelease"},
 		"a release tested twice": {func(p *pins) { p.Operator.AICRE2E = append(p.Operator.AICRE2E, p.Operator.AICRE2E[0]) },
 			"operator.aicr_e2e[2] repeats v1.3.0"},
+		"a minor in the window untested": {func(p *pins) { p.Operator.AICRE2E = p.Operator.AICRE2E[1:] },
+			"operator.aicr_e2e tests v1.4.0; it must test one release of each of v1.3, v1.4"},
+		"a minor below the window": {func(p *pins) { retagPinned(p, "v1.4.0", "v1.6.0") },
+			"operator.aicr_e2e tests v1.3.0, v1.6.0; it must test one release of each of v1.4, v1.5, v1.6"},
+		"a minor above the pinned one": {func(p *pins) { p.Operator.AICRE2E = append(p.Operator.AICRE2E, testRelease("v1.5.0", "d")) },
+			"it must test one release of each of v1.3, v1.4:"},
+		"two releases of one minor": {func(p *pins) { p.Operator.AICRE2E = append(p.Operator.AICRE2E, testRelease("v1.3.1", "d")) },
+			"operator.aicr_e2e tests v1.3.0, v1.3.1, v1.4.0;"},
 	}
 	for name, tt := range tests {
 		p := testPins()

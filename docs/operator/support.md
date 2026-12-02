@@ -32,8 +32,11 @@ digests it qualified, with the AICR image digest they were qualified against.
 | Registry | The chart's in-cluster registry, the default; ECR through EKS Pod Identity or IRSA (`aws`); any OCI registry with administrator-provided credentials (`static`) | The in-cluster registry |
 | Cluster shape | One homogeneous accelerator and OS profile per cluster, one `ClusterRuntime` | — |
 
-**AICR.** v1 surfaces are frozen until v2, so any v1 release from v1.3.0
-on runs. A supported release CI has not exercised is in range but
+**AICR.** v1 surfaces are frozen until v2, so any v1 release from the floor
+on runs. The floor is v1.3.0 and moves only by decision, never with the
+releases CI tests. CI tests one release of each of the newest three AICR
+minors, ending at the release the operator is built against, and none below
+the floor. A supported release outside that window is in range but
 unqualified; release notes list the qualified ones. AICR v2 is a new contract
 and needs a new operator.
 

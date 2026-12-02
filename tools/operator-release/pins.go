@@ -26,6 +26,7 @@ import (
 	"os/exec"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -47,6 +48,11 @@ const (
 
 // verifyTimeout bounds each network call verify makes.
 const verifyTimeout = time.Minute
+
+// e2eMinors is how many of the newest AICR minors Operator E2E runs, ending
+// at operator.aicr_version's: N-2 to N. The supported range's floor cuts the
+// window short and does not move with it.
+const e2eMinors = 3
 
 // pins are the operator's AICR pins in .settings.yaml: the release the
 // operator is built and qualified against, and the releases Operator E2E
@@ -84,7 +90,8 @@ func readPins(file string) (*pins, error) {
 // pinned by digest, not tagged with its release, or not an aicr image where
 // one is pinned; a validator pinned twice or under another name; or an
 // Operator E2E matrix that does not run the pinned release with exactly its
-// images. Releases may pin different validators.
+// images, or that runs other than one release of each minor in the e2eMinors
+// window. Releases may pin different validators.
 func (p *pins) check() error {
 	o := &p.Operator
 	switch {
@@ -135,7 +142,39 @@ func (p *pins) check() error {
 	if !tested[pinned.Version] {
 		return fmt.Errorf("operator.aicr_e2e lacks %s, the release operator.aicr_version pins", pinned.Version)
 	}
+	return checkWindow(pinned.Version, slices.SortedFunc(maps.Keys(tested), semver.Compare))
+}
+
+// checkWindow reports tested releases that are not one release of each
+// minor in the e2eMinors window ending at pinned's, cut short at
+// aicrjob.MinAICRVersion. Every version is a supported vX.Y.Z release.
+func checkWindow(pinned string, tested []string) error {
+	major, newest := semver.Major(pinned), minor(pinned)
+	oldest := max(newest-e2eMinors+1, 0)
+	if semver.Major(aicrjob.MinAICRVersion) == major {
+		oldest = max(oldest, minor(aicrjob.MinAICRVersion))
+	}
+	want := make([]string, 0, e2eMinors)
+	for m := oldest; m <= newest; m++ {
+		want = append(want, fmt.Sprintf("%s.%d", major, m))
+	}
+	got := make([]string, 0, len(tested))
+	for _, v := range tested {
+		got = append(got, semver.MajorMinor(v))
+	}
+	slices.SortFunc(got, semver.Compare)
+	if !slices.Equal(got, want) {
+		return fmt.Errorf("operator.aicr_e2e tests %s; it must test one release of each of %s: the newest %d minors ending at operator.aicr_version, none below %s",
+			strings.Join(tested, ", "), strings.Join(want, ", "), e2eMinors, aicrjob.MinAICRVersion)
+	}
 	return nil
+}
+
+// minor is the minor number of a valid semantic version.
+func minor(version string) int {
+	_, m, _ := strings.Cut(semver.MajorMinor(version), ".")
+	n, _ := strconv.Atoi(m)
+	return n
 }
 
 // release checks one pinned AICR release; field names it in errors.

@@ -418,8 +418,9 @@ operator:
     deployment: 'ghcr.io/nvidia/aicr-validators/deployment:v1.4.0@sha256:a9038812834a13256ac1d331cf765fbb9d51fc87f5f783e6d849e050fb1e7266'
     conformance: 'ghcr.io/nvidia/aicr-validators/conformance:v1.4.0@sha256:c32cc5e12a29dd48b3868a687b522db26f5e50ca50c783f14e4118adfa83d727'
     performance: 'ghcr.io/nvidia/aicr-validators/performance:v1.4.0@sha256:aba6995832184327ad8b102d41186001d25c39e647b43e730f548953e447d58c'
-  # AICR releases `make operator-e2e` runs against in CI: the lowest and the
-  # newest supported.
+  # AICR releases `make operator-e2e` runs against in CI: one release of each
+  # of the newest three minors, ending at aicr_version's, none below
+  # aicr_version_range. `make test` refuses any other set.
   aicr_e2e:
     - version: 'v1.3.0'
       image: 'ghcr.io/nvidia/aicr:v1.3.0@sha256:4c7ac0f9461c14b7d9a4e86d7742b968a25149ed83bcbc52cd87e11d22871304'
