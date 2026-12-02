@@ -4084,7 +4084,7 @@ the operator moves, then upgrade CRDs first and the operator second:
    desired configuration, commit it, and sync, only after step 4 passes.
 
 `26.10.0` also changes the operator's default server image to
-`mariadb:12.3.3`, and `26.10.1` keeps it. AICR pins `mariadb:11.8.9` by tag
+`mariadb:12.3.3`, and `26.10.1` keeps it. AICR pins `mariadb:11.8.10` by tag
 and index digest in `recipes/components/slurm-accounting-mariadb/values.yaml`,
 so a cluster bundled from this recipe stays on `11.8.9`; the pin also puts the
 server image into the rendered `MariaDB` resource, where the BOM records it.
