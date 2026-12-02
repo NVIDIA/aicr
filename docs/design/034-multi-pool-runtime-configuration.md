@@ -4,341 +4,273 @@
 
 **Proposed** — 2026-12-01. Related to
 [#2516](https://github.com/NVIDIA/aicr/issues/2516).
-This is a design proposal, not implemented behavior or a support claim.
-Maintainers have not accepted its model, scope or implementation estimates.
+The model and defaults below are proposals for maintainer review, not
+implemented behavior, accepted estimates or hardware support claims.
 
 ## Introduction
 
-AICR currently describes a cluster using one GPU configuration. Multi-pool
-support requires a cluster configuration containing a list of named node
-pools, each with its own GPU model and software settings, such as driver
-version and tuning options.
+AICR currently resolves one GPU configuration at a time. A cluster may need
+H100 nodes for training and L40S nodes for inference, or two pools of the same
+GPU model with different drivers or tuning. GPU model alone cannot identify
+these pools.
 
-For example, a cluster could use H100 nodes for training and L40S nodes for
-inference. Training and inference pools could also use the same GPU model but
-need different driver versions or tuning. The GPU model alone therefore
-cannot identify a pool: each pool needs its own identity and configuration.
-These examples motivate the model; they do not promise support for every
-hardware and software combination.
-
-Some settings still belong to the cluster as a whole, including the shared
-GPU Operator installation. Giving each pool a complete, independent stack
-could install that operator twice, overwrite its settings, or remove
-resources another pool needs. AICR must distinguish shared configuration
-from pool-specific configuration and check that they can coexist.
-
-This proposal adds named GPU pools and explicit shared settings to AICR's
-cluster configuration, while preserving existing single-pool workflows.
-Pool-specific settings must remain separate, and shared components must have
-one compatible configuration and one deployment owner.
+This proposal describes a cluster as named pools with their own criteria,
+placement and software settings, alongside shared cluster settings. Resolve
+each pool using the existing recipe engine, separate pool-owned resources,
+and combine compatible shared configuration before bundling. One shared GPU
+Operator manages the pool-specific driver objects. Existing single-pool
+workflows retain their behavior.
 
 ## Background and Existing Support
 
-### Resolution and bundling
-
-- **Recipe resolution** matches inputs such as GPU model, operating system
-  and workload intent against the catalog and merges the selected layers
-  into one concrete component configuration. See
+- **Resolution** matches criteria against the catalog and merges the selected
+  layers into concrete component settings. See
   [Recipes, Overlays, and Mixins](../contributor/recipe.md).
-- **Bundling** turns that resolved configuration into deployment artifacts,
-  such as Helm values or Argo CD applications. The selected deployment tool
-  applies them to the cluster. See [Generating Bundles](../user/bundling.md).
-
-### Current AICR model
+- **Bundling** turns a resolved configuration into deployment artifacts that
+  Helm or another deployment tool applies. See
+  [Generating Bundles](../user/bundling.md).
 
 Source was reviewed at
 [`f784d2f`](https://github.com/NVIDIA/aicr/tree/f784d2f).
 
-| Surface | Current behavior | Required design change |
-|---|---|---|
-| Recipe selection | [`Criteria`](../../pkg/recipe/criteria.go) names one accelerator; [`RecipeResult`](../../pkg/recipe/metadata.go) contains one criteria set and merged component configuration. | Represent each pool's desired configuration and resolve shared requirements together. |
-| Driver objects | The opt-in [driver manifest](../../recipes/components/gpu-operator/manifests/nvidia-driver.yaml) emits `NVIDIADriver/default` with `spec.default: true`. [Draft #4115](https://github.com/NVIDIA/aicr/pull/4115) adds named, selector-scoped policies. | Compose several policies safely; named-policy rendering alone does not supply multi-pool inputs or shared ownership. |
-| AICR operator | [`Placement`](../../api/operator/v1alpha1/clusterruntime_types.go) has system and accelerated groups. [Discovery](../../pkg/operator/discovery/nodes.go) rejects heterogeneous observed tuples in the accelerated group. | Represent several accelerated pools and assess each against its own requirements. Do not simply remove the heterogeneity check. |
-| Snapshot and validation | The [driver-loaded observation](../user/component-catalog.md#gpu-operator) samples one GPU node. [Issue #4063](https://github.com/NVIDIA/aicr/issues/4063) describes NCCL placement problems with mixed product labels. | Select the intended pool, preserve cluster inventory, and identify the nodes and scope actually checked. |
-| Bundle ownership | [ADR-018](018-class-partitioned-bundles.md) proposes partitioning one resolved recipe without duplicating component ownership; it does not change recipe resolution. | Reconcile multi-pool composition with those ownership rules rather than independently deploying one complete recipe per pool. |
-
-### GPU Operator already supports multiple driver configurations
-
-AICR pins GPU Operator v26.7.3. Its documented
-[NVIDIADriver model](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/26.7/nvidia-driver-configuration.html)
-lets one operator manage several driver resources selected by node labels.
-Driver versions, kernel parameters and upgrade policies can differ between
-those resources. The operator creates the required driver DaemonSets; an
-operator installation per pool is not needed for these differences.
-
-The pinned chart can package extra resources through
-[`extraObjects`](https://github.com/NVIDIA/gpu-operator/blob/v26.7.3/deployments/gpu-operator/templates/extra-objects.yaml).
-An offline render of the unmodified chart with two scoped driver resources
-produced one operator Deployment, one ClusterPolicy and two NVIDIADriver
-objects. This demonstrates artifact generation, not successful driver loading
-or GPU execution on the selected hardware.
-
-| Configuration | Scope in the existing ClusterPolicy path |
+| Current AICR surface | Limitation |
 |---|---|
-| Driver version, kernel parameters and upgrade policy | Can vary through selector-scoped NVIDIADriver resources. |
-| Toolkit, device-plugin and exporter image versions | Specified once in the shared [ClusterPolicy template](https://github.com/NVIDIA/gpu-operator/blob/v26.7.3/deployments/gpu-operator/templates/clusterpolicy.yaml); driver-CR support does not make these arbitrarily configurable per pool. |
-| Default driver coverage | An optional default resource covers otherwise unmatched GPU nodes; explicitly selected resources take precedence. Non-default selectors must not overlap. |
+| [AICRConfig](../../pkg/config/config.go) / [Criteria](../../pkg/recipe/criteria.go) | Desired inputs already have a configuration document, but each resolution names one accelerator and one accelerated-node selector/toleration set. |
+| [RecipeResult](../../pkg/recipe/metadata.go) | One merged component set and scalar driver-state metadata cannot describe several independent pool results without changing their meaning. |
+| [Driver manifest](../../recipes/components/gpu-operator/manifests/nvidia-driver.yaml) | Emits one default policy. [Draft #4115](https://github.com/NVIDIA/aicr/pull/4115) adds named, scoped policies, not multi-pool composition. |
+| [AICR operator placement](../../api/operator/v1alpha1/clusterruntime_types.go) and [discovery](../../pkg/operator/discovery/nodes.go) | Fixed system/accelerated groups; the accelerated group must be nonempty and homogeneous. |
+| Snapshot / validation | [Driver observation](../user/component-catalog.md#gpu-operator) samples one node; [#4063](https://github.com/NVIDIA/aicr/issues/4063) records mixed-product NCCL placement problems. |
 
-AICR therefore needs to represent and compose an existing upstream driver
-mechanism. Remaining component work depends on the particular non-driver
-settings and hardware combinations required by the integration; no GPU
-Operator code or chart change has been established as necessary.
+GPU Operator v26.7.3, pinned by AICR, already supports several
+[selector-scoped NVIDIADriver resources](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/26.7/nvidia-driver-configuration.html)
+under one operator. Driver versions, kernel parameters and upgrade policies
+can vary. Toolkit, device-plugin and exporter image versions remain shared
+in the existing
+[ClusterPolicy template](https://github.com/NVIDIA/gpu-operator/blob/v26.7.3/deployments/gpu-operator/templates/clusterpolicy.yaml).
+The chart's
+[`extraObjects`](https://github.com/NVIDIA/gpu-operator/blob/v26.7.3/deployments/gpu-operator/templates/extra-objects.yaml)
+can package additional resources; no chart change is established as necessary.
 
-## Requirements
+## Requirements and Scope
 
-- Describe multiple named GPU pools, including distinct software settings for
-  the same model when the selected integration requires them.
-- Install shared components once and reject incompatible shared settings.
-- Keep pool-specific configuration and validation within the selected pool.
-- Record reproducible desired configuration and accurately scoped results.
-- Add, update or remove one pool's configuration without silently changing
-  another pool or transferring ownership of shared components.
-- Preserve existing single-pool behavior and the separation between AICR
-  configuration generation, deployment engines and component operators.
+- Express distinct named pools, including same-model software differences.
+- Apply shared components once; reject incompatible settings before bundling.
+- Keep pool placement, observations, validation and resource identity distinct.
+- Preserve other pools and existing single-pool behavior during updates.
+- Bind results to the configuration and nodes actually checked.
 
-## Non-Goals
-
-- Dynamic workload placement, preferences, fallback or scheduler extensions.
-  Workloads explicitly select a GPU type or pool in the initial integration.
-- General fixes for single-node sampling, continuous per-node compliance,
-  replacement-capacity gates or uninterrupted-workload guarantees. Pool
-  scoping must be correct and coverage limitations must remain visible.
-- New monitoring collectors, dashboards or alerting systems. Pool-specific
-  configuration, installation and validation failures must still be identifiable
-  in AICR results and, where applicable, AICR operator status.
-- Migrating existing ClusterPolicy-managed drivers to NVIDIADriver ownership
-  in the first POC. Fresh pools are the proposed starting point; maintainers
-  must confirm whether migration is a prerequisite for the intended consumer.
-- MIG, GPU sharing, or different GPU models inside one node in the first
-  qualification matrix.
-- Claiming hardware support from generated manifests or simulated GPUs.
+The initial scope is fresh pools, whole GPUs, one model per node and explicit
+workload selection. Dynamic scheduling, MIG/sharing, new monitoring systems,
+comprehensive per-node compliance and new infrastructure drain/replacement
+guarantees are separate. Existing guarantees and demonstrated multi-pool
+regressions remain in scope. Driver-ownership migration is follow-on unless
+the first required support case establishes it as a prerequisite.
 
 ## Alternatives Considered
 
-| Approach | Benefit | Tradeoff |
-|---|---|---|
-| Compose pool-specific resolutions before bundling — proposed | Reuses per-environment catalog matching; makes shared conflicts and the complete desired state explicit before deployment. | Requires an aggregate model and changes to consumers, evidence and operator plans. Independent recipe results cannot simply be concatenated. |
-| One recipe with embedded pool sections | Keeps one top-level desired-state artifact and can express shared settings directly. | Extends scalar matching, overlay composition and their consumers; the boundary between shared and pool fields still needs design. This remains a viable alternative for maintainer review. |
-| Deploy one independent complete bundle per pool | Appears to reuse existing commands without a new composition model. | Duplicates ownership of shared components and cannot safely detect conflicts across deployments; not proposed. |
-| Only move driver pins into accelerator layers | Useful smaller change for per-accelerator defaults. | Does not represent several pools, same-model overrides, shared ownership or scoped validation; insufficient for multi-pool enablement. |
+Authoring shape, resolution strategy and saved representation are separate
+choices. A single input with a pool list can still resolve each pool separately.
+
+| Strategy | Assessment |
+|---|---|
+| One shared recipe plus a list of driver policies | Smallest solution when differences are limited to drivers, kernel parameters and upgrade policy. Does not express independently selected fabric, NodeWright or workload stacks. |
+| Resolve each pool, then compose declared scopes — proposed | Reuses catalog matching for each environment and exposes non-driver differences. Requires explicit component-scope rules and an aggregate result. |
+| Deploy independent complete bundles per pool | Duplicates shared-resource ownership and discovers conflicts too late. |
+| Replace the resolver with a pool-aware matching engine | Could produce the same aggregate directly, but changes matching and overlay behavior without a demonstrated need. |
+
+The proposed strategy keeps the small driver-policy case while allowing
+independent pool criteria. Existing GB200/GB300 NVKE recipes already differ in
+kernel, fabric and NodeWright requirements, so driver pins alone are not a
+sufficient general model. Initial composition supports the explicit scopes
+below; unhandled differences fail rather than being merged speculatively.
 
 ## Proposed Decision
 
-Compose pool-specific recipe resolutions into one cluster configuration
-before generating deployment artifacts. Resolve every pool against the same
-pinned catalog and AICR version, preserve each pool's identity and settings,
-and reject incompatible shared requirements before producing a deployable
-result.
+### Input, resolution and saved result
 
-This is the proposed mechanism for the named-pool model introduced above.
-Whether the composed result extends `RecipeResult` or uses a new versioned
-aggregate remains an API decision for review. The CLI, SDK, REST API and any
-selected AICR operator integration must consume the same model.
+Extend `AICRConfig.spec.recipe` with `pools` and typed `shared` choices.
+Service identifies the cluster environment and cannot vary by pool. Cluster
+criteria provide OS, intent and platform defaults, which pools may override;
+accelerator selection belongs to each pool. Require unique pool IDs and
+nonempty selectors. Include tolerations and optional `desiredNodes`; explicit
+zero differs from omission. Keep legacy single-pool input unchanged.
 
-### One desired configuration with explicit pool identity
+Process the complete request in this order:
 
-The integration supplies a stable ID, node selection, recipe criteria and
-software overrides for each pool. GPU product discovery verifies the declared
-hardware; it does not define pool identity. Two pools may have the same GPU
-product while requesting different driver settings.
+1. Validate identities, placement and supported configuration fields.
+2. Resolve each pool with scalar `Criteria`, its placement and pool-scoped
+   observations, using one pinned catalog and AICR version.
+3. Extract declared pool-owned settings/resources; normalize remaining shared
+   defaults and compare them. Explicit shared choices go through normal
+   recipe validation and must agree with resolved requirements.
+4. Produce one resolved aggregate and resource ownership map, then bundle it.
 
-For example, the desired state could contain the following information.
-This table illustrates the information required, not a committed API schema.
+Propose a new `ClusterRecipeResult` containing common input/catalog digests,
+the pool results, shared components and pool-to-resource associations. Keep
+existing `RecipeResult` fields and scalar metadata meanings unchanged. Apply
+[ADR-022](022-artifact-maturity-and-deprecation.md): introduce the new kind on
+its default beta track (`aicr.run/v1beta1` at this baseline), with a maturity-map
+row and read-gate entry. Old binaries must reject unsupported input/results.
+Exact field spelling is provisional; this ownership and compatibility boundary
+is the proposed decision. CLI, SDK and REST API use the same contract.
 
-| Scope | Identity | Configuration |
-|---|---|---|
-| Cluster | Shared runtime | One GPU Operator and NFD installation with agreed versions/settings. |
-| Pool | `training` | A stable pool selector, H100 criteria, and its selected driver and tuning. |
-| Pool | `inference` | A distinct pool selector, L40S criteria, and its selected driver and tuning. |
+### Worked example
 
-Require unambiguous pool membership. A first implementation can require an
-integration-supplied pool label with a distinct value per pool, rather than
-attempting to prove arbitrary selectors disjoint. Validate duplicate IDs,
-missing selector identity, overlapping selection and observed mismatches.
-Define empty-pool behavior separately from unmatched-node behavior: a declared
-pool scaled to zero is not evidence of a configuration failure or available
-GPU capacity.
+The following is proposed authoring syntax, not input accepted by today's CLI.
+It assumes matching catalog entries; versions illustrate differences rather
+than qualify a hardware/driver pair.
 
-An observed GPU node outside the configured pools must be reported; it must
-not silently receive a default driver configuration from this composition.
-Whether it blocks all changes or only prevents a complete-cluster support
-claim remains an explicit review question. Discovery must also work before
-GPU Feature Discovery has populated product labels.
+```yaml
+kind: AICRConfig
+apiVersion: aicr.run/v1beta1
+spec:
+  recipe:
+    criteria: {service: nvke, os: ubuntu}
+    shared:
+      components:
+        gpu-operator: {version: v26.7.3}
+    pools:
+      - id: training
+        criteria: {accelerator: h100, intent: training}
+        nodeSelector: {example.com/gpu-pool: training}
+        tolerations: ["dedicated=gpu:NoSchedule"]
+        desiredNodes: 2
+        driver: {version: "595.91.07", kernelConfig: training-kernel}
+      - id: inference
+        criteria: {accelerator: l40s, intent: inference}
+        nodeSelector: {example.com/gpu-pool: inference}
+        tolerations: ["dedicated=gpu:NoSchedule"]
+        desiredNodes: 1
+        driver: {version: "580.126.20"}
+```
 
-### Resolve together and assign each resource one owner
+`training-kernel` denotes pool-owned kernel configuration carried by that
+pool's resolved component/manifests. It must exist; arbitrary references are
+not enough to construct it. Shared-component agreement is still required.
 
-The composition step records which requirements are shared and which may
-vary by pool. This classification must
-be explicit for the affected components; do not infer it merely from values
-being equal in one example.
+| Generated inventory | Owner / association |
+|---|---|
+| One GPU Operator release and ClusterPolicy; one NFD installation | Shared cluster configuration. Driver-CR mode on; automatic default driver off. |
+| `NVIDIADriver/aicr-training` | Pool `training`, its selector/tolerations and version `595.91.07`. |
+| `ConfigMap/aicr-training-kernel` | Pool `training`; referenced by its driver object. |
+| `NVIDIADriver/aicr-inference` | Pool `inference`, its selector/tolerations and version `580.126.20`. |
+| ClusterRecipeResult | Both pool results, shared releases, source digests and the associations above. |
 
-- Shared release identity, chart version and shared values must agree. On
-  disagreement, report the pools and fields in conflict. Do not choose the
-  newest version, the first pool, or the last applied values.
-- Generate one managed instance of each shared component. Its deployment
-  owner applies its Helm release and associated objects; each pool does not
-  independently install or own another copy of that release.
-- Generate stable, uniquely named pool objects with disjoint placement.
-  For the explicitly scoped POC, disable automatic default-driver creation
-  and generate the intended pool policies. Upstream also supports an explicit
-  default fallback; adopting it requires a defined unmatched-node policy,
-  rather than treating every default resource as a conflict.
-- Shared components may need to reference the configured pools; shared does
-  not mean immutable. Recompute those references explicitly when pools change
-  and report the effect on all pools that depend on the component.
+Different driver versions are allowed after extraction. Different final shared
+toolkit versions fail with the two pool IDs and conflicting field; duplicate
+pool IDs or ambiguous selectors fail before generating a deployable bundle.
 
-This requires a defined composition contract, not an unrestricted deep merge
-of complete recipes. Network/fabric components, toolkit settings, NodeWright
-rules and kernel tuning must be reviewed individually: some settings may be
-shared while their generated node configuration must be scoped.
+### Field ownership and composition
 
-Reconcile this model with [ADR-018](018-class-partitioned-bundles.md). Its
-resolve-once/partition invariant currently concerns one recipe; extending it
-to multiple pool resolutions is a design change, not behavior already
-provided by class partitioning.
+Current recipes put driver and shared settings inside the same `gpu-operator`
+component. Ordinary name-keyed overlay merging would collapse those entries.
+Composition must split the scopes first, not compare or concatenate complete
+resolved components.
 
-### Generate and deploy one coherent configuration
+| Initial scope | Composition rule |
+|---|---|
+| GPU Operator / NFD release identities, versions and common settings; toolkit/device-plugin/exporter versions | One shared configuration. Final normalized values must agree; no newest-version, first-pool or last-writer selection. |
+| Driver version/type, module configuration, supported driver sidecars and upgrade policy | Extract legacy driver values or existing NVIDIADriver values into pool-owned driver objects. A typed pool override takes precedence over that pool's recipe default and is validated normally. |
+| Driver selectors/tolerations and auxiliary manifests | Use the pool placement; assign stable pool-qualified names and rewrite references. Missing references fail. |
+| Other NodeWright/network/fabric differences | Require a reviewed component-specific scope rule. Reject conflicting or unclassified differences; do not invent a generic deep merge. |
 
-The resulting artifact records pool identities, selectors, resolved pool
-recipes, shared configuration, resource ownership and input digests. Exact
-serialization and API versioning require review before implementation.
-Existing single-pool inputs retain their behavior; introducing composition
-must not silently reinterpret a saved single-pool recipe.
+Conflicting shared explicit values are errors, not overrides that hide another
+pool's requirements. Combine required component identities and dependencies;
+an explicit disable conflicting with a requirement, or a dependency cycle,
+fails. Identical shared objects may coalesce; same-identity objects with
+different content fail. Preserve pre/post-manifest ordering and reject
+cross-pool references to a pool-owned object unless explicitly supported.
+Reconcile this aggregate with [ADR-018](018-class-partitioned-bundles.md), which
+partitions one resolved recipe today; leave that historical decision unchanged.
 
-All supported deployers must preserve the same resource identities,
-dependencies and ownership. Generation tests cover Helm, Argo CD,
-Argo CD Helm, Flux, Helmfile, Terraform and Fleet. Deployment qualification
-is separate and must identify which engine and configuration were exercised.
+Pool placement is not a shared-value conflict. Shared controllers retain
+cluster-level placement. Shared node services must cover the selected pools,
+including their required tolerations, using that component's supported
+placement mechanism. If it cannot express the required placement, reject the
+combination rather than silently using one pool's selector.
 
-The CLI generates configuration; it does not acquire a reconciliation loop.
-Under [ADR-027](027-aicr-operator.md), the AICR operator coordinates AICR jobs
-and writes deployment-engine objects; the engine installs shared releases
-and driver objects, and GPU Operator manages the GPU software. There must be
-one authoritative deployment path per resource, including explicitly
-preinstalled resources if that integration supports them.
+### Membership, observations and updates
 
-If NVKE uses this operator path, adapting the scalar criteria, placement,
-discovery gates, plans, readiness and status is required implementation.
-Keep homogeneity checks within each declared pool where they are necessary;
-do not accept heterogeneous nodes by weakening checks across the board.
+The integration provisions one permitted pool-label key, common to all pools,
+with a distinct value per pool; each selector must include it. NVKE already
+accepts pool labels and taints and checks their propagation. AICR consumes them rather than creating
+infrastructure pools. Carry tolerations into driver and validator placement.
 
-### Keep results and updates scoped accurately
+| Situation | Proposed behavior |
+|---|---|
+| Declared pool has no observed nodes | Offline generation allowed. Live results say not exercised/unavailable, never a GPU-validation pass. Explicit `desiredNodes: 0` distinguishes intentional zero from a missing required pool. |
+| GPU node matches no configured pool | No generated driver policy; report outside configured coverage. Targeted generation continues unless a shared safety check fails. No whole-cluster qualification claim. |
+| Duplicate ID or overlapping pool selection | Reject. Distinct values on the required label key make selectors disjoint even before nodes exist. |
+| Pool is renamed or removed | Rename is explicit resource replacement; removal affects only its managed objects. Retain shared objects and assess transitions through existing upgrade approval. |
 
-Snapshot consumers must distinguish the selected pool's observations from
-cluster inventory. A validator for one pool must not schedule into another
-because it happens to expose `nvidia.com/gpu`. Record pool identity, actual
-checked nodes and the deployed recipe/bundle identity in results and signed
-evidence. Review evidence-format compatibility with
-[#3923](https://github.com/NVIDIA/aicr/issues/3923).
+Snapshot-agent placement is not inventory scoping: topology collection lists
+cluster Nodes. Retain that inventory and derive pool views for matching and
+validation. Record pool ID, checked nodes and configuration identity; do not
+reinterpret one sampled observation as evidence for an entire pool. Per-pool
+counts drive pool checks; aggregate counts drive shared sizing under
+[ADR-030](030-node-count-sizing.md).
 
-Recording a sampled result is not proof that every node passed. Preserve
-sampling limitations and avoid relabeling a scoped observation as a
-whole-cluster verdict. Correcting general sampling coverage is separate work,
-not an implicit prerequisite to composing pool configurations.
+Resource names derive deterministically from pool ID within the existing
+single-cluster release ownership boundary. Invalid or colliding normalized
+names fail. Settings edits retain identity. Results identify which pool failed
+selection, configuration, installation or validation.
 
-Configuration and validation diagnostics identify the affected pool and
-whether the failure concerns selection, conflicting shared settings,
-installation or validation. The AICR operator preserves that identity in the
-status it owns; a successful pool must not conceal another pool's failure.
-These are reporting requirements for the selected workflow, not a new
-continuous monitoring or compliance service.
+### Deployment path
 
-Updates compare both shared and pool-specific resources using
-[ADR-021](021-component-upgrade-safety.md). A pool change cannot silently
-change another pool's desired driver or delete a shared release. A shared
-change must expose the affected pools and keep the existing upgrade approval
-rules. Infrastructure pool deletion and general drain/replacement policy
-remain with the integration and existing lifecycle owners.
-Existing guarantees must continue to hold across pools. A demonstrated
-multi-pool regression or dependency remains in scope; general lifecycle
-hardening is not added without establishing that connection.
+For the initial NVIDIA Kubernetes Engine (NVKE) POC, extend the existing
+[tenant-runtime path](https://github.com/dsx-ai-factory/nvke/blob/00d375a74311c6f6acec85a65e510a5fb4c9f2ab/controller/test/e2e/tenant_gpu_runtime_test.go#L124):
+AICR CLI generation, bundled `deploy.sh`, then AICR validation. This is a
+concrete starting path, not a decision about all future NVKE deployment.
+Preserve ownership, dependencies and identities across all seven generators:
+Helm, Helmfile, Argo CD, Argo CD Helm, Flux, Terraform and Fleet.
+
+The CLI generates artifacts; deployment engines apply them. If subsequently
+used, the [AICR operator](027-aicr-operator.md) consumes the same aggregate and
+must adapt its scalar criteria, placement and readiness gates. Current empty
+and homogeneous-group checks cannot simply be removed. Do not qualify that
+future path using CLI-only evidence.
 
 ## Consequences
 
-The catalog can continue describing individual environments while the
-composition step establishes cluster-wide ownership and compatibility. This
-adds a shared contract for the resolver, artifact consumers, deployers and
-operator plans; named driver policies alone do not implement that contract.
-The exact schema and compatibility changes must be agreed before dividing
-implementation work or assigning estimates.
-
-Existing single-pool inputs retain their behavior. Multiple pools do not
-implicitly add new monitoring systems, comprehensive sampling, migration or
-infrastructure lifecycle guarantees; the boundaries above still apply.
+AICR gains a maintained field-scope contract, an aggregate artifact and consumer
+updates. Each newly supported pool-specific component needs explicit ownership,
+reference and validation rules. Some independently valid recipes will fail
+composition because their shared requirements conflict; diagnostics must name
+that conflict rather than silently choose a winner. Stable pool identities
+also become part of upgrade assessment. Implementation effort follows this
+contract and component review, not the earlier manifest prototype estimates.
 
 ## Validation and Implementation Planning
 
-### Qualification boundaries
+Test the example's split, allowed driver differences and rejected shared
+conflicts; add two same-model pools with different settings to catch accidental
+keying by accelerator. Preserve legacy single-pool behavior. Cover stable
+reload/identity, empty and unmatched pools, tolerations, scoped validation and
+resource removal.
+Coordinate discovery/placement with [#3922](https://github.com/NVIDIA/aicr/issues/3922)
+and evidence compatibility with [#3923](https://github.com/NVIDIA/aicr/issues/3923).
 
-The existing multi-driver mechanism does not qualify every GPU stack
-combination. For each required difference beyond driver-resource settings,
-check the pinned toolkit, device-plugin, feature-discovery and fabric paths.
-Record whether existing configuration suffices, an upstream change is needed,
-or the combination cannot be supported. AICR rendering cannot overcome an
-incompatible component.
+Reuse existing AICR renderer/component tests and NVKE's simulated baseline.
+Add integration-specific cases, not a second full AICR qualification suite.
+Simulation proves control behavior. For selected physical pools, compare
+intended and observed software, run a GPU workload, and record checked nodes,
+exact recipes/bundles, component versions and limitations.
 
-Before committing to the implementation scope, record a small set of tested
-combinations with exact component versions, intended pool differences and the
-evidence still needed. This record documents qualification, not a configuration
-allowlist: absence from it is not, by itself, a reason to reject an otherwise
-valid configuration. Existing recipe constraints and known component
-incompatibilities still apply; untested configurations gain no support claim.
-Start with fresh pools and explicit placement. Which physical combinations qualify the first support claim, including whether
-same-model/two-driver operation is required, remains to be agreed with the
-integration and component maintainers.
+Select a small set of qualification cases, then attach results as obtained.
+That record is not a configuration allowlist: unlisted otherwise-valid inputs
+remain unqualified rather than rejected solely for being unlisted. Existing
+constraints and known incompatibilities still apply. Check required non-driver
+settings against the pinned components before claiming support; rendering does
+not establish hardware compatibility.
 
-### Acceptance cases and implementation planning
+## Decisions Requiring External Agreement
 
-Agree the model and affected interfaces before splitting implementation into
-tickets or assigning effort. The following are acceptance cases, not promised
-PR boundaries:
+- Customer-priority combinations and the first supported configuration set.
+- Whether existing-cluster driver-ownership migration is required initially.
+- Hardware access, execution ownership and responsibility for requalification.
 
-1. Two selected pools retain distinct software settings; same-model pools are
-   distinguished by pool ID, not a different accelerator name.
-2. Shared components appear once. Incompatible settings and ambiguous pool
-   membership fail before a deployable artifact is produced.
-3. Reloading the saved configuration preserves identities and ownership.
-   Updating/removing one pool leaves unrelated desired state intact; empty
-   and unmatched pools follow the documented policy.
-4. Each deployer preserves those invariants. The selected integration is
-   replayed through its actual deployment path, including the AICR operator
-   if used, rather than qualified only by rendering.
-5. Validation workloads target the selected pool. Results and signed evidence
-   retain configuration identity, checked-node scope and coverage limits.
-6. Existing single-pool inputs retain their documented behavior. Simulation
-   demonstrates control behavior; physical results identify exact tested
-   recipes, bundles, component versions and remaining limitations. For each
-   selected physical pool, compare intended and observed driver/software
-   settings and run a GPU workload on that pool. Record which nodes were
-   checked; this is not a new exhaustive per-node coverage guarantee.
-
-Reuse existing AICR renderer, component and validator tests for behavior they
-already cover. NVKE integration tests demonstrate that pool provisioning,
-selection and the chosen deployment path work together; they do not duplicate
-the full AICR qualification suite. Reuse the established simulated baseline
-and add runtime-specific cases where integration introduces new behavior.
-
-Coordinate discovery/placement with
-[#3922](https://github.com/NVIDIA/aicr/issues/3922) and validation/evidence
-with [#3923](https://github.com/NVIDIA/aicr/issues/3923). Reuse their contracts
-where possible without absorbing their broader portability work. The design
-does not accept the earlier prototype estimates as implementation estimates.
-
-## Open Questions for Review
-
-- Should the pool composition be a versioned aggregate of recipe resolutions
-  or an extension of the existing recipe format? Where are shared choices
-  authored, and which compatibility/versioning rules apply?
-- Which per-pool differences beyond the supported driver-resource settings
-  are required initially? Can the shared operands support them through
-  existing configuration, or is upstream input needed?
-- Does the initial NVKE integration require the AICR operator? If so, which
-  operator API and migration changes belong in the first implementation?
-- Is fresh-pool bringup sufficient initially, or is driver-ownership migration
-  required? If required, add staged handoff, interruption and recovery tests.
-- What should unmatched GPU nodes block, and who owns the required stable
-  pool labels before GPU software is installed?
-- Which hardware cases are required for the initial support claim, who runs
-  them, and who maintains that qualification as component versions change?
+Maintainers are asked to review the concrete contract above. Field names,
+package boundaries and ticket/PR breakdown can be refined without asking
+reviewers to supply the missing architecture or compatibility research.
 
 Created with AI assistance
