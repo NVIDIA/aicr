@@ -856,7 +856,7 @@ func TestBuildLaneBundle(t *testing.T) {
 func TestBuildRecordsTheBundleRecipeForValidation(t *testing.T) {
 	t.Parallel()
 	// v1.3.0 adds nktp to the lane bundle.
-	for version, components := range map[string]int{"v1.0.0": 15, "v1.1.2": 15, "v1.2.0": 15, "v1.3.0": 16} {
+	for version, components := range map[string]int{"v1.0.0": 15, "v1.1.2": 15, "v1.2.0": 15, "v1.3.0": 16, "v1.4.0": 16} {
 		t.Run(version, func(t *testing.T) {
 			t.Parallel()
 			in := buildInput(t)

@@ -217,6 +217,67 @@ func TestAssessStepsV130Records(t *testing.T) {
 	}
 }
 
+// AICR v1.4.0 blocks the lane's move from v1.3.0: kai-scheduler (v0.16.9 to
+// v0.18.8) crosses three recorded boundaries and kubeflow-trainer's record
+// (2.2.0 to 2.4.0) is blocked, so the transition stops with no rollout. The
+// manual records alone would not stop it: aws-ebs-csi-driver's, on EKS only,
+// holds verify-taint after its apply step, and nvsentinel's ends with its own
+// apply step, so it holds nothing.
+func TestAssessStepsV140Records(t *testing.T) {
+	t.Parallel()
+	rel := func(component, namespace, chart string) plan.Release {
+		return plan.Release{ID: component, Component: component, TargetNamespace: namespace,
+			Chart:  plan.Chart{Repository: "oci://r/charts/" + component, Digest: plan.DigestOf([]byte(chart))},
+			Values: plan.DigestedRef{Digest: plan.DigestOf([]byte("v1"))}}
+	}
+	doc := func(rels ...plan.Release) *plan.Document { return &plan.Document{Releases: rels} }
+	upgrades := func(ids ...string) []v1alpha1.RolloutStep {
+		steps := make([]v1alpha1.RolloutStep, 0, len(ids))
+		for _, id := range ids {
+			steps = append(steps, v1alpha1.RolloutStep{Release: id, Operation: v1alpha1.OperationUpgrade})
+		}
+		return steps
+	}
+	for _, lane := range []string{"eks", "gke"} {
+		report, err := aicrjob.ParseUpgradeReport(fixture(t, "..", "aicrjob", "testdata", "v1.4.0", "upgrade-check-v1.3.0-to-v1.4.0-"+lane+".json"), "argocd")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Run(lane+"/blocked", func(t *testing.T) {
+			t.Parallel()
+			from := doc(rel("kai-scheduler", "kai-scheduler", "v0.16.9"), rel("kubeflow-trainer", "kubeflow", "2.2.0"))
+			to := doc(rel("kai-scheduler", "kai-scheduler", "v0.18.8"), rel("kubeflow-trainer", "kubeflow", "2.4.0"))
+			_, err := assessSteps(upgrades("kai-scheduler", "kubeflow-trainer"), from, to, report)
+			named := err != nil && strings.Contains(err.Error(), "kai-scheduler is blocked") && strings.Contains(err.Error(), "kubeflow-trainer is blocked")
+			if operrors.ReasonOf(err) != ReasonTransitionBlocked || !named {
+				t.Fatalf("assessSteps() = %v, want TransitionBlocked naming kai-scheduler and kubeflow-trainer", err)
+			}
+		})
+		manual := []struct {
+			component, namespace, from, to string
+			want                           []string
+		}{
+			{"nvsentinel", "nvsentinel", "v1.31.0", "v1.32.0", nil},
+		}
+		if lane == "eks" {
+			manual = append(manual, struct {
+				component, namespace, from, to string
+				want                           []string
+			}{"aws-ebs-csi-driver", "kube-system", "2.59.0", "2.68.1", []string{"verify-taint"}})
+		}
+		for _, tc := range manual {
+			t.Run(lane+"/"+tc.component, func(t *testing.T) {
+				t.Parallel()
+				steps := upgrades(tc.component)
+				approval, err := assessSteps(steps, doc(rel(tc.component, tc.namespace, tc.from)), doc(rel(tc.component, tc.namespace, tc.to)), report)
+				if err != nil || !approval || steps[0].Assessment != v1alpha1.AssessmentManual || !slices.Equal(steps[0].PostApplySteps, tc.want) {
+					t.Fatalf("assessSteps() = %v, %v; step %+v", approval, err, steps[0])
+				}
+			})
+		}
+	}
+}
+
 // A recipe change runs AICR's upgrade-check before the rollout exists; the
 // report is kept, referenced from the rollout, and decides approval. A
 // blocked verdict stalls without a rollout.

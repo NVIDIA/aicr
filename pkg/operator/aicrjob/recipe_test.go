@@ -30,15 +30,16 @@ import (
 // for the lane criteria (see testdata/<version>/README.md): the lowest
 // supported release, the newest, and the releases each newer release's
 // upgrade-check fixtures start from.
-var fixtureVersions = []string{"v1.0.0", "v1.1.2", "v1.2.0", "v1.3.0"}
+var fixtureVersions = []string{"v1.0.0", "v1.1.2", "v1.2.0", "v1.3.0", "v1.4.0"}
 
 // laneComponents is the number of components the lane recipes resolve in
 // version: v1.3.0 adds nktp.
 func laneComponents(version string) int {
-	if version == "v1.3.0" {
-		return 17
+	switch version {
+	case "v1.0.0", "v1.1.2", "v1.2.0":
+		return 16
 	}
-	return 16
+	return 17
 }
 
 // Lane recipe fixtures, the same for every fixture version.
