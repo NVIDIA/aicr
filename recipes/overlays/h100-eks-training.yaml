@@ -56,11 +56,13 @@ spec:
           enabled: true
         # Temporary operand pin, EKS H100 only (#4135). The v26.7.3 chart
         # defaults to dcgm 4.7.0 with dcgm-exporter 4.9.0. 4.9.0 builds a
-        # separate NVLink collector and treats a refused field watch as fatal,
-        # so where DCGM enumerates NVSwitch entities — observed on p5.48xlarge,
-        # not on AKS H100 or EKS GB300 — the exporter exits about a second
-        # after start, ClusterPolicy stays notReady on state-dcgm-exporter, and
-        # the deployment readiness gate never passes.
+        # separate NVLink collector and treats a refused field watch as fatal.
+        # On p5.48xlarge DCGM refuses the watch, so the exporter exits about a
+        # second after start, ClusterPolicy stays notReady on
+        # state-dcgm-exporter, and the deployment readiness gate never passes.
+        # The logs do not say whether the refused group held GPU links or
+        # switch links; NVSwitch visibility is the leading hypothesis, since
+        # AKS H100 and EKS GB300 see no switches and are unaffected.
         #
         # Scoped to this overlay rather than the shared component values on
         # purpose. DCGM 4.6.1 classifies fields 1011/1012 as GPU fields, so

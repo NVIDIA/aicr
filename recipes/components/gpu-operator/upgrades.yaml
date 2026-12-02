@@ -94,10 +94,13 @@ transitions:
       - steps:
           - id: check-dcgm-operand-pins
             description: >-
-              On an EKS H100 target, confirm the recipe you are applying pins
-              components.gpu-operator.values.dcgmExporter.version to
-              4.6.1-4.8.4-distroless and .dcgm.version to 4.6.1-1-ubuntu24.04.
-              Regenerate the recipe from the current catalog if it does not.
+              On an EKS H100 target, find the componentRefs entry named
+              gpu-operator in the recipe you are applying and confirm
+              overrides.dcgmExporter.version is 4.6.1-4.8.4-distroless and
+              overrides.dcgm.version is 4.6.1-1-ubuntu24.04. If either is
+              absent or different, regenerate the recipe from the current
+              catalog with --intent training or --intent inference, the two
+              overlays that carry the pins.
             reason: >-
               A recipe generated before #4135 carries the chart default
               exporter 4.9.0, which crashloops on this hardware and takes all
