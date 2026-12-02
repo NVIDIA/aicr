@@ -228,7 +228,7 @@ func TestDeployer_EnsureRBAC(t *testing.T) {
 				verbs:     []string{verbGet, verbList},
 			},
 			{
-				// Literals, not rbac.go's constants, so a wrong constant fails here.
+				// Literals, not consts.go's constants, so a wrong constant fails here.
 				name:      "NodeResourceTopologies",
 				apiGroups: []string{"topology.node.k8s.io"},
 				resources: []string{"noderesourcetopologies"},
