@@ -180,7 +180,12 @@ driver:
   # Do not substitute a newer R580 patch without re-validating EFA —
   # 580.173.02 is the exact measured baseline. Per-family overrides, so
   # non-P6e families can advance independently, are tracked separately.
-  version: 580.173.02
+  # TEST ONLY -- do not merge. Bumped from 580.173.02 to test whether the NVML
+  # out-of-bounds fix changes the refused NVLink watch on p5.48xlarge (#4135).
+  # The DCGM operands are deliberately left at the v26.7.3 chart defaults
+  # (dcgm 4.7.0 / dcgm-exporter 4.9.0) so the crash can still reproduce --
+  # pinning them would mask the variable under test.
+  version: 580.196.07
   enabled: true
   # Replaces useOpenKernelModules, which the chart deprecated and made a
   # no-op (identical NOTE in v26.3.3 and v26.7.0 values.yaml), so the old
