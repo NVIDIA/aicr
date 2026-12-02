@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"aicr.run/pkg/constraints"
 	"aicr.run/pkg/errors"
@@ -31,6 +32,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	utilnet "k8s.io/apimachinery/pkg/util/net"
 	"k8s.io/component-helpers/scheduling/corev1/nodeaffinity"
 )
 
@@ -70,10 +72,12 @@ const (
 	snapshotMIGCountSuffix         = ".count"
 	snapshotHostnameLabel          = "kubernetes.io/hostname"
 
-	snapshotPodSecurityLabel = "pod-security.kubernetes.io/enforce"
-	snapshotPrivilegedLevel  = "privileged"
-	snapshotProbePodPrefix   = "aicr-snapshot-admission-probe-"
-	snapshotProbeImage       = "registry.k8s.io/pause:3.10"
+	snapshotPodSecurityLabel   = "pod-security.kubernetes.io/enforce"
+	snapshotPrivilegedLevel    = "privileged"
+	snapshotPodSecurityRefusal = "violates PodSecurity"
+	snapshotFailedCreate       = "FailedCreate"
+	snapshotProbePodPrefix     = "aicr-snapshot-admission-probe-"
+	snapshotProbeImage         = "registry.k8s.io/pause:3.10"
 
 	snapshotGPUNodesName = "gpu-nodes"
 )
@@ -109,28 +113,39 @@ type snapshotRequirement struct {
 
 // snapshotReadCode names the error code for a failed read of a prerequisite: a
 // denied read is UNAUTHORIZED (the validator cannot see it, which is an RBAC
-// problem, not a cluster fault), a timeout is TIMEOUT, anything else INTERNAL.
+// problem, not a cluster fault), a timeout is TIMEOUT, an unavailable API
+// server or a dropped connection is UNAVAILABLE (as in
+// classifyCapabilityProbeError), anything else INTERNAL.
 func snapshotReadCode(err error) errors.ErrorCode {
 	switch {
 	case apierrors.IsForbidden(err), apierrors.IsUnauthorized(err):
 		return errors.ErrCodeUnauthorized
 	case allocmode.IsK8sTimeoutErr(err):
 		return errors.ErrCodeTimeout
+	case apierrors.IsServiceUnavailable(err), utilnet.IsConnectionReset(err),
+		utilnet.IsConnectionRefused(err), utilnet.IsHTTP2ConnectionLost(err):
+		return errors.ErrCodeUnavailable
 	default:
 		return errors.ErrCodeInternal
 	}
 }
 
-// snapshotFailureCode is the code for the aggregate failure: a read that was
-// denied names RBAC and wins, then a timeout, otherwise INTERNAL.
+// snapshotCodeRank orders the codes of failed reads for the aggregate failure:
+// a denied read names RBAC and wins, then a timeout, then an unavailable API
+// server. Unranked codes, including INTERNAL, rank lowest.
+var snapshotCodeRank = map[errors.ErrorCode]int{
+	errors.ErrCodeUnavailable:  1,
+	errors.ErrCodeTimeout:      2,
+	errors.ErrCodeUnauthorized: 3,
+}
+
+// snapshotFailureCode is the code for the aggregate failure: the highest ranked
+// code among the failed reads, otherwise INTERNAL.
 func snapshotFailureCode(failed []snapshotRequirement) errors.ErrorCode {
 	code := errors.ErrCodeInternal
 	for _, r := range failed {
-		if r.code == errors.ErrCodeUnauthorized {
-			return errors.ErrCodeUnauthorized
-		}
-		if r.code == errors.ErrCodeTimeout {
-			code = errors.ErrCodeTimeout
+		if snapshotCodeRank[r.code] > snapshotCodeRank[code] {
+			code = r.code
 		}
 	}
 	return code
@@ -435,9 +450,8 @@ func snapshotStoreRequirement(ctx *validators.Context, namespace string, gpuNode
 			detail: fmt.Sprintf("could not read claim %s/%s: %v", namespace, claimName, err)}
 	}
 	if claim.Status.Phase != corev1.ClaimBound {
-		return snapshotRequirement{name: name, detail: fmt.Sprintf(
-			"claim %s/%s is %s; Snapshot's claim is ReadWriteMany and needs a storage class that supports it",
-			namespace, claimName, claim.Status.Phase)}
+		return snapshotRequirement{name: name, detail: fmt.Sprintf("claim %s/%s is %s; %s",
+			namespace, claimName, claim.Status.Phase, snapshotUnboundAdvice(claim.Spec.AccessModes))}
 	}
 	// Snapshot mounts the claim as a filesystem.
 	if claim.Spec.VolumeMode != nil && *claim.Spec.VolumeMode == corev1.PersistentVolumeBlock {
@@ -468,10 +482,29 @@ func snapshotStoreRequirement(ctx *validators.Context, namespace string, gpuNode
 		namespace, claimName, claim.Spec.AccessModes)}
 }
 
+// snapshotUnboundAdvice words the advice for a claim that is not bound by the
+// access modes it asks for.
+func snapshotUnboundAdvice(modes []corev1.PersistentVolumeAccessMode) string {
+	if slices.Contains(modes, corev1.ReadWriteMany) {
+		return "it asks for ReadWriteMany and needs a storage class that supports it"
+	}
+	names := make([]string, 0, len(modes))
+	for _, m := range modes {
+		names = append(names, string(m))
+	}
+	if len(names) == 0 {
+		return "it names no access mode; check its storage class"
+	}
+	return "check that its storage class can provision a " + strings.Join(names, ", ") + " volume"
+}
+
 // snapshotNamespaceRequirement checks that the namespace exists and admits the
-// privileged node agent. A namespace with no enforce label is not assumed to
-// allow it, because the cluster's Pod Security default applies, so the API
-// server is asked to admit a privileged pod as a dry run.
+// privileged node agent. The evidence is the agent's own pods: admission can
+// weigh who creates a pod (OpenShift SCCs grant the requester's as well as the
+// pod's), and the DaemonSet controller, not the validator, creates them. When
+// the agent targets no node yet, a privileged label passes, and with no label
+// the API server is asked to admit a privileged pod as a dry run, which shows
+// admission for the validator's identity only.
 func snapshotNamespaceRequirement(ctx *validators.Context, namespace string, gpuNodes []corev1.Node) snapshotRequirement {
 	name := "privileged-namespace"
 	ns, err := ctx.Clientset.CoreV1().Namespaces().Get(ctx.Ctx, namespace, metav1.GetOptions{})
@@ -483,38 +516,112 @@ func snapshotNamespaceRequirement(ctx *validators.Context, namespace string, gpu
 			detail: fmt.Sprintf("could not read namespace %s: %v", namespace, err)}
 	}
 	level := ns.Labels[snapshotPodSecurityLabel]
-	switch {
-	case level == snapshotPrivilegedLevel:
-		return snapshotRequirement{name: name, ok: true, detail: "namespace " + namespace + " enforces the privileged Pod Security level"}
-	case level != "":
+	if level != "" && level != snapshotPrivilegedLevel {
 		return snapshotRequirement{name: name, detail: fmt.Sprintf(
 			"namespace %s enforces the %q Pod Security level; the node agent is privileged and needs %q", namespace, level, snapshotPrivilegedLevel)}
 	}
-	serviceAccount, err := snapshotAgentServiceAccount(ctx, namespace)
+	agent, found, err := snapshotFindAgent(ctx, namespace)
 	if err != nil {
 		return snapshotRequirement{name: name, code: snapshotReadCode(err),
-			detail: fmt.Sprintf("could not read the snapshot agent DaemonSet in %s, so the admission probe cannot run as its service account: %v", namespace, err)}
+			detail: fmt.Sprintf("could not read the snapshot agent DaemonSet in %s, so whether its pods were admitted is unknown: %v", namespace, err)}
+	}
+	if found && agent.Status.DesiredNumberScheduled > 0 {
+		return snapshotAgentAdmission(ctx, name, namespace, level, agent)
+	}
+	if level == snapshotPrivilegedLevel {
+		return snapshotRequirement{name: name, ok: true, detail: "namespace " + namespace + " enforces the privileged Pod Security level"}
+	}
+	// A policy may admit privileged pods for the agent's service account only.
+	// Without an agent the probe uses the namespace default, because admission
+	// refuses a pod that names an account that does not exist.
+	serviceAccount := ""
+	if found {
+		serviceAccount = agent.Spec.Template.Spec.ServiceAccountName
 	}
 	return snapshotAdmitsPrivilegedPod(ctx, name, namespace, serviceAccount, snapshotProbeHostPaths(gpuNodes))
 }
 
-// snapshotAgentServiceAccount returns the service account of the deployed node
-// agent, or "" when no agent DaemonSet is found. A policy may admit privileged
-// pods for that account only. Without one the probe uses the namespace default,
-// because admission refuses a pod that names an account that does not exist.
-func snapshotAgentServiceAccount(ctx *validators.Context, namespace string) (string, error) {
+// snapshotFindAgent returns the Snapshot node agent DaemonSet in namespace;
+// found is false when there is none.
+func snapshotFindAgent(ctx *validators.Context, namespace string) (agent *appsv1.DaemonSet, found bool, err error) {
 	sets, err := ctx.Clientset.AppsV1().DaemonSets(namespace).List(ctx.Ctx, metav1.ListOptions{})
 	if err != nil {
-		return "", err
+		return nil, false, err
 	}
 	for i := range sets.Items {
 		if snapshotChartObject(&sets.Items[i].ObjectMeta, snapshotAgentSuffix, snapshotAgentComponent) {
-			if sa := sets.Items[i].Spec.Template.Spec.ServiceAccountName; sa != "" {
-				return sa, nil
-			}
+			return &sets.Items[i], true, nil
 		}
 	}
-	return "", nil
+	return nil, false, nil
+}
+
+// snapshotAgentAdmission judges the namespace by the agent DaemonSet: a pod on
+// every node it targets means admission admitted them. A DaemonSet controller
+// whose pods are refused creates none and records a FailedCreate event, whose
+// newest message says why; only a Pod Security refusal in a namespace with no
+// enforce label gets the advice to label it.
+func snapshotAgentAdmission(ctx *validators.Context, name, namespace, level string, agent *appsv1.DaemonSet) snapshotRequirement {
+	want, have := agent.Status.DesiredNumberScheduled, agent.Status.CurrentNumberScheduled
+	if have >= want {
+		return snapshotRequirement{name: name, ok: true, detail: fmt.Sprintf(
+			"the snapshot agent DaemonSet %s/%s has a pod on all %d node(s) it targets, so its pods were admitted", namespace, agent.Name, want)}
+	}
+	detail := fmt.Sprintf("the snapshot agent DaemonSet %s/%s has a pod on %d of the %d node(s) it targets", namespace, agent.Name, have, want)
+	message, err := snapshotLastFailedCreate(ctx, namespace, agent)
+	switch {
+	case err != nil:
+		detail += "; its events could not be read to say why: " + err.Error()
+	case message == "":
+		detail += "; no " + snapshotFailedCreate + " event says why"
+	default:
+		detail += "; the API server refused its pods: " + message
+		if level == "" && strings.Contains(message, snapshotPodSecurityRefusal) {
+			detail += fmt.Sprintf("; label the namespace %s=%s", snapshotPodSecurityLabel, snapshotPrivilegedLevel)
+		}
+	}
+	return snapshotRequirement{name: name, detail: detail}
+}
+
+// snapshotLastFailedCreate returns the message of the newest FailedCreate event
+// on the agent DaemonSet, or "" when there is none.
+func snapshotLastFailedCreate(ctx *validators.Context, namespace string, agent *appsv1.DaemonSet) (string, error) {
+	events, err := ctx.Clientset.CoreV1().Events(namespace).List(ctx.Ctx, metav1.ListOptions{
+		FieldSelector: "involvedObject.name=" + agent.Name,
+	})
+	if err != nil {
+		return "", err
+	}
+	var last *corev1.Event
+	for i := range events.Items {
+		e := &events.Items[i]
+		if e.Reason != snapshotFailedCreate || e.InvolvedObject.Kind != "DaemonSet" || e.InvolvedObject.Name != agent.Name {
+			continue
+		}
+		// A DaemonSet of the same name from an earlier install is another object.
+		if agent.UID != "" && e.InvolvedObject.UID != "" && e.InvolvedObject.UID != agent.UID {
+			continue
+		}
+		if last == nil || snapshotEventTime(e).After(snapshotEventTime(last)) {
+			last = e
+		}
+	}
+	if last == nil {
+		return "", nil
+	}
+	return last.Message, nil
+}
+
+// snapshotEventTime is when an event last occurred, whichever field its
+// recorder set.
+func snapshotEventTime(e *corev1.Event) time.Time {
+	switch {
+	case !e.LastTimestamp.IsZero():
+		return e.LastTimestamp.Time
+	case !e.EventTime.IsZero():
+		return e.EventTime.Time
+	}
+	return e.FirstTimestamp.Time
 }
 
 // snapshotProbeHostPaths returns the host directories the agent mounts on the
@@ -571,18 +678,24 @@ func snapshotAdmitsPrivilegedPod(ctx *validators.Context, name, namespace, servi
 		},
 	}
 	if _, err := ctx.Clientset.CoreV1().Pods(namespace).Create(ctx.Ctx, probe, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}}); err != nil {
-		// Pod Security refuses with Forbidden; the label advice does not fit
-		// other errors, which carry no admission decision.
-		if apierrors.IsForbidden(err) {
+		switch {
+		// Only a Pod Security refusal is fixed by the label. A policy webhook,
+		// an exhausted ResourceQuota or a LimitRange also answer Forbidden.
+		case apierrors.IsForbidden(err) && strings.Contains(err.Error(), snapshotPodSecurityRefusal):
 			return snapshotRequirement{name: name, detail: fmt.Sprintf(
-				"namespace %s has no %s label and the API server would not admit a privileged pod there (dry run): %v; the node agent is privileged, so label the namespace %s=%s",
+				"namespace %s has no %s label and Pod Security would not admit a privileged pod there (dry run): %v; the node agent is privileged, so label the namespace %s=%s",
 				namespace, snapshotPodSecurityLabel, err, snapshotPodSecurityLabel, snapshotPrivilegedLevel)}
+		case apierrors.IsForbidden(err):
+			return snapshotRequirement{name: name, detail: fmt.Sprintf(
+				"namespace %s has no %s label and admission refused a privileged pod there (dry run) for a reason other than Pod Security, so the label would not fix it: %v",
+				namespace, snapshotPodSecurityLabel, err)}
 		}
 		return snapshotRequirement{name: name, code: snapshotReadCode(err), detail: fmt.Sprintf(
 			"namespace %s has no %s label and the privileged-pod admission dry run failed, so admission could not be evaluated: %v",
 			namespace, snapshotPodSecurityLabel, err)}
 	}
-	return snapshotRequirement{name: name, ok: true, detail: "namespace " + namespace + " admits a privileged pod (server-side dry run)"}
+	return snapshotRequirement{name: name, ok: true, detail: "namespace " + namespace +
+		" admits a privileged pod (server-side dry run sent by the validator; no snapshot agent pods to judge by)"}
 }
 
 // snapshotKernelRelease picks major and minor off a kernel release; Azure Linux

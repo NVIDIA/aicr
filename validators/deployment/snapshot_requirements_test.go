@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
@@ -31,6 +32,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 )
@@ -477,22 +479,34 @@ func TestCheckSnapshotRequirements_MissingInstallFails(t *testing.T) {
 }
 
 // TestCheckSnapshotRequirements_UsesTheRecipeNamespace: the Snapshot namespace
-// is the one the recipe's snapshot component names, not the default.
+// is the one the recipe's snapshot component names, and "snapshot" when it
+// names none.
 func TestCheckSnapshotRequirements_UsesTheRecipeNamespace(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name      string
+		recipeNS  string // the snapshot componentRef's namespace; empty names none
 		clusterNS string
 		want      []string // empty means the check passes
 	}{
-		{name: "installed in the recipe namespace", clusterNS: "checkpointing"},
+		{name: "installed in the recipe namespace", recipeNS: "checkpointing", clusterNS: "checkpointing"},
 		{
 			name:      "installed in the default namespace only",
+			recipeNS:  "checkpointing",
 			clusterNS: "snapshot",
 			want: []string{
 				"checkpoint-store: no snapshot operator Deployment (*-operator, app.kubernetes.io/component=operator) in checkpointing",
 				"privileged-namespace: namespace checkpointing does not exist",
+			},
+		},
+		{name: "the recipe names no namespace, installed in the default", clusterNS: "snapshot"},
+		{
+			name:      "the recipe names no namespace, installed elsewhere",
+			clusterNS: "checkpointing",
+			want: []string{
+				"checkpoint-store: no snapshot operator Deployment (*-operator, app.kubernetes.io/component=operator) in snapshot",
+				"privileged-namespace: namespace snapshot does not exist",
 			},
 		},
 	}
@@ -503,7 +517,7 @@ func TestCheckSnapshotRequirements_UsesTheRecipeNamespace(t *testing.T) {
 			c := readySnapshotCluster()
 			c.ns = tt.clusterNS
 
-			err := checkSnapshotRequirements(snapshotContextIn(true, "checkpointing", c.objects()))
+			err := checkSnapshotRequirements(snapshotContextIn(true, tt.recipeNS, c.objects()))
 			if len(tt.want) == 0 {
 				if err != nil {
 					t.Fatalf("checkSnapshotRequirements() = %v, want nil", err)
@@ -1214,7 +1228,10 @@ func TestCheckSnapshotRequirements_ForbiddenReadsAreUnauthorized(t *testing.T) {
 	forbidden := func(resource string) error {
 		return apierrors.NewForbidden(corev1.Resource(resource), "x", stderrors.New("RBAC: access denied"))
 	}
-	const operatorUnknown = "checkpoint-store: could not list the Deployments in snapshot, so the snapshot operator and the checkpoint claim it mounts are unknown"
+	const (
+		operatorUnknown    = "checkpoint-store: could not list the Deployments in snapshot, so the snapshot operator and the checkpoint claim it mounts are unknown"
+		gpuOperatorUnknown = "gpu-operator: could not detect the GPU Operator version"
+	)
 	tests := []struct {
 		name      string
 		resource  string
@@ -1234,6 +1251,11 @@ func TestCheckSnapshotRequirements_ForbiddenReadsAreUnauthorized(t *testing.T) {
 		// bound ReadWriteMany here, must not stand in for the unknown one.
 		{name: "operator deployment forbidden", resource: "deployments", namespace: "snapshot", err: forbidden("deployments"), want: errors.ErrCodeUnauthorized, detail: operatorUnknown},
 		{name: "operator deployment read times out", resource: "deployments", namespace: "snapshot", err: apierrors.NewTimeoutError("slow", 1), want: errors.ErrCodeTimeout, detail: operatorUnknown},
+		{name: "claim read unavailable", resource: "persistentvolumeclaims", err: apierrors.NewServiceUnavailable("try again later"), want: errors.ErrCodeUnavailable},
+		// Only the GPU Operator's namespace fails; its later namespaces answer
+		// NotFound, which must not replace the denied or timed-out read.
+		{name: "GPU Operator deployment forbidden", resource: "deployments", namespace: "gpu-operator", err: forbidden("deployments"), want: errors.ErrCodeUnauthorized, detail: gpuOperatorUnknown},
+		{name: "GPU Operator deployment read times out", resource: "deployments", namespace: "gpu-operator", err: apierrors.NewTimeoutError("slow", 1), want: errors.ErrCodeTimeout, detail: gpuOperatorUnknown},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1261,25 +1283,36 @@ func TestCheckSnapshotRequirements_ForbiddenReadsAreUnauthorized(t *testing.T) {
 			if tt.detail != "" && !strings.Contains(err.Error(), tt.detail) {
 				t.Errorf("error %q should contain %q", err, tt.detail)
 			}
-			if tt.namespace != "" && strings.Contains(err.Error(), "gpu-operator: could not") {
+			if tt.namespace == "snapshot" && strings.Contains(err.Error(), "gpu-operator: could not") {
 				t.Errorf("error %q: the GPU Operator read must not fail when only %s is refused", err, tt.namespace)
+			}
+			if tt.namespace == "gpu-operator" && strings.Contains(err.Error(), "checkpoint-store: ") {
+				t.Errorf("error %q: checkpoint-store must not fail when only %s is refused", err, tt.namespace)
 			}
 		})
 	}
 }
 
-// TestCheckSnapshotRequirements_AdmissionDryRunErrorsOtherThanForbidden: only a
-// Forbidden dry run is an admission refusal and gets the relabel advice. A
-// timeout, a failing webhook or an unavailable API server received no admission
-// decision, so the failure carries the error's code and no advice.
-func TestCheckSnapshotRequirements_AdmissionDryRunErrorsOtherThanForbidden(t *testing.T) {
+// TestCheckSnapshotRequirements_AdmissionDryRunErrors: only a Pod Security
+// refusal gets the relabel advice. A policy webhook or an exhausted
+// ResourceQuota also answers Forbidden; that is a refusal the label does not
+// fix, reported with its message. A timeout, a failing webhook or an
+// unavailable API server received no admission decision, so the failure
+// carries the error's code and no advice.
+func TestCheckSnapshotRequirements_AdmissionDryRunErrors(t *testing.T) {
 	t.Parallel()
 
+	const (
+		refused    = "for a reason other than Pod Security, so the label would not fix it"
+		notJudged  = "admission could not be evaluated"
+		webhook403 = `admission webhook "validation.gatekeeper.sh" denied the request: [privileged-containers] privileged container is not allowed: probe`
+	)
 	tests := []struct {
 		name      string
 		denial    error
 		want      errors.ErrorCode
-		wantLabel bool // whether the error advises labeling the namespace privileged
+		wantLabel bool   // whether the error advises labeling the namespace privileged
+		wantText  string // text the error must contain when it gives no label advice
 	}{
 		{
 			name:      "Pod Security refuses",
@@ -1287,9 +1320,21 @@ func TestCheckSnapshotRequirements_AdmissionDryRunErrorsOtherThanForbidden(t *te
 			want:      errors.ErrCodeInternal,
 			wantLabel: true,
 		},
-		{name: "dry run times out", denial: apierrors.NewTimeoutError("slow", 1), want: errors.ErrCodeTimeout},
-		{name: "admission webhook call fails", denial: apierrors.NewInternalError(stderrors.New(`failed calling webhook "policy.example.com"`)), want: errors.ErrCodeInternal},
-		{name: "API server unavailable", denial: apierrors.NewServiceUnavailable("try again later"), want: errors.ErrCodeInternal},
+		{
+			name:     "a policy webhook refuses with 403",
+			denial:   apierrors.NewForbidden(corev1.Resource("pods"), "probe", stderrors.New(webhook403)),
+			want:     errors.ErrCodeInternal,
+			wantText: refused + `: pods "probe" is forbidden: ` + webhook403,
+		},
+		{
+			name:     "an exhausted ResourceQuota refuses",
+			denial:   apierrors.NewForbidden(corev1.Resource("pods"), "probe", stderrors.New("exceeded quota: pods, requested: pods=1, used: pods=10, limited: pods=10")),
+			want:     errors.ErrCodeInternal,
+			wantText: refused,
+		},
+		{name: "dry run times out", denial: apierrors.NewTimeoutError("slow", 1), want: errors.ErrCodeTimeout, wantText: notJudged},
+		{name: "admission webhook call fails", denial: apierrors.NewInternalError(stderrors.New(`failed calling webhook "policy.example.com"`)), want: errors.ErrCodeInternal, wantText: notJudged},
+		{name: "API server unavailable", denial: apierrors.NewServiceUnavailable("try again later"), want: errors.ErrCodeUnavailable, wantText: notJudged},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1311,8 +1356,8 @@ func TestCheckSnapshotRequirements_AdmissionDryRunErrorsOtherThanForbidden(t *te
 			if got := strings.Contains(err.Error(), "label the namespace pod-security.kubernetes.io/enforce=privileged"); got != tt.wantLabel {
 				t.Errorf("error %q advises labeling the namespace = %v, want %v", err, got, tt.wantLabel)
 			}
-			if !tt.wantLabel && !strings.Contains(err.Error(), "admission could not be evaluated") {
-				t.Errorf("error %q should say admission could not be evaluated", err)
+			if !tt.wantLabel && !strings.Contains(err.Error(), tt.wantText) {
+				t.Errorf("error %q should contain %q", err, tt.wantText)
 			}
 		})
 	}
@@ -1402,6 +1447,9 @@ func TestSnapshotFailureCode(t *testing.T) {
 		{name: "a timeout", failed: []snapshotRequirement{{name: "kernel"}, {name: "claim", code: errors.ErrCodeTimeout}}, want: errors.ErrCodeTimeout},
 		{name: "a denial after a timeout", failed: []snapshotRequirement{{code: errors.ErrCodeTimeout}, {code: errors.ErrCodeUnauthorized}}, want: errors.ErrCodeUnauthorized},
 		{name: "a denial before a timeout", failed: []snapshotRequirement{{code: errors.ErrCodeUnauthorized}, {code: errors.ErrCodeTimeout}}, want: errors.ErrCodeUnauthorized},
+		{name: "an unavailable API server", failed: []snapshotRequirement{{name: "kernel"}, {code: errors.ErrCodeUnavailable}}, want: errors.ErrCodeUnavailable},
+		{name: "a timeout after an unavailable API server", failed: []snapshotRequirement{{code: errors.ErrCodeUnavailable}, {code: errors.ErrCodeTimeout}}, want: errors.ErrCodeTimeout},
+		{name: "an unavailable API server after a denial", failed: []snapshotRequirement{{code: errors.ErrCodeUnauthorized}, {code: errors.ErrCodeUnavailable}}, want: errors.ErrCodeUnauthorized},
 	}
 	for _, tt := range tests {
 		if got := snapshotFailureCode(tt.failed); got != tt.want {
@@ -1525,5 +1573,234 @@ func TestCheckSnapshotRequirements_AgentDaemonSetReadFailureIsNotHidden(t *testi
 	}
 	if len(probe.creates) != 0 {
 		t.Errorf("probe creates = %d, want 0: the probe must not run as an unverified account", len(probe.creates))
+	}
+}
+
+// TestCheckSnapshotRequirements_OperatorNeedsTheSuffixAndTheLabel: the operator
+// is the Deployment with both the -operator name suffix and the chart's
+// component label, so another workload's Deployment that carries only one of
+// them is not read as Snapshot's.
+func TestCheckSnapshotRequirements_OperatorNeedsTheSuffixAndTheLabel(t *testing.T) {
+	t.Parallel()
+
+	const notFound = "checkpoint-store: no snapshot operator Deployment"
+	noLabel := snapshotOperator("snapshot-operator", "snapshot-pvc", nil)
+	noLabel.Labels = map[string]string{"app.kubernetes.io/name": "snapshot"}
+	tests := []struct {
+		name   string
+		deploy *appsv1.Deployment
+		want   string // empty means the check passes
+	}{
+		{name: "suffix and label", deploy: snapshotOperator("snapshot-operator", "snapshot-pvc", nil)},
+		{name: "label without the -operator suffix", deploy: snapshotOperator("snapshot-controller", "snapshot-pvc", nil), want: notFound},
+		{name: "suffix without the component label", deploy: noLabel, want: notFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := readySnapshotCluster()
+			c.snapshotOperator = tt.deploy
+
+			err := checkSnapshotRequirements(snapshotContext(true, c.objects()))
+			switch {
+			case tt.want == "" && err != nil:
+				t.Fatalf("checkSnapshotRequirements() = %v, want nil", err)
+			case tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)):
+				t.Fatalf("checkSnapshotRequirements() = %v, want an error containing %q", err, tt.want)
+			}
+		})
+	}
+}
+
+// TestCheckSnapshotRequirements_PendingClaimAdviceFollowsItsAccessMode: a claim
+// that is not bound gets advice for the access mode it asks for, so a
+// ReadWriteOnce claim is not told it needs ReadWriteMany.
+func TestCheckSnapshotRequirements_PendingClaimAdviceFollowsItsAccessMode(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		modes   []corev1.PersistentVolumeAccessMode
+		want    string
+		notWant string
+	}{
+		{name: "ReadWriteMany", modes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany},
+			want: "claim snapshot/snapshot-pvc is Pending; it asks for ReadWriteMany and needs a storage class that supports it"},
+		{name: "ReadWriteOnce", modes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+			want: "claim snapshot/snapshot-pvc is Pending; check that its storage class can provision a ReadWriteOnce volume", notWant: "ReadWriteMany"},
+		{name: "no access mode", want: "claim snapshot/snapshot-pvc is Pending; it names no access mode", notWant: "ReadWriteMany"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := readySnapshotCluster()
+			c.claim = snapshotClaim(corev1.ClaimPending, tt.modes...)
+
+			err := checkSnapshotRequirements(snapshotContext(true, c.objects()))
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("checkSnapshotRequirements() = %v, want an error containing %q", err, tt.want)
+			}
+			if tt.notWant != "" && strings.Contains(err.Error(), tt.notWant) {
+				t.Errorf("error %q should not mention %s", err, tt.notWant)
+			}
+		})
+	}
+}
+
+// snapshotAgentSet is the node agent DaemonSet as the chart renders it, with the
+// status the DaemonSet controller reports: a pod on current of the desired nodes.
+func snapshotAgentSet(desired, current int32) *appsv1.DaemonSet {
+	return &appsv1.DaemonSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "snapshot-agent", Namespace: "snapshot", UID: "agent-uid",
+			Labels: map[string]string{"app.kubernetes.io/component": "snapshot-agent"}},
+		Spec:   appsv1.DaemonSetSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{ServiceAccountName: "snapshot-agent"}}},
+		Status: appsv1.DaemonSetStatus{DesiredNumberScheduled: desired, CurrentNumberScheduled: current},
+	}
+}
+
+// failedCreateEvent is the event the DaemonSet controller records when the
+// API server refuses one of the agent's pods.
+func failedCreateEvent(name, uid, message string, at time.Time) *corev1.Event {
+	return &corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: name, Namespace: "snapshot"},
+		InvolvedObject: corev1.ObjectReference{Kind: "DaemonSet", Name: "snapshot-agent", Namespace: "snapshot", UID: types.UID(uid)},
+		Reason:         "FailedCreate",
+		Message:        message,
+		LastTimestamp:  metav1.NewTime(at),
+	}
+}
+
+// TestCheckSnapshotRequirements_PrivilegedNamespaceRestsOnTheAgentsPods: the
+// DaemonSet controller, not the validator, creates the agent's pods, and
+// admission can weigh who creates a pod. So once the agent targets a node, the
+// requirement rests on whether its pods exist, the newest FailedCreate event
+// says why they do not, and no probe is sent. Only before that does the
+// validator's dry run decide.
+func TestCheckSnapshotRequirements_PrivilegedNamespaceRestsOnTheAgentsPods(t *testing.T) {
+	t.Parallel()
+
+	const (
+		podSecurity = `Error creating: pods "snapshot-agent-x" is forbidden: violates PodSecurity "baseline:latest": privileged (container "agent" must not set securityContext.privileged=true)`
+		webhook     = `Error creating: admission webhook "validation.gatekeeper.sh" denied the request: [privileged-containers] privileged container is not allowed: agent`
+		labelAdvice = "label the namespace pod-security.kubernetes.io/enforce=privileged"
+	)
+	earlier := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	later := earlier.Add(time.Minute)
+	privileged := map[string]string{snapshotPodSecurityLabel: "privileged"}
+	tests := []struct {
+		name       string
+		labels     map[string]string
+		objects    []runtime.Object
+		eventsFail bool
+		wantOK     bool
+		want       []string
+		notWant    []string
+		wantProbe  bool
+	}{
+		{
+			name:    "the agent has a pod on every node",
+			labels:  map[string]string{},
+			objects: []runtime.Object{snapshotAgentSet(2, 2)},
+			wantOK:  true,
+			want:    []string{"has a pod on all 2 node(s) it targets"},
+		},
+		{
+			name:    "an old refusal does not count once the pods exist",
+			labels:  map[string]string{},
+			objects: []runtime.Object{snapshotAgentSet(1, 1), failedCreateEvent("e1", "agent-uid", podSecurity, earlier)},
+			wantOK:  true,
+		},
+		{
+			name:    "Pod Security refused the agent in a namespace with no label",
+			labels:  map[string]string{},
+			objects: []runtime.Object{snapshotAgentSet(1, 0), failedCreateEvent("e1", "agent-uid", podSecurity, earlier)},
+			want:    []string{"has a pod on 0 of the 1 node(s) it targets", "the API server refused its pods: " + podSecurity, labelAdvice},
+		},
+		{
+			name:    "a policy webhook refused the agent in a privileged namespace",
+			labels:  privileged,
+			objects: []runtime.Object{snapshotAgentSet(1, 0), failedCreateEvent("e1", "agent-uid", webhook, earlier)},
+			want:    []string{"the API server refused its pods: " + webhook},
+			notWant: []string{labelAdvice},
+		},
+		{
+			name:   "the newest refusal is reported",
+			labels: map[string]string{},
+			objects: []runtime.Object{snapshotAgentSet(1, 0),
+				failedCreateEvent("e1", "agent-uid", podSecurity, earlier), failedCreateEvent("e2", "agent-uid", webhook, later)},
+			want:    []string{webhook},
+			notWant: []string{podSecurity, labelAdvice},
+		},
+		{
+			name:    "a refusal of an earlier DaemonSet of the same name is not this one's",
+			labels:  map[string]string{},
+			objects: []runtime.Object{snapshotAgentSet(1, 0), failedCreateEvent("e1", "old-uid", podSecurity, earlier)},
+			want:    []string{"no FailedCreate event says why"},
+			notWant: []string{podSecurity},
+		},
+		{
+			name:    "no event says why",
+			labels:  privileged,
+			objects: []runtime.Object{snapshotAgentSet(1, 0)},
+			want:    []string{"has a pod on 0 of the 1 node(s) it targets", "no FailedCreate event says why"},
+		},
+		{
+			name:       "the events cannot be read",
+			labels:     map[string]string{},
+			objects:    []runtime.Object{snapshotAgentSet(1, 0)},
+			eventsFail: true,
+			want:       []string{"its events could not be read to say why"},
+		},
+		{
+			name:      "an agent that targets no node yet leaves it to the probe",
+			labels:    map[string]string{},
+			objects:   []runtime.Object{snapshotAgentSet(0, 0)},
+			wantOK:    true,
+			want:      []string{"dry run sent by the validator"},
+			wantProbe: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := readySnapshotCluster()
+			c.namespace = tt.labels
+			ctx := snapshotContext(true, append(c.objects(), tt.objects...))
+			if tt.eventsFail {
+				client, ok := ctx.Clientset.(*k8sfake.Clientset)
+				if !ok {
+					t.Fatalf("clientset is %T, want the fake", ctx.Clientset)
+				}
+				client.PrependReactor("list", "events", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, apierrors.NewForbidden(corev1.Resource("events"), "", stderrors.New("RBAC: access denied"))
+				})
+			}
+			probe := &admissionProbe{}
+			probe.install(t, ctx, nil)
+
+			r := snapshotNamespaceRequirement(ctx, "snapshot", c.nodes)
+			if r.ok != tt.wantOK {
+				t.Fatalf("privileged-namespace ok = %v (%s), want %v", r.ok, r.detail, tt.wantOK)
+			}
+			if r.code != "" {
+				t.Errorf("code = %s, want none: the agent's state was read", r.code)
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(r.detail, want) {
+					t.Errorf("detail %q should contain %q", r.detail, want)
+				}
+			}
+			for _, notWant := range tt.notWant {
+				if strings.Contains(r.detail, notWant) {
+					t.Errorf("detail %q should not contain %q", r.detail, notWant)
+				}
+			}
+			if asked := len(probe.creates) > 0; asked != tt.wantProbe {
+				t.Errorf("admission probe sent = %v, want %v", asked, tt.wantProbe)
+			}
+		})
 	}
 }

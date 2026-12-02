@@ -1182,7 +1182,7 @@ It evaluates every requirement and reports all that fail. If the GPU nodes canno
 | `mig` | No GPU node has MIG enabled |
 | `gpu-operator` | The GPU Operator is 26.3 or newer |
 | `checkpoint-store` | The Snapshot operator Deployment (a name ending in `-operator` and the label `app.kubernetes.io/component=operator`) exists, and the checkpoint claim it mounts exists, is bound, is a filesystem claim, and is ReadWriteMany. A ReadWriteOnce claim passes only with one GPU node that is the only node the operator's node selector and required node affinity match, for example `operator.nodeSelector` `nvidia.com/gpu.present=true` on a cluster with one GPU node; taints are not considered, and with no GPU node it is not evaluated and fails |
-| `privileged-namespace` | The snapshot namespace exists and admits a privileged pod. `pod-security.kubernetes.io/enforce=privileged` passes on the label alone; another level fails; with no label the API server is asked to admit a pod shaped like the node agent, as a server-side dry run: privileged, with the host paths the agent mounts for the runtime the GPU nodes report (containerd's when none is known). A Forbidden answer fails with the advice to label the namespace privileged; any other error means admission was not evaluated. Admission webhooks that act on pod creation may see that request |
+| `privileged-namespace` | The snapshot namespace exists and admits the privileged node agent. A `pod-security.kubernetes.io/enforce` level other than `privileged` fails. Once the agent DaemonSet targets a node, the result rests on the agent's own pods, because the DaemonSet controller creates them and admission can weigh who creates a pod (OpenShift SCCs do): it passes when the DaemonSet has a pod on every node it targets, and otherwise fails with the newest `FailedCreate` event on the DaemonSet. Before that, `enforce=privileged` passes on the label, and with no label the API server is asked, as a server-side dry run, to admit a pod shaped like the node agent: privileged, with the host paths the agent mounts for the runtime the GPU nodes report (containerd's when none is known). The validator sends that dry run, so it shows admission for the validator's identity only. Only a Pod Security refusal gets the advice to label the namespace privileged; another refusal, such as a policy webhook or an exhausted ResourceQuota, fails with its message; any other error means admission was not evaluated. Admission webhooks that act on pod creation may see the dry run |
 
 The deployment phase runs after the install, so a missing operator Deployment, checkpoint claim or snapshot namespace is a failure.
 
@@ -1190,7 +1190,7 @@ The thresholds are the prerequisites in Snapshot's documentation, so a cluster b
 
 Snapshot's documentation asks for a ReadWriteMany checkpoint store. A ReadWriteOnce store on a single GPU node was tested end to end and is proposed upstream in [ai-dynamo/snapshot#625](https://github.com/ai-dynamo/snapshot/pull/625); the check follows that proposal.
 
-A prerequisite that cannot be read is a failure. A read the validator is not permitted to make is reported as `UNAUTHORIZED`, and a read that times out as a timeout.
+A prerequisite that cannot be read is a failure. A read the validator is not permitted to make is reported as `UNAUTHORIZED`, a read that times out as a timeout, and a read the API server cannot serve as `SERVICE_UNAVAILABLE`.
 
 ## Running all phases
 

@@ -195,7 +195,8 @@ after the refresh.
 
 **Minting a new ECR token fails while the current one is valid** (`aws`
 only). The operator keeps using its current token for its own registry calls
-and pushing Jobs until it has an hour left, and Argo CD keeps the token in
+and pushing Jobs until it has 75 minutes left, enough for the longest pushing
+Job (deployment validation: 70 minutes plus its termination grace), and Argo CD keeps the token in
 `repo-creds`. `EngineAvailable` stays `True`, and its message says when minting
 started to fail and why. `aicr_operator_registry_token_mint_failures_total`
 counts each failure, and the refresh timestamp stays at the last success. Fix
