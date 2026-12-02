@@ -175,9 +175,7 @@ func LoadDetail(dir string, runID int64) (*Detail, error) {
 // halves, so a failure there cannot be attributed from the name alone.
 const (
 	installStep   = "UAT - install"
-	readinessStep = "UAT - readiness gate"
-	validateStep  = "UAT - validate"
-	prepStep      = "UAT - prep"
+	readinessStep = "UAT - readiness"
 
 	// readinessAnnotationTitle heads the annotation whose message lists the
 	// validators that never converged.
@@ -197,13 +195,33 @@ const (
 	wordBoundarySlack = 18
 )
 
-// infraStepPrefixes mark a failure in bring-up or image build rather than in
-// the product under test.
+// productStepPrefixes mark a failure inside the CUJ itself — the product
+// under test. These are the step names the per-cloud pipelines own; anything
+// not listed here stays ambiguous by design.
+//
+// Every entry is a REAL step name from uat-{aws,gcp,azure,kind}.yaml.
+// TestStepPrefixesMatchRealWorkflowSteps holds this list to those files, so a
+// renamed step fails the suite instead of silently degrading the page to
+// "ambiguous".
+var productStepPrefixes = []string{
+	"UAT - prep",
+	"UAT - validate",
+	"UAT - train",
+	"UAT - serve",
+	"UAT - verify",
+}
+
+// infraStepPrefixes mark a failure in bring-up, image build or teardown
+// rather than in the product under test. Same reality constraint as above:
+// the earlier "Buildx" and "Teardown" entries matched no step that exists,
+// so the commonest pure-infra failure rendered as "ambiguous".
 var infraStepPrefixes = []string{
 	"Bringup Infra",
-	"Buildx",
+	"Set up Docker Buildx",
 	"Build and push",
-	"Teardown",
+	"Destroy Cluster",
+	"Delete LoadBalancer Services",
+	"Re-authenticate to",
 }
 
 // Classify reduces a failing run's detail to a one-line cause and a product /
@@ -286,8 +304,11 @@ func classifyStep(name string, hasReadiness bool, job Job, d *Detail) (string, s
 		// alone cannot say which half failed. readiness-gate.log in the debug
 		// bundle can; that is the skill's job, not this report's.
 		return "install (legacy apply+readiness)", SignalAmbiguous
-	case strings.HasPrefix(name, validateStep), strings.HasPrefix(name, prepStep):
-		return strings.ToLower(strings.TrimPrefix(name, "UAT - ")) + " failed", SignalProduct
+	}
+	for _, p := range productStepPrefixes {
+		if strings.HasPrefix(name, p) {
+			return strings.ToLower(strings.TrimPrefix(name, "UAT - ")) + " failed", SignalProduct
+		}
 	}
 	for _, p := range infraStepPrefixes {
 		if strings.HasPrefix(name, p) {

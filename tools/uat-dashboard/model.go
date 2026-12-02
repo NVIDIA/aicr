@@ -86,6 +86,10 @@ type Excluded struct {
 	// OffBranch ran from a ref other than main. The "@ main" title token is
 	// the aicr_version input, not the source ref.
 	OffBranch int `json:"offBranch"`
+	// Stale fell outside the --days window. Non-zero means the caller passed
+	// a wider run list than the window it asked for; the report trims rather
+	// than letting an out-of-window success keep a silent lane green.
+	Stale int `json:"stale"`
 	// NonNightly was not a nightly-batch cell — a daytime provision-and-hold
 	// or teardown, or a manual dispatch. A teardown succeeds routinely
 	// without running prep or validate, so counting one would mask a lane

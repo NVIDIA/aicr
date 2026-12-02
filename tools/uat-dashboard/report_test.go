@@ -541,3 +541,48 @@ func TestBuildReportGroupsLanesByStatus(t *testing.T) {
 		}
 	}
 }
+
+// --days named the window but filtered nothing, so a wider run list silently
+// widened the report: a success from outside the window could keep a lane
+// green after it went silent. The tool trims rather than trusting the caller.
+func TestBuildReportDropsRunsOutsideTheWindow(t *testing.T) {
+	runs := []Run{
+		// 10 days old, and green — would have masked the silence.
+		{DatabaseID: 1, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1",
+			HeadBranch: "main", Conclusion: "success", Status: "completed",
+			CreatedAt: "2026-11-22T04:00:00Z", URL: "https://example.invalid/1"},
+	}
+	opts := Options{WindowDays: 3, GeneratedAt: "2026-12-02T10:00:00Z"}
+	rep, _, err := BuildReport(mustRegistry(t), runs, &Notes{}, opts)
+	if err != nil {
+		t.Fatalf("BuildReport: %v", err)
+	}
+	lane := laneByID(t, rep, "aws-h100/training")
+	if lane.Status != StatusNoRun {
+		t.Errorf("status = %q, want %q — an out-of-window success must not count", lane.Status, StatusNoRun)
+	}
+	if rep.Excluded.Stale != 1 {
+		t.Errorf("excluded.stale = %d, want 1", rep.Excluded.Stale)
+	}
+}
+
+// A run inside the window is kept, so the filter cannot be satisfied by
+// dropping everything.
+func TestBuildReportKeepsRunsInsideTheWindow(t *testing.T) {
+	runs := []Run{{
+		DatabaseID: 2, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1",
+		HeadBranch: "main", Conclusion: "success", Status: "completed",
+		CreatedAt: "2026-12-01T04:00:00Z", URL: "https://example.invalid/2",
+	}}
+	opts := Options{WindowDays: 3, GeneratedAt: "2026-12-02T10:00:00Z"}
+	rep, _, err := BuildReport(mustRegistry(t), runs, &Notes{}, opts)
+	if err != nil {
+		t.Fatalf("BuildReport: %v", err)
+	}
+	if got := laneByID(t, rep, "aws-h100/training").Status; got != StatusPass {
+		t.Errorf("status = %q, want %q", got, StatusPass)
+	}
+	if rep.Excluded.Stale != 0 {
+		t.Errorf("excluded.stale = %d, want 0", rep.Excluded.Stale)
+	}
+}

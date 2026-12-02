@@ -48,11 +48,11 @@ func TestClassify(t *testing.T) {
 			wantSignal: SignalInfra,
 		},
 		{
-			name: "image build failure is infra",
+			name: "buildx setup failure is infra",
 			detail: &Detail{Jobs: []Job{jobWith(
-				Step{Name: "Buildx validator images", Conclusion: "failure"},
+				Step{Name: "Set up Docker Buildx", Conclusion: "failure"},
 			)}},
-			wantDetail: "buildx failed",
+			wantDetail: "set up docker buildx failed",
 			wantSignal: SignalInfra,
 		},
 		{
@@ -146,7 +146,7 @@ func TestClassifyReadinessWithoutAnnotationStillReportsProduct(t *testing.T) {
 func TestClassifyPrefersProductSignalOverInfra(t *testing.T) {
 	d := &Detail{Jobs: []Job{jobWith(
 		Step{Name: "UAT - validate", Conclusion: "failure"},
-		Step{Name: "Teardown", Conclusion: "failure"},
+		Step{Name: "Destroy Cluster", Conclusion: "failure"},
 	)}}
 	detail, signal := Classify(d)
 	if signal != SignalProduct {
@@ -280,5 +280,57 @@ func TestTruncateFallsBackToAHardCut(t *testing.T) {
 	got := truncate(strings.Repeat("x", 300), 40)
 	if len([]rune(got)) != 40 {
 		t.Errorf("got %d runes, want exactly 40", len([]rune(got)))
+	}
+}
+
+// The step-prefix tables name steps in the per-cloud UAT pipelines. Nothing
+// but this test holds them to reality: an earlier version listed "Buildx" and
+// "Teardown", which match no step that exists, so the commonest pure-infra
+// failure rendered as "ambiguous". A renamed step must fail the suite rather
+// than silently degrade the page.
+func TestStepPrefixesMatchRealWorkflowSteps(t *testing.T) {
+	var steps []string
+	for _, wf := range []string{"aws", "gcp", "azure", "kind"} {
+		path := filepath.Join("..", "..", ".github", "workflows", "uat-"+wf+".yaml")
+		body, err := os.ReadFile(path) //nolint:gosec // repo-relative test fixture
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		for _, line := range strings.Split(string(body), "\n") {
+			line = strings.TrimSpace(line)
+			if name, ok := strings.CutPrefix(line, "- name: "); ok {
+				steps = append(steps, strings.Trim(name, `"'`))
+			}
+		}
+	}
+	if len(steps) == 0 {
+		t.Fatal("found no step names; the parser or the workflow layout changed")
+	}
+
+	matchesSome := func(prefix string) bool {
+		for _, s := range steps {
+			if strings.HasPrefix(s, prefix) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, group := range []struct {
+		name     string
+		prefixes []string
+	}{
+		{"infraStepPrefixes", infraStepPrefixes},
+		{"productStepPrefixes", productStepPrefixes},
+	} {
+		for _, p := range group.prefixes {
+			if !matchesSome(p) {
+				t.Errorf("%s entry %q matches no step in uat-{aws,gcp,azure,kind}.yaml", group.name, p)
+			}
+		}
+	}
+	for _, p := range []string{installStep, readinessStep} {
+		if !matchesSome(p) {
+			t.Errorf("step constant %q matches no real step", p)
+		}
 	}
 }

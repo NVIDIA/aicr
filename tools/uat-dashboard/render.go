@@ -104,7 +104,7 @@ func RenderMarkdown(r Report, unparsed []string) string {
 	b.WriteString("- **Notes** come from `infra/uat/lane-notes.yaml`. ")
 	b.WriteString("Add one there when a lane's state has a known cause, so the next reader does not re-triage it.\n")
 
-	if r.Excluded.NonNightly > 0 || r.Excluded.OffBranch > 0 {
+	if r.Excluded.NonNightly > 0 || r.Excluded.OffBranch > 0 || r.Excluded.Stale > 0 {
 		b.WriteString("\n## Runs not counted\n\n")
 		b.WriteString("Only a nightly-batch cell dispatched from `main` establishes a lane's health. ")
 		b.WriteString("These runs carried a matching title but did not qualify:\n\n")
@@ -118,6 +118,12 @@ func RenderMarkdown(r Report, unparsed []string) string {
 			fmt.Fprintf(&b, "- **%d** dispatched from a ref other than `main`. "+
 				"The `@ main` token in the title is the `aicr_version` input, not the source ref.\n",
 				r.Excluded.OffBranch)
+		}
+		if r.Excluded.Stale > 0 {
+			fmt.Fprintf(&b, "- **%d** older than the %s window. "+
+				"The report trims to the window it reports on, so a success from outside it "+
+				"cannot keep a lane green after it went silent.\n",
+				r.Excluded.Stale, days(r.WindowDays))
 		}
 	}
 

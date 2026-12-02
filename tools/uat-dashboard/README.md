@@ -25,7 +25,7 @@ in the window reports `no-run` instead.
 ## Usage
 
 ```sh
-uat-dashboard \
+./bin/uat-dashboard \
   --registry infra/uat/reservations.yaml \
   --notes infra/uat/lane-notes.yaml \
   --runs uat-runs.json \
@@ -43,8 +43,12 @@ uat-dashboard \
 |---|---|
 | `--registry` | The reservation registry — the authoritative lane set |
 | `--notes` | `lane-notes.yaml`; a missing file is fine, an unknown lane is not |
-| `--runs` | `gh run list --workflow uat-run.yaml --json databaseId,displayTitle,conclusion,status,createdAt,url,headBranch` |
+| `--runs` | `gh run list --workflow uat-run.yaml --created ">=$(date -u -d '3 days ago' +%Y-%m-%dT%H:%M:%S)" --limit 500 --json databaseId,displayTitle,conclusion,status,createdAt,url,headBranch` |
 | `--details-dir` | Per-failing-run `<run-id>.json`, each `{"jobs": [...], "annotations": {"<job-id>": [...]}}`. Optional, and a missing file costs only the Detail column its specifics |
+
+Pass `--created` matching `--days`. The tool trims anything older than the
+window anyway (reported as `stale` under "Runs not counted"), but fetching a
+narrower list is cheaper and keeps the two numbers honest.
 
 `headBranch` is required, not optional: the `@ main` token in a run title is
 the `aicr_version` input, not the source ref, so it is the only field that

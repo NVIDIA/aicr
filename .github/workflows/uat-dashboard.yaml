@@ -61,7 +61,7 @@ on:
         default: "3"
         type: string
       post_slack:
-        description: "Post the digest to Slack (off by default so manual runs can be validated silently)."
+        description: "Post the digest to Slack. Needs publish too, since the digest links the published page."
         default: false
         type: boolean
       publish:
@@ -100,6 +100,12 @@ jobs:
     permissions:
       # Read the uat-run.yaml run list and each failing run's jobs.
       actions: read
+      # Read each failed job's check-run ANNOTATIONS, which carry the
+      # readiness gate's failing-validator list — the most useful thing the
+      # Detail column shows. This is a Checks API read, not an Actions one,
+      # and naming any permission sets every unnamed one to none, so without
+      # this line the annotation fetch 403s and the column silently degrades.
+      checks: read
       # Commit the rendered page to DASHBOARD_BRANCH (never to main).
       contents: write
       # Overwrite the pinned dashboard issue's body.
@@ -188,9 +194,15 @@ jobs:
             echo '{}' > "anns-${id}.json"
             while read -r job_id; do
               [[ -n "${job_id}" ]] || continue
-              if ann=$(gh api "repos/${GITHUB_REPOSITORY}/check-runs/${job_id}/annotations" 2>/dev/null); then
+              # A failure here is NOT silent. Swallowing it would make a
+              # permissions regression indistinguishable from "this job had
+              # no annotation": the page keeps rendering, just without the
+              # validator names, and nothing would ever say why.
+              if ann=$(gh api "repos/${GITHUB_REPOSITORY}/check-runs/${job_id}/annotations" 2>ann-err.txt); then
                 jq --arg k "${job_id}" --argjson v "${ann}" '. + {($k): $v}' \
                   "anns-${id}.json" > "anns-${id}.tmp" && mv "anns-${id}.tmp" "anns-${id}.json"
+              else
+                echo "::warning::could not read annotations for job ${job_id} (is checks:read granted?): $(head -1 ann-err.txt)"
               fi
             done < <(jq -r '.jobs[] | select(.conclusion == "failure") | .databaseId' "jobs-${id}.json")
 
@@ -240,6 +252,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish to the dashboard branch
+        id: publish
         # A manual run publishes nothing unless asked, so the workflow can be
         # validated without writing to the branch.
         if: github.event_name != 'workflow_dispatch' || inputs.publish
@@ -259,22 +272,34 @@ jobs:
           # The Contents API, not `git push`: the repo-wide ruleset requires
           # signed commits on every branch, and commits created through this
           # API are signed by GitHub.
+          # Has anything about lane health actually changed?
+          #
+          # Comparing the rendered files byte-for-byte CANNOT work: every page
+          # embeds its own generation timestamp and run URL, so the comparison
+          # always differs and the guard never fires — two commits and two
+          # issue notifications a day whatever the lanes did, which is exactly
+          # the mute-training this is meant to avoid.
+          #
+          # So compare the JSON report with the volatile provenance fields
+          # removed. jq on a structured document, not a regex over prose.
+          strip_provenance() { jq -S 'del(.generatedAt, .runUrl, .commit)'; }
+          new_state="$(strip_provenance < out/uat-status.json)"
+          old_state=""
+          if raw="$(gh api "repos/${GITHUB_REPOSITORY}/contents/uat-status.json?ref=${DASHBOARD_BRANCH}" \
+                      --jq '.content' 2>/dev/null)"; then
+            old_state="$(printf '%s' "${raw}" | tr -d '\n' | base64 -d 2>/dev/null | strip_provenance 2>/dev/null || true)"
+          fi
+          if [[ -n "${old_state}" && "${old_state}" == "${new_state}" ]]; then
+            echo "No lane changed since the last publish; skipping both commits."
+            echo "changed=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          echo "changed=true" >> "${GITHUB_OUTPUT}"
+
           publish() {
             local path="$1" src="$2" sha=""
             sha="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${path}?ref=${DASHBOARD_BRANCH}" \
                      --jq '.sha' 2>/dev/null || true)"
-
-            # An unchanged file must not produce an empty commit: the branch
-            # history is meant to show when lane health actually moved.
-            if [[ -n "${sha}" ]]; then
-              local current
-              current="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${path}?ref=${DASHBOARD_BRANCH}" \
-                           --jq '.content' | tr -d '\n' | base64 -d 2>/dev/null || true)"
-              if [[ "${current}" == "$(cat "${src}")" ]]; then
-                echo "${path} unchanged; skipping commit"
-                return 0
-              fi
-            fi
 
             local args=(-X PUT "repos/${GITHUB_REPOSITORY}/contents/${path}"
               -f "branch=${DASHBOARD_BRANCH}"
@@ -285,7 +310,23 @@ jobs:
           }
 
           publish uat-status.md out/uat-status.md
-          publish uat-status.json out/uat-status.json
+          commit_sha="$(publish uat-status.json out/uat-status.json | tail -1 | awk '{print $NF}')"
+
+          # The repo-wide ruleset requires a signed commit on EVERY branch.
+          # Commits GitHub creates through the Contents API for a GitHub App
+          # token are signed with its own key -- but a Contents API commit
+          # made with a PERSONAL token is NOT (verified by experiment), so
+          # this is checked rather than assumed. If it ever comes back
+          # unverified the push still succeeded, so say so loudly instead of
+          # failing: the pinned issue needs no commit and carries the page
+          # regardless.
+          if [[ -n "${commit_sha}" ]]; then
+            verified="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${commit_sha}" \
+                          --jq '.commit.verification.verified' 2>/dev/null || echo "unknown")"
+            if [[ "${verified}" != "true" ]]; then
+              echo "::warning::branch commit ${commit_sha} reports verified=${verified}; the required-signatures rule may reject future publishes. The pinned issue is unaffected."
+            fi
+          fi
 
       - name: Mirror to the pinned issue
         # `!cancelled()` is load-bearing. Without a status function GitHub adds
@@ -295,9 +336,17 @@ jobs:
         # a successful render, because publishing a page that was never
         # produced is worse than publishing nothing, and it keeps the same
         # manual gate so a dispatch writes nothing unless asked.
+        #
+        # It also honours the publish step's "did anything change" verdict.
+        # An unchanged body must not be rewritten -- every edit notifies this
+        # issue's subscribers, and a daily ping that says nothing new is how
+        # people learn to mute a dashboard. That verdict cannot be reached by
+        # comparing bodies here, because every rendering embeds its own
+        # timestamp; it comes from the JSON comparison in the publish step.
         if: >-
           !cancelled()
           && steps.render.outcome == 'success'
+          && steps.publish.outputs.changed != 'false'
           && (github.event_name != 'workflow_dispatch' || inputs.publish)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -334,15 +383,6 @@ jobs:
             mv issue-body.tmp issue-body.md
           fi
 
-          # An unchanged body must not be rewritten: every edit notifies the
-          # issue's subscribers, and a daily ping that says nothing new is how
-          # people learn to mute the dashboard.
-          current="$(gh issue view "${DASHBOARD_ISSUE}" -R "${GITHUB_REPOSITORY}" --json body --jq .body)"
-          if [[ "${current}" == "$(cat issue-body.md)" ]]; then
-            echo "Issue #${DASHBOARD_ISSUE} body unchanged; skipping edit"
-            exit 0
-          fi
-
           gh issue edit "${DASHBOARD_ISSUE}" -R "${GITHUB_REPOSITORY}" --body-file issue-body.md
           echo "Updated issue #${DASHBOARD_ISSUE}."
 
@@ -351,9 +391,14 @@ jobs:
         # when asked. A green day posts too — a digest that appears only on
         # failure trains the channel to read silence as "all clear", which is
         # indistinguishable from this workflow having broken.
+        #
+        # Gated on the publish step so the digest never links a "full
+        # dashboard" that this run did not actually publish. A skipped
+        # publish (unchanged lanes) still posts: the linked page is current.
         if: >-
           !cancelled()
           && steps.render.outcome == 'success'
+          && steps.publish.outcome == 'success'
           && (github.event_name != 'workflow_dispatch' || inputs.post_slack)
         env:
           SLACK_SERVICE: ${{ secrets.SLACK_SERVICE }}

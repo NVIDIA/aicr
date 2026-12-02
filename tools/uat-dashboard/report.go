@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"aicr.run/pkg/uatbroker"
 )
@@ -86,7 +87,25 @@ type observation struct {
 func BuildReport(reg *uatbroker.Registry, runs []Run, notes *Notes, opts Options) (Report, []string, error) {
 	byLane := map[string][]observation{}
 	var unparsed []string
-	var excludedBranch, excludedNonNightly int
+	var excludedBranch, excludedNonNightly, excludedStale int
+
+	// Enforce the window here rather than trusting the caller to have passed
+	// a correctly-filtered run list. --days named the window but filtered
+	// nothing, so a wider input silently widened the report: a success from
+	// outside the window could keep a lane green after it went silent, which
+	// is the same false-all-clear this tool exists to prevent. The workflow
+	// does pass --created, but a hand-run invocation is exactly where the
+	// mistake happens.
+	//
+	// The cutoff is derived from GeneratedAt. With no timestamp (the
+	// reproducible mode the tests use) there is no "now" to measure from, so
+	// no run is dropped and the caller's filtering stands.
+	var cutoff time.Time
+	if opts.GeneratedAt != "" {
+		if t, err := time.Parse(time.RFC3339, opts.GeneratedAt); err == nil {
+			cutoff = t.AddDate(0, 0, -opts.WindowDays)
+		}
+	}
 	for _, r := range runs {
 		t, ok := ParseTitle(r.DisplayTitle)
 		if !ok {
@@ -112,6 +131,13 @@ func BuildReport(reg *uatbroker.Registry, runs []Run, notes *Notes, opts Options
 		if !t.NightlyCell {
 			excludedNonNightly++
 			continue
+		}
+		if !cutoff.IsZero() {
+			created, err := time.Parse(time.RFC3339, r.CreatedAt)
+			if err != nil || created.Before(cutoff) {
+				excludedStale++
+				continue
+			}
 		}
 		id := laneID(t.Reservation, t.Intent)
 		byLane[id] = append(byLane[id], observation{run: r})
@@ -164,6 +190,7 @@ func BuildReport(reg *uatbroker.Registry, runs []Run, notes *Notes, opts Options
 		Excluded: Excluded{
 			OffBranch:  excludedBranch,
 			NonNightly: excludedNonNightly,
+			Stale:      excludedStale,
 		},
 	}
 	for _, l := range lanes {
