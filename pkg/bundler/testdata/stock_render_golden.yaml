@@ -779,8 +779,8 @@ b300-mk8s-ubuntu-inference-dynamo:
   README.md: fd7741305090601116ae64438a11cf3af5654d29c6d42a2cbcde325a8c3046f4
   UPGRADING.md: a1223d216082b386ee6b347e833efdd89ab3f92fcd59038c41f7ac22917a7fba
   bundle-info.yaml: d9a5ff958aaaf16275a13aaa4ddf1cbab53027c01fe7f015a4621c2a5ded80ee
-  checksums.txt: fd5f338844e873e5f8ba6f16ac402d11074c12426cad9432b5095c3234bd0bea
-  deploy.sh: 2265e2bd8ebedd30df70b9630ca4ed3a372e4ad9e734e4595eb83b353263519f
+  checksums.txt: 33e461cdea1bec7ddb86f21325f710bb4b1e7dd00abb4eb68385cf2b790fb7c1
+  deploy.sh: f35f0689f66f8342cfedfa0a6b67c66d36a7a2b4be02cb4a5b0bc5a670a36290
   recipe.yaml: d60ebe2a6b402876058e678ef0a42f41c544d8604d6cf44b1c800fd7aea380e5
 bcm-inference:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
