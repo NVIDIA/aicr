@@ -133,7 +133,7 @@ components:
 | `validations` | []`ComponentValidationConfig` | no | Bundle-time validation checks (function, severity, conditions, message) |
 | `healthCheck.assertFile` | string | **yes** | Chainsaw assert YAML (relative to data dir) consumed by `aicr validate --phase deployment` (runtime — #1220) and by `make check-health` locally. Content is restricted to the read-only `assert` / `error` operation allowlist. Enforced at PR time by `pkg/recipe.TestComponentRegistry_RequiresHealthCheck` (every component must declare a path) and `pkg/chainsaw.TestValidateTestReadOnly_RegistryContent` (every declared path must pass the allowlist) — see #1223. |
 | `upgrades.file` | string | no | Path to a `ComponentUpgrades` transition record (relative to data dir, e.g. `components/nodewright-operator/upgrades.yaml`), ADR-021. Empty means the component has no transition records. See [Transition records](#transition-records) below. |
-| `mixinSafeOverridePaths` | []string | no | Exact dotted value paths a `RecipeMixin` may set on this component via `Overrides` (see [Mixin Composition](#mixin-composition)). Empty (the default) means the component hasn't opted in: a mixin introducing it fresh keeps unrestricted `valuesFile`/`overrides`, but once it's already in the chain every mixin `Overrides` path is rejected. Entries must be exact leaf paths — an ancestor/descendant pair is rejected at registry load |
+| `mixinSafeOverridePaths` | []string | no | Exact dotted value paths a `RecipeMixin` may set on this component via `Overrides` (see [Mixin Composition](#mixin-composition)). Empty (the default) means the component hasn't opted in: a mixin introducing it fresh keeps unrestricted `valuesFile`/`overrides`, but once it's already in the chain every mixin `Overrides` path is rejected. Non-empty, a mixin introducing it fresh sets no `valuesFile`, and an entry with `overrides` must also set `type`. Entries must be exact leaf paths — an ancestor/descendant pair is rejected at registry load |
 | `telemetry` | `TelemetryConfig` | no | Runtime metrics contract (ADR-026): a consumer declares `promql.monitorsFrom` and `promql.series`; the runtime Prometheus server declares `promqlServer` value paths the bundler fills. See [Runtime metrics declarations](../integrator/recipe-development.md#runtime-metrics-declarations) |
 | `argocd.syncRetry` | `ArgoCDSyncRetryConfig` | no | Default `spec.syncPolicy.retry` for the component's primary Application under the `argocd` and `argocd-helm` deployers, applied only when the recipe includes every component in `whenComponents`. A sync retry set for the bundle (`--argocd-sync-retry-*` or the config file) replaces it. The limit must be at least `1`, and `whenComponents` must name other registry components |
 | `gkeCriticalPriority` | bool | no | Synthesize ResourceQuota on GKE so `system-*-critical` pods admit |
@@ -447,13 +447,14 @@ an overlay composes at most one of them.
   (e.g. `nvsentinel`'s deliberately-excluded `global.tracing.endpoint`)
   that it could not set via `overrides`. Such a component must receive
   its values through allowlisted `overrides` only.
-  An entry that sets `overrides` but no `type` cannot introduce a
-  component: its overrides tune a component the chain already chose, so
-  on a chain without that component resolution fails with
+  Such a component also cannot be introduced by an entry that sets
+  `overrides` but no `type`: its overrides tune the component the chain
+  already chose, so on a chain without it resolution fails with
   `INVALID_REQUEST` rather than install it with registry defaults
-  (`dynamo-snapshot` on a leaf without `dynamo-platform`). An untyped
-  entry with no `overrides` may still introduce one, as `os-talos` does
-  for `network-operator`.
+  (`dynamo-snapshot` on a leaf without `dynamo-platform`). Setting
+  `type` makes the entry introduce the component. An untyped entry with
+  no `overrides` may still introduce one, as `os-talos` does for
+  `network-operator`.
 - `overrides` is neither unconditionally allowed nor unconditionally
   rejected: `mixinOverridesSafeForMerge` (see
   `pkg/recipe/metadata_store.go`) permits it path-by-path, gated by

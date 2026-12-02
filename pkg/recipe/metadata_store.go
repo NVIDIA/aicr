@@ -901,9 +901,12 @@ func (s *MetadataStore) mergeMixins(ctx context.Context, mergedSpec *RecipeMetad
 		}
 
 		// ComponentRef collision: a mixin may set any field freely on a
-		// genuinely new component, but on one already in the chain, only
-		// safe additive fields plus registry-allowlisted Overrides paths
-		// (mixinOverridesSafeForMerge). See mixinComponentRefSafeForMerge.
+		// genuinely new component that declares no mixinSafeOverridePaths
+		// allowlist, but on one already in the chain, only safe additive
+		// fields plus registry-allowlisted Overrides paths
+		// (mixinOverridesSafeForMerge). A new component that declares an
+		// allowlist is restricted too (see below). See
+		// mixinComponentRefSafeForMerge.
 		for _, c := range mixin.Spec.ComponentRefs {
 			isExisting := existingComponents[c.Name]
 			if isExisting {
@@ -912,18 +915,6 @@ func (s *MetadataStore) mergeMixins(ctx context.Context, mergedSpec *RecipeMetad
 						fmt.Sprintf("mixin %q component %q sets identity/sourcing field %q which conflicts with the inheritance chain; mixins may only contribute Namespace, ManifestFiles, PreManifestFiles, DependencyRefs, or registry-allowlisted Overrides paths to an existing component", mixinName, c.Name, offending))
 				}
 			} else {
-				// Overrides on an entry with no type tune a component the
-				// chain already chose. Introduced fresh, the entry would
-				// install that component with registry defaults and none of
-				// the leaf's values (e.g. a bare dynamo-platform from
-				// dynamo-snapshot on a leaf without Dynamo), so resolution
-				// fails instead. An untyped entry without overrides may
-				// still introduce a component (os-talos adds
-				// network-operator this way).
-				if c.Type == "" && len(c.Overrides) > 0 {
-					return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
-						fmt.Sprintf("mixin %q component %q sets overrides but no type, so it only tunes a component the recipe already has, and the recipe has no %q; apply the mixin to a recipe that includes it", mixinName, c.Name, c.Name))
-				}
 				// A component whose owner hasn't declared a
 				// mixinSafeOverridePaths allowlist at all hasn't opted into
 				// this mechanism -- a mixin introducing it fresh keeps the
@@ -943,6 +934,18 @@ func (s *MetadataStore) mergeMixins(ctx context.Context, mergedSpec *RecipeMetad
 				}
 				if !hasAllowlist {
 					continue
+				}
+				// On a component with an allowlist, overrides on an entry
+				// with no type tune the component the chain already chose.
+				// Introduced fresh, the entry would install it with registry
+				// defaults and none of the leaf's values (e.g. a bare
+				// dynamo-platform from dynamo-snapshot on a leaf without
+				// Dynamo), so resolution fails instead. Setting type makes
+				// the entry introduce the component. An untyped entry without
+				// overrides may still introduce one.
+				if c.Type == "" && len(c.Overrides) > 0 {
+					return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+						fmt.Sprintf("mixin %q component %q sets overrides but no type, so it only tunes a component the recipe already has, and the recipe has no %q; apply the mixin to a recipe that includes it, or set type on the entry to introduce the component", mixinName, c.Name, c.Name))
 				}
 				if c.ValuesFile != "" {
 					return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,

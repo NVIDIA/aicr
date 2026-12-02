@@ -1062,15 +1062,17 @@ func TestMergeMixins_TreatsStructuredNotFoundAsNoBaseLayer(t *testing.T) {
 }
 
 // TestMergeMixins_UntypedOverridesNeedAnExistingComponent covers an entry
-// that sets overrides but no type: it tunes a component the chain already
-// chose, so it composes onto one but cannot introduce one. An untyped entry
-// without overrides may still introduce a component (os-talos adds
-// network-operator that way).
+// that sets overrides but no type on a component that declares
+// mixinSafeOverridePaths: it tunes the component the chain already chose,
+// so it composes onto one but cannot introduce one. Setting type makes the
+// entry introduce the component. A component without an allowlist keeps the
+// old freedom, and an untyped entry without overrides may still introduce a
+// component (os-talos adds network-operator that way).
 func TestMergeMixins_UntypedOverridesNeedAnExistingComponent(t *testing.T) {
 	allowlist := []string{"global.tracing.enabled"}
 	tracingOn := map[string]any{"global": map[string]any{"tracing": map[string]any{"enabled": true}}}
 
-	t.Run("absent component fails", func(t *testing.T) {
+	t.Run("absent allowlisted component fails", func(t *testing.T) {
 		store := newNvsentinelAllowlistStore("untyped-overrides-absent", allowlist, nil)
 		addTestMixin(store, "test-mixin", []ComponentRef{{Name: "nvsentinel", Overrides: tracingOn}})
 		spec := RecipeMetadataSpec{Mixins: []string{"test-mixin"}, ComponentRefs: []ComponentRef{}}
@@ -1079,8 +1081,10 @@ func TestMergeMixins_UntypedOverridesNeedAnExistingComponent(t *testing.T) {
 			t.Fatal("mergeMixins introduced nvsentinel from an untyped entry with overrides; want a rejection")
 		}
 		errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
-		if !strings.Contains(err.Error(), "no type") {
-			t.Errorf("error = %v, want it to name the missing type", err)
+		for _, want := range []string{"no type", "set type on the entry to introduce"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error = %v, want it to contain %q", err, want)
+			}
 		}
 	})
 
@@ -1096,15 +1100,49 @@ func TestMergeMixins_UntypedOverridesNeedAnExistingComponent(t *testing.T) {
 		}
 	})
 
-	t.Run("untyped entry without overrides still introduces", func(t *testing.T) {
-		store := newNvsentinelAllowlistStore("untyped-no-overrides", allowlist, nil)
-		addTestMixin(store, "test-mixin", []ComponentRef{{Name: "network-operator", Namespace: "privileged-network-operator"}})
+	t.Run("typed entry introduces an allowlisted component", func(t *testing.T) {
+		store := newNvsentinelAllowlistStore("typed-overrides-absent", allowlist, nil)
+		addTestMixin(store, "test-mixin", []ComponentRef{{Name: "nvsentinel", Type: ComponentTypeHelm, Overrides: tracingOn}})
 		spec := RecipeMetadataSpec{Mixins: []string{"test-mixin"}, ComponentRefs: []ComponentRef{}}
 		if _, err := store.mergeMixins(t.Context(), &spec); err != nil {
-			t.Fatalf("mergeMixins: %v, want success: an untyped entry with no overrides may introduce a component", err)
+			t.Fatalf("mergeMixins: %v, want success: a typed entry introduces the component", err)
 		}
-		if _, ok := findComponentRefByName(spec.ComponentRefs, "network-operator"); !ok {
-			t.Error("network-operator missing from the merged spec")
+		if _, ok := findComponentRefByName(spec.ComponentRefs, "nvsentinel"); !ok {
+			t.Error("nvsentinel missing from the merged spec")
 		}
 	})
+
+	t.Run("component without an allowlist is introduced with overrides", func(t *testing.T) {
+		store := newNvsentinelAllowlistStore("untyped-overrides-no-allowlist", allowlist, nil)
+		replicas := map[string]any{"replicaCount": 3}
+		addTestMixin(store, "test-mixin", []ComponentRef{{Name: "network-operator", Overrides: replicas}})
+		spec := RecipeMetadataSpec{Mixins: []string{"test-mixin"}, ComponentRefs: []ComponentRef{}}
+		if _, err := store.mergeMixins(t.Context(), &spec); err != nil {
+			t.Fatalf("mergeMixins: %v, want success: a component without mixinSafeOverridePaths keeps unrestricted overrides", err)
+		}
+		ref, ok := findComponentRefByName(spec.ComponentRefs, "network-operator")
+		if !ok {
+			t.Fatal("network-operator missing from the merged spec")
+		}
+		if ref.Overrides["replicaCount"] != 3 {
+			t.Errorf("network-operator overrides = %v, want replicaCount 3", ref.Overrides)
+		}
+	})
+
+	for _, tc := range []struct{ name, component string }{
+		{"untyped entry without overrides still introduces", "network-operator"},
+		{"untyped entry without overrides introduces an allowlisted component", "nvsentinel"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newNvsentinelAllowlistStore("untyped-no-overrides-"+tc.component, allowlist, nil)
+			addTestMixin(store, "test-mixin", []ComponentRef{{Name: tc.component, Namespace: "privileged-" + tc.component}})
+			spec := RecipeMetadataSpec{Mixins: []string{"test-mixin"}, ComponentRefs: []ComponentRef{}}
+			if _, err := store.mergeMixins(t.Context(), &spec); err != nil {
+				t.Fatalf("mergeMixins: %v, want success: an untyped entry with no overrides may introduce a component", err)
+			}
+			if _, ok := findComponentRefByName(spec.ComponentRefs, tc.component); !ok {
+				t.Errorf("%s missing from the merged spec", tc.component)
+			}
+		})
+	}
 }

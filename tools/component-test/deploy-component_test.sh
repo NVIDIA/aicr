@@ -34,14 +34,19 @@ ALOG="${STUB_DIR}/aicr.log"
 KLOG="${STUB_DIR}/kubectl.log"
 export ALOG KLOG
 
-# kubectl: records what `apply -f -` receives, and prints a Namespace for
-# `create namespace`, as the real dry run does. aicr: one argument per line, so
-# an assertion matches a whole argument, and a bundle with a no-op deploy.sh.
+# kubectl: records what `apply -f -` receives. `create namespace` prints a
+# Namespace only in the `--dry-run=client -o yaml` form, as the real one does;
+# otherwise it prints the status line. aicr: one argument per line, so an
+# assertion matches a whole argument, and a bundle with a no-op deploy.sh.
 cat >"${STUB_DIR}/kubectl" <<'STUB'
 #!/usr/bin/env bash
 if [[ "$1" == "apply" ]]; then cat >>"${KLOG}"; fi
 if [[ "$1" == "create" && "$2" == "namespace" ]]; then
-    printf 'apiVersion: v1\nkind: Namespace\nmetadata:\n  name: %s\n' "$3"
+    if [[ " $* " == *" --dry-run=client "* && " $* " == *" -o yaml "* ]]; then
+        printf 'apiVersion: v1\nkind: Namespace\nmetadata:\n  name: %s\n' "$3"
+    else
+        echo "namespace/$3 created"
+    fi
 fi
 exit 0
 STUB
@@ -111,6 +116,16 @@ check_no_arg() { # <name> <substring>
 check_applied() { # <name> <needle>
     if [[ "${APPLIED}" == *"$2"* ]]; then pass "$1"; else fail "$1" "applied manifests lack: $2"; fi
 }
+check_first_applied() { # <name> <kind> <metadata.name>: the first object applied
+    local kind name
+    kind="$(grep -m1 '^kind:' <<<"${APPLIED}")"
+    name="$(grep -m1 '^  name:' <<<"${APPLIED}")"
+    if [[ "${kind}" == "kind: $2" && "${name}" == "  name: $3" ]]; then
+        pass "$1"
+    else
+        fail "$1" "first applied object is '${kind}' '${name}', want kind $2 named $3"
+    fi
+}
 
 # 1. The snapshot fixture points the bundle at its own claim and creates that
 #    claim as ReadWriteOnce in the component's namespace.
@@ -122,7 +137,7 @@ check_applied "snapshot-claim-kind" "kind: PersistentVolumeClaim"
 check_applied "snapshot-claim-name" "name: snapshot-pvc"
 check_applied "snapshot-claim-namespace" "namespace: snapshot"
 check_applied "snapshot-claim-rwo" 'accessModes: ["ReadWriteOnce"]'
-check_applied "snapshot-namespace-created" "kind: Namespace"
+check_first_applied "snapshot-namespace-first" Namespace snapshot
 
 # 2. The fixture appends to the caller's BUNDLE_EXTRA_ARGS instead of
 #    replacing them.

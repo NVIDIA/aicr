@@ -29,8 +29,11 @@ import (
 // TestLWSHealthCheckClusterStates.
 //
 // Each failing case differs from a passing state in one field and pins
-// wantOutput to the resource or expression that must report it, so a case
-// cannot keep passing because a different assertion caught the state.
+// wantOutput to the expression or object that must report it, and
+// wantResource to the workload that failed, so a case cannot keep passing
+// because a different assertion caught the state. The executor joins a
+// resource's failed expressions in no fixed order and names the resource only
+// before the first, so the two are matched separately.
 func TestSnapshotHealthCheckClusterStates(t *testing.T) {
 	t.Parallel()
 
@@ -38,9 +41,9 @@ func TestSnapshotHealthCheckClusterStates(t *testing.T) {
 		namespace  = "snapshot"
 		deployment = "snapshot-operator"
 		daemonSet  = "snapshot-agent"
-		// The executor prefixes each failed expression with the resource.
-		operatorExpr = "Deployment " + namespace + "/" + deployment + ": "
-		agentExpr    = "DaemonSet " + namespace + "/" + daemonSet + ": "
+		// The executor names the resource before its failed expressions.
+		operatorRes = "Deployment " + namespace + "/" + deployment + ": "
+		agentRes    = "DaemonSet " + namespace + "/" + daemonSet + ": "
 	)
 	crds := []string{
 		"podsnapshots.nvidia.com",
@@ -122,6 +125,7 @@ func TestSnapshotHealthCheckClusterStates(t *testing.T) {
 		pods           []map[string]any
 		wantPass       bool
 		wantOutput     string
+		wantResource   string
 	}
 	healthy := func(name string) state {
 		return state{
@@ -157,42 +161,47 @@ func TestSnapshotHealthCheckClusterStates(t *testing.T) {
 			wantOutput: "apps/v1/Deployment/" + namespace + "/" + deployment,
 		},
 		{
-			name:       "operator scaled to zero fails",
-			operator:   workload{generation: 2, replicas: 0, status: map[string]any{"observedGeneration": int64(2)}},
-			agent:      agent(convergedAgent),
-			pods:       healthyPods[1:],
-			wantOutput: operatorExpr + "((spec.replicas",
+			name:         "operator scaled to zero fails",
+			operator:     workload{generation: 2, replicas: 0, status: map[string]any{"observedGeneration": int64(2)}},
+			agent:        agent(convergedAgent),
+			pods:         healthyPods[1:],
+			wantOutput:   "(spec.replicas || `0`) > `0`",
+			wantResource: operatorRes,
 		},
 		{
 			// A rollout held by maxUnavailable=0: the old pod is still the
 			// available one and its unready replacement already counts as
 			// updated. Only status.replicas shows the second pod.
-			name:       "old operator pod still counted mid-rollout fails",
-			operator:   operator(with(convergedOperator, "replicas", int64(2))),
-			agent:      agent(convergedAgent),
-			pods:       append(slices.Clone(healthyPods), pod("snapshot-operator-b", "Running", []any{running}, nil)),
-			wantOutput: operatorExpr + "((status.replicas",
+			name:         "old operator pod still counted mid-rollout fails",
+			operator:     operator(with(convergedOperator, "replicas", int64(2))),
+			agent:        agent(convergedAgent),
+			pods:         append(slices.Clone(healthyPods), pod("snapshot-operator-b", "Running", []any{running}, nil)),
+			wantOutput:   "(status.replicas || `0`) == spec.replicas",
+			wantResource: operatorRes,
 		},
 		{
-			name:       "no available operator replica fails",
-			operator:   operator(with(convergedOperator, "availableReplicas", int64(0))),
-			agent:      agent(convergedAgent),
-			pods:       healthyPods,
-			wantOutput: operatorExpr + "((status.availableReplicas",
+			name:         "no available operator replica fails",
+			operator:     operator(with(convergedOperator, "availableReplicas", int64(0))),
+			agent:        agent(convergedAgent),
+			pods:         healthyPods,
+			wantOutput:   "(status.availableReplicas || `0`) == spec.replicas",
+			wantResource: operatorRes,
 		},
 		{
-			name:       "no updated operator replica fails",
-			operator:   operator(with(convergedOperator, "updatedReplicas", int64(0))),
-			agent:      agent(convergedAgent),
-			pods:       healthyPods,
-			wantOutput: operatorExpr + "((status.updatedReplicas",
+			name:         "no updated operator replica fails",
+			operator:     operator(with(convergedOperator, "updatedReplicas", int64(0))),
+			agent:        agent(convergedAgent),
+			pods:         healthyPods,
+			wantOutput:   "(status.updatedReplicas || `0`) == spec.replicas",
+			wantResource: operatorRes,
 		},
 		{
-			name:       "stale operator observedGeneration fails",
-			operator:   workload{generation: 3, replicas: 1, status: convergedOperator},
-			agent:      agent(convergedAgent),
-			pods:       healthyPods,
-			wantOutput: operatorExpr + "((status.observedGeneration",
+			name:         "stale operator observedGeneration fails",
+			operator:     workload{generation: 3, replicas: 1, status: convergedOperator},
+			agent:        agent(convergedAgent),
+			pods:         healthyPods,
+			wantOutput:   "(status.observedGeneration || `0`) == metadata.generation",
+			wantResource: operatorRes,
 		},
 		{
 			name:       "missing agent DaemonSet fails",
@@ -204,39 +213,44 @@ func TestSnapshotHealthCheckClusterStates(t *testing.T) {
 		{
 			// Before the controller writes status, every count is absent and
 			// the readiness comparisons hold for 0 == 0.
-			name:       "agent status not yet written fails",
-			operator:   operator(convergedOperator),
-			agent:      agent(map[string]any{}),
-			pods:       healthyPods,
-			wantOutput: agentExpr + "((status.observedGeneration",
+			name:         "agent status not yet written fails",
+			operator:     operator(convergedOperator),
+			agent:        agent(map[string]any{}),
+			pods:         healthyPods,
+			wantOutput:   "(status.observedGeneration || `0`) == metadata.generation",
+			wantResource: agentRes,
 		},
 		{
-			name:       "stale agent observedGeneration fails",
-			operator:   operator(convergedOperator),
-			agent:      workload{generation: 3, status: convergedAgent},
-			pods:       healthyPods,
-			wantOutput: agentExpr + "((status.observedGeneration",
+			name:         "stale agent observedGeneration fails",
+			operator:     operator(convergedOperator),
+			agent:        workload{generation: 3, status: convergedAgent},
+			pods:         healthyPods,
+			wantOutput:   "(status.observedGeneration || `0`) == metadata.generation",
+			wantResource: agentRes,
 		},
 		{
-			name:       "agent not ready on every GPU node fails",
-			operator:   operator(convergedOperator),
-			agent:      agent(with(convergedAgent, "numberReady", int64(1))),
-			pods:       healthyPods,
-			wantOutput: agentExpr + "((status.desiredNumberScheduled",
+			name:         "agent not ready on every GPU node fails",
+			operator:     operator(convergedOperator),
+			agent:        agent(with(convergedAgent, "numberReady", int64(1))),
+			pods:         healthyPods,
+			wantOutput:   "(status.desiredNumberScheduled || `0`) == (status.numberReady || `0`)",
+			wantResource: agentRes,
 		},
 		{
-			name:       "agent not updated on every GPU node fails",
-			operator:   operator(convergedOperator),
-			agent:      agent(with(convergedAgent, "updatedNumberScheduled", int64(1))),
-			pods:       healthyPods,
-			wantOutput: agentExpr + "((status.updatedNumberScheduled",
+			name:         "agent not updated on every GPU node fails",
+			operator:     operator(convergedOperator),
+			agent:        agent(with(convergedAgent, "updatedNumberScheduled", int64(1))),
+			pods:         healthyPods,
+			wantOutput:   "(status.updatedNumberScheduled || `0`) >= (status.desiredNumberScheduled || `0`)",
+			wantResource: agentRes,
 		},
 		{
-			name:       "agent unavailable on a node fails",
-			operator:   operator(convergedOperator),
-			agent:      agent(with(convergedAgent, "numberUnavailable", int64(1))),
-			pods:       healthyPods,
-			wantOutput: agentExpr + "((status.numberUnavailable",
+			name:         "agent unavailable on a node fails",
+			operator:     operator(convergedOperator),
+			agent:        agent(with(convergedAgent, "numberUnavailable", int64(1))),
+			pods:         healthyPods,
+			wantOutput:   "(status.numberUnavailable || `0`) == `0`",
+			wantResource: agentRes,
 		},
 	}
 	// One case per CRD, and one per pod phase and per waiting reason the check
@@ -312,9 +326,11 @@ func TestSnapshotHealthCheckClusterStates(t *testing.T) {
 			if result.Passed != tt.wantPass {
 				t.Fatalf("passed = %v, want %v (output: %s)", result.Passed, tt.wantPass, result.Output)
 			}
-			if tt.wantOutput != "" && !strings.Contains(result.Output, tt.wantOutput) {
-				t.Fatalf("output = %q, want it to name %q: the wrong assertion caught this state",
-					result.Output, tt.wantOutput)
+			for _, want := range []string{tt.wantOutput, tt.wantResource} {
+				if want != "" && !strings.Contains(result.Output, want) {
+					t.Fatalf("output = %q, want it to name %q: the wrong assertion caught this state",
+						result.Output, want)
+				}
 			}
 		})
 	}
