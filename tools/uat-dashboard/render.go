@@ -104,6 +104,23 @@ func RenderMarkdown(r Report, unparsed []string) string {
 	b.WriteString("- **Notes** come from `infra/uat/lane-notes.yaml`. ")
 	b.WriteString("Add one there when a lane's state has a known cause, so the next reader does not re-triage it.\n")
 
+	if r.Excluded.NonNightly > 0 || r.Excluded.OffBranch > 0 {
+		b.WriteString("\n## Runs not counted\n\n")
+		b.WriteString("Only a nightly-batch cell dispatched from `main` establishes a lane's health. ")
+		b.WriteString("These runs carried a matching title but did not qualify:\n\n")
+		if r.Excluded.NonNightly > 0 {
+			fmt.Fprintf(&b, "- **%d** not a nightly cell — a daytime provision-and-hold or teardown, "+
+				"or a manual dispatch. The run-name carries no lifecycle, and a teardown succeeds "+
+				"every working day without running prep or validate, so counting one would paint a "+
+				"lane green after its CUJ stopped running.\n", r.Excluded.NonNightly)
+		}
+		if r.Excluded.OffBranch > 0 {
+			fmt.Fprintf(&b, "- **%d** dispatched from a ref other than `main`. "+
+				"The `@ main` token in the title is the `aicr_version` input, not the source ref.\n",
+				r.Excluded.OffBranch)
+		}
+	}
+
 	if len(unparsed) > 0 {
 		b.WriteString("\n## Unrecognized run titles\n\n")
 		b.WriteString("These runs did not match the `UAT <reservation> <intent> @ <version>` ")

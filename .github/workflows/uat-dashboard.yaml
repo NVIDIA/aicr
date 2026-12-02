@@ -146,7 +146,7 @@ jobs:
             -R "${GITHUB_REPOSITORY}" \
             --created ">=${CUTOFF}" \
             --limit 500 \
-            --json databaseId,displayTitle,conclusion,status,createdAt,url \
+            --json databaseId,displayTitle,conclusion,status,createdAt,url,headBranch \
             > uat-runs.json
 
           echo "Collected $(jq 'length' uat-runs.json) run(s)."
@@ -166,7 +166,8 @@ jobs:
             jq -r '
               [ .[]
                 | select(.conclusion == "failure")
-                | select(.displayTitle | test("^UAT \\S+ (training|inference) @ main"))
+                | select(.headBranch == "main")
+                | select(.displayTitle | test("^UAT \\S+ (training|inference)( \\[[^]]+\\])? @ main #.*-[0-9]+$"))
               ]
               | sort_by(.createdAt) | reverse | .[0:20] | .[].databaseId
             ' uat-runs.json
@@ -221,10 +222,6 @@ jobs:
             --out-markdown out/uat-status.md \
             --out-json out/uat-status.json \
             --slack-out out/slack-payload.json \
-            | tee counts.txt
-
-          # shellcheck disable=SC2002
-          cat counts.txt | tr ' ' '\n' >> "${GITHUB_OUTPUT}"
 
           {
             echo "## Nightly UAT status"
@@ -291,9 +288,17 @@ jobs:
           publish uat-status.json out/uat-status.json
 
       - name: Mirror to the pinned issue
-        # Same gate as the publish step: a manual run writes nothing unless
-        # asked, so the workflow can be validated without touching the issue.
-        if: github.event_name != 'workflow_dispatch' || inputs.publish
+        # `!cancelled()` is load-bearing. Without a status function GitHub adds
+        # an implicit success(), so a failed branch publish would SKIP this
+        # step — and the issue is precisely the fallback for a branch publish
+        # that cannot commit (an unsigned-commit rejection). It still requires
+        # a successful render, because publishing a page that was never
+        # produced is worse than publishing nothing, and it keeps the same
+        # manual gate so a dispatch writes nothing unless asked.
+        if: >-
+          !cancelled()
+          && steps.render.outcome == 'success'
+          && (github.event_name != 'workflow_dispatch' || inputs.publish)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -346,7 +351,10 @@ jobs:
         # when asked. A green day posts too — a digest that appears only on
         # failure trains the channel to read silence as "all clear", which is
         # indistinguishable from this workflow having broken.
-        if: always() && (github.event_name != 'workflow_dispatch' || inputs.post_slack)
+        if: >-
+          !cancelled()
+          && steps.render.outcome == 'success'
+          && (github.event_name != 'workflow_dispatch' || inputs.post_slack)
         env:
           SLACK_SERVICE: ${{ secrets.SLACK_SERVICE }}
         run: |

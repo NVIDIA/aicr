@@ -72,8 +72,25 @@ type Report struct {
 	Commit      string `json:"commit,omitempty"`
 	RunURL      string `json:"runUrl,omitempty"`
 
-	Summary Summary `json:"summary"`
-	Lanes   []Lane  `json:"lanes"`
+	Summary  Summary  `json:"summary"`
+	Excluded Excluded `json:"excluded"`
+	Lanes    []Lane   `json:"lanes"`
+}
+
+// Excluded counts the runs that matched a lane's title but did not qualify to
+// establish its health. They are reported rather than dropped silently: a
+// sudden jump in either number means the run population changed shape, and a
+// reader deserves to know the table was built from fewer runs than the window
+// contained.
+type Excluded struct {
+	// OffBranch ran from a ref other than main. The "@ main" title token is
+	// the aicr_version input, not the source ref.
+	OffBranch int `json:"offBranch"`
+	// NonNightly was not a nightly-batch cell — a daytime provision-and-hold
+	// or teardown, or a manual dispatch. A teardown succeeds routinely
+	// without running prep or validate, so counting one would mask a lane
+	// that stopped running its CUJ.
+	NonNightly int `json:"nonNightly"`
 }
 
 // Summary counts lanes by status, so the Slack digest and the "is anything

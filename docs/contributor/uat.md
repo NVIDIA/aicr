@@ -375,9 +375,15 @@ Statuses are deliberately few:
 | `pass` / `fail` | The lane's most recent completed run on `main`. The window column keeps the whole lookback's pass count, so a flapping lane is distinguishable from a steadily green one. |
 | `no-run` | Enrolled, but nothing completed in the window. The status worth acting on first. |
 | `in-progress` | Runs exist, none has completed. |
-| `opted-out` | An explicit empty `nightly-intents` (bring-up mode). Not a failure, and not hidden — an opt-out that outlives its bring-up is itself worth seeing. The lane still shows its newest manual run. |
+| `opted-out` | An explicit empty `nightly-intents` (bring-up mode). Not a failure, and not hidden — an opt-out that outlives its bring-up is itself worth seeing. It borrows no other run's outcome: the nightly teardown sweep would otherwise let a lane in bring-up advertise a success it never earned. |
 
-A canceled run sets no status and is not counted. The batch and the `uat-run.yaml` lease both cancel superseded runs as a matter of course, so scoring one as a failure would invent red lanes out of normal scheduling.
+**Only a qualifying run establishes health.** Absent or pending evidence never implies success, so each rule below drops a run rather than letting it stand in for one. Three filters do the work, and all three are load-bearing:
+
+- **It must be a nightly-batch cell.** The `uat-run.yaml` run-name does *not* carry the lifecycle, so a daytime provision-and-hold or an evening teardown is titled identically to a nightly CUJ run. A teardown succeeds for every non-kind reservation every working day without running prep or validate — so if one counted, a lane whose nightly dispatch had stopped would read green indefinitely, a false all-clear refreshed daily. The nightly batch's dispatch key ends in a numeric cell index (`<run-id>-<attempt>-<reservation>-<cell>`) while the daytime scheduler's ends in `up` or `down`; that suffix is the only available discriminator.
+- **It must have been dispatched from `main`.** The `@ main` token in the title is the `aicr_version` input, not the source ref — a run off `test/uat` or `pull-request/NNNN` is titled `@ main` too. Without this filter a branch experiment overwrites an enrolled lane's real status.
+- **It must have reached a conclusion.** A canceled run sets no status and is not counted: the batch and the lease both cancel superseded runs as a matter of course, so scoring one as a failure would invent red lanes out of normal scheduling. A lane whose runs *all* ended that way is `no-run`, not `in-progress` — nothing is running, and reporting it as busy would hide a silent lane behind an active-looking status.
+
+The page reports both exclusion counts under **Runs not counted**, so a filter is visible rather than silent. On a representative three-day window, 34 of 74 matching runs were non-nightly and 3 were off-branch — roughly half the population, which is why none of these filters is optional.
 
 **Failure detail** comes from the failing run's jobs. A readiness-gate failure carries the validators the gate annotated, which names the component that did not converge; anything else carries the failing step. Each failure is tagged `product`, `infra`, or `ambiguous` from the step name. Treat the tag as a hint, not a verdict — it fails toward `ambiguous` on purpose, because a wrong `infra` hides a regression and a wrong `product` sends someone chasing a runner flake. The `aicr-uat-report` skill pulls the debug bundle when a failure needs more than a step name.
 

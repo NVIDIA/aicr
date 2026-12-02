@@ -116,3 +116,26 @@ func mustPayload(t *testing.T, r Report) []byte {
 	}
 	return payload
 }
+
+// A lane still running is not a green lane. Counting only failures and
+// silence let one in-progress lane print "all 0 lanes green", which is the
+// most misleading sentence this digest could carry.
+func TestSlackPayloadDoesNotCallARunningLaneGreen(t *testing.T) {
+	r := Report{
+		GeneratedAt: "2026-12-02T10:00:00Z",
+		Summary:     Summary{Total: 1, InProgress: 1},
+		Lanes: []Lane{{
+			ID: "aws-h100/training", Status: StatusInProgress, Detail: "run in progress",
+		}},
+	}
+	text := decodeSlack(t, mustPayload(t, r))
+	if strings.Contains(text, "green") {
+		t.Errorf("digest called a running-only day green\ngot: %s", text)
+	}
+	if !strings.Contains(text, "1 still running") {
+		t.Errorf("digest does not report the running lane\ngot: %s", text)
+	}
+	if !strings.Contains(text, "aws-h100/training") {
+		t.Errorf("running lane was not listed\ngot: %s", text)
+	}
+}

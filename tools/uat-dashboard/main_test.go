@@ -39,10 +39,10 @@ func fixture(t *testing.T, runsJSON, notesYAML string) string {
 
 func TestRunWritesEveryOutput(t *testing.T) {
 	dir := fixture(t, `[
-	  {"databaseId": 1, "displayTitle": "UAT aws-h100 training @ main",
+	  {"databaseId": 1, "displayTitle": "UAT aws-h100 training @ main #900-1-aws-h100-1", "headBranch": "main",
 	   "conclusion": "success", "status": "completed",
 	   "createdAt": "2026-12-02T04:10:00Z", "url": "https://example.invalid/1"},
-	  {"databaseId": 2, "displayTitle": "UAT gcp-h100 training @ main",
+	  {"databaseId": 2, "displayTitle": "UAT gcp-h100 training @ main #900-1-gcp-h100-1", "headBranch": "main",
 	   "conclusion": "failure", "status": "completed",
 	   "createdAt": "2026-12-02T04:20:00Z", "url": "https://example.invalid/2"}
 	]`, "notes:\n  - lane: gcp-h100/training\n    note: \"tracked in #1234\"\n")
@@ -140,7 +140,7 @@ func TestRunFailsOnAStaleLaneNote(t *testing.T) {
 // what lets the publish step skip an unchanged day instead of committing noise.
 func TestRunIsDeterministic(t *testing.T) {
 	dir := fixture(t, `[
-	  {"databaseId": 1, "displayTitle": "UAT aws-h100 training @ main",
+	  {"databaseId": 1, "displayTitle": "UAT aws-h100 training @ main #900-1-aws-h100-1", "headBranch": "main",
 	   "conclusion": "success", "status": "completed",
 	   "createdAt": "2026-12-02T04:10:00Z", "url": "https://example.invalid/1"}
 	]`, "notes: []\n")

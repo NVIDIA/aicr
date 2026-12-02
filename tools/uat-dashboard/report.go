@@ -43,6 +43,9 @@ var conclusionIsResult = map[string]bool{
 // release cells are reported by the aicr-uat-report skill on demand.
 const mainVersion = "main"
 
+// mainBranch is the ref a qualifying run must have been dispatched against.
+const mainBranch = "main"
+
 // Options carries the report metadata the workflow supplies.
 type Options struct {
 	Repo        string
@@ -67,6 +70,7 @@ type observation struct {
 func BuildReport(reg *uatbroker.Registry, runs []Run, notes *Notes, opts Options) (Report, []string, error) {
 	byLane := map[string][]observation{}
 	var unparsed []string
+	var excludedBranch, excludedNonNightly int
 	for _, r := range runs {
 		t, ok := ParseTitle(r.DisplayTitle)
 		if !ok {
@@ -74,6 +78,23 @@ func BuildReport(reg *uatbroker.Registry, runs []Run, notes *Notes, opts Options
 			continue
 		}
 		if t.Version != mainVersion {
+			continue
+		}
+		// The "@ main" token is the aicr_version INPUT, not the ref the run
+		// came from: a dispatch off test/uat or pull-request/NNNN is titled
+		// "@ main" too. Without this, a branch experiment overwrites an
+		// enrolled lane's real main status.
+		if r.HeadBranch != mainBranch {
+			excludedBranch++
+			continue
+		}
+		// Only the nightly batch's cells are CUJ runs. The run-name carries
+		// no lifecycle, so the daytime scheduler's provision-and-hold and
+		// teardown runs are titled identically — and a teardown succeeds
+		// every working day without running prep or validate. Letting one
+		// count would paint a dead lane green indefinitely.
+		if !t.NightlyCell {
+			excludedNonNightly++
 			continue
 		}
 		id := laneID(t.Reservation, t.Intent)
@@ -89,11 +110,6 @@ func BuildReport(reg *uatbroker.Registry, runs []Run, notes *Notes, opts Options
 			lane := newLane(res, "")
 			lane.Status = StatusOptedOut
 			lane.Detail = "nightly-intents: [] — bring-up mode, manual dispatch only"
-			// An opted-out reservation is still dispatched by hand during
-			// bring-up, and that is exactly when someone wants to know how it
-			// last went. Surface the newest manual run without letting it set
-			// a status the lane is not enrolled for.
-			attachLatestManualRun(&lane, byLane)
 			known[lane.ID] = true
 			lanes = append(lanes, lane)
 			continue
@@ -124,6 +140,10 @@ func BuildReport(reg *uatbroker.Registry, runs []Run, notes *Notes, opts Options
 		Commit:      opts.Commit,
 		RunURL:      opts.RunURL,
 		Lanes:       lanes,
+		Excluded: Excluded{
+			OffBranch:  excludedBranch,
+			NonNightly: excludedNonNightly,
+		},
 	}
 	for _, l := range lanes {
 		rep.Summary.Total++
@@ -143,32 +163,16 @@ func BuildReport(reg *uatbroker.Registry, runs []Run, notes *Notes, opts Options
 	return rep, unparsed, nil
 }
 
-// attachLatestManualRun points an opted-out lane at the newest run of any
-// intent on its reservation, so a bring-up dispatch is visible on the page.
-func attachLatestManualRun(lane *Lane, byLane map[string][]observation) {
-	var newest *Run
-	for id, obs := range byLane {
-		if !strings.HasPrefix(id, lane.Reservation+"/") {
-			continue
-		}
-		for i := range obs {
-			r := obs[i].run
-			if !conclusionIsResult[r.Conclusion] {
-				continue
-			}
-			if newest == nil || r.CreatedAt > newest.CreatedAt {
-				newest = &obs[i].run
-			}
-		}
+// newerRun reports whether a is the later run, breaking a CreatedAt tie on
+// the run ID so the choice does not depend on map iteration order.
+func newerRun(a, b *Run) bool {
+	if b == nil {
+		return true
 	}
-	if newest == nil {
-		return
+	if a.CreatedAt != b.CreatedAt {
+		return a.CreatedAt > b.CreatedAt
 	}
-	lane.LastRun = &RunRef{
-		ID: strconv.FormatInt(newest.DatabaseID, 10), URL: newest.URL,
-		CreatedAt: newest.CreatedAt, Conclusion: newest.Conclusion,
-	}
-	lane.Detail += "; last manual run " + newest.Conclusion
+	return a.DatabaseID > b.DatabaseID
 }
 
 // laneID is the stable key a lane is known by, in the registry and in
@@ -209,9 +213,11 @@ func fillStatus(lane *Lane, obs []observation, opts Options) error {
 		return nil
 	}
 	// Newest first. CreatedAt is RFC3339 from the GitHub API, so lexical
-	// ordering is chronological.
+	// ordering is chronological; newerRun breaks a tie on the run ID, because
+	// sort.Slice is not stable and two cells of one reservation can share a
+	// timestamp.
 	sort.Slice(obs, func(i, j int) bool {
-		return obs[i].run.CreatedAt > obs[j].run.CreatedAt
+		return newerRun(&obs[i].run, &obs[j].run)
 	})
 
 	var latest *Run
@@ -230,12 +236,35 @@ func fillStatus(lane *Lane, obs []observation, opts Options) error {
 	}
 
 	if latest == nil {
-		lane.Status = StatusInProgress
-		lane.Detail = "run in progress"
+		// No result. Distinguish a lane that is still working from one whose
+		// runs all ended without producing one (every run canceled as
+		// superseded, say). Reporting the second as in-progress would hide a
+		// silent lane behind an active-looking status, which is the exact
+		// failure this dashboard exists to surface.
 		newest := obs[0].run
+		active := false
+		for i := range obs {
+			if obs[i].run.Conclusion == "" {
+				active = true
+				newest = obs[i].run
+				break
+			}
+		}
+		if active {
+			lane.Status = StatusInProgress
+			lane.Detail = "run in progress"
+			lane.LastRun = &RunRef{
+				ID: strconv.FormatInt(newest.DatabaseID, 10), URL: newest.URL,
+				CreatedAt: newest.CreatedAt, Conclusion: newest.Status,
+			}
+			return nil
+		}
+		lane.Status = StatusNoRun
+		lane.Detail = fmt.Sprintf("%s in the last %s, none produced a result (canceled or superseded)",
+			runCount(len(obs)), days(opts.WindowDays))
 		lane.LastRun = &RunRef{
 			ID: strconv.FormatInt(newest.DatabaseID, 10), URL: newest.URL,
-			CreatedAt: newest.CreatedAt, Conclusion: newest.Status,
+			CreatedAt: newest.CreatedAt, Conclusion: newest.Conclusion,
 		}
 		return nil
 	}
@@ -259,6 +288,15 @@ func fillStatus(lane *Lane, obs []observation, opts Options) error {
 	}
 	lane.Detail, lane.Signal = detail, signal
 	return nil
+}
+
+// runCount renders a run tally for prose, so a lane with one run does not
+// read "1 runs".
+func runCount(n int) string {
+	if n == 1 {
+		return "1 run"
+	}
+	return strconv.Itoa(n) + " runs"
 }
 
 func days(n int) string {

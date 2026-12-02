@@ -245,3 +245,40 @@ func TestLoadDetailMalformedFileIsAnError(t *testing.T) {
 		t.Errorf("got %+v, want an empty detail", d)
 	}
 }
+
+// Cutting mid-word ("10 atte…") reads as a rendering bug rather than a
+// deliberate elision, so truncate backs up to the last word boundary when one
+// is close enough.
+func TestTruncateBacksUpToAWordBoundary(t *testing.T) {
+	const msg = "expected-resources, gpu-operator, nvsentinel: deployment phase did not pass twice consecutively within 3600 seconds, last streak zero, ten attempts, see the readiness gate log"
+	got := truncate(msg, maxDetailLen)
+	if len([]rune(got)) > maxDetailLen {
+		t.Errorf("got %d runes, want at most %d", len([]rune(got)), maxDetailLen)
+	}
+	if !strings.HasSuffix(got, "…") {
+		t.Fatalf("got %q, want a truncation marker", got)
+	}
+	trimmed := strings.TrimSuffix(got, "…")
+	if strings.HasSuffix(trimmed, " ") {
+		t.Errorf("got %q, want no trailing space before the marker", got)
+	}
+	// What was kept must be a prefix of the input that ends on a word
+	// boundary: the next character in the input is a space, so no token was
+	// cut in half. Trailing punctuation is trimmed, so allow for it.
+	stem := strings.TrimRight(trimmed, ",;:-")
+	if !strings.HasPrefix(msg, stem) {
+		t.Fatalf("kept text %q is not a prefix of the input", stem)
+	}
+	if rest := msg[len(stem):]; rest != "" && !strings.HasPrefix(rest, " ") && !strings.HasPrefix(rest, ",") {
+		t.Errorf("truncation cut mid-word: kept %q, input continues %q", stem, rest[:min(12, len(rest))])
+	}
+}
+
+// A single token longer than the slack allows still has to be cut, or the
+// length guarantee would not hold.
+func TestTruncateFallsBackToAHardCut(t *testing.T) {
+	got := truncate(strings.Repeat("x", 300), 40)
+	if len([]rune(got)) != 40 {
+		t.Errorf("got %d runes, want exactly 40", len([]rune(got)))
+	}
+}

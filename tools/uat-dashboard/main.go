@@ -120,8 +120,10 @@ func run(registry, notesPath, runsPath, outMarkdown, outJSON, slackOut, pageURL 
 		}
 	}
 
-	// Stdout is the workflow's gate: it sets outputs from these counts so the
-	// Slack step can stay quiet about a report that found nothing to say.
+	// A one-line tally for the run log. Deliberately NOT parsed into workflow
+	// outputs: every gate the workflow needs is already in the rendered
+	// artifacts, and a shell-parsed summary line would couple the log format
+	// to CI without any test holding the two together.
 	fmt.Fprintf(os.Stdout, "lanes=%d pass=%d fail=%d no_run=%d in_progress=%d opted_out=%d unparsed=%d\n",
 		report.Summary.Total, report.Summary.Pass, report.Summary.Fail,
 		report.Summary.NoRun, report.Summary.InProgress, report.Summary.OptedOut,

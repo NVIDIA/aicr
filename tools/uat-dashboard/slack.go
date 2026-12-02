@@ -45,7 +45,10 @@ func SlackPayload(r Report, pageURL string) ([]byte, error) {
 		date = date[:i]
 	}
 
-	attention := r.Summary.Fail + r.Summary.NoRun
+	// A lane still running is not a green lane. Counting only failures and
+	// silence would let one in-progress lane print "all 0 lanes green",
+	// which is the most misleading sentence this digest could carry.
+	attention := r.Summary.Fail + r.Summary.NoRun + r.Summary.InProgress
 	if attention == 0 {
 		fmt.Fprintf(&b, "Nightly UAT — %s: all %d lanes green", date, r.Summary.Pass)
 		if r.Summary.OptedOut > 0 {
@@ -55,12 +58,15 @@ func SlackPayload(r Report, pageURL string) ([]byte, error) {
 		fmt.Fprintf(&b, "Nightly UAT — %s: %d/%d lanes passing, %d failing, %d not reporting",
 			date, r.Summary.Pass, r.Summary.Total-r.Summary.OptedOut,
 			r.Summary.Fail, r.Summary.NoRun)
+		if r.Summary.InProgress > 0 {
+			fmt.Fprintf(&b, ", %d still running", r.Summary.InProgress)
+		}
 	}
 
 	// Failing lanes before silent ones: a failure has a run to open, while a
 	// no-run needs someone to go looking, and the first is the cheaper start.
 	var attn []Lane
-	for _, want := range []string{StatusFail, StatusNoRun} {
+	for _, want := range []string{StatusFail, StatusNoRun, StatusInProgress} {
 		for _, l := range r.Lanes {
 			if l.Status == want {
 				attn = append(attn, l)

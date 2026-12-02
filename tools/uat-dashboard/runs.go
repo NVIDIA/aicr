@@ -36,6 +36,12 @@ type Run struct {
 	Status       string `json:"status"`
 	CreatedAt    string `json:"createdAt"`
 	URL          string `json:"url"`
+	// HeadBranch is the ref the run was dispatched against. It is NOT implied
+	// by the title: the "@ main" token is the aicr_version input, so a run
+	// dispatched from a feature branch to install main's artifacts is titled
+	// "@ main" while its code came from elsewhere. Branch provenance has to be
+	// checked separately.
+	HeadBranch string `json:"headBranch"`
 }
 
 // Detail is the per-run job breakdown the workflow collects for a failing run
@@ -70,19 +76,41 @@ type Annotation struct {
 }
 
 // titlePattern matches the uat-run.yaml run-name,
-// "UAT <reservation> <intent> @ <version|main>[ #dispatch-key]".
+// "UAT <reservation> <intent>[ [deployer]] @ <version|main>[ #dispatch-key]".
+//
+// The optional bracketed deployer appears when the dispatch is not helmfile
+// (for example "UAT aws-h100 training [argocd] @ main").
 //
 // The pre-2026-07-21 title had no intent word and needed the dispatch-key cell
 // index to recover it. That path is deliberately absent here: this report runs
 // daily over a window of days, so it can never see a run that old. The
 // aicr-uat-report skill keeps the legacy parser for its longer manual windows.
-var titlePattern = regexp.MustCompile(`^UAT (\S+) (training|inference) @ (\S+)`)
+var titlePattern = regexp.MustCompile(
+	`^UAT (\S+) (training|inference)(?: \[([^\]]+)\])? @ (\S+?)(?: #(\S+))?$`)
 
-// ParsedTitle is the (reservation, intent, version) a run-name encodes.
+// nightlyCellKey matches a dispatch key whose final segment is a numeric cell
+// index — the shape the nightly batch emits
+// (`<run-id>-<attempt>-<reservation>-<cell>`). The daytime scheduler uses the
+// same prefix but ends in `up` or `down`, which is what separates a
+// provision-and-hold or a teardown from a real CUJ run.
+var nightlyCellKey = regexp.MustCompile(`-[0-9]+$`)
+
+// ParsedTitle is what a run-name encodes.
 type ParsedTitle struct {
 	Reservation string
 	Intent      string
+	Deployer    string
 	Version     string
+	DispatchKey string
+	// NightlyCell reports whether the nightly batch dispatched this run.
+	//
+	// This is the load-bearing distinction. The run-name does NOT carry the
+	// lifecycle, so a daytime teardown is titled identically to a nightly CUJ
+	// run — and a teardown succeeds routinely, every working day, without
+	// running prep or validate. Counting one as a result would let a daily
+	// teardown paint a lane green forever after nightly dispatch stopped,
+	// which is the precise failure this dashboard exists to catch.
+	NightlyCell bool
 }
 
 // ParseTitle reads a uat-run.yaml run-name. ok is false for any other title,
@@ -94,7 +122,14 @@ func ParseTitle(title string) (ParsedTitle, bool) {
 	if m == nil {
 		return ParsedTitle{}, false
 	}
-	return ParsedTitle{Reservation: m[1], Intent: m[2], Version: m[3]}, true
+	return ParsedTitle{
+		Reservation: m[1],
+		Intent:      m[2],
+		Deployer:    m[3],
+		Version:     m[4],
+		DispatchKey: m[5],
+		NightlyCell: m[5] != "" && nightlyCellKey.MatchString(m[5]),
+	}, true
 }
 
 // LoadRuns reads the `gh run list --json ...` array the workflow captured.
@@ -155,6 +190,11 @@ const (
 	// the part that identifies the owner; the full text is one click away in
 	// the run itself.
 	maxDetailLen = 120
+
+	// wordBoundarySlack is how far truncate may back up to avoid cutting
+	// mid-word. Beyond this the elision would discard more than it saves, so
+	// the hard cut stands.
+	wordBoundarySlack = 18
 )
 
 // infraStepPrefixes mark a failure in bring-up or image build rather than in
@@ -212,15 +252,23 @@ func Classify(d *Detail) (detail, signal string) {
 	return truncate(strings.Join(dedupe(causes), "; "), maxDetailLen), signal
 }
 
-// truncate shortens s to at most n characters, marking that it did so. It
-// counts runes, not bytes, so a multi-byte character cannot be cut in half
-// into invalid UTF-8.
+// truncate shortens s to at most n characters, marking that it did so.
+//
+// It counts runes, not bytes, so a multi-byte character cannot be cut in half
+// into invalid UTF-8, and it backs up to the last word boundary when one is
+// close enough. Cutting mid-word ("10 atte…") reads as a rendering bug rather
+// than as a deliberate elision; falling back to the hard cut keeps the
+// guarantee when a single token is longer than the slack allows.
 func truncate(s string, n int) string {
 	r := []rune(s)
 	if len(r) <= n {
 		return s
 	}
-	return strings.TrimRight(string(r[:n-1]), " ") + "…"
+	cut := string(r[:n-1])
+	if i := strings.LastIndexAny(cut, " \t"); i > 0 && len([]rune(cut))-len([]rune(cut[:i])) <= wordBoundarySlack {
+		cut = cut[:i]
+	}
+	return strings.TrimRight(cut, " \t,;:-") + "…"
 }
 
 func classifyStep(name string, hasReadiness bool, job Job, d *Detail) (string, string) {
