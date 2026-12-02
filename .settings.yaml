@@ -203,14 +203,14 @@ testing_tools:
     darwin_amd64: '214d890745b45679400442552ad4554fb4df622b92d031931536eff85bdb46c2'
     darwin_arm64: 'af2834052ba32fe8006a44a31db16cad30baf1c46f6b59160b092974578d7798'
   # renovate: datasource=github-releases depName=helmfile/helmfile depType=testing_tools
-  helmfile: 'v1.8.5'
+  helmfile: 'v1.8.6'
   # helmfile_checksums are refreshed automatically by tools/update-helmfile-checksums
   # via Renovate postUpgradeTasks whenever the helmfile version above is bumped.
   helmfile_checksums:
-    linux_amd64: 'e10344a4e6121689265c8fbe8ce96977b4722a9f953db862014a08b99938c333'
-    linux_arm64: '023b28a0630b60b392407f107b336502d11fec7e901dc631cfff7d2cc86a80c2'
-    darwin_amd64: '4a3919de8d4401a0e3ab751a4f15806c0b72561c1045eebe0c9ad91d90f90021'
-    darwin_arm64: 'aa8c5e0c0ebb331e5a3eacbe3ee4bacd45f8a0c6ef361a79dea23b7bf4c4a76f'
+    linux_amd64: '2018c1c2a9a5f113f298565ad65199bde2a9c8f9b417a5237d998e55a8fd157b'
+    linux_arm64: '99badd01aeff4e0478e925f2d10c3307a4e9ce0630033c4a77629bdcaf27760d'
+    darwin_amd64: '78bc66043b6706675b23facc0cfb36d9a2930d63ac0368e9664c49a199c5bdb0'
+    darwin_arm64: '1f36688ab92407f2eaf0fdd2f2daeefadc202d62790e56f629c833c794c751e8'
   # renovate: datasource=github-releases depName=kubernetes-sigs/kwok depType=testing_tools
   kwok: 'v0.8.0'
   # renovate: datasource=github-releases depName=kyverno/chainsaw depType=testing_tools
