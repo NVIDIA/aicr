@@ -618,7 +618,7 @@ metadata:
   though the bundle's `data/` copy keeps execute bits.
 - **It identifies the catalog, not a bundle.** A bundle's `data/` copy can
   include files the digest skips, such as an unused `artifacts/bindings.yaml`,
-  and keeps execute bits. Compare bundles with their own `checksums.txt`.
+  and keeps execute bits the digest ignores.
 - **Evidence digests ignore it.** `aicr evidence digest` strips
   `metadata.catalog`, like `metadata.version`, so a catalog edit elsewhere
   does not make a recipe's evidence stale.
