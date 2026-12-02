@@ -428,7 +428,10 @@ match several packages, and if only one of them is upgraded, the other still
 keeps the ID in the applied list, so `comm` reports nothing. For every
 statement, also check each declared subcomponent against the scan: its package
 and version must still appear in a suppressed row. A subcomponent with no such
-row is stale for that package (case 4 below).
+row is stale for that package. If other subcomponents of the statement still
+have suppressed rows, remove only the stale subcomponent (or update its
+version, case 4 below) and keep the statement. Delete the whole statement
+only when none of its subcomponents has a suppressed row.
 
 For each candidate, classify before deleting — four distinct cases:
 
@@ -450,6 +453,11 @@ For each candidate, classify before deleting — four distinct cases:
    stopped applying and the finding is back): NOT stale. Re-verify the
    reasoning at the new version, then update the subcomponent version, or
    delete the statement if the new version is fixed.
+
+Cases 1 and 2 apply to a statement as a whole. When only some of a statement's
+subcomponents are gone or ignored by `wont-fix`, remove just those
+subcomponents and keep the statement, so the suppression for the packages that
+still match is not lost.
 
 After deleting, re-run the scans for **all** covered images and confirm
 the vex-suppressed counts still match the latest CI run for the
