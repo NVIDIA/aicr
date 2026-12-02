@@ -79,8 +79,8 @@ AICR cannot say that a recipe works at a given number of nodes.
 - Every run is signed by whoever ran it and is verifiable offline. Each
   consumer chooses which signers to trust, as with `aicr evidence verify`;
   AICR holds no trust opinion of its own.
-- The claim is deterministic: the same signed runs, binary, trust inputs
-  and environments file give the same claim, byte for byte. Two runs of
+- The claim is deterministic: the same signed runs, resolved recipe, binary,
+  trust inputs and environments file give the same claim, byte for byte. Two runs of
   the same scenario will differ; the claim reports each run's own
   numbers.
 - Recipes, queries and bundles that do not opt in stay unchanged.
@@ -488,8 +488,8 @@ Thresholds are the same in every environment, so a lower environment
 reuses a run's recorded results as they are.
 
 Every run records its control plane: distribution, Kubernetes version,
-and API server and etcd layout. The claim prints the distribution in
-every row (see The claim).
+and API server and etcd layout. In a claim, “same control plane” means
+all these fields match.
 
 ### The scale check
 
@@ -528,8 +528,8 @@ GPU or OS constraints, and a scale run does not claim it does.
   density of every unit the recipe's workloads use.
 - The run takes an `aicr snapshot` at peak size, so #3253 must be fixed
   first. For both pre-run live capture (when used) and peak capture, the
-  tester supplies `--node-selector` matching only real-kubelet nodes
-  where the snapshot agent can run.
+  tester supplies a snapshot-only node selector matching real-kubelet
+  nodes where the agent can run. It does not constrain scenario pods.
 
 **Default sizing.** A scale run uses the recipe's default sizing, so a
 claim covers default-sized deployments (see Sizing). ADR-030 stamps
@@ -624,10 +624,9 @@ tool holds no list of its own.
   - `--trust-root` adds a private root alongside the public roots. Trust
     a matching identity only if you trust every accepted root to attest it.
 - **Verification and admission in a claim.** `aicr evidence claim`
-  fails only on what it cannot check: a bundle it cannot fetch, or a
-  keyless signature that does not verify against the trust roots.
-  Everything else decides which runs are *admitted*, and a run that is
-  not admitted is listed instead of failing the claim. An unsigned run is
+  verifies every pointer before applying signer policy (step 1 of
+  [The claim](#the-claim)). A verification error fails the claim; a run
+  excluded by signer policy is listed as `Not admitted`. An unsigned run is
   never admitted, and a key-signed run only through `--key`. A claim uses
   one way of admitting, and combining two fails closed with
   `ErrCodeInvalidRequest`:
@@ -675,45 +674,44 @@ tool holds no list of its own.
 
 `aicr evidence claim <recipe> --pointers <dir>` verifies the recipe's
 scale pointers under `<dir>`, laid out as ADR-007's
-(`<dir>/<recipe>/<source>/*.yaml`). It prints the claim for the recipe
-as the running binary resolves it, and takes the trust flags above and
-`--environments <file>`, by default AICR's shipped file. A claim can be
+(`<dir>/<recipe>/<source>/*.yaml`). It resolves the recipe as `aicr validate` does:
+the embedded catalog by default, `--data` for an external overlay, or
+`--data` with `--external-only` for no embedded fallback. Text and JSON
+identify the resolved recipe by digest. The command takes the trust flags
+above and `--environments <file>`, by default AICR's shipped file. A claim can be
 computed at any time; how often runs happen is the consumer's choice.
-The same pointers, binary, flags and environments file give the same
-bytes, as text or JSON. If any pointer's bundle cannot be fetched, is
-not scale evidence for this recipe, or carries a keyless signature that
-does not verify against the trust roots, the claim fails instead of
-skipping it; dropping a dead bundle means removing its pointer. All
-values below are illustrative:
+A pointer that fails verification is not skipped (step 1 below);
+dropping a dead bundle means removing its pointer. All values below are
+illustrative:
 
 ```text
-Scale validation: gb300-generic-ubuntu-training, AICR vX.Y
+Scale validation: gb300-generic-ubuntu-training, sha256:<recipe digest>, AICR vX.Y
   Signers: allowlist sha256:<digest>
   Environments: AICR vX.Y shipped file, sha256:<digest>
 
   real
     validates: all criterion kinds
-     nodes   GPU nodes   pods/node   NicDevices/GPU node   NodeFeatures/node   control plane   measured on
-     2,100       2,000        38.0                   2.0                 1.0   eks             vX.Y-1
+     nodes   GPU nodes   pods/node   NicDevices/GPU node   NodeFeatures/node   control plane (distro, Kubernetes, API/etcd layout)   measured on
+     2,100       2,000        38.0                   2.0                 1.0   eks, 1.34.2, provider-managed                         vX.Y-1
   gpu-simulated   (No real GPUs; timings not validated)
     validates: API latency, central controllers, per-node agents, snapshot
-     nodes   GPU nodes   pods/node   NicDevices/GPU node   NodeFeatures/node   control plane   measured on
-     2,600       2,500        40.0                   0.0                 0.0   kubeadm         vX.Y
-     2,100       2,000        38.0                   2.0                 1.0   eks             vX.Y-1 (real)
+     nodes   GPU nodes   pods/node   NicDevices/GPU node   NodeFeatures/node   control plane (distro, Kubernetes, API/etcd layout)   measured on
+     2,600       2,500        40.0                   0.0                 0.0   kubeadm, 1.34.2, 3 API / 3 stacked etcd               vX.Y
+     2,100       2,000        38.0                   2.0                 1.0   eks, 1.34.2, provider-managed                         vX.Y-1 (real)
   api-only   (No kubelet or agent ran on simulated nodes)
     validates: central controllers, snapshot
-     nodes   GPU nodes   pods/node   NicDevices/GPU node   NodeFeatures/node   control plane   measured on
-    50,000      48,000         3.0                   0.0                 0.0   kubeadm         vX.Y
-    20,000      19,000        10.0                   0.0                 0.0   kubeadm         vX.Y   (1 failure below)
-    10,000       9,600        40.0                   2.0                 1.0   kubeadm         vX.Y
-     2,100       2,000        38.0                   2.0                 1.0   eks             vX.Y-1 (real)
+     nodes   GPU nodes   pods/node   NicDevices/GPU node   NodeFeatures/node   control plane (distro, Kubernetes, API/etcd layout)   measured on
+    50,000      48,000         3.0                   0.0                 0.0   kubeadm, 1.34.2, 3 API / 3 stacked etcd               vX.Y
+    20,000      19,000        10.0                   0.0                 0.0   kubeadm, 1.34.2, 3 API / 3 stacked etcd               vX.Y   (1 failure below)
+    10,000       9,600        40.0                   2.0                 1.0   kubeadm, 1.34.2, 3 API / 3 stacked etcd               vX.Y
+     2,100       2,000        38.0                   2.0                 1.0   eks, 1.34.2, provider-managed                         vX.Y-1 (real)
 
   Stale: real 4,200 nodes, 4,000 GPU nodes, 40.0 pods/node, 2.0 NicDevices/GPU node,
-         1.0 NodeFeatures/node, eks (measured on vX.Y-3; gpu-operator changed)
+         1.0 NodeFeatures/node, eks, 1.34.2, provider-managed (measured on vX.Y-3; gpu-operator changed)
   Not covered: driver/firmware, NCCL/fabric, image distribution, provider control plane,
                sizing tiers below the defaults
   Failed: api-only run at 15,000 nodes, 14,400 GPU nodes, 8.0 pods/node, 0.0 NicDevices/GPU node,
-          0.0 NodeFeatures/node, kubeadm (vX.Y)
+          0.0 NodeFeatures/node, kubeadm, 1.34.2, 3 API / 3 stacked etcd (vX.Y)
   Ignored: 3 current runs ignored in their own environment
   Not matched: 1 run matching no environment in the file
   Not admitted: 2 runs from unlisted signers
@@ -759,13 +757,13 @@ above and the bullets below define them.
   size and density. A row shown in a lower environment than the one its
   run was admitted in names that environment.
 - **Text and JSON.** The text shows only the rows no other point
-  dominates, and every row prints its control-plane distribution. The JSON lists every admitted run, passing and failing, with
-  all its numbers and its control plane, for filtering with any tool.
+  dominates. Each row prints the full recorded control plane. JSON lists
+  every admitted run, passing and failing, with its numbers and control plane.
 - **Dominance.** One point dominates another when both ran on the same
-  control-plane distribution, and it is at least as large in every
+  control plane, and the first is at least as large in every
   number and larger in at least one. Densities are printed and compared
   at one decimal place. Two points with the same numbers on the same
-  distribution are one point, shown with the newest run, by `attestedAt`
+  control plane are one point, shown with the newest run, by `attestedAt`
   and then by bundle digest.
 - **Runs combine.** A claim combines runs from any number of
   environments, clusters and days, and higher fidelity counts toward lower
@@ -797,8 +795,8 @@ above and the bullets below define them.
   resolved values and sizing file) and the validation inputs it ships
   (runner version, scenario configs used and band entry). Select the band
   anew for the recorded peak total node count: its digest must match the
-  signed band-entry digest. A run is current only if all comparisons
-  match. Adding an unlisted controller or changing an unselected band
+  signed band-entry digest. A run is current only if all these comparisons
+  match; the whole-recipe digest identifies the input but does not decide currency. Adding an unlisted controller or changing an unselected band
   does not by itself make a run stale.
   - A stale run never sets a point.
   - A stale run that passed is printed on the `Stale` line, with what
@@ -1046,7 +1044,7 @@ another consumer may make different ones.
 |---|---|
 | Selecting the contract requires explicit intent | The recipe opts in through data, the run through `--phase scale`, and sized values through a stated count (ADR-030). The contract changes no deployed value |
 | Node count alone never silently specializes a recipe | The check reads node counts only to report them. No count from a snapshot or from `criteria.nodes` selects anything |
-| Identical inputs give byte-stable output | Opted-in deployment bundles change only in their `recipe.yaml`. The contract is digest-covered recipe data and the claim depends only on its pointers, the binary, the trust flags and the environments file |
+| Identical inputs give byte-stable output | Opted-in deployment bundles change only in their `recipe.yaml`. The contract is digest-covered recipe data and the claim depends only on its pointers, the resolved recipe, the binary, the trust flags and the environments file |
 | Each value has one source of truth | Workloads, units and scenarios: the recipe. Load density: the run that reached it. Criterion kinds: AICR. Thresholds: the bands file. What each environment validates: its definition, embedded in every run that declares it. Sized values: the sizing files. Points: the signed runs. Which runs are admitted: the consumer's trust flags |
 | Overrides compose or fail clearly | `--set*` and `--dynamic` compose as ADR-030 and #3712 define. A claim covers the recipe's own values; a bundle that overrides a listed workload's resources is outside it. The scale check cannot see such overrides, so their absence rests on the signer's word (see Default sizing) |
 | Unsupported deployer and `--dynamic` combinations fail before bundle output | The contract renders nothing into a bundle, so it adds no combination. ADR-030's rules stand |
