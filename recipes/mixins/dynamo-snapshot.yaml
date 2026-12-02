@@ -15,7 +15,7 @@
 # Opt-in mixin: installs snapshot ahead of dynamo-platform and enables the
 # Dynamo operator's checkpoint feature, which needs the standalone Snapshot
 # operator and its CRDs. Not used by any shipped recipe. Opt-in steps:
-# docs/user/component-catalog.md#snapshot.
+# docs/user/component-catalog.md#enabling-snapshot-with-dynamo.
 #
 # The snapshot version is the registry default, which follows dynamo-platform's
 # (TestSnapshotPinFollowsDynamoPlatform).

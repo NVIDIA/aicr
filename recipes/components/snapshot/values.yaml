@@ -13,9 +13,14 @@
 # limitations under the License.
 
 # Snapshot Helm values (chart 0.2.0). Opt-in: installed through the
-# dynamo-snapshot mixin. Chart defaults stand except the operator tolerations.
+# dynamo-snapshot mixin. Chart defaults stand except the resource names and the
+# operator tolerations.
 # Storage, agent sizing and RKE2 paths are per-cluster inputs; see
-# docs/user/component-catalog.md#snapshot.
+# docs/user/component-catalog.md#enabling-snapshot-with-dynamo.
+
+# Fixed resource names, which the health check asserts, whatever release name
+# the deployer composes.
+fullnameOverride: snapshot
 
 # Tolerate every taint so the operator can land on tainted system pools, as
 # kueue and lws do.
