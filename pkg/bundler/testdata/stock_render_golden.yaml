@@ -4293,9 +4293,9 @@ h100-eks-ubuntu-training-kueue:
   018-kueue-post/templates/topology-tiers-3.yaml: b5bb53f7c4dcbedb14332f5309913fe5252db2756081ddbea64d2148be4331d7
   018-kueue-post/values.yaml: 9ae0af1abd28154ef1efc514bd20ee1daf35cfccbfaa0c6d97e08092b211d6fc
   README.md: 7a7aa9e8bd93b1a8ad60dfcc2cb0e4dcfb65a3d32c564c6d1628eb38c36c6aab
-  UPGRADING.md: fbab29e78d5785b96b0b1be59bc55d33ea19a79d3e74ed83d3d9c1e9da3e9f31
+  UPGRADING.md: f9b62294b275b92369d48667fcf14357b84c2df4fa4e72f74e132eecb83f51ec
   bundle-info.yaml: 7ec67a170660b2f1bad095984c3378ceec94d859760389f920a01653090d818f
-  checksums.txt: b51da27a5ff5f25dc5ec3070e46cbaac0c609cb8d0d26110df248d11774f58e5
+  checksums.txt: 89d747e46c886df9d78911d03c424c7f3faf309d7932c55e6c0c4e2d7d2cfc85
   deploy.sh: e9df16c4b37f4c6e5202f795b3988ba540715d8204c274eaf9312994051f9cd5
   recipe.yaml: 1185607d69cfbff328559ff2af9933feb68b1fbc26af6a94b232da1c161ed6ad
 h100-eks-ubuntu-training-runai:
@@ -4538,13 +4538,13 @@ h100-eks-ubuntu-training-slurm+nvsentinel-slinky-drainer:
   016-nvsentinel-mongodb/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-nvsentinel-mongodb/install.sh: 0b331a7fa136306ff98becb2f34297dde926bf9beea818f4d9a2e5139dc8f70a
   016-nvsentinel-mongodb/upstream.env: 3a25d6a2186fda586b0431e0427db9f637e272bbc5a3a0012c4c493fabdb3343
-  016-nvsentinel-mongodb/values.yaml: a3806dbd57419af5a85a192c7cfa6fde25ed1c3ab478ea8ccde2b09f391ebd6f
+  016-nvsentinel-mongodb/values.yaml: 90d9faee17ade564c9d5a945362fb4eea21f49a14c8824d3cf40647153e4ff4a
   017-nvsentinel-mongodb-post/Chart.yaml: 3b0136939847bcf0d5989abfe30791b8883bac5fc611ac3a47c596dcabd9b0cf
   017-nvsentinel-mongodb-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   017-nvsentinel-mongodb-post/install.sh: ba394a2f72fc022673b0b854b76e5a5232eb9dd72b118ef4785de1f873d3b5c4
   017-nvsentinel-mongodb-post/templates/client-certificate.yaml: 9262bfd83508a30382c87d07871b0744e43bbd37bd34e0f9666ff47f312912d9
   017-nvsentinel-mongodb-post/templates/connection.yaml: 4797542712c21ab2b8da3d786bd063d29bc1bcc3653b03ad484051a1253ac7a9
-  017-nvsentinel-mongodb-post/values.yaml: a3806dbd57419af5a85a192c7cfa6fde25ed1c3ab478ea8ccde2b09f391ebd6f
+  017-nvsentinel-mongodb-post/values.yaml: 90d9faee17ade564c9d5a945362fb4eea21f49a14c8824d3cf40647153e4ff4a
   018-slinky-drainer-crds/Chart.yaml: 69af9ba1e9687c19a73ad71a0ac1bce5fb07ba922e8ef835208d56ec8d3b8057
   018-slinky-drainer-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   018-slinky-drainer-crds/install.sh: ad754dece702e4bfca1dd40e4a100e8c945728e2350e8445f8dca041d5023c0a
@@ -4581,7 +4581,7 @@ h100-eks-ubuntu-training-slurm+nvsentinel-slinky-drainer:
   README.md: 16d4e83e2af78e1140d2f81e505507a2be8f54051af086d573fc351073a6aebf
   UPGRADING.md: b9eaf05049c63691915f53ba00185d738bba96148ff63423de00132a5dad7340
   bundle-info.yaml: 20c6fb0f3237ce2e7e06b118517942c4ec620a8ad4193c46f6335d52ecb6521f
-  checksums.txt: f83f68bb4c700127725a23a7d0dfeeb5aac17a9568992cdf67d101c38b8e4d1e
+  checksums.txt: b199c8aadb2cb798427d6fd3649f3033abedbf1f587a81b830be6bbb7d800a62
   data/overlays/stock-render-opt-in.yaml: 328e7217055d4c00c950d690a1579830a95456e9953214a1ec0803416edaaaf3
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
   deploy.sh: 02352012f161b6f88f35548c7b68e842c9dc603839aa95e22bae37f8bc7aa0ff
@@ -4669,7 +4669,7 @@ h100-eks-ubuntu-training-slurm+slurm-accounting-aicr-provided:
   020-slurm-accounting-mariadb/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   020-slurm-accounting-mariadb/install.sh: a504fa2641ee417304b789660330a3c01fbe4d2340c9a0654a1cb16b60190507
   020-slurm-accounting-mariadb/upstream.env: fe1429ef23b2b93c565fd243e6e166992d534823981ab61ff8159f1374c573bf
-  020-slurm-accounting-mariadb/values.yaml: 64b1adf76aca02f43618e99a460dd485b822763fdba1a1db103042b007f26745
+  020-slurm-accounting-mariadb/values.yaml: c028092fce8ba3acbf9f9f1916e8aa8a9b090769312f4465096578e736f160aa
   021-slinky-slurm-pre/Chart.yaml: 2854fc9cc91c1bfb42e070f53680d3c0b970fb6e14b0702e3f0593950370189f
   021-slinky-slurm-pre/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   021-slinky-slurm-pre/install.sh: 81a42ad3d2342f567074c56e5e18a07b665ff8eb934c12ae91594ab2c4abb4e3
@@ -4682,7 +4682,7 @@ h100-eks-ubuntu-training-slurm+slurm-accounting-aicr-provided:
   README.md: 6c0425406ed6b1c2f8180e0a86008c24c5df0293783c1746cc823c0ee718fe4e
   UPGRADING.md: 423e1618029ed45332ace3201a3c77fc4efc29fbd4bf693f6287a7b8f6ceefb2
   bundle-info.yaml: 18ccfa1f4eadedf58f64151523a896c999cb5bb51765b3cadf6eff5cc0262020
-  checksums.txt: 92eff206c3ebc118cc03e77252d4d9d3736bc6810aabafbd4942e0bc891970f4
+  checksums.txt: 147decd24cd81558d6a08aba8629c18278cdfe1e75df042a75fbf3d76bcf2cec
   deploy.sh: 024cf94e53bc8def4c616126dcc2df617c3c28b4fec7978adc4c26db89aa77f5
   recipe.yaml: 9062ad5295a8413cb55cb0c1c10afb5fe44ab2a41a12204f5c9dcd938965e56f
 h100-gke-cos-inference-dynamo:
@@ -5165,9 +5165,9 @@ h100-gke-cos-training-kueue:
   019-kueue-post/templates/topology-tiers-3.yaml: b5bb53f7c4dcbedb14332f5309913fe5252db2756081ddbea64d2148be4331d7
   019-kueue-post/values.yaml: 9ae0af1abd28154ef1efc514bd20ee1daf35cfccbfaa0c6d97e08092b211d6fc
   README.md: f6bd816ecec5837aee9000b2cb5010c05a4e9cbd977ddd16f153418cbbe62dfe
-  UPGRADING.md: 43a5913344c1dc1be70047aedef1396c0ee518c7d0ae18760855b36d3d5d9fa8
+  UPGRADING.md: e70c60fb0a1ab56b0db9c294710867801bcadc210ae6ed931bce5089a6a00011
   bundle-info.yaml: 372f57f5e7db9de548e0f08927bb8739b16e5553330e34d21fd6feb0423d1535
-  checksums.txt: d1fb163f57a20df08a0b66726da853808daf7be3856954d7bb20e6445f1d7f19
+  checksums.txt: 744bc0c421c1780535b7c2f27b7179c742acb68bbaf1653df89877a72a33acf1
   deploy.sh: cfcc5fa1fa64bfd3ca8f45c8c1a3a5627f270eedc9bf7f7b35c2677e1f09fe57
   recipe.yaml: c606b7a657a3f076801da22a3f6b588753df2b388650922041882e524689de07
 h100-gke-cos-training-runai:
@@ -5591,9 +5591,9 @@ h100-kind-training-kueue:
   016-kueue-post/templates/topology-accelerator.yaml: 1ca4ffa711704422d5ec1796cac645bfc0e10d0b1538e2d48c22013300609ea9
   016-kueue-post/values.yaml: 9ae0af1abd28154ef1efc514bd20ee1daf35cfccbfaa0c6d97e08092b211d6fc
   README.md: 1a6a47cd7a55526e835df88bdb5a9281014f9bab37fd9208e1d6b5ff16bf173c
-  UPGRADING.md: af5928bd1cc62beaec2881a591ef22c08a6d22079f70fbf48b7f135d68d1d361
+  UPGRADING.md: 9d5ba2bbf80f15f0bc3e44058d8fbc6a3cac098378b07e4c48a58511821db459
   bundle-info.yaml: 9cb4ccb94bd374f4ce95858e49e0d268ea15af52f656dcfdaf6d5dcc8e5151e1
-  checksums.txt: 0fcfe4313b7252da5ed776c001a8a6cbbd4010c0a77fa96004a40da71d3c6c95
+  checksums.txt: 7ad760771a80f2e0afa4c60f3b96a919d4fffac67332c00fbee50452d4ee3a85
   deploy.sh: fd0def74bf39cc7d68982a6ed92c506f0c042dde5e19fc57f66a21e9bd4fab2b
   recipe.yaml: e43e4460326519a7454c5b74b117cca54d1f920fe416a236ef32ff46a9c73d86
 h100-kind-training-slurm:
