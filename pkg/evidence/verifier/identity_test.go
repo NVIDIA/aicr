@@ -328,7 +328,7 @@ metadata:
   version: 1.0.0
   catalog:
     mode: embedded
-    digest: sha256:aaaa
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 criteria:
   service: gke
   accelerator: h100
@@ -341,7 +341,7 @@ metadata:
   version: 2.0.0
   catalog:
     mode: layered
-    digest: sha256:bbbb
+    digest: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 criteria:
   service: gke
   accelerator: h100

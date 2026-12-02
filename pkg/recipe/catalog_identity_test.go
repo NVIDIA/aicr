@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,6 +29,7 @@ import (
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe/providertest"
+	"aicr.run/pkg/serializer"
 )
 
 var catalogDigestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
@@ -107,11 +109,106 @@ func TestCatalogIdentityModes(t *testing.T) {
 }
 
 func TestCatalogIdentityEmbeddedIsStable(t *testing.T) {
+	t.Cleanup(func() { embeddedIdentities.Clear() })
+	// Clear the process-wide cache before each call so both are computed.
+	embeddedIdentities.Clear()
 	first := mustIdentity(t, NewEmbeddedDataProvider(GetEmbeddedFS(), "."))
+	embeddedIdentities.Clear()
 	second := mustIdentity(t, NewEmbeddedDataProvider(GetEmbeddedFS(), "."))
 	if *first != *second {
-		t.Errorf("two embedded providers report %+v and %+v", first, second)
+		t.Errorf("two computations report %+v and %+v", first, second)
 	}
+}
+
+func TestCatalogIdentityEmbeddedReturnsACopy(t *testing.T) {
+	provider := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
+	first := mustIdentity(t, provider)
+	want := *first
+	first.Mode, first.Digest = "mutated", "mutated"
+	if second := mustIdentity(t, provider); *second != want {
+		t.Errorf("CatalogIdentity() after mutating a returned value = %+v, want %+v", second, want)
+	}
+}
+
+func TestCatalogSnapshotReads(t *testing.T) {
+	snapshot, _ := newIdentitySnapshot(t, map[string][]byte{
+		registryFileName:         []byte(identityTestRegistry),
+		"components/x/vals.yaml": []byte("a: 1\n"),
+	}, false)
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, cancelExpired := context.WithTimeout(t.Context(), 0)
+	t.Cleanup(cancelExpired)
+
+	tests := []struct {
+		name     string
+		read     func(context.Context, string) ([]byte, error)
+		ctx      context.Context
+		path     string
+		want     string
+		wantCode aicrerrors.ErrorCode
+	}{
+		{name: "external registry is not merged", read: snapshot.ReadExternalFile, ctx: t.Context(), path: registryFileName, want: identityTestRegistry},
+		{name: "nested external file", read: snapshot.ReadExternalFile, ctx: t.Context(), path: "components/x/vals.yaml", want: "a: 1\n"},
+		{name: "embedded-only file is not external", read: snapshot.ReadExternalFile, ctx: t.Context(), path: "overlays/base.yaml", wantCode: aicrerrors.ErrCodeNotFound},
+		{name: "external read, canceled context", read: snapshot.ReadExternalFile, ctx: canceled, path: registryFileName, wantCode: aicrerrors.ErrCodeCanceled},
+		{name: "external read, expired deadline", read: snapshot.ReadExternalFile, ctx: expired, path: registryFileName, wantCode: aicrerrors.ErrCodeTimeout},
+		{name: "merged read, canceled context", read: snapshot.ReadFile, ctx: canceled, path: "components/x/vals.yaml", wantCode: aicrerrors.ErrCodeCanceled},
+		{name: "merged read, expired deadline", read: snapshot.ReadFile, ctx: expired, path: "components/x/vals.yaml", wantCode: aicrerrors.ErrCodeTimeout},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data, err := tt.read(tt.ctx, tt.path)
+			if tt.wantCode != "" {
+				errorstest.WantReportedCode(t, err, tt.wantCode)
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(data) != tt.want {
+				t.Errorf("read(%q) = %q, want %q", tt.path, data, tt.want)
+			}
+		})
+	}
+}
+
+func TestCatalogIdentityValidate(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	tests := []struct {
+		name      string
+		identity  *CatalogIdentity
+		artifacts *artifact.Provenance
+		wantErr   bool
+	}{
+		{name: "absent", identity: nil},
+		{name: "valid", identity: &CatalogIdentity{Mode: CatalogModeLayered, Digest: digest}},
+		{name: "unknown mode", identity: &CatalogIdentity{Mode: "foo", Digest: digest}, wantErr: true},
+		{name: "malformed digest", identity: &CatalogIdentity{Mode: CatalogModeEmbedded, Digest: "x"}, wantErr: true},
+		{name: "uppercase digest", identity: &CatalogIdentity{Mode: CatalogModeEmbedded, Digest: "sha256:" + strings.Repeat("A", 64)}, wantErr: true},
+		{name: "matches baseCatalogDigest", identity: &CatalogIdentity{Mode: CatalogModeLayered, Digest: digest},
+			artifacts: &artifact.Provenance{BaseCatalogDigest: digest}},
+		{name: "differs from baseCatalogDigest", identity: &CatalogIdentity{Mode: CatalogModeLayered, Digest: digest},
+			artifacts: &artifact.Provenance{BaseCatalogDigest: "sha256:" + strings.Repeat("b", 64)}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.identity.validate(tt.artifacts)
+			if !tt.wantErr {
+				if err != nil {
+					t.Fatalf("validate() error = %v", err)
+				}
+				return
+			}
+			errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+		})
+	}
+}
+
+func TestDecodeRecipeRejectsInvalidCatalog(t *testing.T) {
+	recipeYAML := []byte("apiVersion: aicr.run/v1\nkind: RecipeResult\nmetadata:\n  catalog:\n    mode: foo\n    digest: x\n")
+	_, err := DecodeRecipeResult(recipeYAML, serializer.FormatYAML)
+	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
 }
 
 func TestCatalogIdentityTracksExternalContent(t *testing.T) {

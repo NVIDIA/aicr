@@ -813,7 +813,7 @@ the directory override their embedded equivalents. The Client reads the
 directory once, at construction, and serves every later read from those
 bytes, so edits after construction are not seen. The capture takes at most
 20,000 files and 128 MiB, VCS metadata included, and only regular files it
-can read. Without an artifact inventory, a directory it refuses still loads
+is permitted to read. Without an artifact inventory, a directory it refuses still loads
 until v2.0.0: the Client reads its files as they are needed, so later edits
 can reach it, recipes carry no `metadata.catalog`, and a warning is logged.
 `ExternalFilesystemSource` behaves the same way. See

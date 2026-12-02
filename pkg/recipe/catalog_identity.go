@@ -22,9 +22,12 @@ import (
 	"io/fs"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"sync"
 
+	"aicr.run/pkg/artifact"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 )
@@ -56,6 +59,34 @@ func (c *CatalogIdentity) Clone() *CatalogIdentity {
 	}
 	out := *c
 	return &out
+}
+
+// catalogIdentityDigest matches a recorded catalog digest, as the REST contract
+// declares it.
+var catalogIdentityDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+// validate checks a recorded identity: a known mode, a sha256 digest, and,
+// when the recipe carries artifact provenance, the same digest as its
+// baseCatalogDigest. A nil identity is valid. It checks the record's shape,
+// not that it describes the catalog in use.
+func (c *CatalogIdentity) validate(artifacts *artifact.Provenance) error {
+	if c == nil {
+		return nil
+	}
+	switch c.Mode {
+	case CatalogModeEmbedded, CatalogModeLayered, CatalogModeStandalone:
+	default:
+		return errors.New(errors.ErrCodeInvalidRequest, "metadata.catalog.mode "+strconv.Quote(c.Mode)+
+			" is not one of "+CatalogModeEmbedded+", "+CatalogModeLayered+" or "+CatalogModeStandalone)
+	}
+	if !catalogIdentityDigest.MatchString(c.Digest) {
+		return errors.New(errors.ErrCodeInvalidRequest, "metadata.catalog.digest "+strconv.Quote(c.Digest)+" is not a sha256 digest")
+	}
+	if artifacts != nil && artifacts.BaseCatalogDigest != c.Digest {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"metadata.catalog.digest does not match metadata.artifacts.baseCatalogDigest")
+	}
+	return nil
 }
 
 // catalogIdentifier is implemented by providers whose catalog bytes are fixed
@@ -176,8 +207,9 @@ const catalogNotCapturedReason = "catalog-not-captured"
 
 // IsCatalogNotCaptured reports whether err is NewCatalogSnapshot refusing the
 // external directory for its contents: more files or bytes than the artifact
-// catalog limits allow, a file that is not a regular file, a file it cannot
-// read, or more than it can read within catalogCaptureTimeout. Such a
+// catalog limits allow, a file that is not a regular file, a file it is not
+// permitted to read, or more than it can read within catalogCaptureTimeout.
+// Any other read error is not a refusal. Such a
 // directory still loads through its LayeredDataProvider.
 func IsCatalogNotCaptured(err error) bool {
 	var structured *errors.StructuredError

@@ -190,9 +190,9 @@ import (
 
 // uncapturedCatalogNotice announces that a --data directory the startup
 // capture refuses (over the artifact catalog limits, or holding a file that is
-// not a regular file or cannot be read) still loads uncaptured.
+// not a regular file or is not permitted to be read) still loads uncaptured.
 var uncapturedCatalogNotice = deprecation.Notice{
-	Subject:     "a --data directory the startup catalog capture refuses",
+	Subject:     "loading a --data directory the startup catalog capture refuses",
 	Replacement: "a --data directory holding only readable catalog files within the capture limits",
 	RemovedIn:   "v2.0.0",
 	Anchor:      "--data-directories-the-startup-capture-refuses",
@@ -1960,8 +1960,9 @@ func (c *Client) LoadRecipe(ctx context.Context, path, kubeconfig string) (*Reci
 // call, and that same snapshot feeds the accounting check, the
 // registry-declared component validations (including the gpu-operator
 // driver-ownership coherence gate), and the returned ComponentBundle. A
-// DataProvider need not be stable — a LayeredDataProvider built outside a
-// Client re-reads external --data files on every call — so a gate that resolved values
+// DataProvider need not be stable — a LayeredDataProvider, built outside a
+// Client or serving a --data catalog whose capture was refused, re-reads
+// external files on every call — so a gate that resolved values
 // independently could validate one set of values while a different set was
 // returned. Pinning the snapshot removes that window: what the gates
 // examined is what you get back (issue #1873 item A).

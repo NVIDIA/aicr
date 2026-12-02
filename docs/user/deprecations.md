@@ -252,7 +252,7 @@ artifact inventory, the capture refuses a directory that:
 - holds more than 128 MiB in total;
 - contains a file that is not a regular file, such as a named pipe, a socket
   or a device file;
-- contains a file it cannot read, even one no recipe references; or
+- contains a file it is not permitted to read, even one no recipe references; or
 - cannot be read in full within 30 seconds.
 
 The embedded catalog is counted separately. Every file under `--data` counts,

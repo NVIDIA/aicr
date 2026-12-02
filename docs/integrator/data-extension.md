@@ -626,13 +626,18 @@ metadata:
   and keeps execute bits the digest ignores.
 - **Evidence digests ignore it.** New recipe evidence uses predicateType v4,
   whose recipe digest strips `metadata.catalog` as well as
-  `metadata.version`, so a catalog edit elsewhere does not make a recipe's
-  evidence stale. `aicr evidence digest` computes the same digest. For a
+  `metadata.version`, so for a recipe resolved without an artifact inventory
+  a catalog edit elsewhere does not make its evidence stale. A recipe
+  resolved with an inventory also records
+  `metadata.artifacts.baseCatalogDigest`, which stays in the digest, so any
+  catalog edit makes its evidence stale. `aicr evidence digest` computes the same digest. For a
   recipe without `metadata.catalog` it equals the v3 digest.
 - **Older aicr releases.** A release that predates this field rejects v4
   evidence as an unknown predicateType. It also decodes saved
-  `aicr.run/v1beta2` (profile) recipes strictly, so it rejects one carrying
+  `aicr.run/v1beta2` recipes strictly, so it rejects any such recipe carrying
   `metadata.catalog` as an unknown field wherever it reads a saved recipe.
+  Profile, configured and inventory-composed recipes all use
+  `aicr.run/v1beta2`.
   It still loads an `aicr.run/v1` recipe carrying the field.
 
 `aicr recipe`, `recipe list`, `query`, `bundle`, `validate` and `mirror list`
@@ -648,14 +653,15 @@ throughout. So does an SDK `Client` built with `FilesystemSource` or
   startup, the capture fails if it is missing `registry.yaml` or includes
   `artifacts/inventory.yaml`.
 - **Limits.** The capture takes at most 20,000 files and 128 MiB from the
-  `--data` directory, and only regular files it can read. The embedded
+  `--data` directory, and only regular files it is permitted to read. The embedded
   catalog is counted separately.
 - **A directory the capture refuses still loads, for now.** Without an
   artifact inventory, a directory over a limit, holding a file that is not a
-  regular file or cannot be read, or too large to read within 30 seconds,
-  loads as before this change: files are read as they are needed, recipes
-  carry no `metadata.catalog`, and the command warns. This is deprecated,
-  and v2.0.0 fails such a directory instead; see
+  regular file or is not permitted to be read, or too large to read within
+  30 seconds, loads as before this change: files are read as they are
+  needed, recipes carry no `metadata.catalog`, and the command warns. Any
+  other read error fails the command. This is deprecated, and v2.0.0 fails
+  such a directory instead; see
   [Deprecations](../user/deprecations.md#--data-directories-the-startup-capture-refuses).
   With an inventory, the directory was already captured under these limits,
   and exceeding them fails the command.

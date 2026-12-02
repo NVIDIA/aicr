@@ -15,7 +15,10 @@
 package attestation
 
 import (
+	"bytes"
 	"testing"
+
+	"aicr.run/pkg/evidence/canonical"
 )
 
 func TestSubjectDigestForType_DispatchesOnPredicateType(t *testing.T) {
@@ -49,5 +52,28 @@ func TestSubjectDigestForType_DispatchesOnPredicateType(t *testing.T) {
 		if want, _ := SubjectDigest(in); got != want {
 			t.Errorf("SubjectDigestForType(%s) = %q, want legacy digest %q", pt, got, want)
 		}
+	}
+}
+
+func TestCanonicalizeRecipeYAMLV4_DelegatesToV4(t *testing.T) {
+	recipeYAML := []byte("apiVersion: aicr.run/v1\nkind: RecipeResult\nmetadata:\n  version: v1.5.0\n" +
+		"  catalog:\n    mode: embedded\n    digest: sha256:0123\n")
+	got, err := CanonicalizeRecipeYAMLV4(recipeYAML)
+	if err != nil {
+		t.Fatalf("CanonicalizeRecipeYAMLV4: %v", err)
+	}
+	want, err := canonical.CanonicalizeRecipeYAMLV4(recipeYAML)
+	if err != nil {
+		t.Fatalf("canonical.CanonicalizeRecipeYAMLV4: %v", err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("CanonicalizeRecipeYAMLV4 = %q, want the canonical V4 form %q", got, want)
+	}
+	v3, err := CanonicalizeRecipeYAMLV3(recipeYAML)
+	if err != nil {
+		t.Fatalf("CanonicalizeRecipeYAMLV3: %v", err)
+	}
+	if bytes.Equal(got, v3) {
+		t.Error("CanonicalizeRecipeYAMLV4 equals the V3 form for a recipe carrying metadata.catalog")
 	}
 }

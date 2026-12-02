@@ -54,8 +54,8 @@ const (
 	// The profile block (Predicate.Profile) may be present or absent
 	// regardless of type, unlike v1/v2 where the type alone signaled
 	// profile presence. Existing v1/v2 evidence remains verifiable under
-	// its original algorithm, but must be regenerated and re-signed as v3
-	// to be recognized as current by a v3-aware digest comparison.
+	// its original algorithm; regenerate and re-sign it as v4 to be
+	// recognized as current by a v4 digest comparison.
 	//
 	// v3 is retained so already-signed v3 evidence keeps verifying.
 	// PredicateTypeV4 is used for all newly produced evidence.
@@ -71,9 +71,9 @@ const (
 	//
 	// An aicr release that predates v4 rejects v4 evidence as an unknown
 	// predicateType. Separately, a release that predates metadata.catalog
-	// strict-decodes saved aicr.run/v1beta2 (profile) recipes, so it rejects
-	// such a recipe carrying metadata.catalog as an unknown field wherever it
-	// reads one.
+	// strict-decodes saved aicr.run/v1beta2 recipes, so it rejects any such
+	// recipe carrying metadata.catalog as an unknown field wherever it reads
+	// one.
 	PredicateTypeV4 = "https://" + header.Domain + "/recipe-evidence/v4"
 
 	// PredicateSchemaVersion is the recipe-evidence predicate schema version.
