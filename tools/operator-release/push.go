@@ -230,6 +230,10 @@ func resolveTagged(ctx context.Context, repo *remote.Repository, tag string) (oc
 		}
 		desc, err = repo.Resolve(ctx, tag)
 	}
+	if err != nil && ctx.Err() != nil {
+		return ocispec.Descriptor{}, errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout,
+			fmt.Sprintf("resolve %s:%s: %v", repo.Reference.Repository, tag, err))
+	}
 	return desc, err
 }
 

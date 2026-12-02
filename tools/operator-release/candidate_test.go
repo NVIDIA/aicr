@@ -632,24 +632,100 @@ func TestPushSurvivesManifestNotYetReadable(t *testing.T) {
 	}
 }
 
-// A candidate whose manifest cannot be read locally fails tagging as an
-// internal fault, not as a registry outage.
-func TestTagManifestReportsUnreadableCandidate(t *testing.T) {
-	t.Parallel()
-	repo, err := remote.NewRepository("127.0.0.1:1/nvidia/aicr-operator")
+// publishTarget packs a manifest into a new store and returns the store, the
+// manifest, and the repository on srv to publish it to.
+func publishTarget(t *testing.T, srv *httptest.Server) (*memory.Store, ocispec.Descriptor, *remote.Repository) {
+	t.Helper()
+	store := memory.New()
+	desc, err := oras.PackManifest(t.Context(), store, oras.PackManifestVersion1_1, "application/vnd.aicr.test", oras.PackManifestOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	missing := ocispec.Descriptor{
-		MediaType: ocispec.MediaTypeImageManifest,
-		Digest:    "sha256:0000000000000000000000000000000000000000000000000000000000000000",
-		Size:      2,
+	repo, err := remote.NewRepository(strings.TrimPrefix(srv.URL, "http://") + "/nvidia/aicr-operator")
+	if err != nil {
+		t.Fatal(err)
 	}
-	err = tagManifest(t.Context(), memory.New(), missing, repo, "v0.1.0")
+	repo.PlainHTTP = true
+	return store, desc, repo
+}
+
+// A candidate whose manifest cannot be read locally fails publishing as an
+// internal fault, not as a registry outage. The registry already holds the
+// manifest, so the copy has nothing to read and tagging is the first read.
+func TestPublishReportsUnreadableCandidate(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(registrytest.New())
+	t.Cleanup(srv.Close)
+	store, desc, repo := publishTarget(t, srv)
+	if err := oras.CopyGraph(t.Context(), store, repo, desc, oras.DefaultCopyGraphOptions); err != nil {
+		t.Fatal(err)
+	}
+
+	err := publish(t.Context(), memory.New(), desc, repo, "v0.1.0")
 	if err == nil {
-		t.Fatal("tagged a manifest the candidate does not hold")
+		t.Fatal("published a manifest the candidate does not hold")
 	}
 	errorstest.WantReportedCode(t, err, errors.ErrCodeInternal)
+}
+
+// A release canceled while the pushed tag answers 404, during the backoff or
+// during a resolve, stops at once and reports the cancellation, not a
+// registry outage.
+func TestPublishStopsRetryingWhenCanceled(t *testing.T) {
+	saved := unreadableBackoff
+	unreadableBackoff = 10 * time.Second
+	t.Cleanup(func() { unreadableBackoff = saved })
+	tests := []struct {
+		name        string
+		cancelAfter time.Duration // after the registry first answers 404 for the tag
+	}{
+		{"during the backoff", 200 * time.Millisecond},
+		{"during a resolve", 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var tagged atomic.Bool
+			var once sync.Once
+			registry := registrytest.New()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/manifests/v0.1.0") {
+					switch r.Method {
+					case http.MethodPut:
+						registry.ServeHTTP(w, r)
+						tagged.Store(true)
+						return
+					case http.MethodHead, http.MethodGet:
+						if tagged.Load() {
+							once.Do(func() {
+								if tt.cancelAfter == 0 {
+									cancel()
+									return
+								}
+								time.AfterFunc(tt.cancelAfter, cancel)
+							})
+							w.WriteHeader(http.StatusNotFound)
+							return
+						}
+					}
+				}
+				registry.ServeHTTP(w, r)
+			}))
+			t.Cleanup(srv.Close)
+			store, desc, repo := publishTarget(t, srv)
+
+			start := time.Now()
+			err := publish(ctx, store, desc, repo, "v0.1.0")
+			if elapsed := time.Since(start); elapsed >= unreadableBackoff {
+				t.Fatalf("publish returned after %v, not before the %v backoff", elapsed, unreadableBackoff)
+			}
+			if err == nil {
+				t.Fatal("publish succeeded although the release was canceled")
+			}
+			errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
+		})
+	}
 }
 
 // A prerelease AICR release also turns on aicr.allowPrerelease in the real
