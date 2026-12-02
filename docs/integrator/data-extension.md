@@ -470,8 +470,8 @@ mechanics:
   each added value must assign exactly the path set the embedded values
   assign. A value that assigns other paths or leaves some out fails closed.
   An added value must also mark each component `optional` exactly where the
-  embedded values do; the GKE-COS and OKE `gpuStack` values reference
-  `nvsentinel` with `optional: true`.
+  embedded values do; the GKE-COS, OKE and Mistral `gpuStack` values
+  reference `nvsentinel` with `optional: true`.
   An overlay that also carries `spec.criteria`, `componentRefs` or any other
   field is not a patch and follows the replacement rule below.
 - **A same-path replacement replaces the declaration too.** An external
@@ -530,11 +530,16 @@ mechanics:
      (`pkg/bundler/deployer/argocdhelm/argocdhelm.go`).
   4. *Component presence (the synthetic `enabled` owned path)*: not
      changeable by profile reselection — fragments cannot assign
-     `enabled`, so no `--profile` choice adds or removes a component;
-     the lock rejects removing (or bundle-subsetting away) an owned
-     component, except one referenced with `optional: true`. Presence
-     changes are catalog/composition changes.
-     Reselecting a profile changes owned VALUE paths only.
+     `enabled`, so no `--profile` choice adds a component or drops one
+     from the recipe; the lock rejects removing (or bundle-subsetting
+     away) an owned component, except one referenced with
+     `optional: true`. Presence changes are catalog/composition changes.
+     Reselecting a profile changes owned VALUE paths only. The root
+     `install` gate is one such path: a value that sets it to `false`
+     keeps the component in the recipe but out of every deployment, as
+     Mistral's `mistral-managed` does for `gpu-operator` and
+     `prometheus-adapter`, and a bundle-time `install` that diverges
+     from the selected value is rejected.
 - **Selection is explicit.** Pick a value with `aicr recipe --profile
   name=value` (or `spec.recipe.profile` in `--config`); omission applies the
   declared default.

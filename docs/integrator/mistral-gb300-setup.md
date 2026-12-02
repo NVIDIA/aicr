@@ -63,27 +63,38 @@ Earlier AICR releases resolved these clusters as `service: metal3`. A
 matches a snapshot of it: rekey that overlay to `service: mistral`.
 
 ```bash
-aicr snapshot --node-selector nvidia.com/gpu.present=true --output snapshot.yaml
+GPU_NODES="feature.node.kubernetes.io/pci-10de.present=true"
+aicr snapshot --node-selector "${GPU_NODES}" --output snapshot.yaml
 aicr recipe --snapshot snapshot.yaml --intent training --output recipe.yaml
 aicr bundle --recipe recipe.yaml --deployer argocd \
-  --accelerated-node-selector nvidia.com/gpu.present=true \
+  --accelerated-node-selector "${GPU_NODES}" \
   --output ./bundle
 ```
 
 `--accelerated-node-selector` is required. Without it the GB300 node tuning
 selects every node and tolerates every taint, and its bootloader profile
 reboots the nodes it tunes, so any non-GB300 node in the cluster would be
-retuned and rebooted. The GPU Operator sets `nvidia.com/gpu.present=true` on
-GPU nodes under both `gpuStack` values; under `operator-managed` the tuning
-therefore starts once the recipe's GPU Operator has labeled them.
+retuned and rebooted.
 
-For a cluster created without Mistral's GPU Operator, select the opt-in value
-and target a node by name, since `nvidia.com/gpu.present` is set only once a
-GPU Operator runs:
+Two labels select the GB300 nodes before any GPU Operator runs:
+
+| Selector | Set by | Selects |
+|---|---|---|
+| `feature.node.kubernetes.io/pci-10de.present=true` | the NFD of Mistral's Network Operator | every node with an NVIDIA GPU |
+| `mistralcompute.ai/node-pool=<pool>` | Mistral, when it provisions the node | one named node pool |
+
+The pool name is specific to your cluster; list the pools with
+`kubectl get nodes -L mistralcompute.ai/node-pool`.
+
+Do not select on `nvidia.com/gpu.present`: under `operator-managed` only the
+recipe's own GPU Operator sets it, after the node tuning is installed, so the
+tuning would match no node at first and then reboot each node with the driver
+already running.
+
+For a cluster created without Mistral's GPU Operator, select the opt-in
+value when generating the recipe:
 
 ```bash
-GPU_NODE="gb300-node-1"  # replace with a GB300 node name
-aicr snapshot --node-selector "kubernetes.io/hostname=${GPU_NODE}" --output snapshot.yaml
 aicr recipe --snapshot snapshot.yaml --intent training \
   --profile gpuStack=operator-managed --output recipe.yaml
 ```

@@ -1130,9 +1130,10 @@ honours:
   an optional reference does not own presence.
 - Root `enabled` stays rejected in fragments.
 - A gated-off component contributes nothing to the #1327 closure, so a
-  value that gates off the operator advertiser declares
-  `advertiser: external`, as the existing exactly-one-advertiser rule
-  already requires.
+  value that gates off an operator advertiser must leave exactly one
+  advertiser: it declares `advertiser: external`, or it owns the selector
+  path of the advertiser that replaces it. Mistral's `mistral-managed`
+  declares `external`, the only form the catalog check accepts so far.
 
 ```yaml
 # recipes/overlays/gb300-mistral-ubuntu-training.yaml (excerpt; constraints,
