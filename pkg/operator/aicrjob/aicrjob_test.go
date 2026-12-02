@@ -384,19 +384,9 @@ func TestObserveOutcomeFailedJobThatExitedZero(t *testing.T) {
 	}
 }
 
-// Version-gated behavior compares major.minor.patch only, ignoring any
-// prerelease.
-func TestSupportsV11(t *testing.T) {
+// Version gates compare major.minor.patch only, ignoring any prerelease.
+func TestCore(t *testing.T) {
 	t.Parallel()
-	cases := map[string]bool{
-		"v1.0.0": false, "v1.0.9": false, "v1.0.9-rc.1": false,
-		"v1.1.0-rc.1": true, "v1.1.0-alpha": true, "v1.1.0": true, "v1.2.0-next": true, "v1.3.4": true,
-	}
-	for v, want := range cases {
-		if got := SupportsV11(v); got != want {
-			t.Errorf("SupportsV11(%s) = %t, want %t", v, got, want)
-		}
-	}
 	for v, want := range map[string]string{"v1.3.0-rc.1": "v1.3.0", "v1.1.0+b.1": "v1.1.0", "1.2.0": "", "latest": ""} {
 		if got := Core(v); got != want {
 			t.Errorf("Core(%s) = %q, want %q", v, got, want)
@@ -407,15 +397,18 @@ func TestSupportsV11(t *testing.T) {
 func TestVersionGate(t *testing.T) {
 	t.Parallel()
 	tests := map[string]struct{ wantDeclaredErr, wantSupportedErr, wantOptInErr bool }{
-		"v1.0.0":             {wantDeclaredErr: false, wantSupportedErr: false, wantOptInErr: false},
-		"v1.1.0":             {wantDeclaredErr: false, wantSupportedErr: false, wantOptInErr: false},
+		"v1.3.0":             {wantDeclaredErr: false, wantSupportedErr: false, wantOptInErr: false},
+		"v1.4.0":             {wantDeclaredErr: false, wantSupportedErr: false, wantOptInErr: false},
 		"v1.99.3":            {wantDeclaredErr: false, wantSupportedErr: false, wantOptInErr: false},
+		"v1.0.0":             {wantDeclaredErr: false, wantSupportedErr: true, wantOptInErr: false},
+		"v1.2.9":             {wantDeclaredErr: false, wantSupportedErr: true, wantOptInErr: false},
 		"v0.22.0":            {wantDeclaredErr: false, wantSupportedErr: true, wantOptInErr: false},
 		"v2.0.0":             {wantDeclaredErr: false, wantSupportedErr: true, wantOptInErr: false},
-		"v1.0.0-rc.1":        {wantDeclaredErr: false, wantSupportedErr: false, wantOptInErr: true},
-		"v1.1.0-rc1":         {wantDeclaredErr: false, wantSupportedErr: false, wantOptInErr: true},
-		"v1.3.0-next":        {wantDeclaredErr: false, wantSupportedErr: false, wantOptInErr: true},
-		"v1.2.0-12-gabcdef0": {wantDeclaredErr: false, wantSupportedErr: false, wantOptInErr: true},
+		"v1.3.0-rc.1":        {wantDeclaredErr: false, wantSupportedErr: false, wantOptInErr: true},
+		"v1.4.0-rc1":         {wantDeclaredErr: false, wantSupportedErr: false, wantOptInErr: true},
+		"v1.5.0-next":        {wantDeclaredErr: false, wantSupportedErr: false, wantOptInErr: true},
+		"v1.4.0-12-gabcdef0": {wantDeclaredErr: false, wantSupportedErr: false, wantOptInErr: true},
+		"v1.2.0-rc.1":        {wantDeclaredErr: false, wantSupportedErr: true, wantOptInErr: true},
 		"v0.9.9-rc.1":        {wantDeclaredErr: false, wantSupportedErr: true, wantOptInErr: true},
 		"v2.0.0-rc.1":        {wantDeclaredErr: false, wantSupportedErr: true, wantOptInErr: true},
 		"v1.3-rc.1":          {wantDeclaredErr: true, wantSupportedErr: true, wantOptInErr: false},
@@ -454,10 +447,11 @@ func TestCheckArtifactVersion(t *testing.T) {
 		wantErr            bool
 		declared, reported string
 	}{
-		"matching release":                  {wantErr: false, declared: "v1.0.0", reported: "v1.0.0"},
-		"reported without the v prefix":     {wantErr: false, declared: "v1.0.0", reported: "1.0.0"},
-		"different release":                 {wantErr: true, declared: "v1.0.0", reported: "v1.1.0"},
-		"no reported version":               {wantErr: true, declared: "v1.0.0", reported: ""},
+		"matching release":                  {wantErr: false, declared: "v1.3.0", reported: "v1.3.0"},
+		"reported without the v prefix":     {wantErr: false, declared: "v1.3.0", reported: "1.3.0"},
+		"different release":                 {wantErr: true, declared: "v1.3.0", reported: "v1.4.0"},
+		"no reported version":               {wantErr: true, declared: "v1.3.0", reported: ""},
+		"declared below the floor":          {wantErr: true, declared: "v1.2.0", reported: "v1.2.0"},
 		"declared out of range":             {wantErr: true, declared: "v2.0.0", reported: "v2.0.0"},
 		"matching prerelease":               {wantErr: false, declared: "v1.3.0-rc.1", reported: "v1.3.0-rc.1"},
 		"release reported for a prerelease": {wantErr: true, declared: "v1.3.0-rc.1", reported: "v1.3.0"},
@@ -473,33 +467,24 @@ func TestCheckArtifactVersion(t *testing.T) {
 	}
 }
 
-// AICR v1.1.0 and later report a pushing run's digest through the
-// termination message; anything else falls back
-// to the run's registry tag.
+// A pushing run reports its digest through the termination message; any
+// other message falls back to the run's registry tag.
 func TestPushedDigest(t *testing.T) {
 	t.Parallel()
 	dgst := "sha256:" + strings.Repeat("ab", 32)
-	if got := ImageRefsArgs("v1.0.0"); got != nil {
-		t.Errorf("ImageRefsArgs(v1.0.0) = %v", got)
+	if got := ImageRefsArgs(); len(got) != 2 || got[0] != "--image-refs" || got[1] != TerminationMessagePath {
+		t.Errorf("ImageRefsArgs() = %v", got)
 	}
-	if got := ImageRefsArgs("v1.1.2"); len(got) != 2 || got[0] != "--image-refs" || got[1] != TerminationMessagePath {
-		t.Errorf("ImageRefsArgs(v1.1.2) = %v", got)
-	}
-	for _, tc := range []struct {
-		version, message string
-		want             bool
-	}{
-		{"v1.1.0", dgst, true},
-		{"v1.2.0", dgst, true},
-		{"v1.0.0", dgst, false},
-		{"v1.1.0", "", false},
-		{"v1.1.0", "[INVALID_REQUEST] refused", false},
-		{"v1.1.0", dgst + "\n", false},
-		{"v1.1.0", "sha512:" + strings.Repeat("ab", 64), false},
+	for message, want := range map[string]bool{
+		dgst:                                 true,
+		"":                                   false,
+		"[INVALID_REQUEST] refused":          false,
+		dgst + "\n":                          false,
+		"sha512:" + strings.Repeat("ab", 64): false,
 	} {
-		got, ok := PushedDigest(tc.version, Outcome{State: StateSucceeded, Message: tc.message})
-		if ok != tc.want || (ok && got != dgst) {
-			t.Errorf("PushedDigest(%s, %q) = %q, %v; want %v", tc.version, tc.message, got, ok, tc.want)
+		got, ok := PushedDigest(Outcome{State: StateSucceeded, Message: message})
+		if ok != want || (ok && got != dgst) {
+			t.Errorf("PushedDigest(%q) = %q, %v; want %v", message, got, ok, want)
 		}
 	}
 }

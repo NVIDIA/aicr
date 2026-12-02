@@ -54,8 +54,8 @@ const (
 	discoveryNS    = "aicr-discovery"
 	validationNS   = "aicr-validation"
 	operatorUser   = "system:serviceaccount:" + operatorNS + ":aicr-operator"
-	aicrImage      = "ghcr.io/nvidia/aicr:v1.0.0@sha256:e91ba6f4916a5bfcd19d05933b5b4d07a4dd05a738a1ffebfab243a32cbff433"
-	validatorImage = "ghcr.io/nvidia/aicr-validators/deployment:v1.0.0@sha256:3c0a8553a346e6ba5a273a10f0b91574945b8b23cffc9d83db3107701e467790"
+	aicrImage      = "ghcr.io/nvidia/aicr:v1.4.0@sha256:7589bf9c78a02960baef8fe8d9560bd93d57ed8d58b1e751c7b34cda1848c0df"
+	validatorImage = "ghcr.io/nvidia/aicr-validators/deployment:v1.4.0@sha256:a9038812834a13256ac1d331cf765fbb9d51fc87f5f783e6d849e050fb1e7266"
 	registry       = "oci://123456789012.dkr.ecr.us-west-2.amazonaws.com/aicr/cluster"
 	helmTimeout    = 2 * time.Minute
 )

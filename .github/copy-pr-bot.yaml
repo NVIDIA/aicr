@@ -39,6 +39,7 @@ additional_trustees:
   - mikecook
   - robbert229
   - cparadis-nvidia
+  - ozbarshalom
 # Signed commits from these bots sync to pull-request/<N> without /ok to test.
 # `renovate` matches only Mend's hosted Renovate app (renovate[bot]). This
 # repo's self-hosted Renovate commits as github-actions[bot], which is not

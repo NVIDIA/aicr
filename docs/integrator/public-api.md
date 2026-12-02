@@ -32,6 +32,7 @@ in the [Go library integration guide](./go-library.md).
 | `pkg/config` | Internal | Config-file loading and flag/spec resolution. |
 | `pkg/corroborate` | Internal | Recipe corroboration consensus model and the interim-evidence dashboard. |
 | `pkg/diff` | Internal | Structural snapshot comparison implementation. External consumers use `Client.DiffSnapshots` and `aicr.WriteSnapshotDiffTable`. |
+| `pkg/fileformat` | Internal | File format checks by file name extension. |
 | `pkg/fingerprint` | Internal | Cluster/provider fingerprint detection. |
 | `pkg/health` | Internal | Per-recipe structural health scoring (ADR-009). External consumers use `Client.ComputeHealth`. |
 | `pkg/helm` | Internal | Helm chart rendering helpers. |
