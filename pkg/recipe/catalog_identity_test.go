@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"testing"
+	"time"
 
 	"aicr.run/pkg/artifact"
 	aicrerrors "aicr.run/pkg/errors"
@@ -423,6 +424,15 @@ func TestNewCatalogSnapshotNotCaptured(t *testing.T) {
 				}
 				t.Cleanup(func() { _ = os.RemoveAll(dir + ".moved") })
 			},
+		},
+		{
+			name: "caller deadline expired",
+			ctx: func(t *testing.T) context.Context {
+				ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+				t.Cleanup(cancel)
+				return ctx
+			},
+			wantCode: aicrerrors.ErrCodeTimeout,
 		},
 		{
 			name: "context canceled",

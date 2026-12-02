@@ -198,6 +198,13 @@ var uncapturedCatalogNotice = deprecation.Notice{
 	Anchor:      "--data-directories-the-startup-capture-refuses",
 }
 
+// Indirections that tests replace: one to force a capture error, and one to
+// observe deprecation notices without the process-wide per-subject dedup.
+var (
+	newCatalogSnapshot = recipe.NewCatalogSnapshot
+	warnDeprecation    = deprecation.Warn
+)
+
 // Compile-time assertion that *Client satisfies io.Closer. Anchoring the
 // Close() error signature against the standard interface documents its
 // checked teardown contract. OCI-backed Clients own a private materialized
@@ -417,14 +424,14 @@ func newClientWithContextAndDependencies(
 	// capture existed, so it keeps loading uncaptured, without an identity,
 	// until uncapturedCatalogNotice's removal release.
 	if layered, ok := dp.(*recipe.LayeredDataProvider); ok {
-		snapshot, snapshotErr := recipe.NewCatalogSnapshot(ctx, layered)
+		snapshot, snapshotErr := newCatalogSnapshot(ctx, layered)
 		switch {
 		case snapshotErr == nil:
 			dp = snapshot
 		case recipe.IsCatalogNotCaptured(snapshotErr):
 			slog.Warn("--data catalog not captured; recipes resolved from it record no metadata.catalog",
 				"dataDir", layered.ExternalDir(), "error", snapshotErr)
-			deprecation.Warn(uncapturedCatalogNotice)
+			warnDeprecation(uncapturedCatalogNotice)
 		default:
 			return nil, joinDataProviderCleanup(errors.PropagateOrWrap(snapshotErr, errors.ErrCodeInvalidRequest, "capture recipe catalog"), dp)
 		}

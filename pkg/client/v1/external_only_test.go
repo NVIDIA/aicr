@@ -16,6 +16,7 @@ package aicr
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -27,6 +28,9 @@ import (
 	bundleconfig "aicr.run/pkg/bundler/config"
 	appconfig "aicr.run/pkg/config"
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/deprecation"
+	aicrerrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/providertest"
 	"aicr.run/pkg/validator/catalog"
@@ -270,6 +274,9 @@ func TestClientLoadsUncapturableCatalog(t *testing.T) {
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
 	t.Cleanup(func() { slog.SetDefault(previous) })
+	var notices []deprecation.Notice
+	t.Cleanup(func() { warnDeprecation = deprecation.Warn })
+	warnDeprecation = func(n deprecation.Notice) { notices = append(notices, n) }
 
 	tests := []struct {
 		name    string
@@ -306,6 +313,7 @@ func TestClientLoadsUncapturableCatalog(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			logs.Reset()
+			notices = nil
 			dir := providertest.WriteDir(t, standaloneIdentityCatalog())
 			tt.prepare(t, dir)
 			client, err := NewClientContext(t.Context(), WithRecipeSource(ExternalFilesystemSource(dir)))
@@ -327,8 +335,25 @@ func TestClientLoadsUncapturableCatalog(t *testing.T) {
 			if !strings.Contains(logs.String(), "--data catalog not captured") {
 				t.Errorf("log = %q, want the not-captured warning", logs.String())
 			}
+			if len(notices) != 1 || notices[0].RemovedIn != "v2.0.0" || notices[0].Anchor != "--data-directories-the-startup-capture-refuses" {
+				t.Errorf("deprecation notices = %+v, want one naming v2.0.0 and the deprecations.md anchor", notices)
+			}
 		})
 	}
+}
+
+func TestClientFailsOnCaptureErrorThatIsNotARefusal(t *testing.T) {
+	t.Cleanup(func() { newCatalogSnapshot = recipe.NewCatalogSnapshot })
+	newCatalogSnapshot = func(context.Context, *recipe.LayeredDataProvider) (*recipe.CatalogSnapshot, error) {
+		return nil, aicrerrors.New(aicrerrors.ErrCodeConflict, "external catalog gained artifacts/inventory.yaml after the catalog was opened")
+	}
+	dir := providertest.WriteDir(t, standaloneIdentityCatalog())
+	client, err := NewClientContext(t.Context(), WithRecipeSource(ExternalFilesystemSource(dir)))
+	if err == nil {
+		_ = client.Close()
+		t.Fatal("NewClientContext() succeeded; a capture error that is not a content refusal must fail construction")
+	}
+	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeConflict)
 }
 
 // TestUncapturedCatalogNoticeAnchor keeps the warning's link on its

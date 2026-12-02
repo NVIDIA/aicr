@@ -630,11 +630,10 @@ metadata:
   evidence stale. `aicr evidence digest` computes the same digest. For a
   recipe without `metadata.catalog` it equals the v3 digest.
 - **Older aicr releases.** A release that predates this field rejects v4
-  evidence as an unknown predicateType. It also strictly decodes
-  `aicr.run/v1beta2` (profile) recipes, so it rejects one carrying
-  `metadata.catalog` as an unknown field in `aicr evidence verify`,
-  `bundle -r` and `validate -r`. It still loads an `aicr.run/v1` recipe
-  carrying the field.
+  evidence as an unknown predicateType. It also decodes saved
+  `aicr.run/v1beta2` (profile) recipes strictly, so it rejects one carrying
+  `metadata.catalog` as an unknown field wherever it reads a saved recipe.
+  It still loads an `aicr.run/v1` recipe carrying the field.
 
 `aicr recipe`, `recipe list`, `query`, `bundle`, `validate` and `mirror list`
 read the `--data` directory once, when they start, and use those bytes

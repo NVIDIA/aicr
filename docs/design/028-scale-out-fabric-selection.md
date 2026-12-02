@@ -846,16 +846,15 @@ converts. Unprofiled families (EKS among them) are unaffected.
 - **Bandwidth floors.** Per-fabric floors become expressible, which is the
   shape #1256 asks for.
 - **Evidence and attestation.** The fabric claim ships in a new predicate
-  type, `recipe-evidence/v5`, following the v2 through v4 precedent
-  (`pkg/evidence/attestation/types.go`); v4 is the catalog-identity type
-  from #3921. The attestation builder records
+  type, `recipe-evidence/v4`, following the v2 and v3 precedent
+  (`pkg/evidence/attestation/types.go`). The attestation builder records
   `FabricOf` as a top-level predicate field, so unprofiled recipes such as
-  EKS carry it too. v5 requires the field and records an empty value for a
-  recipe that derives unset. For a v5 statement the evidence verifier
+  EKS carry it too. v4 requires the field and records an empty value for a
+  recipe that derives unset. For a v4 statement the evidence verifier
   binds it the way it binds the profile claims
   (`pkg/evidence/verifier/identity.go`): it recomputes `FabricOf` from the
   manifest-verified recipe and rejects a statement whose recorded fabric
-  differs or is missing. Signed v5 evidence can therefore not carry a
+  differs or is missing. Signed v4 evidence can therefore not carry a
   fabric that disagrees with the attested composition as the recipe names
   it: its component names, manifest paths, and gate values. No evidence
   artifact binds manifest content: the evidence bundle's `manifest.json`
@@ -863,7 +862,7 @@ converts. Unprofiled families (EKS among them) are unaffected.
   (`pkg/evidence/attestation/builder.go`), `recipe.yaml` holds paths, and
   the predicate does not reference the deployment bundle's checksums. A
   same-path override therefore deploys content the signed fabric claim
-  does not see, which is why a fabric change must be a new path. v1 through v4
+  does not see, which is why a fabric change must be a new path. v1 through v3
   statements carry no fabric claim and verify under their original rules,
   as v1 and v2 statements do today, so every committed pointer stays
   verifiable. The evidence path and the existing pointers do not change.
@@ -1073,7 +1072,7 @@ its own change, reviewed against the costs listed above.
    `(service, accelerator, fabric)` for both checks, with an entry per
    fabric each is measured on; the banner accept list on INFO runtimes and
    the worker-pod watch as the `tcpxo` guard; per-fabric floors; the
-   `recipe-evidence/v5` predicate and the verifier's `FabricOf` binding,
+   `recipe-evidence/v4` predicate and the verifier's `FabricOf` binding,
    with the retired-row verifier test; the not-applicable diagnostic for
    an unset external composition with its two `--data` tests, and the
    `data-extension.md` update that describes unset, same-path overrides

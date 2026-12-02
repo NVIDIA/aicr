@@ -71,9 +71,9 @@ const (
 	//
 	// An aicr release that predates v4 rejects v4 evidence as an unknown
 	// predicateType. Separately, a release that predates metadata.catalog
-	// strict-decodes aicr.run/v1beta2 (profile) recipes, so it rejects such
-	// a recipe carrying metadata.catalog as an unknown field, in evidence
-	// verify as well as bundle -r and validate -r.
+	// strict-decodes saved aicr.run/v1beta2 (profile) recipes, so it rejects
+	// such a recipe carrying metadata.catalog as an unknown field wherever it
+	// reads one.
 	PredicateTypeV4 = "https://" + header.Domain + "/recipe-evidence/v4"
 
 	// PredicateSchemaVersion is the recipe-evidence predicate schema version.

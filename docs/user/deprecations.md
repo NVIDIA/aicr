@@ -264,7 +264,9 @@ already captured under the same limits.
 Through v1.x, a directory the capture refuses still loads as before, reading
 files as they are needed. Recipes resolved from it carry no
 `metadata.catalog`, and each command warns once, naming the reason. From
-v2.0.0 the command fails instead.
+v2.0.0 the command fails instead. Go SDK callers see the warning through
+`slog` when `NewClient` or `NewClientContext` falls back; no identifier is
+deprecated, so `staticcheck` reports nothing.
 
 **What to do.** Point `--data` at a directory that holds only the catalog: no
 `.git/`, build output or other files, and every file readable. See

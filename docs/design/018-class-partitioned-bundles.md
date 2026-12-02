@@ -630,9 +630,9 @@ the implementation.
 `recipeDigest`, the class of every component, and the class ordering
 contract (core, then ops). `recipeDigest` is computed over
 the emitted set-root `recipe.yaml` with
-`evidence/attestation.SubjectDigestV4`, the canonicalization new recipe
-evidence uses (it excludes `metadata.version` and `metadata.catalog`), so
-it matches the subject of current recipe evidence. `recipeDigest` plus the class map identify
+`evidence/attestation.SubjectDigestV3`, the canonicalization new recipe
+evidence uses (it excludes `metadata.version`), so it matches the subject
+of current recipe evidence. `recipeDigest` plus the class map identify
 the **resolved recipe and its partition**, not the rendered payload:
 bundle-time inputs (`--set`, typed overrides, scheduling settings) land
 in the extracted component values, not in `recipe.yaml`, so two
