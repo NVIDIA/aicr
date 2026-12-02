@@ -17,6 +17,7 @@ package main
 import (
 	"context"
 	stderrors "errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -42,14 +43,19 @@ type snapshotCluster struct {
 	// operatorImage, when set, is the image of the operator container. With no
 	// operator label and no image there is no operator Deployment at all.
 	operatorImage string
+	ns            string // the Snapshot namespace; empty means "snapshot"
 	namespace     map[string]string
 	noNS          bool
 	claim         *corev1.PersistentVolumeClaim
-	extraNodes    []corev1.Node // non-GPU nodes
+	// snapshotOperator is the Snapshot operator Deployment; nil means Snapshot
+	// is not installed.
+	snapshotOperator *appsv1.Deployment
+	extraNodes       []corev1.Node // non-GPU nodes
 }
 
 func snapshotGPUNode(name, kernel, runtimeVersion string, labels map[string]string) corev1.Node {
 	all := map[string]string{
+		"kubernetes.io/hostname":       name,
 		"nvidia.com/gpu.present":       "true",
 		"nvidia.com/cuda.driver.major": "580",
 	}
@@ -65,6 +71,15 @@ func snapshotGPUNode(name, kernel, runtimeVersion string, labels map[string]stri
 	}
 }
 
+// snapshotCPUNode is a node without a GPU, labeled with its hostname and labels.
+func snapshotCPUNode(name string, labels map[string]string) corev1.Node {
+	all := map[string]string{"kubernetes.io/hostname": name}
+	for k, v := range labels {
+		all[k] = v
+	}
+	return corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: all}}
+}
+
 func snapshotClaim(phase corev1.PersistentVolumeClaimPhase, modes ...corev1.PersistentVolumeAccessMode) *corev1.PersistentVolumeClaim {
 	return &corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{Name: "snapshot-pvc", Namespace: "snapshot"},
@@ -73,19 +88,51 @@ func snapshotClaim(phase corev1.PersistentVolumeClaimPhase, modes ...corev1.Pers
 	}
 }
 
+// snapshotOperator is the operator Deployment as the chart renders it: named
+// <release full name>-operator with the operator component label, mounting the
+// checkpoint claim as the "checkpoints" volume, and pinned when nodeSelector is
+// set.
+func snapshotOperator(name, claim string, nodeSelector map[string]string) *appsv1.Deployment {
+	labels := map[string]string{"app.kubernetes.io/name": "snapshot", "app.kubernetes.io/component": "operator"}
+	return &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "snapshot", Labels: labels},
+		Spec: appsv1.DeploymentSpec{
+			Selector: &metav1.LabelSelector{MatchLabels: labels},
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: labels},
+				Spec: corev1.PodSpec{
+					NodeSelector: nodeSelector,
+					Volumes: []corev1.Volume{
+						{Name: "other", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+						{Name: snapshotCheckpointVolume, VolumeSource: corev1.VolumeSource{
+							PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: claim},
+						}},
+					},
+				},
+			},
+		},
+	}
+}
+
 // readySnapshotCluster meets every requirement: one GPU node on a new kernel
 // under containerd with driver 580, GPU Operator 26.7.2, no MIG, an unrestricted
-// snapshot namespace and a bound ReadWriteMany checkpoint claim.
+// snapshot namespace, the Snapshot operator, and the bound ReadWriteMany
+// checkpoint claim it mounts.
 func readySnapshotCluster() snapshotCluster {
 	return snapshotCluster{
-		nodes:     []corev1.Node{snapshotGPUNode("gpu-1", "6.12.115-140.210.amzn2023.x86_64", "containerd://2.3.7", nil)},
-		operator:  "v26.7.2",
-		namespace: map[string]string{},
-		claim:     snapshotClaim(corev1.ClaimBound, corev1.ReadWriteMany),
+		nodes:            []corev1.Node{snapshotGPUNode("gpu-1", "6.12.115-140.210.amzn2023.x86_64", "containerd://2.3.7", nil)},
+		operator:         "v26.7.2",
+		namespace:        map[string]string{},
+		claim:            snapshotClaim(corev1.ClaimBound, corev1.ReadWriteMany),
+		snapshotOperator: snapshotOperator("snapshot-operator", "snapshot-pvc", nil),
 	}
 }
 
 func (c snapshotCluster) objects() []runtime.Object {
+	ns := c.ns
+	if ns == "" {
+		ns = "snapshot"
+	}
 	var objs []runtime.Object
 	for i := range c.nodes {
 		objs = append(objs, &c.nodes[i])
@@ -104,18 +151,31 @@ func (c snapshotCluster) objects() []runtime.Object {
 		objs = append(objs, deploy)
 	}
 	if !c.noNS {
-		objs = append(objs, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "snapshot", Labels: c.namespace}})
+		objs = append(objs, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns, Labels: c.namespace}})
 	}
 	if c.claim != nil {
-		objs = append(objs, c.claim)
+		claim := c.claim.DeepCopy()
+		claim.Namespace = ns
+		objs = append(objs, claim)
+	}
+	if c.snapshotOperator != nil {
+		deploy := c.snapshotOperator.DeepCopy()
+		deploy.Namespace = ns
+		objs = append(objs, deploy)
 	}
 	return objs
 }
 
 func snapshotContext(declared bool, objs []runtime.Object) *validators.Context {
+	return snapshotContextIn(declared, "snapshot", objs)
+}
+
+// snapshotContextIn is snapshotContext for a recipe that installs snapshot into
+// namespace.
+func snapshotContextIn(declared bool, namespace string, objs []runtime.Object) *validators.Context {
 	var refs []recipe.ComponentRef
 	if declared {
-		refs = append(refs, recipe.ComponentRef{Name: "snapshot", Namespace: "snapshot", Type: recipe.ComponentTypeHelm})
+		refs = append(refs, recipe.ComponentRef{Name: "snapshot", Namespace: namespace, Type: recipe.ComponentTypeHelm})
 	}
 	return &validators.Context{
 		Ctx:             context.Background(),
@@ -220,6 +280,23 @@ func TestCheckSnapshotRequirements_FailsOnEachUnmetRequirement(t *testing.T) {
 			name:   "claim not bound",
 			mutate: func(c *snapshotCluster) { c.claim = snapshotClaim(corev1.ClaimPending, corev1.ReadWriteMany) },
 			want:   "checkpoint-store",
+		},
+		{
+			name:   "Snapshot operator not installed",
+			mutate: func(c *snapshotCluster) { c.snapshotOperator = nil },
+			want:   "checkpoint-store",
+		},
+		{
+			name:   "Snapshot namespace missing",
+			mutate: func(c *snapshotCluster) { c.noNS = true },
+			want:   "privileged-namespace",
+		},
+		{
+			name: "GPU nodes mix container runtimes",
+			mutate: func(c *snapshotCluster) {
+				c.nodes = append(c.nodes, snapshotGPUNode("gpu-2", "6.12.1", "cri-o://1.30.1", nil))
+			},
+			want: "container-runtime",
 		},
 	}
 	for _, tt := range tests {
@@ -330,18 +407,138 @@ func TestCheckSnapshotRequirements_SingleNodeReadWriteOnceIsAccepted(t *testing.
 	}
 }
 
-// TestCheckSnapshotRequirements_AbsentClaimAndNamespaceAreNotFailures: a bundle
-// that has not been applied yet, or that names a different claim, leaves nothing
-// to verify; the check only fails on evidence that the store cannot work.
-func TestCheckSnapshotRequirements_AbsentClaimAndNamespaceAreNotFailures(t *testing.T) {
+// TestCheckSnapshotRequirements_MissingInstallFails: the deployment phase runs
+// after the install, so a recipe that declares snapshot fails when the operator,
+// the claim it mounts or the namespace is missing. Without the operator the
+// claim is not read, so a claim waiting for its first consumer is not reported
+// as Pending.
+func TestCheckSnapshotRequirements_MissingInstallFails(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		mutate func(c *snapshotCluster)
+		want   []string
+		reject string // must not appear in the error
+	}{
+		{
+			name:   "operator missing",
+			mutate: func(c *snapshotCluster) { c.snapshotOperator = nil },
+			want:   []string{"checkpoint-store: no snapshot operator Deployment (*-operator, app.kubernetes.io/component=operator) in snapshot"},
+		},
+		{
+			name: "operator missing and a pre-created claim waiting for its first consumer",
+			mutate: func(c *snapshotCluster) {
+				c.snapshotOperator = nil
+				c.claim = snapshotClaim(corev1.ClaimPending, corev1.ReadWriteMany)
+			},
+			want:   []string{"checkpoint-store: no snapshot operator Deployment"},
+			reject: "Pending",
+		},
+		{
+			name:   "claim missing",
+			mutate: func(c *snapshotCluster) { c.claim = nil },
+			want:   []string{"checkpoint-store: claim snapshot/snapshot-pvc, which the snapshot operator mounts, does not exist"},
+		},
+		{
+			name: "nothing installed",
+			mutate: func(c *snapshotCluster) {
+				c.noNS = true
+				c.claim = nil
+				c.snapshotOperator = nil
+			},
+			want: []string{
+				"checkpoint-store: no snapshot operator Deployment",
+				"privileged-namespace: namespace snapshot does not exist, so Snapshot is not installed there",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := readySnapshotCluster()
+			tt.mutate(&c)
+
+			err := checkSnapshotRequirements(snapshotContext(true, c.objects()))
+			if err == nil {
+				t.Fatalf("checkSnapshotRequirements() = nil, want a failure containing %q", tt.want)
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q should contain %q", err, want)
+				}
+			}
+			if tt.reject != "" && strings.Contains(err.Error(), tt.reject) {
+				t.Errorf("error %q must not contain %q", err, tt.reject)
+			}
+		})
+	}
+}
+
+// TestCheckSnapshotRequirements_UsesTheRecipeNamespace: the Snapshot namespace
+// is the one the recipe's snapshot component names, not the default.
+func TestCheckSnapshotRequirements_UsesTheRecipeNamespace(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		clusterNS string
+		want      []string // empty means the check passes
+	}{
+		{name: "installed in the recipe namespace", clusterNS: "checkpointing"},
+		{
+			name:      "installed in the default namespace only",
+			clusterNS: "snapshot",
+			want: []string{
+				"checkpoint-store: no snapshot operator Deployment (*-operator, app.kubernetes.io/component=operator) in checkpointing",
+				"privileged-namespace: namespace checkpointing does not exist",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := readySnapshotCluster()
+			c.ns = tt.clusterNS
+
+			err := checkSnapshotRequirements(snapshotContextIn(true, "checkpointing", c.objects()))
+			if len(tt.want) == 0 {
+				if err != nil {
+					t.Fatalf("checkSnapshotRequirements() = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("checkSnapshotRequirements() = nil, want a failure containing %q", tt.want)
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q should contain %q", err, want)
+				}
+			}
+		})
+	}
+}
+
+// TestCheckSnapshotRequirements_MixedRuntimesNameTheNodes: the agent DaemonSet
+// is configured for one runtime, so GPU nodes on more than one fail, and the
+// failure says which nodes run which.
+func TestCheckSnapshotRequirements_MixedRuntimesNameTheNodes(t *testing.T) {
 	t.Parallel()
 
 	c := readySnapshotCluster()
-	c.claim = nil
-	c.noNS = true
+	c.nodes = []corev1.Node{
+		snapshotGPUNode("gpu-1", "6.12.1", "containerd://2.3.7", nil),
+		snapshotGPUNode("gpu-2", "6.12.1", "cri-o://1.30.1", nil),
+		snapshotGPUNode("gpu-3", "6.12.1", "containerd://1.7.2", nil),
+	}
 
-	if err := checkSnapshotRequirements(snapshotContext(true, c.objects())); err != nil {
-		t.Fatalf("checkSnapshotRequirements() = %v, want nil when the claim and namespace do not exist yet", err)
+	err := checkSnapshotRequirements(snapshotContext(true, c.objects()))
+	want := "container-runtime: the GPU nodes run more than one container runtime (containerd on gpu-1, gpu-3; cri-o on gpu-2)"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("checkSnapshotRequirements() = %v, want an error containing %q", err, want)
 	}
 }
 
@@ -460,20 +657,6 @@ func TestCheckSnapshotRequirements_DriverLabels(t *testing.T) {
 	}
 }
 
-// snapshotOperator is the Deployment the chart creates, mounting the checkpoint
-// claim as the "checkpoints" volume.
-func snapshotOperator(claim string) *appsv1.Deployment {
-	return &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: snapshotOperatorDeployment, Namespace: "snapshot"},
-		Spec: appsv1.DeploymentSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Volumes: []corev1.Volume{
-			{Name: "other", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
-			{Name: snapshotCheckpointVolume, VolumeSource: corev1.VolumeSource{
-				PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: claim},
-			}},
-		}}}},
-	}
-}
-
 // TestCheckSnapshotRequirements_ClaimComesFromTheOperator covers a recipe that
 // sets storage.pvc.name: once the operator is deployed, the claim it mounts is the
 // one that counts, and it must exist.
@@ -494,13 +677,15 @@ func TestCheckSnapshotRequirements_ClaimComesFromTheOperator(t *testing.T) {
 			name: "the operator's own claim is bound and ReadWriteMany",
 			objs: func(c snapshotCluster) []runtime.Object {
 				c.claim = nil
-				return append(c.objects(), snapshotOperator("my-claim"), custom(corev1.ClaimBound, corev1.ReadWriteMany))
+				c.snapshotOperator = snapshotOperator("snapshot-operator", "my-claim", nil)
+				return append(c.objects(), custom(corev1.ClaimBound, corev1.ReadWriteMany))
 			},
 		},
 		{
 			name: "the operator's claim does not exist, though the default one does",
 			objs: func(c snapshotCluster) []runtime.Object {
-				return append(c.objects(), snapshotOperator("my-claim"))
+				c.snapshotOperator = snapshotOperator("snapshot-operator", "my-claim", nil)
+				return c.objects()
 			},
 			wantErr: "claim snapshot/my-claim, which the snapshot operator mounts, does not exist",
 		},
@@ -508,7 +693,8 @@ func TestCheckSnapshotRequirements_ClaimComesFromTheOperator(t *testing.T) {
 			name: "the operator's claim is pending",
 			objs: func(c snapshotCluster) []runtime.Object {
 				c.claim = nil
-				return append(c.objects(), snapshotOperator("my-claim"), custom(corev1.ClaimPending, corev1.ReadWriteMany))
+				c.snapshotOperator = snapshotOperator("snapshot-operator", "my-claim", nil)
+				return append(c.objects(), custom(corev1.ClaimPending, corev1.ReadWriteMany))
 			},
 			wantErr: "claim snapshot/my-claim is Pending",
 		},
@@ -516,16 +702,44 @@ func TestCheckSnapshotRequirements_ClaimComesFromTheOperator(t *testing.T) {
 			name: "operator deployed with the default claim name and no claim",
 			objs: func(c snapshotCluster) []runtime.Object {
 				c.claim = nil
-				return append(c.objects(), snapshotOperator(snapshotClaimName))
+				return c.objects()
 			},
 			wantErr: "which the snapshot operator mounts, does not exist",
 		},
 		{
-			name: "before the install a missing claim is not a failure",
+			// Flux names the release <namespace>-<name>, so the chart renders
+			// snapshot-snapshot-operator.
+			name: "operator under another release name mounts a missing claim",
 			objs: func(c snapshotCluster) []runtime.Object {
-				c.claim = nil
+				c.snapshotOperator = snapshotOperator("snapshot-snapshot-operator", "my-claim", nil)
 				return c.objects()
 			},
+			wantErr: "claim snapshot/my-claim, which the snapshot operator mounts, does not exist",
+		},
+		{
+			name: "operator under another release name with its claim bound",
+			objs: func(c snapshotCluster) []runtime.Object {
+				c.claim = nil
+				c.snapshotOperator = snapshotOperator("snapshot-snapshot-operator", "my-claim", nil)
+				return append(c.objects(), custom(corev1.ClaimBound, corev1.ReadWriteMany))
+			},
+		},
+		{
+			name: "an operator with no checkpoints volume falls back to the default claim",
+			objs: func(c snapshotCluster) []runtime.Object {
+				c.snapshotOperator.Spec.Template.Spec.Volumes = nil
+				c.claim = snapshotClaim(corev1.ClaimPending, corev1.ReadWriteMany)
+				return c.objects()
+			},
+			wantErr: "claim snapshot/snapshot-pvc is Pending",
+		},
+		{
+			name: "a Deployment named like the operator without the chart's component label is not it",
+			objs: func(c snapshotCluster) []runtime.Object {
+				c.snapshotOperator.Labels = map[string]string{"app.kubernetes.io/name": "snapshot"}
+				return c.objects()
+			},
+			wantErr: "no snapshot operator Deployment",
 		},
 	}
 	for _, tt := range tests {
@@ -632,46 +846,59 @@ func TestCheckSnapshotRequirements_SingleNodeExceptionIsReadWriteOnceOnly(t *tes
 	}
 }
 
-// pinnableSnapshotOperator is the operator Deployment as the chart renders it: it mounts
-// the checkpoint claim, and may be pinned to a node.
-func pinnableSnapshotOperator(nodeSelector map[string]string) *appsv1.Deployment {
-	labels := map[string]string{"app": "snapshot-operator"}
-	return &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: "snapshot-operator", Namespace: "snapshot"},
-		Spec: appsv1.DeploymentSpec{
-			Selector: &metav1.LabelSelector{MatchLabels: labels},
-			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{Labels: labels},
-				Spec: corev1.PodSpec{
-					NodeSelector: nodeSelector,
-					Volumes: []corev1.Volume{{
-						Name:         "checkpoints",
-						VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "snapshot-pvc"}},
-					}},
-				},
-			},
-		},
-	}
-}
-
 // TestCheckSnapshotRequirements_ReadWriteOnceNeedsTheOperatorOnTheGPUNode: the
 // operator mounts the claim too, so a ReadWriteOnce claim works only if the
-// operator is pinned to the single GPU node or is the cluster's only node.
+// operator's node selector and required node affinity match the single GPU node
+// and no other node.
 func TestCheckSnapshotRequirements_ReadWriteOnceNeedsTheOperatorOnTheGPUNode(t *testing.T) {
 	t.Parallel()
 
-	cpuNode := snapshotGPUNode("cpu-1", "6.12.115-140.210.amzn2023.x86_64", "containerd://2.3.7", nil)
-	cpuNode.Labels = map[string]string{}
+	// gpu-1 and cpu-1 share the pool=shared label; cpu-2 and cpu-3 do not.
+	cpuNodes := []corev1.Node{
+		snapshotCPUNode("cpu-1", map[string]string{"pool": "shared"}),
+		snapshotCPUNode("cpu-2", map[string]string{"pool": "system"}),
+		snapshotCPUNode("cpu-3", map[string]string{"pool": "system"}),
+	}
+	required := func(term corev1.NodeSelectorTerm) *corev1.Affinity {
+		return &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{
+			RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{term}},
+		}}
+	}
 	tests := []struct {
 		name     string
-		withCPU  bool
-		operator *appsv1.Deployment
+		onlyNode bool // the GPU node is the cluster's only node
+		selector map[string]string
+		affinity *corev1.Affinity
 		want     string // "" means the check passes
 	}{
-		{name: "only node, not installed", want: ""},
-		{name: "a second node and no operator yet", withCPU: true, want: "can be scheduled on any of the 2 nodes"},
-		{name: "operator pinned to the GPU node", withCPU: true, operator: pinnableSnapshotOperator(map[string]string{"kubernetes.io/hostname": "gpu-1"})},
-		{name: "operator pinned to another node", withCPU: true, operator: pinnableSnapshotOperator(map[string]string{"kubernetes.io/hostname": "cpu-1"}), want: "is pinned to kubernetes.io/hostname=cpu-1"},
+		{name: "only node, operator not pinned", onlyNode: true},
+		{name: "only node, operator pinned by hostname", onlyNode: true, selector: map[string]string{"kubernetes.io/hostname": "gpu-1"}},
+		{name: "four nodes, operator not pinned", want: "the snapshot operator can be scheduled on 4 nodes, not only the GPU node (gpu-1); pin it to the GPU node"},
+		{name: "four nodes, hostname pin on the GPU node", selector: map[string]string{"kubernetes.io/hostname": "gpu-1"}},
+		{name: "four nodes, nodeSelector on the GPU label", selector: map[string]string{"nvidia.com/gpu.present": "true"}},
+		{name: "four nodes, hostname pin on a CPU node", selector: map[string]string{"kubernetes.io/hostname": "cpu-1"}, want: "the snapshot operator can run only on cpu-1, not the GPU node (gpu-1)"},
+		{name: "a selector that also matches a CPU node", selector: map[string]string{"pool": "shared"}, want: "the snapshot operator can be scheduled on 2 nodes, not only the GPU node (gpu-1)"},
+		{name: "a selector that matches no node", selector: map[string]string{"pool": "gpu"}, want: "node selector and required node affinity match no node"},
+		{
+			name: "required node affinity pins the GPU node by name",
+			affinity: required(corev1.NodeSelectorTerm{MatchFields: []corev1.NodeSelectorRequirement{
+				{Key: "metadata.name", Operator: corev1.NodeSelectorOpIn, Values: []string{"gpu-1"}},
+			}}),
+		},
+		{
+			name:     "selector and required node affinity together narrow to the GPU node",
+			selector: map[string]string{"pool": "shared"},
+			affinity: required(corev1.NodeSelectorTerm{MatchExpressions: []corev1.NodeSelectorRequirement{
+				{Key: "nvidia.com/gpu.present", Operator: corev1.NodeSelectorOpExists},
+			}}),
+		},
+		{
+			name: "required node affinity that cannot be evaluated",
+			affinity: required(corev1.NodeSelectorTerm{MatchExpressions: []corev1.NodeSelectorRequirement{
+				{Key: "pool", Operator: "Near", Values: []string{"gpu"}},
+			}}),
+			want: "the snapshot operator's required node affinity could not be evaluated, so where it can run is unknown",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -679,14 +906,13 @@ func TestCheckSnapshotRequirements_ReadWriteOnceNeedsTheOperatorOnTheGPUNode(t *
 
 			c := readySnapshotCluster()
 			c.claim = snapshotClaim(corev1.ClaimBound, corev1.ReadWriteOnce)
-			if tt.withCPU {
-				c.extraNodes = []corev1.Node{cpuNode}
+			c.nodes = []corev1.Node{snapshotGPUNode("gpu-1", "6.12.115-140.210.amzn2023.x86_64", "containerd://2.3.7", map[string]string{"pool": "shared"})}
+			if !tt.onlyNode {
+				c.extraNodes = cpuNodes
 			}
-			objs := c.objects()
-			if tt.operator != nil {
-				objs = append(objs, tt.operator)
-			}
-			err := checkSnapshotRequirements(snapshotContext(true, objs))
+			c.snapshotOperator = snapshotOperator("snapshot-operator", "snapshot-pvc", tt.selector)
+			c.snapshotOperator.Spec.Template.Spec.Affinity = tt.affinity
+			err := checkSnapshotRequirements(snapshotContext(true, c.objects()))
 			switch {
 			case tt.want == "" && err != nil:
 				t.Fatalf("checkSnapshotRequirements() = %v, want nil", err)
@@ -694,6 +920,108 @@ func TestCheckSnapshotRequirements_ReadWriteOnceNeedsTheOperatorOnTheGPUNode(t *
 				t.Fatalf("checkSnapshotRequirements() = %v, want an error containing %q", err, tt.want)
 			}
 		})
+	}
+}
+
+// TestCheckSnapshotRequirements_ReadWriteOnceWhenTheNodesAreNotKnown: a
+// ReadWriteOnce claim is accepted only on evidence that the agent and the
+// operator share the only GPU node. With no GPU node, GPU nodes that cannot be
+// listed, or a node list that is refused, checkpoint-store fails and says why,
+// and a refused read keeps its code.
+func TestCheckSnapshotRequirements_ReadWriteOnceWhenTheNodesAreNotKnown(t *testing.T) {
+	t.Parallel()
+
+	const rwo = "checkpoint-store: claim snapshot/snapshot-pvc is ReadWriteOnce, which works only when the agent and the operator share one node, and "
+	denied := apierrors.NewForbidden(corev1.Resource("nodes"), "", stderrors.New("RBAC: access denied"))
+	tests := []struct {
+		name     string
+		noGPU    bool
+		failList func(labelSelector bool) bool // which node lists are refused
+		want     string
+		wantCode errors.ErrorCode
+	}{
+		{
+			name:     "no GPU node",
+			noGPU:    true,
+			want:     rwo + "no node carries nvidia.com/gpu.present=true, so whether the agent and the operator share one was not evaluated",
+			wantCode: errors.ErrCodeInternal,
+		},
+		{
+			name:     "GPU nodes cannot be listed",
+			failList: func(bool) bool { return true },
+			want:     rwo + "the GPU nodes could not be listed, so whether the agent and the operator share a node is unknown",
+			wantCode: errors.ErrCodeUnauthorized,
+		},
+		{
+			name:     "the unfiltered node list is denied",
+			failList: func(labelSelector bool) bool { return !labelSelector },
+			want:     rwo + "could not list the nodes to see where the snapshot operator can run",
+			wantCode: errors.ErrCodeUnauthorized,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := readySnapshotCluster()
+			c.claim = snapshotClaim(corev1.ClaimBound, corev1.ReadWriteOnce)
+			if tt.noGPU {
+				c.nodes = nil
+			}
+			ctx := snapshotContext(true, c.objects())
+			if tt.failList != nil {
+				client, ok := ctx.Clientset.(*k8sfake.Clientset)
+				if !ok {
+					t.Fatalf("clientset is %T, want the fake", ctx.Clientset)
+				}
+				client.PrependReactor("list", "nodes", func(action k8stesting.Action) (bool, runtime.Object, error) {
+					list, isList := action.(k8stesting.ListAction)
+					if isList && tt.failList(!list.GetListRestrictions().Labels.Empty()) {
+						return true, nil, denied
+					}
+					return false, nil, nil
+				})
+			}
+
+			err := checkSnapshotRequirements(ctx)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("checkSnapshotRequirements() = %v, want an error containing %q", err, tt.want)
+			}
+			if got := errorstest.ReportedCode(err); got != tt.wantCode {
+				t.Errorf("error code = %s, want %s (error: %v)", got, tt.wantCode, err)
+			}
+		})
+	}
+}
+
+// TestCheckSnapshotRequirements_ReportsEachRequirement pins the PASS and FAIL
+// line printed for every requirement, the only record of what a passing
+// requirement verified.
+// Not parallel: captureStdout swaps os.Stdout.
+func TestCheckSnapshotRequirements_ReportsEachRequirement(t *testing.T) {
+	c := readySnapshotCluster()
+	c.nodes = []corev1.Node{snapshotGPUNode("gpu-1", "5.4.0-1045-aws", "containerd://2.3.7", nil)}
+	c.namespace = map[string]string{snapshotPodSecurityLabel: snapshotPrivilegedLevel}
+
+	out, err := captureStdout(t, func() error {
+		return checkSnapshotRequirements(snapshotContext(true, c.objects()))
+	})
+	if err == nil {
+		t.Fatal("checkSnapshotRequirements() = nil, want the kernel failure")
+	}
+	want := []string{
+		"PASS gpu-nodes: 1 GPU node(s)",
+		`FAIL kernel: gpu-1 runs "5.4.0-1045-aws"; Snapshot needs >= 5.13`,
+		"PASS container-runtime: every GPU node runs containerd",
+		"PASS driver: every GPU node reports driver 580 or newer",
+		"PASS mig: no GPU node has MIG enabled",
+		"PASS gpu-operator: GPU Operator v26.7.2 meets >= v26.3.0",
+		"PASS checkpoint-store: claim snapshot/snapshot-pvc is bound and ReadWriteMany",
+		"PASS privileged-namespace: namespace snapshot enforces the privileged Pod Security level",
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if !slices.Equal(lines, want) {
+		t.Errorf("report lines =\n%s\nwant\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
 	}
 }
 
@@ -863,7 +1191,7 @@ func TestCheckSnapshotRequirements_NamespaceWithoutAPodSecurityLabelIsAskedToAdm
 					hostPaths[v.HostPath.Path] = true
 				}
 			}
-			for _, want := range snapshotAgentHostPaths {
+			for _, want := range append(slices.Clone(snapshotAgentHostPaths), snapshotRuntimeHostPaths["containerd"]...) {
 				if !hostPaths[want] {
 					t.Errorf("probe pod has no hostPath volume for %s, which the node agent mounts", want)
 				}
@@ -886,11 +1214,14 @@ func TestCheckSnapshotRequirements_ForbiddenReadsAreUnauthorized(t *testing.T) {
 	forbidden := func(resource string) error {
 		return apierrors.NewForbidden(corev1.Resource(resource), "x", stderrors.New("RBAC: access denied"))
 	}
+	const operatorUnknown = "checkpoint-store: could not list the Deployments in snapshot, so the snapshot operator and the checkpoint claim it mounts are unknown"
 	tests := []struct {
-		name     string
-		resource string
-		err      error
-		want     errors.ErrorCode
+		name      string
+		resource  string
+		namespace string // when set, only reads in this namespace fail
+		err       error
+		want      errors.ErrorCode
+		detail    string // when set, the error must contain it
 	}{
 		{name: "nodes forbidden", resource: "nodes", err: forbidden("nodes"), want: errors.ErrCodeUnauthorized},
 		{name: "claim forbidden", resource: "persistentvolumeclaims", err: forbidden("persistentvolumeclaims"), want: errors.ErrCodeUnauthorized},
@@ -898,10 +1229,11 @@ func TestCheckSnapshotRequirements_ForbiddenReadsAreUnauthorized(t *testing.T) {
 		{name: "nodes unauthorized", resource: "nodes", err: apierrors.NewUnauthorized("token expired"), want: errors.ErrCodeUnauthorized},
 		{name: "claim read times out", resource: "persistentvolumeclaims", err: apierrors.NewTimeoutError("slow", 1), want: errors.ErrCodeTimeout},
 		{name: "claim read fails", resource: "persistentvolumeclaims", err: apierrors.NewInternalError(stderrors.New("boom")), want: errors.ErrCodeInternal},
-		// A failed read of the operator Deployment leaves the claim in use unknown;
-		// the default claim, which may be bound ReadWriteMany, must not stand in.
-		{name: "operator deployment forbidden", resource: "deployments", err: forbidden("deployments"), want: errors.ErrCodeUnauthorized},
-		{name: "operator deployment read times out", resource: "deployments", err: apierrors.NewTimeoutError("slow", 1), want: errors.ErrCodeTimeout},
+		// Only the Snapshot namespace fails, so the GPU Operator reads succeed
+		// and the code comes from checkpoint-store alone. The default claim,
+		// bound ReadWriteMany here, must not stand in for the unknown one.
+		{name: "operator deployment forbidden", resource: "deployments", namespace: "snapshot", err: forbidden("deployments"), want: errors.ErrCodeUnauthorized, detail: operatorUnknown},
+		{name: "operator deployment read times out", resource: "deployments", namespace: "snapshot", err: apierrors.NewTimeoutError("slow", 1), want: errors.ErrCodeTimeout, detail: operatorUnknown},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -912,7 +1244,10 @@ func TestCheckSnapshotRequirements_ForbiddenReadsAreUnauthorized(t *testing.T) {
 			if !ok {
 				t.Fatalf("clientset is %T, want the fake", ctx.Clientset)
 			}
-			client.PrependReactor("*", tt.resource, func(k8stesting.Action) (bool, runtime.Object, error) {
+			client.PrependReactor("*", tt.resource, func(action k8stesting.Action) (bool, runtime.Object, error) {
+				if tt.namespace != "" && action.GetNamespace() != tt.namespace {
+					return false, nil, nil
+				}
 				return true, nil, tt.err
 			})
 
@@ -923,34 +1258,133 @@ func TestCheckSnapshotRequirements_ForbiddenReadsAreUnauthorized(t *testing.T) {
 			if got := errorstest.ReportedCode(err); got != tt.want {
 				t.Errorf("error code = %s, want %s (error: %v)", got, tt.want, err)
 			}
+			if tt.detail != "" && !strings.Contains(err.Error(), tt.detail) {
+				t.Errorf("error %q should contain %q", err, tt.detail)
+			}
+			if tt.namespace != "" && strings.Contains(err.Error(), "gpu-operator: could not") {
+				t.Errorf("error %q: the GPU Operator read must not fail when only %s is refused", err, tt.namespace)
+			}
 		})
 	}
 }
 
-// TestCheckSnapshotRequirements_AdmissionDryRunTimeoutIsNotAPolicyDenial: a dry run
-// that times out received no admission decision, so the failure carries TIMEOUT and
-// does not tell the user to relabel the namespace.
-func TestCheckSnapshotRequirements_AdmissionDryRunTimeoutIsNotAPolicyDenial(t *testing.T) {
+// TestCheckSnapshotRequirements_AdmissionDryRunErrorsOtherThanForbidden: only a
+// Forbidden dry run is an admission refusal and gets the relabel advice. A
+// timeout, a failing webhook or an unavailable API server received no admission
+// decision, so the failure carries the error's code and no advice.
+func TestCheckSnapshotRequirements_AdmissionDryRunErrorsOtherThanForbidden(t *testing.T) {
 	t.Parallel()
 
-	c := readySnapshotCluster()
-	c.namespace = map[string]string{}
-	ctx := snapshotContext(true, c.objects())
-	probe := &admissionProbe{}
-	probe.install(t, ctx, apierrors.NewTimeoutError("slow", 1))
+	tests := []struct {
+		name      string
+		denial    error
+		want      errors.ErrorCode
+		wantLabel bool // whether the error advises labeling the namespace privileged
+	}{
+		{
+			name:      "Pod Security refuses",
+			denial:    apierrors.NewForbidden(corev1.Resource("pods"), "probe", stderrors.New(`violates PodSecurity "baseline:latest"`)),
+			want:      errors.ErrCodeInternal,
+			wantLabel: true,
+		},
+		{name: "dry run times out", denial: apierrors.NewTimeoutError("slow", 1), want: errors.ErrCodeTimeout},
+		{name: "admission webhook call fails", denial: apierrors.NewInternalError(stderrors.New(`failed calling webhook "policy.example.com"`)), want: errors.ErrCodeInternal},
+		{name: "API server unavailable", denial: apierrors.NewServiceUnavailable("try again later"), want: errors.ErrCodeInternal},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	err := checkSnapshotRequirements(ctx)
-	if err == nil {
-		t.Fatal("checkSnapshotRequirements() = nil, want a failure when admission cannot be evaluated")
+			c := readySnapshotCluster()
+			c.namespace = map[string]string{}
+			ctx := snapshotContext(true, c.objects())
+			probe := &admissionProbe{}
+			probe.install(t, ctx, tt.denial)
+
+			err := checkSnapshotRequirements(ctx)
+			if err == nil || !strings.Contains(err.Error(), "privileged-namespace: ") {
+				t.Fatalf("checkSnapshotRequirements() = %v, want a privileged-namespace failure", err)
+			}
+			if got := errorstest.ReportedCode(err); got != tt.want {
+				t.Errorf("error code = %s, want %s (error: %v)", got, tt.want, err)
+			}
+			if got := strings.Contains(err.Error(), "label the namespace pod-security.kubernetes.io/enforce=privileged"); got != tt.wantLabel {
+				t.Errorf("error %q advises labeling the namespace = %v, want %v", err, got, tt.wantLabel)
+			}
+			if !tt.wantLabel && !strings.Contains(err.Error(), "admission could not be evaluated") {
+				t.Errorf("error %q should say admission could not be evaluated", err)
+			}
+		})
 	}
-	if got := errorstest.ReportedCode(err); got != errors.ErrCodeTimeout {
-		t.Errorf("error code = %s, want %s (error: %v)", got, errors.ErrCodeTimeout, err)
+}
+
+// TestCheckSnapshotRequirements_ProbeMountsTheGPUNodesRuntime: the probe mounts
+// the runtime directories the agent mounts on the GPU nodes' runtime, so a
+// hostPath policy judges the same paths as for the agent. With no runtime known
+// it mounts containerd's, the chart's default.
+func TestCheckSnapshotRequirements_ProbeMountsTheGPUNodesRuntime(t *testing.T) {
+	t.Parallel()
+
+	containerd := []string{"/run/containerd", "/var/lib/containerd"}
+	crio := []string{"/var/run/crio", "/var/lib/containers"}
+	tests := []struct {
+		name      string
+		runtime   string
+		listFails bool
+		want      []string
+		reject    []string
+	}{
+		{name: "containerd", runtime: "containerd://2.3.7", want: containerd, reject: crio},
+		{name: "CRI-O", runtime: "cri-o://1.30.1", want: crio, reject: containerd},
+		{name: "GPU nodes cannot be listed", listFails: true, want: containerd, reject: crio},
 	}
-	if !strings.Contains(err.Error(), "admission could not be evaluated") {
-		t.Errorf("error %q should say admission could not be evaluated", err)
-	}
-	if strings.Contains(err.Error(), "label the namespace") {
-		t.Errorf("error %q must not advise relabeling the namespace when no policy decision was received", err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := readySnapshotCluster()
+			c.namespace = map[string]string{}
+			if tt.runtime != "" {
+				c.nodes = []corev1.Node{snapshotGPUNode("gpu-1", "6.12.1", tt.runtime, nil)}
+			}
+			ctx := snapshotContext(true, c.objects())
+			if tt.listFails {
+				client, ok := ctx.Clientset.(*k8sfake.Clientset)
+				if !ok {
+					t.Fatalf("clientset is %T, want the fake", ctx.Clientset)
+				}
+				client.PrependReactor("list", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, apierrors.NewForbidden(corev1.Resource("nodes"), "", stderrors.New("RBAC: access denied"))
+				})
+			}
+			probe := &admissionProbe{}
+			probe.install(t, ctx, nil)
+
+			_ = checkSnapshotRequirements(ctx)
+			if len(probe.creates) != 1 {
+				t.Fatalf("probe creates = %d, want 1", len(probe.creates))
+			}
+			pod, ok := probe.creates[0].GetObject().(*corev1.Pod)
+			if !ok {
+				t.Fatalf("probe object is %T, want a pod", probe.creates[0].GetObject())
+			}
+			hostPaths := map[string]bool{}
+			for _, v := range pod.Spec.Volumes {
+				if v.HostPath != nil {
+					hostPaths[v.HostPath.Path] = true
+				}
+			}
+			for _, path := range append(slices.Clone(snapshotAgentHostPaths), tt.want...) {
+				if !hostPaths[path] {
+					t.Errorf("probe pod has no hostPath volume for %s", path)
+				}
+			}
+			for _, path := range tt.reject {
+				if hostPaths[path] {
+					t.Errorf("probe pod mounts %s, which the agent does not mount on this runtime", path)
+				}
+			}
+		})
 	}
 }
 
@@ -988,7 +1422,7 @@ func TestCheckSnapshotRequirements_ReadWriteOnceComparesTheHostnameLabel(t *test
 		want     string
 	}{
 		{name: "selector matches the hostname label", selector: "gpu-1"},
-		{name: "selector names the node, not its label", selector: "gpu-1.example", want: "is pinned to kubernetes.io/hostname=gpu-1.example"},
+		{name: "selector names the node, not its label", selector: "gpu-1.example", want: "node selector and required node affinity match no node"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -998,12 +1432,10 @@ func TestCheckSnapshotRequirements_ReadWriteOnceComparesTheHostnameLabel(t *test
 			c.claim = snapshotClaim(corev1.ClaimBound, corev1.ReadWriteOnce)
 			c.nodes = []corev1.Node{snapshotGPUNode("gpu-1.example", "6.12.115-140.210.amzn2023.x86_64", "containerd://2.3.7",
 				map[string]string{"kubernetes.io/hostname": "gpu-1"})}
-			cpu := snapshotGPUNode("cpu-1", "6.12.115-140.210.amzn2023.x86_64", "containerd://2.3.7", nil)
-			cpu.Labels = map[string]string{}
-			c.extraNodes = []corev1.Node{cpu}
-			objs := append(c.objects(), pinnableSnapshotOperator(map[string]string{"kubernetes.io/hostname": tt.selector}))
+			c.extraNodes = []corev1.Node{snapshotCPUNode("cpu-1", nil)}
+			c.snapshotOperator = snapshotOperator("snapshot-operator", "snapshot-pvc", map[string]string{"kubernetes.io/hostname": tt.selector})
 
-			err := checkSnapshotRequirements(snapshotContext(true, objs))
+			err := checkSnapshotRequirements(snapshotContext(true, c.objects()))
 			switch {
 			case tt.want == "" && err != nil:
 				t.Fatalf("checkSnapshotRequirements() = %v, want nil", err)
@@ -1021,19 +1453,22 @@ func TestCheckSnapshotRequirements_ReadWriteOnceComparesTheHostnameLabel(t *test
 func TestCheckSnapshotRequirements_AdmissionProbeRunsAsTheAgentServiceAccount(t *testing.T) {
 	t.Parallel()
 
-	agent := func(sa string) *appsv1.DaemonSet {
+	agent := func(name, sa string, labels map[string]string) *appsv1.DaemonSet {
 		return &appsv1.DaemonSet{
-			ObjectMeta: metav1.ObjectMeta{Name: "snapshot-agent", Namespace: "snapshot"},
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "snapshot", Labels: labels},
 			Spec:       appsv1.DaemonSetSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{ServiceAccountName: sa}}},
 		}
 	}
+	chartLabels := map[string]string{"app.kubernetes.io/component": "snapshot-agent"}
 	tests := []struct {
 		name    string
 		objects []runtime.Object
 		wantSA  string
 	}{
-		{name: "agent deployed", objects: []runtime.Object{agent("snapshot-agent-sa")}, wantSA: "snapshot-agent-sa"},
-		{name: "not installed", wantSA: ""},
+		{name: "agent deployed", objects: []runtime.Object{agent("snapshot-agent", "snapshot-agent-sa", chartLabels)}, wantSA: "snapshot-agent-sa"},
+		{name: "agent under another release name", objects: []runtime.Object{agent("snapshot-snapshot-agent", "snapshot-snapshot", chartLabels)}, wantSA: "snapshot-snapshot"},
+		{name: "a DaemonSet named like the agent without the chart's component label", objects: []runtime.Object{agent("other-agent", "other-sa", nil)}, wantSA: ""},
+		{name: "no agent DaemonSet", wantSA: ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

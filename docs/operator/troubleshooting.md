@@ -475,8 +475,8 @@ deleted when the rollout ends. Each failed run is recorded as an
 `AICRRunFailed` Event on the runtime, which the cluster keeps only for its
 Event TTL (an hour by default), and as an `AICR run failed` line in the
 operator's log. Retries lengthen `Validating`, never past
-`spec.rollout.deadline`: each run is bounded by the hour a validation Job is
-allowed and by the time the rollout has left.
+`spec.rollout.deadline`: each run is bounded by the 70 minutes a validation
+Job is allowed and by the time the rollout has left.
 
 **Validation failed.** The rollout ends `Failed`. AICR exits 8 when checks
 fail, after pushing their evidence, and 2 when it refuses the recipe or its

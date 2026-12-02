@@ -291,12 +291,6 @@ func TestGetGPUOperatorVersion(t *testing.T) {
 	}
 }
 
-// TestGetGPUOperatorVersionSelectionOrder pins which deployment and which
-// container decide when several qualify. Deployments are tried in
-// namespace-then-name order and the first one with a version source decides;
-// within it the label wins, then the first gpu-operator image that carries a
-// tag or a digest, then the annotation. A digest-only image decides too, so
-// the search does not fall through to a later deployment or container.
 // TestGetGPUOperatorVersionKeepsADeniedRead: a Forbidden in the first namespace
 // must survive a NotFound in a later one, so a caller can name RBAC as the cause.
 func TestGetGPUOperatorVersionKeepsADeniedRead(t *testing.T) {
@@ -314,6 +308,12 @@ func TestGetGPUOperatorVersionKeepsADeniedRead(t *testing.T) {
 	}
 }
 
+// TestGetGPUOperatorVersionSelectionOrder pins which deployment and which
+// container decide when several qualify. Deployments are tried in
+// namespace-then-name order and the first one with a version source decides;
+// within it the label wins, then the first gpu-operator image that carries a
+// tag or a digest, then the annotation. A digest-only image decides too, so
+// the search does not fall through to a later deployment or container.
 func TestGetGPUOperatorVersionSelectionOrder(t *testing.T) {
 	digestOnly := "nvcr.io/nvidia/gpu-operator@sha256:" + testDigest
 	tagged := "nvcr.io/nvidia/gpu-operator:v25.10.1"

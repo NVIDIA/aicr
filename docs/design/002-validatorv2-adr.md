@@ -178,7 +178,7 @@ against `pkg/defaults` in tests are:
 - `K8sPodTerminationWaitTimeout >= ValidatorTerminationGracePeriod + ValidatorTerminationWaitMargin`.
 - For every catalog entry, `W + K8sCleanupTimeout + K8sPodTerminationWaitTimeout <
   ValidationOperationTimeout` (75m), the facade cap for callers without a deadline.
-- The operator's deployment-phase Job (60m `ValidationJobDeadline`) holds every
+- The operator's deployment-phase Job (70m `ValidationJobDeadline`) holds every
   deployment check's `W + K8sCleanupTimeout`, and its pod's
   `terminationGracePeriodSeconds` exceeds `ValidationCancellationBudget`.
 
