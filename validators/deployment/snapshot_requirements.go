@@ -114,7 +114,7 @@ type snapshotRequirement struct {
 // snapshotReadCode names the error code for a failed read of a prerequisite: a
 // denied read is UNAUTHORIZED (the validator cannot see it, which is an RBAC
 // problem, not a cluster fault), a timeout is TIMEOUT, an unavailable API
-// server or a dropped connection is UNAVAILABLE (as in
+// server or a dropped connection is SERVICE_UNAVAILABLE (as in
 // classifyCapabilityProbeError), anything else INTERNAL.
 func snapshotReadCode(err error) errors.ErrorCode {
 	switch {
