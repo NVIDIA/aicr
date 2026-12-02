@@ -1,0 +1,247 @@
+// Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
+
+func jobWith(steps ...Step) Job {
+	return Job{Name: "aws (training)", Conclusion: "failure", DatabaseID: 7, Steps: steps}
+}
+
+func TestClassify(t *testing.T) {
+	tests := []struct {
+		name       string
+		detail     *Detail
+		wantDetail string
+		wantSignal string
+	}{
+		{
+			name:       "no detail available",
+			detail:     nil,
+			wantDetail: "",
+			wantSignal: SignalAmbiguous,
+		},
+		{
+			name: "bring-up failure is infra, not a product regression",
+			detail: &Detail{Jobs: []Job{jobWith(
+				Step{Name: "Bringup Infra", Conclusion: "failure"},
+			)}},
+			wantDetail: "bringup infra failed",
+			wantSignal: SignalInfra,
+		},
+		{
+			name: "image build failure is infra",
+			detail: &Detail{Jobs: []Job{jobWith(
+				Step{Name: "Buildx validator images", Conclusion: "failure"},
+			)}},
+			wantDetail: "buildx failed",
+			wantSignal: SignalInfra,
+		},
+		{
+			name: "validate failure is product signal",
+			detail: &Detail{Jobs: []Job{jobWith(
+				Step{Name: "UAT - validate (phase all)", Conclusion: "failure"},
+			)}},
+			wantDetail: "validate (phase all) failed",
+			wantSignal: SignalProduct,
+		},
+		{
+			// Post-#2630 the install step is apply-only, so a failure there is
+			// a helmfile/Argo problem, not necessarily the product's.
+			name: "apply-only install failure is ambiguous",
+			detail: &Detail{Jobs: []Job{jobWith(
+				Step{Name: "UAT - install (helmfile apply)", Conclusion: "failure"},
+				Step{Name: "UAT - readiness gate", Conclusion: "skipped"},
+			)}},
+			wantDetail: "install (apply) failed",
+			wantSignal: SignalAmbiguous,
+		},
+		{
+			// Pre-#2630 the one step covered apply AND the readiness gate, so
+			// the step name alone cannot attribute the failure to either.
+			name: "legacy combined install step stays ambiguous",
+			detail: &Detail{Jobs: []Job{jobWith(
+				Step{Name: "UAT - install (helmfile apply + readiness gate)", Conclusion: "failure"},
+			)}},
+			wantDetail: "install (legacy apply+readiness)",
+			wantSignal: SignalAmbiguous,
+		},
+		{
+			name: "successful job is not classified",
+			detail: &Detail{Jobs: []Job{{
+				Name: "aws (training)", Conclusion: "success",
+				Steps: []Step{{Name: "UAT - validate", Conclusion: "failure"}},
+			}}},
+			wantDetail: "",
+			wantSignal: SignalAmbiguous,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			detail, signal := Classify(tt.detail)
+			if detail != tt.wantDetail {
+				t.Errorf("detail = %q, want %q", detail, tt.wantDetail)
+			}
+			if signal != tt.wantSignal {
+				t.Errorf("signal = %q, want %q", signal, tt.wantSignal)
+			}
+		})
+	}
+}
+
+// The readiness annotation names the validators that never converged, which is
+// the single most useful thing the Detail column can carry.
+func TestClassifyUsesTheReadinessAnnotation(t *testing.T) {
+	d := &Detail{
+		Jobs: []Job{jobWith(Step{Name: "UAT - readiness gate", Conclusion: "failure"})},
+		Annotations: map[string][]Annotation{
+			"7": {{Title: readinessAnnotationTitle, Message: "nvsentinel, dcgm-exporter: not ready\nattempt 6"}},
+		},
+	}
+	detail, signal := Classify(d)
+	if !strings.Contains(detail, "nvsentinel, dcgm-exporter") {
+		t.Errorf("detail = %q, want the annotated validators", detail)
+	}
+	// Only the first line: the rest is attempt noise that would blow out the
+	// table cell.
+	if strings.Contains(detail, "attempt 6") {
+		t.Errorf("detail = %q, want only the annotation's first line", detail)
+	}
+	if signal != SignalProduct {
+		t.Errorf("signal = %q, want %q", signal, SignalProduct)
+	}
+}
+
+func TestClassifyReadinessWithoutAnnotationStillReportsProduct(t *testing.T) {
+	d := &Detail{Jobs: []Job{jobWith(Step{Name: "UAT - readiness gate", Conclusion: "failure"})}}
+	detail, signal := Classify(d)
+	if detail != "readiness gate did not converge" {
+		t.Errorf("detail = %q, want the fallback", detail)
+	}
+	if signal != SignalProduct {
+		t.Errorf("signal = %q, want %q", signal, SignalProduct)
+	}
+}
+
+// A teardown that fails after validate already failed must not downgrade the
+// run to infra noise — the product failure is the one worth acting on.
+func TestClassifyPrefersProductSignalOverInfra(t *testing.T) {
+	d := &Detail{Jobs: []Job{jobWith(
+		Step{Name: "UAT - validate", Conclusion: "failure"},
+		Step{Name: "Teardown", Conclusion: "failure"},
+	)}}
+	detail, signal := Classify(d)
+	if signal != SignalProduct {
+		t.Errorf("signal = %q, want %q (detail %q)", signal, SignalProduct, detail)
+	}
+	if !strings.Contains(detail, "validate failed") {
+		t.Errorf("detail = %q, want it to keep the validate failure", detail)
+	}
+}
+
+// The readiness gate's message runs long enough to push the run link off a
+// table row. Truncation must keep the leading validator names, which identify
+// the owner.
+func TestClassifyTruncatesALongDetail(t *testing.T) {
+	long := "expected-resources, gpu-operator, nvsentinel: deployment phase did not pass 2x consecutively within 3600s (last streak 0, 10 attempts, see the readiness log)"
+	d := &Detail{
+		Jobs: []Job{jobWith(Step{Name: "UAT - readiness gate", Conclusion: "failure"})},
+		Annotations: map[string][]Annotation{
+			"7": {{Title: readinessAnnotationTitle, Message: long}},
+		},
+	}
+	detail, _ := Classify(d)
+	if len([]rune(detail)) > maxDetailLen {
+		t.Errorf("detail is %d runes, want at most %d: %q", len([]rune(detail)), maxDetailLen, detail)
+	}
+	if !strings.HasSuffix(detail, "…") {
+		t.Errorf("detail = %q, want a truncation marker", detail)
+	}
+	if !strings.Contains(detail, "expected-resources, gpu-operator") {
+		t.Errorf("detail = %q, want the leading validator names kept", detail)
+	}
+}
+
+// Truncation counts runes, so a multi-byte character cannot be cut into
+// invalid UTF-8.
+func TestTruncateIsRuneSafe(t *testing.T) {
+	got := truncate(strings.Repeat("é", 200), 10)
+	if len([]rune(got)) != 10 {
+		t.Errorf("got %d runes, want 10", len([]rune(got)))
+	}
+	if !utf8.ValidString(got) {
+		t.Errorf("truncation produced invalid UTF-8: %q", got)
+	}
+}
+
+func TestLoadRuns(t *testing.T) {
+	dir := t.TempDir()
+	good := filepath.Join(dir, "runs.json")
+	if err := os.WriteFile(good, []byte(`[
+	  {"databaseId": 1, "displayTitle": "UAT aws-h100 training @ main",
+	   "conclusion": "success", "status": "completed",
+	   "createdAt": "2026-12-02T04:10:00Z", "url": "https://example.invalid/1"}
+	]`), 0o600); err != nil {
+		t.Fatalf("write runs file: %v", err)
+	}
+	runs, err := LoadRuns(good)
+	if err != nil {
+		t.Fatalf("LoadRuns: %v", err)
+	}
+	if len(runs) != 1 || runs[0].DatabaseID != 1 || runs[0].Conclusion != ConclusionSuccess {
+		t.Errorf("got %+v, want the one successful run decoded", runs)
+	}
+
+	// A truncated or malformed run list must fail loudly. Treating it as an
+	// empty list would silently turn every lane no-run, which reads as an
+	// infrastructure outage rather than as the tooling bug it is.
+	bad := filepath.Join(dir, "bad.json")
+	if err := os.WriteFile(bad, []byte(`[{"databaseId":`), 0o600); err != nil {
+		t.Fatalf("write bad runs file: %v", err)
+	}
+	if _, err := LoadRuns(bad); err == nil {
+		t.Error("expected an error for a malformed run list, got none")
+	}
+
+	if _, err := LoadRuns(filepath.Join(dir, "absent.json")); err == nil {
+		t.Error("expected an error for a missing run list, got none")
+	}
+}
+
+// A detail file that exists but is malformed is a tooling bug and must be
+// reported, unlike a missing one, which is expected.
+func TestLoadDetailMalformedFileIsAnError(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "5.json"), []byte("{"), 0o600); err != nil {
+		t.Fatalf("write detail: %v", err)
+	}
+	if _, err := LoadDetail(dir, 5); err == nil {
+		t.Error("expected an error for a malformed detail file, got none")
+	}
+	// A missing one is not an error, and yields an empty detail rather than nil.
+	d, err := LoadDetail(dir, 6)
+	if err != nil {
+		t.Fatalf("missing detail file returned an error: %v", err)
+	}
+	if d == nil || len(d.Jobs) != 0 {
+		t.Errorf("got %+v, want an empty detail", d)
+	}
+}

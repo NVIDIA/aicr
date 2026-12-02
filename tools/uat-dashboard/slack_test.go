@@ -1,0 +1,118 @@
+// Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package main
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func decodeSlack(t *testing.T, payload []byte) string {
+	t.Helper()
+	var msg struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(payload, &msg); err != nil {
+		t.Fatalf("payload is not valid JSON: %v (%s)", err, payload)
+	}
+	return msg.Text
+}
+
+func TestSlackPayloadListsLanesNeedingAttention(t *testing.T) {
+	payload, err := SlackPayload(sampleReport(), "https://example.invalid/page")
+	if err != nil {
+		t.Fatalf("SlackPayload: %v", err)
+	}
+	text := decodeSlack(t, payload)
+	for _, want := range []string{
+		"azure-h100/inference", "readiness gate: dcgm-exporter",
+		"gcp-h100/training", "known CDI void, #4096",
+		"<https://example.invalid/page|full dashboard>",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("digest is missing %q\ngot: %s", want, text)
+		}
+	}
+	// Green lanes are summarized, never listed: the digest is read for what
+	// needs action.
+	if strings.Contains(text, "aws-h100/training") {
+		t.Errorf("digest listed a passing lane\ngot: %s", text)
+	}
+}
+
+// A green day still posts. A digest that appears only on failure trains the
+// channel to read silence as "all clear", which is indistinguishable from the
+// dashboard itself having broken — the exact blindness this replaces.
+func TestSlackPayloadPostsOnAGreenDay(t *testing.T) {
+	r := sampleReport()
+	r.Lanes = r.Lanes[:1]
+	r.Summary = Summary{Total: 1, Pass: 1}
+	text := decodeSlack(t, mustPayload(t, r))
+	if !strings.Contains(text, "all 1 lanes green") {
+		t.Errorf("green digest = %q, want an explicit all-clear", text)
+	}
+}
+
+// Long failure details and notes are operator-supplied text. Encoding them
+// through encoding/json rather than shell interpolation is what stops a quote
+// producing a malformed request or forging message structure.
+func TestSlackPayloadEscapesQuotesAndNewlines(t *testing.T) {
+	r := sampleReport()
+	r.Lanes[1].Detail = `readiness "gate" failed` + "\nsecond line"
+	text := decodeSlack(t, mustPayload(t, r))
+	if !strings.Contains(text, `readiness "gate" failed`) {
+		t.Errorf("quoted detail did not survive the round trip: %q", text)
+	}
+}
+
+func TestSlackPayloadCapsTheLaneList(t *testing.T) {
+	r := sampleReport()
+	r.Lanes = nil
+	for i := 0; i < slackLaneCap+4; i++ {
+		r.Lanes = append(r.Lanes, Lane{
+			ID: "lane-" + string(rune('a'+i)) + "/training", Status: StatusFail,
+		})
+	}
+	r.Summary = Summary{Total: len(r.Lanes), Fail: len(r.Lanes)}
+	text := decodeSlack(t, mustPayload(t, r))
+	if strings.Count(text, "\n• ") != slackLaneCap {
+		t.Errorf("listed %d lanes, want the %d cap\ngot: %s",
+			strings.Count(text, "\n• "), slackLaneCap, text)
+	}
+	if !strings.Contains(text, "…and 4 more") {
+		t.Errorf("capped digest does not say how many were elided\ngot: %s", text)
+	}
+}
+
+// Failures sort before silent lanes: a failure has a run to open, which is the
+// cheaper place to start.
+func TestSlackPayloadOrdersFailuresBeforeNoRuns(t *testing.T) {
+	text := decodeSlack(t, mustPayload(t, sampleReport()))
+	fail := strings.Index(text, "azure-h100/inference")
+	noRun := strings.Index(text, "gcp-h100/training")
+	if fail < 0 || noRun < 0 || fail > noRun {
+		t.Errorf("want the failing lane before the no-run lane\ngot: %s", text)
+	}
+}
+
+func mustPayload(t *testing.T, r Report) []byte {
+	t.Helper()
+	payload, err := SlackPayload(r, "")
+	if err != nil {
+		t.Fatalf("SlackPayload: %v", err)
+	}
+	return payload
+}

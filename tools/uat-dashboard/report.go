@@ -1,0 +1,269 @@
+// Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package main
+
+import (
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+
+	"aicr.run/pkg/uatbroker"
+)
+
+// Run conclusions that count as a result.
+//
+// A canceled run says nothing about lane health — the nightly batch cancels
+// superseded runs as a matter of course, and the uat-run.yaml lease cancels
+// contenders — so scoring one as a failure would invent red lanes out of
+// normal scheduling. Skipped and neutral are silent for the same reason.
+// Everything that is genuinely an unsuccessful outcome counts as one.
+var conclusionIsResult = map[string]bool{
+	ConclusionSuccess: true,
+	ConclusionFailure: true,
+	"timed_out":       true,
+	"startup_failure": true,
+}
+
+// mainVersion is the run-name token for a tip-of-main cell. Release cells
+// carry their tag instead and are excluded: the dashboard answers "is main
+// healthy", which is what the release process acts on. The nightly batch's
+// release cells are reported by the aicr-uat-report skill on demand.
+const mainVersion = "main"
+
+// Options carries the report metadata the workflow supplies.
+type Options struct {
+	Repo        string
+	WindowDays  int
+	GeneratedAt string
+	Commit      string
+	RunURL      string
+	DetailDir   string
+}
+
+// observation is one completed-or-running run attributed to a lane.
+type observation struct {
+	run Run
+}
+
+// BuildReport crosses the reservation registry with the runs observed in the
+// window and produces one row per enrolled lane.
+//
+// The registry is the spine, not the run list. Deriving rows from runs alone
+// would make a lane that dispatched nothing simply vanish from the table,
+// which is the exact failure the dashboard is meant to surface.
+func BuildReport(reg *uatbroker.Registry, runs []Run, notes *Notes, opts Options) (Report, []string, error) {
+	byLane := map[string][]observation{}
+	var unparsed []string
+	for _, r := range runs {
+		t, ok := ParseTitle(r.DisplayTitle)
+		if !ok {
+			unparsed = append(unparsed, r.DisplayTitle)
+			continue
+		}
+		if t.Version != mainVersion {
+			continue
+		}
+		id := laneID(t.Reservation, t.Intent)
+		byLane[id] = append(byLane[id], observation{run: r})
+	}
+
+	lanes := make([]Lane, 0, len(reg.Reservations))
+	known := make(map[string]bool, len(reg.Reservations))
+	for i := range reg.Reservations {
+		res := &reg.Reservations[i]
+		intents := res.NightlyIntentsOrDefault()
+		if len(intents) == 0 {
+			lane := newLane(res, "")
+			lane.Status = StatusOptedOut
+			lane.Detail = "nightly-intents: [] — bring-up mode, manual dispatch only"
+			// An opted-out reservation is still dispatched by hand during
+			// bring-up, and that is exactly when someone wants to know how it
+			// last went. Surface the newest manual run without letting it set
+			// a status the lane is not enrolled for.
+			attachLatestManualRun(&lane, byLane)
+			known[lane.ID] = true
+			lanes = append(lanes, lane)
+			continue
+		}
+		for _, intent := range intents {
+			lane := newLane(res, intent)
+			known[lane.ID] = true
+			if err := fillStatus(&lane, byLane[lane.ID], opts); err != nil {
+				return Report{}, nil, err
+			}
+			lanes = append(lanes, lane)
+		}
+	}
+
+	if err := notes.Validate(known); err != nil {
+		return Report{}, nil, err
+	}
+	for i := range lanes {
+		lanes[i].Note = notes.For(lanes[i].ID)
+	}
+
+	sort.Slice(lanes, func(i, j int) bool { return lanes[i].ID < lanes[j].ID })
+
+	rep := Report{
+		GeneratedAt: opts.GeneratedAt,
+		Repo:        opts.Repo,
+		WindowDays:  opts.WindowDays,
+		Commit:      opts.Commit,
+		RunURL:      opts.RunURL,
+		Lanes:       lanes,
+	}
+	for _, l := range lanes {
+		rep.Summary.Total++
+		switch l.Status {
+		case StatusPass:
+			rep.Summary.Pass++
+		case StatusFail:
+			rep.Summary.Fail++
+		case StatusNoRun:
+			rep.Summary.NoRun++
+		case StatusInProgress:
+			rep.Summary.InProgress++
+		case StatusOptedOut:
+			rep.Summary.OptedOut++
+		}
+	}
+	return rep, unparsed, nil
+}
+
+// attachLatestManualRun points an opted-out lane at the newest run of any
+// intent on its reservation, so a bring-up dispatch is visible on the page.
+func attachLatestManualRun(lane *Lane, byLane map[string][]observation) {
+	var newest *Run
+	for id, obs := range byLane {
+		if !strings.HasPrefix(id, lane.Reservation+"/") {
+			continue
+		}
+		for i := range obs {
+			r := obs[i].run
+			if !conclusionIsResult[r.Conclusion] {
+				continue
+			}
+			if newest == nil || r.CreatedAt > newest.CreatedAt {
+				newest = &obs[i].run
+			}
+		}
+	}
+	if newest == nil {
+		return
+	}
+	lane.LastRun = &RunRef{
+		ID: strconv.FormatInt(newest.DatabaseID, 10), URL: newest.URL,
+		CreatedAt: newest.CreatedAt, Conclusion: newest.Conclusion,
+	}
+	lane.Detail += "; last manual run " + newest.Conclusion
+}
+
+// laneID is the stable key a lane is known by, in the registry and in
+// lane-notes.yaml. An opted-out reservation has no intent, so it keys on the
+// bare reservation name.
+func laneID(reservation, intent string) string {
+	if intent == "" {
+		return reservation
+	}
+	return reservation + "/" + intent
+}
+
+func newLane(res *uatbroker.Reservation, intent string) Lane {
+	svc, ok := Service[res.Cloud]
+	if !ok {
+		svc = strings.ToUpper(res.Cloud)
+	}
+	return Lane{
+		ID:          laneID(res.Name, intent),
+		Reservation: res.Name,
+		Cloud:       res.Cloud,
+		Service:     svc,
+		Accelerator: res.Accelerator,
+		Intent:      intent,
+	}
+}
+
+// fillStatus sets a lane's status from its observations.
+//
+// Status follows the LATEST completed run, not an aggregate: "did it work
+// last night" is the question a reader has, and a lane that has just been
+// fixed should read green immediately. The window's pass/total counts ride
+// alongside so a flapping lane is still visible as one.
+func fillStatus(lane *Lane, obs []observation, opts Options) error {
+	if len(obs) == 0 {
+		lane.Status = StatusNoRun
+		lane.Detail = fmt.Sprintf("no run in the last %s", days(opts.WindowDays))
+		return nil
+	}
+	// Newest first. CreatedAt is RFC3339 from the GitHub API, so lexical
+	// ordering is chronological.
+	sort.Slice(obs, func(i, j int) bool {
+		return obs[i].run.CreatedAt > obs[j].run.CreatedAt
+	})
+
+	var latest *Run
+	for i := range obs {
+		r := obs[i].run
+		if !conclusionIsResult[r.Conclusion] {
+			continue
+		}
+		lane.Completed++
+		if r.Conclusion == ConclusionSuccess {
+			lane.Passed++
+		}
+		if latest == nil {
+			latest = &obs[i].run
+		}
+	}
+
+	if latest == nil {
+		lane.Status = StatusInProgress
+		lane.Detail = "run in progress"
+		newest := obs[0].run
+		lane.LastRun = &RunRef{
+			ID: strconv.FormatInt(newest.DatabaseID, 10), URL: newest.URL,
+			CreatedAt: newest.CreatedAt, Conclusion: newest.Status,
+		}
+		return nil
+	}
+
+	lane.LastRun = &RunRef{
+		ID: strconv.FormatInt(latest.DatabaseID, 10), URL: latest.URL,
+		CreatedAt: latest.CreatedAt, Conclusion: latest.Conclusion,
+	}
+	if latest.Conclusion == ConclusionSuccess {
+		lane.Status = StatusPass
+		return nil
+	}
+	lane.Status = StatusFail
+	d, err := LoadDetail(opts.DetailDir, latest.DatabaseID)
+	if err != nil {
+		return err
+	}
+	detail, signal := Classify(d)
+	if detail == "" {
+		detail = latest.Conclusion
+	}
+	lane.Detail, lane.Signal = detail, signal
+	return nil
+}
+
+func days(n int) string {
+	if n == 1 {
+		return "day"
+	}
+	return strconv.Itoa(n) + " days"
+}

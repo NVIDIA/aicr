@@ -1,0 +1,308 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Daily nightly-UAT status dashboard (#4159).
+#
+# Detection was never the gap here either. Every nightly cell already reports
+# pass or fail in the Actions tab; what nothing reported was a lane that
+# stopped dispatching at all. #4137 is the shape: azure-h100 produced no CI
+# signal from 2026-11-22 and the silence had to be noticed by a person.
+#
+# So the registry, not the run list, is the spine: tools/uat-dashboard starts
+# from every lane infra/uat/reservations.yaml enrolls and marks the ones with
+# no run as `no-run`. A lane cannot fall off the page by failing to run.
+#
+# WHERE THE PAGE LIVES, and why it is not on main: the `main` ruleset requires
+# a pull request with one approving review, so a bot cannot commit there — a
+# daily status refresh would mean a daily PR for someone to approve, which is
+# worse than no dashboard. The page is published to the DASHBOARD_BRANCH
+# orphan-style branch instead, which keeps the diffable day-over-day history
+# that a pinned issue would not.
+#
+# The commit is made through the Contents API rather than `git push`. The
+# repo-wide `all` ruleset requires signed commits on EVERY branch with no
+# bypass actors, and commits GitHub creates through that API are signed with
+# its own key; a plain push from the runner would be unsigned and rejected.
+#
+# COUPLING: the `workflows:` trigger matches by workflow NAME, not filename.
+# Renaming "UAT Nightly Batch" silently reduces this to its cron fallback.
+
+name: UAT Status Dashboard
+
+on:
+  # Primary trigger: the night's cells are genuinely done. Preferred over a
+  # fixed clock offset, which would have to guess at the batch's time-box.
+  workflow_run:
+    workflows:
+      - "UAT Nightly Batch"
+    types:
+      - completed
+  schedule:
+    # 11:00 UTC — a backstop for the night the batch never starts (the case
+    # that produces no workflow_run event at all, and the one most worth
+    # reporting). The batch starts at 04:00 UTC and its drive job is capped at
+    # 350 minutes, so it has finished by ~09:50 UTC in the worst case.
+    - cron: "0 11 * * *"
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "Lookback window in days."
+        default: "3"
+        type: string
+      post_slack:
+        description: "Post the digest to Slack (off by default so manual runs can be validated silently)."
+        default: false
+        type: boolean
+      publish:
+        description: "Commit the page to the dashboard branch (off by default for the same reason)."
+        default: false
+        type: boolean
+
+# Never cancel: a half-published dashboard is worse than a stale one, and
+# nothing here is safe to interrupt mid-commit.
+concurrency:
+  group: uat-dashboard
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  # The branch the generated page is published to. It must satisfy the
+  # repo-wide branch-name ruleset, whose regex admits a `ci/` prefix.
+  DASHBOARD_BRANCH: ci/uat-status
+
+jobs:
+
+  dashboard:
+    name: Render the nightly UAT dashboard
+    # A fork has neither the UAT runs to report on nor the secrets to post
+    # with, so the whole job would be a red X a contributor cannot clear.
+    if: github.repository == 'NVIDIA/aicr'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      # Read the uat-run.yaml run list and each failing run's jobs.
+      actions: read
+      # Commit the rendered page to DASHBOARD_BRANCH (never to main).
+      contents: write
+    steps:
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Load versions
+        id: versions
+        uses: ./.github/actions/load-versions
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version: ${{ steps.versions.outputs.go }}
+          cache: false
+
+      - name: Collect the UAT run list
+        id: collect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DAYS: ${{ inputs.days || '3' }}
+        run: |
+          set -euo pipefail
+
+          if [[ ! "${DAYS}" =~ ^[0-9]+$ ]] || (( DAYS < 1 )); then
+            echo "::error::days must be a positive integer; got '${DAYS}'." >&2
+            exit 1
+          fi
+          echo "days=${DAYS}" >> "${GITHUB_OUTPUT}"
+
+          CUTOFF="$(date -u -d "${DAYS} days ago" +%Y-%m-%dT%H:%M:%S)"
+          echo "Listing uat-run.yaml runs created since ${CUTOFF}Z"
+
+          # --limit 500 is well above a 3-day batch (8 reservations x 2 intents
+          # x a handful of versions). If it is ever hit the oldest runs are
+          # dropped, which can only turn a lane no-run — the safe direction.
+          gh run list \
+            --workflow uat-run.yaml \
+            -R "${GITHUB_REPOSITORY}" \
+            --created ">=${CUTOFF}" \
+            --limit 500 \
+            --json databaseId,displayTitle,conclusion,status,createdAt,url \
+            > uat-runs.json
+
+          echo "Collected $(jq 'length' uat-runs.json) run(s)."
+
+      - name: Collect failing-run detail
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p details
+
+          # Only failing main cells need a job breakdown, and only the newest
+          # per lane is ever read. The cap bounds the API calls on a bad night
+          # without changing any lane's status: a run whose detail is missing
+          # still reports `fail`, just without the specifics.
+          mapfile -t ids < <(
+            jq -r '
+              [ .[]
+                | select(.conclusion == "failure")
+                | select(.displayTitle | test("^UAT \\S+ (training|inference) @ main"))
+              ]
+              | sort_by(.createdAt) | reverse | .[0:20] | .[].databaseId
+            ' uat-runs.json
+          )
+          echo "Fetching detail for ${#ids[@]} failing run(s)."
+
+          for id in "${ids[@]}"; do
+            # A run whose jobs cannot be read must not fail the dashboard:
+            # the lane is already known to have failed.
+            if ! gh run view "${id}" -R "${GITHUB_REPOSITORY}" --json jobs > "jobs-${id}.json"; then
+              echo "::warning::could not read jobs for run ${id}; its detail column will be generic"
+              continue
+            fi
+
+            # Annotations carry the readiness gate's failing-validator list,
+            # which is the single most useful thing the page can show. They
+            # hang off the check-run of each FAILED job.
+            echo '{}' > "anns-${id}.json"
+            while read -r job_id; do
+              [[ -n "${job_id}" ]] || continue
+              if ann=$(gh api "repos/${GITHUB_REPOSITORY}/check-runs/${job_id}/annotations" 2>/dev/null); then
+                jq --arg k "${job_id}" --argjson v "${ann}" '. + {($k): $v}' \
+                  "anns-${id}.json" > "anns-${id}.tmp" && mv "anns-${id}.tmp" "anns-${id}.json"
+              fi
+            done < <(jq -r '.jobs[] | select(.conclusion == "failure") | .databaseId' "jobs-${id}.json")
+
+            jq -s '{jobs: .[0].jobs, annotations: .[1]}' \
+              "jobs-${id}.json" "anns-${id}.json" > "details/${id}.json"
+            rm -f "jobs-${id}.json" "anns-${id}.json"
+          done
+
+      - name: Render the dashboard
+        id: render
+        env:
+          DAYS: ${{ steps.collect.outputs.days }}
+        run: |
+          set -euo pipefail
+          go build -o ./bin/uat-dashboard ./tools/uat-dashboard
+          mkdir -p out
+
+          ./bin/uat-dashboard \
+            --registry infra/uat/reservations.yaml \
+            --notes infra/uat/lane-notes.yaml \
+            --runs uat-runs.json \
+            --details-dir details \
+            --days "${DAYS}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --generated-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --commit "${GITHUB_SHA}" \
+            --run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            --page-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/blob/${DASHBOARD_BRANCH}/uat-status.md" \
+            --out-markdown out/uat-status.md \
+            --out-json out/uat-status.json \
+            --slack-out out/slack-payload.json \
+            | tee counts.txt
+
+          # shellcheck disable=SC2002
+          cat counts.txt | tr ' ' '\n' >> "${GITHUB_OUTPUT}"
+
+          {
+            echo "## Nightly UAT status"
+            echo
+            cat out/uat-status.md
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload the report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: uat-status
+          path: |
+            out/uat-status.md
+            out/uat-status.json
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Publish to the dashboard branch
+        # A manual run publishes nothing unless asked, so the workflow can be
+        # validated without writing to the branch.
+        if: github.event_name != 'workflow_dispatch' || inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          # Create the branch on first run, from the current commit.
+          if ! gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/${DASHBOARD_BRANCH}" >/dev/null 2>&1; then
+            echo "Creating ${DASHBOARD_BRANCH} at ${GITHUB_SHA}"
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+              -f "ref=refs/heads/${DASHBOARD_BRANCH}" \
+              -f "sha=${GITHUB_SHA}" >/dev/null
+          fi
+
+          # The Contents API, not `git push`: the repo-wide ruleset requires
+          # signed commits on every branch, and commits created through this
+          # API are signed by GitHub.
+          publish() {
+            local path="$1" src="$2" sha=""
+            sha="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${path}?ref=${DASHBOARD_BRANCH}" \
+                     --jq '.sha' 2>/dev/null || true)"
+
+            # An unchanged file must not produce an empty commit: the branch
+            # history is meant to show when lane health actually moved.
+            if [[ -n "${sha}" ]]; then
+              local current
+              current="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${path}?ref=${DASHBOARD_BRANCH}" \
+                           --jq '.content' | tr -d '\n' | base64 -d 2>/dev/null || true)"
+              if [[ "${current}" == "$(cat "${src}")" ]]; then
+                echo "${path} unchanged; skipping commit"
+                return 0
+              fi
+            fi
+
+            local args=(-X PUT "repos/${GITHUB_REPOSITORY}/contents/${path}"
+              -f "branch=${DASHBOARD_BRANCH}"
+              -f "message=chore(uat): refresh ${path} ($(date -u +%Y-%m-%d))"
+              -f "content=$(base64 -w0 < "${src}")")
+            [[ -n "${sha}" ]] && args+=(-f "sha=${sha}")
+            gh api "${args[@]}" --jq '.commit.sha' | sed "s|^|committed ${path} as |"
+          }
+
+          publish uat-status.md out/uat-status.md
+          publish uat-status.json out/uat-status.json
+
+      - name: Post to Slack
+        # Scheduled and batch-triggered runs always post; a manual run only
+        # when asked. A green day posts too — a digest that appears only on
+        # failure trains the channel to read silence as "all clear", which is
+        # indistinguishable from this workflow having broken.
+        if: always() && (github.event_name != 'workflow_dispatch' || inputs.post_slack)
+        env:
+          SLACK_SERVICE: ${{ secrets.SLACK_SERVICE }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${SLACK_SERVICE}" ]]; then
+            echo "SLACK_SERVICE not set; skipping notification"
+            exit 0
+          fi
+          if [[ ! -s out/slack-payload.json ]]; then
+            echo "::warning::no digest was rendered; skipping notification"
+            exit 0
+          fi
+          curl -sSf -X POST \
+            -H 'Content-type: application/json' \
+            --data @out/slack-payload.json \
+            "https://hooks.slack.com/services/${SLACK_SERVICE}"
+          echo "Digest posted."
