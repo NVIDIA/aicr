@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -648,5 +649,75 @@ func TestSnapshotExcludedFilesUsesEmbeddedReferences(t *testing.T) {
 	}
 	if got[artifactBindingsPath] {
 		t.Errorf("bindings excluded although an embedded file uses it as data")
+	}
+}
+
+func TestWalkCapturedFiles(t *testing.T) {
+	files := map[string][]byte{
+		"c.yaml":     []byte("c"),
+		"b/x.yaml":   []byte("x"),
+		"a/z/w.yaml": []byte("w"),
+		"a/y.yaml":   []byte("y"),
+	}
+	tests := []struct {
+		name    string
+		root    string
+		stopAt  string
+		stopErr error
+		want    []string
+		wantErr error
+	}{
+		{name: "lexical order", root: ".", want: []string{".", "a", "a/y.yaml", "a/z", "a/z/w.yaml", "b", "b/x.yaml", "c.yaml"}},
+		{name: "subtree root", root: "a", want: []string{"a", "a/y.yaml", "a/z", "a/z/w.yaml"}},
+		{name: "SkipDir on a directory", root: ".", stopAt: "a", stopErr: fs.SkipDir,
+			want: []string{".", "a", "b", "b/x.yaml", "c.yaml"}},
+		{name: "SkipDir on a file skips its remaining siblings", root: ".", stopAt: "a/y.yaml", stopErr: fs.SkipDir,
+			want: []string{".", "a", "a/y.yaml", "b", "b/x.yaml", "c.yaml"}},
+		{name: "SkipAll", root: ".", stopAt: "a/z", stopErr: fs.SkipAll, want: []string{".", "a", "a/y.yaml", "a/z"}},
+		{name: "missing root", root: "nope", want: []string{"nope"}, wantErr: fs.ErrNotExist},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var visited []string
+			err := walkCapturedFiles(t.Context(), files, tt.root, func(name string, _ fs.DirEntry, walkErr error) error {
+				visited = append(visited, name)
+				if walkErr != nil {
+					return walkErr
+				}
+				if name == tt.stopAt {
+					return tt.stopErr
+				}
+				return nil
+			})
+			if !stderrors.Is(err, tt.wantErr) || (tt.wantErr == nil && err != nil) {
+				t.Errorf("walkCapturedFiles() error = %v, want %v", err, tt.wantErr)
+			}
+			if !slices.Equal(visited, tt.want) {
+				t.Errorf("visited %v, want %v", visited, tt.want)
+			}
+		})
+	}
+}
+
+func TestEmbeddedLayerRetriesFailedCapture(t *testing.T) {
+	embeddedLayers.Clear()
+	t.Cleanup(func() { embeddedLayers.Clear() })
+	provider := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, _, err := provider.capturedLayer(canceled); err == nil {
+		t.Fatal("capturedLayer() with a canceled context succeeded, want an error")
+	}
+	files, _, err := provider.capturedLayer(t.Context())
+	if err != nil || len(files) == 0 {
+		t.Fatalf("capturedLayer() after a failed capture = %d files, %v; want the embedded catalog", len(files), err)
+	}
+	// A layered snapshot built afterwards still carries the embedded layer.
+	snapshot, _ := newIdentitySnapshot(t, map[string][]byte{registryFileName: []byte(identityTestRegistry)}, false)
+	if got := mustIdentity(t, snapshot); got.Mode != CatalogModeLayered {
+		t.Errorf("snapshot mode = %q, want %q", got.Mode, CatalogModeLayered)
+	}
+	if _, err := snapshot.ReadFile(t.Context(), "overlays/base.yaml"); err != nil {
+		t.Errorf("snapshot ReadFile(embedded overlays/base.yaml) error = %v, want the embedded file", err)
 	}
 }

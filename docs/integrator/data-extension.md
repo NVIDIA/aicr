@@ -632,6 +632,11 @@ metadata:
   `metadata.artifacts.baseCatalogDigest`, which stays in the digest, so any
   catalog edit makes its evidence stale. `aicr evidence digest` computes the same digest. For a
   recipe without `metadata.catalog` it equals the v3 digest.
+- **A saved recipe's value is checked for form only.** `aicr` rejects, as
+  `INVALID_REQUEST`, a saved recipe whose `metadata.catalog` has an unknown
+  mode, a digest that is not `sha256:` followed by 64 lowercase hex digits,
+  or a digest that differs from `metadata.artifacts.baseCatalogDigest`. It
+  does not compare the value with the catalog in use.
 - **Older aicr releases.** A release that predates this field rejects v4
   evidence as an unknown predicateType. It also decodes saved
   `aicr.run/v1beta2` recipes strictly, so it rejects any such recipe carrying
