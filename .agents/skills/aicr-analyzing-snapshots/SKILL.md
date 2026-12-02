@@ -105,6 +105,7 @@ Key fields from `GPU.smi`:
 | `a100` | a100 |
 | `l40s` | l40s |
 | `l40` | l40 |
+| `l4` (whole word, e.g. "NVIDIA L4"; check after `l40s`/`l40`) | l4 |
 | `rtx pro 6000` | rtx-pro-6000 |
 
 ### Step 4: Extract OS Info
@@ -337,7 +338,7 @@ aicr recipe \
 | Criteria | Extracted From | Valid Values |
 |----------|---------------|--------------|
 | service | K8s.node.provider / K8s.server.version | eks, gke, aks, oke, kind, lke |
-| accelerator | GPU.smi.gpu.model | h100, h200, gb200, b200, a100, l40s, l40, rtx-pro-6000 |
+| accelerator | GPU.smi.gpu.model | h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000, vr200 |
 | os | OS.release.ID | ubuntu, rhel, cos, amazonlinux, talos, ol, sles, rocky |
 | intent | User-specified | training, inference |
 | platform | User-specified | dynamo, kubeflow, kueue, nim, runai, slurm |

@@ -159,6 +159,7 @@ func TestArchitectureForAccelerator(t *testing.T) {
 		recipe.CriteriaAcceleratorB200:           bom.ArchAMD64,
 		recipe.CriteriaAcceleratorB300:           bom.ArchAMD64,
 		recipe.CriteriaAcceleratorA100:           bom.ArchAMD64,
+		recipe.CriteriaAcceleratorL4:             bom.ArchAMD64,
 		recipe.CriteriaAcceleratorL40:            bom.ArchAMD64,
 		recipe.CriteriaAcceleratorL40S:           bom.ArchAMD64,
 		recipe.CriteriaAcceleratorRTXPro6000:     bom.ArchAMD64,
