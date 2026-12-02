@@ -383,16 +383,22 @@ A canceled run sets no status and is not counted. The batch and the `uat-run.yam
 
 ### Where the page lives
 
-The page is published to the **`ci/uat-status`** branch, not to `main`:
+Three surfaces, each answering a different question:
 
-[`uat-status.md` on the `ci/uat-status` branch](https://github.com/NVIDIA/aicr/blob/ci/uat-status/uat-status.md)
+| Surface | Answers |
+|---|---|
+| [Pinned issue #4161](https://github.com/NVIDIA/aicr/issues/4161) | "How are the lanes right now?" — one click from the Issues tab |
+| [`ci/uat-status` branch](https://github.com/NVIDIA/aicr/tree/ci/uat-status) | "When did this lane start failing?" — day-over-day history, plus `uat-status.json` for tooling |
+| Slack digest | Push: it reaches people who are not looking |
 
-Two repository rules put it there, and both are worth knowing before changing this:
+The pinned issue's body is overwritten on every run, so a comment is the way to say something on it; anything written into the body is lost. It must stay **open** — closing it unpins it and the workflow fails loudly rather than leaving a pinned dashboard frozen on a stale day. An unchanged body is not rewritten, because every edit notifies subscribers and a daily ping that says nothing new is how people learn to mute a dashboard.
 
-- The `main` ruleset requires a pull request with one approving review, so a bot cannot commit there. A daily status refresh on `main` would mean a daily PR for someone to approve, which is worse than no dashboard. A branch keeps the diffable day-over-day history that a pinned issue would not.
+The page is **not** published to `main`. Two repository rules decide that, and both are worth knowing before changing this:
+
+- The `main` ruleset requires a pull request with one approving review and has **no bypass actors**, so nothing can commit there unattended. A daily status refresh on `main` would mean a daily PR for someone to approve, which is worse than no dashboard.
 - The repo-wide `all` ruleset requires **signed commits on every branch**, with no bypass actors. So the workflow commits through the Contents API, whose commits GitHub signs with its own key, rather than `git push` from the runner, which would be unsigned and rejected. The branch name carries a `ci/` prefix because that same ruleset enforces a branch-naming regex.
 
-`uat-status.json` is published beside it, carrying the same data under a stable schema for tooling that should not scrape a table.
+`uat-status.json` is published beside the page on the branch, carrying the same data under a stable schema for tooling that should not scrape a table.
 
 ### Annotating a lane
 
