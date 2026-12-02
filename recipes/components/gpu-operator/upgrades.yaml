@@ -100,11 +100,13 @@ transitions:
       - steps:
           - id: check-dcgm-operand-pins
             description: >-
-              Confirm the recipe you are applying pins the DCGM operands. In the
-              componentRefs entry named gpu-operator, overrides.dcgmExporter.version
-              should be 4.6.1-4.8.4-distroless and overrides.dcgm.version should be
-              4.6.1-1-ubuntu24.04. If either is absent or different, regenerate the
-              recipe from the current catalog.
+              Confirm the bundle you are applying pins the DCGM operands. Check the
+              rendered GPU Operator Helm values, not the recipe: dcgmExporter.version
+              should be 4.6.1-4.8.4-distroless and dcgm.version should be
+              4.6.1-1-ubuntu24.04. The pins live in AICR's component values, so a
+              generated recipe does not list them under componentRefs overrides. If
+              either is absent or different, regenerate the bundle from the current
+              catalog.
             reason: >-
               A recipe generated before #4135 carries the chart default exporter
               4.9.0, which crashloops wherever DCGM refuses the NVLink watch and
