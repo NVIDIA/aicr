@@ -867,7 +867,8 @@ func TestCheckSnapshotRequirements_SingleNodeExceptionIsReadWriteOnceOnly(t *tes
 // TestCheckSnapshotRequirements_ReadWriteOnceNeedsTheOperatorOnTheGPUNode: the
 // operator mounts the claim too, so a ReadWriteOnce claim works only if the
 // operator's node selector and required node affinity match the single GPU node
-// and no other node.
+// and no other node, and the operator tolerates the GPU node's NoSchedule and
+// NoExecute taints.
 func TestCheckSnapshotRequirements_ReadWriteOnceNeedsTheOperatorOnTheGPUNode(t *testing.T) {
 	t.Parallel()
 
@@ -882,15 +883,55 @@ func TestCheckSnapshotRequirements_ReadWriteOnceNeedsTheOperatorOnTheGPUNode(t *
 			RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{term}},
 		}}
 	}
+	// GKE taints GPU pools this way; the chart's operator tolerates nothing by
+	// default.
+	gpuTaint := corev1.Taint{Key: "nvidia.com/gpu", Value: "present", Effect: corev1.TaintEffectNoSchedule}
+	tolerateGPU := []corev1.Toleration{{Key: "nvidia.com/gpu", Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule}}
+	const pinTolerating = "pin it to the GPU node (operator.nodeSelector kubernetes.io/hostname=gpu-1, and operator.tolerations covering nvidia.com/gpu=present:NoSchedule) or use a ReadWriteMany claim"
+	byHostname := map[string]string{"kubernetes.io/hostname": "gpu-1"}
 	tests := []struct {
-		name     string
-		onlyNode bool // the GPU node is the cluster's only node
-		selector map[string]string
-		affinity *corev1.Affinity
-		want     string // "" means the check passes
+		name        string
+		onlyNode    bool // the GPU node is the cluster's only node
+		selector    map[string]string
+		affinity    *corev1.Affinity
+		taints      []corev1.Taint // on the GPU node
+		tolerations []corev1.Toleration
+		want        string // "" means the check passes
 	}{
 		{name: "only node, operator not pinned", onlyNode: true},
 		{name: "only node, operator pinned by hostname", onlyNode: true, selector: map[string]string{"kubernetes.io/hostname": "gpu-1"}},
+		{
+			name: "only node, tainted, operator does not tolerate it", onlyNode: true, taints: []corev1.Taint{gpuTaint},
+			want: "the snapshot operator does not tolerate nvidia.com/gpu=present:NoSchedule on the GPU node (gpu-1), the only node its node selector and required node affinity match; " + pinTolerating,
+		},
+		{name: "only node, tainted, operator tolerates it", onlyNode: true, taints: []corev1.Taint{gpuTaint}, tolerations: tolerateGPU},
+		{
+			name: "only node, tainted, a toleration for another key", onlyNode: true, taints: []corev1.Taint{gpuTaint},
+			tolerations: []corev1.Toleration{{Key: "dedicated", Operator: corev1.TolerationOpExists}},
+			want:        "does not tolerate nvidia.com/gpu=present:NoSchedule on the GPU node (gpu-1)",
+		},
+		{
+			name: "only node, an untolerated NoExecute taint", onlyNode: true,
+			taints: []corev1.Taint{{Key: "dedicated", Value: "gpu", Effect: corev1.TaintEffectNoExecute}},
+			want:   "does not tolerate dedicated=gpu:NoExecute on the GPU node (gpu-1)",
+		},
+		{
+			name: "only node, a PreferNoSchedule taint does not keep it off", onlyNode: true,
+			taints: []corev1.Taint{{Key: "nvidia.com/gpu", Value: "present", Effect: corev1.TaintEffectPreferNoSchedule}},
+		},
+		{name: "four nodes, hostname pin on a tainted GPU node it tolerates", selector: byHostname, taints: []corev1.Taint{gpuTaint}, tolerations: tolerateGPU},
+		{
+			name: "four nodes, hostname pin on a tainted GPU node", selector: byHostname, taints: []corev1.Taint{gpuTaint},
+			want: "the snapshot operator does not tolerate nvidia.com/gpu=present:NoSchedule on the GPU node (gpu-1), the only node its node selector and required node affinity match; " + pinTolerating,
+		},
+		{
+			name: "four nodes, operator not pinned, GPU node tainted", taints: []corev1.Taint{gpuTaint},
+			want: "the snapshot operator does not tolerate nvidia.com/gpu=present:NoSchedule on the GPU node (gpu-1), so it can run only on cpu-1, cpu-2, cpu-3; " + pinTolerating,
+		},
+		{
+			name: "four nodes, hostname pin on a CPU node, GPU node tainted", selector: map[string]string{"kubernetes.io/hostname": "cpu-1"}, taints: []corev1.Taint{gpuTaint},
+			want: "the snapshot operator can run only on cpu-1, not the GPU node (gpu-1); " + pinTolerating,
+		},
 		{name: "four nodes, operator not pinned", want: "the snapshot operator can be scheduled on 4 nodes, not only the GPU node (gpu-1); pin it to the GPU node"},
 		{name: "four nodes, hostname pin on the GPU node", selector: map[string]string{"kubernetes.io/hostname": "gpu-1"}},
 		{name: "four nodes, nodeSelector on the GPU label", selector: map[string]string{"nvidia.com/gpu.present": "true"}},
@@ -925,11 +966,13 @@ func TestCheckSnapshotRequirements_ReadWriteOnceNeedsTheOperatorOnTheGPUNode(t *
 			c := readySnapshotCluster()
 			c.claim = snapshotClaim(corev1.ClaimBound, corev1.ReadWriteOnce)
 			c.nodes = []corev1.Node{snapshotGPUNode("gpu-1", "6.12.115-140.210.amzn2023.x86_64", "containerd://2.3.7", map[string]string{"pool": "shared"})}
+			c.nodes[0].Spec.Taints = tt.taints
 			if !tt.onlyNode {
 				c.extraNodes = cpuNodes
 			}
 			c.snapshotOperator = snapshotOperator("snapshot-operator", "snapshot-pvc", tt.selector)
 			c.snapshotOperator.Spec.Template.Spec.Affinity = tt.affinity
+			c.snapshotOperator.Spec.Template.Spec.Tolerations = tt.tolerations
 			err := checkSnapshotRequirements(snapshotContext(true, c.objects()))
 			switch {
 			case tt.want == "" && err != nil:
@@ -1195,6 +1238,11 @@ func TestCheckSnapshotRequirements_NamespaceWithoutAPodSecurityLabelIsAskedToAdm
 			pod, ok := create.GetObject().(*corev1.Pod)
 			if !ok || create.GetNamespace() != "snapshot" {
 				t.Fatalf("probe is %T in namespace %q, want a pod in the snapshot namespace", create.GetObject(), create.GetNamespace())
+			}
+			// The fake client answers before name validation; a real API server
+			// rejects a pod with neither name nor generateName, dry run or not.
+			if pod.GenerateName != snapshotProbePodPrefix || pod.Name != "" {
+				t.Errorf("probe pod name/generateName = %q/%q, want \"\"/%q", pod.Name, pod.GenerateName, snapshotProbePodPrefix)
 			}
 			if !hasOnePrivilegedContainer(pod) {
 				t.Errorf("probe pod = %+v, want one privileged container, the shape of Snapshot's node agent", pod.Spec)
@@ -1476,17 +1524,26 @@ func TestSnapshotFailureCode(t *testing.T) {
 
 // TestCheckSnapshotRequirements_ReadWriteOnceComparesTheHostnameLabel: the
 // operator's nodeSelector names a kubernetes.io/hostname value, which need not
-// equal the node name.
+// equal the node name, so the pinning advice names the label's value, or the
+// node name when the node has no hostname label.
 func TestCheckSnapshotRequirements_ReadWriteOnceComparesTheHostnameLabel(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name     string
 		selector string
+		noLabel  bool // the GPU node has no kubernetes.io/hostname label
 		want     string
 	}{
 		{name: "selector matches the hostname label", selector: "gpu-1"},
-		{name: "selector names the node, not its label", selector: "gpu-1.example", want: "node selector and required node affinity match no node"},
+		{
+			name: "selector names the node, not its label", selector: "gpu-1.example",
+			want: "node selector and required node affinity match no node; pin it to the GPU node (operator.nodeSelector kubernetes.io/hostname=gpu-1) or use a ReadWriteMany claim",
+		},
+		{
+			name: "no hostname label, the advice names the node", selector: "gpu-1", noLabel: true,
+			want: "node selector and required node affinity match no node; pin it to the GPU node (operator.nodeSelector kubernetes.io/hostname=gpu-1.example) or use a ReadWriteMany claim",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1496,6 +1553,9 @@ func TestCheckSnapshotRequirements_ReadWriteOnceComparesTheHostnameLabel(t *test
 			c.claim = snapshotClaim(corev1.ClaimBound, corev1.ReadWriteOnce)
 			c.nodes = []corev1.Node{snapshotGPUNode("gpu-1.example", "6.12.115-140.210.amzn2023.x86_64", "containerd://2.3.7",
 				map[string]string{"kubernetes.io/hostname": "gpu-1"})}
+			if tt.noLabel {
+				delete(c.nodes[0].Labels, "kubernetes.io/hostname")
+			}
 			c.extraNodes = []corev1.Node{snapshotCPUNode("cpu-1", nil)}
 			c.snapshotOperator = snapshotOperator("snapshot-operator", "snapshot-pvc", map[string]string{"kubernetes.io/hostname": tt.selector})
 

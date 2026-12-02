@@ -368,9 +368,11 @@ func snapshotOperatorClaim(deploy *appsv1.Deployment) string {
 // snapshotSharedNodeProblem decides whether a ReadWriteOnce claim can serve both
 // the agent on each GPU node and the operator Deployment. It can only with one
 // GPU node that is the only node the operator's node selector and required node
-// affinity match; taints are not considered. It returns "" when the exception
-// holds, otherwise the reason it does not or why it was not evaluated; code is
-// set when the reason is a failed read.
+// affinity match, and whose NoSchedule and NoExecute taints the operator
+// tolerates. Taints on other nodes are not considered, so a node the operator
+// could match but not tolerate still fails the exception. It returns "" when
+// the exception holds, otherwise the reason it does not or why it was not
+// evaluated; code is set when the reason is a failed read.
 func snapshotSharedNodeProblem(ctx *validators.Context, deploy *appsv1.Deployment, gpuNodes []corev1.Node, nodesKnown bool) (problem string, code errors.ErrorCode) {
 	if !nodesKnown {
 		return "the GPU nodes could not be listed, so whether the agent and the operator share a node is unknown", ""
@@ -408,12 +410,26 @@ func snapshotSharedNodeProblem(ctx *validators.Context, deploy *appsv1.Deploymen
 			others = append(others, all.Items[i].Name)
 		}
 	}
-	advice := fmt.Sprintf("pin it to the GPU node (operator.nodeSelector %s=%s) or use a ReadWriteMany claim", snapshotHostnameLabel, gpuHost)
+	// GPU pools are often tainted (GKE: nvidia.com/gpu=present:NoSchedule), and
+	// the chart's operator tolerates nothing by default.
+	var taints []string
+	for _, t := range untoleratedTaints(&gpuNodes[0], deploy.Spec.Template.Spec.Tolerations) {
+		taints = append(taints, t.ToString())
+	}
+	pin := fmt.Sprintf("operator.nodeSelector %s=%s", snapshotHostnameLabel, gpuHost)
+	if len(taints) > 0 {
+		pin += ", and operator.tolerations covering " + strings.Join(taints, ", ")
+	}
+	advice := "pin it to the GPU node (" + pin + ") or use a ReadWriteMany claim"
 	switch {
 	case !gpuMatches && len(others) == 0:
 		return "the snapshot operator's node selector and required node affinity match no node; " + advice, ""
 	case !gpuMatches:
 		return fmt.Sprintf("the snapshot operator can run only on %s, not the GPU node (%s); %s", strings.Join(others, ", "), gpu, advice), ""
+	case len(taints) > 0 && len(others) == 0:
+		return fmt.Sprintf("the snapshot operator does not tolerate %s on the GPU node (%s), the only node its node selector and required node affinity match; %s", strings.Join(taints, ", "), gpu, advice), ""
+	case len(taints) > 0:
+		return fmt.Sprintf("the snapshot operator does not tolerate %s on the GPU node (%s), so it can run only on %s; %s", strings.Join(taints, ", "), gpu, strings.Join(others, ", "), advice), ""
 	case len(others) > 0:
 		return fmt.Sprintf("the snapshot operator can be scheduled on %d nodes, not only the GPU node (%s); %s", len(others)+1, gpu, advice), ""
 	}
