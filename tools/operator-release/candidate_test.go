@@ -550,18 +550,21 @@ func TestPushRetriesDenied(t *testing.T) {
 // does, by digest or by tag, does not fail the push: tagging pushes the
 // candidate's manifest instead of reading it back, and the tag is resolved
 // again while it answers 404. A tag that never becomes readable fails after
-// unreadableAttempts resolves.
+// four resolves; any other error fails after one.
 func TestPushSurvivesManifestNotYetReadable(t *testing.T) {
 	saved := unreadableBackoff
 	unreadableBackoff = time.Millisecond
 	t.Cleanup(func() { unreadableBackoff = saved })
 	tests := []struct {
-		name    string
-		lag     int64 // reads of a manifest path answered 404 after a PUT to it
-		wantErr bool
+		name         string
+		lag          int64 // reads of a manifest path refused after a PUT to it
+		status       int   // the status those reads are answered with
+		wantErr      bool
+		wantTagReads int // refused reads of the pushed tag
 	}{
-		{"each manifest is unreadable once", 1, false},
-		{"a pushed manifest is never readable", math.MaxInt64, true},
+		{"each manifest is unreadable once", 1, http.StatusNotFound, false, 1},
+		{"a pushed manifest is never readable", math.MaxInt64, http.StatusNotFound, true, 4},
+		{"a pushed tag answers another error", math.MaxInt64, http.StatusBadRequest, true, 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -581,7 +584,7 @@ func TestPushSurvivesManifestNotYetReadable(t *testing.T) {
 					mu.Unlock()
 					if unreadable {
 						w.Header().Set("Content-Type", "application/json")
-						w.WriteHeader(http.StatusNotFound)
+						w.WriteHeader(tt.status)
 						_, _ = io.WriteString(w, `{"errors":[{"code":"MANIFEST_UNKNOWN","message":"manifest unknown"}]}`)
 						return
 					}
@@ -603,21 +606,18 @@ func TestPushSurvivesManifestNotYetReadable(t *testing.T) {
 			mu.Lock()
 			tagReads := lagged[tagPath]
 			mu.Unlock()
+			if tagReads != tt.wantTagReads {
+				t.Fatalf("the registry refused the pushed tag %d times, want %d", tagReads, tt.wantTagReads)
+			}
 			if tt.wantErr {
 				if err == nil {
 					t.Fatal("push succeeded although the pushed tag never became readable")
 				}
 				errorstest.WantReportedCode(t, err, errors.ErrCodeUnavailable)
-				if tagReads != unreadableAttempts {
-					t.Fatalf("push resolved the unreadable tag %d times, want %d", tagReads, unreadableAttempts)
-				}
 				return
 			}
 			if err != nil {
 				t.Fatalf("push = %v after the registry answered 404 for manifests it had accepted", err)
-			}
-			if tagReads != 1 {
-				t.Fatalf("the registry answered 404 for the pushed tag %d times, want 1", tagReads)
 			}
 			images, err := remote.NewRepository(repository)
 			if err != nil {
