@@ -863,7 +863,7 @@ converts. Unprofiled families (EKS among them) are unaffected.
   (`pkg/evidence/attestation/builder.go`), `recipe.yaml` holds paths, and
   the predicate does not reference the deployment bundle's checksums. A
   same-path override therefore deploys content the signed fabric claim
-  does not see, which is why a fabric change must be a new path. v1 through v3
+  does not see, which is why a fabric change must be a new path. v1 through v4
   statements carry no fabric claim and verify under their original rules,
   as v1 and v2 statements do today, so every committed pointer stays
   verifiable. The evidence path and the existing pointers do not change.
