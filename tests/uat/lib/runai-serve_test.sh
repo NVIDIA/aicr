@@ -14,8 +14,10 @@
 # limitations under the License.
 
 # Unit tests for the Run:ai inference CUJ (runai-serve.sh): the three readers
-# that decide pass or fail from cluster state, the manifests the phase applies,
-# and the preconditions phase_runai_serve fails closed on.
+# that decide pass or fail from cluster state, the manifests the phase
+# creates, the preconditions phase_runai_serve fails closed on, and the phase
+# end to end against a stubbed kubectl: each decision of the run, and which
+# objects it creates and deletes.
 #
 # Hermetic: kubectl is a stub. A missing yq or jq is a FAILURE, not a skip,
 # because the readers under test are yq and jq programs.
@@ -236,12 +238,18 @@ done
 
 # --- phase_runai_serve preconditions ---------------------------------------
 # Driven in a subshell because the phase exits. kubectl is a function stub, so
-# reaching the cluster would be a test bug: it records every call.
+# reaching the cluster would be a test bug: it records every call. timeout is
+# stubbed too: the real one runs a program, and cannot run a shell function.
+# The stub records the bound it was given and runs the call.
+
+timeout() { echo "$1" >> "${WORK}/timeout.calls"; shift; "$@"; }
 
 # run_phase <namespace value, or "" for unset> <kubectl stub body>
 run_phase() {
     (
+        cd "${WORK}" || exit 2
         : > "${WORK}/kubectl.calls"
+        : > "${WORK}/timeout.calls"
         eval "kubectl() { echo \"\$*\" >> \"${WORK}/kubectl.calls\"; $2; }"
         if [[ -n "$1" ]]; then
             export AICR_RUNAI_PROJECT_NAMESPACE="$1"
@@ -270,6 +278,144 @@ check "the failure says why the namespace does not qualify" \
 check "nothing is created in a namespace that is not a Project" \
     "0" "$(grep -c -E '^(apply|delete|create)' "${WORK}/kubectl.calls")"
 
+# --- phase_runai_serve end to end -------------------------------------------
+# The whole phase against a kubectl that answers from fixtures. Each FAKE_*
+# variable is one thing the cluster says; a case changes one and reads the
+# phase's exit status and the creates and deletes it issued.
+
+{ pod ksvc-1 runai-scheduler node-a pg-ksvc; } | pods "${WORK}/ksvc-pods.json"
+podgroup "${WORK}/podgroup-pg-1.json" team-a 3 LeaderWorkerSet
+podgroup "${WORK}/podgroup-pg-ksvc.json" team-a 1 Revision
+
+# fake_kubectl <kubectl arguments...>
+fake_kubectl() {
+    local args="$*" kind
+    echo "${args}" >> "${WORK}/kubectl.calls"
+    case "$1" in
+    create)
+        kind="$(yq -r '.kind' -)"
+        if [[ " ${FAKE_EXISTING:-} " == *" ${kind} "* ]]; then
+            echo "Error from server (AlreadyExists): ${kind} already exists" >&2
+            return 1
+        fi
+        echo "created ${kind}" >> "${WORK}/kubectl.calls"
+        ;;
+    delete)
+        return "${FAKE_DELETE_RC:-0}"
+        ;;
+    logs)
+        printf '%b' "${FAKE_LOG-ok\n}"
+        ;;
+    get)
+        case "${args}" in
+        "get namespace "*) echo "team-a" ;;
+        "get configmap runai-public "*) cat "${FAKE_REPORT:-${WORK}/all.yaml}" ;;
+        *"jsonpath={.status.conditions"*) echo "True" ;;
+        *"jsonpath={.status.url}"*) echo "${FAKE_URL-http://aicr-uat-ksvc.runai-team-a.svc.cluster.local}" ;;
+        *"jsonpath={.status.phase}"*) echo "${FAKE_PHASE-Succeeded}" ;;
+        "get deployments "*) echo "${FAKE_REPLICAS-0}" ;;
+        "get podgroups.scheduling.run.ai "*" -o json") cat "${WORK}/podgroup-$3.json" ;;
+        "get pods "*"leaderworkerset.sigs.k8s.io/name="*) cat "${WORK}/gang.json" ;;
+        "get pods "*"serving.knative.dev/service="*" -o json") cat "${WORK}/ksvc-pods.json" ;;
+        "get pods "*"aicr.run/uat-phase=runai-serve -o json") cat "${WORK}/none.json" ;;
+        esac
+        ;;
+    esac
+}
+
+# run_serve [VAR=value ...]: the phase with the fixtures above, each timeout
+# cut to a second so a check that never passes costs one poll.
+run_serve() {
+    (
+        cd "${WORK}" || exit 2
+        : > "${WORK}/kubectl.calls"
+        : > "${WORK}/timeout.calls"
+        for assignment in "$@"; do
+            export "${assignment?}"
+        done
+        kubectl() { fake_kubectl "$@"; }
+        RUNAI_SERVE_DEPENDENCY_TIMEOUT_SECONDS=1
+        RUNAI_SERVE_READY_TIMEOUT_SECONDS=1
+        RUNAI_SERVE_REQUEST_TIMEOUT_SECONDS=1
+        RUNAI_SERVE_SCALE_TO_ZERO_TIMEOUT_SECONDS=1
+        RUNAI_SERVE_POLL_SECONDS=1
+        export AICR_RUNAI_PROJECT_NAMESPACE=runai-team-a
+        phase_runai_serve
+    ) > "${WORK}/serve.out" 2>&1
+}
+creates() { grep -c '^created ' "${WORK}/kubectl.calls"; }
+deletes() { grep -c '^delete ' "${WORK}/kubectl.calls"; }
+deleted() { grep '^delete ' "${WORK}/kubectl.calls" | awk '{print $2}' | tr '\n' ' '; }
+
+run_serve; rc=$?
+check "the phase passes when every check holds" "0" "${rc}"
+check "a passing phase creates its three objects" "3" "$(creates)"
+check "a passing phase deletes its three objects, the client first" \
+    "pod services.serving.knative.dev leaderworkersets.leaderworkerset.x-k8s.io " "$(deleted)"
+check "no object is applied: apply would adopt one that already exists" \
+    "0" "$(grep -c '^apply' "${WORK}/kubectl.calls")"
+
+# The cleanup's exit status is the phase's, even when every check passed.
+run_serve FAKE_DELETE_RC=1; rc=$?
+check "a delete that fails makes a passing phase fail" "1" "${rc}"
+
+# Ownership. The Project namespace is not the phase's own, and the three names
+# can be overridden, so a run must never delete an object it did not create.
+run_serve FAKE_REPORT="${WORK}/no-lws.yaml"; rc=$?
+check "an unavailable dependency fails the phase" "1" "${rc}"
+check "a phase that failed before creating anything creates nothing" "0" "$(creates)"
+check "a phase that failed before creating anything deletes nothing" "0" "$(deletes)"
+
+run_serve FAKE_EXISTING=LeaderWorkerSet; rc=$?
+check "a LeaderWorkerSet that already exists under the name fails the phase" "1" "${rc}"
+check "the LeaderWorkerSet that already existed is not deleted" "0" "$(deletes)"
+
+run_serve FAKE_EXISTING=Service; rc=$?
+check "a Knative Service that already exists under the name fails the phase" "1" "${rc}"
+check "only the LeaderWorkerSet the run created is deleted, not the Service that already existed" \
+    "leaderworkersets.leaderworkerset.x-k8s.io " "$(deleted)"
+
+# A client pod left Succeeded by an interrupted run would answer the request
+# check with its old log. It must fail the run instead, and stay.
+run_serve FAKE_EXISTING=Pod; rc=$?
+check "a client pod that already exists under the name fails the phase" "1" "${rc}"
+check "the client pod that already existed is not read as this run's result" \
+    "0" "$(grep -c '^logs ' "${WORK}/kubectl.calls")"
+check "the client pod that already existed is not deleted" \
+    "services.serving.knative.dev leaderworkersets.leaderworkerset.x-k8s.io " "$(deleted)"
+
+# The decisions of the run, one at a time.
+run_serve FAKE_URL=http://aicr-uat-ksvc.runai-team-a.example.com; rc=$?
+check "a Knative Service URL that is not cluster-local fails the phase" "1" "${rc}"
+check "no request is sent to a URL that is not cluster-local" \
+    "0" "$(grep -c '^created Pod' "${WORK}/kubectl.calls")"
+
+run_serve FAKE_LOG='wget: server returned error\n'; rc=$?
+check "a client pod that Succeeded without the ok body fails the phase" "1" "${rc}"
+
+run_serve FAKE_PHASE=Failed; rc=$?
+check "a client pod that Failed fails the phase although its log ends in ok" "1" "${rc}"
+
+run_serve FAKE_REPLICAS=1; rc=$?
+check "a revision that never scales to zero fails the phase" "1" "${rc}"
+check "a phase that failed at its last check still deletes its three objects" "3" "$(deletes)"
+
+# Every kubectl call runs under a bound, and inside a polling loop the bound is
+# what is left of the loop's budget: a stalled call cannot outlive it.
+run_serve
+check "every kubectl call of the phase runs under timeout" \
+    "$(grep -c -v '^created ' "${WORK}/kubectl.calls")" "$(wc -l < "${WORK}/timeout.calls" | tr -d ' ')"
+(
+    : > "${WORK}/timeout.calls"
+    kubectl() { echo "False"; }
+    RUNAI_SERVE_POLL_SECONDS=1
+    runai_serve_wait_condition pods x ns Ready 2 >/dev/null
+    echo "$?" > "${WORK}/wait.rc"
+)
+check "a condition that never turns True times the wait out" "1" "$(cat "${WORK}/wait.rc")"
+check "no read in the wait loop is given more than the loop's budget" \
+    "0" "$(awk '$1 > 2 || $1 < 1' "${WORK}/timeout.calls" | wc -l | tr -d ' ')"
+
 # --- runai_serve_cleanup ----------------------------------------------------
 # kubectl is stubbed again: deletes succeed, and the pod list is a fixture.
 
@@ -278,6 +424,7 @@ cleanup_rc() {
     (
         kubectl() { if [[ "$1" == "get" ]]; then cat "${CLEANUP_PODS}"; fi; }
         CLEANUP_PODS="$1"
+        RUNAI_SERVE_CREATED=" lws ksvc client"
         runai_serve_cleanup runai-team-a >/dev/null 2>&1
         echo "$?"
     )

@@ -51,11 +51,69 @@ RUNAI_SERVE_REQUEST_TIMEOUT_SECONDS="${RUNAI_SERVE_REQUEST_TIMEOUT_SECONDS:-180}
 # its last request (60s stable window, 30s grace).
 RUNAI_SERVE_SCALE_TO_ZERO_TIMEOUT_SECONDS="${RUNAI_SERVE_SCALE_TO_ZERO_TIMEOUT_SECONDS:-300}"
 RUNAI_SERVE_POLL_SECONDS="${RUNAI_SERVE_POLL_SECONDS:-10}"
+# Bound on one kubectl call outside a polling loop. Inside a loop the bound is
+# what is left of the loop's own budget.
+RUNAI_SERVE_KUBECTL_TIMEOUT_SECONDS="${RUNAI_SERVE_KUBECTL_TIMEOUT_SECONDS:-60}"
+# How long a delete may wait for the object and the pods it owns to go.
+RUNAI_SERVE_DELETE_TIMEOUT_SECONDS="${RUNAI_SERVE_DELETE_TIMEOUT_SECONDS:-180}"
 
 # Every object the phase creates carries this label, so the debug dump and the
 # cleanup select them and nothing else in the Project namespace.
 RUNAI_SERVE_LABEL_KEY="aicr.run/uat-phase"
 RUNAI_SERVE_LABEL_VALUE="runai-serve"
+
+# What this run created, one entry per object: "lws", "ksvc", "client". An
+# object is recorded only after its create succeeded, and the cleanup deletes
+# only what is recorded. The Project namespace is not the phase's own, so an
+# object that was already there under one of the three names is someone
+# else's and must survive the run.
+RUNAI_SERVE_CREATED=""
+
+# runai_serve_kubectl <seconds> <kubectl arguments...>
+#
+# Runs kubectl under a wall-clock bound, so a call that stalls (an API server
+# that stops answering, a credential plugin that hangs) cannot outlive the
+# budget of the step it belongs to and hold up the cleanup. Clamped to one
+# second: `timeout 0` means no timeout.
+runai_serve_kubectl() {
+    local seconds="$1"
+    shift
+    (( seconds < 1 )) && seconds=1
+    timeout "${seconds}" kubectl "$@"
+}
+
+# runai_serve_nap <deadline>
+#
+# Sleeps one poll interval, or what is left until the deadline if that is less.
+runai_serve_nap() {
+    local nap=$(( $1 - SECONDS ))
+    (( nap > RUNAI_SERVE_POLL_SECONDS )) && nap="${RUNAI_SERVE_POLL_SECONDS}"
+    (( nap > 0 )) && sleep "${nap}"
+    return 0
+}
+
+# runai_serve_create <what> <kind for messages>
+#
+# Creates the manifest on stdin and records it for the cleanup. Call it with a
+# redirect, never at the end of a pipe: a pipe would run it in a subshell and
+# lose the record. `create`, not
+# `apply`: an object that already exists under the name is a failure, never
+# something to adopt. That keeps a workload the run does not own untouched,
+# and it keeps a client pod left Succeeded by an interrupted run from passing
+# the request check for this one.
+runai_serve_create() {
+    local what="$1" kind="$2"
+    if ! runai_serve_kubectl "${RUNAI_SERVE_KUBECTL_TIMEOUT_SECONDS}" create -f -; then
+        echo "::error::could not create the ${kind}; if one with that name already exists in the namespace, this run does not own it and will not delete it" >&2
+        return 1
+    fi
+    RUNAI_SERVE_CREATED="${RUNAI_SERVE_CREATED} ${what}"
+}
+
+# runai_serve_created <what>
+runai_serve_created() {
+    [[ " ${RUNAI_SERVE_CREATED} " == *" $1 "* ]]
+}
 
 # runai_serve_dependency_gaps <report-file>
 #
@@ -271,7 +329,8 @@ EOF
 # runai_serve_debug <namespace>
 #
 # Dumps the phase's objects and Run:ai's dependency report into serve-logs/
-# and the step log. Best-effort; never fails the run. The Project namespace
+# and the step log. Best-effort; never fails the run, and every call is
+# bounded so a stalled one cannot keep the cleanup from running. The Project namespace
 # may hold other workloads, so the dump selects the phase's own objects; only
 # PodGroups and events, which carry no workload spec, are listed whole.
 runai_serve_debug() {
@@ -279,42 +338,57 @@ runai_serve_debug() {
     mkdir -p serve-logs
     {
         echo "--- Run:ai dependency report (optional) ---"
-        kubectl get configmap runai-public -n "${RUNAI_SERVE_OPERATOR_NAMESPACE}" \
+        runai_serve_kubectl "${RUNAI_SERVE_KUBECTL_TIMEOUT_SECONDS}" get configmap runai-public -n "${RUNAI_SERVE_OPERATOR_NAMESPACE}" \
             -o jsonpath='{.data.runai-public}' 2>&1 | yq '.dependencies.optional' 2>&1 || true
         echo "--- leaderworkersets ---"
-        kubectl get leaderworkersets.leaderworkerset.x-k8s.io -n "${namespace}" -l "${selector}" -o yaml 2>&1 || true
+        runai_serve_kubectl "${RUNAI_SERVE_KUBECTL_TIMEOUT_SECONDS}" get leaderworkersets.leaderworkerset.x-k8s.io -n "${namespace}" -l "${selector}" -o yaml 2>&1 || true
         echo "--- knative service and revisions ---"
-        kubectl get services.serving.knative.dev,revisions.serving.knative.dev -n "${namespace}" \
+        runai_serve_kubectl "${RUNAI_SERVE_KUBECTL_TIMEOUT_SECONDS}" get services.serving.knative.dev,revisions.serving.knative.dev -n "${namespace}" \
             -l "serving.knative.dev/service=${RUNAI_SERVE_KSVC_NAME}" -o yaml 2>&1 || true
-        kubectl get services.serving.knative.dev "${RUNAI_SERVE_KSVC_NAME}" -n "${namespace}" -o yaml 2>&1 || true
+        runai_serve_kubectl "${RUNAI_SERVE_KUBECTL_TIMEOUT_SECONDS}" get services.serving.knative.dev "${RUNAI_SERVE_KSVC_NAME}" -n "${namespace}" -o yaml 2>&1 || true
         echo "--- pods ---"
-        kubectl get pods -n "${namespace}" -l "${selector}" -o wide 2>&1 || true
+        runai_serve_kubectl "${RUNAI_SERVE_KUBECTL_TIMEOUT_SECONDS}" get pods -n "${namespace}" -l "${selector}" -o wide 2>&1 || true
         echo "--- describe pods ---"
-        kubectl describe pods -n "${namespace}" -l "${selector}" 2>&1 || true
+        runai_serve_kubectl "${RUNAI_SERVE_KUBECTL_TIMEOUT_SECONDS}" describe pods -n "${namespace}" -l "${selector}" 2>&1 || true
         echo "--- podgroups ---"
-        kubectl get podgroups.scheduling.run.ai -n "${namespace}" -o yaml 2>&1 || true
+        runai_serve_kubectl "${RUNAI_SERVE_KUBECTL_TIMEOUT_SECONDS}" get podgroups.scheduling.run.ai -n "${namespace}" -o yaml 2>&1 || true
         echo "--- events ---"
-        kubectl get events -n "${namespace}" --sort-by=.lastTimestamp 2>&1 || true
+        runai_serve_kubectl "${RUNAI_SERVE_KUBECTL_TIMEOUT_SECONDS}" get events -n "${namespace}" --sort-by=.lastTimestamp 2>&1 || true
     } | tee serve-logs/runai-serve.log
 }
 
 # runai_serve_cleanup <namespace>
 #
-# Deletes what the phase created. The namespace belongs to the Run:ai Project
-# and is left alone, so no namespace delete sweeps up afterwards. The deletes
-# cascade in the foreground: each returns once the pods it owns are gone, not
-# when the garbage collector gets to them. Returns non-zero if an object could
-# not be deleted, or if a pod of the phase remains that is not already being
-# deleted, so a run cannot leave pods holding the Project's quota unnoticed.
+# Deletes what this run created (RUNAI_SERVE_CREATED) and nothing else: an
+# object the run did not create is not deleted, whatever its name. The
+# namespace belongs to the Run:ai Project and is left alone, so no namespace
+# delete sweeps up afterwards. The deletes cascade in the foreground: each
+# returns once the pods it owns are gone, not when the garbage collector gets
+# to them. Returns non-zero if an object could not be deleted, or if a pod
+# carrying the phase label remains that is not already being deleted, so a run
+# cannot leave pods holding the Project's quota unnoticed. That last check
+# only reads; pods an earlier, interrupted run left behind are reported, not
+# removed.
 runai_serve_cleanup() {
     local namespace="$1" rc=0 leftover
-    kubectl delete pod "${RUNAI_SERVE_CLIENT_NAME}" -n "${namespace}" \
-        --ignore-not-found --cascade=foreground --wait=true --timeout=180s || rc=1
-    kubectl delete services.serving.knative.dev "${RUNAI_SERVE_KSVC_NAME}" -n "${namespace}" \
-        --ignore-not-found --cascade=foreground --wait=true --timeout=180s || rc=1
-    kubectl delete leaderworkersets.leaderworkerset.x-k8s.io "${RUNAI_SERVE_LWS_NAME}" -n "${namespace}" \
-        --ignore-not-found --cascade=foreground --wait=true --timeout=180s || rc=1
-    if leftover="$(kubectl get pods -n "${namespace}" -l "${RUNAI_SERVE_LABEL_KEY}=${RUNAI_SERVE_LABEL_VALUE}" -o json \
+    local bound=$(( RUNAI_SERVE_DELETE_TIMEOUT_SECONDS + 30 ))
+    if runai_serve_created client; then
+        runai_serve_kubectl "${bound}" delete pod "${RUNAI_SERVE_CLIENT_NAME}" -n "${namespace}" \
+            --ignore-not-found --cascade=foreground --wait=true \
+            --timeout="${RUNAI_SERVE_DELETE_TIMEOUT_SECONDS}s" || rc=1
+    fi
+    if runai_serve_created ksvc; then
+        runai_serve_kubectl "${bound}" delete services.serving.knative.dev "${RUNAI_SERVE_KSVC_NAME}" -n "${namespace}" \
+            --ignore-not-found --cascade=foreground --wait=true \
+            --timeout="${RUNAI_SERVE_DELETE_TIMEOUT_SECONDS}s" || rc=1
+    fi
+    if runai_serve_created lws; then
+        runai_serve_kubectl "${bound}" delete leaderworkersets.leaderworkerset.x-k8s.io "${RUNAI_SERVE_LWS_NAME}" -n "${namespace}" \
+            --ignore-not-found --cascade=foreground --wait=true \
+            --timeout="${RUNAI_SERVE_DELETE_TIMEOUT_SECONDS}s" || rc=1
+    fi
+    if leftover="$(runai_serve_kubectl "${RUNAI_SERVE_KUBECTL_TIMEOUT_SECONDS}" get pods -n "${namespace}" \
+        -l "${RUNAI_SERVE_LABEL_KEY}=${RUNAI_SERVE_LABEL_VALUE}" -o json \
         | jq -rs 'if length != 1 or (.[0] | type != "object" or (has("items") | not))
                    then error("not a pod list")
                    else [.[0].items[]? | select(.metadata.deletionTimestamp == null) | .metadata.name] | join(" ") end')"; then
@@ -332,17 +406,20 @@ runai_serve_cleanup() {
 # runai_serve_wait_condition <resource> <name> <namespace> <condition-type> <timeout-seconds>
 #
 # Polls until the object reports the condition True. Returns 1 on timeout.
+# Each read is bounded by what is left of the budget, so one stalled call
+# cannot carry the wait past it (same shape as the Argo CD root-app loop in
+# phases.sh).
 runai_serve_wait_condition() {
-    local resource="$1" name="$2" namespace="$3" condition="$4" timeout="$5"
-    local deadline=$(( SECONDS + timeout )) status=""
+    local resource="$1" name="$2" namespace="$3" condition="$4" budget="$5"
+    local deadline=$(( SECONDS + budget )) status=""
     while (( SECONDS < deadline )); do
-        status="$(kubectl get "${resource}" "${name}" -n "${namespace}" \
+        status="$(runai_serve_kubectl $(( deadline - SECONDS )) get "${resource}" "${name}" -n "${namespace}" \
             -o jsonpath="{.status.conditions[?(@.type==\"${condition}\")].status}" 2>/dev/null || true)"
         if [[ "${status}" == "True" ]]; then
             return 0
         fi
         echo "${resource}/${name} ${condition}=${status:-<unset>}; retrying in ${RUNAI_SERVE_POLL_SECONDS}s..."
-        sleep "${RUNAI_SERVE_POLL_SECONDS}"
+        runai_serve_nap "${deadline}"
     done
     return 1
 }
@@ -357,7 +434,7 @@ runai_serve_check_scheduling() {
     local work gaps group
     work="$(mktemp -d "${TMPDIR:-/tmp}/runai-serve.XXXXXX")" || return 1
 
-    if ! kubectl get pods -n "${namespace}" -l "${selector}" -o json > "${work}/pods.json"; then
+    if ! runai_serve_kubectl "${RUNAI_SERVE_KUBECTL_TIMEOUT_SECONDS}" get pods -n "${namespace}" -l "${selector}" -o json > "${work}/pods.json"; then
         echo "::error::could not list the ${what} pods in ${namespace}" >&2
         rm -rf "${work}"
         return 1
@@ -371,7 +448,7 @@ runai_serve_check_scheduling() {
     fi
 
     group="$(runai_serve_pod_group "${work}/pods.json")"
-    if ! kubectl get podgroups.scheduling.run.ai "${group}" -n "${namespace}" -o json > "${work}/podgroup.json"; then
+    if ! runai_serve_kubectl "${RUNAI_SERVE_KUBECTL_TIMEOUT_SECONDS}" get podgroups.scheduling.run.ai "${group}" -n "${namespace}" -o json > "${work}/podgroup.json"; then
         echo "::error::PodGroup ${group} named by the ${what} pods does not exist in ${namespace}" >&2
         rm -rf "${work}"
         return 1
@@ -400,7 +477,7 @@ runai_serve_run() {
     deadline=$(( SECONDS + RUNAI_SERVE_DEPENDENCY_TIMEOUT_SECONDS ))
     gaps="not read"
     while (( SECONDS < deadline )); do
-        if kubectl get configmap runai-public -n "${RUNAI_SERVE_OPERATOR_NAMESPACE}" \
+        if runai_serve_kubectl $(( deadline - SECONDS )) get configmap runai-public -n "${RUNAI_SERVE_OPERATOR_NAMESPACE}" \
             -o jsonpath='{.data.runai-public}' > "${work}/report.yaml" 2>/dev/null \
             && [[ -s "${work}/report.yaml" ]]; then
             gaps="$(runai_serve_dependency_gaps "${work}/report.yaml")"
@@ -411,7 +488,7 @@ runai_serve_run() {
             break
         fi
         echo "Run:ai does not report every inference dependency available yet; retrying in ${RUNAI_SERVE_POLL_SECONDS}s..."
-        sleep "${RUNAI_SERVE_POLL_SECONDS}"
+        runai_serve_nap "${deadline}"
     done
     rm -rf "${work}"
     if [[ -n "${gaps}" ]]; then
@@ -424,8 +501,7 @@ runai_serve_run() {
     echo "::endgroup::"
 
     echo "::group::LeaderWorkerSet ${RUNAI_SERVE_LWS_NAME} (size ${RUNAI_SERVE_LWS_SIZE}) in ${namespace}"
-    if ! runai_serve_render_lws "${namespace}" | kubectl apply -f -; then
-        echo "::error::could not create the LeaderWorkerSet" >&2
+    if ! runai_serve_create lws "LeaderWorkerSet ${RUNAI_SERVE_LWS_NAME}" < <(runai_serve_render_lws "${namespace}"); then
         echo "::endgroup::"
         return 1
     fi
@@ -443,8 +519,7 @@ runai_serve_run() {
     echo "::endgroup::"
 
     echo "::group::Knative Service ${RUNAI_SERVE_KSVC_NAME} in ${namespace}"
-    if ! runai_serve_render_ksvc "${namespace}" | kubectl apply -f -; then
-        echo "::error::could not create the Knative Service" >&2
+    if ! runai_serve_create ksvc "Knative Service ${RUNAI_SERVE_KSVC_NAME}" < <(runai_serve_render_ksvc "${namespace}"); then
         echo "::endgroup::"
         return 1
     fi
@@ -454,7 +529,7 @@ runai_serve_run() {
         echo "::endgroup::"
         return 1
     fi
-    url="$(kubectl get services.serving.knative.dev "${RUNAI_SERVE_KSVC_NAME}" -n "${namespace}" \
+    url="$(runai_serve_kubectl "${RUNAI_SERVE_KUBECTL_TIMEOUT_SECONDS}" get services.serving.knative.dev "${RUNAI_SERVE_KSVC_NAME}" -n "${namespace}" \
         -o jsonpath='{.status.url}' 2>/dev/null || true)"
     if [[ "${url}" != "http://${RUNAI_SERVE_KSVC_NAME}.${namespace}.svc.cluster.local" ]]; then
         echo "::error::Knative Service URL is '${url}', want the cluster-local http://${RUNAI_SERVE_KSVC_NAME}.${namespace}.svc.cluster.local" >&2
@@ -464,26 +539,25 @@ runai_serve_run() {
     echo "::endgroup::"
 
     echo "::group::Request ${url} from inside the cluster"
-    if ! runai_serve_render_client "${namespace}" "${url}" | kubectl apply -f -; then
-        echo "::error::could not create the client pod" >&2
+    if ! runai_serve_create client "client pod ${RUNAI_SERVE_CLIENT_NAME}" < <(runai_serve_render_client "${namespace}" "${url}"); then
         echo "::endgroup::"
         return 1
     fi
     deadline=$(( SECONDS + RUNAI_SERVE_REQUEST_TIMEOUT_SECONDS ))
     phase=""
     while (( SECONDS < deadline )); do
-        phase="$(kubectl get pod "${RUNAI_SERVE_CLIENT_NAME}" -n "${namespace}" \
+        phase="$(runai_serve_kubectl $(( deadline - SECONDS )) get pod "${RUNAI_SERVE_CLIENT_NAME}" -n "${namespace}" \
             -o jsonpath='{.status.phase}' 2>/dev/null || true)"
         if [[ "${phase}" == "Succeeded" || "${phase}" == "Failed" ]]; then
             break
         fi
-        sleep "${RUNAI_SERVE_POLL_SECONDS}"
+        runai_serve_nap "${deadline}"
     done
     # The last line: a retried attempt leaves wget's error above the body.
     if [[ "${phase}" != "Succeeded" ]] \
-        || [[ "$(kubectl logs "${RUNAI_SERVE_CLIENT_NAME}" -n "${namespace}" 2>/dev/null | tail -n 1)" != "ok" ]]; then
+        || [[ "$(runai_serve_kubectl "${RUNAI_SERVE_KUBECTL_TIMEOUT_SECONDS}" logs "${RUNAI_SERVE_CLIENT_NAME}" -n "${namespace}" 2>/dev/null | tail -n 1)" != "ok" ]]; then
         echo "::error::the Knative Service did not answer on ${url} (client pod phase '${phase:-<none>}')" >&2
-        kubectl logs "${RUNAI_SERVE_CLIENT_NAME}" -n "${namespace}" >&2 || true
+        runai_serve_kubectl "${RUNAI_SERVE_KUBECTL_TIMEOUT_SECONDS}" logs "${RUNAI_SERVE_CLIENT_NAME}" -n "${namespace}" >&2 || true
         echo "::endgroup::"
         return 1
     fi
@@ -501,14 +575,14 @@ runai_serve_run() {
     deadline=$(( SECONDS + RUNAI_SERVE_SCALE_TO_ZERO_TIMEOUT_SECONDS ))
     replicas=""
     while (( SECONDS < deadline )); do
-        replicas="$(kubectl get deployments -n "${namespace}" \
+        replicas="$(runai_serve_kubectl $(( deadline - SECONDS )) get deployments -n "${namespace}" \
             -l "serving.knative.dev/service=${RUNAI_SERVE_KSVC_NAME}" \
             -o jsonpath='{.items[*].spec.replicas}' 2>/dev/null || true)"
         if [[ "${replicas}" == "0" ]]; then
             break
         fi
         echo "revision Deployment replicas: ${replicas:-<none>}; retrying in ${RUNAI_SERVE_POLL_SECONDS}s..."
-        sleep "${RUNAI_SERVE_POLL_SECONDS}"
+        runai_serve_nap "${deadline}"
     done
     if [[ "${replicas}" != "0" ]]; then
         echo "::error::the Knative Service did not scale to zero within ${RUNAI_SERVE_SCALE_TO_ZERO_TIMEOUT_SECONDS}s (replicas '${replicas:-<none>}')" >&2
@@ -531,7 +605,7 @@ phase_runai_serve() {
         exit 1
     fi
     # go-template, not jsonpath: the label key has a slash and dots.
-    if ! queue="$(kubectl get namespace "${namespace}" \
+    if ! queue="$(runai_serve_kubectl "${RUNAI_SERVE_KUBECTL_TIMEOUT_SECONDS}" get namespace "${namespace}" \
         -o go-template='{{ index .metadata.labels "runai/queue" }}' 2>/dev/null)"; then
         echo "::error::could not read namespace ${namespace}" >&2
         exit 1
@@ -542,6 +616,7 @@ phase_runai_serve() {
     fi
     echo "Run:ai Project namespace ${namespace}, queue ${queue}"
 
+    RUNAI_SERVE_CREATED=""
     runai_serve_run "${namespace}" "${queue}" || rc=$?
 
     if (( rc != 0 )); then
