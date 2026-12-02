@@ -46,6 +46,22 @@ const mainVersion = "main"
 // mainBranch is the ref a qualifying run must have been dispatched against.
 const mainBranch = "main"
 
+// statusOrder groups the table by status, healthy first, with lanes sorted by
+// ID inside each group. Grouping beats a flat alphabetical list because the
+// question a reader arrives with is "what is broken", not "where is lane X" —
+// and a lane whose status changed moves, which is itself a signal.
+//
+// `no-run` sits with the failures rather than with the skipped lanes: an
+// enrolled lane that stopped reporting is the condition this dashboard exists
+// to surface, and burying it under the opt-outs would undo that.
+var statusOrder = map[string]int{
+	StatusPass:       0,
+	StatusFail:       1,
+	StatusNoRun:      2,
+	StatusInProgress: 3,
+	StatusOptedOut:   4,
+}
+
 // Options carries the report metadata the workflow supplies.
 type Options struct {
 	Repo        string
@@ -131,7 +147,12 @@ func BuildReport(reg *uatbroker.Registry, runs []Run, notes *Notes, opts Options
 		lanes[i].Note = notes.For(lanes[i].ID)
 	}
 
-	sort.Slice(lanes, func(i, j int) bool { return lanes[i].ID < lanes[j].ID })
+	sort.Slice(lanes, func(i, j int) bool {
+		if statusOrder[lanes[i].Status] != statusOrder[lanes[j].Status] {
+			return statusOrder[lanes[i].Status] < statusOrder[lanes[j].Status]
+		}
+		return lanes[i].ID < lanes[j].ID
+	})
 
 	rep := Report{
 		GeneratedAt: opts.GeneratedAt,

@@ -502,3 +502,42 @@ func TestBuildReportActiveRunBesideCanceledOnesIsInProgress(t *testing.T) {
 		t.Errorf("lastRun = %+v, want the active run", lane.LastRun)
 	}
 }
+
+// The table groups by status — passing, then failing, then silent, then
+// running, then not enrolled — with lanes sorted by ID inside each group. A
+// flat alphabetical list answered "where is lane X"; a reader arrives asking
+// "what is broken".
+func TestBuildReportGroupsLanesByStatus(t *testing.T) {
+	runs := []Run{
+		{DatabaseID: 1, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1",
+			HeadBranch: "main", Conclusion: "failure", Status: "completed",
+			CreatedAt: "2026-12-02T04:00:00Z", URL: "https://example.invalid/1"},
+		{DatabaseID: 2, DisplayTitle: "UAT gcp-h100 training @ main #900-1-gcp-h100-1",
+			HeadBranch: "main", Conclusion: "success", Status: "completed",
+			CreatedAt: "2026-12-02T04:00:00Z", URL: "https://example.invalid/2"},
+		// aws-h100/inference gets no run at all, so it lands in no-run.
+	}
+	rep, _, err := BuildReport(mustRegistry(t), runs, &Notes{}, Options{WindowDays: 3})
+	if err != nil {
+		t.Fatalf("BuildReport: %v", err)
+	}
+
+	got := make([]string, 0, len(rep.Lanes))
+	for _, l := range rep.Lanes {
+		got = append(got, l.Status+" "+l.ID)
+	}
+	want := []string{
+		"pass gcp-h100/training",
+		"fail aws-h100/training",
+		"no-run aws-h100/inference",
+		"opted-out aws-gb300-1",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d lanes %v, want %d", len(got), got, len(want))
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("row %d = %q, want %q (full order: %v)", i, got[i], want[i], got)
+		}
+	}
+}
