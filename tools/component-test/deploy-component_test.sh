@@ -34,11 +34,15 @@ ALOG="${STUB_DIR}/aicr.log"
 KLOG="${STUB_DIR}/kubectl.log"
 export ALOG KLOG
 
-# kubectl: records what `apply -f -` receives. aicr: one argument per line, so
+# kubectl: records what `apply -f -` receives, and prints a Namespace for
+# `create namespace`, as the real dry run does. aicr: one argument per line, so
 # an assertion matches a whole argument, and a bundle with a no-op deploy.sh.
 cat >"${STUB_DIR}/kubectl" <<'STUB'
 #!/usr/bin/env bash
 if [[ "$1" == "apply" ]]; then cat >>"${KLOG}"; fi
+if [[ "$1" == "create" && "$2" == "namespace" ]]; then
+    printf 'apiVersion: v1\nkind: Namespace\nmetadata:\n  name: %s\n' "$3"
+fi
 exit 0
 STUB
 
@@ -65,13 +69,16 @@ OUT=""
 RC=0
 AICR_ARGS=""
 APPLIED=""
-# run <component>: run the script for one component, capturing its output in
-# $OUT, its exit code in $RC, aicr's argv in $AICR_ARGS and the applied
-# manifests in $APPLIED.
+# run <component> [bundle-extra-args]: run the script for one component,
+# capturing its output in $OUT, its exit code in $RC, aicr's argv in $AICR_ARGS
+# and the applied manifests in $APPLIED. The second argument is the caller's
+# BUNDLE_EXTRA_ARGS; without it the variable is unset.
 run() {
     : >"${ALOG}"
     : >"${KLOG}"
-    OUT="$(env -u BUNDLE_EXTRA_ARGS -u HELM_NAMESPACE \
+    local extra=(-u BUNDLE_EXTRA_ARGS)
+    if [[ $# -gt 1 ]]; then extra=(BUNDLE_EXTRA_ARGS="$2"); fi
+    OUT="$(env -u HELM_NAMESPACE "${extra[@]}" \
         PATH="${STUB_DIR}:${PATH}" AICR_BIN="${STUB_DIR}/aicr" COMPONENT="$1" \
         bash "${SUBJECT}" 2>&1)"
     RC=$?
@@ -115,8 +122,16 @@ check_applied "snapshot-claim-kind" "kind: PersistentVolumeClaim"
 check_applied "snapshot-claim-name" "name: snapshot-pvc"
 check_applied "snapshot-claim-namespace" "namespace: snapshot"
 check_applied "snapshot-claim-rwo" 'accessModes: ["ReadWriteOnce"]'
+check_applied "snapshot-namespace-created" "kind: Namespace"
 
-# 2. A component without a fixture gets no fixture flags.
+# 2. The fixture appends to the caller's BUNDLE_EXTRA_ARGS instead of
+#    replacing them.
+run snapshot "--set snapshot:daemonset.resources.limits.memory=8Gi"
+check_rc "snapshot-caller-args-deploys" 0
+check_set "snapshot-caller-args-kept" "snapshot:daemonset.resources.limits.memory=8Gi"
+check_set "snapshot-caller-args-claim" "snapshot:storage.pvc.name=snapshot-pvc"
+
+# 3. A component without a fixture gets no fixture flags.
 run cert-manager
 check_rc "no-fixture-deploys" 0
 check_no_arg "no-fixture-no-claim-flags" "storage.pvc"

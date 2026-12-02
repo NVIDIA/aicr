@@ -20,6 +20,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	aicrerrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 )
 
 // dynamoSnapshotMixin is the opt-in mixin that links Snapshot to Dynamo the
@@ -277,5 +280,35 @@ func TestDynamoSnapshotMixin_NotAdoptedByShippedRecipes(t *testing.T) {
 	}
 	if resolved == 0 {
 		t.Fatal("no shipped recipes were resolved -- the walker is broken")
+	}
+}
+
+// TestDynamoSnapshotMixin_FailsWithoutDynamo composes the mixin onto a leaf
+// that has no dynamo-platform. Resolution must fail rather than install a bare
+// dynamo-platform with registry defaults and checkpointing on.
+func TestDynamoSnapshotMixin_FailsWithoutDynamo(t *testing.T) {
+	const leaf = "h100-eks-ubuntu-inference"
+	ctx, store := dynamoSnapshotUncachedStore(t)
+
+	overlay, ok := store.Overlays[leaf]
+	if !ok || overlay.Spec.Criteria == nil {
+		t.Fatalf("leaf %s not found in the catalog", leaf)
+	}
+	plain, err := store.BuildRecipeResult(ctx, overlay.Spec.Criteria)
+	if err != nil {
+		t.Fatalf("resolving %s without the mixin: %v", leaf, err)
+	}
+	if _, has := findComponentRefByName(plain.ComponentRefs, "dynamo-platform"); has {
+		t.Fatalf("%s now resolves with dynamo-platform; pick a leaf without Dynamo", leaf)
+	}
+
+	overlay.Spec.Mixins = append(overlay.Spec.Mixins, dynamoSnapshotMixin)
+	_, err = store.BuildRecipeResult(ctx, overlay.Spec.Criteria)
+	if err == nil {
+		t.Fatalf("composing %s onto %s resolved; it must fail without dynamo-platform", dynamoSnapshotMixin, leaf)
+	}
+	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+	if !strings.Contains(err.Error(), "dynamo-platform") {
+		t.Errorf("error = %v, want it to name dynamo-platform", err)
 	}
 }

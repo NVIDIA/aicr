@@ -1505,11 +1505,9 @@ components:
           - operator.nodeSelector
         tolerationPaths:
           - operator.tolerations
-      # No accelerated nodeSelectorPaths: the agent's chart default
-      # (nvidia.com/gpu.present) already targets GPU nodes, and a path here
-      # would replace it. The chart already tolerates every taint on the
-      # agent, so this mapping only appends entries.
       accelerated:
+        nodeSelectorPaths:
+          - daemonset.nodeSelector
         tolerationPaths:
           - daemonset.tolerations
 

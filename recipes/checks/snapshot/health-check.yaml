@@ -67,7 +67,10 @@ spec:
               metadata:
                 name: snapshot-operator
                 namespace: snapshot
+              # status.replicas counts old pods too, so this rejects a
+              # rollout whose old pod is still the available one.
               ((spec.replicas || `0`) > `0`): true
+              ((status.replicas || `0`) == spec.replicas): true
               ((status.availableReplicas || `0`) == spec.replicas): true
               ((status.updatedReplicas || `0`) == spec.replicas): true
               ((status.observedGeneration || `0`) == metadata.generation): true

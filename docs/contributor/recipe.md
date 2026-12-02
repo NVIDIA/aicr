@@ -447,6 +447,13 @@ an overlay composes at most one of them.
   (e.g. `nvsentinel`'s deliberately-excluded `global.tracing.endpoint`)
   that it could not set via `overrides`. Such a component must receive
   its values through allowlisted `overrides` only.
+  An entry that sets `overrides` but no `type` cannot introduce a
+  component: its overrides tune a component the chain already chose, so
+  on a chain without that component resolution fails with
+  `INVALID_REQUEST` rather than install it with registry defaults
+  (`dynamo-snapshot` on a leaf without `dynamo-platform`). An untyped
+  entry with no `overrides` may still introduce one, as `os-talos` does
+  for `network-operator`.
 - `overrides` is neither unconditionally allowed nor unconditionally
   rejected: `mixinOverridesSafeForMerge` (see
   `pkg/recipe/metadata_store.go`) permits it path-by-path, gated by
