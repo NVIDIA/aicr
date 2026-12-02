@@ -149,6 +149,71 @@ type embeddedIdentityKey struct {
 // hashing the whole embedded catalog per provider is costly.
 var embeddedIdentities sync.Map
 
+// embeddedLayer is an embedded catalog captured once per process for every
+// CatalogSnapshot layered on it. files is never modified after capture.
+// references lists, per file, the artifact document paths it uses as data.
+type embeddedLayer struct {
+	mu         sync.Mutex
+	done       bool
+	files      map[string][]byte
+	references map[string][]string
+}
+
+// embeddedLayers maps an embeddedIdentityKey to its *embeddedLayer. Each Client
+// over a --data catalog captures a snapshot, and re-reading and re-parsing the
+// whole embedded catalog per Client is costly.
+var embeddedLayers sync.Map
+
+// capturedLayer returns the embedded catalog's files and, per file, the
+// artifact document paths it references. A failed capture is not cached.
+func (p *EmbeddedDataProvider) capturedLayer(ctx context.Context) (map[string][]byte, map[string][]string, error) {
+	entry, _ := embeddedLayers.LoadOrStore(embeddedIdentityKey{fs: p.fs, prefix: p.prefix}, &embeddedLayer{})
+	layer := entry.(*embeddedLayer) //nolint:forcetypeassert,errcheck // embeddedLayers holds only *embeddedLayer
+	layer.mu.Lock()
+	defer layer.mu.Unlock()
+	if !layer.done {
+		files, err := captureArtifactFiles(ctx, p, nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		references := map[string][]string{}
+		for name, data := range files {
+			if name == artifactBindingsPath || name == artifactInventoryPath {
+				continue
+			}
+			candidates := map[string]bool{artifactBindingsPath: true, artifactInventoryPath: true}
+			removeArtifactReferences(candidates, data)
+			for _, candidate := range []string{artifactBindingsPath, artifactInventoryPath} {
+				if !candidates[candidate] {
+					references[name] = append(references[name], candidate)
+				}
+			}
+		}
+		layer.files, layer.references, layer.done = files, references, true
+	}
+	return layer.files, layer.references, nil
+}
+
+// snapshotExcludedFiles is artifactExcludedFiles(files) for a snapshot: files
+// still carrying their embedded bytes (no origin recorded) use the embedded
+// layer's precomputed references instead of being parsed again.
+func snapshotExcludedFiles(files map[string][]byte, origins map[string]string, embeddedReferences map[string][]string) map[string]bool {
+	excluded := map[string]bool{artifactBindingsPath: true, artifactInventoryPath: true}
+	for name, data := range files {
+		if name == artifactBindingsPath || name == artifactInventoryPath {
+			continue
+		}
+		if _, layered := origins[name]; !layered && embeddedReferences != nil {
+			for _, reference := range embeddedReferences[name] {
+				delete(excluded, reference)
+			}
+			continue
+		}
+		removeArtifactReferences(excluded, data)
+	}
+	return excluded
+}
+
 // CatalogIdentity returns the identity of the embedded catalog, computed under
 // its own bounded context.
 func (p *EmbeddedDataProvider) CatalogIdentity() (*CatalogIdentity, error) {
@@ -247,7 +312,16 @@ func NewCatalogSnapshot(parent context.Context, layered *LayeredDataProvider) (*
 	ctx, cancel := context.WithTimeout(parent, catalogCaptureTimeout)
 	defer cancel()
 	modes := map[string]fs.FileMode{}
-	embedded, external, err := captureLayers(ctx, layered, modes)
+	embedded := map[string][]byte{}
+	var embeddedReferences map[string][]string
+	var external map[string][]byte
+	var err error
+	if !layered.externalOnly {
+		embedded, embeddedReferences, err = layered.embedded.capturedLayer(ctx)
+	}
+	if err == nil {
+		external, err = captureExternalLayer(ctx, layered, modes)
+	}
 	if err != nil {
 		if parentErr := parent.Err(); parentErr != nil {
 			return nil, errors.WrapCtxErr(parentErr, errors.ErrCodeTimeout, "capture recipe catalog")
@@ -271,10 +345,11 @@ func NewCatalogSnapshot(parent context.Context, layered *LayeredDataProvider) (*
 	if err != nil {
 		return nil, err
 	}
-	identity, err := computeCatalogIdentity(embedded, external, files)
+	digest, err := catalogDigest(embedded, external, snapshotExcludedFiles(files, origins, embeddedReferences))
 	if err != nil {
 		return nil, err
 	}
+	identity := &CatalogIdentity{Mode: catalogMode(embedded, external), Digest: digest}
 	execBits := map[string]fs.FileMode{}
 	for name, mode := range modes {
 		if bits := mode.Perm() & 0o111; bits != 0 {

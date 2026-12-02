@@ -300,7 +300,19 @@ func artifactExcludedFiles(files map[string][]byte, inventoryPaths ...string) ma
 			excluded[name] = true
 		}
 	}
-	// A document used as catalog data must also participate in the base digest.
+	for name, data := range files {
+		if name == artifactBindingsPath || name == artifactInventoryPath {
+			continue
+		}
+		removeArtifactReferences(excluded, data)
+	}
+	return excluded
+}
+
+// removeArtifactReferences deletes from excluded every path that data, parsed
+// as YAML, uses as a string value: a document used as catalog data must also
+// participate in the base digest.
+func removeArtifactReferences(excluded map[string]bool, data []byte) {
 	var inspect func(any)
 	inspect = func(value any) {
 		switch v := value.(type) {
@@ -316,16 +328,10 @@ func artifactExcludedFiles(files map[string][]byte, inventoryPaths ...string) ma
 			}
 		}
 	}
-	for name, data := range files {
-		if name == artifactBindingsPath || name == artifactInventoryPath {
-			continue
-		}
-		var value any
-		if yaml.Unmarshal(data, &value) == nil {
-			inspect(value)
-		}
+	var value any
+	if yaml.Unmarshal(data, &value) == nil {
+		inspect(value)
 	}
-	return excluded
 }
 
 func (p *ArtifactProvider) applyImageTarget(item artifact.Identity, target artifact.Target, writes map[string][]string) error {

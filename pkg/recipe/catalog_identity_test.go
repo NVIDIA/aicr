@@ -18,6 +18,7 @@ import (
 	"context"
 	stderrors "errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -596,4 +597,56 @@ func TestCatalogIdentityErrorFailsResolution(t *testing.T) {
 		t.Fatalf("BuildFromCriteria() = %+v, want an error when the catalog cannot be identified", result.Metadata.Catalog)
 	}
 	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeTimeout)
+}
+
+func TestSnapshotExcludedFilesMatchesArtifactExcludedFiles(t *testing.T) {
+	bindings := []byte("apiVersion: aicr.run/v1beta1\nkind: ArtifactBindings\ncharts: {}\nimages: {}\n")
+	tests := []struct {
+		name     string
+		external map[string][]byte
+	}{
+		{name: "unreferenced bindings", external: map[string][]byte{
+			registryFileName:      []byte(identityTestRegistry),
+			artifactBindingsPath:  bindings,
+			"components/x/a.yaml": []byte("a: 1\n"),
+		}},
+		{name: "bindings used as data", external: map[string][]byte{
+			registryFileName:      []byte(identityTestRegistry),
+			artifactBindingsPath:  bindings,
+			"components/x/a.yaml": []byte("valuesFile: " + artifactBindingsPath + "\n"),
+		}},
+	}
+	embedded, references, err := NewEmbeddedDataProvider(GetEmbeddedFS(), ".").capturedLayer(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			origins := map[string]string{}
+			files, err := mergeCapturedCatalog(embedded, tt.external, origins)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, want := snapshotExcludedFiles(files, origins, references), artifactExcludedFiles(files); !maps.Equal(got, want) {
+				t.Errorf("snapshotExcludedFiles() = %v, want artifactExcludedFiles() = %v", got, want)
+			}
+		})
+	}
+}
+
+func TestSnapshotExcludedFilesUsesEmbeddedReferences(t *testing.T) {
+	// An embedded-origin file (no origin recorded) that uses the bindings
+	// document as data must keep it in the digest, as a parsed file would.
+	files := map[string][]byte{
+		"components/x/a.yaml": []byte("valuesFile: " + artifactBindingsPath + "\n"),
+		artifactBindingsPath:  []byte("kind: ArtifactBindings\n"),
+	}
+	references := map[string][]string{"components/x/a.yaml": {artifactBindingsPath}}
+	got := snapshotExcludedFiles(files, map[string]string{}, references)
+	if want := artifactExcludedFiles(files); !maps.Equal(got, want) {
+		t.Errorf("snapshotExcludedFiles() = %v, want artifactExcludedFiles() = %v", got, want)
+	}
+	if got[artifactBindingsPath] {
+		t.Errorf("bindings excluded although an embedded file uses it as data")
+	}
 }

@@ -91,6 +91,16 @@ func walkCapturedFiles(ctx context.Context, files map[string][]byte, root string
 			entries[dir] = snapshotEntry{name: path.Base(dir), dir: true}
 		}
 	}
+	children := map[string][]string{}
+	for name := range entries {
+		if name != "." {
+			parent := path.Dir(name)
+			children[parent] = append(children[parent], name)
+		}
+	}
+	for _, names := range children {
+		slices.Sort(names)
+	}
 	root = path.Clean(root)
 	if _, ok := entries[root]; !ok {
 		return fn(root, nil, &fs.PathError{Op: "walk", Path: root, Err: fs.ErrNotExist})
@@ -107,14 +117,7 @@ func walkCapturedFiles(ctx context.Context, files map[string][]byte, root string
 		if !entry.dir {
 			return nil
 		}
-		var children []string
-		for child := range entries {
-			if child != name && path.Dir(child) == name {
-				children = append(children, child)
-			}
-		}
-		slices.Sort(children)
-		for _, child := range children {
+		for _, child := range children[name] {
 			if err := walk(child); err != nil {
 				if stderrors.Is(err, fs.SkipDir) {
 					if entries[child].dir {
@@ -244,14 +247,20 @@ func captureLayers(ctx context.Context, p *LayeredDataProvider, modes map[string
 			return nil, nil, err
 		}
 	}
+	external, err := captureExternalLayer(ctx, p, modes)
+	return embedded, external, err
+}
+
+// captureExternalLayer captures a layered provider's external directory as raw
+// unmerged bytes. modes, when non-nil, receives the files' modes.
+func captureExternalLayer(ctx context.Context, p *LayeredDataProvider, modes map[string]fs.FileMode) (map[string][]byte, error) {
 	if info, err := os.Stat(p.externalDir); err != nil || !info.IsDir() {
-		return nil, nil, errors.Wrap(errors.ErrCodeInvalidRequest, "external catalog directory unavailable during capture", err)
+		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "external catalog directory unavailable during capture", err)
 	}
 	// Capture a raw external-only view, never the live merged provider. Layering
 	// subsequently operates exclusively on these retained bytes.
 	externalView := &LayeredDataProvider{externalOnly: true, externalDir: p.externalDir, maxFileSize: p.maxFileSize}
-	external, err := captureArtifactFiles(ctx, externalView, modes)
-	return embedded, external, err
+	return captureArtifactFiles(ctx, externalView, modes)
 }
 
 func mergeCapturedCatalog(embedded, external map[string][]byte, origins map[string]string) (map[string][]byte, error) {
