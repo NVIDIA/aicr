@@ -157,7 +157,7 @@ func TestSkeleton(t *testing.T) {
 	})
 	t.Run("an AICR version mismatch stalls with zero engine writes", func(t *testing.T) {
 		before := applicationVersion(ctx, t)
-		for declared, message := range map[string]string{"v1.0.1": "aicr.version is v1.0.1", "v2.0.0": "v2.0.0 is outside"} {
+		for declared, message := range map[string]string{"v1.99.0": "aicr.version is v1.99.0", "v2.0.0": "v2.0.0 is outside"} {
 			setOperatorAICRVersion(ctx, t, declared)
 			if reason := waitStalled(ctx, t, message); reason != aicrjob.ReasonVersionMismatch {
 				t.Errorf("declared %s: Stalled reason = %q, want %s", declared, reason, aicrjob.ReasonVersionMismatch)
@@ -305,9 +305,8 @@ func createRuntimeWith(ctx context.Context, t *testing.T, mutate func(*v1alpha1.
 			overrides = append(overrides, v1alpha1.Override{Component: c, Path: "enabled", Value: apiextensionsv1.JSON{Raw: []byte("false")}})
 		}
 	}
-	// From AICR v1.2.0, cert-manager renders a ServiceMonitor, whose CRD comes
-	// from prometheus-operator-crds, disabled above. Earlier releases already
-	// default it to false.
+	// cert-manager renders a ServiceMonitor, whose CRD comes from
+	// prometheus-operator-crds, disabled above.
 	overrides = append(overrides, v1alpha1.Override{Component: release, Path: "prometheus.servicemonitor.enabled", Value: apiextensionsv1.JSON{Raw: []byte("false")}})
 	rt := &v1alpha1.ClusterRuntime{
 		ObjectMeta: metav1.ObjectMeta{Name: v1alpha1.SingletonName},

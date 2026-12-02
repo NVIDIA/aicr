@@ -27,20 +27,13 @@ import (
 )
 
 // Golden fixtures were produced by each supported AICR minor's pinned image
-// for the lane criteria (see testdata/<version>/README.md): the lowest
-// supported release, the newest, and the releases each newer release's
-// upgrade-check fixtures start from.
-var fixtureVersions = []string{"v1.0.0", "v1.1.2", "v1.2.0", "v1.3.0", "v1.4.0"}
+// for the lane criteria (see testdata/<version>/README.md), from
+// MinAICRVersion to the newest release.
+var fixtureVersions = []string{"v1.3.0", "v1.4.0"}
 
 // laneComponents is the number of components the lane recipes resolve in
-// version: v1.3.0 adds nktp.
-func laneComponents(version string) int {
-	switch version {
-	case "v1.0.0", "v1.1.2", "v1.2.0":
-		return 16
-	}
-	return 17
-}
+// every fixture version.
+const laneComponents = 17
 
 // Lane recipe fixtures, the same for every fixture version.
 var laneFixtures = map[string]struct {
@@ -54,10 +47,10 @@ var laneFixtures = map[string]struct {
 		Criteria{Service: "gke", Accelerator: "h100", Intent: "training", OS: "cos", Platform: "kubeflow"}},
 }
 
-// fixture reads a v1.0.0 fixture.
+// fixture reads a fixture of the lowest supported release.
 func fixture(t *testing.T, name string) []byte {
 	t.Helper()
-	return fixtureAt(t, "v1.0.0", name)
+	return fixtureAt(t, MinAICRVersion, name)
 }
 
 // fixtureAt reads a fixture produced by an AICR version.
@@ -91,7 +84,7 @@ func parseLaneFixture(t *testing.T, version, file, apiVersion string, criteria C
 	if r.APIVersion != apiVersion || *r.Criteria != criteria {
 		t.Errorf("apiVersion=%s criteria=%+v", r.APIVersion, *r.Criteria)
 	}
-	if want := laneComponents(version); len(r.ComponentRefs) != want {
+	if want := laneComponents; len(r.ComponentRefs) != want {
 		t.Errorf("components = %d, want %d", len(r.ComponentRefs), want)
 	}
 	var gpu *ComponentRef
@@ -141,7 +134,7 @@ func TestParseRejectsUnsupportedArtifacts(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := ParseRecipeResult(tt.data, "v1.0.0")
+			_, err := ParseRecipeResult(tt.data, MinAICRVersion)
 			var se *operrors.StructuredError
 			if !errors.As(err, &se) || se.Code != operrors.ErrCodeInvalidRequest || se.Context["reason"] != tt.reason {
 				t.Fatalf("ParseRecipeResult() = %v, want INVALID_REQUEST with %s", err, tt.reason)
@@ -160,7 +153,7 @@ func TestParseIgnoresAddedFields(t *testing.T) {
 	m["futureField"] = map[string]any{"x": 1}
 	m["componentRefs"].([]any)[0].(map[string]any)["futureComponentField"] = true
 	data, _ := json.Marshal(m)
-	if _, err := ParseRecipeResult(data, "v1.0.0"); err != nil {
+	if _, err := ParseRecipeResult(data, MinAICRVersion); err != nil {
 		t.Fatalf("an added field broke parsing: %v", err)
 	}
 }
