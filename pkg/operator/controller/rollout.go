@@ -971,7 +971,14 @@ func (r *RolloutReconciler) advance(ctx context.Context, rt *v1alpha1.ClusterRun
 	approval := r.approval(ro, now)
 	if approval == v1alpha1.ApprovalPending {
 		ro.Status.Approval, ro.Status.Phase = approval, v1alpha1.PhaseAwaitingApproval
-		v.stalled, v.stalledReason, v.stalledMsg = true, ReasonAwaitingApproval, "rollout "+ro.Name+" needs approval"
+		msg := "rollout " + ro.Name + " needs approval"
+		if hold != "" && !isRemoval(ro) {
+			// The hold keeps its reason: an approval starts nothing until it
+			// ends, and the stalled alert leaves AwaitingApproval out.
+			v.stalledMsg += "; " + msg
+		} else {
+			v.stalled, v.stalledReason, v.stalledMsg = true, ReasonAwaitingApproval, msg
+		}
 		// The approval is set once and never required later, so the
 		// rollout has waited since it was created.
 		v.awaitingApprovalSince = ro.CreationTimestamp.Time

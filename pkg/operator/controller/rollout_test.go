@@ -873,6 +873,42 @@ func TestUnsupportedAICRHoldsTheRuntime(t *testing.T) {
 	}
 }
 
+// A hold keeps its reason while the rollout in progress waits for approval,
+// naming the approval in its message; without one the runtime reports
+// AwaitingApproval.
+func TestHoldKeepsItsReasonWhileApprovalIsPending(t *testing.T) {
+	ctx := testContext(t)
+	rt := freshRuntime(t, ctx, func(rt *v1alpha1.ClusterRuntime) {
+		rt.Spec.Rollout.StabilizationWindow = &metav1.Duration{Duration: time.Millisecond}
+	})
+	resolved(t, ctx, putPlan(t, ctx, rt, "50m"))
+	engine := newEngine()
+	r, _ := newRollout(t, engine, false)
+	supported := *r.Config
+	reconcileRollout(t, ctx, r)
+	reconcileRollout(t, ctx, r)
+	ro := rollouts(t, ctx)[0]
+	if c := cond(getRuntime(t, ctx), v1alpha1.ConditionStalled); ro.Status.Phase != v1alpha1.PhaseAwaitingApproval || c.Reason != ReasonAwaitingApproval {
+		t.Fatalf("before the hold: rollout %+v, Stalled %+v", ro.Status, c)
+	}
+
+	r.Config.AICRVersion = "v1.2.0"
+	reconcileRollout(t, ctx, r)
+	c := cond(getRuntime(t, ctx), v1alpha1.ConditionStalled)
+	if c.Reason != aicrjob.ReasonVersionMismatch || !strings.Contains(c.Message, ro.Name+" needs approval") {
+		t.Fatalf("held while approval is pending: Stalled = %+v", c)
+	}
+	if ro = rollouts(t, ctx)[0]; ro.Status.Phase != v1alpha1.PhaseAwaitingApproval || len(engine.ensured) != 0 {
+		t.Fatalf("held while approval is pending: rollout %+v, ensured %v", ro.Status, engine.ensured)
+	}
+
+	*r.Config = supported
+	reconcileRollout(t, ctx, r)
+	if c := cond(getRuntime(t, ctx), v1alpha1.ConditionStalled); c.Reason != ReasonAwaitingApproval {
+		t.Fatalf("once the version is supported: Stalled = %+v", c)
+	}
+}
+
 // A resolution that stalls once the target is rolled out, as when the
 // cluster stops matching its criteria after a spec change, keeps the runtime
 // from being Ready: Ready takes the stall's reason, and Available still

@@ -249,7 +249,10 @@ the record the rollout was assessed with.
 `Stalled=True` with `AwaitingApproval` means a rollout needs an approver.
 Nothing has been written. Approve it with `kubectl aicr approve`
 ([operations](operations.md#approving-a-rollout)). A rollout nobody approves
-ends `Expired` at its deadline.
+ends `Expired` at its deadline. While resolution is stalled or `aicr.version`
+is unsupported, the runtime reports that reason instead and its message names
+the rollout that needs approval: an approval starts nothing until the cause is
+fixed.
 
 If approval is refused, the message says why:
 
