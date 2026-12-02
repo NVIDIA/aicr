@@ -318,16 +318,7 @@ func (r *RolloutReconciler) reconcile(ctx context.Context, rt *v1alpha1.ClusterR
 	resolved := meta.FindStatusCondition(rt.Status.Conditions, v1alpha1.ConditionResolved)
 	resolvedNow := resolved != nil && resolved.ObservedGeneration == rt.Generation && resolved.Status == metav1.ConditionTrue
 	target := r.target(rt)
-	// A stalled resolution, such as a cluster that no longer matches its
-	// criteria, holds a rollout in progress at its next step boundary.
-	hold := ""
-	switch {
-	case resolved != nil && resolved.Status == metav1.ConditionFalse && resolved.Reason != ReasonResolving:
-		v.stalled, v.stalledReason, v.stalledMsg = true, resolved.Reason, resolved.Message
-		hold = resolved.Reason
-	case !resolvedNow:
-		v.reconciling, v.reconcilingReason = true, ReasonResolving
-	}
+	hold := r.holdReason(resolved, resolvedNow, v)
 
 	if current == nil {
 		// Another runtime's engine objects stop everything until they are
@@ -410,6 +401,27 @@ func (r *RolloutReconciler) reconcile(ctx context.Context, rt *v1alpha1.ClusterR
 		}
 	}
 	return v, nil
+}
+
+// holdReason names why no rollout starts and the one in progress starts no
+// further step, recording it in v: a stalled resolution, such as a cluster
+// that no longer matches its criteria, or an aicr.version outside the
+// supported range. The resolver refuses that version too, but a target
+// resolved under an earlier one stays Resolved until the resolver runs
+// again, and assessment and validation run the configured image.
+func (r *RolloutReconciler) holdReason(resolved *metav1.Condition, resolvedNow bool, v *runtimeView) string {
+	switch unsupported := checkAICRVersion(r.Config); {
+	case resolved != nil && resolved.Status == metav1.ConditionFalse && resolved.Reason != ReasonResolving:
+		v.stalled, v.stalledReason, v.stalledMsg = true, resolved.Reason, resolved.Message
+	case unsupported != nil:
+		v.stalled, v.stalledReason, v.stalledMsg = true, reasonOf(unsupported), errorMessage(unsupported)
+	case !resolvedNow:
+		v.reconciling, v.reconcilingReason = true, ReasonResolving
+		return ""
+	default:
+		return ""
+	}
+	return v.stalledReason
 }
 
 // pendingApproval reports the approval wait of the rollout in progress,

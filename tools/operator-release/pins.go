@@ -77,11 +77,11 @@ type e2eRelease struct {
 func readPins(file string) (*pins, error) {
 	data, err := os.ReadFile(file)
 	if err != nil {
-		return nil, err
+		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "read "+file, err)
 	}
 	p := &pins{}
 	if err = yaml.Unmarshal(data, p); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", file, err)
+		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "parse "+file, err)
 	}
 	return p, nil
 }
@@ -97,15 +97,15 @@ func (p *pins) check() error {
 	o := &p.Operator
 	switch {
 	case o.AICRVersion == "":
-		return stderrors.New("operator.aicr_version is empty")
+		return invalid("operator.aicr_version is empty")
 	case o.AICRImage == "":
-		return stderrors.New("operator.aicr_image is empty")
+		return invalid("operator.aicr_image is empty")
 	case len(o.AICRValidatorImages) == 0:
-		return stderrors.New("operator.aicr_validator_images is empty")
+		return invalid("operator.aicr_validator_images is empty")
 	}
 	for _, key := range slices.Sorted(maps.Keys(o.AICRValidatorImages)) {
 		if ref := o.AICRValidatorImages[key]; !pinnedRef.MatchString(ref) {
-			return fmt.Errorf("operator.aicr_validator_images.%s %q is not one image, repository:tag@sha256:<digest>", key, ref)
+			return invalid("operator.aicr_validator_images.%s %q is not one image, repository:tag@sha256:<digest>", key, ref)
 		}
 	}
 	pinned, err := release("operator.aicr_*", o.AICRVersion, o.AICRImage, slices.Collect(maps.Values(o.AICRValidatorImages)))
@@ -114,7 +114,7 @@ func (p *pins) check() error {
 	}
 	for _, key := range slices.Sorted(maps.Keys(o.AICRValidatorImages)) {
 		if got := validatorName(o.AICRValidatorImages[key]); got != key {
-			return fmt.Errorf("operator.aicr_validator_images.%s pins %s, the %s validator", key, o.AICRValidatorImages[key], got)
+			return invalid("operator.aicr_validator_images.%s pins %s, the %s validator", key, o.AICRValidatorImages[key], got)
 		}
 	}
 	tested := map[string]bool{}
@@ -122,39 +122,41 @@ func (p *pins) check() error {
 		field := fmt.Sprintf("operator.aicr_e2e[%d]", i)
 		switch {
 		case e.Version == "":
-			return fmt.Errorf("%s.version is empty", field)
+			return invalid("%s.version is empty", field)
 		case e.Image == "":
-			return fmt.Errorf("%s.image is empty", field)
+			return invalid("%s.image is empty", field)
 		case e.ValidatorImages == "":
-			return fmt.Errorf("%s.validator_images is empty", field)
+			return invalid("%s.validator_images is empty", field)
 		}
 		rel, relErr := release(field, e.Version, e.Image, strings.Split(e.ValidatorImages, ","))
 		if relErr != nil {
 			return relErr
 		}
 		if tested[rel.Version] {
-			return fmt.Errorf("%s repeats %s", field, rel.Version)
+			return invalid("%s repeats %s", field, rel.Version)
 		}
 		tested[rel.Version] = true
 		if rel.Version == pinned.Version && (rel.Image != pinned.Image || !slices.Equal(rel.ValidatorImages, pinned.ValidatorImages)) {
-			return fmt.Errorf("%s pins other %s images than operator.aicr_image and aicr_validator_images", field, rel.Version)
+			return invalid("%s pins other %s images than operator.aicr_image and aicr_validator_images", field, rel.Version)
 		}
 	}
 	if !tested[pinned.Version] {
-		return fmt.Errorf("operator.aicr_e2e lacks %s, the release operator.aicr_version pins", pinned.Version)
+		return invalid("operator.aicr_e2e lacks %s, the release operator.aicr_version pins", pinned.Version)
 	}
 	return checkWindow(pinned.Version, slices.SortedFunc(maps.Keys(tested), semver.Compare))
 }
 
 // checkWindow reports tested releases that are not one release of each
 // minor in the e2eMinors window ending at pinned's, cut short at
-// aicrjob.MinAICRVersion. Every version is a supported vX.Y.Z release.
+// aicrjob.MinAICRVersion, and a pinned major other than the floor's: the
+// window does not span a major. Every version is a supported vX.Y.Z release.
 func checkWindow(pinned string, tested []string) error {
 	major, newest := semver.Major(pinned), minor(pinned)
-	oldest := max(newest-e2eMinors+1, 0)
-	if semver.Major(aicrjob.MinAICRVersion) == major {
-		oldest = max(oldest, minor(aicrjob.MinAICRVersion))
+	if floor := semver.Major(aicrjob.MinAICRVersion); major != floor {
+		return invalid("operator.aicr_version %s is not a %s release, the major of the supported floor %s; the Operator E2E window does not span a major",
+			pinned, floor, aicrjob.MinAICRVersion)
 	}
+	oldest := max(newest-e2eMinors+1, minor(aicrjob.MinAICRVersion))
 	want := make([]string, 0, e2eMinors)
 	for m := oldest; m <= newest && len(want) < e2eMinors; m++ {
 		want = append(want, fmt.Sprintf("%s.%d", major, m))
@@ -165,8 +167,8 @@ func checkWindow(pinned string, tested []string) error {
 	}
 	slices.SortFunc(got, semver.Compare)
 	if !slices.Equal(got, want) {
-		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("operator.aicr_e2e tests %s; it must test one release of each of %s: the newest %d minors ending at operator.aicr_version, none below %s",
-			strings.Join(tested, ", "), strings.Join(want, ", "), e2eMinors, aicrjob.MinAICRVersion))
+		return invalid("operator.aicr_e2e tests %s; it must test one release of each of %s: the newest %d minors ending at operator.aicr_version, none below %s",
+			strings.Join(tested, ", "), strings.Join(want, ", "), e2eMinors, aicrjob.MinAICRVersion)
 	}
 	return nil
 }
@@ -181,25 +183,25 @@ func minor(version string) int {
 // release checks one pinned AICR release; field names it in errors.
 func release(field, version, image string, validators []string) (AICR, error) {
 	if !semver.IsValid(version) || semver.Canonical(version) != version {
-		return AICR{}, fmt.Errorf("%s: version %q is not vX.Y.Z", field, version)
+		return AICR{}, invalid("%s: version %q is not vX.Y.Z", field, version)
 	}
 	if semver.Prerelease(version) != "" {
-		return AICR{}, fmt.Errorf("%s: %s is a prerelease; the operator pins and tests releases", field, version)
+		return AICR{}, invalid("%s: %s is a prerelease; the operator pins and tests releases", field, version)
 	}
 	if err := aicrjob.CheckSupportedVersion(version); err != nil {
-		return AICR{}, fmt.Errorf("%s: %w", field, err)
+		return AICR{}, errors.Wrap(errors.ErrCodeInvalidRequest, field, err)
 	}
 	rel, err := aicrFlags(version, image, strings.Join(validators, ","))
 	if err != nil {
-		return AICR{}, fmt.Errorf("%s: %w", field, err)
+		return AICR{}, errors.Wrap(errors.ErrCodeInvalidRequest, field, err)
 	}
 	if path.Base(imageRepository(rel.Image)) != "aicr" {
-		return AICR{}, fmt.Errorf("%s: %s is not an aicr image", field, rel.Image)
+		return AICR{}, invalid("%s: %s is not an aicr image", field, rel.Image)
 	}
 	names := validatorNames(rel.ValidatorImages)
 	for i := 1; i < len(names); i++ {
 		if names[i] == names[i-1] {
-			return AICR{}, fmt.Errorf("%s pins the %s validator twice", field, names[i])
+			return AICR{}, invalid("%s pins the %s validator twice", field, names[i])
 		}
 	}
 	return rel, nil
@@ -276,48 +278,62 @@ func (p *pins) verify(ctx context.Context, v verifier, out io.Writer) error {
 		versions[img.version] = true
 	}
 	for _, version := range slices.Sorted(maps.Keys(versions)) {
-		draft, err := bounded(ctx, func(ctx context.Context) ([]byte, error) {
+		draft, err := bounded(ctx, "look up AICR release "+version, func(ctx context.Context) ([]byte, error) {
 			return v.gh(ctx, "release", "view", version, "--repo", aicrRepository, "--json", "isDraft", "--jq", ".isDraft")
 		})
 		if err != nil {
-			return fmt.Errorf("look up AICR release %s: %w", version, err)
+			return err
 		}
 		if strings.TrimSpace(string(draft)) != "false" {
-			return fmt.Errorf("AICR %s is not a published release in %s", version, aicrRepository)
+			return invalid("AICR %s is not a published release in %s", version, aicrRepository)
 		}
 	}
 	for _, img := range images {
 		repo, digest := imageRepository(img.ref), img.ref[strings.IndexByte(img.ref, '@')+1:]
 		tagged := repo + ":" + img.version
-		got, err := bounded(ctx, func(ctx context.Context) (string, error) { return v.digest(ctx, tagged) })
+		got, err := bounded(ctx, "resolve "+tagged, func(ctx context.Context) (string, error) { return v.digest(ctx, tagged) })
 		if err != nil {
-			return fmt.Errorf("resolve %s: %w", tagged, err)
+			return err
 		}
 		if got != digest {
-			return fmt.Errorf("%s is %s, not the pinned %s", tagged, got, digest)
+			return errors.New(errors.ErrCodeConflict, fmt.Sprintf("%s is %s, not the pinned %s", tagged, got, digest))
 		}
-		if _, err = bounded(ctx, func(ctx context.Context) ([]byte, error) {
+		if _, err = bounded(ctx, "verify the provenance of "+img.ref, func(ctx context.Context) ([]byte, error) {
 			return v.gh(ctx, "attestation", "verify", "oci://"+repo+"@"+digest, "--repo", aicrRepository,
 				"--signer-workflow", aicrSignerWorkflow, "--source-ref", "refs/tags/"+img.version, "--deny-self-hosted-runners")
 		}); err != nil {
-			return fmt.Errorf("verify the provenance of %s: %w", img.ref, err)
+			return err
 		}
 		if _, err = fmt.Fprintf(out, "verified %s\n", img.ref); err != nil {
-			return err
+			return errors.Wrap(errors.ErrCodeInternal, "write the verified image", err)
 		}
 	}
 	return nil
 }
 
-// bounded runs f under verifyTimeout, and says so when the time ran out.
-func bounded[T any](ctx context.Context, f func(context.Context) (T, error)) (T, error) {
+// bounded runs f under verifyTimeout, naming it what in its errors, and says
+// so when the time ran out. A failure keeps the code f gave it; one without
+// a code is reported as unavailable.
+func bounded[T any](ctx context.Context, what string, f func(context.Context) (T, error)) (T, error) {
 	ctx, cancel := context.WithTimeout(ctx, verifyTimeout)
 	defer cancel()
 	out, err := f(ctx)
-	if err != nil && ctx.Err() != nil {
-		return out, fmt.Errorf("timed out: %w", err)
+	switch {
+	case err == nil:
+		return out, nil
+	case ctx.Err() != nil:
+		return out, errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout, fmt.Sprintf("%s timed out: %v", what, err))
 	}
-	return out, err
+	code := errors.ErrCodeUnavailable
+	if coded, ok := stderrors.AsType[*errors.StructuredError](err); ok {
+		code = coded.Code
+	}
+	return out, errors.Wrap(code, what, err)
+}
+
+// invalid reports pins that disagree, or a release they may not pin.
+func invalid(format string, args ...any) error {
+	return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(format, args...))
 }
 
 // runGH runs the gh CLI, returning its standard output, or its standard
@@ -328,7 +344,8 @@ func runGH(ctx context.Context, args ...string) ([]byte, error) {
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("gh %s: %w: %s", strings.Join(args[:min(2, len(args))], " "), err, strings.TrimSpace(stderr.String()))
+		return nil, errors.Wrap(errors.ErrCodeUnavailable,
+			fmt.Sprintf("gh %s: %s", strings.Join(args[:min(2, len(args))], " "), strings.TrimSpace(stderr.String())), err)
 	}
 	return out, nil
 }
@@ -337,11 +354,11 @@ func runGH(ctx context.Context, args ...string) ([]byte, error) {
 func registryDigest(ctx context.Context, ref string) (string, error) {
 	r, err := name.ParseReference(ref)
 	if err != nil {
-		return "", err
+		return "", errors.Wrap(errors.ErrCodeInvalidRequest, "parse "+ref, err)
 	}
 	desc, err := remote.Head(r, remote.WithContext(ctx), remote.WithAuth(authn.Anonymous))
 	if err != nil {
-		return "", err
+		return "", errors.Wrap(errors.ErrCodeUnavailable, "head "+ref, err)
 	}
 	return desc.Digest.String(), nil
 }
@@ -353,7 +370,7 @@ func pinsCmd(args []string, out io.Writer, v verifier) error {
 	file := fs.String("settings", ".settings.yaml", "Pins.")
 	attestations := fs.Bool("attestations", false, "Verify each pinned image against its published release with gh and the registry.")
 	if err := fs.Parse(args); err != nil {
-		return err
+		return errors.Wrap(errors.ErrCodeInvalidRequest, "parse the pins flags", err)
 	}
 	p, err := readPins(*file)
 	if err != nil {
@@ -367,7 +384,7 @@ func pinsCmd(args []string, out io.Writer, v verifier) error {
 		versions = append(versions, e.Version)
 	}
 	if _, err = fmt.Fprintf(out, "AICR pins agree: %s pinned; %s tested\n", p.Operator.AICRVersion, strings.Join(versions, ", ")); err != nil {
-		return err
+		return errors.Wrap(errors.ErrCodeInternal, "write the pins summary", err)
 	}
 	if !*attestations {
 		return nil

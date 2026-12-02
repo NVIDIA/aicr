@@ -3,7 +3,7 @@
 Produced on 2026-11-22 by the pinned AICR image
 `ghcr.io/nvidia/aicr@sha256:4c7ac0f9461c14b7d9a4e86d7742b968a25149ed83bcbc52cd87e11d22871304`
 (v1.3.0, commit `d349348`), unmodified, for the lane criteria, except the
-snapshot and registry fixtures, which say how they were made. v1.3.0 is the
+snapshot JSON and registry fixtures, which say how they were made. v1.3.0 is the
 lowest supported release.
 
 | Fixture | Produced by |
@@ -19,6 +19,7 @@ lowest supported release.
 | `snapshot-kind-no-gpu.json` | `aicr snapshot` from AICR v1.0.0 in exact-ServiceAccount mode on a kind v1.37 node without GPUs (`make operator-e2e`), keys sorted, with `metadata.version` set to `1.3.0`. The `Snapshot` schema is the same in v1.0.0, v1.3.0 and v1.4.0 |
 | `snapshot-eks-amazonlinux.json` | `snapshot-kind-no-gpu.json` edited to an EKS node on Amazon Linux 2023: the K8s node provider, OS image, kernel and OS release, with AICR's fingerprint to match. Not a capture; AICR relaxes `os=amazonlinux` to `any` unless the OS is stated |
 | `snapshot-eks-pre-driver.json` | `snapshot-kind-no-gpu.json` edited to an EKS Ubuntu node before the GPU stack: no GPU feature-discovery labels, the GPU hardware subtype reporting a PCI-detected H100 (`model: h100`), with AICR's fingerprint to match. Not a capture |
+| `snapshot-rbac/` | `aicr snapshot --add-roles-to-service-account aicr-snapshot-agent --namespace aicr-discovery` from the same image, run on 2026-12-02: the agent's Role (`01-role.yaml`) and ClusterRole (`03-clusterrole.yaml`), whose rules the chart grants; the bindings it also writes are left out |
 
 Notes:
 
@@ -40,5 +41,5 @@ Notes:
   the same commit. Against v1.2.0, `RecipeResult` adds the optional
   `metadata.artifacts` and `metadata.rdmaNamespaceMode`; `Snapshot` is
   unchanged.
-- The snapshot fixtures were captured or edited for v1.0.0 and moved here
-  with the floor. Only the release stamp the version gate checks changed.
+- The snapshot JSON fixtures were captured or edited for v1.0.0 and moved
+  here with the floor. Only the release stamp the version gate checks changed.

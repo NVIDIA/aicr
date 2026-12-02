@@ -13,6 +13,7 @@ Produced on 2026-12-01 by the pinned AICR image
 | `upgrade-check-v1.3.0-to-v1.4.0-gke.json` | The same for the GKE lane recipes, which have no aws-ebs-csi-driver |
 | `upgrade-check-eks-training-to-kubeflow.json` | `aicr upgrade-check` from the training recipe to the training + kubeflow recipe (an added component) |
 | `bundle-h100-eks-ubuntu-training-kubeflow/` | `aicr bundle --recipe <EKS lane recipe> --deployer helm --readiness-hooks`: the same file selection as the v1.3.0 fixture, and the full top-level listing (`LISTING.txt`) |
+| `snapshot-rbac/` | `aicr snapshot --add-roles-to-service-account aicr-snapshot-agent --namespace aicr-discovery` from the same image, run on 2026-12-02: the agent's Role (`01-role.yaml`) and ClusterRole (`03-clusterrole.yaml`), whose rules the chart grants; the bindings it also writes are left out |
 
 Notes:
 
@@ -36,5 +37,5 @@ Notes:
   the same commit. Against v1.3.0, `RecipeResult` adds the `gb10`
   accelerator and `crdOwnership` under `metadata.artifacts`, which the lane
   recipes do not carry; `Snapshot` is unchanged.
-- No snapshot fixture: the operator's snapshot parsing is unchanged, and the
-  v1.3.0 snapshot fixtures still cover it.
+- No snapshot JSON fixture: the operator's snapshot parsing is unchanged, and
+  the v1.3.0 snapshot fixtures still cover it.
