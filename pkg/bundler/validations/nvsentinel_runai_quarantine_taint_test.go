@@ -179,10 +179,12 @@ func TestRunaiQuarantineRuleSetsPinnedToVerifiedVersion(t *testing.T) {
 	if got := comp.Helm.DefaultVersion; got != runaiQuarantineRuleSetsVerifiedAt {
 		t.Errorf("%s is pinned at %q but the Run:ai leaves' fault-quarantine.ruleSets were only verified against %q.\n"+
 			"Re-verify before shipping this bump:\n"+
-			"  go test -count=1 -run '^TestNVSentinelRunaiQuarantineTaintChartRender$' ./pkg/bundler/validations/\n"+
+			"  go test -v -count=1 -run '^TestNVSentinelRunaiQuarantineTaintChartRender$' ./pkg/bundler/validations/\n"+
+			"The output must show '--- PASS: TestNVSentinelRunaiQuarantineTaintChartRender'. A bare 'ok' is not\n"+
+			"enough: without helm on PATH the test skips, and the package still reports ok.\n"+
 			"If it fails, update the list in each Run:ai leaf under recipes/overlays/ to the chart's, keeping\n"+
-			"the %s taint on every rule set that cordons. Then update runaiQuarantineRuleSetsVerifiedAt\n"+
-			"here and the version the leaves' comments name.",
+			"the %s taint on every rule set that cordons. Only after a PASS, update\n"+
+			"runaiQuarantineRuleSetsVerifiedAt here and the version the leaves' comments name.",
 			nvsentinelComponent, got, runaiQuarantineRuleSetsVerifiedAt, runaiGPUFaultTaint)
 	}
 
@@ -224,8 +226,9 @@ func TestRunaiQuarantineRuleSetsPinnedToVerifiedVersion(t *testing.T) {
 // `make test`/`make qualify` (always -short) and runs in the scheduled
 // render-check workflow, which no pull request triggers.
 // TestRunaiQuarantineRuleSetsPinnedToVerifiedVersion covers that gap. Run on
-// demand:
-// `go test ./pkg/bundler/validations/... -run TestNVSentinelRunaiQuarantineTaintChartRender`.
+// demand, and read the output for `--- PASS`, since it skips without helm on
+// PATH and the package then still reports ok:
+// `go test -v -count=1 ./pkg/bundler/validations/... -run TestNVSentinelRunaiQuarantineTaintChartRender`.
 func TestNVSentinelRunaiQuarantineTaintChartRender(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping live chart-render integration test in short mode")

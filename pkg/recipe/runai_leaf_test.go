@@ -16,6 +16,7 @@ package recipe
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -327,14 +328,40 @@ func TestRunaiLeavesQuarantineAppliesGPUFaultTaint(t *testing.T) {
 				t.Errorf("gpu-operator daemonsets.tolerations %v has no keyed toleration for %s; an operand left "+
 					"misscheduled on a quarantined node stops every driver upgrade", operands, runaiGPUFaultTaintKey)
 			}
-			for _, key := range []string{"nvsentinel.dgxc.nvidia.com/external-remediation", "nvidia.com/gpu"} {
-				kept := slices.ContainsFunc(operands, func(item any) bool {
-					toleration, _ := item.(map[string]any)
-					return toleration["key"] == key
-				})
+			// A leaf list replaces its parent's, so the leaf must restate every
+			// entry the parent resolves to, whole: a changed effect or a new
+			// parent entry is as much a drop as a missing key.
+			parentCriteria := *c
+			parentCriteria.Platform = CriteriaPlatformAny
+			parent, parentErr := NewBuilder().BuildFromCriteria(context.Background(), &parentCriteria)
+			if parentErr != nil {
+				t.Fatalf("BuildFromCriteria(parent): %v", parentErr)
+			}
+			if slices.Contains(parent.Metadata.AppliedOverlays, tt.leaf) {
+				t.Fatalf("parent criteria resolved to %v, which still includes %s", parent.Metadata.AppliedOverlays, tt.leaf)
+			}
+			parentRef := parent.GetComponentRef("gpu-operator")
+			if parentRef == nil {
+				t.Fatal("gpu-operator is absent from the parent's resolved recipe")
+			}
+			parentValues, valuesErr := GetComponentValuesWithContext(context.Background(), nil, parentRef)
+			if valuesErr != nil {
+				t.Fatalf("GetComponentValuesWithContext(parent gpu-operator): %v", valuesErr)
+			}
+			rawParentOperands, _ := lookupValueAtPath(parentValues, "daemonsets", "tolerations")
+			parentOperands, _ := rawParentOperands.([]any)
+			if len(parentOperands) == 0 {
+				t.Fatal("the parent resolves no gpu-operator daemonsets.tolerations; this check compares against nothing")
+			}
+			for _, want := range parentOperands {
+				kept := slices.ContainsFunc(operands, func(item any) bool { return reflect.DeepEqual(item, want) })
 				if !kept {
-					t.Errorf("gpu-operator daemonsets.tolerations %v dropped base.yaml's %s entry, which a leaf list replaces", operands, key)
+					t.Errorf("gpu-operator daemonsets.tolerations %v does not restate the parent's entry %v, which a leaf list replaces", operands, want)
 				}
+			}
+			if want := len(parentOperands) + 1; len(operands) != want {
+				t.Errorf("gpu-operator daemonsets.tolerations has %d entries %v, want the parent's %d plus one for %s",
+					len(operands), operands, len(parentOperands), runaiGPUFaultTaintKey)
 			}
 
 			rawDaemons, _ := lookupValueAtPath(componentValues(runaiClusterComponent), runaiDaemonTolerationsPath...)

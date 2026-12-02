@@ -123,7 +123,9 @@ spec:
     # TestNVSentinelRunaiQuarantineTaintChartRender diffs the list against the
     # chart's; it pulls the chart, so it runs weekly and on demand, not on a PR.
     # TestRunaiQuarantineRuleSetsPinnedToVerifiedVersion fails a PR that moves
-    # the nvsentinel pin until that diff has been rerun at the new version.
+    # the nvsentinel pin until runaiQuarantineRuleSetsVerifiedAt names the new
+    # version. It cannot tell whether the diff was rerun first, so its message
+    # says how to rerun it and what a real pass looks like.
     #
     # Not yet with nvsentinel-remediation's post-reboot validation, which hands
     # the taint to lifecycle-manager: the taint would have to be listed under
