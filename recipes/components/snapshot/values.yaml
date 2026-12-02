@@ -19,7 +19,7 @@
 # docs/user/component-catalog.md#enabling-snapshot-with-dynamo.
 
 # Fixed resource names, which the health check asserts, whatever release name
-# the deployer composes.
+# the deployer composes (TestSnapshotHealthCheckMatchesValues).
 fullnameOverride: snapshot
 
 # Tolerate every taint so the operator can land on tainted system pools, as

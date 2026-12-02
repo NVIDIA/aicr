@@ -14,11 +14,17 @@
 
 package recipe
 
-import "testing"
+import (
+	"testing"
+
+	"aicr.run/recipes"
+	"gopkg.in/yaml.v3"
+)
 
 const (
 	snapshotComponent  = "snapshot"
 	snapshotValuesFile = "components/snapshot/values.yaml"
+	snapshotNamespace  = "snapshot"
 )
 
 // dynamoDeclaredSnapshot maps each pinned dynamo-platform chart version to the
@@ -53,4 +59,97 @@ func TestSnapshotPinFollowsDynamoPlatform(t *testing.T) {
 		t.Errorf("snapshot is pinned at %s, but dynamo-platform %s declares %s",
 			snapshot.Helm.DefaultVersion, dynamo.Helm.DefaultVersion, want)
 	}
+}
+
+// TestSnapshotHealthCheckMatchesValues ties the values file to the health
+// check: the chart names the operator Deployment <fullname>-operator and the
+// agent DaemonSet <fullname>-agent, and the check asserts both names as
+// literals. Without fullnameOverride the chart names them after the release,
+// which a deployer may prefix (an Argo CD child, a Flux HelmRelease), and a
+// healthy install would read as unhealthy.
+func TestSnapshotHealthCheckMatchesValues(t *testing.T) {
+	t.Parallel()
+
+	raw, err := recipes.FS.ReadFile(snapshotValuesFile)
+	if err != nil {
+		t.Fatalf("read %s: %v", snapshotValuesFile, err)
+	}
+	var values map[string]any
+	if err = yaml.Unmarshal(raw, &values); err != nil {
+		t.Fatalf("parse %s: %v", snapshotValuesFile, err)
+	}
+	fullnameOverride, ok := values["fullnameOverride"].(string)
+	if !ok || fullnameOverride == "" {
+		t.Fatalf("%s must set fullnameOverride; without it the operator and agent carry the release name", snapshotValuesFile)
+	}
+
+	registry, err := GetComponentRegistry()
+	if err != nil {
+		t.Fatalf("GetComponentRegistry: %v", err)
+	}
+	comp := registry.Get(snapshotComponent)
+	if comp == nil {
+		t.Fatal("snapshot is missing from recipes/registry.yaml")
+	}
+	if comp.Helm.DefaultNamespace != snapshotNamespace {
+		t.Errorf("snapshot defaultNamespace = %q, want %q", comp.Helm.DefaultNamespace, snapshotNamespace)
+	}
+
+	asserted := healthCheckWorkloads(t, comp.HealthCheck.AssertFile)
+	for _, want := range []struct{ kind, name string }{
+		{"Deployment", fullnameOverride + "-operator"},
+		{"DaemonSet", fullnameOverride + "-agent"},
+	} {
+		got := asserted[want.kind]
+		if len(got) != 1 {
+			t.Errorf("health check asserts %d %s objects (%v), want one named %s", len(got), want.kind, got, want.name)
+			continue
+		}
+		if got[0] != snapshotNamespace+"/"+want.name {
+			t.Errorf("health check asserts %s %s, but %s renders %s/%s",
+				want.kind, got[0], snapshotValuesFile, snapshotNamespace, want.name)
+		}
+	}
+}
+
+// healthCheckWorkloads returns the namespace/name of every Deployment and
+// DaemonSet the health check asserts, by kind.
+func healthCheckWorkloads(t *testing.T, assertFile string) map[string][]string {
+	t.Helper()
+
+	raw, err := recipes.FS.ReadFile(assertFile)
+	if err != nil {
+		t.Fatalf("read %s: %v", assertFile, err)
+	}
+	var test struct {
+		Spec struct {
+			Steps []struct {
+				Try []struct {
+					Assert struct {
+						Resource struct {
+							Kind     string `yaml:"kind"`
+							Metadata struct {
+								Name      string `yaml:"name"`
+								Namespace string `yaml:"namespace"`
+							} `yaml:"metadata"`
+						} `yaml:"resource"`
+					} `yaml:"assert"`
+				} `yaml:"try"`
+			} `yaml:"steps"`
+		} `yaml:"spec"`
+	}
+	if err = yaml.Unmarshal(raw, &test); err != nil {
+		t.Fatalf("parse %s: %v", assertFile, err)
+	}
+
+	out := map[string][]string{}
+	for _, step := range test.Spec.Steps {
+		for _, try := range step.Try {
+			res := try.Assert.Resource
+			if res.Kind == "Deployment" || res.Kind == "DaemonSet" {
+				out[res.Kind] = append(out[res.Kind], res.Metadata.Namespace+"/"+res.Metadata.Name)
+			}
+		}
+	}
+	return out
 }

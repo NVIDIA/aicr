@@ -1729,15 +1729,15 @@ aicr bundle -r recipe.yaml \
   -o ./bundles
 ```
 
-Only the Snapshot agent and operator may write to the checkpoint store. The agent restores those checkpoints into workloads, so anyone who can write to a shared NFS or EFS export controls what restored replicas run. Upstream requires the store to prevent unauthorized modification through filesystem permissions or the storage server's access controls ([storage.md](https://github.com/ai-dynamo/snapshot/blob/v0.2.0/docs/operations/storage.md)).
+Only the Snapshot agent and operator may write to the checkpoint store. The agent restores those checkpoints into workloads, so anyone who can write to a shared NFS or EFS export controls what restored replicas run. Upstream requires the store to prevent unauthorized modification through filesystem permissions or the storage server's access controls ([storage.md](https://github.com/ai-dynamo/snapshot/blob/v0.2.0/docs/operations/storage.md)). Limit read access to the agent and operator as well: each checkpoint holds the captured worker's CPU and GPU memory, including model weights and any credentials it held in memory, such as Hugging Face or NGC tokens.
 
-The chart's claim carries `helm.sh/resource-policy: keep`, so uninstalling Snapshot leaves the claim and its checkpoints behind. Delete it by hand.
+The chart's claim carries `helm.sh/resource-policy: keep`, so uninstalling Snapshot leaves the claim and its checkpoints behind. Keep read and write access limited until you delete it by hand.
 
 **GPU stacks.** The agent runs under the RuntimeClass the GPU Operator creates as `nvidia`. These Dynamo leaves do not provide it by default and are not supported: `h100-aks-ubuntu-inference-dynamo` (the azure-managed GPU stack names it `nvidia-container-runtime`), `gb200-oke-ubuntu-inference-dynamo` (the oci-managed stack runs `runc` on CRI-O), and `vr200-rke2-ubuntu-inference-dynamo` and `b300-mk8s-ubuntu-inference-dynamo` (the GPU Operator runs in NRI mode, which creates no RuntimeClass).
 
 **Sizing.** The agent's defaults suit large GPU nodes, and the PageBroker reserves a transfer ring of host memory (4 GiB per visible GPU by default) that a lower `pageBroker.resources` does not shrink. Size it with `pageBroker.transferBufferCount` and `pageBroker.transferChunkBytes`, and override `pageBroker.resources`, `daemonset.resources` and `pageBroker.staging.sizeLimit` to match.
 
-**RKE2.** AICR's RKE2 recipes run the GPU Operator in NRI mode, so the agent has no RuntimeClass there and Snapshot is not supported on them. On an RKE2 cluster whose GPU Operator creates the `nvidia` RuntimeClass, also set `snapshot:runtime.socketPath=/run/k3s/containerd/containerd.sock` and `snapshot:runtime.storageDir=/var/lib/rancher/rke2/agent/containerd`.
+**RKE2.** The `rke2` recipe and every recipe built on it except `rke2-sles`, including the `vr200-rke2-*` leaves, run the GPU Operator in NRI mode, which creates no `nvidia` RuntimeClass, so Snapshot is not supported on them. `rke2-sles` turns NRI off and keeps the `nvidia` RuntimeClass. There, and on any RKE2 cluster whose GPU Operator creates that RuntimeClass, also set `snapshot:runtime.socketPath=/run/k3s/containerd/containerd.sock` and `snapshot:runtime.storageDir=/var/lib/rancher/rke2/agent/containerd`.
 
 **Privileged agent.** The `snapshot-agent` DaemonSet runs privileged with `hostPID`, `hostIPC` and `hostNetwork`, so the `snapshot` namespace must allow privileged pods. Where Pod Security Standards are enforced, label it `pod-security.kubernetes.io/enforce=privileged` before the install.
 
