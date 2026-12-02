@@ -16,7 +16,9 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -29,6 +31,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/component-helpers/scheduling/corev1/nodeaffinity"
 )
 
 // snapshotComponent is the recipe componentRef for Snapshot
@@ -36,15 +39,20 @@ import (
 // `aicr snapshot` command, which captures cluster state.
 const snapshotComponent = "snapshot"
 
-// Defaults of the Snapshot chart (v0.2.0), the documented prerequisites in its
-// README, the node labels GPU Feature Discovery sets, and the admission probe.
+// Names, labels and defaults of the Snapshot chart (v0.2.0), the documented
+// prerequisites in its README, the node labels GPU Feature Discovery sets, and
+// the admission probe.
 const (
 	snapshotDefaultNamespace = "snapshot"
 	snapshotClaimName        = "snapshot-pvc"
+	snapshotDefaultRuntime   = "containerd"
 
-	snapshotOperatorDeployment   = "snapshot-operator"
-	snapshotAgentDaemonSetSuffix = "-agent"
-	snapshotCheckpointVolume     = "checkpoints"
+	snapshotComponentLabel    = "app.kubernetes.io/component"
+	snapshotOperatorSuffix    = "-operator"
+	snapshotOperatorComponent = "operator"
+	snapshotAgentSuffix       = "-agent"
+	snapshotAgentComponent    = "snapshot-agent"
+	snapshotCheckpointVolume  = "checkpoints"
 
 	snapshotKernelFloor      = ">= 5.13"
 	snapshotKernelMajor      = 5
@@ -70,22 +78,28 @@ const (
 	snapshotGPUNodesName = "gpu-nodes"
 )
 
-// snapshotAgentHostPaths are the host directories the agent mounts. The probe
-// mounts them too, because a policy can allow a privileged container and still
-// refuse hostPath volumes.
-var snapshotAgentHostPaths = []string{
-	"/proc",
-	"/sys/fs/cgroup",
-	"/var/lib/kubelet/pods",
-	"/var/lib/kubelet/pod-resources",
-	"/var/lib/kubelet/seccomp",
-	"/run/containerd",
-	"/var/lib/containerd",
-}
+// snapshotAgentHostPaths are the host directories the agent mounts on every
+// runtime, and snapshotRuntimeHostPaths the runtime socket and storage
+// directories it mounts for each runtime the chart (v0.2.0) supports, keyed by
+// the runtime name the kubelet reports. The probe mounts them too, because a
+// policy can allow a privileged container and still refuse hostPath volumes.
+var (
+	snapshotAgentHostPaths = []string{
+		"/proc",
+		"/sys/fs/cgroup",
+		"/var/lib/kubelet/pods",
+		"/var/lib/kubelet/pod-resources",
+		"/var/lib/kubelet/seccomp",
+	}
+	snapshotRuntimeHostPaths = map[string][]string{
+		"containerd": {"/run/containerd", "/var/lib/containerd"},
+		"cri-o":      {"/var/run/crio", "/var/lib/containers"},
+	}
+)
 
-// snapshotRequirement is the outcome of one prerequisite. code is set only when
-// the requirement could not be read for a reason worth naming (a denied read, a
-// timeout); every other failure is a cluster that does not meet it.
+// snapshotRequirement is the outcome of one prerequisite. code is set on every
+// failed read and empty when the cluster was read and does not meet the
+// requirement.
 type snapshotRequirement struct {
 	name   string
 	ok     bool
@@ -124,8 +138,8 @@ func snapshotFailureCode(failed []snapshotRequirement) errors.ErrorCode {
 
 // checkSnapshotRequirements verifies that the cluster meets Snapshot's
 // prerequisites and reports every failure in one run. It skips only when the
-// recipe does not declare snapshot. A claim or namespace that does not exist yet
-// is not a failure, since the install creates them.
+// recipe does not declare snapshot. The deployment phase runs after the
+// install, so a missing operator, checkpoint claim or namespace is a failure.
 func checkSnapshotRequirements(ctx *validators.Context) error {
 	if !validators.RecipeDeclares(ctx, snapshotComponent) {
 		return validators.SkipWithReason(validators.SkipReasonComponentNotInRecipe,
@@ -153,10 +167,11 @@ func checkSnapshotRequirements(ctx *validators.Context) error {
 		results = append(results, snapshotRequirement{name: snapshotGPUNodesName, code: snapshotReadCode(err),
 			detail: "could not list GPU nodes, so the node requirements (kernel, container-runtime, driver, mig) were not evaluated: " + err.Error()})
 	}
+	namespace := snapshotNamespace(ctx)
 	results = append(results,
 		snapshotGPUOperatorRequirement(ctx),
-		snapshotStoreRequirement(ctx, snapshotNamespace(ctx), gpuNodes, nodesKnown),
-		snapshotNamespaceRequirement(ctx, snapshotNamespace(ctx)),
+		snapshotStoreRequirement(ctx, namespace, gpuNodes, nodesKnown),
+		snapshotNamespaceRequirement(ctx, namespace, gpuNodes),
 	)
 
 	var failed []snapshotRequirement
@@ -210,17 +225,34 @@ func snapshotKernelRequirement(nodes []corev1.Node) snapshotRequirement {
 	return snapshotRequirement{name: "kernel", ok: true, detail: "every GPU node meets " + snapshotKernelFloor}
 }
 
+// snapshotRuntimeRequirement checks that every GPU node runs the same runtime,
+// one Snapshot supports; the agent DaemonSet is configured for a single runtime.
 func snapshotRuntimeRequirement(nodes []corev1.Node) snapshotRequirement {
+	const name = "container-runtime"
 	var bad []string
+	byRuntime := map[string][]string{}
 	for _, n := range nodes {
-		if rt := n.Status.NodeInfo.ContainerRuntimeVersion; !snapshotRuntimeSupported(rt) {
+		rt := n.Status.NodeInfo.ContainerRuntimeVersion
+		if !snapshotRuntimeSupported(rt) {
 			bad = append(bad, fmt.Sprintf("%s runs %q", n.Name, rt))
+			continue
 		}
+		runtimeName := snapshotRuntimeName(rt)
+		byRuntime[runtimeName] = append(byRuntime[runtimeName], n.Name)
 	}
 	if len(bad) > 0 {
-		return snapshotRequirement{name: "container-runtime", detail: strings.Join(bad, ", ") + "; Snapshot needs containerd or CRI-O"}
+		return snapshotRequirement{name: name, detail: strings.Join(bad, ", ") + "; Snapshot needs containerd or CRI-O"}
 	}
-	return snapshotRequirement{name: "container-runtime", ok: true, detail: "every GPU node runs containerd or CRI-O"}
+	runtimes := slices.Sorted(maps.Keys(byRuntime))
+	if len(runtimes) > 1 {
+		groups := make([]string, 0, len(runtimes))
+		for _, rt := range runtimes {
+			groups = append(groups, rt+" on "+strings.Join(byRuntime[rt], ", "))
+		}
+		return snapshotRequirement{name: name, detail: "the GPU nodes run more than one container runtime (" +
+			strings.Join(groups, "; ") + "); Snapshot's agent is configured for one runtime (runtime.type)"}
+	}
+	return snapshotRequirement{name: name, ok: true, detail: "every GPU node runs " + strings.Join(runtimes, ", ")}
 }
 
 func snapshotDriverRequirement(nodes []corev1.Node) snapshotRequirement {
@@ -285,87 +317,118 @@ func snapshotGPUOperatorRequirement(ctx *validators.Context) snapshotRequirement
 	return snapshotRequirement{name: gpuOperatorComponent, ok: true, detail: fmt.Sprintf("GPU Operator %s meets %s", version, snapshotGPUOperatorFloor)}
 }
 
-// snapshotClaimInUse returns the checkpoint claim the operator Deployment mounts,
-// and the Deployment, which is nil before the install. Before the install the
-// chart's default claim name stands in; any other read error is returned,
-// because the claim in use is then unknown.
-func snapshotClaimInUse(ctx *validators.Context, namespace string) (name string, deploy *appsv1.Deployment, err error) {
-	deploy, err = ctx.Clientset.AppsV1().Deployments(namespace).Get(ctx.Ctx, snapshotOperatorDeployment, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		return snapshotClaimName, nil, nil
-	}
+// snapshotChartObject reports whether an object carries the name suffix and the
+// app.kubernetes.io/component label the Snapshot chart gives it. The name's
+// prefix is the release's full name, which the deployer chooses.
+func snapshotChartObject(meta *metav1.ObjectMeta, suffix, component string) bool {
+	return strings.HasSuffix(meta.Name, suffix) && meta.Labels[snapshotComponentLabel] == component
+}
+
+// snapshotFindOperator returns the Snapshot operator Deployment in namespace;
+// found is false when there is none.
+func snapshotFindOperator(ctx *validators.Context, namespace string) (deploy *appsv1.Deployment, found bool, err error) {
+	list, err := ctx.Clientset.AppsV1().Deployments(namespace).List(ctx.Ctx, metav1.ListOptions{})
 	if err != nil {
-		return "", nil, err
+		return nil, false, err
 	}
-	for _, v := range deploy.Spec.Template.Spec.Volumes {
-		if v.Name == snapshotCheckpointVolume && v.PersistentVolumeClaim != nil && v.PersistentVolumeClaim.ClaimName != "" {
-			return v.PersistentVolumeClaim.ClaimName, deploy, nil
+	for i := range list.Items {
+		if snapshotChartObject(&list.Items[i].ObjectMeta, snapshotOperatorSuffix, snapshotOperatorComponent) {
+			return &list.Items[i], true, nil
 		}
 	}
-	return snapshotClaimName, deploy, nil
+	return nil, false, nil
+}
+
+// snapshotOperatorClaim returns the claim the operator mounts as its checkpoint
+// volume, or the chart's default claim name when it names none.
+func snapshotOperatorClaim(deploy *appsv1.Deployment) string {
+	for _, v := range deploy.Spec.Template.Spec.Volumes {
+		if v.Name == snapshotCheckpointVolume && v.PersistentVolumeClaim != nil && v.PersistentVolumeClaim.ClaimName != "" {
+			return v.PersistentVolumeClaim.ClaimName
+		}
+	}
+	return snapshotClaimName
 }
 
 // snapshotSharedNodeProblem decides whether a ReadWriteOnce claim can serve both
 // the agent on each GPU node and the operator Deployment. It can only with one
-// GPU node and the operator pinned to it, or a cluster with a single node. It
-// returns "" when the exception holds, otherwise the reason it does not; code is
+// GPU node that is the only node the operator's node selector and required node
+// affinity match; taints are not considered. It returns "" when the exception
+// holds, otherwise the reason it does not or why it was not evaluated; code is
 // set when the reason is a failed read.
 func snapshotSharedNodeProblem(ctx *validators.Context, deploy *appsv1.Deployment, gpuNodes []corev1.Node, nodesKnown bool) (problem string, code errors.ErrorCode) {
 	if !nodesKnown {
 		return "the GPU nodes could not be listed, so whether the agent and the operator share a node is unknown", ""
 	}
 	if len(gpuNodes) == 0 {
-		return "", "" // gpu-nodes already fails; there is no agent to share with.
+		return "no node carries " + snapshotGPUPresentLabel + "=true, so whether the agent and the operator share one was not evaluated", ""
 	}
 	if len(gpuNodes) > 1 {
 		return fmt.Sprintf("the cluster has %d GPU nodes, whose agents all mount it", len(gpuNodes)), ""
 	}
+	gpu := gpuNodes[0].Name
 	// The hostname label need not equal the node name.
 	gpuHost := gpuNodes[0].Labels[snapshotHostnameLabel]
 	if gpuHost == "" {
-		gpuHost = gpuNodes[0].Name
-	}
-	if deploy != nil {
-		if pin := deploy.Spec.Template.Spec.NodeSelector[snapshotHostnameLabel]; pin != "" {
-			if pin == gpuHost {
-				return "", ""
-			}
-			return fmt.Sprintf("the snapshot operator is pinned to %s=%s, not the GPU node (%s)", snapshotHostnameLabel, pin, gpuHost), ""
-		}
+		gpuHost = gpu
 	}
 	all, err := ctx.Clientset.CoreV1().Nodes().List(ctx.Ctx, metav1.ListOptions{})
 	if err != nil {
 		return "could not list the nodes to see where the snapshot operator can run: " + err.Error(), snapshotReadCode(err)
 	}
-	if len(all.Items) <= 1 {
-		return "", ""
+	affinity := nodeaffinity.GetRequiredNodeAffinity(&corev1.Pod{Spec: deploy.Spec.Template.Spec})
+	gpuMatches := false
+	var others []string
+	for i := range all.Items {
+		match, err := affinity.Match(&all.Items[i])
+		if err != nil {
+			return "the snapshot operator's required node affinity could not be evaluated, so where it can run is unknown: " + err.Error(), ""
+		}
+		if !match {
+			continue
+		}
+		if all.Items[i].Name == gpu {
+			gpuMatches = true
+		} else {
+			others = append(others, all.Items[i].Name)
+		}
 	}
-	return fmt.Sprintf("the snapshot operator can be scheduled on any of the %d nodes; pin it to the GPU node (operator.nodeSelector %s=%s) or use a ReadWriteMany claim",
-		len(all.Items), snapshotHostnameLabel, gpuHost), ""
+	advice := fmt.Sprintf("pin it to the GPU node (operator.nodeSelector %s=%s) or use a ReadWriteMany claim", snapshotHostnameLabel, gpuHost)
+	switch {
+	case !gpuMatches && len(others) == 0:
+		return "the snapshot operator's node selector and required node affinity match no node; " + advice, ""
+	case !gpuMatches:
+		return fmt.Sprintf("the snapshot operator can run only on %s, not the GPU node (%s); %s", strings.Join(others, ", "), gpu, advice), ""
+	case len(others) > 0:
+		return fmt.Sprintf("the snapshot operator can be scheduled on %d nodes, not only the GPU node (%s); %s", len(others)+1, gpu, advice), ""
+	}
+	return "", ""
 }
 
-// snapshotStoreRequirement checks that the checkpoint claim is bound, a
-// filesystem claim, and ReadWriteMany (ReadWriteOnce only where
-// snapshotSharedNodeProblem allows). A missing claim passes before the install
-// and fails once the operator mounts it. gpuNodes is meaningful only when
-// nodesKnown is true.
+// snapshotStoreRequirement checks that the operator is installed and that the
+// checkpoint claim it mounts exists, is bound, a filesystem claim, and
+// ReadWriteMany (ReadWriteOnce only where snapshotSharedNodeProblem allows).
+// The claim is read only once the operator is found, so a claim waiting for its
+// first consumer is not judged before the operator exists. gpuNodes is
+// meaningful only when nodesKnown is true.
 func snapshotStoreRequirement(ctx *validators.Context, namespace string, gpuNodes []corev1.Node, nodesKnown bool) snapshotRequirement {
 	name := "checkpoint-store"
-	claimName, deploy, err := snapshotClaimInUse(ctx, namespace)
-	installed := deploy != nil
+	deploy, found, err := snapshotFindOperator(ctx, namespace)
 	if err != nil {
 		return snapshotRequirement{name: name, code: snapshotReadCode(err),
-			detail: fmt.Sprintf("could not read the %s Deployment in %s, so the checkpoint claim it mounts is unknown: %v",
-				snapshotOperatorDeployment, namespace, err)}
+			detail: fmt.Sprintf("could not list the Deployments in %s, so the snapshot operator and the checkpoint claim it mounts are unknown: %v",
+				namespace, err)}
 	}
+	if !found {
+		return snapshotRequirement{name: name, detail: fmt.Sprintf(
+			"no snapshot operator Deployment (*%s, %s=%s) in %s, so Snapshot is not installed there and its checkpoint claim was not read",
+			snapshotOperatorSuffix, snapshotComponentLabel, snapshotOperatorComponent, namespace)}
+	}
+	claimName := snapshotOperatorClaim(deploy)
 	claim, err := ctx.Clientset.CoreV1().PersistentVolumeClaims(namespace).Get(ctx.Ctx, claimName, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		if installed {
-			return snapshotRequirement{name: name, detail: fmt.Sprintf(
-				"claim %s/%s, which the snapshot operator mounts, does not exist", namespace, claimName)}
-		}
-		return snapshotRequirement{name: name, ok: true,
-			detail: fmt.Sprintf("claim %s/%s not found, so the checkpoint store was not verified", namespace, claimName)}
+		return snapshotRequirement{name: name, detail: fmt.Sprintf(
+			"claim %s/%s, which the snapshot operator mounts, does not exist", namespace, claimName)}
 	}
 	if err != nil {
 		return snapshotRequirement{name: name, code: snapshotReadCode(err),
@@ -405,15 +468,15 @@ func snapshotStoreRequirement(ctx *validators.Context, namespace string, gpuNode
 		namespace, claimName, claim.Spec.AccessModes)}
 }
 
-// snapshotNamespaceRequirement checks that the namespace admits the privileged
-// node agent. A namespace with no enforce label is not assumed to allow it,
-// because the cluster's Pod Security default applies, so the API server is asked
-// to admit a privileged pod as a dry run.
-func snapshotNamespaceRequirement(ctx *validators.Context, namespace string) snapshotRequirement {
+// snapshotNamespaceRequirement checks that the namespace exists and admits the
+// privileged node agent. A namespace with no enforce label is not assumed to
+// allow it, because the cluster's Pod Security default applies, so the API
+// server is asked to admit a privileged pod as a dry run.
+func snapshotNamespaceRequirement(ctx *validators.Context, namespace string, gpuNodes []corev1.Node) snapshotRequirement {
 	name := "privileged-namespace"
 	ns, err := ctx.Clientset.CoreV1().Namespaces().Get(ctx.Ctx, namespace, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		return snapshotRequirement{name: name, ok: true, detail: "namespace " + namespace + " does not exist yet; label it privileged if the cluster enforces Pod Security"}
+		return snapshotRequirement{name: name, detail: "namespace " + namespace + " does not exist, so Snapshot is not installed there"}
 	}
 	if err != nil {
 		return snapshotRequirement{name: name, code: snapshotReadCode(err),
@@ -432,12 +495,12 @@ func snapshotNamespaceRequirement(ctx *validators.Context, namespace string) sna
 		return snapshotRequirement{name: name, code: snapshotReadCode(err),
 			detail: fmt.Sprintf("could not read the snapshot agent DaemonSet in %s, so the admission probe cannot run as its service account: %v", namespace, err)}
 	}
-	return snapshotAdmitsPrivilegedPod(ctx, name, namespace, serviceAccount)
+	return snapshotAdmitsPrivilegedPod(ctx, name, namespace, serviceAccount, snapshotProbeHostPaths(gpuNodes))
 }
 
 // snapshotAgentServiceAccount returns the service account of the deployed node
-// agent, or "" when it is not installed. A policy may admit privileged pods for
-// that account only. Before the install the probe uses the namespace default,
+// agent, or "" when no agent DaemonSet is found. A policy may admit privileged
+// pods for that account only. Without one the probe uses the namespace default,
 // because admission refuses a pod that names an account that does not exist.
 func snapshotAgentServiceAccount(ctx *validators.Context, namespace string) (string, error) {
 	sets, err := ctx.Clientset.AppsV1().DaemonSets(namespace).List(ctx.Ctx, metav1.ListOptions{})
@@ -445,7 +508,7 @@ func snapshotAgentServiceAccount(ctx *validators.Context, namespace string) (str
 		return "", err
 	}
 	for i := range sets.Items {
-		if strings.HasSuffix(sets.Items[i].Name, snapshotAgentDaemonSetSuffix) {
+		if snapshotChartObject(&sets.Items[i].ObjectMeta, snapshotAgentSuffix, snapshotAgentComponent) {
 			if sa := sets.Items[i].Spec.Template.Spec.ServiceAccountName; sa != "" {
 				return sa, nil
 			}
@@ -454,13 +517,32 @@ func snapshotAgentServiceAccount(ctx *validators.Context, namespace string) (str
 	return "", nil
 }
 
+// snapshotProbeHostPaths returns the host directories the agent mounts on the
+// GPU nodes: those of every runtime, plus those of each supported runtime the
+// nodes report, or of containerd, the chart's default runtime, when none does.
+func snapshotProbeHostPaths(gpuNodes []corev1.Node) []string {
+	paths := slices.Clone(snapshotAgentHostPaths)
+	seen := map[string]bool{}
+	for _, n := range gpuNodes {
+		rt := snapshotRuntimeName(n.Status.NodeInfo.ContainerRuntimeVersion)
+		if runtimePaths, ok := snapshotRuntimeHostPaths[rt]; ok && !seen[rt] {
+			seen[rt] = true
+			paths = append(paths, runtimePaths...)
+		}
+	}
+	if len(seen) == 0 {
+		paths = append(paths, snapshotRuntimeHostPaths[snapshotDefaultRuntime]...)
+	}
+	return paths
+}
+
 // snapshotAdmitsPrivilegedPod asks the API server, as a server-side dry run,
-// whether the namespace admits a privileged pod.
-func snapshotAdmitsPrivilegedPod(ctx *validators.Context, name, namespace, serviceAccount string) snapshotRequirement {
+// whether the namespace admits a privileged pod that mounts hostPaths.
+func snapshotAdmitsPrivilegedPod(ctx *validators.Context, name, namespace, serviceAccount string, hostPaths []string) snapshotRequirement {
 	privileged := true
 	hostPathType := corev1.HostPathUnset
-	volumes := make([]corev1.Volume, 0, len(snapshotAgentHostPaths))
-	for i, path := range snapshotAgentHostPaths {
+	volumes := make([]corev1.Volume, 0, len(hostPaths))
+	for i, path := range hostPaths {
 		volumes = append(volumes, corev1.Volume{
 			Name:         fmt.Sprintf("host-%d", i),
 			VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: path, Type: &hostPathType}},
@@ -489,15 +571,16 @@ func snapshotAdmitsPrivilegedPod(ctx *validators.Context, name, namespace, servi
 		},
 	}
 	if _, err := ctx.Clientset.CoreV1().Pods(namespace).Create(ctx.Ctx, probe, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}}); err != nil {
-		if allocmode.IsK8sTimeoutErr(err) {
-			// No admission decision was received, so the label advice below would be wrong.
-			return snapshotRequirement{name: name, code: errors.ErrCodeTimeout, detail: fmt.Sprintf(
-				"namespace %s has no %s label and the privileged-pod admission dry run timed out, so admission could not be evaluated: %v",
-				namespace, snapshotPodSecurityLabel, err)}
+		// Pod Security refuses with Forbidden; the label advice does not fit
+		// other errors, which carry no admission decision.
+		if apierrors.IsForbidden(err) {
+			return snapshotRequirement{name: name, detail: fmt.Sprintf(
+				"namespace %s has no %s label and the API server would not admit a privileged pod there (dry run): %v; the node agent is privileged, so label the namespace %s=%s",
+				namespace, snapshotPodSecurityLabel, err, snapshotPodSecurityLabel, snapshotPrivilegedLevel)}
 		}
-		return snapshotRequirement{name: name, detail: fmt.Sprintf(
-			"namespace %s has no %s label and the API server would not admit a privileged pod there (dry run): %v; the node agent is privileged, so label the namespace %s=%s",
-			namespace, snapshotPodSecurityLabel, err, snapshotPodSecurityLabel, snapshotPrivilegedLevel)}
+		return snapshotRequirement{name: name, code: snapshotReadCode(err), detail: fmt.Sprintf(
+			"namespace %s has no %s label and the privileged-pod admission dry run failed, so admission could not be evaluated: %v",
+			namespace, snapshotPodSecurityLabel, err)}
 	}
 	return snapshotRequirement{name: name, ok: true, detail: "namespace " + namespace + " admits a privileged pod (server-side dry run)"}
 }
@@ -521,10 +604,22 @@ func snapshotKernelSupported(kernel string) bool {
 	return major > snapshotKernelMajor || (major == snapshotKernelMajor && minor >= snapshotKernelMinor)
 }
 
-// snapshotRuntimeSupported reports whether a node's container runtime, as the
-// kubelet reports it (for example "containerd://2.3.7"), is one Snapshot drives.
+// snapshotRuntimeName returns the runtime name in a node's container runtime
+// version as the kubelet reports it ("containerd" for "containerd://2.3.7"), or
+// "" when it names none.
+func snapshotRuntimeName(version string) string {
+	name, _, found := strings.Cut(version, "://")
+	if !found {
+		return ""
+	}
+	return name
+}
+
+// snapshotRuntimeSupported reports whether a node's container runtime is one
+// Snapshot drives.
 func snapshotRuntimeSupported(version string) bool {
-	return strings.HasPrefix(version, "containerd://") || strings.HasPrefix(version, "cri-o://")
+	_, ok := snapshotRuntimeHostPaths[snapshotRuntimeName(version)]
+	return ok
 }
 
 // snapshotMIGEnabled reports clear evidence that MIG is on: a MIG config other

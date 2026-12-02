@@ -1122,7 +1122,7 @@ capability-driven automatic selection.
 
 The `snapshot-requirements` deployment check verifies that a cluster meets the prerequisites of Snapshot ([ai-dynamo/snapshot](https://github.com/ai-dynamo/snapshot), GPU checkpoint/restore). It is unrelated to the `aicr snapshot` command, which captures cluster state.
 
-It runs only for a recipe that declares the `snapshot` component and skips otherwise. List it in the recipe's deployment checks:
+It runs only for a recipe that declares the `snapshot` component and skips otherwise. The `snapshot` component arrives with [#3899](https://github.com/NVIDIA/aicr/pull/3899); until then no recipe can declare it, so the check skips for every recipe. List it in the recipe's deployment checks:
 
 ```yaml
 validation:
@@ -1137,14 +1137,18 @@ It evaluates every requirement and reports all that fail. If the GPU nodes canno
 |-------------|-------------|
 | `gpu-nodes` | At least one node carries `nvidia.com/gpu.present=true` |
 | `kernel` | Every GPU node runs Linux 5.13 or newer |
-| `container-runtime` | Every GPU node runs containerd or CRI-O |
+| `container-runtime` | Every GPU node runs the same runtime, containerd or CRI-O. The node agent is configured for one runtime, so GPU nodes on more than one fail, naming which nodes run which |
 | `driver` | Every GPU node reports a CUDA driver major version of 580 or newer |
 | `mig` | No GPU node has MIG enabled |
 | `gpu-operator` | The GPU Operator is 26.3 or newer |
-| `checkpoint-store` | The checkpoint claim is bound, is a filesystem claim, and is ReadWriteMany. A ReadWriteOnce claim passes only with one GPU node and the operator pinned to it (`operator.nodeSelector` on `kubernetes.io/hostname`) or no other node. Before the install a missing claim is not a failure |
-| `privileged-namespace` | The snapshot namespace admits a privileged pod. `pod-security.kubernetes.io/enforce=privileged` passes on the label alone; another level fails; with no label the API server is asked to admit a pod shaped like the node agent, as a server-side dry run. Admission webhooks that act on pod creation may see that request |
+| `checkpoint-store` | The Snapshot operator Deployment (a name ending in `-operator` and the label `app.kubernetes.io/component=operator`) exists, and the checkpoint claim it mounts exists, is bound, is a filesystem claim, and is ReadWriteMany. A ReadWriteOnce claim passes only with one GPU node that is the only node the operator's node selector and required node affinity match, for example `operator.nodeSelector` `nvidia.com/gpu.present=true` on a cluster with one GPU node; taints are not considered, and with no GPU node it is not evaluated and fails |
+| `privileged-namespace` | The snapshot namespace exists and admits a privileged pod. `pod-security.kubernetes.io/enforce=privileged` passes on the label alone; another level fails; with no label the API server is asked to admit a pod shaped like the node agent, as a server-side dry run: privileged, with the host paths the agent mounts for the runtime the GPU nodes report (containerd's when none is known). A Forbidden answer fails with the advice to label the namespace privileged; any other error means admission was not evaluated. Admission webhooks that act on pod creation may see that request |
+
+The deployment phase runs after the install, so a missing operator Deployment, checkpoint claim or snapshot namespace is a failure.
 
 The thresholds are the prerequisites in Snapshot's documentation, so a cluster below a documented floor fails even if checkpoint and restore work on it. The snapshot namespace is the `namespace` of the recipe's `snapshot` component, or `snapshot`.
+
+Snapshot's documentation asks for a ReadWriteMany checkpoint store. A ReadWriteOnce store on a single GPU node was tested end to end and is proposed upstream in [ai-dynamo/snapshot#625](https://github.com/ai-dynamo/snapshot/pull/625); the check follows that proposal.
 
 A prerequisite that cannot be read is a failure. A read the validator is not permitted to make is reported as `UNAUTHORIZED`, and a read that times out as a timeout.
 

@@ -82,7 +82,7 @@ const (
 	AssessmentJobDeadline = 5 * time.Minute
 	// ValidationJobDeadline bounds deployment validation; the rollout
 	// deadline can shorten it further.
-	ValidationJobDeadline = 60 * time.Minute
+	ValidationJobDeadline = 70 * time.Minute
 	// ValidationJobTerminationGrace is the validation Job pod's
 	// terminationGracePeriodSeconds. When ValidationJobDeadline fires, the
 	// `aicr validate` it runs gets SIGTERM and needs its full cancellation
