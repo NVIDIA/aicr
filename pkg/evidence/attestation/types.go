@@ -47,9 +47,11 @@ const (
 	// PredicateTypeV3 is the predicateType URI for recipe evidence whose
 	// predicate.recipe.digest is computed with
 	// CanonicalizeRecipeYAMLV3, excluding metadata.version (the CLI version
-	// that generated the recipe) from the hashed bytes. Two binaries built
-	// differently for the same commit and the same recipe therefore
-	// produce the same digest.
+	// that generated the recipe) and metadata.catalog (the catalog identity)
+	// from the hashed bytes. Two binaries built differently for the same
+	// commit and the same recipe therefore produce the same digest. Verifiers
+	// that predate the metadata.catalog exclusion report a digest mismatch
+	// for recipes that carry it.
 	//
 	// The profile block (Predicate.Profile) may be present or absent
 	// regardless of type, unlike v1/v2 where the type alone signaled

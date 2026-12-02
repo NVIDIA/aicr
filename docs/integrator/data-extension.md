@@ -616,6 +616,11 @@ metadata:
   another directory produce the same digest. Adding, removing or editing a
   file changes it. An empty directory or a changed execute bit does not, even
   though the bundle's `data/` copy keeps execute bits.
+- **Every file under `--data` counts, including VCS metadata.** In a git
+  clone, files under `.git/` enter the digest and the size limit below, so two
+  clones of the same commit record different digests and a `git fetch`
+  changes it. Point `--data` at a directory without VCS metadata, such as a
+  `git archive` export or a subdirectory of the clone.
 - **It identifies the catalog, not a bundle.** A bundle's `data/` copy can
   include files the digest skips, such as an unused `artifacts/bindings.yaml`,
   and keeps execute bits the digest ignores.
@@ -623,8 +628,10 @@ metadata:
   `metadata.catalog`, like `metadata.version`, so a catalog edit elsewhere
   does not make a recipe's evidence stale.
 
-Commands that resolve a recipe read the `--data` directory once, when they
-start, and use those bytes throughout:
+`aicr recipe`, `recipe list`, `query`, `bundle`, `validate` and `mirror list`
+read the `--data` directory once, when they start, and use those bytes
+throughout. So does an SDK `Client` built with `FilesystemSource` or
+`ExternalFilesystemSource`:
 
 - **Edits after startup do not reach the command.**
 - **Edits during startup can.** Files are read one at a time, so an edit made
@@ -635,6 +642,10 @@ start, and use those bytes throughout:
   `artifacts/inventory.yaml`.
 - **Size limit.** The `--data` directory may hold at most 20,000 files and
   128 MiB. The embedded catalog is counted separately.
+- **`aicr recipe validate` is different.** It reads files as it needs them,
+  records no catalog identity and applies neither limit. A catalog that
+  passes `recipe validate --data` can still fail the commands above at
+  startup.
 
 ## Pinning your extension catalog
 

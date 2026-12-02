@@ -23,6 +23,7 @@ import (
 	"regexp"
 	"testing"
 
+	"aicr.run/pkg/artifact"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe/providertest"
@@ -283,4 +284,88 @@ func TestCatalogSnapshotRechecksCapturedFiles(t *testing.T) {
 			errorstest.WantReportedCode(t, err, tt.wantCode)
 		})
 	}
+}
+
+func TestCatalogIdentityExcludesUnusedArtifactDocuments(t *testing.T) {
+	const bindings = "apiVersion: aicr.run/v1beta1\nkind: ArtifactBindings\n"
+	const reference = "uses: " + artifactBindingsPath + "\n"
+	digest := func(t *testing.T, files map[string]string) string {
+		t.Helper()
+		catalog := map[string][]byte{registryFileName: []byte(identityTestRegistry)}
+		for name, data := range files {
+			catalog[name] = []byte(data)
+		}
+		snapshot, _ := newIdentitySnapshot(t, catalog, false)
+		return mustIdentity(t, snapshot).Digest
+	}
+
+	without := digest(t, nil)
+	if got := digest(t, map[string]string{artifactBindingsPath: bindings}); got != without {
+		t.Errorf("an unreferenced %s changed the digest: %s, want %s", artifactBindingsPath, got, without)
+	}
+	referencedWithout := digest(t, map[string]string{"notes/ref.yaml": reference})
+	referencedWith := digest(t, map[string]string{"notes/ref.yaml": reference, artifactBindingsPath: bindings})
+	if referencedWith == referencedWithout {
+		t.Errorf("a %s that another catalog file references left the digest unchanged", artifactBindingsPath)
+	}
+}
+
+func TestCatalogIdentityArtifactProviderMatchesProvenance(t *testing.T) {
+	tests := []struct {
+		name         string
+		externalOnly bool
+		wantMode     string
+	}{
+		{name: "layered", externalOnly: false, wantMode: CatalogModeLayered},
+		{name: "standalone", externalOnly: true, wantMode: CatalogModeStandalone},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			files, inventory := artifactCatalogFixture()
+			files[artifactInventoryPath] = inventory
+			dir := writeArtifactCatalog(t, files)
+			layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
+				LayeredProviderConfig{ExternalDir: dir, ExternalOnly: tt.externalOnly})
+			if err != nil {
+				t.Fatalf("NewLayeredDataProvider() error = %v", err)
+			}
+			composed, err := ComposeArtifacts(t.Context(), layered, artifact.Options{})
+			if err != nil {
+				t.Fatalf("ComposeArtifacts() error = %v", err)
+			}
+			if _, ok := composed.(*ArtifactProvider); !ok {
+				t.Fatalf("ComposeArtifacts() = %T, want *ArtifactProvider", composed)
+			}
+
+			result, err := finalizeRecipeResult(composed, &Criteria{}, &RecipeMetadataSpec{}, nil)
+			if err != nil {
+				t.Fatalf("finalizeRecipeResult() error = %v", err)
+			}
+			if result.Metadata.Catalog == nil || result.Metadata.Artifacts == nil {
+				t.Fatalf("metadata catalog = %+v, artifacts = %+v; want both", result.Metadata.Catalog, result.Metadata.Artifacts)
+			}
+			if result.Metadata.Catalog.Mode != tt.wantMode {
+				t.Errorf("catalog mode = %q, want %q", result.Metadata.Catalog.Mode, tt.wantMode)
+			}
+			if result.Metadata.Catalog.Digest != result.Metadata.Artifacts.BaseCatalogDigest {
+				t.Errorf("catalog digest = %s, want baseCatalogDigest %s",
+					result.Metadata.Catalog.Digest, result.Metadata.Artifacts.BaseCatalogDigest)
+			}
+		})
+	}
+}
+
+func TestCatalogIdentityErrorFailsResolution(t *testing.T) {
+	t.Cleanup(ResetMetadataStoreForTesting)
+	t.Cleanup(ResetComponentRegistryForTesting)
+	saved := embeddedIdentityTimeout
+	t.Cleanup(func() { embeddedIdentityTimeout = saved })
+	embeddedIdentityTimeout = 0
+
+	provider := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
+	result, err := NewBuilder(WithDataProvider(provider)).BuildFromCriteria(t.Context(), &Criteria{Service: CriteriaServiceEKS})
+	if err == nil {
+		t.Fatalf("BuildFromCriteria() = %+v, want an error when the catalog cannot be identified", result.Metadata.Catalog)
+	}
+	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeTimeout)
 }

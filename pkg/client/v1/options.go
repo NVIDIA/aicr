@@ -476,7 +476,8 @@ func EmbeddedSource() RecipeSourceOption {
 }
 
 // FilesystemSource describes a local filesystem path containing AICR
-// recipes.
+// recipes. The Client reads the directory once, at construction, within the
+// artifact catalog limits, and serves later reads from those bytes.
 func FilesystemSource(path string) RecipeSourceOption {
 	return RecipeSourceOption{
 		internal: recipeSource{

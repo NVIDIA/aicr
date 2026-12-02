@@ -88,7 +88,8 @@ func SubjectDigest(recipeYAML []byte) (string, error) {
 }
 
 // SubjectDigestV3 returns the lowercase hex sha256 of the
-// CanonicalizeRecipeYAMLV3 bytes (metadata.version excluded). This is the
+// CanonicalizeRecipeYAMLV3 bytes (metadata.version and metadata.catalog
+// excluded). This is the
 // digest new recipe evidence (predicate type v3) is built and verified
 // against.
 func SubjectDigestV3(recipeYAML []byte) (string, error) {

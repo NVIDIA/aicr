@@ -785,7 +785,9 @@ validation for the next process.
 **Eviction.** `EvictCachedStore(provider)` and
 `EvictCachedRegistry(provider)` drop a single provider's cache entry
 without disturbing other providers. Use after rewriting a `--data`
-overlay on disk.
+overlay on disk. An SDK `Client` serves `--data` from a `CatalogSnapshot`
+captured at construction, so it sees a rewrite only when a new Client is
+built.
 
 ## Observable RecipeResult Surfaces
 

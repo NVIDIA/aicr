@@ -30,7 +30,8 @@ func CanonicalizeRecipeYAML(input []byte) ([]byte, error) {
 }
 
 // CanonicalizeRecipeYAMLV3 applies CanonicalizeRecipeYAML, then strips the
-// top-level metadata.version field; see canonical.CanonicalizeRecipeYAMLV3.
+// top-level metadata.version and metadata.catalog fields; see
+// canonical.CanonicalizeRecipeYAMLV3.
 func CanonicalizeRecipeYAMLV3(input []byte) ([]byte, error) {
 	return canonical.CanonicalizeRecipeYAMLV3(input)
 }

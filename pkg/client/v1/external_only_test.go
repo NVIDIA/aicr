@@ -25,6 +25,7 @@ import (
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/providertest"
 	"aicr.run/pkg/validator/catalog"
+	"gopkg.in/yaml.v3"
 )
 
 func TestExternalOnlyClient(t *testing.T) {
@@ -161,7 +162,11 @@ func TestClientRecordsCatalogIdentity(t *testing.T) {
 
 func TestClientReadsCapturedCatalog(t *testing.T) {
 	files := standaloneIdentityCatalog()
+	files["scripts/hook.sh"] = []byte("#!/bin/sh\n")
 	dir := providertest.WriteDir(t, files)
+	if chmodErr := os.Chmod(filepath.Join(dir, "scripts", "hook.sh"), 0o755); chmodErr != nil {
+		t.Fatalf("chmod hook: %v", chmodErr)
+	}
 	client, err := NewClientContext(t.Context(), WithRecipeSource(ExternalFilesystemSource(dir)))
 	if err != nil {
 		t.Fatal(err)
@@ -192,6 +197,80 @@ func TestClientReadsCapturedCatalog(t *testing.T) {
 	copied, err := os.ReadFile(filepath.Join(output, "data", "components", "custom", "values.yaml"))
 	if err != nil || string(copied) != "externalMarker: captured\n" {
 		t.Fatalf("bundle data/ values = %q, %v; want the captured bytes", copied, err)
+	}
+	hook, err := os.Stat(filepath.Join(output, "data", "scripts", "hook.sh"))
+	if err != nil {
+		t.Fatalf("stat bundle data/ hook: %v", err)
+	}
+	if hook.Mode().Perm()&0o100 == 0 {
+		t.Errorf("bundle data/ hook mode = %v, want the owner execute bit kept", hook.Mode().Perm())
+	}
+
+	want := result.internal.Metadata.Catalog
+	if want == nil {
+		t.Fatal("resolved recipe has no metadata.catalog")
+	}
+	if got := bundledCatalogIdentity(t, output); got == nil || *got != *want {
+		t.Errorf("bundle recipe.yaml metadata.catalog = %+v, want the resolved recipe's %+v", got, want)
+	}
+
+	// A recipe handed back to a Client, as aicr bundle -r and /v1/bundle do,
+	// is deep-copied before bundling; the copy must keep the identity.
+	adopted, err := client.AdoptRecipe(t.Context(), result.internal)
+	if err != nil {
+		t.Fatalf("AdoptRecipe() error = %v", err)
+	}
+	adoptedOutput := t.TempDir()
+	artifact, err = client.MakeBundle(t.Context(), adopted, BundleOptions{
+		Config:    bundleconfig.NewConfig(bundleconfig.WithDeployer(bundleconfig.DeployerHelm)),
+		OutputDir: adoptedOutput,
+	})
+	if err != nil || artifact.HasErrors() {
+		t.Fatalf("MakeBundle(adopted) = %+v, %v", artifact, err)
+	}
+	if got := bundledCatalogIdentity(t, adoptedOutput); got == nil || *got != *want {
+		t.Errorf("adopted bundle recipe.yaml metadata.catalog = %+v, want %+v", got, want)
+	}
+}
+
+func bundledCatalogIdentity(t *testing.T, bundleDir string) *recipe.CatalogIdentity {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(bundleDir, "recipe.yaml"))
+	if err != nil {
+		t.Fatalf("read bundle recipe.yaml: %v", err)
+	}
+	var bundled struct {
+		Metadata struct {
+			Catalog *recipe.CatalogIdentity `yaml:"catalog"`
+		} `yaml:"metadata"`
+	}
+	if err = yaml.Unmarshal(data, &bundled); err != nil {
+		t.Fatalf("decode bundle recipe.yaml: %v", err)
+	}
+	return bundled.Metadata.Catalog
+}
+
+func TestClientMissingManifestNamesDataDirectory(t *testing.T) {
+	files := standaloneIdentityCatalog()
+	files["overlays/base.yaml"] = []byte("apiVersion: aicr.run/v1beta1\nkind: RecipeMetadata\nmetadata:\n  name: base\nspec:\n" +
+		"  componentRefs:\n    - name: custom\n      type: helm\n      valuesFile: components/custom/values.yaml\n" +
+		"      manifestFiles:\n        - components/custom/manifests/missing.yaml\n")
+	client, err := NewClientContext(t.Context(), WithRecipeSource(ExternalFilesystemSource(providertest.WriteDir(t, files))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	result, err := client.ResolveRecipe(t.Context(), RecipeRequest{Service: "eks"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = client.MakeBundle(t.Context(), result, BundleOptions{
+		Config:    bundleconfig.NewConfig(bundleconfig.WithDeployer(bundleconfig.DeployerHelm)),
+		OutputDir: t.TempDir(),
+	})
+	if err == nil || !strings.Contains(err.Error(), "--data directory") {
+		t.Fatalf("MakeBundle() error = %v, want the missing manifest reported against the --data directory", err)
 	}
 }
 

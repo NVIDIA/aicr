@@ -1933,8 +1933,8 @@ func (c *Client) LoadRecipe(ctx context.Context, path, kubeconfig string) (*Reci
 // call, and that same snapshot feeds the accounting check, the
 // registry-declared component validations (including the gpu-operator
 // driver-ownership coherence gate), and the returned ComponentBundle. A
-// DataProvider need not be stable — LayeredDataProvider re-reads external
-// --data files on every call — so a gate that resolved values
+// DataProvider need not be stable — a LayeredDataProvider built outside a
+// Client re-reads external --data files on every call — so a gate that resolved values
 // independently could validate one set of values while a different set was
 // returned. Pinning the snapshot removes that window: what the gates
 // examined is what you get back (issue #1873 item A).
