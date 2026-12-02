@@ -122,16 +122,21 @@ const (
 var (
 	snapshotJobGVR = schema.GroupVersionResource{Group: apiGroupNVIDIA, Version: versionV1alpha1, Resource: "snapshotjobs"}
 
-	dgdCaptureTimeout    = dgdCaptureTimeoutDefault
-	dgdRestoreTimeout    = dgdRestoreTimeoutDefault
-	dgdAnswerTimeout     = dgdAnswerTimeoutDefault
-	dgdTeardownTimeout   = dgdTeardownTimeoutDefault
-	dgdTeardownOpTimeout = 30 * time.Second
-	dgdPollInterval      = defaults.PodPollInterval
-	dgdFailedGrace       = 30 * time.Second
-	askFrontend          = execFrontendCompletion
-	signalContext        = validators.SignalContext
+	dgdCaptureTimeout  = dgdCaptureTimeoutDefault
+	dgdRestoreTimeout  = dgdRestoreTimeoutDefault
+	dgdAnswerTimeout   = dgdAnswerTimeoutDefault
+	dgdTeardownTimeout = dgdTeardownTimeoutDefault
+	dgdPollInterval    = defaults.PodPollInterval
+	dgdFailedGrace     = 30 * time.Second
+	askFrontend        = execFrontendCompletion
+	signalContext      = validators.SignalContext
 )
+
+// dgdTeardownOpTimeout bounds the teardown's DGD read and delete together: a
+// quarter of cleanupTimeout, as the other checks bound the deletes they issue
+// before the namespace cleanup. On SIGTERM they and the namespace cleanup then
+// leave most of the termination grace's result-flush margin.
+func dgdTeardownOpTimeout() time.Duration { return cleanupTimeout / 4 }
 
 // frontendScript posts one chat completion to the frontend from inside its pod
 // and prints the response body. python3 is in the Dynamo runtime image.
@@ -238,7 +243,96 @@ func CheckDynamoSnapshotRestore(ctx *validators.Context) error {
 	image := dynamoimage.RuntimeImage(dynamoimage.VLLMRuntime, tag)
 	recordRawTextArtifact(ctx, "Dynamo runtime image", "",
 		fmt.Sprintf("image: %s (the recipe's dynamo-platform version; AICR_VALIDATOR_IMAGE_REGISTRY applies)", image))
-	return runDynamoSnapshotTest(ctx, dynClient, mode.DevicePluginNodes, image)
+	nodes, placement, err := restoreCompatibleNodes(ctx, mode.DevicePluginNodes)
+	if err != nil {
+		return err
+	}
+	recordRawTextArtifact(ctx, "Graph nodes",
+		"kubectl get nodes -o wide -L "+gfdGPUProductLabel+","+gfdDriverVersionLabel, placement)
+	return runDynamoSnapshotTest(ctx, dynClient, nodes, image)
+}
+
+// gfdGPUProductLabel is the GPU model GPU Feature Discovery labels a node with.
+const gfdGPUProductLabel = "nvidia.com/gpu.product"
+
+// restoreTarget is what Snapshot (v0.2.0) requires to be equal on the capture
+// node and the restore node, and refuses a restore over: the CPU architecture,
+// the kernel, the GPU model and the driver. The worker sees one GPU on either
+// node, so the GPU count matches by construction. An empty field is unknown.
+type restoreTarget struct {
+	arch, kernel, gpuModel, driver string
+}
+
+func (t restoreTarget) String() string {
+	known := func(s string) string {
+		if s == "" {
+			return "unknown"
+		}
+		return s
+	}
+	return fmt.Sprintf("GPU %s, driver %s, kernel %s, %s", known(t.gpuModel), known(t.driver), known(t.kernel), known(t.arch))
+}
+
+func restoreTargetOf(n *corev1.Node) restoreTarget {
+	_, driver := nodeDriverVersion(n)
+	return restoreTarget{
+		arch:     n.Status.NodeInfo.Architecture,
+		kernel:   n.Status.NodeInfo.KernelVersion,
+		gpuModel: n.Labels[gfdGPUProductLabel],
+		driver:   driver,
+	}
+}
+
+// restoreCompatibleNodes returns the largest group of the device-plugin GPU
+// nodes that are alike in what Snapshot compares, and the evidence text. The
+// graph is confined to that group, so the capture and the restore land on alike
+// nodes and Snapshot does not refuse the restore as incompatible on a mixed GPU
+// pool. A tie goes to the group of the first node by name.
+func restoreCompatibleNodes(ctx *validators.Context, names []string) ([]string, string, error) {
+	list, err := ctx.Clientset.CoreV1().Nodes().List(ctx.Ctx, metav1.ListOptions{})
+	if err != nil {
+		if k8serrors.IsForbidden(err) {
+			return nil, "", errors.Wrap(errors.ErrCodeUnauthorized,
+				"not permitted to list nodes (verb list, resource nodes): grant it to the validator", err)
+		}
+		return nil, "", classifyK8sReadError(err, "nodes")
+	}
+	byName := make(map[string]*corev1.Node, len(list.Items))
+	for i := range list.Items {
+		byName[list.Items[i].Name] = &list.Items[i]
+	}
+	groups := map[restoreTarget][]string{}
+	var order []restoreTarget
+	for _, name := range names {
+		n, ok := byName[name]
+		if !ok {
+			continue
+		}
+		t := restoreTargetOf(n)
+		if _, seen := groups[t]; !seen {
+			order = append(order, t)
+		}
+		groups[t] = append(groups[t], name)
+	}
+	if len(order) == 0 {
+		return nil, "", errors.New(errors.ErrCodeUnavailable,
+			"none of the device-plugin GPU nodes ("+strings.Join(names, ", ")+") is in the node list")
+	}
+	best := order[0]
+	for _, t := range order[1:] {
+		if len(groups[t]) > len(groups[best]) {
+			best = t
+		}
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "the graph runs on %d of %d device-plugin GPU node(s), alike in what Snapshot compares before a restore (%s): %s",
+		len(groups[best]), len(names), best, strings.Join(groups[best], ", "))
+	for _, t := range order {
+		if t != best {
+			fmt.Fprintf(&b, "\nleft out (%s): %s", t, strings.Join(groups[t], ", "))
+		}
+	}
+	return groups[best], b.String(), nil
 }
 
 // dgdWorkBudgetFor derives the work budget from the check's deadline: what is
@@ -609,6 +703,9 @@ func getDGD(c context.Context, dynClient dynamic.Interface, r *dgdRun) (obj *uns
 		return nil, true, nil
 	case !isPermanentAPIError(getErr):
 		return nil, true, nil
+	case k8serrors.IsForbidden(getErr):
+		return nil, false, errors.Wrap(errors.ErrCodeUnauthorized, fmt.Sprintf(
+			"not permitted to get DynamoGraphDeployment %s in namespace %s: grant it to the validator", dgdName, r.run.namespace), getErr)
 	default:
 		return nil, false, classifyK8sReadError(getErr, "DynamoGraphDeployment "+dgdName)
 	}
@@ -1138,7 +1235,7 @@ func deleteDGDAndWait(ctx *validators.Context, dynClient dynamic.Interface, r *d
 	// The ownership read and the delete must be issued even when the check was
 	// canceled, so they run under a bounded context that neither the deadline nor
 	// SIGTERM cancels. Only the passive wait for the pods stops on SIGTERM.
-	opCtx, cancelOp := context.WithTimeout(context.WithoutCancel(ctx.Ctx), dgdTeardownOpTimeout)
+	opCtx, cancelOp := context.WithTimeout(context.WithoutCancel(ctx.Ctx), dgdTeardownOpTimeout())
 	defer cancelOp()
 	existing, getErr := res.Get(opCtx, dgdName, metav1.GetOptions{})
 	deleted := false // the DGD is gone or its delete was issued, so only the pods remain

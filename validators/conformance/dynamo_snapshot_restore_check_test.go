@@ -24,6 +24,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -2531,5 +2532,158 @@ func TestCheckDynamoSnapshotRestore_TransientDGDReadErrorsAreRetried(t *testing.
 	}
 	if gets < 8 {
 		t.Errorf("the DGD was read %d times, want every injected error met", gets)
+	}
+}
+
+func TestCheckDynamoSnapshotRestore_ADeniedDGDReadEndsTheCaptureWaitAtOnce(t *testing.T) {
+	f := newDGDFake(t)
+	dgdCaptureTimeout = time.Minute
+	dgdTeardownTimeout = 100 * time.Millisecond
+	f.dyn.PrependReactor("get", "dynamographdeployments", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, k8serrors.NewForbidden(schema.GroupResource{Group: dgdGVR.Group, Resource: dgdGVR.Resource}, dgdName, stderrors.New("rbac"))
+	})
+	start := time.Now()
+	_, err := f.run(t)
+	errorstest.WantReportedCode(t, err, errors.ErrCodeUnauthorized)
+	if err == nil || !strings.Contains(err.Error(), "not permitted to get DynamoGraphDeployment") {
+		t.Errorf("error %q should name the missing permission (get the DynamoGraphDeployment)", err)
+	}
+	if time.Since(start) > 30*time.Second {
+		t.Error("a denied DGD read must end the capture wait, not run into the capture timeout")
+	}
+}
+
+// gpuNodeWith is a device-plugin GPU node with the GPU model and driver GPU
+// Feature Discovery labels and the kernel and architecture the kubelet reports.
+func gpuNodeWith(name, product, driver, kernel string) *corev1.Node {
+	n := testNode(name, withGPUAllocatable("1"), withNodeLabels(map[string]string{gfdGPUProductLabel: product, gfdDriverVersionLabel: driver}))
+	n.Status.NodeInfo = corev1.NodeSystemInfo{KernelVersion: kernel, Architecture: "amd64"}
+	return n
+}
+
+// TestRestoreCompatibleNodes: the graph is confined to the largest group of GPU
+// nodes alike in what Snapshot compares before a restore (GPU model, driver,
+// kernel, architecture), so a restore cannot land on a node Snapshot refuses.
+func TestRestoreCompatibleNodes(t *testing.T) {
+	const (
+		a10, h100 = "NVIDIA-A10G", "NVIDIA-H100-80GB-HBM3"
+		drv, drv2 = "580.95.05", "590.10.01"
+		krn, krn2 = "6.12.55-74.119.amzn2023.x86_64", "6.1.158-180.294.amzn2023.x86_64"
+	)
+	legacy := gpuNodeWith("b", a10, "", krn)
+	legacy.Labels = map[string]string{gfdGPUProductLabel: a10,
+		gfdLegacyDriverMajorLabel: "580", gfdLegacyDriverMinorLabel: "95", gfdLegacyDriverRevLabel: "05"}
+	tests := []struct {
+		name     string
+		nodes    []*corev1.Node
+		names    []string
+		want     []string
+		leftOut  string
+		wantCode errors.ErrorCode
+		listErr  error
+	}{
+		{name: "alike nodes", nodes: []*corev1.Node{gpuNodeWith("a", a10, drv, krn), gpuNodeWith("b", a10, drv, krn)},
+			names: []string{"a", "b"}, want: []string{"a", "b"}},
+		{name: "another GPU model is left out",
+			nodes: []*corev1.Node{gpuNodeWith("a", h100, drv, krn), gpuNodeWith("b", a10, drv, krn), gpuNodeWith("c", a10, drv, krn)},
+			names: []string{"a", "b", "c"}, want: []string{"b", "c"}, leftOut: "left out (GPU " + h100 + ", driver " + drv + ", kernel " + krn + ", amd64): a"},
+		{name: "another driver is left out",
+			nodes: []*corev1.Node{gpuNodeWith("a", a10, drv, krn), gpuNodeWith("b", a10, drv, krn), gpuNodeWith("c", a10, drv2, krn)},
+			names: []string{"a", "b", "c"}, want: []string{"a", "b"}, leftOut: "driver " + drv2},
+		{name: "another kernel is left out",
+			nodes: []*corev1.Node{gpuNodeWith("a", a10, drv, krn2), gpuNodeWith("b", a10, drv, krn), gpuNodeWith("c", a10, drv, krn)},
+			names: []string{"a", "b", "c"}, want: []string{"b", "c"}, leftOut: "kernel " + krn2},
+		{name: "a tie goes to the first node by name", nodes: []*corev1.Node{gpuNodeWith("a", h100, drv, krn), gpuNodeWith("b", a10, drv, krn)},
+			names: []string{"a", "b"}, want: []string{"a"}, leftOut: "): b"},
+		{name: "the legacy driver labels name the same driver", nodes: []*corev1.Node{gpuNodeWith("a", a10, drv, krn), legacy},
+			names: []string{"a", "b"}, want: []string{"a", "b"}},
+		{name: "a node missing from the list is skipped", nodes: []*corev1.Node{gpuNodeWith("a", a10, drv, krn)},
+			names: []string{"a", "gone"}, want: []string{"a"}},
+		{name: "no node in the list", names: []string{"gone"}, wantCode: errors.ErrCodeUnavailable},
+		{name: "a denied node list", names: []string{"a"}, wantCode: errors.ErrCodeUnauthorized,
+			listErr: k8serrors.NewForbidden(corev1.Resource("nodes"), "", stderrors.New("rbac"))},
+		{name: "a failed node list", names: []string{"a"}, wantCode: errors.ErrCodeInternal,
+			listErr: k8serrors.NewBadRequest("bad")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			objs := make([]runtime.Object, 0, len(tt.nodes))
+			for _, n := range tt.nodes {
+				objs = append(objs, n)
+			}
+			client := k8sfake.NewClientset(objs...)
+			if tt.listErr != nil {
+				client.PrependReactor("list", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, tt.listErr
+				})
+			}
+			got, placement, err := restoreCompatibleNodes(&validators.Context{Ctx: context.Background(), Clientset: client}, tt.names)
+			if tt.wantCode != "" {
+				errorstest.WantReportedCode(t, err, tt.wantCode)
+				return
+			}
+			if err != nil {
+				t.Fatalf("restoreCompatibleNodes() = %v", err)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("nodes = %v, want %v (%s)", got, tt.want, placement)
+			}
+			if tt.leftOut != "" && !strings.Contains(placement, tt.leftOut) {
+				t.Errorf("placement %q should contain %q", placement, tt.leftOut)
+			}
+			if tt.leftOut == "" && strings.Contains(placement, "left out") {
+				t.Errorf("placement %q leaves a node out, want none", placement)
+			}
+		})
+	}
+}
+
+// TestCheckDynamoSnapshotRestore_TheGraphRunsOnAlikeGPUNodes: on a mixed GPU
+// pool, both components of the DGD are confined to the GPU nodes alike in what
+// Snapshot compares, and the evidence names the node left out.
+func TestCheckDynamoSnapshotRestore_TheGraphRunsOnAlikeGPUNodes(t *testing.T) {
+	f := newDGDFake(t)
+	nodes := corev1.SchemeGroupVersion.WithResource("nodes")
+	for _, n := range []*corev1.Node{
+		gpuNodeWith("node1", "NVIDIA-A10G", "580.95.05", "6.12.55"),
+		gpuNodeWith("node2", "NVIDIA-A10G", "580.95.05", "6.12.55"),
+		gpuNodeWith("node3", "NVIDIA-L40S", "580.95.05", "6.12.55"),
+	} {
+		var err error
+		if n.Name == "node1" {
+			err = f.clientset.Tracker().Update(nodes, n, "")
+		} else {
+			err = f.clientset.Tracker().Add(n)
+		}
+		if err != nil {
+			t.Fatalf("set up node %s: %v", n.Name, err)
+		}
+	}
+	out, err := f.run(t)
+	if err != nil {
+		t.Fatalf("CheckDynamoSnapshotRestore() = %v, want nil", err)
+	}
+	if len(f.dgds) != 1 {
+		t.Fatalf("DGDs created = %d, want 1", len(f.dgds))
+	}
+	for _, component := range []string{dgdFrontend, dgdWorker} {
+		got := affinityNodeNames(t, &corev1.Pod{Spec: podSpecOfComponent(t, componentOf(t, f.dgds[0], component))})
+		if want := []string{"node1", "node2"}; !slices.Equal(got, want) {
+			t.Errorf("%s may run on %v, want %v", component, got, want)
+		}
+	}
+	if !strings.Contains(out, "left out (GPU NVIDIA-L40S") || !strings.Contains(out, "): node3") {
+		t.Errorf("evidence should name node3 as left out:\n%s", out)
+	}
+}
+
+// TestDGDTeardownLeavesTheResultFlushMargin: on SIGTERM the teardown's DGD read
+// and delete, then the namespace cleanup, run inside the pod's termination
+// grace, and together must leave at least half of its result-flush margin.
+func TestDGDTeardownLeavesTheResultFlushMargin(t *testing.T) {
+	spent := dgdTeardownOpTimeout() + cleanupTimeout
+	if limit := defaults.ValidatorTerminationGracePeriod - defaults.ValidatorResultFlushMargin/2; spent > limit {
+		t.Errorf("teardown read and delete (%v) plus namespace cleanup (%v) = %v, more than %v of the %v termination grace",
+			dgdTeardownOpTimeout(), cleanupTimeout, spent, limit, defaults.ValidatorTerminationGracePeriod)
 	}
 }
