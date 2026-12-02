@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -1587,5 +1588,41 @@ func TestMergeCacheGet(t *testing.T) {
 				t.Errorf("second get() = %q, %v; want merged result", data, secondErr)
 			}
 		})
+	}
+}
+
+func TestMergeCacheGetConcurrentCallersShareOneMerge(t *testing.T) {
+	const callers = 16
+	var cache mergeCache
+	var calls atomic.Int32
+	release := make(chan struct{})
+
+	var started, done sync.WaitGroup
+	results := make([][]byte, callers)
+	errs := make([]error, callers)
+	for i := range callers {
+		started.Add(1)
+		done.Add(1)
+		go func() {
+			defer done.Done()
+			started.Done()
+			results[i], errs[i] = cache.get(func() ([]byte, error) {
+				calls.Add(1)
+				<-release
+				return []byte("merged"), nil
+			})
+		}()
+	}
+	started.Wait()
+	close(release)
+	done.Wait()
+
+	if got := calls.Load(); got != 1 {
+		t.Errorf("merge ran %d times for %d concurrent callers, want 1", got, callers)
+	}
+	for i := range callers {
+		if errs[i] != nil || string(results[i]) != "merged" {
+			t.Errorf("caller %d got %q, %v; want the shared merged result", i, results[i], errs[i])
+		}
 	}
 }
