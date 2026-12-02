@@ -24,6 +24,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"reflect"
 	"slices"
 	"strings"
 	"syscall"
@@ -44,6 +45,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	nodev1 "k8s.io/api/node/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -1896,6 +1898,7 @@ func TestNormalizeAnswer(t *testing.T) {
 
 func TestCheckDynamoSnapshotRestore_HonorsTheNodeSelectorOverride(t *testing.T) {
 	f := newDGDFake(t)
+	f.setNodes(t, testNode("node1", withGPUAllocatable("1"), withNodeLabels(map[string]string{"pool": "validation"})))
 	ctx := f.context()
 	ctx.NodeSelector = map[string]string{"pool": "validation"}
 	var err error
@@ -2193,6 +2196,129 @@ func TestCheckDynamoSnapshotRestore_AFailingSnapshotJobListIsNamedAtTheCaptureTi
 				t.Errorf("the failing list was warned about %d times over %d lists, want once", n, lists)
 			}
 		})
+	}
+}
+
+// TestCheckDynamoSnapshotRestore_AListCutOffByTheWaitsEndIsNotAListFailure: a
+// SnapshotJob list that fails only because the capture wait ran out while it was
+// in flight says nothing about the list, so the capture timeout does not blame
+// the list and no warning is logged.
+func TestCheckDynamoSnapshotRestore_AListCutOffByTheWaitsEndIsNotAListFailure(t *testing.T) {
+	logs := loggingtest.CaptureText(t, slog.LevelWarn)
+	f := newDGDFake(t, func(f *dgdFake) {
+		f.dgdStatus = pendingGraph
+		f.pods = func(string) []*corev1.Pod { return nil }
+	})
+	dgdCaptureTimeout = 200 * time.Millisecond
+	lists := 0
+	f.dyn.PrependReactor("list", "snapshotjobs", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if lists++; lists != 3 {
+			return false, nil, nil
+		}
+		// The third list is still in flight when the capture wait ends, and fails
+		// with the wait's deadline, as client-go reports it.
+		time.Sleep(dgdCaptureTimeout + 100*time.Millisecond)
+		return true, nil, &url.Error{Op: "Get", URL: "https://apiserver/apis/nvidia.com/v1alpha1/snapshotjobs", Err: context.DeadlineExceeded}
+	})
+
+	_, err := f.run(t)
+	errorstest.WantReportedCode(t, err, errors.ErrCodeTimeout)
+	if err == nil || !strings.Contains(err.Error(), "did not report the worker's checkpoint ready") {
+		t.Fatalf("CheckDynamoSnapshotRestore() = %v, want the capture timeout", err)
+	}
+	if lists < 3 {
+		t.Fatalf("the SnapshotJobs were listed %d times, want the cut-off third list", lists)
+	}
+	if strings.Contains(err.Error(), "could not be listed") {
+		t.Errorf("the capture timeout blames a list the wait's own deadline cut off: %v", err)
+	}
+	if strings.Contains(logs.String(), "could not list the checkpoint SnapshotJobs") {
+		t.Errorf("a list the wait's own deadline cut off was warned about:\n%s", logs.String())
+	}
+}
+
+// TestDGDWaits_TheWorkDeadlineIsATimeout: each wait cut off by the check's work
+// deadline, before its own timeout, reports TIMEOUT with the deadline as its
+// cause, not CANCELED and not its own timeout.
+func TestDGDWaits_TheWorkDeadlineIsATimeout(t *testing.T) {
+	tests := []struct {
+		name    string
+		setup   dgdFakeOpt
+		wait    func(vctx *validators.Context, f *dgdFake, r *dgdRun) error
+		wantErr string
+	}{
+		{
+			name: "capture",
+			setup: func(f *dgdFake) {
+				f.dgdStatus = pendingGraph
+				f.pods = func(string) []*corev1.Pod { return nil }
+			},
+			wait: func(vctx *validators.Context, f *dgdFake, r *dgdRun) error {
+				_, err := waitForCheckpoint(vctx, f.dyn, r)
+				return err
+			},
+			wantErr: "waiting for the Dynamo checkpoint",
+		},
+		{
+			name: "restore",
+			setup: func(f *dgdFake) {
+				f.pods = func(ns string) []*corev1.Pod {
+					worker := restoredWorker(ns)
+					worker.Annotations = nil // never restored, so the wait goes on
+					return []*corev1.Pod{capturePod(ns), worker, graphPod(ns, "frontend", dgdFrontend, time.Now(), nil)}
+				}
+			},
+			wait: func(vctx *validators.Context, f *dgdFake, r *dgdRun) error {
+				_, err := waitForRestoredWorker(vctx, f.dyn, r)
+				return err
+			},
+			wantErr: "waiting for the Dynamo restore",
+		},
+		{
+			name: "answer",
+			setup: func(f *dgdFake) {
+				f.answer = func(int) (string, error) { return "", stderrors.New("HTTP 404: model not found") }
+			},
+			wait: func(vctx *validators.Context, _ *dgdFake, r *dgdRun) error {
+				_, err := waitForAnswer(vctx, r)
+				return err
+			},
+			wantErr: "waiting for the frontend's answer",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newDGDFake(t, tt.setup)
+			dgdCaptureTimeout, dgdRestoreTimeout, dgdAnswerTimeout = time.Minute, time.Minute, time.Minute
+			r := &dgdRun{run: &gpuTestRun{namespace: "ns", token: "t"}, image: "img", checkpointName: testCheckpointName}
+			dgd, err := buildDGD(r, nil, []string{"node1"}, nil)
+			mustDelete(t, err)
+			_, err = f.dyn.Resource(dgdGVR).Namespace("ns").Create(context.Background(), dgd, metav1.CreateOptions{})
+			mustDelete(t, err)
+
+			deadline, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+			defer cancel()
+			vctx := f.context()
+			vctx.Ctx = deadline
+			start := time.Now()
+			err = tt.wait(vctx, f, r)
+			if time.Since(start) > 10*time.Second {
+				t.Fatalf("the %s wait ran %s: the work deadline must end it", tt.name, time.Since(start))
+			}
+			errorstest.WantReportedCode(t, err, errors.ErrCodeTimeout)
+			if !stderrors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("the %s wait = %v, want the work deadline as its cause and %q", tt.name, err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// TestSignalContextIsTheValidatorsSignalSource: tests replace signalContext, so
+// this pins its production value. The teardown relies on it to see a SIGTERM
+// that comes after the work deadline, which only validators.SignalContext can.
+func TestSignalContextIsTheValidatorsSignalSource(t *testing.T) {
+	if reflect.ValueOf(signalContext).Pointer() != reflect.ValueOf(validators.SignalContext).Pointer() {
+		t.Error("signalContext is not validators.SignalContext: the teardown would miss a SIGTERM after the deadline")
 	}
 }
 
@@ -2561,9 +2687,29 @@ func gpuNodeWith(name, product, driver, kernel string) *corev1.Node {
 	return n
 }
 
-// TestRestoreCompatibleNodes: the graph is confined to the largest group of GPU
-// nodes alike in what Snapshot compares before a restore (GPU model, driver,
-// kernel, architecture), so a restore cannot land on a node Snapshot refuses.
+// gpuPod is a pod bound to node that asks for gpus nvidia.com/gpu, as a limit
+// only, the way GPU pods usually do.
+func gpuPod(name, node, gpus string, phase corev1.PodPhase) *corev1.Pod {
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "workloads"},
+		Spec: corev1.PodSpec{NodeName: node, Containers: []corev1.Container{{Name: "main", Resources: corev1.ResourceRequirements{
+			Limits: corev1.ResourceList{corev1.ResourceName(resourceNVIDIAGPU): resource.MustParse(gpus)},
+		}}}},
+		Status: corev1.PodStatus{Phase: phase},
+	}
+}
+
+// withGPUs gives a node count allocatable nvidia.com/gpu.
+func withGPUs(n *corev1.Node, count string) *corev1.Node {
+	withGPUAllocatable(count)(n)
+	return n
+}
+
+// TestRestoreCompatibleNodes: the graph is confined to one group of the GPU
+// nodes that match --node-selector, alike in what Snapshot compares before a
+// restore (GPU model, driver, kernel, architecture), so a restore cannot land
+// on a node Snapshot refuses. The group is the one with the most unallocated
+// GPUs, so the worker has one to start on.
 func TestRestoreCompatibleNodes(t *testing.T) {
 	const (
 		a10, h100 = "NVIDIA-A10G", "NVIDIA-H100-80GB-HBM3"
@@ -2573,14 +2719,21 @@ func TestRestoreCompatibleNodes(t *testing.T) {
 	legacy := gpuNodeWith("b", a10, "", krn)
 	legacy.Labels = map[string]string{gfdGPUProductLabel: a10,
 		gfdLegacyDriverMajorLabel: "580", gfdLegacyDriverMinorLabel: "95", gfdLegacyDriverRevLabel: "05"}
+	pooled := gpuNodeWith("c", h100, drv, krn)
+	pooled.Labels["pool"] = "validation"
+	a10Group := "(GPU " + a10 + ", driver " + drv + ", kernel " + krn + ", amd64): a, b; 0 unallocated nvidia.com/gpu"
 	tests := []struct {
-		name     string
-		nodes    []*corev1.Node
-		names    []string
-		want     []string
-		leftOut  string
-		wantCode errors.ErrorCode
-		listErr  error
+		name       string
+		nodes      []*corev1.Node
+		pods       []*corev1.Pod
+		selector   map[string]string
+		names      []string
+		want       []string
+		leftOut    string
+		wantCode   errors.ErrorCode
+		wantErr    []string
+		listErr    error
+		podListErr error
 	}{
 		{name: "alike nodes", nodes: []*corev1.Node{gpuNodeWith("a", a10, drv, krn), gpuNodeWith("b", a10, drv, krn)},
 			names: []string{"a", "b"}, want: []string{"a", "b"}},
@@ -2604,12 +2757,48 @@ func TestRestoreCompatibleNodes(t *testing.T) {
 			listErr: k8serrors.NewForbidden(corev1.Resource("nodes"), "", stderrors.New("rbac"))},
 		{name: "a failed node list", names: []string{"a"}, wantCode: errors.ErrCodeInternal,
 			listErr: k8serrors.NewBadRequest("bad")},
+		{name: "the selector picks the smaller group",
+			nodes:    []*corev1.Node{gpuNodeWith("a", a10, drv, krn), gpuNodeWith("b", a10, drv, krn), pooled},
+			selector: map[string]string{"pool": "validation"},
+			names:    []string{"a", "b", "c"}, want: []string{"c"}, leftOut: "left out by --node-selector pool=validation: a, b"},
+		{name: "no node matches the selector", nodes: []*corev1.Node{gpuNodeWith("a", a10, drv, krn), pooled},
+			selector: map[string]string{"pool": "other"}, names: []string{"a", "c"}, wantCode: errors.ErrCodeInternal,
+			wantErr: []string{"none of the device-plugin GPU nodes (a, c) matches --node-selector pool=other"}},
+		{name: "the largest group is full",
+			nodes: []*corev1.Node{gpuNodeWith("a", a10, drv, krn), gpuNodeWith("b", a10, drv, krn), gpuNodeWith("c", h100, drv, krn)},
+			pods:  []*corev1.Pod{gpuPod("on-a", "a", "1", corev1.PodRunning), gpuPod("on-b", "b", "1", corev1.PodPending)},
+			names: []string{"a", "b", "c"}, want: []string{"c"}, leftOut: "left out " + a10Group},
+		{name: "more free GPUs win over more nodes",
+			nodes: []*corev1.Node{gpuNodeWith("a", a10, drv, krn), gpuNodeWith("b", a10, drv, krn), withGPUs(gpuNodeWith("c", h100, drv, krn), "2")},
+			pods:  []*corev1.Pod{gpuPod("on-a", "a", "1", corev1.PodRunning)},
+			names: []string{"a", "b", "c"}, want: []string{"c"}, leftOut: "): a, b; 1 unallocated"},
+		{name: "a tie in free GPUs goes to more nodes", // the smaller group comes first by name
+			nodes: []*corev1.Node{gpuNodeWith("a", h100, drv, krn), gpuNodeWith("b", a10, drv, krn), gpuNodeWith("c", a10, drv, krn)},
+			pods:  []*corev1.Pod{gpuPod("on-b", "b", "1", corev1.PodRunning)},
+			names: []string{"a", "b", "c"}, want: []string{"b", "c"}, leftOut: "): a; 1 unallocated"},
+		{name: "ended pods and pods without a GPU hold none",
+			nodes: []*corev1.Node{gpuNodeWith("a", a10, drv, krn)},
+			pods: []*corev1.Pod{gpuPod("done", "a", "1", corev1.PodSucceeded), gpuPod("failed", "a", "1", corev1.PodFailed),
+				gpuPod("cpu", "a", "0", corev1.PodRunning), gpuPod("elsewhere", "z", "1", corev1.PodRunning)},
+			names: []string{"a"}, want: []string{"a"}},
+		{name: "every group is full", nodes: []*corev1.Node{gpuNodeWith("a", a10, drv, krn), gpuNodeWith("b", a10, drv, krn), gpuNodeWith("c", h100, drv, krn)},
+			pods: []*corev1.Pod{gpuPod("on-a", "a", "1", corev1.PodRunning), gpuPod("on-b", "b", "1", corev1.PodRunning),
+				gpuPod("on-c", "c", "2", corev1.PodRunning)},
+			names: []string{"a", "b", "c"}, wantCode: errors.ErrCodeUnavailable,
+			wantErr: []string{"no device-plugin GPU node has an unallocated nvidia.com/gpu", a10Group, "): c; 0 unallocated"}},
+		{name: "a denied pod list", nodes: []*corev1.Node{gpuNodeWith("a", a10, drv, krn)}, names: []string{"a"},
+			wantCode: errors.ErrCodeUnauthorized, podListErr: k8serrors.NewForbidden(corev1.Resource("pods"), "", stderrors.New("rbac"))},
+		{name: "a failed pod list", nodes: []*corev1.Node{gpuNodeWith("a", a10, drv, krn)}, names: []string{"a"},
+			wantCode: errors.ErrCodeInternal, podListErr: k8serrors.NewBadRequest("bad")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			objs := make([]runtime.Object, 0, len(tt.nodes))
+			objs := make([]runtime.Object, 0, len(tt.nodes)+len(tt.pods))
 			for _, n := range tt.nodes {
 				objs = append(objs, n)
+			}
+			for _, p := range tt.pods {
+				objs = append(objs, p)
 			}
 			client := k8sfake.NewClientset(objs...)
 			if tt.listErr != nil {
@@ -2617,9 +2806,20 @@ func TestRestoreCompatibleNodes(t *testing.T) {
 					return true, nil, tt.listErr
 				})
 			}
-			got, placement, err := restoreCompatibleNodes(&validators.Context{Ctx: context.Background(), Clientset: client}, tt.names)
+			if tt.podListErr != nil {
+				client.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, tt.podListErr
+				})
+			}
+			ctx := &validators.Context{Ctx: context.Background(), Clientset: client, NodeSelector: tt.selector}
+			got, placement, err := restoreCompatibleNodes(ctx, tt.names)
 			if tt.wantCode != "" {
 				errorstest.WantReportedCode(t, err, tt.wantCode)
+				for _, want := range tt.wantErr {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("error %q should contain %q", err, want)
+					}
+				}
 				return
 			}
 			if err != nil {
@@ -2643,22 +2843,11 @@ func TestRestoreCompatibleNodes(t *testing.T) {
 // Snapshot compares, and the evidence names the node left out.
 func TestCheckDynamoSnapshotRestore_TheGraphRunsOnAlikeGPUNodes(t *testing.T) {
 	f := newDGDFake(t)
-	nodes := corev1.SchemeGroupVersion.WithResource("nodes")
-	for _, n := range []*corev1.Node{
+	f.setNodes(t,
 		gpuNodeWith("node1", "NVIDIA-A10G", "580.95.05", "6.12.55"),
 		gpuNodeWith("node2", "NVIDIA-A10G", "580.95.05", "6.12.55"),
 		gpuNodeWith("node3", "NVIDIA-L40S", "580.95.05", "6.12.55"),
-	} {
-		var err error
-		if n.Name == "node1" {
-			err = f.clientset.Tracker().Update(nodes, n, "")
-		} else {
-			err = f.clientset.Tracker().Add(n)
-		}
-		if err != nil {
-			t.Fatalf("set up node %s: %v", n.Name, err)
-		}
-	}
+	)
 	out, err := f.run(t)
 	if err != nil {
 		t.Fatalf("CheckDynamoSnapshotRestore() = %v, want nil", err)
@@ -2674,6 +2863,95 @@ func TestCheckDynamoSnapshotRestore_TheGraphRunsOnAlikeGPUNodes(t *testing.T) {
 	}
 	if !strings.Contains(out, "left out (GPU NVIDIA-L40S") || !strings.Contains(out, "): node3") {
 		t.Errorf("evidence should name node3 as left out:\n%s", out)
+	}
+}
+
+// setNodes replaces the fake's node1 and adds the other nodes given.
+func (f *dgdFake) setNodes(t *testing.T, nodes ...*corev1.Node) {
+	t.Helper()
+	gvr := corev1.SchemeGroupVersion.WithResource("nodes")
+	for _, n := range nodes {
+		var err error
+		if n.Name == "node1" {
+			err = f.clientset.Tracker().Update(gvr, n, "")
+		} else {
+			err = f.clientset.Tracker().Add(n)
+		}
+		if err != nil {
+			t.Fatalf("set up node %s: %v", n.Name, err)
+		}
+	}
+}
+
+// TestCheckDynamoSnapshotRestore_TheNodeSelectorPicksTheGroup: --node-selector
+// narrows the GPU nodes before they are grouped, so a selector that names a
+// node outside the largest alike group still gets a graph that can schedule
+// there, instead of an affinity no node satisfies.
+func TestCheckDynamoSnapshotRestore_TheNodeSelectorPicksTheGroup(t *testing.T) {
+	f := newDGDFake(t)
+	node3 := gpuNodeWith("node3", "NVIDIA-L40S", "580.95.05", "6.12.55")
+	node3.Labels["kubernetes.io/hostname"] = "node3"
+	f.setNodes(t,
+		gpuNodeWith("node1", "NVIDIA-A10G", "580.95.05", "6.12.55"),
+		gpuNodeWith("node2", "NVIDIA-A10G", "580.95.05", "6.12.55"),
+		node3,
+	)
+	ctx := f.context()
+	ctx.NodeSelector = map[string]string{"kubernetes.io/hostname": "node3"}
+
+	var err error
+	out := captureStdout(t, func() { err = CheckDynamoSnapshotRestore(ctx) })
+	if err != nil {
+		t.Fatalf("CheckDynamoSnapshotRestore() = %v, want nil\n%s", err, out)
+	}
+	for _, component := range []string{dgdFrontend, dgdWorker} {
+		spec := podSpecOfComponent(t, componentOf(t, f.dgds[0], component))
+		if got := affinityNodeNames(t, &corev1.Pod{Spec: spec}); !slices.Equal(got, []string{"node3"}) {
+			t.Errorf("%s may run on %v, want [node3], the node the selector names", component, got)
+		}
+		if spec.NodeSelector["kubernetes.io/hostname"] != "node3" {
+			t.Errorf("%s node selector = %v, want the override", component, spec.NodeSelector)
+		}
+	}
+	if !strings.Contains(out, "left out by --node-selector kubernetes.io/hostname=node3: node1, node2") {
+		t.Errorf("evidence should name the nodes the selector left out:\n%s", out)
+	}
+}
+
+// TestCheckDynamoSnapshotRestore_NoUsableNodeFailsBeforeTheGraph: a selector
+// that matches no GPU node, or GPU nodes with every GPU allocated, fail at once
+// instead of leaving the worker unscheduled until the capture timeout.
+func TestCheckDynamoSnapshotRestore_NoUsableNodeFailsBeforeTheGraph(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		selector map[string]string
+		busy     bool
+		wantCode errors.ErrorCode
+		wantErr  string
+	}{
+		{name: "no node matches the selector", selector: map[string]string{"pool": "elsewhere"},
+			wantCode: errors.ErrCodeInternal, wantErr: "matches --node-selector pool=elsewhere"},
+		{name: "every GPU is allocated", busy: true,
+			wantCode: errors.ErrCodeUnavailable, wantErr: "no device-plugin GPU node has an unallocated nvidia.com/gpu"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newDGDFake(t)
+			if tt.busy {
+				mustDelete(t, f.clientset.Tracker().Add(gpuPod("training", "node1", "1", corev1.PodRunning)))
+			}
+			ctx := f.context()
+			ctx.NodeSelector = tt.selector
+			var err error
+			out := captureStdout(t, func() { err = CheckDynamoSnapshotRestore(ctx) })
+			errorstest.WantReportedCode(t, err, tt.wantCode)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("CheckDynamoSnapshotRestore() = %v, want %q\n%s", err, tt.wantErr, out)
+			}
+			if len(f.dgds) != 0 {
+				t.Errorf("DGDs created = %d, want none", len(f.dgds))
+			}
+			requireNoLeakedNamespace(t, f.clientset)
+		})
 	}
 }
 
