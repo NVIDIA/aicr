@@ -31,6 +31,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
@@ -40,6 +41,7 @@ import (
 	"go.yaml.in/yaml/v4"
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/content"
+	"oras.land/oras-go/v2/content/memory"
 	"oras.land/oras-go/v2/registry/remote"
 
 	"aicr.run/pkg/errors"
@@ -544,38 +546,110 @@ func TestPushRetriesDenied(t *testing.T) {
 	}
 }
 
-// A registry that answers 404 for the first manifest it is asked to serve
-// after accepting it, as GHCR does, does not fail the push: tagging pushes
-// the candidate's manifest instead of reading it back from the registry.
+// A registry that answers 404 for a manifest it has just accepted, as GHCR
+// does, by digest or by tag, does not fail the push: tagging pushes the
+// candidate's manifest instead of reading it back, and the tag is resolved
+// again while it answers 404. A tag that never becomes readable fails after
+// unreadableAttempts resolves.
 func TestPushSurvivesManifestNotYetReadable(t *testing.T) {
-	var gets atomic.Int64
-	registry := registrytest.New()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/manifests/") && gets.Add(1) == 1 {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = io.WriteString(w, `{"errors":[{"code":"MANIFEST_UNKNOWN","message":"manifest unknown"}]}`)
-			return
-		}
-		registry.ServeHTTP(w, r)
-	}))
-	t.Cleanup(srv.Close)
-	host := strings.TrimPrefix(srv.URL, "http://")
-	repository := host + "/nvidia/aicr-operator"
-	dir, m := writeCandidate(t, repository, []byte("operator-binary"), demoAICR.Image)
-
-	if err := run([]string{"push", "-dir", dir, "-chart-registry", host + "/nvidia/charts", "-plain-http"}, io.Discard); err != nil {
-		t.Fatalf("push = %v after the registry answered 404 for a manifest it had accepted", err)
+	saved := unreadableBackoff
+	unreadableBackoff = time.Millisecond
+	t.Cleanup(func() { unreadableBackoff = saved })
+	tests := []struct {
+		name    string
+		lag     int64 // reads of a manifest path answered 404 after a PUT to it
+		wantErr bool
+	}{
+		{"each manifest is unreadable once", 1, false},
+		{"a pushed manifest is never readable", math.MaxInt64, true},
 	}
-	images, err := remote.NewRepository(repository)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var mu sync.Mutex
+			lag := map[string]int64{}
+			lagged := map[string]int{}
+			registry := registrytest.New()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				manifest := strings.Contains(r.URL.Path, "/manifests/")
+				if manifest && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+					mu.Lock()
+					unreadable := lag[r.URL.Path] > 0
+					if unreadable {
+						lag[r.URL.Path]--
+						lagged[r.URL.Path]++
+					}
+					mu.Unlock()
+					if unreadable {
+						w.Header().Set("Content-Type", "application/json")
+						w.WriteHeader(http.StatusNotFound)
+						_, _ = io.WriteString(w, `{"errors":[{"code":"MANIFEST_UNKNOWN","message":"manifest unknown"}]}`)
+						return
+					}
+				}
+				registry.ServeHTTP(w, r)
+				if manifest && r.Method == http.MethodPut {
+					mu.Lock()
+					lag[r.URL.Path] = tt.lag
+					mu.Unlock()
+				}
+			}))
+			t.Cleanup(srv.Close)
+			host := strings.TrimPrefix(srv.URL, "http://")
+			repository := host + "/nvidia/aicr-operator"
+			dir, m := writeCandidate(t, repository, []byte("operator-binary"), demoAICR.Image)
+
+			err := run([]string{"push", "-dir", dir, "-chart-registry", host + "/nvidia/charts", "-plain-http"}, io.Discard)
+			tagPath := "/v2/nvidia/aicr-operator/manifests/" + m.Version
+			mu.Lock()
+			tagReads := lagged[tagPath]
+			mu.Unlock()
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("push succeeded although the pushed tag never became readable")
+				}
+				errorstest.WantReportedCode(t, err, errors.ErrCodeUnavailable)
+				if tagReads != unreadableAttempts {
+					t.Fatalf("push resolved the unreadable tag %d times, want %d", tagReads, unreadableAttempts)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("push = %v after the registry answered 404 for manifests it had accepted", err)
+			}
+			if tagReads != 1 {
+				t.Fatalf("the registry answered 404 for the pushed tag %d times, want 1", tagReads)
+			}
+			images, err := remote.NewRepository(repository)
+			if err != nil {
+				t.Fatal(err)
+			}
+			images.PlainHTTP = true
+			tagged, err := images.Resolve(t.Context(), m.Version)
+			if err != nil || tagged.Digest.String() != m.Operator.Digest {
+				t.Fatalf("%s:%s resolves to %v (%v), want %s", repository, m.Version, tagged.Digest, err, m.Operator.Digest)
+			}
+		})
+	}
+}
+
+// A candidate whose manifest cannot be read locally fails tagging as an
+// internal fault, not as a registry outage.
+func TestTagManifestReportsUnreadableCandidate(t *testing.T) {
+	t.Parallel()
+	repo, err := remote.NewRepository("127.0.0.1:1/nvidia/aicr-operator")
 	if err != nil {
 		t.Fatal(err)
 	}
-	images.PlainHTTP = true
-	tagged, err := images.Resolve(t.Context(), m.Version)
-	if err != nil || tagged.Digest.String() != m.Operator.Digest {
-		t.Fatalf("%s:%s resolves to %v (%v), want %s", repository, m.Version, tagged.Digest, err, m.Operator.Digest)
+	missing := ocispec.Descriptor{
+		MediaType: ocispec.MediaTypeImageManifest,
+		Digest:    "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+		Size:      2,
 	}
+	err = tagManifest(t.Context(), memory.New(), missing, repo, "v0.1.0")
+	if err == nil {
+		t.Fatal("tagged a manifest the candidate does not hold")
+	}
+	errorstest.WantReportedCode(t, err, errors.ErrCodeInternal)
 }
 
 // A prerelease AICR release also turns on aicr.allowPrerelease in the real
