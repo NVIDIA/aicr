@@ -14,9 +14,10 @@ H100 nodes for training and L40S nodes for inference, or two pools of the same
 GPU model with different drivers or tuning. GPU model alone cannot identify
 these pools.
 
-This proposal describes a cluster as named pools with their own criteria,
-placement and software settings, alongside shared cluster settings. Resolve
-each pool using the existing recipe engine, separate pool-owned resources,
+This proposal extends AICR’s cluster configuration to include named GPU
+pools, each with its own criteria, placement and software settings, while
+retaining shared settings at cluster scope. Resolve each pool using the
+existing recipe engine, separate pool-owned resources,
 and combine compatible shared configuration before bundling. One shared GPU
 Operator manages the pool-specific driver objects. Existing single-pool
 workflows retain their behavior.
