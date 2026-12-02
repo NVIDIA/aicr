@@ -17,23 +17,28 @@ package main
 import (
 	"context"
 	stderrors "errors"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/logging/loggingtest"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/validator/labels"
 	v1 "aicr.run/pkg/validator/v1"
 	"aicr.run/validators"
 	"aicr.run/validators/internal/allocmode"
+	"aicr.run/validators/internal/dynamoimage"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	nodev1 "k8s.io/api/node/v1"
@@ -79,6 +84,8 @@ type dgdFake struct {
 	snapshotJobs func(namespace string) []*unstructured.Unstructured
 	// answer is what the frontend returns; err fails the ask.
 	answer func(call int) (string, error)
+	// asked are the pods the check asked for an answer, in order.
+	asked []string
 	// lingeringPods keeps the graph's pods when the DGD is deleted, as a Dynamo
 	// that is slow to tear them down does; by default deleting the DGD removes them.
 	lingeringPods bool
@@ -179,8 +186,9 @@ func newDGDFake(t *testing.T, opts ...dgdFakeOpt) *dgdFake {
 	f.answer = func(int) (string, error) {
 		return `{"choices":[{"message":{"content":"` + testAnswer + `"}}]}`, nil
 	}
-	askFrontend = func(context.Context, *validators.Context, *dgdRun, *corev1.Pod) (string, error) {
+	askFrontend = func(_ context.Context, _ *validators.Context, _ *dgdRun, frontend *corev1.Pod) (string, error) {
 		calls++
+		f.asked = append(f.asked, frontend.Name)
 		return f.answer(calls)
 	}
 	for _, opt := range opts {
@@ -278,7 +286,7 @@ func (f *dgdFake) context() *validators.Context {
 		DynamicClient: f.dyn,
 		ValidationInput: &v1.ValidationInput{ComponentRefs: []recipe.ComponentRef{
 			{Name: snapshotComponentName, Namespace: testSnapshotNamespace},
-			{Name: dynamoPlatformComponentName, Namespace: testDynamoNamespace, Version: testDynamoVersion},
+			{Name: dynamoimage.PlatformComponent, Namespace: testDynamoNamespace, Version: testDynamoVersion},
 		}},
 	}
 }
@@ -316,7 +324,7 @@ func podSpecOfComponent(t *testing.T, component map[string]any) corev1.PodSpec {
 }
 
 func TestCheckDynamoSnapshotRestore_SkipsUnlessBothComponentsAreDeclared(t *testing.T) {
-	for _, missing := range []string{snapshotComponentName, dynamoPlatformComponentName} {
+	for _, missing := range []string{snapshotComponentName, dynamoimage.PlatformComponent} {
 		t.Run("without "+missing, func(t *testing.T) {
 			f := newDGDFake(t)
 			ctx := f.context()
@@ -394,11 +402,18 @@ func TestCheckDynamoSnapshotRestore_PassesThroughDynamo(t *testing.T) {
 		if frontend["type"] != "frontend" {
 			t.Errorf("frontend type = %v, want frontend", frontend["type"])
 		}
-		if got := podSpecOfComponent(t, frontend).Containers[0].Image; got != c.Image {
+		frontendSpec := podSpecOfComponent(t, frontend)
+		if got := frontendSpec.Containers[0].Image; got != c.Image {
 			t.Errorf("frontend image = %q, want the same runtime image as the worker (%q)", got, c.Image)
 		}
-		if _, hasGPU := podSpecOfComponent(t, frontend).Containers[0].Resources.Limits[corev1.ResourceName(resourceNVIDIAGPU)]; hasGPU {
+		if _, hasGPU := frontendSpec.Containers[0].Resources.Limits[corev1.ResourceName(resourceNVIDIAGPU)]; hasGPU {
 			t.Error("the frontend must not request a GPU")
+		}
+		// The frontend runs the 10 GB runtime image: off the GPU nodes it would pull
+		// it cold, and it must tolerate what the worker tolerates to land there.
+		requirePodSpecOnNode(t, frontendSpec, "node1")
+		if len(frontendSpec.Tolerations) != 1 || frontendSpec.Tolerations[0].Operator != corev1.TolerationOpExists {
+			t.Errorf("frontend tolerations = %v, want the worker's tolerate-all default", frontendSpec.Tolerations)
 		}
 	})
 
@@ -548,24 +563,23 @@ func mustDelete(t *testing.T, err error) {
 	}
 }
 
+// snapshotJobs is the checkpoint SnapshotJob Dynamo created for the graph, with
+// its Failed condition at status.
+func snapshotJobs(namespace, status string) []*unstructured.Unstructured {
+	return []*unstructured.Unstructured{{Object: map[string]any{
+		"apiVersion": "nvidia.com/v1alpha1", "kind": "SnapshotJob",
+		"metadata": map[string]any{"name": testCheckpointName, "namespace": namespace, "labels": map[string]any{dgdNameLabel: dgdName}},
+		"status": map[string]any{"conditions": conditionList(
+			cond("Failed", status, "CheckpointFailed", "while dumping CUDA state: cuda-checkpoint exited 1")),
+		},
+	}}}
+}
+
 func TestCheckDynamoSnapshotRestore_CaptureFailures(t *testing.T) {
 	pending := func(dgd *unstructured.Unstructured) {
 		_ = unstructured.SetNestedField(dgd.Object, "pending", "status", "state")
 		_ = unstructured.SetNestedSlice(dgd.Object, conditionList(cond("Ready", "False", "waiting_for_checkpoint", "")), "status", "conditions")
 		_ = unstructured.SetNestedMap(dgd.Object, map[string]any{"checkpointName": testCheckpointName}, "status", "checkpoints", dgdWorker)
-	}
-	snapshotJob := func(namespace string, failed bool) []*unstructured.Unstructured {
-		status := "False"
-		if failed {
-			status = "True"
-		}
-		return []*unstructured.Unstructured{{Object: map[string]any{
-			"apiVersion": "nvidia.com/v1alpha1", "kind": "SnapshotJob",
-			"metadata": map[string]any{"name": testCheckpointName, "namespace": namespace, "labels": map[string]any{dgdNameLabel: dgdName}},
-			"status": map[string]any{"conditions": conditionList(
-				cond("Failed", status, "CheckpointFailed", "while dumping CUDA state: cuda-checkpoint exited 1")),
-			},
-		}}}
 	}
 	waiting := func(reason string) func(string) []*corev1.Pod {
 		return func(namespace string) []*corev1.Pod {
@@ -592,7 +606,7 @@ func TestCheckDynamoSnapshotRestore_CaptureFailures(t *testing.T) {
 				func(f *dgdFake) {
 					f.dgdStatus = pending
 					f.pods = func(string) []*corev1.Pod { return nil }
-					f.snapshotJobs = func(ns string) []*unstructured.Unstructured { return snapshotJob(ns, true) }
+					f.snapshotJobs = func(ns string) []*unstructured.Unstructured { return snapshotJobs(ns, "True") }
 				},
 			},
 			wantErr: []string{"checkpoint did not complete", "SnapshotJob " + testCheckpointName + " failed (CheckpointFailed)", "cuda-checkpoint exited 1"},
@@ -632,6 +646,19 @@ func TestCheckDynamoSnapshotRestore_CaptureFailures(t *testing.T) {
 			}},
 			timeout: true,
 			wantErr: []string{"did not report the worker's checkpoint ready", "Ready: False (waiting_for_checkpoint)", "no pods were created"},
+		},
+		{
+			// A ready checkpoint with no name gives the restore nothing to match.
+			name: "checkpoint ready without a name",
+			opts: []dgdFakeOpt{func(f *dgdFake) {
+				f.dgdStatus = func(dgd *unstructured.Unstructured) {
+					pending(dgd)
+					_ = unstructured.SetNestedMap(dgd.Object, map[string]any{"ready": true}, "status", "checkpoints", dgdWorker)
+				}
+				f.pods = func(string) []*corev1.Pod { return nil }
+			}},
+			timeout: true,
+			wantErr: []string{"did not report the worker's checkpoint ready", "Checkpoint: unknown ready=true"},
 		},
 	}
 	for _, tt := range tests {
@@ -765,6 +792,14 @@ func TestCheckDynamoSnapshotRestore_RestoreFailures(t *testing.T) {
 			}},
 			timeout: true,
 			wantErr: []string{"was not Ready with a restored worker", "Restored: False (RestoreInProgress)"},
+		},
+		{
+			name: "worker restored from the checkpoint but not Ready",
+			opts: []dgdFakeOpt{func(f *dgdFake) {
+				f.pods = workerWith(restoredCond(corev1.ConditionTrue, "RestoreSucceeded", ""))
+			}},
+			timeout: true,
+			wantErr: []string{"was not Ready with a restored worker", "ready=false", `restore-from: "` + testCheckpointName + `"`, "Restored: True (RestoreSucceeded)"},
 		},
 		{
 			name: "worker Ready but never marked Restored",
@@ -1144,6 +1179,43 @@ func TestDGDStatusParsing(t *testing.T) {
 // TestDynamoProtocolLiterals pins the strings Dynamo and Snapshot define. A
 // change to one is a protocol change and must not slip through as a rename: the
 // code and the tests would otherwise follow each other.
+func TestDynamoProtocolLiterals(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		got  any
+		want any
+	}{
+		{"DGD name label", dgdNameLabel, "nvidia.com/dynamo-graph-deployment-name"},
+		{"DGD component label", dgdComponentLabel, "nvidia.com/dynamo-component"},
+		{"SnapshotJob pod label", snapshotJobLabel, "nvidia.com/snapshot-job"},
+		{"restore-from annotation", snapshotRestoreFromAnnotation, "nvidia.com/restore-from"},
+		{"Restored condition", snapshotRestoredCondition, "nvidia.com/Restored"},
+		{"restore failed reason", snapshotRestoreFailedReason, "RestoreFailed"},
+		{"restore incompatible reason", snapshotRestoreIncompatReason, "RestoreIncompatible"},
+		{"restore partial reason", snapshotRestorePartialReason, "RestorePartiallySucceeded"},
+		{"checkpoint disabled message", checkpointDisabledMessage, "checkpoint functionality is disabled in the operator configuration"},
+		{"condition status True", snapshotConditionTrue, "True"},
+		{"SnapshotJob Failed condition", snapshotJobFailed, "Failed"},
+		{"DGD Ready condition", dgdReadyCondition, "Ready"},
+		{"DGD failed state", dgdStateFailed, "failed"},
+		{"Grove annotation", dgdGroveAnnotation, "nvidia.com/enable-grove"},
+		{"DGD CRD", dgdCRDName, "dynamographdeployments.nvidia.com"},
+		{"DGD resource", dgdGVR, schema.GroupVersionResource{Group: "nvidia.com", Version: "v1beta1", Resource: "dynamographdeployments"}},
+		{"SnapshotJob resource", snapshotJobGVR, schema.GroupVersionResource{Group: "nvidia.com", Version: "v1alpha1", Resource: "snapshotjobs"}},
+		{"Dynamo operator Deployment", dynamoOperatorName, "dynamo-platform-dynamo-operator-controller-manager"},
+		{"Snapshot operator Deployment", snapshotOperatorName, "snapshot-operator"},
+		{"Snapshot agent DaemonSet", snapshotAgentName, "snapshot-agent"},
+		{"frontend port", dgdFrontendPort, 8000},
+		{"capture exit code", checkpointCaptureExitCode, 137},
+		{"restore proxy used exit code", restoreProxyUsedExitCode, 112},
+		{"restore proxy lost exit code", restoreProxyLostExitCode, 113},
+	} {
+		if tt.got != tt.want {
+			t.Errorf("%s = %v, want %v", tt.name, tt.got, tt.want)
+		}
+	}
+}
+
 // TestFrontendScript runs the script against a local server with a dead proxy in
 // the environment, as a pod may set, so a syntax error or a request that goes
 // through the proxy fails here and not on a cluster.
@@ -1423,7 +1495,7 @@ func TestCheckDynamoSnapshotRestore_ACanceledCheckDoesNotWaitForThePods(t *testi
 	if err == nil {
 		t.Fatalf("CheckDynamoSnapshotRestore() = nil, want a cancellation error\n%s", out)
 	}
-	errorstest.WantReportedCode(t, err, errors.ErrCodeTimeout)
+	errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
 	if time.Since(start) > 30*time.Second {
 		t.Error("a canceled check must not wait for the graph's pods: SIGTERM leaves only the pod's termination grace")
 	}
@@ -1836,8 +1908,10 @@ func TestCheckDynamoSnapshotRestore_HonorsTheNodeSelectorOverride(t *testing.T) 
 			t.Errorf("%s node selector = %v, want the override {pool: validation}", name, spec.NodeSelector)
 		}
 	}
-	// The GPU nodes the check found still confine the worker.
-	requirePodSpecOnNode(t, podSpecOfComponent(t, componentOf(t, f.dgds[0], dgdWorker)), "node1")
+	// The GPU nodes the check found still confine both pods.
+	for _, name := range []string{dgdWorker, dgdFrontend} {
+		requirePodSpecOnNode(t, podSpecOfComponent(t, componentOf(t, f.dgds[0], name)), "node1")
+	}
 }
 
 func TestCheckDynamoSnapshotRestore_NoNodeSelectorLeavesThePodsUnselected(t *testing.T) {
@@ -1855,7 +1929,12 @@ func TestCheckDynamoSnapshotRestore_NoNodeSelectorLeavesThePodsUnselected(t *tes
 // staleFailedWorker is an older worker pod that ended Failed (for example evicted)
 // and still exists next to its replacement.
 func staleFailedWorker(namespace string) *corev1.Pod {
-	return graphPod(namespace, "worker-evicted", dgdWorker, time.Now().Add(-time.Hour), func(p *corev1.Pod) {
+	return staleFailedPod(namespace, "worker-evicted", dgdWorker)
+}
+
+// staleFailedPod is an older pod of the component that ended Failed.
+func staleFailedPod(namespace, name, component string) *corev1.Pod {
+	return graphPod(namespace, name, component, time.Now().Add(-time.Hour), func(p *corev1.Pod) {
 		p.Status.Phase = corev1.PodFailed
 		p.Status.Conditions = nil
 		p.Status.ContainerStatuses = []corev1.ContainerStatus{{
@@ -2063,5 +2142,394 @@ func TestWaitForRestoredWorker_JudgesOneSnapshotOfThePods(t *testing.T) {
 	}
 	if lists != 1 {
 		t.Errorf("pods listed %d times in one successful poll, want 1: the verdict and the failure scan must share a snapshot", lists)
+	}
+}
+
+// TestCheckDynamoSnapshotRestore_AFailingSnapshotJobListIsNamedAtTheCaptureTimeout:
+// while the SnapshotJobs cannot be listed a failed checkpoint job cannot be seen,
+// so the list error is warned about once, not on every poll, and the capture
+// timeout names it. A list that recovers clears it.
+func TestCheckDynamoSnapshotRestore_AFailingSnapshotJobListIsNamedAtTheCaptureTimeout(t *testing.T) {
+	const listErr = "etcdserver: request timed out"
+	for _, tt := range []struct {
+		name      string
+		failFirst int // the number of lists that fail; -1 fails every one
+		wantNamed bool
+	}{
+		{name: "every list fails", failFirst: -1, wantNamed: true},
+		{name: "the list recovers", failFirst: 2, wantNamed: false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			logs := loggingtest.CaptureText(t, slog.LevelWarn)
+			f := newDGDFake(t, func(f *dgdFake) {
+				f.dgdStatus = pendingGraph
+				f.pods = func(string) []*corev1.Pod { return nil }
+			})
+			dgdCaptureTimeout = 200 * time.Millisecond
+			lists := 0
+			f.dyn.PrependReactor("list", "snapshotjobs", func(k8stesting.Action) (bool, runtime.Object, error) {
+				lists++
+				if tt.failFirst < 0 || lists <= tt.failFirst {
+					return true, nil, k8serrors.NewInternalError(stderrors.New(listErr))
+				}
+				return false, nil, nil
+			})
+
+			_, err := f.run(t)
+			errorstest.WantReportedCode(t, err, errors.ErrCodeTimeout)
+			if err == nil || !strings.Contains(err.Error(), "did not report the worker's checkpoint ready") {
+				t.Fatalf("CheckDynamoSnapshotRestore() = %v, want the capture timeout", err)
+			}
+			named := strings.Contains(err.Error(), "the checkpoint SnapshotJobs could not be listed, so a failed one would not show: ") &&
+				strings.Contains(err.Error(), listErr)
+			if named != tt.wantNamed {
+				t.Errorf("capture timeout names the list error = %t, want %t: %v", named, tt.wantNamed, err)
+			}
+			if lists < 3 {
+				t.Fatalf("the SnapshotJobs were listed %d times, want several polls", lists)
+			}
+			if n := strings.Count(logs.String(), "could not list the checkpoint SnapshotJobs"); n != 1 {
+				t.Errorf("the failing list was warned about %d times over %d lists, want once", n, lists)
+			}
+		})
+	}
+}
+
+// TestCheckDynamoSnapshotRestore_ACanceledWaitIsReportedAsCanceled: a check
+// canceled (SIGTERM) in any of its waits reports ErrCodeCanceled, not a timeout,
+// and still removes what it created.
+func TestCheckDynamoSnapshotRestore_ACanceledWaitIsReportedAsCanceled(t *testing.T) {
+	cancelOnGet := func(f *dgdFake, cancel context.CancelFunc, n int) {
+		gets := 0
+		f.dyn.PrependReactor("get", "dynamographdeployments", func(k8stesting.Action) (bool, runtime.Object, error) {
+			if gets++; gets == n {
+				cancel()
+			}
+			return false, nil, nil
+		})
+	}
+	tests := []struct {
+		name    string
+		setup   func(f *dgdFake, cancel context.CancelFunc)
+		wantErr string
+	}{
+		{
+			name: "capture",
+			setup: func(f *dgdFake, cancel context.CancelFunc) {
+				f.dgdStatus = pendingGraph
+				f.pods = func(string) []*corev1.Pod { return nil }
+				cancelOnGet(f, cancel, 1)
+			},
+			wantErr: "waiting for the Dynamo checkpoint canceled",
+		},
+		{
+			name: "restore",
+			setup: func(f *dgdFake, cancel context.CancelFunc) {
+				f.pods = func(ns string) []*corev1.Pod {
+					worker := restoredWorker(ns)
+					worker.Annotations = nil // never restored, so the wait goes on
+					return []*corev1.Pod{capturePod(ns), worker, graphPod(ns, "frontend", dgdFrontend, time.Now(), nil)}
+				}
+				cancelOnGet(f, cancel, 2) // the capture wait returns on the first read
+			},
+			wantErr: "waiting for the Dynamo restore canceled",
+		},
+		{
+			name: "answer",
+			setup: func(f *dgdFake, cancel context.CancelFunc) {
+				f.answer = func(int) (string, error) {
+					cancel()
+					return "", stderrors.New("HTTP 404: model not found")
+				}
+			},
+			wantErr: "waiting for the frontend's answer canceled",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newDGDFake(t)
+			dgdCaptureTimeout, dgdRestoreTimeout, dgdAnswerTimeout = time.Minute, time.Minute, time.Minute
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			tt.setup(f, cancel)
+			vctx := f.context()
+			vctx.Ctx = ctx
+
+			var err error
+			out := captureStdout(t, func() { err = CheckDynamoSnapshotRestore(vctx) })
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("CheckDynamoSnapshotRestore() = %v, want an error containing %q\n%s", err, tt.wantErr, out)
+			}
+			errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
+			requireNoLeakedNamespace(t, f.clientset)
+		})
+	}
+}
+
+// TestDeleteDGDAndWait_AfterTheDeadline: the teardown runs after the work
+// deadline has passed, so the work context's error is DeadlineExceeded for good.
+// Without SIGTERM the teardown still waits for the pods to free the GPU; a
+// SIGTERM that comes during that wait stops it.
+func TestDeleteDGDAndWait_AfterTheDeadline(t *testing.T) {
+	setup := func(t *testing.T) (*dgdFake, *validators.Context, *dgdRun, context.CancelFunc) {
+		t.Helper()
+		f := newDGDFake(t, func(f *dgdFake) {
+			f.lingeringPods = true
+			f.pods = func(ns string) []*corev1.Pod {
+				return []*corev1.Pod{graphPod(ns, "worker", dgdWorker, time.Now(), nil)}
+			}
+		})
+		dgdTeardownTimeout = time.Minute // the wait would run this long if it ignored SIGTERM
+		r := &dgdRun{run: &gpuTestRun{namespace: "ns", token: "t"}, image: "img", createAttempted: true}
+		dgd, err := buildDGD(r, nil, []string{"node1"}, nil)
+		mustDelete(t, err)
+		_, err = f.dyn.Resource(dgdGVR).Namespace("ns").Create(context.Background(), dgd, metav1.CreateOptions{})
+		mustDelete(t, err)
+
+		expired, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		t.Cleanup(cancelExpired)
+		sigterm, terminate := context.WithCancel(context.Background())
+		t.Cleanup(terminate)
+		was := signalContext
+		signalContext = func(context.Context) context.Context { return sigterm }
+		t.Cleanup(func() { signalContext = was })
+
+		vctx := f.context()
+		vctx.Ctx = expired
+		return f, vctx, r, terminate
+	}
+
+	t.Run("without SIGTERM it waits for the pods", func(t *testing.T) {
+		f, vctx, r, _ := setup(t)
+		lists := 0
+		f.clientset.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+			if lists++; lists == 3 { // the worker ends a few polls into the wait
+				mustDelete(t, f.clientset.Tracker().Delete(corev1.SchemeGroupVersion.WithResource("pods"), "ns", "worker"))
+			}
+			return false, nil, nil
+		})
+		got := deleteDGDAndWait(vctx, f.dyn, r)
+		if !strings.Contains(got, "DynamoGraphDeployment deleted and its pods are gone") {
+			t.Errorf("deleteDGDAndWait() = %q, want it to wait for the worker pod although the deadline passed", got)
+		}
+		if lists < 3 {
+			t.Errorf("the teardown listed the pods %d times, want it to poll until the worker ended", lists)
+		}
+	})
+	t.Run("a SIGTERM after the deadline stops the wait", func(t *testing.T) {
+		f, vctx, r, terminate := setup(t)
+		f.clientset.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+			terminate() // SIGTERM arrives during the wait for the pods
+			return false, nil, nil
+		})
+		start := time.Now()
+		got := deleteDGDAndWait(vctx, f.dyn, r)
+		if time.Since(start) > 10*time.Second {
+			t.Fatalf("deleteDGDAndWait() ran %s: a SIGTERM must end the teardown wait", time.Since(start))
+		}
+		if !strings.Contains(got, "canceled while the DynamoGraphDeployment was being removed") {
+			t.Errorf("deleteDGDAndWait() = %q, want the message of a SIGTERM during the wait", got)
+		}
+	})
+}
+
+func TestCheckDynamoSnapshotRestore_ADRAPolicyFailsBeforeTheGraph(t *testing.T) {
+	f := newDGDFake(t)
+	// Full-GPU DRA is usable too, so the recipe's policy matches the cluster and
+	// the rejection is the check's own: its worker asks for nvidia.com/gpu.
+	mustDelete(t, f.dyn.Tracker().Create(draGVRAt("v1", "deviceclasses"), testDeviceClass(draDriverGPU), ""))
+	mustDelete(t, f.dyn.Tracker().Create(draGVRAt("v1", "resourceslices"),
+		testResourceSlice("gpu-1", draDriverGPU, "node1", 1, 1, map[string]any{"nodeName": "node1"}, []any{plainDevice("gpu-0")}), ""))
+	ctx := f.context()
+	ctx.ValidationInput.GPUAllocationPolicy = v1.GPUAllocationPolicyDRAResourceClaim
+
+	var err error
+	out := captureStdout(t, func() { err = CheckDynamoSnapshotRestore(ctx) })
+	want := "allocated through the device plugin (nvidia.com/gpu), but the recipe's GPU allocation policy is " + v1.GPUAllocationPolicyDRAResourceClaim
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("CheckDynamoSnapshotRestore() = %v, want an error containing %q\n%s", err, want, out)
+	}
+	errorstest.WantReportedCode(t, err, errors.ErrCodeUnavailable)
+	if len(f.dgds) != 0 {
+		t.Error("a DRA policy must fail before a DGD is created")
+	}
+	requireNoLeakedNamespace(t, f.clientset)
+}
+
+// TestCheckDynamoSnapshotRestore_FindsTheInstallsInTheRecipesNamespaces: the
+// operators run where the recipe installs snapshot and dynamo-platform, not in
+// the default namespaces.
+func TestCheckDynamoSnapshotRestore_FindsTheInstallsInTheRecipesNamespaces(t *testing.T) {
+	const snapshotNS, dynamoNS = "custom-snapshot", "custom-dynamo"
+	f := newDGDFake(t)
+	bg := context.Background()
+	apps := f.clientset.AppsV1()
+	for _, move := range []struct{ from, to, name string }{
+		{testSnapshotNamespace, snapshotNS, snapshotOperatorName},
+		{testDynamoNamespace, dynamoNS, dynamoOperatorName},
+	} {
+		dep, err := apps.Deployments(move.from).Get(bg, move.name, metav1.GetOptions{})
+		mustDelete(t, err)
+		dep.Namespace, dep.ResourceVersion = move.to, ""
+		_, err = apps.Deployments(move.to).Create(bg, dep, metav1.CreateOptions{})
+		mustDelete(t, err)
+		mustDelete(t, apps.Deployments(move.from).Delete(bg, move.name, metav1.DeleteOptions{}))
+	}
+	ds, err := apps.DaemonSets(testSnapshotNamespace).Get(bg, snapshotAgentName, metav1.GetOptions{})
+	mustDelete(t, err)
+	ds.Namespace, ds.ResourceVersion = snapshotNS, ""
+	_, err = apps.DaemonSets(snapshotNS).Create(bg, ds, metav1.CreateOptions{})
+	mustDelete(t, err)
+	mustDelete(t, apps.DaemonSets(testSnapshotNamespace).Delete(bg, snapshotAgentName, metav1.DeleteOptions{}))
+
+	ctx := f.context()
+	ctx.ValidationInput.ComponentRefs[0].Namespace = snapshotNS
+	ctx.ValidationInput.ComponentRefs[1].Namespace = dynamoNS
+	out := captureStdout(t, func() { err = CheckDynamoSnapshotRestore(ctx) })
+	if err != nil {
+		t.Fatalf("CheckDynamoSnapshotRestore() error = %v, want the installs found in the recipe's namespaces\n%s", err, out)
+	}
+}
+
+func TestCheckDynamoSnapshotRestore_ACleanupFailureFailsAPassingCheck(t *testing.T) {
+	was := cleanupTimeout
+	cleanupTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { cleanupTimeout = was })
+	f := newDGDFake(t)
+	f.clientset.PrependReactor("delete", "namespaces", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, k8serrors.NewForbidden(corev1.Resource("namespaces"), "", stderrors.New("rbac"))
+	})
+	out, err := f.run(t)
+	if !strings.Contains(out, "verdict: PASS") {
+		t.Fatalf("the graph must pass for this test to mean anything:\n%s", out)
+	}
+	if err == nil || !strings.Contains(err.Error(), "CLEANUP FAILED") {
+		t.Fatalf("CheckDynamoSnapshotRestore() = %v, want the cleanup failure to fail the passing check", err)
+	}
+}
+
+func TestCheckDynamoSnapshotRestore_ASnapshotJobThatHasNotFailedIsNotAFailure(t *testing.T) {
+	f := newDGDFake(t, func(f *dgdFake) {
+		f.snapshotJobs = func(ns string) []*unstructured.Unstructured { return snapshotJobs(ns, "False") }
+	})
+	if out, err := f.run(t); err != nil {
+		t.Fatalf("CheckDynamoSnapshotRestore() error = %v, want a pass: the SnapshotJob's Failed condition is False\n%s", err, out)
+	}
+}
+
+func TestCheckDynamoSnapshotRestore_ADeniedPodListEndsTheCaptureWaitAtOnce(t *testing.T) {
+	f := newDGDFake(t, func(f *dgdFake) { f.dgdStatus = pendingGraph })
+	dgdCaptureTimeout = 10 * time.Second
+	denied := true
+	f.clientset.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if !denied {
+			return false, nil, nil
+		}
+		return true, nil, k8serrors.NewForbidden(corev1.Resource("pods"), "", stderrors.New("rbac"))
+	})
+	// The teardown's own pod reads are not under test: lift the denial once the DGD is deleted.
+	f.dyn.PrependReactor("delete", "dynamographdeployments", func(k8stesting.Action) (bool, runtime.Object, error) {
+		denied = false
+		return false, nil, nil
+	})
+	start := time.Now()
+	_, err := f.run(t)
+	errorstest.WantReportedCode(t, err, errors.ErrCodeUnauthorized)
+	if err == nil || !strings.Contains(err.Error(), "list pods") {
+		t.Errorf("error %v should name the missing permission (list pods)", err)
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Error("a denied pod list must end the capture wait, not run into the capture timeout")
+	}
+	requireNoLeakedNamespace(t, f.clientset)
+}
+
+// TestCheckDynamoSnapshotRestore_AsksAReadyFrontend: the pods are named so that a
+// Ready worker and a frontend that is not Ready list before the Ready frontend.
+func TestCheckDynamoSnapshotRestore_AsksAReadyFrontend(t *testing.T) {
+	f := newDGDFake(t, func(f *dgdFake) {
+		f.pods = func(ns string) []*corev1.Pod {
+			worker := restoredWorker(ns)
+			worker.Name = "a-worker"
+			return []*corev1.Pod{
+				capturePod(ns),
+				worker,
+				graphPod(ns, "b-frontend-starting", dgdFrontend, time.Now(), func(p *corev1.Pod) { p.Status.Conditions = nil }),
+				graphPod(ns, "c-frontend", dgdFrontend, time.Now(), nil),
+			}
+		}
+	})
+	if out, err := f.run(t); err != nil {
+		t.Fatalf("CheckDynamoSnapshotRestore() error = %v\n%s", err, out)
+	}
+	if len(f.asked) != 1 || f.asked[0] != "c-frontend" {
+		t.Errorf("the check asked %v, want only the Ready frontend c-frontend", f.asked)
+	}
+}
+
+func TestDGDFailure_AFrontendThatANewerOneReplacedIsNotAFailure(t *testing.T) {
+	f := newDGDFake(t)
+	for _, pod := range []*corev1.Pod{staleFailedPod("ns", "frontend-evicted", dgdFrontend), graphPod("ns", "frontend", dgdFrontend, time.Now(), nil)} {
+		mustDelete(t, f.clientset.Tracker().Add(pod))
+	}
+	dgd := &unstructured.Unstructured{Object: map[string]any{}}
+	got, err := dgdFailure(context.Background(), f.context(), f.dyn, &dgdRun{run: &gpuTestRun{namespace: "ns"}}, dgd, true)
+	if err != nil || got != "" {
+		t.Errorf("dgdFailure() = (%q, %v), want no failure: the Failed frontend was replaced by a Ready one", got, err)
+	}
+}
+
+func TestDGDFailure_TheNewestFrontendThatFailedIsStillAFailure(t *testing.T) {
+	f := newDGDFake(t)
+	failed := staleFailedPod("ns", "frontend-current", dgdFrontend)
+	failed.CreationTimestamp = metav1.NewTime(time.Now())
+	older := graphPod("ns", "frontend-old", dgdFrontend, time.Now().Add(-time.Hour), nil)
+	for _, pod := range []*corev1.Pod{failed, older} {
+		mustDelete(t, f.clientset.Tracker().Add(pod))
+	}
+	dgd := &unstructured.Unstructured{Object: map[string]any{}}
+	got, err := dgdFailure(context.Background(), f.context(), f.dyn, &dgdRun{run: &gpuTestRun{namespace: "ns"}}, dgd, true)
+	if err != nil || !strings.Contains(got, "frontend-current failed") {
+		t.Errorf("dgdFailure() = (%q, %v), want the newest frontend's failure reported", got, err)
+	}
+}
+
+func TestCheckDynamoSnapshotRestore_AReplacedFailedFrontendDoesNotFailTheRestore(t *testing.T) {
+	f := newDGDFake(t, func(f *dgdFake) {
+		f.pods = func(ns string) []*corev1.Pod {
+			return append(healthyGraphPods(ns), staleFailedPod(ns, "frontend-evicted", dgdFrontend))
+		}
+	})
+	if out, err := f.run(t); err != nil {
+		t.Fatalf("CheckDynamoSnapshotRestore() error = %v, want a pass: the stale Failed frontend was replaced\n%s", err, out)
+	}
+}
+
+// TestCheckDynamoSnapshotRestore_TransientDGDReadErrorsAreRetried: an apiserver
+// restart answers 503 or 500, or refuses the connection, for a moment. Each wait
+// meets every one of those before its first good read and must poll on.
+func TestCheckDynamoSnapshotRestore_TransientDGDReadErrorsAreRetried(t *testing.T) {
+	f := newDGDFake(t)
+	transient := []error{
+		k8serrors.NewServiceUnavailable("the apiserver is shutting down"),
+		k8serrors.NewInternalError(stderrors.New("etcd leader changed")),
+		&url.Error{Op: "Get", URL: "https://10.0.0.1:443/apis/nvidia.com/v1beta1", Err: &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}},
+	}
+	gets := 0
+	f.dyn.PrependReactor("get", "dynamographdeployments", func(k8stesting.Action) (bool, runtime.Object, error) {
+		gets++
+		switch {
+		case gets <= 3: // the capture wait
+			return true, nil, transient[gets-1]
+		case gets >= 5 && gets <= 7: // the restore wait, after the capture's good read
+			return true, nil, transient[gets-5]
+		}
+		return false, nil, nil
+	})
+	if out, err := f.run(t); err != nil {
+		t.Fatalf("CheckDynamoSnapshotRestore() error = %v, want transient DGD read errors retried\n%s", err, out)
+	}
+	if gets < 8 {
+		t.Errorf("the DGD was read %d times, want every injected error met", gets)
 	}
 }

@@ -25,7 +25,6 @@ import (
 
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
-	"aicr.run/pkg/validator/catalog"
 	"aicr.run/pkg/validator/labels"
 	validatorv1 "aicr.run/pkg/validator/v1"
 	"aicr.run/validators"
@@ -46,13 +45,12 @@ import (
 // Deployment the dynamo-platform release creates, and the DGD name is fixed
 // because the namespace is per run.
 const (
-	dynamoPlatformComponentName = "dynamo-platform"
-	snapshotComponentName       = "snapshot"
-	snapshotDefaultNamespace    = "snapshot"
-	snapshotOperatorName        = "snapshot-operator"
-	snapshotAgentName           = "snapshot-agent"
-	dynamoOperatorName          = "dynamo-platform-dynamo-operator-controller-manager"
-	dgdCRDName                  = "dynamographdeployments.nvidia.com"
+	snapshotComponentName    = "snapshot"
+	snapshotDefaultNamespace = "snapshot"
+	snapshotOperatorName     = "snapshot-operator"
+	snapshotAgentName        = "snapshot-agent"
+	dynamoOperatorName       = "dynamo-platform-dynamo-operator-controller-manager"
+	dgdCRDName               = "dynamographdeployments.nvidia.com"
 )
 
 // The DynamoGraphDeployment the check creates.
@@ -65,7 +63,6 @@ const (
 	dgdPrompt          = "What is the capital of France? Answer with the city name only."
 	dgdExpectedAnswer  = "paris"
 	dgdFrontendPort    = 8000
-	dgdRuntimeImage    = "vllm-runtime"
 	dgdSharedMemory    = "2Gi"
 	dgdGPUMemoryShare  = "0.3"
 	dgdMaxModelLen     = "2048"
@@ -74,7 +71,7 @@ const (
 )
 
 // Labels, annotations, reasons and condition names of the objects the check
-// reads. The restore reasons are from Snapshot's api/podcontract (v0.3.0).
+// reads. The restore reasons are from Snapshot's api/podcontract (v0.2.0).
 const (
 	dgdNameLabel      = "nvidia.com/dynamo-graph-deployment-name"
 	dgdComponentLabel = "nvidia.com/dynamo-component"
@@ -119,7 +116,9 @@ const (
 // The waits are variables so tests can shorten them. dgdFailedGrace is how long
 // a DGD may report state failed before the check believes it, because Dynamo's
 // operator reports failed on any reconcile error and clears it on the next good
-// one. askFrontend is replaced in tests, since a fake clientset has no exec.
+// one. askFrontend is replaced in tests, since a fake clientset has no exec, and
+// signalContext too, since only a context from validators.LoadContext has a
+// SIGTERM source apart from its deadline.
 var (
 	snapshotJobGVR = schema.GroupVersionResource{Group: apiGroupNVIDIA, Version: versionV1alpha1, Resource: "snapshotjobs"}
 
@@ -131,6 +130,7 @@ var (
 	dgdPollInterval      = defaults.PodPollInterval
 	dgdFailedGrace       = 30 * time.Second
 	askFrontend          = execFrontendCompletion
+	signalContext        = validators.SignalContext
 )
 
 // frontendScript posts one chat completion to the frontend from inside its pod
@@ -154,7 +154,9 @@ except urllib.error.HTTPError as exc:
 // dgdRun carries the state of one run. runtimeClass is "" when the cluster has
 // no nvidia RuntimeClass, checkpointName is what the DGD reported for the
 // worker, and createAttempted is set just before the DGD Create is sent so a
-// Create whose response was lost is still cleaned up.
+// Create whose response was lost is still cleaned up. jobListErr is the error
+// of the last SnapshotJob list, nil once one succeeds: while it is set a failed
+// SnapshotJob cannot be seen, so the capture timeout names it.
 type dgdRun struct {
 	run             *gpuTestRun
 	image           string
@@ -163,6 +165,8 @@ type dgdRun struct {
 	dgdSeen         bool // a DGD that has been read and is then gone failed
 	createAttempted bool
 	failedSince     time.Time // start of the current run of polls that saw state failed
+	jobListErr      error
+	jobListWarned   bool
 }
 
 // CheckDynamoSnapshotRestore proves that Snapshot works through Dynamo. It
@@ -185,7 +189,7 @@ func CheckDynamoSnapshotRestore(ctx *validators.Context) error {
 	if ctx.Clientset == nil {
 		return errors.New(errors.ErrCodeInvalidRequest, "kubernetes client is not available")
 	}
-	for _, component := range []string{snapshotComponentName, dynamoPlatformComponentName} {
+	for _, component := range []string{snapshotComponentName, dynamoimage.PlatformComponent} {
 		if !validators.RecipeDeclares(ctx, component) {
 			return validators.SkipWithReason(validators.SkipReasonComponentNotInRecipe, fmt.Sprintf(
 				"%s is not declared in the recipe: this check tests Snapshot through Dynamo, so it needs both snapshot and dynamo-platform", component))
@@ -231,7 +235,7 @@ func CheckDynamoSnapshotRestore(ctx *validators.Context) error {
 	if err != nil {
 		return err
 	}
-	image := catalog.ApplyRegistryOverride(defaults.DynamoImageRepository + "/" + dgdRuntimeImage + ":" + tag)
+	image := dynamoimage.RuntimeImage(dynamoimage.VLLMRuntime, tag)
 	recordRawTextArtifact(ctx, "Dynamo runtime image", "",
 		fmt.Sprintf("image: %s (the recipe's dynamo-platform version; AICR_VALIDATOR_IMAGE_REGISTRY applies)", image))
 	return runDynamoSnapshotTest(ctx, dynClient, mode.DevicePluginNodes, image)
@@ -289,7 +293,7 @@ func componentNamespace(ctx *validators.Context, component, def string) string {
 // Snapshot's operator and node agent to be up before any GPU is requested, so a
 // missing install reads as one.
 func verifyDynamoSnapshotInstalled(ctx *validators.Context, dynClient dynamic.Interface) error {
-	dynamoNS := componentNamespace(ctx, dynamoPlatformComponentName, namespaceDynamoSystem)
+	dynamoNS := componentNamespace(ctx, dynamoimage.PlatformComponent, namespaceDynamoSystem)
 	if err := verifyDeploymentAvailable(ctx, dynamoNS, dynamoOperatorName); err != nil {
 		return wrapWithCode(err, errors.ErrCodeUnavailable,
 			fmt.Sprintf("Dynamo operator %s/%s is not available", dynamoNS, dynamoOperatorName))
@@ -419,8 +423,10 @@ func runtimeClassPtr(name string) *string {
 }
 
 // buildDGD returns the DynamoGraphDeployment: a frontend and one vLLM worker
-// whose checkpoint Dynamo takes before the worker serves. The worker is confined
-// to nodes and to the context's node selector, when set.
+// whose checkpoint Dynamo takes before the worker serves. Both are confined to
+// nodes and to the context's node selector, when set: the frontend runs the
+// worker's runtime image (about 10 GB), which a node outside the GPU nodes
+// would pull cold.
 func buildDGD(r *dgdRun, tolerations []corev1.Toleration, nodes []string, nodeSelector map[string]string) (*unstructured.Unstructured, error) {
 	env := []corev1.EnvVar{
 		{Name: "DYN_REQUEST_PLANE", Value: "tcp"},
@@ -429,6 +435,7 @@ func buildDGD(r *dgdRun, tolerations []corev1.Toleration, nodes []string, nodeSe
 	frontend := corev1.PodSpec{
 		NodeSelector:     nodeSelector,
 		Tolerations:      podTolerations(tolerations),
+		Affinity:         nodeNameAffinity(nodes),
 		ImagePullSecrets: r.run.imagePullSecretRefs(),
 		Containers: []corev1.Container{{
 			Name:  dgdMainContainer,
@@ -584,7 +591,9 @@ func describeDGD(obj *unstructured.Unstructured) string {
 }
 
 // getDGD reads the DGD, tolerating a read that could not land: it returns
-// (nil, nil) for a transient failure or a DGD not visible yet.
+// (nil, true, nil) for a DGD not visible yet or a transient failure (a timeout,
+// throttling, a 500 or 503, or a lost connection, as during an apiserver
+// restart).
 func getDGD(c context.Context, dynClient dynamic.Interface, r *dgdRun) (obj *unstructured.Unstructured, retry bool, err error) {
 	obj, getErr := dynClient.Resource(dgdGVR).Namespace(r.run.namespace).Get(c, dgdName, metav1.GetOptions{})
 	switch {
@@ -598,7 +607,7 @@ func getDGD(c context.Context, dynClient dynamic.Interface, r *dgdRun) (obj *uns
 				"the DynamoGraphDeployment disappeared after it was created: something deleted it", getErr)
 		}
 		return nil, true, nil
-	case isK8sTimeoutErr(getErr):
+	case !isPermanentAPIError(getErr):
 		return nil, true, nil
 	default:
 		return nil, false, classifyK8sReadError(getErr, "DynamoGraphDeployment "+dgdName)
@@ -622,13 +631,13 @@ func isCapturePod(pod *corev1.Pod) bool {
 	return ok
 }
 
-// workerPod returns the pod that serves the worker component: the newest worker
-// pod that is not the capture pod.
-func workerPod(pods []corev1.Pod) *corev1.Pod {
+// newestPod returns the newest pod of the component that is not the capture
+// pod, or nil.
+func newestPod(pods []corev1.Pod, component string) *corev1.Pod {
 	var newest *corev1.Pod
 	for i := range pods {
 		pod := &pods[i]
-		if pod.Labels[dgdComponentLabel] != dgdWorker || isCapturePod(pod) {
+		if pod.Labels[dgdComponentLabel] != component || isCapturePod(pod) {
 			continue
 		}
 		if newest == nil || pod.CreationTimestamp.After(newest.CreationTimestamp.Time) {
@@ -636,6 +645,12 @@ func workerPod(pods []corev1.Pod) *corev1.Pod {
 		}
 	}
 	return newest
+}
+
+// workerPod returns the pod that serves the worker component: the newest worker
+// pod that is not the capture pod.
+func workerPod(pods []corev1.Pod) *corev1.Pod {
+	return newestPod(pods, dgdWorker)
 }
 
 // frontendPod returns a Ready frontend pod, or nil.
@@ -732,27 +747,38 @@ func dgdFailureOfPods(c context.Context, ctx *validators.Context, dynClient dyna
 	if denied := forbiddenListError(err, "snapshotjobs."+apiGroupNVIDIA, r.run.namespace); denied != nil {
 		return "", denied
 	}
-	if err != nil {
-		slog.Warn("could not list the checkpoint SnapshotJobs; judging the graph without them", "error", err)
-	} else {
+	switch {
+	case err == nil:
+		r.jobListErr = nil
 		for i := range jobs.Items {
 			if f, ok := conditionsOf(&jobs.Items[i])[snapshotJobFailed]; ok && f.Status == snapshotConditionTrue {
 				return fmt.Sprintf("Dynamo's checkpoint SnapshotJob %s failed (%s): %s", jobs.Items[i].GetName(), sanitizeLine(f.Reason), sanitizeLine(f.Message)), nil
 			}
 		}
+	case c.Err() == nil: // a list cut off by the end of the wait says nothing about the list
+		r.jobListErr = err
+		if !r.jobListWarned {
+			r.jobListWarned = true
+			slog.Warn("could not list the checkpoint SnapshotJobs; judging the graph without them until a list succeeds", "error", err)
+		}
 	}
 	if !podsListed {
 		return "", nil
 	}
-	current := workerPod(pods)
+	// A pod that a newer pod of its component has replaced (an evicted pod stays
+	// Failed next to its replacement) says nothing about the graph: the verdict is
+	// about the newest worker and the newest frontend.
+	current := map[string]string{}
+	for _, component := range []string{dgdWorker, dgdFrontend} {
+		if pod := newestPod(pods, component); pod != nil {
+			current[component] = pod.Name
+		}
+	}
 	for _, pod := range pods {
 		if isCapturePod(&pod) && checkpointReady {
 			continue
 		}
-		// A worker pod that a newer worker has replaced (an evicted pod stays Failed
-		// next to its replacement) says nothing about the graph: the verdict is about
-		// the newest worker, which is the one the restore wait selects.
-		if current != nil && pod.Labels[dgdComponentLabel] == dgdWorker && !isCapturePod(&pod) && pod.Name != current.Name {
+		if newest, ok := current[pod.Labels[dgdComponentLabel]]; ok && !isCapturePod(&pod) && pod.Name != newest {
 			continue
 		}
 		if reason := podStuckReason(&pod); reason != "" && !strings.HasPrefix(reason, unschedulableReason) {
@@ -808,12 +834,16 @@ func waitForCheckpoint(ctx *validators.Context, dynClient dynamic.Interface, r *
 		return last, nil
 	}
 	if ctx.Ctx.Err() != nil {
-		return last, errors.Wrap(errors.ErrCodeTimeout, "waiting for the Dynamo checkpoint canceled", ctx.Ctx.Err())
+		return last, errors.WrapCtxErr(ctx.Ctx.Err(), errors.ErrCodeTimeout, "waiting for the Dynamo checkpoint canceled")
 	}
 	if waitCtx.Err() != nil {
+		jobs := ""
+		if r.jobListErr != nil {
+			jobs = "; the checkpoint SnapshotJobs could not be listed, so a failed one would not show: " + sanitizeLine(r.jobListErr.Error())
+		}
 		return last, errors.New(errors.ErrCodeTimeout, fmt.Sprintf(
-			"Dynamo did not report the worker's checkpoint ready in %s (the capture pulls %s, downloads %s and starts the engine); the DGD was: %s%s",
-			dgdCaptureTimeout, dgdRuntimeImage, dgdModel, strings.ReplaceAll(describeDGD(last), "\n", "; "), podsSummary(ctx, r)))
+			"Dynamo did not report the worker's checkpoint ready in %s (the capture pulls %s, downloads %s and starts the engine); the DGD was: %s%s%s",
+			dgdCaptureTimeout, dynamoimage.VLLMRuntime, dgdModel, strings.ReplaceAll(describeDGD(last), "\n", "; "), jobs, podsSummary(ctx, r)))
 	}
 	return last, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed waiting for the Dynamo checkpoint")
 }
@@ -869,7 +899,7 @@ func waitForRestoredWorker(ctx *validators.Context, dynClient dynamic.Interface,
 		return lastPod, nil
 	}
 	if ctx.Ctx.Err() != nil {
-		return lastPod, errors.Wrap(errors.ErrCodeTimeout, "waiting for the Dynamo restore canceled", ctx.Ctx.Err())
+		return lastPod, errors.WrapCtxErr(ctx.Ctx.Err(), errors.ErrCodeTimeout, "waiting for the Dynamo restore canceled")
 	}
 	if waitCtx.Err() != nil {
 		return lastPod, errors.New(errors.ErrCodeTimeout, fmt.Sprintf(
@@ -1026,7 +1056,7 @@ func waitForAnswer(ctx *validators.Context, r *dgdRun) (string, error) {
 		return answer, nil
 	}
 	if ctx.Ctx.Err() != nil {
-		return "", errors.Wrap(errors.ErrCodeTimeout, "waiting for the frontend's answer canceled", ctx.Ctx.Err())
+		return "", errors.WrapCtxErr(ctx.Ctx.Err(), errors.ErrCodeTimeout, "waiting for the frontend's answer canceled")
 	}
 	if waitCtx.Err() != nil {
 		return "", errors.New(errors.ErrCodeTimeout, fmt.Sprintf(
@@ -1102,7 +1132,7 @@ func deleteDGDAndWait(ctx *validators.Context, dynClient dynamic.Interface, r *d
 	// SIGTERM is read from the signal source, not from the work context: a deadline
 	// that passed earlier leaves that context's error as DeadlineExceeded for good,
 	// so a later SIGTERM could not be seen there.
-	terminated := validators.SignalContext(ctx.Ctx)
+	terminated := signalContext(ctx.Ctx)
 	res := dynClient.Resource(dgdGVR).Namespace(r.run.namespace)
 
 	// The ownership read and the delete must be issued even when the check was
@@ -1162,5 +1192,5 @@ func deleteDGDAndWait(ctx *validators.Context, dynClient dynamic.Interface, r *d
 	if absent {
 		return "no DynamoGraphDeployment to delete; its pods are gone"
 	}
-	return "DynamoGraphDeployment deleted; Dynamo removed its pods, SnapshotJob and PodSnapshot"
+	return "DynamoGraphDeployment deleted and its pods are gone; Dynamo issued the deletion of its SnapshotJob and PodSnapshot"
 }

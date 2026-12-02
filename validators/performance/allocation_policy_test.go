@@ -31,6 +31,7 @@ import (
 	validatorv1 "aicr.run/pkg/validator/v1"
 	"aicr.run/validators"
 	"aicr.run/validators/internal/allocmode"
+	"aicr.run/validators/internal/dynamoimage"
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -225,7 +226,7 @@ func TestBuildInferenceConfig_DRAPolicyDiscoversDRAOnlyNodes(t *testing.T) {
 		Clientset: fake.NewClientset(&draNode),
 		ValidationInput: &validatorv1.ValidationInput{
 			GPUAllocationPolicy: validatorv1.GPUAllocationPolicyDRAResourceClaim,
-			ComponentRefs:       []recipe.ComponentRef{{Name: dynamoPlatformComponent, Version: testRecipeDynamoVersion}},
+			ComponentRefs:       []recipe.ComponentRef{{Name: dynamoimage.PlatformComponent, Version: testRecipeDynamoVersion}},
 		},
 	}
 	mode := &allocmode.Mode{

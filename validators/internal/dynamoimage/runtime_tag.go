@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package dynamoimage resolves the tag of the Dynamo runtime images the
-// validators deploy.
+// Package dynamoimage resolves the Dynamo runtime images the validators
+// deploy: their names, their tag and their references.
 package dynamoimage
 
 import (
@@ -23,18 +23,34 @@ import (
 
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/validator/catalog"
 	"aicr.run/validators"
 	"github.com/Masterminds/semver/v3"
 )
 
-const dynamoPlatformComponent = "dynamo-platform"
+// PlatformComponent is the recipe component that installs Dynamo's operator.
+const PlatformComponent = "dynamo-platform"
+
+// Names of the Dynamo runtime images under defaults.DynamoImageRepository.
+const (
+	VLLMRuntime = "vllm-runtime"
+	Frontend    = "dynamo-frontend"
+)
+
+// RuntimeImage returns the reference for the Dynamo runtime image name at tag,
+// redirected by AICR_VALIDATOR_IMAGE_REGISTRY and never retagged by
+// AICR_VALIDATOR_IMAGE_TAG: the tag must match the deployed dynamo-platform
+// operator.
+func RuntimeImage(name, tag string) string {
+	return catalog.ApplyRegistryOverride(defaults.DynamoImageRepository + "/" + name + ":" + tag)
+}
 
 // RuntimeTag returns the tag for the Dynamo runtime images. It is the recipe's
 // dynamo-platform chart version, so the runtime matches the deployed operator
 // when an overlay or --data overrides the chart pin, and
 // defaults.DynamoRuntimeImageTag when the recipe's ref carries no version.
 func RuntimeTag(ctx *validators.Context) (string, error) {
-	raw, source := platformVersion(ctx), "recipe component "+dynamoPlatformComponent
+	raw, source := platformVersion(ctx), "recipe component "+PlatformComponent
 	if raw == "" {
 		raw, source = defaults.DynamoRuntimeImageTag, "defaults.DynamoRuntimeImageTag"
 	}
@@ -48,7 +64,7 @@ func RuntimeTag(ctx *validators.Context) (string, error) {
 	if err != nil {
 		return "", errors.Wrap(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("invalid %s version %q from %s: not usable as a Dynamo runtime image tag",
-				dynamoPlatformComponent, raw, source), err)
+				PlatformComponent, raw, source), err)
 	}
 	slog.Info("Resolved Dynamo runtime image tag", "tag", v.String(), "source", source)
 	return v.String(), nil
@@ -61,7 +77,7 @@ func platformVersion(ctx *validators.Context) string {
 		return ""
 	}
 	for _, ref := range ctx.ValidationInput.ComponentRefs {
-		if ref.Name == dynamoPlatformComponent {
+		if ref.Name == PlatformComponent {
 			return strings.TrimSpace(ref.Version)
 		}
 	}
