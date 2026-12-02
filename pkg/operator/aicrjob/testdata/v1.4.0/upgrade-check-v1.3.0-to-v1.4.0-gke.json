@@ -1,0 +1,180 @@
+{
+  "from": "v130-gke.json",
+  "to": "v140-gke.json",
+  "deployer": "argocd",
+  "objectNamesCompared": false,
+  "objectNamesSkipped": "a recipe file records its values by reference, not by value, so it does not state the object names it deployed with. Compare against the bundle directory instead",
+  "components": [
+    {
+      "component": "cert-manager",
+      "change": "version",
+      "from": "v1.20.2",
+      "to": "v1.20.5",
+      "verdict": "safe",
+      "notes": "3 patches, verified",
+      "reason": "recorded",
+      "explanation": "recorded safe: the record covering 1.20.5 describes the move from v1.20.2 to v1.20.5, verified by \"Upstream release notes v1.20.3, v1.20.4 and v1.20.5 (cert-manager/cert-manager): security and dependency fixes on the supported 1.20 line. The v1.20.3 notes label the GHSA-8rvj-mm4h-c258 cert-manager-edit RBAC change potentially breaking for tooling that creates Challenge or Order objects directly, outside the Certificate flow; no AICR component does, so it needs no action here. The 1.20.5 chart differs from 1.20.2 only in Chart.yaml, the README and templates/rbac.yaml (diff -r of the two pulled charts); its CRDs and values.yaml are byte-identical.\"",
+      "jump": "3 patches",
+      "covers": "3 patches",
+      "breaking": false,
+      "downgrade": false,
+      "summary": "Patch releases with security fixes. The cert-manager-edit aggregate ClusterRole no longer grants creating Challenges or creating and modifying Orders (GHSA-8rvj-mm4h-c258), objects the controller manages itself. Nothing to change on upgrade.",
+      "failsRun": false
+    },
+    {
+      "component": "gpu-operator",
+      "change": "version",
+      "from": "v26.7.2",
+      "to": "v26.7.3",
+      "verdict": "safe",
+      "notes": "1 patch, verified",
+      "reason": "recorded",
+      "explanation": "recorded safe: the record covering 26.7.3 describes the move from v26.7.2 to v26.7.3, verified by \"Upstream v26.7.3 release notes and the v26.7.2 to v26.7.3 chart and source diff: driver and k8s-driver-manager (v0.12.1) defaults are unchanged, the only CRD change is descriptions in the bundled NFD subchart's CRDs, which AICR disables, and every DCGM field name in AICR's dcgm-exporter metrics CSV still resolves in DCGM 4.7, the renamed ones as deprecated aliases.\"",
+      "jump": "1 patch",
+      "covers": "1 patch",
+      "breaking": false,
+      "downgrade": false,
+      "summary": "Patch release. As in v26.7.2, the chart version label changes the driver DaemonSet while its install config digest does not, so with driver.upgradePolicy.autoUpgrade each node is cordoned and its driver pod restarted in place without evicting GPU workloads; a node missing the digest or waiting for safe driver load takes the full, evicting flow. DCGM Exporter 4.9.0 renames its default metrics and changes some units, but AICR's own metrics CSV keeps the names it exports; a cluster that replaces it with the chart default gets the new names. k8s-driver-manager stays at v0.12.1, as in v26.7.2; upstream's DRA fixes need v0.13.0, an opt-in override that restarts the driver on every node.",
+      "failsRun": false
+    },
+    {
+      "component": "kai-scheduler",
+      "change": "version",
+      "from": "v0.16.9",
+      "to": "v0.18.8",
+      "verdict": "blocked",
+      "notes": "2 minors, stops at =0.17.1",
+      "reason": "multiple-boundaries",
+      "explanation": "crosses 3 recorded boundaries (0.16.18, 0.17.1, 0.18.8); no single record describes the whole jump. Upgrade to 0.17.1 first, then re-run this check. The whole route takes 2 upgrades: to =0.17.1 (manual), then to v0.18.8 (manual)",
+      "jump": "2 minors",
+      "breaking": true,
+      "downgrade": false,
+      "stoppedAt": "=0.17.1",
+      "route": [
+        {
+          "versions": "=0.17.1",
+          "verdict": "manual"
+        },
+        {
+          "versions": "v0.18.8",
+          "verdict": "manual"
+        }
+      ],
+      "failsRun": true
+    },
+    {
+      "component": "kube-prometheus-stack",
+      "change": "version",
+      "from": "84.5.0",
+      "to": "88.6.5",
+      "verdict": "safe",
+      "notes": "4 majors, verified",
+      "reason": "recorded",
+      "explanation": "recorded safe: the record covering 88.6.5 describes the move from 84.5.0 to 88.6.5, verified by \"Upstream UPGRADE.md for 84.x through 88.x: 85.x switches the prometheus image to its distroless variant by default, and 86.x, 87.x and 88.x each upgrade prometheus-operator (v0.91.0, v0.92.0, v0.93.0) and ask only for the matching CRDs to be applied first, which prometheus-operator-crds 31.0.1 does. prometheus-operator v0.91.0 to v0.93.1 release notes: CRD changes are added optional fields plus tighter validation on ScrapeConfig and AlertmanagerConfig receivers, neither of which AICR ships; the v0.93.0 default of one shard matches a stack with shards unset. Rendering 84.5.0 and 88.6.5 with the values of the Kind, EKS, GKE, AKS and Run:ai bundles gives the same eleven objects, differing only in the operator, config-reloader and Prometheus images, and no value path AICR sets is renamed or removed. In-place Helm upgrade on a single-node Kind v1.37.0 cluster, 2026-11-15, with the Kind bundle's values: prometheus-operator-crds 28.0.1 to 31.0.1, then kube-prometheus-stack 84.5.0 to 88.6.5. The operator rolled to v0.93.1 and Prometheus to v3.14.0-distroless, ready 51 seconds after the upgrade began; the Prometheus CR reported Available; a ServiceMonitor target exposing a series on AICR's keep-list was scraped before the upgrade, on the new CRDs under the old operator, and after it; the shipped health check passed at each point; and the operator logged no warning or error.\"",
+      "jump": "4 majors",
+      "covers": "4 majors",
+      "breaking": true,
+      "downgrade": false,
+      "summary": "Prometheus moves to v3.14.0 on a distroless image and the operator to v0.93.1. The Prometheus StatefulSet rolls once, so its emptyDir history restarts. Upgrade the prometheus-operator-crds release first, as the bundle's dependency order already does. A private registry that mirrors the stack's images needs the -distroless Prometheus tag, and that image has no shell for kubectl exec.",
+      "failsRun": false
+    },
+    {
+      "component": "kubeflow-trainer",
+      "change": "version",
+      "from": "2.2.0",
+      "to": "2.4.0",
+      "verdict": "blocked",
+      "notes": "2 minors, stops at 2.4.0, 2 steps",
+      "reason": "recorded",
+      "explanation": "recorded blocked: the record covering 2.4.0 describes the move from 2.2.0 to 2.4.0 and blocks it in one step. Follow the steps below to get there safely",
+      "jump": "2 minors",
+      "covers": "2 minors",
+      "breaking": false,
+      "downgrade": false,
+      "stoppedAt": "2.4.0",
+      "summary": "Upstream requires a 2.2 install to run 2.3.0 before any later release, and 2.3.0 is where the Trainer CRDs move into the chart's templates. A Helm-driven upgrade from 2.2 fails with \"invalid ownership metadata\" until those CRDs are marked as belonging to the release, and leaves the JobSet CRD at its 2.2 schema unless it is applied by hand.",
+      "steps": [
+        {
+          "id": "land-on-2-3-0",
+          "description": "Set the kubeflow-trainer componentRef version to 2.3.0 in the recipe file you generated with aicr recipe, not in an overlay: one that inherits platform-kubeflow cannot set it. Regenerate the bundle from it and sync it. Wait until `kubectl get deployment kubeflow-trainer-controller-manager -n \u003cNAMESPACE\u003e -o jsonpath='{.spec.template.spec.containers[*].image}'` (use the Trainer release namespace) shows trainer-controller-manager:v2.3.0, then for `kubectl rollout status deployment/kubeflow-trainer-controller-manager -n \u003cNAMESPACE\u003e` to complete. No Trainer CRD preparation is needed. If Trainer manages JobSet, expect the Application to stay OutOfSync on jobset-webhook-server-cert until the 2.4.0 sync.",
+          "reason": "Upstream requires a 2.2 install to run 2.3.0 before any later release. A Deployment reports available while the 2.2 controller pod still serves mid-rollout, and rollout status passes at once on a Deployment the sync has not reached yet, so only the 2.3.0 image with a completed rollout shows 2.3.0 is running. Argo CD applies the chart's manifests itself and does not check Helm ownership metadata, so it takes over the existing Trainer CRDs on sync. The bundled JobSet 0.12.0 webhook Secret still declares data, so if Trainer manages JobSet, selfHeal keeps resetting it and webhook calls can fail TLS until the 2.4.0 sync (NVIDIA/aicr#3425)."
+        },
+        {
+          "id": "apply-this-bundle",
+          "description": "With jobset.install: false, upgrade the separately managed JobSet to at least 0.13.0 before deploying Trainer 2.4.0. Apply the CRD from the selected JobSet release before upgrading its controller if its deployer leaves CRDs in place. See the standalone JobSet instructions in the catalog's Trainer upgrade notes. Once no MPI-based TrainJob is suspended and every replicatedJob in a runtime you authored has a name of 20 characters or fewer, sync this bundle.",
+          "reason": "2.4.0 sets new environment variables on MPI-based TrainJobs, and a suspended one created earlier cannot take them, so it fails to resume. Its CRDs also reject a longer replicatedJob name when the runtime is created or changed. AICR's own runtimes meet both. If Trainer manages JobSet, syncing 2.4.0 also ends the selfHeal loop on jobset-webhook-server-cert."
+        }
+      ],
+      "failsRun": true
+    },
+    {
+      "component": "nodewright-operator",
+      "change": "version",
+      "from": "v0.21.0",
+      "to": "v0.22.0",
+      "verdict": "safe",
+      "notes": "1 minor, verified",
+      "reason": "recorded",
+      "explanation": "recorded safe: the record covering 0.22.0 describes the move from v0.21.0 to v0.22.0, verified by \"Chart diff v0.21.0 to v0.22.0: no CRD changes; the Deployment drops the unused PAUSE_IMAGE env; values move the operator image to v0.22.0, keep the v7.0.0 agent, and add a packagePolicy block that is off by default and renders nothing while off. AICR's tuning CRs declare acyclic dependsOn chains, and no AICR deployer upgrades with --reuse-values. Upstream release notes operator/v0.22.0 and chart/v0.22.0 for the behavior changes.\"",
+      "jump": "1 minor",
+      "covers": "1 minor",
+      "breaking": true,
+      "downgrade": false,
+      "summary": "The admission webhook now rejects a NodeWright create or package edit that leaves a dependsOn cycle, and an existing cyclic NodeWright schedules no packages. AICR's tuning CRs are acyclic, so only CRs you added yourself can be affected; check those for cycles before upgrading. A hand-run helm upgrade with --reuse-values fails on the chart's new packagePolicy block; pass the values file or --reset-then-reuse-values.",
+      "failsRun": false
+    },
+    {
+      "component": "nvsentinel",
+      "change": "version",
+      "from": "v1.31.0",
+      "to": "v1.32.0",
+      "verdict": "manual",
+      "notes": "1 minor, 2 steps",
+      "reason": "recorded",
+      "explanation": "recorded manual: the record covering 1.32.0 describes the move from v1.31.0 to v1.32.0. Follow the steps below in order. The apply step is where the bundle is applied; a record without one does not mark when to apply, so check the component's own upgrade guidance",
+      "jump": "1 minor",
+      "covers": "1 minor",
+      "breaking": false,
+      "downgrade": false,
+      "summary": "With the remediation step and janitor-provider.csp.provider: aws, a REPLACE_VM repair now terminates the node's EC2 instance wherever the IAM role allows ec2:TerminateInstances; v1.31.0 failed it and left the node cordoned. The generic provider AICR pins is unaffected.",
+      "precondition": "Where the remediation step runs with janitor-provider.csp.provider: aws, you accept that REPLACE_VM terminates the node's EC2 instance, or the janitor-provider IAM role explicitly denies ec2:TerminateInstances.",
+      "steps": [
+        {
+          "id": "check-aws-replace-vm",
+          "description": "Where nvsentinel-remediation is composed with janitor-provider.csp.provider: aws, decide whether to allow termination. To keep v1.31.0's behavior, add to the janitor-provider IAM role a statement with Effect Deny, Action ec2:TerminateInstances, Resource \"*\" and no Condition, then run aws iam simulate-principal-policy --policy-source-arn \u003crole ARN\u003e --action-names ec2:TerminateInstances --resource-arns arn:aws:ec2:\u003cregion\u003e:\u003caccount ID\u003e:instance/\u003cinstance ID from a GPU node's spec.providerID\u003e: the EvalDecision must be explicitDeny, since implicitDeny can hide an allow that depends on a condition. To accept termination, grant ec2:TerminateInstances and make sure the node group replaces terminated instances.",
+          "reason": "AWS REPLACE_VM now destroys the instance and its local storage."
+        },
+        {
+          "id": "apply",
+          "description": "Re-run install.sh (helm), or commit the regenerated bundle and reconcile or sync it (flux, argocd, argocd-helm).",
+          "reason": "Rolls the DaemonSets and Deployments to v1.32.0."
+        }
+      ],
+      "failsRun": true
+    },
+    {
+      "component": "prometheus-operator-crds",
+      "change": "version",
+      "from": "28.0.1",
+      "to": "31.0.1",
+      "verdict": "safe",
+      "notes": "3 majors, verified",
+      "reason": "recorded",
+      "explanation": "recorded safe: the record covering 31.0.1 describes the move from 28.0.1 to 31.0.1, verified by \"A diff of the 28.0.1 and 31.0.1 charts: the same ten CRDs under monitoring.coreos.com, the same served versions (v1 and v1alpha1), and only added optional fields and tightened validation, per the prometheus-operator v0.91.0 to v0.93.1 release notes (externalId in SigV4, Mattermost and email threading receivers, staleSeriesCompactionThreshold, chunkEncoding, unsigned fields rejecting negatives). The CRD inventory regenerated at 31.0.1 lists the same CRDs the health check asserts. In-place Helm upgrade on a single-node Kind v1.37.0 cluster, 2026-11-15: 28.0.1 to 31.0.1 with kube-prometheus-stack 84.5.0 still running. All ten CRDs carried the v0.93.1 schema, the running Prometheus stayed Available and kept scraping its ServiceMonitor targets, the v0.90.1 operator logged no warning or error, the shipped health check passed, and the stack then upgraded to 88.6.5 on the new schema.\"",
+      "jump": "3 majors",
+      "covers": "3 majors",
+      "breaking": true,
+      "downgrade": false,
+      "summary": "CRD schema update for prometheus-operator v0.93.1, applied in place by the release upgrade. Upgrade this release before kube-prometheus-stack, as the bundle's dependency order already does.",
+      "failsRun": false
+    }
+  ],
+  "summary": {
+    "components": 8,
+    "failing": 3
+  },
+  "atRisk": {
+    "scanned": false,
+    "reason": "no cluster access requested"
+  }
+}
