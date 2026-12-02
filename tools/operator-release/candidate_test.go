@@ -544,6 +544,40 @@ func TestPushRetriesDenied(t *testing.T) {
 	}
 }
 
+// A registry that answers 404 for the first manifest it is asked to serve
+// after accepting it, as GHCR does, does not fail the push: tagging pushes
+// the candidate's manifest instead of reading it back from the registry.
+func TestPushSurvivesManifestNotYetReadable(t *testing.T) {
+	var gets atomic.Int64
+	registry := registrytest.New()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/manifests/") && gets.Add(1) == 1 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"errors":[{"code":"MANIFEST_UNKNOWN","message":"manifest unknown"}]}`)
+			return
+		}
+		registry.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	host := strings.TrimPrefix(srv.URL, "http://")
+	repository := host + "/nvidia/aicr-operator"
+	dir, m := writeCandidate(t, repository, []byte("operator-binary"), demoAICR.Image)
+
+	if err := run([]string{"push", "-dir", dir, "-chart-registry", host + "/nvidia/charts", "-plain-http"}, io.Discard); err != nil {
+		t.Fatalf("push = %v after the registry answered 404 for a manifest it had accepted", err)
+	}
+	images, err := remote.NewRepository(repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	images.PlainHTTP = true
+	tagged, err := images.Resolve(t.Context(), m.Version)
+	if err != nil || tagged.Digest.String() != m.Operator.Digest {
+		t.Fatalf("%s:%s resolves to %v (%v), want %s", repository, m.Version, tagged.Digest, err, m.Operator.Digest)
+	}
+}
+
 // A prerelease AICR release also turns on aicr.allowPrerelease in the real
 // chart's values, so a release candidate's chart renders its own AICR; a
 // release leaves it off.

@@ -182,7 +182,7 @@ func publish(ctx context.Context, src content.ReadOnlyStorage, desc ocispec.Desc
 	if err = copyGraph(ctx, src, repo, desc); err != nil {
 		return errors.PropagateOrWrap(err, errors.ErrCodeUnavailable, fmt.Sprintf("push %s@%s", ref, desc.Digest))
 	}
-	if err = repo.Tag(ctx, desc, tag); err != nil {
+	if err = tagManifest(ctx, src, desc, repo, tag); err != nil {
 		return errors.Wrap(errors.ErrCodeUnavailable, "tag "+ref, err)
 	}
 	tagged, err := repo.Resolve(ctx, tag)
@@ -194,6 +194,19 @@ func publish(ctx context.Context, src content.ReadOnlyStorage, desc ocispec.Desc
 			fmt.Sprintf("%s is %s, not the candidate's %s", ref, tagged.Digest, desc.Digest))
 	}
 	return nil
+}
+
+// tagManifest names desc in repo by pushing its manifest from src under tag.
+// It avoids repo.Tag, which reads the manifest back from the registry first:
+// GHCR can answer 404 for a manifest it has just accepted, and nothing retries
+// that.
+func tagManifest(ctx context.Context, src content.ReadOnlyStorage, desc ocispec.Descriptor, repo *remote.Repository, tag string) error {
+	rc, err := src.Fetch(ctx, desc)
+	if err != nil {
+		return errors.Wrap(errors.ErrCodeInternal, "read the candidate manifest "+desc.Digest.String(), err)
+	}
+	defer func() { _ = rc.Close() }()
+	return repo.PushReference(ctx, desc, rc, tag)
 }
 
 // copyGraph copies desc and everything it references from src to repo,
