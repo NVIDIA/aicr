@@ -3515,7 +3515,7 @@ So an existing install keeps serving the previous metric list until its pods are
 kubectl rollout restart daemonset/nvidia-dcgm-exporter -n gpu-operator
 ```
 
-The most recent such change corrected the PCIe TX/RX declarations: `DCGM_FI_PROF_PCIE_TX_BYTES` and `DCGM_FI_PROF_PCIE_RX_BYTES` were each declared twice, once with an NVML HELP string, and are now declared once as `gauge` rather than `counter`. Until the restart, `/metrics` keeps emitting the duplicate `# TYPE ... counter` lines and the stale HELP text, so a scraper that rejects duplicate declarations keeps rejecting them.
+The most recent such change corrected the PCIe TX/RX declarations: `DCGM_FI_PROF_PCIE_TX_BYTES` and `DCGM_FI_PROF_PCIE_RX_BYTES` were each declared twice, once with an NVML HELP string, and are now declared once as `gauge` rather than `counter`. Nothing fails while the restart is outstanding — the exporter tolerates the duplicate rows and takes the first definition, so the scrape succeeds and the series are exported normally. What is wrong is the metadata: `/metrics` keeps reporting both metrics as `counter` with the old NVML HELP text, which misleads anything that reads the type, such as a `rate()` applied to what is really a gauge. To confirm the restart took effect, scrape a GPU node and check that both now report `gauge` with HELP text giving bytes per second.
 
 ### `gpu-operator`: DCGM operands pinned to the v26.7.2 pair
 
