@@ -397,10 +397,10 @@ _No images extracted._
 ### nvsentinel-mongodb
 
 - `docker.io/percona/fluentbit:5.1.4-1@sha256:037b5ea087dffd844f619c61f4d211a32bec73dae0971143795579db1a3a6992`
-- `docker.io/percona/mongodb_exporter:0.54.0@sha256:934e9db87e85e0fa63654e73c3504845993a254e898783ca905e65a68848b5a4`
+- `docker.io/percona/mongodb_exporter:0.55.0@sha256:97036738a551ced8134e4fb5e742df9dcac1a94a654b3a4cd9027c20ce59bb2a`
 - `docker.io/percona/percona-backup-mongodb:2.17.0@sha256:d3b1f82393991542ca1222c8c80a83830383a2fd51f064f6da939af776b9c01d`
 - `docker.io/percona/percona-server-mongodb:8.0.38-16@sha256:60ec65283ad2108622762910fc964ed4a2617efd05301c691dcb203a04566d97`
-- `docker.io/percona/pmm-client:3.10.0@sha256:b407188b183bc61ab202914f2128f171dd2d0cd411396a05bb92f3e73348a416`
+- `docker.io/percona/pmm-client:3.11.0@sha256:e38678bc3b16eba0b0a823ddb26d31f0e85bc960b579deaba00fdd74cabd5587`
 
 ### prometheus-adapter
 
@@ -466,7 +466,7 @@ _No images extracted._
 
 ### slurm-accounting-mariadb
 
-- `mariadb:11.8.9@sha256:e1d5495f445654134f226f55a41ce0da227116f6f27f283101f405c794d841fc`
+- `mariadb:11.8.10@sha256:73c35e8483b56390cc98f8d6d9840244bd03c929aea7109490641b9389a18088`
 
 ### sriov-ib-networks
 
