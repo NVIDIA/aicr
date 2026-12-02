@@ -423,6 +423,13 @@ jq -r '.statements[] | select([.products[]["@id"]] | any(test("<image>")))
 comm -23 /tmp/declared.txt /tmp/applied.txt   # stale candidates
 ```
 
+The comparison above is per advisory ID, not per package. One advisory can
+match several packages, and if only one of them is upgraded, the other still
+keeps the ID in the applied list, so `comm` reports nothing. For every
+statement, also check each declared subcomponent against the scan: its package
+and version must still appear in a suppressed row. A subcomponent with no such
+row is stale for that package (case 4 below).
+
 For each candidate, classify before deleting — four distinct cases:
 
 1. **Gone entirely** (`grep <id> /tmp/scan-<image>.json` → 0 hits,
