@@ -2007,7 +2007,7 @@ AICR enforces and surfaces inference-gateway exposure in two places:
 
 ## k8s-aibom Runtime Inventory
 
-AICR qualifies k8s-aibom v1.6.2 as an optional Helm component. It is not in
+AICR qualifies k8s-aibom v1.7.0 as an optional Helm component. It is not in
 the base or a mixin. It ships by default in two stock recipes:
 `h100-gke-cos-inference`, under [ADR-019](https://github.com/NVIDIA/aicr/blob/main/docs/design/019-k8s-aibom-runtime-inventory.md)'s
 stock-adoption amendment, and `h100-gke-cos-inference-dynamo`, which inherits
@@ -2032,9 +2032,7 @@ AIBOMs appear as the controller reconciles the namespace's workloads. A
 workload that matches no AI workload signal gets no AIBOM, by design, so an
 empty list on its own does not mean the controller is broken. If the namespace is
 declared in Git or by an infrastructure-as-code tool, add the label to that
-manifest instead, so a re-created namespace keeps it. A
-`DynamoGraphDeployment` that never gets an AIBOM usually means the controller
-started before the Dynamo CRDs existed; see the restart note below.
+manifest instead, so a re-created namespace keeps it.
 
 `aicr recipe --runtime-inventory <mode>` selects the component at generation
 time and records the choice in the emitted recipe as
@@ -2072,16 +2070,17 @@ with `grove` and `dynamo-platform` rests on upstream's v1.6.1 run, with the
 topology caveats noted in the evidence below.
 
 On the GKE Dynamo recipes, by default or by opt-in, k8s-aibom deploys after
-`dynamo-platform`. The
-controller discovers the workload kinds it watches when it starts, so started
-before the `DynamoGraphDeployment` CRDs exist it would not inventory graphs
-until it restarted. Upstream's run reached the same state by restarting the
-controller after installing Dynamo; AICR gets it from the deployment order.
+`dynamo-platform`. Before v1.7.0 the controller discovered the workload kinds
+it watches only when it started, so started before the
+`DynamoGraphDeployment` CRDs existed it would not inventory graphs until it
+restarted. v1.7.0 starts watching a kind when its CRD is installed later, so
+the order is no longer needed; it stays until
+[#4083](https://github.com/NVIDIA/aicr/issues/4083) removes it.
 
-The order covers a fresh install. If k8s-aibom was already running when
+On a version before v1.7.0, if k8s-aibom was already running when
 `dynamo-platform` was first installed, for example on a cluster moving from
-`h100-gke-cos-inference` to its Dynamo variant, Helm does not restart the
-controller, so restart it once after `dynamo-platform` is ready:
+`h100-gke-cos-inference` to its Dynamo variant, restart the controller once
+after `dynamo-platform` is ready; Helm does not restart it:
 
 ```bash
 kubectl rollout restart deployment/k8s-aibom -n k8s-aibom-system
@@ -2126,27 +2125,35 @@ and criteria composition.
 Decline it at generation time with `aicr recipe --runtime-inventory disabled`,
 described below.
 
-The qualified artifacts are source tag `v1.6.2` at commit
-`47bf6418e40eee22905973528b879dc075181b3f`, OCI chart
-`oci://ghcr.io/googlecloudplatform/charts/k8s-aibom:1.6.2` at
-`sha256:26563c1a6450ba084a8c2e9d0ce3246d0b3c9974ed331105c573df6d058a442f`,
+The qualified artifacts are source tag `v1.7.0` at commit
+`851958aec849ee46be1dbe95c71e769bc7dce28b`, OCI chart
+`oci://ghcr.io/googlecloudplatform/charts/k8s-aibom:1.7.0` at
+`sha256:f628a3173e9126b0801c76544452fcf3cfd8f84153479d7250d779509862cf9d`,
 and the controller image pinned by digest in the component values
-(`sha256:5353a40010c093d31e7c8b7dc099ed54d19bc79b76f4ba71963fb44c5db7a2f3`).
-v1.6.2 is v1.6.1 plus eight fixes, with the same CRDs and RBAC. Two of them
-change what the controller reports: its schema-skew check now covers nested
-fields, and its watch probe now sees a conversion-webhook outage. The v1.6
-line inventories `DynamoGraphDeployment`, `DynamoComponentDeployment`, `NIMService`,
+(`sha256:87fa554f15727452be86b00819ddbe61205741a8a658bb52094afb60d5e38995`).
+v1.7.0 changes the AIBOM document: on its next reconcile every document is
+rewritten with its properties renamed into the `k8s-aibom` namespace of the
+CycloneDX property taxonomy (`aibom.workload.kind` becomes
+`k8s-aibom:workload:kind`), and gains a `serialNumber`, a `dependencies` array
+and `metadata.lifecycles`. The `AIBOM` status summary fields do not change, and
+AICR's health check reads no document properties. The controller now starts
+watching a workload kind whose CRD is installed after it starts, without a
+restart, and records which Gateway API Inference Extension `InferencePool`
+selects a workload's pods; its ClusterRole gains read-only access to
+`CustomResourceDefinition` and `InferencePool` objects for that.
+`AIBOMControllerConfig` gains optional fields, listed in the upgrade record,
+and a `NamespacesOptedIn` condition that says whether any namespace has opted
+in, without affecting `Ready`. From v1.6 the controller inventories
+`DynamoGraphDeployment`, `DynamoComponentDeployment`, `NIMService`,
 `LeaderWorkerSet`, `DisaggregatedSet` and `CronJob` workloads, and rolls a
 workload owned by another tracked kind into its owner's AIBOM instead of
-reporting it separately. Its ClusterRole gains read-only access to those kinds
-and to the Grove kinds the Dynamo roll-up walks. Those kinds are discovered
-when the controller starts: a kind whose CRD is absent is skipped, not an
-error, and a CRD installed later is not watched until the controller restarts.
-The companion `k8s-aibom-crds` chart that the v1.6
-releases also publish is not used: AICR keeps the main chart's `crds/`
+reporting it separately, with read-only access to those kinds and to the Grove
+kinds the Dynamo roll-up walks. A kind whose CRD is absent is skipped, not an
+error. The companion `k8s-aibom-crds` chart that releases from v1.6 also
+publish is not used: AICR keeps the main chart's `crds/`
 directory and its own CRD handling. v1.3.0 remains the
 API-graduation release: both `v1alpha1` and `v1beta1` are served and CRD
-storage is on `v1beta1`, a configuration unchanged through v1.6.2. What did
+storage is on `v1beta1`, a configuration unchanged through v1.7.0. What did
 change: the chart's own rendered `AIBOMControllerConfig` resource moved from
 `v1alpha1` (v1.3.0) to `v1beta1` (v1.5.1 onward); both versions stay served
 throughout, so this is a template change, not an API break — see
@@ -2245,6 +2252,36 @@ record. AICR ran both on Kind (Kubernetes v1.37.0) with AICR's values:
   `discovery.workloadKinds`. Applying the v1.6.2 CRDs and restarting the
   controller cleared it.
 
+The v1.6.2 → v1.7.0 transition is verified by CRD schema diff and a rendered
+chart diff: optional fields added to `AIBOMControllerConfig` only, served and
+storage configuration unchanged, and two read-only ClusterRole rules. Upstream
+installed v1.7.0 cleanly on GKE, with the pinned image digest, in the
+final-release addendum to its v1.7.0-rc.1 run
+([evidence](https://github.com/GoogleCloudPlatform/k8s-aibom/blob/13d7f759821ab818f4d347f6abb621a8ee646e81/docs/evidence/v1.7.0-rc1-gke-interop-shape.md));
+that run did not cover an upgrade from v1.6.x.
+AICR ran the upgrade on Kind (Kubernetes v1.37.0) with AICR's values and the
+`make k8s-aibom-test` fixture workload:
+
+- **CRDs applied first**, as `helm`, `flux` and Argo CD do. `helm upgrade` took
+  24s; the controller came back Ready and not `Degraded`, filled in
+  `status.effectiveInferenceRuntimeImagePatterns`, and the health check passed.
+  The fixture AIBOM was rewritten once in the v1.7.0 document shape, with a new
+  input hash.
+- **CRD step skipped.** The upgrade took 17s and the controller stayed Ready
+  and not `Degraded`, with the health check passing, but the API server dropped
+  `status.effectiveInferenceRuntimeImagePatterns`; only an info-level
+  `unknown field` line in the controller log on each configuration reconcile
+  showed it. Applying the v1.7.0
+  CRDs and restarting the controller filled it in.
+- **Rollback.** `helm rollback` to v1.6.2 with the v1.7.0 CRDs left in place
+  took 11s in both runs. The controller came back Ready and not `Degraded`, and
+  the AIBOM was rewritten in the v1.6.2 shape with its original input hash.
+
+A cluster on v1.6.1, which ships the v1.6.2 CRDs and RBAC, takes the same
+record. A cluster still on v1.5.1 stops in the v1.6.1 to v1.6.2 range first:
+`aicr upgrade-check` names v1.6.1, and v1.6.2, which every release from v1.2.0
+ships, takes the same record.
+
 One thing is deliberately **not** covered. The health check's
 `AIBOMControllerConfig` assertion still targets `v1alpha1` rather than the
 `v1beta1` the chart now renders (see [Health and readiness](#health-and-readiness)).
@@ -2266,17 +2303,25 @@ run a new controller against the previous schema while the older version stays
 served and the controller keeps working.
 
 **That assertion only catches a missed CRD step when the transition actually
-moves the storage version.** v1.3.0 through v1.6.2 all store `v1beta1`, so
+moves the storage version.** v1.3.0 through v1.7.0 all store `v1beta1`, so
 a cluster stranded on older CRDs after a bump passes the check while missing
 the new schema — measured on GKE after a v1.5.1 bump, such a cluster reports
 the release deployed, the controller `1/1` Ready on the new image, and
-`storedVersions` `v1beta1` on both CRDs. To confirm the v1.6 CRDs
-specifically, look for the field they add rather than the storage version:
+`storedVersions` `v1beta1` on both CRDs. To confirm the CRDs of the pinned
+v1.7.0 specifically, look for a field they add rather than the storage version:
+
+```bash
+kubectl get crd aibomcontrollerconfigs.aibom.k8saibom.dev \
+  -o jsonpath='{.spec.versions[?(@.name=="v1beta1")].schema.openAPIV3Schema.properties.status.properties.effectiveInferenceRuntimeImagePatterns.type}'
+# expect: array   (empty means an older schema is still in place)
+```
+
+For the v1.6 CRDs, the field to look for is `workloadKinds`:
 
 ```bash
 kubectl get crd aibomcontrollerconfigs.aibom.k8saibom.dev \
   -o jsonpath='{.spec.versions[?(@.name=="v1beta1")].schema.openAPIV3Schema.properties.spec.properties.discovery.properties.workloadKinds.type}'
-# expect: array   (empty means an older schema is still in place)
+# expect: array
 ```
 
 From v1.6.0 the controller also reports a stale schema itself:
@@ -2285,8 +2330,11 @@ From v1.6.0 the controller also reports a stale schema itself:
 schema, and stays Ready. v1.6.0 and v1.6.1 check top-level fields only, so they
 catch a missing `spec.verification` (added in v1.5.0) but not the nested
 `workloadKinds`. v1.6.2 checks nested fields too and names
-`discovery.workloadKinds` on CRDs left over from v1.5.1. The command above
-works on every version.
+`discovery.workloadKinds` on CRDs left over from v1.5.1. v1.7.0 does not
+report its own additions: on the v1.6.2 CRDs it stays Ready and not
+`Degraded`, and the API server drops the
+`status.effectiveInferenceRuntimeImagePatterns` it writes, so only the first
+command above shows the stale schema. The commands work on every version.
 
 `k8s-aibom` is marked `ownsCRDs` in the registry, so most deployers update its
 CRDs for you. Flux does it through `spec.upgrade.crds: CreateReplace`, `helm`
@@ -2301,8 +2349,10 @@ setting `config.verification` aborts the release with
 already advanced. The v1.5.1 to v1.6.x bump needs the step unconditionally. On
 CRDs still from v1.3.0 the new controller reports `Degraded` (on v1.6.2, also
 on CRDs from v1.5.1), and setting `config.discovery.workloadKinds` needs the
-v1.6 schema. v1.6.1 to v1.6.2 changes no CRD. When in doubt, apply the CRDs
-first. It is never harmful.
+v1.6 schema. v1.6.1 to v1.6.2 changes no CRD. The v1.6.x to v1.7.0 bump needs
+the step too: on the v1.6 CRDs the API server drops the fields v1.7.0 adds
+while the controller reports nothing. When in doubt, apply the CRDs first. It
+is never harmful.
 
 **That automation is tied to the registry-pinned coordinates, not to the
 component.** `ownsCRDs` records an audit of one specific chart, so Flux and
@@ -2334,13 +2384,13 @@ a storage version. Charts 1.0.0, 1.1.0, and 1.2.0 all declare `v1alpha1` as
 storage. So the check catches a stranded upgrade that crosses a
 storage-version boundary, such as the 1.2.0 to 1.3.0 move — the last one this
 pin crossed — and does not catch a stranded upgrade within one, such as 1.0.0
-to 1.2.0, or the 1.3.0 to 1.5.1 and 1.5.1 to 1.6.1 moves this pin later made,
-which stayed on the `v1beta1` side of that boundary.
+to 1.2.0, or the 1.3.0 to 1.5.1, 1.5.1 to 1.6.1 and 1.6.2 to 1.7.0 moves this
+pin later made, which stayed on the `v1beta1` side of that boundary.
 
 **The `AIBOMControllerConfig` assertion is deliberately asymmetric with the
 CRD one above.** The controller-configuration check asserts
 `apiVersion: aibom.k8saibom.dev/v1alpha1` on `AIBOMControllerConfig/default`,
-even though the pinned v1.6.2 chart itself renders that object at `v1beta1`
+even though the pinned v1.7.0 chart itself renders that object at `v1beta1`
 (v1.3.0 rendered it at `v1alpha1`; see [qualified artifacts](#k8s-aibom-runtime-inventory)
 above). That is not stale: `v1alpha1` remains served, so the assertion still
 resolves — but now through the API server's conversion path rather than by
@@ -2400,7 +2450,7 @@ The same selection is available in an `AICRConfig` document as
 
 Assert content is static YAML with no templating, so the expected storage version is
 a literal tied to the registry's pinned chart, currently `v1beta1` for chart
-1.6.2. Charts 1.2.0 and earlier declare only `v1alpha1`. A recipe that sets
+1.7.0. Charts 1.2.0 and earlier declare only `v1alpha1`. A recipe that sets
 `version` on the `k8s-aibom` componentRef to a chart with a different storage
 version will therefore fail this step even though the cluster is correct. Such
 a recipe must supply matching inline `healthCheckAsserts` on the componentRef,
@@ -2429,6 +2479,11 @@ cluster-wide, and from v1.6 also `CronJob`, `DynamoGraphDeployment`,
 image references, arguments, and inline environment
 values—into memory. With the default empty sink list that data does not leave
 the cluster, but cluster-wide visibility remains part of the privacy boundary.
+From v1.7.0 it also reads `CustomResourceDefinition` objects cluster-wide, to
+start watching a workload kind whose CRD is installed after the controller,
+and Gateway API Inference Extension `InferencePool` objects in every
+namespace, opted in or not, to record which pools select a workload's pods. It
+never writes either.
 The controller is not read-only: its bounded RBAC permits writes to its own
 AIBOM API resources and required status subresources, configuration status,
 and Kubernetes Events. It has no Secret access while sinks are disabled.
@@ -2667,7 +2722,7 @@ upgrading to. The values shown are k8s-aibom's.
 set -euo pipefail
 
 CHART="oci://ghcr.io/googlecloudplatform/charts/k8s-aibom"
-VERSION="1.6.2"   # replace with the version you are upgrading to
+VERSION="1.7.0"   # replace with the version you are upgrading to
 # The classic Helm repository the chart is served from. Leave it empty for an
 # oci:// CHART. For psmdb-operator:
 # REPO="https://percona.github.io/percona-helm-charts/"

@@ -7,7 +7,7 @@
 <!-- Why is this change needed? Link the issue assigned to you, one line per issue. -->
 
 Fixes: <!-- #123 if this closes the issue, else N/A -->
-Related: <!-- #123 if this is partial work, else N/A; one of the two is required -->
+Related: <!-- #123 if this is partial work, else N/A; one of the two is required (CONTRIBUTING.md lists the exemptions) -->
 
 ## Type of Change
 

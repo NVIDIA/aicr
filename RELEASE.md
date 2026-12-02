@@ -210,6 +210,7 @@ Every release must pass these automated gates before artifacts are published:
 - E2E tests: hermetic Chainsaw CLI suites (`--no-cluster`) and the `aicrd` + CLI suite on a Kind cluster
 - The Go dependency license allowlist (`make license-check`) and CodeQL (Go) on the tagged commit
 - Per-platform vulnerability, malware and secret checks of the exact candidate image digests (see [Release Checks](#release-checks))
+- A signed Test Result of all five checks on every platform digest, verified before promotion (see [Signed check results](#signed-check-results))
 - Malware scans of the release binaries and the `kubectl-aicr` plugin
 - SLSA Build Level 3 provenance for those same digests
 
@@ -416,10 +417,12 @@ Tag Push --> CI --> Candidate Images --> Resolve Digests --> Scan + Attest --> P
 ```
 
 The workflow resolves one authoritative seven-image digest map, checks both
-architectures of each digest (see [Release Checks](#release-checks)), checks
-the tagged commit's dependency licenses and CodeQL alerts, and generates
-provenance and per-platform SBOMs before promotion. A read-only preflight checks every candidate, attestation,
-version alias, and `latest` alias before the first registry write. Stable
+architectures of each digest and the tagged commit's dependency licenses and
+CodeQL alerts (see [Release Checks](#release-checks)), signs the results on
+each platform digest, and generates provenance and per-platform SBOMs before
+promotion. A read-only preflight checks every candidate, attestation, signed
+check result, version alias, and `latest` alias before the first registry
+write. Stable
 releases also fail closed if the same or a newer stable version is already
 public, even if registry aliases were changed out of band.
 
@@ -427,8 +430,8 @@ Promotion runs in two jobs.
 
 - `promote-versions` creates and verifies the immutable version aliases of the
   `deployment`, `conformance` and `performance` validators and of `aicr-gate`
-  once AICR's own gates pass (`aicr-check`: resolution, image checks, license
-  check, CodeQL and attestation).
+  once AICR's own gates pass (`aicr-check`: resolution, the image and source
+  checks with their signed results, and attestation).
   It runs before the operator gate, because the operator qualifies this tag's
   AICR, which resolves those images by the version tag: the operator checks
   each validator's tag against its pinned digest, and AICR's bundles name the
@@ -493,12 +496,41 @@ fix the image and cut a new tag. A false positive is fixed in
 `.gitleaks.toml` with the narrowest allowlist the match allows and a
 description of why it is not a credential.
 
-The `codeql` job analyzes the tagged commit (Go) and blocks on an open CodeQL
+The two source checks run once per release, in `check-images.yaml`, beside the
+image checks: the `license-check` job runs `make license-check`, and the
+`codeql` job analyzes the tagged commit (Go) and blocks on an open CodeQL
 alert of High or Critical security severity on the tag, the same threshold as
 the image vulnerability scan. It waits until GitHub has processed this
 analysis and reads alert state from the code scanning API, so a dismissed
 alert does not block. Fixing the code needs a new tag; an alert dismissed with
 a reason clears on a rerun of the failed jobs.
+
+#### Signed check results
+
+Once all five checks pass, the results are signed on each platform's manifest
+digest as an in-toto Test Result attestation
+(`.github/actions/check-results-attest`). `check-images.yaml` signs the seven
+main images' results, all five of which it ran, and pushes them to the
+registry beside the image. `check-operator.yaml` signs the operator's two: the
+three image checks it ran, plus the source checks summary `check-images.yaml`
+produced in the same run, bound by digest. Those stay in the repository's
+attestation store, because the operator's images are not pushed yet. The
+subject is the platform manifest the signing job resolves itself, from the
+index or from `candidate.json`, and the summary must name the same one. The
+predicate embeds `checks.json` and `source-checks.json` and binds
+`.grype.yaml`, `.openvex.json`, `.gitleaks.toml` and the `Makefile` by digest.
+A failed check leaves its digest without an attestation.
+
+`release-images.sh preflight` verifies one on both platform digests of each
+main image before `promote-versions` and again before `promote-images`:
+signed by `check-images.yaml` at this tag and commit, `PASSED`, with exactly
+the five checks passed. The `operator-check-results` job verifies the same
+against `check-operator.yaml` on the candidate's platform manifests, and
+`release-check` needs it, so a refusal stops the release before
+`promote-images` moves any alias. Missing, failed or wrongly signed results
+stop the release, and rerunning the failed jobs is the recovery. Releases up to
+and including v1.4.0 carry none. How consumers verify them is in
+[Supply Chain Verification](docs/integrator/supply-chain-verification.md#release-check-results).
 
 Candidate and per-architecture candidate tags are intentionally retained.
 Automated cleanup waits on a reviewed policy for shared-manifest deletion and
@@ -611,6 +643,7 @@ Every release includes, for the AICR binaries and the seven images above:
 - **SLSA Build Level 3 Provenance**: verifiable image build attestations (provenance v1), generated from a reusable workflow
 - **SBOM**: SPDX for the release binaries, CycloneDX for the container images
 - **OpenVEX**: per-platform vulnerability triage, attested alongside each container image SBOM
+- **Signed check results**: an in-toto Test Result per platform image recording the five release checks (see [Signed check results](#signed-check-results)); from the first release after v1.4.0
 - **Sigstore Signatures**: keyless signing via Fulcio + Rekor
 - **Checksums**: SHA256 for all binaries
 - **Third-party notices**: `THIRD_PARTY_NOTICES.md`, a top-level release
@@ -628,7 +661,9 @@ Every release includes, for the AICR binaries and the seven images above:
 The AICR Operator preview's images carry the same evidence as the seven images
 above, from the reusable `attest-operator.yaml`: Level 3 provenance on each
 index and platform image, and a CycloneDX SBOM and OpenVEX on each platform
-image. Its chart and each `kubectl-aicr` binary carry Level 3 provenance; the
+image, plus signed check results on each platform image from
+`check-operator.yaml`, in the attestations API only. Its chart and each
+`kubectl-aicr` binary carry Level 3 provenance; the
 plugin has no `aicr_checksums.txt` entry, since its attestations bind its
 digests. v1.2.0 and its release candidates carry less: Level 2 provenance from
 `on-tag.yaml`, SPDX SBOMs and no OpenVEX
@@ -656,6 +691,7 @@ against depends on the predicate:
 | SLSA provenance (`slsaprovenance1`) | multi-arch index **and** each per-platform child manifest | `crane digest <image>:<tag>`, or `crane digest --platform <os>/<arch> <image>:<tag>` |
 | SBOM (`cyclonedx`) | per-platform child manifest | `crane digest --platform <os>/<arch> <image>:<tag>` |
 | OpenVEX (`openvex`) | per-platform child manifest | `crane digest --platform <os>/<arch> <image>:<tag>` |
+| Check results (`https://in-toto.io/attestation/test-result/v0.1`) | per-platform child manifest | `crane digest --platform <os>/<arch> <image>:<tag>` |
 
 Asking for `cyclonedx` or `openvex` against the index digest fails with `none of
 the attestations matched the predicate type`.
