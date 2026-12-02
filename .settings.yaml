@@ -109,7 +109,7 @@ security_tools:
   # hashes the asset: trust-on-first-use, review the diff accordingly.
   clamav_sha256_linux_amd64: 'fff17fb1f8917d1ea1308c9736dabe376077458aba000a5dadcce7193a8c538c'
   # renovate: datasource=github-releases depName=sigstore/cosign depType=security_tools
-  cosign: 'v3.1.4'
+  cosign: 'v3.1.5'
   # renovate: datasource=github-releases depName=anchore/syft depType=security_tools
   syft: 'v1.57.2'
   # Attaches the aiperf-bench third-party source archive as an OCI 1.1 referrer
