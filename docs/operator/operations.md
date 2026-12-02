@@ -459,8 +459,9 @@ prerequisites below in the same chart upgrade, then return to automatic
 selection without waiting for step 3: the v1.3.0 plan differs from the active
 plan, so the two digests never match, and the pin keeps the v1.3.0 plan from
 becoming the target. Its rollout needs approval like any other. On v1.0.x,
-which cannot move to v1.3.0 directly, roll the operator back with
-`helm rollback`, then do step 2 with the earlier operator, which accepts that
+which cannot move to v1.3.0 directly, roll the operator back to its last
+revision on an earlier chart (find it with `helm history`, then pass it to
+`helm rollback`), then do step 2 with that operator, which accepts the v1.0.x
 release; the restored revision can carry another release's values. Once step 3
 is done, follow the order below.
 
