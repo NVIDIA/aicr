@@ -343,13 +343,22 @@ func TestCheckSnapshotRequirements_OperatorImageReferences(t *testing.T) {
 		{name: "tag and digest on the image", image: "nvcr.io/nvidia/gpu-operator:v26.7.2@" + digest},
 		{name: "label beats a digest-only image", label: "v26.7.2", image: "nvcr.io/nvidia/gpu-operator@" + digest},
 		{
+			// OLM pins the image by digest only and reverts a retag or a label.
 			name:    "digest-only image with no label fails closed",
 			image:   "nvcr.io/nvidia/gpu-operator@" + digest,
-			wantErr: "pinned by digest only",
+			wantErr: "pinned by digest only; reference it as repo:tag@sha256:<digest>, or set the app.kubernetes.io/version label to the deployed version (OLM reverts both, so on an OLM install this requirement cannot pass)",
 		},
 		{
 			name:    "old tag on the image",
 			image:   "nvcr.io/nvidia/gpu-operator:v25.3.4",
+			wantErr: "Snapshot needs >= v26.3.0",
+		},
+		// A release candidate compares as its release, as in every recipe
+		// version constraint, so the check agrees with them on the same cluster.
+		{name: "release candidate of the floor version", image: "nvcr.io/nvidia/gpu-operator:v26.3.0-rc.1"},
+		{
+			name:    "release candidate below the floor",
+			image:   "nvcr.io/nvidia/gpu-operator:v26.2.0-rc.1",
 			wantErr: "Snapshot needs >= v26.3.0",
 		},
 	}
@@ -929,8 +938,23 @@ func TestCheckSnapshotRequirements_ReadWriteOnceNeedsTheOperatorOnTheGPUNode(t *
 			want:   "is not schedulable now (node.kubernetes.io/disk-pressure:NoSchedule)", notWant: "operator.tolerations",
 		},
 		{
+			name: "only node, cordoned and not Ready", onlyNode: true, unschedulable: true,
+			taints:  []corev1.Taint{cordonTaint, {Key: corev1.TaintNodeNotReady, Effect: corev1.TaintEffectNoExecute}},
+			want:    "the GPU node (gpu-1) is not schedulable now (cordoned, not Ready), so the snapshot operator cannot run on it; rerun once it is",
+			notWant: "operator.tolerations",
+		},
+		{
+			// The cordon must not hide the taint the operator does not tolerate.
 			name: "pinned, cordoned and tainted for GPUs", selector: byHostname, unschedulable: true, taints: []corev1.Taint{gpuTaint, cordonTaint},
-			want: "is not schedulable now (cordoned)", notWant: "operator.tolerations",
+			want:    "the snapshot operator does not tolerate nvidia.com/gpu=present:NoSchedule on the GPU node (gpu-1), the only node its node selector and required node affinity match; " + pinTolerating + "; the GPU node is also not schedulable now (cordoned)",
+			notWant: "rerun once it is",
+		},
+		{
+			// The cordon must not hide that the operator is pinned elsewhere.
+			name: "four nodes, hostname pin on a CPU node, GPU node cordoned", selector: map[string]string{"kubernetes.io/hostname": "cpu-1"},
+			unschedulable: true, taints: []corev1.Taint{cordonTaint},
+			want:    "the snapshot operator can run only on cpu-1, not the GPU node (gpu-1); pin it to the GPU node (operator.nodeSelector kubernetes.io/hostname=gpu-1) or use a ReadWriteMany claim; the GPU node is also not schedulable now (cordoned)",
+			notWant: "operator.tolerations",
 		},
 		{
 			// An AICR bundle's default: the operator tolerates every taint, so
