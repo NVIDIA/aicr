@@ -64,7 +64,8 @@ transitions:
     verifiedBy: >-
       Rendered diff (helm template of topograph 1.1.0 vs 1.2.0, both from
       https://helm.ngc.nvidia.com/nvidia/topograph, with this component's
-      values.yaml (k8s engine)). Beyond chart and image version labels and
+      values.yaml and the overlay overrides provider.name aws, gcp and dra
+      (k8s engine)). Beyond chart and image version labels and
       the checksum/config pod annotation (pods roll on upgrade), the only change
       in the rendered output is the node-observer Deployment, which gains an
       http containerPort 8080 and /healthz liveness and readiness probes, and
