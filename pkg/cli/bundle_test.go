@@ -2026,3 +2026,38 @@ func TestParseBundleCmdOptions_Split(t *testing.T) {
 		}
 	})
 }
+
+func TestParseBundleCmdOptions_SizeMemory(t *testing.T) {
+	tmp := t.TempDir()
+	recipePath := filepath.Join(tmp, "recipe.yaml")
+	if err := os.WriteFile(recipePath, []byte("kind: Recipe\n"), 0o600); err != nil {
+		t.Fatalf("write recipe: %v", err)
+	}
+	base := []string{"--recipe", recipePath, "--output", filepath.Join(tmp, "out")}
+
+	tests := []struct {
+		name    string
+		args    []string
+		want    bool
+		wantErr bool
+	}{
+		{name: "nodes alone does not size", args: []string{"--nodes", "200"}},
+		{name: "nodes with size-memory", args: []string{"--nodes", "200", "--size-memory"}, want: true},
+		{name: "size-memory without nodes", args: []string{"--size-memory"}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts, err := tryCaptureBundleOpts(t, append(slices.Clone(base), tt.args...))
+			if tt.wantErr {
+				errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if opts.sizeMemory != tt.want {
+				t.Errorf("sizeMemory = %v, want %v", opts.sizeMemory, tt.want)
+			}
+		})
+	}
+}

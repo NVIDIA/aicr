@@ -542,6 +542,17 @@ func TestMakeBundle_RejectsNegativeNodes(t *testing.T) {
 	assertInvalidRequest(t, err)
 }
 
+func TestMakeBundle_RejectsSizeMemoryWithoutNodes(t *testing.T) {
+	t.Parallel()
+	client, rec := resolveEmbeddedTrainingRecipe(t)
+
+	_, err := client.MakeBundle(t.Context(), rec, aicr.BundleOptions{
+		SizeMemory: true,
+		OutputDir:  filepath.Join(t.TempDir(), "nocount"),
+	})
+	assertInvalidRequest(t, err)
+}
+
 // TestMakeBundle_ConfigSupersedesNegativeNodes fails when a negative flat
 // Nodes is rejected although Config, which supersedes the flat fields, is set.
 func TestMakeBundle_ConfigSupersedesNegativeNodes(t *testing.T) {

@@ -237,29 +237,6 @@ whose run had a check end without a verdict. Fix that check and re-run
 validation, or treat verdict `1` the way the gate already treats a `failed`
 check.
 
-### `--nodes` writing only node-count values
-
-**Surface:** CLI, REST, Go SDK ·
-**Deprecated in:** none · **Removed in:** the release that follows v1.4.0 (entry moves to Removed when its tag lands)
-
-`aicr bundle --nodes N` (REST `nodes`, Go SDK `BundleOptions.Nodes`) used to
-write only the Helm values a component declares for the count. The count now
-also lowers the memory request and limit of each controller that has a sizing
-table, today the GPU Operator, to the measured tier covering N, for N up to
-2000. The same command therefore renders lower controller memory than it did,
-and a bundle whose `--set` raises a sized request above the tier's limit now
-fails with `INVALID_REQUEST`. Under
-[`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
-this is a breaking change on the CLI surface: identical input yields different
-output, and the accepted value set narrows. The CLI logs each lowered value at
-bundle time.
-
-**What to do.** State the GPU node count the cluster will reach before you next
-regenerate the bundle. To keep a value, set it: a path set with `--set`,
-`--set-json`, `--set-file` or `--dynamic` is never sized. When you raise a sized
-request, raise its `limits.memory` as well. See
-[Size controller memory to the cluster](bundling.md#size-controller-memory-to-the-cluster).
-
 ### Negative `BundleOptions.Nodes` in the Go SDK
 
 **Surface:** Go SDK (`pkg/client/v1`) ·
@@ -268,8 +245,8 @@ request, raise its `limits.memory` as well. See
 
 `Client.MakeBundle` clamped a negative `BundleOptions.Nodes` to 0 and built the
 bundle, while the CLI already rejected a negative `--nodes` and the REST
-`nodes` parameter is declared with a minimum of 0. The count now also selects controller memory tiers,
-so the SDK rejects it the same way, with `INVALID_REQUEST`. A `BundleOptions`
+`nodes` parameter is declared with a minimum of 0. With `SizeMemory` the count selects controller
+memory tiers, so the SDK rejects it the same way, with `INVALID_REQUEST`. A `BundleOptions`
 that sets `Config` is unaffected: `Config` supersedes the flat fields. Under
 [`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
 this aligns a permissive path with the stricter ones, so it has no notice

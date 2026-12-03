@@ -1392,7 +1392,7 @@ func (b *DefaultBundler) buildDeployer(ctx context.Context, recipeResult *recipe
 			ComponentPostManifests: componentPostManifests,
 			ComponentReadiness:     componentReadiness,
 			SizingRows:             sizingRows,
-			SizingNodeCount:        b.Config.EstimatedNodeCount(),
+			SizingNodeCount:        b.Config.SizingNodeCount(),
 			VendorCharts:           b.Config.VendorCharts(),
 			UpgradeNotice:          upgradeNotice,
 			Serial:                 b.Config.Serial(),
