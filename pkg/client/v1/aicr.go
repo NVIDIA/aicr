@@ -422,7 +422,8 @@ func newClientWithContextAndDependencies(
 	// recorded in a recipe describes every file this Client reads. A
 	// directory the capture refuses for its contents was accepted before the
 	// capture existed, so it keeps loading uncaptured, without an identity,
-	// until uncapturedCatalogNotice's removal release.
+	// until uncapturedCatalogNotice's removal release. A case-insensitive
+	// refusal is not deprecated and keeps loading after that release.
 	if layered, ok := dp.(*recipe.LayeredDataProvider); ok {
 		snapshot, snapshotErr := newCatalogSnapshot(ctx, layered)
 		switch {

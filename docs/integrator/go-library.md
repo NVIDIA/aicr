@@ -2392,7 +2392,7 @@ the notice period in
 [`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
 — two minor releases before v1.0, and after v1.0 the next major.
 
-The marker is a standard Go `// Deprecated:` godoc paragraph on the identifier:
+A deprecated identifier carries a standard Go `// Deprecated:` godoc paragraph:
 
 ```go
 // OldName is a hypothetical method, shown only to illustrate the marker.
@@ -2401,12 +2401,20 @@ The marker is a standard Go `// Deprecated:` godoc paragraph on the identifier:
 func (c *Client) OldName(...) { ... }
 ```
 
-This is deliberately not a runtime warning. `staticcheck` reports `SA1019` for
-every use of a deprecated identifier, so the notice arrives in your build — at
-the point you can act on it — rather than in a log line from a production run.
+For an identifier this is deliberately not a runtime warning. `staticcheck`
+reports `SA1019` for every use of a deprecated identifier, so the notice arrives
+in your build — at the point you can act on it — rather than in a log line from
+a production run.
 `go doc`, `gopls`, and every major Go IDE surface the same paragraph. If you run
 `staticcheck` (or `golangci-lint` with the `staticcheck` linter enabled) in CI,
 you get the deprecation channel for free with no AICR-specific tooling.
+
+A deprecated behavior has no identifier to mark, so it warns through `slog` at
+run time instead. One is active: `NewClient` and `NewClientContext` still load a
+`--data` directory the startup capture refuses, until v2.0.0, when they fail
+instead. `staticcheck` reports nothing for it, so keep `slog` warnings from the
+SDK visible. See
+[`--data` directories the startup capture refuses](../user/deprecations.md#--data-directories-the-startup-capture-refuses).
 
 Each marker names the replacement and the removal release. The complete list of
 active deprecations across all surfaces is in
