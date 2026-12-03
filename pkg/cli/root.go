@@ -607,13 +607,13 @@ func loadFacadeConfig(ctx context.Context, cmd *cli.Command) (*aicr.Config, erro
 	return aicr.LoadConfig(ctx, src)
 }
 
-// checkOutputPaths checks each local file or directory a command writes
-// against the client's --data directory. Stdout and ConfigMap destinations
-// are not paths and are skipped.
+// checkOutputPaths checks each file or directory a command writes against
+// the client's --data directory. An empty path means the output was not
+// requested. Every other value is a path, "-" included: pass a destination
+// the serializer opens through serializerOutputPath first.
 func checkOutputPaths(client *aicr.Client, paths ...string) error {
 	for _, path := range paths {
-		path = strings.TrimSpace(path)
-		if path == "" || path == serializer.StdoutURI || strings.HasPrefix(path, serializer.ConfigMapURIScheme) {
+		if path == "" {
 			continue
 		}
 		if err := client.CheckOutputPath(path); err != nil {
@@ -621,4 +621,15 @@ func checkOutputPaths(client *aicr.Client, paths ...string) error {
 		}
 	}
 	return nil
+}
+
+// serializerOutputPath returns the file a serializer destination names, as
+// serializer.NewFileWriterOrStdoutWithKubeconfig reads it, or "" for
+// standard output and a ConfigMap.
+func serializerOutputPath(destination string) string {
+	path := strings.TrimSpace(destination)
+	if path == serializer.StdoutURI || strings.HasPrefix(path, serializer.ConfigMapURIScheme) {
+		return ""
+	}
+	return path
 }

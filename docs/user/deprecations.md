@@ -359,21 +359,22 @@ differs from the one the recipe recorded.
 These outputs are checked against the `--data` directory:
 
 - `aicr recipe --output`;
-- `aicr bundle --output`, for a bundle directory or an `oci-layout://` path,
-  the `bundle` directory an `oci://` or `oci-layout://` output stages in the
+- `aicr bundle --output`, for a bundle directory or an `oci-layout:` path,
+  the `bundle` directory an `oci://` or `oci-layout:` output stages in the
   working directory, and `--image-refs`;
 - `aicr validate --output`, `--image-refs`, `--evidence-dir` and
   `--emit-attestation`;
 - `aicr mirror list --output`; and
-- the output directory of the Go SDK's `Client.MakeBundle`,
+- the output path of the Go SDK's `Client.MakeBundle`, `SignCatalog`,
   `WriteCNCFSubmission`, `RenderCNCFEvidence` and `EmitRecipeEvidence` methods.
 
 A path counts as inside when it is the directory or lies below it, under any
 spelling the filesystem treats as the same name. Symbolic links along the path
-are followed, with two exceptions: a `..` segment is resolved before them, and
-a link whose target does not exist yet is not followed.
-Standard output and a ConfigMap (`cm://`) destination are not paths and are
-not checked.
+are followed, including a link whose target does not exist yet.
+
+For `aicr recipe --output` and `aicr validate --output`, standard output (`-`)
+and a ConfigMap (`cm://`) destination are not paths and are not checked. The
+other flags take a file name as written, so `-` there names a file.
 
 Through v1.x, the output is still written and the command warns, naming the
 path. From v2.0.0 the command fails instead. Go SDK callers see the warning

@@ -47,10 +47,25 @@ func TestPathInsideDir(t *testing.T) {
 	if err = os.Symlink(catalog, link); err != nil {
 		t.Fatal(err)
 	}
-	subLink := filepath.Join(root, "sub-link")
-	if err = os.Symlink(filepath.Join(catalog, "sub"), subLink); err != nil {
-		t.Fatal(err)
+	// Each symlink is named for where it is and where it leads. The dangling
+	// ones point at paths that do not exist.
+	links := map[string]string{
+		filepath.Join(root, "sub-link"):             filepath.Join(catalog, "sub"),
+		filepath.Join(catalog, "leaves"):            filepath.Join(root, "other"),
+		filepath.Join(root, "dangling-file-in"):     filepath.Join(catalog, "new.yaml"),
+		filepath.Join(root, "dangling-dir-in"):      filepath.Join(catalog, "new-dir"),
+		filepath.Join(root, "dangling-relative-in"): filepath.Join("catalog", "new.yaml"),
+		filepath.Join(root, "dangling-out"):         filepath.Join(root, "other", "new.yaml"),
+		filepath.Join(root, "dangling-chain"):       filepath.Join(root, "dangling-file-in"),
+		filepath.Join(root, "cycle-a"):              filepath.Join(root, "cycle-b"),
+		filepath.Join(root, "cycle-b"):              filepath.Join(root, "cycle-a"),
 	}
+	for name, target := range links {
+		if err = os.Symlink(target, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	subLink := filepath.Join(root, "sub-link")
 
 	tests := []struct {
 		name string
@@ -66,6 +81,14 @@ func TestPathInsideDir(t *testing.T) {
 		{"a path through a symlink to a directory below", catalog, filepath.Join(subLink, "recipe.yaml"), true},
 		{"a missing path through a symlink to a directory below", catalog, filepath.Join(subLink, "out", "recipe.yaml"), true},
 		{"a directory named through a symlink", link, filepath.Join(catalog, "recipe.yaml"), true},
+		{"a .. segment after a symlink to a directory below", catalog, subLink + "/../recipe.yaml", true},
+		{"a .. segment after a symlink that leaves", catalog, catalog + "/leaves/../recipe.yaml", false},
+		{"a symlink to a missing file inside", catalog, filepath.Join(root, "dangling-file-in"), true},
+		{"a path below a symlink to a missing directory inside", catalog, filepath.Join(root, "dangling-dir-in", "recipe.yaml"), true},
+		{"a symlink with a relative target to a missing file inside", catalog, filepath.Join(root, "dangling-relative-in"), true},
+		{"a symlink to a symlink to a missing file inside", catalog, filepath.Join(root, "dangling-chain"), true},
+		{"a symlink to a missing file outside", catalog, filepath.Join(root, "dangling-out"), false},
+		{"a symlink cycle", catalog, filepath.Join(root, "cycle-a", "recipe.yaml"), false},
 		{"a path that leaves and re-enters", catalog, filepath.Join(root, "other", "..", "catalog", "x"), true},
 		{"a sibling", catalog, filepath.Join(root, "other", "recipe.yaml"), false},
 		{"a sibling sharing the name prefix", catalog, filepath.Join(root, "catalog-out", "recipe.yaml"), false},
@@ -194,6 +217,47 @@ func TestCheckOutputPathEmptyNamesWorkingDirectory(t *testing.T) {
 	}
 }
 
+// TestCheckOutputPathKeepsCatalogAcrossChdir pins that a Client built from a
+// relative directory still recognizes it after the working directory changes.
+func TestCheckOutputPathKeepsCatalogAcrossChdir(t *testing.T) {
+	dir := providertest.WriteDir(t, map[string][]byte{"registry.yaml": []byte(providertest.EmptyRegistryYAML)})
+	t.Chdir(filepath.Dir(dir))
+	client, err := NewClientContext(t.Context(), WithRecipeSource(FilesystemSource(filepath.Base(dir))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	t.Chdir(t.TempDir())
+	notices, _ := captureOutputNotices(t)
+	if err := client.CheckOutputPath(filepath.Join(dir, "recipe.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if len(*notices) != 1 {
+		t.Fatalf("notices = %+v, want one after the working directory changed", *notices)
+	}
+}
+
+// TestSignCatalogWithoutOutputIsNotChecked pins that an empty Output, which
+// writes no file, is not read as the working directory.
+func TestSignCatalogWithoutOutputIsNotChecked(t *testing.T) {
+	dir := providertest.WriteDir(t, map[string][]byte{"registry.yaml": []byte(providertest.EmptyRegistryYAML)})
+	client, err := NewClientContext(t.Context(), WithRecipeSource(FilesystemSource(dir)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	t.Chdir(dir)
+	notices, _ := captureOutputNotices(t)
+	// A signing key is rejected before any signing work starts.
+	result, err := client.SignCatalog(t.Context(), CatalogSignOptions{OIDCResolve: OIDCResolveOptions{SigningKey: "awskms:///rejected"}})
+	if err == nil || result != nil {
+		t.Fatalf("SignCatalog() = %+v, %v; want the signing key rejected", result, err)
+	}
+	if len(*notices) != 0 {
+		t.Fatalf("notices = %+v, want none", *notices)
+	}
+}
+
 // TestClientWritersCheckOutputPath pins that each Client method writing to a
 // caller-named directory checks it against the --data directory.
 func TestClientWritersCheckOutputPath(t *testing.T) {
@@ -222,6 +286,16 @@ func TestClientWritersCheckOutputPath(t *testing.T) {
 			})
 			if bundleErr != nil || artifact.HasErrors() {
 				t.Fatalf("MakeBundle() = %+v, %v; want a bundle through v1.x", artifact, bundleErr)
+			}
+		}},
+		{"SignCatalog", func(t *testing.T) {
+			// A signing key is rejected before any signing work starts.
+			signed, signErr := client.SignCatalog(t.Context(), CatalogSignOptions{
+				Output:      filepath.Join(out, "catalog.sigstore.json"),
+				OIDCResolve: OIDCResolveOptions{SigningKey: "awskms:///rejected"},
+			})
+			if signErr == nil || signed != nil {
+				t.Fatalf("SignCatalog() = %+v, %v; want the signing key rejected", signed, signErr)
 			}
 		}},
 		{"WriteCNCFSubmission", func(t *testing.T) {

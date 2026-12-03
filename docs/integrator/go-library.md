@@ -2416,8 +2416,9 @@ from the SDK visible. Two are active, and both fail from v2.0.0:
 - `NewClient` and `NewClientContext` still load a `--data` directory the
   startup capture refuses. See
   [`--data` directories the startup capture refuses](../user/deprecations.md#--data-directories-the-startup-capture-refuses).
-- `MakeBundle` and the evidence writers still write to an output directory
-  inside the directory of a `FilesystemSource` or `ExternalFilesystemSource`.
+- `MakeBundle`, `SignCatalog` and the evidence writers still write to an
+  output path inside the directory of a `FilesystemSource` or
+  `ExternalFilesystemSource`.
   Call `Client.CheckOutputPath` before writing any other output there, such
   as a serialized recipe. See
   [Outputs written inside the `--data` directory](../user/deprecations.md#outputs-written-inside-the---data-directory).

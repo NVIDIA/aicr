@@ -82,15 +82,13 @@ func TestCheckOutputPaths(t *testing.T) {
 		{"a file inside", []string{inside}, []string{inside}},
 		{"a file outside", []string{outside}, nil},
 		{"every path is checked", []string{outside, inside, dir}, []string{inside, dir}},
-		{"surrounding space is trimmed", []string{" " + inside + " "}, []string{inside}},
-		{"no path", []string{""}, nil},
-		{"stdout", []string{"-"}, nil},
-		{"a ConfigMap", []string{"cm://" + strings.TrimPrefix(dir, "/")}, nil},
+		{"an empty path is not an output", []string{""}, nil},
+		{"a file named -", []string{"-"}, []string{"-"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Stdout and ConfigMap destinations must not be read as paths
-			// relative to a working directory inside the catalog.
+			// With the working directory inside the catalog, a relative
+			// name such as "-" is a file in it.
 			t.Chdir(dir)
 			logs := captureWarnings(t)
 			if err := checkOutputPaths(client, tt.paths...); err != nil {
@@ -98,6 +96,28 @@ func TestCheckOutputPaths(t *testing.T) {
 			}
 			if got := warnedOutputs(t, logs); !slices.Equal(got, tt.want) {
 				t.Fatalf("warned outputs = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSerializerOutputPath(t *testing.T) {
+	tests := []struct {
+		name        string
+		destination string
+		want        string
+	}{
+		{"a file", "out/recipe.yaml", "out/recipe.yaml"},
+		{"surrounding space is trimmed", " out/recipe.yaml ", "out/recipe.yaml"},
+		{"not set", "", ""},
+		{"standard output", "-", ""},
+		{"standard output with space", " - ", ""},
+		{"a ConfigMap", "cm://gpu-operator/aicr-recipe", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := serializerOutputPath(tt.destination); got != tt.want {
+				t.Errorf("serializerOutputPath(%q) = %q, want %q", tt.destination, got, tt.want)
 			}
 		})
 	}
@@ -136,6 +156,33 @@ func TestDataCommandsCheckOutputPaths(t *testing.T) {
 		}
 	})
 
+	t.Run("mirror list --output names a file -", func(t *testing.T) {
+		dir := emptyCatalogDir(t)
+		t.Chdir(dir)
+		logs := captureWarnings(t)
+		cmd := &cli.Command{Name: "aicr", Commands: []*cli.Command{mirrorCmd()}}
+		// mirror list creates the file it is given, whatever its name.
+		_ = cmd.Run(t.Context(), []string{"aicr", "mirror", "list", "--data", dir,
+			"--recipe", filepath.Join(t.TempDir(), "absent.yaml"), "--output", "-"})
+		if got := warnedOutputs(t, logs); len(got) != 1 || got[0] != "-" {
+			t.Fatalf("warned outputs = %q, want %q", got, "-")
+		}
+	})
+
+	t.Run("recipe to standard output", func(t *testing.T) {
+		dir := emptyCatalogDir(t)
+		t.Chdir(dir)
+		logs := captureWarnings(t)
+		var stdout bytes.Buffer
+		cmd := &cli.Command{Name: "aicr", Commands: []*cli.Command{recipeCmd()}, Writer: &stdout}
+		if err := cmd.Run(t.Context(), []string{"aicr", "recipe", "--data", dir, "--service", "eks", "--output", "-"}); err != nil {
+			t.Fatalf("recipe: %v", err)
+		}
+		if got := warnedOutputs(t, logs); len(got) != 0 {
+			t.Fatalf("warned outputs = %q, want none for standard output", got)
+		}
+	})
+
 	t.Run("validate --output", func(t *testing.T) {
 		dir := emptyCatalogDir(t)
 		output := filepath.Join(dir, "results.json")
@@ -147,6 +194,35 @@ func TestDataCommandsCheckOutputPaths(t *testing.T) {
 			"--snapshot", filepath.Join(t.TempDir(), "absent.yaml"), "--output", output})
 		if got := warnedOutputs(t, logs); len(got) != 1 || got[0] != output {
 			t.Fatalf("warned outputs = %q, want %q", got, output)
+		}
+	})
+
+	t.Run("validate to standard output", func(t *testing.T) {
+		dir := emptyCatalogDir(t)
+		t.Chdir(dir)
+		logs := captureWarnings(t)
+		cmd := &cli.Command{Name: "aicr", Commands: []*cli.Command{validateCmd()}}
+		_ = cmd.Run(t.Context(), []string{"aicr", "validate", "--data", dir, "--no-cluster",
+			"--recipe", filepath.Join(t.TempDir(), "absent.yaml"),
+			"--snapshot", filepath.Join(t.TempDir(), "absent.yaml"), "--output", "-"})
+		if got := warnedOutputs(t, logs); len(got) != 0 {
+			t.Fatalf("warned outputs = %q, want none for standard output", got)
+		}
+	})
+
+	t.Run("validate --image-refs", func(t *testing.T) {
+		dir := emptyCatalogDir(t)
+		refs := filepath.Join(dir, "refs.txt")
+		logs := captureWarnings(t)
+		cmd := &cli.Command{Name: "aicr", Commands: []*cli.Command{validateCmd()}}
+		// --image-refs needs a pushed evidence bundle; the absent recipe
+		// stops the run before any cluster work.
+		_ = cmd.Run(t.Context(), []string{"aicr", "validate", "--data", dir,
+			"--recipe", filepath.Join(t.TempDir(), "absent.yaml"),
+			"--emit-attestation", t.TempDir(), "--push", "oci://registry.example.com/team/evidence",
+			"--image-refs", refs})
+		if got := warnedOutputs(t, logs); len(got) != 1 || got[0] != refs {
+			t.Fatalf("warned outputs = %q, want %q", got, refs)
 		}
 	})
 

@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"aicr.run/pkg/deprecation"
 )
@@ -38,10 +39,10 @@ var outputInsideCatalogNotice = deprecation.Notice{
 // written inside that directory becomes part of the catalog, so the identity
 // a recipe records (metadata.catalog) no longer matches the next read of it.
 //
-// The Client's own writers (MakeBundle, WriteCNCFSubmission, the
+// The Client's own writers (MakeBundle, SignCatalog, WriteCNCFSubmission, the
 // RenderCNCFEvidence methods and the EmitRecipeEvidence methods) call it for
-// their output directory. Call it before writing any other output derived
-// from this Client, such as a serialized recipe.
+// their output path. Call it before writing any other output derived from
+// this Client, such as a serialized recipe.
 //
 // Through v1.x a path inside the directory logs a warning and a deprecation
 // notice, and CheckOutputPath returns nil. From v2.0.0 it returns
@@ -50,7 +51,7 @@ var outputInsideCatalogNotice = deprecation.Notice{
 //
 //nolint:unparam // the error result is the v2.0.0 contract; v1.x only warns.
 func (c *Client) CheckOutputPath(path string) error {
-	if c == nil || !pathInsideDir(c.source.path, path) {
+	if c == nil || !pathInsideDir(c.catalogDir, path) {
 		return nil
 	}
 	slog.Warn("output path is inside the --data directory; files written there join the catalog and change its recorded identity",
@@ -59,44 +60,79 @@ func (c *Client) CheckOutputPath(path string) error {
 	return nil
 }
 
-// pathInsideDir reports whether path is dir or lies below it. path need not
-// exist. Its longest existing prefix has its symlinks resolved, and each
-// ancestor is compared with dir by file identity rather than by name, so a
-// symlinked or differently cased spelling of dir is recognized. A ".."
-// segment is resolved before symlinks, and a symlink whose target does not
-// exist is not followed. An empty dir, or one that cannot be read, contains
-// nothing.
+// maxOutputPathLinks bounds the symlinks with missing targets that
+// pathInsideDir follows, so a cycle of them ends.
+const maxOutputPathLinks = 40
+
+// pathInsideDir reports whether a write to path lands in dir or below it.
+// path need not exist. It is resolved as the filesystem would resolve it:
+// symlinks are followed before a ".." segment is applied, and a symlink whose
+// target does not exist yet is followed to that target. Each ancestor is then
+// compared with dir by file identity rather than by name, so a symlinked or
+// differently cased spelling of dir is recognized. An empty dir, or one that
+// cannot be read, contains nothing.
 func pathInsideDir(dir, path string) bool {
 	root, err := os.Stat(dir)
 	if err != nil {
 		return false
 	}
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return false
-	}
-	existing := abs
-	for {
-		if _, lstatErr := os.Lstat(existing); lstatErr == nil {
-			break
-		}
-		parent := filepath.Dir(existing)
-		if parent == existing {
+	if !filepath.IsAbs(path) {
+		wd, wdErr := os.Getwd()
+		if wdErr != nil {
 			return false
 		}
-		existing = parent
+		// Not filepath.Join: it would apply ".." before symlinks resolve.
+		path = wd + string(filepath.Separator) + path
 	}
-	if resolved, evalErr := filepath.EvalSymlinks(existing); evalErr == nil {
-		existing = resolved
-	}
-	for {
-		if info, statErr := os.Stat(existing); statErr == nil && os.SameFile(root, info) {
-			return true
+	for range maxOutputPathLinks {
+		existing := path
+		for {
+			if _, lstatErr := os.Lstat(existing); lstatErr == nil {
+				break
+			}
+			parent := lexicalParent(existing)
+			if parent == existing {
+				return false
+			}
+			existing = parent
 		}
-		parent := filepath.Dir(existing)
-		if parent == existing {
-			return false
+		resolved, evalErr := filepath.EvalSymlinks(existing)
+		if evalErr != nil {
+			// existing is a symlink whose target is missing. A write
+			// through it lands at or below the target, and nothing
+			// below a missing target exists, so continue from the target.
+			target, readErr := os.Readlink(existing)
+			if readErr != nil {
+				return false
+			}
+			if !filepath.IsAbs(target) {
+				target = lexicalParent(existing) + string(filepath.Separator) + target
+			}
+			path = target
+			continue
 		}
-		existing = parent
+		for {
+			if info, statErr := os.Stat(resolved); statErr == nil && os.SameFile(root, info) {
+				return true
+			}
+			parent := filepath.Dir(resolved)
+			if parent == resolved {
+				return false
+			}
+			resolved = parent
+		}
 	}
+	return false
+}
+
+// lexicalParent returns path without its last segment, leaving any ".."
+// segments in place for the filesystem to resolve. The root is its own
+// parent.
+func lexicalParent(path string) string {
+	trimmed := strings.TrimRight(path, string(filepath.Separator))
+	i := strings.LastIndexByte(trimmed, filepath.Separator)
+	if i <= 0 {
+		return string(filepath.Separator)
+	}
+	return trimmed[:i]
 }
