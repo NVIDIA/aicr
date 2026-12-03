@@ -596,23 +596,24 @@ selected value is **rejected** rather than silently applied. The two gates
 below remain as defense in depth.
 
 The two failure signatures look similar but are distinct, and both must be
-fixed for `metadata-collector` to become ready:
+fixed for `nvidia-metadata-collector` (`metadata-collector` before NVSentinel
+v1.34.0) to become ready:
 
 | Symptom | DaemonSets | Cause |
 |---|---|---|
-| **0 DESIRED** pods — pods never scheduled, no error, no event | `metadata-collector`, `syslog-health-monitor-regular`, `syslog-health-monitor-kata` | driver label never applied ([#2175](https://github.com/NVIDIA/aicr/issues/2175)) |
-| **N desired / 0 CREATED** — `FailedCreate` at admission, no pod object exists | `metadata-collector` | RuntimeClass name mismatch ([#2176](https://github.com/NVIDIA/aicr/issues/2176)) |
+| **0 DESIRED** pods — pods never scheduled, no error, no event | `nvidia-metadata-collector`, `syslog-health-monitor-regular`, `syslog-health-monitor-kata` | driver label never applied ([#2175](https://github.com/NVIDIA/aicr/issues/2175)) |
+| **N desired / 0 CREATED** — `FailedCreate` at admission, no pod object exists | `nvidia-metadata-collector` | RuntimeClass name mismatch ([#2176](https://github.com/NVIDIA/aicr/issues/2176)) |
 
 **Driver label (`labeler.assumeDriverInstalled`).** With
-`driver.enabled=false` there is no GPU Operator driver pod, and the NVSentinel
-labeler decides the node label `nvsentinel.dgxc.nvidia.com/driver.installed` by
+`driver.enabled=false` there is no GPU Operator driver pod, and NVSentinel's
+`nvidia-labeler` decides the node label `nvsentinel.dgxc.nvidia.com/driver.installed` by
 watching for one. Left unset the label is never applied, and the three
 DaemonSets that select on it come up with **0 desired pods**. This is easy to
 miss: a DaemonSet matching no node is not unhealthy, so it reports no error
 and emits no event, and `gpu-health-monitor` keeps running because it selects
 on the DCGM label instead. The stack presents as fully rolled out.
 
-The value renders the labeler's `--assume-driver-installed` argument — the
+The value renders `nvidia-labeler`'s `--assume-driver-installed` argument — the
 chart-level automation of the Manual Labeling Procedure in NVSentinel design
 018 — and, per the upstream decision in
 [NVIDIA/NVSentinel#1583](https://github.com/NVIDIA/NVSentinel/issues/1583),
@@ -625,7 +626,7 @@ the gate does not fire at all: the operator's driver pod is the evidence there,
 and skipping detection would keep the label applied across an unloaded driver.
 
 **Runtime class (`metadata-collector.runtimeClassName`).** The
-metadata-collector DaemonSet requests a RuntimeClass by name, and the GPU
+nvidia-metadata-collector DaemonSet requests a RuntimeClass by name, and the GPU
 Operator's ClusterPolicy controller names its primary RuntimeClass after
 `operator.runtimeClass`. Under `azure-managed` that is
 `nvidia-container-runtime` (matching the handler preconfigured on the AKS node
@@ -633,8 +634,8 @@ image), so a collector left on its chart default `nvidia` finds no such
 RuntimeClass and the API server rejects every pod at admission:
 
 ```text
-Warning  FailedCreate  daemonset/metadata-collector
-Error creating: pods "metadata-collector-" is forbidden:
+Warning  FailedCreate  daemonset/nvidia-metadata-collector
+Error creating: pods "nvidia-metadata-collector-" is forbidden:
 pod rejected: RuntimeClass "nvidia" not found
 ```
 

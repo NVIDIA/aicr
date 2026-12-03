@@ -98,7 +98,7 @@ func runaiLeafNVSentinelValues(t *testing.T, store *recipe.MetadataStore, criter
 // runai/gpu-fault=true:NoSchedule beside each cordon. The quarantine step
 // lifts that taint itself and passes. The remediation step hands it to
 // lifecycle-manager, which must list a taint to lift it, and the chart's test
-// Job template (NVSentinel v1.32.0) writes a listed value unquoted, so no
+// Job template (NVSentinel v1.34.0) writes a listed value unquoted, so no
 // entry can release a taint whose value is "true": the gate refuses the
 // bundle. When upstream quotes that value, the leaves gain the
 // schedulingGate.taints entry and the remediation case here passes.
@@ -217,7 +217,7 @@ func TestCheckNVSentinelPostRemediationValidationRunaiLeavesTemplateOverride(t *
 // runaiQuarantineRuleSetsVerifiedAt is the nvsentinel chart version the Run:ai
 // leaves' copy of fault-quarantine.ruleSets was last compared with, by
 // TestNVSentinelRunaiQuarantineTaintChartRender.
-const runaiQuarantineRuleSetsVerifiedAt = "v1.32.0"
+const runaiQuarantineRuleSetsVerifiedAt = "v1.34.0"
 
 // TestRunaiQuarantineRuleSetsPinnedToVerifiedVersion fails a pull request
 // that moves nvsentinel's pin while the Run:ai leaves still carry the rule

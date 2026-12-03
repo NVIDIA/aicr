@@ -378,7 +378,7 @@ func assertComponentResetIsGPUReset(t *testing.T, leaf string, values map[string
 		"version":               "v1alpha1",
 		"kind":                  "GPUReset",
 		"scope":                 "Cluster",
-		"completeConditionType": "Complete",
+		"completeConditionType": "Succeeded",
 		"templateFileName":      "gpureset",
 		"equivalenceGroup":      "reset",
 		"impactedEntityScope":   "GPU_UUID",
