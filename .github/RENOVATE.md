@@ -142,6 +142,10 @@ If a Renovate PR's checks are still pinned to a stale SHA after the refresh comm
 
 This is guidance for a Renovate-owned branch. `AGENTS.md`'s branch-hygiene rule — rebase from the CLI, never the **Update branch** button — governs a PR you authored, where the point is to keep inline-comment anchors and history intact. Neither concern applies to a bot branch on a squash-merge-only repo.
 
+## Landing bot PRs in a batch
+
+Bot PRs never run the Merge Gate on their own (copy-pr-bot holds their workflows for vetting), and `main`'s up-to-date rule makes landing them one at a time cost one serial CI run each. A maintainer lands the day's eligible bot PRs together with the [`aicr-batching-bot-prs`](../.agents/skills/aicr-batching-bot-prs/SKILL.md) skill: it triages each PR (release-age cooldown, update type, digest provenance, open reviews), builds one PR with the regeneration the bumps imply, and closes the bot PRs it supersedes after that PR merges.
+
 ## Known limitations
 
 - **AWS EFA device-plugin image** (`recipes/components/aws-efa/values.yaml`) is published only to AWS's authenticated public ECR (`602401143452.dkr.ecr.us-west-2.amazonaws.com/...`); no `public.ecr.aws` mirror. The image is in `ignoreDeps`; bumps must be coordinated manually with EKS add-on releases.
