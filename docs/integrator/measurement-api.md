@@ -122,7 +122,10 @@ The fields are:
   `not-found` means no NodeResourceTopology exists for this node.
   `attributes-missing` means the object carries neither value. `forbidden`
   means the agent may not read it, and `error` covers any other API failure,
-  which the agent logs.
+  which the agent logs. The AICR operator's chart grants its snapshot agent
+  the rules of the AICR releases the operator tests
+  ([support policy](../operator/support.md#versions)), so under an operator
+  whose chart predates this collector the read is `forbidden`.
 
 The policy and scope are absent rather than set to a placeholder, so a
 constraint such as `K8s.node.topology-manager-policy: "!= single-numa-node"`
