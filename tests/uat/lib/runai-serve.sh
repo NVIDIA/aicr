@@ -470,7 +470,7 @@ runai_serve_check_scheduling() {
 # phase_runai_serve owns the debug dump and the cleanup.
 runai_serve_run() {
     local namespace="$1" queue="$2"
-    local work deadline gaps url phase replicas
+    local work deadline gaps url phase replicas remaining
 
     echo "::group::Run:ai dependency report (lws, knative)"
     work="$(mktemp -d "${TMPDIR:-/tmp}/runai-serve.XXXXXX")" || return 1
@@ -572,20 +572,39 @@ runai_serve_run() {
     echo "::endgroup::"
 
     echo "::group::Scale to zero (timeout ${RUNAI_SERVE_SCALE_TO_ZERO_TIMEOUT_SECONDS}s)"
+    # Two things must hold before the deadline. The revision Deployment asks
+    # for 0 replicas, which is only the desired count, and no pod of the
+    # revision is left, running or terminating. A pod list that cannot be read
+    # is not an empty one, so it never passes the check.
     deadline=$(( SECONDS + RUNAI_SERVE_SCALE_TO_ZERO_TIMEOUT_SECONDS ))
     replicas=""
+    remaining="not read"
     while (( SECONDS < deadline )); do
         replicas="$(runai_serve_kubectl $(( deadline - SECONDS )) get deployments -n "${namespace}" \
             -l "serving.knative.dev/service=${RUNAI_SERVE_KSVC_NAME}" \
             -o jsonpath='{.items[*].spec.replicas}' 2>/dev/null || true)"
         if [[ "${replicas}" == "0" ]]; then
-            break
+            if ! remaining="$(runai_serve_kubectl $(( deadline - SECONDS )) get pods -n "${namespace}" \
+                -l "serving.knative.dev/service=${RUNAI_SERVE_KSVC_NAME}" -o json 2>/dev/null \
+                | jq -rs 'if length != 1 or (.[0] | type != "object" or (has("items") | not))
+                           then error("not a pod list")
+                           else [.[0].items[]? | .metadata.name] | join(" ") end' 2>/dev/null)"; then
+                remaining="could not list the pods"
+            fi
+            if [[ -z "${remaining}" ]]; then
+                break
+            fi
         fi
-        echo "revision Deployment replicas: ${replicas:-<none>}; retrying in ${RUNAI_SERVE_POLL_SECONDS}s..."
+        echo "revision Deployment replicas: ${replicas:-<none>}, revision pods: ${remaining}; retrying in ${RUNAI_SERVE_POLL_SECONDS}s..."
         runai_serve_nap "${deadline}"
     done
     if [[ "${replicas}" != "0" ]]; then
         echo "::error::the Knative Service did not scale to zero within ${RUNAI_SERVE_SCALE_TO_ZERO_TIMEOUT_SECONDS}s (replicas '${replicas:-<none>}')" >&2
+        echo "::endgroup::"
+        return 1
+    fi
+    if [[ -n "${remaining}" ]]; then
+        echo "::error::the revision Deployment asks for 0 replicas, but its pods were not gone within ${RUNAI_SERVE_SCALE_TO_ZERO_TIMEOUT_SECONDS}s (${remaining})" >&2
         echo "::endgroup::"
         return 1
     fi

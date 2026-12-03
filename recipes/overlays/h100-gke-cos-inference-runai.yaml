@@ -130,7 +130,7 @@ spec:
     # the controller discovered the kinds it watches only when it started, and
     # started first it would not watch those kinds until a restart. The pinned
     # v1.7.0 picks up a CRD installed later, so the edge is no longer needed;
-    # it stays for the same reason as on the Dynamo leaf, until #4083.
+    # it stays until #4083 removes it from this leaf and from the Dynamo leaf.
     - name: k8s-aibom
       type: Helm
       dependencyRefs:

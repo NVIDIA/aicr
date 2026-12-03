@@ -240,9 +240,10 @@ done
 # Driven in a subshell because the phase exits. kubectl is a function stub, so
 # reaching the cluster would be a test bug: it records every call. timeout is
 # stubbed too: the real one runs a program, and cannot run a shell function.
-# The stub records the bound it was given and runs the call.
+# The stub records the bound it was given and the kubectl arguments it bounds,
+# one line per call, and runs the call.
 
-timeout() { echo "$1" >> "${WORK}/timeout.calls"; shift; "$@"; }
+timeout() { echo "$1 ${*:3}" >> "${WORK}/timeout.calls"; shift; "$@"; }
 
 # run_phase <namespace value, or "" for unset> <kubectl stub body>
 run_phase() {
@@ -316,7 +317,15 @@ fake_kubectl() {
         "get deployments "*) echo "${FAKE_REPLICAS-0}" ;;
         "get podgroups.scheduling.run.ai "*" -o json") cat "${WORK}/podgroup-$3.json" ;;
         "get pods "*"leaderworkerset.sigs.k8s.io/name="*) cat "${WORK}/gang.json" ;;
-        "get pods "*"serving.knative.dev/service="*" -o json") cat "${WORK}/ksvc-pods.json" ;;
+        # The revision's pods: one while the request is checked, and
+        # FAKE_REVISION_PODS once the phase has asked for the replica count.
+        "get pods "*"serving.knative.dev/service="*" -o json")
+            if grep -q '^get deployments ' "${WORK}/kubectl.calls"; then
+                cat "${FAKE_REVISION_PODS-${WORK}/none.json}"
+            else
+                cat "${WORK}/ksvc-pods.json"
+            fi
+            ;;
         "get pods "*"aicr.run/uat-phase=runai-serve -o json") cat "${WORK}/none.json" ;;
         esac
         ;;
@@ -324,21 +333,22 @@ fake_kubectl() {
 }
 
 # run_serve [VAR=value ...]: the phase with the fixtures above, each timeout
-# cut to a second so a check that never passes costs one poll.
+# cut to a second so a check that never passes costs one poll. An assignment
+# can lengthen one of them again.
 run_serve() {
     (
         cd "${WORK}" || exit 2
         : > "${WORK}/kubectl.calls"
         : > "${WORK}/timeout.calls"
-        for assignment in "$@"; do
-            export "${assignment?}"
-        done
         kubectl() { fake_kubectl "$@"; }
         RUNAI_SERVE_DEPENDENCY_TIMEOUT_SECONDS=1
         RUNAI_SERVE_READY_TIMEOUT_SECONDS=1
         RUNAI_SERVE_REQUEST_TIMEOUT_SECONDS=1
         RUNAI_SERVE_SCALE_TO_ZERO_TIMEOUT_SECONDS=1
         RUNAI_SERVE_POLL_SECONDS=1
+        for assignment in "$@"; do
+            export "${assignment?}"
+        done
         export AICR_RUNAI_PROJECT_NAMESPACE=runai-team-a
         phase_runai_serve
     ) > "${WORK}/serve.out" 2>&1
@@ -400,6 +410,18 @@ run_serve FAKE_REPLICAS=1; rc=$?
 check "a revision that never scales to zero fails the phase" "1" "${rc}"
 check "a phase that failed at its last check still deletes its three objects" "3" "$(deletes)"
 
+# 0 replicas is what the Deployment asks for, not what is running: a pod of the
+# revision that is still there, running or terminating, is not scale to zero.
+run_serve FAKE_REVISION_PODS="${WORK}/ksvc-pods.json"; rc=$?
+check "a revision pod that remains at 0 desired replicas fails the phase" "1" "${rc}"
+check "the failure names the pod that remains" \
+    "1" "$(grep -c 'its pods were not gone within 1s (ksvc-1)' "${WORK}/serve.out")"
+
+run_serve FAKE_REVISION_PODS="${WORK}/no-such-file.json"; rc=$?
+check "a revision pod list that cannot be read fails the phase" "1" "${rc}"
+check "the failure says the list could not be read" \
+    "1" "$(grep -c 'its pods were not gone within 1s (could not list the pods)' "${WORK}/serve.out")"
+
 # Every kubectl call runs under a bound, and inside a polling loop the bound is
 # what is left of the loop's budget: a stalled call cannot outlive it.
 run_serve
@@ -415,6 +437,53 @@ check "every kubectl call of the phase runs under timeout" \
 check "a condition that never turns True times the wait out" "1" "$(cat "${WORK}/wait.rc")"
 check "no read in the wait loop is given more than the loop's budget" \
     "0" "$(awk '$1 > 2 || $1 < 1' "${WORK}/timeout.calls" | wc -l | tr -d ' ')"
+
+# The other three loops, each held open for a 3 s budget by a check that never
+# passes. The 60 s default of a single call would show up as a bound above 3.
+# bounds <text in the kubectl arguments>: the bounds given to those reads.
+bounds() { grep -F -- "$1" "${WORK}/timeout.calls" | awk '{print $1}'; }
+# outside <budget>: how many of the bounds on stdin are not within 1..budget.
+outside() { awk -v max="$1" '$1 > max || $1 < 1' | wc -l | tr -d ' '; }
+# polled: "yes" when stdin holds more than one bound, so the loop went round.
+polled() { if (( $(wc -l) > 1 )); then echo yes; else echo no; fi; }
+
+run_serve FAKE_REPORT="${WORK}/no-lws.yaml" RUNAI_SERVE_DEPENDENCY_TIMEOUT_SECONDS=3
+# The last read of the report is the debug dump of the failed phase, which is
+# outside the loop and takes the default of a single call.
+check "the dependency report is read more than once in a 3 s budget" \
+    "yes" "$(bounds 'get configmap runai-public' | sed '$d' | polled)"
+check "no read of the dependency report is given more than the loop's budget" \
+    "0" "$(bounds 'get configmap runai-public' | sed '$d' | outside 3)"
+check "the debug dump reads the report under the default of a single call" \
+    "${RUNAI_SERVE_KUBECTL_TIMEOUT_SECONDS}" "$(bounds 'get configmap runai-public' | tail -n 1)"
+
+run_serve FAKE_PHASE=Pending RUNAI_SERVE_REQUEST_TIMEOUT_SECONDS=3
+check "the client pod phase is read more than once in a 3 s budget" \
+    "yes" "$(bounds 'jsonpath={.status.phase}' | polled)"
+check "no read of the client pod phase is given more than the loop's budget" \
+    "0" "$(bounds 'jsonpath={.status.phase}' | outside 3)"
+
+run_serve FAKE_REVISION_PODS="${WORK}/ksvc-pods.json" RUNAI_SERVE_SCALE_TO_ZERO_TIMEOUT_SECONDS=3
+check "the revision's replica count is read more than once in a 3 s budget" \
+    "yes" "$(bounds 'get deployments' | polled)"
+check "no read of the replica count is given more than the loop's budget" \
+    "0" "$(bounds 'get deployments' | outside 3)"
+# The first read of the revision's pods is the scheduling check, before the
+# loop. In the loop the list is read after the replica count in the same pass,
+# so its bound can be what is left at the very end of the budget: zero,
+# clamped to one.
+check "no read of the revision's pods is given more than the loop's budget" \
+    "0" "$(bounds 'get pods -n runai-team-a -l serving.knative.dev/service=' | sed '1d' | outside 3)"
+
+# `timeout 0` would mean no timeout at all, so a spent budget is clamped to 1.
+(
+    : > "${WORK}/timeout.calls"
+    kubectl() { :; }
+    runai_serve_kubectl 0 get pods
+    runai_serve_kubectl -4 get pods
+)
+check "a spent budget still bounds the call, at one second" \
+    "1 1 " "$(awk '{print $1}' "${WORK}/timeout.calls" | tr '\n' ' ')"
 
 # --- runai_serve_cleanup ----------------------------------------------------
 # kubectl is stubbed again: deletes succeed, and the pod list is a fixture.
