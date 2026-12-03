@@ -227,12 +227,45 @@ func TestSlackPayloadRendersAMissingTargetAsAnEmDash(t *testing.T) {
 		Summary:     Summary{Total: 1, Fail: 1},
 		Lanes:       []Lane{{ID: "mystery/training", Status: StatusFail}},
 	}))
-	if strings.Contains(text, " / ") {
-		t.Errorf("a lane with no service or accelerator rendered a bare separator\ngot: %s", text)
+	// On the row, not on the whole message: the headline carries an em dash
+	// of its own ("Nightly UAT — ..."), so a message-wide assertion would
+	// pass even if the target cell came out empty.
+	rows := tableRows(t, text)
+	if len(rows) != 1 {
+		t.Fatalf("got %d rows, want 1\ngot: %s", len(rows), text)
 	}
-	if !strings.Contains(text, "—") {
-		t.Errorf("a lane with no service or accelerator did not render an em dash\ngot: %s", text)
+	cell := strings.TrimPrefix(rows[0], "mystery/training")
+	if !strings.Contains(cell, "—") {
+		t.Errorf("target cell is %q, want an em dash", cell)
 	}
+	if strings.Contains(cell, "/") {
+		t.Errorf("target cell %q rendered a bare separator", cell)
+	}
+}
+
+// Slack decodes `&amp;` back to `&` before displaying it, so a column padded
+// to the width of the ESCAPED text renders short by one position per entity.
+// Widths are therefore measured on the text a reader sees.
+func TestSlackPayloadPadsToDisplayWidthNotEscapedWidth(t *testing.T) {
+	rows := tableRows(t, decodeSlack(t, mustPayload(t, Report{
+		GeneratedAt: "2026-12-02T10:00:00Z",
+		Summary:     Summary{Total: 2, Fail: 2},
+		Lanes: []Lane{
+			{ID: "aws&gcp/training", Status: StatusFail, Service: "EKS", Accelerator: "h100"},
+			{ID: "a-much-longer-lane/training", Status: StatusFail, Service: "EKS", Accelerator: "h100"},
+		},
+	})))
+	want := statusColumn(t, displayed(rows[0]))
+	if got := statusColumn(t, displayed(rows[1])); got != want {
+		t.Errorf("status column at rune %d, want %d: an escaped entity cost the row its padding\nrows: %q", got, want, rows)
+	}
+}
+
+// displayed undoes mrkdwn escaping, which is what Slack does before laying the
+// row out. Column alignment is a property of that text, not of the wire form.
+func displayed(line string) string {
+	r := strings.NewReplacer("&lt;", "<", "&gt;", ">", "&amp;", "&")
+	return r.Replace(line)
 }
 
 // The lane identifier is the one field of this message that is data, and a

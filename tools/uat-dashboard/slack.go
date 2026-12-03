@@ -112,18 +112,24 @@ func laneTable(lanes []Lane) string {
 	rows := make([]row, 0, len(lanes))
 	laneWidth, targetWidth := 0, 0
 	for _, l := range lanes {
-		// Lane identifiers come from the reservation registry rather than
-		// from a workflow, but they are still the one field of this message
-		// that is data, and a code fence is not a sanitizer.
-		r := row{lane: escapeMrkdwn(l.ID), target: escapeMrkdwn(target(l)), status: statusLabel(l.Status)}
+		r := row{lane: l.ID, target: target(l), status: statusLabel(l.Status)}
 		laneWidth = max(laneWidth, utf8.RuneCountInString(r.lane))
 		targetWidth = max(targetWidth, utf8.RuneCountInString(r.target))
 		rows = append(rows, r)
 	}
 
+	// Measured unescaped, escaped on the way out. Slack decodes the entities
+	// before display, so a column padded to the width of `&amp;` would render
+	// four positions short of every other row. Lane identifiers come from the
+	// reservation registry rather than from a workflow, but they are still
+	// the one field of this message that is data, and a code fence is not a
+	// sanitizer.
 	var b strings.Builder
 	for _, r := range rows {
-		fmt.Fprintf(&b, "%s  %s  %s\n", pad(r.lane, laneWidth), pad(r.target, targetWidth), r.status)
+		fmt.Fprintf(&b, "%s  %s  %s\n",
+			escapeMrkdwn(pad(r.lane, laneWidth)),
+			escapeMrkdwn(pad(r.target, targetWidth)),
+			r.status)
 	}
 	return b.String()
 }
