@@ -811,6 +811,7 @@ func TestCommittedRegistryValid(t *testing.T) {
 		"aws-h100-ct-2": CloudAWS,
 		"aws-gb300-1":   CloudAWS,
 		"aws-gb300-2":   CloudAWS,
+		"aws-l4":        CloudAWS,
 		"gcp-h100":      CloudGCP,
 		"azure-h100":    CloudAzure,
 		"kind-h100":     CloudKind,
@@ -834,7 +835,7 @@ func TestCommittedRegistryValid(t *testing.T) {
 	slices.Sort(gotNames)
 	wantNames := []string{
 		"aws-gb300-1", "aws-gb300-2", "aws-h100", "aws-h100-ct-1", "aws-h100-ct-2",
-		"azure-h100", "gcp-h100", "kind-h100",
+		"aws-l4", "azure-h100", "gcp-h100", "kind-h100",
 	}
 	if !slices.Equal(gotNames, wantNames) {
 		t.Errorf("committed registry reservations = %v, want exactly %v", gotNames, wantNames)
@@ -906,6 +907,7 @@ func TestCommittedRegistryValid(t *testing.T) {
 		"aws-h100-ct-2": "ch2",
 		"aws-gb300-1":   "ag3",
 		"aws-gb300-2":   "ag4",
+		"aws-l4":        "al4",
 		"gcp-h100":      "gh1",
 		"azure-h100":    "zh1",
 		"kind-h100":     "kh1",
@@ -995,6 +997,9 @@ func TestCommittedRegistryValid(t *testing.T) {
 	// set changes this deliberately.
 	wantNightly := map[string][]string{
 		"aws-h100": {},
+		// aws-l4 is in bring-up: manually dispatchable, out of the nightly
+		// batch until a manual intent=inference run is green.
+		"aws-l4":   {},
 		"gcp-h100": {IntentTraining, IntentInference},
 		// azure-h100 enrolled with [training] after the green manual
 		// acceptance run (29125390442); inference joined after a green
