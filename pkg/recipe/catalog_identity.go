@@ -20,12 +20,16 @@ import (
 	"embed"
 	stderrors "errors"
 	"io/fs"
+	"maps"
+	"os"
 	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
+	"unicode"
 
 	"aicr.run/pkg/artifact"
 	"aicr.run/pkg/defaults"
@@ -260,6 +264,10 @@ type CatalogSnapshot struct {
 	external map[string][]byte
 	execBits map[string]fs.FileMode
 	identity *CatalogIdentity
+	// foldNames resolves a name that matches no captured file exactly to the
+	// one file equal to it ignoring case, as an external-only catalog on a
+	// case-insensitive filesystem did.
+	foldNames bool
 }
 
 // catalogCaptureTimeout bounds one NewCatalogSnapshot capture.
@@ -323,16 +331,23 @@ func NewCatalogSnapshot(parent context.Context, layered *LayeredDataProvider) (*
 		external, err = captureExternalLayer(ctx, layered, modes)
 	}
 	if err != nil {
-		if parentErr := parent.Err(); parentErr != nil {
-			return nil, errors.WrapCtxErr(parentErr, errors.ErrCodeTimeout, "capture recipe catalog")
-		}
-		if !refusedForContents(ctx, err) {
-			return nil, err
-		}
-		return nil, errors.WrapWithContext(errors.ErrCodeInvalidRequest, "external catalog cannot be captured", err,
-			map[string]any{"reason": catalogNotCapturedReason})
+		return nil, captureFailure(parent, ctx, err)
 	}
-	if _, ok := external[registryFileName]; !ok {
+	afterCatalogCapture()
+	// On a case-insensitive filesystem LayeredDataProvider read registry.yaml,
+	// and in external-only mode every file, from disk, so a differently cased
+	// name resolved. Merge and serve those names the same way; the identity
+	// and the bundle's data/ copy keep the captured spelling.
+	caseInsensitive := caseInsensitiveDirectory(layered.externalDir, external)
+	mergeInput := external
+	if _, ok := external[registryFileName]; !ok && caseInsensitive {
+		if actual, found := foldedName(external, registryFileName); found {
+			mergeInput = maps.Clone(external)
+			mergeInput[registryFileName] = external[actual]
+			delete(mergeInput, actual)
+		}
+	}
+	if _, ok := mergeInput[registryFileName]; !ok {
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
 			"external catalog has no "+registryFileName+" at capture; it was removed after the catalog was opened")
 	}
@@ -341,13 +356,17 @@ func NewCatalogSnapshot(parent context.Context, layered *LayeredDataProvider) (*
 			"external catalog gained "+artifactInventoryPath+" after the catalog was opened; run the command again")
 	}
 	origins := map[string]string{}
-	files, err := mergeCapturedCatalog(embedded, external, origins)
+	files, err := mergeCapturedCatalog(embedded, mergeInput, origins)
 	if err != nil {
 		return nil, err
 	}
 	digest, err := catalogDigest(embedded, external, snapshotExcludedFiles(files, origins, embeddedReferences))
 	if err != nil {
 		return nil, err
+	}
+	// The capture is complete only if it finished within both deadlines.
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, captureFailure(parent, ctx, errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout, "capture recipe catalog"))
 	}
 	identity := &CatalogIdentity{Mode: catalogMode(embedded, external), Digest: digest}
 	execBits := map[string]fs.FileMode{}
@@ -356,7 +375,65 @@ func NewCatalogSnapshot(parent context.Context, layered *LayeredDataProvider) (*
 			execBits[name] = bits
 		}
 	}
-	return &CatalogSnapshot{files: files, origins: origins, embedded: embedded, external: external, execBits: execBits, identity: identity}, nil
+	return &CatalogSnapshot{files: files, origins: origins, embedded: embedded, external: external, execBits: execBits,
+		identity: identity, foldNames: caseInsensitive && len(embedded) == 0}, nil
+}
+
+// captureFailure classifies a failed or late capture: the caller's context
+// ending reports CANCELED or TIMEOUT, and a refusal for the directory's
+// contents, including the capture's own budget expiring, is marked
+// IsCatalogNotCaptured.
+func captureFailure(parent, ctx context.Context, err error) error {
+	if parentErr := parent.Err(); parentErr != nil {
+		return errors.WrapCtxErr(parentErr, errors.ErrCodeTimeout, "capture recipe catalog")
+	}
+	if !refusedForContents(ctx, err) {
+		return err
+	}
+	return errors.WrapWithContext(errors.ErrCodeInvalidRequest, "external catalog cannot be captured", err,
+		map[string]any{"reason": catalogNotCapturedReason})
+}
+
+// afterCatalogCapture runs once a capture's reads succeed. Tests replace it to
+// end a context during post-read processing.
+var afterCatalogCapture = func() {}
+
+// caseInsensitiveDirectory reports whether dir resolves names regardless of
+// case, by looking up one captured name with its case swapped.
+var caseInsensitiveDirectory = func(dir string, captured map[string][]byte) bool {
+	for name := range captured {
+		swapped := swapCase(name)
+		if swapped == name {
+			continue
+		}
+		original, originalErr := os.Lstat(filepath.Join(dir, filepath.FromSlash(name)))
+		variant, variantErr := os.Lstat(filepath.Join(dir, filepath.FromSlash(swapped)))
+		return originalErr == nil && variantErr == nil && os.SameFile(original, variant)
+	}
+	return false
+}
+
+func swapCase(name string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsUpper(r) {
+			return unicode.ToLower(r)
+		}
+		return unicode.ToUpper(r)
+	}, name)
+}
+
+// foldedName returns the one key of files equal to name ignoring case.
+func foldedName(files map[string][]byte, name string) (string, bool) {
+	match, found := "", false
+	for candidate := range files {
+		if strings.EqualFold(candidate, name) {
+			if found {
+				return "", false
+			}
+			match, found = candidate, true
+		}
+	}
+	return match, found
 }
 
 // ReadFile returns a copy of a captured file.
@@ -364,7 +441,13 @@ func (s *CatalogSnapshot) ReadFile(ctx context.Context, name string) ([]byte, er
 	if err := ctx.Err(); err != nil {
 		return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "read captured catalog")
 	}
-	data, ok := s.files[path.Clean(filepath.ToSlash(name))]
+	clean := path.Clean(filepath.ToSlash(name))
+	data, ok := s.files[clean]
+	if !ok && s.foldNames {
+		if actual, found := foldedName(s.files, clean); found {
+			data, ok = s.files[actual], true
+		}
+	}
 	if !ok {
 		missing := &fs.PathError{Op: "read", Path: name, Err: fs.ErrNotExist}
 		if len(s.embedded) == 0 {

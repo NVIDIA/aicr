@@ -17,6 +17,7 @@ package recipe
 import (
 	"context"
 	stderrors "errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -720,4 +721,98 @@ func TestEmbeddedLayerRetriesFailedCapture(t *testing.T) {
 	if _, err := snapshot.ReadFile(t.Context(), "overlays/base.yaml"); err != nil {
 		t.Errorf("snapshot ReadFile(embedded overlays/base.yaml) error = %v, want the embedded file", err)
 	}
+}
+
+// forceCaseInsensitive makes NewCatalogSnapshot treat the external directory
+// as case-insensitive, as macOS defaults to, on any test filesystem.
+func forceCaseInsensitive(t *testing.T) {
+	t.Helper()
+	saved := caseInsensitiveDirectory
+	t.Cleanup(func() { caseInsensitiveDirectory = saved })
+	caseInsensitiveDirectory = func(string, map[string][]byte) bool { return true }
+}
+
+func TestCatalogSnapshotResolvesCaseOnCaseInsensitiveDirectory(t *testing.T) {
+	for _, externalOnly := range []bool{false, true} {
+		t.Run(fmt.Sprintf("externalOnly=%t", externalOnly), func(t *testing.T) {
+			forceCaseInsensitive(t)
+			dir := providertest.WriteDir(t, map[string][]byte{
+				registryFileName:                []byte(identityTestRegistry),
+				"components/custom/Values.yaml": []byte("marker: captured\n"),
+			})
+			layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
+				LayeredProviderConfig{ExternalDir: dir, ExternalOnly: externalOnly})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The directory spells the registry Registry.yaml, which a
+			// case-insensitive filesystem resolves for registry.yaml.
+			if renameErr := os.Rename(filepath.Join(dir, registryFileName), filepath.Join(dir, "Registry.yaml")); renameErr != nil {
+				t.Fatal(renameErr)
+			}
+			snapshot, err := NewCatalogSnapshot(t.Context(), layered)
+			if err != nil {
+				t.Fatalf("NewCatalogSnapshot() error = %v, want the Registry.yaml spelling accepted", err)
+			}
+			if _, readErr := snapshot.ReadFile(t.Context(), registryFileName); readErr != nil {
+				t.Errorf("ReadFile(registry.yaml) error = %v", readErr)
+			}
+			if !slices.Contains(snapshot.ExternalFiles(), "Registry.yaml") {
+				t.Errorf("ExternalFiles() = %v, want the captured spelling Registry.yaml", snapshot.ExternalFiles())
+			}
+			data, err := snapshot.ReadFile(t.Context(), "components/custom/values.yaml")
+			if externalOnly {
+				if err != nil || string(data) != "marker: captured\n" {
+					t.Errorf("ReadFile(values.yaml) = %q, %v; want Values.yaml, as an external-only catalog read it from disk", data, err)
+				}
+			} else if err == nil {
+				t.Errorf("ReadFile(values.yaml) = %q; a layered catalog matched external files by exact name", data)
+			}
+		})
+	}
+}
+
+func TestCaseInsensitiveDirectoryProbe(t *testing.T) {
+	dir := providertest.WriteDir(t, map[string][]byte{registryFileName: []byte(identityTestRegistry)})
+	_, statErr := os.Stat(filepath.Join(dir, "REGISTRY.YAML"))
+	want := statErr == nil
+	if got := caseInsensitiveDirectory(dir, map[string][]byte{registryFileName: nil}); got != want {
+		t.Errorf("caseInsensitiveDirectory() = %t, want %t for this filesystem", got, want)
+	}
+}
+
+func TestNewCatalogSnapshotChecksDeadlineAfterReads(t *testing.T) {
+	t.Run("caller canceled", func(t *testing.T) {
+		parent, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
+		saved := afterCatalogCapture
+		t.Cleanup(func() { afterCatalogCapture = saved })
+		afterCatalogCapture = cancel
+		dir := providertest.WriteDir(t, map[string][]byte{registryFileName: []byte(identityTestRegistry)})
+		layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."), LayeredProviderConfig{ExternalDir: dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = NewCatalogSnapshot(parent, layered)
+		errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeCanceled)
+		if IsCatalogNotCaptured(err) {
+			t.Error("a caller cancellation was reported as a content refusal")
+		}
+	})
+	t.Run("capture budget expires", func(t *testing.T) {
+		savedHook, savedBudget := afterCatalogCapture, catalogCaptureTimeout
+		t.Cleanup(func() { afterCatalogCapture, catalogCaptureTimeout = savedHook, savedBudget })
+		dir := providertest.WriteDir(t, map[string][]byte{registryFileName: []byte(identityTestRegistry)})
+		layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."), LayeredProviderConfig{ExternalDir: dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		mustIdentity(t, NewEmbeddedDataProvider(GetEmbeddedFS(), ".")) // warm caches so the reads fit the budget
+		catalogCaptureTimeout = 2 * time.Second
+		afterCatalogCapture = func() { time.Sleep(catalogCaptureTimeout + 100*time.Millisecond) }
+		_, err = NewCatalogSnapshot(t.Context(), layered)
+		if !IsCatalogNotCaptured(err) {
+			t.Errorf("NewCatalogSnapshot() error = %v, want a capture refusal for an expired budget", err)
+		}
+	})
 }
