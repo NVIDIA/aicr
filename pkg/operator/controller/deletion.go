@@ -175,12 +175,22 @@ func (r *RolloutReconciler) removeRuntime(ctx context.Context, rt *v1alpha1.Clus
 	switch {
 	case current != nil:
 		v.rollout, v.reconciling, v.reconcilingReason = current.Name, true, ReasonRollingOut
-		supersede := ""
+		supersede, hold := "", ""
 		if !isRemoval(current) {
 			supersede = "superseded by the deletion of runtime " + rt.Name
 		}
-		if err = r.advance(ctx, rt, current, v, supersede, "", ""); err != nil {
+		// Only validation runs the AICR image on this path, so an
+		// unsupported aicr.version holds a rollout that validates: its step
+		// in flight finishes, and validation is superseded rather than run.
+		unsupported := checkAICRVersion(r.Config)
+		if unsupported != nil && validationRequired(rt, current) {
+			hold = reasonOf(unsupported)
+		}
+		if err = r.advance(ctx, rt, current, v, supersede, "", hold); err != nil {
 			return nil, err
+		}
+		if hold != "" && !current.Status.Phase.IsTerminal() {
+			v.stalled, v.stalledReason, v.stalledMsg = true, hold, errorMessage(unsupported)
 		}
 		if isRemoval(current) && current.Status.Phase == v1alpha1.PhaseSucceeded {
 			return released(), r.releaseFinalizer(ctx, rt)

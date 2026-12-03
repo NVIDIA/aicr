@@ -15,9 +15,11 @@
 package chart
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -34,6 +36,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 
 	"aicr.run/pkg/operator/aicrjob"
 	"aicr.run/pkg/operator/defaults"
@@ -50,18 +53,7 @@ func TestAICRVersionRange(t *testing.T) {
 		t.Fatal(err)
 	}
 	chartRange := regexp.MustCompile(`define "aicr-operator.aicrRange" -}}([^{]+){{`).FindSubmatch(raw)
-	settings := struct {
-		Operator struct {
-			Range   string `yaml:"aicr_version_range"`
-			Version string `yaml:"aicr_version"`
-		} `yaml:"operator"`
-	}{}
-	if raw, err = os.ReadFile(filepath.Join("..", "..", "..", ".settings.yaml")); err == nil {
-		err = yaml.Unmarshal(raw, &settings)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
+	settings := readSettings(t)
 	if chartRange == nil || string(chartRange[1]) != settings.Operator.Range {
 		t.Errorf("chart range %q, .settings.yaml operator.aicr_version_range %q", chartRange, settings.Operator.Range)
 	}
@@ -260,6 +252,148 @@ func TestNoNamespaceGrant(t *testing.T) {
 			t.Errorf("%s: ClusterRoles with namespace rules %v", version, namespaceRules)
 		}
 	}
+}
+
+// settings is the part of .settings.yaml that pins the operator's AICR.
+type settings struct {
+	Operator struct {
+		Range   string `yaml:"aicr_version_range"`
+		Version string `yaml:"aicr_version"`
+		E2E     []struct {
+			Version string `yaml:"version"`
+		} `yaml:"aicr_e2e"`
+	} `yaml:"operator"`
+}
+
+func readSettings(t *testing.T) settings {
+	t.Helper()
+	var s settings
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", ".settings.yaml"))
+	if err == nil {
+		err = yaml.Unmarshal(raw, &s)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// aicrFixtures holds AICR's golden fixtures, one directory per adopted
+// release.
+const aicrFixtures = "../../../pkg/operator/aicrjob/testdata"
+
+// The snapshot agent's Role and ClusterRole grant exactly the union of the
+// rules aicr snapshot --add-roles-to-service-account renders for each
+// captured AICR release, and every release .settings.yaml pins is captured.
+// A missing rule fails no snapshot: AICR records the evidence it could not
+// read as unknown, and a recipe that needs it is refused at bundle time
+// (NVIDIA/aicr#4154).
+func TestSnapshotAgentRules(t *testing.T) {
+	ctx := ctxFor(t)
+	objs, out, err := render(ctx)
+	if err != nil {
+		t.Fatal(out)
+	}
+	captured, err := filepath.Glob(filepath.Join(aicrFixtures, "v*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned := readSettings(t).Operator
+	releases := map[string]bool{filepath.Join(aicrFixtures, pinned.Version): true}
+	for _, e := range pinned.E2E {
+		releases[filepath.Join(aicrFixtures, e.Version)] = true
+	}
+	for _, dir := range captured {
+		releases[dir] = true
+	}
+	const agent = "aicr-snapshot-agent"
+	role := find(t, objs, "Role", agent)
+	for _, c := range []struct{ kind, name, file string }{
+		{"Role", agent, "01-role.yaml"},
+		{"ClusterRole", "aicr-agent-" + role.GetNamespace() + "." + agent, "03-clusterrole.yaml"},
+	} {
+		want := map[string]bool{}
+		for _, dir := range slices.Sorted(maps.Keys(releases)) {
+			for _, g := range grants(capturedRules(t, filepath.Join(dir, "snapshot-rbac", c.file))) {
+				want[g] = true
+			}
+		}
+		var rendered rbacv1.ClusterRole
+		decode(t, find(t, objs, c.kind, c.name), &rendered)
+		got := map[string]bool{}
+		for _, g := range grants(rendered.Rules) {
+			got[g] = true
+		}
+		for _, g := range slices.Sorted(maps.Keys(want)) {
+			if !got[g] {
+				t.Errorf("%s %s lacks %s, which AICR's snapshot agent needs", c.kind, c.name, g)
+			}
+		}
+		for _, g := range slices.Sorted(maps.Keys(got)) {
+			if !want[g] {
+				t.Errorf("%s %s grants %s, which no captured AICR release needs", c.kind, c.name, g)
+			}
+		}
+	}
+}
+
+// capturedRules reads the rules of the one Role or ClusterRole in an AICR
+// rendered RBAC file.
+func capturedRules(t *testing.T, path string) []rbacv1.PolicyRule {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatalf("%v; with the release's image, run aicr snapshot --add-roles-to-service-account aicr-snapshot-agent "+
+			"--namespace aicr-discovery and keep its 01-role.yaml and 03-clusterrole.yaml in snapshot-rbac/", err)
+	}
+	defer f.Close()
+	var rules []rbacv1.PolicyRule
+	dec := utilyaml.NewYAMLOrJSONDecoder(f, 4096)
+	for {
+		var r rbacv1.ClusterRole
+		if err = dec.Decode(&r); errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		if r.Kind == "Role" || r.Kind == "ClusterRole" {
+			rules = append(rules, r.Rules...)
+		}
+	}
+	if len(rules) == 0 {
+		t.Fatalf("%s holds no Role or ClusterRole rules", path)
+	}
+	return rules
+}
+
+// grants expands rules into one entry per group, resource, resource name
+// and verb, and one per non-resource URL and verb.
+func grants(rules []rbacv1.PolicyRule) []string {
+	var out []string
+	for _, r := range rules {
+		names := r.ResourceNames
+		if len(names) == 0 {
+			names = []string{""}
+		}
+		for _, v := range r.Verbs {
+			for _, g := range r.APIGroups {
+				for _, res := range r.Resources {
+					for _, name := range names {
+						entry := g + "/" + res
+						if name != "" {
+							entry += "[" + name + "]"
+						}
+						out = append(out, entry+" "+v)
+					}
+				}
+			}
+			for _, u := range r.NonResourceURLs {
+				out = append(out, "url "+u+" "+v)
+			}
+		}
+	}
+	return out
 }
 
 // A binding keeps its roleRef across the supported AICR versions: the API
