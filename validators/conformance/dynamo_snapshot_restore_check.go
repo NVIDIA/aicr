@@ -354,9 +354,13 @@ func restoreCompatibleNodes(ctx *validators.Context, names []string) ([]string, 
 			"none of the device-plugin GPU nodes (%s) matches --node-selector %s", strings.Join(listed, ", "), selector))
 	}
 	if len(candidates) == 0 {
+		scope := "every device-plugin GPU node"
+		if !selector.Empty() {
+			scope += " that matches --node-selector " + selector.String()
+		}
 		return nil, "", errors.New(errors.ErrCodeInternal, fmt.Sprintf(
-			"every device-plugin GPU node that matches --node-selector %s carries a NoSchedule or NoExecute taint --toleration does not cover, so the worker could not be scheduled: %s",
-			selector, strings.Join(untolerated, ", ")))
+			"%s carries a NoSchedule or NoExecute taint --toleration does not cover, so the worker could not be scheduled: %s",
+			scope, strings.Join(untolerated, ", ")))
 	}
 
 	free, err := unallocatedGPUs(ctx, candidates)

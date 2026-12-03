@@ -2727,6 +2727,8 @@ func TestRestoreCompatibleNodes(t *testing.T) {
 		gfdLegacyDriverMajorLabel: "580", gfdLegacyDriverMinorLabel: "95", gfdLegacyDriverRevLabel: "05"}
 	pooled := gpuNodeWith("c", h100, drv, krn)
 	pooled.Labels["pool"] = "validation"
+	taintedPooled := withTaints(gpuNodeWith("c", h100, drv, krn), corev1.Taint{Key: "dedicated", Value: "gpu", Effect: corev1.TaintEffectNoSchedule})
+	taintedPooled.Labels["pool"] = "validation"
 	a10Group := "(GPU " + a10 + ", driver " + drv + ", kernel " + krn + ", amd64): a, b; 0 unallocated nvidia.com/gpu"
 	dedicated := corev1.Taint{Key: "dedicated", Value: "gpu", Effect: corev1.TaintEffectNoSchedule}
 	// a and b form the larger group; c is a group of one.
@@ -2762,9 +2764,13 @@ func TestRestoreCompatibleNodes(t *testing.T) {
 		{name: "a PreferNoSchedule taint does not leave a node out",
 			nodes:       taintedPair(corev1.Taint{Key: "dedicated", Value: "gpu", Effect: corev1.TaintEffectPreferNoSchedule}),
 			tolerations: otherKey, names: []string{"a", "b", "c"}, want: []string{"a", "b"}, leftOut: "): c;"},
-		{name: "every selected node is tainted", nodes: taintedPair(dedicated)[:2], tolerations: otherKey,
+		{name: "every node is tainted", nodes: taintedPair(dedicated)[:2], tolerations: otherKey,
 			names: []string{"a", "b"}, wantCode: errors.ErrCodeInternal,
-			wantErr: []string{"every device-plugin GPU node that matches --node-selector", "a (dedicated=gpu:NoSchedule), b (dedicated=gpu:NoSchedule)"}},
+			wantErr: []string{"every device-plugin GPU node carries a NoSchedule or NoExecute taint", "a (dedicated=gpu:NoSchedule), b (dedicated=gpu:NoSchedule)"}},
+		{name: "every selected node is tainted",
+			nodes:    []*corev1.Node{withTaints(gpuNodeWith("a", a10, drv, krn), dedicated), taintedPooled},
+			selector: map[string]string{"pool": "validation"}, tolerations: otherKey, names: []string{"a", "c"}, wantCode: errors.ErrCodeInternal,
+			wantErr: []string{"every device-plugin GPU node that matches --node-selector pool=validation carries a NoSchedule or NoExecute taint", ": c (dedicated=gpu:NoSchedule)"}},
 		{name: "alike nodes", nodes: []*corev1.Node{gpuNodeWith("a", a10, drv, krn), gpuNodeWith("b", a10, drv, krn)},
 			names: []string{"a", "b"}, want: []string{"a", "b"}},
 		{name: "another GPU model is left out",
