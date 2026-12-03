@@ -1033,7 +1033,7 @@ func (r *RecipeResult) checkAdvertiserCoherence(hydrated map[string]map[string]a
 // the path is absent; a present non-bool or a blocking ancestor fails
 // closed.
 func profileBoolAtPath(values map[string]any, component, path string) (value, known bool, err error) {
-	raw, state := profileValueAtPath(values, path)
+	raw, state := ValueAtPath(values, path)
 	switch state {
 	case PathPresent:
 		b, ok := raw.(bool)
@@ -1082,7 +1082,7 @@ func validateProfileInlineOwnership(overrides map[string]any, component string, 
 		if path == profileComponentEnabledPath {
 			continue
 		}
-		switch _, state := profileValueAtPath(overrides, path); state {
+		switch _, state := ValueAtPath(overrides, path); state {
 		case PathPresent:
 		case PathBlocked:
 			// Same defect the hydrated check reports, caught one step earlier;
@@ -1109,7 +1109,7 @@ func validateProfileOwnedValues(values map[string]any, component string, paths [
 		if path == profileComponentEnabledPath {
 			continue
 		}
-		value, state := profileValueAtPath(values, path)
+		value, state := ValueAtPath(values, path)
 		if state != PathPresent {
 			continue
 		}
@@ -1120,7 +1120,8 @@ func validateProfileOwnedValues(values map[string]any, component string, paths [
 	return nil
 }
 
-// PathState is the three-valued observation used by the profile lock.
+// PathState is the three-valued observation of a dotted values path, used by
+// the profile lock.
 type PathState string
 
 const (
@@ -1141,7 +1142,7 @@ type PathObservation struct {
 // ObserveValuePath observes a dotted path without conflating absence with an
 // ancestor scalar/list/null that blocks traversal.
 func ObserveValuePath(values map[string]any, path string) (PathObservation, error) {
-	value, state := profileValueAtPath(values, path)
+	value, state := ValueAtPath(values, path)
 	if state != PathPresent {
 		return PathObservation{State: state}, nil
 	}
@@ -1153,7 +1154,9 @@ func ObserveValuePath(values map[string]any, path string) (PathObservation, erro
 	return PathObservation{State: PathPresent, Bytes: data}, nil
 }
 
-func profileValueAtPath(values map[string]any, path string) (any, PathState) {
+// ValueAtPath returns the value at the dotted path in values and its
+// PathState. The value is nil unless the state is PathPresent.
+func ValueAtPath(values map[string]any, path string) (any, PathState) {
 	parts := strings.Split(path, ".")
 	current := values
 	for i, part := range parts {
