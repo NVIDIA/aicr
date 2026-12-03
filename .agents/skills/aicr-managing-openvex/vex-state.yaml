@@ -59,30 +59,7 @@
 # A post-merge check belongs here rather than only in a PR description, because
 # the skill reads this file and does not read PR descriptions. A check recorded
 # only in a PR is a check nobody runs.
-deferred_verifications:
-  - id: nvsentinel-v1.34.0-clears-nccl-preflight-findings
-    added: 2026-12-03
-    check: >-
-      The first Weekly Image Vulnerability Scan run (scheduled or
-      workflow_dispatch) on a main commit carrying nvsentinel v1.34.0 reports
-      preflight-nccl-allreduce and preflight-nccl-loopback at 0 critical and at
-      most 1 high (fsspec), down from 14 critical / 72 high each at v1.32.0 in
-      run 47047976553. Read both scan-N artifacts of that run, not the Slack
-      summary alone.
-    evidence_caveat: >-
-      Only preflight-nccl-allreduce:v1.34.0 was scanned before the bump (local
-      grype 0.122.1, --only-fixed, .grype.yaml: 0 critical / 1 high).
-      preflight-nccl-loopback was not scanned; it is expected to match because
-      both reported identical findings at v1.32.0, which is an inference.
-      gpu-reset, log-collector and file-server-cleanup were scanned and are
-      essentially unchanged by the bump, so they still need an upstream fix.
-    resolves_when: >-
-      that run shows both NCCL preflight images at 0 critical and at most
-      1 high; a failure is the finding to triage next
-    how: >-
-      gh run list -R NVIDIA/aicr --workflow vuln-scan-images.yaml, then
-      gh run download <id> -R NVIDIA/aicr --pattern 'scan-*' and read the
-      preflight-nccl-* entries
+deferred_verifications: []
 
 known_negatives: []
 
