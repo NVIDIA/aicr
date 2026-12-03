@@ -371,7 +371,8 @@ func snapshotOperatorClaim(deploy *appsv1.Deployment) string {
 // GPU node that is the only node the operator's node selector and required node
 // affinity match, and whose NoSchedule and NoExecute taints the operator
 // tolerates. A cordoned, not Ready or otherwise node.kubernetes.io-tainted GPU
-// node fails with its state rather than a toleration to add. Taints on other
+// node whose taint the operator does not tolerate fails with its state rather
+// than a toleration to add. Taints on other
 // nodes are not considered, so a node the operator could match but not
 // tolerate still fails the exception. It returns "" when the exception holds,
 // otherwise the reason it does not or why it was not evaluated; code is set
