@@ -18,6 +18,7 @@ import (
 	"context"
 	stderrors "errors"
 	"testing"
+	"testing/synctest"
 
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/measurement"
@@ -270,6 +271,34 @@ func TestCollectTopologyManagerCanceledDuringRead(t *testing.T) {
 		require.Error(t, err)
 		assert.True(t, errors.IsTransient(err), "got %v", err)
 		assert.Nil(t, got)
+	})
+}
+
+// TestCollectStopsWhenTopologyReadIsCanceled checks that a collector deadline
+// expiring during the NodeResourceTopology read fails the collection, rather
+// than returning a measurement without the Topology Manager keys. The read
+// cancels only once every other sub-collector has returned, so the error can
+// come only from the Topology Manager goroutine.
+func TestCollectStopsWhenTopologyReadIsCanceled(t *testing.T) {
+	t.Setenv("NODE_NAME", testNodeName)
+	synctest.Test(t, func(t *testing.T) {
+		collector := createTestCollector()
+		discovery := collector.ClientSet.Discovery().(*fakediscovery.FakeDiscovery)
+		discovery.Resources = append(discovery.Resources, servedNodeResourceTopologies())
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		client := topologyDynamicClient(nodeResourceTopology(testNodeName, "topologyManagerPolicy", "restricted"))
+		client.PrependReactor("get", nodeResourceTopologyGVR.Resource, func(ktesting.Action) (bool, runtime.Object, error) {
+			synctest.Wait()
+			cancel()
+			return true, nil, context.Canceled
+		})
+		collector.DynamicClient = client
+
+		m, err := collector.collectWithinDeadline(ctx, t.Context())
+		require.Error(t, err)
+		assert.True(t, errors.IsTransient(err), "got %v", err)
+		assert.Nil(t, m)
 	})
 }
 
