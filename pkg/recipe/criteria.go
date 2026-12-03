@@ -75,7 +75,7 @@ var serviceDisplayNames = map[CriteriaServiceType]string{
 	CriteriaServiceEKS:     "Amazon Elastic Kubernetes Service",
 	CriteriaServiceGKE:     "Google Kubernetes Engine",
 	CriteriaServiceAKS:     "Azure Kubernetes Service",
-	CriteriaServiceOKE:     "Oracle Kubernetes Engine",
+	CriteriaServiceOKE:     "Oracle Cloud Infrastructure Kubernetes Engine",
 	CriteriaServiceKind:    string(CriteriaServiceKind),
 	CriteriaServiceLKE:     "Linode Kubernetes Engine",
 	CriteriaServiceBCM:     "NVIDIA Base Command Manager",

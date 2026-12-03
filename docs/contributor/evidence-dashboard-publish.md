@@ -58,8 +58,8 @@ The renderer regressions run during `make test` through
 `tools/corroborate-renderer_test.sh`. They require Node.js but no additional
 packages. Without Node.js, the wrapper skips locally and fails in CI.
 They can also run with
-`node --test pkg/corroborate/testdata/renderer-services.test.cjs`; browser layout
-checks remain separate.
+`node --test pkg/corroborate/testdata/renderer-services.test.cjs`; renderer layout is
+checked manually in a browser.
 
 ## Identity and fork safety
 

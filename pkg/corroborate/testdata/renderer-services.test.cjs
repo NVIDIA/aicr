@@ -18,60 +18,78 @@ const path = require('node:path');
 const vm = require('node:vm');
 const test = require('node:test');
 const html = fs.readFileSync(path.join(__dirname, '../renderer/index.html'), 'utf8');
-new vm.Script(html.match(/^<script>\n([^]*?)<\/script>/m)[1]);
+const script = new vm.Script(html.match(/^<script>\n([^]*?)<\/script>/m)[1]);
 
-// Exercise the shipped functions without booting fetch or requiring a browser.
-// This small DOM stand-in records output; browser layout is checked separately.
+// Run the shipped script and its boot sequence against a local JSON fixture.
+// The DOM stand-in records output; layout is checked manually in a browser.
 class Element {
   children = [];
   attributes = {};
   dataset = {};
-  classList = { add() {}, toggle() {} };
-  innerHTML = '';
+  classes = new Set();
+  classList = {
+    add: (...names) => names.forEach(name => this.classes.add(name)),
+    remove: (...names) => names.forEach(name => this.classes.delete(name)),
+    contains: name => this.classes.has(name),
+    toggle: (name, force = !this.classes.has(name)) => {
+      if (force) this.classes.add(name); else this.classes.delete(name);
+      return force;
+    },
+  };
+  _html = '';
   textContent = '';
+  value = '';
+  set innerHTML(value) { this._html = value; this.children = []; this.part = undefined; }
+  get innerHTML() { return this._html; }
   appendChild(child) { this.children.push(child); return child; }
   append(...children) { this.children.push(...children); }
   setAttribute(name, value) { this.attributes[name] = value; }
   addEventListener() {}
+  removeEventListener() {}
+  contains() { return false; }
+  focus() {}
   querySelector() { return this.part ??= new Element(); }
   querySelectorAll(selector) {
     if (selector === 'tr.recipe-row') return this.children.filter(child => child.className === 'recipe-row');
     return [];
   }
 }
-function renderer(index) {
+async function renderer(index) {
   const elements = {};
+  const requests = [];
   const context = vm.createContext({
     document: {
+      body: new Element(),
       createElement: () => new Element(),
       getElementById: id => elements[id] ??= new Element(),
+      querySelector: () => new Element(),
+      querySelectorAll: () => [],
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    window: {
+      matchMedia: () => ({ matches: false, addEventListener() {} }),
+      addEventListener() {},
+      scrollTo() {},
+    },
+    location: { hash: '' },
+    fetch: async url => {
+      requests.push(url);
+      assert.equal(url, 'data/index.json');
+      return { ok: true, json: async () => index };
     },
     requestAnimationFrame: fn => fn(),
-    currentRecipeIdx: null, criteria: {}, CRIT_AXES: ['service'], SERVICE_ORDER: [],
-    PHASES: [], STATE_META: { UNTESTED: { label: 'untested' } }, STATE_COLOR: {},
-    collapsedGroups: new Set(), collapsedDashes: new Set(),
-    collapsedCatalogDashes: new Set(), landingMode: 'cards',
-    anyCriteria: () => Object.values(context.criteria).some(Boolean), recipeMatchesK8s: () => true,
-    versionView: recipe => recipe, rollupRecipe: () => ({ state: 'UNTESTED' }),
-    syncTreeToggle() {},
   });
-  const names = [
-    'esc', 'coordParts', 'routeSegs', 'coordPath', 'hashSegs', 'buildModelFromIndex',
-    'serviceDisplayName', 'serviceLabel', 'criteriaLabel',
-    'renderLanding', 'renderLandingCards', 'renderLandingEmpty', 'renderTree', 'bindTreeDestination',
-    'renderCatalog', 'announceResults', 'recipeMatchesCriteria', 'groupMatchesCriteria',
-    'renderLandingRecipeGrid', 'overviewRecipeNameHTML', 'overviewStateCell', 'overviewChip',
-  ];
-  for (const name of names) {
-    const match = html.match(new RegExp(`^function ${name}\\([^\\n]*}$|^function ${name}\\([^]*?^}`, 'm'));
-    if (match) vm.runInContext(match[0], context);
-  }
-  context.buildModelFromIndex(index);
-  return { context, elements };
+  await script.runInContext(context);
+  assert.deepEqual(requests, ['data/index.json']);
+  assert.ok(!elements['landing-host'].innerHTML.includes('error-banner'));
+  // Lexically declared state lives in the VM, not on the global object.
+  const view = vm.runInContext('({esc, criteria, TREE, DATA, COORD_TO_IDX, currentGroup, hashSegs, renderLandingCards, renderLandingRecipeGrid, renderTree, renderCatalog, renderLanding})', context);
+  return { context: view, elements };
 }
 function fixture(service, displayName, populated = false) {
   const coord = { service, accelerator: 'h100', os: 'ubuntu', intent: 'training', platform: '' };
-  return { sources: {}, criteria: { service: [service] }, groups: [{
+  return { sources: {}, criteria: { service: [service], accelerator: [], os: [], intent: [], platform: [] }, groups: [{
     service, ...(displayName === undefined ? {} : { displayName }),
     dashboards: populated ? [{ accelerator: 'h100', os: 'ubuntu', tabs: [{
       recipe: `h100-${service}-ubuntu-training`, coord, versions: [],
@@ -95,8 +113,8 @@ for (const [name, id, displayName] of [
   ['hostile ID', '<img src=x onerror="alert(1)">&\'custom', undefined],
   ['hostile name', 'custom', '<script>alert("x")</script>&\''],
 ]) {
-  test(name, () => {
-    const { context: c, elements } = renderer(fixture(id, displayName));
+  test(name, async () => {
+    const { context: c, elements } = await renderer(fixture(id, displayName));
     const label = displayName || id;
     const full = label === id ? id : `${label} (${id})`;
     const host = new Element();
@@ -119,8 +137,13 @@ for (const [name, id, displayName] of [
     assert.ok(elements['catalog-crumb'].innerHTML.includes(c.esc(full)));
     assert.ok(markup(elements['catalog-host']).includes(c.esc(full)));
     assert.ok(!markup(elements['catalog-host']).includes('<script>'));
+    c.criteria.service = 'non-matching-service';
+    c.renderCatalog();
+    const filtered = markup(elements['catalog-host']);
+    assert.ok(filtered.includes('No <span class="mono">' + c.esc(full) + '</span> recipes match the current criteria selection.'), filtered);
+    assert.ok(!filtered.includes('<script>') && !filtered.includes('<img'), filtered);
     assert.equal(c.hashSegs(id), '#/' + encodeURIComponent(id));
-    const populated = renderer(fixture(id, displayName, true));
+    const populated = await renderer(fixture(id, displayName, true));
     const rows = new Element();
     populated.context.renderLandingRecipeGrid(rows);
     const rowHTML = markup(rows);
@@ -131,9 +154,9 @@ for (const [name, id, displayName] of [
   });
 }
 
-test('populated service rows retain labels, IDs and recipe routes', () => {
+test('populated service rows retain labels, IDs and recipe routes', async () => {
   const id = 'mk8s', name = 'Nebius Managed Service for Kubernetes';
-  const { context: c, elements } = renderer(fixture(id, name, true));
+  const { context: c, elements } = await renderer(fixture(id, name, true));
   const host = new Element();
   c.renderLandingRecipeGrid(host);
   const row = markup(host);
@@ -147,8 +170,8 @@ test('populated service rows retain labels, IDs and recipe routes', () => {
   assert.equal(destination.attributes['aria-label'], `open ${name} (${id}) dashboard`);
 });
 
-test('empty index renders without service assumptions', () => {
-  const { context: c } = renderer({ sources: {}, criteria: {}, groups: [] });
+test('empty index renders without service assumptions', async () => {
+  const { context: c } = await renderer({ sources: {}, criteria: {}, groups: [] });
   const host = new Element();
   c.renderLandingCards(host);
   c.renderTree();
@@ -156,10 +179,10 @@ test('empty index renders without service assumptions', () => {
   assert.equal(c.currentGroup, null);
 });
 
-test('landing filter and catalog messages use the full service label at each site', () => {
+test('landing filter and catalog messages use the full service label at each site', async () => {
   const id = 'eks', name = 'Amazon Elastic Kubernetes Service';
   const full = name + ' (' + id + ')';
-  const { context: c, elements } = renderer(fixture(id, name, true));
+  const { context: c, elements } = await renderer(fixture(id, name, true));
   c.criteria.service = id;
   c.renderLanding();
   assert.equal(elements['landing-crit-note'].textContent,
@@ -172,4 +195,10 @@ test('landing filter and catalog messages use the full service label at each sit
   assert.ok(empty.includes('<h3>No matching recipes for <span style="color:var(--green)">' + full + '</span></h3>'), empty);
   assert.ok(empty.includes('<p>No <span class="mono">' + full + '</span> recipes match the current criteria selection.'), empty);
   assert.ok(empty.includes('a signer attests an\n         <span class="mono">' + full + '</span> recipe'), empty);
+});
+
+test('catalog headings preserve service-name capitalization', () => {
+  const rule = html.match(/#cat-group-name\s*\{([^}]+)\}/);
+  assert.ok(rule, 'catalog heading rule is present');
+  assert.match(rule[1], /(?:^|;)\s*text-transform\s*:\s*none\s*(?:;|$)/);
 });

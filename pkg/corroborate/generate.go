@@ -913,7 +913,7 @@ func computeHealth(cols []SeriesBuild, names []string) SeriesHealth {
 	return h
 }
 
-// assembleGroups folds the built tabs into the sorted CSP-first catalog tree.
+// assembleGroups folds the built tabs into the sorted service-first catalog tree.
 func assembleGroups(builts []recipeTab) []Group {
 	svcOrder := orderIndex(recipe.GetCriteriaServiceTypes())
 	accOrder := orderIndex(recipe.GetCriteriaAcceleratorTypes())

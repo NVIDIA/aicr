@@ -32,7 +32,7 @@ const (
 )
 
 // Index is the boot payload (index.json): the facet value sets, the source
-// catalog, and the CSP-first navigation tree (groups -> dashboards -> tabs)
+// catalog, and the service-first navigation tree (groups -> dashboards -> tabs)
 // with baked-in consensus. The static renderer fetches this on load and needs
 // no further request to draw the catalog and per-recipe grids.
 type Index struct {
@@ -51,7 +51,7 @@ type Index struct {
 	// Sources maps each signer-id-hash to its display source record.
 	Sources map[string]Source `json:"sources"`
 
-	// Groups is the CSP-first catalog tree, ordered by service.
+	// Groups is the service-first catalog tree, ordered by service.
 	Groups []Group `json:"groups"`
 }
 

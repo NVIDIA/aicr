@@ -10,7 +10,7 @@ You may obtain a copy of the License at
 
 # AICR TestGrid
 
-The AICR TestGrid is the planned **live validation-posture** board: it will show the actual pass/fail of AICR recipes from real validation runs against real clusters, organized so you can navigate straight from a cloud service provider down to a single check. It will answer *"is this recipe passing right now, against which Kubernetes version, and who signed the result?"*
+The AICR TestGrid is the planned **live validation-posture** board: it will show the actual pass/fail of AICR recipes from real validation runs against real clusters, organized so you can navigate straight from a Kubernetes service or platform down to a single check. It will answer *"is this recipe passing right now, against which Kubernetes version, and who signed the result?"*
 
 The board has not shipped yet, and there is no public TestGrid URL. Until it ships, the [interim evidence dashboard](#interim-evidence-dashboard) at [`https://validation.aicr.run`](https://validation.aicr.run) publishes the same evidence and already addresses recipes with the coordinate scheme described below.
 

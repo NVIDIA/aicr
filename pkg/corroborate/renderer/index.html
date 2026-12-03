@@ -3741,7 +3741,7 @@ function buildModelFromIndex(index){
   });
   // Only groups present in index.json (i.e. with real evidence) are shown — no
   // empty "awaiting first attestation" placeholders. Order present groups by the
-  // CSP-priority SERVICE_ORDER, with any others appended.
+  // service-priority SERVICE_ORDER, with any others appended.
   TREE.sort((a,b) => {
     const ia = SERVICE_ORDER.indexOf(a.name), ib = SERVICE_ORDER.indexOf(b.name);
     return (ia<0?99:ia) - (ib<0?99:ib);

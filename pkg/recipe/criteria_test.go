@@ -1758,6 +1758,7 @@ func TestCriteriaServiceDisplayName(t *testing.T) {
 		want    string
 	}{
 		{CriteriaServiceMK8s, "Nebius Managed Service for Kubernetes"},
+		{CriteriaServiceOKE, "Oracle Cloud Infrastructure Kubernetes Engine"},
 		{CriteriaServiceCKS, "CoreWeave Kubernetes Service"},
 		{CriteriaServiceKind, "kind"},
 		{CriteriaServiceK0s, "k0s"},
