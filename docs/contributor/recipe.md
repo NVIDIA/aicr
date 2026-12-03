@@ -785,7 +785,14 @@ validation for the next process.
 **Eviction.** `EvictCachedStore(provider)` and
 `EvictCachedRegistry(provider)` drop a single provider's cache entry
 without disturbing other providers. Use after rewriting a `--data`
-overlay on disk.
+overlay on disk. An SDK `Client` serves `--data` from bytes captured at
+construction: an `ArtifactProvider` when an artifact inventory is active,
+otherwise a `CatalogSnapshot`. Either way it sees a rewrite only when a new
+Client is built. A directory the snapshot refuses for its contents
+(`recipe.IsCatalogNotCaptured`) is served by its `LayeredDataProvider`
+instead, without a catalog identity, until v2.0.0. A refusal for a
+case-insensitive filesystem (`recipe.IsCatalogCaseInsensitive`) falls back
+the same way but is not deprecated, and keeps falling back after v2.0.0.
 
 ## Observable RecipeResult Surfaces
 

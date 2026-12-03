@@ -266,6 +266,10 @@ curl -s -X POST "http://localhost:8080/v1/recipe" \
   "kind": "RecipeResult",
   "metadata": {
     "version": "vX.Y.Z",
+    "catalog": {
+      "mode": "embedded",
+      "digest": "sha256:..."
+    },
     "appliedOverlays": [
       "base",
       "monitoring-hpa",

@@ -78,12 +78,28 @@ func (p *ArtifactProvider) Source(name string) string {
 }
 
 func (p *ArtifactProvider) WalkDir(ctx context.Context, root string, fn fs.WalkDirFunc) error {
+	return walkCapturedFiles(ctx, p.files, root, fn)
+}
+
+// walkCapturedFiles walks an in-memory file set in lexical order, with the
+// fs.WalkDir handling of SkipDir and SkipAll.
+func walkCapturedFiles(ctx context.Context, files map[string][]byte, root string, fn fs.WalkDirFunc) error {
 	entries := map[string]snapshotEntry{".": {name: ".", dir: true}}
-	for name, data := range p.files {
+	for name, data := range files {
 		entries[name] = snapshotEntry{name: path.Base(name), size: int64(len(data))}
 		for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
 			entries[dir] = snapshotEntry{name: path.Base(dir), dir: true}
 		}
+	}
+	children := map[string][]string{}
+	for name := range entries {
+		if name != "." {
+			parent := path.Dir(name)
+			children[parent] = append(children[parent], name)
+		}
+	}
+	for _, names := range children {
+		slices.Sort(names)
 	}
 	root = path.Clean(root)
 	if _, ok := entries[root]; !ok {
@@ -92,7 +108,7 @@ func (p *ArtifactProvider) WalkDir(ctx context.Context, root string, fn fs.WalkD
 	var walk func(string) error
 	walk = func(name string) error {
 		if err := ctx.Err(); err != nil {
-			return errors.WrapCtxErr(err, errors.ErrCodeTimeout, "walk captured artifact catalog")
+			return errors.WrapCtxErr(err, errors.ErrCodeTimeout, "walk captured catalog")
 		}
 		entry := entries[name]
 		if err := fn(name, entry, nil); err != nil {
@@ -101,14 +117,7 @@ func (p *ArtifactProvider) WalkDir(ctx context.Context, root string, fn fs.WalkD
 		if !entry.dir {
 			return nil
 		}
-		var children []string
-		for child := range entries {
-			if child != name && path.Dir(child) == name {
-				children = append(children, child)
-			}
-		}
-		slices.Sort(children)
-		for _, child := range children {
+		for _, child := range children[name] {
 			if err := walk(child); err != nil {
 				if stderrors.Is(err, fs.SkipDir) {
 					if entries[child].dir {
@@ -172,7 +181,9 @@ func cloneArtifactFiles(files map[string][]byte) map[string][]byte {
 	return result
 }
 
-func captureArtifactFiles(ctx context.Context, provider DataProvider) (map[string][]byte, error) {
+// captureArtifactFiles reads every regular file of provider into memory.
+// When modes is non-nil it also records each file's mode.
+func captureArtifactFiles(ctx context.Context, provider DataProvider, modes map[string]fs.FileMode) (map[string][]byte, error) {
 	files := map[string][]byte{}
 	total := 0
 	err := provider.WalkDir(ctx, ".", func(name string, entry fs.DirEntry, walkErr error) error {
@@ -197,6 +208,13 @@ func captureArtifactFiles(ctx context.Context, provider DataProvider) (map[strin
 			return artifact.Invalid("artifact-invalid", "catalog capture exceeds byte limit")
 		}
 		files[name] = bytes.Clone(data)
+		if modes != nil {
+			info, infoErr := entry.Info()
+			if infoErr != nil {
+				return errors.Wrap(errors.ErrCodeInvalidRequest, "inspect catalog file", infoErr)
+			}
+			modes[name] = info.Mode()
+		}
 		return nil
 	})
 	if err != nil {
@@ -208,28 +226,41 @@ func captureArtifactFiles(ctx context.Context, provider DataProvider) (map[strin
 func captureArtifactLayers(ctx context.Context, provider DataProvider) (map[string][]byte, map[string][]byte, error) {
 	switch p := provider.(type) {
 	case *EmbeddedDataProvider:
-		embedded, err := captureArtifactFiles(ctx, p)
+		embedded, err := captureArtifactFiles(ctx, p, nil)
 		return embedded, map[string][]byte{}, err
 	case *LayeredDataProvider:
-		embedded := map[string][]byte{}
-		if !p.externalOnly {
-			var err error
-			embedded, err = captureArtifactFiles(ctx, p.embedded)
-			if err != nil {
-				return nil, nil, err
-			}
-		}
-		if info, err := os.Stat(p.externalDir); err != nil || !info.IsDir() {
-			return nil, nil, errors.Wrap(errors.ErrCodeInvalidRequest, "external catalog directory unavailable during capture", err)
-		}
-		// Capture a raw external-only view, never the live merged provider. Layering
-		// subsequently operates exclusively on these retained bytes.
-		externalView := &LayeredDataProvider{externalOnly: true, externalDir: p.externalDir, maxFileSize: p.maxFileSize}
-		external, err := captureArtifactFiles(ctx, externalView)
-		return embedded, external, err
+		return captureLayers(ctx, p, nil)
 	default:
 		return nil, nil, artifact.Invalid("artifact-source-unsupported", "artifact composition requires an embedded or filesystem source")
 	}
+}
+
+// captureLayers captures a layered provider's embedded layer, unless it is
+// external-only, and its external directory as raw unmerged bytes. modes, when
+// non-nil, receives the external files' modes.
+func captureLayers(ctx context.Context, p *LayeredDataProvider, modes map[string]fs.FileMode) (map[string][]byte, map[string][]byte, error) {
+	embedded := map[string][]byte{}
+	if !p.externalOnly {
+		var err error
+		embedded, err = captureArtifactFiles(ctx, p.embedded, nil)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	external, err := captureExternalLayer(ctx, p, modes)
+	return embedded, external, err
+}
+
+// captureExternalLayer captures a layered provider's external directory as raw
+// unmerged bytes. modes, when non-nil, receives the files' modes.
+func captureExternalLayer(ctx context.Context, p *LayeredDataProvider, modes map[string]fs.FileMode) (map[string][]byte, error) {
+	if info, err := os.Stat(p.externalDir); err != nil || !info.IsDir() {
+		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "external catalog directory unavailable during capture", err)
+	}
+	// Capture a raw external-only view, never the live merged provider. Layering
+	// subsequently operates exclusively on these retained bytes.
+	externalView := &LayeredDataProvider{externalOnly: true, externalDir: p.externalDir, maxFileSize: p.maxFileSize}
+	return captureArtifactFiles(ctx, externalView, modes)
 }
 
 func mergeCapturedCatalog(embedded, external map[string][]byte, origins map[string]string) (map[string][]byte, error) {

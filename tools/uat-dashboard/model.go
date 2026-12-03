@@ -103,7 +103,7 @@ type Excluded struct {
 	// OffEvent was not a workflow_dispatch. A `pull_request` run from a
 	// fork whose branch is called main reports headBranch "main", so the
 	// branch check alone lets an approved fork PR write a lane's status and
-	// put its step names into the digest and the pinned issue.
+	// put its step names onto the page and the pinned issue.
 	OffEvent int `json:"offEvent"`
 	// Stale fell outside the --days window. Non-zero means the caller passed
 	// a wider run list than the window it asked for; the report trims rather

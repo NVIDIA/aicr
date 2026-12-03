@@ -253,16 +253,16 @@ func TestLoadOnDiskBundle_ParentDir(t *testing.T) {
 		t.Errorf("SubjectDigest %q != predicate.recipe.digest %q",
 			bundle.SubjectDigest, bundle.Predicate.Recipe.Digest)
 	}
-	if bundle.PredicateType != PredicateTypeV3 {
-		t.Errorf("PredicateType = %q, want %q (freshly emitted bundle)", bundle.PredicateType, PredicateTypeV3)
+	if bundle.PredicateType != PredicateTypeV4 {
+		t.Errorf("PredicateType = %q, want %q (freshly emitted bundle)", bundle.PredicateType, PredicateTypeV4)
 	}
 }
 
 // TestLoadOnDiskBundle_PreservesLegacyPredicateType proves the fix for the
 // reconstructed-bundle relabeling bug. A bundle whose on-disk statement was
 // signed under a legacy predicateType keeps that recorded type on the
-// reconstructed Bundle rather than being unconditionally relabeled V3 (which
-// would then sign a V3 statement around a digest computed under the legacy
+// reconstructed Bundle rather than being unconditionally relabeled V4 (which
+// would then sign a V4 statement around a digest computed under the legacy
 // algorithm, and the verifier's SubjectDigestForType would reject the
 // mismatch).
 func TestLoadOnDiskBundle_PreservesLegacyPredicateType(t *testing.T) {
@@ -274,9 +274,9 @@ func TestLoadOnDiskBundle_PreservesLegacyPredicateType(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read statement: %v", err)
 	}
-	legacy := strings.Replace(string(body), PredicateTypeV3, PredicateTypeV1, 1)
+	legacy := strings.Replace(string(body), PredicateTypeV4, PredicateTypeV1, 1)
 	if legacy == string(body) {
-		t.Fatalf("statement did not contain %q to rewrite", PredicateTypeV3)
+		t.Fatalf("statement did not contain %q to rewrite", PredicateTypeV4)
 	}
 	if err = os.WriteFile(stmtPath, []byte(legacy), 0o600); err != nil {
 		t.Fatalf("rewrite statement: %v", err)
@@ -287,7 +287,7 @@ func TestLoadOnDiskBundle_PreservesLegacyPredicateType(t *testing.T) {
 		t.Fatalf("loadOnDiskBundle: %v", err)
 	}
 	if bundle.PredicateType != PredicateTypeV1 {
-		t.Errorf("PredicateType = %q, want %q (recorded on-disk type, not V3)", bundle.PredicateType, PredicateTypeV1)
+		t.Errorf("PredicateType = %q, want %q (recorded on-disk type, not V4)", bundle.PredicateType, PredicateTypeV1)
 	}
 }
 

@@ -3613,6 +3613,10 @@ func (r *bundleRun) copyDataFiles(ctx context.Context, dir string, provider reci
 		return copied, nil
 	}
 
+	if snapshot, ok := provider.(*recipe.CatalogSnapshot); ok {
+		return copySnapshotDataFiles(ctx, dir, snapshot)
+	}
+
 	// Check if the bound provider is a LayeredDataProvider with external
 	// files. A nil-interface receiver returns (nil, false) from the type
 	// assertion without panicking — equivalent to no external data.
@@ -3654,6 +3658,40 @@ func (r *bundleRun) copyDataFiles(ctx context.Context, dir string, provider reci
 		copiedFiles = append(copiedFiles, filepath.Join("data", relPath))
 	}
 
+	slog.Info("external data files copied into bundle", "count", len(copiedFiles))
+	return copiedFiles, nil
+}
+
+// copySnapshotDataFiles writes a snapshot's captured external files under
+// dir/data, keeping each file's execute bits as copyDataFiles does for a
+// LayeredDataProvider.
+func copySnapshotDataFiles(ctx context.Context, dir string, snapshot *recipe.CatalogSnapshot) ([]string, error) {
+	externalFiles := snapshot.ExternalFiles()
+	if len(externalFiles) == 0 {
+		return nil, nil
+	}
+	dataDir, joinErr := deployer.SafeJoin(dir, "data")
+	if joinErr != nil {
+		return nil, errors.Wrap(errors.ErrCodeInternal, "unsafe data directory path", joinErr)
+	}
+	copiedFiles := make([]string, 0, len(externalFiles))
+	for _, relPath := range externalFiles {
+		dst, pathErr := deployer.SafeJoin(dataDir, relPath)
+		if pathErr != nil {
+			return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "unsafe external data path", pathErr)
+		}
+		data, readErr := snapshot.ReadExternalFile(ctx, relPath)
+		if readErr != nil {
+			return nil, errors.PropagateOrWrap(readErr, errors.ErrCodeInternal, "failed to read captured external data file")
+		}
+		if mkErr := os.MkdirAll(filepath.Dir(dst), 0755); mkErr != nil {
+			return nil, errors.Wrap(errors.ErrCodeInternal, "failed to create data directory", mkErr)
+		}
+		if writeErr := os.WriteFile(dst, data, 0666|snapshot.ExternalFileExecBits(relPath)); writeErr != nil {
+			return nil, errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to copy external data file %s", relPath), writeErr)
+		}
+		copiedFiles = append(copiedFiles, filepath.Join("data", relPath))
+	}
 	slog.Info("external data files copied into bundle", "count", len(copiedFiles))
 	return copiedFiles, nil
 }
@@ -4204,7 +4242,9 @@ func (b *DefaultBundler) collectComponentManifestsByPhase(
 					// interface returns (nil, false) without panicking, so
 					// callers without a layered provider correctly report
 					// "no external data" in the error message.
-					_, hasExternalData := provider.(*recipe.LayeredDataProvider)
+					_, hasLayeredData := provider.(*recipe.LayeredDataProvider)
+					_, hasSnapshotData := provider.(*recipe.CatalogSnapshot)
+					hasExternalData := hasLayeredData || hasSnapshotData
 					return nil, errors.New(errors.ErrCodeInvalidRequest,
 						missingManifestMessage(manifestPath, ref.Name, hasExternalData))
 				}

@@ -1259,6 +1259,8 @@ func (e *ExcludedOverlay) UnmarshalJSON(data []byte) error {
 type RecipeResultMetadata struct {
 	// Artifacts records the release inputs required to execute this recipe.
 	Artifacts *artifact.Provenance `json:"artifacts,omitempty" yaml:"artifacts,omitempty"`
+	// Catalog identifies the catalog the recipe was resolved from.
+	Catalog *CatalogIdentity `json:"catalog,omitempty" yaml:"catalog,omitempty"`
 	// Version is the recipe version (CLI version that generated this recipe).
 	Version string `json:"version,omitempty" yaml:"version,omitempty"`
 
@@ -1523,6 +1525,7 @@ func (r *RecipeResult) DeepCopy() *RecipeResult {
 	// independently of the caller's record.
 	out.Metadata.Version = r.Metadata.Version
 	out.Metadata.Artifacts = r.Metadata.Artifacts.Clone()
+	out.Metadata.Catalog = r.Metadata.Catalog.Clone()
 	out.Metadata.GPUDriverState = r.Metadata.GPUDriverState
 	out.Metadata.MariaDBOperatorState = r.Metadata.MariaDBOperatorState
 	out.Metadata.DefaultStorageClassState = r.Metadata.DefaultStorageClassState

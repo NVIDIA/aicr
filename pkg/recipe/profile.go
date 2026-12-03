@@ -651,11 +651,14 @@ func ValidateRecipeMetadataProfile(metadata *RecipeMetadata) error {
 }
 
 // ValidateProfileContract enforces the bidirectional version/profile coupling
-// and validates profile metadata for typed callers that did not pass through
-// a strict byte decoder.
+// and validates profile and catalog metadata for typed callers that did not
+// pass through a strict byte decoder.
 func (r *RecipeResult) ValidateProfileContract() error {
 	if r == nil {
 		return nil
+	}
+	if err := r.Metadata.Catalog.validate(r.Metadata.Artifacts); err != nil {
+		return err
 	}
 	switch {
 	case header.IsSupportedAPIVersion(r.APIVersion):
