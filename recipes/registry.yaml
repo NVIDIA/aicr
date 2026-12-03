@@ -1495,6 +1495,11 @@ components:
     # storage, so the class is a bundle-time input: --shared-storage-class.
     sharedStorageClassPaths:
       - storage.pvc.storageClass
+    validations:
+      # Advisory: without a class, the claim binds only on a cluster whose
+      # default StorageClass supports ReadWriteMany.
+      - function: CheckSnapshotSharedStorageClass
+        severity: warning
     nodeScheduling:
       system:
         nodeSelectorPaths:

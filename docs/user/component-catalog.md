@@ -1718,7 +1718,7 @@ aicr recipe --service eks --accelerator h100 --os ubuntu --intent inference --pl
 
 The mixin adds `snapshot` after `gpu-operator` and ahead of `dynamo-platform`, and sets `dynamo-operator.checkpoint.enabled: true`. The version is the registry default, which is the one the pinned `dynamo-platform` declares (`0.2.0` for Dynamo 1.6.2). Snapshot 0.3.0 breaks Dynamo 1.6.2's restore, so bump the two together.
 
-**Storage.** The chart creates a ReadWriteMany claim for checkpoints, sized by `storage.pvc.size` (default `1Ti`), and AICR ships no shared storage. On a block-only default class, such as stock EKS, that claim cannot bind, so pass a class or an existing claim in the `snapshot` namespace. An existing claim must itself be ReadWriteMany, because a restore can land on another node:
+**Storage.** The chart creates a ReadWriteMany claim for checkpoints, sized by `storage.pvc.size` (default `1Ti`), and AICR ships no shared storage. On a block-only default class, such as stock EKS, that claim cannot bind, so pass a class or an existing claim in the `snapshot` namespace; `aicr bundle` warns when you pass neither. An existing claim must itself be ReadWriteMany, because a restore can land on another node:
 
 ```shell
 aicr bundle -r recipe.yaml --shared-storage-class my-rwx-class -o ./bundles
