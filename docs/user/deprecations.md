@@ -394,8 +394,10 @@ Two cases are not reported through v1.x:
   `Client` checks against the directory it opened. If that directory is
   replaced at the same path, for example when a bundle whose `data/` is the
   catalog is regenerated, the `Client` does not report writes into the new
-  directory. Build a new `Client` after the directory is replaced. A CLI
-  command is not affected, since each command opens the directory itself.
+  directory. Build a new `Client` after the directory is replaced. Each CLI
+  invocation opens the catalog at startup. An invocation that already opened
+  the old directory can miss the warning if the directory is replaced during
+  the command.
 
 **What to do.** Write outputs to a path outside the `--data` directory.
 
