@@ -71,6 +71,7 @@ const (
 	snapshotMIGResourcePrefix      = "nvidia.com/mig-"
 	snapshotMIGCountSuffix         = ".count"
 	snapshotHostnameLabel          = "kubernetes.io/hostname"
+	snapshotNodeStateTaintPrefix   = "node.kubernetes.io/"
 
 	snapshotPodSecurityLabel   = "pod-security.kubernetes.io/enforce"
 	snapshotPrivilegedLevel    = "privileged"
@@ -369,10 +370,12 @@ func snapshotOperatorClaim(deploy *appsv1.Deployment) string {
 // the agent on each GPU node and the operator Deployment. It can only with one
 // GPU node that is the only node the operator's node selector and required node
 // affinity match, and whose NoSchedule and NoExecute taints the operator
-// tolerates. Taints on other nodes are not considered, so a node the operator
-// could match but not tolerate still fails the exception. It returns "" when
-// the exception holds, otherwise the reason it does not or why it was not
-// evaluated; code is set when the reason is a failed read.
+// tolerates. A cordoned, not Ready or otherwise node.kubernetes.io-tainted GPU
+// node fails with its state rather than a toleration to add. Taints on other
+// nodes are not considered, so a node the operator could match but not
+// tolerate still fails the exception. It returns "" when the exception holds,
+// otherwise the reason it does not or why it was not evaluated; code is set
+// when the reason is a failed read.
 func snapshotSharedNodeProblem(ctx *validators.Context, deploy *appsv1.Deployment, gpuNodes []corev1.Node, nodesKnown bool) (problem string, code errors.ErrorCode) {
 	if !nodesKnown {
 		return "the GPU nodes could not be listed, so whether the agent and the operator share a node is unknown", ""
@@ -411,10 +414,30 @@ func snapshotSharedNodeProblem(ctx *validators.Context, deploy *appsv1.Deploymen
 		}
 	}
 	// GPU pools are often tainted (GKE: nvidia.com/gpu=present:NoSchedule), and
-	// the chart's operator tolerates nothing by default.
-	var taints []string
-	for _, t := range untoleratedTaints(&gpuNodes[0], deploy.Spec.Template.Spec.Tolerations) {
-		taints = append(taints, t.ToString())
+	// the chart's operator tolerates nothing by default. Taints Kubernetes sets
+	// for the node's state are reported as that state, never as a toleration
+	// to add.
+	var taints, state []string
+	for _, t := range untoleratedTaints(snapshotNodeWithCordonTaint(&gpuNodes[0]), deploy.Spec.Template.Spec.Tolerations) {
+		if !strings.HasPrefix(t.Key, snapshotNodeStateTaintPrefix) {
+			taints = append(taints, t.ToString())
+			continue
+		}
+		s := t.ToString()
+		switch t.Key {
+		case corev1.TaintNodeUnschedulable:
+			s = "cordoned"
+		case corev1.TaintNodeNotReady:
+			s = "not Ready"
+		case corev1.TaintNodeUnreachable:
+			s = "unreachable"
+		}
+		if !slices.Contains(state, s) {
+			state = append(state, s)
+		}
+	}
+	if len(state) > 0 {
+		return fmt.Sprintf("the GPU node (%s) is not schedulable now (%s), so the snapshot operator cannot run on it; rerun once it is", gpu, strings.Join(state, ", ")), ""
 	}
 	pin := fmt.Sprintf("operator.nodeSelector %s=%s", snapshotHostnameLabel, gpuHost)
 	if len(taints) > 0 {
@@ -434,6 +457,17 @@ func snapshotSharedNodeProblem(ctx *validators.Context, deploy *appsv1.Deploymen
 		return fmt.Sprintf("the snapshot operator can be scheduled on %d nodes, not only the GPU node (%s); %s", len(others)+1, gpu, advice), ""
 	}
 	return "", ""
+}
+
+// snapshotNodeWithCordonTaint returns node with the unschedulable taint
+// Kubernetes sets on a cordoned node, in case it is not set yet.
+func snapshotNodeWithCordonTaint(node *corev1.Node) *corev1.Node {
+	if !node.Spec.Unschedulable || slices.ContainsFunc(node.Spec.Taints, func(t corev1.Taint) bool { return t.Key == corev1.TaintNodeUnschedulable }) {
+		return node
+	}
+	n := node.DeepCopy()
+	n.Spec.Taints = append(n.Spec.Taints, corev1.Taint{Key: corev1.TaintNodeUnschedulable, Effect: corev1.TaintEffectNoSchedule})
+	return n
 }
 
 // snapshotStoreRequirement checks that the operator is installed and that the
