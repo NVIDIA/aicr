@@ -59,16 +59,15 @@
 # scan outpace the log, so the whole thing is one cheap job. This rides on
 # release signing having moved to v2 in NVIDIA/aicr#1650.
 #
-# The catch: the upstream reusable workflow selects its Rekor version and shards
-# from Sigstore's *default* signing config (`signing_config.v0.2.json`), which is
-# v1-only and stays that way "for the foreseeable future". AICR opted into v2
-# early via the separate `signing_config_rekor_v2.v0.2.json` TUF target, which
-# upstream never reads and cannot be pointed at. So we run tools/rekor-monitor:
-# it reads the v2 signing config AICR actually signs against (pkg/trust) and
-# reuses the upstream rekor-monitor *library* packages for the verification. When
-# Sigstore makes v2 the ecosystem default, upstream can monitor v2 directly and
-# this tool can be retired. See docs/contributor/maintaining.md and the tool's
-# package doc for the full rationale.
+# Why not the upstream reusable workflow: AICR signs to v2 through the separate
+# `signing_config_rekor_v2.v0.2.json` TUF target, which upstream did not read
+# before sigstore/rekor-monitor#1118. Upstream also has no release allowlist, no
+# identity scan that resumes across runs, and no classification, which the
+# triage below depends on. So we run tools/rekor-monitor: it reads the v2
+# signing config AICR signs against (pkg/trust) and reuses the upstream
+# rekor-monitor *library* packages for the verification. See
+# docs/contributor/maintaining.md and the tool's package doc for the full
+# rationale.
 #
 # The monitored identity is AICR's release signer (see .goreleaser.yaml and
 # .github/workflows/on-tag.yaml): the GitHub Actions OIDC SAN for on-tag.yaml,
