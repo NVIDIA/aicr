@@ -311,7 +311,8 @@ func (g *nodeGroup) String() string {
 // created when no node matches the selector, every matching node is tainted
 // against the graph, or no group has a free GPU, since the worker would
 // otherwise wait out the capture timeout unscheduled. In the last case it also
-// names the nodes left out for a taint, whose GPUs it did not count.
+// names the nodes left out for a taint that have a free GPU, which a
+// --toleration for that taint would make usable.
 func restoreCompatibleNodes(ctx *validators.Context, names []string) ([]string, string, error) {
 	list, err := ctx.Clientset.CoreV1().Nodes().List(ctx.Ctx, metav1.ListOptions{})
 	if err != nil {
@@ -329,7 +330,8 @@ func restoreCompatibleNodes(ctx *validators.Context, names []string) ([]string, 
 	// The graph's pods get these tolerations (tolerate-all without --toleration).
 	tolerations := podTolerations(ctx.Tolerations)
 	var listed, unselected, untolerated []string
-	var candidates []*corev1.Node
+	var candidates, tainted []*corev1.Node
+	taintOf := map[string]string{}
 	for _, name := range names {
 		n, ok := byName[name]
 		if !ok {
@@ -342,6 +344,8 @@ func restoreCompatibleNodes(ctx *validators.Context, names []string) ([]string, 
 		}
 		if taint, found := untoleratedTaint(n, tolerations); found {
 			untolerated = append(untolerated, fmt.Sprintf("%s (%s)", name, taint))
+			tainted = append(tainted, n)
+			taintOf[name] = taint
 			continue
 		}
 		candidates = append(candidates, n)
@@ -364,7 +368,7 @@ func restoreCompatibleNodes(ctx *validators.Context, names []string) ([]string, 
 			scope, strings.Join(untolerated, ", ")))
 	}
 
-	free, err := unallocatedGPUs(ctx, candidates)
+	free, err := unallocatedGPUs(ctx, slices.Concat(candidates, tainted))
 	if err != nil {
 		return nil, "", err
 	}
@@ -388,17 +392,7 @@ func restoreCompatibleNodes(ctx *validators.Context, names []string) ([]string, 
 		}
 	}
 	if best == nil {
-		busy := make([]string, 0, len(groups))
-		for _, g := range groups {
-			busy = append(busy, g.String())
-		}
-		msg := fmt.Sprintf(
-			"no device-plugin GPU node has an unallocated %s for the Dynamo worker, which would wait for one until the capture timeout; free a GPU on one of these nodes: %s",
-			resourceNVIDIAGPU, strings.Join(busy, " | "))
-		if len(untolerated) > 0 {
-			msg += "; or add a --toleration for the taint of a node left out for it: " + strings.Join(untolerated, ", ")
-		}
-		return nil, "", errors.New(errors.ErrCodeUnavailable, msg)
+		return nil, "", noFreeGPUError(groups, tainted, taintOf, free)
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "the graph runs on %d of %d device-plugin GPU node(s), alike in what Snapshot compares before a restore %s",
@@ -415,6 +409,29 @@ func restoreCompatibleNodes(ctx *validators.Context, names []string) ([]string, 
 		fmt.Fprintf(&b, "\nleft out for a taint --toleration does not cover: %s", strings.Join(untolerated, ", "))
 	}
 	return best.nodes, b.String(), nil
+}
+
+// noFreeGPUError reports that no group of nodes the graph may run on has an
+// unallocated GPU. It also names the nodes left out for a taint that have a
+// free GPU, which a --toleration for that taint would make usable.
+func noFreeGPUError(groups []*nodeGroup, tainted []*corev1.Node, taintOf map[string]string, free map[string]int64) error {
+	busy := make([]string, 0, len(groups))
+	for _, g := range groups {
+		busy = append(busy, g.String())
+	}
+	msg := fmt.Sprintf(
+		"no device-plugin GPU node has an unallocated %s for the Dynamo worker, which would wait for one until the capture timeout; free a GPU on one of these nodes: %s",
+		resourceNVIDIAGPU, strings.Join(busy, " | "))
+	var usable []string
+	for _, n := range tainted {
+		if free[n.Name] > 0 {
+			usable = append(usable, fmt.Sprintf("%s (%s; %d unallocated %s)", n.Name, taintOf[n.Name], free[n.Name], resourceNVIDIAGPU))
+		}
+	}
+	if len(usable) > 0 {
+		msg += "; or add a --toleration for the taint of one of these nodes, left out for it with a GPU free: " + strings.Join(usable, ", ")
+	}
+	return errors.New(errors.ErrCodeUnavailable, msg)
 }
 
 // untoleratedTaint returns the first NoSchedule or NoExecute taint on node that
