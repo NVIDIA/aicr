@@ -4669,7 +4669,7 @@ h100-eks-ubuntu-training-slurm+slurm-accounting-aicr-provided:
   020-slurm-accounting-mariadb/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   020-slurm-accounting-mariadb/install.sh: a504fa2641ee417304b789660330a3c01fbe4d2340c9a0654a1cb16b60190507
   020-slurm-accounting-mariadb/upstream.env: fe1429ef23b2b93c565fd243e6e166992d534823981ab61ff8159f1374c573bf
-  020-slurm-accounting-mariadb/values.yaml: c028092fce8ba3acbf9f9f1916e8aa8a9b090769312f4465096578e736f160aa
+  020-slurm-accounting-mariadb/values.yaml: f589bbbf33f6ff61f764c037e936846f42dad88e600cda49fd8eafb206938357
   021-slinky-slurm-pre/Chart.yaml: 2854fc9cc91c1bfb42e070f53680d3c0b970fb6e14b0702e3f0593950370189f
   021-slinky-slurm-pre/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   021-slinky-slurm-pre/install.sh: 81a42ad3d2342f567074c56e5e18a07b665ff8eb934c12ae91594ab2c4abb4e3
@@ -4682,7 +4682,7 @@ h100-eks-ubuntu-training-slurm+slurm-accounting-aicr-provided:
   README.md: 6c0425406ed6b1c2f8180e0a86008c24c5df0293783c1746cc823c0ee718fe4e
   UPGRADING.md: 57c83685eed236b5b295bba2c80b4587ff2f0ef2c5adb1ce4849ffe286457661
   bundle-info.yaml: 18ccfa1f4eadedf58f64151523a896c999cb5bb51765b3cadf6eff5cc0262020
-  checksums.txt: 514535147f195356f2d82a4ae26c7199f7d339d856b71a2d95a85d0c5dbd1bbb
+  checksums.txt: 3fc0f1a9bd10465179a99876a7662ef7b5bedf97a9f4a2ad61cc74c60dcab24e
   deploy.sh: 024cf94e53bc8def4c616126dcc2df617c3c28b4fec7978adc4c26db89aa77f5
   recipe.yaml: 9062ad5295a8413cb55cb0c1c10afb5fe44ab2a41a12204f5c9dcd938965e56f
 h100-gke-cos-inference-dynamo:
