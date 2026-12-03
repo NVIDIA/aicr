@@ -1557,7 +1557,7 @@ func validateClient(ctx context.Context, cmd *cli.Command, cfg *aicr.Config, evi
 	if err != nil {
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to initialize data provider")
 	}
-	if err = checkOutputPaths(client, serializerOutputPath(cmd.String("output")), cmd.String(flagImageRefs)); err != nil {
+	if err = checkOutputPaths(client, serializerOutputPath(cmd.String("output")), lexicalOutputPath(cmd.String(flagImageRefs))); err != nil {
 		_ = client.Close()
 		return nil, err
 	}

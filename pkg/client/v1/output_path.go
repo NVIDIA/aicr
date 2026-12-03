@@ -44,6 +44,11 @@ var outputInsideCatalogNotice = deprecation.Notice{
 // their output path. Call it before writing any other output derived from
 // this Client, such as a serialized recipe.
 //
+// path is resolved as the filesystem resolves it, which follows a symlink
+// before applying a ".." segment after it. Pass the path in the form the
+// write uses: a writer that cleans the path first, as filepath.Abs, Clean and
+// Join do, must pass the cleaned path.
+//
 // Through v1.x a path inside the directory logs a warning and a deprecation
 // notice, and CheckOutputPath returns nil. From v2.0.0 it returns
 // ErrCodeInvalidRequest. A Client with another source has no such directory
@@ -58,6 +63,14 @@ func (c *Client) CheckOutputPath(path string) error {
 		"output", path, "dataDir", c.source.path)
 	warnDeprecation(outputInsideCatalogNotice)
 	return nil
+}
+
+// checkOutputDir is CheckOutputPath for a directory this Client's writers
+// fill. They join file names onto the directory, which applies its ".."
+// segments by name before the filesystem sees them, so the check is given the
+// same cleaned path.
+func (c *Client) checkOutputDir(dir string) error {
+	return c.CheckOutputPath(filepath.Clean(dir))
 }
 
 // maxOutputPathLinks bounds the symlinks with missing targets that
@@ -91,7 +104,9 @@ func pathInsideDir(dir, path string) bool {
 				break
 			}
 			parent := lexicalParent(existing)
-			if parent == existing {
+			// A ".." below a missing directory cannot be resolved, so a
+			// write to this path fails.
+			if parent == existing || filepath.Base(existing) == ".." {
 				return false
 			}
 			existing = parent

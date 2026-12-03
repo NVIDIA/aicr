@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -609,8 +610,10 @@ func loadFacadeConfig(ctx context.Context, cmd *cli.Command) (*aicr.Config, erro
 
 // checkOutputPaths checks each file or directory a command writes against
 // the client's --data directory. An empty path means the output was not
-// requested. Every other value is a path, "-" included: pass a destination
-// the serializer opens through serializerOutputPath first.
+// requested. Every other value is a path, "-" included, and is resolved as
+// the filesystem resolves it. Pass a destination the serializer opens through
+// serializerOutputPath first, and one whose writer makes it absolute through
+// lexicalOutputPath.
 func checkOutputPaths(client *aicr.Client, paths ...string) error {
 	for _, path := range paths {
 		if path == "" {
@@ -621,6 +624,20 @@ func checkOutputPaths(client *aicr.Client, paths ...string) error {
 		}
 	}
 	return nil
+}
+
+// lexicalOutputPath returns path as a writer that first makes it absolute
+// uses it: ".." segments are applied by name, before the filesystem resolves
+// any symlink. The OCI layout and --image-refs writers work this way.
+func lexicalOutputPath(path string) string {
+	if path == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return filepath.Clean(path)
+	}
+	return abs
 }
 
 // serializerOutputPath returns the file a serializer destination names, as

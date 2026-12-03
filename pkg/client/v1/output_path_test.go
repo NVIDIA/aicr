@@ -89,6 +89,8 @@ func TestPathInsideDir(t *testing.T) {
 		{"a symlink to a symlink to a missing file inside", catalog, filepath.Join(root, "dangling-chain"), true},
 		{"a symlink to a missing file outside", catalog, filepath.Join(root, "dangling-out"), false},
 		{"a symlink cycle", catalog, filepath.Join(root, "cycle-a", "recipe.yaml"), false},
+		{"a .. segment after a missing directory, toward the directory", catalog, root + "/absent/../catalog/recipe.yaml", false},
+		{"a .. segment after a missing directory inside", catalog, catalog + "/absent/../recipe.yaml", false},
 		{"a path that leaves and re-enters", catalog, filepath.Join(root, "other", "..", "catalog", "x"), true},
 		{"a sibling", catalog, filepath.Join(root, "other", "recipe.yaml"), false},
 		{"a sibling sharing the name prefix", catalog, filepath.Join(root, "catalog-out", "recipe.yaml"), false},
@@ -259,7 +261,10 @@ func TestSignCatalogWithoutOutputIsNotChecked(t *testing.T) {
 }
 
 // TestClientWritersCheckOutputPath pins that each Client method writing to a
-// caller-named directory checks it against the --data directory.
+// caller-named path checks the destination it writes to. The directory
+// writers join names onto their directory, which applies ".." by name, so a
+// missing segment before ".." collapses. SignCatalog creates the file it is
+// given, and the filesystem cannot resolve such a path.
 func TestClientWritersCheckOutputPath(t *testing.T) {
 	dir := providertest.WriteDir(t, map[string][]byte{"registry.yaml": []byte(providertest.EmptyRegistryYAML)})
 	client, err := NewClientContext(t.Context(), WithRecipeSource(FilesystemSource(dir)))
@@ -271,53 +276,84 @@ func TestClientWritersCheckOutputPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := filepath.Join(dir, "out")
+	separator := string(filepath.Separator)
+	// Three spellings of an output named name: inside the catalog; inside it
+	// once a missing segment and ".." collapse; and outside it once they do.
+	inside := func(name string) string { return filepath.Join(dir, "out", name) }
+	collapsesInside := func(name string) string {
+		return filepath.Dir(dir) + separator + "missing" + separator + ".." + separator + filepath.Base(dir) + separator + name
+	}
+	collapsesOutside := func(name string) string {
+		return dir + separator + "missing" + separator + ".." + separator + ".." + separator + name
+	}
 
 	// Only MakeBundle is given inputs it can finish with; the others need
 	// only reach the check, which precedes their first write.
-	tests := []struct {
-		name  string
-		write func(t *testing.T)
+	writers := []struct {
+		name string
+		// lexical is whether the writer applies ".." by name.
+		lexical bool
+		write   func(t *testing.T, path string)
 	}{
-		{"MakeBundle", func(t *testing.T) {
+		{"MakeBundle", true, func(t *testing.T, path string) {
 			artifact, bundleErr := client.MakeBundle(t.Context(), result, BundleOptions{
 				Config:    bundleconfig.NewConfig(bundleconfig.WithDeployer(bundleconfig.DeployerHelm)),
-				OutputDir: filepath.Join(out, "bundle"),
+				OutputDir: path,
 			})
 			if bundleErr != nil || artifact.HasErrors() {
 				t.Fatalf("MakeBundle() = %+v, %v; want a bundle through v1.x", artifact, bundleErr)
 			}
+			// The bundle lands where the name-collapsed path says.
+			if _, statErr := os.Stat(filepath.Join(filepath.Clean(path), "recipe.yaml")); statErr != nil {
+				t.Fatalf("bundle not written at the cleaned path: %v", statErr)
+			}
 		}},
-		{"SignCatalog", func(t *testing.T) {
+		{"SignCatalog", false, func(t *testing.T, path string) {
 			// A signing key is rejected before any signing work starts.
 			signed, signErr := client.SignCatalog(t.Context(), CatalogSignOptions{
-				Output:      filepath.Join(out, "catalog.sigstore.json"),
+				Output:      path,
 				OIDCResolve: OIDCResolveOptions{SigningKey: "awskms:///rejected"},
 			})
 			if signErr == nil || signed != nil {
 				t.Fatalf("SignCatalog() = %+v, %v; want the signing key rejected", signed, signErr)
 			}
 		}},
-		{"WriteCNCFSubmission", func(t *testing.T) {
-			_, _ = client.WriteCNCFSubmission(t.Context(), &ctrf.Report{}, filepath.Join(out, "submission"),
-				&Snapshot{}, result, CNCFSubmissionOptions{})
+		{"WriteCNCFSubmission", true, func(t *testing.T, path string) {
+			_, _ = client.WriteCNCFSubmission(t.Context(), &ctrf.Report{}, path, &Snapshot{}, result, CNCFSubmissionOptions{})
 		}},
-		{"RenderCNCFEvidenceWithResult", func(t *testing.T) {
-			_, _ = client.RenderCNCFEvidenceWithResult(t.Context(), &ctrf.Report{}, filepath.Join(out, "evidence"),
-				RenderCNCFEvidenceOptions{})
+		{"RenderCNCFEvidenceWithResult", true, func(t *testing.T, path string) {
+			_, _ = client.RenderCNCFEvidenceWithResult(t.Context(), &ctrf.Report{}, path, RenderCNCFEvidenceOptions{})
 		}},
-		{"EmitRecipeEvidenceWithResult", func(t *testing.T) {
-			_, _ = client.EmitRecipeEvidenceWithResult(t.Context(), result, &Snapshot{}, nil,
-				EvidenceOptions{OutDir: filepath.Join(out, "attestation")})
+		{"EmitRecipeEvidenceWithResult", true, func(t *testing.T, path string) {
+			_, _ = client.EmitRecipeEvidenceWithResult(t.Context(), result, &Snapshot{}, nil, EvidenceOptions{OutDir: path})
 		}},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			notices, _ := captureOutputNotices(t)
-			tt.write(t)
-			if len(*notices) != 1 || (*notices)[0] != outputInsideCatalogNotice {
-				t.Fatalf("notices = %+v, want one %+v", *notices, outputInsideCatalogNotice)
+	for _, writer := range writers {
+		wantFor := func(lexical, raw int) int {
+			if writer.lexical {
+				return lexical
 			}
-		})
+			return raw
+		}
+		for _, tt := range []struct {
+			name string
+			path string
+			want int
+		}{
+			{"inside", inside(writer.name), 1},
+			{"collapses to inside", collapsesInside(writer.name), wantFor(1, 0)},
+			{"collapses to outside", collapsesOutside(writer.name), 0},
+		} {
+			t.Run(writer.name+"/"+tt.name, func(t *testing.T) {
+				notices, _ := captureOutputNotices(t)
+				writer.write(t, tt.path)
+				if len(*notices) != tt.want {
+					t.Fatalf("notices = %+v, want %d for %s", *notices, tt.want, tt.path)
+				}
+				if tt.want == 1 && (*notices)[0] != outputInsideCatalogNotice {
+					t.Fatalf("notice = %+v, want %+v", (*notices)[0], outputInsideCatalogNotice)
+				}
+			})
+		}
 	}
 }

@@ -24,6 +24,8 @@ import (
 	"testing"
 
 	aicr "aicr.run/pkg/client/v1"
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/oci"
 	"aicr.run/pkg/recipe/providertest"
 	"github.com/urfave/cli/v3"
@@ -202,25 +204,32 @@ func TestDataCommandsCheckOutputPaths(t *testing.T) {
 		t.Chdir(dir)
 		logs := captureWarnings(t)
 		cmd := &cli.Command{Name: "aicr", Commands: []*cli.Command{validateCmd()}}
-		_ = cmd.Run(t.Context(), []string{"aicr", "validate", "--data", dir, "--no-cluster",
+		err := cmd.Run(t.Context(), []string{"aicr", "validate", "--data", dir, "--no-cluster",
 			"--recipe", filepath.Join(t.TempDir(), "absent.yaml"),
 			"--snapshot", filepath.Join(t.TempDir(), "absent.yaml"), "--output", "-"})
+		// The absent recipe is read after the check, so this error shows
+		// the command got past it.
+		errorstest.WantReportedCode(t, err, errors.ErrCodeNotFound)
 		if got := warnedOutputs(t, logs); len(got) != 0 {
 			t.Fatalf("warned outputs = %q, want none for standard output", got)
 		}
 	})
 
 	t.Run("validate --image-refs", func(t *testing.T) {
-		dir := emptyCatalogDir(t)
+		dir, err := filepath.EvalSymlinks(emptyCatalogDir(t))
+		if err != nil {
+			t.Fatal(err)
+		}
 		refs := filepath.Join(dir, "refs.txt")
 		logs := captureWarnings(t)
 		cmd := &cli.Command{Name: "aicr", Commands: []*cli.Command{validateCmd()}}
 		// --image-refs needs a pushed evidence bundle; the absent recipe
-		// stops the run before any cluster work.
+		// stops the run before any cluster work. Its writer makes the path
+		// absolute, so this spelling collapses to refs.
 		_ = cmd.Run(t.Context(), []string{"aicr", "validate", "--data", dir,
 			"--recipe", filepath.Join(t.TempDir(), "absent.yaml"),
 			"--emit-attestation", t.TempDir(), "--push", "oci://registry.example.com/team/evidence",
-			"--image-refs", refs})
+			"--image-refs", filepath.Dir(dir) + "/missing/../" + filepath.Base(dir) + "/refs.txt"})
 		if got := warnedOutputs(t, logs); len(got) != 1 || got[0] != refs {
 			t.Fatalf("warned outputs = %q, want %q", got, refs)
 		}
@@ -243,6 +252,46 @@ func TestDataCommandsCheckOutputPaths(t *testing.T) {
 			if _, err := os.Stat(path); err != nil {
 				t.Fatalf("bundle output not written: %v", err)
 			}
+		}
+	})
+
+	// The layout and --image-refs writers make their path absolute, which
+	// applies ".." by name, so a missing segment before ".." collapses.
+	t.Run("bundle paths that collapse into the directory", func(t *testing.T) {
+		dir, err := filepath.EvalSymlinks(emptyCatalogDir(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		collapsing := filepath.Dir(dir) + "/missing/../" + filepath.Base(dir) + "/"
+		logs := captureWarnings(t)
+		if err := runBundleInWorkDir(t, realTempDir(t), defaultBundleCommandDependencies(),
+			"--data", dir, "--recipe", layoutTestRecipe(t), "--deployer", "helm",
+			"--output", oci.LayoutScheme+collapsing+"layout:"+layoutTestTag, "--image-refs", collapsing+"refs.txt"); err != nil {
+			t.Fatalf("bundle: %v; want the layout written through v1.x", err)
+		}
+		refs, layout := filepath.Join(dir, "refs.txt"), filepath.Join(dir, "layout")
+		if got := warnedOutputs(t, logs); len(got) != 2 || got[0] != refs || got[1] != layout {
+			t.Fatalf("warned outputs = %q, want %q", got, []string{refs, layout})
+		}
+		for _, path := range []string{refs, filepath.Join(layout, "index.json")} {
+			if _, err := os.Stat(path); err != nil {
+				t.Fatalf("bundle output not written inside the directory: %v", err)
+			}
+		}
+	})
+
+	// mirror list creates the file it is given, and the filesystem cannot
+	// resolve ".." below a missing directory, so nothing lands in the catalog.
+	t.Run("mirror list path the filesystem cannot resolve", func(t *testing.T) {
+		dir := emptyCatalogDir(t)
+		logs := captureWarnings(t)
+		cmd := &cli.Command{Name: "aicr", Commands: []*cli.Command{mirrorCmd()}}
+		err := cmd.Run(t.Context(), []string{"aicr", "mirror", "list", "--data", dir,
+			"--recipe", filepath.Join(t.TempDir(), "absent.yaml"),
+			"--output", filepath.Dir(dir) + "/missing/../" + filepath.Base(dir) + "/mirror.yaml"})
+		errorstest.WantReportedCode(t, err, errors.ErrCodeNotFound)
+		if got := warnedOutputs(t, logs); len(got) != 0 {
+			t.Fatalf("warned outputs = %q, want none", got)
 		}
 	})
 

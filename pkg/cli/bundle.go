@@ -1609,10 +1609,10 @@ func runBundleCmdWithDependencies(
 	if opts.ociRef != nil {
 		stagingDir = opts.outputDir
 		if opts.ociRef.IsLayout {
-			layoutPath = opts.ociRef.LocalPath
+			layoutPath = lexicalOutputPath(opts.ociRef.LocalPath)
 		}
 	}
-	if err = checkOutputPaths(client, opts.imageRefsPath, layoutPath, stagingDir); err != nil {
+	if err = checkOutputPaths(client, lexicalOutputPath(opts.imageRefsPath), layoutPath, stagingDir); err != nil {
 		return err
 	}
 	// Registered before every later cleanup so it runs after them and sees
