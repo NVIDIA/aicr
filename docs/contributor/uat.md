@@ -360,6 +360,79 @@ The per-cloud pipelines (`uat-{aws,gcp,azure,kind}.yaml`) are `workflow_call`-on
 
 A floor that is too **low** is left alone: it shows up as a red release cell, which is the safe direction, and the fix is to raise the floor. A row whose floor is at or below the oldest scheduled release skips nothing, and the planner reports it with an `::notice title=UAT compat floor inert`. Delete an inert row once no `previous_n` window can reach below its floor.
 
+## Nightly status dashboard
+
+Every nightly cell reports pass or fail in the Actions tab. What nothing reported was a lane that stopped dispatching at all: #4137 is the shape — `azure-h100` produced no CI signal from 2026-11-22 and the silence had to be noticed by a person rather than surfaced by anything.
+
+The `UAT Status Dashboard` workflow (`uat-dashboard.yaml`) closes that. It renders one row per nightly lane on `main`, publishes the page to a branch, and posts a digest to Slack.
+
+**The registry is the spine, not the run list.** `tools/uat-dashboard` starts from every lane `infra/uat/reservations.yaml` enrolls — one row per reservation x nightly intent — and marks the ones with no run in the window `no-run`. A lane cannot fall off the page by failing to run, which is the whole point.
+
+Statuses are deliberately few:
+
+| Status | Meaning |
+|---|---|
+| `pass` / `fail` | The lane's most recent result on `main`, which must come from the most recent nightly batch that was due. The window column keeps the whole lookback's pass count, so a flapping lane is distinguishable from a steadily green one. |
+| `no-run` | Enrolled, but nothing established a result for the most recent batch — either nothing completed in the window at all, or the newest result predates that batch. The status worth acting on first. |
+| `in-progress` | Runs exist, none has completed. |
+| `opted-out` | An explicit empty `nightly-intents`. The registry records *that* a reservation is out of the batch, never why — the reasons differ (bring-up, capacity, a daytime slot), so the page stays neutral and a real reason belongs in `lane-notes.yaml`. Not a failure, and not hidden — an opt-out that outlives its bring-up is itself worth seeing. It borrows no other run's outcome: the nightly teardown sweep would otherwise let a lane in bring-up advertise a success it never earned. |
+
+**Only a qualifying run establishes health.** Absent or pending evidence never implies success, so each rule below drops a run rather than letting it stand in for one. Five rules do the work, and none is optional:
+
+- **It must be a nightly-batch cell.** The `uat-run.yaml` run-name does *not* carry the lifecycle, so a daytime provision-and-hold or an evening teardown is titled identically to a nightly CUJ run. A teardown succeeds for every non-kind reservation every working day without running prep or validate — so if one counted, a lane whose nightly dispatch had stopped would read green indefinitely, a false all-clear refreshed daily. The nightly batch's dispatch key ends in a numeric cell index (`<run-id>-<attempt>-<reservation>-<cell>`) while the daytime scheduler's ends in `up` or `down`; that suffix is the only available discriminator.
+- **It must have been dispatched from `main`.** The `@ main` token in the title is the `aicr_version` input, not the source ref — a run off `test/uat` or `pull-request/NNNN` is titled `@ main` too. Without this filter a branch experiment overwrites an enrolled lane's real status.
+- **It must have been started by `workflow_dispatch`.** `headBranch` alone is not provenance: a `pull_request` run from a fork whose own default branch is called `main` reports `headBranch: main`. Without the event check, an approved fork PR that produces a nightly-shaped run-name could set a lane's status and put its step names into the digest and the pinned issue.
+- **It must have produced a result.** `success`, `failure`, `timed_out` and `startup_failure` always do. `cancelled` is the one that depends on the run's jobs: a cancel that landed before any job started is a supersede and says nothing (the batch and the reservation lease both drop queued contenders routinely), but a job that exceeds its `timeout-minutes` *also* concludes `cancelled`, and the batch scores that cell as failed. The dashboard draws the line where `uat-superseded-notice.yaml` draws it — any job with a `startedAt` makes the cancel a failure. A lane whose runs all ended as supersedes is `no-run`, not `in-progress`.
+
+  That line can only be drawn when the jobs were **collected**. Detail collection is best-effort and warns rather than failing when the API refuses a run, so an absent detail file means "nobody looked", not "no job started". A canceled run with no collected detail is *indeterminate*: it blocks the lane rather than letting an older success stand. This matters most when both runs are from the same night, where the freshness rule below cannot help — the older success is current too.
+- **It must be recent enough to describe tonight.** A result from before the most recent batch that was due (04:00 UTC) does not make a lane green. Without this rule the newest run *anywhere in the window* set the status, so a lane whose dispatch silently stopped kept yesterday's success under today's date — and the digest said "all N lanes green" on exactly the night the 11:00 backstop exists to report.
+
+  The same cutoff governs **active** runs. A run in flight for the current night reports `in-progress` and outranks a stale result, so a lane that is running right now is never reported as having stopped dispatching. A run that started before the last batch was due and has still not finished is a stuck run, not a working lane, and reports `no-run`.
+
+The page reports every exclusion count under **Runs not counted**, so a filter is visible rather than silent. On a representative three-day window, 34 of 74 matching runs were non-nightly and 3 were off-branch — roughly half the population, which is why none of these filters is optional.
+
+**Failure detail** comes from the failing run's jobs. A readiness-gate failure carries the validators the gate annotated, which names the component that did not converge; anything else carries the failing step. Each failure is tagged `product`, `infra`, or `ambiguous` from the step name. Treat the tag as a hint, not a verdict — it fails toward `ambiguous` on purpose, because a wrong `infra` hides a regression and a wrong `product` sends someone chasing a runner flake. The `aicr-uat-report` skill pulls the debug bundle when a failure needs more than a step name.
+
+### Where the page lives
+
+Three surfaces, each answering a different question:
+
+| Surface | Answers |
+|---|---|
+| [Pinned issue #4161](https://github.com/NVIDIA/aicr/issues/4161) | "How are the lanes right now?" — one click from the Issues tab |
+| [`ci/uat-status` branch](https://github.com/NVIDIA/aicr/tree/ci/uat-status) | "When did this lane start failing?" — day-over-day history, plus `uat-status.json` for tooling |
+| Slack digest | Push: it reaches people who are not looking |
+
+The pinned issue's body is overwritten on every run, so a comment is the way to say something on it; anything written into the body is lost. It must stay **open** — closing it unpins it and the workflow fails loudly rather than leaving a pinned dashboard frozen on a stale day. An unchanged body is not rewritten, because every edit notifies subscribers and a daily ping that says nothing new is how people learn to mute a dashboard.
+
+The page is **not** published to `main`. Two repository rules decide that, and both are worth knowing before changing this:
+
+- The `main` ruleset requires a pull request with one approving review and has **no bypass actors**, so nothing can commit there unattended. A daily status refresh on `main` would mean a daily PR for someone to approve, which is worse than no dashboard.
+- The repo-wide `all` ruleset requires **signed commits on every branch**, with no bypass actors. So the workflow commits through the Contents API, whose commits GitHub signs with its own key, rather than `git push` from the runner, which would be unsigned and rejected. The branch name carries a `ci/` prefix because that same ruleset enforces a branch-naming regex.
+
+`uat-status.json` is published beside the page on the branch, carrying the same data under a stable schema for tooling that should not scrape a table.
+
+### Annotating a lane
+
+`infra/uat/lane-notes.yaml` is the only hand-written input. Everything else on the page is derived and the file is overwritten wholesale on every run, so edits go there, never to the page.
+
+```yaml
+notes:
+  - lane: azure-h100/inference      # "<reservation>/<intent>"; bare name for an opted-out lane
+    note: "known AKS device-plugin CDI void, #4096"   # QUOTE any note containing '#'
+
+```
+
+Quote any note containing `#`. In YAML a `#` after whitespace starts a comment, so an unquoted `note: tracked in #4096` parses as `tracked in` and drops the issue reference, with nothing downstream able to detect the loss.
+
+A note whose lane does not exist in the reservation registry is a **hard error**. That is what keeps the file from rotting: renaming or retiring a reservation without updating its note fails the dashboard build, where a lenient match would leave a note quietly annotating nothing. Notes are one line with no `|`, since they render inside a table cell — link the issue rather than retelling it, and delete the note once the cause is fixed.
+
+### Cadence and triggers
+
+The workflow runs when **UAT Nightly Batch** completes, which is when the night's cells are genuinely done — preferred over a clock offset that would have to guess at the batch's time-box. An 11:00 UTC cron backs it up for the night the batch never starts, the case that emits no completion event at all and is the most worth reporting. `workflow_dispatch` takes `days`, and publishes or posts to Slack only when asked, so a change can be validated silently.
+
+The digest posts on green days too. One that appears only on failure trains the channel to read silence as "all clear", which is indistinguishable from the dashboard itself having broken — the same blindness this replaces.
+
 ## Adding a reservation
 
 Reservations are data, not code. To onboard a new reserved pool, add a row to `infra/uat/reservations.yaml`:
