@@ -382,6 +382,21 @@ through `slog`; no identifier is deprecated, so `staticcheck` reports nothing.
 `Client.CheckOutputPath` runs the same check for an output the caller writes
 itself, and returns an error from v2.0.0.
 
+Two cases are not reported through v1.x:
+
+- **A relative evidence directory starting with `..`, from a working directory
+  entered through a symbolic link.** This applies to `aicr validate
+  --emit-attestation` and the SDK's `RenderCNCFEvidence` and
+  `EmitRecipeEvidence`. The check applies `..` to the working directory's
+  name, while these writers let the filesystem resolve it, so the two can
+  name different directories. Pass an absolute path.
+- **A `--data` directory replaced while a Go SDK `Client` is in use.** The
+  `Client` checks against the directory it opened. If that directory is
+  replaced at the same path, for example when a bundle whose `data/` is the
+  catalog is regenerated, the `Client` does not report writes into the new
+  directory. Build a new `Client` after the directory is replaced. A CLI
+  command is not affected, since each command opens the directory itself.
+
 **What to do.** Write outputs to a path outside the `--data` directory.
 
 ## Removed
