@@ -562,20 +562,22 @@ default memory **limits** that cover clusters of about 2500 nodes, in the
 recipes each row names; a row with no recipe applies to all of them. Their
 **requests** are sized for small clusters.
 
-**Smaller clusters: state a GPU node count.** `aicr bundle --nodes N` lowers
-the memory of each controller that has a sizing table
-(`recipes/components/<name>/sizing.yaml`) to the measured tier covering N GPU
-nodes. Today that is the GPU Operator. Sizing only lowers a value:
-each request and limit becomes the smaller of the recipe's value and the
-tier's. With no count, or a count above the highest tier, the rendered values
-are unchanged; an `argocd-helm` bundle carries the sizing rows either way. It
-never touches a path set by the recipe's inline overrides, a
-profile-locked path, a `--dynamic` path, or a `--set`, `--set-json` or
-`--set-file` override, and a bundle whose count and override leave a sized
-request above its limit fails.
+**Smaller clusters: state a GPU node count and ask for sizing.**
+`aicr bundle --nodes N --size-memory` lowers the memory of each controller
+that has a sizing table (`recipes/components/<name>/sizing.yaml`) to the
+measured tier covering N GPU nodes. Today that is the GPU Operator, whose
+tiers lower its memory limit. Sizing only lowers a value: each request and
+limit a tier names becomes the smaller of the recipe's value and the tier's.
+`--nodes` alone sizes nothing, and `--size-memory` without `--nodes` is
+rejected. Without `--size-memory`, or with a count above the highest tier, the
+rendered values are unchanged; an `argocd-helm` bundle carries the sizing rows
+either way. Sizing never touches a path set by the recipe's inline overrides,
+a profile-locked path, a `--dynamic` path, or a `--set`, `--set-json` or
+`--set-file` override, and a bundle whose count and override leave a memory
+request above its limit at the selected tier fails.
 
 ```bash
-aicr bundle --recipe recipe.yaml --nodes 200 --output ./bundles
+aicr bundle --recipe recipe.yaml --nodes 200 --size-memory --output ./bundles
 ```
 
 Count the GPU nodes the cluster will reach before you next regenerate the
@@ -586,8 +588,9 @@ the cluster's total nodes, and its pods where known.
 
 An `argocd-helm` bundle sizes its upstream charts at install time instead,
 from the root value `sizing.nodeCount`, which defaults to the bundle's
-`--nodes`. Generate a bundle meant for clusters of different sizes without
-`--nodes`, and set the count when installing. `repoURL` is the registry
+`--nodes` when it was generated with `--size-memory`, and to 0 otherwise.
+Generate a bundle meant for clusters of different sizes without
+`--size-memory`, and set the count when installing. `repoURL` is the registry
 namespace the bundle was published to; a bundle pushed with
 `--output oci://` already carries it:
 
@@ -598,8 +601,8 @@ helm install aicr-bundle . \
 ```
 
 With `--vendor-charts` the charts are sized when the bundle is generated,
-like local charts, so state `--nodes` then: `sizing.nodeCount` does not
-lower them.
+like local charts, so pass `--nodes` and `--size-memory` then:
+`sizing.nodeCount` does not lower them.
 
 Each sized child Application carries `aicr.run/sizing-node-count`, and
 `aicr.run/sizing-tier` when a tier changed its values. A component's

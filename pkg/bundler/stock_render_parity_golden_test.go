@@ -482,6 +482,7 @@ func renderLeafFileDigests(ctx context.Context, t *testing.T, rr *recipe.RecipeR
 		config.WithStorageClass("aicr-parity-rwo"),
 		config.WithSharedStorageClass("aicr-parity-rwx"),
 		config.WithEstimatedNodeCount(3),
+		config.WithSizeMemory(true),
 	}
 
 	b, err := New(WithConfig(config.NewConfig(append(opts, extra...)...)))

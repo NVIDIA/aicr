@@ -16,6 +16,8 @@ package bundler
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"testing"
 
@@ -137,6 +139,14 @@ func nullLimitValues(req any) map[string]any {
 	return v
 }
 
+// nullMemoryValues is a 256Mi request under a 768Mi limit with the memory of
+// field (sizing.Requests or sizing.Limits) set to an explicit null.
+func nullMemoryValues(field string) map[string]any {
+	v := resourcesValues("256Mi", "768Mi")
+	component.SetValueByPath(v, "operator.resources."+field+".memory", nil)
+	return v
+}
+
 func TestApplySizing(t *testing.T) {
 	sz := sizingFixtureDocument(t)
 	tests := []struct {
@@ -213,6 +223,7 @@ func TestCheckRequestsWithinLimits(t *testing.T) {
 		{name: "unparseable", values: resourcesValues("x", "768Mi"), n: 100, wantErr: true},
 		{name: "only one side set", values: resourcesValues(nil, "768Mi"), n: 100},
 		{name: "null limit", values: nullLimitValues("1Gi"), n: 100},
+		{name: "null request", values: nullMemoryValues(sizing.Requests), n: 100},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -254,6 +265,7 @@ func TestExtractComponentValuesSizing(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := config.NewConfig(
 				config.WithEstimatedNodeCount(tt.nodes),
+				config.WithSizeMemory(tt.nodes > 0),
 				config.WithValueOverrides(map[string]map[string]string{sizingFixtureComponent: tt.set}),
 				config.WithValueOverridesTypedPaths(typedPaths(tt.typed)),
 				config.WithDynamicValues(map[string][]string{sizingFixtureComponent: tt.dynamic}),
@@ -325,7 +337,7 @@ func TestExtractComponentValuesSizingSkipsSetPaths(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			b, err := New(WithConfig(config.NewConfig(config.WithEstimatedNodeCount(200), tt.override)))
+			b, err := New(WithConfig(config.NewConfig(config.WithEstimatedNodeCount(200), config.WithSizeMemory(true), tt.override)))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -471,6 +483,7 @@ func TestExtractComponentValuesInstallSizing(t *testing.T) {
 				config.WithDeployer(config.DeployerArgoCDHelm),
 				config.WithVendorCharts(tt.vendor),
 				config.WithEstimatedNodeCount(tt.nodes),
+				config.WithSizeMemory(tt.nodes > 0),
 				config.WithValueOverrides(map[string]map[string]string{sizingFixtureComponent: tt.set}),
 				config.WithDynamicValues(map[string][]string{sizingFixtureComponent: tt.dynamic}),
 				config.WithValueOverridesTypedPaths(typedPaths(tt.typed)),
@@ -536,6 +549,43 @@ func TestQuantityOf(t *testing.T) {
 	}
 }
 
+// TestNodeCountAloneDoesNotSizeMemory fails when a node count without
+// WithSizeMemory lowers memory or becomes the argocd-helm default count.
+func TestNodeCountAloneDoesNotSizeMemory(t *testing.T) {
+	provider := sizingFixtureProvider(t)
+	for _, deployer := range []config.DeployerType{config.DeployerHelm, config.DeployerArgoCDHelm} {
+		t.Run(string(deployer), func(t *testing.T) {
+			b, err := New(WithConfig(config.NewConfig(config.WithDeployer(deployer), config.WithEstimatedNodeCount(200))))
+			if err != nil {
+				t.Fatal(err)
+			}
+			rr := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{Name: sizingFixtureComponent, Type: "helm",
+				ValuesFile: sizingFixtureValues, Source: "https://charts.example.com"}}}
+			rr.BindDataProvider(provider)
+			values, err := b.extractComponentValues(context.Background(), rr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v := values[sizingFixtureComponent]
+			gotReq, _ := component.GetValueByPath(v, "operator.resources.requests.memory")
+			gotLim, _ := component.GetValueByPath(v, "operator.resources.limits.memory")
+			if gotReq != "300Mi" || gotLim != "8Gi" {
+				t.Errorf("got %v/%v, want the values file's 300Mi/8Gi", gotReq, gotLim)
+			}
+			if deployer != config.DeployerArgoCDHelm {
+				return
+			}
+			d, err := b.buildDeployer(context.Background(), rr, values, nil, "")
+			if err != nil {
+				t.Fatalf("buildDeployer: %v", err)
+			}
+			if g := d.(*argocdhelm.Generator); g.SizingNodeCount != 0 || len(g.SizingRows[sizingFixtureComponent]) == 0 {
+				t.Errorf("SizingNodeCount = %d with %d rows, want 0 and the rows", g.SizingNodeCount, len(g.SizingRows[sizingFixtureComponent]))
+			}
+		})
+	}
+}
+
 // TestBuildDeployerHandsSizingToArgoCDHelm fails when the argocd-helm
 // generator does not receive the rows and the default sizing.nodeCount.
 func TestBuildDeployerHandsSizingToArgoCDHelm(t *testing.T) {
@@ -543,6 +593,7 @@ func TestBuildDeployerHandsSizingToArgoCDHelm(t *testing.T) {
 	cfg := config.NewConfig(
 		config.WithDeployer(config.DeployerArgoCDHelm),
 		config.WithEstimatedNodeCount(400),
+		config.WithSizeMemory(true),
 	)
 	b, err := New(WithConfig(cfg))
 	if err != nil {
@@ -600,5 +651,35 @@ func TestBuildRowsSharesBoundsAcrossResources(t *testing.T) {
 		if _, ok := component.GetValueByPath(rows[0].Values, path); !ok {
 			t.Errorf("row 250 is missing %s", path)
 		}
+	}
+}
+
+func TestParseQueryParamsSizeMemory(t *testing.T) {
+	tests := []struct {
+		name     string
+		query    string
+		want     bool
+		wantCode errors.ErrorCode
+	}{
+		{name: "unset", query: "nodes=200"},
+		{name: "set with nodes", query: "nodes=200&size-memory=true", want: true},
+		{name: "false without nodes", query: "size-memory=false"},
+		{name: "set without nodes", query: "size-memory=true", wantCode: errors.ErrCodeInvalidRequest},
+		{name: "not a bool", query: "nodes=200&size-memory=yes", wantCode: errors.ErrCodeInvalidRequest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			params, err := parseQueryParams(httptest.NewRequest(http.MethodPost, "/v1/bundle?"+tt.query, nil))
+			if tt.wantCode != "" {
+				errorstest.WantReportedCode(t, err, tt.wantCode)
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if params.sizeMemory != tt.want {
+				t.Errorf("sizeMemory = %v, want %v", params.sizeMemory, tt.want)
+			}
+		})
 	}
 }

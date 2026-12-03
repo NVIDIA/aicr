@@ -2,15 +2,16 @@
 
 A sizing file lowers a controller's memory request and limit for clusters
 smaller than the ones its values files are sized for, keyed on the GPU node
-count a user states with `aicr bundle --nodes` or, on an `argocd-helm`
-bundle, `sizing.nodeCount`. This page is how you write or refine one.
+count a user states with `aicr bundle --nodes --size-memory` or, on an
+`argocd-helm` bundle, `sizing.nodeCount`. This page is how you write or refine one.
 
 The design is [ADR-030](https://github.com/NVIDIA/aicr/blob/main/docs/design/030-node-count-sizing.md).
 The schema and loader live in the `pkg/recipe/sizing` package; the generation-time pass
 in `pkg/bundler/sizing.go`; the install-time rows and template in
 `pkg/bundler/deployer/argocdhelm/sizing.go`. The ADR holds the derivation
-rules below; one rule here departs from it, in that a `--dynamic` path is
-left unsized instead of rejected. The tier values and their readings live only in the sizing files, so tuning
+rules below. Two things here depart from it: sizing is opt-in
+(`--size-memory`) where the ADR has `--nodes` alone drive it, and a
+`--dynamic` path is left unsized instead of rejected. The tier values and their readings live only in the sizing files, so tuning
 a value is a data change.
 
 ## How sizing applies
@@ -24,9 +25,9 @@ a value is a data change.
 - A path the values files do not set is skipped. So are paths set by the
   recipe's inline `overrides`, an ADR-015 profile lock set, a `--dynamic`
   path, or a `--set`, `--set-json` or `--set-file` override.
-- After every override, a sized request above its limit fails the bundle with
-  `ErrCodeInvalidRequest`. On `argocd-helm` only the row the bundle's own
-  `--nodes` selects is checked; every other row leaves out a limit that is
+- After every override, a memory request above its limit at the selected tier
+  fails the bundle with `ErrCodeInvalidRequest`. On `argocd-helm` only the row
+  the bundle's own count selects is checked; every other row leaves out a limit that is
   below the static request, so a bundle with no count always builds.
 - On `argocd-helm`, an upstream chart that is not vendored is sized at install
   time: the bundler writes `static/<name>-sizing.yaml` with one row per tier
@@ -179,7 +180,7 @@ reading is one `kubectl top pod` sample; it is a floor, not a peak.
    now decide each field, and drop readings nothing uses any more.
 4. Run `go test ./pkg/recipe/sizing/` and bundle the recipe at a count
    inside the tier to see the new values. A change to the lowest tier also
-   moves the stock render golden, which bundles every leaf at `--nodes 3`:
+   moves the stock render golden, which bundles every leaf at `--nodes 3 --size-memory`:
    regenerate it with
    `AICR_UPDATE_GOLDEN=1 go test ./pkg/bundler/ -run TestStockRenderParityGolden`.
 

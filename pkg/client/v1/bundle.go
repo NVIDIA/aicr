@@ -162,9 +162,13 @@ type BundleOptions struct {
 	WorkloadSelector map[string]string
 
 	// Nodes is the estimated GPU node count. It is written to the registry's
-	// nodeCountPaths and selects the memory tier of each component with a
-	// sizing file (ADR-030). 0 means unset.
+	// nodeCountPaths and, with SizeMemory, selects the memory tier of each
+	// component with a sizing file (ADR-030). 0 means unset.
 	Nodes int
+
+	// SizeMemory lowers the memory of each component with a sizing file to
+	// the tier covering Nodes (ADR-030). MakeBundle rejects it without Nodes.
+	SizeMemory bool
 
 	// StorageClass / SharedStorageClass name the Kubernetes StorageClasses
 	// components request for local and RWX-shared volumes respectively.
@@ -293,6 +297,7 @@ func (o BundleOptions) bundlerConfig() *BundleConfig {
 		config.WithWorkloadGateTaint(o.WorkloadGate),
 		config.WithWorkloadSelector(o.WorkloadSelector),
 		config.WithEstimatedNodeCount(o.Nodes),
+		config.WithSizeMemory(o.SizeMemory),
 		config.WithStorageClass(o.StorageClass),
 		config.WithSharedStorageClass(o.SharedStorageClass),
 		config.WithRuntimeMetrics(o.RuntimeMetrics),

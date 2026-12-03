@@ -68,7 +68,7 @@ func (b *DefaultBundler) planSizing(ctx context.Context, rr *recipe.RecipeResult
 	values map[string]any) (sizingPlan, error) {
 
 	atInstall := b.sizedAtInstall(ref)
-	n := b.Config.EstimatedNodeCount()
+	n := b.Config.SizingNodeCount()
 	if n <= 0 && !atInstall {
 		return sizingPlan{}, nil
 	}
@@ -106,7 +106,7 @@ func (b *DefaultBundler) finishSizing(p sizingPlan, ref *recipe.ComponentRef, va
 		return nil
 	}
 	if !p.atInstall {
-		if err := checkRequestsWithinLimits(values, p.file, b.Config.EstimatedNodeCount()); err != nil {
+		if err := checkRequestsWithinLimits(values, p.file, b.Config.SizingNodeCount()); err != nil {
 			return errors.WrapWithContext(errors.ErrCodeInvalidRequest, "memory request exceeds its limit at this node count after overrides", err,
 				map[string]any{errCtxKeyComponent: ref.Name})
 		}
@@ -129,7 +129,7 @@ func (b *DefaultBundler) installRows(p sizingPlan, ref *recipe.ComponentRef, val
 		return p.recipeSets(path) || overrideReaches(sets, path) || typedOverrideWrites(typed, path) ||
 			overrideReaches(dynamic, path)
 	}
-	return buildRows(ref, values, skip, p.file, b.Config.EstimatedNodeCount())
+	return buildRows(ref, values, skip, p.file, b.Config.SizingNodeCount())
 }
 
 // installSizing returns the rows of every component in componentValues that
