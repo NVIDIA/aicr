@@ -31,25 +31,131 @@ func decodeSlack(t *testing.T, payload []byte) string {
 	return msg.Text
 }
 
-func TestSlackPayloadListsLanesNeedingAttention(t *testing.T) {
+// tableRows returns the fenced lane rows, which is where every per-lane
+// assertion below belongs: text outside the fence is the headline and the
+// dashboard link.
+func tableRows(t *testing.T, text string) []string {
+	t.Helper()
+	open := strings.Index(text, "```\n")
+	if open < 0 {
+		t.Fatalf("digest carries no code fence:\n%s", text)
+	}
+	rest := text[open+4:]
+	close := strings.Index(rest, "```")
+	if close < 0 {
+		t.Fatalf("digest's code fence is never closed:\n%s", text)
+	}
+	return strings.Split(strings.TrimSuffix(rest[:close], "\n"), "\n")
+}
+
+// statusColumn is the rune offset of a row's status glyph. Runes, not bytes:
+// the column alignment this asserts is what a reader sees, and a multi-byte
+// lane name would make the two disagree.
+func statusColumn(t *testing.T, line string) int {
+	t.Helper()
+	for i, r := range []rune(line) {
+		if strings.ContainsRune("✅❌⚠⏳➖", r) {
+			return i
+		}
+	}
+	t.Fatalf("row carries no status glyph: %q", line)
+	return -1
+}
+
+// The digest mirrors the page's first three columns for EVERY lane, passing
+// ones included. A digest that named only what was broken left the reader
+// unable to tell "nothing to report" from "the lane stopped reporting".
+func TestSlackPayloadListsEveryLane(t *testing.T) {
 	payload, err := SlackPayload(sampleReport(), "https://example.invalid/page")
 	if err != nil {
 		t.Fatalf("SlackPayload: %v", err)
 	}
 	text := decodeSlack(t, payload)
+
+	rows := tableRows(t, text)
+	if len(rows) != 3 {
+		t.Errorf("got %d lane rows, want one per lane\ngot: %s", len(rows), text)
+	}
 	for _, want := range []string{
-		"azure-h100/inference", "readiness gate: dcgm-exporter",
-		"gcp-h100/training", "known CDI void, #4096",
-		"<https://example.invalid/page|full dashboard>",
+		"aws-h100/training", "EKS / H100", "✅ pass",
+		"azure-h100/inference", "AKS / H100", "❌ fail",
+		"gcp-h100/training", "GKE / H100", "⚠️ no-run",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("digest is missing %q\ngot: %s", want, text)
 		}
 	}
-	// Green lanes are summarized, never listed: the digest is read for what
-	// needs action.
-	if strings.Contains(text, "aws-h100/training") {
-		t.Errorf("digest listed a passing lane\ngot: %s", text)
+	if !strings.Contains(text, "<https://example.invalid/page|full dashboard>") {
+		t.Errorf("digest is missing the dashboard link\ngot: %s", text)
+	}
+}
+
+// Only the first three columns. The run link, the failure detail and the
+// lane note live on the page: a channel post that reproduced them was a
+// screenful, which is how a daily digest becomes something people mute.
+func TestSlackPayloadCarriesOnlyTheFirstThreeColumns(t *testing.T) {
+	text := decodeSlack(t, mustPayload(t, sampleReport()))
+	for _, unwanted := range []string{
+		"readiness gate: dcgm-exporter", // Detail
+		"known CDI void, #4096",         // Note
+		"https://example.invalid/2",     // the lane's run link
+		"3/3",                           // the window column
+	} {
+		if strings.Contains(text, unwanted) {
+			t.Errorf("digest carries %q, which belongs to a dropped column\ngot: %s", unwanted, text)
+		}
+	}
+}
+
+// Slack renders no link syntax inside a code block, so a dashboard link
+// placed in the fence would reach the channel as literal angle brackets.
+func TestSlackPayloadKeepsTheDashboardLinkOutsideTheFence(t *testing.T) {
+	payload, err := SlackPayload(sampleReport(), "https://example.invalid/page")
+	if err != nil {
+		t.Fatalf("SlackPayload: %v", err)
+	}
+	// Decoded, not raw: Go's JSON encoder writes < and > as \u003c / \u003e,
+	// which Slack unescapes on receipt. The assertion belongs on the text
+	// Slack will actually render.
+	text := decodeSlack(t, payload)
+	fenceClose := strings.LastIndex(text, "```")
+	link := strings.Index(text, "<https://example.invalid/page|full dashboard>")
+	if link < 0 {
+		t.Fatalf("digest is missing the dashboard link\ngot: %s", text)
+	}
+	if link < fenceClose {
+		t.Errorf("dashboard link sits inside the code fence, where Slack will not render it\ngot: %s", text)
+	}
+}
+
+// Columns are padded by rune, not byte. A single multi-byte rune in a lane
+// name would otherwise shorten its row and break the alignment below it.
+func TestSlackPayloadAlignsColumnsByRune(t *testing.T) {
+	r := sampleReport()
+	// Deliberately NOT the widest row: a multi-byte name that is already the
+	// longest gets no padding either way, so byte-counting would survive it.
+	r.Lanes[0].ID = "café/training"
+	rows := tableRows(t, decodeSlack(t, mustPayload(t, r)))
+	want := statusColumn(t, rows[0])
+	for _, line := range rows[1:] {
+		if got := statusColumn(t, line); got != want {
+			t.Errorf("status column at rune %d, want %d (rows are not aligned)\ngot: %q", got, want, line)
+		}
+	}
+}
+
+// Lane order is the page's own. The two surfaces are read side by side, and
+// a reader who finds a lane in one expects the same position in the other.
+func TestSlackPayloadFollowsPageOrder(t *testing.T) {
+	r := sampleReport()
+	rows := tableRows(t, decodeSlack(t, mustPayload(t, r)))
+	if len(rows) != len(r.Lanes) {
+		t.Fatalf("got %d rows, want %d", len(rows), len(r.Lanes))
+	}
+	for i, l := range r.Lanes {
+		if !strings.HasPrefix(rows[i], l.ID) {
+			t.Errorf("row %d is %q, want it to start with %q", i, rows[i], l.ID)
+		}
 	}
 }
 
@@ -64,17 +170,8 @@ func TestSlackPayloadPostsOnAGreenDay(t *testing.T) {
 	if !strings.Contains(text, "all 1 lanes green") {
 		t.Errorf("green digest = %q, want an explicit all-clear", text)
 	}
-}
-
-// Long failure details and notes are operator-supplied text. Encoding them
-// through encoding/json rather than shell interpolation is what stops a quote
-// producing a malformed request or forging message structure.
-func TestSlackPayloadEscapesQuotesAndNewlines(t *testing.T) {
-	r := sampleReport()
-	r.Lanes[1].Detail = `readiness "gate" failed` + "\nsecond line"
-	text := decodeSlack(t, mustPayload(t, r))
-	if !strings.Contains(text, `readiness "gate" failed`) {
-		t.Errorf("quoted detail did not survive the round trip: %q", text)
+	if rows := tableRows(t, text); len(rows) != 1 {
+		t.Errorf("green digest carries %d rows, want the lane table\ngot: %s", len(rows), text)
 	}
 }
 
@@ -84,37 +181,17 @@ func TestSlackPayloadCapsTheLaneList(t *testing.T) {
 	for i := 0; i < slackLaneCap+4; i++ {
 		r.Lanes = append(r.Lanes, Lane{
 			ID: "lane-" + string(rune('a'+i)) + "/training", Status: StatusFail,
+			Service: "EKS", Accelerator: "h100",
 		})
 	}
 	r.Summary = Summary{Total: len(r.Lanes), Fail: len(r.Lanes)}
 	text := decodeSlack(t, mustPayload(t, r))
-	if strings.Count(text, "\n• ") != slackLaneCap {
-		t.Errorf("listed %d lanes, want the %d cap\ngot: %s",
-			strings.Count(text, "\n• "), slackLaneCap, text)
+	if rows := tableRows(t, text); len(rows) != slackLaneCap {
+		t.Errorf("listed %d lanes, want the %d cap\ngot: %s", len(rows), slackLaneCap, text)
 	}
 	if !strings.Contains(text, "…and 4 more") {
 		t.Errorf("capped digest does not say how many were elided\ngot: %s", text)
 	}
-}
-
-// Failures sort before silent lanes: a failure has a run to open, which is the
-// cheaper place to start.
-func TestSlackPayloadOrdersFailuresBeforeNoRuns(t *testing.T) {
-	text := decodeSlack(t, mustPayload(t, sampleReport()))
-	fail := strings.Index(text, "azure-h100/inference")
-	noRun := strings.Index(text, "gcp-h100/training")
-	if fail < 0 || noRun < 0 || fail > noRun {
-		t.Errorf("want the failing lane before the no-run lane\ngot: %s", text)
-	}
-}
-
-func mustPayload(t *testing.T, r Report) []byte {
-	t.Helper()
-	payload, err := SlackPayload(r, "")
-	if err != nil {
-		t.Fatalf("SlackPayload: %v", err)
-	}
-	return payload
 }
 
 // A lane still running is not a green lane. Counting only failures and
@@ -125,7 +202,8 @@ func TestSlackPayloadDoesNotCallARunningLaneGreen(t *testing.T) {
 		GeneratedAt: "2026-12-02T10:00:00Z",
 		Summary:     Summary{Total: 1, InProgress: 1},
 		Lanes: []Lane{{
-			ID: "aws-h100/training", Status: StatusInProgress, Detail: "run in progress",
+			ID: "aws-h100/training", Status: StatusInProgress,
+			Service: "EKS", Accelerator: "h100",
 		}},
 	}
 	text := decodeSlack(t, mustPayload(t, r))
@@ -140,85 +218,85 @@ func TestSlackPayloadDoesNotCallARunningLaneGreen(t *testing.T) {
 	}
 }
 
-// Detail and Note are the only free text in the digest, and Slack reads
-// `<...>` as control syntax. An unescaped `<!here>` in a lane note would ping
-// the whole channel on every digest, and `<url|text>` would render a link
-// whose visible text says something other than where it goes.
+// A lane carries both of its registry fields or neither. Neither renders as
+// an em dash, so a row missing its metadata reads as absent rather than as a
+// malformed "/" cell.
+func TestSlackPayloadRendersAMissingTargetAsAnEmDash(t *testing.T) {
+	text := decodeSlack(t, mustPayload(t, Report{
+		GeneratedAt: "2026-12-02T10:00:00Z",
+		Summary:     Summary{Total: 1, Fail: 1},
+		Lanes:       []Lane{{ID: "mystery/training", Status: StatusFail}},
+	}))
+	if strings.Contains(text, " / ") {
+		t.Errorf("a lane with no service or accelerator rendered a bare separator\ngot: %s", text)
+	}
+	if !strings.Contains(text, "—") {
+		t.Errorf("a lane with no service or accelerator did not render an em dash\ngot: %s", text)
+	}
+}
+
+// The lane identifier is the one field of this message that is data, and a
+// code fence is not a sanitizer: Slack reads `<...>` as control syntax, so an
+// unescaped `<!here>` would ping the whole channel on every digest.
 func TestSlackPayloadEscapesMrkdwnControlCharacters(t *testing.T) {
 	tests := []struct {
 		name     string
-		lane     Lane
+		id       string
 		wantGone string
 		wantSeen string
 	}{
 		{
-			name: "a channel ping in a note",
-			lane: Lane{ID: "aws-h100/training", Status: StatusFail,
-				Note: "paging <!here> until this is triaged"},
+			name:     "a channel ping",
+			id:       "<!here>/training",
 			wantGone: "<!here>",
 			wantSeen: "&lt;!here&gt;",
 		},
 		{
-			name: "a disguised link in a note",
-			lane: Lane{ID: "aws-h100/training", Status: StatusFail,
-				Note: "<https://example.invalid/evil|the run>"},
+			name:     "a disguised link",
+			id:       "<https://example.invalid/evil|the run>",
 			wantGone: "|the run>",
 			wantSeen: "&lt;https://example.invalid/evil|the run&gt;",
 		},
 		{
-			name: "an ampersand in a failing step name",
-			lane: Lane{ID: "aws-h100/training", Status: StatusFail,
-				Detail: "Build & push failed"},
-			wantSeen: "Build &amp; push failed",
+			name:     "an ampersand",
+			id:       "aws&gcp/training",
+			wantSeen: "aws&amp;gcp/training",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			payload, err := SlackPayload(Report{
+			text := decodeSlack(t, mustPayload(t, Report{
 				GeneratedAt: "2026-12-02T10:00:00Z",
 				Summary:     Summary{Total: 1, Fail: 1},
-				Lanes:       []Lane{tt.lane},
-			}, "")
-			if err != nil {
-				t.Fatalf("SlackPayload: %v", err)
+				Lanes:       []Lane{{ID: tt.id, Status: StatusFail}},
+			}))
+			if tt.wantGone != "" && strings.Contains(text, tt.wantGone) {
+				t.Errorf("digest still carries %q:\n%s", tt.wantGone, text)
 			}
-			var got struct {
-				Text string `json:"text"`
-			}
-			if err := json.Unmarshal(payload, &got); err != nil {
-				t.Fatalf("payload is not valid JSON: %v", err)
-			}
-			if tt.wantGone != "" && strings.Contains(got.Text, tt.wantGone) {
-				t.Errorf("digest still carries %q:\n%s", tt.wantGone, got.Text)
-			}
-			if !strings.Contains(got.Text, tt.wantSeen) {
-				t.Errorf("digest is missing the escaped form %q:\n%s", tt.wantSeen, got.Text)
+			if !strings.Contains(text, tt.wantSeen) {
+				t.Errorf("digest is missing the escaped form %q:\n%s", tt.wantSeen, text)
 			}
 		})
 	}
 }
 
-// Escaping must not reach the links the digest builds itself, or every run
-// link would render as literal text.
-func TestSlackPayloadKeepsItsOwnLinksIntact(t *testing.T) {
-	payload, err := SlackPayload(Report{
-		GeneratedAt: "2026-12-02T10:00:00Z",
-		Summary:     Summary{Total: 1, Fail: 1},
-		Lanes: []Lane{{
-			ID: "aws-h100/training", Status: StatusFail,
-			LastRun: &RunRef{ID: "1", URL: "https://example.invalid/1"},
-		}},
-	}, "https://example.invalid/page")
+// The table is newline-separated, so the payload is only postable because the
+// text is JSON-encoded rather than interpolated into the workflow's shell.
+func TestSlackPayloadEncodesTheTableAsOneJSONString(t *testing.T) {
+	payload := mustPayload(t, sampleReport())
+	if strings.Contains(string(payload), "\n") {
+		t.Errorf("payload carries a raw newline, which would break the POST body:\n%s", payload)
+	}
+	if rows := tableRows(t, decodeSlack(t, payload)); len(rows) != 3 {
+		t.Errorf("decoded payload lost its rows: %v", rows)
+	}
+}
+
+func mustPayload(t *testing.T, r Report) []byte {
+	t.Helper()
+	payload, err := SlackPayload(r, "")
 	if err != nil {
 		t.Fatalf("SlackPayload: %v", err)
 	}
-	// Decoded, not raw: Go's JSON encoder writes < and > as \u003c / \u003e,
-	// which Slack unescapes on receipt. The assertion belongs on the text
-	// Slack will actually render.
-	text := decodeSlack(t, payload)
-	for _, want := range []string{"<https://example.invalid/1|run>", "<https://example.invalid/page|full dashboard>"} {
-		if !strings.Contains(text, want) {
-			t.Errorf("payload is missing the link %q:\n%s", want, text)
-		}
-	}
+	return payload
 }

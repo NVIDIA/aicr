@@ -18,21 +18,23 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"aicr.run/pkg/errors"
 )
 
-// slackLaneCap bounds how many lane lines the digest carries. A channel post
-// longer than a screen is scrolled past rather than read; past the cap the
-// message says how many more there are and links the page.
-const slackLaneCap = 8
+// slackLaneCap bounds how many lane rows the digest carries. The table is the
+// message, so the cap is not an editorial choice about what deserves a line;
+// it only stops a registry that grew unexpectedly from producing a post no
+// one can scroll past. The page carries any remainder.
+const slackLaneCap = 24
 
 // SlackPayload renders the daily digest as a ready-to-POST incoming-webhook
 // body.
 //
 // The JSON is encoded here rather than interpolated in the workflow's shell so
-// a lane note or a failure detail containing a quote cannot produce a
-// malformed request — or forge message structure.
+// a lane identifier containing a quote cannot produce a malformed request — or
+// forge message structure.
 //
 // Healthy days still post. A digest that appears only on failure trains the
 // channel to read silence as "no news", which is indistinguishable from the
@@ -63,25 +65,27 @@ func SlackPayload(r Report, pageURL string) ([]byte, error) {
 		}
 	}
 
-	// Failing lanes before silent ones: a failure has a run to open, while a
-	// no-run needs someone to go looking, and the first is the cheaper start.
-	var attn []Lane
-	for _, want := range []string{StatusFail, StatusNoRun, StatusInProgress} {
-		for _, l := range r.Lanes {
-			if l.Status == want {
-				attn = append(attn, l)
-			}
-		}
+	// Lane order is the page's own, not a digest-specific ranking: the two
+	// surfaces are read side by side, and a reader who finds a lane in one
+	// expects the same position in the other.
+	rows := r.Lanes
+	elided := 0
+	if len(rows) > slackLaneCap {
+		elided = len(rows) - slackLaneCap
+		rows = rows[:slackLaneCap]
 	}
-	for i, l := range attn {
-		if i == slackLaneCap {
-			fmt.Fprintf(&b, "\n…and %d more", len(attn)-i)
-			break
-		}
-		b.WriteString("\n• ")
-		b.WriteString(laneLine(l))
+	if len(rows) > 0 {
+		b.WriteString("\n```\n")
+		b.WriteString(laneTable(rows))
+		b.WriteString("```")
+	}
+	if elided > 0 {
+		fmt.Fprintf(&b, "\n…and %d more", elided)
 	}
 
+	// The link sits outside the fence on purpose: Slack renders no link
+	// syntax inside a code block, so a dashboard link placed there would
+	// reach the channel as literal angle-bracket text.
 	if pageURL != "" {
 		fmt.Fprintf(&b, "\n<%s|full dashboard>", pageURL)
 	}
@@ -95,6 +99,64 @@ func SlackPayload(r Report, pageURL string) ([]byte, error) {
 	return payload, nil
 }
 
+// laneTable renders the page's first three columns — lane, service / GPU,
+// status — as fixed-width rows.
+//
+// Slack has no table markup, so the columns are padded here and the block is
+// fenced, a code fence being the only element Slack renders monospaced. The
+// status glyph is last on every line because an emoji is not one cell wide:
+// a column padded after it would not line up.
+func laneTable(lanes []Lane) string {
+	type row struct{ lane, target, status string }
+
+	rows := make([]row, 0, len(lanes))
+	laneWidth, targetWidth := 0, 0
+	for _, l := range lanes {
+		// Lane identifiers come from the reservation registry rather than
+		// from a workflow, but they are still the one field of this message
+		// that is data, and a code fence is not a sanitizer.
+		r := row{lane: escapeMrkdwn(l.ID), target: escapeMrkdwn(target(l)), status: statusLabel(l.Status)}
+		laneWidth = max(laneWidth, utf8.RuneCountInString(r.lane))
+		targetWidth = max(targetWidth, utf8.RuneCountInString(r.target))
+		rows = append(rows, r)
+	}
+
+	var b strings.Builder
+	for _, r := range rows {
+		fmt.Fprintf(&b, "%s  %s  %s\n", pad(r.lane, laneWidth), pad(r.target, targetWidth), r.status)
+	}
+	return b.String()
+}
+
+// target is the page's "Service / GPU" cell. A lane carries both or neither,
+// but neither is rendered as an em dash rather than a bare separator, so a
+// registry row missing its metadata reads as absent instead of malformed.
+func target(l Lane) string {
+	if l.Service == "" && l.Accelerator == "" {
+		return "—"
+	}
+	return fmt.Sprintf("%s / %s", l.Service, strings.ToUpper(l.Accelerator))
+}
+
+// statusLabel reuses the page's glyph table, so the two surfaces cannot drift
+// into describing the same status differently.
+func statusLabel(status string) string {
+	if mark, ok := statusMark[status]; ok {
+		return mark
+	}
+	return status
+}
+
+// pad right-pads to a rune width. len() would count UTF-8 bytes, which is the
+// wrong unit for a column: one multi-byte rune in a lane name would shorten
+// every row below it.
+func pad(s string, width int) string {
+	if n := width - utf8.RuneCountInString(s); n > 0 {
+		return s + strings.Repeat(" ", n)
+	}
+	return s
+}
+
 // escapeMrkdwn neutralizes the three characters Slack treats as control
 // syntax. Order matters: & must be replaced first, or the entities written by
 // the later replacements would themselves be escaped.
@@ -102,28 +164,4 @@ func escapeMrkdwn(s string) string {
 	s = strings.ReplaceAll(s, "&", "&amp;")
 	s = strings.ReplaceAll(s, "<", "&lt;")
 	return strings.ReplaceAll(s, ">", "&gt;")
-}
-
-func laneLine(l Lane) string {
-	var b strings.Builder
-	b.WriteString(l.ID)
-	b.WriteString(" — ")
-	b.WriteString(l.Status)
-	// Detail and Note are the only free text in the digest: a failing step
-	// name from a workflow, and a human-written annotation. Both go through
-	// mrkdwn escaping, because Slack reads `<...>` as control syntax — an
-	// unescaped `<!here>` in a lane note would ping the channel on every
-	// digest, and `<url|text>` would render a link whose visible text says
-	// something other than where it goes.
-	if l.Detail != "" {
-		b.WriteString(": ")
-		b.WriteString(escapeMrkdwn(l.Detail))
-	}
-	if l.Note != "" {
-		fmt.Fprintf(&b, " (note: %s)", escapeMrkdwn(l.Note))
-	}
-	if l.LastRun != nil && l.LastRun.URL != "" {
-		fmt.Fprintf(&b, " <%s|run>", l.LastRun.URL)
-	}
-	return b.String()
 }

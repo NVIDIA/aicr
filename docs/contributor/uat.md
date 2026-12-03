@@ -433,6 +433,8 @@ The workflow runs when **UAT Nightly Batch** completes, which is when the night'
 
 The digest posts on green days too. One that appears only on failure trains the channel to read silence as "all clear", which is indistinguishable from the dashboard itself having broken — the same blindness this replaces.
 
+The digest carries the page's first three columns — lane, service / GPU, status — for **every** lane, in the page's own order, as a fenced fixed-width table. Slack has no table markup, so a code fence is the only element it renders monospaced, and the status glyph sits last on each line because an emoji is not one cell wide. The window, the run link, the failure detail and the lane note stay on the page: reproducing them turned the post into a screenful, and a daily post that long is one people mute.
+
 ## Adding a reservation
 
 Reservations are data, not code. To onboard a new reserved pool, add a row to `infra/uat/reservations.yaml`:
