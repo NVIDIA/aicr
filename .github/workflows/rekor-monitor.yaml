@@ -85,10 +85,12 @@
 #   - Tamper / consistency failure (security issue + page): the Merkle consistency
 #     proof failed. Re-run once to rule out a corrupt cached proof; a persistent
 #     break is a tamper signal: escalate to Sigstore.
-#   - Operational (no page): a red hourly job with no issue is a transient infra
-#     blip (Sigstore/Rekor/TUF/GitHub-API) that self-heals; the "degraded" issue
-#     appears only after three consecutive failed runs and needs no action unless
-#     it persists.
+#   - Operational (no page): a red hourly job with no issue is usually a transient
+#     infra blip (Sigstore/Rekor/TUF/GitHub-API) that clears on a later run; the
+#     "degraded" issue appears only after three consecutive failed runs. A failure
+#     that persists can also be an upstream API change the monitor needs a fix
+#     for (the 2026-11-06 move of the v2 shard under /api/v2 needed #4172), so
+#     read the run log's error before waiting it out.
 #   - Degraded (no page, but real): the same issue title also covers a catch-up
 #     that is NOT converging (the log outpacing the bounded per-run scan). Here the
 #     monitor completed every pass; it will NOT self-heal. The issue body says so
@@ -126,7 +128,10 @@ env:
   # "which tags a real release actually signed" (see the "Fetch signed release
   # tags" step). MUST name the same workflow as CERT_SUBJECT above: the cert SAN
   # is <this-workflow>@refs/tags/<tag>, so its run history is the authoritative,
-  # deletion-proof record of legitimate signings. Change both together.
+  # deletion-proof record of legitimate signings. Change both together. It must
+  # also run only on tag pushes: a branch-push run's head_branch is a branch name
+  # the runs API does not tell apart from a tag, so a branch named like a tag
+  # would allowlist that tag.
   RELEASE_WORKFLOW_FILE: on-tag.yaml
 
 jobs:
@@ -156,7 +161,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
-          go-version-file: go.mod
+          # The patched Go release, not go.mod's minimum: the monitor parses
+          # certificates anyone can submit to the log.
+          go-version-file: .go-version
 
       - name: Fetch previous checkpoint artifact
         # Cross-run artifact fetch via the API (download-artifact only sees the
@@ -410,7 +417,8 @@ jobs:
           else
             opening="The Rekor v2 monitor has been **unable to complete** for 3+ consecutive hourly runs (latest: [run ${GITHUB_RUN_ID}](${run_url}))."
             detail="This is an **operational** problem (Sigstore/Rekor/TUF reachability or the GitHub API), **not** a security finding: no tamper or identity signal was detected."
-            detail="${detail} No maintainer action is required unless it persists; the check will resume automatically when upstream recovers."
+            detail="${detail} Most of these clear when upstream recovers. A failure that lasts this long can also be an upstream API change the monitor needs a fix for"
+            detail="${detail} (the 2026-11-06 move of the v2 shard under \`/api/v2\` needed one), so read the run log's error before waiting it out."
           fi
           {
             echo "${opening}"
