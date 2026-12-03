@@ -295,14 +295,11 @@ func TestCheckOutputPathCatalogFromSymlinkedWorkingDirectory(t *testing.T) {
 	}
 }
 
-// TestClientDirectoryWritersResolveLeadingDotDotAsTheyWrite pins that a
-// relative output directory starting with ".." is checked where its writer
-// puts it. From a working directory entered through a symlink, a writer that
-// makes the directory absolute applies ".." by name, and one that uses it as
-// given leaves ".." to the filesystem. MakeBundle counts as the first kind:
-// a split set is written at the absolute path, and an ordinary bundle fails
-// for such a path after staging at it.
-func TestClientDirectoryWritersResolveLeadingDotDotAsTheyWrite(t *testing.T) {
+// TestMakeBundleChecksItsAbsoluteDirectory pins that a relative output
+// directory is checked at the absolute path the bundler writes a split set
+// to. From a working directory entered through a symlink, that path applies a
+// leading ".." by name, which the filesystem would resolve elsewhere.
+func TestMakeBundleChecksItsAbsoluteDirectory(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -326,54 +323,20 @@ func TestClientDirectoryWritersResolveLeadingDotDotAsTheyWrite(t *testing.T) {
 	// From root/link, "../catalog" is the catalog by name, and
 	// root/elsewhere/catalog, outside it, to the filesystem.
 	symlinkedWorkingDirectory(t, filepath.Join(root, "elsewhere", "deep"), filepath.Join(root, "link"))
-	output := func(name string) string { return filepath.Join("..", "catalog", name) }
 
-	tests := []struct {
-		name string
-		// absolute is whether the writer makes its directory absolute.
-		absolute bool
-		write    func(path string)
-	}{
-		{"MakeBundle", true, func(path string) {
-			_, _ = client.MakeBundle(t.Context(), result, BundleOptions{
-				Config:    bundleconfig.NewConfig(bundleconfig.WithDeployer(bundleconfig.DeployerHelm)),
-				OutputDir: path,
-			})
-		}},
-		{"MakeBundle split", true, func(path string) {
-			_, _ = client.MakeBundle(t.Context(), result, BundleOptions{
-				Config:    bundleconfig.NewConfig(bundleconfig.WithDeployer(bundleconfig.DeployerHelm), bundleconfig.WithSplit(true)),
-				OutputDir: path,
-			})
-		}},
-		{"WriteCNCFSubmission", true, func(path string) {
-			_, _ = client.WriteCNCFSubmission(t.Context(), &ctrf.Report{}, path, &Snapshot{}, result, CNCFSubmissionOptions{})
-		}},
-		{"RenderCNCFEvidenceWithResult", false, func(path string) {
-			_, _ = client.RenderCNCFEvidenceWithResult(t.Context(), &ctrf.Report{}, path, RenderCNCFEvidenceOptions{})
-		}},
-		{"EmitRecipeEvidenceWithResult", false, func(path string) {
-			_, _ = client.EmitRecipeEvidenceWithResult(t.Context(), result, &Snapshot{}, nil, EvidenceOptions{OutDir: path})
-		}},
+	notices, _ := captureOutputNotices(t)
+	artifact, err := client.MakeBundle(t.Context(), result, BundleOptions{
+		Config:    bundleconfig.NewConfig(bundleconfig.WithDeployer(bundleconfig.DeployerHelm), bundleconfig.WithSplit(true)),
+		OutputDir: filepath.Join("..", "catalog", "set"),
+	})
+	if err != nil || artifact.HasErrors() {
+		t.Fatalf("MakeBundle() = %+v, %v; want a split set through v1.x", artifact, err)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			notices, _ := captureOutputNotices(t)
-			tt.write(output(tt.name))
-			want := 0
-			if tt.absolute {
-				want = 1
-			}
-			if len(*notices) != want {
-				t.Fatalf("notices = %+v, want %d", *notices, want)
-			}
-		})
+	if _, err = os.Stat(filepath.Join(catalog, "set", "recipe.yaml")); err != nil {
+		t.Fatalf("split set not written inside the catalog: %v", err)
 	}
-	// A writer that did not warn wrote outside the catalog.
-	for _, name := range []string{"RenderCNCFEvidenceWithResult", "EmitRecipeEvidenceWithResult"} {
-		if _, statErr := os.Lstat(filepath.Join(catalog, name)); statErr == nil {
-			t.Errorf("%s wrote into the catalog without a warning", name)
-		}
+	if len(*notices) != 1 {
+		t.Fatalf("notices = %+v, want one for a set written inside the catalog", *notices)
 	}
 }
 

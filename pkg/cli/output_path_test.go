@@ -281,7 +281,8 @@ func TestDataCommandsCheckOutputPaths(t *testing.T) {
 	})
 
 	// mirror list creates the file it is given, and the filesystem cannot
-	// resolve ".." below a missing directory, so nothing lands in the catalog.
+	// resolve ".." below a missing directory, so the path is not one inside
+	// the catalog. The absent recipe stops the run before the write.
 	t.Run("mirror list path the filesystem cannot resolve", func(t *testing.T) {
 		dir := emptyCatalogDir(t)
 		logs := captureWarnings(t)

@@ -178,7 +178,7 @@ func (c *Client) EmitRecipeEvidenceWithResult(
 	if opts.OutDir == "" {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "evidence OutDir is required")
 	}
-	if err := c.checkOutputDir(opts.OutDir, false); err != nil {
+	if err := c.checkOutputDir(opts.OutDir); err != nil {
 		return nil, err
 	}
 
@@ -469,7 +469,7 @@ func (c *Client) RenderCNCFEvidenceWithResult(ctx context.Context, report *ctrf.
 	if dir == "" {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "CNCF evidence directory is required")
 	}
-	if err := c.checkOutputDir(dir, false); err != nil {
+	if err := c.checkOutputDir(dir); err != nil {
 		return nil, err
 	}
 	if err := rejectWithheldChecks(report); err != nil {

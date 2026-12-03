@@ -54,6 +54,10 @@ var outputInsideCatalogNotice = deprecation.Notice{
 // ErrCodeInvalidRequest. A Client with another source has no such directory
 // and accepts every path. An empty path names the working directory.
 //
+// The directory is the one the Client opened when it was built. A directory
+// that later replaces it at the same path is a different directory, and a
+// path inside that one is not reported.
+//
 //nolint:unparam // the error result is the v2.0.0 contract; v1.x only warns.
 func (c *Client) CheckOutputPath(path string) error {
 	if c == nil || !pathInsideDir(c.catalogDir, path) {
@@ -66,19 +70,15 @@ func (c *Client) CheckOutputPath(path string) error {
 }
 
 // checkOutputDir is CheckOutputPath for a directory this Client's writers
-// fill. They join file names onto the directory, which applies its ".."
-// segments by name before the filesystem sees them, so the check is given the
-// same cleaned path. absolute is whether the writer first makes the directory
-// absolute, which also applies a leading ".." by name, against the working
-// directory as os.Getwd reports it.
-func (c *Client) checkOutputDir(dir string, absolute bool) error {
-	dir = filepath.Clean(dir)
-	if absolute {
-		if abs, err := filepath.Abs(dir); err == nil {
-			dir = abs
-		}
+// fill. They make the directory absolute or join file names onto it, which
+// applies its ".." segments by name before the filesystem sees them, so the
+// check is given the same absolute path.
+func (c *Client) checkOutputDir(dir string) error {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		abs = filepath.Clean(dir)
 	}
-	return c.CheckOutputPath(dir)
+	return c.CheckOutputPath(abs)
 }
 
 // maxOutputPathLinks bounds the symlinks with missing targets that

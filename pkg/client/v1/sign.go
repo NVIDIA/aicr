@@ -120,8 +120,8 @@ type CatalogSignOptions struct {
 	// Output is the path the Sigstore bundle is written to. Empty computes
 	// and signs the digest but writes no file, leaving the serialized
 	// bundle available on CatalogSignResult.BundleJSON. A path inside the
-	// Client's FilesystemSource directory is deprecated; see
-	// Client.CheckOutputPath.
+	// directory of the Client's FilesystemSource or ExternalFilesystemSource
+	// is deprecated; see Client.CheckOutputPath.
 	Output string
 
 	// OIDCResolve carries the keyless-signing token-resolution inputs.
