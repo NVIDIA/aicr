@@ -1154,7 +1154,8 @@ them:
    images uniformly, including the inner `aiperf-bench` runner the
    `performance` validator launches (so both must exist at that tag).
    It does not retag the Dynamo runtime images (`vllm-runtime`,
-   `dynamo-frontend`) the inference-perf workload runs. Those take the
+   `dynamo-frontend`) the inference-perf workload runs, nor the
+   `vllm-runtime` image the dynamo-snapshot-restore check runs. Those take the
    recipe's `dynamo-platform` chart version, so they match the deployed
    operator even when an overlay or `--data` overrides the chart pin. When
    the recipe's ref carries no version they fall back to

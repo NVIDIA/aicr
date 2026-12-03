@@ -2747,6 +2747,7 @@ func TestRestoreCompatibleNodes(t *testing.T) {
 		leftOut     string
 		wantCode    errors.ErrorCode
 		wantErr     []string
+		notWantErr  string
 		listErr     error
 		podListErr  error
 	}{
@@ -2821,7 +2822,13 @@ func TestRestoreCompatibleNodes(t *testing.T) {
 			pods: []*corev1.Pod{gpuPod("on-a", "a", "1", corev1.PodRunning), gpuPod("on-b", "b", "1", corev1.PodRunning),
 				gpuPod("on-c", "c", "2", corev1.PodRunning)},
 			names: []string{"a", "b", "c"}, wantCode: errors.ErrCodeUnavailable,
-			wantErr: []string{"no device-plugin GPU node has an unallocated nvidia.com/gpu", a10Group, "): c; 0 unallocated"}},
+			wantErr:    []string{"no device-plugin GPU node has an unallocated nvidia.com/gpu", a10Group, "): c; 0 unallocated"},
+			notWantErr: "--toleration"},
+		{name: "every tolerated group is full, tainted nodes are named", nodes: taintedPair(dedicated), tolerations: otherKey,
+			pods:  []*corev1.Pod{gpuPod("on-c", "c", "1", corev1.PodRunning)},
+			names: []string{"a", "b", "c"}, wantCode: errors.ErrCodeUnavailable,
+			wantErr: []string{"no device-plugin GPU node has an unallocated nvidia.com/gpu", "): c; 0 unallocated",
+				"; or add a --toleration for the taint of a node left out for it: a (dedicated=gpu:NoSchedule), b (dedicated=gpu:NoSchedule)"}},
 		{name: "a denied pod list", nodes: []*corev1.Node{gpuNodeWith("a", a10, drv, krn)}, names: []string{"a"},
 			wantCode: errors.ErrCodeUnauthorized, podListErr: k8serrors.NewForbidden(corev1.Resource("pods"), "", stderrors.New("rbac"))},
 		{name: "a failed pod list", nodes: []*corev1.Node{gpuNodeWith("a", a10, drv, krn)}, names: []string{"a"},
@@ -2855,6 +2862,9 @@ func TestRestoreCompatibleNodes(t *testing.T) {
 					if !strings.Contains(err.Error(), want) {
 						t.Errorf("error %q should contain %q", err, want)
 					}
+				}
+				if tt.notWantErr != "" && strings.Contains(err.Error(), tt.notWantErr) {
+					t.Errorf("error %q should not contain %q", err, tt.notWantErr)
 				}
 				return
 			}
