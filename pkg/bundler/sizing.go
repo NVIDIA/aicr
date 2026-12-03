@@ -270,7 +270,7 @@ func dropUndercutLimits(applied []sizedField, merged map[string]any) []sizedFiel
 
 // applySizing lowers each memory request and limit the sizing document names
 // to the tier covering n, writing min(resolved, tier). A field the values do
-// not set is skipped, as is one skip reports.
+// not set, or set to null, is skipped, as is one skip reports.
 func applySizing(values map[string]any, skip func(string) bool, sz *sizing.File, n int) ([]sizedField, error) {
 	if sz == nil {
 		return nil, nil
@@ -295,7 +295,7 @@ func applySizing(values map[string]any, skip func(string) bool, sz *sizing.File,
 				continue
 			}
 			existing, found := component.GetValueByPath(values, path)
-			if !found {
+			if !found || existing == nil {
 				continue
 			}
 			cur, err := quantityOf(existing)
@@ -318,7 +318,8 @@ func applySizing(values map[string]any, skip func(string) bool, sz *sizing.File,
 }
 
 // checkRequestsWithinLimits fails when a resource with a tier at n ends
-// with its memory request above its limit after every override.
+// with its memory request above its limit after every override. A null on
+// either side counts as unset: Helm drops the field.
 func checkRequestsWithinLimits(values map[string]any, sz *sizing.File, n int) error {
 	if sz == nil {
 		return nil
@@ -330,7 +331,7 @@ func checkRequestsWithinLimits(values map[string]any, sz *sizing.File, n int) er
 		}
 		reqV, hasReq := component.GetValueByPath(values, r.Path+"."+sizing.Requests+".memory")
 		limV, hasLim := component.GetValueByPath(values, r.Path+"."+sizing.Limits+".memory")
-		if !hasReq || !hasLim {
+		if !hasReq || !hasLim || reqV == nil || limV == nil {
 			continue
 		}
 		req, reqErr := quantityOf(reqV)

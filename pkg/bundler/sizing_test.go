@@ -129,6 +129,14 @@ func resourcesValues(req, lim any) map[string]any {
 	return map[string]any{"operator": map[string]any{"resources": res}}
 }
 
+// nullLimitValues is resourcesValues with an explicit null memory limit, as
+// a --set-json null leaves it.
+func nullLimitValues(req any) map[string]any {
+	v := resourcesValues(req, "8Gi")
+	component.SetValueByPath(v, "operator.resources.limits.memory", nil)
+	return v
+}
+
 func TestApplySizing(t *testing.T) {
 	sz := sizingFixtureDocument(t)
 	tests := []struct {
@@ -152,6 +160,7 @@ func TestApplySizing(t *testing.T) {
 		{name: "resolved value equal to the tier stays", values: resourcesValues("256Mi", "768Mi"), n: 100, wantReq: "256Mi", wantLim: "768Mi"},
 		{name: "bare byte count compares as bytes", values: resourcesValues(int(64<<20), "8Gi"), n: 100, wantReq: int(64 << 20), wantLim: "768Mi", wantSize: 1},
 		{name: "missing field skipped", values: resourcesValues(nil, "8Gi"), n: 100, wantLim: "768Mi", wantSize: 1},
+		{name: "null field skipped", values: nullLimitValues("300Mi"), n: 100, wantReq: "256Mi", wantSize: 1},
 		{name: "missing path skipped", values: map[string]any{"other": 1}, n: 100},
 		{
 			name: "inline override path skipped", values: resourcesValues("300Mi", "8Gi"), n: 100,
@@ -203,6 +212,7 @@ func TestCheckRequestsWithinLimits(t *testing.T) {
 		{name: "not sized at this count", values: resourcesValues("1Gi", "768Mi"), n: 0},
 		{name: "unparseable", values: resourcesValues("x", "768Mi"), n: 100, wantErr: true},
 		{name: "only one side set", values: resourcesValues(nil, "768Mi"), n: 100},
+		{name: "null limit", values: nullLimitValues("1Gi"), n: 100},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -293,16 +303,24 @@ func TestExtractComponentValuesSizingSkipsSetPaths(t *testing.T) {
 	tests := []struct {
 		name     string
 		override config.Option
+		wantLim  any
 	}{
 		{
 			name: "--set",
 			override: config.WithValueOverrides(map[string]map[string]string{
 				sizingFixtureComponent: {limitPath: "2Gi"},
 			}),
+			wantLim: "2Gi",
 		},
 		{
 			name:     "--set-json at the path",
 			override: config.WithValueOverridesTypedPaths(typedPaths(map[string]any{limitPath: "2Gi"})),
+			wantLim:  "2Gi",
+		},
+		{
+			name:     "--set-json null at the path",
+			override: config.WithValueOverridesTypedPaths(typedPaths(map[string]any{limitPath: nil})),
+			wantLim:  nil,
 		},
 	}
 	for _, tt := range tests {
@@ -322,8 +340,8 @@ func TestExtractComponentValuesSizingSkipsSetPaths(t *testing.T) {
 			v := values[sizingFixtureComponent]
 			gotReq, _ := component.GetValueByPath(v, "operator.resources.requests.memory")
 			gotLim, _ := component.GetValueByPath(v, limitPath)
-			if gotReq != "256Mi" || gotLim != "2Gi" {
-				t.Errorf("got %v/%v, want 256Mi/2Gi", gotReq, gotLim)
+			if gotReq != "256Mi" || gotLim != tt.wantLim {
+				t.Errorf("got %v/%v, want 256Mi/%v", gotReq, gotLim, tt.wantLim)
 			}
 		})
 	}
