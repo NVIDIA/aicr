@@ -14,9 +14,12 @@
 
 {{/*
 AICR's own identities: the Job ServiceAccount for recipe, bundle
-and upgrade-check, and the snapshot launcher and agent. The agent's cluster
-read rules are those aicr snapshot --add-roles-to-service-account generates
-for AICR v1.0.0, under the name it generates.
+and upgrade-check, and the snapshot launcher and agent. The agent's rules are
+the union of those aicr snapshot --add-roles-to-service-account renders for
+each AICR release the operator has adopted, captured in
+pkg/operator/aicrjob/testdata; the chart tests hold them equal. The role
+names are not the ones AICR renders and stay, because a binding cannot change
+its roleRef.
 */}}
 {{- $discovery := .Values.namespaces.discovery }}
 apiVersion: v1
@@ -144,7 +147,8 @@ subjects:
     name: aicr-snapshot-agent
     namespace: {{ $discovery }}
 ---
-# Cluster reads only: Nodes, Pods, DaemonSets and GPU stack state; nothing
+# Cluster reads only: Nodes, Pods, DaemonSets, StorageClasses and the GPU
+# Operator, Slinky, MariaDB and Percona MongoDB resources AICR checks; nothing
 # writes Nodes or reads Secrets.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -164,6 +168,12 @@ rules:
     verbs: [list]
   - apiGroups: [k8s.mariadb.com]
     resources: [mariadbs]
+    verbs: [list]
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses]
+    verbs: [list]
+  - apiGroups: [psmdb.percona.com]
+    resources: [perconaservermongodbs]
     verbs: [list]
   - apiGroups: [apps]
     resources: [daemonsets]
