@@ -118,7 +118,7 @@ spec:
     # dry run.
     #
     # Helm replaces lists, so this restates the chart's whole default list
-    # (NVSentinel v1.32.0) and adds the taint to each rule set that cordons.
+    # (NVSentinel v1.34.0) and adds the taint to each rule set that cordons.
     # The NVCRE rule set does not cordon and keeps its own taint.
     # TestNVSentinelRunaiQuarantineTaintChartRender diffs the list against the
     # chart's; it pulls the chart, so it runs weekly and on demand, not on a PR.

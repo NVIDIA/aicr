@@ -26,6 +26,17 @@ status:
   (conditions[?type == 'Available']):
     - status: "True"
 ---
+# nvidia-labeler — writes the driver.installed and dcgm.version node labels the
+# GPU and syslog monitors and nvidia-metadata-collector select on
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nvidia-labeler
+  namespace: nvsentinel
+status:
+  (conditions[?type == 'Available']):
+    - status: "True"
+---
 # NVSentinel platform connector — DaemonSet on all nodes for platform telemetry
 apiVersion: apps/v1
 kind: DaemonSet
@@ -58,7 +69,7 @@ metadata:
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
-  name: metadata-collector
+  name: nvidia-metadata-collector
   namespace: nvsentinel
 status:
   (numberReady > `0`): true

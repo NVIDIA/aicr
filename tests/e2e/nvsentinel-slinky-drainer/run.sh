@@ -32,10 +32,10 @@
 #                     done and deletes the request; pods outside the slurm
 #                     namespace keep running
 #
-# node-drainer v1.32.0 records a completed custom drain as AlreadyDrained in
-# the datastore, which fault-remediation reads as drained, and leaves the node
-# labelled draining: only its eviction path relabels to drain-succeeded. So the
-# completion is asserted from node-drainer's own log, not the label.
+# node-drainer v1.34.0 records a completed custom drain as AlreadyDrained in
+# the datastore, which fault-remediation reads as drained, and relabels the
+# node drain-succeeded (v1.32.0 left it at draining). Completion is asserted
+# from node-drainer's own log.
 #
 # SIMULATED SLINKY. Slinky is not installed: a pod carrying the slurm-operator
 # v1.2.0 worker labels stands in for slurmd, and the test writes the

@@ -13,9 +13,9 @@
 # limitations under the License.
 
 # Assert NVSentinel workloads on a kind lane. Reduced compared to the cluster
-# profile, which asserts all seven.
+# profile, which asserts all eight.
 #
-# Five DaemonSets are not asserted here, for two different reasons.
+# Six DaemonSets are not asserted here, for two different reasons.
 #
 # Three never schedule on a kind lane, because the node label each one selects
 # on is never written:
@@ -24,7 +24,7 @@
 #   gpu-health-monitor-dcgm-4.x      nvsentinel.dgxc.nvidia.com/dcgm.version=4.x
 #   syslog-health-monitor-kata       nvsentinel.dgxc.nvidia.com/kata.enabled=true
 #
-# dcgm.version is written by the NVSentinel labeler from the image tag of a
+# dcgm.version is written by NVSentinel's nvidia-labeler from the image tag of a
 # Ready pod labelled app=nvidia-dcgm. recipes/overlays/kind.yaml disables the
 # standalone DCGM host engine (gpu-operator dcgm.enabled: false), so no such
 # pod runs and the label is never written. The dcgm-exporter that replaces it
@@ -33,18 +33,20 @@
 # therefore sufficient to schedule the GPU health monitors here. kata.enabled
 # is true only on a Kata node, and a kind cluster has none.
 #
-# The other two do schedule on the nvkind H100 lanes, and run Ready there:
+# The other three do schedule on the nvkind H100 lanes, and run Ready there:
 #
-#   metadata-collector               nvidia.com/gpu.present=true
+#   nvidia-metadata-collector        nvidia.com/gpu.present=true
 #                                    + nvsentinel.dgxc.nvidia.com/driver.installed=true
 #   syslog-health-monitor-regular    driver.installed=true, kata.enabled=false
+#   pod-device-mapper                nvidia.com/gpu.present=true
 #
 # No driver pod writes driver.installed on kind: the host supplies the driver
-# on nvkind, so the same overlay sets driver.enabled: false. The labeler
+# on nvkind, so the same overlay sets driver.enabled: false. nvidia-labeler
 # assumes it instead, because the overlay also sets
 # labeler.assumeDriverInstalled: true. The component health check
-# (recipes/checks/nvsentinel/health-check.yaml) asserts the rollout of both,
-# so this file does not repeat it.
+# (recipes/checks/nvsentinel/health-check.yaml) asserts the rollout of the
+# first two, so this file does not repeat it; pod-device-mapper feeds only
+# partial drains, which no AICR recipe enables.
 #
 # Both gpu-health-monitor variants and both syslog-health-monitor variants are
 # mutually exclusive pairs: the labeler stamps exactly one dcgm.version, and a

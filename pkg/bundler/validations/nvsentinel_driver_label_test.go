@@ -548,7 +548,7 @@ func TestCheckNVSentinelDriverLabelDetectable(t *testing.T) {
 			}(),
 		},
 		{
-			// Consumer-aware skip: metadata-collector and the syslog
+			// Consumer-aware skip: nvidia-metadata-collector and the syslog
 			// monitors are the driver.installed label's consumers; with
 			// BOTH explicitly disabled nothing reads the label.
 			name: "both label consumers disabled → skipped (nothing reads the label)",
@@ -571,7 +571,7 @@ func TestCheckNVSentinelDriverLabelDetectable(t *testing.T) {
 				"syslog-health-monitor-regular, syslog-health-monitor-kata come up with 0 desired pods",
 				nvsentinelAssumeDriverInstalledOverrideSet,
 			},
-			wantNotContains: []string{"metadata-collector,"},
+			wantNotContains: []string{"nvidia-metadata-collector,"},
 		},
 		{
 			name: "only syslog disabled → still blocked, naming only the rendering consumer",
@@ -582,7 +582,7 @@ func TestCheckNVSentinelDriverLabelDetectable(t *testing.T) {
 			}), gpuOpRef("gpu-operator", driverOff())),
 			wantBlocked: true,
 			wantContains: []string{
-				"metadata-collector come up with 0 desired pods",
+				"nvidia-metadata-collector come up with 0 desired pods",
 				nvsentinelAssumeDriverInstalledOverrideSet,
 			},
 			wantNotContains: []string{"syslog-health-monitor"},
@@ -629,7 +629,7 @@ func TestCheckNVSentinelDriverLabelDetectable(t *testing.T) {
 				wantContains = []string{
 					nvsentinelAssumeDriverInstalledOverrideSet,
 					"0 desired pods",
-					"metadata-collector",
+					"nvidia-metadata-collector",
 					"syslog-health-monitor-regular",
 					"nvsentinel.dgxc.nvidia.com/driver.installed",
 				}
