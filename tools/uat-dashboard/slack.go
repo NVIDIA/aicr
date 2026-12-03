@@ -29,6 +29,15 @@ import (
 // one can scroll past. The page carries any remainder.
 const slackLaneCap = 24
 
+// maxCellRunes bounds one table cell. Column width is the widest cell, so an
+// unbounded value does not merely widen its own row — it pads EVERY row to
+// that width. `accelerator` carries no charset or length rule in the
+// reservation registry, so one long label could push the post past Slack's
+// message limit and cost the whole digest its delivery, or its trailing
+// elision summary and dashboard link. With the row cap, this bounds the table
+// at roughly 24 x (2 x 48) characters.
+const maxCellRunes = 48
+
 // SlackPayload renders the daily digest as a ready-to-POST incoming-webhook
 // body.
 //
@@ -107,7 +116,11 @@ func laneTable(lanes []Lane) string {
 	rows := make([]row, 0, len(lanes))
 	laneWidth, targetWidth := 0, 0
 	for _, l := range lanes {
-		r := row{lane: l.ID, target: target(l), status: statusLabel(l.Status)}
+		r := row{
+			lane:   truncate(l.ID, maxCellRunes),
+			target: truncate(target(l), maxCellRunes),
+			status: statusLabel(l.Status),
+		}
 		laneWidth = max(laneWidth, utf8.RuneCountInString(r.lane))
 		targetWidth = max(targetWidth, utf8.RuneCountInString(r.target))
 		rows = append(rows, r)
@@ -117,8 +130,8 @@ func laneTable(lanes []Lane) string {
 	// before display, so a column padded to the width of `&amp;` would render
 	// four positions short of every other row.
 	//
-	// Both cells are data from the reservation registry, and a code fence is
-	// not a sanitizer. The lane identifier is constrained by the registry's
+	// Both cells are data from the reservation registry, bounded above by
+	// maxCellRunes, and a code fence is not a sanitizer. The lane identifier is constrained by the registry's
 	// own name pattern, but the Service / GPU cell carries `accelerator`,
 	// which the registry checks only for non-emptiness — so the cell can hold
 	// a backtick that closes this fence, or a newline that forges a row.

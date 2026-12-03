@@ -305,6 +305,33 @@ func TestSlackPayloadNeutralizesAHostileAccelerator(t *testing.T) {
 	}
 }
 
+// Column width is the widest cell, so one unbounded value pads every row to
+// its width. Past Slack's message limit the post is rejected outright, or
+// truncated past the elision summary and the dashboard link — a whole-digest
+// failure caused by one lane's registry label.
+func TestSlackPayloadBoundsAWideCell(t *testing.T) {
+	r := sampleReport()
+	r.Lanes[0].Accelerator = strings.Repeat("h", 4000)
+	payload, err := SlackPayload(r, "https://example.invalid/page")
+	if err != nil {
+		t.Fatalf("SlackPayload: %v", err)
+	}
+	text := decodeSlack(t, payload)
+
+	for i, line := range tableRows(t, text) {
+		if n := len([]rune(line)); n > 4*maxCellRunes {
+			t.Errorf("row %d is %d runes wide; one cell widened the whole table", i, n)
+		}
+	}
+	// The tail is what a reader needs most when something is wrong.
+	if !strings.Contains(text, "<https://example.invalid/page|full dashboard>") {
+		t.Errorf("the dashboard link did not survive a wide cell\ngot: %s", text[:200])
+	}
+	if n := len([]rune(text)); n > 4000 {
+		t.Errorf("digest is %d runes; a bounded table cannot reach that", n)
+	}
+}
+
 // A lane still running is not a green lane. Counting only failures and
 // silence let one in-progress lane print "all 0 lanes green", which is the
 // most misleading sentence this digest could carry.
