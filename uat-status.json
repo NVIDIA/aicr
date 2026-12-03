@@ -1,0 +1,211 @@
+{
+  "generatedAt": "2026-12-03T02:38:52Z",
+  "repo": "NVIDIA/aicr",
+  "windowDays": 3,
+  "commit": "934e9718d6561333c7e2659cc135aadb46965048",
+  "runUrl": "https://github.com/NVIDIA/aicr/actions/runs/47021264147",
+  "summary": {
+    "total": 12,
+    "pass": 4,
+    "fail": 4,
+    "noRun": 0,
+    "inProgress": 0,
+    "optedOut": 4
+  },
+  "excluded": {
+    "offBranch": 3,
+    "offEvent": 0,
+    "stale": 0,
+    "nonNightly": 34
+  },
+  "lanes": [
+    {
+      "id": "gcp-h100/inference",
+      "reservation": "gcp-h100",
+      "cloud": "gcp",
+      "service": "GKE",
+      "accelerator": "h100",
+      "intent": "inference",
+      "status": "pass",
+      "lastRun": {
+        "id": "46815908078",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/46815908078",
+        "createdAt": "2026-12-02T05:16:32Z",
+        "conclusion": "success"
+      },
+      "passed": 2,
+      "completed": 3
+    },
+    {
+      "id": "gcp-h100/training",
+      "reservation": "gcp-h100",
+      "cloud": "gcp",
+      "service": "GKE",
+      "accelerator": "h100",
+      "intent": "training",
+      "status": "pass",
+      "lastRun": {
+        "id": "46807229161",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/46807229161",
+        "createdAt": "2026-12-02T04:04:44Z",
+        "conclusion": "success"
+      },
+      "passed": 3,
+      "completed": 3
+    },
+    {
+      "id": "kind-h100/inference",
+      "reservation": "kind-h100",
+      "cloud": "kind",
+      "service": "Kind",
+      "accelerator": "h100",
+      "intent": "inference",
+      "status": "pass",
+      "lastRun": {
+        "id": "46810819925",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/46810819925",
+        "createdAt": "2026-12-02T04:34:21Z",
+        "conclusion": "success"
+      },
+      "passed": 3,
+      "completed": 3
+    },
+    {
+      "id": "kind-h100/training",
+      "reservation": "kind-h100",
+      "cloud": "kind",
+      "service": "Kind",
+      "accelerator": "h100",
+      "intent": "training",
+      "status": "pass",
+      "lastRun": {
+        "id": "46807232295",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/46807232295",
+        "createdAt": "2026-12-02T04:04:45Z",
+        "conclusion": "success"
+      },
+      "passed": 3,
+      "completed": 3
+    },
+    {
+      "id": "aws-h100-ct-2/inference",
+      "reservation": "aws-h100-ct-2",
+      "cloud": "aws",
+      "service": "EKS",
+      "accelerator": "h100",
+      "intent": "inference",
+      "status": "fail",
+      "detail": "install (apply) failed",
+      "signal": "ambiguous",
+      "lastRun": {
+        "id": "46821225033",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/46821225033",
+        "createdAt": "2026-12-02T06:00:01Z",
+        "conclusion": "failure"
+      },
+      "passed": 0,
+      "completed": 3
+    },
+    {
+      "id": "aws-h100-ct-2/training",
+      "reservation": "aws-h100-ct-2",
+      "cloud": "aws",
+      "service": "EKS",
+      "accelerator": "h100",
+      "intent": "training",
+      "status": "fail",
+      "detail": "readiness gate: expected-resources: deployment phase did not pass 2x consecutively within 3600s (last streak 0, 10…",
+      "signal": "product",
+      "lastRun": {
+        "id": "46807240808",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/46807240808",
+        "createdAt": "2026-12-02T04:04:50Z",
+        "conclusion": "failure"
+      },
+      "passed": 0,
+      "completed": 3
+    },
+    {
+      "id": "azure-h100/inference",
+      "reservation": "azure-h100",
+      "cloud": "azure",
+      "service": "AKS",
+      "accelerator": "h100",
+      "intent": "inference",
+      "status": "fail",
+      "detail": "bringup infra failed",
+      "signal": "infra",
+      "lastRun": {
+        "id": "46817098404",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/46817098404",
+        "createdAt": "2026-12-02T05:26:16Z",
+        "conclusion": "failure"
+      },
+      "passed": 0,
+      "completed": 3
+    },
+    {
+      "id": "azure-h100/training",
+      "reservation": "azure-h100",
+      "cloud": "azure",
+      "service": "AKS",
+      "accelerator": "h100",
+      "intent": "training",
+      "status": "fail",
+      "detail": "bringup infra failed",
+      "signal": "infra",
+      "lastRun": {
+        "id": "46807226350",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/46807226350",
+        "createdAt": "2026-12-02T04:04:42Z",
+        "conclusion": "failure"
+      },
+      "passed": 0,
+      "completed": 3
+    },
+    {
+      "id": "aws-gb300-1",
+      "reservation": "aws-gb300-1",
+      "cloud": "aws",
+      "service": "EKS",
+      "accelerator": "gb300",
+      "status": "opted-out",
+      "detail": "not in the nightly batch (nightly-intents: [])",
+      "passed": 0,
+      "completed": 0
+    },
+    {
+      "id": "aws-gb300-2",
+      "reservation": "aws-gb300-2",
+      "cloud": "aws",
+      "service": "EKS",
+      "accelerator": "gb300",
+      "status": "opted-out",
+      "detail": "not in the nightly batch (nightly-intents: [])",
+      "passed": 0,
+      "completed": 0
+    },
+    {
+      "id": "aws-h100",
+      "reservation": "aws-h100",
+      "cloud": "aws",
+      "service": "EKS",
+      "accelerator": "h100",
+      "status": "opted-out",
+      "detail": "not in the nightly batch (nightly-intents: [])",
+      "passed": 0,
+      "completed": 0
+    },
+    {
+      "id": "aws-h100-ct-1",
+      "reservation": "aws-h100-ct-1",
+      "cloud": "aws",
+      "service": "EKS",
+      "accelerator": "h100",
+      "status": "opted-out",
+      "detail": "not in the nightly batch (nightly-intents: [])",
+      "passed": 0,
+      "completed": 0
+    }
+  ]
+}
