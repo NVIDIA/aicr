@@ -1096,6 +1096,13 @@ func finalizeRecipeResult(provider DataProvider, criteria *Criteria, mergedSpec 
 		result.Metadata.Artifacts = composed.ArtifactProvenance()
 		result.APIVersion = header.ProfileGroupVersion
 	}
+	if identified, ok := provider.(catalogIdentifier); ok {
+		identity, identityErr := identified.CatalogIdentity()
+		if identityErr != nil {
+			return nil, aicrerrors.PropagateOrWrap(identityErr, aicrerrors.ErrCodeInternal, "failed to identify recipe catalog")
+		}
+		result.Metadata.Catalog = identity
+	}
 
 	// Reject duplicate component-ref names before they reach ValidateCoherence
 	// or any caller of BuildRecipeResult/ResolveRecipe. RecipeMetadataSpec.Merge

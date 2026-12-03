@@ -15,6 +15,7 @@
 package recipe
 
 import (
+	"strings"
 	"testing"
 
 	"aicr.run/pkg/serializer"
@@ -566,4 +567,39 @@ func TestHydrateResult(t *testing.T) {
 			t.Error("chart should not be set for kustomize component")
 		}
 	})
+}
+
+func TestHydrateResultProjectsCatalogIdentity(t *testing.T) {
+	identity := &CatalogIdentity{Mode: CatalogModeLayered, Digest: "sha256:" + strings.Repeat("a", 64)}
+	tests := []struct {
+		name     string
+		catalog  *CatalogIdentity
+		selector string
+		want     any
+		wantErr  bool
+	}{
+		{name: "digest", catalog: identity, selector: "metadata.catalog.digest", want: identity.Digest},
+		{name: "mode", catalog: identity, selector: "metadata.catalog.mode", want: CatalogModeLayered},
+		{name: "absent without an identity", selector: "metadata.catalog", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := &RecipeResult{Kind: "RecipeResult", APIVersion: "aicr.run/v1"}
+			result.Metadata.Catalog = tt.catalog
+			hydrated, err := HydrateResult(result)
+			if err != nil {
+				t.Fatalf("HydrateResult() error = %v", err)
+			}
+			got, err := Select(hydrated, tt.selector)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("Select(%q) = %v, want an error", tt.selector, got)
+				}
+				return
+			}
+			if err != nil || got != tt.want {
+				t.Errorf("Select(%q) = %v, %v; want %v", tt.selector, got, err, tt.want)
+			}
+		})
+	}
 }

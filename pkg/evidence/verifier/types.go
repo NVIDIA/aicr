@@ -175,7 +175,7 @@ type VerifyResult struct {
 	Pointer   *attestation.Pointer   `json:"pointer,omitempty" yaml:"pointer,omitempty"`
 	Predicate *attestation.Predicate `json:"predicate,omitempty" yaml:"predicate,omitempty"`
 	// PredicateType is the predicateType recorded alongside Predicate, one
-	// of PredicateTypeV1, V2, or V3. It determines which subject-digest
+	// of PredicateTypeV1, V2, V3, or V4. It determines which subject-digest
 	// canonicalization algorithm was used to bind Predicate.Recipe.Digest.
 	PredicateType string        `json:"predicateType,omitempty" yaml:"predicateType,omitempty"`
 	Signer        *SignerClaims `json:"signer,omitempty" yaml:"signer,omitempty"`

@@ -20,12 +20,14 @@ a runtime warning, because the most useful moment to be told differs by surface:
 | CLI | A warning on stderr naming the replacement and the removal release | At run time |
 | REST | A `Deprecation` header ([RFC 9745](https://www.rfc-editor.org/rfc/rfc9745.html)) with the deprecation date, a `Sunset` header ([RFC 8594](https://www.rfc-editor.org/rfc/rfc8594.html)) with the removal date, a `Link` with `rel="deprecation"`, and `deprecated: true` on the operation in the OpenAPI spec | On every response |
 | REST, one parameter value | A `Link` with `rel="deprecation"` pointing at the entry on this page; `Deprecation` and `Sunset` once their dates are set. The operation and parameter stay undeprecated in the OpenAPI spec, whose parameter description names the deprecated value. See [RELEASE.md](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#a-deprecated-parameter-value-not-a-deprecated-operation) | On responses to requests that use the value |
-| Go SDK | A `// Deprecated:` godoc marker, which `staticcheck` reports as `SA1019` | At **build** time |
+| Go SDK | A `// Deprecated:` godoc marker, which `staticcheck` reports as `SA1019`. A deprecated behavior with no identifier to mark warns through `slog` instead | At **build** time; at run time for a behavior |
 | Bundles and artifacts | A loader warning naming the file and the release that stops reading it | When the artifact is read |
 
 The Go SDK is deliberately build-time rather than run-time: the compiler and
 your linter can tell you before you ship, which beats a log line from
-production.
+production. The exception is a behavior with no identifier to mark, such as
+a fallback inside `NewClient`; that one warns through `slog` at run time, so
+keep `slog` warnings from an SDK caller visible.
 
 That announcement is the contract. If something was removed without one, that is
 a bug worth [filing](https://github.com/NVIDIA/aicr/issues/new/choose).
@@ -235,6 +237,42 @@ whose run had a check end without a verdict. Fix that check and re-run
 validation, or treat verdict `1` the way the gate already treats a `failed`
 check.
 
+
+### `--data` directories the startup capture refuses
+
+**Surface:** CLI, Go SDK ·
+**Deprecated in:** v1.5 · **Removed in:** v2.0.0
+
+Recipes now record the catalog they were resolved from (`metadata.catalog`).
+To make that record describe every file a command reads, the `--data`
+directory is captured once, at startup, by `aicr recipe`, `recipe list`,
+`query`, `bundle`, `validate` and `mirror list`, and by a Go SDK `Client`
+built with `FilesystemSource` or `ExternalFilesystemSource`. Without an
+artifact inventory, the capture refuses a directory that:
+
+- holds more than 20,000 files;
+- holds more than 128 MiB in total;
+- contains a file that is not a regular file, such as a named pipe, a socket
+  or a device file;
+- contains a file it is not permitted to read, even one no recipe references; or
+- cannot be read in full within 30 seconds.
+
+The embedded catalog is counted separately. Every file under `--data` counts,
+VCS metadata included, so a git clone's `.git/` directory counts toward both
+limits. Symbolic links are not part of this change: `--data` already rejected
+them. A catalog with an artifact inventory is unchanged too, since it was
+already captured under the same limits.
+
+Through v1.x, a directory the capture refuses still loads as before, reading
+files as they are needed. Recipes resolved from it carry no
+`metadata.catalog`, and each command warns once, naming the reason. From
+v2.0.0 the command fails instead. Go SDK callers see the warning through
+`slog` when `NewClient` or `NewClientContext` falls back; no identifier is
+deprecated, so `staticcheck` reports nothing.
+
+**What to do.** Point `--data` at a directory that holds only the catalog: no
+`.git/`, build output or other files, and every file readable. See
+[Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes).
 
 ## Removed
 

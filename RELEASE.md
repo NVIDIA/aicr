@@ -113,7 +113,7 @@ the user who read neither.
    |---|---|
    | CLI | Warning on stderr naming the replacement and the removal release. Honors `NO_COLOR` and the existing logger conventions |
    | REST | A `Deprecation` response header ([RFC 9745](https://www.rfc-editor.org/rfc/rfc9745.html)) carrying the deprecation date, a `Sunset` header ([RFC 8594](https://www.rfc-editor.org/rfc/rfc8594.html)) carrying the removal date, a `Link` with `rel="deprecation"`, and `deprecated: true` on the operation in `api/aicr/v1/server.yaml` |
-   | Go SDK | A `// Deprecated:` godoc marker, which `staticcheck` surfaces to consumers automatically |
+   | Go SDK | A `// Deprecated:` godoc marker, which `staticcheck` surfaces to consumers automatically. A deprecated behavior with no identifier to mark calls `deprecation.Warn` instead, a `slog` warning at run time |
    | Bundle + schemas | The loader accepts the deprecated shape and warns, naming the file and the release that stops reading it |
 
 #### A deprecated parameter value, not a deprecated operation

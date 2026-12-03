@@ -1532,6 +1532,27 @@ components:
               type: string
               description: Recipe version
               example: v1.0.0
+            catalog:
+              type: object
+              description: >
+                Identity of the catalog the recipe was resolved from. The
+                digest covers every regular file of the embedded and external
+                catalog layers, except artifact inventory and bindings
+                documents that no other catalog file uses as data.
+              additionalProperties: false
+              required: [mode, digest]
+              properties:
+                mode:
+                  type: string
+                  enum: [embedded, layered, standalone]
+                  description: >
+                    embedded is the built-in catalog alone, layered is an
+                    external directory over it, and standalone is an external
+                    directory without it.
+                digest:
+                  type: string
+                  pattern: "^sha256:[0-9a-f]{64}$"
+                  description: Content digest of the catalog
             appliedOverlays:
               type: array
               items:
@@ -1964,6 +1985,7 @@ components:
               propertyNames:
                 enum:
                   - version
+                  - catalog
                   - appliedOverlays
                   - excludedOverlays
                   - constraintWarnings
@@ -2122,6 +2144,7 @@ components:
                   propertyNames:
                     enum:
                       - version
+                      - catalog
                       - appliedOverlays
                       - excludedOverlays
                       - constraintWarnings
