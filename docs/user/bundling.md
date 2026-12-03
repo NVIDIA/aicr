@@ -569,9 +569,9 @@ nodes. Today that is the GPU Operator. Sizing only lowers a value:
 each request and limit becomes the smaller of the recipe's value and the
 tier's. With no count, or a count above the highest tier, the bundle is
 unchanged. It never touches a path set by the recipe's inline overrides, a
-profile-locked path, or a `--set`, `--set-json` or `--set-file` override, and
-a bundle whose count and override leave a sized request above its limit
-fails.
+profile-locked path, a `--dynamic` path, or a `--set`, `--set-json` or
+`--set-file` override, and a bundle whose count and override leave a sized
+request above its limit fails.
 
 ```bash
 aicr bundle --recipe recipe.yaml --nodes 200 --output ./bundles

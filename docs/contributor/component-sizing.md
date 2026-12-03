@@ -21,8 +21,8 @@ a value is a data change.
   value and the tier's, compared as Kubernetes quantities. Sizing never
   raises a value.
 - A path the values files do not set is skipped. So are paths set by the
-  recipe's inline `overrides`, an ADR-015 profile lock set, or a `--set`,
-  `--set-json` or `--set-file` override.
+  recipe's inline `overrides`, an ADR-015 profile lock set, a `--dynamic`
+  path, or a `--set`, `--set-json` or `--set-file` override.
 - After every override, a sized request above its limit fails the bundle with
   `ErrCodeInvalidRequest`. On `argocd-helm` only the row the bundle's own
   `--nodes` selects is checked; every other row leaves out a limit that is
@@ -179,7 +179,8 @@ reading is one `kubectl top pod` sample; it is a floor, not a peak.
    regenerate it with
    `AICR_UPDATE_GOLDEN=1 go test ./pkg/bundler/ -run TestStockRenderParityGolden`.
 
-When a chart bump changes what a controller caches, re-measure every tier of
-that component before the bump lands. A comment at the pin in
+Before each release that changes a sized component's pin or values, re-read
+the readings of every tier of that component from the longest window kept,
+and re-derive the tiers they move. A comment at the pin in
 `recipes/registry.yaml` or at the top of the sizing file says when that is
 already known to be owed.
