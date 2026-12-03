@@ -128,7 +128,10 @@ env:
   # "which tags a real release actually signed" (see the "Fetch signed release
   # tags" step). MUST name the same workflow as CERT_SUBJECT above: the cert SAN
   # is <this-workflow>@refs/tags/<tag>, so its run history is the authoritative,
-  # deletion-proof record of legitimate signings. Change both together.
+  # deletion-proof record of legitimate signings. Change both together. It must
+  # also run only on tag pushes: a branch-push run's head_branch is a branch name
+  # the runs API does not tell apart from a tag, so a branch named like a tag
+  # would allowlist that tag.
   RELEASE_WORKFLOW_FILE: on-tag.yaml
 
 jobs:

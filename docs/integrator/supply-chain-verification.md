@@ -2076,6 +2076,9 @@ env:
   # Must name the same workflow as CERT_SUBJECT: the SAN is
   # <this-workflow>@refs/tags/<tag>, so this workflow's run history is the
   # authoritative record of which tags a real release signed. Change both together.
+  # It must also run only on tag pushes: a branch-push run's head_branch is a
+  # branch name the runs API does not tell apart from a tag, so a branch named
+  # like a tag would allowlist that tag.
   RELEASE_WORKFLOW_FILE: release.yaml
 jobs:
   monitor:
