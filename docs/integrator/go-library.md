@@ -819,7 +819,9 @@ can reach it, recipes carry no `metadata.catalog`, and a warning is logged.
 `ExternalFilesystemSource` behaves the same way, except on a
 case-insensitive filesystem such as the macOS default, where, without an
 active artifact inventory, it is read as files are needed and records no
-`metadata.catalog`. See
+`metadata.catalog`. This case-insensitive fallback
+(`recipe.IsCatalogCaseInsensitive`) is not deprecated and stays after
+v2.0.0. See
 [Catalog identity in recipes](data-extension.md#catalog-identity-in-recipes).
 
 ### Digest-pinned OCI recipe sources

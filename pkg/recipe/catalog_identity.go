@@ -283,7 +283,9 @@ const catalogNotCapturedReason = "catalog-not-captured"
 // permitted to read, or more than it can read within catalogCaptureTimeout,
 // and an external-only catalog on a case-insensitive filesystem (see
 // IsCatalogCaseInsensitive). Any other read error is not a refusal. Such a
-// directory still loads through its LayeredDataProvider.
+// directory still loads through its LayeredDataProvider. That fallback is
+// deprecated for removal in v2.0.0, except for a refusal that is also
+// IsCatalogCaseInsensitive.
 func IsCatalogNotCaptured(err error) bool {
 	var structured *errors.StructuredError
 	return stderrors.As(err, &structured) && structured.Context[errorReasonKey] == catalogNotCapturedReason
@@ -328,13 +330,13 @@ func refusedForContents(ctx context.Context, err error) bool {
 func NewCatalogSnapshot(parent context.Context, layered *LayeredDataProvider) (*CatalogSnapshot, error) {
 	ctx, cancel := context.WithTimeout(parent, catalogCaptureTimeout)
 	defer cancel()
+	if parentErr := parent.Err(); parentErr != nil {
+		return nil, errors.WrapCtxErr(parentErr, errors.ErrCodeTimeout, "capture recipe catalog")
+	}
 	// An external-only catalog on a case-insensitive filesystem was read from
 	// disk, where a reference resolves a file under any spelling the
 	// filesystem treats as the same name. A snapshot cannot reproduce that,
 	// so such a catalog is not captured.
-	if parentErr := parent.Err(); parentErr != nil {
-		return nil, errors.WrapCtxErr(parentErr, errors.ErrCodeTimeout, "capture recipe catalog")
-	}
 	caseInsensitive := caseInsensitiveDirectory(layered.externalDir)
 	if layered.externalOnly && caseInsensitive {
 		return nil, caseInsensitiveRefusal("external-only catalog on a case-insensitive filesystem is not captured")

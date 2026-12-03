@@ -15,7 +15,9 @@
 package recipe
 
 import (
+	"bytes"
 	"context"
+	"embed"
 	stderrors "errors"
 	"io/fs"
 	"maps"
@@ -33,6 +35,9 @@ import (
 	"aicr.run/pkg/recipe/providertest"
 	"aicr.run/pkg/serializer"
 )
+
+//go:embed testdata/embedded-references
+var embeddedReferencesFS embed.FS
 
 var catalogDigestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
@@ -137,6 +142,42 @@ func TestCatalogIdentityEmbeddedReturnsACopy(t *testing.T) {
 	first.Mode, first.Digest = "mutated", "mutated"
 	if second := mustIdentity(t, provider); *second != want {
 		t.Errorf("CatalogIdentity() after mutating a returned value = %+v, want %+v", second, want)
+	}
+}
+
+func TestCatalogSnapshotReturnsCopies(t *testing.T) {
+	snapshot, _ := newIdentitySnapshot(t, map[string][]byte{registryFileName: []byte(identityTestRegistry)}, false)
+	first := mustIdentity(t, snapshot)
+	want := *first
+	first.Mode, first.Digest = "mutated", "mutated"
+	if second := mustIdentity(t, snapshot); *second != want {
+		t.Errorf("CatalogIdentity() after mutating a returned value = %+v, want %+v", second, want)
+	}
+
+	reads := map[string]func(context.Context, string) ([]byte, error){
+		"ReadFile":         snapshot.ReadFile,
+		"ReadExternalFile": snapshot.ReadExternalFile,
+	}
+	for name, read := range reads {
+		data, err := read(t.Context(), registryFileName)
+		if err != nil {
+			t.Fatalf("%s() error = %v", name, err)
+		}
+		original := bytes.Clone(data)
+		for i := range data {
+			data[i] = 'x'
+		}
+		if again, _ := read(t.Context(), registryFileName); !bytes.Equal(again, original) {
+			t.Errorf("%s() changed after mutating a returned slice", name)
+		}
+	}
+
+	source := &RecipeResult{}
+	source.Metadata.Catalog = &CatalogIdentity{Mode: want.Mode, Digest: want.Digest}
+	copied := source.DeepCopy()
+	copied.Metadata.Catalog.Digest = "mutated"
+	if source.Metadata.Catalog.Digest != want.Digest {
+		t.Errorf("source metadata.catalog.digest = %q after mutating a DeepCopy, want %q", source.Metadata.Catalog.Digest, want.Digest)
 	}
 }
 
@@ -293,6 +334,37 @@ func TestCatalogSnapshotMatchesLayeredReads(t *testing.T) {
 	if got, want := snapshot.ExternalFiles(), layered.ExternalFiles(); len(got) != len(want) {
 		t.Errorf("ExternalFiles() = %v, layered reports %v", got, want)
 	}
+	walked := func(walk func(context.Context, string, fs.WalkDirFunc) error) []string {
+		var names []string
+		if err := walk(t.Context(), ".", func(name string, entry fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if !entry.IsDir() {
+				names = append(names, name)
+			}
+			return nil
+		}); err != nil {
+			t.Fatalf("WalkDir() error = %v", err)
+		}
+		slices.Sort(names)
+		return names
+	}
+	got, want := walked(snapshot.WalkDir), walked(layered.WalkDir)
+	if len(got) == 0 || !slices.Equal(got, want) {
+		t.Errorf("WalkDir() visited %d files, layered visits %d; first difference in %v vs %v",
+			len(got), len(want), firstDifference(got, want), firstDifference(want, got))
+	}
+}
+
+// firstDifference returns the first name in a that b does not hold.
+func firstDifference(a, b []string) []string {
+	for _, name := range a {
+		if !slices.Contains(b, name) {
+			return []string{name}
+		}
+	}
+	return nil
 }
 
 func TestCatalogSnapshotRecordsExecBits(t *testing.T) {
@@ -660,6 +732,24 @@ func TestSnapshotExcludedFilesUsesEmbeddedReferences(t *testing.T) {
 	}
 }
 
+func TestCapturedLayerRecordsEmbeddedReferences(t *testing.T) {
+	provider := NewEmbeddedDataProvider(embeddedReferencesFS, "testdata/embedded-references")
+	files, references, err := provider.capturedLayer(t.Context())
+	if err != nil {
+		t.Fatalf("capturedLayer() error = %v", err)
+	}
+	if got := references["components/x/values.yaml"]; !slices.Equal(got, []string{artifactBindingsPath}) {
+		t.Errorf("references[components/x/values.yaml] = %v, want [%s]", got, artifactBindingsPath)
+	}
+	if got, ok := references["components/y.yaml"]; ok {
+		t.Errorf("references[components/y.yaml] = %v, want none", got)
+	}
+	got := snapshotExcludedFiles(files, map[string]string{}, references)
+	if want := artifactExcludedFiles(files); !maps.Equal(got, want) {
+		t.Errorf("snapshotExcludedFiles() = %v, want artifactExcludedFiles() = %v", got, want)
+	}
+}
+
 func TestWalkCapturedFiles(t *testing.T) {
 	files := map[string][]byte{
 		"c.yaml":     []byte("c"),
@@ -823,10 +913,32 @@ func TestCatalogSnapshotOnCaseInsensitiveDirectory(t *testing.T) {
 
 func TestCaseInsensitiveDirectoryProbe(t *testing.T) {
 	dir := providertest.WriteDir(t, map[string][]byte{registryFileName: []byte(identityTestRegistry)})
-	_, statErr := os.Stat(filepath.Join(dir, "REGISTRY.YAML"))
-	want := statErr == nil
-	if got := hostCaseInsensitiveDirectory(dir); got != want {
-		t.Errorf("caseInsensitiveDirectory() = %t, want %t for this filesystem", got, want)
+	upper := filepath.Join(dir, "REGISTRY.YAML")
+	_, statErr := os.Stat(upper)
+	hostInsensitive := statErr == nil
+	if got := hostCaseInsensitiveDirectory(dir); got != hostInsensitive {
+		t.Errorf("caseInsensitiveDirectory() = %t, want %t for this filesystem", got, hostInsensitive)
+	}
+	if hostInsensitive {
+		return // the cases below need distinct names for each spelling
+	}
+
+	// A case-sensitive filesystem stands in for both answers: a hard link
+	// resolves both spellings to one file, a separate file does not.
+	if err := os.Link(filepath.Join(dir, registryFileName), upper); err != nil {
+		t.Fatalf("link: %v", err)
+	}
+	if !hostCaseInsensitiveDirectory(dir) {
+		t.Error("caseInsensitiveDirectory() = false with both spellings naming one file, want true")
+	}
+	if err := os.Remove(upper); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if err := os.WriteFile(upper, []byte(identityTestRegistry), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if hostCaseInsensitiveDirectory(dir) {
+		t.Error("caseInsensitiveDirectory() = true with each spelling a separate file, want false")
 	}
 }
 

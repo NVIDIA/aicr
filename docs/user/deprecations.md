@@ -20,12 +20,14 @@ a runtime warning, because the most useful moment to be told differs by surface:
 | CLI | A warning on stderr naming the replacement and the removal release | At run time |
 | REST | A `Deprecation` header ([RFC 9745](https://www.rfc-editor.org/rfc/rfc9745.html)) with the deprecation date, a `Sunset` header ([RFC 8594](https://www.rfc-editor.org/rfc/rfc8594.html)) with the removal date, a `Link` with `rel="deprecation"`, and `deprecated: true` on the operation in the OpenAPI spec | On every response |
 | REST, one parameter value | A `Link` with `rel="deprecation"` pointing at the entry on this page; `Deprecation` and `Sunset` once their dates are set. The operation and parameter stay undeprecated in the OpenAPI spec, whose parameter description names the deprecated value. See [RELEASE.md](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#a-deprecated-parameter-value-not-a-deprecated-operation) | On responses to requests that use the value |
-| Go SDK | A `// Deprecated:` godoc marker, which `staticcheck` reports as `SA1019` | At **build** time |
+| Go SDK | A `// Deprecated:` godoc marker, which `staticcheck` reports as `SA1019`. A deprecated behavior with no identifier to mark warns through `slog` instead | At **build** time; at run time for a behavior |
 | Bundles and artifacts | A loader warning naming the file and the release that stops reading it | When the artifact is read |
 
 The Go SDK is deliberately build-time rather than run-time: the compiler and
 your linter can tell you before you ship, which beats a log line from
-production.
+production. The exception is a behavior with no identifier to mark, such as
+a fallback inside `NewClient`; that one warns through `slog` at run time, so
+keep `slog` warnings from an SDK caller visible.
 
 That announcement is the contract. If something was removed without one, that is
 a bug worth [filing](https://github.com/NVIDIA/aicr/issues/new/choose).
