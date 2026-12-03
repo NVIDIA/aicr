@@ -46,6 +46,9 @@ import (
 type snapshotCluster struct {
 	nodes    []corev1.Node
 	operator string // GPU Operator version label; empty means no label
+	// operatorAnnotation, when set, is the Deployment's
+	// nvidia.com/gpu-operator-version annotation.
+	operatorAnnotation string
 	// operatorImage, when set, is the image of the operator container. With no
 	// operator label and no image there is no operator Deployment at all.
 	operatorImage string
@@ -150,6 +153,9 @@ func (c snapshotCluster) objects() []runtime.Object {
 		deploy := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "gpu-operator", Namespace: "gpu-operator"}}
 		if c.operator != "" {
 			deploy.Labels = map[string]string{"app.kubernetes.io/version": c.operator}
+		}
+		if c.operatorAnnotation != "" {
+			deploy.Annotations = map[string]string{"nvidia.com/gpu-operator-version": c.operatorAnnotation}
 		}
 		if c.operatorImage != "" {
 			deploy.Spec.Template.Spec.Containers = []corev1.Container{{Name: "gpu-operator", Image: c.operatorImage}}
@@ -327,26 +333,36 @@ func TestCheckSnapshotRequirements_FailsOnEachUnmetRequirement(t *testing.T) {
 }
 
 // TestCheckSnapshotRequirements_OperatorImageReferences covers how the GPU
-// Operator version is read from its image: a tag is a version, a digest alone is
-// not, and a version label beats the image.
+// Operator version is read: a version label beats the image, an image tag is a
+// version, and a digest alone is not, so a digest-only image needs the version
+// annotation.
 func TestCheckSnapshotRequirements_OperatorImageReferences(t *testing.T) {
 	t.Parallel()
 
 	const digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	const digestOnly = "nvcr.io/nvidia/gpu-operator@" + digest
 	tests := []struct {
-		name    string
-		label   string
-		image   string
-		wantErr string // "" means the check passes
+		name       string
+		label      string
+		annotation string
+		image      string
+		wantErr    string // "" means the check passes
 	}{
 		{name: "tag on the image", image: "nvcr.io/nvidia/gpu-operator:v26.7.2"},
 		{name: "tag and digest on the image", image: "nvcr.io/nvidia/gpu-operator:v26.7.2@" + digest},
-		{name: "label beats a digest-only image", label: "v26.7.2", image: "nvcr.io/nvidia/gpu-operator@" + digest},
+		{name: "label beats a digest-only image", label: "v26.7.2", image: digestOnly},
+		{name: "annotation on a digest-only image", annotation: "v26.7.2", image: digestOnly},
 		{
-			// OLM pins the image by digest only and reverts a retag or a label.
-			name:    "digest-only image with no label fails closed",
-			image:   "nvcr.io/nvidia/gpu-operator@" + digest,
-			wantErr: "pinned by digest only; reference it as repo:tag@sha256:<digest>, or set the app.kubernetes.io/version label to the deployed version (OLM reverts both, so on an OLM install this requirement cannot pass)",
+			name:       "old version in the annotation",
+			annotation: "v25.3.4",
+			image:      digestOnly,
+			wantErr:    "Snapshot needs >= v26.3.0",
+		},
+		{
+			// OLM pins the image by digest only.
+			name:    "digest-only image with no label or annotation fails closed",
+			image:   digestOnly,
+			wantErr: "pinned by digest only; reference it as repo:tag@sha256:<digest>, or set the Deployment's app.kubernetes.io/version label or nvidia.com/gpu-operator-version annotation to the deployed version (on an OLM install, OLM drops either when it rewrites the Deployment at an operator install or upgrade, so set it again after each)",
 		},
 		{
 			name:    "old tag on the image",
@@ -355,11 +371,27 @@ func TestCheckSnapshotRequirements_OperatorImageReferences(t *testing.T) {
 		},
 		// A release candidate compares as its release, as in every recipe
 		// version constraint, so the check agrees with them on the same cluster.
-		{name: "release candidate of the floor version", image: "nvcr.io/nvidia/gpu-operator:v26.3.0-rc.1"},
+		// An image tag loses the suffix before the comparison; a label or an
+		// annotation keeps it.
+		{name: "release candidate tag of the floor version", image: "nvcr.io/nvidia/gpu-operator:v26.3.0-rc.1"},
 		{
-			name:    "release candidate below the floor",
+			name:    "release candidate tag below the floor",
 			image:   "nvcr.io/nvidia/gpu-operator:v26.2.0-rc.1",
 			wantErr: "Snapshot needs >= v26.3.0",
+		},
+		{name: "release candidate label of the floor version", label: "v26.3.0-rc.1", image: digestOnly},
+		{
+			name:    "release candidate label below the floor",
+			label:   "v26.2.0-rc.1",
+			image:   digestOnly,
+			wantErr: "GPU Operator v26.2.0-rc.1; Snapshot needs >= v26.3.0",
+		},
+		{name: "release candidate annotation of the floor version", annotation: "v26.3.0-rc.1", image: digestOnly},
+		{
+			name:       "release candidate annotation below the floor",
+			annotation: "v26.2.0-rc.1",
+			image:      digestOnly,
+			wantErr:    "GPU Operator v26.2.0-rc.1; Snapshot needs >= v26.3.0",
 		},
 	}
 	for _, tt := range tests {
@@ -368,6 +400,7 @@ func TestCheckSnapshotRequirements_OperatorImageReferences(t *testing.T) {
 
 			c := readySnapshotCluster()
 			c.operator = tt.label
+			c.operatorAnnotation = tt.annotation
 			c.operatorImage = tt.image
 
 			err := checkSnapshotRequirements(snapshotContext(true, c.objects()))
