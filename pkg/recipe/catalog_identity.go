@@ -375,10 +375,10 @@ func NewCatalogSnapshot(parent context.Context, layered *LayeredDataProvider) (*
 		return nil, errors.New(errors.ErrCodeConflict,
 			"external catalog gained "+artifactInventoryPath+" after the catalog was opened; run the command again")
 	}
-	// A differently cased inventory path was not active for a layered catalog,
-	// which matched it exactly, but the filesystem resolves it as the
-	// inventory, so a reload could activate it. Load such a catalog uncaptured,
-	// as before.
+	// The filesystem resolves a differently cased inventory path as the
+	// inventory, so the activation check would have found one present at
+	// startup. One seen here appeared after that check; a reload would
+	// activate it. Load such a catalog uncaptured.
 	if caseInsensitive {
 		if _, found := foldedName(external, artifactInventoryPath); found {
 			return nil, caseInsensitiveRefusal("external catalog on a case-insensitive filesystem holds a differently cased " +

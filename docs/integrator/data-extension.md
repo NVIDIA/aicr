@@ -674,9 +674,9 @@ throughout. So does an SDK `Client` built with `FilesystemSource` or
   macOS and other case-insensitive filesystems, without an active artifact
   inventory, a `--data --external-only` catalog resolves a file under any
   spelling the filesystem treats as the same name, which a snapshot cannot
-  reproduce. A layered catalog holding a differently cased
-  `artifacts/inventory.yaml`, such as `artifacts/Inventory.yaml`, is not
-  captured either. Such a catalog is read as files are needed, as before this
+  reproduce. A layered catalog that gains a differently cased
+  `artifacts/inventory.yaml`, such as `artifacts/Inventory.yaml`, between the
+  inventory check and the capture is not captured either. Such a catalog is read as files are needed, as before this
   change, and its recipes carry no `metadata.catalog`; the command logs a
   warning. This is not deprecated. Other layered catalogs, and any catalog
   with an active artifact inventory, are captured on every filesystem.
