@@ -140,6 +140,8 @@ func WithMirrorKubeVersion(version string) MirrorInventoryOption {
 
 // MirrorInventory discovers every container image and Helm chart a recipe
 // references, by rendering its charts and scanning the resulting manifests.
+// It adds the images each component declares in its images.yaml for what the
+// recipe deploys, and fails on a malformed images.yaml.
 //
 // This performs real work: it renders every component's chart. Callers should
 // pass a context with a deadline appropriate to the recipe's size.

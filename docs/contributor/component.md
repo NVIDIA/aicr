@@ -28,6 +28,7 @@ adding or changing components.
 | Add a bundle-time validation warning | `registry.yaml` `validations:` block | [validator.md](validator.md#component-validations-bundle-time) |
 | Add a chainsaw health check | `registry.yaml` `healthCheck.assertFile` + `recipes/checks/<name>/health-check.yaml` | [validator.md](validator.md) |
 | Adjust where node selectors land in chart values | `registry.yaml` `nodeScheduling` paths | this page |
+| List images an operator launches at run time, for the BOM and `aicr mirror list` | `recipes/components/<name>/images.yaml` | [Declared Images](#declared-images) |
 
 ## Helm vs Kustomize
 
@@ -90,7 +91,12 @@ operator:
   replicas: 1
 ```
 
-**4. Optional blocks** on the registry entry:
+**4. Declare the images the operator launches.** If the chart's operator
+starts or injects images that no rendered `image:` field names, list them in
+`recipes/components/my-operator/images.yaml` so the BOM and
+`aicr mirror list` include them. See [Declared Images](#declared-images).
+
+**5. Optional blocks** on the registry entry:
 
 - `validations:` — bundle-time misconfiguration warnings ([validator.md](validator.md#component-validations-bundle-time))
 - `healthCheck.assertFile:` — chainsaw conformance assertions ([validator.md](validator.md))
@@ -104,12 +110,12 @@ operator:
 - `podScheduling.workload.workloadSelectorPaths` — for workload-pod placement
 - `gkeCriticalPriority`, `hasSelfRefCRDs`, `manifestsUseChartCRDs` — narrow service-specific quirks (see godoc on `ComponentConfig` for when these apply)
 
-**5. Run `make bom-docs`** and commit the regenerated
+**6. Run `make bom-docs`** and commit the regenerated
 `docs/user/container-images.md` in the same PR. CLAUDE.md treats this
 as a hard rule whenever you change `registry.yaml`, a component's
-`values.yaml`, or any chart version pin. See [BOM regeneration](#bom-regeneration).
+`values.yaml` or `images.yaml`, or any chart version pin. See [BOM regeneration](#bom-regeneration).
 
-**6. Run `make qualify`** — covers tests, lint, and the recipe-resolution
+**7. Run `make qualify`** — covers tests, lint, and the recipe-resolution
 suite that parses every registry entry.
 
 ## Adding a Kustomize Component
@@ -543,6 +549,7 @@ regenerated file in the **same PR** whenever you:
 - Bump a chart version (in `registry.yaml`, an overlay, or a mixin)
 - Change a `values.yaml` in a way that affects which images render
   (image-repo override, subchart enable/disable, etc.)
+- Change a component's `images.yaml`
 
 The BOM's version column and component set are gated at PR time
 (`TestCommittedBOMVersionsMatchRegistry` plus the `bom-freshness`
@@ -664,6 +671,122 @@ pass each file with its own `-pods`:
 
 An input with no container, such as the export of a mistyped namespace, is
 logged with "adds nothing to the comparison".
+
+## Declared Images
+
+Rendering a chart finds only the images its templates name. The BOM and
+`aicr mirror list` also read `recipes/components/<name>/images.yaml`,
+which lists the images rendering misses:
+
+- images an operator launches at run time
+- images a chart renders only behind a value the base `values.yaml`
+  leaves off
+
+```yaml
+component: example-operator
+charts:
+  - repository: oci://registry.example.com/charts
+    chart: example-operator
+    sourceVersion: v1.2.0
+    images:
+      - image: registry.example.com/example/init:v1.2.0
+        source: Init container the operator injects into the pods it manages.
+```
+
+- A `charts` entry is keyed by repository, chart and version, like
+  `crds.yaml`. A manifest-only component uses a `manifests` entry keyed
+  by its vendored `operatorImage`.
+- A `values` entry is keyed by a `path` in the component's resolved
+  values and the `value` it holds. It suits an operator that picks its
+  images by a release the component's values name, as knative-serving's
+  `version` does. Each path needs an entry for the value every deployment
+  sets, and a component may combine `values` entries with either kind
+  above. The value at the path must be a string, matched exactly, so
+  quote it in values files. A `--set` value that parses as a number or
+  bool, such as `1.23`, cannot select an entry, while `1.23.0` can.
+- Each image needs a tag or digest, and a `source` naming where the
+  reference comes from. Read it from the chart or operator source at
+  that version, and check that it pulls.
+- `enabledBy`, allowed only on `charts` entries, names a values path.
+  `aicr mirror list` leaves the image out when that path is unset or
+  `false`. Any other value at the path, null included, and a null or
+  non-map value at a key above it count as on, since Helm then deploys
+  the subchart.
+  The BOM always includes it. `make bom-docs` renders the chart with the
+  path set to `true` and fails unless the image appears in that render
+  and not in the render with the base `values.yaml`.
+- `template` rebuilds the reference from the rendered containers, so an
+  override of the value the operator reads (a registry, a repository, a
+  tag) changes the image `aicr mirror list` lists. Add one whenever the
+  reference comes from the render, such as an env var or flag on the
+  operator container. `image` stays the reference at the base
+  `values.yaml`. The template is a Go `text/template` with these
+  functions, each of which fails unless the render sets exactly one
+  distinct value:
+  - `env NAME`, the value of env var `NAME` on any container
+  - `containerEnv CONTAINER NAME`, the same on containers named
+    `CONTAINER`, for a name several containers set differently
+  - `arg FLAG`, the value of `FLAG` as `--flag=value` or `--flag value`
+    in a container's command or args
+  - `imageTag CONTAINER`, the tag of that container's image
+
+  Use `imageTag` only when the operator reads the tag from its own image.
+  A tag it compiles in, such as its build version, goes in the template
+  as a literal.
+
+  A template that yields a reference with neither a tag nor a digest
+  resolves to it tagged `latest`, the image a node pulls, so `image`
+  ends in `:latest` too.
+
+  ```yaml
+  - image: registry.example.com/example/init:v1.2.0
+    template: '{{env "INIT_REPOSITORY"}}:{{imageTag "manager"}}'
+    source: INIT_REPOSITORY env of the operator, tagged with its own tag.
+  ```
+
+  `aicr mirror list` resolves the template against the chart render and
+  manifests the recipe deploys. When it does not resolve, the list keeps
+  `image` and warns. `make bom-docs` fails unless the template resolves to
+  `image` in the base render, or in the render that sets `enabledBy` for
+  a gated image. A reference the operator compiles in, which no value
+  changes, needs no template.
+
+**Lookup.** An entry matches by chart name and version, and the deployed
+repository's entry wins. When that repository has no entry for the chart
+at any version, as for a mirrored chart, the single entry from another
+repository applies. With no match, or with entries from several other
+repositories, `make bom-docs` fails, and `aicr mirror list` warns and
+omits the component's declared images. Such a repository needs its own
+entry. A `values` entry matches by the value at its path after the
+recipe's overrides and `--set` flags apply. A value with no entry, or a
+path left unset or holding anything but a string, warns the same way. The BOM
+looks values up in `recipes/components/<name>/values.yaml`.
+
+**Overlays.** A `--data` copy of `images.yaml` replaces the embedded
+file, so it must keep an entry for every pin its recipes deploy. An
+`--external-only` catalog without the file declares nothing for that
+component.
+
+**Gate.** `TestDeclaredImagesAnchored`, run by `make test`, fails when:
+
+- a deployed chart pin or vendored operator image has no entry
+- a version the BOM surveys resolves to no entry
+- the values the BOM or a leaf recipe gives a component select no
+  `values` entry
+- an entry matches nothing deployed or surveyed
+- a component in `declaredRequiredComponents` loses its file
+
+It does not check the committed BOM, so run `make bom-docs` after any
+change to an `images.yaml`. `make bom-docs` also pulls the Knative
+operator image and fails unless each `knative-serving` `values` entry
+lists exactly the images in the Serving and Kourier manifests that image
+carries for its release.
+
+**Checking a cluster.** To find an image a declaration missed, compare a
+cluster's running images with `aicr mirror list` as
+[Checking a cluster's running images](#checking-a-clusters-running-images)
+describes. Add an entry only for an image a component's operator launches
+or injects.
 
 ## Boundary: Components Are Metadata
 
