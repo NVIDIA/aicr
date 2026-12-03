@@ -316,7 +316,7 @@ func snapshotGPUOperatorRequirement(ctx *validators.Context) snapshotRequirement
 	// A digest is not a version, so the floor cannot be evaluated: fail closed.
 	if version == "" {
 		return snapshotRequirement{name: gpuOperatorComponent, detail: fmt.Sprintf(
-			"could not read the GPU Operator version: image %s is pinned by digest only; reference it as repo:tag@sha256:<digest>, or set the app.kubernetes.io/version label to the deployed version",
+			"could not read the GPU Operator version: image %s is pinned by digest only; reference it as repo:tag@sha256:<digest>, or set the app.kubernetes.io/version label to the deployed version (OLM reverts both, so on an OLM install this requirement cannot pass)",
 			pinnedImage)}
 	}
 	parsed, err := constraints.ParseConstraintExpression(snapshotGPUOperatorFloor)
@@ -371,10 +371,11 @@ func snapshotOperatorClaim(deploy *appsv1.Deployment) string {
 // GPU node that is the only node the operator's node selector and required node
 // affinity match, and whose NoSchedule and NoExecute taints the operator
 // tolerates. A cordoned, not Ready or otherwise node.kubernetes.io-tainted GPU
-// node whose taint the operator does not tolerate fails with its state rather
-// than a toleration to add. Taints on other
-// nodes are not considered, so a node the operator could match but not
-// tolerate still fails the exception. It returns "" when the exception holds,
+// node whose taint the operator does not tolerate is reported with its state,
+// never a toleration to add: alone when nothing else blocks the exception,
+// otherwise after the other reasons. Taints on other nodes are not
+// considered, so a node the operator could match but not tolerate still fails
+// the exception. It returns "" when the exception holds,
 // otherwise the reason it does not or why it was not evaluated; code is set
 // when the reason is a failed read.
 func snapshotSharedNodeProblem(ctx *validators.Context, deploy *appsv1.Deployment, gpuNodes []corev1.Node, nodesKnown bool) (problem string, code errors.ErrorCode) {
@@ -437,27 +438,31 @@ func snapshotSharedNodeProblem(ctx *validators.Context, deploy *appsv1.Deploymen
 			state = append(state, s)
 		}
 	}
-	if len(state) > 0 {
-		return fmt.Sprintf("the GPU node (%s) is not schedulable now (%s), so the snapshot operator cannot run on it; rerun once it is", gpu, strings.Join(state, ", ")), ""
-	}
 	pin := fmt.Sprintf("operator.nodeSelector %s=%s", snapshotHostnameLabel, gpuHost)
 	if len(taints) > 0 {
 		pin += ", and operator.tolerations covering " + strings.Join(taints, ", ")
 	}
 	advice := "pin it to the GPU node (" + pin + ") or use a ReadWriteMany claim"
+	var placement string
 	switch {
 	case !gpuMatches && len(others) == 0:
-		return "the snapshot operator's node selector and required node affinity match no node; " + advice, ""
+		placement = "the snapshot operator's node selector and required node affinity match no node; " + advice
 	case !gpuMatches:
-		return fmt.Sprintf("the snapshot operator can run only on %s, not the GPU node (%s); %s", strings.Join(others, ", "), gpu, advice), ""
+		placement = fmt.Sprintf("the snapshot operator can run only on %s, not the GPU node (%s); %s", strings.Join(others, ", "), gpu, advice)
 	case len(taints) > 0 && len(others) == 0:
-		return fmt.Sprintf("the snapshot operator does not tolerate %s on the GPU node (%s), the only node its node selector and required node affinity match; %s", strings.Join(taints, ", "), gpu, advice), ""
+		placement = fmt.Sprintf("the snapshot operator does not tolerate %s on the GPU node (%s), the only node its node selector and required node affinity match; %s", strings.Join(taints, ", "), gpu, advice)
 	case len(taints) > 0:
-		return fmt.Sprintf("the snapshot operator does not tolerate %s on the GPU node (%s), so it can run only on %s; %s", strings.Join(taints, ", "), gpu, strings.Join(others, ", "), advice), ""
+		placement = fmt.Sprintf("the snapshot operator does not tolerate %s on the GPU node (%s), so it can run only on %s; %s", strings.Join(taints, ", "), gpu, strings.Join(others, ", "), advice)
 	case len(others) > 0:
-		return fmt.Sprintf("the snapshot operator can be scheduled on %d nodes, not only the GPU node (%s); %s", len(others)+1, gpu, advice), ""
+		placement = fmt.Sprintf("the snapshot operator can be scheduled on %d nodes, not only the GPU node (%s); %s", len(others)+1, gpu, advice)
 	}
-	return "", ""
+	switch {
+	case len(state) == 0:
+		return placement, ""
+	case placement == "":
+		return fmt.Sprintf("the GPU node (%s) is not schedulable now (%s), so the snapshot operator cannot run on it; rerun once it is", gpu, strings.Join(state, ", ")), ""
+	}
+	return fmt.Sprintf("%s; the GPU node is also not schedulable now (%s)", placement, strings.Join(state, ", ")), ""
 }
 
 // snapshotNodeWithCordonTaint returns node with the unschedulable taint
