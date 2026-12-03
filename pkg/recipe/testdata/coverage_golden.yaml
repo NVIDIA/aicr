@@ -4041,6 +4041,50 @@ criteria(service=, accelerator=h200, intent=training, os=ubuntu, platform=):
             - service=aks
             - service=eks
             - service=k0s
+criteria(service=, accelerator=l4, intent=, os=, platform=):
+    outcome: success
+criteria(service=, accelerator=l4, intent=, os=ubuntu, platform=):
+    outcome: error
+    uncovered:
+        - os
+    validCompletions:
+        os:
+            - service=aks
+            - service=eks
+criteria(service=, accelerator=l4, intent=inference, os=, platform=):
+    outcome: error
+    uncovered:
+        - intent
+    validCompletions:
+        intent:
+            - service=aks
+            - service=bcm
+            - service=eks
+            - service=kind
+            - service=lke
+            - service=mk8s
+            - service=ocp
+            - service=rke2
+            - service=gke, os=cos
+            - service=oke, os=ol
+criteria(service=, accelerator=l4, intent=inference, os=ubuntu, platform=):
+    outcome: error
+    uncovered:
+        - intent
+        - os
+    validCompletions:
+        intent:
+            - service=aks
+            - service=bcm
+            - service=eks
+            - service=kind
+            - service=lke
+            - service=mk8s
+            - service=ocp
+            - service=rke2
+        os:
+            - service=aks
+            - service=eks
 criteria(service=, accelerator=l40s, intent=, os=, platform=):
     outcome: success
 criteria(service=, accelerator=l40s, intent=, os=, platform=kubeflow):
@@ -5840,6 +5884,14 @@ criteria(service=eks, accelerator=h200, intent=inference, os=, platform=):
 criteria(service=eks, accelerator=h200, intent=training, os=, platform=):
     outcome: success
 criteria(service=eks, accelerator=h200, intent=training, os=, platform=kubeflow):
+    outcome: success
+criteria(service=eks, accelerator=l4, intent=, os=, platform=):
+    outcome: success
+criteria(service=eks, accelerator=l4, intent=, os=ubuntu, platform=):
+    outcome: success
+criteria(service=eks, accelerator=l4, intent=inference, os=, platform=):
+    outcome: success
+criteria(service=eks, accelerator=l4, intent=inference, os=ubuntu, platform=):
     outcome: success
 criteria(service=eks, accelerator=rtx-pro-6000, intent=, os=, platform=):
     outcome: success
