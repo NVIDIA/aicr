@@ -19,8 +19,10 @@
 # schedules to, and no pod in the namespace is stuck. Read-only: it shows
 # Snapshot is running, not that a checkpoint restores.
 #
-# The agent targets GPU nodes only, so with none the DaemonSet assertion passes
-# with no pods; the operator assertion keeps an empty namespace from passing.
+# The agent runs on GPU nodes, so a DaemonSet that schedules no pod fails, as
+# in the other GPU DaemonSet checks. A check sees one resource at a time and
+# cannot tell a cluster with no GPU node from a node selector that matches
+# none, so both fail.
 apiVersion: chainsaw.kyverno.io/v1alpha1
 kind: Test
 metadata:
@@ -77,10 +79,11 @@ spec:
 
     - name: validate-agent-daemonset-ready
       try:
-        # observedGeneration: until the controller writes status, the
-        # comparison below would pass on a cluster that has GPU nodes.
-        # updatedNumberScheduled is omitted while zero, and `==` against the
-        # `0` fallback fails even for 0 and 0, so it uses `>=`.
+        # desiredNumberScheduled > 0: a node selector that matches no node
+        # leaves zero desired, and the comparisons below hold for 0 and 0.
+        # observedGeneration: a status from before the last spec change is
+        # stale. updatedNumberScheduled is omitted while zero, and `==`
+        # against the `0` fallback fails even for 0 and 0, so it uses `>=`.
         - assert:
             resource:
               apiVersion: apps/v1
@@ -88,6 +91,7 @@ spec:
               metadata:
                 name: snapshot-agent
                 namespace: snapshot
+              ((status.desiredNumberScheduled || `0`) > `0`): true
               ((status.observedGeneration || `0`) == metadata.generation): true
               ((status.desiredNumberScheduled || `0`) == (status.numberReady || `0`)): true
               ((status.updatedNumberScheduled || `0`) >= (status.desiredNumberScheduled || `0`)): true
