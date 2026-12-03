@@ -62,8 +62,10 @@ func (c *Client) CheckOutputPath(path string) error {
 // pathInsideDir reports whether path is dir or lies below it. path need not
 // exist. Its longest existing prefix has its symlinks resolved, and each
 // ancestor is compared with dir by file identity rather than by name, so a
-// symlinked or differently cased spelling of dir is recognized. An empty dir,
-// or one that cannot be read, contains nothing.
+// symlinked or differently cased spelling of dir is recognized. A ".."
+// segment is resolved before symlinks, and a symlink whose target does not
+// exist is not followed. An empty dir, or one that cannot be read, contains
+// nothing.
 func pathInsideDir(dir, path string) bool {
 	root, err := os.Stat(dir)
 	if err != nil {

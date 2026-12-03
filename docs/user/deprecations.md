@@ -360,15 +360,18 @@ These outputs are checked against the `--data` directory:
 
 - `aicr recipe --output`;
 - `aicr bundle --output`, for a bundle directory or an `oci-layout://` path,
-  and `--image-refs`;
+  the `bundle` directory an `oci://` or `oci-layout://` output stages in the
+  working directory, and `--image-refs`;
 - `aicr validate --output`, `--image-refs`, `--evidence-dir` and
   `--emit-attestation`;
 - `aicr mirror list --output`; and
 - the output directory of the Go SDK's `Client.MakeBundle`,
   `WriteCNCFSubmission`, `RenderCNCFEvidence` and `EmitRecipeEvidence` methods.
 
-A path counts as inside when it is the directory or lies below it, through
-symbolic links and under any spelling the filesystem treats as the same name.
+A path counts as inside when it is the directory or lies below it, under any
+spelling the filesystem treats as the same name. Symbolic links along the path
+are followed, with two exceptions: a `..` segment is resolved before them, and
+a link whose target does not exist yet is not followed.
 Standard output and a ConfigMap (`cm://`) destination are not paths and are
 not checked.
 

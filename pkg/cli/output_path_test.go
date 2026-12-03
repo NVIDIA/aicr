@@ -17,6 +17,7 @@ package cli
 import (
 	"bytes"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -114,6 +115,9 @@ func TestDataCommandsCheckOutputPaths(t *testing.T) {
 		if err := cmd.Run(t.Context(), []string{"aicr", "recipe", "--data", dir, "--service", "eks", "--output", output}); err != nil {
 			t.Fatalf("recipe: %v; want the file written through v1.x", err)
 		}
+		if _, err := os.Stat(output); err != nil {
+			t.Fatalf("recipe output not written: %v", err)
+		}
 		if got := warnedOutputs(t, logs); len(got) != 1 || got[0] != output {
 			t.Fatalf("warned outputs = %q, want %q", got, output)
 		}
@@ -158,6 +162,29 @@ func TestDataCommandsCheckOutputPaths(t *testing.T) {
 		}
 		if got := warnedOutputs(t, logs); len(got) != 2 || got[0] != refs || got[1] != layout {
 			t.Fatalf("warned outputs = %q, want %q", got, []string{refs, layout})
+		}
+		for _, path := range []string{refs, filepath.Join(layout, "index.json")} {
+			if _, err := os.Stat(path); err != nil {
+				t.Fatalf("bundle output not written: %v", err)
+			}
+		}
+	})
+
+	t.Run("bundle OCI staging directory", func(t *testing.T) {
+		dir, err := filepath.EvalSymlinks(emptyCatalogDir(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// An OCI output stages the bundle in <working directory>/bundle.
+		logs := captureWarnings(t)
+		if err := runBundleInWorkDir(t, dir, defaultBundleCommandDependencies(),
+			"--data", dir, "--recipe", layoutTestRecipe(t), "--deployer", "helm",
+			"--output", oci.LayoutScheme+filepath.Join(realTempDir(t), "layout")+":"+layoutTestTag); err != nil {
+			t.Fatalf("bundle: %v; want the layout written through v1.x", err)
+		}
+		staging := filepath.Join(dir, "bundle")
+		if got := warnedOutputs(t, logs); len(got) != 1 || got[0] != staging {
+			t.Fatalf("warned outputs = %q, want %q", got, staging)
 		}
 	})
 }

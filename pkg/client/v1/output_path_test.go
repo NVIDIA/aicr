@@ -85,6 +85,8 @@ func TestPathInsideDir(t *testing.T) {
 				want bool
 			}{"a differently cased spelling", catalog, filepath.Join(upper, "recipe.yaml"), true})
 		}
+	} else {
+		t.Log("case-sensitive filesystem: the differently cased spelling is not tested")
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -159,6 +161,34 @@ func TestCheckOutputPath(t *testing.T) {
 			}
 			if !strings.Contains(logs.String(), tt.path) || !strings.Contains(logs.String(), dir) {
 				t.Errorf("warning %q names neither the output %q nor the directory %q", logs, tt.path, dir)
+			}
+		})
+	}
+}
+
+func TestCheckOutputPathEmptyNamesWorkingDirectory(t *testing.T) {
+	dir := providertest.WriteDir(t, map[string][]byte{"registry.yaml": []byte(providertest.EmptyRegistryYAML)})
+	client, err := NewClientContext(t.Context(), WithRecipeSource(FilesystemSource(dir)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	for _, tt := range []struct {
+		name  string
+		cwd   string
+		warns int
+	}{
+		{"working directory inside", dir, 1},
+		{"working directory outside", t.TempDir(), 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Chdir(tt.cwd)
+			notices, _ := captureOutputNotices(t)
+			if err := client.CheckOutputPath(""); err != nil {
+				t.Fatal(err)
+			}
+			if len(*notices) != tt.warns {
+				t.Fatalf("notices = %+v, want %d", *notices, tt.warns)
 			}
 		})
 	}
