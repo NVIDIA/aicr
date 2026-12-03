@@ -160,8 +160,8 @@ const gpuHardwareSubtypeName = "hardware"
 const k8sPolicySubtypeName = "policy"
 
 // k8sPolicyInstalledByKey mirrors PolicyKeyInstalledBy in
-// pkg/collector/k8s, which writes it into the policy subtype on every
-// snapshot, with or without a ClusterPolicy.
+// pkg/collector/k8s, which writes it into the policy subtype whenever it
+// collects policies, with or without a ClusterPolicy.
 const k8sPolicyInstalledByKey = "installedBy"
 
 // gpuDriverState reports what the snapshot tells us about the NVIDIA
