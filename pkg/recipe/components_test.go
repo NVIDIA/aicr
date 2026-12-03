@@ -712,6 +712,20 @@ func TestComponentRegistry_Validations(t *testing.T) {
 		}
 	}
 
+	granule := slices.IndexFunc(validations, func(v ComponentValidationConfig) bool {
+		return v.Function == "CheckGB300HostKernelGranule"
+	})
+	if granule < 0 {
+		t.Fatal("nodewright-customizations should have CheckGB300HostKernelGranule validation")
+	}
+	if v := validations[granule]; v.Severity != "info" ||
+		!slices.Equal(v.Conditions["service"], []string{"generic", "mistral", "oke"}) ||
+		!slices.Equal(v.Conditions["accelerator"], []string{"gb300"}) {
+
+		t.Errorf("CheckGB300HostKernelGranule = severity %q, conditions %v; want info, service [generic mistral oke], accelerator [gb300]",
+			v.Severity, v.Conditions)
+	}
+
 	if !foundWorkloadSelector {
 		t.Error("nodewright-customizations should have CheckWorkloadSelectorMissing validation")
 	}

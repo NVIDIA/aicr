@@ -38,10 +38,14 @@ and the snapshot's `K8s.policy.installedBy` reading reports:
 | `none` | no `ClusterPolicy` yet | fails | passes |
 | `aicr` | GPU Operator installed by AICR | fails | passes |
 | `foreign` | `ClusterPolicy` without the label (Mistral's) | passes | fails |
-| `unknown` | `ClusterPolicy` API present but not listable | fails | fails |
+| `unknown` | API discovery failed before the `ClusterPolicy` API was found, or that API exists but could not be listed | fails | fails |
 
 A cluster where AICR installed the GPU Operator before this label existed
-reads `foreign` until it is bundled and installed again with this recipe.
+reads `foreign`, so a snapshot resolves it as `mistral-managed` and leaves the
+GPU Operator out of the bundle. To label it, generate the recipe from criteria
+with `--profile gpuStack=operator-managed` (see
+[Generate and inspect](#generate-and-inspect)), then bundle and install. The
+next snapshot reads `aicr`.
 
 ## Cluster prerequisites
 
