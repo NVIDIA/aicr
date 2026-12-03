@@ -889,15 +889,49 @@ func TestCheckSnapshotRequirements_ReadWriteOnceNeedsTheOperatorOnTheGPUNode(t *
 	tolerateGPU := []corev1.Toleration{{Key: "nvidia.com/gpu", Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule}}
 	const pinTolerating = "pin it to the GPU node (operator.nodeSelector kubernetes.io/hostname=gpu-1, and operator.tolerations covering nvidia.com/gpu=present:NoSchedule) or use a ReadWriteMany claim"
 	byHostname := map[string]string{"kubernetes.io/hostname": "gpu-1"}
+	cordonTaint := corev1.Taint{Key: corev1.TaintNodeUnschedulable, Effect: corev1.TaintEffectNoSchedule}
 	tests := []struct {
-		name        string
-		onlyNode    bool // the GPU node is the cluster's only node
-		selector    map[string]string
-		affinity    *corev1.Affinity
-		taints      []corev1.Taint // on the GPU node
-		tolerations []corev1.Toleration
-		want        string // "" means the check passes
+		name          string
+		onlyNode      bool // the GPU node is the cluster's only node
+		selector      map[string]string
+		affinity      *corev1.Affinity
+		taints        []corev1.Taint // on the GPU node
+		unschedulable bool           // the GPU node is cordoned
+		tolerations   []corev1.Toleration
+		want          string // "" means the check passes
+		notWant       string // must not appear in the error
 	}{
+		{
+			name: "only node, cordoned", onlyNode: true, unschedulable: true, taints: []corev1.Taint{cordonTaint},
+			want:    "the GPU node (gpu-1) is not schedulable now (cordoned), so the snapshot operator cannot run on it; rerun once it is",
+			notWant: "operator.tolerations",
+		},
+		{
+			name: "only node, cordoned before the taint is set", onlyNode: true, unschedulable: true,
+			want: "is not schedulable now (cordoned)", notWant: "operator.tolerations",
+		},
+		{
+			name: "only node, not Ready", onlyNode: true,
+			taints: []corev1.Taint{
+				{Key: corev1.TaintNodeNotReady, Effect: corev1.TaintEffectNoSchedule},
+				{Key: corev1.TaintNodeNotReady, Effect: corev1.TaintEffectNoExecute},
+			},
+			want: "is not schedulable now (not Ready), so", notWant: "operator.tolerations",
+		},
+		{
+			name: "only node, unreachable", onlyNode: true,
+			taints: []corev1.Taint{{Key: corev1.TaintNodeUnreachable, Effect: corev1.TaintEffectNoExecute}},
+			want:   "is not schedulable now (unreachable), so", notWant: "operator.tolerations",
+		},
+		{
+			name: "only node, disk pressure", onlyNode: true,
+			taints: []corev1.Taint{{Key: "node.kubernetes.io/disk-pressure", Effect: corev1.TaintEffectNoSchedule}},
+			want:   "is not schedulable now (node.kubernetes.io/disk-pressure:NoSchedule)", notWant: "operator.tolerations",
+		},
+		{
+			name: "pinned, cordoned and tainted for GPUs", selector: byHostname, unschedulable: true, taints: []corev1.Taint{gpuTaint, cordonTaint},
+			want: "is not schedulable now (cordoned)", notWant: "operator.tolerations",
+		},
 		{name: "only node, operator not pinned", onlyNode: true},
 		{name: "only node, operator pinned by hostname", onlyNode: true, selector: map[string]string{"kubernetes.io/hostname": "gpu-1"}},
 		{
@@ -967,6 +1001,7 @@ func TestCheckSnapshotRequirements_ReadWriteOnceNeedsTheOperatorOnTheGPUNode(t *
 			c.claim = snapshotClaim(corev1.ClaimBound, corev1.ReadWriteOnce)
 			c.nodes = []corev1.Node{snapshotGPUNode("gpu-1", "6.12.115-140.210.amzn2023.x86_64", "containerd://2.3.7", map[string]string{"pool": "shared"})}
 			c.nodes[0].Spec.Taints = tt.taints
+			c.nodes[0].Spec.Unschedulable = tt.unschedulable
 			if !tt.onlyNode {
 				c.extraNodes = cpuNodes
 			}
@@ -979,6 +1014,8 @@ func TestCheckSnapshotRequirements_ReadWriteOnceNeedsTheOperatorOnTheGPUNode(t *
 				t.Fatalf("checkSnapshotRequirements() = %v, want nil", err)
 			case tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)):
 				t.Fatalf("checkSnapshotRequirements() = %v, want an error containing %q", err, tt.want)
+			case tt.notWant != "" && strings.Contains(err.Error(), tt.notWant):
+				t.Fatalf("checkSnapshotRequirements() = %v, want no %q in it", err, tt.notWant)
 			}
 		})
 	}
