@@ -104,14 +104,18 @@ The monitor classifies every failure and the workflow branches on it, so infra
 flakiness never pages like a security event. A tamper (consistency break) or
 identity failure opens a security tracking issue that mentions the maintainers
 and posts a Slack page. An operational failure (Sigstore/Rekor/TUF/GitHub-API
-trouble) pages no one: a single red hourly job with no issue is a transient blip
-that self-heals, and only after three consecutive failed runs does a calm
-`area/ci` "degraded" issue open. That same degraded issue also covers a `degraded`
-classification, which is different: the identity catch-up is not converging (the
-log outpacing the bounded per-run scan). There the monitor completed every pass
-and will not self-heal, so its issue body gives a concrete remediation (more scan
-budget per run, or triage a held finding) rather than "wait for upstream". The job
-still goes red on any failure, and a later clean run closes both the security and
+trouble) pages no one: a single red hourly job with no issue is usually a
+transient blip that clears on a later run, and only after three consecutive
+failed runs does a calm `area/ci` "degraded" issue open. A persistent operational
+failure is usually an upstream outage, but it can also be an upstream API change
+the monitor needs a fix for: the 2026-11-06 move of the v2 shard under `/api/v2`
+failed every run until [#4172](https://github.com/NVIDIA/aicr/pull/4172). Read
+the run log's error before waiting one out. That same degraded issue also covers
+a `degraded` classification, which is different: the identity catch-up is not
+converging (the log outpacing the bounded per-run scan). There the monitor
+completed every pass and will not self-heal, so its issue body gives a concrete
+remediation (more scan budget per run, or triage a held finding). The job still
+goes red on any failure, and a later clean run closes both the security and
 degraded issues.
 
 This protects the trust root every AICR consumer depends on: the release
