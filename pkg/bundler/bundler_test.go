@@ -50,6 +50,7 @@ import (
 	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/operator/aicrjob"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/providertest"
 )
@@ -6988,11 +6989,59 @@ func TestEmittedRecipeKeepsProfileGatedRefs(t *testing.T) {
 // TestMakeRecipeReloadsWithProfileGatedComponents fails when the recipe.yaml
 // a bundle writes for a profile that gates components off cannot be loaded
 // and bundled again, for a single bundle and for a split set.
+// bundleFiles lists the files of the bundle in dir, relative to it.
+func bundleFiles(t *testing.T, dir string) []string {
+	t.Helper()
+	var files []string
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil || d.IsDir() {
+			return walkErr
+		}
+		rel, relErr := filepath.Rel(dir, path)
+		files = append(files, rel)
+		return relErr
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+// operatorReadsBundleRecipe fails unless the AICR Operator's reader accepts
+// the recipe.yaml and bundle-info.yaml of the bundle in dir.
+func operatorReadsBundleRecipe(t *testing.T, dir string) {
+	t.Helper()
+	read := func(name string) []byte {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	info, err := aicrjob.ParseBundleInfo(read(aicrjob.BundleInfoFile), profileGatedBundleVersion)
+	if err != nil {
+		t.Fatalf("operator rejects %s: %v", aicrjob.BundleInfoFile, err)
+	}
+	r, err := info.ParseBundleRecipe(read(RecipeFileName), profileGatedBundleVersion)
+	if err != nil {
+		t.Fatalf("operator rejects %s: %v", RecipeFileName, err)
+	}
+	for i := range r.ComponentRefs {
+		if r.ComponentRefs[i].Name == "gpu-operator" {
+			t.Error("operator reads the gated-off gpu-operator as a deployed component")
+		}
+	}
+}
+
+// profileGatedBundleVersion is a release the operator supports; its reader
+// rejects any other.
+const profileGatedBundleVersion = aicrjob.MinAICRVersion
+
 func TestMakeRecipeReloadsWithProfileGatedComponents(t *testing.T) {
 	for _, split := range []bool{false, true} {
 		t.Run(fmt.Sprintf("split=%v", split), func(t *testing.T) {
 			ctx := t.Context()
-			rr, err := recipe.NewBuilder().BuildFromCriteriaWithProfile(ctx, &recipe.Criteria{
+			rr, err := recipe.NewBuilder(recipe.WithVersion(profileGatedBundleVersion)).BuildFromCriteriaWithProfile(ctx, &recipe.Criteria{
 				Service: recipe.CriteriaServiceMistral, Accelerator: recipe.CriteriaAcceleratorGB300,
 				OS: recipe.CriteriaOSUbuntu, Intent: recipe.CriteriaIntentTraining,
 			}, "gpuStack=mistral-managed")
@@ -7001,7 +7050,8 @@ func TestMakeRecipeReloadsWithProfileGatedComponents(t *testing.T) {
 			}
 			bundle := func(in *recipe.RecipeResult) string {
 				t.Helper()
-				b, newErr := New(WithConfig(config.NewConfig(config.WithSplit(split))))
+				b, newErr := New(WithConfig(config.NewConfig(config.WithSplit(split),
+					config.WithVersion(profileGatedBundleVersion), config.WithReadinessHooks(true))))
 				if newErr != nil {
 					t.Fatalf("New: %v", newErr)
 				}
@@ -7021,7 +7071,15 @@ func TestMakeRecipeReloadsWithProfileGatedComponents(t *testing.T) {
 				t.Fatalf("reloaded gpu-operator = %+v, want it present and gated off", ref)
 			}
 			second := bundle(loaded)
+			if a, b := bundleFiles(t, first), bundleFiles(t, second); !slices.Equal(a, b) {
+				t.Errorf("re-bundling changed the file set:\n%v\n%v", a, b)
+			}
 			for _, dir := range []string{first, second} {
+				// A split bundle's releases are not in deployment order, which
+				// the operator's reader requires; the operator renders unsplit.
+				if !split {
+					operatorReadsBundleRecipe(t, dir)
+				}
 				matches, globErr := filepath.Glob(filepath.Join(dir, "*", "*gpu-operator*"))
 				if globErr != nil {
 					t.Fatal(globErr)

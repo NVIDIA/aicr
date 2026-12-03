@@ -139,7 +139,9 @@
 // # Error Handling
 //
 // The collector continues on non-critical errors:
-//   - No ClusterPolicy found: Emits a policy subtype holding only installedBy=none
+//   - No ClusterPolicy found: Emits a policy subtype holding only
+//     installedBy=none, or installedBy=unknown when API discovery was
+//     incomplete and found no NVIDIA API
 //   - No nodes found: Returns error
 //   - API server unavailable during initialization: Returns an empty K8s
 //     measurement with custom-resource detection marked unknown

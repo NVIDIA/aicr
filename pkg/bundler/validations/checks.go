@@ -1719,9 +1719,11 @@ func labelerObservesDriverPod(recipeResult *recipe.RecipeResult) bool {
 //   - labeler.assumeDriverInstalled is not truthy in nvsentinel's
 //     effective values.
 //
-// It stays silent when the GPU Operator is absent or disabled: no AICR
-// recipe ships nvsentinel without it, and with no driver-ownership
-// signal to key on the gate would be guessing rather than detecting.
+// It stays silent when the GPU Operator is absent or disabled: with no
+// driver-ownership signal to key on the gate would be guessing rather than
+// detecting. Mistral gpuStack=mistral-managed is the one recipe that ships
+// nvsentinel that way, and its profile lock assigns
+// labeler.assumeDriverInstalled.
 //
 // When the driver toggle cannot be read as a boolean the gate defers to
 // CheckDriverOwnershipCoherence, which rejects that on the same values,

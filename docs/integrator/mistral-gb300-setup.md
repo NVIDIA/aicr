@@ -40,6 +40,9 @@ and the snapshot's `K8s.policy.installedBy` reading reports:
 | `foreign` | `ClusterPolicy` without the label (Mistral's) | passes | fails |
 | `unknown` | API discovery failed before the `ClusterPolicy` API was found, or that API exists but could not be listed | fails | fails |
 
+A snapshot with no `installedBy` reading, taken by an earlier AICR release or
+when policy collection failed, fails both values. Capture it again.
+
 A cluster where AICR installed the GPU Operator before this label existed
 reads `foreign`, so a snapshot resolves it as `mistral-managed` and leaves the
 GPU Operator out of the bundle. To label it, generate the recipe from criteria
