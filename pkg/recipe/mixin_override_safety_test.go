@@ -1064,10 +1064,10 @@ func TestMergeMixins_TreatsStructuredNotFoundAsNoBaseLayer(t *testing.T) {
 // TestMergeMixins_UntypedOverridesNeedAnExistingComponent covers an entry
 // that sets overrides but no type on a component that declares
 // mixinSafeOverridePaths: it tunes the component the chain already chose,
-// so it composes onto one but cannot introduce one. Setting type makes the
-// entry introduce the component. A component without an allowlist keeps the
-// old freedom, and an untyped entry without overrides may still introduce a
-// component (os-talos adds network-operator that way).
+// so it composes onto one but cannot introduce one, and the error does not
+// suggest setting type, which would install the component from chart
+// defaults. A component without an allowlist keeps the old freedom, and an
+// untyped entry without overrides may still introduce a component.
 func TestMergeMixins_UntypedOverridesNeedAnExistingComponent(t *testing.T) {
 	allowlist := []string{"global.tracing.enabled"}
 	tracingOn := map[string]any{"global": map[string]any{"tracing": map[string]any{"enabled": true}}}
@@ -1081,10 +1081,13 @@ func TestMergeMixins_UntypedOverridesNeedAnExistingComponent(t *testing.T) {
 			t.Fatal("mergeMixins introduced nvsentinel from an untyped entry with overrides; want a rejection")
 		}
 		errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
-		for _, want := range []string{"no type", "set type on the entry to introduce"} {
+		for _, want := range []string{"no type", "apply the mixin to a recipe that includes it"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("error = %v, want it to contain %q", err, want)
 			}
+		}
+		if strings.Contains(err.Error(), "set type") {
+			t.Errorf("error = %v, want no advice to set type: a typed entry installs the component from chart defaults", err)
 		}
 	})
 
