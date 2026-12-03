@@ -1741,6 +1741,11 @@ The chart's claim carries `helm.sh/resource-policy: keep`, so uninstalling Snaps
 
 **Privileged agent.** The `snapshot-agent` DaemonSet runs privileged with `hostPID`, `hostIPC` and `hostNetwork`, so the `snapshot` namespace must allow privileged pods. Where Pod Security Standards are enforced, label it `pod-security.kubernetes.io/enforce=privileged` before the install.
 
+**Cluster-wide grants.** The chart binds its service accounts with ClusterRoleBindings ([role.yaml](https://github.com/ai-dynamo/snapshot/blob/v0.2.0/charts/snapshot/templates/role.yaml), [operator-rbac.yaml](https://github.com/ai-dynamo/snapshot/blob/v0.2.0/charts/snapshot/templates/operator-rbac.yaml)):
+
+- The agent can get, list, watch, patch and update pods, patch `pods/status`, and get, patch and update Jobs in every namespace. It runs on every GPU node, so a compromised GPU node can modify pods and Jobs anywhere in the cluster.
+- The operator can create, list and delete Jobs and read pods in every namespace.
+
 **Requirements** (Snapshot's [README](https://github.com/ai-dynamo/snapshot/blob/v0.2.0/README.md) at v0.2.0): Linux kernel 5.13 or newer, containerd or CRI-O, GPU Operator 26.3 or newer with CUDA driver 580 or newer and MIG disabled, and a ReadWriteMany storage class. The chart defaults to containerd; on CRI-O, set `snapshot:runtime.type=crio`.
 
 **Maturity and limitations** (as of v0.2.0). Upstream says Snapshot's APIs may still change, so it is not yet recommended for production-critical workloads. It supports single-node workloads only, not vGPU, and a restore needs a node with matching GPU hardware and driver versions ([Limitations](https://github.com/ai-dynamo/snapshot/blob/v0.2.0/docs/limitations.md)). In a Dynamo deployment, that means workers that run on one node.

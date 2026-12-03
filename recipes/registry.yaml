@@ -1446,7 +1446,8 @@ components:
           - nats.podTemplate.merge.spec.tolerations
     # The one path the opt-in dynamo-snapshot mixin sets: it turns on the
     # operator's checkpoint/restore feature, which needs the snapshot component
-    # installed first. The chart default is false.
+    # installed first. The chart default is false. With this list, a mixin
+    # that introduces dynamo-platform may set only this path and no valuesFile.
     mixinSafeOverridePaths:
       - dynamo-operator.checkpoint.enabled
     # What the planner queries at ai-dynamo/dynamo v1.6.2
