@@ -16,6 +16,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -191,6 +192,116 @@ func TestSlackPayloadCapsTheLaneList(t *testing.T) {
 	}
 	if !strings.Contains(text, "…and 4 more") {
 		t.Errorf("capped digest does not say how many were elided\ngot: %s", text)
+	}
+}
+
+// The page groups healthy lanes ahead of broken ones, so a cap that cut the
+// tail would keep every green row and elide exactly the rows this digest
+// exists to carry.
+func TestSlackPayloadElidesHealthyLanesBeforeBrokenOnes(t *testing.T) {
+	r := sampleReport()
+	r.Lanes = nil
+	add := func(n int, status, prefix string) {
+		for i := 0; i < n; i++ {
+			r.Lanes = append(r.Lanes, Lane{
+				ID: fmt.Sprintf("%s-%02d/training", prefix, i), Status: status,
+				Service: "EKS", Accelerator: "h100",
+			})
+		}
+	}
+	// Page order: pass, then fail, then opted-out.
+	add(slackLaneCap-1, StatusPass, "green")
+	add(2, StatusFail, "broken")
+	add(1, StatusOptedOut, "parked")
+	r.Summary = Summary{Total: len(r.Lanes), Pass: slackLaneCap - 1, Fail: 2, OptedOut: 1}
+
+	text := decodeSlack(t, mustPayload(t, r))
+	rows := tableRows(t, text)
+	if len(rows) != slackLaneCap {
+		t.Fatalf("got %d rows, want the %d cap\ngot: %s", len(rows), slackLaneCap, text)
+	}
+	for i := 0; i < 2; i++ {
+		want := fmt.Sprintf("broken-%02d/training", i)
+		if !strings.Contains(text, want) {
+			t.Errorf("failing lane %q was elided; the digest kept green rows instead\ngot: %s", want, text)
+		}
+	}
+	if !strings.Contains(text, "\u2026and 2 more (1 pass, 1 opted-out)") {
+		t.Errorf("elision line does not name the statuses that were cut\ngot: %s", text)
+	}
+}
+
+// Past the cap, even the attention rows have to give. The count still has to
+// say what went missing rather than implying more of the same.
+func TestSlackPayloadNamesElidedStatusesWhenAllNeedAttention(t *testing.T) {
+	r := sampleReport()
+	r.Lanes = nil
+	for i := 0; i < slackLaneCap+3; i++ {
+		r.Lanes = append(r.Lanes, Lane{
+			ID: fmt.Sprintf("broken-%02d/training", i), Status: StatusFail,
+			Service: "EKS", Accelerator: "h100",
+		})
+	}
+	r.Summary = Summary{Total: len(r.Lanes), Fail: len(r.Lanes)}
+	text := decodeSlack(t, mustPayload(t, r))
+	if !strings.Contains(text, "\u2026and 3 more (3 fail)") {
+		t.Errorf("elision line does not name the statuses that were cut\ngot: %s", text)
+	}
+}
+
+// `accelerator` is the one digest field the registry does not constrain: it
+// is checked for non-emptiness and nothing else. A backtick run in it would
+// close the fence and a newline would forge a row, neither of which mrkdwn
+// escaping addresses.
+func TestSlackPayloadNeutralizesAHostileAccelerator(t *testing.T) {
+	tests := []struct {
+		name        string
+		accelerator string
+		wantGone    []string
+		wantSeen    string
+	}{
+		{
+			name:        "a channel ping",
+			accelerator: "<!here>",
+			wantGone:    []string{"<!here>", "<!HERE>"},
+			wantSeen:    "&lt;!HERE&gt;",
+		},
+		{
+			name:        "a fence terminator",
+			accelerator: "h100```",
+			wantGone:    []string{"h100```"},
+			wantSeen:    "H100'''",
+		},
+		{
+			name:        "a forged row",
+			accelerator: "h100\nforged-lane/training  EKS / H100  pass",
+			wantGone:    []string{"\nforged-lane", "\nFORGED-LANE"},
+			wantSeen:    "FORGED-LANE/TRAINING",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			text := decodeSlack(t, mustPayload(t, Report{
+				GeneratedAt: "2026-12-02T10:00:00Z",
+				Summary:     Summary{Total: 1, Fail: 1},
+				Lanes: []Lane{{
+					ID: "aws-h100/training", Status: StatusFail,
+					Service: "EKS", Accelerator: tt.accelerator,
+				}},
+			}))
+			for _, gone := range tt.wantGone {
+				if strings.Contains(text, gone) {
+					t.Errorf("digest still carries %q:\n%s", gone, text)
+				}
+			}
+			if !strings.Contains(text, tt.wantSeen) {
+				t.Errorf("digest is missing the neutralized form %q:\n%s", tt.wantSeen, text)
+			}
+			// Whatever the cell held, it stays one row inside one fence.
+			if rows := tableRows(t, text); len(rows) != 1 {
+				t.Errorf("hostile accelerator produced %d rows, want 1:\n%s", len(rows), text)
+			}
+		})
 	}
 }
 

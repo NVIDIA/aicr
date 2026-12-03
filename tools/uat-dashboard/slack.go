@@ -68,19 +68,14 @@ func SlackPayload(r Report, pageURL string) ([]byte, error) {
 	// Lane order is the page's own, not a digest-specific ranking: the two
 	// surfaces are read side by side, and a reader who finds a lane in one
 	// expects the same position in the other.
-	rows := r.Lanes
-	elided := 0
-	if len(rows) > slackLaneCap {
-		elided = len(rows) - slackLaneCap
-		rows = rows[:slackLaneCap]
-	}
+	rows, elided := capRows(r.Lanes, slackLaneCap)
 	if len(rows) > 0 {
 		b.WriteString("\n```\n")
 		b.WriteString(laneTable(rows))
 		b.WriteString("```")
 	}
-	if elided > 0 {
-		fmt.Fprintf(&b, "\n…and %d more", elided)
+	if len(elided) > 0 {
+		fmt.Fprintf(&b, "\n…and %d more (%s)", len(elided), elidedSummary(elided))
 	}
 
 	// The link sits outside the fence on purpose: Slack renders no link
@@ -120,18 +115,98 @@ func laneTable(lanes []Lane) string {
 
 	// Measured unescaped, escaped on the way out. Slack decodes the entities
 	// before display, so a column padded to the width of `&amp;` would render
-	// four positions short of every other row. Lane identifiers come from the
-	// reservation registry rather than from a workflow, but they are still
-	// the one field of this message that is data, and a code fence is not a
-	// sanitizer.
+	// four positions short of every other row.
+	//
+	// Both cells are data from the reservation registry, and a code fence is
+	// not a sanitizer. The lane identifier is constrained by the registry's
+	// own name pattern, but the Service / GPU cell carries `accelerator`,
+	// which the registry checks only for non-emptiness — so the cell can hold
+	// a backtick that closes this fence, or a newline that forges a row.
 	var b strings.Builder
 	for _, r := range rows {
 		fmt.Fprintf(&b, "%s  %s  %s\n",
-			escapeMrkdwn(pad(r.lane, laneWidth)),
-			escapeMrkdwn(pad(r.target, targetWidth)),
+			cellText(pad(r.lane, laneWidth)),
+			cellText(pad(r.target, targetWidth)),
 			r.status)
 	}
 	return b.String()
+}
+
+// capRows splits the lanes into what the digest prints and what it elides.
+//
+// Rows are taken from the lanes needing no action first. The page groups
+// healthy lanes ahead of broken ones, so cutting the tail would keep every
+// green row and elide exactly the rows this digest exists to carry. Both
+// halves keep page order.
+func capRows(lanes []Lane, limit int) (kept, elided []Lane) {
+	if len(lanes) <= limit {
+		return lanes, nil
+	}
+	drop := make(map[int]bool, len(lanes)-limit)
+	budget := len(lanes) - limit
+	for i := len(lanes) - 1; i >= 0 && budget > 0; i-- {
+		if !needsAttention(lanes[i].Status) {
+			drop[i] = true
+			budget--
+		}
+	}
+	// The attention rows alone exceed the cap. Cut them from the tail too:
+	// an unscrollable post is worse than a truncated one, and the count says
+	// what is missing.
+	for i := len(lanes) - 1; i >= 0 && budget > 0; i-- {
+		if !drop[i] {
+			drop[i] = true
+			budget--
+		}
+	}
+	for i, l := range lanes {
+		if drop[i] {
+			elided = append(elided, l)
+			continue
+		}
+		kept = append(kept, l)
+	}
+	return kept, elided
+}
+
+// elidedSummary names the statuses that were cut, so "…and 12 more" cannot be
+// read as "12 more of whatever you were already looking at".
+func elidedSummary(elided []Lane) string {
+	counted := make(map[string]int, len(elided))
+	for _, l := range elided {
+		counted[l.Status]++
+	}
+	var parts []string
+	for _, status := range []string{StatusPass, StatusFail, StatusNoRun, StatusInProgress, StatusOptedOut} {
+		if n := counted[status]; n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", n, status))
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// needsAttention reports whether a lane is one someone has to act on. It is
+// the inverse of "safe to elide".
+func needsAttention(status string) bool {
+	return status == StatusFail || status == StatusNoRun || status == StatusInProgress
+}
+
+// cellText prepares one table cell for the wire: control characters and
+// backticks out, mrkdwn control syntax escaped. A newline in a cell would
+// forge a row boundary and a backtick run would close the fence, neither of
+// which escapeMrkdwn addresses.
+func cellText(s string) string {
+	s = strings.Map(func(r rune) rune {
+		switch {
+		case r == '`':
+			return '\''
+		case r < ' ', r == 0x7f:
+			return ' '
+		default:
+			return r
+		}
+	}, s)
+	return escapeMrkdwn(s)
 }
 
 // target is the page's "Service / GPU" cell. A lane carries both or neither,
