@@ -291,6 +291,21 @@ If the guard trips, tear the daytime cluster down with `lifecycle=daytime-down` 
 
 **Azure — quota-backed, GCP posture.** Azure capacity is **subscription quota** (westus `NDSH100v5`), not a reservation object — the registry row carries no `reservation-id` — and `uat-azure.yaml` follows the GCP posture: no pre-flight capacity assertion; the AKS actuator fails loudly at provision time if the quota is exhausted (with the lease serializing contenders, that failure means genuinely exhausted quota, not a race). Auth differs in mechanism, not model: `azure/login` exchanges the GitHub OIDC token against an Entra federated credential and writes the az CLI context to `~/.azure`, which is mounted into the AKS actuator container; because a federated az session cannot self-refresh, each long phase re-runs `azure/login` so no phase runs on an expired token.
 
+**Azure H100 — standing cluster.** westus has no on-demand `ND96isr_H100_v5` capacity, so a per-run provision cannot get GPU nodes, and every torn-down cluster returns its nodes to a pool that may not give them back. Nightly `azure-h100` runs therefore target the standing cluster `aicr-h100-standing` (`STANDING_CLUSTER` in `uat-azure.yaml`) instead of `aicr-uat-<run_id>`:
+
+- **Never provisioned or destroyed by CI.** Bringup and both teardown steps are skipped, Destroy refuses any id outside the `aicr-uat-<run_id>` / `aicr-uat-day-…` shapes, and the [orphan janitor](#the-orphan-janitor-backstop-teardown) does not match the name. A cluster that is not `Succeeded`/`Running` fails the run; fix it by hand.
+- **API access.** The runner's egress IP is added to the API server's authorized IP ranges at attach and removed in an always()-run step. The removal refuses to leave the list empty, since an empty list leaves the API server unrestricted.
+- **Clean start.** `tests/uat/azure/reset-standing` removes every Helm release, CRD, webhook, namespace, and node taint that a fresh AKS cluster does not have, and fails the run if anything survives. The cluster is dedicated to UAT: anything installed on it by hand is removed by the next run.
+- **Node state is not reset.** Node OS images and anything written to the host by node customization persist between runs. Node OS auto-upgrades are deferred by an `aksManagedNodeOSUpgradeSchedule` maintenance window that first opens on 2027-06-01, so until then the image changes only when someone upgrades it. A rebuilt cluster needs the window again:
+
+  ```shell
+  az aks maintenanceconfiguration add -g aicr-h100-standing-rg --cluster-name aicr-h100-standing \
+    -n aksManagedNodeOSUpgradeSchedule --schedule-type AbsoluteMonthly --day-of-month 1 \
+    --interval-months 1 --duration 4 --start-date 2027-06-01 --start-time 00:00 --utc-offset +00:00
+  ```
+
+Only `lifecycle=nightly` is redirected; `daytime-up` still provisions a fresh `aicr-uat-day-…` cluster and is expected to fail on capacity. To return the lane to per-run provisioning, clear `STANDING_CLUSTER` and the matching `DEPLOYMENT_ID` branch in `uat-azure.yaml`.
+
 ## How queuing works (the reservation lease)
 
 The lease is a GitHub Actions concurrency group keyed by reservation name — `uat-<reservation>` (for example `uat-aws-h100`) — declared on `uat-run.yaml` with `cancel-in-progress: false`. Two runs that target the *same* reservation serialize: the second waits until the first (including its teardown) finishes. Two runs that target *different* reservations share no group and run in parallel, because they are independent hardware.
