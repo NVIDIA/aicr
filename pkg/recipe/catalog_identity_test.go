@@ -17,7 +17,6 @@ package recipe
 import (
 	"context"
 	stderrors "errors"
-	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -36,6 +35,14 @@ import (
 )
 
 var catalogDigestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+// hostCaseInsensitiveDirectory is the real filesystem probe. Package tests run
+// with a case-sensitive probe so capture behaves the same on macOS and Linux.
+var hostCaseInsensitiveDirectory = caseInsensitiveDirectory
+
+func init() {
+	SetCaseInsensitiveDirectoryForTesting(func(string) bool { return false })
+}
 
 const identityTestRegistry = "apiVersion: " + ComponentRegistryAPIVersion + "\nkind: ComponentRegistry\ncomponents:\n" +
 	"  - name: identity-test\n    displayName: Identity Test\n"
@@ -727,56 +734,67 @@ func TestEmbeddedLayerRetriesFailedCapture(t *testing.T) {
 // as case-insensitive, as macOS defaults to, on any test filesystem.
 func forceCaseInsensitive(t *testing.T) {
 	t.Helper()
-	saved := caseInsensitiveDirectory
-	t.Cleanup(func() { caseInsensitiveDirectory = saved })
-	caseInsensitiveDirectory = func(string, map[string][]byte) bool { return true }
+	t.Cleanup(SetCaseInsensitiveDirectoryForTesting(func(string) bool { return true }))
 }
 
-func TestCatalogSnapshotResolvesCaseOnCaseInsensitiveDirectory(t *testing.T) {
-	for _, externalOnly := range []bool{false, true} {
-		t.Run(fmt.Sprintf("externalOnly=%t", externalOnly), func(t *testing.T) {
-			forceCaseInsensitive(t)
-			dir := providertest.WriteDir(t, map[string][]byte{
-				registryFileName:                []byte(identityTestRegistry),
-				"components/custom/Values.yaml": []byte("marker: captured\n"),
-			})
-			layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
-				LayeredProviderConfig{ExternalDir: dir, ExternalOnly: externalOnly})
-			if err != nil {
-				t.Fatal(err)
-			}
-			// The directory spells the registry Registry.yaml, which a
-			// case-insensitive filesystem resolves for registry.yaml.
-			if renameErr := os.Rename(filepath.Join(dir, registryFileName), filepath.Join(dir, "Registry.yaml")); renameErr != nil {
-				t.Fatal(renameErr)
-			}
-			snapshot, err := NewCatalogSnapshot(t.Context(), layered)
-			if err != nil {
-				t.Fatalf("NewCatalogSnapshot() error = %v, want the Registry.yaml spelling accepted", err)
-			}
-			if _, readErr := snapshot.ReadFile(t.Context(), registryFileName); readErr != nil {
-				t.Errorf("ReadFile(registry.yaml) error = %v", readErr)
-			}
-			if !slices.Contains(snapshot.ExternalFiles(), "Registry.yaml") {
-				t.Errorf("ExternalFiles() = %v, want the captured spelling Registry.yaml", snapshot.ExternalFiles())
-			}
-			data, err := snapshot.ReadFile(t.Context(), "components/custom/values.yaml")
-			if externalOnly {
-				if err != nil || string(data) != "marker: captured\n" {
-					t.Errorf("ReadFile(values.yaml) = %q, %v; want Values.yaml, as an external-only catalog read it from disk", data, err)
-				}
-			} else if err == nil {
-				t.Errorf("ReadFile(values.yaml) = %q; a layered catalog matched external files by exact name", data)
-			}
+func TestCatalogSnapshotOnCaseInsensitiveDirectory(t *testing.T) {
+	t.Run("layered accepts a differently cased registry", func(t *testing.T) {
+		forceCaseInsensitive(t)
+		dir := providertest.WriteDir(t, map[string][]byte{
+			registryFileName:                []byte(identityTestRegistry),
+			"components/custom/Values.yaml": []byte("marker: captured\n"),
 		})
-	}
+		layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."), LayeredProviderConfig{ExternalDir: dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The directory spells the registry Registry.yaml, which a
+		// case-insensitive filesystem resolves for registry.yaml.
+		if renameErr := os.Rename(filepath.Join(dir, registryFileName), filepath.Join(dir, "Registry.yaml")); renameErr != nil {
+			t.Fatal(renameErr)
+		}
+		snapshot, err := NewCatalogSnapshot(t.Context(), layered)
+		if err != nil {
+			t.Fatalf("NewCatalogSnapshot() error = %v, want the Registry.yaml spelling accepted", err)
+		}
+		if _, readErr := snapshot.ReadFile(t.Context(), registryFileName); readErr != nil {
+			t.Errorf("ReadFile(registry.yaml) error = %v", readErr)
+		}
+		if !slices.Contains(snapshot.ExternalFiles(), "Registry.yaml") {
+			t.Errorf("ExternalFiles() = %v, want the captured spelling Registry.yaml", snapshot.ExternalFiles())
+		}
+		// A layered catalog matched other external files by exact name.
+		if data, readErr := snapshot.ReadFile(t.Context(), "components/custom/values.yaml"); readErr == nil {
+			t.Errorf("ReadFile(values.yaml) = %q; want no match for Values.yaml", data)
+		}
+	})
+	t.Run("external-only is not captured", func(t *testing.T) {
+		forceCaseInsensitive(t)
+		dir := providertest.WriteDir(t, map[string][]byte{registryFileName: []byte(identityTestRegistry)})
+		layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
+			LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = NewCatalogSnapshot(t.Context(), layered)
+		if !IsCatalogNotCaptured(err) || !IsCatalogCaseInsensitive(err) {
+			t.Errorf("NewCatalogSnapshot() error = %v, want a case-insensitive refusal", err)
+		}
+	})
+	t.Run("case-sensitive external-only is captured", func(t *testing.T) {
+		t.Cleanup(SetCaseInsensitiveDirectoryForTesting(func(string) bool { return false }))
+		snapshot, _ := newIdentitySnapshot(t, map[string][]byte{registryFileName: []byte(identityTestRegistry)}, true)
+		if got := mustIdentity(t, snapshot); got.Mode != CatalogModeStandalone {
+			t.Errorf("mode = %q, want %q", got.Mode, CatalogModeStandalone)
+		}
+	})
 }
 
 func TestCaseInsensitiveDirectoryProbe(t *testing.T) {
 	dir := providertest.WriteDir(t, map[string][]byte{registryFileName: []byte(identityTestRegistry)})
 	_, statErr := os.Stat(filepath.Join(dir, "REGISTRY.YAML"))
 	want := statErr == nil
-	if got := caseInsensitiveDirectory(dir, map[string][]byte{registryFileName: nil}); got != want {
+	if got := hostCaseInsensitiveDirectory(dir); got != want {
 		t.Errorf("caseInsensitiveDirectory() = %t, want %t for this filesystem", got, want)
 	}
 }

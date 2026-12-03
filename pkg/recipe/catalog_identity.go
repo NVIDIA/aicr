@@ -264,14 +264,13 @@ type CatalogSnapshot struct {
 	external map[string][]byte
 	execBits map[string]fs.FileMode
 	identity *CatalogIdentity
-	// foldNames resolves a name that matches no captured file exactly to the
-	// one file equal to it ignoring case, as an external-only catalog on a
-	// case-insensitive filesystem did.
-	foldNames bool
 }
 
 // catalogCaptureTimeout bounds one NewCatalogSnapshot capture.
 var catalogCaptureTimeout = defaults.FileReadTimeout
+
+// errorReasonKey is the structured-error context key naming a refusal reason.
+const errorReasonKey = "reason"
 
 // catalogNotCapturedReason marks a capture refused for what the external
 // directory holds, as opposed to a directory that changed after it was opened
@@ -281,12 +280,21 @@ const catalogNotCapturedReason = "catalog-not-captured"
 // IsCatalogNotCaptured reports whether err is NewCatalogSnapshot refusing the
 // external directory for its contents: more files or bytes than the artifact
 // catalog limits allow, a file that is not a regular file, a file it is not
-// permitted to read, or more than it can read within catalogCaptureTimeout.
-// Any other read error is not a refusal. Such a
+// permitted to read, or more than it can read within catalogCaptureTimeout,
+// and an external-only catalog on a case-insensitive filesystem (see
+// IsCatalogCaseInsensitive). Any other read error is not a refusal. Such a
 // directory still loads through its LayeredDataProvider.
 func IsCatalogNotCaptured(err error) bool {
 	var structured *errors.StructuredError
-	return stderrors.As(err, &structured) && structured.Context["reason"] == catalogNotCapturedReason
+	return stderrors.As(err, &structured) && structured.Context[errorReasonKey] == catalogNotCapturedReason
+}
+
+// IsCatalogCaseInsensitive reports whether err is NewCatalogSnapshot declining
+// an external-only catalog on a case-insensitive filesystem. Such a catalog is
+// also IsCatalogNotCaptured; it is not deprecated.
+func IsCatalogCaseInsensitive(err error) bool {
+	var structured *errors.StructuredError
+	return stderrors.As(err, &structured) && structured.Context["caseInsensitive"] == true
 }
 
 // refusedForContents reports whether a capture failed for what the directory
@@ -300,7 +308,7 @@ func refusedForContents(ctx context.Context, err error) bool {
 	}
 	var structured *errors.StructuredError
 	for target := err; stderrors.As(target, &structured); target = structured.Cause {
-		if structured.Context["reason"] == "artifact-invalid" {
+		if structured.Context[errorReasonKey] == "artifact-invalid" {
 			return true
 		}
 	}
@@ -319,6 +327,16 @@ func refusedForContents(ctx context.Context, err error) bool {
 func NewCatalogSnapshot(parent context.Context, layered *LayeredDataProvider) (*CatalogSnapshot, error) {
 	ctx, cancel := context.WithTimeout(parent, catalogCaptureTimeout)
 	defer cancel()
+	// An external-only catalog on a case-insensitive filesystem was read from
+	// disk, where a reference resolves a file under any spelling the
+	// filesystem treats as the same name. A snapshot cannot reproduce that,
+	// so such a catalog is not captured.
+	caseInsensitive := caseInsensitiveDirectory(layered.externalDir)
+	if layered.externalOnly && caseInsensitive {
+		return nil, errors.NewWithContext(errors.ErrCodeInvalidRequest,
+			"external-only catalog on a case-insensitive filesystem is not captured",
+			map[string]any{errorReasonKey: catalogNotCapturedReason, "caseInsensitive": true})
+	}
 	modes := map[string]fs.FileMode{}
 	embedded := map[string][]byte{}
 	var embeddedReferences map[string][]string
@@ -334,11 +352,9 @@ func NewCatalogSnapshot(parent context.Context, layered *LayeredDataProvider) (*
 		return nil, captureFailure(parent, ctx, err)
 	}
 	afterCatalogCapture()
-	// On a case-insensitive filesystem LayeredDataProvider read registry.yaml,
-	// and in external-only mode every file, from disk, so a differently cased
-	// name resolved. Merge and serve those names the same way; the identity
-	// and the bundle's data/ copy keep the captured spelling.
-	caseInsensitive := caseInsensitiveDirectory(layered.externalDir, external)
+	// On a case-insensitive filesystem LayeredDataProvider read registry.yaml
+	// from disk, so a differently cased name resolved; merge it the same way.
+	// The identity and the bundle's data/ copy keep the captured spelling.
 	mergeInput := external
 	if _, ok := external[registryFileName]; !ok && caseInsensitive {
 		if actual, found := foldedName(external, registryFileName); found {
@@ -375,8 +391,7 @@ func NewCatalogSnapshot(parent context.Context, layered *LayeredDataProvider) (*
 			execBits[name] = bits
 		}
 	}
-	return &CatalogSnapshot{files: files, origins: origins, embedded: embedded, external: external, execBits: execBits,
-		identity: identity, foldNames: caseInsensitive && len(embedded) == 0}, nil
+	return &CatalogSnapshot{files: files, origins: origins, embedded: embedded, external: external, execBits: execBits, identity: identity}, nil
 }
 
 // captureFailure classifies a failed or late capture: the caller's context
@@ -391,7 +406,7 @@ func captureFailure(parent, ctx context.Context, err error) error {
 		return err
 	}
 	return errors.WrapWithContext(errors.ErrCodeInvalidRequest, "external catalog cannot be captured", err,
-		map[string]any{"reason": catalogNotCapturedReason})
+		map[string]any{errorReasonKey: catalogNotCapturedReason})
 }
 
 // afterCatalogCapture runs once a capture's reads succeed. Tests replace it to
@@ -399,18 +414,21 @@ func captureFailure(parent, ctx context.Context, err error) error {
 var afterCatalogCapture = func() {}
 
 // caseInsensitiveDirectory reports whether dir resolves names regardless of
-// case, by looking up one captured name with its case swapped.
-var caseInsensitiveDirectory = func(dir string, captured map[string][]byte) bool {
-	for name := range captured {
-		swapped := swapCase(name)
-		if swapped == name {
-			continue
-		}
-		original, originalErr := os.Lstat(filepath.Join(dir, filepath.FromSlash(name)))
-		variant, variantErr := os.Lstat(filepath.Join(dir, filepath.FromSlash(swapped)))
-		return originalErr == nil && variantErr == nil && os.SameFile(original, variant)
-	}
-	return false
+// case, by looking up its registry.yaml with the case swapped.
+var caseInsensitiveDirectory = func(dir string) bool {
+	original, originalErr := os.Lstat(filepath.Join(dir, registryFileName))
+	variant, variantErr := os.Lstat(filepath.Join(dir, swapCase(registryFileName)))
+	return originalErr == nil && variantErr == nil && os.SameFile(original, variant)
+}
+
+// SetCaseInsensitiveDirectoryForTesting replaces the probe NewCatalogSnapshot
+// uses to detect a case-insensitive --data directory and returns a function
+// that restores it. Tests use it so capture behaves the same on every host
+// filesystem.
+func SetCaseInsensitiveDirectoryForTesting(probe func(dir string) bool) (restore func()) {
+	saved := caseInsensitiveDirectory
+	caseInsensitiveDirectory = probe
+	return func() { caseInsensitiveDirectory = saved }
 }
 
 func swapCase(name string) string {
@@ -441,13 +459,7 @@ func (s *CatalogSnapshot) ReadFile(ctx context.Context, name string) ([]byte, er
 	if err := ctx.Err(); err != nil {
 		return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "read captured catalog")
 	}
-	clean := path.Clean(filepath.ToSlash(name))
-	data, ok := s.files[clean]
-	if !ok && s.foldNames {
-		if actual, found := foldedName(s.files, clean); found {
-			data, ok = s.files[actual], true
-		}
-	}
+	data, ok := s.files[path.Clean(filepath.ToSlash(name))]
 	if !ok {
 		missing := &fs.PathError{Op: "read", Path: name, Err: fs.ErrNotExist}
 		if len(s.embedded) == 0 {

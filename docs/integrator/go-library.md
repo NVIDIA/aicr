@@ -816,7 +816,9 @@ bytes, so edits after construction are not seen. The capture takes at most
 is permitted to read. Without an artifact inventory, a directory it refuses still loads
 until v2.0.0: the Client reads its files as they are needed, so later edits
 can reach it, recipes carry no `metadata.catalog`, and a warning is logged.
-`ExternalFilesystemSource` behaves the same way. See
+`ExternalFilesystemSource` behaves the same way, except on a
+case-insensitive filesystem such as the macOS default, where it is read as
+files are needed and records no `metadata.catalog`. See
 [Catalog identity in recipes](data-extension.md#catalog-identity-in-recipes).
 
 ### Digest-pinned OCI recipe sources

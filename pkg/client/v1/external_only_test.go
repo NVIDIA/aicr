@@ -37,6 +37,12 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// Capture behaves the same on every host filesystem: tests that need a
+// case-insensitive --data directory replace newCatalogSnapshot instead.
+func init() {
+	recipe.SetCaseInsensitiveDirectoryForTesting(func(string) bool { return false })
+}
+
 func TestExternalOnlyClient(t *testing.T) {
 	files := map[string][]byte{
 		"registry.yaml": []byte(`apiVersion: aicr.run/v1beta1
@@ -339,6 +345,36 @@ func TestClientLoadsUncapturableCatalog(t *testing.T) {
 				t.Errorf("deprecation notices = %+v, want one naming v2.0.0 and the deprecations.md anchor", notices)
 			}
 		})
+	}
+}
+
+func TestClientFallsBackForCaseInsensitiveExternalOnlyCatalog(t *testing.T) {
+	var notices []deprecation.Notice
+	t.Cleanup(func() {
+		newCatalogSnapshot = recipe.NewCatalogSnapshot
+		warnDeprecation = deprecation.Warn
+	})
+	warnDeprecation = func(n deprecation.Notice) { notices = append(notices, n) }
+	// The error recipe.NewCatalogSnapshot returns for an external-only
+	// catalog on a case-insensitive filesystem.
+	newCatalogSnapshot = func(context.Context, *recipe.LayeredDataProvider) (*recipe.CatalogSnapshot, error) {
+		return nil, aicrerrors.NewWithContext(aicrerrors.ErrCodeInvalidRequest, "case-insensitive",
+			map[string]any{"reason": "catalog-not-captured", "caseInsensitive": true})
+	}
+	client, err := NewClientContext(t.Context(), WithRecipeSource(ExternalFilesystemSource(providertest.WriteDir(t, standaloneIdentityCatalog()))))
+	if err != nil {
+		t.Fatalf("NewClientContext() error = %v, want the uncaptured fallback", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	result, err := client.ResolveRecipe(t.Context(), RecipeRequest{Service: "eks"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.internal.Metadata.Catalog != nil {
+		t.Errorf("metadata.catalog = %+v, want none", result.internal.Metadata.Catalog)
+	}
+	if len(notices) != 0 {
+		t.Errorf("deprecation notices = %+v, want none: this fallback is not deprecated", notices)
 	}
 }
 

@@ -491,7 +491,9 @@ func FilesystemSource(path string) RecipeSourceOption {
 
 // ExternalFilesystemSource uses only the catalog at path, without embedded
 // catalog merging or fallback. The directory must contain registry.yaml. It is
-// read once at construction, as FilesystemSource describes.
+// read once at construction, as FilesystemSource describes, except on a
+// case-insensitive filesystem, where it is served uncaptured, with no catalog
+// identity.
 func ExternalFilesystemSource(path string) RecipeSourceOption {
 	source := FilesystemSource(path)
 	source.internal.externalOnly = true
