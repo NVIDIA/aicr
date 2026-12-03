@@ -88,10 +88,18 @@ it stand in for one:
   batch scores that cell as failed. Any job with a `startedAt` makes the
   cancel a failure — the same line `uat-superseded-notice.yaml` draws. A lane
   whose runs all ended as supersedes is `no-run`, not `in-progress`.
+
+  That line needs the jobs to have been **collected**. Collection is
+  best-effort, so an absent detail file means "nobody looked", not "no job
+  started": a canceled run with no collected detail is indeterminate and
+  blocks the lane rather than letting an older success stand.
 - **Recent enough to describe tonight.** A result older than the most recent
   nightly batch that was due (04:00 UTC) does not make a lane `pass`; the lane
   reads `no-run` with the stale result still linked. Otherwise a lane whose
-  dispatch stopped would hold yesterday's success under today's date.
+  dispatch stopped would hold yesterday's success under today's date. The same
+  cutoff governs active runs: one in flight for the current night reports
+  `in-progress` and outranks a stale result, while one that started before the
+  last batch and has not finished is stuck, not working.
 
 Only `main` cells are reported. Release cells answer a different question and
 belong to the on-demand `aicr-uat-report` skill.

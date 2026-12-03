@@ -36,34 +36,54 @@ var conclusionIsResult = map[string]bool{
 	ConclusionStartupFailure: true,
 }
 
-// runIsResult reports whether a run established a lane outcome.
+// resultKind is what one observation says about a lane.
+type resultKind int
+
+const (
+	// resultSilent says nothing: a supersede, a skip, a neutral run.
+	resultSilent resultKind = iota
+	// resultValue established an outcome, success or otherwise.
+	resultValue
+	// resultUnknown is a canceled run whose jobs were never collected, so
+	// a supersede cannot be told from a timeout. It is not silence, and
+	// treating it as such is what let an older success stand.
+	resultUnknown
+)
+
+// runResult classifies one completed run.
 //
 // The whole subtlety is ConclusionCancelled. Treating every cancel as benign
 // is wrong: a job that exceeds its `timeout-minutes` reaches that conclusion,
 // and uat-nightly-batch.yaml scores exactly that cell as failed. Treating
-// every cancel as a failure is also wrong: the single-slot reservation lease drops
-// pending contenders routinely, which would invent red lanes out of normal
-// scheduling. The line both of those workflows draw is whether any job
+// every cancel as a failure is also wrong: the single-slot reservation lease
+// drops pending contenders routinely, which would invent red lanes out of
+// normal scheduling. The line both of those workflows draw is whether any job
 // started — uat-superseded-notice.yaml calls a run superseded only when no job
 // has a startedAt — so this draws it in the same place.
 //
-// A canceled run whose detail was not collected reads as NOT a result, the
-// conservative direction for THIS decision: it leaves the lane showing
-// "no run produced a result" rather than inventing a failure. It cannot
-// produce a false green, because a lane with no fresh result is caught by the
-// staleness rule in fillStatus.
-func runIsResult(r *Run, opts Options) (bool, error) {
+// That line can only be drawn when the jobs were actually collected. The
+// collection step is best-effort and warns rather than failing when the API
+// refuses a run, so an absent detail file is not evidence that no job
+// started. It reports resultUnknown, and fillStatus refuses to certify a lane
+// green behind one.
+func runResult(r *Run, opts Options) (resultKind, error) {
 	if conclusionIsResult[r.Conclusion] {
-		return true, nil
+		return resultValue, nil
 	}
 	if r.Conclusion != ConclusionCancelled {
-		return false, nil
+		return resultSilent, nil
 	}
 	d, err := LoadDetail(opts.DetailDir, r.DatabaseID)
 	if err != nil {
-		return false, err
+		return resultSilent, err
 	}
-	return d.AnyJobStarted(), nil
+	if !d.Collected() {
+		return resultUnknown, nil
+	}
+	if d.AnyJobStarted() {
+		return resultValue, nil
+	}
+	return resultSilent, nil
 }
 
 // mainVersion is the run-name token for a tip-of-main cell. Release cells
@@ -333,19 +353,25 @@ func lastExpectedBatch(generatedAt string) time.Time {
 
 // fillStatus sets a lane's status from its observations.
 //
-// Status follows the LATEST result, not an aggregate: "did it work last
-// night" is the question a reader has, and a lane that has just been fixed
-// should read green immediately. The window's pass/total counts ride
-// alongside so a flapping lane is still visible as one.
+// The ordering below is the whole design, so it is written as one explicit
+// sequence rather than spread through the walk:
 //
-// A result from BEFORE the most recent expected batch does not make a lane
-// green. Without that rule the newest run anywhere in the window set the
-// status, so a lane whose dispatch stopped kept yesterday's success under
-// today's date and the digest said "all N lanes green" — for up to
-// WindowDays-1 more nights, on precisely the night the 11:00 cron exists to
-// report. The rule is also what makes the conservative reading of an
-// undetermined cancel safe: a lane with no fresh result reads no-run rather
-// than holding an older success.
+//  1. An unreadable cancellation newer than any result blocks the lane. It
+//     cannot be told from a supersede, and an unreadable cancel following a
+//     SAME-NIGHT success is invisible to the freshness rule below — both runs
+//     are tonight's, so nothing else would stop the success standing.
+//  2. A result from the current night decides the lane.
+//  3. Otherwise a run in flight for the current night is in-progress. This
+//     outranks a stale result: a lane that is running right now must not be
+//     reported as having stopped dispatching.
+//  4. Otherwise a stale result reports no-run, with the result still linked.
+//  5. Otherwise nothing established anything.
+//
+// Steps 2 and 3 are both anchored to the same cutoff on purpose. Applying the
+// nightly rule to results but not to active runs produced the pair of
+// contradictions this ordering removes: a lane running tonight reading
+// "no run since the batch was due", and a run abandoned yesterday reading
+// "in progress".
 func fillStatus(lane *Lane, obs []observation, opts Options, batchCutoff time.Time) error {
 	if len(obs) == 0 {
 		lane.Status = StatusNoRun
@@ -360,68 +386,98 @@ func fillStatus(lane *Lane, obs []observation, opts Options, batchCutoff time.Ti
 		return newerRun(&obs[i].run, &obs[j].run)
 	})
 
-	var latest *Run
+	var newestResult, newestActive, newestUnknown *Run
 	for i := range obs {
 		r := &obs[i].run
-		isResult, err := runIsResult(r, opts)
+		if r.Conclusion == "" {
+			if newestActive == nil {
+				newestActive = r
+			}
+			continue
+		}
+		kind, err := runResult(r, opts)
 		if err != nil {
 			return err
 		}
-		if !isResult {
-			continue
-		}
-		lane.Completed++
-		if r.Conclusion == ConclusionSuccess {
-			lane.Passed++
-		}
-		if latest == nil {
-			latest = r
+		switch kind {
+		case resultUnknown:
+			if newestUnknown == nil {
+				newestUnknown = r
+			}
+		case resultValue:
+			lane.Completed++
+			if r.Conclusion == ConclusionSuccess {
+				lane.Passed++
+			}
+			if newestResult == nil {
+				newestResult = r
+			}
+		case resultSilent:
 		}
 	}
 
-	if latest == nil {
-		// No result. Distinguish a lane that is still working from one whose
-		// runs all ended without producing one (every run canceled before a
-		// job started, say). Reporting the second as in-progress would hide a
-		// silent lane behind an active-looking status, which is the exact
-		// failure this dashboard exists to surface.
-		newest := obs[0].run
-		active := false
-		for i := range obs {
-			if obs[i].run.Conclusion == "" {
-				active = true
-				newest = obs[i].run
-				break
-			}
-		}
-		if active {
-			lane.Status = StatusInProgress
-			lane.Detail = "run in progress"
-			lane.LastRun = runRef(&newest, newest.Status)
+	// 1. Indeterminate cancellation ahead of any result.
+	if current(newestUnknown, batchCutoff) &&
+		(newestResult == nil || newerRun(newestUnknown, newestResult)) {
+
+		lane.Status = StatusNoRun
+		lane.LastRun = runRef(newestUnknown, newestUnknown.Conclusion)
+		lane.Detail = "newest run was canceled and its jobs could not be read, " +
+			"so a supersede cannot be told from a timeout"
+		return nil
+	}
+
+	// 2. A result from the night this page describes.
+	if current(newestResult, batchCutoff) {
+		lane.LastRun = runRef(newestResult, newestResult.Conclusion)
+		if newestResult.Conclusion == ConclusionSuccess {
+			lane.Status = StatusPass
 			return nil
 		}
-		lane.Status = StatusNoRun
-		lane.Detail = fmt.Sprintf("%s in the last %s, none produced a result (canceled before any job started)",
-			runCount(len(obs)), days(opts.WindowDays))
-		lane.LastRun = runRef(&newest, newest.Conclusion)
+		return fillFailure(lane, newestResult, opts)
+	}
+
+	// 3. Running now.
+	if current(newestActive, batchCutoff) {
+		lane.Status = StatusInProgress
+		lane.Detail = "run in progress"
+		lane.LastRun = runRef(newestActive, newestActive.Status)
 		return nil
 	}
 
-	lane.LastRun = runRef(latest, latest.Conclusion)
-
-	// Stale: the newest result predates the batch that was most recently due,
-	// so this lane did not report on the night the page claims to describe.
-	if stale, when := isStale(latest, batchCutoff); stale {
+	// 4. A result, but from a night this page is not describing.
+	if newestResult != nil {
+		_, when := isStale(newestResult, batchCutoff)
 		lane.Status = StatusNoRun
+		lane.LastRun = runRef(newestResult, newestResult.Conclusion)
 		lane.Detail = fmt.Sprintf("no run since the %s batch was due; newest result is %s from %s",
-			batchCutoff.Format("2006-01-02 15:04")+"Z", latest.Conclusion, when)
+			batchLabel(batchCutoff), newestResult.Conclusion, when)
 		return nil
 	}
 
-	if latest.Conclusion == ConclusionSuccess {
-		lane.Status = StatusPass
+	// 4b. An active run that is not tonight's has been in flight across a
+	// batch boundary, which is a stuck run rather than a working lane.
+	if newestActive != nil {
+		_, when := isStale(newestActive, batchCutoff)
+		lane.Status = StatusNoRun
+		lane.LastRun = runRef(newestActive, newestActive.Status)
+		lane.Detail = fmt.Sprintf("newest run started %s, before the %s batch was due, and has not finished",
+			when, batchLabel(batchCutoff))
 		return nil
 	}
+
+	// 5. Runs exist, none said anything.
+	newest := obs[0].run
+	lane.Status = StatusNoRun
+	lane.Detail = fmt.Sprintf("%s in the last %s, none produced a result (canceled before any job started)",
+		runCount(len(obs)), days(opts.WindowDays))
+	lane.LastRun = runRef(&newest, newest.Conclusion)
+	return nil
+}
+
+// fillFailure sets the detail and signal for a lane whose newest result was
+// unsuccessful.
+func fillFailure(lane *Lane, latest *Run, opts Options) error {
 	lane.Status = StatusFail
 	d, err := LoadDetail(opts.DetailDir, latest.DatabaseID)
 	if err != nil {
@@ -433,6 +489,23 @@ func fillStatus(lane *Lane, obs []observation, opts Options, batchCutoff time.Ti
 	}
 	lane.Detail, lane.Signal = detail, signal
 	return nil
+}
+
+// current reports whether a run belongs to the night the report describes.
+// A nil run is never current; a zero cutoff (the reproducible mode, where
+// there is no "now") makes every run current.
+func current(r *Run, batchCutoff time.Time) bool {
+	if r == nil {
+		return false
+	}
+	stale, _ := isStale(r, batchCutoff)
+	return !stale
+}
+
+// batchLabel renders a batch deadline for prose. The "Z" is appended rather
+// than placed in the layout, where Go would read it as a zone specifier.
+func batchLabel(batchCutoff time.Time) string {
+	return batchCutoff.Format("2006-01-02 15:04") + "Z"
 }
 
 // isStale reports whether a run predates the given batch deadline, and

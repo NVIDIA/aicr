@@ -150,33 +150,17 @@ jobs:
           CUTOFF="$(date -u -d "${DAYS} days ago" +%Y-%m-%dT%H:%M:%S)"
           echo "Listing uat-run.yaml runs created since ${CUTOFF}Z"
 
-          # Did the nightly batch already complete for the night this run is
-          # reporting on? The 11:00 cron is a backstop for the night the batch
-          # never starts; on a normal night the workflow_run trigger has
-          # already fired and posted, and posting again is the second of two
-          # identical digests a day. The batch is due at 04:00 UTC.
+          # The batch this run is reporting on. uat-nightly-batch.yaml is due
+          # at 04:00 UTC, so it is today's 04:00 once that has passed, else
+          # yesterday's. It labels the digest ledger below.
           if (( 10#$(date -u +%H) >= 4 )); then
-            BATCH_SINCE="$(date -u +%Y-%m-%d)T04:00:00"
+            BATCH="$(date -u +%Y-%m-%d)T04:00:00Z"
           else
-            BATCH_SINCE="$(date -u -d 'yesterday' +%Y-%m-%d)T04:00:00"
+            BATCH="$(date -u -d 'yesterday' +%Y-%m-%d)T04:00:00Z"
           fi
-          batch_runs="$(gh run list \
-            --workflow uat-nightly-batch.yaml \
-            -R "${GITHUB_REPOSITORY}" \
-            --branch main \
-            --status completed \
-            --created ">=${BATCH_SINCE}" \
-            --limit 5 --json databaseId --jq 'length' || echo 0)"
-          echo "Nightly batch runs completed since ${BATCH_SINCE}Z: ${batch_runs}"
-          if (( batch_runs > 0 )); then
-            echo "batch_completed=true" >> "${GITHUB_OUTPUT}"
-          else
-            echo "batch_completed=false" >> "${GITHUB_OUTPUT}"
-          fi
+          echo "Reporting on the batch due at ${BATCH}"
+          echo "batch=${BATCH}" >> "${GITHUB_OUTPUT}"
 
-          # --limit 500 is well above a 3-day batch (8 reservations x 2 intents
-          # x a handful of versions). If it is ever hit the oldest runs are
-          # dropped, which can only turn a lane no-run — the safe direction.
           # --event workflow_dispatch is provenance, not an optimization. The
           # nightly batch dispatches every cell; a fork's pull_request run
           # reports headBranch "main" too, so the branch check alone does not
@@ -404,16 +388,22 @@ jobs:
         # produced is worse than publishing nothing, and it keeps the same
         # manual gate so a dispatch writes nothing unless asked.
         #
-        # It also honours the publish step's "did anything change" verdict.
-        # An unchanged body must not be rewritten -- every edit notifies this
-        # issue's subscribers, and a daily ping that says nothing new is how
-        # people learn to mute a dashboard. That verdict cannot be reached by
-        # comparing bodies here, because every rendering embeds its own
-        # timestamp; it comes from the JSON comparison in the publish step.
+        # It decides for ITSELF whether anything changed, rather than reusing
+        # the branch publish's verdict. Borrowing it created a state the run
+        # could not recover from: the branch commits the new state first, so a
+        # failed issue edit -- a transient API error, or the closed-issue error
+        # above -- left the next run seeing unchanged state and skipping the
+        # mirror. The issue then stayed stale until some lane changed, which
+        # is exactly when a stale dashboard is most misleading.
+        #
+        # The evidence is carried in the issue body itself: a marker holding
+        # the SHA-256 of the state the body was rendered from. The body is the
+        # thing being published, so the record of what was published belongs
+        # in it, and a failed edit simply leaves the old marker in place for
+        # the next run to notice.
         if: >-
           !cancelled()
           && steps.render.outcome == 'success'
-          && steps.publish.outputs.changed != 'false'
           && (github.event_name != 'workflow_dispatch' || inputs.publish)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -429,8 +419,23 @@ jobs:
             exit 1
           fi
 
+          # Has anything about lane health changed since the body was last
+          # written? The marker records the state SHA the current body came
+          # from; an absent marker means the body predates this mechanism (or
+          # the last edit failed), both of which warrant a rewrite.
+          new_sha="$(sha256sum out/uat-state.json | cut -d" " -f1)"
+          cur_body="$(gh issue view "${DASHBOARD_ISSUE}" -R "${GITHUB_REPOSITORY}" --json body --jq .body || true)"
+          cur_sha="$(printf '%s' "${cur_body}" \
+            | sed -n 's/.*<!-- uat-state-sha: \([0-9a-f]\{64\}\) -->.*/\1/p' | head -1)"
+          if [[ -n "${cur_sha}" && "${cur_sha}" == "${new_sha}" ]]; then
+            echo "Issue #${DASHBOARD_ISSUE} already shows this state; leaving it alone."
+            exit 0
+          fi
+          echo "Issue state ${cur_sha:-none} -> ${new_sha}; updating."
+
           {
             echo "<!-- Generated by .github/workflows/uat-dashboard.yaml. Edits to this body are lost on the next run; comment instead. -->"
+            echo "<!-- uat-state-sha: ${new_sha} -->"
             echo
             cat out/uat-status.md
             echo
@@ -493,14 +498,42 @@ jobs:
             --out-json "" \
             --slack-out out/slack-payload.json
 
-      - name: Post to Slack
-        # EXACTLY ONE digest per nightly batch.
+      - name: Read the digest ledger
+        id: ledger
+        # Has this batch's digest already been DELIVERED? Not "did the batch
+        # complete" — that was the earlier gate, and it suppressed the cron
+        # whenever the batch finished, including when the run it triggered
+        # then failed before posting or the webhook itself failed. The result
+        # was zero digests for the night, which is the silence this whole
+        # workflow exists to break.
         #
-        # The batch-completion trigger and the 11:00 cron both fire on a
-        # normal night, which posted the same digest twice a day. The cron is
-        # a backstop for the night the batch never starts, so it posts only
-        # when no batch completed for the night being reported — a fact this
-        # run looks up rather than assumes.
+        # So suppression keys on evidence of successful delivery: a ledger
+        # file written to the dashboard branch only AFTER a post succeeds.
+        # Nothing recorded means nothing was delivered, and the next run
+        # retries.
+        if: "!cancelled() && steps.digest.outcome == 'success'"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BATCH: ${{ steps.collect.outputs.batch }}
+        run: |
+          set -euo pipefail
+          posted=""
+          if raw="$(gh api "repos/${GITHUB_REPOSITORY}/contents/uat-digest.json?ref=${DASHBOARD_BRANCH}" \
+                      --jq '.content' 2>/dev/null)"; then
+            posted="$(printf '%s' "${raw}" | tr -d '\n' | base64 -d 2>/dev/null \
+                        | jq -r '.batch // empty' 2>/dev/null || true)"
+          fi
+          if [[ "${posted}" == "${BATCH}" ]]; then
+            echo "The ${BATCH} digest was already delivered; not posting again."
+            echo "needs_digest=false" >> "${GITHUB_OUTPUT}"
+          else
+            echo "No delivered digest for ${BATCH} (ledger says '${posted:-none}')."
+            echo "needs_digest=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Post to Slack
+        id: slack
+        # EXACTLY ONE DELIVERED digest per nightly batch.
         #
         # A green day still posts. A digest that appears only on failure
         # trains the channel to read silence as "all clear", which is
@@ -509,12 +542,15 @@ jobs:
         # Deliberately NOT gated on the publish step: a failed branch publish
         # must not silence the digest, which is why the digest step picks the
         # link it can honour.
+        #
+        # A manual dispatch that explicitly asks to post bypasses the ledger —
+        # someone asking for a digest wants one.
         if: >-
           !cancelled()
           && steps.digest.outcome == 'success'
-          && (github.event_name != 'schedule'
-              || steps.collect.outputs.batch_completed != 'true')
           && (github.event_name != 'workflow_dispatch' || inputs.post_slack)
+          && (github.event_name == 'workflow_dispatch'
+              || steps.ledger.outputs.needs_digest == 'true')
         env:
           SLACK_SERVICE: ${{ secrets.SLACK_SERVICE }}
         run: |
@@ -532,3 +568,38 @@ jobs:
             --data @out/slack-payload.json \
             "https://hooks.slack.com/services/${SLACK_SERVICE}"
           echo "Digest posted."
+
+      - name: Record the delivered digest
+        # Written ONLY after a successful post, which is what makes it
+        # evidence. Recording it before, or on the strength of the batch
+        # having finished, is the gate that produced silent nights.
+        #
+        # Best-effort on purpose: a ledger write that fails must not fail the
+        # job, because the digest has already been delivered. The cost of
+        # losing this write is one duplicate digest tomorrow, which is far
+        # cheaper than a failed run or a suppressed one.
+        if: steps.slack.outcome == 'success' && steps.publish.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BATCH: ${{ steps.collect.outputs.batch }}
+        run: |
+          set -uo pipefail
+          jq -n --arg batch "${BATCH}" \
+                --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+                --arg run "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+                '{batch: $batch, deliveredAt: $at, run: $run}' > uat-digest.json
+
+          sha="$(gh api "repos/${GITHUB_REPOSITORY}/contents/uat-digest.json?ref=${DASHBOARD_BRANCH}" \
+                   --jq '.sha' 2>/dev/null || true)"
+          args=(-X PUT "repos/${GITHUB_REPOSITORY}/contents/uat-digest.json"
+            -f "branch=${DASHBOARD_BRANCH}"
+            -f "message=chore(uat): record the ${BATCH} digest"
+            -f "content=$(base64 -w0 < uat-digest.json)")
+          if [[ "${sha}" =~ ^[0-9a-f]{40}$ ]]; then
+            args+=(-f "sha=${sha}")
+          fi
+          if gh api "${args[@]}" --jq '.commit.sha' >/dev/null; then
+            echo "Recorded the ${BATCH} digest."
+          else
+            echo "::warning::could not record the ${BATCH} digest; tomorrow may post a duplicate for this batch."
+          fi

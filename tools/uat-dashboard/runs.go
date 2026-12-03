@@ -57,6 +57,19 @@ type Run struct {
 type Detail struct {
 	Jobs        []Job                   `json:"jobs"`
 	Annotations map[string][]Annotation `json:"annotations"`
+
+	// collected records that this detail was actually read from a file,
+	// which is NOT the same as it being empty. The collection step is
+	// best-effort and warns when the jobs API refuses a run, so an empty
+	// Detail means either "no jobs" or "never fetched" — and for a canceled
+	// run those two have opposite meanings. Only LoadDetail sets it.
+	collected bool
+}
+
+// Collected reports whether the workflow captured this run's jobs. A caller
+// that must distinguish "no job started" from "nobody looked" has to ask.
+func (d *Detail) Collected() bool {
+	return d != nil && d.collected
 }
 
 // Job is one job of a run, with every step so the install/readiness split can
@@ -192,6 +205,7 @@ func LoadDetail(dir string, runID int64) (*Detail, error) {
 		return nil, errors.Wrap(errors.ErrCodeInvalidRequest,
 			"parse run detail "+path, err)
 	}
+	d.collected = true
 	return &d, nil
 }
 

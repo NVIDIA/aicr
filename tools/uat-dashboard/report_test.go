@@ -329,23 +329,32 @@ func TestBuildReportFailureWithoutDetailStillFails(t *testing.T) {
 	}
 }
 
-// A canceled run says nothing about lane health: the nightly batch and the
-// uat-run lease both cancel superseded runs as a matter of course. Scoring
+// A SUPERSEDED run says nothing about lane health: the nightly batch and the
+// uat-run lease both drop pending contenders as a matter of course. Scoring
 // one as a failure would invent red lanes out of normal scheduling.
-func TestBuildReportIgnoresCanceledRuns(t *testing.T) {
+//
+// What makes it a supersede is the collected detail showing no job ever
+// started. The fixture supplies that rather than leaving the detail absent —
+// absence means "nobody looked", which is a different thing and must not
+// certify a lane green.
+func TestBuildReportIgnoresSupersededRuns(t *testing.T) {
+	dir := t.TempDir()
+	writeDetail(t, dir, 2, Detail{Jobs: []Job{{
+		Name: "aws (training)", Conclusion: ConclusionCancelled, DatabaseID: 20, StartedAt: "",
+	}}})
 	runs := []Run{
 		{DatabaseID: 1, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1", HeadBranch: "main", Event: "workflow_dispatch", Conclusion: "success",
 			CreatedAt: "2026-12-01T04:10:00Z", URL: "https://example.invalid/1"},
 		{DatabaseID: 2, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1", HeadBranch: "main", Event: "workflow_dispatch", Conclusion: "cancelled",
 			CreatedAt: "2026-12-02T04:10:00Z", URL: "https://example.invalid/2"},
 	}
-	rep, _, err := BuildReport(mustRegistry(t), runs, &Notes{}, Options{WindowDays: 3})
+	rep, _, err := BuildReport(mustRegistry(t), runs, &Notes{}, Options{WindowDays: 3, DetailDir: dir})
 	if err != nil {
 		t.Fatalf("BuildReport: %v", err)
 	}
 	lane := laneByID(t, rep, "aws-h100/training")
 	if lane.Status != StatusPass {
-		t.Errorf("status = %q, want %q (the canceled run must not set it)", lane.Status, StatusPass)
+		t.Errorf("status = %q, want %q (the superseded run must not set it)", lane.Status, StatusPass)
 	}
 	if lane.Completed != 1 {
 		t.Errorf("completed = %d, want 1 (the canceled run must not be counted)", lane.Completed)
@@ -462,14 +471,20 @@ func TestBuildReportIgnoresRunsFromOtherBranches(t *testing.T) {
 // running, so it is silent — not busy. Reporting it as in-progress would hide
 // a non-reporting lane behind an active-looking status, which is the exact
 // failure the dashboard exists to surface.
-func TestBuildReportCanceledOnlyLaneIsNoRun(t *testing.T) {
+func TestBuildReportSupersededOnlyLaneIsNoRun(t *testing.T) {
+	dir := t.TempDir()
+	for _, id := range []int64{1, 2} {
+		writeDetail(t, dir, id, Detail{Jobs: []Job{{
+			Conclusion: ConclusionCancelled, DatabaseID: id * 10, StartedAt: "",
+		}}})
+	}
 	runs := []Run{
 		{DatabaseID: 1, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1", HeadBranch: "main", Event: "workflow_dispatch", Conclusion: "cancelled",
 			Status: "completed", CreatedAt: "2026-12-01T04:10:00Z", URL: "https://example.invalid/1"},
 		{DatabaseID: 2, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1", HeadBranch: "main", Event: "workflow_dispatch", Conclusion: "cancelled",
 			Status: "completed", CreatedAt: "2026-12-02T04:10:00Z", URL: "https://example.invalid/2"},
 	}
-	rep, _, err := BuildReport(mustRegistry(t), runs, &Notes{}, Options{WindowDays: 3})
+	rep, _, err := BuildReport(mustRegistry(t), runs, &Notes{}, Options{WindowDays: 3, DetailDir: dir})
 	if err != nil {
 		t.Fatalf("BuildReport: %v", err)
 	}
@@ -490,14 +505,18 @@ func TestBuildReportCanceledOnlyLaneIsNoRun(t *testing.T) {
 
 // The counterpart: a genuinely active run still reports in-progress, so the
 // fix above cannot be satisfied by dropping the status altogether.
-func TestBuildReportActiveRunBesideCanceledOnesIsInProgress(t *testing.T) {
+func TestBuildReportActiveRunBesideSupersededOnesIsInProgress(t *testing.T) {
+	dir := t.TempDir()
+	writeDetail(t, dir, 1, Detail{Jobs: []Job{{
+		Conclusion: ConclusionCancelled, DatabaseID: 10, StartedAt: "",
+	}}})
 	runs := []Run{
 		{DatabaseID: 1, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1", HeadBranch: "main", Event: "workflow_dispatch", Conclusion: "cancelled",
 			Status: "completed", CreatedAt: "2026-12-01T04:10:00Z", URL: "https://example.invalid/1"},
 		{DatabaseID: 2, DisplayTitle: "UAT aws-h100 training @ main #900-1-aws-h100-1", HeadBranch: "main", Event: "workflow_dispatch", Conclusion: "",
 			Status: "in_progress", CreatedAt: "2026-12-02T04:10:00Z", URL: "https://example.invalid/2"},
 	}
-	rep, _, err := BuildReport(mustRegistry(t), runs, &Notes{}, Options{WindowDays: 3})
+	rep, _, err := BuildReport(mustRegistry(t), runs, &Notes{}, Options{WindowDays: 3, DetailDir: dir})
 	if err != nil {
 		t.Fatalf("BuildReport: %v", err)
 	}
@@ -919,5 +938,123 @@ func TestBuildReportOptOutDetailClaimsNoReason(t *testing.T) {
 	}
 	if !strings.Contains(detail, "nightly-intents: []") {
 		t.Errorf("detail = %q, want it to name the registry field it came from", detail)
+	}
+}
+
+// An unreadable cancellation must not let an older success stand.
+//
+// The collection step is best-effort: it warns and moves on when the jobs API
+// refuses a run, so an absent detail file is "nobody looked", not "no job
+// started". Reading absence as a proven supersede let the lane keep the
+// earlier success — and when both runs are from the SAME night, the freshness
+// rule cannot catch it, because the success is current.
+func TestBuildReportUnreadableCancelBlocksAnOlderSuccess(t *testing.T) {
+	runs := []Run{
+		nightlyRun(1, ConclusionSuccess, "2026-12-02T04:10:00Z"),
+		// Newer, canceled, and NO detail file written for it.
+		nightlyRun(2, ConclusionCancelled, "2026-12-02T05:10:00Z"),
+	}
+	rep, _, err := BuildReport(mustRegistry(t), runs, &Notes{},
+		Options{WindowDays: 3, GeneratedAt: "2026-12-02T10:00:00Z", DetailDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("BuildReport: %v", err)
+	}
+	lane := laneByID(t, rep, "aws-h100/training")
+	if lane.Status == StatusPass {
+		t.Fatalf("status = %q: an unreadable cancellation was read as a proven supersede", lane.Status)
+	}
+	if lane.Status != StatusNoRun {
+		t.Errorf("status = %q, want %q", lane.Status, StatusNoRun)
+	}
+	if !strings.Contains(lane.Detail, "could not be read") {
+		t.Errorf("detail = %q, want it to say the jobs were unreadable", lane.Detail)
+	}
+	if lane.LastRun == nil || lane.LastRun.ID != "2" {
+		t.Errorf("lastRun = %+v, want the cancelled run", lane.LastRun)
+	}
+	if rep.Summary.Pass != 0 {
+		t.Errorf("summary.pass = %d, want 0", rep.Summary.Pass)
+	}
+}
+
+// The mirror: once the detail IS collected and shows no job started, the
+// cancel is a proven supersede and the older success stands. Without this the
+// fix above could be satisfied by blocking on every cancel.
+func TestBuildReportReadableSupersedeStillLetsSuccessStand(t *testing.T) {
+	dir := t.TempDir()
+	writeDetail(t, dir, 2, Detail{Jobs: []Job{{
+		Conclusion: ConclusionCancelled, DatabaseID: 22, StartedAt: "",
+	}}})
+	runs := []Run{
+		nightlyRun(1, ConclusionSuccess, "2026-12-02T04:10:00Z"),
+		nightlyRun(2, ConclusionCancelled, "2026-12-02T05:10:00Z"),
+	}
+	rep, _, err := BuildReport(mustRegistry(t), runs, &Notes{},
+		Options{WindowDays: 3, GeneratedAt: "2026-12-02T10:00:00Z", DetailDir: dir})
+	if err != nil {
+		t.Fatalf("BuildReport: %v", err)
+	}
+	if got := laneByID(t, rep, "aws-h100/training").Status; got != StatusPass {
+		t.Errorf("status = %q, want %q", got, StatusPass)
+	}
+}
+
+// Active runs obey the same nightly cutoff as results.
+//
+// Applying the rule to results only produced two contradictions: a lane
+// running RIGHT NOW reported "no run since the batch was due", and a run
+// abandoned mid-flight yesterday reported "in progress" indefinitely. A
+// manual render during the batch reaches the first case every time.
+func TestBuildReportAppliesTheNightlyCutoffToActiveRuns(t *testing.T) {
+	active := func(id int64, createdAt string) Run {
+		r := nightlyRun(id, "", createdAt)
+		r.Status = "in_progress"
+		return r
+	}
+	tests := []struct {
+		name       string
+		runs       []Run
+		wantStatus string
+		wantDetail string
+	}{
+		{
+			// Tonight's run is in flight; yesterday's success is stale. The
+			// lane is working, so it must not read as having stopped.
+			name:       "tonight's active run outranks a stale result",
+			runs:       []Run{nightlyRun(1, ConclusionSuccess, "2026-12-01T04:10:00Z"), active(2, "2026-12-02T04:10:00Z")},
+			wantStatus: StatusInProgress,
+			wantDetail: "run in progress",
+		},
+		{
+			// Started before the last batch was due and still unfinished:
+			// that is a stuck run, not a working lane.
+			name:       "an active run from before the batch is not in progress",
+			runs:       []Run{active(3, "2026-12-01T04:10:00Z")},
+			wantStatus: StatusNoRun,
+			wantDetail: "has not finished",
+		},
+		{
+			// Tonight's result still beats tonight's later active run:
+			// a result is a result.
+			name:       "a current result outranks a current active run",
+			runs:       []Run{nightlyRun(4, ConclusionSuccess, "2026-12-02T04:10:00Z"), active(5, "2026-12-02T06:00:00Z")},
+			wantStatus: StatusPass,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rep, _, err := BuildReport(mustRegistry(t), tt.runs, &Notes{},
+				Options{WindowDays: 3, GeneratedAt: "2026-12-02T10:00:00Z", DetailDir: t.TempDir()})
+			if err != nil {
+				t.Fatalf("BuildReport: %v", err)
+			}
+			lane := laneByID(t, rep, "aws-h100/training")
+			if lane.Status != tt.wantStatus {
+				t.Errorf("status = %q, want %q (detail %q)", lane.Status, tt.wantStatus, lane.Detail)
+			}
+			if tt.wantDetail != "" && !strings.Contains(lane.Detail, tt.wantDetail) {
+				t.Errorf("detail = %q, want it to contain %q", lane.Detail, tt.wantDetail)
+			}
+		})
 	}
 }
