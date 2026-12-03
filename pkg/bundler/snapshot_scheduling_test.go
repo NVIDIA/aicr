@@ -16,10 +16,13 @@ package bundler
 
 import (
 	"maps"
+	"slices"
 	"testing"
 
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/component"
+
+	corev1 "k8s.io/api/core/v1"
 )
 
 // TestApplyNodeSchedulingOverrides_SnapshotAgentFollowsAcceleratedSelector
@@ -70,4 +73,71 @@ func TestApplyNodeSchedulingOverrides_SnapshotAgentFollowsAcceleratedSelector(t 
 			}
 		})
 	}
+}
+
+// TestApplyNodeSchedulingOverrides_SnapshotSystemAndAcceleratedPaths pins the
+// registry's scheduling paths for snapshot: the system selector and
+// tolerations land on the operator, and the accelerated tolerations on the
+// agent DaemonSet, each on its own side only.
+func TestApplyNodeSchedulingOverrides_SnapshotSystemAndAcceleratedPaths(t *testing.T) {
+	system := map[string]string{"nodeGroup": "system"}
+	b, err := New(WithConfig(config.NewConfig(
+		config.WithSystemNodeSelector(system),
+		config.WithSystemNodeTolerations([]corev1.Toleration{{Key: "system-only", Operator: corev1.TolerationOpExists}}),
+		config.WithAcceleratedNodeTolerations([]corev1.Toleration{{Key: "gpu-only", Operator: corev1.TolerationOpExists}}),
+	)))
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	values := map[string]any{}
+
+	b.applyNodeSchedulingOverrides("snapshot", values, nil, schedulingPathPolicy{})
+
+	raw, _ := component.GetValueByPath(values, "operator.nodeSelector")
+	got := map[string]string{}
+	if m, isMap := raw.(map[string]any); isMap {
+		for k, v := range m {
+			s, _ := v.(string)
+			got[k] = s
+		}
+	}
+	if !maps.Equal(got, system) {
+		t.Errorf("operator.nodeSelector = %v, want %v", raw, system)
+	}
+	for path, want := range map[string][]string{
+		"operator.tolerations":  {"system-only"},
+		"daemonset.tolerations": {"gpu-only"},
+	} {
+		if keys := tolerationKeysAt(values, path); !slices.Equal(keys, want) {
+			t.Errorf("%s keys = %v, want %v", path, keys, want)
+		}
+	}
+	if sel, set := component.GetValueByPath(values, "daemonset.nodeSelector"); set {
+		t.Errorf("daemonset.nodeSelector = %v; the system selector must not reach the agent", sel)
+	}
+}
+
+// tolerationKeysAt returns the key of each toleration at path.
+func tolerationKeysAt(values map[string]any, path string) []string {
+	raw, ok := component.GetValueByPath(values, path)
+	if !ok {
+		return nil
+	}
+	var entries []map[string]any
+	switch list := raw.(type) {
+	case []map[string]any:
+		entries = list
+	case []any:
+		for _, e := range list {
+			if m, isMap := e.(map[string]any); isMap {
+				entries = append(entries, m)
+			}
+		}
+	}
+	keys := make([]string, 0, len(entries))
+	for _, e := range entries {
+		k, _ := e["key"].(string)
+		keys = append(keys, k)
+	}
+	return keys
 }
