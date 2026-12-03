@@ -15,6 +15,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	stderrors "errors"
@@ -213,7 +214,11 @@ func tagManifest(ctx context.Context, src content.ReadOnlyStorage, desc ocispec.
 		return errors.Wrap(errors.ErrCodeInternal, "read the candidate manifest "+desc.Digest.String(), err)
 	}
 	defer func() { _ = rc.Close() }()
-	return repo.PushReference(ctx, desc, rc, tag)
+	manifest, err := content.ReadAll(rc, desc)
+	if err != nil {
+		return errors.Wrap(errors.ErrCodeInternal, "read the candidate manifest "+desc.Digest.String(), err)
+	}
+	return repo.PushReference(ctx, desc, bytes.NewReader(manifest), tag)
 }
 
 // resolveTagged resolves a tag just pushed, resolving again while the
