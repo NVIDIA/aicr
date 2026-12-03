@@ -24,33 +24,36 @@ It is run hourly by `.github/workflows/rekor-monitor.yaml`.
 
 ## Why not the upstream `sigstore/rekor-monitor` reusable workflow?
 
-**Because upstream cannot monitor the public-good Rekor v2 that AICR signs to.**
-
-The upstream reusable workflow decides which Rekor API version to talk to (and
-which shards to read) from Sigstore's **default** signing config,
-`signing_config.v0.2.json`. That config lists **only Rekor v1**, and per
-Sigstore's [rekor-evolution](https://blog.sigstore.dev/rekor-evolution/) plan it
-keeps v1 as the ecosystem default "for the foreseeable future".
+**Because upstream could not read the Rekor v2 that AICR signs to, and still
+cannot tell a release from a compromise.**
 
 AICR opted into Rekor v2 **early** (see [#1650](https://github.com/NVIDIA/aicr/issues/1650))
-via a *separate* TUF target, `signing_config_rekor_v2.v0.2.json`, which the
-upstream tool never reads and exposes no flag to select. Both its version
-detection (`getRekorVersion`) and its v2 shard discovery (`RefreshSigningConfig`)
-go through `root.GetSigningConfig`, which is hardcoded to the v1-only default
-target. So passing it a v2 shard URL just falls through to v1, and its v1 client
-then times out against the v2 tile endpoint. (We tried exactly that first; see
-the history on [#1623](https://github.com/NVIDIA/aicr/issues/1623).)
+via a *separate* TUF target, `signing_config_rekor_v2.v0.2.json`. Sigstore's
+**default** signing config, `signing_config.v0.2.json`, lists **only Rekor v1**,
+and per Sigstore's [rekor-evolution](https://blog.sigstore.dev/rekor-evolution/)
+plan it stays the ecosystem default "for the foreseeable future". Before
+[sigstore/rekor-monitor#1118](https://github.com/sigstore/rekor-monitor/pull/1118)
+(merged 2026-12-01), upstream read only the default config, so a v2 shard URL
+fell through to its v1 client, which then timed out against the v2 tile
+endpoint. (We tried exactly that first; see the history on
+[#1623](https://github.com/NVIDIA/aicr/issues/1623).) From #1118 on, upstream
+reads the v2 target first and selects v2 for a shard URL listed there. AICR has
+not run the upstream reusable workflow against v2.
 
-This tool changes **only that one AICR-specific bit**: it reads the v2 signing
-config AICR actually signs against (`pkg/trust`), and otherwise **reuses the
-upstream rekor-monitor library packages** (`pkg/rekor/v2`, `pkg/tiles`,
-`pkg/identity`) for the security-critical verification, so we are not
-reimplementing transparency-log crypto, just pointing it at the right config.
+Upstream still has no equivalent of what AICR's alerting depends on:
 
-When Sigstore makes v2 the ecosystem default, `signing_config.v0.2.json` will
-list the v2 shards, the upstream reusable workflow can monitor v2 directly, and
-**this tool can be retired**. Until then, upstream has no flag to target a
-non-default signing config.
+- a release allowlist (`--known-tags-file`), so a legitimate release does not
+  alert;
+- an identity scan bounded per run that resumes across runs and reports
+  `degraded` when it stops converging;
+- a classification (`tamper`, `identity`, `operational`, `degraded`), so the
+  workflow pages only on a security signal.
+
+The security-critical verification is still upstream code: the tool reads the
+v2 signing config AICR signs against (`pkg/trust`) and **reuses the upstream
+rekor-monitor library packages** (`pkg/rekor/v2`, `pkg/tiles`, `pkg/identity`),
+so we are not reimplementing transparency-log crypto. Retiring this tool in
+favor of upstream needs upstream to cover the list above first.
 
 ## Layout
 
