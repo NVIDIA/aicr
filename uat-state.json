@@ -1,0 +1,62 @@
+[
+  {
+    "id": "aws-gb300-1",
+    "status": "opted-out",
+    "detail": "not in the nightly batch (nightly-intents: [])"
+  },
+  {
+    "id": "aws-gb300-2",
+    "status": "opted-out",
+    "detail": "not in the nightly batch (nightly-intents: [])"
+  },
+  {
+    "id": "aws-h100",
+    "status": "opted-out",
+    "detail": "not in the nightly batch (nightly-intents: [])"
+  },
+  {
+    "id": "aws-h100-ct-1",
+    "status": "opted-out",
+    "detail": "not in the nightly batch (nightly-intents: [])"
+  },
+  {
+    "id": "aws-h100-ct-2/inference",
+    "status": "fail",
+    "detail": "install (apply) failed",
+    "signal": "ambiguous"
+  },
+  {
+    "id": "aws-h100-ct-2/training",
+    "status": "fail",
+    "detail": "readiness gate: expected-resources: deployment phase did not pass 2x consecutively within 3600s (last streak 0, 10…",
+    "signal": "product"
+  },
+  {
+    "id": "azure-h100/inference",
+    "status": "fail",
+    "detail": "bringup infra failed",
+    "signal": "infra"
+  },
+  {
+    "id": "azure-h100/training",
+    "status": "fail",
+    "detail": "bringup infra failed",
+    "signal": "infra"
+  },
+  {
+    "id": "gcp-h100/inference",
+    "status": "pass"
+  },
+  {
+    "id": "gcp-h100/training",
+    "status": "pass"
+  },
+  {
+    "id": "kind-h100/inference",
+    "status": "pass"
+  },
+  {
+    "id": "kind-h100/training",
+    "status": "pass"
+  }
+]
