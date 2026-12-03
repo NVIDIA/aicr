@@ -73,13 +73,13 @@ func TestRunRejectsUnknownFlag(t *testing.T) {
 }
 
 const (
-	aicrImage      = "ghcr.io/nvidia/aicr:v1.0.0@sha256:e91ba6f4916a5bfcd19d05933b5b4d07a4dd05a738a1ffebfab243a32cbff433"
-	validatorImage = "ghcr.io/nvidia/aicr-validators/deployment:v1.0.0@sha256:3c0a8553a346e6ba5a273a10f0b91574945b8b23cffc9d83db3107701e467790"
+	aicrImage      = "ghcr.io/nvidia/aicr:v1.3.0@sha256:4c7ac0f9461c14b7d9a4e86d7742b968a25149ed83bcbc52cd87e11d22871304"
+	validatorImage = "ghcr.io/nvidia/aicr-validators/deployment:v1.3.0@sha256:46f13d013f73280f216c531d6cb758ec15442aa832310635a0d62f81c7c50b51"
 	repository     = "oci://registry.example.com/aicr/cluster"
 )
 
 var installFlags = []string{
-	"--aicr-version=v1.0.0",
+	"--aicr-version=v1.3.0",
 	"--aicr-image=" + aicrImage,
 	"--registry-repository=" + repository,
 }
@@ -104,7 +104,7 @@ func TestRunFailsWithoutClientConfig(t *testing.T) {
 // The installation configuration is checked before anything starts.
 func TestRunRejectsInvalidInstallation(t *testing.T) {
 	isolate(t)
-	err := run([]string{"--aicr-version=v1.0.0", "--aicr-image=ghcr.io/nvidia/aicr:v1.0.0", "--registry-repository=oci://r/x"})
+	err := run([]string{"--aicr-version=v1.3.0", "--aicr-image=ghcr.io/nvidia/aicr:v1.3.0", "--registry-repository=oci://r/x"})
 	if err == nil || !strings.Contains(err.Error(), "pinned by digest") {
 		t.Fatalf("run() = %v, want an unpinned-image error", err)
 	}
@@ -226,7 +226,7 @@ func TestSetupControllersRegistersRolloutLiveness(t *testing.T) {
 		}
 	})
 	rec := &healthzRecorder{Manager: mgr, checks: map[string]healthz.Checker{}}
-	if err = setupControllers(context.Background(), rec, &cfg, "v1.0.0"); err != nil {
+	if err = setupControllers(context.Background(), rec, &cfg, "v1.3.0"); err != nil {
 		t.Fatal(err)
 	}
 	check, ok := rec.checks["rollout-reconcile"]

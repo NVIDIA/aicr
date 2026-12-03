@@ -14,7 +14,7 @@ Every component has a bundle class, `core` or `ops` ([ADR-018](https://github.co
 
 | Component | Class | Description | Source |
 |-----------|-------|-------------|--------|
-| **gpu-operator** | `core` | Manages the GPU driver and runtime lifecycle on Kubernetes nodes. Handles driver installation, container runtime configuration, device plugin, and GPU feature discovery. The DCGM operands are pinned below the v26.7.3 chart defaults; re-rendering an unpinned v26.7.3 bundle drops the per-link NVLink series — see [Upgrade Notes](#gpu-operator-dcgm-operands-pinned-to-the-v2672-pair) below. | [NVIDIA GPU Operator](https://github.com/NVIDIA/gpu-operator) |
+| **gpu-operator** | `core` | Manages the GPU driver and runtime lifecycle on Kubernetes nodes. Handles driver installation, container runtime configuration, device plugin, and GPU feature discovery. The DCGM operands are pinned below the v26.7.3 chart defaults; re-rendering an unpinned v26.7.3 bundle drops the per-link NVLink series — see [Upgrade Notes](#gpu-operator-dcgm-operands-pinned-to-the-v2672-pair) below. A bundle whose dcgm-exporter metrics CSV changed needs a DaemonSet restart to take effect — see [Upgrade Notes](#gpu-operator-restart-dcgm-exporter-after-a-metrics-csv-change) below. | [NVIDIA GPU Operator](https://github.com/NVIDIA/gpu-operator) |
 | **network-operator** | `core` | Manages high-performance networking for GPU workloads. Configures RDMA, SR-IOV, and host networking for multi-node communication. | [NVIDIA Network Operator](https://github.com/Mellanox/network-operator) |
 | **sriov-ib-networks** | `core` | Per-rail SR-IOV networks for the Network Operator's sriov-network-operator subchart: one nv-ipam `IPPool`, one `SriovNetworkNodePolicy` and one network object per ConnectX rail, rendered from an AICR manifest in the shape k8s-launch-kit generates. Separate from `network-operator` because the operator creates the IPPool CRD only while reconciling the `NicClusterPolicy`, after that release is validated; with `--readiness-hooks` the `network-operator` gate holds this release until the policy is `ready`, and its health check asserts the CRD is Established. The network object is an InfiniBand `SriovIBNetwork` on GB200 and a RoCE `SriovNetwork` on VR200. Ships only in the NVKE GB200 and VR200 training overlays and their Kubeflow variants. CLI alias: `sriovibnetworks`. | AICR |
 | **nfd** | `core` | Node Feature Discovery. Labels nodes with hardware features (PCI device IDs, kernel modules, CPU capabilities). Both gpu-operator and network-operator consume these labels. Uninstalling nfd leaves its node labels in place because the chart's post-delete prune hook is disabled (`postDeleteCleanup: false`), so the GPU, network and DRA DaemonSets that select on them keep running. To clear them when retiring nfd for good, see [NFD Permanent Removal](#nfd-permanent-removal). On production GPU recipes, the Topology Updater publishes per-node `NodeResourceTopology` CRDs describing NUMA zones and GPU/NIC affinity for downstream NUMA-aware schedulers. | [Node Feature Discovery](https://github.com/kubernetes-sigs/node-feature-discovery) |
@@ -949,6 +949,7 @@ With a step composed, the datastore is in NVSentinel's event path, not only its 
 - Custom cluster domains: the connection URI names `svc.cluster.local`.
 - The remediation step on Kind, unless `lifecycle-manager.config.tests.dcgm-diag-test.command` is overridden: Kind runs no standalone DCGM hostengine for the post-reboot diagnostic to call, and the bundle fails (see [Node Validation](#node-validation) prerequisites).
 - The remediation step on GKE COS, under every `gpuStack` profile value (`gke-default`, `bundle-installer`, or `dra`). In all of them, the driver comes from outside the GPU Operator and lives in `/home/kubernetes/bin/nvidia`. The GPU reset Job runs `nvidia-smi` by chrooting into the driver root, and that directory holds only driver files, not a complete filesystem; the `gpu-reset` image ships no `nvidia-smi` of its own. The bundle fails. The observe and quarantine steps work there.
+- The remediation step on a Run:ai training leaf, as shipped. Those leaves have every cordon also apply Run:ai's `runai/gpu-fault=true:NoSchedule` taint, and the chart's own test Job template cannot carry a listed taint whose value is `true`, so post-reboot validation cannot release it. On the EKS leaf the bundle fails for that reason; the GKE COS leaf is refused by the GKE COS item above first. This holds for the chart's template only: with a `lifecycle-manager.config.templates` override that quotes the value, and both `runai/gpu-fault=true:NoSchedule` and the NVCRE certification taint `nvsentinel.dgxc.nvidia.com/nvcre-cert-failed=true:NoSchedule` listed under `lifecycle-manager.config.schedulingGate.taints` with `remove: true`, the bundle is generated with a warning that the custom template is unverified (see **After a reboot** under [Node Validation](#node-validation)). The NVCRE taint must be listed although its monitor is off, because these leaves restate the whole `fault-quarantine.ruleSets` list and the bundle requires every enabled rule set's `NoSchedule` taint to be released. The observe and quarantine steps work there (see [Run:ai cluster](#runai-cluster)).
 
 **Bundle-time gates.** `CheckNVSentinelPostRemediationValidationCoherent` blocks post-reboot validation that would strand or skip a repaired node (see [Node Validation](#node-validation)). `CheckNVSentinelRemediationPipelineCoherent` blocks a bundle whose pipeline cannot work: quarantine, drain or remediation with the embedded `mongodbStore` on, with no `global.datastore.provider`, or with one other than `mongodb` or `postgresql`; a stage without the one before it (`node-drainer` without `fault-quarantine`, `fault-remediation` without `node-drainer`); a live `fault-remediation` without `janitor`, or without the [health events analyzer](#health-events-analyzer) and its `MultipleRemediations` rule; `janitor` without `janitor-provider`; janitor's GPU reset Job requesting a RuntimeClass other than the GPU Operator's, or any RuntimeClass where the GPU Operator runs CDI with the NRI plugin; the reset Job reading the driver from a path the GPU Operator does not populate (`/run/nvidia/driver`, or its `hostPaths.driverInstallDir`, when it installs the driver; `/` when the node image does), a reset `driverRoot` that is not an absolute, clean path, or is `/`, or the reset on GKE COS under either `gpuStack` profile; a reset service manager that waits for an operand the GPU Operator does not run, in a namespace it does not use, or with a custom spec missing its timeouts; `fault-remediation` without `metadata-collector`. When NVSentinel reads the `nvsentinel-mongodb-uri` Secret, it also requires x509 auth with the `nvsentinel-mongodb-app-client` certificate, and both Percona components deployed, enabled and in NVSentinel's namespace. `CheckNVSentinelMongoDBCoherent` blocks an `nvsentinel-mongodb` with no NVSentinel to use it, TLS below `requireTLS`, no `$external` app user or one without `readWrite` on `HealthEventsDatabase` and the `nvsentinelTTLIndex` role, sharding on, no enabled `psmdb-operator`, a `psmdb-operator` with `watchAllNamespaces` on or `disableTelemetry` off, or a `crVersion` or `initImage` off the operator image's minor. `CheckNVSentinelDatastorePrerequisites` reads the snapshot evidence above: it blocks no default StorageClass (unless one is named), another Percona cluster or operator, or unreadable evidence, and warns when the recipe carries no evidence, as a criteria-only recipe does. `CheckNVSentinelRemediationPipelineCoherent` and `CheckNVSentinelMongoDBCoherent` also reject `--dynamic` on any path they verify, since install-time edits to `cluster-values.yaml` would bypass them. The mixins satisfy those two by construction, so they catch `--set` edits and overlays that disable a dependency; `CheckNVSentinelDatastorePrerequisites` depends on the cluster. On a Slurm recipe `CheckNVSentinelSlurmCustomDrainCoherent` also applies; see [Slurm Drain Through Slinky](#slurm-drain-through-slinky). `CheckNVSentinelDrainScopeCoherent` checks the drain timing and scope; see [Drain Scope and Timing](#drain-scope-and-timing).
 
@@ -995,7 +996,7 @@ AICR leaves `tls.certManagementPolicy` at Percona's default, `auto`, so the oper
 
 - In the observe step nothing is cordoned or tainted, but the node is not left untouched: `fault-quarantine` writes its quarantine annotations, and `node-drainer` and `fault-remediation` still move the `dgxc.nvidia.com/nvsentinel-state` label through `draining` to `remediation-succeeded`. `node-drainer` still waits for the node's pods outside `systemNamespaces`. Its force-delete after `deleteAfterTimeoutMinutes` is a server-side dry run that deletes nothing, so on a node running any such non-DaemonSet pod the drain finishes only when those pods exit; until then the event never reaches `fault-remediation`.
 - Moving from observe to a live step discards the faults observed so far. Each dry-run quarantine carries a `quarantineHealthEventDryRun: "True"` annotation, and when dry run is switched off `fault-quarantine` removes the dry-run annotations and cancels their events at startup, so `node-drainer` does not act on them. The cancel is best-effort and not retried: if it fails, the events stay `Quarantined` and `node-drainer` can still drain and repair the node. After switching dry run off, check `fault_quarantine_processing_errors_total{error_type="mongodb_cancel_quarantine_error"}`; if it moved, set `healtheventstatus.nodequarantined` to `Cancelled` on that node's remaining `Quarantined` events before the live step acts on them. Faults raised after the move are acted on normally. Annotations written by the observe step before v1.27.0 carry no marker, and `fault-quarantine` reads each of them once as a manual uncordon instead, annotating the node `quarantinedNodeUncordonedManually`.
-- A quarantined node stays cordoned until NVSentinel receives a healthy event for the fault. `kubectl uncordon` cancels the workflow: NVSentinel clears its taints, labels and annotations and marks the events cancelled. To keep NVSentinel off a node entirely, label it `k8saas.nvidia.com/ManagedByNVSentinel=false` or `nvsentinel.dgxc.nvidia.com/managed=false`; every fault-quarantine rule set honors both. Both are upstream's documented procedure ([Cancelling Break-Fix Workflows](https://github.com/NVIDIA/NVSentinel/blob/v1.32.0/docs/cancelling-breakfix.md)). With [External Remediation](#external-remediation), janitor removes `managed=false` from a node when a request for it is set to `True` or deleted, whoever set the label, so use `k8saas.nvidia.com/ManagedByNVSentinel=false` there (see **Interactions** under External Remediation).
+- A quarantined node stays cordoned until NVSentinel receives a healthy event for the fault. `kubectl uncordon` cancels the workflow: NVSentinel removes its quarantine annotations and its own `dgxc.nvidia.com/nvsentinel-state` and cordon labels, and marks the events cancelled. A taint or label that a `fault-quarantine` rule set applied stays on the node. Upstream's page lists taints among what is cleaned up, but `fault-quarantine` v1.32.0 leaves them to the operator who took the node over, and the uncordon deletes `quarantineHealthEventAppliedTaints`, the node's only record of which taints NVSentinel applied. So read that annotation before you uncordon, and afterwards remove only a taint it lists with `"preExisting": false`, by key and effect (`kubectl taint node <node> <key>:<effect>-`). On the Run:ai training leaves that taint is `runai/gpu-fault`; follow **Returning a node to service by hand** under [Run:ai cluster](#runai-cluster). To keep NVSentinel off a node entirely, label it `k8saas.nvidia.com/ManagedByNVSentinel=false` or `nvsentinel.dgxc.nvidia.com/managed=false`; every fault-quarantine rule set honors both. Both are upstream's documented procedure ([Cancelling Break-Fix Workflows](https://github.com/NVIDIA/NVSentinel/blob/v1.32.0/docs/cancelling-breakfix.md)). With [External Remediation](#external-remediation), janitor removes `managed=false` from a node when a request for it is set to `True` or deleted, whoever set the label, so use `k8saas.nvidia.com/ManagedByNVSentinel=false` there (see **Interactions** under External Remediation).
 - The remediation step caps repairs at three attempts per equivalence group (for example `reset` or `restart`) within one quarantine (`fault-remediation.maxRemediationAttempts: 3`; the chart default `0` retries without limit). At the cap, NVSentinel labels the node `dgxc.nvidia.com/nvsentinel-state=remediation-failed` and leaves it cordoned for an operator; the count resets when the node returns to service. With post-remediation validation the count survives the hand-off from quarantine and resets only when validation releases the node, so a fault found while it holds the node continues the count. Watch for that label, repair the node by hand, then `kubectl uncordon` it. A node repaired again and again across quarantines is reported by the analyzer's `MultipleRemediations` rule, which the remediation step requires (see [Health Events Analyzer](#health-events-analyzer)).
 - The GPU reset Job has a 300-second `activeDeadlineSeconds` that includes pulling the `gpu-reset` image, and the Job always re-checks the tag against the registry. A slow or unreachable registry can time the reset out, so mirror the image close to the cluster.
 - Only fatal events drive the pipeline. Every step sets `processingStrategy: EXECUTE_REMEDIATION` explicitly on `gpu-health-monitor` and `syslog-health-monitor`, the event sources it acts on, so a chart default change cannot alter that; the syslog NIC patterns, the NIC checks and the NPD object-monitor policies ship `STORE_ONLY` and are not acted on. With [preflight](#preflight-checks) composed as well, a fatal preflight result cordons the node.
@@ -1256,7 +1257,7 @@ kubectl get node "${NODE}" -o json | \
   kubectl replace -f - --subresource=status
 ```
 
-Removing the condition does not release the node. Where a fatal derived event cordoned it (v1.31.0 and later, with a quarantine or remediation step composed), the quarantine and the cordon stay until NVSentinel gets a healthy event for the fault, and the analyzer never sends one. Once the node is safe to return, release it with `kubectl uncordon "${NODE}"`, which cancels the quarantine as described under **Failure behavior and recovery** in [Graded Remediation](#graded-remediation). Check the hardware first, because the uncordon puts the node back in service.
+Removing the condition does not release the node. Where a fatal derived event cordoned it (v1.31.0 and later, with a quarantine or remediation step composed), the quarantine and the cordon stay until NVSentinel gets a healthy event for the fault, and the analyzer never sends one. Once the node is safe to return, release it with `kubectl uncordon "${NODE}"`, which cancels the quarantine as described under **Failure behavior and recovery** in [Graded Remediation](#graded-remediation). Check the hardware first, because the uncordon puts the node back in service. On the Run:ai training leaves the uncordon alone does not, because it leaves the `runai/gpu-fault` taint the rule set applied. Follow **Returning a node to service by hand** under [Run:ai cluster](#runai-cluster) there instead of a bare uncordon: its first step comes before the uncordon.
 
 **Resources and privileges.** One replica on a system node, requesting and limited to 1 CPU and 1Gi. With a MongoDB datastore the chart runs it as root (`runAsUser: 0`), and it has a namespaced Role to read and write its own `resume-control` ConfigMap. It publishes through the platform-connector socket; the chart admits its service account for events about any node. For each unhealthy event the analyzer receives, it runs one datastore query per enabled rule whose `when` condition matches the event. `MultipleRemediations` has no `when`, so it queries on every event, and the datastore load grows with the event rate.
 
@@ -1504,7 +1505,7 @@ Bind it to the requester's ServiceAccount with a ClusterRoleBinding.
 
 - **A forgotten request keeps its node cordoned.** Nothing reclaims it, and AICR ships no alert for it: alert routing and paging differ per cluster, so alerting is left to the operator. lifecycle-manager exports no metric for a request's age or `startTime`, so an alert needs your own collection, such as kube-state-metrics custom-resource state on `spec.startTime`. Until then, check for requests left open past their `startTime` yourself, for example with `kubectl get maintenancerequests -o 'custom-columns=NAME:.metadata.name,NODE:.spec.healthEvent.nodeName,CREATED:.metadata.creationTimestamp,START:.spec.startTime'`. Delete a stale request only once its maintenance is done, since deleting it uncordons the node.
 - **`HealthEventEmitted=False` with reason `Blocked`:** a janitor operation, such as a reboot, holds the node's lock, or a request for the node is still being deleted. lifecycle-manager retries every 30 seconds. With reason `Rejected`, the node already has an open request; delete this one.
-- **A deleted request stays `Terminating`:** lifecycle-manager could not publish the clearing event, usually because no platform-connector runs on its node, or lifecycle-manager is down. Fix that and the finalizer is removed. Only as a last resort remove the finalizer by hand, `kubectl patch maintenancerequest <name> --type=merge -p '{"metadata":{"finalizers":null}}'`; no clearing event is published, so the node stays cordoned until you uncordon it, and an uncordon cancels every other active fault on the node, so check `kubectl get node <node> -o jsonpath='{.metadata.annotations.quarantineHealthEvent}'` first. While lifecycle-manager is down its webhook rejects this patch too.
+- **A deleted request stays `Terminating`:** lifecycle-manager could not publish the clearing event, usually because no platform-connector runs on its node, or lifecycle-manager is down. Fix that and the finalizer is removed. Only as a last resort remove the finalizer by hand, `kubectl patch maintenancerequest <name> --type=merge -p '{"metadata":{"finalizers":null}}'`; no clearing event is published, so the node stays cordoned until you uncordon it, and an uncordon cancels every other active fault on the node, so check `kubectl get node <node> -o jsonpath='{.metadata.annotations.quarantineHealthEvent}'` first. On the Run:ai training leaves the uncordon leaves the `runai/gpu-fault` taint the rule set applied, so follow **Returning a node to service by hand** under [Run:ai cluster](#runai-cluster) instead of a bare uncordon: its first step comes before the uncordon. While lifecycle-manager is down its webhook rejects this patch too.
 - **The circuit breaker counts these cordons.** On a small cluster a request can trip it, which halts every cordon and uncordon until an operator resets it (see the [circuit breaker](#graded-remediation) notes).
 - **No history is kept.** A deleted request leaves no record. With [audit logging](#audit-logging-and-tracing), the cordon and uncordon are recorded.
 
@@ -3290,6 +3291,96 @@ The NIM operator installs into `nvidia-nim`, as on every AICR recipe; Run:ai's
 own installer uses `nim-operator`. Serving 1.23 refuses to start below
 Kubernetes 1.34, which the leaves' 1.35 floor already excludes.
 
+**NVSentinel quarantine.** Run:ai runs two DaemonSets on GPU nodes,
+`gpu-fractioning-fractiond` and `gpu-fractioning-mpsd`, and reports the
+cluster's GPU stack unavailable while either has a pod that is expected on a
+node and not ready; the control plane can then show the whole cluster
+**Disconnected**. Cordoning the node does not help, because a DaemonSet pod
+tolerates the cordon. Run:ai's
+[cluster troubleshooting page](https://docs.nvidia.com/run-ai/self-hosted/documentation/installation-and-configuration/operate/clusters)
+documents a taint for this case, `runai/gpu-fault=true:NoSchedule`: the two
+DaemonSets tolerate only `nvidia.com/gpu`, so Kubernetes stops expecting them
+on a node that carries it. It recomputes that count the next time one of the
+DaemonSet's pods changes state: a pod that keeps failing drops out within
+about a minute, and a node whose pods are healthy keeps its place until one of
+them changes. The Run:ai training leaves have NVSentinel apply that taint.
+Every `fault-quarantine` rule set that cordons a node also taints it, and
+`fault-quarantine` removes the taint together with the cordon once every fault
+on the node has recovered. Nothing is tainted as shipped: the rule sets take
+effect when you compose [`nvsentinel-quarantine`](#graded-remediation).
+`nvsentinel-observe` cordons and taints nothing; it writes the quarantine it
+would have made to the node's annotations and logs it.
+
+- **What the leaves set.** `fault-quarantine.ruleSets` on `nvsentinel`, which
+  is the chart's whole list with the taint added (Helm replaces lists, so
+  restate the whole list if you override it); a `runai/gpu-fault` toleration
+  on the GPU Operator's `daemonsets.tolerations`, because an operand that does
+  not tolerate a `NoSchedule` taint is left misscheduled and the operator then
+  stops every driver upgrade; and
+  `kai-resource-management.kai-scheduler.gpu-fractioning.daemonTolerations` on
+  `runai-cluster`, written out at the chart's default. Do not add a
+  tolerate-all entry there: the taint works only while those two DaemonSets do
+  not tolerate it.
+- **Only where those two DaemonSets run.** They tolerate `nvidia.com/gpu` and
+  nothing else, and `--accelerated-node-toleration` does not reach
+  `kai-resource-management.kai-scheduler.gpu-fractioning.daemonTolerations`.
+  On a fleet whose GPU nodes carry a different taint they have no pod on any
+  GPU node (`GpuFractioningConfig` reports `NoTargetNodes`), and the taint is
+  applied and lifted with nothing to act on. For them to run there, add that
+  fleet's taint to
+  `kai-resource-management.kai-scheduler.gpu-fractioning.daemonTolerations`,
+  beside the shipped `nvidia.com/gpu` entry: Helm replaces lists, so an
+  override that names only the new taint drops the shipped one.
+- **Leave the taint to NVSentinel while it holds the node.** Removing it by
+  hand, or uncordoning the node, ends the quarantine: `fault-quarantine` stops
+  tracking the node and cancels the pending drain, and whichever of the cordon
+  and the taint you did not remove stays until you remove it too.
+- **Returning a node to service by hand.** A manual uncordon keeps the taint
+  and deletes the node's `quarantineHealthEventAppliedTaints` annotation, the
+  only record of who applied it. A `runai/gpu-fault` that you or Run:ai's
+  manual steps applied marks a fault NVSentinel does not track, and NVSentinel
+  records one that was on the node before its own fault as
+  `"preExisting": true` and never removes it. Take these steps in order:
+  1. Confirm the node is safe to return to service, then save the record:
+     `kubectl get node <node> -o jsonpath='{.metadata.annotations.quarantineHealthEventAppliedTaints}'`.
+  2. Uncordon the node: `kubectl uncordon <node>`.
+  3. Remove the taint with
+     `kubectl taint node <node> runai/gpu-fault:NoSchedule-` only if the saved
+     record has an entry with `"key": "runai/gpu-fault"`, `"value": "true"`,
+     `"effect": "NoSchedule"` and `"preExisting": false`. Naming the effect
+     leaves a taint with the same key and another effect alone.
+
+  Keep the taint when the annotation was missing, has no such entry, or marks
+  it `"preExisting": true`. Its owner is then someone other than NVSentinel,
+  or unknown, and the node stays closed to new work until whoever applied the
+  taint has repaired that fault.
+- **Pods already on the node stay.** `NoSchedule` evicts nothing, and
+  `node-drainer` does not delete DaemonSet pods. A Run:ai pod stuck on the
+  node stops counting against the cluster once the count is recomputed, but it
+  is still there. Delete it as Run:ai's page describes: a pod that is stuck
+  without changing state does not prompt that recomputation, and deleting it
+  does.
+- **Only faults NVSentinel acts on.** A node stuck in GPU Operator validation
+  that raises no fatal health event is not quarantined, so the manual steps on
+  Run:ai's page still apply to it.
+- **Not with `nvsentinel-remediation` yet.** Its post-reboot validation hands
+  the node to `lifecycle-manager`, which lifts only the taints listed under
+  `lifecycle-manager.config.schedulingGate.taints`, and the chart's test Job
+  template writes a listed value unquoted, so `true` reaches the API server as
+  a boolean and the Job is rejected. With that template, `aicr bundle` refuses
+  the combination on the EKS leaf, and the error names the taint. A
+  `lifecycle-manager.config.templates` override that quotes the value is
+  accepted, with a warning that the custom template is unverified, once
+  `schedulingGate.taints` lists two taints with `remove: true`:
+  `runai/gpu-fault=true:NoSchedule` and the NVCRE certification taint
+  `nvsentinel.dgxc.nvidia.com/nvcre-cert-failed=true:NoSchedule`. The leaves
+  restate the whole `fault-quarantine.ruleSets` list, so the bundle requires
+  the NVCRE taint to be released although its monitor is off (see **After a
+  reboot** under [Node Validation](#node-validation)). On the GKE COS leaf an
+  earlier check refuses the bundle first, because janitor's GPU reset does not
+  support GKE's
+  managed driver install, so that error does not name the taint.
+
 **Kubeflow Training Operator.** Run:ai submits distributed training as
 `kubeflow.org/v1` jobs (PyTorchJob, TFJob, XGBoostJob, JAXJob), so
 both training leaves also install `kubeflow-training-operator`, the Kubeflow Training
@@ -3626,6 +3717,25 @@ kubectl get configmap dcgm-exporter -n gpu-operator \
   -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}'
 # Expected: gpu-operator
 ```
+
+### `gpu-operator`: restart `dcgm-exporter` after a metrics-CSV change
+
+The exporter's metric list ships as the `dcgm-metrics.csv` key of a ConfigMap rendered from `dcgmExporter.config.data`. Two things together mean a change to that list does not reach a running cluster on its own:
+
+- The ClusterPolicy carries only `dcgmExporter.config.name`, not the CSV body, so editing the metric list leaves the ClusterPolicy spec byte-identical and the operator never rolls the `nvidia-dcgm-exporter` DaemonSet.
+- The DaemonSet mounts the key with `subPath`, and Kubernetes never refreshes a `subPath` ConfigMap mount in a running container.
+
+So an existing install keeps serving the previous metric list until its pods are replaced. A fresh install is unaffected.
+
+**After upgrading to a bundle whose metrics CSV changed, restart the exporter:**
+
+```shell
+kubectl rollout restart daemonset/nvidia-dcgm-exporter -n gpu-operator
+```
+
+With `os-talos`, substitute `-n privileged-gpu-operator`: that mixin relocates the GPU Operator into a `privileged-`-prefixed namespace for Pod Security Admission, so the command above matches nothing and the exporter keeps serving the old list.
+
+The most recent such change corrected the PCIe TX/RX declarations: `DCGM_FI_PROF_PCIE_TX_BYTES` and `DCGM_FI_PROF_PCIE_RX_BYTES` were each declared twice, once with an NVML HELP string, and are now declared once as `gauge` rather than `counter`. Nothing fails while the restart is outstanding — the exporter tolerates the duplicate rows and takes the first definition, so the scrape succeeds and the series are exported normally. What is wrong is the metadata: `/metrics` keeps reporting both metrics as `counter` with the old NVML HELP text, which can lead a dashboard author to wrap them in `rate()`. These metrics already report bytes per second, so query them directly. Note that the restart fixes the published type, not any query already written against it — PromQL evaluates `rate()` on the samples regardless of the declared type, so an existing `rate()` over these series keeps computing the wrong quantity until the query itself is changed. To confirm the restart took effect, scrape a GPU node and check that both now report `gauge` with HELP text giving bytes per second.
 
 ### `gpu-operator`: DCGM operands pinned to the v26.7.2 pair
 

@@ -56,7 +56,7 @@ func putNode(t *testing.T, ctx context.Context, name, pool, product string) {
 func snapshotWith(t *testing.T, service, accelerator string) []byte {
 	t.Helper()
 	var doc map[string]any
-	if err := json.Unmarshal(fixture(t, "..", "aicrjob", "testdata", "v1.0.0", "snapshot-kind-no-gpu.json"), &doc); err != nil {
+	if err := json.Unmarshal(fixture(t, "..", "aicrjob", "testdata", "v1.3.0", "snapshot-kind-no-gpu.json"), &doc); err != nil {
 		t.Fatal(err)
 	}
 	dim := func(v, source string) map[string]any {

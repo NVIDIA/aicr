@@ -6,7 +6,7 @@ policies, Argo CD project and namespaces. Values are described in
 [values.yaml](values.yaml) and the
 [API reference](../../docs/operator/api.md#installation-values); the schema
 rejects unknown keys, and rendering fails for an AICR version outside
-`>=1.0.0, <2.0.0`.
+`>=1.3.0, <2.0.0`.
 
 ## Prerequisites
 
@@ -80,7 +80,7 @@ context; the schema rejects unknown keys.
 
 | Key | Default | Set it | Meaning |
 | --- | --- | --- | --- |
-| `aicr.version` | `v1.0.0`; a published chart, the version it was tested with | To change AICR | The declared AICR release, `>=1.0.0, <2.0.0`. Changing it is an AICR upgrade, rolled out like any other change. A prerelease such as `v1.3.0-rc.1` needs `aicr.allowPrerelease` and counts as the release it precedes |
+| `aicr.version` | `v1.4.0`; a published chart, the version it was tested with | To change AICR | The declared AICR release, `>=1.3.0, <2.0.0`. Changing it is an AICR upgrade, rolled out like any other change. A prerelease such as `v1.5.0-rc.1` needs `aicr.allowPrerelease` and counts as the release it precedes |
 | `aicr.allowPrerelease` | `false`; a release candidate's chart, `true` | To run an AICR release candidate or a build from a commit | Accept a prerelease `aicr.version`. Without it, the chart and the operator refuse one |
 | `aicr.image` | A published chart's tested image | Required from source | AICR CLI and snapshot agent image, pinned by digest |
 | `aicr.validatorImages` | A published chart's tested images | Required from source with `validation.enabled` | AICR's validator images for `aicr.version`, each `repository:tag@sha256:<digest>`, one per repository |
@@ -119,7 +119,7 @@ context; the schema rejects unknown keys.
 | `discovery.agentRequests` | `""` | Optional | Snapshot agent requests, `name=quantity,...`; empty keeps AICR's GPU-node defaults |
 | `validation.enabled` | `false` | Recommended | Installs deployment validation, which gates every rollout by default; without it, set `spec.validation.deployment: Disabled` |
 | `validation.serviceAccountAnnotations` | `{}` | With `validation.signingKey` | Annotations on the validation launcher's ServiceAccount, such as the workload identity that signs evidence |
-| `validation.signingKey` | `""` | Optional, AICR v1.1.0 or later | KMS key URI that signs evidence; empty pushes it unsigned |
+| `validation.signingKey` | `""` | Optional | KMS key URI that signs evidence; empty pushes it unsigned |
 | `validation.transparencyLog` | `true` | Optional | Upload key signatures to Rekor; `false` keeps them out of the public log |
 | `approvers.users` | `[]` | **Required**, with `approvers.groups` | Users bound to the approver roles; without an approver no rollout that needs approval can proceed |
 | `approvers.groups` | `[]` | **Required**, with `approvers.users` | Groups bound to the approver roles; keep them apart from `ClusterRuntime` editors |
@@ -150,11 +150,10 @@ With `validation.enabled`, deployment validation also needs
 `.settings.yaml`). AICR names the tags in its evidence; the operator fails a run
 whose evidence names any other validator image, and checks that each tag still
 resolves to its digest before binding the evidence.
-With AICR v1.1.0 or later, `validation.signingKey` (a KMS key URI) signs the
-evidence through the launcher's workload identity
-(`validation.serviceAccountAnnotations`), and `validation.transparencyLog:
-false` keeps the signatures out of the public Rekor log. The chart refuses a
-signing key with AICR v1.0.x or without `validation.enabled`.
+`validation.signingKey` (a KMS key URI) signs the evidence through the
+launcher's workload identity (`validation.serviceAccountAnnotations`), and
+`validation.transparencyLog: false` keeps the signatures out of the public
+Rekor log. The chart refuses a signing key without `validation.enabled`.
 
 `namespaces.components` is also the allowlist the operator enforces itself: a
 plan that renders a release into any other namespace stalls resolution with

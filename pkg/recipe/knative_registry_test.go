@@ -19,6 +19,7 @@ import (
 	"strings"
 	"testing"
 
+	"aicr.run/pkg/version"
 	"aicr.run/recipes"
 	"gopkg.in/yaml.v3"
 )
@@ -140,7 +141,9 @@ func TestKnativeServingVersionMatchesOperator(t *testing.T) {
 		t.Fatalf("%s must set version as a string, got %v", knativeServingValuesFile, values["version"])
 	}
 
-	if got, want := majorMinor(version), majorMinor(operator.Helm.DefaultVersion); got != want {
+	got := majorMinor(t, knativeServingValuesFile+" version", version)
+	want := majorMinor(t, "knative-operator defaultVersion", operator.Helm.DefaultVersion)
+	if got != want {
 		t.Errorf("%s version %s is Serving %s, but knative-operator is pinned at %s (%s); bump them together",
 			knativeServingValuesFile, version, got, operator.Helm.DefaultVersion, want)
 	}
@@ -218,13 +221,17 @@ func readKnativeServingValues(t *testing.T) map[string]any {
 	return values
 }
 
-// majorMinor returns "1.23" for "v1.23.1" or "1.23.0".
-func majorMinor(version string) string {
-	parts := strings.SplitN(strings.TrimPrefix(version, "v"), ".", 3)
-	if len(parts) < 2 {
-		return version
+// majorMinor returns "1.23" for "v1.23.1" or "1.23.0". It fails the test,
+// naming source, when s does not parse.
+func majorMinor(t *testing.T, source, s string) string {
+	t.Helper()
+
+	v, err := version.ParseVersion(s)
+	if err != nil {
+		t.Fatalf("%s %q is not a parseable version: %v", source, s, err)
 	}
-	return parts[0] + "." + parts[1]
+	v.Precision = 2
+	return v.String()
 }
 
 // healthCheckDeployments returns the names of every Deployment the health

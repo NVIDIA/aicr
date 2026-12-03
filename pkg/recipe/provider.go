@@ -260,15 +260,8 @@ type LayeredDataProvider struct {
 	// and a containment-checked EvalSymlinks path (caller opted in).
 	allowSymlinks bool
 
-	// Cached merged registry (computed once on first access)
-	mergedRegistryOnce sync.Once
-	mergedRegistry     []byte
-	mergedRegistryErr  error
-
-	// Cached merged catalog (computed once on first access)
-	mergedCatalogOnce sync.Once
-	mergedCatalog     []byte
-	mergedCatalogErr  error
+	mergedRegistry mergeCache
+	mergedCatalog  mergeCache
 
 	// Track which files came from external (for debugging)
 	externalFiles map[string]bool
@@ -708,22 +701,40 @@ func mergeEmbeddedAndExternal[T any](
 	return data, nil
 }
 
+// mergeCache holds one merged file for the lifetime of a LayeredDataProvider.
+// The first successful merge, or the first deterministic failure (a missing
+// or malformed file), is cached. A context cancellation or deadline is not:
+// it belongs to the caller whose context ended, so the next caller merges
+// again with its own context.
+type mergeCache struct {
+	mu   sync.Mutex
+	done bool
+	data []byte
+	err  error
+}
+
+// get returns the cached result, or runs merge and caches its result unless
+// the error is transient. Concurrent callers wait for the merge in flight.
+func (c *mergeCache) get(merge func() ([]byte, error)) ([]byte, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.done {
+		return c.data, c.err
+	}
+	data, err := merge()
+	if err != nil && isTransientLoadError(err) {
+		return nil, err
+	}
+	c.data, c.err, c.done = data, err, true
+	return data, err
+}
+
 // getMergedRegistry returns the merged registryFileName content.
 // External registry components are merged with embedded, with external
 // taking precedence.
-//
-// Caching invariant: sync.Once captures the *first* caller's context, so
-// whatever ctx error the merge surfaces on first call is cached for the
-// provider's lifetime. In production this is safe because the only
-// reachable entry point (loadComponentRegistryFor) supplies a fresh
-// bounded background ctx, and per-command Clients discard their
-// LayeredDataProvider at command end. Callers that hold a LayeredDataProvider
-// across requests with cancelable contexts MUST NOT cancel a request's
-// ctx before the first merge completes or every later caller will see
-// the cached cancellation error.
 func (p *LayeredDataProvider) getMergedRegistry(ctx context.Context) ([]byte, error) {
-	p.mergedRegistryOnce.Do(func() {
-		p.mergedRegistry, p.mergedRegistryErr = mergeEmbeddedAndExternal(
+	return p.mergedRegistry.get(func() ([]byte, error) {
+		return mergeEmbeddedAndExternal(
 			ctx, p.embedded, p.externalDir, p.maxFileSize, p.allowSymlinks, registryFileName,
 			func(_ *ComponentRegistry, registry *ComponentRegistry) error {
 				return validateComponentRegistryHeader(registry, "external "+registryFileName)
@@ -731,8 +742,6 @@ func (p *LayeredDataProvider) getMergedRegistry(ctx context.Context) ([]byte, er
 			mergeRegistries,
 		)
 	})
-
-	return p.mergedRegistry, p.mergedRegistryErr
 }
 
 // mergeByName merges two slices by a name key. Items from external override
@@ -816,22 +825,13 @@ type catalogForMerge struct {
 // getMergedCatalog returns the merged catalogFileName content.
 // External catalog validators are merged with embedded, with external
 // taking precedence by name.
-//
-// Caching invariant: see getMergedRegistry. sync.Once captures the first
-// caller's context; today this is safe because LayeredDataProvider is
-// per-command and discarded at command end, but a long-lived
-// LayeredDataProvider reused across requests with cancelable contexts
-// could see a single canceled first read poison the cache for the
-// provider's lifetime.
 func (p *LayeredDataProvider) getMergedCatalog(ctx context.Context) ([]byte, error) {
-	p.mergedCatalogOnce.Do(func() {
-		p.mergedCatalog, p.mergedCatalogErr = mergeEmbeddedAndExternal(
+	return p.mergedCatalog.get(func() ([]byte, error) {
+		return mergeEmbeddedAndExternal(
 			ctx, p.embedded, p.externalDir, p.maxFileSize, p.allowSymlinks, catalogFileName,
 			nil, mergeCatalogs,
 		)
 	})
-
-	return p.mergedCatalog, p.mergedCatalogErr
 }
 
 // mergeCatalogs merges external catalog into embedded.

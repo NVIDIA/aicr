@@ -22,7 +22,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	aicrerrors "aicr.run/pkg/errors"
 	"golang.org/x/sys/unix"
@@ -1447,5 +1450,193 @@ func TestDataProvider_HonorsContextCancellation(t *testing.T) {
 				t.Errorf("WalkDir with canceled ctx returned %v, want context.Canceled", err)
 			}
 		})
+	}
+}
+
+// cancelAfterFirstErrCheck reports no error on its first Err call and
+// context.Canceled after that.
+type cancelAfterFirstErrCheck struct {
+	context.Context
+	checks atomic.Int32
+}
+
+func (c *cancelAfterFirstErrCheck) Err() error {
+	if c.checks.Add(1) == 1 {
+		return nil
+	}
+	return context.Canceled
+}
+
+// TestLayeredDataProvider_MergeCacheRetriesCanceledLoad checks that a merge
+// aborted by its caller's context is not cached, so a long-lived provider
+// serves the next caller instead of replaying the cancellation.
+func TestLayeredDataProvider_MergeCacheRetriesCanceledLoad(t *testing.T) {
+	registry := "apiVersion: " + ComponentRegistryAPIVersion + "\nkind: ComponentRegistry\ncomponents:\n" +
+		"  - name: external-only\n    displayName: External Only\n"
+	catalog := "apiVersion: validator.nvidia.com/v1alpha1\nkind: ValidatorCatalog\nvalidators:\n" +
+		"  - name: external-validator\n"
+
+	tests := []struct {
+		name string
+		file string
+		want string
+	}{
+		{name: "registry", file: registryFileName, want: "external-only"},
+		{name: "validator catalog", file: catalogFileName, want: "external-validator"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmpDir := providertest.WriteDir(t, map[string][]byte{
+				registryFileName: []byte(registry),
+				catalogFileName:  []byte(catalog),
+			})
+			provider, err := NewLayeredDataProvider(
+				NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
+				LayeredProviderConfig{ExternalDir: tmpDir},
+			)
+			if err != nil {
+				t.Fatalf("NewLayeredDataProvider() error = %v", err)
+			}
+
+			// The context ends after ReadFile's own entry check, while the
+			// merge is reading the embedded file.
+			canceled := &cancelAfterFirstErrCheck{Context: t.Context()}
+			if _, cancelErr := provider.ReadFile(canceled, tt.file); !stderrors.Is(cancelErr, context.Canceled) {
+				t.Fatalf("ReadFile(canceled ctx) error = %v, want context.Canceled", cancelErr)
+			}
+
+			data, err := provider.ReadFile(t.Context(), tt.file)
+			if err != nil {
+				t.Fatalf("ReadFile() after canceled load error = %v, want the merge to rerun", err)
+			}
+			if !strings.Contains(string(data), tt.want) {
+				t.Errorf("merged %s does not contain %q", tt.file, tt.want)
+			}
+		})
+	}
+}
+
+// TestLayeredDataProvider_MergeCacheKeepsDeterministicError checks that a
+// failure caused by the catalog itself stays cached rather than being
+// recomputed on every read.
+func TestLayeredDataProvider_MergeCacheKeepsDeterministicError(t *testing.T) {
+	tmpDir := providertest.WriteDir(t, map[string][]byte{
+		registryFileName: []byte("apiVersion: aicr.run/v9\nkind: ComponentRegistry\ncomponents: []\n"),
+	})
+	provider, err := NewLayeredDataProvider(
+		NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
+		LayeredProviderConfig{ExternalDir: tmpDir},
+	)
+	if err != nil {
+		t.Fatalf("NewLayeredDataProvider() error = %v", err)
+	}
+
+	if _, err := provider.ReadFile(t.Context(), registryFileName); err == nil {
+		t.Fatal("ReadFile() error = nil, want unsupported apiVersion rejection")
+	}
+
+	fixed := "apiVersion: " + ComponentRegistryAPIVersion + "\nkind: ComponentRegistry\ncomponents: []\n"
+	if err := os.WriteFile(filepath.Join(tmpDir, registryFileName), []byte(fixed), 0o600); err != nil {
+		t.Fatalf("rewrite registry: %v", err)
+	}
+	if _, err := provider.ReadFile(t.Context(), registryFileName); err == nil {
+		t.Fatal("ReadFile() error = nil after rewrite, want the first deterministic error to stay cached")
+	}
+}
+
+func TestMergeCacheGet(t *testing.T) {
+	transient := aicrerrors.Wrap(aicrerrors.ErrCodeTimeout, "read interrupted", context.Canceled)
+	deadline := aicrerrors.Wrap(aicrerrors.ErrCodeTimeout, "read interrupted", context.DeadlineExceeded)
+	invalid := aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, "malformed registry")
+
+	tests := []struct {
+		name      string
+		firstErr  error
+		wantCalls int
+	}{
+		{name: "success is cached", wantCalls: 1},
+		{name: "deterministic error is cached", firstErr: invalid, wantCalls: 1},
+		{name: "cancellation is retried", firstErr: transient, wantCalls: 2},
+		{name: "deadline is retried", firstErr: deadline, wantCalls: 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var cache mergeCache
+			calls := 0
+			merge := func() ([]byte, error) {
+				calls++
+				if calls == 1 && tt.firstErr != nil {
+					return nil, tt.firstErr
+				}
+				return []byte("merged"), nil
+			}
+
+			_, firstErr := cache.get(merge)
+			if !stderrors.Is(firstErr, tt.firstErr) {
+				t.Fatalf("first get() error = %v, want %v", firstErr, tt.firstErr)
+			}
+			data, secondErr := cache.get(merge)
+			if calls != tt.wantCalls {
+				t.Errorf("merge ran %d times, want %d", calls, tt.wantCalls)
+			}
+			if tt.wantCalls == 1 {
+				if !stderrors.Is(secondErr, tt.firstErr) {
+					t.Errorf("second get() error = %v, want cached %v", secondErr, tt.firstErr)
+				}
+				return
+			}
+			if secondErr != nil || string(data) != "merged" {
+				t.Errorf("second get() = %q, %v; want merged result", data, secondErr)
+			}
+		})
+	}
+}
+
+func TestMergeCacheGetConcurrentCallersShareOneMerge(t *testing.T) {
+	const callers = 16
+	// contentionWindow is how long the first merge stays blocked so the other
+	// callers reach get while it is in flight. Without the lock they all enter
+	// the merge and release it early.
+	const contentionWindow = 200 * time.Millisecond
+	var cache mergeCache
+	var calls atomic.Int32
+	entered := make(chan struct{})
+	everyoneEntered := make(chan struct{})
+	release := make(chan struct{})
+
+	var done sync.WaitGroup
+	results := make([][]byte, callers)
+	errs := make([]error, callers)
+	for i := range callers {
+		done.Add(1)
+		go func() {
+			defer done.Done()
+			results[i], errs[i] = cache.get(func() ([]byte, error) {
+				switch calls.Add(1) {
+				case 1:
+					close(entered)
+				case callers:
+					close(everyoneEntered)
+				}
+				<-release
+				return []byte("merged"), nil
+			})
+		}()
+	}
+	<-entered
+	select {
+	case <-everyoneEntered:
+	case <-time.After(contentionWindow):
+	}
+	close(release)
+	done.Wait()
+
+	if got := calls.Load(); got != 1 {
+		t.Errorf("merge ran %d times for %d concurrent callers, want 1", got, callers)
+	}
+	for i := range callers {
+		if errs[i] != nil || string(results[i]) != "merged" {
+			t.Errorf("caller %d got %q, %v; want the shared merged result", i, results[i], errs[i])
+		}
 	}
 }
