@@ -5,11 +5,12 @@ smaller than the ones its values files are sized for, keyed on the GPU node
 count a user states with `aicr bundle --nodes` or, on an `argocd-helm`
 bundle, `sizing.nodeCount`. This page is how you write or refine one.
 
-The design is ADR-030 ([#3642](https://github.com/NVIDIA/aicr/issues/3642)).
+The design is [ADR-030](https://github.com/NVIDIA/aicr/blob/main/docs/design/030-node-count-sizing.md).
 The schema and loader live in the `pkg/recipe/sizing` package; the generation-time pass
 in `pkg/bundler/sizing.go`; the install-time rows and template in
-`pkg/bundler/deployer/argocdhelm/sizing.go`. The ADR holds the rules below;
-the tier values and their readings live only in the sizing files, so tuning
+`pkg/bundler/deployer/argocdhelm/sizing.go`. The ADR holds the derivation
+rules below; one rule here departs from it, in that a `--dynamic` path is
+left unsized instead of rejected. The tier values and their readings live only in the sizing files, so tuning
 a value is a data change.
 
 ## How sizing applies
@@ -74,6 +75,9 @@ resources:
             ref: https://github.com/NVIDIA/aicr/issues/3214   # optional link to the raw data
       - maxNodes: 2000                # a bound with no values changes nothing
 ```
+
+The block shows the fields. Its values are not a derived tier, and a real
+file declares every shared bound.
 
 The loader fails closed on: an `apiVersion` or `kind` other than
 `aicr.run/v1beta1` and `ComponentSizing`; a malformed `path`; a `basis` other
