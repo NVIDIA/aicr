@@ -149,6 +149,7 @@ func TestApplySizing(t *testing.T) {
 		{name: "bound-only tier changes nothing", values: resourcesValues("300Mi", "8Gi"), n: 2000, wantReq: "300Mi", wantLim: "8Gi"},
 		{name: "count above every tier", values: resourcesValues("300Mi", "8Gi"), n: 2001, wantReq: "300Mi", wantLim: "8Gi"},
 		{name: "resolved value below the tier stays", values: resourcesValues("128Mi", "512Mi"), n: 100, wantReq: "128Mi", wantLim: "512Mi"},
+		{name: "resolved value equal to the tier stays", values: resourcesValues("256Mi", "768Mi"), n: 100, wantReq: "256Mi", wantLim: "768Mi"},
 		{name: "bare byte count compares as bytes", values: resourcesValues(int(64<<20), "8Gi"), n: 100, wantReq: int(64 << 20), wantLim: "768Mi", wantSize: 1},
 		{name: "missing field skipped", values: resourcesValues(nil, "8Gi"), n: 100, wantLim: "768Mi", wantSize: 1},
 		{name: "missing path skipped", values: map[string]any{"other": 1}, n: 100},
@@ -197,6 +198,7 @@ func TestCheckRequestsWithinLimits(t *testing.T) {
 		wantErr bool
 	}{
 		{name: "within", values: resourcesValues("256Mi", "768Mi"), n: 100},
+		{name: "request equals limit", values: resourcesValues("768Mi", "768Mi"), n: 100},
 		{name: "request above limit", values: resourcesValues("1Gi", "768Mi"), n: 100, wantErr: true},
 		{name: "not sized at this count", values: resourcesValues("1Gi", "768Mi"), n: 0},
 		{name: "unparseable", values: resourcesValues("x", "768Mi"), n: 100, wantErr: true},
@@ -287,29 +289,43 @@ func TestExtractComponentValuesSizingSkipsSetPaths(t *testing.T) {
     requests: {memory: 300Mi}
     limits: {memory: unbounded}
 `)
-	cfg := config.NewConfig(
-		config.WithEstimatedNodeCount(200),
-		config.WithValueOverrides(map[string]map[string]string{
-			sizingFixtureComponent: {"operator.resources.limits.memory": "2Gi"},
-		}),
-	)
-	b, err := New(WithConfig(cfg))
-	if err != nil {
-		t.Fatal(err)
+	const limitPath = "operator.resources.limits.memory"
+	tests := []struct {
+		name     string
+		override config.Option
+	}{
+		{
+			name: "--set",
+			override: config.WithValueOverrides(map[string]map[string]string{
+				sizingFixtureComponent: {limitPath: "2Gi"},
+			}),
+		},
+		{
+			name:     "--set-json at the path",
+			override: config.WithValueOverridesTypedPaths(typedPaths(map[string]any{limitPath: "2Gi"})),
+		},
 	}
-	rr := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{
-		{Name: sizingFixtureComponent, Type: "helm", ValuesFile: sizingFixtureValues},
-	}}
-	rr.BindDataProvider(provider)
-	values, err := b.extractComponentValues(context.Background(), rr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	v := values[sizingFixtureComponent]
-	gotReq, _ := component.GetValueByPath(v, "operator.resources.requests.memory")
-	gotLim, _ := component.GetValueByPath(v, "operator.resources.limits.memory")
-	if gotReq != "256Mi" || gotLim != "2Gi" {
-		t.Errorf("got %v/%v, want 256Mi/2Gi", gotReq, gotLim)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b, err := New(WithConfig(config.NewConfig(config.WithEstimatedNodeCount(200), tt.override)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			rr := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{
+				{Name: sizingFixtureComponent, Type: "helm", ValuesFile: sizingFixtureValues},
+			}}
+			rr.BindDataProvider(provider)
+			values, err := b.extractComponentValues(context.Background(), rr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v := values[sizingFixtureComponent]
+			gotReq, _ := component.GetValueByPath(v, "operator.resources.requests.memory")
+			gotLim, _ := component.GetValueByPath(v, limitPath)
+			if gotReq != "256Mi" || gotLim != "2Gi" {
+				t.Errorf("got %v/%v, want 256Mi/2Gi", gotReq, gotLim)
+			}
+		})
 	}
 }
 
@@ -397,6 +413,22 @@ func TestExtractComponentValuesInstallSizing(t *testing.T) {
 			},
 		},
 		{
+			name: "--set-json at the limit leaves it out of every row", wantLim: "4Gi",
+			typed: map[string]any{"operator.resources.limits.memory": "4Gi"},
+			wantRows: []argocdhelm.SizingRow{
+				{MaxNodes: 250, Values: resourcesValues("256Mi", nil)},
+				{MaxNodes: 450, Values: resourcesValues("256Mi", nil)},
+			},
+		},
+		{
+			name: "a limit equal to a --set request stays in its row", wantLim: "8Gi",
+			set: map[string]string{"operator.resources.requests.memory": "768Mi"},
+			wantRows: []argocdhelm.SizingRow{
+				{MaxNodes: 250, Values: resourcesValues(nil, "768Mi")},
+				{MaxNodes: 450, Values: resourcesValues(nil, "1Gi")},
+			},
+		},
+		{
 			name: "lock-set path left out of every row", wantLim: "8Gi",
 			lock: []string{"operator.resources.limits.memory"},
 			wantRows: []argocdhelm.SizingRow{
@@ -412,8 +444,8 @@ func TestExtractComponentValuesInstallSizing(t *testing.T) {
 				{MaxNodes: 450, Values: resourcesValues(nil, "1Gi")},
 			},
 		},
-		{name: "vendored charts size at generation time", vendor: true, nodes: 200, wantLim: "768Mi"},
-		{name: "local chart sizes at generation time", local: true, nodes: 200, wantLim: "768Mi"},
+		{name: "vendored charts size at generation time", vendor: true, nodes: 400, wantLim: "1Gi"},
+		{name: "local chart sizes at generation time", local: true, nodes: 400, wantLim: "1Gi"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

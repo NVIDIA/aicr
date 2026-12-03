@@ -237,6 +237,22 @@ whose run had a check end without a verdict. Fix that check and re-run
 validation, or treat verdict `1` the way the gate already treats a `failed`
 check.
 
+### Negative `BundleOptions.Nodes` in the Go SDK
+
+**Surface:** Go SDK (`pkg/client/v1`) ·
+**Deprecated in:** none (closes a fail-open path) ·
+**Removed in:** the release that follows v1.4.0 (entry moves to Removed when its tag lands)
+
+`Client.MakeBundle` clamped a negative `BundleOptions.Nodes` to 0 and built the
+bundle, while the CLI already rejected a negative `--nodes` and the REST
+`nodes` parameter is declared with a minimum of 0. The count now also selects controller memory tiers,
+so the SDK rejects it the same way, with `INVALID_REQUEST`. A `BundleOptions`
+that sets `Config` is unaffected: `Config` supersedes the flat fields. Under
+[`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
+this aligns a permissive path with the stricter ones, so it has no notice
+window.
+
+**What to do.** Pass 0 for "no count" instead of a negative value.
 
 ### `--data` directories the startup capture refuses
 
@@ -327,23 +343,6 @@ as well (`aicr.run/v1beta1`). Use the Kind table above to pick your track, and
 alias the constant rather than the string it happens to equal — the tracks hold
 distinct values now, so a collapsed alias shows up as a wrong value rather than
 a latent one.
-
-### Negative `BundleOptions.Nodes` in the Go SDK
-
-**Surface:** Go SDK (`pkg/client/v1`) ·
-**Deprecated in:** none (closes a fail-open path) ·
-**Removed in:** v1.4.0
-
-`Client.MakeBundle` clamped a negative `BundleOptions.Nodes` to 0 and built the
-bundle, while the CLI already rejected a negative `--nodes` and the REST
-`nodes` parameter is declared with a minimum of 0. The count now also selects controller memory tiers,
-so the SDK rejects it the same way, with `INVALID_REQUEST`. A `BundleOptions`
-that sets `Config` is unaffected: `Config` supersedes the flat fields. Under
-[`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
-this aligns a permissive path with the stricter ones, so it has no notice
-window.
-
-**What to do.** Pass 0 for "no count" instead of a negative value.
 
 ### Empty `apiVersion` on artifacts
 

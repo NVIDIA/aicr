@@ -3025,7 +3025,8 @@ bundles/
 │   └── nodewright-customizations.yaml  # Argo App, path-based (manifest-only)
 ├── static/
 │   ├── cert-manager.yaml               # Static values for upstream-helm Applications
-│   └── gpu-operator.yaml
+│   ├── gpu-operator.yaml
+│   └── gpu-operator-sizing.yaml        # Install-time sizing rows, one per node-count tier
 ├── 001-cert-manager/                   # NNN-folder content (KindUpstreamHelm)
 │   └── values.yaml
 ├── 002-gpu-operator/                   # KindUpstreamHelm (mixed primary)
