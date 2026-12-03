@@ -148,11 +148,15 @@ spec:
       overrides:
         enabled: false
 
+    # nktp: Mistral ships no resource metrics API, and its kubelet serving
+    # certificates do not cover the node IP.
     - name: nktp
       type: Helm
       overrides:
         metrics-server:
           enabled: true
+          args:
+            - --kubelet-insecure-tls
 
   validation:
     performance:
