@@ -230,10 +230,11 @@ type Client struct {
 	source          recipeSource
 	artifactOptions *ArtifactOptions
 
-	// catalogDir is the absolute path of a filesystem source's directory,
-	// fixed at construction so CheckOutputPath is unaffected by a later
-	// change of working directory. Empty for any other source.
-	catalogDir string
+	// catalogDir identifies a filesystem source's directory, read at
+	// construction so CheckOutputPath compares against the directory the
+	// provider opened, whatever the working directory is later. Nil for any
+	// other source.
+	catalogDir os.FileInfo
 
 	// version is threaded into the Builder via recipe.WithVersion so
 	// resolved recipes carry it in Metadata.Version. Set by WithVersion;
@@ -402,9 +403,9 @@ func newClientWithContextAndDependencies(
 	}
 
 	if c.source.kind == sourceKindFilesystem {
-		c.catalogDir = c.source.path
-		if abs, absErr := filepath.Abs(c.source.path); absErr == nil {
-			c.catalogDir = abs
+		// A directory that cannot be read is reported by the provider.
+		if info, statErr := os.Stat(c.source.path); statErr == nil {
+			c.catalogDir = info
 		}
 	}
 	dp, err := buildDataProvider(ctx, c.source, c.ociSource, deps)

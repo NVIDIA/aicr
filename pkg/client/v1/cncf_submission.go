@@ -239,7 +239,7 @@ func (c *Client) WriteCNCFSubmission(ctx context.Context, report *ctrf.Report, d
 	if dir == "" {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "CNCF submission directory is required")
 	}
-	if err := c.checkOutputDir(dir); err != nil {
+	if err := c.checkOutputDir(dir, true); err != nil {
 		return nil, err
 	}
 	if err := rejectWithheldChecks(report); err != nil {

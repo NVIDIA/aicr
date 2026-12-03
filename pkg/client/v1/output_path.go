@@ -68,25 +68,33 @@ func (c *Client) CheckOutputPath(path string) error {
 // checkOutputDir is CheckOutputPath for a directory this Client's writers
 // fill. They join file names onto the directory, which applies its ".."
 // segments by name before the filesystem sees them, so the check is given the
-// same cleaned path.
-func (c *Client) checkOutputDir(dir string) error {
-	return c.CheckOutputPath(filepath.Clean(dir))
+// same cleaned path. absolute is whether the writer first makes the directory
+// absolute, which also applies a leading ".." by name, against the working
+// directory as os.Getwd reports it.
+func (c *Client) checkOutputDir(dir string, absolute bool) error {
+	dir = filepath.Clean(dir)
+	if absolute {
+		if abs, err := filepath.Abs(dir); err == nil {
+			dir = abs
+		}
+	}
+	return c.CheckOutputPath(dir)
 }
 
 // maxOutputPathLinks bounds the symlinks with missing targets that
 // pathInsideDir follows, so a cycle of them ends.
 const maxOutputPathLinks = 40
 
-// pathInsideDir reports whether a write to path lands in dir or below it.
+// pathInsideDir reports whether a write to path lands in the directory dir
+// identifies, or below it.
 // path need not exist. It is resolved as the filesystem would resolve it:
 // symlinks are followed before a ".." segment is applied, and a symlink whose
 // target does not exist yet is followed to that target. Each ancestor is then
 // compared with dir by file identity rather than by name, so a symlinked or
-// differently cased spelling of dir is recognized. An empty dir, or one that
-// cannot be read, contains nothing.
-func pathInsideDir(dir, path string) bool {
-	root, err := os.Stat(dir)
-	if err != nil {
+// differently cased spelling of dir is recognized. A nil dir contains
+// nothing.
+func pathInsideDir(dir os.FileInfo, path string) bool {
+	if dir == nil {
 		return false
 	}
 	if !filepath.IsAbs(path) {
@@ -127,7 +135,7 @@ func pathInsideDir(dir, path string) bool {
 			continue
 		}
 		for {
-			if info, statErr := os.Stat(resolved); statErr == nil && os.SameFile(root, info) {
+			if info, statErr := os.Stat(resolved); statErr == nil && os.SameFile(dir, info) {
 				return true
 			}
 			parent := filepath.Dir(resolved)

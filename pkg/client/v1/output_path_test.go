@@ -115,7 +115,9 @@ func TestPathInsideDir(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := pathInsideDir(tt.dir, tt.path); got != tt.want {
+			// A directory that does not exist has no identity.
+			dir, _ := os.Stat(tt.dir)
+			if got := pathInsideDir(dir, tt.path); got != tt.want {
 				t.Errorf("pathInsideDir(%q, %q) = %v, want %v", tt.dir, tt.path, got, tt.want)
 			}
 		})
@@ -236,6 +238,142 @@ func TestCheckOutputPathKeepsCatalogAcrossChdir(t *testing.T) {
 	}
 	if len(*notices) != 1 {
 		t.Fatalf("notices = %+v, want one after the working directory changed", *notices)
+	}
+}
+
+// symlinkedWorkingDirectory enters real through a symlink at link, so the
+// working directory os.Getwd reports (link) and the one the filesystem
+// resolves ".." from (real) have different parents.
+func symlinkedWorkingDirectory(t *testing.T, real, link string) {
+	t.Helper()
+	if err := os.MkdirAll(real, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(link)
+	if wd, err := os.Getwd(); err != nil || wd != link {
+		t.Skipf("os.Getwd() = %q, %v; this platform does not report the symlinked path %q", wd, err, link)
+	}
+}
+
+// TestCheckOutputPathCatalogFromSymlinkedWorkingDirectory pins that the
+// catalog is the directory the provider opened. The provider resolves a
+// relative source such as ".." through the filesystem, which a path made
+// absolute by name does not match when the working directory was entered
+// through a symlink.
+func TestCheckOutputPathCatalogFromSymlinkedWorkingDirectory(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := filepath.Join(root, "catalog")
+	if err = os.MkdirAll(catalog, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(catalog, "registry.yaml"), []byte(providertest.EmptyRegistryYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// From team/work, ".." is the catalog to the filesystem and team by name.
+	symlinkedWorkingDirectory(t, filepath.Join(catalog, "work"), filepath.Join(root, "team", "work"))
+	client, err := NewClientContext(t.Context(), WithRecipeSource(FilesystemSource("..")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	notices, _ := captureOutputNotices(t)
+	if err = client.CheckOutputPath(filepath.Join("..", "generated.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if len(*notices) != 1 {
+		t.Fatalf("notices = %+v, want one: ../generated.yaml is written into the catalog", *notices)
+	}
+}
+
+// TestClientDirectoryWritersResolveLeadingDotDotAsTheyWrite pins that a
+// relative output directory starting with ".." is checked where its writer
+// puts it. From a working directory entered through a symlink, a writer that
+// makes the directory absolute applies ".." by name, and one that uses it as
+// given leaves ".." to the filesystem. MakeBundle counts as the first kind:
+// a split set is written at the absolute path, and an ordinary bundle fails
+// for such a path after staging at it.
+func TestClientDirectoryWritersResolveLeadingDotDotAsTheyWrite(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := filepath.Join(root, "catalog")
+	if err = os.MkdirAll(catalog, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(catalog, "registry.yaml"), []byte(providertest.EmptyRegistryYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewClientContext(t.Context(), WithRecipeSource(FilesystemSource(catalog)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	result, err := client.ResolveRecipe(t.Context(), RecipeRequest{Service: "eks"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// From root/link, "../catalog" is the catalog by name, and
+	// root/elsewhere/catalog, outside it, to the filesystem.
+	symlinkedWorkingDirectory(t, filepath.Join(root, "elsewhere", "deep"), filepath.Join(root, "link"))
+	output := func(name string) string { return filepath.Join("..", "catalog", name) }
+
+	tests := []struct {
+		name string
+		// absolute is whether the writer makes its directory absolute.
+		absolute bool
+		write    func(path string)
+	}{
+		{"MakeBundle", true, func(path string) {
+			_, _ = client.MakeBundle(t.Context(), result, BundleOptions{
+				Config:    bundleconfig.NewConfig(bundleconfig.WithDeployer(bundleconfig.DeployerHelm)),
+				OutputDir: path,
+			})
+		}},
+		{"MakeBundle split", true, func(path string) {
+			_, _ = client.MakeBundle(t.Context(), result, BundleOptions{
+				Config:    bundleconfig.NewConfig(bundleconfig.WithDeployer(bundleconfig.DeployerHelm), bundleconfig.WithSplit(true)),
+				OutputDir: path,
+			})
+		}},
+		{"WriteCNCFSubmission", true, func(path string) {
+			_, _ = client.WriteCNCFSubmission(t.Context(), &ctrf.Report{}, path, &Snapshot{}, result, CNCFSubmissionOptions{})
+		}},
+		{"RenderCNCFEvidenceWithResult", false, func(path string) {
+			_, _ = client.RenderCNCFEvidenceWithResult(t.Context(), &ctrf.Report{}, path, RenderCNCFEvidenceOptions{})
+		}},
+		{"EmitRecipeEvidenceWithResult", false, func(path string) {
+			_, _ = client.EmitRecipeEvidenceWithResult(t.Context(), result, &Snapshot{}, nil, EvidenceOptions{OutDir: path})
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			notices, _ := captureOutputNotices(t)
+			tt.write(output(tt.name))
+			want := 0
+			if tt.absolute {
+				want = 1
+			}
+			if len(*notices) != want {
+				t.Fatalf("notices = %+v, want %d", *notices, want)
+			}
+		})
+	}
+	// A writer that did not warn wrote outside the catalog.
+	for _, name := range []string{"RenderCNCFEvidenceWithResult", "EmitRecipeEvidenceWithResult"} {
+		if _, statErr := os.Lstat(filepath.Join(catalog, name)); statErr == nil {
+			t.Errorf("%s wrote into the catalog without a warning", name)
+		}
 	}
 }
 
