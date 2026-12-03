@@ -231,7 +231,7 @@ func buildRows(ref *recipe.ComponentRef, values map[string]any, skip func(string
 		if bound == selected {
 			if err := checkRequestsWithinLimits(merged, sz, bound); err != nil {
 				return nil, errors.WrapWithContext(errors.ErrCodeInvalidRequest,
-					fmt.Sprintf("memory request exceeds its limit at sizing.nodeCount %d after overrides", bound), err,
+					fmt.Sprintf("memory request exceeds its limit at %d GPU nodes (tier up to %d) after overrides", n, bound), err,
 					map[string]any{errCtxKeyComponent: ref.Name})
 			}
 		} else {

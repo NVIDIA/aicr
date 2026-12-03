@@ -387,7 +387,9 @@ type Config struct {
 	// for binary attestation verification during bundle creation.
 	certificateIdentityRegexp string
 
-	// estimatedNodeCount is the estimated number of GPU nodes (0 = unset). Used by nodewright-operator for estimatedNodeCount Helm value.
+	// estimatedNodeCount is the estimated number of GPU nodes (0 = unset). It
+	// is written to each registry nodeCountPaths value, selects the memory
+	// sizing tier, and is the argocd-helm sizing.nodeCount default.
 	estimatedNodeCount int
 
 	// dynamicValues declares value paths that should be provided at install time.

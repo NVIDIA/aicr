@@ -567,8 +567,9 @@ the memory of each controller that has a sizing table
 (`recipes/components/<name>/sizing.yaml`) to the measured tier covering N GPU
 nodes. Today that is the GPU Operator. Sizing only lowers a value:
 each request and limit becomes the smaller of the recipe's value and the
-tier's. With no count, or a count above the highest tier, the bundle is
-unchanged. It never touches a path set by the recipe's inline overrides, a
+tier's. With no count, or a count above the highest tier, the rendered values
+are unchanged; an `argocd-helm` bundle carries the sizing rows either way. It
+never touches a path set by the recipe's inline overrides, a
 profile-locked path, a `--dynamic` path, or a `--set`, `--set-json` or
 `--set-file` override, and a bundle whose count and override leave a sized
 request above its limit fails.
