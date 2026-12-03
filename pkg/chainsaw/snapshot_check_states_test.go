@@ -117,15 +117,15 @@ func TestSnapshotHealthCheckClusterStates(t *testing.T) {
 	}
 
 	type state struct {
-		name           string
-		omitCRD        string
-		crdEstablished string
-		operator       workload
-		agent          workload
-		pods           []map[string]any
-		wantPass       bool
-		wantOutput     string
-		wantResource   string
+		name              string
+		omitCRD           string
+		notEstablishedCRD string
+		operator          workload
+		agent             workload
+		pods              []map[string]any
+		wantPass          bool
+		wantOutput        string
+		wantResource      string
 	}
 	healthy := func(name string) state {
 		return state{
@@ -138,20 +138,16 @@ func TestSnapshotHealthCheckClusterStates(t *testing.T) {
 	tests := []state{
 		func() state { s := healthy("converged install passes"); s.wantPass = true; return s }(),
 		{
-			// The agent targets GPU nodes only: with none, the DaemonSet
-			// controller reports zero everywhere and omits those fields.
-			name:     "no GPU nodes passes",
-			operator: operator(convergedOperator),
-			agent:    agent(map[string]any{"observedGeneration": int64(2)}),
-			pods:     healthyPods[:1],
-			wantPass: true,
+			// A node selector that matches no node, or a cluster with no GPU
+			// node: the DaemonSet controller reports zero everywhere and
+			// omits those fields.
+			name:         "agent scheduled on no node fails",
+			operator:     operator(convergedOperator),
+			agent:        agent(map[string]any{"observedGeneration": int64(2)}),
+			pods:         healthyPods[:1],
+			wantOutput:   "(status.desiredNumberScheduled || `0`) > `0`",
+			wantResource: agentRes,
 		},
-		func() state {
-			s := healthy("CRD not Established fails")
-			s.crdEstablished = "False"
-			s.wantOutput = crds[0]
-			return s
-		}(),
 		{
 			// The empty-namespace case: with no pods, the pod steps pass
 			// vacuously, so only the named Deployment assert can fail it.
@@ -253,17 +249,20 @@ func TestSnapshotHealthCheckClusterStates(t *testing.T) {
 			wantResource: agentRes,
 		},
 	}
-	// One case per CRD, and one per pod phase and per waiting reason the check
-	// names, for containers and for init containers, so deleting any one of
-	// them from the check fails a test.
+	// Two cases per CRD (missing, not Established), and one per pod phase and
+	// per waiting reason the check names, for containers and for init
+	// containers, so deleting any one of them from the check fails a test.
 	phases := []string{"Pending", "Failed", "Unknown"}
 	reasons := []string{"CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull", "CreateContainerConfigError"}
-	more := make([]state, 0, len(crds)+len(phases)+2*len(reasons))
+	more := make([]state, 0, 2*len(crds)+len(phases)+2*len(reasons))
 	for _, crd := range crds {
-		s := healthy("missing CRD " + crd + " fails")
-		s.omitCRD = crd
-		s.wantOutput = crd
-		more = append(more, s)
+		missing := healthy("missing CRD " + crd + " fails")
+		missing.omitCRD = crd
+		missing.wantOutput = crd
+		notEstablished := healthy("CRD " + crd + " not Established fails")
+		notEstablished.notEstablishedCRD = crd
+		notEstablished.wantOutput = crd
+		more = append(more, missing, notEstablished)
 	}
 	for _, phase := range phases {
 		name := "phase-" + strings.ToLower(phase)
@@ -294,8 +293,8 @@ func TestSnapshotHealthCheckClusterStates(t *testing.T) {
 					continue
 				}
 				established := "True"
-				if tt.crdEstablished != "" && crd == crds[0] {
-					established = tt.crdEstablished
+				if crd == tt.notEstablishedCRD {
+					established = "False"
 				}
 				fetcher.addGet("apiextensions.k8s.io/v1", "CustomResourceDefinition", "", crd, map[string]any{
 					"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition",
