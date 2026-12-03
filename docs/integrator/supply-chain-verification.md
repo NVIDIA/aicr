@@ -1959,20 +1959,24 @@ which and why.
 
 ### Monitoring the public-good Rekor v2
 
-**The upstream [`sigstore/rekor-monitor`](https://github.com/sigstore/rekor-monitor)
-reusable workflow cannot monitor this log today.** It resolves which Rekor to
-read from Sigstore's *default* signing config, which lists only Rekor v1;
-Sigstore's [Rekor evolution post](https://blog.sigstore.dev/rekor-evolution/)
-states that the public-good instance will continue using Rekor v1 as the default
-log for the foreseeable future. The workflow's inputs are `file_issue`,
-`artifact_retention_days`, `once`, `config`, and `url`; none of them selects a
-different signing config, and pointing `url` at a v2 shard falls through to its
-v1 client and fails.
+Sigstore's *default* signing config lists only Rekor v1, and Sigstore's
+[Rekor evolution post](https://blog.sigstore.dev/rekor-evolution/) states that
+the public-good instance will continue using Rekor v1 as the default log for the
+foreseeable future. Before
+[sigstore/rekor-monitor#1118](https://github.com/sigstore/rekor-monitor/pull/1118)
+(merged 2026-12-01), the upstream
+[`sigstore/rekor-monitor`](https://github.com/sigstore/rekor-monitor) read only
+that default config, so pointing its `url` at a v2 shard fell through to its v1
+client and failed. From that commit on, it reads the v2 signing config first.
+AICR has not run the upstream reusable workflow against v2, and that workflow
+has no allowlist of released tags, so every legitimate release under the
+watched identity would be reported as a match.
 
-AICR hit that same wall and wrote `tools/rekor-monitor` for it. The tool resolves
-the v2 shard from the same signing config AICR signs against, then delegates the
-security-critical verification to upstream's library packages. It takes the
-watched identity as flags, so it monitors your identity as readily as AICR's:
+AICR monitors this log with `tools/rekor-monitor`. The tool resolves the v2
+shard from the same signing config AICR signs against, delegates the
+security-critical verification to upstream's library packages, and suppresses
+matches for tags your releases actually signed. It takes the watched identity as
+flags, so it monitors your identity as readily as AICR's:
 
 ```shell
 # Pin the tool you audit by commit SHA. Cloning the default branch means the

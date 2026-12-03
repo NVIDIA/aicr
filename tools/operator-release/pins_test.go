@@ -17,16 +17,23 @@ package main
 import (
 	"bytes"
 	"context"
-	"errors"
+	stderrors "errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"go.yaml.in/yaml/v4"
+	"golang.org/x/mod/semver"
+
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/operator/aicrjob"
 )
 
 // pinRef is an image of a release in ghcr.io/nvidia with a digest of digit.
@@ -178,6 +185,23 @@ func TestPinsCheck(t *testing.T) {
 	}
 }
 
+// The window is computed within the supported floor's major: a pinned
+// release of another major is refused, even with a window that would pass
+// within its own major.
+func TestCheckWindowRefusesAnotherMajor(t *testing.T) {
+	t.Parallel()
+	floor, err := strconv.Atoi(strings.TrimPrefix(semver.Major(aicrjob.MinAICRVersion), "v"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, major := range []int{floor - 1, floor + 1} {
+		v := func(minor int) string { return fmt.Sprintf("v%d.%d.0", major, minor) }
+		if err := checkWindow(v(2), []string{v(0), v(1), v(2)}); err == nil || !strings.Contains(err.Error(), "does not span a major") {
+			t.Errorf("checkWindow(%s) = %v, want the major refused", v(2), err)
+		}
+	}
+}
+
 // The repository's own pins agree.
 func TestRepositoryPinsAgree(t *testing.T) {
 	t.Parallel()
@@ -202,6 +226,8 @@ type fakeNetwork struct {
 	moved string
 	// unattested is an image repository with no attestation.
 	unattested string
+	// unparsable is an image reference the registry client refuses.
+	unparsable string
 	// hang makes every call wait for its deadline.
 	hang bool
 }
@@ -233,13 +259,16 @@ func (f *fakeNetwork) verifier(t *testing.T) verifier {
 			case args[0] == "release":
 				return []byte("false\n"), nil
 			case f.unattested != "" && strings.Contains(args[2], f.unattested):
-				return nil, errors.New("no matching attestations")
+				return nil, stderrors.New("no matching attestations")
 			}
 			return nil, nil
 		},
 		digest: func(ctx context.Context, ref string) (string, error) {
 			if err := f.record(t, ctx, "digest "+ref); err != nil {
 				return "", err
+			}
+			if ref == f.unparsable {
+				return "", errors.New(errors.ErrCodeInvalidRequest, "parse "+ref)
 			}
 			digit := "b"
 			if strings.HasSuffix(ref, ":v1.3.0") {
@@ -286,22 +315,29 @@ func TestPinsVerify(t *testing.T) {
 	for name, tt := range map[string]struct {
 		f    *fakeNetwork
 		want string
+		code errors.ErrorCode
 	}{
-		"a draft release": {&fakeNetwork{draft: "v1.4.0"}, "AICR v1.4.0 is not a published release"},
+		"a draft release": {&fakeNetwork{draft: "v1.4.0"}, "AICR v1.4.0 is not a published release", errors.ErrCodeInvalidRequest},
 		"a tag at another digest": {&fakeNetwork{moved: "ghcr.io/nvidia/aicr-validators/performance:v1.3.0"},
-			"ghcr.io/nvidia/aicr-validators/performance:v1.3.0 is sha256:cccc"},
+			"ghcr.io/nvidia/aicr-validators/performance:v1.3.0 is sha256:cccc", errors.ErrCodeConflict},
 		"no attestation": {&fakeNetwork{unattested: "aicr-validators/conformance"},
-			"verify the provenance of ghcr.io/nvidia/aicr-validators/conformance:v1.3.0"},
+			"verify the provenance of ghcr.io/nvidia/aicr-validators/conformance:v1.3.0", errors.ErrCodeUnavailable},
+		"a reference the registry client refuses": {&fakeNetwork{unparsable: "ghcr.io/nvidia/aicr:v1.4.0"},
+			"resolve ghcr.io/nvidia/aicr:v1.4.0", errors.ErrCodeInvalidRequest},
 	} {
-		if err := testPins().verify(context.Background(), tt.f.verifier(t), &out); err == nil || !strings.Contains(err.Error(), tt.want) {
+		err := testPins().verify(context.Background(), tt.f.verifier(t), &out)
+		if err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: verify() = %v, want an error containing %q", name, err, tt.want)
 		}
+		errorstest.WantReportedCode(t, err, tt.code)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
-	if err := testPins().verify(ctx, (&fakeNetwork{hang: true}).verifier(t), &out); err == nil || !strings.Contains(err.Error(), "timed out") {
+	err := testPins().verify(ctx, (&fakeNetwork{hang: true}).verifier(t), &out)
+	if err == nil || !strings.Contains(err.Error(), "timed out") {
 		t.Errorf("verify() of a call that ran out of time = %v, want it reported as timed out", err)
 	}
+	errorstest.WantReportedCode(t, err, errors.ErrCodeTimeout)
 }
 
 // runGH returns gh's standard output, or its standard error with the

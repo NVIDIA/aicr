@@ -318,16 +318,7 @@ func (r *RolloutReconciler) reconcile(ctx context.Context, rt *v1alpha1.ClusterR
 	resolved := meta.FindStatusCondition(rt.Status.Conditions, v1alpha1.ConditionResolved)
 	resolvedNow := resolved != nil && resolved.ObservedGeneration == rt.Generation && resolved.Status == metav1.ConditionTrue
 	target := r.target(rt)
-	// A stalled resolution, such as a cluster that no longer matches its
-	// criteria, holds a rollout in progress at its next step boundary.
-	hold := ""
-	switch {
-	case resolved != nil && resolved.Status == metav1.ConditionFalse && resolved.Reason != ReasonResolving:
-		v.stalled, v.stalledReason, v.stalledMsg = true, resolved.Reason, resolved.Message
-		hold = resolved.Reason
-	case !resolvedNow:
-		v.reconciling, v.reconcilingReason = true, ReasonResolving
-	}
+	hold := r.holdReason(resolved, resolvedNow, v)
 
 	if current == nil {
 		// Another runtime's engine objects stop everything until they are
@@ -410,6 +401,28 @@ func (r *RolloutReconciler) reconcile(ctx context.Context, rt *v1alpha1.ClusterR
 		}
 	}
 	return v, nil
+}
+
+// holdReason names why no rollout to the target is created and a rollout in
+// progress, an Adopt one included, starts no further step, recording it in
+// v: a stalled resolution, such as a cluster that no longer matches its
+// criteria, or an aicr.version outside the supported range. The resolver
+// refuses that version too, but a target resolved under an earlier one
+// stays Resolved until the resolver runs again, and assessment and
+// validation run the configured image.
+func (r *RolloutReconciler) holdReason(resolved *metav1.Condition, resolvedNow bool, v *runtimeView) string {
+	switch unsupported := checkAICRVersion(r.Config); {
+	case resolved != nil && resolved.Status == metav1.ConditionFalse && resolved.Reason != ReasonResolving:
+		v.stalled, v.stalledReason, v.stalledMsg = true, resolved.Reason, resolved.Message
+	case unsupported != nil:
+		v.stalled, v.stalledReason, v.stalledMsg = true, reasonOf(unsupported), errorMessage(unsupported)
+	case !resolvedNow:
+		v.reconciling, v.reconcilingReason = true, ReasonResolving
+		return ""
+	default:
+		return ""
+	}
+	return v.stalledReason
 }
 
 // pendingApproval reports the approval wait of the rollout in progress,
@@ -940,8 +953,9 @@ func nextSuffix(rollouts []v1alpha1.RuntimeRollout, transition string) int {
 // pause, then the steps in order with one engine mutation each. A non-empty
 // supersede ends it at the next step boundary, recording the token of the
 // retry that asked for it, if any. A non-empty hold names why no further step
-// starts, as a pause does; a removal rollout is never held, so a runtime
-// with broken inputs can still be deleted.
+// starts, as a pause does, and validation it keeps from running counts as a
+// step boundary; a removal rollout is never held, so a runtime with broken
+// inputs can still be deleted.
 func (r *RolloutReconciler) advance(ctx context.Context, rt *v1alpha1.ClusterRuntime, ro *v1alpha1.RuntimeRollout, v *runtimeView,
 	supersede, retry, hold string) error {
 
@@ -949,16 +963,24 @@ func (r *RolloutReconciler) advance(ctx context.Context, rt *v1alpha1.ClusterRun
 	if now.After(ro.Spec.Deadline.Time) {
 		return r.finish(ctx, ro, v1alpha1.PhaseExpired, "the rollout deadline passed")
 	}
+	held := hold != "" && !isRemoval(ro)
 	// A step in flight is never abandoned mid-write; validation is not
-	// superseded.
-	atBoundary := ro.Status.Current == nil && ro.Status.Phase != v1alpha1.PhaseValidating
+	// superseded unless a hold keeps it from running.
+	atBoundary := ro.Status.Current == nil && (ro.Status.Phase != v1alpha1.PhaseValidating || held)
 	if supersede != "" && atBoundary {
 		return r.superseded(ctx, ro, supersede, retry)
 	}
 	approval := r.approval(ro, now)
 	if approval == v1alpha1.ApprovalPending {
 		ro.Status.Approval, ro.Status.Phase = approval, v1alpha1.PhaseAwaitingApproval
-		v.stalled, v.stalledReason, v.stalledMsg = true, ReasonAwaitingApproval, "rollout "+ro.Name+" needs approval"
+		msg := "rollout " + ro.Name + " needs approval"
+		if held {
+			// The hold keeps its reason: an approval starts nothing until it
+			// ends, and the stalled alert leaves AwaitingApproval out.
+			v.stalledMsg += "; " + msg
+		} else {
+			v.stalled, v.stalledReason, v.stalledMsg = true, ReasonAwaitingApproval, msg
+		}
 		// The approval is set once and never required later, so the
 		// rollout has waited since it was created.
 		v.awaitingApprovalSince = ro.CreationTimestamp.Time
@@ -972,7 +994,7 @@ func (r *RolloutReconciler) advance(ctx context.Context, rt *v1alpha1.ClusterRun
 		v.readyReason = halt
 		return r.observeHalted(ctx, ro, halt, v)
 	}
-	if hold != "" && !isRemoval(ro) {
+	if held {
 		return r.observeHalted(ctx, ro, hold, v)
 	}
 	if cur := ro.Status.Current; cur != nil && releaseState(ro, cur.Release) == v1alpha1.ReleaseSuspended {
