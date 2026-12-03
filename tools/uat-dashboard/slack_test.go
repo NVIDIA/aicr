@@ -273,6 +273,18 @@ func TestSlackPayloadNeutralizesAHostileAccelerator(t *testing.T) {
 			wantSeen:    "H100'''",
 		},
 		{
+			name:        "a bidirectional override",
+			accelerator: "h100\u202efail",
+			wantGone:    []string{"\u202e"},
+			wantSeen:    "H100FAIL",
+		},
+		{
+			name:        "a zero-width joiner",
+			accelerator: "h100\u200bx",
+			wantGone:    []string{"\u200b"},
+			wantSeen:    "H100X",
+		},
+		{
 			name:        "a forged row",
 			accelerator: "h100\nforged-lane/training  EKS / H100  pass",
 			wantGone:    []string{"\nforged-lane", "\nFORGED-LANE"},

@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"aicr.run/pkg/errors"
@@ -213,8 +214,16 @@ func cellText(s string) string {
 		switch {
 		case r == '`':
 			return '\''
-		case r < ' ', r == 0x7f:
+		case unicode.Is(unicode.Cc, r):
 			return ' '
+		case unicode.Is(unicode.Cf, r):
+			// Format characters, which is where the bidirectional overrides
+			// live. One of those reorders the glyphs AFTER it on the line, so
+			// a label could make a lane's row read as another lane's status
+			// in any client that honors them. They are dropped rather than
+			// spaced: a width this cell never asked for is still a lie about
+			// the column.
+			return -1
 		default:
 			return r
 		}
