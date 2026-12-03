@@ -109,7 +109,7 @@ security_tools:
   # hashes the asset: trust-on-first-use, review the diff accordingly.
   clamav_sha256_linux_amd64: 'fff17fb1f8917d1ea1308c9736dabe376077458aba000a5dadcce7193a8c538c'
   # renovate: datasource=github-releases depName=sigstore/cosign depType=security_tools
-  cosign: 'v3.1.4'
+  cosign: 'v3.1.6'
   # renovate: datasource=github-releases depName=anchore/syft depType=security_tools
   syft: 'v1.57.2'
   # Attaches the aiperf-bench third-party source archive as an OCI 1.1 referrer
@@ -203,14 +203,14 @@ testing_tools:
     darwin_amd64: '214d890745b45679400442552ad4554fb4df622b92d031931536eff85bdb46c2'
     darwin_arm64: 'af2834052ba32fe8006a44a31db16cad30baf1c46f6b59160b092974578d7798'
   # renovate: datasource=github-releases depName=helmfile/helmfile depType=testing_tools
-  helmfile: 'v1.8.5'
+  helmfile: 'v1.8.6'
   # helmfile_checksums are refreshed automatically by tools/update-helmfile-checksums
   # via Renovate postUpgradeTasks whenever the helmfile version above is bumped.
   helmfile_checksums:
-    linux_amd64: 'e10344a4e6121689265c8fbe8ce96977b4722a9f953db862014a08b99938c333'
-    linux_arm64: '023b28a0630b60b392407f107b336502d11fec7e901dc631cfff7d2cc86a80c2'
-    darwin_amd64: '4a3919de8d4401a0e3ab751a4f15806c0b72561c1045eebe0c9ad91d90f90021'
-    darwin_arm64: 'aa8c5e0c0ebb331e5a3eacbe3ee4bacd45f8a0c6ef361a79dea23b7bf4c4a76f'
+    linux_amd64: '2018c1c2a9a5f113f298565ad65199bde2a9c8f9b417a5237d998e55a8fd157b'
+    linux_arm64: '99badd01aeff4e0478e925f2d10c3307a4e9ce0630033c4a77629bdcaf27760d'
+    darwin_amd64: '78bc66043b6706675b23facc0cfb36d9a2930d63ac0368e9664c49a199c5bdb0'
+    darwin_arm64: '1f36688ab92407f2eaf0fdd2f2daeefadc202d62790e56f629c833c794c751e8'
   # renovate: datasource=github-releases depName=kubernetes-sigs/kwok depType=testing_tools
   kwok: 'v0.8.0'
   # renovate: datasource=github-releases depName=kyverno/chainsaw depType=testing_tools
@@ -405,27 +405,29 @@ testing:
     health_check_timeout: '5m'
 
 operator:
-  # Supported AICR range; the chart and the operator enforce it.
-  aicr_version_range: '>=1.0.0, <2.0.0'
+  # Supported AICR range; the chart and the operator enforce it. The floor
+  # moves only by decision, never with aicr_e2e.
+  aicr_version_range: '>=1.3.0, <2.0.0'
   # AICR release the operator is built and qualified against outside a
   # release; a release tag's chart defaults to that tag's own AICR. Digests resolved
-  # from ghcr.io on 2026-11-22; v1.3.0 is commit d3493485869ca0a3f49f1058b3985d6ed536b6b2.
+  # from ghcr.io on 2026-12-01; v1.4.0 is commit 6760b116fb73b2f09c283179dbbcefd032d26949.
   # `make operator-aicr-pins` checks these pins and aicr_e2e when adopting a release.
-  aicr_version: 'v1.3.0'
-  aicr_image: 'ghcr.io/nvidia/aicr:v1.3.0@sha256:4c7ac0f9461c14b7d9a4e86d7742b968a25149ed83bcbc52cd87e11d22871304'
+  aicr_version: 'v1.4.0'
+  aicr_image: 'ghcr.io/nvidia/aicr:v1.4.0@sha256:7589bf9c78a02960baef8fe8d9560bd93d57ed8d58b1e751c7b34cda1848c0df'
   aicr_validator_images:
-    deployment: 'ghcr.io/nvidia/aicr-validators/deployment:v1.3.0@sha256:46f13d013f73280f216c531d6cb758ec15442aa832310635a0d62f81c7c50b51'
-    conformance: 'ghcr.io/nvidia/aicr-validators/conformance:v1.3.0@sha256:1f40feb5e8be3f86dd9cf21cdda7701cf552bb915b8687c952de7604c9446e5a'
-    performance: 'ghcr.io/nvidia/aicr-validators/performance:v1.3.0@sha256:3e6377cffd2f640c7e201cadd1f18d6a87bcdcb38b1672c4626a89e0dacef98e'
-  # AICR releases `make operator-e2e` runs against in CI: the lowest and the
-  # newest supported.
+    deployment: 'ghcr.io/nvidia/aicr-validators/deployment:v1.4.0@sha256:a9038812834a13256ac1d331cf765fbb9d51fc87f5f783e6d849e050fb1e7266'
+    conformance: 'ghcr.io/nvidia/aicr-validators/conformance:v1.4.0@sha256:c32cc5e12a29dd48b3868a687b522db26f5e50ca50c783f14e4118adfa83d727'
+    performance: 'ghcr.io/nvidia/aicr-validators/performance:v1.4.0@sha256:aba6995832184327ad8b102d41186001d25c39e647b43e730f548953e447d58c'
+  # AICR releases `make operator-e2e` runs against in CI: one release of each
+  # of the newest three minors, ending at aicr_version's, none below
+  # aicr_version_range. `make test` refuses any other set.
   aicr_e2e:
-    - version: 'v1.0.0'
-      image: 'ghcr.io/nvidia/aicr:v1.0.0@sha256:e91ba6f4916a5bfcd19d05933b5b4d07a4dd05a738a1ffebfab243a32cbff433'
-      validator_images: 'ghcr.io/nvidia/aicr-validators/deployment:v1.0.0@sha256:3c0a8553a346e6ba5a273a10f0b91574945b8b23cffc9d83db3107701e467790,ghcr.io/nvidia/aicr-validators/conformance:v1.0.0@sha256:e091d51f600255c2166e5c1b42afd556880d498f2a9bb913a32da38fa28e038b,ghcr.io/nvidia/aicr-validators/performance:v1.0.0@sha256:96af7b9e4362917e081d7152efd063d10ba6a213825aae44a4b6fd826da4c4fe'
     - version: 'v1.3.0'
       image: 'ghcr.io/nvidia/aicr:v1.3.0@sha256:4c7ac0f9461c14b7d9a4e86d7742b968a25149ed83bcbc52cd87e11d22871304'
       validator_images: 'ghcr.io/nvidia/aicr-validators/deployment:v1.3.0@sha256:46f13d013f73280f216c531d6cb758ec15442aa832310635a0d62f81c7c50b51,ghcr.io/nvidia/aicr-validators/conformance:v1.3.0@sha256:1f40feb5e8be3f86dd9cf21cdda7701cf552bb915b8687c952de7604c9446e5a,ghcr.io/nvidia/aicr-validators/performance:v1.3.0@sha256:3e6377cffd2f640c7e201cadd1f18d6a87bcdcb38b1672c4626a89e0dacef98e'
+    - version: 'v1.4.0'
+      image: 'ghcr.io/nvidia/aicr:v1.4.0@sha256:7589bf9c78a02960baef8fe8d9560bd93d57ed8d58b1e751c7b34cda1848c0df'
+      validator_images: 'ghcr.io/nvidia/aicr-validators/deployment:v1.4.0@sha256:a9038812834a13256ac1d331cf765fbb9d51fc87f5f783e6d849e050fb1e7266,ghcr.io/nvidia/aicr-validators/conformance:v1.4.0@sha256:c32cc5e12a29dd48b3868a687b522db26f5e50ca50c783f14e4118adfa83d727,ghcr.io/nvidia/aicr-validators/performance:v1.4.0@sha256:aba6995832184327ad8b102d41186001d25c39e647b43e730f548953e447d58c'
   # Kubernetes floor (support policy): newest 1.34 patch in kind v0.33.0.
   kind_node_image_floor: 'kindest/node:v1.34.11@sha256:44e222ee2132dab25ff87301682f89eb82c7880ea3a1bf543bfe9708fd08d67d'
   # Generates deep copies and CRDs (`make generate`). Run with `go run

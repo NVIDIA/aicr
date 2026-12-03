@@ -1911,7 +1911,7 @@ func CheckNVSentinelDriverLabelDetectable(ctx context.Context, componentName str
 	// and listing them would misstate the blast radius.
 	var affected []string
 	if !nvsentinelDriverLabelConsumerDisabled(sentinelValues, "metadataCollector") {
-		affected = append(affected, "metadata-collector")
+		affected = append(affected, "nvidia-metadata-collector")
 	}
 	if !nvsentinelDriverLabelConsumerDisabled(sentinelValues, "syslogHealthMonitor") {
 		affected = append(affected, "syslog-health-monitor-regular", "syslog-health-monitor-kata")
@@ -1951,9 +1951,9 @@ func CheckNVSentinelDriverLabelDetectable(ctx context.Context, componentName str
 // defaultRuntimeClassName is the shared chart default: the gpu-operator
 // chart ships operator.runtimeClass: nvidia (v26.7.0, verified against
 // the pinned chart values), and nvsentinel's metadata-collector subchart
-// ships runtimeClassName: "nvidia" (v1.28.0, charts/metadata-collector/
-// values.yaml:40). Either side left unset therefore resolves to this
-// name.
+// ships runtimeClassName: "nvidia" on its nvidia-metadata-collector
+// DaemonSet (v1.34.0, charts/metadata-collector/values.yaml:49). Either side
+// left unset therefore resolves to this name.
 const defaultRuntimeClassName = "nvidia"
 
 // nvsentinelMetadataCollectorRuntimeClassPath is the nvsentinel values
@@ -2218,7 +2218,7 @@ func CheckNVSentinelRuntimeClassCoherence(ctx context.Context, componentName str
 	msg := fmt.Sprintf(
 		"%s: metadata-collector sets runtimeClassName=%q but the GPU Operator creates "+
 			"its primary RuntimeClass as %q (%s operator.runtimeClass), so no RuntimeClass "+
-			"with that name will exist and the API server rejects every metadata-collector "+
+			"with that name will exist and the API server rejects every nvidia-metadata-collector "+
 			"pod at admission (`pod rejected: RuntimeClass %q not found`). The DaemonSet "+
 			"then shows desired pods but zero created — no pod object ever exists, so there "+
 			"is nothing to kubectl describe; the only signal is a FailedCreate event on the "+

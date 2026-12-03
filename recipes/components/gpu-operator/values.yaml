@@ -46,13 +46,42 @@ operator:
       cpu: 200m
       memory: 300Mi
 
+# Temporary operand pin (#4135). The v26.7.3 chart defaults to dcgm 4.7.0 with
+# dcgm-exporter 4.9.0. 4.9.0 builds a separate NVLink collector and treats a
+# refused field watch as fatal, so wherever DCGM refuses that watch the exporter
+# exits about a second after start, ClusterPolicy stays notReady on
+# state-dcgm-exporter, and every metric that exporter serves disappears from the
+# node. Observed on EKS p5.48xlarge; not reproduced on AKS H100 or EKS GB300.
+#
+# Pinned globally rather than on the affected recipes, because the trigger is
+# whether DCGM refuses the watch on a given node, not which cloud or GPU the
+# recipe targets. Scoping by service and accelerator would protect only the
+# topologies we happened to test and leave every other cluster exposed.
+#
+# The cost is accepted and real: exporter 4.8.4 classifies fields 1011/1012 as
+# GPU fields and watches them per GPU only, so per-link NVLink TX/RX series are
+# not emitted. Measured on live clusters, this takes AKS H100 from 288 per-link
+# samples to 0 and EKS GB300 from 144 to 0. GPU-level NVLink TX/RX is retained.
+#
+# Both operands move together: no 4.7.0-4.8.4 image is published, and running
+# the exporter's embedded DCGM against a different hostengine version is
+# untested. Do not swap this for dcgm-exporter 4.10.0 as an image override --
+# v26.7.3 probes /health on 9400 while 4.10.0 serves /healthz and /readyz on a
+# separate listener, and 4.10.0's collector factory still aborts on a build
+# error, so it may not avoid the crash either.
+#
+# Remove once a gpu-operator release ships an exporter that degrades instead of
+# exiting on a refused watch. Upstream: NVIDIA/dcgm-exporter#777, fix proposed
+# in #778 (open); NVIDIA/gpu-operator#3304.
 dcgm:
   enabled: true
+  version: 4.6.1-1-ubuntu24.04
 
 toolkit:
   enabled: true
 
 dcgmExporter:
+  version: 4.6.1-4.8.4-distroless
   serviceMonitor:
     enabled: true
     # 30s for faster HPA metric availability; doubles scrape load vs 60s
@@ -82,8 +111,6 @@ dcgmExporter:
       DCGM_FI_DEV_TOTAL_ENERGY_CONSUMPTION, counter, Total energy consumption since boot (in mJ).
 
       # PCIe,,
-      DCGM_FI_PROF_PCIE_TX_BYTES,  counter, Total number of bytes transmitted through PCIe TX (in KB) via NVML.
-      DCGM_FI_PROF_PCIE_RX_BYTES,  counter, Total number of bytes received through PCIe RX (in KB) via NVML.
       DCGM_FI_DEV_PCIE_REPLAY_COUNTER, counter, Total number of PCIe retries.
 
       # Utilization (the sample period varies depending on the product),,
@@ -121,8 +148,8 @@ dcgmExporter:
       DCGM_FI_PROF_SM_OCCUPANCY,       gauge, The ratio of number of warps resident on an SM (in %).
       DCGM_FI_PROF_PIPE_TENSOR_ACTIVE, gauge, Ratio of cycles the tensor (HMMA) pipe is active (in %).
       DCGM_FI_PROF_DRAM_ACTIVE,        gauge, Ratio of cycles the device memory interface is active sending or receiving data (in %).
-      DCGM_FI_PROF_PCIE_TX_BYTES,      counter, The number of bytes of active pcie tx data including both header and payload.
-      DCGM_FI_PROF_PCIE_RX_BYTES,      counter, The number of bytes of active pcie rx data including both header and payload.
+      DCGM_FI_PROF_PCIE_TX_BYTES,      gauge, The rate of active PCIe TX data including both header and payload in bytes per second.
+      DCGM_FI_PROF_PCIE_RX_BYTES,      gauge, The rate of active PCIe RX data including both header and payload in bytes per second.
 
       # BCP Additional metrics
       DCGM_FI_DEV_GPU_NVLINK_ERRORS,      gauge, Identifies a GPU NVLink error type returned by DCGM_FI_DEV_GPU_NVLINK_ERRORS.

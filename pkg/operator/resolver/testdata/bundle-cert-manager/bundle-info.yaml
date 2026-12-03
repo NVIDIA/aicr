@@ -2,9 +2,9 @@ apiVersion: aicr.run/v1
 build:
   deployer: helm
   recipe:
-    digest: sha256:9f3f0ba334e85d5ae3afa2b9b3c19c920428b5ffb7b82aeffd02d8823e30d345
+    digest: sha256:9d1e046c218e8a79db1e98b84c757fe08afaf9b3be9ae9ab7210bfcdcaafb197
     path: recipe.yaml
-    version: 1.0.0
+    version: 1.3.0
   settings:
     attested: false
     checksums: true
@@ -27,4 +27,4 @@ layout:
       namespace: cert-manager
       path: 001-cert-manager
 metadata:
-  version: 1.0.0
+  version: 1.3.0

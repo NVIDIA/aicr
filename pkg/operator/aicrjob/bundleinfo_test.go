@@ -63,7 +63,7 @@ func parseBundleInfoFixture(t *testing.T, version string) {
 	}
 	// The bundle drops dra-node-labeler and adds the readiness and post
 	// releases.
-	if want := laneComponents(version) + 1; len(b.Layout.Releases) != want {
+	if want := laneComponents + 1; len(b.Layout.Releases) != want {
 		t.Errorf("releases = %d, want %d", len(b.Layout.Releases), want)
 	}
 
@@ -111,8 +111,22 @@ func releases(m map[string]any) []any { return section(m, "layout")["releases"].
 
 func release(m map[string]any, i int) map[string]any { return releases(m)[i].(map[string]any) }
 
+// named is the index of the release called name.
+func named(t *testing.T, m map[string]any, name string) int {
+	t.Helper()
+	for i := range releases(m) {
+		if release(m, i)["name"] == name {
+			return i
+		}
+	}
+	t.Fatalf("no release %s", name)
+	return -1
+}
+
 func TestParseBundleInfoRejects(t *testing.T) {
 	t.Parallel()
+	readiness := func(m map[string]any) map[string]any { return release(m, named(t, m, "gpu-operator-readiness")) }
+	post := func(m map[string]any) map[string]any { return release(m, named(t, m, "kubeflow-trainer-post")) }
 	tests := []struct {
 		name string
 		edit func(map[string]any)
@@ -132,20 +146,22 @@ func TestParseBundleInfoRejects(t *testing.T) {
 		{name: "absolute release path", edit: func(m map[string]any) { release(m, 0)["path"] = "/etc" }},
 		{name: "unnamed release", edit: func(m map[string]any) { release(m, 0)["name"] = "" }},
 		{name: "repeated path", edit: func(m map[string]any) { release(m, 1)["path"] = release(m, 0)["path"] }},
-		{name: "unknown phase", edit: func(m map[string]any) { release(m, 9)["name"] = "gpu-operator-gate" }},
+		{name: "unknown phase", edit: func(m map[string]any) { readiness(m)["name"] = "gpu-operator-gate" }},
 		{name: "readiness before primary", edit: func(m map[string]any) {
-			rs := releases(m)
-			rs[8], rs[9] = rs[9], rs[8]
+			rs, i := releases(m), named(t, m, "gpu-operator")
+			rs[i], rs[i+1] = rs[i+1], rs[i]
 		}},
-		{name: "pre after primary", edit: func(m map[string]any) { release(m, 9)["name"] = "gpu-operator-pre" }},
+		{name: "pre after primary", edit: func(m map[string]any) { readiness(m)["name"] = "gpu-operator-pre" }},
 		{name: "second primary", edit: func(m map[string]any) {
 			release(m, 1)["component"], release(m, 1)["name"] = "aws-ebs-csi-driver", "aws-ebs-csi-driver"
 		}},
 		{name: "orphan injected release", edit: func(m map[string]any) {
-			release(m, 13)["component"], release(m, 13)["name"] = "nvsentinel-x", "nvsentinel-x-post"
+			r := post(m)
+			r["component"], r["name"] = "nvsentinel-x", "nvsentinel-x-post"
 		}},
 		{name: "suffix collision", edit: func(m map[string]any) {
-			release(m, 13)["component"], release(m, 13)["name"] = "kubeflow-trainer-post", "kubeflow-trainer-post"
+			r := post(m)
+			r["component"], r["name"] = "kubeflow-trainer-post", "kubeflow-trainer-post"
 		}},
 		{name: "two documents", raw: "---\nkind: BundleInfo\n---\nkind: BundleInfo\n"},
 		{name: "duplicate key", raw: "kind: BundleInfo\nkind: BundleInfo\n"},
@@ -158,7 +174,7 @@ func TestParseBundleInfoRejects(t *testing.T) {
 			if tt.edit != nil {
 				data = editBundleInfo(t, tt.edit)
 			}
-			if _, err := ParseBundleInfo(data, "v1.0.0"); operrors.CodeOf(err) != operrors.ErrCodeInvalidRequest {
+			if _, err := ParseBundleInfo(data, MinAICRVersion); operrors.CodeOf(err) != operrors.ErrCodeInvalidRequest {
 				t.Fatalf("ParseBundleInfo() = %v, want INVALID_REQUEST", err)
 			}
 		})
@@ -172,7 +188,7 @@ func TestParseBundleInfoIgnoresAddedFields(t *testing.T) {
 		m["provenance"] = map[string]any{"future": true}
 		release(m, 0)["discriminator"] = "primary"
 	})
-	if _, err := ParseBundleInfo(data, "v1.0.0"); err != nil {
+	if _, err := ParseBundleInfo(data, MinAICRVersion); err != nil {
 		t.Fatalf("ParseBundleInfo() = %v", err)
 	}
 }
@@ -184,11 +200,11 @@ func TestParseBundleRecipeChecksOrder(t *testing.T) {
 		rs := releases(m)
 		rs[0], rs[1] = rs[1], rs[0]
 	})
-	b, err := ParseBundleInfo(data, "v1.0.0")
+	b, err := ParseBundleInfo(data, MinAICRVersion)
 	if err != nil {
 		t.Fatalf("ParseBundleInfo() = %v", err)
 	}
-	if _, err = b.ParseBundleRecipe(fixture(t, bundleFixture+"recipe.yaml"), "v1.0.0"); operrors.CodeOf(err) != operrors.ErrCodeInvalidRequest {
+	if _, err = b.ParseBundleRecipe(fixture(t, bundleFixture+"recipe.yaml"), MinAICRVersion); operrors.CodeOf(err) != operrors.ErrCodeInvalidRequest {
 		t.Fatalf("ParseBundleRecipe() = %v, want INVALID_REQUEST", err)
 	}
 }

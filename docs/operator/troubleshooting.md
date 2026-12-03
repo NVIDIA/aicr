@@ -213,7 +213,7 @@ expiry this turns into `RegistryCredentialsStale`.
 
 | Reason | Cause | Fix |
 | --- | --- | --- |
-| `AICRVersionMismatch` | `aicr.version` is outside `>=1.0.0, <2.0.0`, or the AICR image reports a different version than `aicr.version` | Set `aicr.version` and `aicr.image` to the same release in one `helm upgrade`. To run a prerelease, also set `aicr.allowPrerelease: true` |
+| `AICRVersionMismatch` | `aicr.version` is outside `>=1.3.0, <2.0.0`, or the AICR image reports a different version than `aicr.version` | Set `aicr.version` and `aicr.image` to the same release in one `helm upgrade`. To run a prerelease, also set `aicr.allowPrerelease: true` |
 | `AICRArtifactUnsupported` | AICR produced output the operator cannot parse: an unknown `apiVersion` or a missing required field | Use a supported AICR release ([support policy](support.md)); report it if it is one |
 
 Some `aicr.version` values set no condition. The chart fails to render with
@@ -249,7 +249,11 @@ the record the rollout was assessed with.
 `Stalled=True` with `AwaitingApproval` means a rollout needs an approver.
 Nothing has been written. Approve it with `kubectl aicr approve`
 ([operations](operations.md#approving-a-rollout)). A rollout nobody approves
-ends `Expired` at its deadline.
+ends `Expired` at its deadline. While resolution is stalled or `aicr.version`
+is unsupported, the runtime reports that reason instead and its message names
+the rollout that needs approval: an approval starts nothing until the cause is
+fixed. A removal rollout is never held: it reports `AwaitingApproval`, and
+approving it starts the deletion.
 
 If approval is refused, the message says why:
 
@@ -493,11 +497,11 @@ evidence never mix with the operator's runs.
 
 **`helm upgrade` fails with a server-side apply conflict** on
 `app.kubernetes.io/managed-by` (or another `app.kubernetes.io` label) of
-`aicr-discovery` or `aicr-validation`, with field manager `aicr`. AICR v1.0.x's
-launchers, and the AICR CLI run by hand, relabel the namespace they run in,
-and Helm 4 always applies its own `managed-by` label. Run the upgrade with
-`--force-conflicts`; it takes back only the fields the chart declares. From
-AICR v1.1.0 the operator's own runs leave namespace labels alone.
+`aicr-discovery` or `aicr-validation`, with field manager `aicr`. The AICR CLI
+run by hand, and AICR v1.0.x launchers from an earlier install, relabel the
+namespace they run in, and Helm 4 always applies its own `managed-by` label.
+Run the upgrade with `--force-conflicts`; it takes back only the fields the
+chart declares. The operator's own runs leave namespace labels alone.
 
 **`helm install` fails after an uninstall** with `Namespace "aicr-discovery"
 ... exists and cannot be imported into the current release: ... key
@@ -510,8 +514,8 @@ applies. Give the label back to Helm, then install:
 kubectl label namespace aicr-discovery aicr-validation app.kubernetes.io/managed-by=Helm --overwrite
 ```
 
-The operator's AICR v1.1.0 and later runs do not relabel, so this applies
-only after AICR v1.0.x ran.
+The operator's own runs do not relabel, so this applies only after the AICR
+CLI ran by hand in those namespaces, or an earlier install ran AICR v1.0.x.
 
 ## Unreadable or missing plans
 
@@ -580,7 +584,10 @@ Deleting the runtime runs its `operator.aicr.run/cleanup` finalizer.
   (`AwaitingApproval`). It does not start while the runtime is paused or the
   engine suspended. If it fails or expires, the runtime is `Stalled` with
   `RemovalFailed` and keeps the finalizer until a
-  [retry](operations.md#retrying).
+  [retry](operations.md#retrying). Before it starts, a rollout in progress is
+  superseded at its next step boundary. One in deployment validation finishes
+  validating first, unless `aicr.version` is unsupported: then it is
+  superseded without validating.
 
 Removing the finalizer by hand is safe for the stack: nothing has an owner
 reference, so nothing cascades, and Argo CD keeps reconciling. The Applications

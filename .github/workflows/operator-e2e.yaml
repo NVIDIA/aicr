@@ -69,7 +69,7 @@ jobs:
   matrix:
     name: Matrix
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     outputs:
       aicr: ${{ steps.aicr.outputs.releases }}
     steps:
@@ -78,19 +78,26 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Load versions
+        id: versions
+        uses: ./.github/actions/load-versions
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version: ${{ steps.versions.outputs.go }}
+          cache: false
+
+      # The offline pins check, before any kind job fans out: the pinned
+      # release is tested with its own images, and the releases are one of
+      # each of the newest three minors, none below the supported floor.
+      - name: Check the AICR pins
+        run: GOFLAGS="-mod=readonly" go run ./tools/operator-release pins -settings .settings.yaml
+
       - name: Read AICR releases
         id: aicr
         run: |
           set -euo pipefail
-          pinned="$(yq -r '.operator.aicr_image' .settings.yaml)"
-          if [[ "$(yq -r '[.operator.aicr_e2e[].image] | contains(["'"${pinned}"'"])' .settings.yaml)" != "true" ]]; then
-            echo "::error::operator.aicr_e2e must include operator.aicr_image (${pinned})"
-            exit 1
-          fi
-          if [[ "$(yq -r '[.operator.aicr_e2e[] | select((.validator_images // "") == "")] | length' .settings.yaml)" != "0" ]]; then
-            echo "::error::every operator.aicr_e2e release needs validator_images"
-            exit 1
-          fi
           echo "releases=$(yq -o=json -I=0 '.operator.aicr_e2e' .settings.yaml)" >> "$GITHUB_OUTPUT"
 
   # Each pinned AICR image must be its published release's, with provenance

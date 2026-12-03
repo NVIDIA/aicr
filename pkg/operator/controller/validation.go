@@ -261,9 +261,9 @@ func (r *RolloutReconciler) validationRun(ro *v1alpha1.RuntimeRollout, repo regi
 		deadline: ro.Spec.Deadline.Sub(r.Now()),
 		args: func(req *aicrjob.Request) ([]string, error) {
 			return aicrjob.ValidationArgs(req, &aicrjob.Validation{
-				AICRVersion: r.Config.AICRVersion, Evidence: repo.URI() + ":" + runTag(req.RunID),
-				PlainHTTP: r.Config.RegistryPlainHTTP, ValidatorServiceAccount: r.Config.ValidatorServiceAccount,
-				SigningKey: r.Config.ValidationSigningKey, TransparencyLog: r.Config.ValidationTransparencyLog,
+				Evidence: repo.URI() + ":" + runTag(req.RunID), PlainHTTP: r.Config.RegistryPlainHTTP,
+				ValidatorServiceAccount: r.Config.ValidatorServiceAccount,
+				SigningKey:              r.Config.ValidationSigningKey, TransparencyLog: r.Config.ValidationTransparencyLog,
 			}), nil
 		},
 		inputs: func(job *batchv1.Job) ([]client.Object, error) {
@@ -475,7 +475,8 @@ func (r *RolloutReconciler) signer(ctx context.Context, repo registry.Repository
 
 // verifyValidators checks the validators AICR names against the pins and
 // that each pinned tag still resolves to its pinned digest, so the digests
-// the binding records are the ones that ran: AICR v1.0.x records tags only.
+// the binding records are the ones that ran, even where AICR recorded only a
+// tag.
 func (r *RolloutReconciler) verifyValidators(ctx context.Context, named []evidence.ValidatorImage) ([]evidence.ValidatorImage, error) {
 	pins := r.Config.ValidatorPins()
 	named, err := evidence.ToPinnedIndexDigests(ctx, r.Registry, named, pins)

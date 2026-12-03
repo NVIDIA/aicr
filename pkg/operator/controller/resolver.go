@@ -394,14 +394,14 @@ type renderStage struct {
 }
 
 // renderRun is a render stage over a run-scoped copy of the recipe, pushing
-// to the run's tag. AICR v1.1.0 and later also report the pushed digest.
+// to the run's tag and reporting the pushed digest.
 func (r *ResolverReconciler) renderRun(rs *renderStage, input string, recipeJSON []byte, bundles registry.Repository) *stageRun {
 	return &stageRun{
 		stage: rs.stage, input: input,
 		args: func(req *aicrjob.Request) ([]string, error) {
 			args, err := resolver.RenderArgs(rs.spec, aicrjob.InputURI(req, aicrjob.InputTo),
 				bundles.URI()+":"+runTag(req.RunID), r.Config.RegistryPlainHTTP)
-			return append(args, aicrjob.ImageRefsArgs(r.Config.AICRVersion)...), err
+			return append(args, aicrjob.ImageRefsArgs()...), err
 		},
 		inputs: func(job *batchv1.Job) ([]client.Object, error) {
 			cm, copyErr := aicrjob.InputCopy(job, aicrjob.InputTo, recipeJSON)
