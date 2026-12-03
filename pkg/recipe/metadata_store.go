@@ -784,12 +784,11 @@ func (s *MetadataStore) mergeMixins(ctx context.Context, mergedSpec *RecipeMetad
 				// Introduced fresh, the entry would install it with registry
 				// defaults and none of the leaf's values (e.g. a bare
 				// dynamo-platform from dynamo-snapshot on a leaf without
-				// Dynamo), so resolution fails instead. Setting type makes
-				// the entry introduce the component. An untyped entry without
-				// overrides may still introduce one.
+				// Dynamo), so resolution fails instead. An untyped entry
+				// without overrides may still introduce one.
 				if c.Type == "" && len(c.Overrides) > 0 {
 					return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
-						fmt.Sprintf("mixin %q component %q sets overrides but no type, so it only tunes a component the recipe already has, and the recipe has no %q; apply the mixin to a recipe that includes it, or set type on the entry to introduce the component", mixinName, c.Name, c.Name))
+						fmt.Sprintf("mixin %q component %q sets overrides but no type, so it only tunes a component the recipe already has, and the recipe has no %q; apply the mixin to a recipe that includes it", mixinName, c.Name, c.Name))
 				}
 				if c.ValuesFile != "" {
 					return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
