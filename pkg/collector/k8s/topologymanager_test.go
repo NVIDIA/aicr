@@ -92,6 +92,9 @@ func TestCollectTopologyManager(t *testing.T) {
 		}
 	}
 
+	// Keys, sources and reasons are literals, as the catalog, the docs and
+	// constraints spell them, not the collector's constants, so a typo in
+	// those fails here.
 	tests := []struct {
 		name      string
 		discovery apiResourceDiscovery
@@ -111,9 +114,9 @@ func TestCollectTopologyManager(t *testing.T) {
 				nodeResourceTopology("other-node", "topologyManagerPolicy", "none", "topologyManagerScope", "container"),
 			},
 			want: map[string]string{
-				keyTopologyManagerPolicy: "single-numa-node",
-				keyTopologyManagerScope:  "pod",
-				keyTopologyManagerSource: topologyManagerSourceNRT,
+				"topology-manager-policy": "single-numa-node",
+				"topology-manager-scope":  "pod",
+				"topology-manager-source": "noderesourcetopology",
 			},
 		},
 		{
@@ -121,14 +124,14 @@ func TestCollectTopologyManager(t *testing.T) {
 			discovery: topologyDiscovery(servedNodeResourceTopologies()),
 			objects:   []runtime.Object{nodeResourceTopology(node, "topologyManagerPolicy", "best-effort")},
 			want: map[string]string{
-				keyTopologyManagerPolicy: "best-effort",
-				keyTopologyManagerSource: topologyManagerSourceNRT,
+				"topology-manager-policy": "best-effort",
+				"topology-manager-source": "noderesourcetopology",
 			},
 		},
 		{
 			name:      "API group not served",
 			discovery: topologyDiscovery(),
-			want:      unavailable(topologyManagerAPINotInstalled),
+			want:      unavailable("api-not-installed"),
 		},
 		{
 			name: "group version served without NodeResourceTopologies",
@@ -136,19 +139,19 @@ func TestCollectTopologyManager(t *testing.T) {
 				GroupVersion: "topology.node.k8s.io/v1alpha2",
 				APIResources: []metav1.APIResource{{Name: "somethingelse", Kind: "SomethingElse"}},
 			}),
-			want: unavailable(topologyManagerAPINotInstalled),
+			want: unavailable("api-not-installed"),
 		},
 		{
 			name:      "no NodeResourceTopology for this node",
 			discovery: topologyDiscovery(servedNodeResourceTopologies()),
 			objects:   []runtime.Object{nodeResourceTopology("other-node", "topologyManagerPolicy", "none")},
-			want:      unavailable(topologyManagerNotFound),
+			want:      unavailable("not-found"),
 		},
 		{
 			name:      "NodeResourceTopology without the attributes",
 			discovery: topologyDiscovery(servedNodeResourceTopologies()),
 			objects:   []runtime.Object{nodeResourceTopology(node, "nodeTopologyPodsFingerprint", "pfp0v001")},
-			want:      unavailable(topologyManagerAttributesMissing),
+			want:      unavailable("attributes-missing"),
 		},
 		{
 			name:      "malformed attributes",
@@ -159,34 +162,34 @@ func TestCollectTopologyManager(t *testing.T) {
 				"metadata":   map[string]any{"name": node},
 				"attributes": "topologyManagerPolicy=none",
 			}}},
-			want: unavailable(topologyManagerAttributesMissing),
+			want: unavailable("attributes-missing"),
 		},
 		{
 			name:      "reading the object is forbidden",
 			discovery: topologyDiscovery(servedNodeResourceTopologies()),
 			react:     failGet(apierrors.NewForbidden(nrtResource, node, stderrors.New("denied"))),
-			want:      unavailable(topologyManagerForbidden),
+			want:      unavailable("forbidden"),
 		},
 		{
 			name:      "reading the object fails",
 			discovery: topologyDiscovery(servedNodeResourceTopologies()),
 			react:     failGet(apierrors.NewInternalError(stderrors.New("etcd unavailable"))),
-			want:      unavailable(topologyManagerReadError),
+			want:      unavailable("error"),
 		},
 		{
 			name:      "discovery fails",
 			discovery: failingDiscovery{err: apierrors.NewServiceUnavailable("aggregator down")},
-			want:      unavailable(topologyManagerReadError),
+			want:      unavailable("error"),
 		},
 		{
 			name: "no discovery client",
-			want: unavailable(topologyManagerReadError),
+			want: unavailable("error"),
 		},
 		{
 			name:            "no dynamic client",
 			discovery:       topologyDiscovery(servedNodeResourceTopologies()),
 			noDynamicClient: true,
-			want:            unavailable(topologyManagerReadError),
+			want:            unavailable("error"),
 		},
 	}
 
@@ -205,6 +208,9 @@ func TestCollectTopologyManager(t *testing.T) {
 			got, err := collector.collectTopologyManager(context.Background(), tt.discovery)
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, readingStrings(got))
+			for key := range got {
+				assert.NoError(t, measurement.ValidatePath("K8s.node."+key), key)
+			}
 		})
 	}
 }
@@ -267,15 +273,24 @@ func TestCollectTopologyManagerCanceledDuringRead(t *testing.T) {
 	})
 }
 
+// TestCollectTopologyManagerWithoutNodeName checks the absence the docs
+// describe: with no node name, K8s.node is empty, the Topology Manager keys
+// included, even where a NodeResourceTopology would answer.
 func TestCollectTopologyManagerWithoutNodeName(t *testing.T) {
 	t.Setenv("NODE_NAME", "")
 	t.Setenv("KUBERNETES_NODE_NAME", "")
 	t.Setenv("HOSTNAME", "")
+	collector := createTestCollector()
+	discovery := collector.ClientSet.Discovery().(*fakediscovery.FakeDiscovery)
+	discovery.Resources = append(discovery.Resources, servedNodeResourceTopologies())
+	collector.DynamicClient = topologyDynamicClient(
+		nodeResourceTopology(testNodeName, "topologyManagerPolicy", "restricted"))
 
-	collector := &Collector{DynamicClient: topologyDynamicClient()}
-	got, err := collector.collectTopologyManager(context.Background(), topologyDiscovery(servedNodeResourceTopologies()))
+	m, err := collector.Collect(context.Background())
 	require.NoError(t, err)
-	assert.Empty(t, got)
+	node := m.GetSubtype("node")
+	require.NotNil(t, node)
+	assert.Empty(t, node.Data)
 }
 
 // TestCollectRecordsTopologyManagerOnNode checks that the readings land in the
@@ -294,16 +309,20 @@ func TestCollectRecordsTopologyManagerOnNode(t *testing.T) {
 	require.NotNil(t, node)
 	got := readingStrings(node.Data)
 	assert.Equal(t, "eks", got["provider"])
-	assert.Equal(t, "restricted", got[keyTopologyManagerPolicy])
-	assert.Equal(t, "container", got[keyTopologyManagerScope])
-	assert.Equal(t, topologyManagerSourceNRT, got[keyTopologyManagerSource])
-	assert.NotContains(t, got, keyTopologyManagerUnavailable)
+	assert.Equal(t, "restricted", got["topology-manager-policy"])
+	assert.Equal(t, "container", got["topology-manager-scope"])
+	assert.Equal(t, "noderesourcetopology", got["topology-manager-source"])
+	assert.NotContains(t, got, "topology-manager-unavailable")
+	for key := range node.Data {
+		assert.NoError(t, measurement.ValidatePath("K8s.node."+key), key)
+	}
 }
 
+// unavailable is what the collector records when no source answers.
 func unavailable(reason string) map[string]string {
 	return map[string]string{
-		keyTopologyManagerSource:      topologyManagerSourceUnavailable,
-		keyTopologyManagerUnavailable: reason,
+		"topology-manager-source":      "unavailable",
+		"topology-manager-unavailable": reason,
 	}
 }
 

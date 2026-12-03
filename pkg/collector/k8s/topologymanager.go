@@ -47,7 +47,8 @@ const (
 	topologyManagerReadError         = "error"
 
 	// The NFD topology-updater names each NodeResourceTopology after its node
-	// and sets these attributes from the running kubelet's configuration.
+	// and sets these attributes, by default from the running kubelet's
+	// configuration.
 	nrtAttributeTopologyManagerPolicy = "topologyManagerPolicy"
 	nrtAttributeTopologyManagerScope  = "topologyManagerScope"
 )
@@ -64,6 +65,7 @@ var nodeResourceTopologyGVR = schema.GroupVersionResource{
 // of the agent's node from the node's NodeResourceTopology, which the NFD
 // topology-updater publishes. When nothing answers, the source is recorded as
 // unavailable with the reason, and the policy and scope keys stay absent.
+// Without a node name it records nothing, and the node subtype stays empty.
 //
 // Only a canceled or expired context returns an error, so the caller can
 // stop the collection; every other failure is recorded as a reason.
@@ -77,7 +79,8 @@ func (k *Collector) collectTopologyManager(
 	}
 	nodeName := GetNodeName()
 	if nodeName == "" {
-		// collectNode reports the missing node name; there is no node to describe.
+		// collectNode reports the missing node name. There is no node to
+		// describe, so every key stays absent, as measurement-api.md says.
 		return map[string]measurement.Reading{}, nil
 	}
 

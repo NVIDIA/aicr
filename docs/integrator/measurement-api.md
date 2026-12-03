@@ -112,7 +112,10 @@ The fields are:
 - `topology-manager-scope`: the kubelet's `topologyManagerScope` (`container`
   or `pod`). Absent when unknown.
 - `topology-manager-source`: `noderesourcetopology` when the values came from
-  the node's NodeResourceTopology, otherwise `unavailable`.
+  the node's NodeResourceTopology, otherwise `unavailable`. All four keys are
+  absent, with the rest of `K8s.node`, when the agent does not know its node
+  name (none of `NODE_NAME`, `KUBERNETES_NODE_NAME` and `HOSTNAME` is set) or
+  the collector could not create its Kubernetes client.
 - `topology-manager-unavailable`: why, when the source is `unavailable`.
   `api-not-installed` means the cluster does not serve NodeResourceTopology
   v1alpha2, usually because the NFD topology-updater is not deployed.

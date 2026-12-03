@@ -147,6 +147,8 @@
 //     node subtype and records topology-manager-source unavailable, with the
 //     reason in topology-manager-unavailable; only a canceled or expired
 //     context stops the collection
+//   - No node name in the environment: Leaves the node subtype empty, the
+//     topology-manager keys included
 //
 // Partial data is returned when possible.
 //

@@ -59,7 +59,7 @@ Key fields for provider identification:
 | `K8s.node.os-image` | OS description string |
 | `K8s.node.topology-manager-policy` | Kubelet Topology Manager policy (`none`, `best-effort`, `restricted`, `single-numa-node`); absent when unknown |
 | `K8s.node.topology-manager-scope` | Kubelet Topology Manager scope (`container`, `pod`); absent when unknown |
-| `K8s.node.topology-manager-source` | `noderesourcetopology`, or `unavailable` with the reason in `K8s.node.topology-manager-unavailable` |
+| `K8s.node.topology-manager-source` | `noderesourcetopology`, or `unavailable` with the reason in `K8s.node.topology-manager-unavailable`; absent, with the rest of `K8s.node`, when the agent's node name is unknown or the collector had no Kubernetes client |
 
 **Provider detection logic:**
 
