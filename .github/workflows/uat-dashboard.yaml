@@ -555,6 +555,12 @@ jobs:
           SLACK_SERVICE: ${{ secrets.SLACK_SERVICE }}
         run: |
           set -euo pipefail
+
+          # `delivered` is set ONLY past a successful POST, and it is what the
+          # ledger records on. The step's own outcome cannot stand in for it:
+          # both skip paths below exit 0, so a run with no webhook secret, or
+          # with no digest to send, would otherwise be recorded as a delivery
+          # and suppress every later attempt for this batch.
           if [[ -z "${SLACK_SERVICE}" ]]; then
             echo "SLACK_SERVICE not set; skipping notification"
             exit 0
@@ -567,6 +573,7 @@ jobs:
             -H 'Content-type: application/json' \
             --data @out/slack-payload.json \
             "https://hooks.slack.com/services/${SLACK_SERVICE}"
+          echo "delivered=true" >> "${GITHUB_OUTPUT}"
           echo "Digest posted."
 
       - name: Record the delivered digest
@@ -578,7 +585,15 @@ jobs:
         # job, because the digest has already been delivered. The cost of
         # losing this write is one duplicate digest tomorrow, which is far
         # cheaper than a failed run or a suppressed one.
-        if: steps.slack.outcome == 'success' && steps.publish.outcome == 'success'
+        #
+        # Gated on the POST, not on the step outcome and not on the branch
+        # publish. `!cancelled()` is load-bearing: without a status function
+        # GitHub implies success(), so a failed issue mirror earlier in the
+        # job would skip this step even though the digest went out -- and the
+        # branch-publish requirement would likewise refuse to record a
+        # delivery that fell back to linking the pinned issue. Both would
+        # leave a delivered digest unrecorded and duplicated tomorrow.
+        if: "!cancelled() && steps.slack.outputs.delivered == 'true'"
         env:
           GH_TOKEN: ${{ github.token }}
           BATCH: ${{ steps.collect.outputs.batch }}
