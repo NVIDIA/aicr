@@ -10,20 +10,20 @@ Status follows the lane's most recent result, which must come from the
 most recent nightly batch that was due — a lane that missed it reads `no-run`
 with its last result still linked. The pass count covers the whole window.
 
-Generated 2026-12-03T02:38:52Z from `934e9718d` ([run](https://github.com/NVIDIA/aicr/actions/runs/47021264147)).
+Generated 2026-12-03T08:12:34Z from `934e9718d` ([run](https://github.com/NVIDIA/aicr/actions/runs/47064355296)).
 
-**12 lanes** — 4 passing, 4 failing, 0 not reporting, 4 opted out.
+**12 lanes** — 5 passing, 3 failing, 0 not reporting, 4 opted out.
 
 | Lane | Service / GPU | Status | Window | Last run | Detail | Notes |
 |---|---|---|---|---|---|---|
-| `gcp-h100/inference` | GKE / H100 | ✅ pass | 2/3 | [12-02 05:16Z](https://github.com/NVIDIA/aicr/actions/runs/46815908078) |  |  |
-| `gcp-h100/training` | GKE / H100 | ✅ pass | 3/3 | [12-02 04:04Z](https://github.com/NVIDIA/aicr/actions/runs/46807229161) |  |  |
-| `kind-h100/inference` | Kind / H100 | ✅ pass | 3/3 | [12-02 04:34Z](https://github.com/NVIDIA/aicr/actions/runs/46810819925) |  |  |
-| `kind-h100/training` | Kind / H100 | ✅ pass | 3/3 | [12-02 04:04Z](https://github.com/NVIDIA/aicr/actions/runs/46807232295) |  |  |
-| `aws-h100-ct-2/inference` | EKS / H100 | ❌ fail | 0/3 | [12-02 06:00Z](https://github.com/NVIDIA/aicr/actions/runs/46821225033) | install (apply) failed _(ambiguous)_ |  |
-| `aws-h100-ct-2/training` | EKS / H100 | ❌ fail | 0/3 | [12-02 04:04Z](https://github.com/NVIDIA/aicr/actions/runs/46807240808) | readiness gate: expected-resources: deployment phase did not pass 2x consecutively within 3600s (last streak 0, 10… _(product)_ |  |
-| `azure-h100/inference` | AKS / H100 | ❌ fail | 0/3 | [12-02 05:26Z](https://github.com/NVIDIA/aicr/actions/runs/46817098404) | bringup infra failed _(infra)_ |  |
-| `azure-h100/training` | AKS / H100 | ❌ fail | 0/3 | [12-02 04:04Z](https://github.com/NVIDIA/aicr/actions/runs/46807226350) | bringup infra failed _(infra)_ |  |
+| `aws-h100-ct-2/inference` | EKS / H100 | ✅ pass | 1/3 | [12-03 05:33Z](https://github.com/NVIDIA/aicr/actions/runs/47043445671) |  |  |
+| `aws-h100-ct-2/training` | EKS / H100 | ✅ pass | 1/3 | [12-03 04:03Z](https://github.com/NVIDIA/aicr/actions/runs/47032361341) |  |  |
+| `gcp-h100/training` | GKE / H100 | ✅ pass | 3/3 | [12-03 04:03Z](https://github.com/NVIDIA/aicr/actions/runs/47032356262) |  |  |
+| `kind-h100/inference` | Kind / H100 | ✅ pass | 3/3 | [12-03 04:38Z](https://github.com/NVIDIA/aicr/actions/runs/47036731781) |  |  |
+| `kind-h100/training` | Kind / H100 | ✅ pass | 3/3 | [12-03 04:03Z](https://github.com/NVIDIA/aicr/actions/runs/47032380538) |  |  |
+| `azure-h100/inference` | AKS / H100 | ❌ fail | 0/3 | [12-03 05:24Z](https://github.com/NVIDIA/aicr/actions/runs/47042337079) | bringup infra failed _(infra)_ |  |
+| `azure-h100/training` | AKS / H100 | ❌ fail | 0/3 | [12-03 04:03Z](https://github.com/NVIDIA/aicr/actions/runs/47032366506) | bringup infra failed _(infra)_ |  |
+| `gcp-h100/inference` | GKE / H100 | ❌ fail | 2/3 | [12-03 05:15Z](https://github.com/NVIDIA/aicr/actions/runs/47041206904) | validate (all phases) + emit signed evidence failed _(product)_ |  |
 | `aws-gb300-1` | EKS / GB300 | ➖ opted-out | — | — | not in the nightly batch (nightly-intents: []) |  |
 | `aws-gb300-2` | EKS / GB300 | ➖ opted-out | — | — | not in the nightly batch (nightly-intents: []) |  |
 | `aws-h100` | EKS / H100 | ➖ opted-out | — | — | not in the nightly batch (nightly-intents: []) |  |
