@@ -44,7 +44,7 @@ var auditedOwnsCRDs = map[string]string{
 	"k8s-aibom":      "1.7.0",
 	"nktp":           "0.2.0",
 	"nvcre":          "v0.12.0",
-	"nvsentinel":     "v1.32.0",
+	"nvsentinel":     "v1.34.0",
 	"psmdb-operator": "1.23.2",
 }
 

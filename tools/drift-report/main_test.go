@@ -39,7 +39,7 @@ const runFixtureReport = `{
                 "depName": "ghcr.io/nvidia/nvsentinel",
                 "depType": "registry-chart",
                 "datasource": "docker",
-                "currentValue": "v1.32.0",
+                "currentValue": "v1.34.0",
                 "updates": []
               }
             ]

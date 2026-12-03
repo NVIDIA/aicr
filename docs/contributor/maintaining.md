@@ -104,14 +104,18 @@ The monitor classifies every failure and the workflow branches on it, so infra
 flakiness never pages like a security event. A tamper (consistency break) or
 identity failure opens a security tracking issue that mentions the maintainers
 and posts a Slack page. An operational failure (Sigstore/Rekor/TUF/GitHub-API
-trouble) pages no one: a single red hourly job with no issue is a transient blip
-that self-heals, and only after three consecutive failed runs does a calm
-`area/ci` "degraded" issue open. That same degraded issue also covers a `degraded`
-classification, which is different: the identity catch-up is not converging (the
-log outpacing the bounded per-run scan). There the monitor completed every pass
-and will not self-heal, so its issue body gives a concrete remediation (more scan
-budget per run, or triage a held finding) rather than "wait for upstream". The job
-still goes red on any failure, and a later clean run closes both the security and
+trouble) pages no one: a single red hourly job with no issue is usually a
+transient blip that clears on a later run, and only after three consecutive
+failed runs does a calm `area/ci` "degraded" issue open. A persistent operational
+failure is usually an upstream outage, but it can also be an upstream API change
+the monitor needs a fix for: the 2026-11-06 move of the v2 shard under `/api/v2`
+failed every run until [#4172](https://github.com/NVIDIA/aicr/pull/4172). Read
+the run log's error before waiting one out. That same degraded issue also covers
+a `degraded` classification, which is different: the identity catch-up is not
+converging (the log outpacing the bounded per-run scan). There the monitor
+completed every pass and will not self-heal, so its issue body gives a concrete
+remediation (more scan budget per run, or triage a held finding). The job still
+goes red on any failure, and a later clean run closes both the security and
 degraded issues.
 
 This protects the trust root every AICR consumer depends on: the release
@@ -198,33 +202,30 @@ identity scan is a cheap job that always finishes.
 
 ### Why our own tool, not the upstream reusable workflow
 
-The upstream `sigstore/rekor-monitor` reusable workflow selects its Rekor API
-version and discovers shards from Sigstore's **default** signing config,
-`signing_config.v0.2.json`. That config lists only Rekor v1 and, per Sigstore's
-[rekor-evolution](https://blog.sigstore.dev/rekor-evolution/) plan, keeps v1 as
-the ecosystem default "for the foreseeable future". AICR opted into v2 **early**
-via a separate TUF target, `signing_config_rekor_v2.v0.2.json` (see `pkg/trust`),
-which the upstream tool never reads and exposes no flag to select. So pointing
-it at a v2 shard URL just falls through to v1 and fails.
+AICR opted into v2 **early** via a separate TUF target,
+`signing_config_rekor_v2.v0.2.json` (see `pkg/trust`). Sigstore's **default**
+signing config, `signing_config.v0.2.json`, lists only Rekor v1 and, per
+Sigstore's [rekor-evolution](https://blog.sigstore.dev/rekor-evolution/) plan,
+stays the ecosystem default "for the foreseeable future". Before
+[sigstore/rekor-monitor#1118](https://github.com/sigstore/rekor-monitor/pull/1118)
+(merged 2026-12-01), the upstream `sigstore/rekor-monitor` read only the default
+config, so a v2 shard URL fell through to v1 and failed. From #1118 on it reads
+the v2 target first. AICR has not run the upstream reusable workflow against v2.
 
-`tools/rekor-monitor` closes exactly that gap: it reads the v2 signing config
-AICR actually signs against (`trust.ResolveSigningConfig`) and then reuses the
-upstream rekor-monitor **library** packages for the security-critical work (tile
-consistency proofs and identity search), so we do not reimplement
-transparency-log verification. To inspect the current v2 shard the way the tool
-resolves it:
+Upstream still has no release allowlist, no identity scan that resumes across
+runs and reports `degraded` when it stops converging, and no classification that
+lets the workflow page only on a security signal. `tools/rekor-monitor` adds
+those, reads the v2 signing config AICR signs against
+(`trust.ResolveSigningConfig`), and reuses the upstream rekor-monitor
+**library** packages for the security-critical work (tile consistency proofs and
+identity search), so we do not reimplement transparency-log verification.
+Retiring it in favor of upstream needs upstream to cover those first. To inspect
+the current v2 shard the way the tool resolves it:
 
 ```bash
 go run ./cmd/aicr trust update --emit-signing-config signing-config.json
 jq -er '[.rekorTlogUrls[] | select(.majorApiVersion == 2)] | sort_by(.validFor.start) | last | .url' signing-config.json
 ```
-
-When Sigstore makes v2 the ecosystem default, `signing_config.v0.2.json` will
-list the v2 shards, the upstream reusable workflow can monitor v2 directly, and
-this tool can be retired. Until then upstream exposes no flag to point the
-monitor at a non-default signing config (it always reads
-`signing_config.v0.2.json`); a feature request for that would let early v2
-adopters drop this tool.
 
 ### Checkpoint and first run
 

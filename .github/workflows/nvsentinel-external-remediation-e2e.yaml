@@ -148,7 +148,7 @@ jobs:
           kubectl -n nvsentinel get daemonset,deployment,statefulset,perconaservermongodb,certificate,configmap
           kubectl -n nvsentinel get events --sort-by=.lastTimestamp
           kubectl -n nvsentinel describe pods --selector='!job-name'
-          for d in fault-quarantine node-drainer fault-remediation janitor labeler kubernetes-object-monitor health-events-analyzer; do
+          for d in fault-quarantine node-drainer fault-remediation janitor labeler nvidia-labeler kubernetes-object-monitor health-events-analyzer; do
             kubectl -n nvsentinel logs "deployment/$d" --tail=300
           done
           kubectl -n nvsentinel logs daemonset/platform-connectors -c platform-connector --tail=300
