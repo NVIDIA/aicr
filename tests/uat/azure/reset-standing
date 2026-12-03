@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Return a standing AKS UAT cluster to its freshly-provisioned state so each run
+# installs onto a clean cluster, the same as a newly provisioned one. Removes
+# every Helm release, CRD, admission webhook, namespace and node taint that a
+# fresh AKS cluster does not have. The keep-lists below are the complete
+# inventory of a fresh AKS 1.35 cluster built from ../cluster-config.yaml;
+# anything outside them is assumed to belong to a previous run.
+#
+# Never touches the cluster resource itself or its node pools. The cluster is
+# dedicated to UAT: anything else installed on it is removed.
+#
+# Every listing is captured in a plain assignment so a failed API call stops
+# the script under `set -e`, rather than reading as an empty list and skipping
+# the cleanup it was meant to drive.
+#
+# Usage: reset-standing   (uses the current kubectl context)
+
+set -euo pipefail
+
+KEEP_NAMESPACES='^(default|kube-system|kube-public|kube-node-lease|aks-command)$'
+KEEP_CRDS='\.snapshot\.storage\.k8s\.io$|\.azure\.com$'
+KEEP_WEBHOOKS='^(aks-node-validating-webhook|aks-node-mutating-webhook|aks-webhook-admission-controller|azure-wi-webhook-mutating-webhook-configuration)$'
+KEEP_TAINTS='^(nvidia\.com/gpu|CriticalAddonsOnly|node\.kubernetes\.io/.+|node\.cloudprovider\.kubernetes\.io/.+|kubernetes\.azure\.com/.+)$'
+
+HELM_TIMEOUT=10m
+DELETE_TIMEOUT=5m
+REQUEST_TIMEOUT=60s
+NAMES='{range .items[*]}{.metadata.name}{"\n"}{end}'
+
+log() { echo "reset-standing: $*"; }
+
+# Lines of $1 not matching the extended regex $2. Never fails on "no lines".
+without() { grep -Ev "$2" <<<"$1" || true; }
+
+# Strip finalizers from every remaining instance of a CRD. Used only after a
+# bounded delete wait expired: the controller that would clear them was
+# uninstalled with its release, so they can never be satisfied.
+strip_cr_finalizers() {
+  local crd="$1" scope items ns name
+  scope=$(kubectl get crd "${crd}" --request-timeout="${REQUEST_TIMEOUT}" -o jsonpath='{.spec.scope}' 2>/dev/null) || return 0
+  if [[ "${scope}" == "Namespaced" ]]; then
+    items=$(kubectl get "${crd}" -A --request-timeout="${REQUEST_TIMEOUT}" \
+      -o jsonpath='{range .items[*]}{.metadata.namespace}{" "}{.metadata.name}{"\n"}{end}')
+    while read -r ns name; do
+      [[ -z "${name}" ]] && continue
+      kubectl patch "${crd}" "${name}" -n "${ns}" --request-timeout="${REQUEST_TIMEOUT}" \
+        --type=merge -p '{"metadata":{"finalizers":null}}' >/dev/null || log "could not clear finalizers on ${crd}/${name}"
+    done <<<"${items}"
+  else
+    items=$(kubectl get "${crd}" --request-timeout="${REQUEST_TIMEOUT}" -o jsonpath="${NAMES}")
+    while read -r name; do
+      [[ -z "${name}" ]] && continue
+      kubectl patch "${crd}" "${name}" --request-timeout="${REQUEST_TIMEOUT}" \
+        --type=merge -p '{"metadata":{"finalizers":null}}' >/dev/null || log "could not clear finalizers on ${crd}/${name}"
+    done <<<"${items}"
+  fi
+}
+
+kubectl get --raw /readyz >/dev/null
+log "connected to $(kubectl config current-context)"
+
+# 1. Helm releases. Post-install and customization releases depend on their
+# operators, so they go first; everything outside kube-system goes.
+helm_json=$(helm list -A -o json)
+releases=$(jq -r '.[] | select(.namespace != "kube-system")
+  | [(if (.name | test("(-post|customizations)$")) then 0 else 1 end), .namespace, .name] | @tsv' <<<"${helm_json}" |
+  sort -k1,1n | cut -f2-)
+while IFS=$'\t' read -r ns name; do
+  [[ -z "${name}" ]] && continue
+  log "helm uninstall ${name} -n ${ns}"
+  if ! helm uninstall "${name}" -n "${ns}" --wait --timeout "${HELM_TIMEOUT}"; then
+    log "helm uninstall ${name} did not finish cleanly; retrying without hooks"
+    helm uninstall "${name}" -n "${ns}" --no-hooks --ignore-not-found --wait --timeout "${HELM_TIMEOUT}"
+  fi
+done <<<"${releases}"
+
+# 2. Webhooks. Removed before CRDs and namespaces so a webhook whose backend is
+# gone cannot reject the deletes below.
+for kind in validatingwebhookconfigurations mutatingwebhookconfigurations; do
+  all=$(kubectl get "${kind}" -o jsonpath="${NAMES}")
+  while read -r h; do
+    [[ -z "${h}" ]] && continue
+    log "delete ${kind}/${h}"
+    kubectl delete "${kind}" "${h}" --ignore-not-found
+  done <<<"$(without "${all}" "${KEEP_WEBHOOKS}")"
+done
+
+# 3. CRDs. Deleting a CRD deletes its instances; instances whose finalizers
+# can no longer be cleared are unblocked after a bounded wait.
+all=$(kubectl get crd -o jsonpath="${NAMES}")
+mapfile -t crds < <(without "${all}" "${KEEP_CRDS}" | sed '/^$/d')
+if [[ "${#crds[@]}" -gt 0 ]]; then
+  log "deleting ${#crds[@]} CRDs"
+  kubectl delete crd "${crds[@]}" --ignore-not-found --wait=false
+  if ! kubectl wait --for=delete crd "${crds[@]}" --timeout="${DELETE_TIMEOUT}"; then
+    for c in "${crds[@]}"; do
+      if kubectl get crd "${c}" --request-timeout="${REQUEST_TIMEOUT}" >/dev/null 2>&1; then
+        log "CRD ${c} still terminating; clearing instance finalizers"
+        strip_cr_finalizers "${c}"
+      fi
+    done
+    kubectl wait --for=delete crd "${crds[@]}" --timeout="${DELETE_TIMEOUT}"
+  fi
+fi
+
+# 4. Namespaces.
+all=$(kubectl get ns -o jsonpath="${NAMES}")
+mapfile -t namespaces < <(without "${all}" "${KEEP_NAMESPACES}" | sed '/^$/d')
+if [[ "${#namespaces[@]}" -gt 0 ]]; then
+  log "deleting namespaces: ${namespaces[*]}"
+  kubectl delete ns "${namespaces[@]}" --ignore-not-found --wait=false
+  kubectl wait --for=delete ns "${namespaces[@]}" --timeout="${DELETE_TIMEOUT}"
+fi
+
+# 5. Nodes. Uncordon, and drop taints left by quarantine or node
+# customization; the GPU pool taint and AKS-managed taints stay.
+nodes=$(kubectl get nodes -o jsonpath="${NAMES}")
+while read -r n; do
+  [[ -z "${n}" ]] && continue
+  kubectl uncordon "${n}" >/dev/null
+  taints=$(kubectl get node "${n}" -o jsonpath='{range .spec.taints[*]}{.key}{" "}{.effect}{"\n"}{end}')
+  while read -r key effect; do
+    [[ -z "${key}" || "${key}" =~ ${KEEP_TAINTS} ]] && continue
+    log "node ${n}: remove taint ${key}:${effect}"
+    kubectl taint node "${n}" "${key}:${effect}-"
+  done <<<"${taints}"
+done <<<"${nodes}"
+
+# 6. Fail closed if anything outside the keep-lists survived.
+helm_json=$(helm list -A -o json)
+left_releases=$(jq -r '.[] | select(.namespace != "kube-system") | .name' <<<"${helm_json}")
+all=$(kubectl get crd -o jsonpath="${NAMES}")
+left_crds=$(without "${all}" "${KEEP_CRDS}")
+all=$(kubectl get ns -o jsonpath="${NAMES}")
+left_ns=$(without "${all}" "${KEEP_NAMESPACES}")
+if [[ -n "${left_releases}${left_crds}${left_ns}" ]]; then
+  echo "::error::standing cluster reset incomplete"
+  [[ -n "${left_releases}" ]] && echo "::error::releases left: ${left_releases//$'\n'/ }"
+  [[ -n "${left_crds}" ]] && echo "::error::CRDs left: ${left_crds//$'\n'/ }"
+  [[ -n "${left_ns}" ]] && echo "::error::namespaces left: ${left_ns//$'\n'/ }"
+  exit 1
+fi
+log "cluster matches the fresh-AKS baseline"
