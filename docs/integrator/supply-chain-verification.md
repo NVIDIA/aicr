@@ -1992,9 +1992,10 @@ git checkout --detach 9f5c7b4da9ca5a1c5714267ca172b8cf64350360
 # repository would be pre-suppressed. The workflow example below shows the
 # query; run it once ahead of the monitor.
 #
-# Build with the patched Go release in .go-version. The go line in go.mod is
-# only the minimum, and the monitor parses certificates anyone can submit to
-# the log.
+# Build with the Go release AICR's CI uses at this commit (.go-version), not
+# the go line in go.mod, which is only the minimum: the monitor parses
+# certificates anyone can submit to the log. This runs exactly that release,
+# even over a newer local Go, and moves when you bump the commit above.
 GOTOOLCHAIN="go$(cat .go-version)" go run ./tools/rekor-monitor \
   --file checkpoint_v2.txt \
   --cert-subject '^https://github\.com/myorg/myrepo/\.github/workflows/release\.yaml@refs/tags/.*$' \
@@ -2045,10 +2046,12 @@ Both examples here watch a tag-bearing release identity, so both pass
 who re-signs an *existing* release tag is suppressed, because that tag is
 legitimately on the allowlist. And the allowlist keys on the existence of a
 release run, in any state and with any conclusion, rather than on proof that the
-run's signing step succeeded: signing happens mid-run, so a release still in
-progress, or one that flaked afterwards, has already produced a real entry.
-Closing both tightly needs a per-tag entry-count or provenance check, tracked in
-[#1887](https://github.com/NVIDIA/aicr/issues/1887).
+run's signing step ran. That is deliberate: signing happens mid-run, so a release
+still in progress may already have produced a real entry, and one that flaked
+after signing has. The cost is that a run that never reached its signing step
+(queued, waiting for approval, cancelled, or failed early) still allowlists its
+tag. Closing both tightly needs a per-tag entry-count or provenance check,
+tracked in [#1887](https://github.com/NVIDIA/aicr/issues/1887).
 
 On a schedule, in your own repository:
 
