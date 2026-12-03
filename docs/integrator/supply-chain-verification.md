@@ -1984,7 +1984,7 @@ flags, so it monitors your identity as readily as AICR's:
 # review. `git clone --branch` resolves only branch and tag names, so the
 # checkout is a separate step.
 git clone https://github.com/NVIDIA/aicr && cd aicr
-git checkout --detach d4f7bef460dc8d1ef7ea0334a6935c0038de88e4
+git checkout --detach 9f5c7b4da9ca5a1c5714267ca172b8cf64350360
 
 # Allowlist the tags a real release actually signed, so a legitimate release
 # does not alert. Derive it from your release workflow's completed run history,
@@ -2083,7 +2083,7 @@ jobs:
           # Pin the tool you audit by commit SHA. A scheduled security job should
           # not float on another project's default branch, and a tag is mutable;
           # bump this deliberately after review.
-          ref: d4f7bef460dc8d1ef7ea0334a6935c0038de88e4
+          ref: 9f5c7b4da9ca5a1c5714267ca172b8cf64350360
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
