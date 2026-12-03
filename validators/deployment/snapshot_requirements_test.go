@@ -932,6 +932,12 @@ func TestCheckSnapshotRequirements_ReadWriteOnceNeedsTheOperatorOnTheGPUNode(t *
 			name: "pinned, cordoned and tainted for GPUs", selector: byHostname, unschedulable: true, taints: []corev1.Taint{gpuTaint, cordonTaint},
 			want: "is not schedulable now (cordoned)", notWant: "operator.tolerations",
 		},
+		{
+			// An AICR bundle's default: the operator tolerates every taint, so
+			// it can be scheduled on a cordoned, tainted GPU node.
+			name: "only node, cordoned and tainted, operator tolerates every taint", onlyNode: true, unschedulable: true,
+			taints: []corev1.Taint{gpuTaint, cordonTaint}, tolerations: []corev1.Toleration{{Operator: corev1.TolerationOpExists}},
+		},
 		{name: "only node, operator not pinned", onlyNode: true},
 		{name: "only node, operator pinned by hostname", onlyNode: true, selector: map[string]string{"kubernetes.io/hostname": "gpu-1"}},
 		{
