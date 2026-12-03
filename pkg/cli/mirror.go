@@ -165,6 +165,9 @@ func runMirrorListCmd(ctx context.Context, cmd *cli.Command) (err error) {
 		return err
 	}
 	defer func() { _ = client.Close() }()
+	if err = checkOutputPaths(client, cmd.String("output")); err != nil {
+		return err
+	}
 
 	// Resolve recipe: --recipe takes precedence over query parameters.
 	rec, err := resolveRecipeForMirror(ctx, cmd, cfg, client)

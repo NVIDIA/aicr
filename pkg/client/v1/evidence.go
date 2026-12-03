@@ -178,6 +178,9 @@ func (c *Client) EmitRecipeEvidenceWithResult(
 	if opts.OutDir == "" {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "evidence OutDir is required")
 	}
+	if err := c.CheckOutputPath(opts.OutDir); err != nil {
+		return nil, err
+	}
 
 	c.mu.RLock()
 	if c.builder == nil {
@@ -465,6 +468,9 @@ func (c *Client) RenderCNCFEvidenceWithResult(ctx context.Context, report *ctrf.
 	}
 	if dir == "" {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "CNCF evidence directory is required")
+	}
+	if err := c.CheckOutputPath(dir); err != nil {
+		return nil, err
 	}
 	if err := rejectWithheldChecks(report); err != nil {
 		return nil, err

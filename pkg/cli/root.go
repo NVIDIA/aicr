@@ -606,3 +606,19 @@ func loadFacadeConfig(ctx context.Context, cmd *cli.Command) (*aicr.Config, erro
 	// same document.
 	return aicr.LoadConfig(ctx, src)
 }
+
+// checkOutputPaths checks each local file or directory a command writes
+// against the client's --data directory. Stdout and ConfigMap destinations
+// are not paths and are skipped.
+func checkOutputPaths(client *aicr.Client, paths ...string) error {
+	for _, path := range paths {
+		path = strings.TrimSpace(path)
+		if path == "" || path == serializer.StdoutURI || strings.HasPrefix(path, serializer.ConfigMapURIScheme) {
+			continue
+		}
+		if err := client.CheckOutputPath(path); err != nil {
+			return err
+		}
+	}
+	return nil
+}

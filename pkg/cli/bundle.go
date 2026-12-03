@@ -1602,6 +1602,13 @@ func runBundleCmdWithDependencies(
 	if err != nil {
 		return errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest, "invalid bundle command options")
 	}
+	layoutPath := ""
+	if opts.ociRef != nil && opts.ociRef.IsLayout {
+		layoutPath = opts.ociRef.LocalPath
+	}
+	if err = checkOutputPaths(client, opts.imageRefsPath, layoutPath); err != nil {
+		return err
+	}
 	// Registered before every later cleanup so it runs after them and sees
 	// their errors too: a failed run must not leave a layout that makes a
 	// rerun to the same path conflict.

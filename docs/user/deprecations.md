@@ -346,6 +346,40 @@ components on the machine that runs it, or remove the Kustomize component from
 the recipe you post. A recipe resolved from the embedded catalog carries no
 Kustomize component and is unaffected.
 
+### Outputs written inside the `--data` directory
+
+**Surface:** CLI, Go SDK ·
+**Deprecated in:** v1.5 · **Removed in:** v2.0.0
+
+A recipe records the catalog it was resolved from (`metadata.catalog`), and
+that record covers every file under the `--data` directory. An output written
+there joins the catalog. The next command then reads a catalog whose identity
+differs from the one the recipe recorded.
+
+These outputs are checked against the `--data` directory:
+
+- `aicr recipe --output`;
+- `aicr bundle --output`, for a bundle directory or an `oci-layout://` path,
+  and `--image-refs`;
+- `aicr validate --output`, `--image-refs`, `--evidence-dir` and
+  `--emit-attestation`;
+- `aicr mirror list --output`; and
+- the output directory of the Go SDK's `Client.MakeBundle`,
+  `WriteCNCFSubmission`, `RenderCNCFEvidence` and `EmitRecipeEvidence` methods.
+
+A path counts as inside when it is the directory or lies below it, through
+symbolic links and under any spelling the filesystem treats as the same name.
+Standard output and a ConfigMap (`cm://`) destination are not paths and are
+not checked.
+
+Through v1.x, the output is still written and the command warns, naming the
+path. From v2.0.0 the command fails instead. Go SDK callers see the warning
+through `slog`; no identifier is deprecated, so `staticcheck` reports nothing.
+`Client.CheckOutputPath` runs the same check for an output the caller writes
+itself, and returns an error from v2.0.0.
+
+**What to do.** Write outputs to a path outside the `--data` directory.
+
 ## Removed
 
 ### Alpha artifact `apiVersion` values
