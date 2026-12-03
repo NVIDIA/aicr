@@ -370,15 +370,20 @@ func TestBuildReportCountsTimedOutAsFailure(t *testing.T) {
 	}
 }
 
-// An opted-out lane must not borrow another run's outcome. The daytime
-// teardown that sweeps every non-kind reservation each night is titled
-// identically to a CUJ run, so a lane in bring-up would otherwise advertise
-// "last manual run success" on the strength of a teardown.
+// An opted-out lane must not borrow another run's outcome, so that a lane in
+// bring-up cannot advertise "last manual run success" on the strength of a
+// run that was never its CUJ.
+//
+// The run below is a FULLY QUALIFYING nightly cell on purpose. An earlier
+// version used a "-down" teardown title, which the nightly-cell filter drops
+// before the opt-out branch is ever reached — so the test re-proved that
+// filter and said nothing at all about the opt-out path. The only way to
+// exercise that path is to hand it a run every filter admits.
 func TestBuildReportOptedOutLaneClaimsNoResult(t *testing.T) {
 	runs := []Run{{
-		DatabaseID: 5, DisplayTitle: "UAT aws-gb300-1 training @ main #46794563922-1-aws-gb300-1-down",
+		DatabaseID: 5, DisplayTitle: "UAT aws-gb300-1 training @ main #46794563922-1-aws-gb300-1-1",
 		HeadBranch: "main", Event: "workflow_dispatch", Conclusion: "success", Status: "completed",
-		CreatedAt: "2026-12-02T02:23:00Z", URL: "https://example.invalid/5",
+		CreatedAt: "2026-12-02T04:23:00Z", URL: "https://example.invalid/5",
 	}}
 	rep, _, err := BuildReport(mustRegistry(t), runs, &Notes{}, Options{WindowDays: 3})
 	if err != nil {
