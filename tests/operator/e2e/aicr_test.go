@@ -29,6 +29,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -785,7 +787,11 @@ func capturedAgentRules(file string) ([]rbacv1.PolicyRule, error) {
 		if err != nil {
 			return nil, err
 		}
-		rules = append(rules, found...)
+		for _, rule := range found {
+			if !slices.ContainsFunc(rules, func(r rbacv1.PolicyRule) bool { return reflect.DeepEqual(r, rule) }) {
+				rules = append(rules, rule)
+			}
+		}
 	}
 	if len(rules) == 0 {
 		return nil, fmt.Errorf("no captured release holds Role or ClusterRole rules in snapshot-rbac/%s", file)

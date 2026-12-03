@@ -252,7 +252,8 @@ Nothing has been written. Approve it with `kubectl aicr approve`
 ends `Expired` at its deadline. While resolution is stalled or `aicr.version`
 is unsupported, the runtime reports that reason instead and its message names
 the rollout that needs approval: an approval starts nothing until the cause is
-fixed.
+fixed. A removal rollout is never held: it reports `AwaitingApproval`, and
+approving it starts the deletion.
 
 If approval is refused, the message says why:
 
@@ -583,7 +584,10 @@ Deleting the runtime runs its `operator.aicr.run/cleanup` finalizer.
   (`AwaitingApproval`). It does not start while the runtime is paused or the
   engine suspended. If it fails or expires, the runtime is `Stalled` with
   `RemovalFailed` and keeps the finalizer until a
-  [retry](operations.md#retrying).
+  [retry](operations.md#retrying). Before it starts, a rollout in progress is
+  superseded at its next step boundary. One in deployment validation finishes
+  validating first, unless `aicr.version` is unsupported: then it is
+  superseded without validating.
 
 Removing the finalizer by hand is safe for the stack: nothing has an owner
 reference, so nothing cascades, and Argo CD keeps reconciling. The Applications

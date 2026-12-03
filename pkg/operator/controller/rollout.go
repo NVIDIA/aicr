@@ -953,8 +953,9 @@ func nextSuffix(rollouts []v1alpha1.RuntimeRollout, transition string) int {
 // pause, then the steps in order with one engine mutation each. A non-empty
 // supersede ends it at the next step boundary, recording the token of the
 // retry that asked for it, if any. A non-empty hold names why no further step
-// starts, as a pause does; a removal rollout is never held, so a runtime
-// with broken inputs can still be deleted.
+// starts, as a pause does, and validation it keeps from running counts as a
+// step boundary; a removal rollout is never held, so a runtime with broken
+// inputs can still be deleted.
 func (r *RolloutReconciler) advance(ctx context.Context, rt *v1alpha1.ClusterRuntime, ro *v1alpha1.RuntimeRollout, v *runtimeView,
 	supersede, retry, hold string) error {
 
@@ -962,9 +963,10 @@ func (r *RolloutReconciler) advance(ctx context.Context, rt *v1alpha1.ClusterRun
 	if now.After(ro.Spec.Deadline.Time) {
 		return r.finish(ctx, ro, v1alpha1.PhaseExpired, "the rollout deadline passed")
 	}
+	held := hold != "" && !isRemoval(ro)
 	// A step in flight is never abandoned mid-write; validation is not
-	// superseded.
-	atBoundary := ro.Status.Current == nil && ro.Status.Phase != v1alpha1.PhaseValidating
+	// superseded unless a hold keeps it from running.
+	atBoundary := ro.Status.Current == nil && (ro.Status.Phase != v1alpha1.PhaseValidating || held)
 	if supersede != "" && atBoundary {
 		return r.superseded(ctx, ro, supersede, retry)
 	}
@@ -972,7 +974,7 @@ func (r *RolloutReconciler) advance(ctx context.Context, rt *v1alpha1.ClusterRun
 	if approval == v1alpha1.ApprovalPending {
 		ro.Status.Approval, ro.Status.Phase = approval, v1alpha1.PhaseAwaitingApproval
 		msg := "rollout " + ro.Name + " needs approval"
-		if hold != "" && !isRemoval(ro) {
+		if held {
 			// The hold keeps its reason: an approval starts nothing until it
 			// ends, and the stalled alert leaves AwaitingApproval out.
 			v.stalledMsg += "; " + msg
@@ -992,7 +994,7 @@ func (r *RolloutReconciler) advance(ctx context.Context, rt *v1alpha1.ClusterRun
 		v.readyReason = halt
 		return r.observeHalted(ctx, ro, halt, v)
 	}
-	if hold != "" && !isRemoval(ro) {
+	if held {
 		return r.observeHalted(ctx, ro, hold, v)
 	}
 	if cur := ro.Status.Current; cur != nil && releaseState(ro, cur.Release) == v1alpha1.ReleaseSuspended {
