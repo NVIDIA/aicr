@@ -316,7 +316,7 @@ func snapshotGPUOperatorRequirement(ctx *validators.Context) snapshotRequirement
 	// A digest is not a version, so the floor cannot be evaluated: fail closed.
 	if version == "" {
 		return snapshotRequirement{name: gpuOperatorComponent, detail: fmt.Sprintf(
-			"could not read the GPU Operator version: image %s is pinned by digest only; reference it as repo:tag@sha256:<digest>, or set the app.kubernetes.io/version label to the deployed version (OLM reverts both, so on an OLM install this requirement cannot pass)",
+			"could not read the GPU Operator version: image %s is pinned by digest only; reference it as repo:tag@sha256:<digest>, or set the Deployment's app.kubernetes.io/version label or nvidia.com/gpu-operator-version annotation to the deployed version (on an OLM install, OLM drops either when it rewrites the Deployment at an operator install or upgrade, so set it again after each)",
 			pinnedImage)}
 	}
 	parsed, err := constraints.ParseConstraintExpression(snapshotGPUOperatorFloor)
