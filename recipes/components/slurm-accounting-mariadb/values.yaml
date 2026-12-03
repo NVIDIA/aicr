@@ -27,7 +27,7 @@ mariadb:
   # pin. Keep the tag: the operator picks the server's entrypoint script by
   # the version in the tag, and a digest-only reference falls back to its
   # default version, 12.3.
-  image: mariadb:11.8.10@sha256:73c35e8483b56390cc98f8d6d9840244bd03c929aea7109490641b9389a18088
+  image: mariadb:11.8.10@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24
   rootPasswordSecretKeyRef:
     name: mariadb-root-password
     key: root
