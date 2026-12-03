@@ -290,8 +290,9 @@ func IsCatalogNotCaptured(err error) bool {
 }
 
 // IsCatalogCaseInsensitive reports whether err is NewCatalogSnapshot declining
-// an external-only catalog on a case-insensitive filesystem. Such a catalog is
-// also IsCatalogNotCaptured; it is not deprecated.
+// a catalog on a case-insensitive filesystem: an external-only catalog, or a
+// layered one holding a differently cased artifacts/inventory.yaml. Such a
+// catalog is also IsCatalogNotCaptured; it is not deprecated.
 func IsCatalogCaseInsensitive(err error) bool {
 	var structured *errors.StructuredError
 	return stderrors.As(err, &structured) && structured.Context["caseInsensitive"] == true
@@ -331,11 +332,12 @@ func NewCatalogSnapshot(parent context.Context, layered *LayeredDataProvider) (*
 	// disk, where a reference resolves a file under any spelling the
 	// filesystem treats as the same name. A snapshot cannot reproduce that,
 	// so such a catalog is not captured.
+	if parentErr := parent.Err(); parentErr != nil {
+		return nil, errors.WrapCtxErr(parentErr, errors.ErrCodeTimeout, "capture recipe catalog")
+	}
 	caseInsensitive := caseInsensitiveDirectory(layered.externalDir)
 	if layered.externalOnly && caseInsensitive {
-		return nil, errors.NewWithContext(errors.ErrCodeInvalidRequest,
-			"external-only catalog on a case-insensitive filesystem is not captured",
-			map[string]any{errorReasonKey: catalogNotCapturedReason, "caseInsensitive": true})
+		return nil, caseInsensitiveRefusal("external-only catalog on a case-insensitive filesystem is not captured")
 	}
 	modes := map[string]fs.FileMode{}
 	embedded := map[string][]byte{}
@@ -371,6 +373,16 @@ func NewCatalogSnapshot(parent context.Context, layered *LayeredDataProvider) (*
 		return nil, errors.New(errors.ErrCodeConflict,
 			"external catalog gained "+artifactInventoryPath+" after the catalog was opened; run the command again")
 	}
+	// A differently cased inventory path was not active for a layered catalog,
+	// which matched it exactly, but the filesystem resolves it as the
+	// inventory, so a reload could activate it. Load such a catalog uncaptured,
+	// as before.
+	if caseInsensitive {
+		if _, found := foldedName(external, artifactInventoryPath); found {
+			return nil, caseInsensitiveRefusal("external catalog on a case-insensitive filesystem holds a differently cased " +
+				artifactInventoryPath + " and is not captured")
+		}
+	}
 	origins := map[string]string{}
 	files, err := mergeCapturedCatalog(embedded, mergeInput, origins)
 	if err != nil {
@@ -392,6 +404,14 @@ func NewCatalogSnapshot(parent context.Context, layered *LayeredDataProvider) (*
 		}
 	}
 	return &CatalogSnapshot{files: files, origins: origins, embedded: embedded, external: external, execBits: execBits, identity: identity}, nil
+}
+
+// caseInsensitiveRefusal declines a catalog whose name resolution on a
+// case-insensitive filesystem a snapshot cannot reproduce. It is both
+// IsCatalogNotCaptured and IsCatalogCaseInsensitive.
+func caseInsensitiveRefusal(message string) error {
+	return errors.NewWithContext(errors.ErrCodeInvalidRequest, message,
+		map[string]any{errorReasonKey: catalogNotCapturedReason, "caseInsensitive": true})
 }
 
 // captureFailure classifies a failed or late capture: the caller's context

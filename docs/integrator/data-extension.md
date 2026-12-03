@@ -670,13 +670,16 @@ throughout. So does an SDK `Client` built with `FilesystemSource` or
   [Deprecations](../user/deprecations.md#--data-directories-the-startup-capture-refuses).
   With an inventory, the directory was already captured under these limits,
   and exceeding them fails the command.
-- **External-only on a case-insensitive filesystem is not captured.** On
-  macOS and other case-insensitive filesystems, a `--data --external-only`
-  catalog resolves a file under any spelling the filesystem treats as the
-  same name, which a snapshot cannot reproduce. Such a catalog is read as
-  files are needed, as before this change, and its recipes carry no
-  `metadata.catalog`; the command logs a warning. This is not deprecated. A
-  layered catalog is captured on every filesystem.
+- **Some catalogs on a case-insensitive filesystem are not captured.** On
+  macOS and other case-insensitive filesystems, without an active artifact
+  inventory, a `--data --external-only` catalog resolves a file under any
+  spelling the filesystem treats as the same name, which a snapshot cannot
+  reproduce. A layered catalog holding a differently cased
+  `artifacts/inventory.yaml`, such as `artifacts/Inventory.yaml`, is not
+  captured either. Such a catalog is read as files are needed, as before this
+  change, and its recipes carry no `metadata.catalog`; the command logs a
+  warning. This is not deprecated. Other layered catalogs, and any catalog
+  with an active artifact inventory, are captured on every filesystem.
 - **`aicr recipe validate` is different.** Without an artifact inventory, it
   reads files as it needs them, records no catalog identity and applies none
   of the limits. With an inventory, it captures the directory and applies

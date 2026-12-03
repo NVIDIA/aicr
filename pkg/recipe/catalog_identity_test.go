@@ -781,6 +781,37 @@ func TestCatalogSnapshotOnCaseInsensitiveDirectory(t *testing.T) {
 			t.Errorf("NewCatalogSnapshot() error = %v, want a case-insensitive refusal", err)
 		}
 	})
+	t.Run("layered with a differently cased inventory is not captured", func(t *testing.T) {
+		forceCaseInsensitive(t)
+		dir := providertest.WriteDir(t, map[string][]byte{
+			registryFileName:           []byte(identityTestRegistry),
+			"artifacts/Inventory.yaml": []byte("kind: ArtifactInventory\n"),
+		})
+		layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."), LayeredProviderConfig{ExternalDir: dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = NewCatalogSnapshot(t.Context(), layered)
+		if !IsCatalogNotCaptured(err) || !IsCatalogCaseInsensitive(err) {
+			t.Errorf("NewCatalogSnapshot() error = %v, want a case-insensitive refusal", err)
+		}
+	})
+	t.Run("canceled caller reports CANCELED, not a refusal", func(t *testing.T) {
+		forceCaseInsensitive(t)
+		dir := providertest.WriteDir(t, map[string][]byte{registryFileName: []byte(identityTestRegistry)})
+		layered, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), "."),
+			LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		canceled, cancel := context.WithCancel(t.Context())
+		cancel()
+		_, err = NewCatalogSnapshot(canceled, layered)
+		errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeCanceled)
+		if IsCatalogNotCaptured(err) {
+			t.Error("a canceled caller was reported as a refusal")
+		}
+	})
 	t.Run("case-sensitive external-only is captured", func(t *testing.T) {
 		t.Cleanup(SetCaseInsensitiveDirectoryForTesting(func(string) bool { return false }))
 		snapshot, _ := newIdentitySnapshot(t, map[string][]byte{registryFileName: []byte(identityTestRegistry)}, true)

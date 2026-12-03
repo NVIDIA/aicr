@@ -429,8 +429,8 @@ func newClientWithContextAndDependencies(
 		case snapshotErr == nil:
 			dp = snapshot
 		case recipe.IsCatalogCaseInsensitive(snapshotErr):
-			slog.Warn("--data catalog not captured: external-only on a case-insensitive filesystem; "+
-				"recipes resolved from it record no metadata.catalog", "dataDir", layered.ExternalDir())
+			slog.Warn("--data catalog not captured on a case-insensitive filesystem; "+
+				"recipes resolved from it record no metadata.catalog", "dataDir", layered.ExternalDir(), "reason", snapshotErr)
 		case recipe.IsCatalogNotCaptured(snapshotErr):
 			slog.Warn("--data catalog not captured; recipes resolved from it record no metadata.catalog",
 				"dataDir", layered.ExternalDir(), "error", snapshotErr)
