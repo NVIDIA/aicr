@@ -558,7 +558,9 @@ installs the component's registry default. Resolution falls back to the
 registry entry's `helm.defaultVersion` / `kustomize.defaultTag` in
 `recipes/registry.yaml`, which is the single source of truth for component
 versions — bumping a component means bumping the registry default, in one
-place.
+place. A `Deployment.<component>.version` constraint the new pin no longer
+satisfies must move with it
+([details](../contributor/recipe.md#version-pinning-is-single-source)).
 
 Pin a version only when the overlay must intentionally diverge from the
 registry default. For recipes contributed to this repo (the embedded
@@ -1238,7 +1240,7 @@ spec:
 ### Updating Recipes
 
 **Updating versions:** bump the component's registry default in
-`recipes/registry.yaml` — overlays inherit it, so no overlay edit is needed
+`recipes/registry.yaml`. Overlays inherit it, so no overlay pin needs editing
 (see [Chart Version Pinning](#chart-version-pinning)):
 ```yaml
 # recipes/registry.yaml
@@ -1246,6 +1248,9 @@ spec:
   helm:
     defaultVersion: v26.7.3  # Changed from v26.7.2
 ```
+
+Then update any `Deployment.<component>.version` constraint the new pin no
+longer satisfies, such as an exact-match constraint on the old version.
 
 **Adding components:**
 ```yaml
