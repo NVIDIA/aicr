@@ -41,7 +41,9 @@ const (
 // install stops at the snapshot step. It models the bundler's order: recipe
 // values, then --set, then --shared-storage-class injected into the
 // component's registry sharedStorageClassPaths unless --set names the path,
-// then --set-json and --set-file, which can still clear the class.
+// then --set-json and --set-file, which can still clear the class. A --dynamic
+// path that covers the class or storage.pvc.create counts as set, since the
+// operator supplies it at install time.
 func CheckSnapshotSharedStorageClass(ctx context.Context, componentName string, recipeResult *recipe.RecipeResult, bundlerConfig *config.Config, conditions map[string][]string) ([]string, []error) {
 	if recipeResult == nil || !checkConditions(recipeResult, conditions) {
 		return nil, nil
@@ -52,6 +54,9 @@ func CheckSnapshotSharedStorageClass(ctx context.Context, componentName string, 
 	}
 	keys := componentOverrideKeys(componentName, recipeResult.DataProvider())
 	if componentDisabled(ref, bundlerConfig, keys) {
+		return nil, nil
+	}
+	if len(dynamicPathIntersections(bundlerConfig, keys, []string{snapshotPVCCreatePath, snapshotPVCClassPath})) > 0 {
 		return nil, nil
 	}
 	values, err := snapshotClaimValues(ctx, recipeResult, bundlerConfig, componentName, keys)
