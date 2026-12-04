@@ -149,9 +149,9 @@ One-liner per field:
 | `helm.defaultDigest` | Optional `sha256:<hex>` of the pinned chart archive (the `.tgz`, for OCI charts too). `--vendor-charts` refuses a pulled chart whose bytes differ, for refs that keep the registry's source, chart and version |
 | `helm.defaultNamespace` | Install namespace |
 | `helm.namespaceFixed` | Make `helm.defaultNamespace` the only namespace a recipe may set; resolution rejects any other with `ErrCodeInvalidRequest`. For charts whose objects hard-code their namespace (`lws`) |
-| `kustomize.defaultSource` | Git or OCI source URL |
+| `kustomize.defaultSource` | Git repository URL |
 | `kustomize.defaultPath` | Subpath within the source |
-| `kustomize.defaultTag` | Git ref / OCI tag |
+| `kustomize.defaultTag` | Git tag, branch or commit ID |
 | `nodeScheduling.system` | Helm value paths that receive the **control-plane** node selector / tolerations / taints |
 | `nodeScheduling.accelerated` | Helm value paths that receive the **GPU node** selector / tolerations / taints |
 | `nodeScheduling.system.requireNodeSelector`, `nodeScheduling.accelerated.requireNodeSelector` | Fail the bundle instead of silently skipping injection when the corresponding `--system-node-selector`/`--accelerated-node-selector` flag is omitted and no overlay opts the paths out (see [below](#nodeschedulingsystem-vs-accelerated)) |
