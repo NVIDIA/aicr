@@ -49,7 +49,7 @@ The Operator Lifecycle Manager provides a declarative approach to managing opera
 
 - **CatalogSource**: Defines the operator registry (Red Hat Certified Operators, Community Operators, etc.)
 - **Subscription**: Requests installation of an operator from a catalog
-- **InstallPlan**: Automatic approval/installation of operator resources (CSV, CRDs, etc.)
+- **InstallPlan**: The operator resources (CSV, CRDs, etc.) to install, approved automatically or, under Manual approval, by hand
 - **ClusterServiceVersion (CSV)**: Describes the operator and its resource requirements
 - **Custom Resources (CRs)**: User-defined configurations that the operator reconciles
 
@@ -59,7 +59,91 @@ The Operator Lifecycle Manager provides a declarative approach to managing opera
 - **Security Context Constraints (SCC)**: Operators may require privileged access for driver installation
 - **Entitlement**: RHEL-based driver builds may require Red Hat entitlement ConfigMaps
 - **Version Alignment**: Operator channel versions must align with OpenShift Container Platform (OCP) version. The GPU Operator Subscription tracks the certified `v26.7` channel, which is published for OCP 4.18 through 4.22.
-- **Channel changes upgrade in place**: every AICR Subscription uses `installPlanApproval: Automatic`, so redeploying a bundle whose channel moved upgrades the running operator immediately. Moving the GPU Operator from `v25.10` to `v26.7` goes straight to v26.7.1 in one step.
+- **Pinned operators wait for approval**: the GPU Operator and cert-manager Subscriptions pin an exact CSV with Manual approval, so their first install and every later upgrade wait for an approved InstallPlan. See [Operator Version Pinning](#operator-version-pinning).
+- **Channel changes upgrade in place**: Subscriptions under Automatic approval (NFD and the Network Operator) upgrade the running operator as soon as a redeployed bundle moves their channel.
+
+### Operator Version Pinning
+
+Two OLM Subscriptions install an exact operator version (CSV) instead of whichever version heads their channel, so the same bundle installs the same operator, and the operand images its CSV lists, on every cluster (#3660):
+
+| Component | Pinned CSV | Channel |
+|---|---|---|
+| `gpu-operator-ocp-olm` | `gpu-operator-certified.v26.7.3` | `v26.7` |
+| `cert-manager-ocp-olm` | `cert-manager-operator.v1.20.1` | `stable-v1` |
+
+The catalogs of every supported OpenShift release (4.19 to 4.22) carry both CSVs in those channels. The values record the pin with the package, channel and catalog it was chosen for (`subscription.pin`). While `subscription.name`, `subscription.channel`, `subscription.source` and `subscription.sourceNamespace` match those, the Subscription sets `startingCSV` to the pin, or to `subscription.startingCSV` when that is set, and `installPlanApproval` defaults to `Manual`. `startingCSV` alone does not hold the version: under Automatic approval OLM installs it and then upgrades to the head of the channel. Manual approval stops that, and it also holds the first install until someone approves it.
+
+Two Subscriptions are not pinned and keep following their channel under Automatic approval:
+
+- `nfd-ocp-olm`: Red Hat builds NFD separately for each OpenShift release (`nfd.4.19…`, `nfd.4.22…`), so no single CSV resolves on every supported release.
+- `network-operator-ocp-olm`: its package does not resolve from the current catalogs (#4155).
+
+#### Approving the install
+
+OLM creates an InstallPlan for the pinned CSV and waits. Nothing that needs the operator's CRDs can succeed until the plan is approved and the CSV is installed, so deploy in stages:
+
+1. Deploy the bundle. With `deploy.sh`, a later component whose resources need the operator's CRDs, such as `gpu-operator-ocp`'s `ClusterPolicy`, can fail until the operator is installed; finish the steps below, then run `deploy.sh` again. With `--readiness-hooks`, the operator's readiness gate waits for the operator, so approve the plan before the gate times out.
+2. Inspect the InstallPlan the Subscription references. Approve it only if it installs the pinned CSV, plus any dependency you expect:
+
+   ```bash
+   NAMESPACE="gpu-operator"              # cert-manager-operator for cert-manager
+   SUBSCRIPTION="gpu-operator-certified" # openshift-cert-manager-operator for cert-manager
+   PLAN="$(oc get subscription "${SUBSCRIPTION}" -n "${NAMESPACE}" -o jsonpath='{.status.installPlanRef.name}')"
+   oc get installplan "${PLAN}" -n "${NAMESPACE}" -o jsonpath='{.spec.clusterServiceVersionNames}{"\n"}'
+   ```
+
+3. Approve it, then wait until the pinned CSV itself has `Succeeded`:
+
+   ```bash
+   NAMESPACE="gpu-operator"                    # cert-manager-operator for cert-manager
+   PLAN="install-abcde"                        # the plan from step 2
+   PIN="gpu-operator-certified.v26.7.3"        # cert-manager-operator.v1.20.1 for cert-manager
+   oc patch installplan "${PLAN}" -n "${NAMESPACE}" --type merge -p '{"spec":{"approved":true}}'
+   oc wait csv "${PIN}" -n "${NAMESPACE}" --for=create --timeout=5m
+   oc wait csv "${PIN}" -n "${NAMESPACE}" --for=jsonpath='{.status.phase}'=Succeeded --timeout=10m
+   ```
+
+   Wait for the pinned CSV by name: the readiness gate accepts any `Succeeded` CSV in the namespace, so it can pass on an older version.
+
+4. Continue the deployment (run `deploy.sh` again, or let Argo CD or Flux retry).
+
+#### Later versions
+
+Once the pin is installed, OLM holds the next version as another InstallPlan awaiting approval if the channel offers an eligible upgrade; `oc get installplan -n "${NAMESPACE}"` lists it with `APPROVED` `false`. When the pin is the channel head, no such plan appears until the catalog publishes a newer version. Leave any such plan unapproved to stay on the pin.
+
+To move to a new version, set the pin to the CSV that pending plan installs (`--set gpuoperatorocpolm:subscription.startingCSV=<CSV>`, or the `certmanagerocpolm` key), redeploy, and approve the plan as above. OLM upgrades one step at a time along the operator's upgrade graph and never downgrades, so a new pin takes effect only when it is OLM's next step. If OLM offers a different version than the one you want, either pin and approve that version, or reinstall at the pin you want: stop the deployer from reconciling, delete the Subscription and its CSV, redeploy, approve, and resume reconciliation.
+
+#### Changing the channel or turning the pin off
+
+The pin belongs to its package, channel and catalog. Overriding any of them, for example with `--set gpuoperatorocpolm:subscription.channel=v25.10` or a mirrored catalog in `subscription.source`, drops the stock pin: the Subscription gets no `startingCSV` and, unless `installPlanApproval` is set, Automatic approval, so it follows the chosen channel as in earlier releases. To pin a version in the new channel, set `subscription.startingCSV` with it; approval then defaults to Manual.
+
+To follow the stock channel instead, set `installPlanApproval` to `Automatic`, for example `--set gpuoperatorocpolm:subscription.installPlanApproval=Automatic`. `startingCSV` then picks only the first version installed. OLM does not approve a plan created under Manual approval, so after switching, approve any plan still pending by hand, or delete it so OLM creates a new one.
+
+#### Existing installs
+
+Clusters installed with an earlier AICR release follow the channel under Automatic approval, so they may run a newer version than the pin, or be upgrading to one. Switching the Subscription to Manual does not withdraw an approval OLM already gave, so before deploying, check that no approved InstallPlan is still running, and the installed version:
+
+```bash
+NAMESPACE="gpu-operator"              # cert-manager-operator for cert-manager
+SUBSCRIPTION="gpu-operator-certified" # openshift-cert-manager-operator for cert-manager
+oc get installplan -n "${NAMESPACE}" \
+  -o custom-columns=NAME:.metadata.name,CSV:.spec.clusterServiceVersionNames,APPROVED:.spec.approved,PHASE:.status.phase
+oc get subscription "${SUBSCRIPTION}" -n "${NAMESPACE}" -o jsonpath='{.status.installedCSV}{"\n"}'
+```
+
+If a plan shows `APPROVED` `true` with a `PHASE` other than `Complete` or `Failed`, OLM is still installing it: wait for it to finish, then check the installed version again, since it installs a newer version than the pin. A `Failed` plan does not finish, but it may already have created some of its resources, including a newer CSV that the Subscription then reports as installed. Before deploying, check the installed CSV's phase (`oc get csv <installed CSV> -n "${NAMESPACE}"`) and the failed plan's conditions (`oc describe installplan <name> -n "${NAMESPACE}"`); continue only once the installed CSV is the one you mean to pin and has `Succeeded`.
+
+The check above and the switch to Manual approval are not atomic: OLM can still approve and install a successor in between. After deploying, confirm that the pin holds before relying on it: the Subscription reports `installPlanApproval` `Manual`, the plan it references (`{.status.installPlanRef.name}`) installs the pinned CSV or is an unapproved successor, and `{.status.installedCSV}` is the pinned CSV with phase `Succeeded`.
+
+- If it is the pinned CSV, deploying switches the Subscription to Manual approval and nothing needs approving.
+- If it is older, OLM offers its next version; continue as in [Later versions](#later-versions).
+- If it is newer, OLM cannot move back to the pin. Pin the installed version instead (`--set gpuoperatorocpolm:subscription.startingCSV=<installed CSV>`), keep Automatic approval, or reinstall at the pin.
+
+#### Deployers
+
+- **Flux:** earlier releases made the OperatorGroup and the Subscription Helm hooks, which Flux deleted and re-created on every upgrade; OLM fails to resolve a re-created Subscription whose installed CSV is behind the channel head (`ResolutionFailed`). For the two pinned components they are now ordinary release resources, and the first upgrade to this layout adopts the existing objects. A release that Flux first installed client-side (helm-controller older than v1.5.0, or `install.serverSideApply: false`) adopts them without applying the new spec; set `spec.upgrade.serverSideApply: enabled` on those HelmReleases first, as described for the Network Operator in [fabric CRs are no longer Helm hooks](../user/component-catalog.md#network-operator-network-operator-ocp-and-nfd-ocp-fabric-crs-are-no-longer-helm-hooks-flux-only). Do not roll a release back past that upgrade: the earlier revision's hooks would delete both objects.
+- **Argo CD:** a Subscription under Manual approval carries `argocd.argoproj.io/ignore-healthcheck: "true"`, because the upgrade it holds keeps it `Progressing` for as long as it waits. The Application therefore reports `Healthy` before the install is approved, and later sync waves apply resources that need the operator's CRDs and fail until it is installed. If their sync retries run out first, Argo CD does not sync the same revision again by itself: once the pinned CSV has `Succeeded`, sync the failed Applications again, for example with `argocd app sync <application>`. The annotation also hides failures: a Subscription that reports `ResolutionFailed`, for example because the catalog does not offer the pin, still leaves the Application `Healthy`. Check the Subscription's conditions and the pinned CSV's phase directly before treating the operator as installed, including before letting an AICR Operator rollout continue past it.
+- **Uninstall:** removing a component's release removes its OperatorGroup and Subscription; the installed CSV stays. With Argo CD, delete the Application with cascading deletion (the default for `argocd app delete`), or delete its Subscription and OperatorGroup yourself; a non-cascading delete leaves them in place. To remove the operator too, note its CSV first (`{.status.installedCSV}` above), check that the Subscription is gone (`oc get subscription -n <namespace>`), then delete the CSV.
 
 ### Readiness Gates
 
@@ -306,10 +390,12 @@ aicr bundle -r recipe.yaml \
   -o ./ocp-bundle
 ```
 
-**OLM phase overrides** control operator installation parameters — subscription channel, catalog source, and approval strategy:
+**OLM phase overrides** control operator installation parameters — subscription channel, pinned version, catalog source, and approval strategy. A channel override alone follows that channel under Automatic approval, as in earlier releases; set `startingCSV` with it to pin a version in that channel, under Manual approval (see [Operator Version Pinning](#operator-version-pinning)):
 
 ```bash
---set gpuoperatorocpolm:subscription.channel=v25.6
+--set gpuoperatorocpolm:subscription.channel=v25.10
+--set gpuoperatorocpolm:subscription.channel=v25.10 \
+  --set gpuoperatorocpolm:subscription.startingCSV=gpu-operator-certified.v25.10.1
 ```
 
 **CR phase overrides** control operator behavior — the Custom Resource spec fields that the operator reconciles:
@@ -388,9 +474,16 @@ namespace: <operator-namespace>
 subscription:
   name: <subscription-name>
   channel: <olm-channel>
+  pin:                                     # optional: the version to install
+    package: <subscription-name>           # applies only while all four match
+    channel: <olm-channel>
+    source: <catalog-source>
+    sourceNamespace: openshift-marketplace
+    csv: <csv-name>
+  startingCSV: <csv-name>                  # optional: pins this version instead
   source: <catalog-source>                 # e.g., certified-operators, redhat-operators
   sourceNamespace: openshift-marketplace
-  installPlanApproval: Automatic           # or Manual
+  installPlanApproval: Manual              # optional: defaults to Manual with a pin, Automatic without
 operatorGroup:
   name: <operator-group-name>
   targetNamespaces:                        # empty list = AllNamespaces install mode
