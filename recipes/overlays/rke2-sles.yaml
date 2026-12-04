@@ -80,14 +80,13 @@ spec:
     # instead, the pairing recipes/overlays/rke2.yaml documents.
     #
     # SLES 16 enforces SELinux by default and RKE2 runs with selinux: true,
-    # so confined (container_t) NVSentinel pods cannot use their host paths.
-    # In chart `v1.32.0` this setting covers platform-connectors, which
-    # otherwise cannot create /var/run/nvsentinel.sock (NVIDIA/NVSentinel#1953),
-    # and the syslog and NIC health monitors. The Deployments that publish
-    # through the socket and, with audit logging on, the Deployments that
-    # write audit logs need NVIDIA/NVSentinel#2563; gpu-health-monitor needs
-    # NVIDIA/NVSentinel#2565. Both take effect once AICR pins a release
-    # that includes them. spc_t is the setting NVSentinel's SUSE/RKE2 guide
+    # so confined (container_t) NVSentinel pods cannot use their host paths,
+    # such as the platform-connectors socket (NVIDIA/NVSentinel#1953).
+    # spc_t disables SELinux confinement. The chart applies it to every
+    # non-privileged pod that mounts a host path, also with opt-in components
+    # or audit logging on; on this path those are the platform-connectors,
+    # gpu-health-monitor, syslog-health-monitor and pod-device-mapper
+    # DaemonSets. spc_t is the setting NVSentinel's SUSE/RKE2 guide
     # documents; nodes with SELinux disabled ignore it.
     - name: nvsentinel
       type: Helm
