@@ -455,14 +455,18 @@ The comparison has four outcomes:
 - **Any other difference.** This is the deprecated case. Examples are a
   `--data` directory edited since the recipe was resolved, a recipe resolved
   with `--data` and loaded without it, and a recipe resolved without `--data`
-  and loaded with it. A layered recipe also differs after an `aicr` upgrade,
-  because its digest covers the embedded files as well as the directory.
+  and loaded with it. A layered recipe also differs after an `aicr` upgrade
+  that changes the embedded catalog, because its digest covers the embedded
+  files as well as the directory.
 - **No record.** A recipe written by v1.4 or earlier, or resolved from a
-  source that records no identity, loads. The command warns unless the
-  selected catalog is the embedded one. This is not deprecated.
+  source that records no identity, loads. The command warns that the recipe
+  cannot be compared, whichever catalog is selected, because a recipe
+  resolved with `--data` and loaded without it looks the same. A Go SDK
+  `Client` and the API server log this warning once. This is not deprecated.
 
 Through v1.x, the deprecated case still loads and the command warns, naming
-the recorded and selected mode and digest. From v2.0.0 it fails with
+the recorded and selected mode and digest. The warning does not name the
+recipe file or URL. From v2.0.0 it fails with
 `INVALID_REQUEST`. `POST /v1/bundle` returns the bundle with a `Link` response
 header, `rel="deprecation"`, pointing at this entry. Go SDK callers see the
 warning through `slog`, and `RecipeResult.CatalogNotice` reports it; no

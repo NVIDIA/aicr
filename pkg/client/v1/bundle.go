@@ -389,7 +389,7 @@ func (c *Client) adoptRecipe(ctx context.Context, rec *recipe.RecipeResult) (*Re
 		return nil, err
 	}
 
-	mismatch, identityErr := checkCatalogIdentity(rec, dp, "adopted recipe")
+	mismatch, identityErr := c.checkCatalogIdentity(rec, dp)
 	if identityErr != nil {
 		return nil, identityErr
 	}

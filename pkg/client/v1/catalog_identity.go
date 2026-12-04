@@ -49,9 +49,12 @@ func (r *RecipeResult) CatalogNotice() (deprecation.Notice, bool) {
 // catalog dp serves, logs the outcome, and reports whether the two mismatch.
 // Through v1.x a mismatch is accepted with a warning and a deprecation
 // notice. A recipe whose recorded and selected catalogs are both embedded is
-// never a mismatch: the embedded catalog changes with every release, and a
+// never a mismatch: the embedded catalog changes between releases, and a
 // saved recipe keeps loading after an upgrade.
-func checkCatalogIdentity(rec *recipe.RecipeResult, dp recipe.DataProvider, source string) (bool, error) {
+//
+// The logs name no recipe: LoadRecipe accepts a URL, which can carry
+// credentials.
+func (c *Client) checkCatalogIdentity(rec *recipe.RecipeResult, dp recipe.DataProvider) (bool, error) {
 	cmp, err := rec.CompareCatalogIdentity(dp)
 	if err != nil {
 		return false, err
@@ -59,19 +62,15 @@ func checkCatalogIdentity(rec *recipe.RecipeResult, dp recipe.DataProvider, sour
 	switch cmp.Status {
 	case recipe.CatalogIdentityUnverified, recipe.CatalogIdentityMatched:
 	case recipe.CatalogIdentityUnrecorded:
-		if cmp.Selected.Mode == recipe.CatalogModeEmbedded {
-			slog.Info("recipe records no catalog identity; loading it against the embedded catalog",
-				"recipe", source)
-			break
+		if c.unrecordedIdentityWarned.CompareAndSwap(false, true) {
+			slog.Warn("recipe records no catalog identity, so it cannot be checked against the selected catalog",
+				"selectedMode", cmp.Selected.Mode, "selectedDigest", cmp.Selected.Digest)
 		}
-		slog.Warn("recipe records no catalog identity, so it cannot be checked against the selected catalog",
-			"recipe", source, "selectedMode", cmp.Selected.Mode, "selectedDigest", cmp.Selected.Digest)
 	case recipe.CatalogIdentityRevised:
-		slog.Info("recipe was resolved from the embedded catalog of another aicr release",
-			"recipe", source, "recordedDigest", cmp.Recorded.Digest, "selectedDigest", cmp.Selected.Digest)
+		slog.Info("recipe was resolved from an embedded catalog with different contents, as after an aicr upgrade",
+			"recordedDigest", cmp.Recorded.Digest, "selectedDigest", cmp.Selected.Digest)
 	case recipe.CatalogIdentityMismatched:
 		slog.Warn("recipe was resolved from a different catalog than the selected one; its values files and manifests are read from the selected catalog",
-			"recipe", source,
 			"recordedMode", cmp.Recorded.Mode, "recordedDigest", cmp.Recorded.Digest,
 			"selectedMode", cmp.Selected.Mode, "selectedDigest", cmp.Selected.Digest)
 		warnDeprecation(catalogMismatchNotice)
