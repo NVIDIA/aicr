@@ -3621,6 +3621,20 @@ data:
 `
 		refuses = `{{- fail "refused" }}
 `
+		// guardOn and needsReplicas decide whether to fail through default.
+		// Helm's default returns the fallback for false and zero, so with
+		// those values guardOn fails only under Helm's and needsReplicas
+		// only without it.
+		guardOn = `{{- if default true (index .Values "network-operator").guard }}
+{{- fail "guard is on" }}
+{{- end }}
+kind: ConfigMap
+`
+		needsReplicas = `{{- if not (default 1 (index .Values "network-operator").replicas) }}
+{{- fail "replicas required" }}
+{{- end }}
+kind: ConfigMap
+`
 		unparsed = `kind: ConfigMap
 metadata:
   name: {{ .Values.name
@@ -3698,8 +3712,13 @@ metadata:
 			wantWarn: []string{"a.yaml", "b.yaml"}},
 		{name: "no values", ref: chartRef, main: one(refuses),
 			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "refused"},
+		{name: "fail Helm reaches because default replaces false", ref: chartRef, main: one(guardOn),
+			values:   map[string]any{"guard": false},
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "guard is on"},
 
 		{name: "accepted values", ref: chartRef, main: one(guarded), values: complete},
+		{name: "fail Helm skips because default replaces zero", ref: chartRef, main: one(needsReplicas),
+			values: map[string]any{"replicas": 0}},
 		{name: "template using a Helm function is left for Helm", ref: chartRef, main: one(helmFunction), values: complete,
 			wantWarn: []string{"guarded.yaml"}},
 		{name: "template using a Helm object is left for Helm", ref: chartRef, main: one(helmObject), values: complete,

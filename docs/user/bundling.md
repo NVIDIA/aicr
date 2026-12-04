@@ -789,17 +789,20 @@ references.
 
 `aicr bundle` also renders the manifests of a `flux` bundle once, with the
 bundle-time values, and discards the result, so values that a template
-rejects with `fail` fail the bundle as they do under the other deployers. It
+rejects with `fail` fail the bundle before it reaches the cluster. It
 skips a component that has a `--dynamic` path, because its values can be
 edited before the release is installed; Flux reports a template that rejects
 them when it reconciles the release.
 
 That check uses AICR's own renderer, not Helm, and only a template's own
-`fail` refuses the bundle. A manifest that the renderer cannot evaluate, such
-as one in an external `--data` directory that uses `.Release.Name`, `include`
-or `required`, is logged as not checked and left for Flux to render. The
-other deployers render with AICR's renderer when the bundle is built, so
-they refuse such a manifest.
+`fail` refuses the bundle. For the check alone, `default` follows Helm's rule
+and returns its fallback for `false`, `0` and an empty list or map, so that
+`default` does not steer the check away from what Helm does; the other
+deployers keep such a value when they render. A manifest that the renderer
+cannot evaluate, such as one in an external `--data` directory that uses
+`.Release.Name`, `include` or `required`, is logged as not checked and left
+for Flux to render. The other deployers render with AICR's renderer when the
+bundle is built, so they refuse such a manifest.
 
 A component whose presence a configuration profile owns cannot be removed
 at all — `enabled=false` on it is rejected regardless of the rule above.

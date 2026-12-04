@@ -285,11 +285,13 @@ manifest templates when the bundle is generated, so such values fail
 unrendered, so the same values produced a bundle, and the release failed when
 Flux rendered it on the cluster. `flux` now renders each template once when
 the bundle is generated, discards the output, and fails the bundle on a
-template's `fail`, with the same message as the other deployers.
+template's `fail`, with the same message as the other deployers. The check
+evaluates `default` as Helm does, so where a template's `fail` depends on a
+`false`, `0` or empty value passed to `default`, `flux` follows Helm and not
+the other deployers.
 
-This closes a fail-open gate rather than deprecating a behavior: the other
-deployers already refuse these values, and `flux` now agrees with them, so
-per the
+This closes a fail-open gate rather than deprecating a behavior: Flux already
+refused these values when it rendered the release, so per the
 [deprecation policy](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
 it owes no notice window. Only a template's own `fail` refuses the bundle. A
 component with a `--dynamic` path is not checked, because its values can be

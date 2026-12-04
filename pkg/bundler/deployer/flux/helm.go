@@ -247,6 +247,8 @@ func (g *Generator) chartDataFor(dirName, payloadVersion string) ChartData {
 // the cluster and may accept what this render does not. A template that
 // manifest.Render cannot parse or execute is logged. A component with dynamic
 // paths is not rendered: the operator edits their values before installing.
+// The render uses Sprig's default, so that default does not steer the check
+// away from what Helm does.
 func (g *Generator) trialRenderManifests(ctx context.Context, refs []recipe.ComponentRef) error {
 	for _, ref := range refs {
 		if len(g.DynamicValues[ref.Name]) > 0 {
@@ -267,6 +269,7 @@ func (g *Generator) trialRenderManifests(ctx context.Context, refs []recipe.Comp
 				ChartName:     data.Name,
 				ChartVersion:  data.AICRVersion,
 				Values:        values,
+				SprigDefault:  true,
 			}
 			names := make([]string, 0, len(chart.manifests))
 			for name := range chart.manifests {
