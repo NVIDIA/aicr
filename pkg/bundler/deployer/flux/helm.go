@@ -249,9 +249,6 @@ func (g *Generator) chartDataFor(dirName, payloadVersion string) ChartData {
 // paths is not rendered: the operator edits their values before installing.
 func (g *Generator) trialRenderManifests(ctx context.Context, refs []recipe.ComponentRef) error {
 	for _, ref := range refs {
-		if err := ctx.Err(); err != nil {
-			return errors.WrapCtxErr(err, errors.ErrCodeTimeout, "context cancelled while rendering manifests")
-		}
 		if len(g.DynamicValues[ref.Name]) > 0 {
 			continue
 		}
@@ -277,6 +274,9 @@ func (g *Generator) trialRenderManifests(ctx context.Context, refs []recipe.Comp
 			}
 			sort.Strings(names)
 			for _, name := range names {
+				if err := ctx.Err(); err != nil {
+					return errors.WrapCtxErr(err, errors.ErrCodeTimeout, "context cancelled while rendering manifests")
+				}
 				_, err := manifest.Render(chart.manifests[name], input)
 				if manifest.IsFail(err) {
 					return errors.Wrap(errors.ErrCodeInvalidRequest,
