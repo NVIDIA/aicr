@@ -15,8 +15,10 @@
 package flux
 
 import (
+	"bytes"
 	"context"
 	"flag"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -28,6 +30,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"aicr.run/pkg/bundler/deployer"
+	"aicr.run/pkg/bundler/deployer/localformat"
 	"aicr.run/pkg/bundler/deployer/localformat/localformattest"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
@@ -3595,4 +3598,318 @@ func TestGenerate_ManifestChartsDisableWait(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestGenerate_ManifestTemplatesRenderedAtBundleTime covers the trial render
+// of the charts generated from recipe manifests, in every chart shape. Values
+// a template refuses fail the bundle with the template's own code, before
+// anything is written. The templates ship unrendered. A component with a
+// dynamic path is not rendered.
+func TestGenerate_ManifestTemplatesRenderedAtBundleTime(t *testing.T) {
+	const (
+		comp    = "network-operator"
+		guarded = `kind: ConfigMap
+metadata:
+  name: guarded
+{{- with (index .Values "network-operator").resources }}
+{{- if not .limits }}
+{{- fail "resources must set limits" }}
+{{- end }}
+data:
+  limits: {{ .limits | quote }}
+{{- end }}
+`
+		refuses = `{{- fail "refused" }}
+`
+		unparsed = `kind: ConfigMap
+metadata:
+  name: {{ .Values.name
+`
+		// helmFunction and helmObject render under Helm, but manifest.Render
+		// has neither the function nor the object.
+		helmFunction = `kind: ConfigMap
+metadata:
+  name: {{ required "a name" "from-helm" }}
+`
+		helmObject = `kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}
+`
+		plain = `kind: ConfigMap
+metadata:
+  name: plain
+`
+	)
+	chartRef := recipe.ComponentRef{
+		Name:      comp,
+		Namespace: "nvidia-network-operator",
+		Chart:     "network-operator",
+		Version:   "v25.4.0",
+		Type:      recipe.ComponentTypeHelm,
+		Source:    "https://helm.ngc.nvidia.com/nvidia",
+	}
+	manifestOnlyRef := recipe.ComponentRef{Name: comp, Namespace: "nvidia-network-operator", Type: recipe.ComponentTypeHelm}
+	incomplete := map[string]any{"resources": map[string]any{"requests": "1Gi"}}
+	complete := map[string]any{"resources": map[string]any{"requests": "1Gi", "limits": "2Gi"}}
+	one := func(template string) map[string]string { return map[string]string{"guarded.yaml": template} }
+	// chartIs is a template that renders only as the named chart, at the AICR
+	// version, in the component's namespace.
+	chartIs := func(chart string) string {
+		return `{{- if not (and (eq .Chart.Name "` + chart + `") (eq .Chart.Version "0.9.0") (eq .Release.Namespace "nvidia-network-operator")) }}` +
+			`{{- fail (printf "rendered as %s %s in %s" .Chart.Name .Chart.Version .Release.Namespace) }}{{- end }}` + "\nkind: ConfigMap\n"
+	}
+
+	tests := []struct {
+		name    string
+		ref     recipe.ComponentRef
+		pre     map[string]string
+		main    map[string]string
+		values  map[string]any
+		dynamic []string
+		oci     string
+		// wantCode and wantMsg describe the expected failure; empty wantCode
+		// expects a bundle.
+		wantCode errors.ErrorCode
+		wantMsg  string
+		// wantConfigMap is a line the main chart's ConfigMap must carry.
+		wantConfigMap string
+		// wantWarn names the manifests a warning must say were not checked;
+		// empty expects no such warning.
+		wantWarn []string
+	}{
+		{name: "post chart, refused values", ref: chartRef, main: one(guarded), values: incomplete,
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "resources must set limits"},
+		{name: "pre chart, refused values", ref: chartRef, pre: one(guarded), values: incomplete,
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "resources must set limits"},
+		{name: "pre chart refused beside an accepted post chart", ref: chartRef, pre: one(guarded), main: one(plain), values: incomplete,
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "resources must set limits"},
+		{name: "post chart refused beside an accepted pre chart", ref: chartRef, pre: one(plain), main: one(guarded), values: incomplete,
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "resources must set limits"},
+		{name: "manifest-only chart, refused values", ref: manifestOnlyRef, main: one(guarded), values: incomplete,
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "resources must set limits"},
+		{name: "chartRef shape, refused values", ref: chartRef, main: one(guarded), values: incomplete, oci: "aicr-bundle",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "resources must set limits"},
+		{name: "first refusing template by name is reported", ref: chartRef, values: complete,
+			main:     map[string]string{"c.yaml": refuses, "b.yaml": refuses, "a.yaml": plain},
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "render manifest b.yaml for network-operator"},
+		{name: "refusal after templates only Helm renders", ref: chartRef, values: complete,
+			main:     map[string]string{"a.yaml": helmFunction, "b.yaml": helmObject, "c.yaml": refuses},
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "render manifest c.yaml for network-operator",
+			wantWarn: []string{"a.yaml", "b.yaml"}},
+		{name: "no values", ref: chartRef, main: one(refuses),
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "refused"},
+
+		{name: "accepted values", ref: chartRef, main: one(guarded), values: complete},
+		{name: "template using a Helm function is left for Helm", ref: chartRef, main: one(helmFunction), values: complete,
+			wantWarn: []string{"guarded.yaml"}},
+		{name: "template using a Helm object is left for Helm", ref: chartRef, main: one(helmObject), values: complete,
+			wantWarn: []string{"guarded.yaml"}},
+		{name: "template that does not parse is left for Helm", ref: chartRef, main: one(unparsed), values: complete,
+			wantWarn: []string{"guarded.yaml"}},
+		{name: "accepted values, pre and post charts", ref: chartRef, pre: one(guarded), main: one(guarded), values: complete},
+		{name: "accepted values, manifest-only chart", ref: manifestOnlyRef, main: one(guarded), values: complete},
+		{name: "no values, accepted", ref: chartRef, main: one(guarded)},
+		{name: "dynamic path with a bundle-time value is not rendered", ref: chartRef, pre: one(refuses), main: one(refuses), values: complete,
+			dynamic: []string{"resources.limits"}, wantConfigMap: "limits: 2Gi"},
+		{name: "dynamic path with no bundle-time value is not rendered", ref: chartRef, pre: one(refuses), main: one(refuses), values: incomplete,
+			dynamic: []string{"resources.limits"}, wantConfigMap: `limits: ""`},
+		{name: "dynamic path with no values at all is not rendered", ref: chartRef, main: one(refuses),
+			dynamic: []string{"resources.limits"}, wantConfigMap: `limits: ""`},
+
+		{name: "pre chart is rendered as the chart Flux installs", ref: chartRef, values: complete,
+			pre: one(chartIs("network-operator-pre"))},
+		{name: "post chart is rendered as the chart Flux installs", ref: chartRef, values: complete,
+			main: one(chartIs("network-operator-post"))},
+		{name: "manifest-only chart is rendered as the chart Flux installs", ref: manifestOnlyRef, values: complete,
+			main: one(chartIs("network-operator"))},
+		{name: "a template sees no other chart", ref: chartRef, values: complete, main: one(chartIs("network-operator")),
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "rendered as network-operator-post 0.9.0 in nvidia-network-operator"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			recipeResult := &recipe.RecipeResult{}
+			recipeResult.Metadata.Version = testVersion
+			recipeResult.ComponentRefs = []recipe.ComponentRef{tt.ref}
+			asManifests := func(templates map[string]string) map[string]map[string][]byte {
+				if templates == nil {
+					return nil
+				}
+				files := make(map[string][]byte, len(templates))
+				for name, content := range templates {
+					files[name] = []byte(content)
+				}
+				return map[string]map[string][]byte{comp: files}
+			}
+			g := &Generator{
+				RecipeResult:          recipeResult,
+				ComponentPreManifests: asManifests(tt.pre),
+				ComponentManifests:    asManifests(tt.main),
+				Version:               "v0.9.0",
+				RepoURL:               "https://github.com/my-org/gitops.git",
+				OCISourceName:         tt.oci,
+			}
+			if tt.values != nil {
+				g.ComponentValues = map[string]map[string]any{comp: tt.values}
+			}
+			if tt.dynamic != nil {
+				g.DynamicValues = map[string][]string{comp: tt.dynamic}
+			}
+
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(previous) })
+
+			outputDir := t.TempDir()
+			_, err := g.Generate(context.Background(), outputDir)
+			if got := strings.Count(logs.String(), "manifest template not checked at bundle time"); got != len(tt.wantWarn) {
+				t.Errorf("logged %d unchecked-template warnings, want %d:\n%s", got, len(tt.wantWarn), logs.String())
+			}
+			for _, name := range tt.wantWarn {
+				if !strings.Contains(logs.String(), "manifest="+name) {
+					t.Errorf("no unchecked-template warning names %s:\n%s", name, logs.String())
+				}
+			}
+			if tt.wantCode != "" {
+				if err == nil {
+					t.Fatal("Generate() error = nil, want the template's failure")
+				}
+				errorstest.WantReportedCode(t, err, tt.wantCode)
+				if !strings.Contains(err.Error(), tt.wantMsg) {
+					t.Errorf("Generate() error = %q, want it to contain %q", err, tt.wantMsg)
+				}
+				entries, readErr := os.ReadDir(outputDir)
+				if readErr != nil {
+					t.Fatalf("read output directory: %v", readErr)
+				}
+				if len(entries) != 0 {
+					t.Errorf("Generate() wrote %d entries before failing, want none", len(entries))
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Generate() error = %v", err)
+			}
+			mainDir := comp + "-post"
+			if tt.ref.Chart == "" && tt.ref.Source == "" {
+				mainDir = comp
+			}
+			for dir, templates := range map[string]map[string]string{comp + "-pre": tt.pre, mainDir: tt.main} {
+				for name, want := range templates {
+					if got := readFile(t, filepath.Join(outputDir, dir, "templates", name)); got != want {
+						t.Errorf("%s/templates/%s was rewritten, want the unrendered template:\n%s", dir, name, got)
+					}
+				}
+			}
+			if tt.wantConfigMap != "" {
+				cm := readFile(t, filepath.Join(outputDir, mainDir, "configmap-values.yaml"))
+				if !strings.Contains(cm, tt.wantConfigMap) {
+					t.Errorf("configmap-values.yaml does not carry %q:\n%s", tt.wantConfigMap, cm)
+				}
+			}
+		})
+	}
+}
+
+// TestGenerate_UncheckedManifestLeavesLaterComponentsChecked checks that a
+// template left for Helm in one component does not stop a later component's
+// refusal.
+func TestGenerate_UncheckedManifestLeavesLaterComponentsChecked(t *testing.T) {
+	recipeResult := &recipe.RecipeResult{}
+	recipeResult.Metadata.Version = testVersion
+	recipeResult.ComponentRefs = []recipe.ComponentRef{
+		{Name: "first", Namespace: "first", Type: recipe.ComponentTypeHelm},
+		{Name: "second", Namespace: "second", Type: recipe.ComponentTypeHelm},
+	}
+	recipeResult.DeploymentOrder = []string{"first", "second"}
+	g := &Generator{
+		RecipeResult: recipeResult,
+		ComponentManifests: map[string]map[string][]byte{
+			"first":  {"helm-only.yaml": []byte("kind: ConfigMap\nmetadata:\n  name: {{ .Release.Name }}\n")},
+			"second": {"refuses.yaml": []byte("{{- fail \"refused\" }}\n")},
+		},
+		Version: "v0.9.0",
+		RepoURL: "https://github.com/my-org/gitops.git",
+	}
+
+	_, err := g.Generate(context.Background(), t.TempDir())
+	if err == nil {
+		t.Fatal("Generate() error = nil, want the second component's refusal")
+	}
+	errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+	if want := "render manifest refuses.yaml for second"; !strings.Contains(err.Error(), want) {
+		t.Errorf("Generate() error = %q, want it to contain %q", err, want)
+	}
+}
+
+// TestTrialRenderManifests_ContextCanceled checks that the trial render stops
+// for a canceled context without rendering.
+func TestTrialRenderManifests_ContextCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	g := &Generator{
+		ComponentManifests: map[string]map[string][]byte{
+			"network-operator": {"refuses.yaml": []byte("{{- fail \"refused\" }}\n")},
+		},
+	}
+	err := g.trialRenderManifests(ctx, []recipe.ComponentRef{{Name: "network-operator", Type: recipe.ComponentTypeHelm}})
+	errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
+}
+
+// TestGenerate_ManifestTemplatesRenderedBeforePull checks that refused values
+// fail a vendored bundle before any upstream chart is pulled.
+func TestGenerate_ManifestTemplatesRenderedBeforePull(t *testing.T) {
+	recipeResult := &recipe.RecipeResult{}
+	recipeResult.Metadata.Version = testVersion
+	recipeResult.ComponentRefs = []recipe.ComponentRef{
+		{
+			Name:      "cert-manager",
+			Namespace: "cert-manager",
+			Chart:     "cert-manager",
+			Version:   "v1.17.2",
+			Type:      recipe.ComponentTypeHelm,
+			Source:    "https://charts.jetstack.io",
+		},
+		{
+			Name:      "network-operator",
+			Namespace: "nvidia-network-operator",
+			Chart:     "network-operator",
+			Version:   "v25.4.0",
+			Type:      recipe.ComponentTypeHelm,
+			Source:    "https://helm.ngc.nvidia.com/nvidia",
+		},
+	}
+	recipeResult.DeploymentOrder = []string{"cert-manager", "network-operator"}
+
+	puller := &countingPuller{}
+	g := &Generator{
+		RecipeResult: recipeResult,
+		ComponentManifests: map[string]map[string][]byte{
+			"network-operator": {"refuses.yaml": []byte("{{- fail \"refused\" }}\n")},
+		},
+		Version:      "v0.9.0",
+		RepoURL:      "https://github.com/my-org/gitops.git",
+		VendorCharts: true,
+		Puller:       puller,
+	}
+
+	_, err := g.Generate(context.Background(), t.TempDir())
+	if err == nil {
+		t.Fatal("Generate() error = nil, want the template's failure")
+	}
+	errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+	if puller.pulls != 0 {
+		t.Errorf("pulled %d charts before the template failed, want 0", puller.pulls)
+	}
+}
+
+// countingPuller is a StubPuller that counts its pulls.
+type countingPuller struct {
+	localformattest.StubPuller
+	pulls int
+}
+
+func (p *countingPuller) Pull(ctx context.Context, c localformat.Component) ([]byte, localformat.VendorRecord, string, error) {
+	p.pulls++
+	return p.StubPuller.Pull(ctx, c)
 }

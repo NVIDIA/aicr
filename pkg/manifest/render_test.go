@@ -239,17 +239,25 @@ func TestRenderFail(t *testing.T) {
 		content  string
 		wantCode errors.ErrorCode
 		wantSub  string
+		wantFail bool
 	}{
 		{
 			name:     "fail reports an invalid request",
 			content:  `{{ if not .Values.app.limit }}{{ fail "app.limit is required" }}{{ end }}`,
 			wantCode: errors.ErrCodeInvalidRequest,
 			wantSub:  "app.limit is required",
+			wantFail: true,
 		},
 		{
 			name:     "other execution errors stay internal",
 			content:  `{{ template "missing" }}`,
 			wantCode: errors.ErrCodeInternal,
+		},
+		{
+			name:     "a template that does not parse is not a fail",
+			content:  `{{ required "app.limit" .Values.app.limit }}`,
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantSub:  "failed to parse manifest template",
 		},
 	}
 	for _, tt := range tests {
@@ -262,6 +270,15 @@ func TestRenderFail(t *testing.T) {
 			if !strings.Contains(err.Error(), tt.wantSub) {
 				t.Errorf("error %q does not contain %q", err.Error(), tt.wantSub)
 			}
+			if got := IsFail(err); got != tt.wantFail {
+				t.Errorf("IsFail() = %v, want %v", got, tt.wantFail)
+			}
+			if wrapped := errors.Wrap(errors.ErrCodeInvalidRequest, "render", err); IsFail(wrapped) != tt.wantFail {
+				t.Errorf("IsFail() of the wrapped error = %v, want %v", !tt.wantFail, tt.wantFail)
+			}
 		})
+	}
+	if IsFail(nil) {
+		t.Error("IsFail(nil) = true, want false")
 	}
 }

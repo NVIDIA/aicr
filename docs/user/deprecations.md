@@ -273,6 +273,35 @@ target and nothing else, and it is recorded here for that reason.
 and leave only the directory in `path`. For a local directory, set `path` to
 the whole directory and leave `source` out. Write a `tag` as git names it.
 
+### `flux` bundles with values a manifest template rejects
+
+**Surface:** CLI, REST, Go SDK ·
+**Deprecated in:** v1.5 · **Removed in:** v1.5 (entry moves to Removed when its tag lands)
+
+A manifest template can reject its values with `fail`. The `helm`,
+`helmfile`, `terraform`, `argocd`, `argocd-helm` and `fleet` deployers render
+manifest templates when the bundle is generated, so such values fail
+`aicr bundle` with `INVALID_REQUEST`. The `flux` deployer ships the templates
+unrendered, so the same values produced a bundle, and the release failed when
+Flux rendered it on the cluster. `flux` now renders each template once when
+the bundle is generated, discards the output, and fails the bundle on a
+template's `fail`, with the same message as the other deployers.
+
+This closes a fail-open gate rather than deprecating a behavior: the other
+deployers already refuse these values, and `flux` now agrees with them, so
+per the
+[deprecation policy](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
+it owes no notice window. Only a template's own `fail` refuses the bundle. A
+component with a `--dynamic` path is not checked, because its values can be
+edited before the release is installed, and a template that AICR's renderer
+cannot evaluate is logged and left for Flux. See
+[Overrides that cannot take effect are rejected](bundling.md#overrides-that-cannot-take-effect-are-rejected).
+
+**What to do.** Nothing, unless a pipeline generates a `flux` bundle from
+values a template rejects and expects `aicr bundle` to succeed. Supply the
+values the template's message asks for, or declare them with `--dynamic` to
+set them at install time.
+
 ### `--data` directories the startup capture refuses
 
 **Surface:** CLI, Go SDK ·

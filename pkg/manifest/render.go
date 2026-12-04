@@ -63,9 +63,10 @@ type chartData struct {
 // Render renders manifest content as a Go template with Helm-compatible data
 // and functions. Templates can use .Values, .Release, .Chart, and functions
 // like toYaml, nindent, toString, default, and fail. A template that calls
-// fail returns ErrCodeInvalidRequest. Bounded to MaxSpecFileBytes
-// as a defense-in-depth check; callers reading from disk/network should
-// already enforce the same limit at the source.
+// fail returns ErrCodeInvalidRequest, which IsFail tells apart from a template
+// that does not parse. Bounded to MaxSpecFileBytes as a defense-in-depth
+// check; callers reading from disk/network should already enforce the same
+// limit at the source.
 func Render(content []byte, input RenderInput) ([]byte, error) {
 	if int64(len(content)) > defaults.MaxSpecFileBytes {
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
@@ -100,6 +101,23 @@ func Render(content []byte, input RenderInput) ([]byte, error) {
 	return []byte(buf.String()), nil
 }
 
+// failError is what a template's call to fail returns.
+type failError struct {
+	err *errors.StructuredError
+}
+
+func (e *failError) Error() string { return e.err.Error() }
+
+func (e *failError) Unwrap() error { return e.err }
+
+// IsFail reports whether err comes from a template's own call to fail, as
+// opposed to a template Render could not parse or execute, which may use a
+// Helm feature Render does not provide.
+func IsFail(err error) bool {
+	_, ok := stderrors.AsType[*failError](err)
+	return ok
+}
+
 // helmFuncMap returns Helm-compatible template functions for manifest rendering.
 func helmFuncMap() template.FuncMap {
 	return template.FuncMap{
@@ -125,7 +143,7 @@ func helmFuncMap() template.FuncMap {
 			return "\n" + strings.Join(lines, "\n")
 		},
 		"fail": func(msg string) (string, error) {
-			return "", errors.New(errors.ErrCodeInvalidRequest, msg)
+			return "", &failError{errors.New(errors.ErrCodeInvalidRequest, msg)}
 		},
 		"toString": func(v any) string {
 			return fmt.Sprintf("%v", v)

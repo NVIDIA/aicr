@@ -17,6 +17,7 @@ package flux
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -28,6 +29,7 @@ import (
 	"aicr.run/pkg/component"
 	"aicr.run/pkg/errors"
 	helmutil "aicr.run/pkg/helm"
+	"aicr.run/pkg/manifest"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/serializer"
 )
@@ -234,6 +236,60 @@ func (g *Generator) chartDataFor(dirName, payloadVersion string) ChartData {
 		AICRVersion:      aicrVersion,
 		ComponentVersion: payloadVersion,
 	}
+}
+
+// trialRenderManifests renders the templates of every chart the generator
+// builds from recipe manifests and discards the output, so that values a
+// template refuses with fail refuse the bundle here instead of failing the
+// release on the cluster. The templates ship unrendered either way.
+//
+// Nothing else refuses the bundle, because Helm renders these templates on
+// the cluster and may accept what this render does not. A template that
+// manifest.Render cannot parse or execute is logged. A component with dynamic
+// paths is not rendered: the operator edits their values before installing.
+func (g *Generator) trialRenderManifests(ctx context.Context, refs []recipe.ComponentRef) error {
+	for _, ref := range refs {
+		if err := ctx.Err(); err != nil {
+			return errors.WrapCtxErr(err, errors.ErrCodeTimeout, "context cancelled while rendering manifests")
+		}
+		if len(g.DynamicValues[ref.Name]) > 0 {
+			continue
+		}
+		values := g.ComponentValues[ref.Name]
+		for _, chart := range []struct {
+			name      string
+			manifests map[string][]byte
+		}{
+			{ref.Name + "-pre", g.ComponentPreManifests[ref.Name]},
+			{terminalReleaseNameFor(ref, g.ComponentManifests), g.ComponentManifests[ref.Name]},
+		} {
+			data := g.chartDataFor(chart.name, ref.Version)
+			input := manifest.RenderInput{
+				ComponentName: ref.Name,
+				Namespace:     ref.Namespace,
+				ChartName:     data.Name,
+				ChartVersion:  data.AICRVersion,
+				Values:        values,
+			}
+			names := make([]string, 0, len(chart.manifests))
+			for name := range chart.manifests {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			for _, name := range names {
+				_, err := manifest.Render(chart.manifests[name], input)
+				if manifest.IsFail(err) {
+					return errors.Wrap(errors.ErrCodeInvalidRequest,
+						fmt.Sprintf("render manifest %s for %s", name, ref.Name), err)
+				}
+				if err != nil {
+					slog.Warn("manifest template not checked at bundle time; Flux renders it when it reconciles the release",
+						"component", ref.Name, "manifest", name, "error", err)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // generateManifestHelmChart packages manifest templates as a local Helm chart
