@@ -409,9 +409,12 @@ image mirror supplies. The workload uses a mounted workspace if one is present,
 then copies `/opt/megatron-lm` from its image, and only when neither exists
 clones `https://github.com/NVIDIA/Megatron-LM.git` at the tag `core_v0.15.2`
 (commit `45b404c8aa2f` when last checked). The pinned `pytorch` images do not
-carry `/opt/megatron-lm`, and AICR's check sets no alternative source
-repository, so on a disconnected cluster the stock run fails at the clone; see the nvcre row of the [Component Catalog](component-catalog.md) for
-the two ways to provide the source.
+carry `/opt/megatron-lm`. The `Certification` AICR generates sets only the
+pinned image from the qualification entry: it mounts no workspace, takes no
+custom image, and sets no alternative source repository. So AICR's check cannot
+run on a disconnected cluster; it fails at the clone. A `Certification` you
+write yourself can supply the source through a workspace or an image that
+carries it; see the nvcre row of the [Component Catalog](component-catalog.md).
 
 The inference performance check also runs the Dynamo runtime images
 `nvcr.io/nvidia/ai-dynamo/vllm-runtime` and
