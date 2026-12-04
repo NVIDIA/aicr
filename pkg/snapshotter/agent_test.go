@@ -1359,3 +1359,54 @@ func TestDeployAndCollectGeneratesRunIDWithoutMutatingConfig(t *testing.T) {
 			"silently pin a duplicate RunID", cfg.RunID)
 	}
 }
+
+func TestJobFailureMessage(t *testing.T) {
+	tests := []struct {
+		name           string
+		autoInjected   bool
+		privileged     bool
+		transient      bool
+		wantContains   []string
+		wantNotContain []string
+	}{
+		{
+			name:         "auto-injected privileged suggests require-gpu",
+			autoInjected: true,
+			privileged:   true,
+			wantContains: []string{"auto-injected node selector", "--node-selector", "--require-gpu"},
+		},
+		{
+			name:           "auto-injected restricted omits require-gpu",
+			autoInjected:   true,
+			privileged:     false,
+			wantContains:   []string{"auto-injected node selector", "--node-selector"},
+			wantNotContain: []string{"--require-gpu"},
+		},
+		{
+			name:           "transient without injection",
+			transient:      true,
+			wantContains:   []string{"verify target nodes are Ready"},
+			wantNotContain: []string{"auto-injected", "--require-gpu"},
+		},
+		{
+			name:           "deterministic without injection",
+			wantContains:   []string{"job failed"},
+			wantNotContain: []string{"("},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := jobFailureMessage(tt.autoInjected, tt.privileged, tt.transient)
+			for _, s := range tt.wantContains {
+				if !strings.Contains(got, s) {
+					t.Errorf("jobFailureMessage() = %q, want it to contain %q", got, s)
+				}
+			}
+			for _, s := range tt.wantNotContain {
+				if strings.Contains(got, s) {
+					t.Errorf("jobFailureMessage() = %q, want it not to contain %q", got, s)
+				}
+			}
+		})
+	}
+}

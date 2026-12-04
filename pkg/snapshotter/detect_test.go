@@ -70,17 +70,32 @@ func TestMaybeInjectGPUNodeSelector(t *testing.T) {
 		}
 	})
 
-	t.Run("no-op when RequireGPU is true", func(t *testing.T) {
+	t.Run("no-op when RequireGPU is true in privileged mode", func(t *testing.T) {
 		clientset := fake.NewClientset(gpuNode())
-		cfg := &AgentConfig{RequireGPU: true}
+		cfg := &AgentConfig{RequireGPU: true, Privileged: true}
 
 		injected := maybeInjectGPUNodeSelector(ctx, clientset, cfg)
 
 		if injected {
-			t.Error("expected no injection when RequireGPU is set")
+			t.Error("expected no injection when RequireGPU is set in privileged mode")
 		}
 		if len(cfg.NodeSelector) != 0 {
 			t.Error("NodeSelector should remain empty")
+		}
+	})
+
+	t.Run("injects selector when RequireGPU is true in restricted mode", func(t *testing.T) {
+		clientset := fake.NewClientset(gpuNode())
+		cfg := &AgentConfig{RequireGPU: true, Privileged: false}
+
+		injected := maybeInjectGPUNodeSelector(ctx, clientset, cfg)
+
+		if !injected {
+			t.Error("expected injection when RequireGPU is set in restricted mode")
+		}
+		if cfg.NodeSelector["nvidia.com/gpu.present"] != "true" {
+			t.Errorf("NodeSelector[nvidia.com/gpu.present] = %q, want %q",
+				cfg.NodeSelector["nvidia.com/gpu.present"], "true")
 		}
 	})
 

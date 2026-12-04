@@ -567,7 +567,7 @@ func snapshotCmdFlags() []cli.Flag {
 		&cli.BoolFlag{
 			Name:     "require-gpu",
 			Sources:  cli.EnvVars("AICR_REQUIRE_GPU"),
-			Usage:    "Require GPU detection. Fails the snapshot if no GPU is found. In agent mode, also requests nvidia.com/gpu resource for the pod (required in CDI environments).",
+			Usage:    "Require GPU detection. Fails the snapshot if no GPU is found. In privileged agent mode, also requests nvidia.com/gpu resource for the pod (required in CDI environments).",
 			Category: catAgentDeployment,
 		},
 		&cli.StringFlag{

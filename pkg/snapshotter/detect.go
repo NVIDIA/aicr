@@ -30,7 +30,9 @@ const gpuNodeLabelPrefix = "nvidia.com/gpu."
 // maybeInjectGPUNodeSelector auto-targets GPU nodes when no explicit placement
 // constraints are set. It is a no-op when any of the following is true:
 //   - config.NodeSelector is already set (user intent preserved)
-//   - config.RequireGPU is true (K8s scheduler enforces GPU placement via resource request)
+//   - config.RequireGPU and config.Privileged are both true (K8s scheduler
+//     enforces GPU placement via the nvidia.com/gpu request, which only
+//     privileged mode adds)
 //   - config.RuntimeClassName is non-empty (caller specified explicit runtime config)
 //
 // When constraints are absent, it lists nodes with nvidia.com/gpu.present=true
@@ -43,7 +45,7 @@ const gpuNodeLabelPrefix = "nvidia.com/gpu."
 // timeout. The caller should include the auto-injected selector in timeout error
 // messages so operators understand the cause.
 func maybeInjectGPUNodeSelector(ctx context.Context, clientset k8sclient.Interface, config *AgentConfig) bool {
-	if len(config.NodeSelector) > 0 || config.RequireGPU || config.RuntimeClassName != "" {
+	if len(config.NodeSelector) > 0 || (config.RequireGPU && config.Privileged) || config.RuntimeClassName != "" {
 		return false
 	}
 
