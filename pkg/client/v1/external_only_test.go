@@ -406,7 +406,7 @@ func TestCatalogNoticeAnchors(t *testing.T) {
 			slugs[strings.ReplaceAll(drop.ReplaceAllString(strings.ToLower(heading), ""), " ", "-")] = true
 		}
 	}
-	for _, notice := range []deprecation.Notice{uncapturedCatalogNotice, outputInsideCatalogNotice} {
+	for _, notice := range []deprecation.Notice{uncapturedCatalogNotice, outputInsideCatalogNotice, catalogMismatchNotice} {
 		if !slugs[notice.Anchor] {
 			t.Errorf("no deprecations.md heading has anchor %q", notice.Anchor)
 		}

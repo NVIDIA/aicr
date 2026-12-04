@@ -188,13 +188,17 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
+// catalogRemovalRelease is the release that removes the catalog behaviors the
+// notices in this package announce.
+const catalogRemovalRelease = "v2.0.0"
+
 // uncapturedCatalogNotice announces that a --data directory the startup
 // capture refuses (over the artifact catalog limits, or holding a file that is
 // not a regular file or is not permitted to be read) still loads uncaptured.
 var uncapturedCatalogNotice = deprecation.Notice{
 	Subject:     "loading a --data directory the startup catalog capture refuses",
 	Replacement: "a --data directory holding only readable catalog files within the capture limits",
-	RemovedIn:   "v2.0.0",
+	RemovedIn:   catalogRemovalRelease,
 	Anchor:      "--data-directories-the-startup-capture-refuses",
 }
 
@@ -1878,6 +1882,22 @@ func facadeResultFromInternal(r *recipe.RecipeResult, name string) *RecipeResult
 // passes ValidateState / BundleComponents' assertOwns check — same as a
 // RecipeResult produced by ResolveRecipe.
 //
+// # Catalog identity
+//
+// A saved recipe records the catalog it was resolved from (metadata.catalog).
+// LoadRecipe compares that record with this Client's catalog:
+//
+//   - Both embedded, with different digests: the recipe came from another
+//     aicr release. It loads, with an info log. This stays so after v2.0.0.
+//   - Any other difference: through v1.x the recipe loads with a warning and
+//     a deprecation notice, and RecipeResult.CatalogNotice reports it. From
+//     v2.0.0 LoadRecipe returns ErrCodeInvalidRequest.
+//   - No record: the recipe loads, with a warning unless the Client's
+//     catalog is the embedded one.
+//
+// A Client whose source records no identity (an OCI source, or a --data
+// directory read without capture) makes no comparison.
+//
 // Errors:
 //   - ErrCodeInvalidRequest when the Client is nil, ctx is nil, path is
 //     empty, or the Client has been Closed.
@@ -1885,6 +1905,13 @@ func facadeResultFromInternal(r *recipe.RecipeResult, name string) *RecipeResult
 //     ErrCodeInvalidRequest for an overlay without criteria,
 //     ErrCodeInternal for a read or parse failure).
 func (c *Client) LoadRecipe(ctx context.Context, path, kubeconfig string) (*RecipeResult, error) {
+	return c.loadRecipe(ctx, path, kubeconfig, true)
+}
+
+// loadRecipe is LoadRecipe with the catalog identity check optional. An
+// upgrade check compares two saved recipes with each other, so it loads both
+// without the check.
+func (c *Client) loadRecipe(ctx context.Context, path, kubeconfig string, checkIdentity bool) (*RecipeResult, error) {
 	if c == nil {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "aicr client not initialized")
 	}
@@ -1923,6 +1950,13 @@ func (c *Client) LoadRecipe(ctx context.Context, path, kubeconfig string) (*Reci
 		return nil, err
 	}
 
+	mismatch := false
+	if checkIdentity {
+		if mismatch, err = checkCatalogIdentity(loaded, dp, path); err != nil {
+			return nil, err
+		}
+	}
+
 	// Use the load-path constructor (tolerant of a nil Criteria) rather than
 	// the resolve-path one: recipe.LoadFromFile accepts already-hydrated and
 	// bare RecipeResult files that carry no Criteria, and rejecting them here
@@ -1934,6 +1968,7 @@ func (c *Client) LoadRecipe(ctx context.Context, path, kubeconfig string) (*Reci
 	// Stamp the owning Client so ValidateState / BundleComponents accept
 	// this result — same owner-token contract as ResolveRecipe.
 	result.owner = c
+	result.catalogMismatch = mismatch
 	return result, nil
 }
 

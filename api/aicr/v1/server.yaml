@@ -676,7 +676,11 @@ paths:
         built where the bundle is made, which the aicr CLI supports and this
         server does not. The check reads the recipe as posted, so it also
         applies to a component that is disabled or that the bundlers or set
-        parameters would leave out.
+        parameters would leave out. A recipe whose metadata.catalog records a
+        catalog other than the server's is deprecated: it still gets its
+        bundle, with a Link response header with rel="deprecation" pointing at
+        the migration entry. A recipe resolved from the embedded catalog of
+        another release is not affected.
       parameters:
         - $ref: "#/components/parameters/RequestId"
         - $ref: "#/components/parameters/BundleComponents"
