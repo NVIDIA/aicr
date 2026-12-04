@@ -298,7 +298,9 @@ transitions:
       every Anchor PodGangMap write from the new operator, and dynamo-platform
       1.6 refuses to install or upgrade until a grove-operator at alpha.14 or
       later has finished rolling out. The operator ClusterRole gains get,
-      list, watch and delete on resource.nvidia.com computedomains.
+      list, watch and delete on resource.nvidia.com computedomains,
+      cluster-wide and unconditionally: no chart value removes the rule, so
+      the operator can delete any ComputeDomain in any namespace.
     stepsByDeployer:
       - deployers: [helm, helmfile]
         steps:
