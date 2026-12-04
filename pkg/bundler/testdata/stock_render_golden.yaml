@@ -6503,17 +6503,17 @@ rke2-sles:
   012-nvsentinel/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   012-nvsentinel/install.sh: 88363f6321e491211026e8aca9a99a75ed1893e7f6e576b9912697269cf15f95
   012-nvsentinel/upstream.env: 079db624d9c126203ae99d20234a64b0040992f6fb6e3da4d5822a7aeeac3d8e
-  012-nvsentinel/values.yaml: 20ecd28779aa9e6ce1736d4c1954a866af2314d56c036a2bf9345faa0ce67ddb
+  012-nvsentinel/values.yaml: 017d7a2ba167b0744b93293369c1b9a30e56cc3cb85ad786e41669dbfa9e5051
   013-prometheus-adapter/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   013-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   013-prometheus-adapter/upstream.env: 9ab918b32522baca13cd37bad7f420a206a19bb763b81041e174fffffe3da724
   013-prometheus-adapter/values.yaml: 0bd5bfcf4947a30ea12ccfcee961eae880524a1fcc02778ca04861b021408a02
   README.md: 8a36f231b8b7971bb0732cf03d334dede764a27110f0b74b20e0d03d13f42a7e
   UPGRADING.md: 3e79c41f9c2a43a46b30196a9ce75f89129bf4cc6029e44a1af9645d54d9121e
-  bundle-info.yaml: b67b69e0f455d10f3136bb11c9530d96a3a91a38ae236a0055eb8590b1dce00b
-  checksums.txt: 7a8da3a57475f24e88f62355994605c43bf3479e6b2ffe95ac4c2335aa588f2a
+  bundle-info.yaml: aec9fed0ad4c771ba53bbf894cff54a255f85b538c546d02fe83cf92d1861492
+  checksums.txt: fa8243c6e1bf00b50238e8ae9f8b38bdf37c6bfe2de8c8b72f9e6ad61adc7394
   deploy.sh: c208f3fb64ed64b13337e3eeb8674a566c1bacf151c5ea6e7d79b368b5918c5f
-  recipe.yaml: d4c96c466e494d1520294970e4986e59de94d99110b9c285e4cd3410ea812e9c
+  recipe.yaml: 3e50e21d81ec13793f698dd1689044f0fb4fafcc492c4c72152398c5d70fe7d4
 rtx-pro-6000-any:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
