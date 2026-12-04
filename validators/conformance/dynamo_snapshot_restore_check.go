@@ -311,8 +311,8 @@ func (g *nodeGroup) String() string {
 // created when no node matches the selector, every matching node is tainted
 // against the graph, or no group has a free GPU, since the worker would
 // otherwise wait out the capture timeout unscheduled. In the last case it also
-// names the nodes left out for a taint that have a free GPU, which a
-// --toleration for that taint would make usable.
+// names the nodes left out for a taint that have a free GPU, each with every
+// taint --toleration would have to cover to make it usable.
 func restoreCompatibleNodes(ctx *validators.Context, names []string) ([]string, string, error) {
 	list, err := ctx.Clientset.CoreV1().Nodes().List(ctx.Ctx, metav1.ListOptions{})
 	if err != nil {
@@ -342,7 +342,8 @@ func restoreCompatibleNodes(ctx *validators.Context, names []string) ([]string, 
 			unselected = append(unselected, name)
 			continue
 		}
-		if taint, found := untoleratedTaint(n, tolerations); found {
+		if taints := untoleratedTaints(n, tolerations); len(taints) > 0 {
+			taint := strings.Join(taints, ", ")
 			untolerated = append(untolerated, fmt.Sprintf("%s (%s)", name, taint))
 			tainted = append(tainted, n)
 			taintOf[name] = taint
@@ -413,7 +414,8 @@ func restoreCompatibleNodes(ctx *validators.Context, names []string) ([]string, 
 
 // noFreeGPUError reports that no group of nodes the graph may run on has an
 // unallocated GPU. It also names the nodes left out for a taint that have a
-// free GPU, which a --toleration for that taint would make usable.
+// free GPU, each with every taint --toleration would have to cover to make it
+// usable.
 func noFreeGPUError(groups []*nodeGroup, tainted []*corev1.Node, taintOf map[string]string, free map[string]int64) error {
 	busy := make([]string, 0, len(groups))
 	for _, g := range groups {
@@ -429,14 +431,15 @@ func noFreeGPUError(groups []*nodeGroup, tainted []*corev1.Node, taintOf map[str
 		}
 	}
 	if len(usable) > 0 {
-		msg += "; or add a --toleration for the taint of one of these nodes, left out for it with a GPU free: " + strings.Join(usable, ", ")
+		msg += "; or add a --toleration for every taint of one of these nodes, left out for them with a GPU free: " + strings.Join(usable, ", ")
 	}
 	return errors.New(errors.ErrCodeUnavailable, msg)
 }
 
-// untoleratedTaint returns the first NoSchedule or NoExecute taint on node that
-// no toleration covers, which keeps the scheduler from placing a pod there.
-func untoleratedTaint(node *corev1.Node, tolerations []corev1.Toleration) (string, bool) {
+// untoleratedTaints returns the NoSchedule and NoExecute taints on node that no
+// toleration covers, any of which keeps the scheduler from placing a pod there.
+func untoleratedTaints(node *corev1.Node, tolerations []corev1.Toleration) []string {
+	var untolerated []string
 	for i := range node.Spec.Taints {
 		taint := &node.Spec.Taints[i]
 		if taint.Effect != corev1.TaintEffectNoSchedule && taint.Effect != corev1.TaintEffectNoExecute {
@@ -446,10 +449,10 @@ func untoleratedTaint(node *corev1.Node, tolerations []corev1.Toleration) (strin
 			return t.ToleratesTaint(logr.Discard(), taint, false)
 		})
 		if !tolerated {
-			return taint.ToString(), true
+			untolerated = append(untolerated, taint.ToString())
 		}
 	}
-	return "", false
+	return untolerated
 }
 
 // unallocatedGPUs returns the nvidia.com/gpu each node has unallocated: its

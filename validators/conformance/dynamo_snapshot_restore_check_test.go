@@ -2736,6 +2736,9 @@ func TestRestoreCompatibleNodes(t *testing.T) {
 		return []*corev1.Node{withTaints(gpuNodeWith("a", a10, drv, krn), taint), withTaints(gpuNodeWith("b", a10, drv, krn), taint), gpuNodeWith("c", h100, drv, krn)}
 	}
 	otherKey := []corev1.Toleration{{Key: "other", Operator: corev1.TolerationOpExists}}
+	gpuPresent := corev1.Taint{Key: "nvidia.com/gpu", Value: "present", Effect: corev1.TaintEffectNoSchedule}
+	// a carries two taints; c is a group of one.
+	twoTaints := []*corev1.Node{withTaints(gpuNodeWith("a", a10, drv, krn), dedicated, gpuPresent), gpuNodeWith("c", h100, drv, krn)}
 	tests := []struct {
 		name        string
 		nodes       []*corev1.Node
@@ -2757,6 +2760,15 @@ func TestRestoreCompatibleNodes(t *testing.T) {
 		{name: "an untolerated NoExecute taint leaves a node out",
 			nodes:       taintedPair(corev1.Taint{Key: "dedicated", Value: "gpu", Effect: corev1.TaintEffectNoExecute}),
 			tolerations: otherKey, names: []string{"a", "b", "c"}, want: []string{"c"}, leftOut: "a (dedicated=gpu:NoExecute)"},
+		{name: "every untolerated taint of a node is named", nodes: twoTaints, tolerations: otherKey,
+			names: []string{"a", "c"}, want: []string{"c"},
+			leftOut: "left out for a taint --toleration does not cover: a (dedicated=gpu:NoSchedule, nvidia.com/gpu=present:NoSchedule)"},
+		{name: "a tolerated taint is not named beside an untolerated one", nodes: twoTaints,
+			tolerations: []corev1.Toleration{{Key: "nvidia.com/gpu", Operator: corev1.TolerationOpExists}},
+			names:       []string{"a", "c"}, want: []string{"c"}, leftOut: "a (dedicated=gpu:NoSchedule)"},
+		{name: "every node is tainted, with every taint named", nodes: twoTaints[:1], tolerations: otherKey,
+			names: []string{"a"}, wantCode: errors.ErrCodeInternal,
+			wantErr: []string{"carries a NoSchedule or NoExecute taint", ": a (dedicated=gpu:NoSchedule, nvidia.com/gpu=present:NoSchedule)"}},
 		{name: "a tolerated taint keeps the node", nodes: taintedPair(dedicated),
 			tolerations: []corev1.Toleration{{Key: "dedicated", Operator: corev1.TolerationOpExists}},
 			names:       []string{"a", "b", "c"}, want: []string{"a", "b"}, leftOut: "): c;"},
@@ -2828,8 +2840,12 @@ func TestRestoreCompatibleNodes(t *testing.T) {
 			pods:  []*corev1.Pod{gpuPod("on-c", "c", "1", corev1.PodRunning)},
 			names: []string{"a", "b", "c"}, wantCode: errors.ErrCodeUnavailable,
 			wantErr: []string{"no device-plugin GPU node has an unallocated nvidia.com/gpu", "): c; 0 unallocated",
-				"; or add a --toleration for the taint of one of these nodes, left out for it with a GPU free: " +
+				"; or add a --toleration for every taint of one of these nodes, left out for them with a GPU free: " +
 					"a (dedicated=gpu:NoSchedule; 1 unallocated nvidia.com/gpu), b (dedicated=gpu:NoSchedule; 1 unallocated nvidia.com/gpu)"}},
+		{name: "every tolerated group is full, a node with two taints is named with both", nodes: twoTaints, tolerations: otherKey,
+			pods:  []*corev1.Pod{gpuPod("on-c", "c", "1", corev1.PodRunning)},
+			names: []string{"a", "c"}, wantCode: errors.ErrCodeUnavailable,
+			wantErr: []string{"with a GPU free: a (dedicated=gpu:NoSchedule, nvidia.com/gpu=present:NoSchedule; 1 unallocated nvidia.com/gpu)"}},
 		{name: "a full tainted node is not suggested", nodes: taintedPair(dedicated), tolerations: otherKey,
 			pods:  []*corev1.Pod{gpuPod("on-c", "c", "1", corev1.PodRunning), gpuPod("on-a", "a", "1", corev1.PodRunning)},
 			names: []string{"a", "b", "c"}, wantCode: errors.ErrCodeUnavailable,
