@@ -497,8 +497,8 @@ github.com/shibumi/go-pathspec v1.3.0 h1:QUyMZhFo0Md5B8zV8x2tesohbb5kfbpTi9rBnKh
 github.com/shibumi/go-pathspec v1.3.0/go.mod h1:Xutfslp817l2I1cZvgcfeMQJG5QnU2lh5tVaaMCl3jE=
 github.com/shopspring/decimal v1.6.0 h1:DcTwjCj4tJPLuGZYsR9W0hyX9pQwMIkdo26Ig1T9xX4=
 github.com/shopspring/decimal v1.6.0/go.mod h1:gawqmDU56v4yIKSwfBSFip1HdCCXN8/+DMd9qYNcwME=
-github.com/sigstore/protobuf-specs v0.5.3-0.20261201151814-278083dcdefb h1:L/bW4gOMU3wiLV+wJ5K3jxKbgnH6Hi63c15ZW/74j7k=
-github.com/sigstore/protobuf-specs v0.5.3-0.20261201151814-278083dcdefb/go.mod h1:1QTwiRx4i1dbHGub43GV+0G/Y1rZdlyJDxPmJ+6RUOk=
+github.com/sigstore/protobuf-specs v0.5.3-0.20261203203448-755809c7f712 h1:O5oP52q3JhwTPqGB4fwRFPnQueXxnAPuorQQ0PIKS3Y=
+github.com/sigstore/protobuf-specs v0.5.3-0.20261203203448-755809c7f712/go.mod h1:1QTwiRx4i1dbHGub43GV+0G/Y1rZdlyJDxPmJ+6RUOk=
 github.com/sigstore/rekor v1.6.2 h1:cDGm6/138AktpcaeHx1/szi4JbbZKaNM4IXEAMC1DAc=
 github.com/sigstore/rekor v1.6.2/go.mod h1:Eku/Wrn9EQsWbSyeIbkkLgyuFh3cyzWiDkGTdKRkByk=
 github.com/sigstore/rekor-monitor v0.0.0-20261201160826-485342419a12 h1:Z0NF+/3cT486ikL61Ug2S3u/0mLAJa3I5VqRA4fkpis=
