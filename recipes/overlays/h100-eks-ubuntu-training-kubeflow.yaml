@@ -29,12 +29,10 @@ spec:
     intent: training
     platform: kubeflow
 
-  # Ubuntu OS constraints via mixin. Not platform-kubeflow: holding the Trainer
-  # version means declaring kubeflow-trainer here, and the mixin's own ref for
-  # it sets type and valuesFile, which a mixin may not set on a component the
-  # overlay already declares, so the two cannot be combined.
+  # Ubuntu OS constraints + Kubeflow platform via mixins
   mixins:
     - os-ubuntu
+    - platform-kubeflow
 
   # H100 + EKS specific constraints (not covered by mixin)
   constraints:
@@ -42,22 +40,11 @@ spec:
       value: ">= 1.32.4"
 
   componentRefs:
-    # recipes/mixins/platform-kubeflow.yaml's ref, held at 2.2.1 because NVCRE
-    # v0.12.0 supports no other Trainer version. Return to the mixin once NVCRE
-    # supports the registry pin (#3949). TestNVCRETrainerRefMatchesMixin
-    # keeps this copy in step with the mixin's.
-    - name: kubeflow-trainer
-      type: Helm
-      version: 2.2.1
-      valuesFile: components/kubeflow-trainer/values.yaml
-      manifestFiles:
-        - components/kubeflow-trainer/manifests/torch-distributed-cluster-training-runtime.yaml
-      dependencyRefs:
-        - cert-manager
-        - prometheus-operator-crds
-        - gpu-operator
-
-    # Drives the performance checks below.
+    # Drives the performance checks below. Kubeflow Trainer stays on the
+    # registry pin rather than the 2.2.1 CRE v0.12.0 documents (#3949): 2.2.1
+    # brings back the Argo CD webhook-certificate loop (#3425), and both checks
+    # passed on the registry pin on AKS. This leaf's measurements below were
+    # taken on Trainer 2.2.0 and 2.2.1.
     - name: nvcre
       type: Helm
       valuesFile: components/nvcre/values.yaml

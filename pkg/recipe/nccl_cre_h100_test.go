@@ -25,16 +25,25 @@ import (
 // TrainJob check, because an overlay cannot drop an inherited check; the
 // validator skips the TrainJob check as superseded. The GKE kubeflow leaf stays
 // opt-in: no committed closure covers gcp, so the closure gate is not met. Both
-// adopting leaves declare kubeflow-trainer themselves at the version NVCRE
-// supports (#3949), since a mixin cannot set type and valuesFile on a component
-// the overlay already declares.
+// adopting leaves keep kubeflow-trainer on the registry pin rather than the
+// 2.2.1 CRE v0.12.0 documents (#3949), because 2.2.1 brings back the Argo CD
+// webhook-certificate loop (#3425).
 func TestH100TrainingCREAdoption(t *testing.T) {
 	const (
-		creCheck       = "nccl-cre-all-reduce-bw"
-		goodputCheck   = "cre-training-goodput"
-		trainJobCheck  = "nccl-all-reduce-bw"
-		trainerVersion = "2.2.1"
+		creCheck      = "nccl-cre-all-reduce-bw"
+		goodputCheck  = "cre-training-goodput"
+		trainJobCheck = "nccl-all-reduce-bw"
 	)
+
+	registry, err := GetComponentRegistry()
+	if err != nil {
+		t.Fatalf("GetComponentRegistry: %v", err)
+	}
+	trainerConfig := registry.Get(nvcreTrainerComponent)
+	if trainerConfig == nil {
+		t.Fatalf("%s not found in registry", nvcreTrainerComponent)
+	}
+	trainerVersion := trainerConfig.Helm.DefaultVersion
 
 	tests := []struct {
 		name              string
@@ -163,7 +172,7 @@ func TestH100TrainingCREAdoption(t *testing.T) {
 					t.Fatalf("%s missing from a recipe that installs nvcre", nvcreTrainerComponent)
 				}
 				if trainer.Version != trainerVersion {
-					t.Errorf("%s version = %q, want %q: NVCRE v0.12.0 supports no other",
+					t.Errorf("%s version = %q, want the registry pin %q",
 						nvcreTrainerComponent, trainer.Version, trainerVersion)
 				}
 			}

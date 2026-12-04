@@ -438,7 +438,8 @@ validators:
     args: ["nccl-cre-all-reduce-bw-net"]
     env: []
   # Qualified on EKS H100 — measured on CRE v0.12.0, live UAT 2026-12-02
-  # (2× p5.48xlarge): goodput 0.5761 and 0.5807 vs >= 0.5 (0.5723 on v0.8.2).
+  # (2× p5.48xlarge): goodput 0.5761 and 0.5807 (0.5723 on v0.8.2); the H100
+  # kubeflow leaves enforce >= 0.4.
   # The entry is per
   # combination because training/nemotron5-56b needs minGPUs=32 and fails on
   # this SKU.

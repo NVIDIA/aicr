@@ -633,8 +633,9 @@ qualified is recorded as data. Shipped overlays keep the TrainJob
 install `nvcre`. `h100-eks-ubuntu-training-kubeflow` and
 `h100-aks-ubuntu-training-kubeflow` declare `nccl-cre-all-reduce-bw` with
 `>= 300` and `cre-training-goodput` with `>= 0.4`; the CRE check stands in for
-`nccl-all-reduce-bw`, and the goodput check adds coverage. Both hold Kubeflow
-Trainer at `2.2.1`, the one version NVCRE v0.12.0 supports.
+`nccl-all-reduce-bw`, and the goodput check adds coverage. Both stay on the
+registry's Kubeflow Trainer `2.4.0`, where both checks passed, rather than the
+`2.2.1` NVCRE v0.12.0 documents.
 `gb300-eks-ubuntu-training-kubeflow` declares
 `nccl-cre-all-reduce-bw` with `>= 700` and `nccl-cre-all-reduce-bw-net` with
 `>= 40`. CRE reports one peak bus bandwidth, which on an NVL72 fabric is the

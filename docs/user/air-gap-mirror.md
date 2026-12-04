@@ -383,7 +383,7 @@ rewrite, such as the NCCL runtime image (override it with
 probe image of the `driver-runtime-management` and `workload-sandboxing`
 conformance checks (override it with `AICR_DRIVER_RUNTIME_IMAGE` and
 `AICR_SANDBOX_PROBE_IMAGE`, each a full reference to your copy); see
-[Validation](validation.md). The opt-in CRE checks `nccl-cre-all-reduce-bw`,
+[Validation](validation.md). The CRE checks `nccl-cre-all-reduce-bw`,
 `nccl-cre-all-reduce-bw-net` and `cre-training-goodput` pull their workload images by digest with no
 override variable, so mirror them at the digests the closure for your
 combination records: `recipes/components/nvcre/workload-images.yaml` for
@@ -393,9 +393,9 @@ combination records: `recipes/components/nvcre/workload-images.yaml` for
 of [Validation](validation.md). The `gke` x `h100` entry pins no digest, so
 mirror `nvcr.io/nvidia/pytorch:25.06-py3` (TCPXO plugin v1.0.15 and v1.0.16) or
 `nvcr.io/nvidia/pytorch:26.01-py3` (v1.0.17) by tag, whichever your cluster's
-plugin selects, plus `nvcr.io/nvidia/pytorch:25.08-py3` by tag for
-`cre-training-goodput`, together with the `tcpxo-daemon` image CRE pairs with that
-plugin release:
+plugin selects, plus the `cre-training-goodput` image by tag (`25.06-py3` again
+for v1.0.15 and v1.0.16, `nvcr.io/nvidia/pytorch:25.08-py3` for v1.0.17),
+together with the `tcpxo-daemon` image CRE pairs with that plugin release:
 `us-docker.pkg.dev/gce-ai-infra/gpudirect-tcpxo/tcpgpudmarxd-dev` at `v1.0.21`
 (plugin v1.0.15), `v1.0.22` (v1.0.16) or `v1.0.23` (v1.0.17), pulled with
 `imagePullPolicy: Always`. Their references keep the `public.ecr.aws`,
@@ -403,6 +403,15 @@ plugin release:
 its nodes' container runtime to redirect those registries to your mirror, for example with a
 containerd registry mirror per host. A digest reference resolves through such a
 mirror unchanged.
+
+`cre-training-goodput` also needs Megatron-LM source at pod start, which no
+image mirror supplies. The workload uses a mounted workspace if one is present,
+then copies `/opt/megatron-lm` from its image, and only when neither exists
+clones `https://github.com/NVIDIA/Megatron-LM.git` at the tag `core_v0.15.2`
+(commit `45b404c8aa2f` when last checked). The pinned `pytorch` images do not
+carry `/opt/megatron-lm`, and AICR's check sets no alternative source
+repository, so on a disconnected cluster the stock run fails at the clone; see the nvcre row of the [Component Catalog](component-catalog.md) for
+the two ways to provide the source.
 
 The inference performance check also runs the Dynamo runtime images
 `nvcr.io/nvidia/ai-dynamo/vllm-runtime` and
