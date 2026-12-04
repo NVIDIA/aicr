@@ -870,10 +870,16 @@ func splitKustomizeSource(source string) (repoPath, problem string) {
 	// A file URL has no host: all of it is the repository.
 	repoPath = rest
 	if scheme != "file://" {
-		var hasHost bool
-		if repoPath, hasHost = cutKustomizeHost(rest, scheme == ""); !hasHost {
+		host, after, found := cutKustomizeHost(rest, scheme == "")
+		if !found {
 			return "", notClonable
 		}
+		// What kustomize takes for the host can be a user and password with
+		// nothing after them, or only a port.
+		if name := host[strings.LastIndex(host, "@")+1:]; name == "" || name[0] == ':' {
+			return "", "a source with no host name"
+		}
+		repoPath = after
 	}
 	if strings.Trim(repoPath, "/") == "" {
 		return "", notClonable
@@ -887,10 +893,10 @@ func splitKustomizeSource(source string) (repoPath, problem string) {
 	return repoPath, ""
 }
 
-// cutKustomizeHost returns what follows the host in a Kustomize source whose
-// scheme, if any, is already removed. It reports false when kustomize finds
-// no host there.
-func cutKustomizeHost(rest string, noScheme bool) (string, bool) {
+// cutKustomizeHost returns the host of a Kustomize source whose scheme, if
+// any, is already removed, and what follows it. It reports false when
+// kustomize finds no host there.
+func cutKustomizeHost(rest string, noScheme bool) (host, after string, found bool) {
 	hostAndPath := rest
 	if user := kustomizeSCPUser.FindString(rest); user != "" {
 		hostAndPath = rest[len(user):]
@@ -901,16 +907,16 @@ func cutKustomizeHost(rest string, noScheme bool) (string, bool) {
 	if noScheme {
 		lower := strings.ToLower(hostAndPath)
 		if hostAndPath == rest && !strings.HasPrefix(lower, "github.com/") && !strings.HasPrefix(lower, "github.com:") {
-			return "", false
+			return "", "", false
 		}
 		if colon := strings.Index(hostAndPath, ":"); sep < 0 || (colon > 0 && colon < sep) {
 			sep = colon
 		}
 	}
 	if sep <= 0 {
-		return "", false
+		return "", "", false
 	}
-	return hostAndPath[sep+1:], true
+	return hostAndPath[:sep], hostAndPath[sep+1:], true
 }
 
 // kustomizeSCPUser matches the user name kustomize requires before the host

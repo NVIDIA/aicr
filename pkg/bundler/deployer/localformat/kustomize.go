@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"io/fs"
 	"net/url"
-	"os"
 	"path/filepath"
 	"syscall"
 
@@ -67,11 +66,12 @@ func kustomizeTarget(c Component) (string, error) {
 			return "", errors.Wrap(errors.ErrCodeInternal,
 				fmt.Sprintf("kustomize component %q path %q cannot be resolved", c.Name, c.Path), err)
 		}
-		// Only "not a directory" is the caller's mistake; any other stat
-		// failure surfaces from the build with its own cause.
-		info, statErr := os.Stat(dir)
-		if stderrors.Is(statErr, fs.ErrNotExist) || stderrors.Is(statErr, syscall.ENOTDIR) ||
-			(statErr == nil && !info.IsDir()) {
+		// CleanedAbs is the check the build makes on a local target, so the
+		// two cannot disagree. Only "not a directory" is the caller's mistake;
+		// any other failure surfaces from the build with its own cause.
+		_, file, dirErr := filesys.MakeFsOnDisk().CleanedAbs(dir)
+		if stderrors.Is(dirErr, fs.ErrNotExist) || stderrors.Is(dirErr, syscall.ENOTDIR) ||
+			(dirErr == nil && file != "") {
 
 			return "", errors.New(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("kustomize component %q path %q is not a local directory; "+
