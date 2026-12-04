@@ -6307,9 +6307,9 @@ ocp-inference-nim:
   003-cert-manager-ocp-olm/Chart.yaml: bf42c26d27ebe164073f1bb59abc5c98958123d0f5f38f368e701c53b8a8c8da
   003-cert-manager-ocp-olm/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-cert-manager-ocp-olm/install.sh: 8b69230331ee6a66e672ae757a0b137460f3251de2345d6ac0552594499fbdd8
-  003-cert-manager-ocp-olm/templates/operatorgroup.yaml: 727a758fa94494a634014ab2003db1ca20fc700b9472c1e90256b70935b38c72
-  003-cert-manager-ocp-olm/templates/subscription.yaml: 9fc1531f6bf305bf738982dbbe329022654fded39ba96fbf10503b49c3a75b32
-  003-cert-manager-ocp-olm/values.yaml: 2eed084a6e68fc8db34539cdb8986d4306015321b4e94368aa9444b287d0b236
+  003-cert-manager-ocp-olm/templates/operatorgroup.yaml: a73fafa9fb6aa91a47db1799896f094cd464128d1128ed07b18a710b1460dda3
+  003-cert-manager-ocp-olm/templates/subscription.yaml: 08dc6b49d93830f1bc7b16dc5b40d4712145d691ceb3aec1a9e115fefdab395e
+  003-cert-manager-ocp-olm/values.yaml: 06bea28210b64d8f3048fa219310540a9675d3265561a79ea945eafd0a675c88
   004-cert-manager-ocp/Chart.yaml: ab40e02e0e99dcae743db118dcf2b8356b9db80594b1a93a2e8e6166348d8962
   004-cert-manager-ocp/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-cert-manager-ocp/install.sh: f449b222999b234cff3bceef634c79fb6cf7121ede35afd8d84b44cd3b9a89bd
@@ -6318,9 +6318,9 @@ ocp-inference-nim:
   005-gpu-operator-ocp-olm/Chart.yaml: ca0b64fdac045e6ebd93be80a3e0e92c41eae5d3419c1c75f7450ec6bda46723
   005-gpu-operator-ocp-olm/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   005-gpu-operator-ocp-olm/install.sh: ce9870dee972e18bdab6794a09f9ae33605a5548a8ebab08ef450db2c0ec7284
-  005-gpu-operator-ocp-olm/templates/operatorgroup.yaml: b42a77a3d0234ef0873b291911a300a9d34bc0ee188a673efc83c8521cd89031
-  005-gpu-operator-ocp-olm/templates/subscription.yaml: fde5dba0e6bd296c27841ba89d6bf82188a08eb2d94b1ee2e02bb97170372608
-  005-gpu-operator-ocp-olm/values.yaml: 9f03a7f41913fad4f38131a48b79d3ca4d17c81ae30ca98da04fa7660f78069b
+  005-gpu-operator-ocp-olm/templates/operatorgroup.yaml: 62cf2d790f012109cf96f69a3c84c714f41b378e149a51bf65e45520ec40c262
+  005-gpu-operator-ocp-olm/templates/subscription.yaml: 9fb0730729a8bd5d1f976825e6c964abdb449a646c337d389a01690332359054
+  005-gpu-operator-ocp-olm/values.yaml: 457432a3e6581b3becad53550e2ff5acd92201158c787b2d68bf3ee1f1eaa9c7
   006-network-operator-ocp-olm/Chart.yaml: 1f8bd6266a40e8313c9de72aef2e5f49cfb15dcd7deb0d96a7f4608fb73c16a7
   006-network-operator-ocp-olm/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   006-network-operator-ocp-olm/install.sh: 8bb212a3f425ac4dd6f1d90d9a48731c5cc711695ab7ffd3598931febc22d21f
@@ -6374,7 +6374,7 @@ ocp-inference-nim:
   README.md: b53c82ca263322fc206dfa4009abf1d96215cd8f687376e20d57c8bc85bffb13
   UPGRADING.md: 1bfd4842009e306d952c298e47acd3a10aa8139fe04057adba905971ff67c01f
   bundle-info.yaml: d514b534d5bb7828d9eebee6ca0cd9f53d7e8b5c610f76c80fcc025f7f296e7f
-  checksums.txt: a82f524b50a46ed4d1de434a9c39483a99b4805e5babb8e3c69f208ccb8eed28
+  checksums.txt: f7302febb0ace81a3c1d4b5810fde916b39e9ab858e49a3bc35a5febad94ce19
   deploy.sh: 797b558855ef87cca43038afdf85b43811049703a05250b60fdb43076e55901d
   recipe.yaml: 12b5f0e7468e1a4c6c8d3a833e31c6e0700d2f07cd91cb0d3959a3b8c9504286
 ocp-training:
@@ -6392,9 +6392,9 @@ ocp-training:
   003-cert-manager-ocp-olm/Chart.yaml: bf42c26d27ebe164073f1bb59abc5c98958123d0f5f38f368e701c53b8a8c8da
   003-cert-manager-ocp-olm/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-cert-manager-ocp-olm/install.sh: 8b69230331ee6a66e672ae757a0b137460f3251de2345d6ac0552594499fbdd8
-  003-cert-manager-ocp-olm/templates/operatorgroup.yaml: 727a758fa94494a634014ab2003db1ca20fc700b9472c1e90256b70935b38c72
-  003-cert-manager-ocp-olm/templates/subscription.yaml: 9fc1531f6bf305bf738982dbbe329022654fded39ba96fbf10503b49c3a75b32
-  003-cert-manager-ocp-olm/values.yaml: 2eed084a6e68fc8db34539cdb8986d4306015321b4e94368aa9444b287d0b236
+  003-cert-manager-ocp-olm/templates/operatorgroup.yaml: a73fafa9fb6aa91a47db1799896f094cd464128d1128ed07b18a710b1460dda3
+  003-cert-manager-ocp-olm/templates/subscription.yaml: 08dc6b49d93830f1bc7b16dc5b40d4712145d691ceb3aec1a9e115fefdab395e
+  003-cert-manager-ocp-olm/values.yaml: 06bea28210b64d8f3048fa219310540a9675d3265561a79ea945eafd0a675c88
   004-cert-manager-ocp/Chart.yaml: ab40e02e0e99dcae743db118dcf2b8356b9db80594b1a93a2e8e6166348d8962
   004-cert-manager-ocp/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-cert-manager-ocp/install.sh: f449b222999b234cff3bceef634c79fb6cf7121ede35afd8d84b44cd3b9a89bd
@@ -6403,9 +6403,9 @@ ocp-training:
   005-gpu-operator-ocp-olm/Chart.yaml: ca0b64fdac045e6ebd93be80a3e0e92c41eae5d3419c1c75f7450ec6bda46723
   005-gpu-operator-ocp-olm/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   005-gpu-operator-ocp-olm/install.sh: ce9870dee972e18bdab6794a09f9ae33605a5548a8ebab08ef450db2c0ec7284
-  005-gpu-operator-ocp-olm/templates/operatorgroup.yaml: b42a77a3d0234ef0873b291911a300a9d34bc0ee188a673efc83c8521cd89031
-  005-gpu-operator-ocp-olm/templates/subscription.yaml: fde5dba0e6bd296c27841ba89d6bf82188a08eb2d94b1ee2e02bb97170372608
-  005-gpu-operator-ocp-olm/values.yaml: 9f03a7f41913fad4f38131a48b79d3ca4d17c81ae30ca98da04fa7660f78069b
+  005-gpu-operator-ocp-olm/templates/operatorgroup.yaml: 62cf2d790f012109cf96f69a3c84c714f41b378e149a51bf65e45520ec40c262
+  005-gpu-operator-ocp-olm/templates/subscription.yaml: 9fb0730729a8bd5d1f976825e6c964abdb449a646c337d389a01690332359054
+  005-gpu-operator-ocp-olm/values.yaml: 457432a3e6581b3becad53550e2ff5acd92201158c787b2d68bf3ee1f1eaa9c7
   006-network-operator-ocp-olm/Chart.yaml: 1f8bd6266a40e8313c9de72aef2e5f49cfb15dcd7deb0d96a7f4608fb73c16a7
   006-network-operator-ocp-olm/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   006-network-operator-ocp-olm/install.sh: 8bb212a3f425ac4dd6f1d90d9a48731c5cc711695ab7ffd3598931febc22d21f
@@ -6449,7 +6449,7 @@ ocp-training:
   013-prometheus-adapter-ocp-post/values.yaml: 3460e55ec99c80aabc35acfe3dfbce6922627e918cab1f90d4973702fa7e7a6d
   README.md: 34c1585ed1c6e72efbf41971af861f99e6f6f9287844ebabf5cf487e336732f8
   bundle-info.yaml: 2959bc42a097bebc9c65a4c2af2fadf9f36857c18dffccb0befd7deb1c4e1d3e
-  checksums.txt: 72978aec964db9bfde5a5d88497d49a728e010fd79fbac15454d6f07b44c0d8c
+  checksums.txt: 8f5b86cb0848c9c1533d753e6cc25a073d6451ba1470fbae032a2636b9f61cca
   deploy.sh: 3f25ba5f28d252a254da369d2a1190577319682066fbeff77d5b7629e627af63
   recipe.yaml: 0dba18047b8eb022f1c1852b2158d5ea833ffe4ea91d28ee58e73c8429b0226b
 rke2-sles:
