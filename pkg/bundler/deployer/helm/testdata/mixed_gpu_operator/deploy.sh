@@ -472,7 +472,7 @@ fi
 # Check for orphaned CRDs from previous deployments.
 # Scoped to CRD groups belonging to components in this bundle to avoid
 # false positives from unrelated platform installs on shared clusters.
-ORPHANED_CRD_GROUPS="" ORPHANED_CRD_GROUPS="${ORPHANED_CRD_GROUPS} nvidia.com nfd.k8s-sigs.io"
+ORPHANED_CRD_GROUPS="" ORPHANED_CRD_GROUPS="${ORPHANED_CRD_GROUPS} nvidia.com"
 for group in ${ORPHANED_CRD_GROUPS}; do
   orphaned=$(kubectl ${KUBECTL_CONN[@]+"${KUBECTL_CONN[@]}"} get crd -o name 2>/dev/null | grep "\.${group}$" || true)
   if [[ -n "${orphaned}" ]]; then

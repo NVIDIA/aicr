@@ -25,6 +25,7 @@ import (
 	"testing"
 	"time"
 
+	"aicr.run/pkg/allocpolicy"
 	aicrerrors "aicr.run/pkg/errors"
 
 	"aicr.run/pkg/errors/errorstest"
@@ -316,6 +317,64 @@ func TestValidateProfileDeclaration(t *testing.T) {
 				"enabled": map[string]any{"nested": true},
 			}),
 			wantErr: "may not assign overrides.enabled",
+		},
+		{
+			name: "root install gate owns presence",
+			decl: &ProfileDeclaration{
+				Name: "mode", Default: "one",
+				Values: map[string]ProfileValue{
+					"one": {Advertiser: allocpolicy.AdvertiserExternal, ComponentRefs: []ProfileComponentRef{{Name: "gpu-operator", Overrides: map[string]any{"install": false}}}},
+					"two": {ComponentRefs: []ProfileComponentRef{{Name: "gpu-operator", Overrides: map[string]any{"install": true}}}},
+				},
+			},
+			wantOwned: map[string][]string{
+				"gpu-operator": {"enabled", "install"},
+			},
+		},
+		{
+			name: "gating off the OpenShift GPU Operator requires advertiser external",
+			decl: &ProfileDeclaration{
+				Name: "mode", Default: "one",
+				Values: map[string]ProfileValue{
+					"one": {ComponentRefs: []ProfileComponentRef{{Name: "gpu-operator-ocp", Overrides: map[string]any{"install": false}}}},
+					"two": {ComponentRefs: []ProfileComponentRef{{Name: "gpu-operator-ocp", Overrides: map[string]any{"install": true}}}},
+				},
+			},
+			wantErr: "must declare advertiser: external",
+		},
+		{
+			name: "gating off another component needs no advertiser",
+			decl: &ProfileDeclaration{
+				Name: "mode", Default: "one",
+				Values: map[string]ProfileValue{
+					"one": {ComponentRefs: []ProfileComponentRef{{Name: "prometheus-adapter", Overrides: map[string]any{"install": false}}}},
+					"two": {ComponentRefs: []ProfileComponentRef{{Name: "prometheus-adapter", Overrides: map[string]any{"install": true}}}},
+				},
+			},
+			wantOwned: map[string][]string{
+				"prometheus-adapter": {"enabled", "install"},
+			},
+		},
+		{
+			name: "gating off the GPU Operator requires advertiser external",
+			decl: &ProfileDeclaration{
+				Name: "mode", Default: "one",
+				Values: map[string]ProfileValue{
+					"one": {ComponentRefs: []ProfileComponentRef{{Name: "gpu-operator", Overrides: map[string]any{"install": false}}}},
+					"two": {ComponentRefs: []ProfileComponentRef{{Name: "gpu-operator", Overrides: map[string]any{"install": true}}}},
+				},
+			},
+			wantErr: "must declare advertiser: external",
+		},
+		{
+			name:    "root install gate must be a bool",
+			decl:    withOverride("gpu-operator", map[string]any{"install": "false"}),
+			wantErr: "overrides.install must be a bool",
+		},
+		{
+			name:    "optional reference may not assign install",
+			decl:    withOptional("nvsentinel", true, true, map[string]any{"install": false}),
+			wantErr: "may not assign overrides.install",
 		},
 		{
 			name: "duplicate component",
@@ -2529,6 +2588,34 @@ func TestValidateOwnershipDisjoint(t *testing.T) {
 					t.Fatalf("ValidateOwnershipDisjoint() error = %v, want containing %q",
 						err, tt.wantDetail)
 				}
+			}
+		})
+	}
+}
+
+// TestProfileInstallGatedOff fails when a component counts as gated off by
+// the profile although the profile does not own its install key, an
+// enabled: false disabled it, or install is not false.
+func TestProfileInstallGatedOff(t *testing.T) {
+	owned := []string{profileComponentEnabledPath, profileComponentInstallPath}
+	tests := []struct {
+		name      string
+		ref       *ComponentRef
+		owned     []string
+		wantGated bool
+	}{
+		{name: "owned install false", ref: &ComponentRef{Overrides: map[string]any{"install": false}}, owned: owned, wantGated: true},
+		{name: "nil reference", owned: owned},
+		{name: "install not owned", ref: &ComponentRef{Overrides: map[string]any{"install": false}}, owned: []string{profileComponentEnabledPath}},
+		{name: "also disabled by enabled false", ref: &ComponentRef{Overrides: map[string]any{"install": false, "enabled": false}}, owned: owned},
+		{name: "install true", ref: &ComponentRef{Overrides: map[string]any{"install": true}}, owned: owned},
+		{name: "install unset", ref: &ComponentRef{}, owned: owned},
+		{name: "install not a bool", ref: &ComponentRef{Overrides: map[string]any{"install": "false"}}, owned: owned},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := profileInstallGatedOff(tt.ref, tt.owned); got != tt.wantGated {
+				t.Errorf("profileInstallGatedOff() = %v, want %v", got, tt.wantGated)
 			}
 		})
 	}

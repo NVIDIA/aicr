@@ -230,7 +230,7 @@ Criteria fields (see `pkg/recipe/criteria.go` `type Criteria`):
 
 | Field | Type | Wildcard | Static OSS values |
 |---|---|---|---|
-| `service` | `CriteriaServiceType` | `any` or empty | `eks`, `gke`, `aks`, `oke`, `ocp`, `kind`, `lke`, `bcm`, `metal3`, `rke2`, `generic`, `k0s`, `mk8s`, `nvke`, `cks` |
+| `service` | `CriteriaServiceType` | `any` or empty | `eks`, `gke`, `aks`, `oke`, `ocp`, `kind`, `lke`, `bcm`, `metal3`, `rke2`, `generic`, `k0s`, `mk8s`, `nvke`, `cks`, `mistral` |
 | `accelerator` | `CriteriaAcceleratorType` | `any` or empty | `h100`, `h200`, `gb10`, `gb200`, `gb300`, `b200`, `b300`, `a100`, `l40`, `l40s`, `rtx-pro-6000`, `vr200` |
 | `intent` | `CriteriaIntentType` | `any` or empty | `training`, `inference` |
 | `os` | `CriteriaOSType` | `any` or empty | `ubuntu`, `rhel`, `cos`, `amazonlinux`, `ol`, `talos`, `sles`, `rocky` |
@@ -294,7 +294,10 @@ so an unknown field cannot silently disappear.
 The core `ProfileValue` contract is closed to `advertiser`, `constraints`,
 `readinessConstraints`, and `componentRefs{name,optional,overrides}`. It rejects `valuesFile`, component
 identity/deployment fields, root `overrides.enabled`, literal dotted keys,
-and nested empty maps. The `advertiser` field accepts exactly one non-empty
+and nested empty maps. Root `overrides.install` is accepted as a bool on a
+non-optional reference (ADR-015's install-gate amendment): `false` keeps the
+component in the recipe but out of the deployment, and on `gpu-operator` or
+`gpu-operator-ocp` it requires `advertiser: external`. The `advertiser` field accepts exactly one non-empty
 value, `external` (validated against `pkg/allocpolicy`, the canonical
 append-only #1327 descriptor). A profile that owns advertisement — a
 declared `advertiser: external`, or explicit ownership of a non-synthetic

@@ -497,7 +497,7 @@ func (r *bundleRun) makeSplit(
 		output.Files = append(output.Files, guidePath)
 		output.TotalSize += guideSize
 	}
-	recipeSize, err := r.writeRecipeFile(enabled, stage)
+	recipeSize, err := r.writeRecipeFile(r.emittedRecipe(enabled), stage)
 	if err != nil {
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to write recipe file")
 	}

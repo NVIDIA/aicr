@@ -158,6 +158,55 @@ func TestEvaluate(t *testing.T) {
 	}
 }
 
+// TestEvaluate_ExactStringAlternatives covers `||` between exact strings, the
+// form the Mistral gpuStack profile uses on K8s.policy.installedBy. Every
+// other `||` in the catalog joins version ranges.
+func TestEvaluate_ExactStringAlternatives(t *testing.T) {
+	t.Parallel()
+
+	const path = "K8s.policy.installedBy"
+	tests := []struct {
+		name       string
+		value      string
+		reading    string
+		wantPassed bool
+		wantCode   errors.ErrorCode
+	}{
+		{name: "alternatives accept the first", value: "none || aicr", reading: "none", wantPassed: true},
+		{name: "alternatives accept the second", value: "none || aicr", reading: "aicr", wantPassed: true},
+		{name: "alternatives reject foreign", value: "none || aicr", reading: "foreign"},
+		{name: "alternatives reject unknown", value: "none || aicr", reading: "unknown"},
+		{name: "single value accepts itself", value: "foreign", reading: "foreign", wantPassed: true},
+		{name: "single value rejects none", value: "foreign", reading: "none"},
+		{name: "single value rejects aicr", value: "foreign", reading: "aicr"},
+		{name: "single value rejects unknown", value: "foreign", reading: "unknown"},
+		{name: "missing reading yields NotFound", value: "none || aicr", wantCode: errors.ErrCodeNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			snap := evalSnapshot()
+			if tt.reading != "" {
+				snap.Measurements[0].Subtypes = append(snap.Measurements[0].Subtypes, measurement.Subtype{
+					Name: "policy",
+					Data: map[string]measurement.Reading{"installedBy": measurement.Str(tt.reading)},
+				})
+			}
+			result := Evaluate(recipe.Constraint{Name: path, Value: tt.value}, snap)
+			if tt.wantCode != "" {
+				errorstest.WantReportedCode(t, result.Error, tt.wantCode)
+				return
+			}
+			if result.Error != nil {
+				t.Fatalf("unexpected error: %v", result.Error)
+			}
+			if result.Passed != tt.wantPassed {
+				t.Errorf("Passed = %v, want %v", result.Passed, tt.wantPassed)
+			}
+		})
+	}
+}
+
 // TestEvaluate_SystemDUnitPath closes the loop on the SystemD split rule at
 // the level the defect actually bites.
 //
