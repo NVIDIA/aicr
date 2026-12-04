@@ -3930,7 +3930,11 @@ Apply the new CRDs before upgrading, where your deployer needs it:
 
 The alpha.17 operator's ClusterRole also gains `get`, `list`, `watch` and
 `delete` on `resource.nvidia.com` `computedomains`, which it uses to clean up
-the ComputeDomains its PodCliqueSets own.
+the ComputeDomains its PodCliqueSets own. The chart renders this rule
+unconditionally and binds it with a ClusterRoleBinding, so the grant is
+cluster-wide: the operator can delete any ComputeDomain in any namespace,
+including the IMEX and MNNVL domains of other workloads. AICR's
+`autoMNNVLEnabled: false` does not remove it, and no chart value does.
 
 alpha.17 is the last alpha: `v0.2.0-beta1` moves CRD storage to
 `grove.io/v1beta1`, so the next grove upgrade is a migration.
