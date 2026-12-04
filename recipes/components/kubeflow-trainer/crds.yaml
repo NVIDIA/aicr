@@ -36,8 +36,6 @@ charts:
           - trainjobs.trainer.kubeflow.org
         recipes:
           - gb300-eks-ubuntu-training-kubeflow
-          - h100-aks-ubuntu-training-kubeflow
-          - h100-eks-ubuntu-training-kubeflow
   - chart: kubeflow-trainer
     crds:
       - clustertrainingruntimes.trainer.kubeflow.org
