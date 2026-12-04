@@ -21,6 +21,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"strings"
 	"text/template"
 
@@ -41,6 +42,11 @@ type RenderInput struct {
 	ChartVersion string
 	// Values is the component values map, accessible as .Values[ComponentName].
 	Values map[string]any
+	// SprigDefault makes the default function return its fallback for false,
+	// zero, and an empty list or map, as Helm's does. A caller that predicts
+	// what Helm will render sets it; one whose output is the manifest does
+	// not, so that an explicit false or zero is kept.
+	SprigDefault bool
 }
 
 // templateData provides Helm-compatible template data for rendering manifests.
@@ -73,7 +79,11 @@ func Render(content []byte, input RenderInput) ([]byte, error) {
 			fmt.Sprintf("manifest content exceeds limit of %d bytes", defaults.MaxSpecFileBytes))
 	}
 
-	tmpl, err := template.New("manifest").Funcs(helmFuncMap()).Parse(string(content))
+	funcs := helmFuncMap()
+	if input.SprigDefault {
+		funcs["default"] = sprigDefault
+	}
+	tmpl, err := template.New("manifest").Funcs(funcs).Parse(string(content))
 	if err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "failed to parse manifest template", err)
 	}
@@ -116,6 +126,42 @@ func (e *failError) Unwrap() error { return e.err }
 func IsFail(err error) bool {
 	_, ok := stderrors.AsType[*failError](err)
 	return ok
+}
+
+// sprigDefault returns def when no value is given or the value is empty by
+// the rule of Sprig's default, which Helm uses: nil, false, zero, or an empty
+// string, list or map.
+func sprigDefault(def any, given ...any) any {
+	if len(given) == 0 || sprigEmpty(given[0]) {
+		return def
+	}
+	return given[0]
+}
+
+// sprigEmpty mirrors Sprig's empty.
+func sprigEmpty(v any) bool {
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Invalid:
+		return true
+	case reflect.Array, reflect.Slice, reflect.Map, reflect.String:
+		return rv.Len() == 0
+	case reflect.Bool:
+		return !rv.Bool()
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return rv.Int() == 0
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return rv.Uint() == 0
+	case reflect.Float32, reflect.Float64:
+		return rv.Float() == 0
+	case reflect.Complex64, reflect.Complex128:
+		return rv.Complex() == 0
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Pointer, reflect.UnsafePointer:
+		return rv.IsNil()
+	case reflect.Struct:
+		// Never empty, as in Sprig.
+	}
+	return false
 }
 
 // helmFuncMap returns Helm-compatible template functions for manifest rendering.
