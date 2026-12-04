@@ -21,7 +21,12 @@ import (
 
 	aicrErrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/recipe"
+	"aicr.run/validators/helper"
 )
+
+// creGoodputImage is the training/nemotron5-8b workload image, shared by every
+// combination whose closure records it at this digest.
+const creGoodputImage = "nvcr.io/nvidia/pytorch:25.08-py3@sha256:ace9a848c0ae543317e3c4763b6b4248961c47902625abfe3c77a0fb931c50fb"
 
 // creCombination is a recipe criteria pair a Cluster Readiness Engine check can
 // be qualified on.
@@ -36,14 +41,14 @@ type creCombination struct {
 // accelerator, so qualifying a new combination is an entry here plus a measured
 // threshold in the recipe, never a new code path.
 //
-// nccl-cre-all-reduce-bw is qualified on eks x h100, eks x gb300 and gke x h100.
+// nccl-cre-all-reduce-bw is qualified on eks x h100, eks x gb300, gke x h100 and
+// aks x h100.
 //
-// On eks x h100 it was re-measured on CRE v0.8.2, the registry pin at the time,
-// on 2026-10-23 against 2x p5.48xlarge on a NodeWright-tuned cluster: 489.70
-// GB/s bus bandwidth, against 489.33 GB/s from the TrainJob nccl-all-reduce-bw
-// check on the same nodes and 489.80 GB/s at the original 2026-09-02
-// qualification on v0.1.0. It has not been re-measured on the current pin,
-// v0.12.0.
+// On eks x h100 it was measured on CRE v0.12.0 on 2026-12-02 against 2x
+// p5.48xlarge on a NodeWright-tuned cluster: 490.00 GB/s bus bandwidth. Earlier
+// measurements were 489.70 GB/s on v0.8.2 on 2026-10-23, against 489.33 GB/s from
+// the TrainJob nccl-all-reduce-bw check on the same nodes, and 489.80 GB/s at the
+// original 2026-09-02 qualification on v0.1.0.
 //
 // On eks x gb300 it was measured on CRE v0.12.0 on 2026-11-18 against 2x
 // p6e-gb300.36xlarge (8 GPUs, one EFA device per node) with spec.fabric efa:
@@ -66,6 +71,14 @@ type creCombination struct {
 // differs from the one measured. The closure tool cannot derive that image, so
 // the run pulls it by tag.
 //
+// On aks x h100 it was measured on CRE v0.12.0 on 2026-12-02 against 2x
+// Standard_ND96isr_H100_v5 (16 H100 GPUs, InfiniBand): 461.86 GB/s peak bus
+// bandwidth, with the transport asserted as IBext_v11. CRE does not detect the
+// NIC resource on Azure and requests nvidia.com/mlnxnics, which AKS nodes do
+// not advertise (the Network Operator's shared RDMA device plugin exposes
+// rdma/hca_shared_devices_a), so the entry sets NicResource; without it the
+// workers stay Pending and the run ends without a verdict.
+//
 // nccl-cre-all-reduce-bw-net is qualified on eks x gb300 only. It is the same
 // entry with NVLS and MNNVL disabled through spec.env, so the peak is the EFA
 // path alone, and it supersedes the net variant. On the NCCL 2.31.2 and
@@ -73,19 +86,37 @@ type creCombination struct {
 // against about 45 GB/s on the 2.27.7 and 1.16.3 image the TrainJob check uses:
 // 2.31.2's tuner picks Ring over Tree for AllReduce from 16M up. The entry also
 // sets NCCL_ALGO=Tree until NVIDIA/nccl#2630 is fixed (#3911). Tree measured
-// about 46 GB/s in the #3911 diagnostic run; a run through this check with the
-// override is pending.
+// about 46 GB/s in the #3911 diagnostic run, and 46.90 GB/s through this check
+// on CRE v0.12.0 on 2026-12-01 against 2x p6e-gb300r.36xlarge, which passed its
+// Libfabric transport assertion at a floor of 40.
 //
-// cre-training-goodput is qualified on eks x h100 with training/nemotron5-8b,
-// measured on the same v0.8.2 run, also not re-measured on v0.12.0: goodput 0.5723, 462.05 TFLOPS per GPU, 0.914
-// s average step time, no lost work; 0.5835 on v0.6.0 with the catalog at
-// bfd321046 (NVCRE#487); 0.7671 on CRE v0.1.0. The step count comes from the
+// cre-training-goodput is qualified on eks x h100, eks x gb300, gke x h100 and
+// aks x h100 with training/nemotron5-8b.
+//
+// On eks x h100 it was measured on CRE v0.12.0 on 2026-12-02 against 2x
+// p5.48xlarge on a NodeWright-tuned cluster: goodput 0.5761 and 0.5807 over two
+// runs, 458.90 and 468.90 TFLOPS per GPU, about 0.92 and 0.90 s average step
+// time, no lost work; 0.5723 on v0.8.2 on 2026-10-23 (462.05 TFLOPS per GPU);
+// 0.5835 on v0.6.0 with the catalog at bfd321046 (NVCRE#487); 0.7671 on CRE v0.1.0. The step count comes from the
 // NVCRE catalog entry, and startup time counts against goodput, so a figure is
 // tied to the CRE version that produced it. These are single measurements, so
 // a recipe constraint is a floor below them rather than a calibrated threshold.
 // Catalogs before bfd321046 do not run this entry: every rank exits in
 // GPTModel.__init__ because it passed --attention-backend flash with
 // NVTE_FUSED_ATTN already set by the base image.
+//
+// On eks x gb300 it was measured on CRE v0.12.0 on 2026-12-01 against 2x
+// p6e-gb300r.36xlarge (8 GPUs): goodput 0.3736 and 0.3733 over two runs, 792.05
+// and 777.60 TFLOPS per GPU, 0.533 and 0.543 s average step time, no lost work.
+// On gke x h100 it was measured on the same version and date against 2x
+// a3-megagpu-8g (16 H100 GPUs): goodput 0.7111 and 0.7029 over two runs, 411.45
+// and 410.15 TFLOPS per GPU, 1.026 and 1.029 s average step time, no lost work.
+// Startup time counts against
+// goodput, so the ratio does not compare across accelerators. The gke entry sets
+// no Image because no committed closure covers gcp; the run pulls the catalog's
+// image by tag. On aks x h100 it was measured on the same version and date
+// against 2x Standard_ND96isr_H100_v5 (16 H100 GPUs): goodput 0.6272, 427.20
+// TFLOPS per GPU, 0.988 s average step time, no lost work.
 // A combination with no entry reports the check unqualified, so it skips rather
 // than failing a healthy cluster.
 //
@@ -120,6 +151,13 @@ var creQualifiedEntries = map[string]map[creCombination]creCatalogEntry{
 			Variant:  creNCCLVariant,
 			MaxNodes: 2,
 		},
+		{Service: recipe.CriteriaServiceAKS, Accelerator: recipe.CriteriaAcceleratorH100}: {
+			Domain:      creNCCLDomain,
+			Variant:     creNCCLVariant,
+			MaxNodes:    2,
+			Image:       "nvcr.io/nvidia/pytorch:26.01-py3@sha256:38ed2ecb2c16d10677006d73fb0a150855d6ec81db8fc66e800b5ae92741007e",
+			NicResource: helper.AKSRdmaSharedResource,
+		},
 	},
 	checkNameCRENCCLAllReduceBWNET: {
 		{Service: recipe.CriteriaServiceEKS, Accelerator: recipe.CriteriaAcceleratorGB300}: {
@@ -143,7 +181,25 @@ var creQualifiedEntries = map[string]map[creCombination]creCatalogEntry{
 			Domain:   creTrainingDomain,
 			Variant:  creTrainingVariant,
 			MaxNodes: 2,
-			Image:    "nvcr.io/nvidia/pytorch:25.08-py3@sha256:ace9a848c0ae543317e3c4763b6b4248961c47902625abfe3c77a0fb931c50fb",
+			Image:    creGoodputImage,
+		},
+		{Service: recipe.CriteriaServiceGKE, Accelerator: recipe.CriteriaAcceleratorH100}: {
+			Domain:   creTrainingDomain,
+			Variant:  creTrainingVariant,
+			MaxNodes: 2,
+		},
+		{Service: recipe.CriteriaServiceEKS, Accelerator: recipe.CriteriaAcceleratorGB300}: {
+			Domain:   creTrainingDomain,
+			Variant:  creTrainingVariant,
+			MaxNodes: 2,
+			Image:    creGoodputImage,
+		},
+		{Service: recipe.CriteriaServiceAKS, Accelerator: recipe.CriteriaAcceleratorH100}: {
+			Domain:      creTrainingDomain,
+			Variant:     creTrainingVariant,
+			MaxNodes:    2,
+			Image:       creGoodputImage,
+			NicResource: helper.AKSRdmaSharedResource,
 		},
 	},
 }
