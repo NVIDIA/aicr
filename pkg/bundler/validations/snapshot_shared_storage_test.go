@@ -76,6 +76,9 @@ func TestCheckSnapshotSharedStorageClass(t *testing.T) {
 		{name: "unresolvable values", rr: &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{
 			Name: snapshot, ValuesFile: "components/snapshot/does-not-exist.yaml"}}},
 			wantErr: "components/snapshot/does-not-exist.yaml"},
+		{name: "--dynamic does not hide unresolvable values", rr: &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{
+			Name: snapshot, ValuesFile: "components/snapshot/does-not-exist.yaml"}}},
+			opts: []config.Option{dynamic(snapshotPVCClassPath)}, wantErr: "components/snapshot/does-not-exist.yaml"},
 		{name: "--set that cannot be applied", rr: result(pvc(map[string]any{"create": true})),
 			opts: []config.Option{set(snapshotPVCCreatePath+".nested", "1")}, wantErr: "failed to apply --set overrides"},
 		{name: "--set-json that cannot be applied", rr: result(pvc(map[string]any{"create": true})),
