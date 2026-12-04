@@ -583,6 +583,10 @@ jobs:
       # run, so the IP is added here and removed in the always()-run step
       # before teardown. `az aks update` replaces the whole list, so it is
       # always written as the current list plus this runner.
+      # Attach never prunes runner /32s: it cannot tell a /32 left by a run that
+      # died before its always()-run removal step from one a concurrent run is
+      # still using. Stale entries are removed by hand (docs/contributor/uat.md,
+      # standing clusters).
       - name: Attach standing cluster
         id: standing
         if: env.STANDING_CLUSTER != ''
@@ -757,13 +761,22 @@ jobs:
 
       # A standing cluster still carries the previous run's stack. Return it to
       # the fresh-AKS baseline so this run installs onto the same state a newly
-      # provisioned cluster would have; prep and every later phase are skipped
-      # if the reset fails.
+      # provisioned cluster would have (node labels excepted); prep and every
+      # later phase are skipped if the reset fails. The script refuses any
+      # kubectl context other than the job-level STANDING_CLUSTER.
       - name: Reset standing cluster
         id: reset
         if: steps.standing.outcome == 'success' && steps.client.outcome == 'success' && inputs.skip_tests != true
         timeout-minutes: 40
         run: ./tests/uat/azure/reset-standing
+
+      # The reset can outlast the session minted before connect (helm
+      # uninstalls, CRD and namespace waits, a node reboot). Refresh both the
+      # ARM and the AKS-audience tokens before prep, as the per-phase
+      # re-logins in tests/uat/azure/run do.
+      - name: Refresh Azure credentials after standing reset
+        if: steps.reset.outcome == 'success'
+        run: ./tests/uat/azure/relogin.sh
 
       # UAT phases — each step invokes tests/uat/azure/run so the demo
       # (demos/cuj1-training.md) and CI stay in lockstep, and per-phase
