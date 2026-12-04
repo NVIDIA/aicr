@@ -15,7 +15,10 @@
 
 # Test-only storage for the snapshot component test. The chart's checkpoint claim
 # is ReadWriteMany, which Kind's local-path class cannot bind, so the operator pod
-# would never start. Production storage requirements are unchanged.
+# would never start. Production storage requirements are unchanged. The run still
+# fails at the health check's agent assert: no Kind node carries
+# nvidia.com/gpu.present=true, the agent DaemonSet's node selector, so the agent
+# schedules no pod.
 
 snapshot_claim="snapshot-pvc"
 
