@@ -47,6 +47,16 @@ check "unset platform still defaults to training behaviour" \
 # the platform coordinate could regress to `train` unnoticed.
 check "unset platform still defaults to inference behaviour" \
     "serve" "$(cuj_phase_for inference '')"
+check "inference recipe shipping dynamo-platform runs the serve CUJ" \
+    "serve" "$(cuj_phase_for inference '' $'gpu-operator\ndynamo-platform\nnfd')"
+check "inference recipe with no dynamo-platform runs no CUJ" \
+    "none" "$(cuj_phase_for inference '' $'gpu-operator\nnfd\ncert-manager')"
+check "an empty component list is a recipe with no dynamo-platform" \
+    "none" "$(cuj_phase_for inference '' '')"
+check "a component merely containing the name does not count" \
+    "none" "$(cuj_phase_for inference dynamo 'dynamo-platform-crds')"
+check "the component list does not affect training" \
+    "train" "$(cuj_phase_for training kubeflow 'gpu-operator')"
 
 # A Run:ai inference recipe installs no Dynamo, so the serve CUJ's
 # DynamoGraphDeployment has no CRD there; it has a CUJ of its own.
