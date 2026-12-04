@@ -669,7 +669,14 @@ paths:
         must be stamped aicr.run/v1; profile recipes stamped aicr.run/v1beta2
         are decoded strictly. Content-Type must be application/json or
         application/x-yaml. The query parameters below control deployer, value
-        overrides, node scheduling, workload gating and attestation.
+        overrides, node scheduling, workload gating and attestation. A recipe
+        that carries a Kustomize component (a componentRef with type
+        Kustomize, or one that sets tag or path) is rejected with 400 and
+        details.components names the components: a Kustomize component is
+        built where the bundle is made, which the aicr CLI supports and this
+        server does not. The check reads the recipe as posted, so it also
+        applies to a component that is disabled or that the bundlers or set
+        parameters would leave out.
       parameters:
         - $ref: "#/components/parameters/RequestId"
         - $ref: "#/components/parameters/BundleComponents"
@@ -1111,10 +1118,11 @@ components:
       description: >-
         Repeatable install-time component:path declaration. Rejected with
         HTTP 400 when the component is absent from the generated bundle;
-        no path is exempt. A declaration on a manifest-only or Kustomize
-        component is also rejected with HTTP 400, because its templates are
-        rendered when the bundle is built; the exception is a manifest-only
-        component with deployer=flux, which Flux renders at reconcile time.
+        no path is exempt. A declaration on a manifest-only component is
+        also rejected with HTTP 400, because its templates are rendered when
+        the bundle is built; the exception is deployer=flux, which renders a
+        manifest-only component at reconcile time. A recipe that carries a
+        Kustomize component is rejected whatever the parameters.
         Certain
         gate- or contract-owned paths on present
         components are also rejected (driver-ownership paths, GPU
@@ -1746,7 +1754,8 @@ components:
                   component is known (a missing type on an unknown component is
                   rejected with 400), and accepts other casings (e.g. `helm`)
                   and normalizes them — but clients should send the canonical
-                  values above.
+                  values above. `POST /v1/bundle` does not build Kustomize
+                  components: it rejects a recipe that carries one with 400.
               version:
                 type: string
                 description: >-

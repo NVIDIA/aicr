@@ -748,22 +748,219 @@ func TestBundleHandler_VendorChartsFalseAllowed(t *testing.T) {
 }
 
 // TestBundleHandler_IncoherentComponentRef verifies the HTTP decode-to-bundle
-// path rejects an incoherent ref (a Helm component carrying a Kustomize tag)
-// with 400 rather than producing a mismatched bundle. Pins issue #1584 at the
-// POST /v1/bundle boundary.
+// path rejects an incoherent ref with 400 rather than producing a mismatched
+// bundle. A Helm component carrying a Kustomize tag (issue #1584) is answered
+// by the Kustomize component check. A chart with no version pin gets past that
+// check and is answered by the coherence check in recipe adoption.
 func TestBundleHandler_IncoherentComponentRef(t *testing.T) {
 	t.Parallel()
-	h := newTestBundleHandler(t)
 
-	body := `{"apiVersion": "aicr.run/v1", "kind": "RecipeResult", "componentRefs": [` +
-		`{"name": "gpu-operator", "type": "Helm", "version": "v1", "tag": "v2"}]}`
-	req := httptest.NewRequest(http.MethodPost, "/v1/bundle", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	h.HandleBundles(w, req)
-	if w.Code != http.StatusBadRequest {
-		t.Errorf("status = %d, want %d. Body: %s", w.Code, http.StatusBadRequest, w.Body.String())
+	tests := []struct {
+		name           string
+		ref            string
+		wantComponents bool // details.components is set only by the Kustomize component check
+	}{
+		{
+			name:           "Helm ref with a Kustomize tag",
+			ref:            `{"name": "gpu-operator", "type": "Helm", "version": "v1", "tag": "v2"}`,
+			wantComponents: true,
+		},
+		{
+			name: "external chart without a version",
+			ref:  `{"name": "gpu-operator", "type": "Helm", "source": "https://helm.ngc.nvidia.com/nvidia"}`,
+		},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newTestBundleHandler(t)
+			body := `{"apiVersion": "aicr.run/v1", "kind": "RecipeResult", "componentRefs": [` + tt.ref + `]}`
+			req := httptest.NewRequest(http.MethodPost, "/v1/bundle", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			h.HandleBundles(w, req)
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want %d. Body: %s", w.Code, http.StatusBadRequest, w.Body.String())
+			}
+			var resp struct {
+				Details map[string]any `json:"details"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("unmarshal error response: %v (body: %s)", err, w.Body.String())
+			}
+			if _, got := resp.Details[keyComponents]; got != tt.wantComponents {
+				t.Errorf("details.components present = %v, want %v. Body: %s", got, tt.wantComponents, w.Body.String())
+			}
+		})
+	}
+}
+
+// TestBundleHandler_KustomizeComponents verifies POST /v1/bundle answers 400
+// for a recipe that carries a Kustomize component, naming it, and does so
+// before any bundle work. The local-directory cases use a directory that
+// exists, so their 400 comes from the gate and not from a failed build. The
+// gate reads the recipe as posted, so a component that is disabled or left out
+// of the bundle is answered the same way. The embedded recipe is the control:
+// it proves the gate leaves Helm and manifest-only recipes alone.
+func TestBundleHandler_KustomizeComponents(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	for name, content := range map[string]string{
+		"kustomization.yaml": "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - cm.yaml\n",
+		"cm.yaml":            "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: example\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatalf("write fixture: %v", err)
+		}
+	}
+	localDir, err := json.Marshal(dir)
+	if err != nil {
+		t.Fatalf("marshal fixture path: %v", err)
+	}
+
+	const (
+		head     = `{"apiVersion": "aicr.run/v1", "kind": "RecipeResult", "componentRefs": [`
+		helmRef  = `{"name": "cert-manager", "namespace": "cert-manager", "type": "Helm", "source": "https://charts.jetstack.io", "chart": "cert-manager", "version": "v1.17.2"}`
+		yamlBody = "apiVersion: aicr.run/v1\nkind: RecipeResult\ncomponentRefs:\n" +
+			"  - name: my-app\n    type: Kustomize\n    source: https://github.com/example/my-app\n" +
+			"    tag: v1.0.0\n    path: deploy/production\n"
+	)
+	tests := []struct {
+		name        string
+		contentType string
+		body        string
+		query       string
+		want        []string // component names the response must list
+	}{
+		{
+			name: "git source",
+			body: head + `{"name": "my-app", "type": "Kustomize", "source": "https://github.com/example/my-app", "tag": "v1.0.0", "path": "deploy/production"}]}`,
+			want: []string{"my-app"},
+		},
+		{
+			name:        "yaml body",
+			contentType: "application/x-yaml",
+			body:        yamlBody,
+			want:        []string{"my-app"},
+		},
+		{
+			name: "local directory",
+			body: head + `{"name": "my-app", "type": "Kustomize", "path": ` + string(localDir) + `}]}`,
+			want: []string{"my-app"},
+		},
+		{
+			name: "lowercase type",
+			body: head + `{"name": "my-app", "type": "kustomize"}]}`,
+			want: []string{"my-app"},
+		},
+		{
+			name: "type without tag or path",
+			body: head + `{"name": "my-app", "type": "Kustomize"}]}`,
+			want: []string{"my-app"},
+		},
+		{
+			name: "path without a type",
+			body: head + `{"name": "my-app", "path": ` + string(localDir) + `}]}`,
+			want: []string{"my-app"},
+		},
+		{
+			name: "tag without a type",
+			body: head + `{"name": "my-app", "source": "https://github.com/example/my-app", "tag": "v1.0.0"}]}`,
+			want: []string{"my-app"},
+		},
+		{
+			name: "Helm type with a path",
+			body: head + `{"name": "my-app", "type": "Helm", "path": ` + string(localDir) + `}]}`,
+			want: []string{"my-app"},
+		},
+		{
+			name: "disabled component",
+			body: head + helmRef + `, {"name": "my-app", "type": "Kustomize", "path": ` + string(localDir) +
+				`, "overrides": {"enabled": false}}]}`,
+			want: []string{"my-app"},
+		},
+		{
+			name:  "component left out by bundlers",
+			query: "?bundlers=cert-manager",
+			body:  head + helmRef + `, {"name": "my-app", "type": "Kustomize", "path": ` + string(localDir) + `}]}`,
+			want:  []string{"my-app"},
+		},
+		{
+			name:  "component disabled with set",
+			query: "?set=my-app:enabled=false",
+			body:  head + helmRef + `, {"name": "my-app", "type": "Kustomize", "path": ` + string(localDir) + `}]}`,
+			want:  []string{"my-app"},
+		},
+		{
+			name:  "non-default deployer",
+			query: "?deployer=argocd",
+			body:  head + helmRef + `, {"name": "my-app", "type": "Kustomize", "path": ` + string(localDir) + `}]}`,
+			want:  []string{"my-app"},
+		},
+		{
+			name: "every Kustomize component is named",
+			body: head + helmRef + `, {"name": "one", "type": "Kustomize", "path": "deploy"}` +
+				`, {"name": "two", "source": "https://github.com/example/two", "tag": "v2", "path": "deploy"}]}`,
+			want: []string{"one", "two"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newTestBundleHandler(t)
+			req := httptest.NewRequest(http.MethodPost, "/v1/bundle"+tt.query, strings.NewReader(tt.body))
+			contentType := tt.contentType
+			if contentType == "" {
+				contentType = "application/json"
+			}
+			req.Header.Set("Content-Type", contentType)
+			w := httptest.NewRecorder()
+			h.HandleBundles(w, req)
+
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want %d. Body: %s", w.Code, http.StatusBadRequest, w.Body.String())
+			}
+			var resp struct {
+				Code      string `json:"code"`
+				Message   string `json:"message"`
+				Retryable *bool  `json:"retryable"`
+				Details   struct {
+					Components []string `json:"components"`
+				} `json:"details"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("unmarshal error response: %v (body: %s)", err, w.Body.String())
+			}
+			if resp.Code != string(aicrerrors.ErrCodeInvalidRequest) {
+				t.Errorf("error code = %q, want %q", resp.Code, aicrerrors.ErrCodeInvalidRequest)
+			}
+			if resp.Retryable == nil || *resp.Retryable {
+				t.Errorf("retryable = %v, want false: the same request fails the same way again", resp.Retryable)
+			}
+			if !strings.Contains(resp.Message, "aicr CLI") {
+				t.Errorf("message %q does not point at the aicr CLI", resp.Message)
+			}
+			if strings.Join(resp.Details.Components, ",") != strings.Join(tt.want, ",") {
+				t.Errorf("details.components = %v, want %v", resp.Details.Components, tt.want)
+			}
+		})
+	}
+
+	t.Run("recipe without a Kustomize component", func(t *testing.T) {
+		t.Parallel()
+		h := newTestBundleHandler(t)
+		req := httptest.NewRequest(http.MethodPost, "/v1/bundle", bytes.NewReader(resolveEmbeddedBundleBody(t)))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.HandleBundles(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body: %s", w.Code, w.Body.String())
+		}
+		if ct := w.Header().Get("Content-Type"); ct != "application/zip" {
+			t.Errorf("Content-Type = %q, want application/zip", ct)
+		}
+	})
 }
 
 // TestBundleHandler_LegacyRecipeHeaders pins what the BundleRecipeRequest
