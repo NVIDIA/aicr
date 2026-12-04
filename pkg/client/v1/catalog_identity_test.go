@@ -86,10 +86,9 @@ func identityLogLevels(t *testing.T, logs []byte) map[string]string {
 func TestRecipeCatalogIdentityCheck(t *testing.T) {
 	embedded, standalone, edited := identityClients(t)
 	const (
-		mismatchMsg        = "recipe was resolved from a different catalog than the selected one; its values files and manifests are read from the selected catalog"
-		revisedMsg         = "recipe was resolved from the embedded catalog of another aicr release"
-		unrecordedMsg      = "recipe records no catalog identity, so it cannot be checked against the selected catalog"
-		unrecordedEmbedded = "recipe records no catalog identity; loading it against the embedded catalog"
+		mismatchMsg   = "recipe was resolved from a different catalog than the selected one; its values files and manifests are read from the selected catalog"
+		revisedMsg    = "recipe was resolved from an embedded catalog with different contents, as after an aicr upgrade"
+		unrecordedMsg = "recipe records no catalog identity, so it cannot be checked against the selected catalog"
 	)
 
 	tests := []struct {
@@ -120,7 +119,7 @@ func TestRecipeCatalogIdentityCheck(t *testing.T) {
 		{
 			name: "no record, embedded catalog", resolver: embedded, loader: embedded,
 			edit:    func(r *recipe.RecipeResult) { r.Metadata.Catalog = nil },
-			wantMsg: unrecordedEmbedded, wantLevel: "INFO",
+			wantMsg: unrecordedMsg, wantLevel: "WARN",
 		},
 		{
 			name: "no record, standalone catalog", resolver: standalone, loader: standalone,
@@ -151,13 +150,14 @@ func TestRecipeCatalogIdentityCheck(t *testing.T) {
 				t.Cleanup(func() { warnDeprecation = deprecation.Warn })
 				warnDeprecation = func(n deprecation.Notice) { notices = append(notices, n) }
 				logs := loggingtest.CaptureJSON(t, slog.LevelInfo)
+				tt.loader.unrecordedIdentityWarned.Store(false)
 
 				result, callErr := call()
 				if callErr != nil {
 					t.Fatalf("%s = %v, want the recipe accepted through v1.x", entry, callErr)
 				}
 				levels := identityLogLevels(t, logs.Bytes())
-				for _, msg := range []string{mismatchMsg, revisedMsg, unrecordedMsg, unrecordedEmbedded} {
+				for _, msg := range []string{mismatchMsg, revisedMsg, unrecordedMsg} {
 					if msg == tt.wantMsg {
 						continue
 					}
@@ -167,6 +167,26 @@ func TestRecipeCatalogIdentityCheck(t *testing.T) {
 				}
 				if tt.wantMsg != "" && levels[tt.wantMsg] != tt.wantLevel {
 					t.Errorf("level of %q = %q, want %q; captured:\n%s", tt.wantMsg, levels[tt.wantMsg], tt.wantLevel, logs.Bytes())
+				}
+				if tt.wantMsg != "" {
+					// The record names no recipe source: a URL can carry credentials.
+					allowed := map[string]bool{
+						"time": true, "level": true, "msg": true, "recordedMode": true,
+						"recordedDigest": true, "selectedMode": true, "selectedDigest": true,
+					}
+					for key := range loggingtest.FindRecord(t, logs.Bytes(), tt.wantMsg) {
+						if !allowed[key] {
+							t.Errorf("log record carries attribute %q, want only catalog identities", key)
+						}
+					}
+				}
+				if tt.wantMsg == unrecordedMsg {
+					if _, callErr = call(); callErr != nil {
+						t.Fatal(callErr)
+					}
+					if count := bytes.Count(logs.Bytes(), []byte(unrecordedMsg)); count != 1 {
+						t.Errorf("the no-record warning was logged %d times on one Client, want once", count)
+					}
 				}
 				notice, deprecated := result.CatalogNotice()
 				if deprecated != tt.deprecate || (deprecated && notice != catalogMismatchNotice) {

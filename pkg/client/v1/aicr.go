@@ -161,6 +161,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"aicr.run/pkg/artifact"
@@ -279,6 +280,10 @@ type Client struct {
 	// the increment) and Done()s on return; Close marks the Client
 	// closed under write-lock, releases, then Wait()s.
 	inflight sync.WaitGroup
+
+	// unrecordedIdentityWarned limits the warning about a recipe that
+	// records no catalog identity to one per Client.
+	unrecordedIdentityWarned atomic.Bool
 
 	// closeOnce serializes teardown and publishes closeErr to every concurrent
 	// or repeated caller only after teardown has completed. Reading closeErr
@@ -1892,8 +1897,8 @@ func facadeResultFromInternal(r *recipe.RecipeResult, name string) *RecipeResult
 //   - Any other difference: through v1.x the recipe loads with a warning and
 //     a deprecation notice, and RecipeResult.CatalogNotice reports it. From
 //     v2.0.0 LoadRecipe returns ErrCodeInvalidRequest.
-//   - No record: the recipe loads, with a warning unless the Client's
-//     catalog is the embedded one.
+//   - No record: the recipe loads, and the Client warns once that it
+//     cannot be compared.
 //
 // A Client whose source records no identity (an OCI source, or a --data
 // directory read without capture) makes no comparison.
@@ -1952,7 +1957,7 @@ func (c *Client) loadRecipe(ctx context.Context, path, kubeconfig string, checkI
 
 	mismatch := false
 	if checkIdentity {
-		if mismatch, err = checkCatalogIdentity(loaded, dp, path); err != nil {
+		if mismatch, err = c.checkCatalogIdentity(loaded, dp); err != nil {
 			return nil, err
 		}
 	}
