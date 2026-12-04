@@ -352,6 +352,7 @@ constrained:
     symbols:
       AccountingModes: behavioral
       AllowLists.ValidateCriteria: behavioral
+      ComponentTypeKustomize: const
       Criteria: type
       Criteria.FillUnsetWithAny: behavioral
       Criteria.Specificity: behavioral

@@ -274,6 +274,43 @@ deprecated, so `staticcheck` reports nothing.
 `.git/`, build output or other files, and every file readable. See
 [Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes).
 
+### Kustomize components on `POST /v1/bundle`
+
+**Surface:** REST ·
+**Deprecated in:** v1.5 · **Removed in:** v1.5 (entry moves to Removed when its tag lands)
+
+`POST /v1/bundle` rejects a recipe that carries a Kustomize component: a
+`componentRef` with `type: Kustomize`, or one that sets `tag` or `path`. The
+response is HTTP 400 (`INVALID_REQUEST`), and `details.components` names the
+components. The check reads the recipe as posted, so it also applies to a
+component that is disabled, or that the `bundlers` or `set` parameters would
+leave out of the bundle.
+
+A Kustomize component is built when the bundle is made, from a git clone of its
+`source` or from a local directory, on the machine that makes the bundle. For
+this endpoint that machine is the server. The published `aicrd` image contains
+no `git`, so a component with a `source` never produced a bundle there: the
+request failed with HTTP 500 partway through the build. A component with only
+a `path` names a directory on the server, where the client's kustomization is
+not present.
+
+The frozen v1 surface owes notice before a removal. This one ships without a
+window because the published image could not build a client's Kustomize
+component over this endpoint, and it is recorded here for that reason. Two
+kinds of request that returned a bundle before now get the 400:
+
+- A recipe whose Kustomize component was disabled (`overrides.enabled: false`),
+  or left out with `bundlers` or `set=<component>:enabled=false`. The bundle
+  was built without that component.
+- A request to a deployment that runs its own server image with `git` added,
+  or that keeps kustomizations on the server's filesystem. Such a deployment
+  could build these components over the API.
+
+**What to do.** Bundle the recipe with `aicr bundle`, which builds Kustomize
+components on the machine that runs it, or remove the Kustomize component from
+the recipe you post. A recipe resolved from the embedded catalog carries no
+Kustomize component and is unaffected.
+
 ## Removed
 
 ### Alpha artifact `apiVersion` values
