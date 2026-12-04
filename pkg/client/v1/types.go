@@ -593,6 +593,11 @@ type RecipeResult struct {
 	// re-checks via the Client's own state.
 	internal *recipe.RecipeResult
 
+	// catalogMismatch records that LoadRecipe or AdoptRecipe found the
+	// recipe's recorded catalog identity different from the Client's
+	// catalog. See CatalogNotice.
+	catalogMismatch bool
+
 	// owner identifies the Client that produced this RecipeResult.
 	// Set by every Client method that returns a RecipeResult; checked by
 	// the bundle, validate, preflight, and evidence methods to reject

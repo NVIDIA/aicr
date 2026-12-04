@@ -389,6 +389,11 @@ func (c *Client) adoptRecipe(ctx context.Context, rec *recipe.RecipeResult) (*Re
 		return nil, err
 	}
 
+	mismatch, identityErr := checkCatalogIdentity(rec, dp, "adopted recipe")
+	if identityErr != nil {
+		return nil, identityErr
+	}
+
 	// Deep-copy the caller-supplied recipe BEFORE binding the provider.
 	// BindDataProvider mutates the receiver's unexported provider field, and
 	// the input is caller-owned: a caller reusing one recipe.RecipeResult
@@ -428,6 +433,7 @@ func (c *Client) adoptRecipe(ctx context.Context, rec *recipe.RecipeResult) (*Re
 		return nil, err
 	}
 	result.owner = c
+	result.catalogMismatch = mismatch
 	return result, nil
 }
 
@@ -441,6 +447,9 @@ func (c *Client) adoptRecipe(ctx context.Context, rec *recipe.RecipeResult) (*Re
 // criteria request or a file path) and needs to bundle it through the facade.
 // In-process consumers that resolve via ResolveRecipe / LoadRecipe should use
 // those results directly; AdoptRecipe is for the decode-then-bundle boundary.
+//
+// AdoptRecipe compares the recipe's recorded catalog identity with this
+// Client's catalog as LoadRecipe does; see LoadRecipe.
 func (c *Client) AdoptRecipe(ctx context.Context, rec *recipe.RecipeResult) (*RecipeResult, error) {
 	return c.adoptRecipe(ctx, rec)
 }
