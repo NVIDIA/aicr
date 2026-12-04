@@ -15,15 +15,15 @@
 package aicr
 
 import (
-	"bytes"
+	"encoding/json"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	bundleconfig "aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/deprecation"
+	"aicr.run/pkg/logging/loggingtest"
 	"aicr.run/pkg/recipe/providertest"
 	"aicr.run/pkg/validator/ctrf"
 )
@@ -126,12 +126,9 @@ func TestPathInsideDir(t *testing.T) {
 
 // captureOutputNotices records the deprecation notices and warnings logged
 // until the test ends.
-func captureOutputNotices(t *testing.T) (notices *[]deprecation.Notice, logs *bytes.Buffer) {
+func captureOutputNotices(t *testing.T) (notices *[]deprecation.Notice, logs *loggingtest.Buffer) {
 	t.Helper()
-	logs = &bytes.Buffer{}
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
-	t.Cleanup(func() { slog.SetDefault(previous) })
+	logs = loggingtest.CaptureJSON(t, slog.LevelWarn)
 	notices = &[]deprecation.Notice{}
 	t.Cleanup(func() { warnDeprecation = deprecation.Warn })
 	warnDeprecation = func(n deprecation.Notice) { *notices = append(*notices, n) }
@@ -178,7 +175,7 @@ func TestCheckOutputPath(t *testing.T) {
 				t.Fatalf("CheckOutputPath(%q) = %v, want nil through v1.x", tt.path, err)
 			}
 			if !tt.warns {
-				if len(*notices) != 0 || logs.Len() != 0 {
+				if len(*notices) != 0 || len(logs.Bytes()) != 0 {
 					t.Fatalf("notices = %+v, logs = %q; want none", *notices, logs)
 				}
 				return
@@ -186,8 +183,12 @@ func TestCheckOutputPath(t *testing.T) {
 			if len(*notices) != 1 || (*notices)[0] != outputInsideCatalogNotice {
 				t.Fatalf("notices = %+v, want one %+v", *notices, outputInsideCatalogNotice)
 			}
-			if want := " output=" + tt.path + " dataDir=" + dir + "\n"; !strings.HasSuffix(logs.String(), want) {
-				t.Errorf("warning %q does not end with %q", logs, want)
+			var warning map[string]any
+			if err := json.Unmarshal(logs.Bytes(), &warning); err != nil {
+				t.Fatalf("want one warning record, got %q: %v", logs, err)
+			}
+			if warning["output"] != tt.path || warning["dataDir"] != dir {
+				t.Errorf("warning output = %v, dataDir = %v; want %q and %q", warning["output"], warning["dataDir"], tt.path, dir)
 			}
 		})
 	}
