@@ -86,6 +86,7 @@ func init() {
 	registerCheck("CheckNVSentinelMongoDBCoherent", CheckNVSentinelMongoDBCoherent)
 	registerCheck("CheckNVSentinelDatastorePrerequisites", CheckNVSentinelDatastorePrerequisites)
 	registerCheck("CheckNKTPExportersHaveBackend", CheckNKTPExportersHaveBackend)
+	registerCheck("CheckSnapshotSharedStorageClass", CheckSnapshotSharedStorageClass)
 }
 
 // registerCheck is a helper to register validation functions from checks.go.
