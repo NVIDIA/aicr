@@ -210,6 +210,24 @@ reservations:
     cluster-config-path: tests/uat/aws/cluster-config-gb300.yaml
     test-config-dir: tests/uat/aws/tests
     nightly-intents: []
+  # L4 (Ada, PCIe, amd64), RE-5686.
+  #
+  # A dedicated reservation of 4 x g6.48xlarge (8 L4 each, 32 GPUs) in
+  # us-east-2b, RAM-shared into 615299774277 from 917496247028. That account
+  # is the aws-h100 tenancy, so the GitHub OIDC provider, github-actions-role-aicr
+  # and the us-east-1 state bucket already exist.
+  #
+  # One slot at desired: 2 leaves 2 instances free. In bring-up: inference
+  # only, no nightly cells until a manual intent=inference dispatch is green.
+  - name: aws-l4
+    slug: al4
+    cloud: aws
+    reservation-id: cr-07c0f334c1f036cc6
+    accelerator: l4
+    gpu-count: 8
+    cluster-config-path: tests/uat/aws/cluster-config-l4.yaml
+    test-config-dir: tests/uat/aws/tests
+    nightly-intents: []
   - name: gcp-h100
     slug: gh1
     cloud: gcp
