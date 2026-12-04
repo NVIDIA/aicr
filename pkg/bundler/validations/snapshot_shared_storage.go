@@ -56,12 +56,12 @@ func CheckSnapshotSharedStorageClass(ctx context.Context, componentName string, 
 	if componentDisabled(ref, bundlerConfig, keys) {
 		return nil, nil
 	}
-	if len(dynamicPathIntersections(bundlerConfig, keys, []string{snapshotPVCCreatePath, snapshotPVCClassPath})) > 0 {
-		return nil, nil
-	}
 	values, err := snapshotClaimValues(ctx, recipeResult, bundlerConfig, componentName, keys)
 	if err != nil {
 		return nil, []error{err}
+	}
+	if len(dynamicPathIntersections(bundlerConfig, keys, []string{snapshotPVCCreatePath, snapshotPVCClassPath})) > 0 {
+		return nil, nil
 	}
 	if create, set := component.GetValueByPath(values, snapshotPVCCreatePath); set && !helmTruthy(create) {
 		return nil, nil
