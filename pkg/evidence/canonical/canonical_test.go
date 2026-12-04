@@ -247,3 +247,79 @@ func TestSubjectDigestV3_IgnoresMetadataVersion(t *testing.T) {
 		t.Errorf("expected V1/V2 digest to remain sensitive to metadata.version, both %q", da1)
 	}
 }
+
+func TestCanonicalizeRecipeYAMLV4_StripsMetadataCatalog(t *testing.T) {
+	withCatalog := []byte("metadata:\n  catalog:\n    mode: embedded\n    digest: sha256:aaaa\n  name: foo\n  version: v1\nfoo: bar\n")
+	otherCatalog := []byte("metadata:\n  catalog:\n    mode: layered\n    digest: sha256:bbbb\n  name: foo\n  version: v2\nfoo: bar\n")
+	without := []byte("metadata:\n  name: foo\nfoo: bar\n")
+
+	want, err := CanonicalizeRecipeYAMLV4(without)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	for _, in := range [][]byte{withCatalog, otherCatalog} {
+		got, err := CanonicalizeRecipeYAMLV4(in)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if string(got) != string(want) {
+			t.Errorf("metadata.catalog or metadata.version changed the V4 canonical form:\n%s\n---\n%s", got, want)
+		}
+	}
+}
+
+func TestCanonicalizeRecipeYAMLV4_RemovesMetadataLeftEmpty(t *testing.T) {
+	got, err := CanonicalizeRecipeYAMLV4([]byte("metadata:\n  catalog:\n    mode: embedded\n  version: v1\nfoo: bar\n"))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	want, err := CanonicalizeRecipeYAMLV4([]byte("foo: bar\n"))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if string(got) != string(want) {
+		t.Errorf("metadata left empty by the V4 strip should be removed:\n%s\n---\n%s", got, want)
+	}
+}
+
+// V3 keeps the algorithm already-signed v3 evidence was built with: it
+// strips metadata.version only, so metadata.catalog still changes its digest.
+func TestSubjectDigestV3_KeepsMetadataCatalog(t *testing.T) {
+	a := []byte("metadata:\n  catalog:\n    digest: sha256:aaaa\n  name: foo\nfoo: bar\n")
+	b := []byte("metadata:\n  catalog:\n    digest: sha256:bbbb\n  name: foo\nfoo: bar\n")
+	da, err := SubjectDigestV3(a)
+	if err != nil {
+		t.Fatalf("SubjectDigestV3(a) error = %v", err)
+	}
+	db, err := SubjectDigestV3(b)
+	if err != nil {
+		t.Fatalf("SubjectDigestV3(b) error = %v", err)
+	}
+	if da == db {
+		t.Errorf("V3 digest must stay sensitive to metadata.catalog, both %q", da)
+	}
+}
+
+// A recipe without metadata.catalog has the same V3 and V4 digest, so a v3
+// digest recorded before catalog identity existed still matches V4.
+func TestSubjectDigestV4_EqualsV3WithoutCatalog(t *testing.T) {
+	in := []byte("metadata:\n  name: foo\n  version: v1\nfoo: bar\n")
+	v3, err := SubjectDigestV3(in)
+	if err != nil {
+		t.Fatalf("SubjectDigestV3 error = %v", err)
+	}
+	v4, err := SubjectDigestV4(in)
+	if err != nil {
+		t.Fatalf("SubjectDigestV4 error = %v", err)
+	}
+	if v3 != v4 {
+		t.Errorf("V4 digest %q differs from V3 %q for a recipe without metadata.catalog", v4, v3)
+	}
+	withCatalog, err := SubjectDigestV4([]byte("metadata:\n  catalog:\n    digest: sha256:aaaa\n  name: foo\n  version: v2\nfoo: bar\n"))
+	if err != nil {
+		t.Fatalf("SubjectDigestV4 error = %v", err)
+	}
+	if withCatalog != v4 {
+		t.Errorf("V4 digest %q depends on metadata.catalog, want %q", withCatalog, v4)
+	}
+}

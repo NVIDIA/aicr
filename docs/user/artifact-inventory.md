@@ -12,7 +12,7 @@ The inventory and bindings use `aicr.run/v1beta1`; generated recipes with artifa
 
 Place the inventory at `<data>/artifacts/inventory.yaml`, or select a local file with `spec.recipe.artifacts.inventory` in an [AICRConfig](cli-config.md).
 Bindings alone do not activate composition.
-Without an inventory, ordinary recipe loading and resolution retain their existing behavior.
+Without an inventory, recipe loading and resolution resolve the same recipes as before. A `--data` directory is still read once at startup, so that recipes record their catalog identity, and the read applies the artifact catalog limits: at most 20,000 files and 128 MiB, and only regular files it is permitted to read, within 30 seconds. Until v2.0.0, a directory the read refuses loads as before, without that identity and with a warning. A refusal because the filesystem is case-insensitive is not deprecated and keeps loading after v2.0.0. See [`--data` directories the startup capture refuses](deprecations.md#--data-directories-the-startup-capture-refuses) and [Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes).
 
 ```yaml
 apiVersion: aicr.run/v1beta1

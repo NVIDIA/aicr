@@ -15,6 +15,7 @@
 package bundler
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"os"
@@ -212,5 +213,62 @@ func TestArtifactChartVersionHelmHandoffs(t *testing.T) {
 				t.Fatal("recipe lost literal OCI tag")
 			}
 		})
+	}
+}
+
+func TestCopyDataFilesFromCatalogSnapshot(t *testing.T) {
+	captured := []byte("message: captured\n")
+	dir := providertest.WriteDir(t, map[string][]byte{
+		"registry.yaml":                  []byte(providertest.EmptyRegistryYAML),
+		"components/example/values.yaml": captured,
+		"scripts/hook.sh":                []byte("#!/bin/sh\n"),
+	})
+	if err := os.Chmod(filepath.Join(dir, "scripts/hook.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	layered, err := recipe.NewLayeredDataProvider(recipe.NewEmbeddedDataProvider(recipes.FS, ""), recipe.LayeredProviderConfig{ExternalDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := recipe.NewCatalogSnapshot(t.Context(), layered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if writeErr := os.WriteFile(filepath.Join(dir, "components/example/values.yaml"), []byte("message: changed\n"), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+
+	dest := t.TempDir()
+	b := &bundleRun{DefaultBundler: &DefaultBundler{}}
+	files, err := b.copyDataFiles(t.Context(), dest, snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 3 {
+		t.Fatalf("copied files = %v, want the 3 external files", files)
+	}
+	// data/ holds the bytes captured at construction, the external (unmerged)
+	// registry, and the captured execute bits.
+	for name, want := range map[string]string{
+		"components/example/values.yaml": string(captured),
+		"registry.yaml":                  providertest.EmptyRegistryYAML,
+	} {
+		got, readErr := os.ReadFile(filepath.Join(dest, "data", name))
+		if readErr != nil || string(got) != want {
+			t.Errorf("data/%s = %q, %v; want %q", name, got, readErr, want)
+		}
+	}
+	info, err := os.Stat(filepath.Join(dest, "data/scripts/hook.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm()&0o100 == 0 {
+		t.Errorf("data/scripts/hook.sh mode = %v, want the owner execute bit", info.Mode().Perm())
+	}
+
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := b.copyDataFiles(canceled, t.TempDir(), snapshot); err == nil {
+		t.Error("copyDataFiles() with a canceled context succeeded, want an error")
 	}
 }

@@ -264,7 +264,7 @@ func TestOpenAPIBundleContract(t *testing.T) {
 	for _, field := range []string{
 		"version", "appliedOverlays", "excludedOverlays", "constraintWarnings",
 		"gpuDriverState", "mariaDBOperatorState", "defaultStorageClassState",
-		"perconaOperatorState", "selectedProfile",
+		"perconaOperatorState", "selectedProfile", "catalog",
 	} {
 		if !openAPIHasString(configuredMetadataNames, field) {
 			t.Errorf("ConfiguredRecipeResponse metadata does not allow %s", field)
@@ -309,7 +309,7 @@ func TestOpenAPIBundleContract(t *testing.T) {
 	profileMetadataNames := openAPISequence(t,
 		openAPIObjectAt(t, profileMetadata, "propertyNames")["enum"],
 		"ProfileRecipeResponse metadata.propertyNames.enum")
-	for _, field := range []string{"mariaDBOperatorState", "defaultStorageClassState", "perconaOperatorState"} {
+	for _, field := range []string{"mariaDBOperatorState", "defaultStorageClassState", "perconaOperatorState", "catalog"} {
 		if !openAPIHasString(profileMetadataNames, field) {
 			t.Errorf("ProfileRecipeResponse metadata does not allow %s", field)
 		}

@@ -101,18 +101,18 @@ func validatePointer(p *attestation.Pointer) error {
 	}
 	att := p.Attestations[0]
 	switch att.Bundle.PredicateType {
-	case attestation.PredicateTypeV1, attestation.PredicateTypeV2, attestation.PredicateTypeV3:
+	case attestation.PredicateTypeV1, attestation.PredicateTypeV2, attestation.PredicateTypeV3, attestation.PredicateTypeV4:
 	default:
 		return errors.New(errors.ErrCodeInvalidRequest,
 			"unsupported predicateType "+att.Bundle.PredicateType)
 	}
 	// Bidirectional pointer-level coherence applies to the legacy types
 	// only. A profiled V1/V2 pointer must reference v2 evidence, and an
-	// unprofiled one must not. V3's profile block presence is a content
+	// unprofiled one must not. V3 and V4 profile block presence is a content
 	// fact (see ValidatePredicateTypeCoherence), not a type-level signal,
 	// so it carries no such constraint here. checkRecipeIdentity's
 	// content-derived comparison covers it regardless of type.
-	if att.Bundle.PredicateType != attestation.PredicateTypeV3 {
+	if att.Bundle.PredicateType == attestation.PredicateTypeV1 || att.Bundle.PredicateType == attestation.PredicateTypeV2 {
 		if p.Profile != "" && att.Bundle.PredicateType != attestation.PredicateTypeV2 {
 			return errors.New(errors.ErrCodeInvalidRequest,
 				"pointer records a profile selection but references "+att.Bundle.PredicateType+

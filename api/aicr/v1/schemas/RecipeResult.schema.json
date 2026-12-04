@@ -575,6 +575,21 @@
             "verification"
           ]
         },
+        "catalog": {
+          "type": "object",
+          "properties": {
+            "digest": {
+              "type": "string"
+            },
+            "mode": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "digest",
+            "mode"
+          ]
+        },
         "constraintWarnings": {
           "type": "array",
           "items": {

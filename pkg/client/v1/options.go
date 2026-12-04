@@ -476,7 +476,12 @@ func EmbeddedSource() RecipeSourceOption {
 }
 
 // FilesystemSource describes a local filesystem path containing AICR
-// recipes.
+// recipes. The Client reads the directory once, at construction, within the
+// artifact catalog limits, and serves later reads from those bytes. Without an
+// artifact inventory, a directory the capture refuses is served uncaptured,
+// with no catalog identity, and a deprecation warning is logged. A refusal
+// for a case-insensitive filesystem (recipe.IsCatalogCaseInsensitive) is
+// served the same way with a plain warning; it is not deprecated.
 func FilesystemSource(path string) RecipeSourceOption {
 	return RecipeSourceOption{
 		internal: recipeSource{
@@ -487,7 +492,11 @@ func FilesystemSource(path string) RecipeSourceOption {
 }
 
 // ExternalFilesystemSource uses only the catalog at path, without embedded
-// catalog merging or fallback. The directory must contain registry.yaml.
+// catalog merging or fallback. The directory must contain registry.yaml. It is
+// read once at construction, as FilesystemSource describes, except on a
+// case-insensitive filesystem without an active artifact inventory, where it
+// is served uncaptured, with no catalog identity. That case is not
+// deprecated.
 func ExternalFilesystemSource(path string) RecipeSourceOption {
 	source := FilesystemSource(path)
 	source.internal.externalOnly = true

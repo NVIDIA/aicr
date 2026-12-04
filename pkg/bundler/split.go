@@ -68,7 +68,8 @@ type BundleSplit struct {
 	Kind       string `json:"kind" yaml:"kind"`
 
 	// RecipeDigest is "sha256:<hex>" of the set-root recipe.yaml under
-	// evidence/canonical.SubjectDigestV3 (the digest recipe evidence uses).
+	// evidence/canonical.SubjectDigestV4 (the digest recipe evidence uses).
+	// For a recipe without metadata.catalog it equals the V3 digest.
 	RecipeDigest string `json:"recipeDigest" yaml:"recipeDigest"`
 
 	// ClassOrder lists the classes the set contains, in install order.
@@ -598,7 +599,7 @@ func writeSplitFile(stage, recipePath string, p *splitPartition) (int64, error) 
 	if err != nil {
 		return 0, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to read the set-root recipe for its digest")
 	}
-	digest, err := canonical.SubjectDigestV3(recipeData)
+	digest, err := canonical.SubjectDigestV4(recipeData)
 	if err != nil {
 		return 0, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to digest the set-root recipe")
 	}

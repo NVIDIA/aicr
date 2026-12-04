@@ -591,6 +591,100 @@ Tab-completion for `--service` / `--accelerator` / `--os` / `--intent` /
 rendered. Run with `--data` early in the command line to populate it before
 shell completion kicks in.
 
+## Catalog identity in recipes
+
+A recipe records which catalog it was resolved from, in `metadata.catalog`.
+Recipes resolved from an OCI catalog source carry no `metadata.catalog` yet,
+so do not rely on the field being present.
+
+```yaml
+metadata:
+  catalog:
+    mode: layered
+    digest: sha256:4f0c...
+```
+
+- **`mode`** is `embedded` without `--data`, `layered` with `--data`, and
+  `standalone` with `--data --external-only`.
+- **`digest`** covers every regular file in the catalog, including files no
+  recipe references. It is computed like the artifact inventory's
+  `baseCatalogDigest`, so the two match when an inventory is active.
+- **One exception.** `artifacts/inventory.yaml` and `artifacts/bindings.yaml`
+  count only when another catalog file uses them as data, as for
+  `baseCatalogDigest`.
+- **Only regular files' paths, sizes and contents count.** The same files in
+  another directory produce the same digest. Adding, removing or editing a
+  file changes it. An empty directory or a changed execute bit does not, even
+  though the bundle's `data/` copy keeps execute bits.
+- **Every file under `--data` counts, including VCS metadata.** In a git
+  clone, files under `.git/` enter the digest and the limits below, so two
+  clones of the same commit record different digests and a `git fetch`
+  changes it. Point `--data` at a directory without VCS metadata, such as a
+  `git archive` export or a subdirectory of the clone.
+- **It identifies the catalog, not a bundle.** A bundle's `data/` copy can
+  include files the digest skips, such as an unused `artifacts/bindings.yaml`,
+  and keeps execute bits the digest ignores.
+- **Evidence digests ignore it.** New recipe evidence uses predicateType v4,
+  whose recipe digest strips `metadata.catalog` as well as
+  `metadata.version`, so for a recipe resolved without an artifact inventory
+  a catalog edit elsewhere does not make its evidence stale. A recipe
+  resolved with an inventory also records
+  `metadata.artifacts.baseCatalogDigest`, which stays in the digest, so any
+  catalog edit makes its evidence stale. `aicr evidence digest` computes the same digest. For a
+  recipe without `metadata.catalog` it equals the v3 digest.
+- **A saved recipe's value is checked for form only.** `aicr` rejects, as
+  `INVALID_REQUEST`, a saved recipe whose `metadata.catalog` has an unknown
+  mode, a digest that is not `sha256:` followed by 64 lowercase hex digits,
+  or a digest that differs from `metadata.artifacts.baseCatalogDigest`. It
+  does not compare the value with the catalog in use.
+- **Older aicr releases.** A release that predates this field rejects v4
+  evidence as an unknown predicateType. It also decodes saved
+  `aicr.run/v1beta2` recipes strictly, so it rejects any such recipe carrying
+  `metadata.catalog` as an unknown field wherever it reads a saved recipe.
+  Profile, configured and inventory-composed recipes all use
+  `aicr.run/v1beta2`.
+  It still loads an `aicr.run/v1` recipe carrying the field.
+
+`aicr recipe`, `recipe list`, `query`, `bundle`, `validate` and `mirror list`
+read the `--data` directory once, when they start, and use those bytes
+throughout. So does an SDK `Client` built with `FilesystemSource` or
+`ExternalFilesystemSource`:
+
+- **Edits after startup do not reach the command.**
+- **Edits during startup can.** Files are read one at a time, so an edit made
+  while the directory is being read can leave some files old and others new.
+  Do not change the directory while a command starts.
+- **Two changes are detected.** When no artifact inventory was active at
+  startup, the capture fails if it is missing `registry.yaml` or includes
+  `artifacts/inventory.yaml`.
+- **Limits.** The capture takes at most 20,000 files and 128 MiB from the
+  `--data` directory, and only regular files it is permitted to read. The embedded
+  catalog is counted separately.
+- **A directory the capture refuses still loads, for now.** Without an
+  artifact inventory, a directory over a limit, holding a file that is not a
+  regular file or is not permitted to be read, or too large to read within
+  30 seconds, loads as before this change: files are read as they are
+  needed, recipes carry no `metadata.catalog`, and the command warns. Any
+  other read error fails the command. This is deprecated, and v2.0.0 fails
+  such a directory instead; see
+  [Deprecations](../user/deprecations.md#--data-directories-the-startup-capture-refuses).
+  With an inventory, the directory was already captured under these limits,
+  and exceeding them fails the command.
+- **Some catalogs on a case-insensitive filesystem are not captured.** On
+  macOS and other case-insensitive filesystems, without an active artifact
+  inventory, a `--data --external-only` catalog resolves a file under any
+  spelling the filesystem treats as the same name, which a snapshot cannot
+  reproduce. A layered catalog that gains a differently cased
+  `artifacts/inventory.yaml`, such as `artifacts/Inventory.yaml`, between the
+  inventory check and the capture is not captured either. Such a catalog is read as files are needed, as before this
+  change, and its recipes carry no `metadata.catalog`; the command logs a
+  warning. This is not deprecated. Other layered catalogs, and any catalog
+  with an active artifact inventory, are captured on every filesystem.
+- **`aicr recipe validate` is different.** Without an artifact inventory, it
+  reads files as it needs them, records no catalog identity and applies none
+  of the limits. With an inventory, it captures the directory and applies
+  them, as the commands above do.
+
 ## Pinning your extension catalog
 
 Treat your `--data` directory like any other artifact: tag it (git tag, OCI

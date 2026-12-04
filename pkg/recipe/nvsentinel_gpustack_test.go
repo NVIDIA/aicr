@@ -180,7 +180,7 @@ func TestNVSentinelConfigurationMatrix(t *testing.T) {
 			}
 
 			for _, path := range nvsentinelRuntimeClassPaths {
-				raw, state := profileValueAtPath(values, path)
+				raw, state := ValueAtPath(values, path)
 				runtimeClass, isString := raw.(string)
 				switch {
 				case tt.wantRuntimeClass == "" && state != PathAbsent:
@@ -234,7 +234,7 @@ func TestAKSRuntimeClassNamesAgreeUnderEveryProfileValue(t *testing.T) {
 				t.Fatalf("GetValuesForComponentWithContext(nvsentinel): %v", err)
 			}
 			for _, path := range nvsentinelRuntimeClassPaths {
-				raw, _ := profileValueAtPath(sentinelValues, path)
+				raw, _ := ValueAtPath(sentinelValues, path)
 				sentinelClass, ok := raw.(string)
 				if !ok {
 					t.Fatalf("nvsentinel %s = %#v, want a string — the comparison would be vacuous", path, raw)

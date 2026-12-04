@@ -101,8 +101,8 @@ const mainBranch = "main"
 // The branch check does not subsume this. A `pull_request` run from a fork
 // whose default branch is named main reports headBranch "main", so an
 // approved fork PR that gives uat-run.yaml a nightly-shaped run-name could
-// otherwise set a lane's status and put its own step names into the digest
-// and the pinned issue. main-red-notify.yaml checks the event for this reason.
+// otherwise set a lane's status and put its own step names onto the page and
+// the pinned issue. main-red-notify.yaml checks the event for this reason.
 const requiredEvent = "workflow_dispatch"
 
 // nightlyBatchHourUTC is uat-nightly-batch.yaml's cron hour. It anchors the

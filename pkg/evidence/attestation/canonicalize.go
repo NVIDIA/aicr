@@ -23,7 +23,7 @@ import "aicr.run/pkg/evidence/canonical"
 
 // CanonicalizeRecipeYAML sorts recipe YAML mapping keys recursively and
 // strips comments; see canonical.CanonicalizeRecipeYAML. New evidence should
-// use CanonicalizeRecipeYAMLV3. This form is retained only so already-signed
+// use CanonicalizeRecipeYAMLV4. This form is retained only so already-signed
 // V1/V2 evidence keeps verifying under the algorithm it was signed with.
 func CanonicalizeRecipeYAML(input []byte) ([]byte, error) {
 	return canonical.CanonicalizeRecipeYAML(input)
@@ -35,28 +35,45 @@ func CanonicalizeRecipeYAMLV3(input []byte) ([]byte, error) {
 	return canonical.CanonicalizeRecipeYAMLV3(input)
 }
 
+// CanonicalizeRecipeYAMLV4 applies CanonicalizeRecipeYAMLV3, then also strips
+// the top-level metadata.catalog field; see canonical.CanonicalizeRecipeYAMLV4.
+func CanonicalizeRecipeYAMLV4(input []byte) ([]byte, error) {
+	return canonical.CanonicalizeRecipeYAMLV4(input)
+}
+
 // SubjectDigest returns the V1/V2 subject digest of a recipe; see
-// canonical.SubjectDigest. New evidence should use SubjectDigestV3.
+// canonical.SubjectDigest. New evidence should use SubjectDigestV4.
 func SubjectDigest(recipeYAML []byte) (string, error) {
 	return canonical.SubjectDigest(recipeYAML)
 }
 
-// SubjectDigestV3 returns the digest new evidence (PredicateTypeV3) is built
-// and verified against; see canonical.SubjectDigestV3.
+// SubjectDigestV3 returns the digest PredicateTypeV3 evidence is built and
+// verified against; see canonical.SubjectDigestV3.
 func SubjectDigestV3(recipeYAML []byte) (string, error) {
 	return canonical.SubjectDigestV3(recipeYAML)
 }
 
-// SubjectDigestForType returns SubjectDigestV3 for PredicateTypeV3, and
-// SubjectDigest for every other recorded type. Callers verifying existing
-// evidence must pass the type actually recorded on the bundle being
-// checked, never an assumed V3, so historic V1/V2 evidence keeps verifying
-// under the algorithm it was signed with.
+// SubjectDigestV4 returns the digest new evidence (PredicateTypeV4) is built
+// and verified against; see canonical.SubjectDigestV4.
+func SubjectDigestV4(recipeYAML []byte) (string, error) {
+	return canonical.SubjectDigestV4(recipeYAML)
+}
+
+// SubjectDigestForType returns SubjectDigestV4 for PredicateTypeV4,
+// SubjectDigestV3 for PredicateTypeV3, and SubjectDigest for every other
+// recorded type. Callers verifying existing evidence must pass the type
+// actually recorded on the bundle being checked, never an assumed current
+// type, so historic evidence keeps verifying under the algorithm it was
+// signed with.
 func SubjectDigestForType(recipeYAML []byte, predicateType string) (string, error) {
-	if predicateType == PredicateTypeV3 {
+	switch predicateType {
+	case PredicateTypeV4:
+		return SubjectDigestV4(recipeYAML)
+	case PredicateTypeV3:
 		return SubjectDigestV3(recipeYAML)
+	default:
+		return SubjectDigest(recipeYAML)
 	}
-	return SubjectDigest(recipeYAML)
 }
 
 // DigestOfCanonical hashes already-canonicalized recipe bytes; see

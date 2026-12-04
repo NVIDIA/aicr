@@ -171,6 +171,7 @@ import (
 	"aicr.run/pkg/bundler/validations"
 	"aicr.run/pkg/constraints"
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/fingerprint"
 	"aicr.run/pkg/inventory"
@@ -185,6 +186,23 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/yaml"
+)
+
+// uncapturedCatalogNotice announces that a --data directory the startup
+// capture refuses (over the artifact catalog limits, or holding a file that is
+// not a regular file or is not permitted to be read) still loads uncaptured.
+var uncapturedCatalogNotice = deprecation.Notice{
+	Subject:     "loading a --data directory the startup catalog capture refuses",
+	Replacement: "a --data directory holding only readable catalog files within the capture limits",
+	RemovedIn:   "v2.0.0",
+	Anchor:      "--data-directories-the-startup-capture-refuses",
+}
+
+// Indirections that tests replace: one to force a capture error, and one to
+// observe deprecation notices without the process-wide per-subject dedup.
+var (
+	newCatalogSnapshot = recipe.NewCatalogSnapshot
+	warnDeprecation    = deprecation.Warn
 )
 
 // Compile-time assertion that *Client satisfies io.Closer. Anchoring the
@@ -400,6 +418,28 @@ func newClientWithContextAndDependencies(
 		return nil, joinDataProviderCleanup(composeErr, dp)
 	}
 	dp = composed
+	// Serve a --data catalog from bytes captured once, so the identity
+	// recorded in a recipe describes every file this Client reads. A
+	// directory the capture refuses for its contents was accepted before the
+	// capture existed, so it keeps loading uncaptured, without an identity,
+	// until uncapturedCatalogNotice's removal release. A case-insensitive
+	// refusal is not deprecated and keeps loading after that release.
+	if layered, ok := dp.(*recipe.LayeredDataProvider); ok {
+		snapshot, snapshotErr := newCatalogSnapshot(ctx, layered)
+		switch {
+		case snapshotErr == nil:
+			dp = snapshot
+		case recipe.IsCatalogCaseInsensitive(snapshotErr):
+			slog.Warn("--data catalog not captured on a case-insensitive filesystem; "+
+				"recipes resolved from it record no metadata.catalog", "dataDir", layered.ExternalDir(), "reason", snapshotErr)
+		case recipe.IsCatalogNotCaptured(snapshotErr):
+			slog.Warn("--data catalog not captured; recipes resolved from it record no metadata.catalog",
+				"dataDir", layered.ExternalDir(), "error", snapshotErr)
+			warnDeprecation(uncapturedCatalogNotice)
+		default:
+			return nil, joinDataProviderCleanup(errors.PropagateOrWrap(snapshotErr, errors.ErrCodeInvalidRequest, "capture recipe catalog"), dp)
+		}
+	}
 	if err = clientConstructionContextError(ctx); err != nil {
 		return nil, joinDataProviderCleanup(err, dp)
 	}
@@ -1924,8 +1964,9 @@ func (c *Client) LoadRecipe(ctx context.Context, path, kubeconfig string) (*Reci
 // call, and that same snapshot feeds the accounting check, the
 // registry-declared component validations (including the gpu-operator
 // driver-ownership coherence gate), and the returned ComponentBundle. A
-// DataProvider need not be stable — LayeredDataProvider re-reads external
-// --data files on every call — so a gate that resolved values
+// DataProvider need not be stable — a LayeredDataProvider, built outside a
+// Client or serving a --data catalog whose capture was refused, re-reads
+// external files on every call — so a gate that resolved values
 // independently could validate one set of values while a different set was
 // returned. Pinning the snapshot removes that window: what the gates
 // examined is what you get back (issue #1873 item A).
@@ -2008,8 +2049,9 @@ func (c *Client) BundleComponents(ctx context.Context, r *RecipeResult) ([]Compo
 	//  1. Accounting ownership spans multiple charts, so validating one chart
 	//     at a time could return a partial SDK bundle that
 	//     DefaultBundler.Make rejects.
-	//  2. Read-once coherence (#1873 item A). A LayeredDataProvider re-reads
-	//     external --data files on every call, so a gate that resolves values
+	//  2. Read-once coherence (#1873 item A). A --data catalog the Client
+	//     could not capture is served by a LayeredDataProvider, which re-reads
+	//     external files on every call, so a gate that resolves values
 	//     independently can validate one set and let a different set be
 	//     emitted. Pinning the resolved maps onto the recipe result the gates
 	//     see makes the values they examine, by construction, the values

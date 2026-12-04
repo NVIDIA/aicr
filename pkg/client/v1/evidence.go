@@ -124,9 +124,9 @@ type EvidenceEmission struct {
 }
 
 // EmitRecipeEvidence builds (and optionally pushes) a recipe-evidence
-// attestation bundle from a completed validation run — predicateType v1 for
-// unprofiled recipes, v2 when the recipe carries a configuration profile
-// (metadata.selectedProfile). It is the facade
+// attestation bundle from a completed validation run — predicateType v4, whose
+// recipe digest excludes metadata.version and metadata.catalog; v1 through v3
+// evidence stays verifiable. It is the facade
 // counterpart to the logic the CLI previously assembled inline: it converts
 // the facade PhaseResults back to the internal shape, loads the validator
 // catalog against THIS Client's data source and version, and delegates to the
