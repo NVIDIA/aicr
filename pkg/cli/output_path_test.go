@@ -55,7 +55,10 @@ func warnedOutputs(t *testing.T, logs *bytes.Buffer) []string {
 		if !found {
 			t.Fatalf("warning without an output attribute: %s", line)
 		}
-		output, _, _ := strings.Cut(rest, " dataDir=")
+		output, _, found := strings.Cut(rest, " dataDir=")
+		if !found {
+			t.Fatalf("warning without a dataDir attribute: %s", line)
+		}
 		outputs = append(outputs, strings.Trim(output, `"`))
 	}
 	return outputs

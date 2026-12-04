@@ -39,9 +39,9 @@ var outputInsideCatalogNotice = deprecation.Notice{
 // written inside that directory becomes part of the catalog, so the identity
 // a recipe records (metadata.catalog) no longer matches the next read of it.
 //
-// The Client's own writers (MakeBundle, SignCatalog, WriteCNCFSubmission, the
-// RenderCNCFEvidence methods and the EmitRecipeEvidence methods) call it for
-// their output path. Call it before writing any other output derived from
+// The Client's own writers (MakeBundle, SignCatalog, WriteCNCFSubmission,
+// CollectCNCFEvidence, the RenderCNCFEvidence methods and the
+// EmitRecipeEvidence methods) call it for their output path. Call it before writing any other output derived from
 // this Client, such as a serialized recipe.
 //
 // path is resolved as the filesystem resolves it, which follows a symlink

@@ -186,8 +186,8 @@ func TestCheckOutputPath(t *testing.T) {
 			if len(*notices) != 1 || (*notices)[0] != outputInsideCatalogNotice {
 				t.Fatalf("notices = %+v, want one %+v", *notices, outputInsideCatalogNotice)
 			}
-			if !strings.Contains(logs.String(), tt.path) || !strings.Contains(logs.String(), dir) {
-				t.Errorf("warning %q names neither the output %q nor the directory %q", logs, tt.path, dir)
+			if want := " output=" + tt.path + " dataDir=" + dir + "\n"; !strings.HasSuffix(logs.String(), want) {
+				t.Errorf("warning %q does not end with %q", logs, want)
 			}
 		})
 	}
@@ -210,12 +210,18 @@ func TestCheckOutputPathEmptyNamesWorkingDirectory(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Chdir(tt.cwd)
-			notices, _ := captureOutputNotices(t)
-			if err := client.CheckOutputPath(""); err != nil {
-				t.Fatal(err)
-			}
-			if len(*notices) != tt.warns {
-				t.Fatalf("notices = %+v, want %d", *notices, tt.warns)
+			// checkOutputDir is the form MakeBundle gives an empty OutputDir.
+			for name, check := range map[string]func(string) error{
+				"CheckOutputPath": client.CheckOutputPath,
+				"checkOutputDir":  client.checkOutputDir,
+			} {
+				notices, _ := captureOutputNotices(t)
+				if err := check(""); err != nil {
+					t.Fatal(err)
+				}
+				if len(*notices) != tt.warns {
+					t.Fatalf("%s: notices = %+v, want %d", name, *notices, tt.warns)
+				}
 			}
 		})
 	}

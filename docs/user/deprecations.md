@@ -366,7 +366,8 @@ These outputs are checked against the `--data` directory:
   `--emit-attestation`;
 - `aicr mirror list --output`; and
 - the output path of the Go SDK's `Client.MakeBundle`, `SignCatalog`,
-  `WriteCNCFSubmission`, `RenderCNCFEvidence` and `EmitRecipeEvidence` methods.
+  `WriteCNCFSubmission`, `CollectCNCFEvidence`, `RenderCNCFEvidence` and
+  `EmitRecipeEvidence` methods.
 
 A path counts as inside when it is the directory or lies below it, under any
 spelling the filesystem treats as the same name. Symbolic links along the path
@@ -399,7 +400,10 @@ Two cases are not reported through v1.x:
   the old directory can miss the warning if the directory is replaced during
   the command.
 
-**What to do.** Write outputs to a path outside the `--data` directory.
+**What to do.** Write outputs to a path outside the `--data` directory. For
+`aicr bundle` with an `oci://` or `oci-layout:` output, no flag moves the
+staged `bundle` directory, so also run the command from a working directory
+outside the `--data` directory.
 
 ## Removed
 

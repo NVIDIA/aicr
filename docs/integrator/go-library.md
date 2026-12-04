@@ -2419,8 +2419,8 @@ from the SDK visible. Two are active, and both fail from v2.0.0:
 - `MakeBundle`, `SignCatalog` and the evidence writers still write to an
   output path inside the directory of a `FilesystemSource` or
   `ExternalFilesystemSource`.
-  Call `Client.CheckOutputPath` before writing any other output there, such
-  as a serialized recipe. See
+  Call `Client.CheckOutputPath` with the path of any other output you write,
+  such as a serialized recipe. See
   [Outputs written inside the `--data` directory](../user/deprecations.md#outputs-written-inside-the---data-directory).
 
 Each marker names the replacement and the removal release. The complete list of

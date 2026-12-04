@@ -46,7 +46,9 @@ type OIDCResolveOptions = bundleattest.ResolveOptions
 // signing-disclosure prompt, which is a UI concern the caller owns.
 type EvidenceOptions struct {
 	// OutDir is the directory to write the recipe-evidence bundle to
-	// (summary-bundle/ and pointer.yaml). Required.
+	// (summary-bundle/ and pointer.yaml). Required. A directory inside the
+	// directory of the Client's FilesystemSource or ExternalFilesystemSource
+	// is deprecated; see Client.CheckOutputPath.
 	OutDir string
 
 	// BOMPath optionally embeds a CycloneDX BOM; when empty a recipe-bound
@@ -234,7 +236,9 @@ func (c *Client) EmitRecipeEvidenceWithResult(
 type CNCFCollectOptions struct {
 	// Dir is the directory the submission evidence is written to. Required.
 	// A relative path, like a relative Kubeconfig, resolves against the
-	// caller's working directory.
+	// caller's working directory. A directory inside the directory of the
+	// Client's FilesystemSource or ExternalFilesystemSource is deprecated;
+	// see Client.CheckOutputPath.
 	Dir string
 
 	// Features must be empty; a non-empty value is rejected with
@@ -450,6 +454,9 @@ func (c *Client) RenderCNCFEvidenceWithOptions(ctx context.Context, report *ctrf
 // recipe.
 //
 // The aggregate is non-nil whenever the error is nil.
+//
+// A dir inside the directory of the Client's FilesystemSource or
+// ExternalFilesystemSource is deprecated; see Client.CheckOutputPath.
 //
 // Errors:
 //   - ErrCodeInvalidRequest when the Client or ctx is nil, dir is empty,
