@@ -16,8 +16,9 @@
 #
 # Triggered by workflow_run after "Preview Fern Docs: Build" completes.
 # Downloads the fern/ artifact, builds a preview with DOCS_FERN_TOKEN, and
-# posts a stable :herb: comment on the PR. This workflow never checks out the
-# PR branch directly, keeping secrets isolated from untrusted code.
+# posts a stable :herb: comment on the PR. Previews build only for pull
+# requests whose branch lives in this repository; pull requests from forks
+# are skipped.
 #
 # Required configuration:
 # - Organization secret: DOCS_FERN_TOKEN (from `fern token` for the nvidia Fern org)
@@ -43,7 +44,10 @@ jobs:
   preview:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    if: >-
+      ${{ github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.event == 'pull_request' &&
+          github.event.workflow_run.head_repository.full_name == github.repository }}
     steps:
       - name: Download fern sources and metadata
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -58,9 +62,9 @@ jobs:
           echo "pr_number=$(cat preview-metadata/pr_number)" >> "$GITHUB_OUTPUT"
           echo "head_ref=$(cat preview-metadata/head_ref)" >> "$GITHUB_OUTPUT"
 
-      # Check out the BASE repo (trusted default branch) so the fern-api CLI
-      # version is pinned from committed config, never from the fork-controlled
-      # artifact. Treat the downloaded fern/ strictly as data fed to the CLI.
+      # Check out the default branch so the fern-api CLI version comes from
+      # committed config, not from the pull request's artifact. Treat the
+      # downloaded fern/ strictly as data fed to the CLI.
       - name: Checkout base repo for trusted config
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -73,10 +77,10 @@ jobs:
           node-version: '20'
 
       - name: Install Fern CLI
-        # Version is read from the BASE repo's committed fern.config.json (not
-        # the untrusted artifact), so a crafted fork .version can neither select
-        # an arbitrary fern-api nor inject shell. Still semver-validated as
-        # defense in depth.
+        # Version is read from the default branch's committed fern.config.json,
+        # not from the artifact, so the pull request's .version neither selects
+        # the fern-api that is installed nor reaches the shell. Still
+        # semver-validated as defense in depth.
         run: |
           set -euo pipefail
           VERSION=$(jq -r .version base/fern/fern.config.json)
@@ -91,6 +95,11 @@ jobs:
         env:
           FERN_TOKEN: ${{ secrets.DOCS_FERN_TOKEN }}
           HEAD_REF: ${{ steps.metadata.outputs.head_ref }}
+          # Keep the CLI on the version installed above. By default fern
+          # re-runs itself at whatever version the project's fern.config.json
+          # names. A pull request that changes that version is therefore
+          # previewed by the default branch's CLI, not by the new one.
+          FERN_NO_VERSION_REDIRECTION: "true"
         working-directory: ./fern
         run: |
           set -o pipefail
