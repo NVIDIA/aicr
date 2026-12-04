@@ -34,11 +34,10 @@
 # manifests/auth-config-configmap.yaml and mounted alongside the
 # ServiceAccount's own projected token.
 #
-# VERIFY BEFORE MERGE: extraVolumes / extraVolumeMounts / extraArguments
-# are the value paths this chart *should* expose for mounting the auth
-# config and CA bundle, but confirm the exact keys against the vendored
-# chart version before merging:
-#   helm show values prometheus-community/prometheus-adapter --version 5.3.0
+# The chart exposes extraVolumes, extraVolumeMounts and extraArguments at
+# 5.4.2 (helm show values prometheus-adapter --version 5.4.2), and helm
+# template with these values puts the --prometheus-auth-config flag and both
+# mounts on the adapter Deployment.
 
 prometheus:
   url: https://thanos-querier.openshift-monitoring.svc.cluster.local
