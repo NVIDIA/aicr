@@ -1602,6 +1602,19 @@ func runBundleCmdWithDependencies(
 	if err != nil {
 		return errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest, "invalid bundle command options")
 	}
+	// A local bundle directory is checked by MakeBundle. An OCI output is
+	// generated in a private workspace, so its staging directory and layout
+	// path are checked here.
+	stagingDir, layoutPath := "", ""
+	if opts.ociRef != nil {
+		stagingDir = opts.outputDir
+		if opts.ociRef.IsLayout {
+			layoutPath = lexicalOutputPath(opts.ociRef.LocalPath)
+		}
+	}
+	if err = checkOutputPaths(client, lexicalOutputPath(opts.imageRefsPath), layoutPath, stagingDir); err != nil {
+		return err
+	}
 	// Registered before every later cleanup so it runs after them and sees
 	// their errors too: a failed run must not leave a layout that makes a
 	// rerun to the same path conflict.

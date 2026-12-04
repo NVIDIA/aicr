@@ -2410,11 +2410,18 @@ a production run.
 you get the deprecation channel for free with no AICR-specific tooling.
 
 A deprecated behavior has no identifier to mark, so it warns through `slog` at
-run time instead. One is active: `NewClient` and `NewClientContext` still load a
-`--data` directory the startup capture refuses, until v2.0.0, when they fail
-instead. `staticcheck` reports nothing for it, so keep `slog` warnings from the
-SDK visible. See
-[`--data` directories the startup capture refuses](../user/deprecations.md#--data-directories-the-startup-capture-refuses).
+run time instead. `staticcheck` reports nothing for it, so keep `slog` warnings
+from the SDK visible. Two are active, and both fail from v2.0.0:
+
+- `NewClient` and `NewClientContext` still load a `--data` directory the
+  startup capture refuses. See
+  [`--data` directories the startup capture refuses](../user/deprecations.md#--data-directories-the-startup-capture-refuses).
+- `MakeBundle`, `SignCatalog` and the evidence writers still write to an
+  output path inside the directory of a `FilesystemSource` or
+  `ExternalFilesystemSource`.
+  Call `Client.CheckOutputPath` with the path of any other output you write,
+  such as a serialized recipe. See
+  [Outputs written inside the `--data` directory](../user/deprecations.md#outputs-written-inside-the---data-directory).
 
 Each marker names the replacement and the removal release. The complete list of
 active deprecations across all surfaces is in

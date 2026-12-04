@@ -346,6 +346,65 @@ components on the machine that runs it, or remove the Kustomize component from
 the recipe you post. A recipe resolved from the embedded catalog carries no
 Kustomize component and is unaffected.
 
+### Outputs written inside the `--data` directory
+
+**Surface:** CLI, Go SDK ·
+**Deprecated in:** v1.5 · **Removed in:** v2.0.0
+
+A recipe records the catalog it was resolved from (`metadata.catalog`), and
+that record covers every file under the `--data` directory. An output written
+there joins the catalog. The next command then reads a catalog whose identity
+differs from the one the recipe recorded.
+
+These outputs are checked against the `--data` directory:
+
+- `aicr recipe --output`;
+- `aicr bundle --output`, for a bundle directory or an `oci-layout:` path,
+  the `bundle` directory an `oci://` or `oci-layout:` output stages in the
+  working directory, and `--image-refs`;
+- `aicr validate --output`, `--image-refs`, `--evidence-dir` and
+  `--emit-attestation`;
+- `aicr mirror list --output`; and
+- the output path of the Go SDK's `Client.MakeBundle`, `SignCatalog`,
+  `WriteCNCFSubmission`, `CollectCNCFEvidence`, `RenderCNCFEvidence` and
+  `EmitRecipeEvidence` methods.
+
+A path counts as inside when it is the directory or lies below it, under any
+spelling the filesystem treats as the same name. Symbolic links along the path
+are followed, including a link whose target does not exist yet.
+
+For `aicr recipe --output` and `aicr validate --output`, standard output (`-`)
+and a ConfigMap (`cm://`) destination are not paths and are not checked. The
+other flags take a file name as written, so `-` there names a file.
+
+Through v1.x, the output is still written and the command warns, naming the
+path. From v2.0.0 the command fails instead. Go SDK callers see the warning
+through `slog`; no identifier is deprecated, so `staticcheck` reports nothing.
+`Client.CheckOutputPath` runs the same check for an output the caller writes
+itself, and returns an error from v2.0.0.
+
+Two cases are not reported through v1.x:
+
+- **A relative evidence directory starting with `..`, from a working directory
+  entered through a symbolic link.** This applies to `aicr validate
+  --emit-attestation` and the SDK's `RenderCNCFEvidence` and
+  `EmitRecipeEvidence`. The check applies `..` to the working directory's
+  name, while these writers let the filesystem resolve it, so the two can
+  name different directories. Pass an absolute path.
+- **A `--data` directory replaced while a Go SDK `Client` is in use.** The
+  `Client` checks against the directory it opened. If that directory is
+  replaced at the same path, for example when a bundle whose `data/` is the
+  catalog is regenerated, the `Client` does not report writes into the new
+  directory. Build a new `Client` after the directory is replaced. Each CLI
+  invocation opens the catalog at startup. An invocation that already opened
+  the old directory can miss the warning if the directory is replaced during
+  the command.
+
+**What to do.** Write outputs to a path outside the `--data` directory. For
+`aicr bundle` with an `oci://` or `oci-layout:` output, no flag moves the
+staged `bundle` directory, so also run the command from a working directory
+outside the `--data` directory.
+
 ## Removed
 
 ### Alpha artifact `apiVersion` values
