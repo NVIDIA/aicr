@@ -1192,6 +1192,11 @@ const (
 	// allocate the whole file into memory.
 	MaxBOMBytes int64 = 8 * 1024 * 1024 // 8 MiB
 
+	// MaxClusterExportBytes caps each file tools/declared-images-diff reads,
+	// an `aicr mirror list` document or a `kubectl get pods -o json` export.
+	// A larger export has to be split by namespace, node or pod.
+	MaxClusterExportBytes int64 = 8 * 1024 * 1024 // 8 MiB
+
 	// MaxOpenVEXBytes caps the size of an OpenVEX document read from disk
 	// (the `.openvex.json` source that tools/openvex-bind projects onto a
 	// platform manifest digest). The committed document is well under
