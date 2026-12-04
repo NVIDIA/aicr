@@ -133,6 +133,9 @@ kubectl() {
 # pause by moving $SECONDS past the deadline when pauses_left is set. A case
 # that must fail then stops after two complete passes however slow the host
 # is; a wall-clock budget short enough to wait out would not always fit one.
+# The kubectl stub's STUB_DELAY sleeps come here too, so a case that must fail
+# and sets STUB_DELAY must pass run_case a [budget], which leaves pauses_left
+# at 0.
 pauses_left=0
 sleep() {
   if ((pauses_left > 0)) && ((--pauses_left == 0)); then
@@ -206,12 +209,14 @@ else
 fi
 
 # Every request takes 0.7s, so the six requests of the success path cannot
-# finish inside a 1-second budget. The helper must not report success, and
-# must send nothing once the deadline has passed: at most two requests can
-# start within a second, whatever the host's load.
+# finish inside a 1-second budget. The helper must not report success, must
+# not report a reason from the pass the deadline cut short, and must send
+# nothing once the deadline has passed: at most two requests can start within
+# a second, whatever the host's load.
 setup ca2 server2 client2 no
 STUB_DELAY=0.7
-run_case "a slow API does not report success after the deadline" 1 0 "by the deadline" 1
+run_case "a slow API does not report success after the deadline" 1 0 \
+  "still waiting for the CA Certificate to settle" 1
 calls=$(grep -c . "${FIX}/calls")
 if ((calls <= 2)); then
   pass "a slow API gets no request after the deadline (${calls} sent)"
