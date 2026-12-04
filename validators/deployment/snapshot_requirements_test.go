@@ -335,7 +335,7 @@ func TestCheckSnapshotRequirements_FailsOnEachUnmetRequirement(t *testing.T) {
 // TestCheckSnapshotRequirements_OperatorImageReferences covers how the GPU
 // Operator version is read: a version label beats the image, an image tag is a
 // version, and a digest alone is not, so a digest-only image needs the version
-// annotation.
+// label or annotation.
 func TestCheckSnapshotRequirements_OperatorImageReferences(t *testing.T) {
 	t.Parallel()
 
