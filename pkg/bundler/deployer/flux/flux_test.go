@@ -3843,17 +3843,60 @@ func TestGenerate_UncheckedManifestLeavesLaterComponentsChecked(t *testing.T) {
 }
 
 // TestTrialRenderManifests_ContextCanceled checks that the trial render stops
-// for a canceled context without rendering.
+// before rendering the next manifest once the context is done, whether that
+// manifest is the first, in the same chart, or in the component's other chart.
 func TestTrialRenderManifests_ContextCanceled(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	g := &Generator{
-		ComponentManifests: map[string]map[string][]byte{
-			"network-operator": {"refuses.yaml": []byte("{{- fail \"refused\" }}\n")},
-		},
+	plain := []byte("kind: ConfigMap\n")
+	refuses := []byte("{{- fail \"refused\" }}\n")
+	tests := []struct {
+		name string
+		// liveChecks is how many times the context reports no error before
+		// it reports ctxErr.
+		liveChecks int
+		ctxErr     error
+		pre        map[string][]byte
+		main       map[string][]byte
+		wantCode   errors.ErrorCode
+	}{
+		{name: "before the first manifest", liveChecks: 0, ctxErr: context.Canceled,
+			main: map[string][]byte{"a.yaml": refuses}, wantCode: errors.ErrCodeCanceled},
+		{name: "between manifests of one chart", liveChecks: 3, ctxErr: context.Canceled,
+			main:     map[string][]byte{"a.yaml": plain, "b.yaml": plain, "c.yaml": plain, "d.yaml": refuses},
+			wantCode: errors.ErrCodeCanceled},
+		{name: "between the pre and main charts", liveChecks: 2, ctxErr: context.Canceled,
+			pre: map[string][]byte{"a.yaml": plain, "b.yaml": plain}, main: map[string][]byte{"c.yaml": refuses},
+			wantCode: errors.ErrCodeCanceled},
+		{name: "deadline passed between manifests", liveChecks: 1, ctxErr: context.DeadlineExceeded,
+			main: map[string][]byte{"a.yaml": plain, "b.yaml": refuses}, wantCode: errors.ErrCodeTimeout},
 	}
-	err := g.trialRenderManifests(ctx, []recipe.ComponentRef{{Name: "network-operator", Type: recipe.ComponentTypeHelm}})
-	errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			const comp = "network-operator"
+			g := &Generator{
+				ComponentPreManifests: map[string]map[string][]byte{comp: tt.pre},
+				ComponentManifests:    map[string]map[string][]byte{comp: tt.main},
+			}
+			ctx := &doneAfter{Context: context.Background(), live: tt.liveChecks, err: tt.ctxErr}
+			err := g.trialRenderManifests(ctx, []recipe.ComponentRef{{Name: comp, Chart: comp, Type: recipe.ComponentTypeHelm}})
+			errorstest.WantReportedCode(t, err, tt.wantCode)
+		})
+	}
+}
+
+// doneAfter is a context whose Err returns nil for the first live calls and
+// err after that. Its Done channel never closes.
+type doneAfter struct {
+	context.Context
+	live int
+	err  error
+}
+
+func (c *doneAfter) Err() error {
+	if c.live > 0 {
+		c.live--
+		return nil
+	}
+	return c.err
 }
 
 // TestGenerate_ManifestTemplatesRenderedBeforePull checks that refused values
