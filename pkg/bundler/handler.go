@@ -64,6 +64,7 @@ const (
 	bundleQueryRuntimeMetricsSeries      = "runtime-metrics-series"
 	bundleQuerySerial                    = "serial"
 	bundleQuerySet                       = "set"
+	bundleQuerySizeMemory                = "size-memory"
 	bundleQuerySplit                     = "split"
 	bundleQuerySystemNodeSelector        = "system-node-selector"
 	bundleQuerySystemNodeToleration      = "system-node-toleration"
@@ -96,6 +97,7 @@ var supportedBundleQueryParameters = map[string]struct{}{
 	bundleQueryRuntimeMetricsSeries:      {},
 	bundleQuerySerial:                    {},
 	bundleQuerySet:                       {},
+	bundleQuerySizeMemory:                {},
 	bundleQuerySplit:                     {},
 	bundleQuerySystemNodeSelector:        {},
 	bundleQuerySystemNodeToleration:      {},
@@ -143,6 +145,7 @@ func bundleConfigFromParams(params *bundleParams) *config.Config {
 		config.WithWorkloadGateTaint(params.workloadGateTaint),
 		config.WithWorkloadSelector(params.workloadSelector),
 		config.WithEstimatedNodeCount(params.estimatedNodeCount),
+		config.WithSizeMemory(params.sizeMemory),
 		config.WithRuntimeMetrics(params.runtimeMetrics),
 		config.WithDeployer(params.deployer),
 		config.WithRepoURL(params.repoURL),
@@ -362,6 +365,7 @@ type bundleParams struct {
 	workloadGateTaint          *corev1.Taint
 	workloadSelector           map[string]string
 	estimatedNodeCount         int
+	sizeMemory                 bool
 	runtimeMetrics             config.RuntimeMetrics
 	deployer                   config.DeployerType
 	repoURL                    string
@@ -465,13 +469,8 @@ func parseQueryParams(r *http.Request) (*bundleParams, error) {
 			"Invalid "+bundleQueryRuntimeMetricsSeries+" or "+bundleQueryRuntimeMetricsNamespace+" parameter", err)
 	}
 
-	// Parse nodes (estimated node count; 0 = unset)
-	if nodesStr := query.Get(bundleQueryNodes); nodesStr != "" {
-		n, parseErr := strconv.Atoi(nodesStr)
-		if parseErr != nil || n < 0 {
-			return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, "nodes must be a non-negative integer")
-		}
-		params.estimatedNodeCount = n
+	if err := parseNodeCountQuery(query, params); err != nil {
+		return nil, err
 	}
 
 	// Parse vendor-charts (opt-in air-gap vendoring)
@@ -540,6 +539,30 @@ func parseQueryParams(r *http.Request) (*bundleParams, error) {
 	}
 
 	return params, nil
+}
+
+// parseNodeCountQuery reads the estimated node count (0 = unset) and the
+// size-memory opt-in, which needs a count.
+func parseNodeCountQuery(query url.Values, params *bundleParams) error {
+	if nodesStr := query.Get(bundleQueryNodes); nodesStr != "" {
+		n, err := strconv.Atoi(nodesStr)
+		if err != nil || n < 0 {
+			return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, "nodes must be a non-negative integer")
+		}
+		params.estimatedNodeCount = n
+	}
+	v, set, err := parseBoolQuery(query, bundleQuerySizeMemory)
+	if err != nil {
+		return err
+	}
+	if set {
+		params.sizeMemory = v
+	}
+	if params.sizeMemory && params.estimatedNodeCount == 0 {
+		return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+			bundleQuerySizeMemory+" needs a GPU node count: set "+bundleQueryNodes)
+	}
+	return nil
 }
 
 // parseBoolQuery reads the named boolean query parameter. set is false when

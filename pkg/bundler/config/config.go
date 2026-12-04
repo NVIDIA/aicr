@@ -387,8 +387,14 @@ type Config struct {
 	// for binary attestation verification during bundle creation.
 	certificateIdentityRegexp string
 
-	// estimatedNodeCount is the estimated number of GPU nodes (0 = unset). Used by nodewright-operator for estimatedNodeCount Helm value.
+	// estimatedNodeCount is the estimated number of GPU nodes (0 = unset). It
+	// is written to each registry nodeCountPaths value and, with sizeMemory,
+	// selects the memory sizing tier and is the argocd-helm sizing.nodeCount
+	// default.
 	estimatedNodeCount int
+
+	// sizeMemory opts in to ADR-030 memory sizing from estimatedNodeCount.
+	sizeMemory bool
 
 	// dynamicValues declares value paths that should be provided at install time.
 	// Map structure: component_key -> [path1, path2, ...]
@@ -678,6 +684,20 @@ func (c *Config) EstimatedNodeCount() int {
 	return c.estimatedNodeCount
 }
 
+// SizeMemory reports whether memory sizing from the node count was requested.
+func (c *Config) SizeMemory() bool {
+	return c.sizeMemory
+}
+
+// SizingNodeCount returns the node count memory is sized for: the estimated
+// node count when sizing was requested, otherwise 0.
+func (c *Config) SizingNodeCount() int {
+	if !c.sizeMemory {
+		return 0
+	}
+	return c.estimatedNodeCount
+}
+
 // DynamicValues returns a deep copy of the dynamic value declarations.
 func (c *Config) DynamicValues() map[string][]string {
 	if c.dynamicValues == nil {
@@ -840,6 +860,10 @@ func (c *Config) Validate() error {
 
 	if err := c.validateSplit(); err != nil {
 		return err
+	}
+	if c.sizeMemory && c.estimatedNodeCount <= 0 {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"memory sizing needs a GPU node count: set the node count (--nodes) with --size-memory")
 	}
 
 	// The zero label means the DRA eviction contract was not requested, which
@@ -1049,6 +1073,15 @@ func WithEstimatedNodeCount(n int) Option {
 			n = 0
 		}
 		c.estimatedNodeCount = n
+	}
+}
+
+// WithSizeMemory opts in to lowering the memory of each component that has a
+// sizing file to the tier covering the estimated node count. Validate rejects
+// it without a node count.
+func WithSizeMemory(enabled bool) Option {
+	return func(c *Config) {
+		c.sizeMemory = enabled
 	}
 }
 

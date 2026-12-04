@@ -692,6 +692,7 @@ paths:
         - $ref: "#/components/parameters/WorkloadGate"
         - $ref: "#/components/parameters/WorkloadSelector"
         - $ref: "#/components/parameters/BundleNodes"
+        - $ref: "#/components/parameters/BundleSizeMemory"
         - $ref: "#/components/parameters/RuntimeMetricsSeries"
         - $ref: "#/components/parameters/RuntimeMetricsNamespace"
         - $ref: "#/components/parameters/VendorCharts"
@@ -1240,11 +1241,27 @@ components:
       name: nodes
       in: query
       required: false
-      description: Estimated GPU node count for bundle-time injections.
+      description: >-
+        Estimated GPU node count for bundle-time injections. With
+        size-memory=true it also selects the memory tier of controllers with
+        a sizing table. 0 means unset.
       schema:
         type: integer
         minimum: 0
         default: 0
+    BundleSizeMemory:
+      name: size-memory
+      in: query
+      required: false
+      description: >-
+        Lower the memory of controllers with a sizing table to the measured
+        tier for the nodes count. With deployer=argocd-helm it sets the
+        default sizing.nodeCount instead for upstream charts that are not
+        vendored; vendored and local charts are sized at bundle time.
+        Rejected without nodes.
+      schema:
+        type: boolean
+        default: false
     RuntimeMetricsSeries:
       name: runtime-metrics-series
       in: query

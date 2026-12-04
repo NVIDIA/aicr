@@ -99,6 +99,9 @@ type BundleResolved struct {
 	// Nodes is spec.bundle.scheduling.nodes; 0 when unset.
 	Nodes int
 
+	// SizeMemory is spec.bundle.scheduling.sizeMemory.
+	SizeMemory bool
+
 	// StorageClass is spec.bundle.scheduling.storageClass.
 	StorageClass string
 
@@ -257,6 +260,7 @@ func resolveScheduling(s *SchedulingSpec, out *BundleResolved) error {
 			fmt.Sprintf("spec.bundle.scheduling.nodes must be >= 0, got %d", s.Nodes))
 	}
 	out.Nodes = s.Nodes
+	out.SizeMemory = s.SizeMemory
 	out.StorageClass = s.StorageClass
 	out.SharedStorageClass = s.SharedStorageClass
 
