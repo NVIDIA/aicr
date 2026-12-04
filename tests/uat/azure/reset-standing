@@ -15,19 +15,29 @@
 #
 # Return a standing AKS UAT cluster to its freshly-provisioned state so each run
 # installs onto a clean cluster, the same as a newly provisioned one. Removes
-# every Helm release, CRD, admission webhook, namespace and node taint that a
-# fresh AKS cluster does not have. The keep-lists below are the complete
+# every Helm release (in any state), CRD, admission webhook, namespace and node
+# taint that a fresh AKS cluster does not have, and every workload left in the
+# preserved `default` namespace. The keep-lists below are the complete
 # inventory of a fresh AKS 1.35 cluster built from ../cluster-config.yaml;
 # anything outside them is assumed to belong to a previous run.
 #
+# A GPU node left carrying SysLogsXIDError=True by the faultinject phase is
+# rebooted through its scale set, because a syslog XID clears only on a reboot,
+# and the stale condition is then removed from the Node.
+#
 # Never touches the cluster resource itself or its node pools. The cluster is
-# dedicated to UAT: anything else installed on it is removed.
+# dedicated to UAT: anything else installed on it is removed. Node labels and
+# annotations written by the previous stack (NFD, GPU feature discovery,
+# NVSentinel, nodewright) are not reset.
 #
 # Every listing is captured in a plain assignment so a failed API call stops
 # the script under `set -e`, rather than reading as an empty list and skipping
 # the cleanup it was meant to drive.
 #
-# Usage: reset-standing   (uses the current kubectl context)
+# Usage: STANDING_CLUSTER=<name> reset-standing
+#   Refuses to run unless the current kubectl context is named STANDING_CLUSTER.
+#   Needs an az session with rights on the cluster's node resource group, used
+#   only to reboot a node left carrying an XID.
 
 set -euo pipefail
 
@@ -36,12 +46,63 @@ KEEP_CRDS='\.snapshot\.storage\.k8s\.io$|\.azure\.com$'
 KEEP_WEBHOOKS='^(aks-node-validating-webhook|aks-node-mutating-webhook|aks-webhook-admission-controller|azure-wi-webhook-mutating-webhook-configuration)$'
 KEEP_TAINTS='^(nvidia\.com/gpu|CriticalAddonsOnly|node\.kubernetes\.io/.+|node\.cloudprovider\.kubernetes\.io/.+|kubernetes\.azure\.com/.+)$'
 
+XID_CONDITION=SysLogsXIDError
+DEFAULT_WORKLOADS=deployments,statefulsets,daemonsets,replicasets,jobs,cronjobs,pods,persistentvolumeclaims
+
 HELM_TIMEOUT=10m
 DELETE_TIMEOUT=5m
 REQUEST_TIMEOUT=60s
+REBOOT_TIMEOUT_SECONDS=${REBOOT_TIMEOUT_SECONDS:-1200}
+REBOOT_POLL_SECONDS=${REBOOT_POLL_SECONDS:-20}
 NAMES='{range .items[*]}{.metadata.name}{"\n"}{end}'
 
 log() { echo "reset-standing: $*"; }
+
+# kubectl with a per-request deadline. `kubectl wait` keeps its own --timeout
+# and is called directly.
+k() { kubectl --request-timeout="${REQUEST_TIMEOUT}" "$@"; }
+
+# Names of nodes whose XID condition is True, one per line.
+xid_nodes() {
+  local rows
+  rows=$(k get nodes -o jsonpath="{range .items[*]}{.metadata.name}{\" \"}{.status.conditions[?(@.type==\"${XID_CONDITION}\")].status}{\"\\n\"}{end}")
+  awk '$2 == "True" {print $1}' <<<"${rows}"
+}
+
+# Reboot a node through its scale-set instance, wait for a new boot ID and
+# Ready, then remove the stale XID condition: the NVSentinel monitor that set it
+# was uninstalled above, so nothing else will.
+reboot_xid_node() {
+  local node="$1" provider boot rg vmss instance deadline now_boot ready idx
+  provider=$(k get node "${node}" -o jsonpath='{.spec.providerID}')
+  boot=$(k get node "${node}" -o jsonpath='{.status.nodeInfo.bootID}')
+  if [[ ! "${provider}" =~ /resourceGroups/([^/]+)/providers/Microsoft\.Compute/virtualMachineScaleSets/([^/]+)/virtualMachines/([0-9]+)$ ]]; then
+    echo "::error::node ${node} has providerID '${provider}', not a scale-set instance; cannot reboot it" >&2
+    return 1
+  fi
+  rg="${BASH_REMATCH[1]}" vmss="${BASH_REMATCH[2]}" instance="${BASH_REMATCH[3]}"
+  log "node ${node} carries ${XID_CONDITION}=True; rebooting ${vmss} instance ${instance}"
+  az vmss restart --resource-group "${rg}" --name "${vmss}" --instance-ids "${instance}" --output none
+  deadline=$((SECONDS + REBOOT_TIMEOUT_SECONDS))
+  while :; do
+    now_boot=$(k get node "${node}" -o jsonpath='{.status.nodeInfo.bootID}' 2>/dev/null || true)
+    ready=$(k get node "${node}" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
+    if [[ -n "${now_boot}" && "${now_boot}" != "${boot}" && "${ready}" == "True" ]]; then
+      break
+    fi
+    if (( SECONDS >= deadline )); then
+      echo "::error::node ${node} did not come back Ready with a new boot ID within ${REBOOT_TIMEOUT_SECONDS}s" >&2
+      return 1
+    fi
+    sleep "${REBOOT_POLL_SECONDS}"
+  done
+  idx=$(k get node "${node}" -o json | jq --arg t "${XID_CONDITION}" '[.status.conditions[].type] | index($t)')
+  if [[ "${idx}" != "null" ]]; then
+    k patch node "${node}" --subresource=status --type=json -p \
+      "[{\"op\":\"test\",\"path\":\"/status/conditions/${idx}/type\",\"value\":\"${XID_CONDITION}\"},{\"op\":\"remove\",\"path\":\"/status/conditions/${idx}\"}]" >/dev/null
+  fi
+  log "node ${node} rebooted (boot ID ${boot} -> ${now_boot}) and ${XID_CONDITION} cleared"
+}
 
 # Lines of $1 not matching the extended regex $2. Never fails on "no lines".
 without() { grep -Ev "$2" <<<"$1" || true; }
@@ -70,12 +131,20 @@ strip_cr_finalizers() {
   fi
 }
 
-kubectl get --raw /readyz >/dev/null
-log "connected to $(kubectl config current-context)"
+: "${STANDING_CLUSTER:?set STANDING_CLUSTER to the standing cluster this script may reset}"
+context=$(kubectl config current-context)
+if [[ "${context}" != "${STANDING_CLUSTER}" ]]; then
+  echo "::error::current kubectl context is '${context}', not the standing cluster '${STANDING_CLUSTER}'; refusing to reset it" >&2
+  exit 1
+fi
+k get --raw /readyz >/dev/null
+log "connected to ${context}"
 
 # 1. Helm releases. Post-install and customization releases depend on their
-# operators, so they go first; everything outside kube-system goes.
-helm_json=$(helm list -A -o json)
+# operators, so they go first; everything outside kube-system goes. `-a`
+# includes releases a cancelled run left pending-install, pending-upgrade or
+# uninstalling, which the default listing omits.
+helm_json=$(helm list -A -a -o json)
 releases=$(jq -r '.[] | select(.namespace != "kube-system")
   | [(if (.name | test("(-post|customizations)$")) then 0 else 1 end), .namespace, .name] | @tsv' <<<"${helm_json}" |
   sort -k1,1n | cut -f2-)
@@ -91,24 +160,24 @@ done <<<"${releases}"
 # 2. Webhooks. Removed before CRDs and namespaces so a webhook whose backend is
 # gone cannot reject the deletes below.
 for kind in validatingwebhookconfigurations mutatingwebhookconfigurations; do
-  all=$(kubectl get "${kind}" -o jsonpath="${NAMES}")
+  all=$(k get "${kind}" -o jsonpath="${NAMES}")
   while read -r h; do
     [[ -z "${h}" ]] && continue
     log "delete ${kind}/${h}"
-    kubectl delete "${kind}" "${h}" --ignore-not-found
+    k delete "${kind}" "${h}" --ignore-not-found
   done <<<"$(without "${all}" "${KEEP_WEBHOOKS}")"
 done
 
 # 3. CRDs. Deleting a CRD deletes its instances; instances whose finalizers
 # can no longer be cleared are unblocked after a bounded wait.
-all=$(kubectl get crd -o jsonpath="${NAMES}")
+all=$(k get crd -o jsonpath="${NAMES}")
 mapfile -t crds < <(without "${all}" "${KEEP_CRDS}" | sed '/^$/d')
 if [[ "${#crds[@]}" -gt 0 ]]; then
   log "deleting ${#crds[@]} CRDs"
-  kubectl delete crd "${crds[@]}" --ignore-not-found --wait=false
+  k delete crd "${crds[@]}" --ignore-not-found --wait=false
   if ! kubectl wait --for=delete crd "${crds[@]}" --timeout="${DELETE_TIMEOUT}"; then
     for c in "${crds[@]}"; do
-      if kubectl get crd "${c}" --request-timeout="${REQUEST_TIMEOUT}" >/dev/null 2>&1; then
+      if k get crd "${c}" >/dev/null 2>&1; then
         log "CRD ${c} still terminating; clearing instance finalizers"
         strip_cr_finalizers "${c}"
       fi
@@ -118,40 +187,70 @@ if [[ "${#crds[@]}" -gt 0 ]]; then
 fi
 
 # 4. Namespaces.
-all=$(kubectl get ns -o jsonpath="${NAMES}")
+all=$(k get ns -o jsonpath="${NAMES}")
 mapfile -t namespaces < <(without "${all}" "${KEEP_NAMESPACES}" | sed '/^$/d')
 if [[ "${#namespaces[@]}" -gt 0 ]]; then
   log "deleting namespaces: ${namespaces[*]}"
-  kubectl delete ns "${namespaces[@]}" --ignore-not-found --wait=false
+  k delete ns "${namespaces[@]}" --ignore-not-found --wait=false
   kubectl wait --for=delete ns "${namespaces[@]}" --timeout="${DELETE_TIMEOUT}"
 fi
 
+# Workloads in the preserved `default` namespace. A fresh cluster has none
+# there; the `kubernetes` Service, the root CA ConfigMap and the default
+# ServiceAccount are left alone.
+left=$(k get "${DEFAULT_WORKLOADS}" -n default -o name)
+if [[ -n "${left}" ]]; then
+  log "deleting workloads in default: ${left//$'\n'/ }"
+  k delete "${DEFAULT_WORKLOADS}" -n default --all --ignore-not-found --wait=false
+  mapfile -t pods < <(k get pods -n default -o name)
+  if [[ "${#pods[@]}" -gt 0 ]]; then
+    kubectl wait --for=delete "${pods[@]}" -n default --timeout="${DELETE_TIMEOUT}"
+  fi
+fi
+services=$(k get services -n default -o jsonpath="${NAMES}")
+while read -r svc; do
+  [[ -z "${svc}" || "${svc}" == "kubernetes" ]] && continue
+  log "delete service default/${svc}"
+  k delete service "${svc}" -n default --ignore-not-found
+done <<<"${services}"
+
 # 5. Nodes. Uncordon, and drop taints left by quarantine or node
 # customization; the GPU pool taint and AKS-managed taints stay.
-nodes=$(kubectl get nodes -o jsonpath="${NAMES}")
+nodes=$(k get nodes -o jsonpath="${NAMES}")
 while read -r n; do
   [[ -z "${n}" ]] && continue
-  kubectl uncordon "${n}" >/dev/null
-  taints=$(kubectl get node "${n}" -o jsonpath='{range .spec.taints[*]}{.key}{" "}{.effect}{"\n"}{end}')
+  k uncordon "${n}" >/dev/null
+  taints=$(k get node "${n}" -o jsonpath='{range .spec.taints[*]}{.key}{" "}{.effect}{"\n"}{end}')
   while read -r key effect; do
     [[ -z "${key}" || "${key}" =~ ${KEEP_TAINTS} ]] && continue
     log "node ${n}: remove taint ${key}:${effect}"
-    kubectl taint node "${n}" "${key}:${effect}-"
+    k taint node "${n}" "${key}:${effect}-"
   done <<<"${taints}"
 done <<<"${nodes}"
 
+# Nodes left carrying an XID by the faultinject phase.
+flagged=$(xid_nodes)
+while read -r n; do
+  [[ -z "${n}" ]] && continue
+  reboot_xid_node "${n}"
+done <<<"${flagged}"
+
 # 6. Fail closed if anything outside the keep-lists survived.
-helm_json=$(helm list -A -o json)
+helm_json=$(helm list -A -a -o json)
 left_releases=$(jq -r '.[] | select(.namespace != "kube-system") | .name' <<<"${helm_json}")
-all=$(kubectl get crd -o jsonpath="${NAMES}")
+all=$(k get crd -o jsonpath="${NAMES}")
 left_crds=$(without "${all}" "${KEEP_CRDS}")
-all=$(kubectl get ns -o jsonpath="${NAMES}")
+all=$(k get ns -o jsonpath="${NAMES}")
 left_ns=$(without "${all}" "${KEEP_NAMESPACES}")
-if [[ -n "${left_releases}${left_crds}${left_ns}" ]]; then
+left_pods=$(k get pods -n default -o jsonpath="${NAMES}")
+left_xid=$(xid_nodes)
+if [[ -n "${left_releases}${left_crds}${left_ns}${left_pods}${left_xid}" ]]; then
   echo "::error::standing cluster reset incomplete"
   [[ -n "${left_releases}" ]] && echo "::error::releases left: ${left_releases//$'\n'/ }"
   [[ -n "${left_crds}" ]] && echo "::error::CRDs left: ${left_crds//$'\n'/ }"
   [[ -n "${left_ns}" ]] && echo "::error::namespaces left: ${left_ns//$'\n'/ }"
+  [[ -n "${left_pods}" ]] && echo "::error::pods left in default: ${left_pods//$'\n'/ }"
+  [[ -n "${left_xid}" ]] && echo "::error::nodes still carrying ${XID_CONDITION}=True: ${left_xid//$'\n'/ }"
   exit 1
 fi
-log "cluster matches the fresh-AKS baseline"
+log "releases, CRDs, webhooks, namespaces, default workloads and XID conditions match the fresh-AKS baseline (node labels are not reset)"

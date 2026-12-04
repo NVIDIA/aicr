@@ -96,7 +96,9 @@ on:
         type: string
         default: ''
       lifecycle:
-        description: 'Cluster lifecycle. nightly: provision→CUJ→teardown. daytime-up: stable-named cluster, holds on success, tears down on failure or cancellation. daytime-down: tear down cluster.'
+        description: >-
+          Cluster lifecycle. nightly: provision→CUJ→teardown (azure-h100: reset→CUJ on the standing cluster aicr-h100-standing).
+          daytime-up: stable-named cluster, holds on success, tears down on failure or cancellation. daytime-down: tear down cluster.
         type: choice
         options: [nightly, daytime-up, daytime-down]
         default: nightly
