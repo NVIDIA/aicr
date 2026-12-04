@@ -64,8 +64,10 @@ transitions:
     verifiedBy: >-
       Rendered diff (helm template of topograph 1.1.0 vs 1.2.0, both from
       https://helm.ngc.nvidia.com/nvidia/topograph, with this component's
-      values.yaml and the overlay overrides provider.name aws, gcp and dra
-      (slinky engine)). Beyond chart and image version labels and
+      values.yaml and the overlay overrides of the shipped Slurm leaves:
+      provider.name gcp (h100-gke-cos-training-slurm) and dra
+      (h100-kind-training-slurm), engine slinky). Beyond chart and image
+      version labels and
       the checksum/config pod annotation (pods roll on upgrade), the only change
       in the rendered output is the node-observer Deployment, which gains an
       http containerPort 8080 and /healthz liveness and readiness probes, and
@@ -77,7 +79,12 @@ transitions:
       Upstream v1.2.0 notes change the k8s engine (clearing managed labels on
       selected nodes a successful graph omits; PR 673, which also covers the
       nfd engine, drops the shared no-topology tier); this component runs the
-      slinky engine, which those changes do not touch.
+      slinky engine, which those changes do not touch. v1.2.0 also fixes
+      Slurm topology output and partition discovery to preserve names that
+      share a prefix (gpu, gpu1, gpu2) and keep differing zero padding
+      (node8, node09, node10) intact, which the slinky engine emits. The
+      shipped leaves name their Slurm nodes slinky-0, slinky-1 and so on,
+      with one prefix and no zero padding, so their output is unchanged.
       Evidence is the rendered diff plus the upstream v1.2.0 release notes (a
       PR list, not a breaking-change statement); not exercised by a UAT or
       KWOK run.
