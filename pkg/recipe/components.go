@@ -400,7 +400,7 @@ type HelmConfig struct {
 
 // KustomizeConfig contains default Kustomize settings for a component.
 type KustomizeConfig struct {
-	// DefaultSource is the default Git repository or OCI reference.
+	// DefaultSource is the default git repository URL.
 	DefaultSource string `yaml:"defaultSource,omitempty"`
 
 	// DefaultPath is the path within the repository to the kustomization.

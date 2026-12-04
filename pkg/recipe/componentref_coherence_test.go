@@ -52,11 +52,11 @@ func TestComponentRefCoherenceProblem(t *testing.T) {
 		},
 		{
 			name: "kustomize coherent git tag+source+path",
-			ref:  ComponentRef{Name: "a", Type: ComponentTypeKustomize, Source: "git://x", Tag: "v1", Path: "deploy"},
+			ref:  ComponentRef{Name: "a", Type: ComponentTypeKustomize, Source: "https://example.com/org/repo", Tag: "v1", Path: "deploy"},
 		},
 		{
 			name:    "kustomize missing path",
-			ref:     ComponentRef{Name: "a", Type: ComponentTypeKustomize, Source: "git://x", Tag: "v1"},
+			ref:     ComponentRef{Name: "a", Type: ComponentTypeKustomize, Source: "https://example.com/org/repo", Tag: "v1"},
 			wantBad: true,
 		},
 		{
@@ -113,12 +113,207 @@ func TestComponentRefCoherenceProblem(t *testing.T) {
 			ref:     ComponentRef{Name: "a", Type: ComponentTypeKustomize, Path: "deploy", Patches: []string{"p.yaml"}},
 			wantBad: true,
 		},
+		{
+			name: "kustomize documented git form",
+			ref: ComponentRef{Name: "a", Type: ComponentTypeKustomize,
+				Source: "https://github.com/example/my-app", Tag: "v1.0.0", Path: "deploy/production"},
+		},
+		{
+			name: "kustomize malformed tag",
+			ref: ComponentRef{Name: "a", Type: ComponentTypeKustomize,
+				Source: "https://github.com/example/my-app", Tag: "v1 0", Path: "deploy"},
+			wantBad: true,
+		},
+		{
+			name: "kustomize malformed source",
+			ref: ComponentRef{Name: "a", Type: ComponentTypeKustomize,
+				Source: "https://github.com/example/my-app?ref=main", Path: "deploy"},
+			wantBad: true,
+		},
+		{
+			name: "kustomize path outside the repository",
+			ref: ComponentRef{Name: "a", Type: ComponentTypeKustomize,
+				Source: "https://github.com/example/my-app", Path: "../deploy"},
+			wantBad: true,
+		},
+		{
+			name: "lowercase kustomize malformed tag",
+			ref: ComponentRef{Name: "a", Type: "kustomize",
+				Source: "https://github.com/example/my-app", Tag: "v1 0", Path: "deploy"},
+			wantBad: true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := tt.ref.coherenceProblem()
 			if (got != "") != tt.wantBad {
 				t.Fatalf("coherenceProblem() = %q, wantBad=%v", got, tt.wantBad)
+			}
+		})
+	}
+}
+
+func TestKustomizeFieldProblem(t *testing.T) {
+	const source = "https://github.com/example/my-app"
+	tests := []struct {
+		name    string
+		source  string
+		path    string
+		tag     string
+		wantBad string // how the problem text begins, naming the field; "" when well formed
+	}{
+		{name: "all empty"},
+		{name: "documented git form", source: source, path: "deploy/production", tag: "v1.0.0"},
+		{name: "git source without a tag", source: source, path: "deploy"},
+		{name: "repository root", source: source, path: "."},
+		{name: "path that climbs and returns", source: source, path: "deploy/../base"},
+		{name: "path with a leading slash", source: source, path: "/deploy"},
+		{name: "path that is only a slash", source: source, path: "/"},
+		{name: "ssh source", source: "git@github.com:example/my-app.git", path: "deploy", tag: "v1"},
+		{name: "ssh URL source", source: "ssh://git@github.com/example/my-app", path: "deploy", tag: "v1"},
+		{name: "ssh URL source with a port", source: "ssh://git@example.com:2222/org/repo", path: "deploy", tag: "v1"},
+		{name: "ssh address on another host", source: "git@example.com:org/repo.git", path: "deploy", tag: "v1"},
+		{name: "http source", source: "http://example.com/org/repo", path: "deploy"},
+		{name: "uppercase scheme", source: "HTTPS://example.com/org/repo", path: "deploy"},
+		{name: "source with a user and password", source: "https://user:example@example.com/org/repo", path: "deploy"},
+		{name: "source with a trailing slash", source: source + "/", path: "deploy"},
+		{name: "GitHub shorthand", source: "github.com/example/my-app", path: "deploy", tag: "v1"},
+		{name: "GitHub shorthand with a colon", source: "github.com:example/my-app", path: "deploy", tag: "v1"},
+		{name: "file source", source: "file:///srv/git/my-app", path: "deploy", tag: "v1"},
+		{name: "forced git protocol prefix", source: "git::" + source, path: "deploy", tag: "v1"},
+		{name: "Azure DevOps source", source: "https://dev.azure.com/org/project/_git/repo", path: "deploy", tag: "v1"},
+		{name: "Azure DevOps source with the same marker in path", source: "https://dev.azure.com/org/project/_git/repo", path: "a/_git/b"},
+		{name: "Azure DevOps source with a trailing slash", source: "https://dev.azure.com/org/project/_git/repo/", path: "deploy"},
+		{name: "organization name ending in the git root marker name", source: "https://example.com/my_git/repo", path: "deploy"},
+		{name: "repository name ending in the git root marker name", source: "https://example.com/org/repo_git", path: "deploy"},
+		{name: "ssh address with an absolute path", source: "git@example.com:/srv/git/repo.git", path: "deploy"},
+		{name: "path with a space", source: source, path: "deploy dir/production"},
+		{name: "path ending in the git root marker name", source: source, path: "deploy/_git"},
+		{name: "local absolute path", path: "/srv/kustomize/my-app"},
+		{name: "local relative path", path: "../kustomize/my-app"},
+		{name: "local path with a space", path: "/srv/my kustomize/app"},
+		{name: "local path with a query character", path: "what?/deploy"},
+		{name: "local path with the git root marker", path: "/srv/_git/app"},
+		{name: "commit ID", source: source, path: "deploy", tag: "0d5c27680a1b2c3d4e5f60718293a4b5c6d7e8f9"},
+		{name: "branch with a slash", source: source, path: "deploy", tag: "release/1.4"},
+		{name: "semver build metadata", source: source, path: "deploy", tag: "v1.0.0+build.5"},
+		{name: "full ref name", source: source, path: "deploy", tag: "refs/tags/v1.0.0"},
+		{name: "tag with an inner dash", source: source, path: "deploy", tag: "v1.0.0-rc.1"},
+		{name: "tag with query separators", source: source, path: "deploy", tag: "a&b;c%2Dd=e"},
+		{name: "non-ASCII tag", source: source, path: "deploy", tag: "café"},
+		{name: "tag with an inner plus", source: source, path: "deploy", tag: "v1+2"},
+		{name: "tag with an inner at sign", source: source, path: "deploy", tag: "team@v1"},
+		{name: "tag with an inner dot", source: source, path: "deploy", tag: "a.lock.b/c.d"},
+		{name: "symbolic ref", source: source, path: "deploy", tag: "HEAD"},
+
+		{name: "source begins with a dash", source: "-github.com/example/my-app", path: "deploy", wantBad: "a source"},
+		{name: "source contains a space", source: "https://github.com/example/my app", path: "deploy", wantBad: "a source"},
+		{name: "source has trailing whitespace", source: source + " ", path: "deploy", wantBad: "a source"},
+		{name: "source contains a line break", source: source + "\nx", path: "deploy", wantBad: "a source"},
+		{name: "source contains a NUL", source: source + "\x00", path: "deploy", wantBad: "a source"},
+		{name: "source carries a query", source: source + "?ref=main", path: "deploy", wantBad: "a source"},
+		{name: "source is an absolute directory", source: "/srv/git/my-app", path: "deploy", wantBad: "a source"},
+		{name: "source is a relative directory", source: "../my-app", path: "deploy", wantBad: "a source"},
+		{name: "source is a host without a scheme", source: "gitlab.example.com/org/repo", path: "deploy", wantBad: "a source"},
+		{name: "source is an ssh address without a user", source: "example.com:org/repo.git", path: "deploy", wantBad: "a source"},
+		{name: "source has the git scheme", source: "git://example.com/org/repo", path: "deploy", wantBad: "a source"},
+		{name: "source has the oci scheme", source: "oci://example.com/org/repo", path: "deploy", wantBad: "a source"},
+		{name: "source is only a scheme", source: "https://", path: "deploy", wantBad: "a source"},
+		{name: "source names no repository", source: "https://example.com", path: "deploy", wantBad: "a source"},
+		{name: "source names no repository after the slash", source: "https://example.com/", path: "deploy", wantBad: "a source"},
+		{name: "source has no host", source: "https:///org/repo", path: "deploy", wantBad: "a source"},
+		{name: "source has a port but no host name", source: "https://:443/org/repo", path: "deploy", wantBad: "a source"},
+		{name: "source has a user but no host name", source: "https://user:example@:443/org/repo", path: "deploy", wantBad: "a source"},
+		{name: "source has a user and nothing after it", source: "https://user:example@/org/repo", path: "deploy", wantBad: "a source"},
+		{name: "ssh address has no host name", source: "git@:org/repo.git", path: "deploy", wantBad: "a source"},
+		{name: "ssh address names no repository", source: "git@example.com:", path: "deploy", wantBad: "a source"},
+		{name: "file source names no repository", source: "file://", path: "deploy", wantBad: "a source"},
+		{name: "file source is only a slash", source: "file:///", path: "deploy", wantBad: "a source"},
+		{name: "ssh address names only a slash", source: "git@example.com:/", path: "deploy", wantBad: "a source"},
+		{name: "Azure DevOps source with a path after the repository", source: "https://dev.azure.com/org/project/_git/repo/deploy", path: "prod", wantBad: "a source"},
+		{name: "Azure DevOps source that leaves the repository", source: "https://dev.azure.com/org/project/_git/repo/..", path: "deploy", wantBad: "a source"},
+		{name: "source ends with the git root marker", source: "https://dev.azure.com/org/project/_git/", path: "deploy", wantBad: "a source"},
+		{name: "source has a double slash in its path", source: "https://example.com/org//repo", path: "deploy", wantBad: "a source"},
+		{name: "file source has a double slash in its path", source: "file:///srv//git/my-app", path: "deploy", wantBad: "a source"},
+
+		{name: "path carries a query", source: source, path: "deploy?ref=main", wantBad: "path"},
+		{name: "path leaves the repository", source: source, path: "../deploy", wantBad: "path"},
+		{name: "path leaves the repository after descending", source: source, path: "deploy/../../other", wantBad: "path"},
+		{name: "path with a leading slash leaves the repository", source: source, path: "/../deploy", wantBad: "path"},
+		{name: "path contains a line break", source: source, path: "deploy\nx", wantBad: "path"},
+		{name: "path contains the git root marker", source: source, path: "overlays/team_git/prod", wantBad: "path"},
+		{name: "path begins with the git root marker", source: source, path: "_git/repo/deploy", wantBad: "path"},
+		{name: "git root marker in the host only", source: "https://my_git/org/repo", path: "a/_git/b", wantBad: "path"},
+		{name: "local path contains a NUL", path: "/srv/kustomize\x00", wantBad: "path"},
+
+		{name: "tag begins with a dash", source: source, path: "deploy", tag: "-v1", wantBad: "tag"},
+		{name: "tag begins with a plus", source: source, path: "deploy", tag: "+v1", wantBad: "tag"},
+		{name: "tag begins with a dot", source: source, path: "deploy", tag: ".v1", wantBad: "tag"},
+		{name: "tag part begins with a dot", source: source, path: "deploy", tag: "release/.v1", wantBad: "tag"},
+		{name: "tag ends with a dot", source: source, path: "deploy", tag: "v1.", wantBad: "tag"},
+		{name: "tag ends with .lock", source: source, path: "deploy", tag: "v1.lock", wantBad: "tag"},
+		{name: "tag part ends with .lock", source: source, path: "deploy", tag: "release.lock/v1", wantBad: "tag"},
+		{name: "tag begins with a slash", source: source, path: "deploy", tag: "/v1", wantBad: "tag"},
+		{name: "tag ends with a slash", source: source, path: "deploy", tag: "release/", wantBad: "tag"},
+		{name: "tag has an empty part", source: source, path: "deploy", tag: "release//v1", wantBad: "tag"},
+		{name: "tag is a lone at sign", source: source, path: "deploy", tag: "@", wantBad: "tag"},
+		{name: "tag contains a DEL", source: source, path: "deploy", tag: "v1\x7f", wantBad: "tag"},
+		{name: "tag contains a space", source: source, path: "deploy", tag: "v1 0", wantBad: "tag"},
+		{name: "tag has trailing whitespace", source: source, path: "deploy", tag: "v1\t", wantBad: "tag"},
+		{name: "tag contains a line break", source: source, path: "deploy", tag: "v1\nv2", wantBad: "tag"},
+		{name: "tag contains a NUL", source: source, path: "deploy", tag: "v1\x00", wantBad: "tag"},
+		{name: "tag contains a colon", source: source, path: "deploy", tag: "main:main", wantBad: "tag"},
+		{name: "tag contains a double dot", source: source, path: "deploy", tag: "v1..v2", wantBad: "tag"},
+		{name: "tag contains a reflog selector", source: source, path: "deploy", tag: "main@{1}", wantBad: "tag"},
+		{name: "tag contains a tilde", source: source, path: "deploy", tag: "main~1", wantBad: "tag"},
+		{name: "tag contains a caret", source: source, path: "deploy", tag: "main^", wantBad: "tag"},
+		{name: "tag contains a question mark", source: source, path: "deploy", tag: "v1?x", wantBad: "tag"},
+		{name: "tag contains an asterisk", source: source, path: "deploy", tag: "v1.*", wantBad: "tag"},
+		{name: "tag contains a bracket", source: source, path: "deploy", tag: "v[1]", wantBad: "tag"},
+		{name: "tag contains a backslash", source: source, path: "deploy", tag: "v1\\0", wantBad: "tag"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := KustomizeFieldProblem(tt.source, tt.path, tt.tag)
+			if tt.wantBad == "" {
+				if got != "" {
+					t.Fatalf("KustomizeFieldProblem() = %q, want none", got)
+				}
+				return
+			}
+			if !strings.HasPrefix(got, tt.wantBad+" ") {
+				t.Fatalf("KustomizeFieldProblem() = %q, want it to begin with %q", got, tt.wantBad)
+			}
+		})
+	}
+}
+
+// A source can carry a user name and password, so no problem text repeats it,
+// whichever field is at fault.
+func TestKustomizeFieldProblemLeavesOutTheSource(t *testing.T) {
+	const password = "example-password"
+	tests := []struct {
+		name   string
+		source string
+		path   string
+		tag    string
+	}{
+		{name: "malformed source", source: "https://user:" + password + "@example.com/org//repo", path: "deploy"},
+		{name: "source with a query", source: "https://user:" + password + "@example.com/org/repo?ref=main", path: "deploy"},
+		{name: "source in a form that is not cloned", source: "git://user:" + password + "@example.com/org/repo", path: "deploy"},
+		{name: "path outside the repository", source: "https://user:" + password + "@example.com/org/repo", path: "../deploy"},
+		{name: "path with a query", source: "https://user:" + password + "@example.com/org/repo", path: "deploy?ref=main"},
+		{name: "path with the git root marker", source: "https://user:" + password + "@example.com/org/repo", path: "a/_git/b"},
+		{name: "malformed tag", source: "https://user:" + password + "@example.com/org/repo", path: "deploy", tag: "v1 0"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := KustomizeFieldProblem(tt.source, tt.path, tt.tag)
+			if got == "" {
+				t.Fatal("KustomizeFieldProblem() = none, want a problem")
+			}
+			if strings.Contains(got, password) || strings.Contains(got, "example.com") {
+				t.Errorf("KustomizeFieldProblem() = %q, which repeats the source", got)
 			}
 		})
 	}
@@ -137,7 +332,7 @@ func TestRecipeResultValidateCoherence(t *testing.T) {
 	// Two incoherent refs → single ErrCodeInvalidRequest naming both.
 	bad := &RecipeResult{APIVersion: RecipeResultAPIVersion, ComponentRefs: []ComponentRef{
 		{Name: "h", Type: ComponentTypeHelm, Source: "https://charts", Chart: "h", Version: "v1", Tag: "v2"},
-		{Name: "k", Type: ComponentTypeKustomize, Source: "git://x", Tag: "v1"}, // no path
+		{Name: "k", Type: ComponentTypeKustomize, Source: "https://example.com/org/repo", Tag: "v1"}, // no path
 	}}
 	err := bad.ValidateCoherence()
 	if err == nil {
