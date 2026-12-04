@@ -238,6 +238,41 @@ validation, or treat verdict `1` the way the gate already treats a `failed`
 check.
 
 
+### Kustomize target syntax in a component's `path` or `source`
+
+**Surface:** CLI, REST, Go SDK, bundle and artifact schemas ·
+**Deprecated in:** v1.5 · **Removed in:** v1.5 (entry moves to Removed when its tag lands)
+
+A Kustomize component's `source`, `path` and `tag` are joined into one build
+target, `SOURCE//PATH?ref=TAG`. The fields were not checked one by one,
+so three undocumented forms built. Each field is now checked on its own, and
+each form is rejected with `INVALID_REQUEST`:
+
+- **A whole target in `path`, with no `source`**
+  (`path: https://github.com/org/repo//deploy?ref=v1.0.0`). A `path` without a
+  `source` is now read as a local directory only, so this is rejected when the
+  bundle is built, because no such directory exists.
+- **A query after the path** (`path: deploy?ref=v1.0.0`), or a `?` in `source`.
+  Rejected when the recipe is resolved and again when the bundle is built.
+- **A local directory in `source`** (`source: /srv/kustomize`, `path: app`).
+  A `source` is now a git repository URL in a form Kustomize clones. Rejected
+  when the recipe is resolved and again when the bundle is built.
+
+The rules are listed under
+[Kustomize components](../integrator/recipe-development.md#kustomize-components).
+A `tag` is now passed to git exactly as written. A `tag` that was written
+already escaped for the target's query (`release%2F1.4`) was decoded before;
+now it reaches git as written.
+
+The documented form, with the three fields set separately, is unchanged. The
+frozen v1 surface owes notice before a removal; this one ships without a
+window because a field can only be checked once it holds its own part of the
+target and nothing else, and it is recorded here for that reason.
+
+**What to do.** Move the repository URL to `source` and the git ref to `tag`,
+and leave only the directory in `path`. For a local directory, set `path` to
+the whole directory and leave `source` out. Write a `tag` as git names it.
+
 ### `--data` directories the startup capture refuses
 
 **Surface:** CLI, Go SDK ·
