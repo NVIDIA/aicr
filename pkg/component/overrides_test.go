@@ -17,6 +17,7 @@ package component
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1220,6 +1221,204 @@ func TestRemoveValueByPath(t *testing.T) {
 			tt.verify(t, tt.target)
 		})
 	}
+}
+
+func TestSplitDynamicValues(t *testing.T) {
+	nested := func() map[string]any {
+		return map[string]any{
+			"a":    map[string]any{"b": "1", "c": []any{"x"}},
+			"keep": "me",
+		}
+	}
+	tests := []struct {
+		name        string
+		values      map[string]any
+		paths       []string
+		wantStatic  map[string]any
+		wantDynamic map[string]any
+		wantMissing []string
+	}{
+		{
+			name:        "no paths",
+			values:      nested(),
+			wantStatic:  nested(),
+			wantDynamic: map[string]any{},
+		},
+		{
+			name:        "existing path moves",
+			values:      nested(),
+			paths:       []string{"a.b"},
+			wantStatic:  map[string]any{"a": map[string]any{"c": []any{"x"}}, "keep": "me"},
+			wantDynamic: map[string]any{"a": map[string]any{"b": "1"}},
+		},
+		{
+			name:        "missing path gets a placeholder",
+			values:      nested(),
+			paths:       []string{"a.z", "top"},
+			wantStatic:  nested(),
+			wantDynamic: map[string]any{"a": map[string]any{"z": ""}, "top": ""},
+			wantMissing: []string{"top", "a.z"},
+		},
+		{
+			name:        "nil values",
+			paths:       []string{"a.b"},
+			wantStatic:  map[string]any{},
+			wantDynamic: map[string]any{"a": map[string]any{"b": ""}},
+			wantMissing: []string{"a.b"},
+		},
+		{
+			name:        "path under a scalar gets a placeholder",
+			values:      nested(),
+			paths:       []string{"keep.child"},
+			wantStatic:  nested(),
+			wantDynamic: map[string]any{"keep": map[string]any{"child": ""}},
+			wantMissing: []string{"keep.child"},
+		},
+		{
+			name:        "path with an empty value is not missing",
+			values:      map[string]any{"a": ""},
+			paths:       []string{"a"},
+			wantStatic:  map[string]any{},
+			wantDynamic: map[string]any{"a": ""},
+		},
+		{
+			name:        "repeated path keeps its value",
+			values:      nested(),
+			paths:       []string{"a.b", "a.b"},
+			wantStatic:  map[string]any{"a": map[string]any{"c": []any{"x"}}, "keep": "me"},
+			wantDynamic: map[string]any{"a": map[string]any{"b": "1"}},
+		},
+		{
+			name:        "repeated missing path is reported once",
+			values:      nested(),
+			paths:       []string{"top", "top"},
+			wantStatic:  nested(),
+			wantDynamic: map[string]any{"top": ""},
+			wantMissing: []string{"top"},
+		},
+		{
+			name:        "parent before child keeps the child",
+			values:      nested(),
+			paths:       []string{"a", "a.b"},
+			wantStatic:  map[string]any{"keep": "me"},
+			wantDynamic: map[string]any{"a": map[string]any{"b": "1", "c": []any{"x"}}},
+		},
+		{
+			name:        "child before parent keeps the child",
+			values:      nested(),
+			paths:       []string{"a.b", "a"},
+			wantStatic:  map[string]any{"keep": "me"},
+			wantDynamic: map[string]any{"a": map[string]any{"b": "1", "c": []any{"x"}}},
+		},
+		{
+			name:        "three levels in any order keep every value",
+			values:      map[string]any{"a": map[string]any{"b": map[string]any{"c": "1", "d": "2"}, "e": "3"}},
+			paths:       []string{"a.b.c", "a", "a.b"},
+			wantStatic:  map[string]any{},
+			wantDynamic: map[string]any{"a": map[string]any{"b": map[string]any{"c": "1", "d": "2"}, "e": "3"}},
+		},
+		{
+			name:        "scalar keeps its value over a path under it",
+			values:      nested(),
+			paths:       []string{"keep.child", "keep"},
+			wantStatic:  map[string]any{"a": map[string]any{"b": "1", "c": []any{"x"}}},
+			wantDynamic: map[string]any{"keep": "me"},
+			wantMissing: []string{"keep.child"},
+		},
+		{
+			name:        "list keeps its value over a path under it",
+			values:      nested(),
+			paths:       []string{"a.c", "a.c.0.name"},
+			wantStatic:  map[string]any{"a": map[string]any{"b": "1"}, "keep": "me"},
+			wantDynamic: map[string]any{"a": map[string]any{"c": []any{"x"}}},
+			wantMissing: []string{"a.c.0.name"},
+		},
+		{
+			name:        "list two levels up keeps its value",
+			values:      nested(),
+			paths:       []string{"a.c.0.name", "a"},
+			wantStatic:  map[string]any{"keep": "me"},
+			wantDynamic: map[string]any{"a": map[string]any{"b": "1", "c": []any{"x"}}},
+			wantMissing: []string{"a.c.0.name"},
+		},
+		{
+			name:        "null keeps its value over a path under it",
+			values:      map[string]any{"n": nil},
+			paths:       []string{"n.child", "n"},
+			wantStatic:  map[string]any{},
+			wantDynamic: map[string]any{"n": nil},
+			wantMissing: []string{"n.child"},
+		},
+		{
+			name:        "real empty value keeps its value over a path under it",
+			values:      map[string]any{"a": ""},
+			paths:       []string{"a.b", "a"},
+			wantStatic:  map[string]any{},
+			wantDynamic: map[string]any{"a": ""},
+			wantMissing: []string{"a.b"},
+		},
+		{
+			name:        "missing chain is named by its deepest path",
+			values:      nested(),
+			paths:       []string{"x.y.z", "x", "x.y"},
+			wantStatic:  nested(),
+			wantDynamic: map[string]any{"x": map[string]any{"y": map[string]any{"z": ""}}},
+			wantMissing: []string{"x", "x.y", "x.y.z"},
+		},
+		{
+			name:        "missing child keeps its placeholder beside its parent",
+			values:      nested(),
+			paths:       []string{"a.z", "a"},
+			wantStatic:  map[string]any{"keep": "me"},
+			wantDynamic: map[string]any{"a": map[string]any{"b": "1", "c": []any{"x"}, "z": ""}},
+			wantMissing: []string{"a.z"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			paths := slices.Clone(tt.paths)
+			before := DeepCopyMap(tt.values)
+			static, dynamic, missing := SplitDynamicValues(tt.values, tt.paths)
+			if !reflect.DeepEqual(static, tt.wantStatic) {
+				t.Errorf("static = %v, want %v", static, tt.wantStatic)
+			}
+			if !reflect.DeepEqual(dynamic, tt.wantDynamic) {
+				t.Errorf("dynamic = %v, want %v", dynamic, tt.wantDynamic)
+			}
+			if !reflect.DeepEqual(missing, tt.wantMissing) {
+				t.Errorf("missing = %v, want %v", missing, tt.wantMissing)
+			}
+			if !reflect.DeepEqual(tt.paths, paths) {
+				t.Errorf("dynamicPaths reordered to %v, want %v", tt.paths, paths)
+			}
+			if tt.values != nil && !reflect.DeepEqual(tt.values, before) {
+				t.Errorf("values modified to %v, want %v", tt.values, before)
+			}
+		})
+	}
+
+	t.Run("results share nothing with values or each other", func(t *testing.T) {
+		values := nested()
+		static, dynamic, _ := SplitDynamicValues(values, []string{"a.b", "a.z"})
+		static["a"].(map[string]any)["c"].([]any)[0] = "static"
+		static["a"].(map[string]any)["added"] = "static"
+		if !reflect.DeepEqual(values, nested()) {
+			t.Errorf("values modified through static: %v", values)
+		}
+		if want := map[string]any{"a": map[string]any{"b": "1", "z": ""}}; !reflect.DeepEqual(dynamic, want) {
+			t.Errorf("dynamic modified through static: %v, want %v", dynamic, want)
+		}
+
+		static, dynamic, _ = SplitDynamicValues(values, []string{"a", "a.z"})
+		dynamic["a"].(map[string]any)["c"].([]any)[0] = "dynamic"
+		dynamic["a"].(map[string]any)["b"] = "dynamic"
+		if !reflect.DeepEqual(values, nested()) {
+			t.Errorf("values modified through dynamic: %v", values)
+		}
+		if want := map[string]any{"keep": "me"}; !reflect.DeepEqual(static, want) {
+			t.Errorf("static modified through dynamic: %v, want %v", static, want)
+		}
+	})
 }
 
 // TestSetValueByPath verifies setting values at dot-notation paths,

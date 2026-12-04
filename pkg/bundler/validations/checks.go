@@ -1300,11 +1300,11 @@ func CheckDriverOwnershipCoherence(ctx context.Context, componentName string, re
 	// --dynamic declarations targeting an ownership path defer that value
 	// to install-time editing: the deployer moves the path (seeding it
 	// even when absent) into the operator-editable cluster-values.yaml
-	// (splitDynamicPaths, pkg/bundler/deployer/localformat), where no
-	// bundle-time gate runs. Flipping ownership there recreates exactly
-	// the driver/DRA incoherence this check exists to block, so such
-	// declarations are rejected up front — before values resolution, so
-	// the rejection fires even when resolution itself fails.
+	// (component.SplitDynamicValues), where no bundle-time gate runs.
+	// Flipping ownership there recreates exactly the driver/DRA
+	// incoherence this check exists to block, so such declarations are
+	// rejected up front — before values resolution, so the rejection fires
+	// even when resolution itself fails.
 	if dynMsgs := dynamicOwnershipViolations(bundlerConfig, componentName, gpuOpKeys,
 		config.GPUOperatorDriverOwnership.Paths); len(dynMsgs) > 0 {
 		for _, msg := range dynMsgs {

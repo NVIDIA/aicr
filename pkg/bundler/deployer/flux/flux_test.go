@@ -1054,68 +1054,75 @@ func TestGenerate_WithDynamicValues_ManifestComponent(t *testing.T) {
 	}
 }
 
-func TestSplitDynamicPaths(t *testing.T) {
-	tests := []struct {
-		name         string
-		values       map[string]any
-		dynamicPaths []string
-		wantStatic   map[string]any
-		wantDynamic  map[string]any
-	}{
-		{
-			name: "split existing path",
-			values: map[string]any{
-				"driver": map[string]any{
-					"enabled": true,
-					"version": "570.86.16",
-				},
-				"toolkit": map[string]any{"enabled": true},
-			},
-			dynamicPaths: []string{"driver.version"},
-			wantStatic: map[string]any{
-				"driver":  map[string]any{"enabled": true},
-				"toolkit": map[string]any{"enabled": true},
-			},
-			wantDynamic: map[string]any{
-				"driver": map[string]any{"version": "570.86.16"},
-			},
-		},
-		{
-			name:         "missing path gets empty string",
-			values:       map[string]any{"foo": "bar"},
-			dynamicPaths: []string{"nonexistent.path"},
-			wantStatic:   map[string]any{"foo": "bar"},
-			wantDynamic: map[string]any{
-				"nonexistent": map[string]any{"path": ""},
-			},
-		},
-		{
-			name:         "no dynamic paths returns original",
-			values:       map[string]any{"foo": "bar"},
-			dynamicPaths: nil,
-			wantStatic:   map[string]any{"foo": "bar"},
-			wantDynamic:  map[string]any{},
-		},
+// TestGenerate_OverlappingDynamicPathsKeepValues checks that a dynamic path
+// named twice, or named with its parent in either order, reaches the ConfigMap
+// with the value it had and leaves the inline values, for each kind of chart
+// that takes dynamic values.
+func TestGenerate_OverlappingDynamicPathsKeepValues(t *testing.T) {
+	const comp = "gpu-operator"
+	chartRef := recipe.ComponentRef{
+		Name:      comp,
+		Namespace: "gpu-operator",
+		Chart:     "gpu-operator",
+		Version:   "v25.3.3",
+		Type:      recipe.ComponentTypeHelm,
+		Source:    "https://helm.ngc.nvidia.com/nvidia",
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := splitDynamicPaths(tt.values, tt.dynamicPaths)
-
-			// Verify static values.
-			staticYAML, _ := yaml.Marshal(got.static)
-			wantStaticYAML, _ := yaml.Marshal(tt.wantStatic)
-			if string(staticYAML) != string(wantStaticYAML) {
-				t.Errorf("static values mismatch:\ngot:  %s\nwant: %s", staticYAML, wantStaticYAML)
-			}
-
-			// Verify dynamic values.
-			dynamicYAML, _ := yaml.Marshal(got.dynamic)
-			wantDynamicYAML, _ := yaml.Marshal(tt.wantDynamic)
-			if string(dynamicYAML) != string(wantDynamicYAML) {
-				t.Errorf("dynamic values mismatch:\ngot:  %s\nwant: %s", dynamicYAML, wantDynamicYAML)
-			}
-		})
+	shapes := []struct {
+		name   string
+		ref    recipe.ComponentRef
+		vendor bool
+	}{
+		{name: "manifest chart", ref: recipe.ComponentRef{Name: comp, Namespace: "gpu-operator", Type: recipe.ComponentTypeHelm}},
+		{name: "upstream chart", ref: chartRef},
+		{name: "vendored chart", ref: chartRef, vendor: true},
+	}
+	orders := []struct {
+		name  string
+		paths []string
+	}{
+		{"repeated path", []string{"limits.memory", "limits.memory"}},
+		{"parent before child", []string{"limits", "limits.memory"}},
+		{"child before parent", []string{"limits.memory", "limits"}},
+	}
+	for _, shape := range shapes {
+		for _, order := range orders {
+			t.Run(shape.name+"/"+order.name, func(t *testing.T) {
+				recipeResult := &recipe.RecipeResult{}
+				recipeResult.Metadata.Version = testVersion
+				recipeResult.ComponentRefs = []recipe.ComponentRef{shape.ref}
+				g := &Generator{
+					RecipeResult: recipeResult,
+					ComponentValues: map[string]map[string]any{
+						comp: {"limits": map[string]any{"memory": "dynamic-4Gi"}, "keep": "inline"},
+					},
+					DynamicValues: map[string][]string{comp: order.paths},
+					Version:       "v0.9.0",
+					RepoURL:       "https://github.com/my-org/gitops.git",
+				}
+				if shape.ref.Chart == "" {
+					g.ComponentManifests = map[string]map[string][]byte{
+						comp: {"configmap.yaml": []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: plain\n")},
+					}
+				}
+				if shape.vendor {
+					g.VendorCharts = true
+					g.Puller = localformattest.StubPuller{}
+				}
+				outputDir := t.TempDir()
+				if _, err := g.Generate(context.Background(), outputDir); err != nil {
+					t.Fatalf("Generate() error = %v", err)
+				}
+				configMap := readFile(t, filepath.Join(outputDir, comp, "configmap-values.yaml"))
+				if !strings.Contains(configMap, "memory: dynamic-4Gi") {
+					t.Errorf("configmap-values.yaml does not carry limits.memory:\n%s", configMap)
+				}
+				release := readFile(t, filepath.Join(outputDir, comp, "helmrelease.yaml"))
+				if strings.Contains(release, "dynamic-4Gi") || !strings.Contains(release, "keep: inline") {
+					t.Errorf("helmrelease.yaml inline values want keep without limits.memory:\n%s", release)
+				}
+			})
+		}
 	}
 }
 

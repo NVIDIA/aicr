@@ -263,3 +263,49 @@ func TestInstallScript_RequiredDynamicGuard_SharedLeafAndStubShapes(t *testing.T
 		})
 	}
 }
+
+// TestWrite_OverlappingDynamicPathsKeepValues checks that a dynamic path named
+// twice, or named with its parent in either order, reaches cluster-values.yaml
+// with the value it had.
+func TestWrite_OverlappingDynamicPathsKeepValues(t *testing.T) {
+	tests := []struct {
+		name  string
+		paths []string
+	}{
+		{"repeated path", []string{"controlPlane.url", "controlPlane.url"}},
+		{"parent before child", []string{"controlPlane", "controlPlane.url"}},
+		{"child before parent", []string{"controlPlane.url", "controlPlane"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := requiredDynamicComponent(false)
+			c.DynamicPaths = tt.paths
+			outDir := t.TempDir()
+			res, err := localformat.Write(context.Background(), localformat.Options{
+				OutputDir:  outDir,
+				Components: []localformat.Component{c},
+			})
+			if err != nil {
+				t.Fatalf("Write: %v", err)
+			}
+			if len(res.Folders) != 1 {
+				t.Fatalf("want 1 folder, got %d", len(res.Folders))
+			}
+			dir := filepath.Join(outDir, res.Folders[0].Dir)
+			cluster, err := os.ReadFile(filepath.Join(dir, "cluster-values.yaml"))
+			if err != nil {
+				t.Fatalf("read cluster-values.yaml: %v", err)
+			}
+			if !strings.Contains(string(cluster), "https://cp.example") {
+				t.Errorf("cluster-values.yaml does not carry controlPlane.url:\n%s", cluster)
+			}
+			static, err := os.ReadFile(filepath.Join(dir, "values.yaml"))
+			if err != nil {
+				t.Fatalf("read values.yaml: %v", err)
+			}
+			if strings.Contains(string(static), "https://cp.example") {
+				t.Errorf("values.yaml still carries controlPlane.url:\n%s", static)
+			}
+		})
+	}
+}

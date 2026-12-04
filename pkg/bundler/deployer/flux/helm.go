@@ -120,35 +120,6 @@ type ConfigMapData struct {
 	ValuesYAML string // Indented YAML for the data.values.yaml field
 }
 
-// valueSplit carries the results of splitting component values into static
-// (inline spec.values) and dynamic (ConfigMap) maps.
-type valueSplit struct {
-	static  map[string]any
-	dynamic map[string]any
-}
-
-// splitDynamicPaths deep-copies values and moves the named dot-paths into a
-// separate dynamic map. Paths not present in values are still added to the
-// dynamic map with an empty-string value so the ConfigMap carries the full set
-// of dynamic keys for operators to fill in at install time.
-//
-// This is the same algorithm as localformat/writer.go's splitDynamicPaths,
-// duplicated here to avoid an import cycle (deployer → component → checksum → deployer).
-func splitDynamicPaths(values map[string]any, dynamicPaths []string) valueSplit {
-	static := component.DeepCopyMap(values)
-	dynamic := make(map[string]any)
-	for _, path := range dynamicPaths {
-		val, found := component.GetValueByPath(static, path)
-		if found {
-			component.RemoveValueByPath(static, path)
-		} else {
-			val = ""
-		}
-		component.SetValueByPath(dynamic, path, val)
-	}
-	return valueSplit{static: static, dynamic: dynamic}
-}
-
 // HelmRepoSourceData carries data for HelmRepository source CRs.
 type HelmRepoSourceData struct {
 	Name      string
@@ -173,10 +144,10 @@ func (g *Generator) generateHelmComponent(ref recipe.ComponentRef, compDir strin
 
 	// Split dynamic paths into a ConfigMap when configured.
 	if len(dynamicPaths) > 0 {
-		split := splitDynamicPaths(values, dynamicPaths)
-		values = split.static
+		static, dynamic, _ := component.SplitDynamicValues(values, dynamicPaths)
+		values = static
 
-		cmName, cmErr := writeConfigMap(ref.Name, g.resolveNamespace(), split.dynamic, compDir, output)
+		cmName, cmErr := writeConfigMap(ref.Name, g.resolveNamespace(), dynamic, compDir, output)
 		if cmErr != nil {
 			return false, cmErr
 		}
@@ -335,11 +306,11 @@ func (g *Generator) generateManifestHelmChart(compName, dirName, namespace, comp
 	// Dynamic paths are split before wrapping under the component name key,
 	// then both halves are wrapped to match the template expectation.
 	if len(dynamicPaths) > 0 {
-		split := splitDynamicPaths(values, dynamicPaths)
-		values = split.static
+		static, dynamic, _ := component.SplitDynamicValues(values, dynamicPaths)
+		values = static
 
 		// Wrap dynamic values under the component name key for manifest template compatibility.
-		wrappedDynamic := map[string]any{compName: split.dynamic}
+		wrappedDynamic := map[string]any{compName: dynamic}
 		cmName, cmErr := writeConfigMap(dirName, g.resolveNamespace(), wrappedDynamic, compDir, output)
 		if cmErr != nil {
 			return false, nil, cmErr
@@ -493,10 +464,10 @@ func (g *Generator) generateVendoredHelmComponent(ctx context.Context, ref recip
 	var wroteConfigMap bool
 
 	if len(dynamicPaths) > 0 {
-		split := splitDynamicPaths(values, dynamicPaths)
-		values = split.static
+		static, dynamic, _ := component.SplitDynamicValues(values, dynamicPaths)
+		values = static
 
-		wrappedDynamic := localformat.NestUnderSubchart(split.dynamic, chartName)
+		wrappedDynamic := localformat.NestUnderSubchart(dynamic, chartName)
 		cmName, cmErr := writeConfigMap(ref.Name, g.resolveNamespace(), wrappedDynamic, compDir, output)
 		if cmErr != nil {
 			return false, localformat.VendorRecord{}, nil, cmErr
