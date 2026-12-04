@@ -30,6 +30,7 @@ AICR discovers a cluster's capabilities, selects a recipe that fits them, genera
 | Value query | ✅ profile- and Slurm-accounting-aware GET/POST `/v1/query` | ✅ `aicr query` |
 | Bundle creation | ✅ profile- and Slurm-accounting-aware POST `/v1/bundle` | ✅ `aicr bundle` |
 | Bundle attestation | ✅ POST `/v1/bundle?attest=true` (server signs as itself) | ✅ `aicr bundle --attest` (interactive or ambient OIDC) |
+| Bundles with Kustomize components | ❌ Use CLI | ✅ `aicr bundle` |
 | Snapshot capture | ❌ Use CLI | ✅ `aicr snapshot` |
 | ConfigMap I/O | ❌ Use CLI | ✅ `cm://` URIs |
 | Agent deployment | ❌ Use CLI | ✅ `aicr snapshot` |
@@ -550,7 +551,7 @@ Generate deployment bundles from a recipe.
 |-----------|------|---------|-------------|
 | `bundlers` | string | (all) | Comma-delimited list of recipe component names to bundle (e.g. `gpu-operator,network-operator`). Whitespace around names is trimmed. Components not listed are skipped as if disabled (their dependency edges are treated as satisfied externally). A name the recipe does not declare, or one that is disabled (by the recipe or a `set` `enabled=false` override), is rejected with HTTP 400. |
 | `set` | string[] | | Value overrides (format: `bundler:path.to.field=value`). Repeat for multiple. The reserved prefix `deployer:` (`namePrefix`, `destinationServer`, `project`, `cascadeDelete`), e.g. `set=deployer:namePrefix=tenant-a-`, is **deprecated** in favor of the `argocd-*` parameters below. It still works, and a request that uses it gets a `Link: <…/deprecations.md#argo-cd-options-as-deployer-value-overrides>; rel="deprecation"` response header; no `Sunset` header is sent until a removal date is set. Supplying the same setting both ways, unknown `deployer:` keys, and the prefix with any deployer other than `argocd` or `argocd-helm` are rejected with HTTP 400. An override whose component is absent from the generated bundle is rejected with HTTP 400 (`INVALID_REQUEST`, "cannot take effect") rather than silently discarded; the scalar `enabled=false` spelling is exempt on a declared component. See [Overrides that cannot take effect are rejected](bundling.md#overrides-that-cannot-take-effect-are-rejected) and the CLI reference's [Argo CD Deployer Options](cli-reference.md#argo-cd-deployer-options) for full semantics. |
-| `dynamic` | string[] | | Declare value paths as install-time parameters (format: `component:path.to.field`). Repeat for multiple. Supported with `deployer=helm`, `deployer=argocd-helm`, `deployer=flux`, `deployer=helmfile`, `deployer=terraform`, and `deployer=fleet`. `helm`, `helmfile`, `terraform` and Fleet's default GitRepo mode write the values to per-folder `cluster-values.yaml`; `flux` writes per-component `configmap-values.yaml`; `argocd-helm` writes the bundle's root `values.yaml`; Fleet's HelmOp mode inlines them into `helmops.yaml`. A declaration whose component is absent from the generated bundle is rejected with HTTP 400 (`INVALID_REQUEST`, "cannot take effect"); no path is exempt. A declaration on a manifest-only or Kustomize component is also rejected with HTTP 400, because its templates are rendered when the bundle is built. The exception is a manifest-only component with `deployer=flux`, which Flux renders at reconcile time; `deployer=flux` does not support Kustomize components at all. Certain gate- or contract-owned paths on **present** components are also rejected — driver-ownership paths, GPU allocation-policy keys, the DRA eviction paths `kubeletPlugin.nodeSelector` and `driver.manager.env` when both contract components are enabled **and** `dra-eviction-node-label` is supplied, and, where the corresponding NVSentinel gate applies on the recipe's platform and configuration, the NVSentinel remedy/consumer/runtime-class paths; see [NVSentinel on provider-installed-driver platforms](component-catalog.md#nvsentinel-on-provider-installed-driver-platforms). See [Overrides that cannot take effect are rejected](bundling.md#overrides-that-cannot-take-effect-are-rejected). |
+| `dynamic` | string[] | | Declare value paths as install-time parameters (format: `component:path.to.field`). Repeat for multiple. Supported with `deployer=helm`, `deployer=argocd-helm`, `deployer=flux`, `deployer=helmfile`, `deployer=terraform`, and `deployer=fleet`. `helm`, `helmfile`, `terraform` and Fleet's default GitRepo mode write the values to per-folder `cluster-values.yaml`; `flux` writes per-component `configmap-values.yaml`; `argocd-helm` writes the bundle's root `values.yaml`; Fleet's HelmOp mode inlines them into `helmops.yaml`. A declaration whose component is absent from the generated bundle is rejected with HTTP 400 (`INVALID_REQUEST`, "cannot take effect"); no path is exempt. A declaration on a manifest-only component is also rejected with HTTP 400, because its templates are rendered when the bundle is built. The exception is `deployer=flux`, which renders a manifest-only component at reconcile time. This endpoint rejects a recipe that carries a Kustomize component whatever the parameters (see below). Certain gate- or contract-owned paths on **present** components are also rejected — driver-ownership paths, GPU allocation-policy keys, the DRA eviction paths `kubeletPlugin.nodeSelector` and `driver.manager.env` when both contract components are enabled **and** `dra-eviction-node-label` is supplied, and, where the corresponding NVSentinel gate applies on the recipe's platform and configuration, the NVSentinel remedy/consumer/runtime-class paths; see [NVSentinel on provider-installed-driver platforms](component-catalog.md#nvsentinel-on-provider-installed-driver-platforms). See [Overrides that cannot take effect are rejected](bundling.md#overrides-that-cannot-take-effect-are-rejected). |
 | `system-node-selector` | string[] | | Node selectors for system components (format: `key=value`). Repeat for multiple. A key or value the Kubernetes API server would reject returns HTTP 400. |
 | `system-node-toleration` | string[] | | Tolerations for system components (format: `key=value:effect`). Repeat for multiple. A toleration the Kubernetes API server would reject returns HTTP 400. |
 | `accelerated-node-selector` | string[] | | Node selectors for GPU nodes (format: `key=value`). Repeat for multiple. A key or value the Kubernetes API server would reject returns HTTP 400. |
@@ -618,6 +619,20 @@ when it read one — on the CLI path, naming the file — and v1.0.0 rejects
 instead. See
 [Catalog and binary compatibility](../integrator/data-extension.md#catalog-and-binary-compatibility)
 for the release-by-release table.
+
+**Kustomize components are not built by the API server.** A Kustomize
+component is built when the bundle is made, from a git clone of its `source` or
+from a local directory, on the machine that makes the bundle. The `aicrd` image
+contains no `git`, and a local `path` names a directory on the server, where
+the client's kustomization is not present. A recipe that carries one (a
+`componentRef` with `type: Kustomize`, or one that sets `tag` or `path`) is
+rejected with HTTP 400 (`INVALID_REQUEST`) before any bundle work, and
+`details.components` names the components. The check reads the recipe as
+posted, so it also applies to a component that is disabled, or that the
+`bundlers` or `set` parameters would leave out of the bundle. Bundle such a
+recipe with `aicr bundle`, which builds on the machine that runs it. No
+component in the embedded catalog is a Kustomize component, so a recipe
+resolved from it is unaffected.
 
 #### Components
 
