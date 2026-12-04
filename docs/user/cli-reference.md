@@ -2441,8 +2441,11 @@ storage paths. Enable the Slinky feature with
 `--set slinkyslurm:storage.enabled=true`. If either shared Slinky PVC has no
 effective class after per-component overrides and `--shared-storage-class` are
 applied, bundle creation fails instead of falling back to a potentially RWO-only
-class. The Snapshot claim has no such check: without a class it uses the
-cluster's default StorageClass. See [Slurm Shared Storage](slinky-slurm-storage.md)
+class. For the Snapshot claim, bundle creation only warns: without a class, the
+claim uses the cluster's default StorageClass, which must then support
+`ReadWriteMany`. It does not warn when `storage.pvc.create` is false or
+`--dynamic` defers the class or `storage.pvc.create` to install time. See
+[Slurm Shared Storage](slinky-slurm-storage.md)
 and [Enabling Snapshot with Dynamo](component-catalog.md#enabling-snapshot-with-dynamo).
 
 In contrast, when a bundle includes the `agentgateway` component with an empty or unset `allowedSourceRanges`, `aicr bundle` is **private by default**: it injects the RFC1918 private ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) into the inference-gateway's `loadBalancerSourceRanges` and records a bundle note, so the deployed gateway is reachable from inside the cluster/VPC but denied to the public internet — it is never emitted open to `0.0.0.0/0`. (Kubernetes treats an empty `loadBalancerSourceRanges` as allow-all, so the safe default has to be a real list.) An invalid value — a bare-string `--set`, a non-list, an unparseable CIDR, or a non-canonical CIDR such as `1.2.3.4/24` — is rejected with an error. To admit specific clients (e.g. a corporate VPN, which egresses from a public IP not covered by the default), scope it via a recipe `componentRef` override or the list-aware [`--set-json`](#list-and-object-value-overrides) flag (`agentgateway:allowedSourceRanges='["<cidr>"]'`); to deliberately expose it publicly, opt in explicitly with `'["0.0.0.0/0"]'`, which generates with a loud warning. See [Inference Gateway Network Exposure](component-catalog.md#inference-gateway-network-exposure).

@@ -1718,7 +1718,7 @@ aicr recipe --service eks --accelerator h100 --os ubuntu --intent inference --pl
 
 The mixin adds `snapshot` after `gpu-operator` and ahead of `dynamo-platform`, and sets `dynamo-operator.checkpoint.enabled: true`. The version is the registry default, which is the one the pinned `dynamo-platform` declares (`0.2.0` for Dynamo 1.6.2). Snapshot 0.3.0 breaks Dynamo 1.6.2's restore, so bump the two together.
 
-**Storage.** The chart creates a ReadWriteMany claim for checkpoints, sized by `storage.pvc.size` (default `1Ti`), and AICR ships no shared storage. On a block-only default class, such as stock EKS, that claim cannot bind, so pass a class or an existing claim in the `snapshot` namespace; `aicr bundle` warns when you pass neither. An existing claim must itself be ReadWriteMany, because a restore can land on another node:
+**Storage.** The chart creates a ReadWriteMany claim for checkpoints, sized by `storage.pvc.size` (default `1Ti`), and AICR ships no shared storage. On a block-only default class, such as stock EKS, that claim cannot bind, so pass a class or an existing claim in the `snapshot` namespace. When you pass neither, `aicr bundle` warns but does not fail, unless `--dynamic` defers `storage.pvc.storageClass` or `storage.pvc.create` to install time. An existing claim must itself be ReadWriteMany, because a restore can land on another node:
 
 ```shell
 aicr bundle -r recipe.yaml --shared-storage-class my-rwx-class -o ./bundles
@@ -1741,10 +1741,10 @@ The chart's claim carries `helm.sh/resource-policy: keep`, so uninstalling Snaps
 
 **Privileged agent.** The `snapshot-agent` DaemonSet runs privileged with `hostPID`, `hostIPC` and `hostNetwork`, so the `snapshot` namespace must allow privileged pods. Where Pod Security Standards are enforced, label it `pod-security.kubernetes.io/enforce=privileged` before the install.
 
-**Cluster-wide grants.** The chart binds its service accounts with ClusterRoleBindings ([role.yaml](https://github.com/ai-dynamo/snapshot/blob/v0.2.0/charts/snapshot/templates/role.yaml), [operator-rbac.yaml](https://github.com/ai-dynamo/snapshot/blob/v0.2.0/charts/snapshot/templates/operator-rbac.yaml)):
+**Cluster-wide grants.** The chart binds the agent's and the operator's ClusterRoles with ClusterRoleBindings, so these grants hold in every namespace ([role.yaml](https://github.com/ai-dynamo/snapshot/blob/v0.2.0/charts/snapshot/templates/role.yaml), [rolebinding.yaml](https://github.com/ai-dynamo/snapshot/blob/v0.2.0/charts/snapshot/templates/rolebinding.yaml), [operator-rbac.yaml](https://github.com/ai-dynamo/snapshot/blob/v0.2.0/charts/snapshot/templates/operator-rbac.yaml)):
 
-- The agent can get, list, watch, patch and update pods, patch `pods/status`, and get, patch and update Jobs in every namespace. It runs on every GPU node, so a compromised GPU node can modify pods and Jobs anywhere in the cluster.
-- The operator can create, list and delete Jobs and read pods in every namespace.
+- The agent can get, list, watch, patch and update pods, patch `pods/status`, get, patch and update Jobs, get, create, update and delete Leases, and create and patch Events. It also reads DRA ResourceClaims and ResourceSlices, PodSnapshots and PodSnapshotContents, and updates PodSnapshotContent status. It runs on every GPU node, so a compromised GPU node can modify pods and Jobs anywhere in the cluster and rewrite or delete any Lease, including leader-election locks and node heartbeats.
+- The operator can create, list, watch and delete Jobs, read pods, create and patch Events, and manage Snapshot's own resources. While `crdUpgrade.enabled` is on, the default, it can also create CustomResourceDefinitions of any name; it can patch only Snapshot's three.
 
 **Requirements** (Snapshot's [README](https://github.com/ai-dynamo/snapshot/blob/v0.2.0/README.md) at v0.2.0): Linux kernel 5.13 or newer, containerd or CRI-O, GPU Operator 26.3 or newer with CUDA driver 580 or newer and MIG disabled, and a ReadWriteMany storage class. The chart defaults to containerd; on CRI-O, set `snapshot:runtime.type=crio`.
 
