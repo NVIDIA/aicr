@@ -46,7 +46,9 @@ type OIDCResolveOptions = bundleattest.ResolveOptions
 // signing-disclosure prompt, which is a UI concern the caller owns.
 type EvidenceOptions struct {
 	// OutDir is the directory to write the recipe-evidence bundle to
-	// (summary-bundle/ and pointer.yaml). Required.
+	// (summary-bundle/ and pointer.yaml). Required. A directory inside the
+	// directory of the Client's FilesystemSource or ExternalFilesystemSource
+	// is deprecated; see Client.CheckOutputPath.
 	OutDir string
 
 	// BOMPath optionally embeds a CycloneDX BOM; when empty a recipe-bound
@@ -178,6 +180,9 @@ func (c *Client) EmitRecipeEvidenceWithResult(
 	if opts.OutDir == "" {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "evidence OutDir is required")
 	}
+	if err := c.checkOutputDir(opts.OutDir); err != nil {
+		return nil, err
+	}
 
 	c.mu.RLock()
 	if c.builder == nil {
@@ -231,7 +236,9 @@ func (c *Client) EmitRecipeEvidenceWithResult(
 type CNCFCollectOptions struct {
 	// Dir is the directory the submission evidence is written to. Required.
 	// A relative path, like a relative Kubeconfig, resolves against the
-	// caller's working directory.
+	// caller's working directory. A directory inside the directory of the
+	// Client's FilesystemSource or ExternalFilesystemSource is deprecated;
+	// see Client.CheckOutputPath.
 	Dir string
 
 	// Features must be empty; a non-empty value is rejected with
@@ -448,6 +455,9 @@ func (c *Client) RenderCNCFEvidenceWithOptions(ctx context.Context, report *ctrf
 //
 // The aggregate is non-nil whenever the error is nil.
 //
+// A dir inside the directory of the Client's FilesystemSource or
+// ExternalFilesystemSource is deprecated; see Client.CheckOutputPath.
+//
 // Errors:
 //   - ErrCodeInvalidRequest when the Client or ctx is nil, dir is empty,
 //     opts.ConformanceVersion is unsupported, opts.NotApplicable names a
@@ -465,6 +475,9 @@ func (c *Client) RenderCNCFEvidenceWithResult(ctx context.Context, report *ctrf.
 	}
 	if dir == "" {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "CNCF evidence directory is required")
+	}
+	if err := c.checkOutputDir(dir); err != nil {
+		return nil, err
 	}
 	if err := rejectWithheldChecks(report); err != nil {
 		return nil, err

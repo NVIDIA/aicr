@@ -669,7 +669,14 @@ paths:
         must be stamped aicr.run/v1; profile recipes stamped aicr.run/v1beta2
         are decoded strictly. Content-Type must be application/json or
         application/x-yaml. The query parameters below control deployer, value
-        overrides, node scheduling, workload gating and attestation.
+        overrides, node scheduling, workload gating and attestation. A recipe
+        that carries a Kustomize component (a componentRef with type
+        Kustomize, or one that sets tag or path) is rejected with 400 and
+        details.components names the components: a Kustomize component is
+        built where the bundle is made, which the aicr CLI supports and this
+        server does not. The check reads the recipe as posted, so it also
+        applies to a component that is disabled or that the bundlers or set
+        parameters would leave out.
       parameters:
         - $ref: "#/components/parameters/RequestId"
         - $ref: "#/components/parameters/BundleComponents"
@@ -1111,10 +1118,11 @@ components:
       description: >-
         Repeatable install-time component:path declaration. Rejected with
         HTTP 400 when the component is absent from the generated bundle;
-        no path is exempt. A declaration on a manifest-only or Kustomize
-        component is also rejected with HTTP 400, because its templates are
-        rendered when the bundle is built; the exception is a manifest-only
-        component with deployer=flux, which Flux renders at reconcile time.
+        no path is exempt. A declaration on a manifest-only component is
+        also rejected with HTTP 400, because its templates are rendered when
+        the bundle is built; the exception is deployer=flux, which renders a
+        manifest-only component at reconcile time. A recipe that carries a
+        Kustomize component is rejected whatever the parameters.
         Certain
         gate- or contract-owned paths on present
         components are also rejected (driver-ownership paths, GPU
@@ -1746,7 +1754,8 @@ components:
                   component is known (a missing type on an unknown component is
                   rejected with 400), and accepts other casings (e.g. `helm`)
                   and normalizes them — but clients should send the canonical
-                  values above.
+                  values above. `POST /v1/bundle` does not build Kustomize
+                  components: it rejects a recipe that carries one with 400.
               version:
                 type: string
                 description: >-
@@ -1765,15 +1774,23 @@ components:
                   rendered chart's `helm.sh/chart` label).
               tag:
                 type: string
-                description: Git tag/ref (Kustomize); only meaningful with a source
+                description: >-
+                  Git tag, branch or commit ID (Kustomize); only meaningful
+                  with a source. It reaches git as written and must be a valid
+                  git ref name: a value that begins with `-` or `+`, contains
+                  whitespace, a control character, `..`, `@{` or any of
+                  `~ ^ : ? * [ \`, or is otherwise not a ref name, is rejected.
               source:
                 type: string
                 description: >-
-                  Chart repository URL (Helm) or OCI/Git source reference
+                  Chart repository URL (Helm) or Git repository URL
                   (Kustomize). For Helm refs, values with surrounding
                   whitespace are rejected with 400 — deployers consume the
-                  field verbatim. (Kustomize sources are not whitespace-
-                  validated today.)
+                  field verbatim. A Kustomize source must be an https, http,
+                  ssh or file URL, `user@host:path`, or `github.com/org/repo`,
+                  naming the repository after the host. One that begins with
+                  `-`, or contains whitespace, a control character, `?`, or
+                  `//` after the scheme, is rejected.
               chart:
                 type: string
                 description: >-
@@ -1790,7 +1807,12 @@ components:
                 additionalProperties: true
               path:
                 type: string
-                description: Path within the source to the kustomization (Kustomize)
+                description: >-
+                  Path within the source to the kustomization (Kustomize): a
+                  path that stays inside the repository and contains no `?`,
+                  and no `_git/` unless the source has one. Without a source,
+                  a local directory, which must exist when the bundle is
+                  built. A control character is rejected in either case.
               manifestFiles:
                 type: array
                 items:

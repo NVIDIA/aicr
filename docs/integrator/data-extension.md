@@ -670,6 +670,11 @@ throughout. So does an SDK `Client` built with `FilesystemSource` or
   [Deprecations](../user/deprecations.md#--data-directories-the-startup-capture-refuses).
   With an inventory, the directory was already captured under these limits,
   and exceeding them fails the command.
+- **Write outputs outside the directory.** The identity covers every file
+  under `--data`, so a recipe, bundle or other output written there changes
+  the identity of the next read. A command that writes one there still does
+  so, and warns. This is deprecated, and v2.0.0 fails the command instead; see
+  [Deprecations](../user/deprecations.md#outputs-written-inside-the---data-directory).
 - **Some catalogs on a case-insensitive filesystem are not captured.** On
   macOS and other case-insensitive filesystems, without an active artifact
   inventory, a `--data --external-only` catalog resolves a file under any

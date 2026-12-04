@@ -157,6 +157,16 @@ field is wired in one place.
 | `/v1/query` | GET, POST | Resolve recipe, hydrate values, return value at `?selector=path` |
 | `/v1/bundle` | POST | Adopt `RecipeResult` body, generate bundle, stream zip |
 
+`/v1/bundle` does not build Kustomize components. Building one clones its git
+source or reads a local directory on the machine that makes the bundle, and the
+`aicrd` image has no `git` and none of the caller's files. The handler rejects a
+recipe that carries one with 400 before `Client.AdoptRecipe`
+(`kustomizeComponentsRejected` in `bundle_handler.go`). It matches a ref by
+`tag` or `path` as well as by `type`, because that is how the deployers classify
+one. It reads the recipe as posted, before the bundler selects components, so
+it also matches a ref that is disabled or that `bundlers` or `set` would leave
+out. `TestBundleHandler_KustomizeComponents` pins it.
+
 Schemas, query parameters, and example payloads live in
 [docs/user/api-reference.md](../user/api-reference.md) and
 [`api/aicr/v1/server.yaml`](https://github.com/NVIDIA/aicr/blob/main/api/aicr/v1/server.yaml).

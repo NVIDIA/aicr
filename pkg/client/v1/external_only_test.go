@@ -392,25 +392,25 @@ func TestClientFailsOnCaptureErrorThatIsNotARefusal(t *testing.T) {
 	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeConflict)
 }
 
-// TestUncapturedCatalogNoticeAnchor keeps the warning's link on its
-// deprecations.md entry when the heading changes.
-func TestUncapturedCatalogNoticeAnchor(t *testing.T) {
+// TestCatalogNoticeAnchors keeps each warning's link on its deprecations.md
+// entry when the heading changes.
+func TestCatalogNoticeAnchors(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "user", "deprecations.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	drop := regexp.MustCompile(`[^a-z0-9 _-]`)
+	slugs := map[string]bool{}
 	for _, line := range strings.Split(string(data), "\n") {
-		heading, ok := strings.CutPrefix(line, "### ")
-		if !ok {
-			continue
-		}
-		slug := strings.ReplaceAll(drop.ReplaceAllString(strings.ToLower(heading), ""), " ", "-")
-		if slug == uncapturedCatalogNotice.Anchor {
-			return
+		if heading, ok := strings.CutPrefix(line, "### "); ok {
+			slugs[strings.ReplaceAll(drop.ReplaceAllString(strings.ToLower(heading), ""), " ", "-")] = true
 		}
 	}
-	t.Errorf("no deprecations.md heading has anchor %q", uncapturedCatalogNotice.Anchor)
+	for _, notice := range []deprecation.Notice{uncapturedCatalogNotice, outputInsideCatalogNotice} {
+		if !slugs[notice.Anchor] {
+			t.Errorf("no deprecations.md heading has anchor %q", notice.Anchor)
+		}
+	}
 }
 
 func bundledCatalogIdentity(t *testing.T, bundleDir string) *recipe.CatalogIdentity {

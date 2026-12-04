@@ -4698,6 +4698,7 @@ my-data/
 2. **Security validations**: Symlinks are rejected, file size is limited (10MB default)
 3. **No path traversal**: Paths containing `..` are rejected
 4. **Read once at startup**: Every command that resolves recipes, except `aicr recipe validate`, reads the directory once when it starts, so later edits are not seen. The capture takes at most 20,000 files and 128 MiB, VCS metadata such as `.git/` included, and only regular files it is permitted to read. Without an artifact inventory, a directory it refuses still loads until v2.0.0, read as files are needed, so later edits can reach the command; its recipes carry no `metadata.catalog`, and the command warns. Without an active artifact inventory, an `--external-only` catalog on a case-insensitive filesystem, such as the macOS default, is also read as files are needed and records no `metadata.catalog`; this case is not deprecated and stays after v2.0.0. See [Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes)
+5. **Outputs go elsewhere**: A file written under the directory joins the catalog and changes the identity recipes record. Writing a command's output there, such as `--output`, still works until v2.0.0 and logs a warning. See [Outputs written inside the `--data` directory](deprecations.md#outputs-written-inside-the---data-directory)
 
 ### Merge Behavior
 

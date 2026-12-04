@@ -26,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"aicr.run/pkg/bundler"
 	"aicr.run/pkg/bundler/attestation"
@@ -226,10 +227,7 @@ func (h *bundleHandler) handleBundles(w http.ResponseWriter, r *http.Request) {
 			})
 		return
 	}
-	// Validate recipe has component references.
-	if len(recipeResult.ComponentRefs) == 0 {
-		WriteError(w, r, http.StatusBadRequest, aicrerrors.ErrCodeInvalidRequest,
-			"Recipe must contain at least one component reference", false, nil)
+	if componentRefsRejected(w, r, &recipeResult) {
 		return
 	}
 
@@ -368,6 +366,49 @@ func (h *bundleHandler) vendorChartsRejected(w http.ResponseWriter, r *http.Requ
 	WriteError(w, r, http.StatusBadRequest, aicrerrors.ErrCodeInvalidRequest,
 		"vendor-charts is not enabled on this server", false, map[string]any{
 			keyParam: "vendor-charts",
+		})
+	return true
+}
+
+// componentRefsRejected fails fast on a recipe whose component refs this
+// endpoint does not bundle: none at all, or a Kustomize component.
+func componentRefsRejected(w http.ResponseWriter, r *http.Request, rec *recipe.RecipeResult) bool {
+	if len(rec.ComponentRefs) == 0 {
+		WriteError(w, r, http.StatusBadRequest, aicrerrors.ErrCodeInvalidRequest,
+			"Recipe must contain at least one component reference", false, nil)
+		return true
+	}
+	return kustomizeComponentsRejected(w, r, rec)
+}
+
+// kustomizeComponentsRejected fails fast on a recipe that carries a Kustomize
+// component. A Kustomize component is built where the bundle is made, from a
+// git clone of its source or from a local directory. Here that is the server:
+// the published image ships no git, and a local path names a directory on the
+// server, where the client's kustomization is not present. The aicr CLI
+// builds these components on the caller's machine instead.
+//
+// A ref is matched by its tag or path as well as by its type, because that is
+// how the deployers classify one. The check reads the recipe as posted, before
+// the bundler selects components, so it also matches a ref that is disabled or
+// that the bundlers and set parameters would leave out.
+func kustomizeComponentsRejected(w http.ResponseWriter, r *http.Request, rec *recipe.RecipeResult) bool {
+	var names []string
+	for i := range rec.ComponentRefs {
+		ref := &rec.ComponentRefs[i]
+		if strings.EqualFold(string(ref.Type), string(recipe.ComponentTypeKustomize)) ||
+			ref.Tag != "" || ref.Path != "" {
+
+			names = append(names, ref.Name)
+		}
+	}
+	if len(names) == 0 {
+		return false
+	}
+	WriteError(w, r, http.StatusBadRequest, aicrerrors.ErrCodeInvalidRequest,
+		"Kustomize components (type Kustomize, or a component that sets tag or path) are not "+
+			"built by the API server; bundle this recipe with the aicr CLI", false, map[string]any{
+			keyComponents: names,
 		})
 	return true
 }

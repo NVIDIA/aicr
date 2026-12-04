@@ -267,6 +267,9 @@ Override snapshot-detected criteria:
 			}
 
 			output := recipeOutputPath(cmd, cfg)
+			if err = checkOutputPaths(client, serializerOutputPath(output)); err != nil {
+				return err
+			}
 			ser, err := serializer.NewFileWriterOrStdoutWithKubeconfig(outFormat, output, kubeconfig)
 			if err != nil {
 				return errors.Wrap(errors.ErrCodeInternal, "failed to create output writer", err)

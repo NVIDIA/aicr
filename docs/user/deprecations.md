@@ -238,6 +238,41 @@ validation, or treat verdict `1` the way the gate already treats a `failed`
 check.
 
 
+### Kustomize target syntax in a component's `path` or `source`
+
+**Surface:** CLI, REST, Go SDK, bundle and artifact schemas ·
+**Deprecated in:** v1.5 · **Removed in:** v1.5 (entry moves to Removed when its tag lands)
+
+A Kustomize component's `source`, `path` and `tag` are joined into one build
+target, `SOURCE//PATH?ref=TAG`. The fields were not checked one by one,
+so three undocumented forms built. Each field is now checked on its own, and
+each form is rejected with `INVALID_REQUEST`:
+
+- **A whole target in `path`, with no `source`**
+  (`path: https://github.com/org/repo//deploy?ref=v1.0.0`). A `path` without a
+  `source` is now read as a local directory only, so this is rejected when the
+  bundle is built, because no such directory exists.
+- **A query after the path** (`path: deploy?ref=v1.0.0`), or a `?` in `source`.
+  Rejected when the recipe is resolved and again when the bundle is built.
+- **A local directory in `source`** (`source: /srv/kustomize`, `path: app`).
+  A `source` is now a git repository URL in a form Kustomize clones. Rejected
+  when the recipe is resolved and again when the bundle is built.
+
+The rules are listed under
+[Kustomize components](../integrator/recipe-development.md#kustomize-components).
+A `tag` is now passed to git exactly as written. A `tag` that was written
+already escaped for the target's query (`release%2F1.4`) was decoded before;
+now it reaches git as written.
+
+The documented form, with the three fields set separately, is unchanged. The
+frozen v1 surface owes notice before a removal; this one ships without a
+window because a field can only be checked once it holds its own part of the
+target and nothing else, and it is recorded here for that reason.
+
+**What to do.** Move the repository URL to `source` and the git ref to `tag`,
+and leave only the directory in `path`. For a local directory, set `path` to
+the whole directory and leave `source` out. Write a `tag` as git names it.
+
 ### `--data` directories the startup capture refuses
 
 **Surface:** CLI, Go SDK ·
@@ -273,6 +308,102 @@ deprecated, so `staticcheck` reports nothing.
 **What to do.** Point `--data` at a directory that holds only the catalog: no
 `.git/`, build output or other files, and every file readable. See
 [Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes).
+
+### Kustomize components on `POST /v1/bundle`
+
+**Surface:** REST ·
+**Deprecated in:** v1.5 · **Removed in:** v1.5 (entry moves to Removed when its tag lands)
+
+`POST /v1/bundle` rejects a recipe that carries a Kustomize component: a
+`componentRef` with `type: Kustomize`, or one that sets `tag` or `path`. The
+response is HTTP 400 (`INVALID_REQUEST`), and `details.components` names the
+components. The check reads the recipe as posted, so it also applies to a
+component that is disabled, or that the `bundlers` or `set` parameters would
+leave out of the bundle.
+
+A Kustomize component is built when the bundle is made, from a git clone of its
+`source` or from a local directory, on the machine that makes the bundle. For
+this endpoint that machine is the server. The published `aicrd` image contains
+no `git`, so a component with a `source` never produced a bundle there: the
+request failed with HTTP 500 partway through the build. A component with only
+a `path` names a directory on the server, where the client's kustomization is
+not present.
+
+The frozen v1 surface owes notice before a removal. This one ships without a
+window because the published image could not build a client's Kustomize
+component over this endpoint, and it is recorded here for that reason. Two
+kinds of request that returned a bundle before now get the 400:
+
+- A recipe whose Kustomize component was disabled (`overrides.enabled: false`),
+  or left out with `bundlers` or `set=<component>:enabled=false`. The bundle
+  was built without that component.
+- A request to a deployment that runs its own server image with `git` added,
+  or that keeps kustomizations on the server's filesystem. Such a deployment
+  could build these components over the API.
+
+**What to do.** Bundle the recipe with `aicr bundle`, which builds Kustomize
+components on the machine that runs it, or remove the Kustomize component from
+the recipe you post. A recipe resolved from the embedded catalog carries no
+Kustomize component and is unaffected.
+
+### Outputs written inside the `--data` directory
+
+**Surface:** CLI, Go SDK ·
+**Deprecated in:** v1.5 · **Removed in:** v2.0.0
+
+A recipe records the catalog it was resolved from (`metadata.catalog`), and
+that record covers every file under the `--data` directory. An output written
+there joins the catalog. The next command then reads a catalog whose identity
+differs from the one the recipe recorded.
+
+These outputs are checked against the `--data` directory:
+
+- `aicr recipe --output`;
+- `aicr bundle --output`, for a bundle directory or an `oci-layout:` path,
+  the `bundle` directory an `oci://` or `oci-layout:` output stages in the
+  working directory, and `--image-refs`;
+- `aicr validate --output`, `--image-refs`, `--evidence-dir` and
+  `--emit-attestation`;
+- `aicr mirror list --output`; and
+- the output path of the Go SDK's `Client.MakeBundle`, `SignCatalog`,
+  `WriteCNCFSubmission`, `CollectCNCFEvidence`, `RenderCNCFEvidence` and
+  `EmitRecipeEvidence` methods.
+
+A path counts as inside when it is the directory or lies below it, under any
+spelling the filesystem treats as the same name. Symbolic links along the path
+are followed, including a link whose target does not exist yet.
+
+For `aicr recipe --output` and `aicr validate --output`, standard output (`-`)
+and a ConfigMap (`cm://`) destination are not paths and are not checked. The
+other flags take a file name as written, so `-` there names a file.
+
+Through v1.x, the output is still written and the command warns, naming the
+path. From v2.0.0 the command fails instead. Go SDK callers see the warning
+through `slog`; no identifier is deprecated, so `staticcheck` reports nothing.
+`Client.CheckOutputPath` runs the same check for an output the caller writes
+itself, and returns an error from v2.0.0.
+
+Two cases are not reported through v1.x:
+
+- **A relative evidence directory starting with `..`, from a working directory
+  entered through a symbolic link.** This applies to `aicr validate
+  --emit-attestation` and the SDK's `RenderCNCFEvidence` and
+  `EmitRecipeEvidence`. The check applies `..` to the working directory's
+  name, while these writers let the filesystem resolve it, so the two can
+  name different directories. Pass an absolute path.
+- **A `--data` directory replaced while a Go SDK `Client` is in use.** The
+  `Client` checks against the directory it opened. If that directory is
+  replaced at the same path, for example when a bundle whose `data/` is the
+  catalog is regenerated, the `Client` does not report writes into the new
+  directory. Build a new `Client` after the directory is replaced. Each CLI
+  invocation opens the catalog at startup. An invocation that already opened
+  the old directory can miss the warning if the directory is replaced during
+  the command.
+
+**What to do.** Write outputs to a path outside the `--data` directory. For
+`aicr bundle` with an `oci://` or `oci-layout:` output, no flag moves the
+staged `bundle` directory, so also run the command from a working directory
+outside the `--data` directory.
 
 ## Removed
 
