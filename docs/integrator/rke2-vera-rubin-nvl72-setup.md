@@ -1,7 +1,7 @@
 # RKE2 Vera Rubin NVL72 Setup
 
-Bare-metal setup guide for the four Preview coordinates AICR publishes on Vera Rubin NVL72
-(Vera Rubin) NVL72 hardware running RKE2:
+Bare-metal setup guide for the four Preview coordinates AICR publishes on
+Vera Rubin NVL72 hardware running RKE2:
 
 - [`rke2/vera-rubin-nvl72-ubuntu/training`](https://validation.aicr.run/#/rke2/vera-rubin-nvl72-ubuntu/training)
 - [`rke2/vera-rubin-nvl72-ubuntu/training-kubeflow`](https://validation.aicr.run/#/rke2/vera-rubin-nvl72-ubuntu/training-kubeflow) — adds Kubeflow Trainer to

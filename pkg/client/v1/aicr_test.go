@@ -3839,3 +3839,83 @@ componentRefs: []
 		t.Error("the rewritten recipe has the same digest as the recorded one; the test cannot tell them apart")
 	}
 }
+
+// A Go caller can decode a recipe an earlier release wrote and adopt it, with
+// an allowlist that still names the earlier accelerator value. The adopted
+// recipe is read like a loaded one, so the allowlist admits it.
+func TestAdoptRecipe_EarlierReleaseRecipeWithEarlierAllowList(t *testing.T) {
+	decoded := &recipe.RecipeResult{
+		Kind:       recipe.RecipeResultKind,
+		APIVersion: "aicr.run/v1",
+		Criteria: &recipe.Criteria{
+			Service:     recipe.CriteriaServiceRKE2,
+			Accelerator: "vr200",
+			OS:          recipe.CriteriaOSUbuntu,
+			Intent:      recipe.CriteriaIntentTraining,
+		},
+	}
+	decoded.Metadata.AppliedOverlays = []string{"base", "vr200-rke2-ubuntu-training"}
+
+	client, err := aicr.NewClient(
+		aicr.WithRecipeSource(aicr.EmbeddedSource()),
+		aicr.WithAllowLists(&aicr.AllowLists{Accelerators: []string{"vr200"}}),
+	)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	adopted, err := client.AdoptRecipe(t.Context(), decoded)
+	if err != nil {
+		t.Fatalf("AdoptRecipe: %v", err)
+	}
+	resolved := adopted.Resolved()
+	if resolved.Criteria.Accelerator != recipe.CriteriaAcceleratorVeraRubinNVL72 {
+		t.Errorf("adopted criteria.accelerator = %q, want %q", resolved.Criteria.Accelerator, recipe.CriteriaAcceleratorVeraRubinNVL72)
+	}
+	if got := resolved.Metadata.AppliedOverlays[1]; got != "vera-rubin-nvl72-rke2-ubuntu-training" {
+		t.Errorf("adopted appliedOverlays[1] = %q, want the current name", got)
+	}
+	if err := aicr.ToInternalAllowLists(&aicr.AllowLists{Accelerators: []string{"vr200"}}).ValidateCriteria(resolved.Criteria); err != nil {
+		t.Errorf("an allowlist naming the earlier value rejects the adopted recipe: %v", err)
+	}
+	if decoded.Criteria.Accelerator != "vr200" {
+		t.Error("AdoptRecipe changed the caller's recipe")
+	}
+}
+
+// BundleComponents hands a caller the values to deploy. For the tuning
+// component they carry the profile name the tuning package publishes, as a
+// bundle does, while the recipe keeps the AICR accelerator value.
+func TestBundleComponents_NodewrightTunedAccelerator(t *testing.T) {
+	client, err := aicr.NewClient(aicr.WithRecipeSource(aicr.EmbeddedSource()))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	result, err := client.ResolveRecipeFromCriteria(t.Context(), &aicr.Criteria{
+		Service: "rke2", Accelerator: "vera-rubin-nvl72", OS: "ubuntu", Intent: "training",
+	})
+	if err != nil {
+		t.Fatalf("ResolveRecipeFromCriteria: %v", err)
+	}
+	components, err := client.BundleComponents(t.Context(), result)
+	if err != nil {
+		t.Fatalf("BundleComponents: %v", err)
+	}
+	found := false
+	for _, component := range components {
+		if component.Component.Name != "nodewright-customizations" {
+			continue
+		}
+		found = true
+		values := string(component.HelmValues)
+		if !strings.Contains(values, "accelerator: vr200") || strings.Contains(values, "vera-rubin-nvl72") {
+			t.Errorf("nodewright-customizations values do not carry the profile name nvidia-tuned publishes:\n%s", values)
+		}
+	}
+	if !found {
+		t.Fatal("the recipe has no nodewright-customizations component; the check above did not run")
+	}
+}

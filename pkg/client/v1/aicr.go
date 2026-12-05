@@ -2297,6 +2297,9 @@ func resolveHelmComponentValues(
 			helmValues[component.name] = component.values
 		}
 	}
+	// The values a caller deploys carry what the tuning package expects,
+	// as the bundle does; the recipe keeps the AICR accelerator value.
+	bundler.ResolveNodewrightTunedAccelerator(helmValues)
 	return helmValues, nil
 }
 
