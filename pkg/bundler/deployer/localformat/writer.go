@@ -633,36 +633,6 @@ func Write(ctx context.Context, opts Options) (WriteResult, error) {
 	return WriteResult{Folders: folders, VendoredCharts: vendorRecords}, nil
 }
 
-// valueSplit carries the results of splitting component values into static
-// (values.yaml) and dynamic (cluster-values.yaml) maps.
-type valueSplit struct {
-	static  map[string]any
-	dynamic map[string]any
-}
-
-// splitDynamicPaths deep-copies values and moves the named dot-paths into a
-// separate dynamic map. Paths not present in values are still added to the
-// dynamic map with an empty-string value so cluster-values.yaml carries the
-// full set of dynamic keys for operators to fill in at install time.
-//
-// Unexported because lifting it into pkg/bundler/deployer would create an
-// import cycle (deployer → component → checksum → deployer); keeping it
-// in this leaf subpackage avoids that.
-func splitDynamicPaths(values map[string]any, dynamicPaths []string) valueSplit {
-	static := component.DeepCopyMap(values)
-	dynamic := make(map[string]any)
-	for _, path := range dynamicPaths {
-		val, found := component.GetValueByPath(static, path)
-		if found {
-			component.RemoveValueByPath(static, path)
-		} else {
-			val = ""
-		}
-		component.SetValueByPath(dynamic, path, val)
-	}
-	return valueSplit{static: static, dynamic: dynamic}
-}
-
 // rejectBundleTimeDynamicPaths fails when a component whose primary folder is
 // a local chart (manifest-only or kustomize) declares dynamic paths. Its
 // templates are rendered when the bundle is built, so a value supplied through
@@ -712,12 +682,11 @@ func classify(c Component, manifests map[string][]byte) FolderKind {
 // If ownDynamic is false, cluster-values.yaml is written empty and values.yaml
 // still omits the dynamic paths.
 func writeValueFiles(folderDir string, c Component, ownDynamic bool) error {
-	split := splitDynamicPaths(c.Values, c.DynamicPaths)
-	if _, _, err := deployer.WriteValuesFile(split.static, folderDir, "values.yaml"); err != nil {
+	static, dynamic, _ := component.SplitDynamicValues(c.Values, c.DynamicPaths)
+	if _, _, err := deployer.WriteValuesFile(static, folderDir, "values.yaml"); err != nil {
 		return errors.Wrap(errors.ErrCodeInternal,
 			fmt.Sprintf("write values.yaml for %s", c.Name), err)
 	}
-	dynamic := split.dynamic
 	if !ownDynamic {
 		dynamic = nil
 	}
