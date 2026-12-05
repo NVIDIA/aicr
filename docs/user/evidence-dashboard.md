@@ -30,19 +30,24 @@ the [AICR TestGrid](./testgrid.md), which adds live workers, an AICR-native
 API, a greenfield UI, and an always-on GKE cluster; that epic is built in
 parallel and is not a replacement or deferral of either surface.
 
-## How to read it — CSP-first navigation
+## How to read it — service-first navigation
 
-The dashboard shares its first four CSP-first addressing levels with the
+The dashboard shares its first four service-first addressing levels with the
 [TestGrid](./testgrid.md); the fifth column is organized per-signer here (see
 [Consensus model](#consensus-model)) rather than per-build:
 
 | Level | Value | Example |
 |-------|-------|---------|
-| **Group** | service (the CSP) | `eks` |
+| **Group** | Kubernetes service or platform | `eks` |
 | **Dashboard** | accelerator + OS | `h100-ubuntu` |
 | **Tab** | intent, optionally with platform | `training-kubeflow` |
 | **Row** | validation `<phase>/<check>` | `conformance/gpu-operator-health` |
 | **Source column** | one signer | one allowlisted party (or a verified-but-unknown reported signer) |
+
+Service labels show the full name first and the unchanged service ID second.
+Custom services and older dashboard data without a display name show the exact
+ID. The selectors, copied CLI/configuration, and bookmarked routes continue to
+use IDs; display names do not change recipe selection or evidence grouping.
 
 The overview defaults to service cards. Switch **Overview layout** to
 **all recipes** to scan every matching recipe in one page-scrolling grid. That
