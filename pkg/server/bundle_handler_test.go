@@ -1447,6 +1447,7 @@ func TestBundleHandler_EarlierTunedOverride(t *testing.T) {
 	}{
 		{"earlier spelling", "/v1/bundle?set=nodewrightcustomizations:accelerator=vr200", true},
 		{"earlier spelling, component name", "/v1/bundle?set=nodewright-customizations:accelerator=vr200", true},
+		{"earlier spelling, another registered alias", "/v1/bundle?set=skyhookcustomizations:accelerator=vr200", true},
 		{"current spelling", "/v1/bundle?set=nodewrightcustomizations:accelerator=vera-rubin-nvl72", false},
 		{"another override of the component", "/v1/bundle?set=nodewrightcustomizations:service=rke2", false},
 		{"the same key on another component", "/v1/bundle?set=gpuoperator:accelerator=vr200", false},

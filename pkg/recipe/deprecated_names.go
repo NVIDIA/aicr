@@ -651,6 +651,27 @@ func CanonicalTunedAccelerator(component string, values map[string]any) {
 	}
 }
 
+// DeprecatedTunedOverride returns the notice owed when value overrides, keyed
+// by component name or override alias as --set and the REST set parameter
+// give them, set the tuning accelerator in its earlier spelling. The aliases
+// come from the component registry bound to provider, so every key the
+// bundler accepts for the component is recognized.
+func DeprecatedTunedOverride(overrides map[string]map[string]string, provider DataProvider) (deprecation.Notice, bool) {
+	keys := []string{nodewrightCustomizationsComponent}
+	if registry, err := GetComponentRegistryFor(provider); err == nil {
+		if component := registry.Get(nodewrightCustomizationsComponent); component != nil {
+			keys = append(keys, component.ValueOverrideKeys...)
+		}
+	}
+	for _, key := range keys {
+		if notice, deprecated := DeprecatedAcceleratorNotice(overrides[key]["accelerator"]); deprecated {
+			notice.Subject = nodewrightCustomizationsComponent + " " + notice.Subject + " in a value override"
+			return notice, true
+		}
+	}
+	return deprecation.Notice{}, false
+}
+
 // benchmarkProfileConstraint is the performance constraint whose value names
 // an "accelerator/service" pair.
 const benchmarkProfileConstraint = "nccl-benchmark-profile"

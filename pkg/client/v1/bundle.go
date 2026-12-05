@@ -27,6 +27,7 @@ import (
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/bundler/result"
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/recipe"
 )
@@ -451,6 +452,22 @@ func (c *Client) adoptRecipe(ctx context.Context, rec *recipe.RecipeResult) (*Re
 // those results directly; AdoptRecipe is for the decode-then-bundle boundary.
 func (c *Client) AdoptRecipe(ctx context.Context, rec *recipe.RecipeResult) (*RecipeResult, error) {
 	return c.adoptRecipe(ctx, rec)
+}
+
+// DeprecatedOverrideNotice returns the deprecation notice owed for value
+// overrides, keyed by component name or override alias as --set and the REST
+// set parameter give them, when one of them uses a deprecated spelling. The
+// bundler still accepts such an override; a caller with a response to
+// annotate, such as the REST handler, uses this to announce it. The aliases
+// are resolved against this Client's recipe source.
+func (c *Client) DeprecatedOverrideNotice(overrides map[string]map[string]string) (deprecation.Notice, bool) {
+	if c == nil {
+		return deprecation.Notice{}, false
+	}
+	c.mu.RLock()
+	dp := c.dp
+	c.mu.RUnlock()
+	return recipe.DeprecatedTunedOverride(overrides, dp)
 }
 
 // MakeBundle generates the full deployer-mode bundle for a previously
