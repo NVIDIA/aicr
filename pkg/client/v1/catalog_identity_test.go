@@ -297,8 +297,17 @@ func TestCatalogIdentityCheckHonorsContext(t *testing.T) {
 			<-provider.started
 			stop()
 		}()
-		_, err := embedded.checkCatalogIdentity(ctx, rec, provider)
-		errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeCanceled)
+		checked := make(chan error, 1)
+		go func() {
+			_, err := embedded.checkCatalogIdentity(ctx, rec, provider)
+			checked <- err
+		}()
+		select {
+		case err := <-checked:
+			errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeCanceled)
+		case <-time.After(10 * time.Second):
+			t.Fatal("the check waited for the provider after its context was canceled")
+		}
 	})
 }
 
