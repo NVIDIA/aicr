@@ -1239,6 +1239,11 @@ func (r *RecipeResult) ValidateProfileLock(
 	if err != nil {
 		return err
 	}
+	// A recipe saved by an earlier release declares the tuning accelerator
+	// in its earlier spelling, and the candidate arrives in the current one.
+	for component, values := range baselineValuesByComponent {
+		canonicalTunedAccelerator(component, values)
+	}
 
 	candidateEnabled := make(map[string]bool, len(candidateRefs))
 	for _, ref := range candidateRefs {

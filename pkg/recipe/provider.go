@@ -442,15 +442,21 @@ func NewLayeredDataProvider(embedded *EmbeddedDataProvider, config LayeredProvid
 	}
 
 	// A renamed manifest can be asked for by either path, and the external
-	// directory can ship it under either. Where it ships exactly one of
-	// the two, a request for the other reads that file, so the external
-	// copy wins over the embedded one whichever spelling is used.
+	// directory can ship it under either. A request for the path it does
+	// not ship reads the one it does, so the external copy wins over the
+	// embedded one whichever spelling is used. Shipping both is refused:
+	// the two paths name one manifest, and which file a recipe got would
+	// depend on the spelling it happened to carry.
 	earlierPaths := make(map[string]string)
 	for earlier, current := range renamedManifests {
 		switch {
-		case externalFiles[earlier] && !externalFiles[current]:
+		case externalFiles[earlier] && externalFiles[current]:
+			return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf(
+				"external data directory ships %s and %s, one manifest under its earlier and its current name; keep one of them",
+				earlier, current))
+		case externalFiles[earlier]:
 			earlierPaths[current] = earlier
-		case externalFiles[current] && !externalFiles[earlier]:
+		case externalFiles[current]:
 			earlierPaths[earlier] = current
 		}
 	}

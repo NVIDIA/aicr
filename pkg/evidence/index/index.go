@@ -104,7 +104,9 @@ func LeafSource(applied []string, entries []CatalogSource) string {
 	if len(applied) == 0 {
 		return ""
 	}
-	leaf := applied[len(applied)-1]
+	// A recipe saved by an earlier release names its leaf the earlier way;
+	// the catalog lists it under its current name.
+	leaf, _ := recipe.CurrentRecipeName(applied[len(applied)-1])
 	for _, entry := range entries {
 		if entry.Name == leaf {
 			return entry.Source

@@ -190,7 +190,11 @@ func checkConditions(recipeResult *recipe.RecipeResult, conditions map[string][]
 		case "service":
 			actualValue = string(recipeResult.Criteria.Service)
 		case "accelerator":
-			actualValue = currentAccelerator(string(recipeResult.Criteria.Accelerator))
+			// A saved recipe can carry the earlier value; it was announced
+			// when the recipe loaded.
+			actual := recipe.Criteria{Accelerator: recipeResult.Criteria.Accelerator}
+			actual.NormalizeDeprecated()
+			actualValue = string(actual.Accelerator)
 		case "os":
 			actualValue = string(recipeResult.Criteria.OS)
 		case "platform":
@@ -4166,10 +4170,9 @@ func CheckNVSentinelPreflightGangSchedulerRequired(ctx context.Context, componen
 			strings.Join(declared, " or ")))}
 }
 
-// currentAccelerator returns the current spelling of an accelerator value. A
-// registry condition written against an earlier release names the accelerator
-// by a deprecated value, and a recipe carries only the current one, so both
-// sides of the comparison go through it.
+// currentAccelerator returns the current spelling of the accelerator value a
+// registry condition names, and warns when the condition was written against
+// an earlier release and names it by a deprecated value.
 func currentAccelerator(value string) string {
 	criteria := recipe.Criteria{Accelerator: recipe.CriteriaAcceleratorType(value)}
 	if notice, deprecated := criteria.NormalizeDeprecated(); deprecated {

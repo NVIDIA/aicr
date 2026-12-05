@@ -116,7 +116,7 @@ evidence_dir_overlay() {
 # were renamed with their accelerator value, and the evidence published before
 # that stays in the directory named for the recipe as it was attested. Both
 # spellings name one overlay; these map between them (and are the identity for
-# every other slug). Mirrors pkg/recipe EarlierRecipeName / CurrentRecipeName.
+# every other slug). Mirrors pkg/recipe CurrentRecipeName.
 earlier_recipe_slug() {
   case "$1" in
     vera-rubin-nvl72|vera-rubin-nvl72-*) printf 'vr200%s\n' "${1#vera-rubin-nvl72}" ;;

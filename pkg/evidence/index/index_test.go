@@ -195,6 +195,12 @@ func TestLeafSource(t *testing.T) {
 	if got := LeafSource(nil, entries); got != "" {
 		t.Fatalf("LeafSource(nil) = %q, want empty", got)
 	}
+	// A recipe saved before the accelerator rename names its leaf the
+	// earlier way; the catalog lists the overlay under its current name.
+	renamed := []CatalogSource{{Name: "vera-rubin-nvl72-rke2-ubuntu-training", Source: recipe.CatalogSourceEmbedded}}
+	if got := LeafSource([]string{"base", "vr200-rke2-ubuntu-training"}, renamed); got != recipe.CatalogSourceEmbedded {
+		t.Fatalf("LeafSource(earlier leaf name) = %q, want the renamed overlay's source", got)
+	}
 }
 
 func TestEmbeddedClassesAreAllowlisted(t *testing.T) {

@@ -676,6 +676,36 @@ func TestExternalManifestWinsUnderEitherSpelling(t *testing.T) {
 	}
 }
 
+// A directory that ships one manifest under both its earlier and its current
+// path is refused: the paths name one manifest, so which file a recipe read
+// would depend on the spelling it carried.
+func TestExternalManifestUnderBothPathsIsRejected(t *testing.T) {
+	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), "")
+	registry, err := embedded.ReadFile(t.Context(), RegistryFileName)
+	if err != nil {
+		t.Fatalf("read embedded registry: %v", err)
+	}
+	const (
+		earlier = "components/sriov-ib-networks/manifests/nvke-vr200.yaml"
+		current = "components/sriov-ib-networks/manifests/nvke-vera-rubin-nvl72.yaml"
+	)
+	_, err = NewLayeredDataProvider(embedded, LayeredProviderConfig{
+		ExternalDir: providertest.WriteDir(t, map[string][]byte{
+			RegistryFileName: registry,
+			earlier:          []byte("# earlier\n"),
+			current:          []byte("# current\n"),
+		}),
+	})
+	if err == nil {
+		t.Fatal("a directory shipping one manifest under both paths was accepted")
+	}
+	for _, want := range []string{earlier, current} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not name %s", err, want)
+		}
+	}
+}
+
 // An overlay written against an earlier release can name the earlier value
 // in a profile declaration's tuning override and in a benchmark profile
 // constraint. Both are rewritten at load, so a fresh recipe carries neither
@@ -859,7 +889,7 @@ func TestTunedAcceleratorAroundTheProfileLock(t *testing.T) {
 	for _, given := range []string{"vr200", " VR200 ", "vera-rubin-nvl72"} {
 		values := map[string]any{"accelerator": given}
 
-		CanonicalTunedAccelerator(nodewrightCustomizationsComponent, values)
+		CanonicalTunedAccelerator(nodewrightCustomizationsComponent, values, nil)
 		if got := values["accelerator"]; got != string(CriteriaAcceleratorVeraRubinNVL72) {
 			t.Errorf("given %q: value compared by the locks = %v, want the current AICR value", given, got)
 		}
@@ -870,12 +900,12 @@ func TestTunedAcceleratorAroundTheProfileLock(t *testing.T) {
 	}
 
 	other := map[string]any{"accelerator": "vr200"}
-	CanonicalTunedAccelerator("gpu-operator", other)
+	CanonicalTunedAccelerator("gpu-operator", other, nil)
 	if other["accelerator"] != "vr200" {
 		t.Errorf("another component's value was rewritten to %v", other["accelerator"])
 	}
 	unrelated := map[string]any{"accelerator": "gb300"}
-	CanonicalTunedAccelerator(nodewrightCustomizationsComponent, unrelated)
+	CanonicalTunedAccelerator(nodewrightCustomizationsComponent, unrelated, nil)
 	if unrelated["accelerator"] != "gb300" {
 		t.Errorf("another accelerator was rewritten to %v", unrelated["accelerator"])
 	}
@@ -1104,5 +1134,141 @@ func TestCurrentManifestPaths(t *testing.T) {
 	}
 	if CurrentManifestPaths(nil) != nil {
 		t.Error("a nil list did not stay nil")
+	}
+}
+
+// Validating one overlay file named for the earlier accelerator value against
+// a captured catalog must not report the file as a duplicate of itself: the
+// capture lists it under its current path. A second file that does declare
+// the same name is still reported.
+func TestValidateStaticOverlayNameEarlierFileInCapturedCatalog(t *testing.T) {
+	const overlay = "kind: RecipeMetadata\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: vr200-site-training\n"
+	header := RecipeMetadataHeader{Kind: RecipeMetadataKind}
+	header.Metadata.Name = "vr200-site-training"
+
+	tests := []struct {
+		name      string
+		onDisk    []string
+		captured  []string
+		wantError bool
+	}{
+		{
+			name:     "only the earlier file",
+			onDisk:   []string{"overlays/vr200-site-training.yaml"},
+			captured: []string{"overlays/vera-rubin-nvl72-site-training.yaml"},
+		},
+		{
+			name:      "both files",
+			onDisk:    []string{"overlays/vr200-site-training.yaml", "overlays/vera-rubin-nvl72-site-training.yaml"},
+			captured:  []string{"overlays/vr200-site-training.yaml", "overlays/vera-rubin-nvl72-site-training.yaml"},
+			wantError: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(dataDir, "overlays"), 0o750); err != nil {
+				t.Fatalf("setup: %v", err)
+			}
+			for _, file := range tt.onDisk {
+				if err := os.WriteFile(filepath.Join(dataDir, file), []byte(overlay), 0o600); err != nil {
+					t.Fatalf("setup: %v", err)
+				}
+			}
+			files := map[string][]byte{}
+			for _, file := range tt.captured {
+				files[file] = []byte(overlay)
+			}
+			input := filepath.Join(dataDir, "overlays", "vr200-site-training.yaml")
+
+			err := validateStaticOverlayName(t.Context(), &ArtifactProvider{files: files}, input, dataDir, header)
+			if (err != nil) != tt.wantError {
+				t.Errorf("validateStaticOverlayName() error = %v, wantError %v", err, tt.wantError)
+			}
+		})
+	}
+}
+
+// A recipe saved by an earlier release, resolved with a site profile that
+// owns the tuning accelerator, declares that value in its earlier spelling.
+// The bundler compares the candidate in the current spelling, and the lock
+// must still see the two as the value the profile set.
+func TestProfileLockAcceptsEarlierTunedAccelerator(t *testing.T) {
+	ctx := t.Context()
+	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), "")
+	registry, err := embedded.ReadFile(ctx, RegistryFileName)
+	if err != nil {
+		t.Fatalf("read embedded registry: %v", err)
+	}
+	const leafPath = overlaysDir + "vera-rubin-nvl72-rke2-ubuntu-training.yaml"
+	leaf, err := embedded.ReadFile(ctx, leafPath)
+	if err != nil {
+		t.Fatalf("read embedded leaf: %v", err)
+	}
+	const profile = `  profile:
+    name: tuningAccel
+    description: Site tuning accelerator.
+    default: site
+    values:
+      site:
+        componentRefs:
+          - name: nodewright-customizations
+            overrides:
+              accelerator: vera-rubin-nvl72
+
+  componentRefs:
+`
+	profiled := strings.Replace(string(leaf), "        accelerator: vera-rubin-nvl72\n", "", 1)
+	profiled = strings.Replace(profiled, "  componentRefs:\n", profile, 1)
+	profiled = strings.Replace(profiled, "apiVersion: aicr.run/v1beta1\n", "apiVersion: aicr.run/v1beta2\n", 1)
+	if !strings.Contains(profiled, "name: tuningAccel") || profiled == string(leaf) {
+		t.Fatal("could not build the profiled overlay from the embedded leaf")
+	}
+	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+		ExternalDir: providertest.WriteDir(t, map[string][]byte{
+			RegistryFileName: registry,
+			leafPath:         []byte(profiled),
+		}),
+	})
+	if err != nil {
+		t.Fatalf("NewLayeredDataProvider: %v", err)
+	}
+	result, err := NewBuilder(WithDataProvider(provider)).BuildFromCriteriaWithProfile(ctx, &Criteria{
+		Service:     CriteriaServiceRKE2,
+		Accelerator: CriteriaAcceleratorVeraRubinNVL72,
+		OS:          CriteriaOSUbuntu,
+		Intent:      CriteriaIntentTraining,
+	}, "")
+	if err != nil {
+		t.Fatalf("BuildFromCriteriaWithProfile: %v", err)
+	}
+	if !slices.Contains(result.EffectiveLockSet()[nodewrightCustomizationsComponent], "accelerator") {
+		t.Fatalf("the profile does not own the tuning accelerator: %v", result.EffectiveLockSet())
+	}
+
+	// The recipe as an earlier release wrote it.
+	ref := result.GetComponentRef(nodewrightCustomizationsComponent)
+	if ref == nil || ref.Overrides["accelerator"] != string(CriteriaAcceleratorVeraRubinNVL72) {
+		t.Fatalf("the resolved recipe does not carry the profile's accelerator: %+v", ref)
+	}
+	ref.Overrides["accelerator"] = earlierAccelerator
+
+	candidate := func(accelerator string) map[string]map[string]any {
+		values := make(map[string]map[string]any)
+		for component := range result.EffectiveLockSet() {
+			hydrated, hErr := result.GetValuesForComponentWithContext(ctx, component)
+			if hErr != nil {
+				t.Fatalf("hydrate %s: %v", component, hErr)
+			}
+			values[component] = hydrated
+		}
+		values[nodewrightCustomizationsComponent]["accelerator"] = accelerator
+		return values
+	}
+	if err := result.ValidateProfileLock(ctx, result.ComponentRefs, candidate(string(CriteriaAcceleratorVeraRubinNVL72)), nil); err != nil {
+		t.Errorf("the lock rejected the saved recipe's own accelerator: %v", err)
+	}
+	if err := result.ValidateProfileLock(ctx, result.ComponentRefs, candidate("gb300"), nil); err == nil {
+		t.Error("the lock accepted a different accelerator")
 	}
 }

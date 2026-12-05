@@ -3851,6 +3851,55 @@ componentRefs: []
 	}
 }
 
+// A saved recipe whose tuning component omits its type and pads the earlier
+// accelerator value keeps the digest the release before the rename computed
+// for the same bytes. Loading fills in the type, so the value is pinned
+// rather than derived from the file.
+func TestRecipeDigest_EarlierReleaseFileWithComponent(t *testing.T) {
+	const saved = `kind: RecipeResult
+apiVersion: aicr.run/v1
+metadata:
+  version: test
+  appliedOverlays:
+    - base
+    - vr200-rke2-ubuntu-training
+criteria:
+  service: rke2
+  accelerator: vr200
+  os: ubuntu
+  intent: training
+componentRefs:
+  - name: nodewright-customizations
+    namespace: nodewright
+    manifestFiles:
+      - components/nodewright-customizations/manifests/tuning-rke2.yaml
+    overrides:
+      accelerator: " VR200 "
+      intent: multiNodeTraining
+      service: rke2
+`
+	// `aicr evidence digest` on this file, built from the commit before the rename.
+	const want = "448016ddd82f5cfa89f20ead2ce730593740292df3a46c777c5727dd09ce65f2"
+
+	recipePath := filepath.Join(t.TempDir(), "recipe.yaml")
+	if err := os.WriteFile(recipePath, []byte(saved), 0o600); err != nil {
+		t.Fatalf("setup: write recipe: %v", err)
+	}
+	client, err := aicr.NewClient(aicr.WithRecipeSource(aicr.EmbeddedSource()))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	digest, err := client.RecipeDigest(t.Context(), aicr.RecipeDigestOptions{Path: recipePath})
+	if err != nil {
+		t.Fatalf("RecipeDigest: %v", err)
+	}
+	if digest != want {
+		t.Errorf("RecipeDigest = %s, want %s", digest, want)
+	}
+}
+
 // A Go caller can decode a recipe an earlier release wrote and adopt it, with
 // an allowlist that still names the earlier accelerator value. The adopted
 // recipe stays as the caller wrote it, and the allowlist admits it because

@@ -350,21 +350,43 @@ func ResolveTunedAccelerator(component string, values map[string]any) {
 // tuning accelerator given in the earlier spelling to the current AICR value.
 // A value override such as --set can still carry the earlier spelling, and
 // the profile locks compare against what the recipe and its profile declare,
-// which is the current value. ResolveTunedAccelerator then turns the value
-// into the one that is deployed.
-func CanonicalTunedAccelerator(component string, values map[string]any) {
-	if component != nodewrightCustomizationsComponent {
+// which ValidateProfileLock reads in the current spelling too.
+// ResolveTunedAccelerator then turns the value into the one that is deployed.
+//
+// declared is the recipe's own reference to the component. It warns unless
+// declared holds the earlier spelling itself: a saved recipe is announced
+// when it loads, and the value then did not come from an override.
+func CanonicalTunedAccelerator(component string, values map[string]any, declared *ComponentRef) {
+	notice, rewritten := canonicalTunedAccelerator(component, values)
+	if !rewritten {
 		return
+	}
+	if declared != nil {
+		if own, ok := declared.Overrides["accelerator"].(string); ok {
+			if _, earlier := DeprecatedAcceleratorNotice(own); earlier {
+				return
+			}
+		}
+	}
+	notice.Subject = nodewrightCustomizationsComponent + " " + notice.Subject
+	deprecation.Warn(notice)
+}
+
+// canonicalTunedAccelerator is CanonicalTunedAccelerator without the warning.
+// It returns the notice for the spelling it replaced.
+func canonicalTunedAccelerator(component string, values map[string]any) (deprecation.Notice, bool) {
+	if component != nodewrightCustomizationsComponent {
+		return deprecation.Notice{}, false
 	}
 	accelerator, ok := values["accelerator"].(string)
 	if !ok {
-		return
+		return deprecation.Notice{}, false
 	}
-	if notice, deprecated := DeprecatedAcceleratorNotice(accelerator); deprecated {
+	notice, deprecated := DeprecatedAcceleratorNotice(accelerator)
+	if deprecated {
 		values["accelerator"] = string(CriteriaAcceleratorVeraRubinNVL72)
-		notice.Subject = nodewrightCustomizationsComponent + " " + notice.Subject
-		deprecation.Warn(notice)
 	}
+	return notice, deprecated
 }
 
 // DeprecatedTunedOverride returns the notice owed when value overrides, keyed
