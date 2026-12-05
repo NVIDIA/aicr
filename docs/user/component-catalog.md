@@ -272,11 +272,34 @@ and `gdrcopy` trees are projected into the CR so enabling CR ownership does not
 silently drop those driver sidecars. Their image identities are not pinned in
 the shared GPU Operator values; an overlay adopting this mixin must supply each
 complete tree it uses (`enabled`, `repository`, `image`, `version`,
-`imagePullPolicy`, `imagePullSecrets`, `env`, and `args`). The resource is the
-cluster-wide default, so it intentionally omits `nodeSelector`: the upstream
-CRD forbids a default `NVIDIADriver` from selecting nodes. Deployments that need
-pool-specific driver resources must attach separate non-default manifests
-instead of this mixin.
+`imagePullPolicy`, `imagePullSecrets`, `env`, and `args`). Without pool
+inputs, the resource remains the cluster-wide default and omits
+`nodeSelector`: the upstream CRD forbids a default `NVIDIADriver` from
+selecting nodes. To render a pool-specific resource, set both
+`nvidiaDriver.name` and `nvidiaDriver.nodeSelector` in the consuming overlay.
+The name must be a DNS label of at most 63 characters other than `default`;
+the selector must be a nonempty map of Kubernetes Node labels. For example:
+
+```yaml
+nvidiaDriver:
+  name: h100-serving
+  nodeSelector:
+    example.com/gpu-pool: h100-serving
+```
+
+These fields supplement the complete driver values described above. The
+result has `spec.default: false` and selects only matching Nodes. Missing names
+or selectors fail rendering rather than falling back to a global policy.
+Kubernetes still validates label syntax. This renders one driver resource per
+resolved recipe; it does not compose multiple recipes or install a second GPU
+Operator. A caller assembling several policies must use unique names and
+disjoint selectors and reconcile shared component settings. Automatic AICR
+operator management of multiple pools remains separate work.
+
+Switching between the default and a scoped policy, or renaming a policy,
+replaces the Kubernetes resource identity. This renderer does not coordinate
+the handoff, cleanup or rollback. The deployer must manage superseded policies
+and verify driver coverage during the transition.
 
 The following replacement for the stock H100/EKS/Ubuntu training leaf is a
 complete example. Put it at

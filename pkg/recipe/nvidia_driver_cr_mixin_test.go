@@ -16,6 +16,7 @@ package recipe
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,6 +27,7 @@ import (
 	"aicr.run/pkg/helm/helmtest"
 	"aicr.run/pkg/manifest"
 	"gopkg.in/yaml.v3"
+	sigsyaml "sigs.k8s.io/yaml"
 )
 
 const (
@@ -254,41 +256,55 @@ func TestNVIDIADriverCRManifestHelmRenderWithoutDaemonsets(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read manifest: %v", err)
 	}
-	valuesBody, err := yaml.Marshal(map[string]any{
-		"gpu-operator": nvidiaDriverCRValues(),
-	})
-	if err != nil {
-		t.Fatalf("marshal values: %v", err)
-	}
+	for _, tc := range []struct {
+		name   string
+		scoped bool
+	}{{"legacy", false}, {"pool-specific", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			values := nvidiaDriverCRValues()
+			if tc.scoped {
+				policy := values["nvidiaDriver"].(map[string]any)
+				policy["name"] = "h100-a"
+				policy["nodeSelector"] = map[string]any{"example.com/pool": "a"}
+			}
+			valuesBody, err := yaml.Marshal(map[string]any{"gpu-operator": values})
+			if err != nil {
+				t.Fatalf("marshal values: %v", err)
+			}
 
-	chartDir := t.TempDir()
-	files := map[string][]byte{
-		"Chart.yaml":  []byte("apiVersion: v2\nname: nvidia-driver-test\nversion: 0.1.0\n"),
-		"values.yaml": valuesBody,
-		filepath.Join("templates", "nvidia-driver.yaml"): body,
-	}
-	for name, content := range files {
-		path := filepath.Join(chartDir, name)
-		if mkdirErr := os.MkdirAll(filepath.Dir(path), 0o755); mkdirErr != nil {
-			t.Fatalf("create chart directory for %s: %v", name, mkdirErr)
-		}
-		if writeErr := os.WriteFile(path, content, 0o600); writeErr != nil {
-			t.Fatalf("write chart file %s: %v", name, writeErr)
-		}
-	}
+			chartDir := t.TempDir()
+			files := map[string][]byte{
+				"Chart.yaml":  []byte("apiVersion: v2\nname: nvidia-driver-test\nversion: 0.1.0\n"),
+				"values.yaml": valuesBody,
+				filepath.Join("templates", "nvidia-driver.yaml"): body,
+			}
+			for name, content := range files {
+				path := filepath.Join(chartDir, name)
+				if mkdirErr := os.MkdirAll(filepath.Dir(path), 0o755); mkdirErr != nil {
+					t.Fatalf("create chart directory for %s: %v", name, mkdirErr)
+				}
+				if writeErr := os.WriteFile(path, content, 0o600); writeErr != nil {
+					t.Fatalf("write chart file %s: %v", name, writeErr)
+				}
+			}
 
-	cmdCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(cmdCtx, "helm", "template", "test-release", chartDir, "--namespace", "gpu-operator") //nolint:gosec // controlled test arguments
-	rendered, err := cmd.CombinedOutput()
-	if cmdCtx.Err() != nil {
-		t.Fatalf("helm template timed out: %v", cmdCtx.Err())
-	}
-	if err != nil {
-		t.Fatalf("helm template with daemonsets omitted failed: %v\noutput:\n%s", err, rendered)
-	}
-	if !strings.Contains(string(rendered), "kind: NVIDIADriver") {
-		t.Fatalf("helm template did not render NVIDIADriver:\n%s", rendered)
+			cmdCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(cmdCtx, "helm", "template", "test-release", chartDir, "--namespace", "gpu-operator") //nolint:gosec // controlled test arguments
+			rendered, err := cmd.CombinedOutput()
+			if cmdCtx.Err() != nil {
+				t.Fatalf("helm template timed out: %v", cmdCtx.Err())
+			}
+			if err != nil {
+				t.Fatalf("helm template with daemonsets omitted failed: %v\noutput:\n%s", err, rendered)
+			}
+			if !strings.Contains(string(rendered), "kind: NVIDIADriver") {
+				t.Fatalf("helm template did not render NVIDIADriver:\n%s", rendered)
+			}
+			if tc.scoped && (!strings.Contains(string(rendered), `name: "h100-a"`) || !strings.Contains(string(rendered), "default: false") || !strings.Contains(string(rendered), "example.com/pool: a")) {
+				t.Fatalf("Helm lost pool selection: %s", rendered)
+			}
+		})
 	}
 }
 
@@ -366,5 +382,117 @@ func nvidiaDriverCRValues() map[string]any {
 			"env":              []any{},
 			"args":             []any{},
 		},
+	}
+}
+
+// A pool policy must never fall back to an unscoped cluster-wide default.
+func TestNVIDIADriverCRPoolSelection(t *testing.T) {
+	ctx, store := objectMonitorStore(t)
+	body, err := store.provider.ReadFile(ctx, nvidiaDriverCRManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name       string
+		policyName any
+		selector   any
+		version    string
+		wantError  bool
+	}{
+		{name: "legacy", version: "580.173.02"},
+		{name: "numeric name", policyName: "123", selector: map[string]any{"example.com/pool": "a"}, version: "580.173.02"},
+		{name: "boolean name", policyName: "true", selector: map[string]any{"example.com/pool": "a"}, version: "580.173.02"},
+		{name: "YAML 1.1 boolean name", policyName: "on", selector: map[string]any{"example.com/pool": "a"}, version: "580.173.02"},
+		{name: "null-like name", policyName: "null", selector: map[string]any{"example.com/pool": "a"}, version: "580.173.02"},
+		{name: "pool a", policyName: "h100-a", selector: map[string]any{"example.com/pool": "a"}, version: "580.173.02"},
+		{name: "pool b", policyName: "h100-b", selector: map[string]any{"example.com/pool": "b"}, version: "595.91.07"},
+		{name: "selector without name", selector: map[string]any{"example.com/pool": "a"}, wantError: true},
+		{name: "name without selector", policyName: "pool-a", wantError: true},
+		{name: "empty selector", policyName: "pool-a", selector: map[string]any{}, wantError: true},
+		{name: "string selector", policyName: "pool-a", selector: "example.com/pool=a", wantError: true},
+		{name: "reserved name", policyName: "default", selector: map[string]any{"example.com/pool": "a"}, wantError: true},
+		{name: "invalid name", policyName: "Pool A", selector: map[string]any{"example.com/pool": "a"}, wantError: true},
+		{name: "long name", policyName: strings.Repeat("a", 64), selector: map[string]any{"example.com/pool": "a"}, wantError: true},
+		{name: "non-string name", policyName: 42, selector: map[string]any{"example.com/pool": "a"}, wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			values := nvidiaDriverCRValues()
+			driver := values["nvidiaDriver"].(map[string]any)
+			if tc.policyName != nil {
+				driver["name"] = tc.policyName
+			}
+			if tc.selector != nil {
+				driver["nodeSelector"] = tc.selector
+			}
+			if tc.version != "" {
+				driver["version"] = tc.version
+			}
+			rendered, renderErr := manifest.Render(body, manifest.RenderInput{ComponentName: "gpu-operator", Values: values})
+			if tc.wantError {
+				if renderErr == nil {
+					t.Fatalf("unsafe pool policy rendered successfully: %s", rendered)
+				}
+				return
+			}
+			if renderErr != nil {
+				t.Fatal(renderErr)
+			}
+			// A typed YAML string field can coerce scalars; check the wire type
+			// after Kubernetes' YAML-to-JSON conversion instead.
+			wireJSON, err := sigsyaml.YAMLToJSON(rendered)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var wire struct {
+				Metadata struct {
+					Name any `json:"name"`
+				} `json:"metadata"`
+			}
+			if err := json.Unmarshal(wireJSON, &wire); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := wire.Metadata.Name.(string); !ok {
+				t.Fatalf("metadata.name has wire type %T, want string", wire.Metadata.Name)
+			}
+			var resource struct {
+				Metadata struct {
+					Name string `yaml:"name"`
+				} `yaml:"metadata"`
+				Spec struct {
+					Default       bool              `yaml:"default"`
+					NodeSelector  map[string]string `yaml:"nodeSelector"`
+					Version       string            `yaml:"version"`
+					Manager       map[string]any    `yaml:"manager"`
+					UpgradePolicy map[string]any    `yaml:"upgradePolicy"`
+				} `yaml:"spec"`
+			}
+			if err := yaml.Unmarshal(rendered, &resource); err != nil {
+				t.Fatal(err)
+			}
+			if resource.Spec.Version != tc.version {
+				t.Fatalf("version = %q, want %q", resource.Spec.Version, tc.version)
+			}
+			if len(resource.Spec.Manager) == 0 || len(resource.Spec.UpgradePolicy) == 0 {
+				t.Fatal("lost manager or upgrade policy")
+			}
+			if tc.policyName == nil {
+				if resource.Metadata.Name != "default" || !resource.Spec.Default || len(resource.Spec.NodeSelector) != 0 {
+					t.Fatalf("legacy default changed: %+v", resource)
+				}
+			} else {
+				if resource.Metadata.Name != tc.policyName || resource.Spec.Default {
+					t.Fatalf("pool identity/default changed: %+v", resource)
+				}
+				selector := tc.selector.(map[string]any)
+				if len(resource.Spec.NodeSelector) != len(selector) {
+					t.Fatalf("selector = %v, want %v", resource.Spec.NodeSelector, selector)
+				}
+				for key, value := range selector {
+					if resource.Spec.NodeSelector[key] != value {
+						t.Fatalf("selector = %v, want %v", resource.Spec.NodeSelector, selector)
+					}
+				}
+			}
+		})
 	}
 }
