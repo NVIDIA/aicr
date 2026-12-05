@@ -1896,7 +1896,9 @@ func facadeResultFromInternal(r *recipe.RecipeResult, name string) *RecipeResult
 //     aicr release. It loads, with an info log. This stays so after v2.0.0.
 //   - Any other difference: through v1.x the recipe loads with a warning and
 //     a deprecation notice, and RecipeResult.CatalogNotice reports it. From
-//     v2.0.0 LoadRecipe returns ErrCodeInvalidRequest.
+//     v2.0.0 LoadRecipe returns ErrCodeInvalidRequest. A recipe resolved
+//     with an artifact inventory is rejected first, as before, when its
+//     recorded inputs differ from the Client's.
 //   - No record: the recipe loads, and the Client warns once that it
 //     cannot be compared.
 //
