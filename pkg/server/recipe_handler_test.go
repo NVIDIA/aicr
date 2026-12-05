@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	aicr "aicr.run/pkg/client/v1"
+	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/recipe"
 )
 
@@ -509,4 +510,88 @@ func TestHandleRecipes_GKETCPXOInterfaces(t *testing.T) {
 			t.Fatal("status = 200 with a one-entry mapping, want 400")
 		}
 	})
+}
+
+// A request naming the earlier Vera Rubin accelerator value still resolves,
+// answers with the current value, and carries the deprecation link. A request
+// naming the current value carries no such link.
+func TestHandleRecipes_EarlierAcceleratorValue(t *testing.T) {
+	h := newTestHandler(t, nil)
+
+	const earlier = "vr200"
+	wantLink := "<" + deprecation.DocsURL + "#earlier-vera-rubin-accelerator-value>; rel=\"deprecation\""
+
+	tests := []struct {
+		name        string
+		method      string
+		target      string
+		body        string
+		contentType string
+		wantLink    bool
+	}{
+		{
+			name:     "GET accelerator",
+			method:   http.MethodGet,
+			target:   "/v1/recipe?service=rke2&os=ubuntu&intent=training&accelerator=" + earlier,
+			wantLink: true,
+		},
+		{
+			name:     "GET gpu alias",
+			method:   http.MethodGet,
+			target:   "/v1/recipe?service=rke2&os=ubuntu&intent=training&gpu=" + earlier,
+			wantLink: true,
+		},
+		{
+			name:        "POST criteria envelope",
+			method:      http.MethodPost,
+			target:      "/v1/recipe",
+			body:        `{"criteria":{"service":"rke2","os":"ubuntu","intent":"training","accelerator":"` + earlier + `"}}`,
+			contentType: "application/json",
+			wantLink:    true,
+		},
+		{
+			name:   "GET current value",
+			method: http.MethodGet,
+			target: "/v1/recipe?service=rke2&os=ubuntu&intent=training&accelerator=vera-rubin-nvl72",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var req *http.Request
+			if tt.body != "" {
+				req = httptest.NewRequest(tt.method, tt.target, strings.NewReader(tt.body))
+				req.Header.Set("Content-Type", tt.contentType)
+			} else {
+				req = httptest.NewRequest(tt.method, tt.target, nil)
+			}
+			w := httptest.NewRecorder()
+
+			h.HandleRecipes(w, req)
+
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d; body: %s", w.Code, http.StatusOK, w.Body.String())
+			}
+			link := w.Header().Get("Link")
+			if tt.wantLink && link != wantLink {
+				t.Errorf("Link = %q, want %q", link, wantLink)
+			}
+			if !tt.wantLink && link != "" {
+				t.Errorf("Link = %q, want none for the current value", link)
+			}
+
+			var got recipe.RecipeResult
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+				t.Fatalf("failed to decode recipe result: %v", err)
+			}
+			if got.Criteria == nil || got.Criteria.Accelerator != recipe.CriteriaAcceleratorVeraRubinNVL72 {
+				t.Errorf("criteria = %+v, want accelerator %q", got.Criteria, recipe.CriteriaAcceleratorVeraRubinNVL72)
+			}
+			for _, name := range got.Metadata.AppliedOverlays {
+				if strings.HasPrefix(name, earlier) {
+					t.Errorf("response names overlay %q by the earlier spelling", name)
+				}
+			}
+		})
+	}
 }

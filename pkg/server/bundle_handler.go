@@ -227,6 +227,7 @@ func (h *bundleHandler) handleBundles(w http.ResponseWriter, r *http.Request) {
 			})
 		return
 	}
+	normalizeDeprecatedRecipeCriteria(w, &recipeResult)
 	if componentRefsRejected(w, r, &recipeResult) {
 		return
 	}
@@ -341,6 +342,15 @@ func (h *bundleHandler) handleBundles(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.writeZipResponse(ctx, w, r, outputDir, output)
+}
+
+// normalizeDeprecatedRecipeCriteria bundles a recipe written by an earlier
+// release under the current criteria values and attaches the deprecation
+// response headers for any value it rewrote.
+func normalizeDeprecatedRecipeCriteria(w http.ResponseWriter, result *recipe.RecipeResult) {
+	if notice, deprecated := result.Criteria.NormalizeDeprecated(); deprecated {
+		deprecation.SetHTTPHeaders(w.Header(), notice)
+	}
 }
 
 // markLegacyDeployerOverrides attaches the deprecation response headers when

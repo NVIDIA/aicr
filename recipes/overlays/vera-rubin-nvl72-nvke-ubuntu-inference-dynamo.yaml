@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# vr200-nvke-ubuntu-inference plus the Dynamo serving platform. The base leaf
+# vera-rubin-nvl72-nvke-ubuntu-inference plus the Dynamo serving platform. The base leaf
 # declares the Gateway API surface and nothing that serves a model; this is the
 # leaf that serves one, and the leaf that declares robust-controller.
 #
@@ -20,9 +20,9 @@
 # subject from the recipe -- kubeflow-trainer, else dynamo-platform, else skip.
 # The plain inference leaf declares no AI operator, so the check is never
 # scheduled and the requirement renders as "not tested". Follows
-# vr200-rke2-ubuntu-inference-dynamo and gb300-eks-ubuntu-inference-dynamo.
+# vera-rubin-nvl72-rke2-ubuntu-inference-dynamo and gb300-eks-ubuntu-inference-dynamo.
 #
-# WHAT IT ESTABLISHES, measured 2026-11-07 on a VR200 NVKE tenant cluster
+# WHAT IT ESTABLISHES, measured 2026-11-07 on a Vera Rubin NVL72 NVKE tenant cluster
 # deployed from this leaf's own bundle: robust_controller is Implemented, from
 # the Dynamo path, with no documented entry needed. The check logs
 # "validating Dynamo operator (dynamo-platform in recipe)" and establishes the
@@ -35,26 +35,26 @@
 #
 # NO performance block. The gb300-eks and gb200 Dynamo leaves gate
 # inference-perf on measured throughput and TTFT floors; nothing has been
-# measured on VR200 under Dynamo, and vr200-rke2-ubuntu-inference-dynamo
+# measured on Vera Rubin NVL72 under Dynamo, and vera-rubin-nvl72-rke2-ubuntu-inference-dynamo
 # carries none either. A floor copied from another accelerator would be a
 # claim about hardware this leaf has never run on.
 kind: RecipeMetadata
 apiVersion: aicr.run/v1beta1
 metadata:
-  name: vr200-nvke-ubuntu-inference-dynamo
+  name: vera-rubin-nvl72-nvke-ubuntu-inference-dynamo
 
 spec:
-  base: vr200-nvke-ubuntu-inference
+  base: vera-rubin-nvl72-nvke-ubuntu-inference
 
   criteria:
     service: nvke
-    accelerator: vr200
+    accelerator: vera-rubin-nvl72
     os: ubuntu
     intent: inference
     platform: dynamo
 
   # Restated from the base: snapshot resolution checks a leaf's own
-  # constraints. The kernel floor is load-bearing on VR200 -- the generic
+  # constraints. The kernel floor is load-bearing on Vera Rubin NVL72 -- the generic
   # nvidia-64k kernel brings no GPU up at all.
   constraints:
     - name: K8s.server.version

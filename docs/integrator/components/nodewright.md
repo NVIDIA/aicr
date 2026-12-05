@@ -81,31 +81,31 @@ The table below is generated from the recipes by `make tuning-docs` — **do not
 
 {/* BEGIN AICR-TUNING */}
 
-| Service | Accelerator  | Profile | Setup               | Tuning                  |
-|---------|--------------|---------|---------------------|-------------------------|
-| aks     | *            | -       | nvidia-setup 0.10.0 | -                       |
-| aks     | a100         | h100    | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
-| aks     | h100         | -       | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
-| bcm     | *            | h100    | nvidia-setup 0.3.0  | -                       |
-| bcm     | h100         | -       | nvidia-setup 0.3.0  | -                       |
-| eks     | a100         | h100    | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
-| eks     | gb200        | -       | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
-| eks     | gb300        | -       | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
-| eks     | h100         | -       | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
-| eks     | h200         | h100    | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
-| eks     | rtx-pro-6000 | generic | -                   | nvidia-tuned 0.11.0     |
-| generic | gb300        | -       | -                   | nvidia-tuned 0.11.0     |
-| gke     | a100         | h100    | -                   | nvidia-tuning-gke 0.1.2 |
-| gke     | b200         | -       | -                   | nvidia-tuning-gke 0.1.2 |
-| gke     | gb200        | -       | -                   | nvidia-tuning-gke 0.1.2 |
-| gke     | gb300        | gb200   | -                   | nvidia-tuning-gke 0.1.2 |
-| gke     | h100         | -       | -                   | nvidia-tuning-gke 0.1.2 |
-| oke     | a100         | -       | nvidia-setup 0.10.0 | -                       |
-| oke     | gb200        | -       | nvidia-setup 0.10.0 | -                       |
-| oke     | gb300        | -       | -                   | nvidia-tuned 0.11.2     |
-| oke     | l40s         | -       | nvidia-setup 0.10.0 | -                       |
-| rke2    | *            | generic | -                   | nvidia-tuned 0.11.0     |
-| rke2    | vr200        | -       | -                   | nvidia-tuned 0.11.0     |
+| Service | Accelerator      | Profile | Setup               | Tuning                  |
+|---------|------------------|---------|---------------------|-------------------------|
+| aks     | *                | -       | nvidia-setup 0.10.0 | -                       |
+| aks     | a100             | h100    | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
+| aks     | h100             | -       | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
+| bcm     | *                | h100    | nvidia-setup 0.3.0  | -                       |
+| bcm     | h100             | -       | nvidia-setup 0.3.0  | -                       |
+| eks     | a100             | h100    | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
+| eks     | gb200            | -       | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
+| eks     | gb300            | -       | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
+| eks     | h100             | -       | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
+| eks     | h200             | h100    | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
+| eks     | rtx-pro-6000     | generic | -                   | nvidia-tuned 0.11.0     |
+| generic | gb300            | -       | -                   | nvidia-tuned 0.11.0     |
+| gke     | a100             | h100    | -                   | nvidia-tuning-gke 0.1.2 |
+| gke     | b200             | -       | -                   | nvidia-tuning-gke 0.1.2 |
+| gke     | gb200            | -       | -                   | nvidia-tuning-gke 0.1.2 |
+| gke     | gb300            | gb200   | -                   | nvidia-tuning-gke 0.1.2 |
+| gke     | h100             | -       | -                   | nvidia-tuning-gke 0.1.2 |
+| oke     | a100             | -       | nvidia-setup 0.10.0 | -                       |
+| oke     | gb200            | -       | nvidia-setup 0.10.0 | -                       |
+| oke     | gb300            | -       | -                   | nvidia-tuned 0.11.2     |
+| oke     | l40s             | -       | nvidia-setup 0.10.0 | -                       |
+| rke2    | *                | generic | -                   | nvidia-tuned 0.11.0     |
+| rke2    | vera-rubin-nvl72 | vr200   | -                   | nvidia-tuned 0.11.0     |
 
 {/* END AICR-TUNING */}
 
@@ -139,12 +139,12 @@ so default renderings are unchanged elsewhere.
 `tuning-rke2.yaml` also carries an optional `rdma-netns-exclusive` package,
 gated by `rdmaNetnsExclusive` (default `false`; only an explicit `true`
 enables). It persists the host RDMA exclusive network-namespace mode
-(`ib_core netns_mode=0`) that `dranet` relies on, and the VR200 RKE2 recipes
+(`ib_core netns_mode=0`) that `dranet` relies on, and the Vera Rubin NVL72 RKE2 recipes
 enable it. It lives in the tuning CR rather than its own CR so that one
 `interruptionBudget` bounds every reboot, and nodewright coalesces the two
 packages' reboots into one per node
 ([#2572](https://github.com/NVIDIA/aicr/issues/2572)). The two gates are
-independent: `tuningEnabled=false` on a VR200 recipe drops `nvidia-tuned` but
+independent: `tuningEnabled=false` on a Vera Rubin NVL72 recipe drops `nvidia-tuned` but
 keeps the CR with the RDMA package, and the CR is suppressed only when both
 packages are off. `--set nodewrightcustomizations:rdmaNetnsExclusive=false`
 drops the RDMA package from the CR but does not restore shared mode on nodes

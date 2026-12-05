@@ -15,24 +15,24 @@
 kind: RecipeMetadata
 apiVersion: aicr.run/v1beta1
 metadata:
-  name: vr200-rke2-ubuntu-training-kubeflow
+  name: vera-rubin-nvl72-rke2-ubuntu-training-kubeflow
 
 spec:
-  # PREVIEW: inherits the Preview status of vr200-rke2-ubuntu-training — see
-  # that overlay for the VR200 caveats (SKU auto-detection, host IMEX
+  # PREVIEW: inherits the Preview status of vera-rubin-nvl72-rke2-ubuntu-training — see
+  # that overlay for the Vera Rubin NVL72 caveats (SKU auto-detection, host IMEX
   # conflict, Skyhook reboot sequencing). The Kubeflow path has been exercised
   # on a VR reference cluster — deployment, conformance (including
   # robust-controller against kubeflow-trainer in namespace kubeflow) and the
   # NVLS performance gate all passed — but that run is not published evidence,
   # so this coordinate carries no validation.aicr.run pointer yet.
   #
-  # Inherits from vr200-rke2-ubuntu-training recipe (VR200 + RKE2 + Ubuntu + training settings)
+  # Inherits from vera-rubin-nvl72-rke2-ubuntu-training recipe (Vera Rubin NVL72 + RKE2 + Ubuntu + training settings)
   # This overlay adds Kubeflow Trainer for distributed training with TrainJob
-  base: vr200-rke2-ubuntu-training
+  base: vera-rubin-nvl72-rke2-ubuntu-training
 
   criteria:
     service: rke2
-    accelerator: vr200
+    accelerator: vera-rubin-nvl72
     os: ubuntu
     intent: training
     platform: kubeflow
@@ -43,7 +43,7 @@ spec:
   mixins:
     - platform-kubeflow
 
-  # Kept aligned with vr200-rke2-ubuntu-training so this leaf never weakens
+  # Kept aligned with vera-rubin-nvl72-rke2-ubuntu-training so this leaf never weakens
   # the NVL72 DRA/containerd floor.
   constraints:
     - name: K8s.server.version
@@ -53,7 +53,7 @@ spec:
 
   validation:
     conformance:
-      # Union-merged onto the checks inherited from vr200-rke2-ubuntu-training.
+      # Union-merged onto the checks inherited from vera-rubin-nvl72-rke2-ubuntu-training.
       # robust-controller routes to checkRobustKubeflowTrainer only on leaves
       # that resolve kubeflow-trainer, so it is declared here rather than on
       # the plain training base (where it would skip for want of an AI operator).

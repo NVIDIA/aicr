@@ -276,8 +276,11 @@ func TestSignerClassesCoversEmbeddedIndex(t *testing.T) {
 		t.Fatalf("SignerClasses has %d recipes, embedded index has %d", len(classes), len(doc.Recipes))
 	}
 	for _, recipeEntry := range doc.Recipes {
-		if len(classes[recipeEntry.ID]) == 0 {
-			t.Errorf("SignerClasses is missing recipe %s", recipeEntry.ID)
+		// Lookups carry the current recipe name, whatever id the entry was
+		// committed under.
+		id, _ := recipe.CurrentRecipeName(recipeEntry.ID)
+		if len(classes[id]) == 0 {
+			t.Errorf("SignerClasses is missing recipe %s", id)
 		}
 	}
 	classes["mutated"] = nil

@@ -161,10 +161,10 @@ func TestNCCLCombinationSupported(t *testing.T) {
 		{"NVLS GB200 EKS", variantNVLS, target(recipe.CriteriaAcceleratorGB200, recipe.CriteriaServiceEKS), true},
 		{"NVLS GB200 OKE", variantNVLS, target(recipe.CriteriaAcceleratorGB200, recipe.CriteriaServiceOKE), true},
 		{"NVLS GB200 GKE", variantNVLS, target(recipe.CriteriaAcceleratorGB200, recipe.CriteriaServiceGKE), true},
-		{"NVLS VR200 RKE2", variantNVLS, target(recipe.CriteriaAcceleratorVR200, recipe.CriteriaServiceRKE2), true},
-		// VR200 is NVLS-only: the default variant has no rke2 entry, so the
+		{"NVLS Vera Rubin NVL72 RKE2", variantNVLS, target(recipe.CriteriaAcceleratorVeraRubinNVL72, recipe.CriteriaServiceRKE2), true},
+		// Vera Rubin NVL72 is NVLS-only: the default variant has no rke2 entry, so the
 		// generic nccl-all-reduce-bw check would report skipped, not fail.
-		{"default VR200 RKE2 not covered", variantDefault, target(recipe.CriteriaAcceleratorVR200, recipe.CriteriaServiceRKE2), false},
+		{"default Vera Rubin NVL72 RKE2 not covered", variantDefault, target(recipe.CriteriaAcceleratorVeraRubinNVL72, recipe.CriteriaServiceRKE2), false},
 		{"NET GB300 EKS", variantNET, target(recipe.CriteriaAcceleratorGB300, recipe.CriteriaServiceEKS), true},
 		{"NET GB10 NVKE (RoCE via rdmaSharedDevicePlugin)", variantNET, target(recipe.CriteriaAcceleratorGB10, recipe.CriteriaServiceNVKE), true},
 		// GB10 is NET-only: one GPU per node, so no NVLS, and no default entry.
@@ -205,8 +205,8 @@ func TestKnownBenchmarkProfiles(t *testing.T) {
 		"h100/eks",
 		"h100/gke",
 		"h200/eks",
-		"vr200/nvke",
-		"vr200/rke2",
+		"vera-rubin-nvl72/nvke",
+		"vera-rubin-nvl72/rke2",
 	}
 	if got := knownBenchmarkProfiles(); !reflect.DeepEqual(got, want) {
 		t.Errorf("knownBenchmarkProfiles() = %v, want %v", got, want)

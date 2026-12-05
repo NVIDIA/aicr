@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Minimal NicClusterPolicy for NVKE VR200: nicConfigurationOperator ONLY.
+# Minimal NicClusterPolicy for NVKE Vera Rubin NVL72: nicConfigurationOperator ONLY.
 #
 # Its one job is to stand up the nic-configuration-daemon, without which
 # `aicr snapshot --discover-network` returns NOT_FOUND and emits no
@@ -26,7 +26,7 @@
 #                         is why that pair cannot be reused here.
 #   rdmaSharedDevicePlugin  The rails expose VFs through the SR-IOV device
 #                         plugin, not a shared HCA.
-#   sriov                 VR200 is ConnectX-9 and this cluster's rail
+#   sriov                 Vera Rubin NVL72 is ConnectX-9 and this cluster's rail
 #                         layout is unmeasured.
 apiVersion: mellanox.com/v1alpha1
 kind: NicClusterPolicy

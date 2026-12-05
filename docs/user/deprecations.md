@@ -405,6 +405,39 @@ Two cases are not reported through v1.x:
 staged `bundle` directory, so also run the command from a working directory
 outside the `--data` directory.
 
+### Earlier Vera Rubin accelerator value
+
+**Surface:** CLI, REST, recipe and overlay files, Go SDK ·
+**Deprecated in:** v1.5 · **Removed in:** v2.0.0
+
+The accelerator value for NVIDIA Vera Rubin NVL72 is `vera-rubin-nvl72`. It
+replaces the value AICR used for that system through v1.4. The eight overlays
+named after the earlier value were renamed with it, so their names now start
+with `vera-rubin-nvl72-`.
+
+The earlier value and the earlier overlay names are still accepted as input:
+
+- `--accelerator` and `--gpu` on the CLI, and `accelerator` and `gpu` on the
+  REST API.
+- `criteria.accelerator` in a recipe, overlay or config file.
+- `metadata.name` and `spec.base` in an overlay under a `--data` directory.
+
+Each is read as the current value, and AICR warns once for each. A REST
+response carries a `Link` header with `rel="deprecation"` that points at this
+entry. Nothing AICR writes carries the earlier value, so a request that used it
+returns a recipe whose `criteria.accelerator` and `metadata.name` differ from
+what v1.4 returned for the same request.
+
+The earlier value is no longer listed in the CLI help, in shell completion, in
+the error for an invalid value, or in the OpenAPI enums.
+
+Evidence published before the rename is unchanged and is still found for the
+renamed recipes.
+
+**What to do.** Use `vera-rubin-nvl72` wherever you pass the accelerator, and
+update scripts that match on the recipe name. In your own overlays, rename
+`metadata.name` and `spec.base` to start with `vera-rubin-nvl72-`.
+
 ## Removed
 
 ### Alpha artifact `apiVersion` values

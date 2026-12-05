@@ -61,7 +61,7 @@ var (
 		{Name: sriovIBNetworksComponent, Namespace: testNetworkOperatorNamespace,
 			ManifestFiles: []string{"components/sriov-ib-networks/manifests/nvke-gb200.yaml"}},
 	}
-	vr200NVKERefs = []recipe.ComponentRef{
+	veraRubinNVKERefs = []recipe.ComponentRef{
 		{Name: sriovIBNetworksComponent, Namespace: testNetworkOperatorNamespace,
 			ManifestFiles: []string{"components/sriov-ib-networks/manifests/nvke-vr200.yaml"}},
 	}
@@ -842,7 +842,7 @@ func TestCheckSecondaryNetworkAttachment_PartialBusyPasses(t *testing.T) {
 		workloadPod("train-7", "vr-a", railResource(7), 1),
 	}
 	cluster := newAttachmentCluster(t, perRailStatus("default/roce-network-rail-"), objects...)
-	ctx := attachmentContext(t, cluster.client, vr200NVKERefs)
+	ctx := attachmentContext(t, cluster.client, veraRubinNVKERefs)
 
 	out, extra, err := captureOutput(t, func() error { return runSecondaryNetworkAttachment(ctx, cluster.config(testAttachmentConfig)) })
 	if err != nil {
