@@ -364,6 +364,7 @@ func TestCatalogIdentityCheckLookupFailure(t *testing.T) {
 	if text, _ := warning["error"].(string); !strings.Contains(text, "catalog unreadable") {
 		t.Errorf("warning error = %v, want the lookup failure", warning["error"])
 	}
+
 }
 
 // failingProvider cannot identify its catalog.
