@@ -27,9 +27,11 @@ import (
 	"aicr.run/validators"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 const testDigest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -284,6 +286,28 @@ func TestGetGPUOperatorVersion(t *testing.T) {
 			}
 			if version != tt.wantVer || pinned != tt.wantPinned {
 				t.Errorf("getGPUOperatorVersion() = (%q, %q), want (%q, %q)", version, pinned, tt.wantVer, tt.wantPinned)
+			}
+		})
+	}
+}
+
+// TestGetGPUOperatorVersionKeepsADeniedRead: a Forbidden read must survive a
+// NotFound in any other namespace, before or after it, so a caller can name
+// RBAC as the cause.
+func TestGetGPUOperatorVersionKeepsADeniedRead(t *testing.T) {
+	for _, denied := range []string{gpuOperatorNamespace, "nvidia-gpu-operator"} {
+		t.Run("denied in "+denied, func(t *testing.T) {
+			client := k8sfake.NewClientset()
+			client.PrependReactor("get", "deployments", func(action k8stesting.Action) (bool, runtime.Object, error) {
+				if action.GetNamespace() == denied {
+					return true, nil, apierrors.NewForbidden(corev1.Resource("deployments"), "gpu-operator", fmt.Errorf("RBAC: access denied"))
+				}
+				return false, nil, nil
+			})
+
+			_, _, err := getGPUOperatorVersion(context.Background(), client)
+			if !apierrors.IsForbidden(err) {
+				t.Fatalf("getGPUOperatorVersion() error = %v, want the Forbidden read to be kept", err)
 			}
 		})
 	}

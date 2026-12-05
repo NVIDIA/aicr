@@ -500,6 +500,13 @@ func candidatesFor(sorted []corev1.Node, network secondaryNetwork, tolerations [
 // taint that no toleration covers, which keeps the scheduler from placing a
 // probe there.
 func hasUntoleratedTaint(node *corev1.Node, tolerations []corev1.Toleration) bool {
+	return len(untoleratedTaints(node, tolerations)) > 0
+}
+
+// untoleratedTaints returns node's NoSchedule and NoExecute taints that no
+// toleration covers.
+func untoleratedTaints(node *corev1.Node, tolerations []corev1.Toleration) []corev1.Taint {
+	var out []corev1.Taint
 	for i := range node.Spec.Taints {
 		taint := &node.Spec.Taints[i]
 		if taint.Effect != corev1.TaintEffectNoSchedule && taint.Effect != corev1.TaintEffectNoExecute {
@@ -509,10 +516,10 @@ func hasUntoleratedTaint(node *corev1.Node, tolerations []corev1.Toleration) boo
 			return t.ToleratesTaint(logr.Discard(), taint, false)
 		})
 		if !tolerated {
-			return true
+			out = append(out, *taint)
 		}
 	}
-	return false
+	return out
 }
 
 // probeAssignment is one network and the node its probe runs on.
