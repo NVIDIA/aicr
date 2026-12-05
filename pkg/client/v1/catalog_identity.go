@@ -15,9 +15,11 @@
 package aicr
 
 import (
+	"context"
 	"log/slog"
 
 	"aicr.run/pkg/deprecation"
+	"aicr.run/pkg/errors"
 	"aicr.run/pkg/recipe"
 )
 
@@ -54,10 +56,15 @@ func (r *RecipeResult) CatalogNotice() (deprecation.Notice, bool) {
 //
 // The logs name no recipe: LoadRecipe accepts a URL, which can carry
 // credentials.
-func (c *Client) checkCatalogIdentity(rec *recipe.RecipeResult, dp recipe.DataProvider) (bool, error) {
+func (c *Client) checkCatalogIdentity(ctx context.Context, rec *recipe.RecipeResult, dp recipe.DataProvider) (bool, error) {
 	cmp, err := rec.CompareCatalogIdentity(dp)
 	if err != nil {
 		return false, err
+	}
+	// The first comparison on an embedded catalog hashes it under its own
+	// bounded context, so the caller's context can end during it.
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return false, errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout, "recipe catalog identity check interrupted")
 	}
 	switch cmp.Status {
 	case recipe.CatalogIdentityUnverified, recipe.CatalogIdentityMatched:
