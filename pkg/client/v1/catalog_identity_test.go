@@ -240,10 +240,9 @@ func TestUpgradeCheckCatalogIdentity(t *testing.T) {
 	tests := []struct {
 		name     string
 		from, to string
-		warns    bool
 	}{
-		{"source from another catalog", other, selected, false},
-		{"target from another catalog", selected, other, false},
+		{"source from another catalog", other, selected},
+		{"target from another catalog", selected, other},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -251,8 +250,8 @@ func TestUpgradeCheckCatalogIdentity(t *testing.T) {
 			if _, err := edited.UpgradeCheck(t.Context(), UpgradeCheckRequest{From: tt.from, To: tt.to}); err != nil {
 				t.Fatal(err)
 			}
-			if got := len(*notices) == 1 && (*notices)[0] == catalogMismatchNotice; got != tt.warns || (!tt.warns && len(*notices) != 0) {
-				t.Fatalf("deprecation notices = %+v, want mismatch notice %v", *notices, tt.warns)
+			if len(*notices) != 0 {
+				t.Fatalf("deprecation notices = %+v, want none", *notices)
 			}
 		})
 	}
@@ -323,6 +322,29 @@ func (p blockingProvider) CatalogIdentity() (*recipe.CatalogIdentity, error) { /
 	close(p.started)
 	<-p.release
 	return &recipe.CatalogIdentity{Mode: recipe.CatalogModeEmbedded, Digest: otherCatalogDigest}, nil
+}
+
+// A catalog that reports no identity, as an OCI source or an uncaptured
+// --data directory does, makes no comparison and reports nothing.
+func TestCatalogIdentityCheckUnidentifiedCatalog(t *testing.T) {
+	embedded, _, _ := identityClients(t)
+	unidentified := struct{ recipe.DataProvider }{embedded.dp}
+	recorded := resolvedForIdentity(t, embedded)
+	recorded.Metadata.Catalog.Digest = otherCatalogDigest
+	unrecorded := resolvedForIdentity(t, embedded)
+	unrecorded.Metadata.Catalog = nil
+
+	for name, rec := range map[string]*recipe.RecipeResult{"recorded": recorded, "no record": unrecorded} {
+		t.Run(name, func(t *testing.T) {
+			embedded.unrecordedIdentityWarned.Store(false)
+			notices, _ := captureOutputNotices(t)
+			logs := loggingtest.CaptureJSON(t, slog.LevelInfo)
+			mismatch, err := embedded.checkCatalogIdentity(t.Context(), rec, unidentified)
+			if err != nil || mismatch || len(*notices) != 0 || len(logs.Bytes()) != 0 {
+				t.Fatalf("mismatch = %v, err = %v, notices = %+v, logs = %q; want nothing reported", mismatch, err, *notices, logs)
+			}
+		})
+	}
 }
 
 func TestCatalogNoticeNilRecipe(t *testing.T) {

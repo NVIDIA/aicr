@@ -642,7 +642,9 @@ also uses the embedded catalog. A recipe that records any other catalog, such as
 **deprecated**: through v1.x it still gets its bundle, with a
 `Link: <…/deprecations.md#recipes-loaded-against-a-different-catalog>; rel="deprecation"`
 response header, and from v2.0.0 it is rejected with HTTP 400
-(`INVALID_REQUEST`). A recipe without `metadata.catalog` is accepted. See
+(`INVALID_REQUEST`). A recipe without `metadata.catalog` is accepted. A
+recipe resolved with an artifact inventory is still rejected first when its
+recorded inputs differ from the server's. See
 [Recipes loaded against a different catalog](deprecations.md#recipes-loaded-against-a-different-catalog).
 
 #### Components
