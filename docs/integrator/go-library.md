@@ -514,7 +514,8 @@ if err != nil {
 `LoadRecipe` and `AdoptRecipe` compare the catalog the recipe records
 (`metadata.catalog`) with the Client's catalog. A recipe from the embedded
 catalog of another `aicr` release loads against the embedded catalog. Any
-other difference is deprecated: through v1.x the recipe loads, a warning is
+other difference is deprecated: through v1.x the recipe loads, once any
+artifact provenance checks have passed, a warning is
 logged, and `RecipeResult.CatalogNotice()` returns the deprecation notice, for
 example to pass to `deprecation.SetHTTPHeaders`. From v2.0.0 both methods
 return `ErrCodeInvalidRequest`. See

@@ -1400,27 +1400,28 @@ func TestBundleHandler_CatalogMismatchDeprecationHeaders(t *testing.T) {
 
 	for _, tt := range []struct {
 		name     string
-		edit     func(catalog map[string]any)
+		edit     func(metadata map[string]any)
 		wantLink bool
 	}{
 		{"recorded catalog is the server's", func(map[string]any) {}, false},
-		{"embedded catalog of another release", func(catalog map[string]any) {
-			catalog["digest"] = "sha256:" + strings.Repeat("0", 64)
+		{"embedded catalog of another release", func(metadata map[string]any) {
+			metadata["catalog"].(map[string]any)["digest"] = "sha256:" + strings.Repeat("0", 64)
 		}, false},
-		{"recipe resolved with a --data directory", func(catalog map[string]any) {
-			catalog["mode"] = recipe.CatalogModeLayered
+		{"recipe resolved with a --data directory", func(metadata map[string]any) {
+			metadata["catalog"].(map[string]any)["mode"] = recipe.CatalogModeLayered
 		}, true},
+		{"no recorded catalog", func(metadata map[string]any) { delete(metadata, "catalog") }, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var body map[string]any
 			if err := json.Unmarshal(resolveEmbeddedBundleBody(t), &body); err != nil {
 				t.Fatal(err)
 			}
-			catalog, ok := body["metadata"].(map[string]any)["catalog"].(map[string]any)
-			if !ok {
+			metadata, ok := body["metadata"].(map[string]any)
+			if _, recorded := metadata["catalog"].(map[string]any); !ok || !recorded {
 				t.Fatal("resolved recipe carries no metadata.catalog")
 			}
-			tt.edit(catalog)
+			tt.edit(metadata)
 			encoded, err := json.Marshal(body)
 			if err != nil {
 				t.Fatal(err)

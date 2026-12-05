@@ -458,6 +458,9 @@ The comparison has four outcomes:
   and loaded with it. A layered recipe also differs after an `aicr` upgrade
   that changes the embedded catalog, because its digest covers the embedded
   files as well as the directory.
+  A `--data` directory that is the root of a git clone differs after a
+  commit or a fetch, and between two clones of the same commit, because
+  files under `.git/` count.
 - **No record.** A recipe written by v1.4 or earlier, or resolved from a
   source that records no identity, loads. The command warns that the recipe
   cannot be compared, for the embedded catalog too, because a recipe
@@ -481,7 +484,7 @@ Three cases make no comparison:
 - **The recipes of `aicr upgrade-check --from` and `--to`.** The command
   compares the two recipes with each other. It always runs on the embedded
   catalog and has no `--data` flag.
-- **The prior recipe of `aicr recipe --inherit-from`.** It supplies component
+- **The prior recipe of `--inherit-from`.** It supplies component
   identity to a new resolution, which records the selected catalog.
 
 A recipe resolved with an artifact inventory is unchanged: it is already
@@ -490,7 +493,9 @@ rejected when its recorded inputs differ from the supplied ones.
 **What to do.** Load the recipe with the catalog it was resolved from: the
 same `--data` directory, unedited, and the same `--external-only` choice. If
 the catalog has changed on purpose, resolve the recipe again with `aicr
-recipe`.
+recipe`. Point `--data` at a directory without VCS metadata, such as a `git
+archive` export or a subdirectory of the clone. For a recipe with no record,
+resolving it again records its catalog and stops the warning.
 
 ## Removed
 
