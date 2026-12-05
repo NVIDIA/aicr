@@ -595,3 +595,71 @@ func TestHandleRecipes_EarlierAcceleratorValue(t *testing.T) {
 		})
 	}
 }
+
+// /v1/query with the earlier accelerator value resolves, carries the
+// deprecation link, and returns the value a caller deploys: the tuning
+// component's accelerator is the profile name the tuning package publishes.
+func TestHandleQuery_EarlierAcceleratorValue(t *testing.T) {
+	const earlier = "vr200"
+	wantLink := "<" + deprecation.DocsURL + "#earlier-vera-rubin-accelerator-value>; rel=\"deprecation\""
+	const selector = "components.nodewright-customizations.values.accelerator"
+
+	tests := []struct {
+		name        string
+		method      string
+		target      string
+		body        string
+		accelerator string
+		wantLink    bool
+	}{
+		{
+			name:     "GET earlier value",
+			method:   http.MethodGet,
+			target:   "/v1/query?service=rke2&os=ubuntu&intent=training&accelerator=" + earlier + "&selector=" + selector,
+			wantLink: true,
+		},
+		{
+			name:     "POST earlier value",
+			method:   http.MethodPost,
+			target:   "/v1/query",
+			body:     `{"criteria":{"service":"rke2","os":"ubuntu","intent":"training","accelerator":"` + earlier + `"},"selector":"` + selector + `"}`,
+			wantLink: true,
+		},
+		{
+			name:   "GET current value",
+			method: http.MethodGet,
+			target: "/v1/query?service=rke2&os=ubuntu&intent=training&accelerator=vera-rubin-nvl72&selector=" + selector,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var req *http.Request
+			if tt.body != "" {
+				req = httptest.NewRequest(tt.method, tt.target, strings.NewReader(tt.body))
+				req.Header.Set("Content-Type", "application/json")
+			} else {
+				req = httptest.NewRequest(tt.method, tt.target, nil)
+			}
+			w := httptest.NewRecorder()
+			newTestHandler(t, nil).HandleQuery(w, req)
+
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d; body: %s", w.Code, http.StatusOK, w.Body.String())
+			}
+			link := w.Header().Get("Link")
+			if tt.wantLink && link != wantLink {
+				t.Errorf("Link = %q, want %q", link, wantLink)
+			}
+			if !tt.wantLink && link != "" {
+				t.Errorf("Link = %q, want none for the current value", link)
+			}
+			var selected string
+			if err := json.Unmarshal(w.Body.Bytes(), &selected); err != nil {
+				t.Fatalf("decode %q: %v", w.Body.String(), err)
+			}
+			if selected != "vr200" {
+				t.Errorf("tuning accelerator = %q, want the profile name nvidia-tuned publishes", selected)
+			}
+		})
+	}
+}

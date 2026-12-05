@@ -134,77 +134,179 @@ func currentOverlayPath(catalogPath string) (string, bool) {
 	return dir + current, renamed
 }
 
-// rewrittenName is one name loading rewrote: where it sits in its list, what
-// it became, and what the file held.
-type rewrittenName struct {
-	index            int
-	current, earlier string
+// recordedNames holds, for one list of names, what loading rewrote. It maps a
+// current name to one entry per occurrence of that name in the list, in list
+// order: the earlier spelling the file held, or "" for an occurrence that was
+// already current.
+//
+// Recording by occurrence, and neither by value nor by position, is what lets
+// a recipe be restored exactly. A file migrated only in part can hold one
+// name in both spellings, even twice in one list, so restoring by value would
+// rewrite an occurrence that was current all along. A caller can insert or
+// reorder entries after loading, so restoring by position would miss the
+// entry that moved.
+type recordedNames map[string][]string
+
+// rewriteNames rewrites, in place, each name for which current reports a
+// replacement, and returns what it rewrote, or nil when it rewrote nothing.
+func rewriteNames(names []string, current func(string) (string, bool)) recordedNames {
+	occurrences := make(recordedNames)
+	rewrote := make(map[string]bool)
+	for i, name := range names {
+		replacement, renamed := current(name)
+		if !renamed {
+			occurrences[name] = append(occurrences[name], "")
+			continue
+		}
+		names[i] = replacement
+		occurrences[replacement] = append(occurrences[replacement], name)
+		rewrote[replacement] = true
+	}
+	for name := range occurrences {
+		if !rewrote[name] {
+			delete(occurrences, name)
+		}
+	}
+	if len(occurrences) == 0 {
+		return nil
+	}
+	return occurrences
+}
+
+// restore puts the recorded spellings back into names. The k-th occurrence of
+// a name gets what the k-th occurrence held when the list was loaded; an
+// occurrence beyond those recorded was added afterwards and is left alone.
+func (rec recordedNames) restore(names []string) {
+	if len(rec) == 0 {
+		return
+	}
+	seen := make(map[string]int, len(rec))
+	for i, name := range names {
+		occurrences, recorded := rec[name]
+		if !recorded {
+			continue
+		}
+		k := seen[name]
+		seen[name]++
+		if k < len(occurrences) && occurrences[k] != "" {
+			names[i] = occurrences[k]
+		}
+	}
+}
+
+// first returns one rewritten spelling and its replacement, chosen in a fixed
+// order.
+func (rec recordedNames) first() (earlier, current string, found bool) {
+	for _, name := range slices.Sorted(maps.Keys(rec)) {
+		for _, recordedName := range rec[name] {
+			if recordedName != "" {
+				return recordedName, name, true
+			}
+		}
+	}
+	return "", "", false
 }
 
 // recordedManifests are the manifest references of one component that loading
 // rewrote.
 type recordedManifests struct {
-	files, pre []rewrittenName
+	files, pre recordedNames
 }
 
-// recordedSpellings is what loading a recipe rewrote. Each name is recorded
-// by its position, not by its value, because a file migrated only in part can
-// hold one name in both spellings, even twice in one list, and restoring by
-// value would also rewrite the occurrence that was current all along. It is
-// never modified once attached to a recipe, so copies of the recipe share it.
+// recordedSpellings is what loading a recipe rewrote. It is never modified
+// once attached to a recipe, so copies of the recipe share it.
 type recordedSpellings struct {
 	accelerator CriteriaAcceleratorType
-	applied     []rewrittenName
-	excluded    []rewrittenName
-	warnings    []rewrittenName
+	applied     recordedNames
+	excluded    recordedNames
+	warnings    recordedNames
 	// manifests is keyed by component name.
 	manifests map[string]recordedManifests
-	// tunedAccelerator is set when the tuning component's accelerator
-	// override held the earlier value.
-	tunedAccelerator bool
+	// tunedAccelerator is the tuning component's accelerator override as
+	// the file held it, kept verbatim because the file may pad or case it;
+	// tunedSet reports that it was rewritten.
+	tunedAccelerator string
+	tunedSet         bool
+	// benchmarks holds, per validation phase, the benchmark profile values
+	// as the file held them, one per occurrence.
+	benchmarks map[string]recordedNames
+}
+
+// keeping returns rec with every place it did not rewrite taken from prior,
+// the record of an earlier pass over the same recipe. A recipe can be
+// normalized more than once: a caller that loads it, sets its accelerator
+// again and adopts it. The second pass finds the names already current, and
+// must not lose what the first pass recorded about them.
+func (rec *recordedSpellings) keeping(prior *recordedSpellings) *recordedSpellings {
+	if prior == nil {
+		return rec
+	}
+	merged := *rec
+	if merged.accelerator == "" {
+		merged.accelerator = prior.accelerator
+	}
+	merged.applied = merged.applied.over(prior.applied)
+	merged.excluded = merged.excluded.over(prior.excluded)
+	merged.warnings = merged.warnings.over(prior.warnings)
+	if !merged.tunedSet {
+		merged.tunedAccelerator, merged.tunedSet = prior.tunedAccelerator, prior.tunedSet
+	}
+	if len(prior.manifests) > 0 {
+		manifests := maps.Clone(prior.manifests)
+		for component, now := range merged.manifests {
+			earlier := manifests[component]
+			manifests[component] = recordedManifests{
+				files: now.files.over(earlier.files),
+				pre:   now.pre.over(earlier.pre),
+			}
+		}
+		merged.manifests = manifests
+	}
+	if len(prior.benchmarks) > 0 {
+		benchmarks := maps.Clone(prior.benchmarks)
+		for phase, now := range merged.benchmarks {
+			benchmarks[phase] = now.over(benchmarks[phase])
+		}
+		merged.benchmarks = benchmarks
+	}
+	return &merged
+}
+
+// over returns the names recorded by a later pass laid over those of an
+// earlier one. A name the later pass rewrote takes its record; every other
+// name keeps the record it had.
+func (rec recordedNames) over(prior recordedNames) recordedNames {
+	if len(prior) == 0 {
+		return rec
+	}
+	merged := maps.Clone(prior)
+	maps.Copy(merged, rec)
+	return merged
 }
 
 // anyEarlier returns one rewritten spelling and its replacement, chosen in a
 // fixed order so the notice that names it is stable.
 func (rec *recordedSpellings) anyEarlier() (earlier, current string, found bool) {
-	lists := make([][]rewrittenName, 0, 3+2*len(rec.manifests))
+	lists := make([]recordedNames, 0, 3+2*len(rec.manifests)+len(rec.benchmarks))
 	lists = append(lists, rec.applied, rec.excluded, rec.warnings)
 	for _, component := range slices.Sorted(maps.Keys(rec.manifests)) {
 		lists = append(lists, rec.manifests[component].files, rec.manifests[component].pre)
 	}
+	for _, phase := range slices.Sorted(maps.Keys(rec.benchmarks)) {
+		lists = append(lists, rec.benchmarks[phase])
+	}
 	for _, list := range lists {
-		if len(list) > 0 {
-			return list[0].earlier, list[0].current, true
+		if earlier, current, found = list.first(); found {
+			// A constraint warning is keyed by overlay and constraint.
+			current, _, _ = strings.Cut(current, warningKeySeparator)
+			return earlier, current, true
 		}
 	}
-	if rec.tunedAccelerator {
+	if rec.tunedSet {
 		return nodewrightCustomizationsComponent + " accelerator " + string(CriteriaAcceleratorVR200),
 			string(CriteriaAcceleratorVeraRubinNVL72), true
 	}
 	return "", "", false
-}
-
-// rewriteNames rewrites, in place, each name for which current reports a
-// replacement, and returns what it rewrote.
-func rewriteNames(names []string, current func(string) (string, bool)) []rewrittenName {
-	var rewritten []rewrittenName
-	for i, name := range names {
-		if replacement, renamed := current(name); renamed {
-			names[i] = replacement
-			rewritten = append(rewritten, rewrittenName{index: i, current: replacement, earlier: name})
-		}
-	}
-	return rewritten
-}
-
-// restoreNames puts back the recorded spellings. An entry that no longer
-// holds the name loading gave it was changed afterwards and is left as it is.
-func restoreNames(names []string, rewritten []rewrittenName) {
-	for _, r := range rewritten {
-		if r.index < len(names) && names[r.index] == r.current {
-			names[r.index] = r.earlier
-		}
-	}
 }
 
 func currentManifestPath(file string) (string, bool) {
@@ -212,8 +314,49 @@ func currentManifestPath(file string) (string, bool) {
 	return current, renamed
 }
 
-// tunedAcceleratorOverride returns the overrides of the tuning component that
-// set its accelerator to want, or nil.
+// currentBenchmarkProfile returns an "accelerator/service" benchmark profile
+// with the earlier accelerator value replaced.
+func currentBenchmarkProfile(value string) (string, bool) {
+	accelerator, service, paired := strings.Cut(value, "/")
+	if !paired {
+		return value, false
+	}
+	if _, deprecated := DeprecatedAcceleratorNotice(accelerator); !deprecated {
+		return value, false
+	}
+	return string(CriteriaAcceleratorVeraRubinNVL72) + "/" + service, true
+}
+
+// validationPhases returns the phases of a validation config by name.
+func validationPhases(validation *ValidationConfig) map[string]*ValidationPhase {
+	if validation == nil {
+		return nil
+	}
+	return map[string]*ValidationPhase{
+		"readiness":   validation.Readiness,
+		"deployment":  validation.Deployment,
+		"performance": validation.Performance,
+		"conformance": validation.Conformance,
+	}
+}
+
+// benchmarkProfileValues returns pointers to the values of the benchmark
+// profile constraints of a phase, in order.
+func benchmarkProfileValues(phase *ValidationPhase) []*string {
+	if phase == nil {
+		return nil
+	}
+	var values []*string
+	for i := range phase.Constraints {
+		if phase.Constraints[i].Name == benchmarkProfileConstraint {
+			values = append(values, &phase.Constraints[i].Value)
+		}
+	}
+	return values
+}
+
+// tunedAcceleratorOverride returns the overrides of the tuning component when
+// they set its accelerator to want, compared the way criteria values are.
 func tunedAcceleratorOverride(ref *ComponentRef, want CriteriaAcceleratorType) map[string]any {
 	if ref.Name != nodewrightCustomizationsComponent {
 		return nil
@@ -224,11 +367,91 @@ func tunedAcceleratorOverride(ref *ComponentRef, want CriteriaAcceleratorType) m
 	return nil
 }
 
+// names views a list of structs as a list of the names they carry, so the
+// same rewrite and restore serve plain name lists and struct lists alike.
+func namesOf[T any](items []T, name func(*T) *string) []string {
+	out := make([]string, len(items))
+	for i := range items {
+		out[i] = *name(&items[i])
+	}
+	return out
+}
+
+func setNames[T any](items []T, name func(*T) *string, names []string) {
+	for i := range items {
+		*name(&items[i]) = names[i]
+	}
+}
+
+func excludedOverlayName(e *ExcludedOverlay) *string { return &e.Name }
+
+// warningKeySeparator joins the parts of the key a constraint warning is
+// recorded under.
+const warningKeySeparator = "\x00"
+
+// warningKey identifies a constraint warning by the overlay it is about, in
+// its current spelling, the constraint that failed and the value it
+// expected. Two warnings for one overlay differ in at least one of the last
+// two, so a caller that reorders or removes warnings after loading still
+// gets each remaining one back as the file held it.
+func warningKey(overlay string, warning *ConstraintWarning) string {
+	return overlay + warningKeySeparator + warning.Constraint + warningKeySeparator + warning.Expected
+}
+
+// rewriteWarnings rewrites, in place, the overlay name of each constraint
+// warning that uses an earlier spelling, and returns what it rewrote keyed by
+// warningKey.
+func rewriteWarnings(warnings []ConstraintWarning) recordedNames {
+	occurrences := make(recordedNames)
+	rewrote := make(map[string]bool)
+	for i := range warnings {
+		current, renamed := CurrentRecipeName(warnings[i].Overlay)
+		key := warningKey(current, &warnings[i])
+		if !renamed {
+			occurrences[key] = append(occurrences[key], "")
+			continue
+		}
+		occurrences[key] = append(occurrences[key], warnings[i].Overlay)
+		rewrote[key] = true
+		warnings[i].Overlay = current
+	}
+	for key := range occurrences {
+		if !rewrote[key] {
+			delete(occurrences, key)
+		}
+	}
+	if len(occurrences) == 0 {
+		return nil
+	}
+	return occurrences
+}
+
+// restoreWarnings puts the recorded overlay names back into warnings.
+func restoreWarnings(warnings []ConstraintWarning, rec recordedNames) {
+	if len(rec) == 0 {
+		return
+	}
+	seen := make(map[string]int, len(rec))
+	for i := range warnings {
+		key := warningKey(warnings[i].Overlay, &warnings[i])
+		occurrences, recorded := rec[key]
+		if !recorded {
+			continue
+		}
+		k := seen[key]
+		seen[key]++
+		if k < len(occurrences) && occurrences[k] != "" {
+			warnings[i].Overlay = occurrences[k]
+		}
+	}
+}
+
 // NormalizeDeprecated rewrites a recipe written by an earlier release to the
-// current criteria values, overlay names, manifest paths and tuning
-// accelerator. It returns one notice when it rewrote anything: the one for
-// the criteria value when that was rewritten, otherwise one naming an earlier
-// spelling it found, so a recipe migrated only in part is still announced.
+// current criteria values, overlay names, manifest paths, tuning accelerator
+// and benchmark profile. It returns one notice when it rewrote anything: the
+// one for the criteria value when that was rewritten, otherwise one naming an
+// earlier spelling it found, so a recipe migrated only in part is still
+// announced.
 //
 // The spellings the recipe was recorded with stay available through
 // AsRecorded.
@@ -238,35 +461,46 @@ func (r *RecipeResult) NormalizeDeprecated() (deprecation.Notice, bool) {
 	}
 	var recorded recordedSpellings
 	recorded.applied = rewriteNames(r.Metadata.AppliedOverlays, CurrentRecipeName)
-	for i := range r.Metadata.ExcludedOverlays {
-		name := r.Metadata.ExcludedOverlays[i].Name
-		if current, renamed := CurrentRecipeName(name); renamed {
-			r.Metadata.ExcludedOverlays[i].Name = current
-			recorded.excluded = append(recorded.excluded, rewrittenName{index: i, current: current, earlier: name})
-		}
-	}
-	for i := range r.Metadata.ConstraintWarnings {
-		name := r.Metadata.ConstraintWarnings[i].Overlay
-		if current, renamed := CurrentRecipeName(name); renamed {
-			r.Metadata.ConstraintWarnings[i].Overlay = current
-			recorded.warnings = append(recorded.warnings, rewrittenName{index: i, current: current, earlier: name})
-		}
-	}
+
+	excluded := namesOf(r.Metadata.ExcludedOverlays, excludedOverlayName)
+	recorded.excluded = rewriteNames(excluded, CurrentRecipeName)
+	setNames(r.Metadata.ExcludedOverlays, excludedOverlayName, excluded)
+
+	recorded.warnings = rewriteWarnings(r.Metadata.ConstraintWarnings)
+
 	for i := range r.ComponentRefs {
 		ref := &r.ComponentRefs[i]
 		manifests := recordedManifests{
 			files: rewriteNames(ref.ManifestFiles, currentManifestPath),
 			pre:   rewriteNames(ref.PreManifestFiles, currentManifestPath),
 		}
-		if len(manifests.files) > 0 || len(manifests.pre) > 0 {
+		if manifests.files != nil || manifests.pre != nil {
 			if recorded.manifests == nil {
 				recorded.manifests = make(map[string]recordedManifests)
 			}
 			recorded.manifests[ref.Name] = manifests
 		}
-		if overrides := tunedAcceleratorOverride(ref, CriteriaAcceleratorVR200); overrides != nil {
+		if overrides := tunedAcceleratorOverride(ref, CriteriaAcceleratorVR200); overrides != nil && !recorded.tunedSet {
+			recorded.tunedAccelerator, _ = overrides["accelerator"].(string)
+			recorded.tunedSet = true
 			overrides["accelerator"] = string(CriteriaAcceleratorVeraRubinNVL72)
-			recorded.tunedAccelerator = true
+		}
+	}
+
+	for name, phase := range validationPhases(r.Validation) {
+		pointers := benchmarkProfileValues(phase)
+		values := make([]string, len(pointers))
+		for i, pointer := range pointers {
+			values[i] = *pointer
+		}
+		if rewritten := rewriteNames(values, currentBenchmarkProfile); rewritten != nil {
+			for i, pointer := range pointers {
+				*pointer = values[i]
+			}
+			if recorded.benchmarks == nil {
+				recorded.benchmarks = make(map[string]recordedNames)
+			}
+			recorded.benchmarks[name] = rewritten
 		}
 	}
 
@@ -287,7 +521,7 @@ func (r *RecipeResult) NormalizeDeprecated() (deprecation.Notice, bool) {
 			Anchor:      legacyAcceleratorAnchor,
 		}
 	}
-	r.recorded = &recorded
+	r.recorded = recorded.keeping(r.recorded)
 	return notice, true
 }
 
@@ -297,9 +531,9 @@ func (r *RecipeResult) NormalizeDeprecated() (deprecation.Notice, bool) {
 // content, such as a digest or an attestation compared with signed evidence,
 // needs the spellings the file holds.
 //
-// Only the rewritten spellings are restored, each at the position it was
-// rewritten. Everything else, including a change made to the recipe after it
-// was loaded, is as it stands in r. It returns r itself when loading rewrote
+// Only the rewritten spellings are restored, each to the occurrence that held
+// it. Everything else, including a change made to the recipe after it was
+// loaded, is as it stands in r. It returns r itself when loading rewrote
 // nothing.
 func (r *RecipeResult) AsRecorded() *RecipeResult {
 	if r == nil || r.recorded == nil {
@@ -311,27 +545,44 @@ func (r *RecipeResult) AsRecorded() *RecipeResult {
 	if rec.accelerator != "" && out.Criteria != nil && out.Criteria.Accelerator == CriteriaAcceleratorVeraRubinNVL72 {
 		out.Criteria.Accelerator = rec.accelerator
 	}
-	restoreNames(out.Metadata.AppliedOverlays, rec.applied)
-	for _, r := range rec.excluded {
-		if r.index < len(out.Metadata.ExcludedOverlays) && out.Metadata.ExcludedOverlays[r.index].Name == r.current {
-			out.Metadata.ExcludedOverlays[r.index].Name = r.earlier
-		}
-	}
-	for _, r := range rec.warnings {
-		if r.index < len(out.Metadata.ConstraintWarnings) && out.Metadata.ConstraintWarnings[r.index].Overlay == r.current {
-			out.Metadata.ConstraintWarnings[r.index].Overlay = r.earlier
-		}
-	}
+	rec.applied.restore(out.Metadata.AppliedOverlays)
+
+	excluded := namesOf(out.Metadata.ExcludedOverlays, excludedOverlayName)
+	rec.excluded.restore(excluded)
+	setNames(out.Metadata.ExcludedOverlays, excludedOverlayName, excluded)
+
+	restoreWarnings(out.Metadata.ConstraintWarnings, rec.warnings)
+
+	tunedRestored := false
 	for i := range out.ComponentRefs {
 		ref := &out.ComponentRefs[i]
 		if manifests, rewritten := rec.manifests[ref.Name]; rewritten {
-			restoreNames(ref.ManifestFiles, manifests.files)
-			restoreNames(ref.PreManifestFiles, manifests.pre)
+			manifests.files.restore(ref.ManifestFiles)
+			manifests.pre.restore(ref.PreManifestFiles)
 		}
-		if rec.tunedAccelerator {
-			if overrides := tunedAcceleratorOverride(ref, CriteriaAcceleratorVeraRubinNVL72); overrides != nil {
-				overrides["accelerator"] = string(CriteriaAcceleratorVR200)
-			}
+		// Restore only the exact string loading wrote. A value a caller
+		// set afterwards, even one that reads as the same accelerator, is
+		// an edit and stays.
+		if rec.tunedSet && !tunedRestored && ref.Name == nodewrightCustomizationsComponent &&
+			ref.Overrides["accelerator"] == string(CriteriaAcceleratorVeraRubinNVL72) {
+
+			ref.Overrides["accelerator"] = rec.tunedAccelerator
+			tunedRestored = true
+		}
+	}
+	for name, phase := range validationPhases(out.Validation) {
+		rewritten, ok := rec.benchmarks[name]
+		if !ok {
+			continue
+		}
+		pointers := benchmarkProfileValues(phase)
+		values := make([]string, len(pointers))
+		for i, pointer := range pointers {
+			values[i] = *pointer
+		}
+		rewritten.restore(values)
+		for i, pointer := range pointers {
+			*pointer = values[i]
 		}
 	}
 	return out
@@ -341,6 +592,64 @@ func (r *RecipeResult) AsRecorded() *RecipeResult {
 // override selects a tuning profile. An overlay or recipe written against an
 // earlier release sets it to the earlier accelerator value.
 const nodewrightCustomizationsComponent = "nodewright-customizations"
+
+// tunedAccelerators maps an AICR accelerator value to the name
+// nodewright-packages publishes its nvidia-tuned profile under, where the two
+// differ.
+var tunedAccelerators = map[CriteriaAcceleratorType]string{
+	CriteriaAcceleratorVeraRubinNVL72: string(CriteriaAcceleratorVR200),
+}
+
+// ResolveTunedAccelerator rewrites, in the resolved values of component, the
+// accelerator handed to the nodewright tuning manifests to the profile name
+// nvidia-tuned knows. nvidia-tuned builds its profile directory from this
+// value and exits when the directory is missing.
+//
+// It is applied to values on their way out of AICR, to a renderer, a bundle
+// or a caller, and not in the embedded manifest, so a manifest a site
+// supplies through --data receives the same value. The recipe itself keeps
+// the AICR value. Other components and other values are left alone.
+func ResolveTunedAccelerator(component string, values map[string]any) {
+	if component != nodewrightCustomizationsComponent {
+		return
+	}
+	accelerator, ok := values["accelerator"].(string)
+	if !ok {
+		return
+	}
+	// Read the way a criteria value is, so a padded or differently cased
+	// value from a values file comes out the same from every interface.
+	normalized := CriteriaAcceleratorType(normalizeCriteriaValue(accelerator))
+	if tuned, differs := tunedAccelerators[normalized]; differs {
+		values["accelerator"] = tuned
+		return
+	}
+	if _, deprecated := DeprecatedAcceleratorNotice(accelerator); deprecated {
+		// Already the profile name; hand it out in its plain form.
+		values["accelerator"] = string(normalized)
+	}
+}
+
+// CanonicalTunedAccelerator rewrites, in the resolved values of component, a
+// tuning accelerator given in the earlier spelling to the current AICR value.
+// A value override such as --set can still carry the earlier spelling, and
+// the profile locks compare against what the recipe and its profile declare,
+// which is the current value. ResolveTunedAccelerator then turns the value
+// into the one that is deployed.
+func CanonicalTunedAccelerator(component string, values map[string]any) {
+	if component != nodewrightCustomizationsComponent {
+		return
+	}
+	accelerator, ok := values["accelerator"].(string)
+	if !ok {
+		return
+	}
+	if notice, deprecated := DeprecatedAcceleratorNotice(accelerator); deprecated {
+		values["accelerator"] = string(CriteriaAcceleratorVeraRubinNVL72)
+		notice.Subject = nodewrightCustomizationsComponent + " " + notice.Subject + " in a value override"
+		deprecation.Warn(notice)
+	}
+}
 
 // benchmarkProfileConstraint is the performance constraint whose value names
 // an "accelerator/service" pair.
@@ -357,8 +666,31 @@ func normalizeDeprecatedComponentRefs(refs []ComponentRef, source string) {
 		deprecation.Warn(overlayNameNotice("manifest path", manifests[current], current, source))
 	}
 	for i := range refs {
+		// A reference that named one manifest by both paths now names it
+		// twice, and would hand a caller the same object twice.
+		if len(manifests) > 0 {
+			refs[i].ManifestFiles = withoutRepeats(refs[i].ManifestFiles, manifests)
+			refs[i].PreManifestFiles = withoutRepeats(refs[i].PreManifestFiles, manifests)
+		}
 		normalizeTunedAcceleratorOverride(refs[i].Name, refs[i].Overrides, source)
 	}
+}
+
+// withoutRepeats drops the later occurrences of the paths in rewritten, the
+// ones a rewrite can have made repeat. Other repeats are left as they were.
+func withoutRepeats(files []string, rewritten map[string]string) []string {
+	seen := make(map[string]bool, len(rewritten))
+	out := files[:0]
+	for _, file := range files {
+		if _, wasRewritten := rewritten[file]; wasRewritten {
+			if seen[file] {
+				continue
+			}
+			seen[file] = true
+		}
+		out = append(out, file)
+	}
+	return out
 }
 
 // normalizeTunedAcceleratorOverride rewrites the tuning component's
@@ -385,15 +717,12 @@ func normalizeBenchmarkProfiles(constraints []Constraint, source string) {
 		if constraints[i].Name != benchmarkProfileConstraint {
 			continue
 		}
-		accelerator, service, paired := strings.Cut(constraints[i].Value, "/")
-		if !paired {
+		current, rewritten := currentBenchmarkProfile(constraints[i].Value)
+		if !rewritten {
 			continue
 		}
-		if notice, deprecated := DeprecatedAcceleratorNotice(accelerator); deprecated {
-			constraints[i].Value = string(CriteriaAcceleratorVeraRubinNVL72) + "/" + service
-			notice.Subject = benchmarkProfileConstraint + " " + notice.Subject + " in " + source
-			deprecation.Warn(notice)
-		}
+		deprecation.Warn(overlayNameNotice(benchmarkProfileConstraint, constraints[i].Value, current, source))
+		constraints[i].Value = current
 	}
 }
 
