@@ -51,6 +51,22 @@ func swapNamePrefix(name, from, to string) (string, bool) {
 	return to + rest, true
 }
 
+// currentCriteria returns criteria with any deprecated value rewritten. It
+// returns criteria itself when there is nothing to rewrite and a rewritten
+// copy otherwise, so a caller's value is never changed. The store's exported
+// queries use it because a Go caller can reach them with criteria that never
+// went through a Parse function.
+func currentCriteria(criteria *Criteria) *Criteria {
+	if criteria == nil {
+		return nil
+	}
+	current := *criteria
+	if _, deprecated := current.NormalizeDeprecated(); !deprecated {
+		return criteria
+	}
+	return &current
+}
+
 // overlaysDir is the catalog directory that holds overlay files.
 const overlaysDir = "overlays/"
 

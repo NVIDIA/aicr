@@ -629,6 +629,7 @@ func (s *MetadataStore) resolveInheritanceChain(recipeName string) ([]*RecipeMet
 // This is used by both BuildRecipeResult and BuildRecipeResultWithEvaluator
 // to ensure consistent candidate selection regardless of call site.
 func (s *MetadataStore) FindMatchingOverlays(criteria *Criteria) []*RecipeMetadata {
+	criteria = currentCriteria(criteria)
 	matches := make([]*RecipeMetadata, 0, len(s.Overlays))
 
 	for _, overlay := range s.Overlays {
@@ -1160,6 +1161,7 @@ func (s *MetadataStore) BuildRecipeResult(ctx context.Context, criteria *Criteri
 // name=value profile selection, or the declaration's default when selection is
 // empty.
 func (s *MetadataStore) BuildRecipeResultWithProfile(ctx context.Context, criteria *Criteria, selection string) (*RecipeResult, error) {
+	criteria = currentCriteria(criteria)
 	select {
 	case <-ctx.Done():
 		return nil, aicrerrors.WrapWithContext(
@@ -1245,6 +1247,7 @@ func (s *MetadataStore) BuildRecipeResultWithEvaluatorAndProfile(
 	selection string,
 ) (*RecipeResult, error) {
 
+	criteria = currentCriteria(criteria)
 	if evaluator == nil {
 		return s.BuildRecipeResultWithProfile(ctx, criteria, selection)
 	}
