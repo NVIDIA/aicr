@@ -16,7 +16,10 @@ package recipe
 
 import (
 	"fmt"
+	"maps"
 	"path"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	"aicr.run/pkg/deprecation"
@@ -86,22 +89,36 @@ func currentCatalogPath(catalogPath string) (string, bool) {
 	return currentOverlayPath(catalogPath)
 }
 
+// renamedCatalogFile returns the current path of a catalog file that is asked
+// for by the path it had before it was renamed. Providers fall back to it
+// when the earlier path is not there, so a reference that reaches a provider
+// without having been rewritten (a mixin, an adopted recipe) still resolves.
+func renamedCatalogFile(catalogPath string) (string, bool) {
+	current, renamed := renamedManifests[path.Clean(filepath.ToSlash(catalogPath))]
+	return current, renamed
+}
+
 // currentManifestPaths rewrites, in place, the manifest references a recipe
 // or overlay written against an earlier release makes by their earlier paths.
-// It returns the first earlier path it rewrote, or "" when there was none.
-func currentManifestPaths(refs []ComponentRef) string {
-	first := ""
-	for i := range refs {
-		for j, file := range refs[i].ManifestFiles {
+// It returns the earlier paths it rewrote, keyed by their current path.
+func currentManifestPaths(refs []ComponentRef) map[string]string {
+	var rewritten map[string]string
+	rewrite := func(files []string) {
+		for j, file := range files {
 			if current, renamed := renamedManifests[file]; renamed {
-				refs[i].ManifestFiles[j] = current
-				if first == "" {
-					first = file
+				files[j] = current
+				if rewritten == nil {
+					rewritten = make(map[string]string)
 				}
+				rewritten[current] = file
 			}
 		}
 	}
-	return first
+	for i := range refs {
+		rewrite(refs[i].ManifestFiles)
+		rewrite(refs[i].PreManifestFiles)
+	}
+	return rewritten
 }
 
 // currentOverlayPath returns the catalog path an overlay file named for the
@@ -115,68 +132,113 @@ func currentOverlayPath(catalogPath string) (string, bool) {
 	return dir + current, renamed
 }
 
+// recordedSpellings is what loading a recipe rewrote: the accelerator value
+// the file held, and the earlier overlay names and manifest paths keyed by
+// the current ones that replaced them. It is never modified once attached to
+// a recipe, so copies of the recipe share it.
+type recordedSpellings struct {
+	accelerator CriteriaAcceleratorType
+	names       map[string]string
+}
+
 // NormalizeDeprecated rewrites a recipe written by an earlier release to the
 // current criteria values, overlay names and manifest paths. It returns one
 // notice when it rewrote anything: the one for the criteria value when that
-// was rewritten, otherwise one naming the first earlier spelling it found, so
-// a recipe migrated only in part is still announced.
+// was rewritten, otherwise one naming an earlier spelling it found, so a
+// recipe migrated only in part is still announced.
 //
-// The recipe as it was recorded stays available through AsRecorded.
+// The spellings the recipe was recorded with stay available through
+// AsRecorded.
 func (r *RecipeResult) NormalizeDeprecated() (deprecation.Notice, bool) {
 	if r == nil {
 		return deprecation.Notice{}, false
 	}
-	recorded := r.DeepCopy()
-
-	earlier := ""
-	note := func(spelling string) {
-		if earlier == "" {
-			earlier = spelling
+	names := currentManifestPaths(r.ComponentRefs)
+	rename := func(name string) string {
+		current, renamed := CurrentRecipeName(name)
+		if renamed {
+			if names == nil {
+				names = make(map[string]string)
+			}
+			names[current] = name
 		}
+		return current
 	}
 	for i, name := range r.Metadata.AppliedOverlays {
-		if current, renamed := CurrentRecipeName(name); renamed {
-			r.Metadata.AppliedOverlays[i] = current
-			note(name)
-		}
+		r.Metadata.AppliedOverlays[i] = rename(name)
 	}
 	for i := range r.Metadata.ExcludedOverlays {
-		name := r.Metadata.ExcludedOverlays[i].Name
-		if current, renamed := CurrentRecipeName(name); renamed {
-			r.Metadata.ExcludedOverlays[i].Name = current
-			note(name)
-		}
+		r.Metadata.ExcludedOverlays[i].Name = rename(r.Metadata.ExcludedOverlays[i].Name)
 	}
-	if file := currentManifestPaths(r.ComponentRefs); file != "" {
-		note(file)
+	for i := range r.Metadata.ConstraintWarnings {
+		r.Metadata.ConstraintWarnings[i].Overlay = rename(r.Metadata.ConstraintWarnings[i].Overlay)
 	}
 
-	notice, deprecated := r.Criteria.NormalizeDeprecated()
-	if !deprecated && earlier == "" {
-		return deprecation.Notice{}, false
+	recorded := recordedSpellings{names: names}
+	if r.Criteria != nil {
+		recorded.accelerator = r.Criteria.Accelerator
 	}
-	r.recorded = recorded
+	notice, deprecated := r.Criteria.NormalizeDeprecated()
 	if !deprecated {
+		recorded.accelerator = ""
+		if len(names) == 0 {
+			return deprecation.Notice{}, false
+		}
+		current := slices.Min(slices.Collect(maps.Keys(names)))
 		notice = deprecation.Notice{
-			Subject:     fmt.Sprintf("%q in a recipe", earlier),
-			Replacement: fmt.Sprintf("the %q spelling", string(CriteriaAcceleratorVeraRubinNVL72)),
+			Subject:     fmt.Sprintf("%q in a recipe", names[current]),
+			Replacement: fmt.Sprintf("%q", current),
 			RemovedIn:   legacyAcceleratorRemovedIn,
 			Anchor:      legacyAcceleratorAnchor,
 		}
 	}
+	r.recorded = &recorded
 	return notice, true
 }
 
-// AsRecorded returns the recipe as the file it was loaded from recorded it.
-// Loading rewrites deprecated values so the recipe behaves like one resolved
-// today, but a caller that identifies the recipe by its content, such as a
-// digest or an attestation compared with signed evidence, needs the values
-// the file holds. It returns r itself when loading rewrote nothing.
+// AsRecorded returns the recipe with the spellings the file it was loaded
+// from recorded. Loading rewrites deprecated values so the recipe behaves
+// like one resolved today, but a caller that identifies the recipe by its
+// content, such as a digest or an attestation compared with signed evidence,
+// needs the spellings the file holds.
+//
+// Only the rewritten spellings are restored. Everything else, including a
+// change made to the recipe after it was loaded, is as it stands in r. It
+// returns r itself when loading rewrote nothing.
 func (r *RecipeResult) AsRecorded() *RecipeResult {
-	if r != nil && r.recorded != nil {
-		return r.recorded
+	if r == nil || r.recorded == nil {
+		return r
 	}
-	return r
+	rec := r.recorded
+	earlier := func(name string) string {
+		if recordedName, rewritten := rec.names[name]; rewritten {
+			return recordedName
+		}
+		return name
+	}
+	out := r.DeepCopy()
+	out.recorded = nil
+	if rec.accelerator != "" && out.Criteria != nil && out.Criteria.Accelerator == CriteriaAcceleratorVeraRubinNVL72 {
+		out.Criteria.Accelerator = rec.accelerator
+	}
+	for i, name := range out.Metadata.AppliedOverlays {
+		out.Metadata.AppliedOverlays[i] = earlier(name)
+	}
+	for i := range out.Metadata.ExcludedOverlays {
+		out.Metadata.ExcludedOverlays[i].Name = earlier(out.Metadata.ExcludedOverlays[i].Name)
+	}
+	for i := range out.Metadata.ConstraintWarnings {
+		out.Metadata.ConstraintWarnings[i].Overlay = earlier(out.Metadata.ConstraintWarnings[i].Overlay)
+	}
+	for i := range out.ComponentRefs {
+		for j, file := range out.ComponentRefs[i].ManifestFiles {
+			out.ComponentRefs[i].ManifestFiles[j] = earlier(file)
+		}
+		for j, file := range out.ComponentRefs[i].PreManifestFiles {
+			out.ComponentRefs[i].PreManifestFiles[j] = earlier(file)
+		}
+	}
+	return out
 }
 
 // normalizeDeprecatedOverlay rewrites an overlay decoded from source to the
@@ -193,7 +255,10 @@ func normalizeDeprecatedOverlay(md *RecipeMetadata, source string) bool {
 		notice.Subject += " in " + source
 		deprecation.Warn(notice)
 	}
-	currentManifestPaths(md.Spec.ComponentRefs)
+	manifests := currentManifestPaths(md.Spec.ComponentRefs)
+	for _, current := range slices.Sorted(maps.Keys(manifests)) {
+		deprecation.Warn(overlayNameNotice("manifest path", manifests[current], current, source))
+	}
 	current, nameRewritten := CurrentRecipeName(md.Metadata.Name)
 	if nameRewritten {
 		deprecation.Warn(overlayNameNotice("metadata.name", md.Metadata.Name, current, source))

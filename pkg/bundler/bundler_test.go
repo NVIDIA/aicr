@@ -6907,3 +6907,32 @@ func TestBuildDeployer_BundleChartVersion(t *testing.T) {
 		t.Errorf("Generator.BundleChartVersion = %q, want %q", got, "1.2.3+build.5")
 	}
 }
+
+// The RKE2 overlays carry the AICR accelerator value for the nodewright
+// tuning manifests. nvidia-tuned publishes its Vera Rubin NVL72 profile under
+// an earlier name and exits when the profile directory is missing, so the
+// value is rewritten before any manifest renders, embedded or site-supplied.
+func TestResolveNodewrightTunedAccelerator(t *testing.T) {
+	tests := []struct {
+		name   string
+		values map[string]map[string]any
+		want   any
+	}{
+		{"Vera Rubin NVL72", map[string]map[string]any{"nodewright-customizations": {"accelerator": "vera-rubin-nvl72"}}, "vr200"},
+		{"the profile name itself", map[string]map[string]any{"nodewright-customizations": {"accelerator": "vr200"}}, "vr200"},
+		{"another accelerator", map[string]map[string]any{"nodewright-customizations": {"accelerator": "gb300"}}, "gb300"},
+		{"no accelerator set", map[string]map[string]any{"nodewright-customizations": {"service": "rke2"}}, nil},
+		{"another component", map[string]map[string]any{"gpu-operator": {"accelerator": "vera-rubin-nvl72"}}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resolveNodewrightTunedAccelerator(tt.values)
+			if got := tt.values["nodewright-customizations"]["accelerator"]; got != tt.want {
+				t.Errorf("nodewright-customizations accelerator = %v, want %v", got, tt.want)
+			}
+			if other := tt.values["gpu-operator"]; other != nil && other["accelerator"] != "vera-rubin-nvl72" {
+				t.Errorf("another component's value was rewritten: %v", other)
+			}
+		})
+	}
+}

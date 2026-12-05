@@ -1534,9 +1534,9 @@ type RecipeResult struct {
 	// an external source before BindDataProvider binds one).
 	provider DataProvider
 
-	// recorded is the recipe as its source file recorded it. It is set only
-	// when loading rewrote deprecated values; see AsRecorded.
-	recorded *RecipeResult
+	// recorded holds the spellings loading rewrote. It is set only when
+	// loading rewrote deprecated values; see AsRecorded.
+	recorded *recordedSpellings
 
 	// owner identifies the *Builder that produced this RecipeResult.
 	// Stamped by Builder.buildWithStore (covers BuildFromCriteria and

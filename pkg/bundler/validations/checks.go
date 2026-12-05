@@ -31,6 +31,7 @@ import (
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/bundler/drainscope"
 	"aicr.run/pkg/component"
+	"aicr.run/pkg/deprecation"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/recipe"
 )
@@ -4171,7 +4172,9 @@ func CheckNVSentinelPreflightGangSchedulerRequired(ctx context.Context, componen
 // sides of the comparison go through it.
 func currentAccelerator(value string) string {
 	criteria := recipe.Criteria{Accelerator: recipe.CriteriaAcceleratorType(value)}
-	if _, deprecated := criteria.NormalizeDeprecated(); deprecated {
+	if notice, deprecated := criteria.NormalizeDeprecated(); deprecated {
+		notice.Subject += " in a registry condition"
+		deprecation.Warn(notice)
 		return string(criteria.Accelerator)
 	}
 	return value

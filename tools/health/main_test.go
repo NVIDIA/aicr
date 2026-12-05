@@ -696,12 +696,10 @@ func TestEveryPublishedCoordinateHasARow(t *testing.T) {
 		t.Fatalf("read %s: %v", matrixFile, err)
 	}
 
-	// Assert on the rendered deep-link, which is what a reader follows — a
-	// row alone is not enough if the link is missing. The link text is not
-	// compared: it is the recipe's current coordinate, which differs from the
-	// published route for runs recorded under an earlier accelerator value.
+	// Assert on the rendered Evidence cell, which is what a reader follows —
+	// a row alone is not enough if the deep-link is missing.
 	for _, path := range paths {
-		cell := "](" + testgrid.Origin + "/#/" + path + ")"
+		cell := "[" + path + "](" + testgrid.Origin + "/#/" + path + ")"
 		if !strings.Contains(string(rendered), cell) {
 			t.Errorf("published coordinate %q has no Evidence deep-link in the generated matrix; "+
 				"its validation.aicr.run link would be dropped", path)

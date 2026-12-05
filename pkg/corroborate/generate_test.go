@@ -815,6 +815,50 @@ func TestAggregateResilience(t *testing.T) {
 	}
 }
 
+// Runs published before an accelerator rename and runs published after it
+// belong to one recipe. They aggregate at the current coordinate under the
+// current recipe name, with both signers' history, instead of the later runs
+// being skipped as a second coordinate claiming the name.
+func TestAggregateMergesEarlierAcceleratorSpelling(t *testing.T) {
+	mk := func(dash, recipeName, signerID string) *signerRun {
+		return &signerRun{
+			meta: RunMeta{
+				Coordinate: RunMetaCoordinate{Group: "rke2", Dashboard: dash, Tab: "training"},
+				Recipe:     recipeName,
+				// A source is identified by its issuer and identity together.
+				Signer: RunMetaSigner{IDHash: signerID, Issuer: "https://issuer.example", Identity: "id-" + signerID},
+			},
+			statuses: map[string]map[string]string{},
+		}
+	}
+	got := aggregate([]*signerRun{
+		mk("vr200-ubuntu", "vr200-rke2-ubuntu-training", "s1"),
+		mk("vera-rubin-nvl72-ubuntu", "vera-rubin-nvl72-rke2-ubuntu-training", "s2"),
+		mk("h100-ubuntu", "h100-rke2-ubuntu-training", "s3"),
+	})
+
+	const current = "rke2/vera-rubin-nvl72-ubuntu/training"
+	agg, ok := got[current]
+	if !ok {
+		t.Fatalf("no aggregate at %s; got %v", current, keysOf(got))
+	}
+	if _, earlier := got["rke2/vr200-ubuntu/training"]; earlier {
+		t.Error("the earlier coordinate is still a separate aggregate")
+	}
+	if agg.name != "vera-rubin-nvl72-rke2-ubuntu-training" {
+		t.Errorf("aggregate name = %q, want the current recipe name", agg.name)
+	}
+	if len(agg.bySigner) != 2 {
+		t.Errorf("aggregate has %d signers, want the runs published under both spellings", len(agg.bySigner))
+	}
+	if string(agg.criteria.Accelerator) != "vera-rubin-nvl72" {
+		t.Errorf("criteria.accelerator = %q, want the current value", agg.criteria.Accelerator)
+	}
+	if _, ok := got["rke2/h100-ubuntu/training"]; !ok || len(got) != 2 {
+		t.Errorf("an unrelated coordinate was affected: %v", keysOf(got))
+	}
+}
+
 // TestGenerateProfiledRun pins the profile plumbing end-to-end: a run whose
 // meta.json carries "profile" and a profile-suffixed coordinate tab must
 // aggregate with the suffix stripped BEFORE criteria inversion (platform stays

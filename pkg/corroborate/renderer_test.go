@@ -47,3 +47,20 @@ func TestRendererCommitLinkRequiresSHA(t *testing.T) {
 		}
 	}
 }
+
+// A dashboard link written before an accelerator rename names the earlier
+// value in its second segment. The renderer rewrites that segment before it
+// looks the route up, so the link still opens its recipe.
+func TestRendererRoutesEarlierAcceleratorLinks(t *testing.T) {
+	html := string(rendererHTML)
+	wants := []string{
+		`const EARLIER_ACCELERATORS = { "vr200": "vera-rubin-nvl72" };`,
+		`if (s === earlier || s.startsWith(earlier + "-")) return current + s.slice(earlier.length);`,
+		`if (seg.length > 1) seg[1] = currentDashboardSeg(seg[1]);`,
+	}
+	for _, want := range wants {
+		if !strings.Contains(html, want) {
+			t.Errorf("renderer does not route earlier-accelerator links: missing %q", want)
+		}
+	}
+}

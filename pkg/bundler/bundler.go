@@ -406,6 +406,7 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	if exposureErr := r.resolveAgentgatewayExposure(componentValues); exposureErr != nil {
 		return nil, exposureErr
 	}
+	resolveNodewrightTunedAccelerator(componentValues)
 
 	if artifactErr := profileBaseline.ValidateArtifactLock(ctx, recipeResult.ComponentRefs, componentValues, dynamicValues); artifactErr != nil {
 		return nil, artifactErr
@@ -5084,5 +5085,33 @@ func (b *DefaultBundler) injectDRAChartVersionAnnotation(
 			section["podAnnotations"] = annotations
 		}
 		annotations[draChartVersionAnnotation] = gpuOperatorVersion
+	}
+}
+
+// nodewrightCustomizationsComponent is the component whose manifests configure
+// the nodewright tuning packages.
+const nodewrightCustomizationsComponent = "nodewright-customizations"
+
+// nodewrightTunedAccelerators maps an AICR accelerator value to the name
+// nodewright-packages publishes its nvidia-tuned profile under, where the two
+// differ.
+var nodewrightTunedAccelerators = map[string]string{
+	string(recipe.CriteriaAcceleratorVeraRubinNVL72): "vr200",
+}
+
+// resolveNodewrightTunedAccelerator rewrites the accelerator value handed to
+// the nodewright tuning manifests to the profile name nvidia-tuned knows.
+// nvidia-tuned builds its profile directory from this value and exits when
+// the directory is missing. It is rewritten here, in the values, rather than
+// in the embedded manifest, so a manifest a site supplies through --data
+// receives the same value.
+func resolveNodewrightTunedAccelerator(componentValues map[string]map[string]any) {
+	values := componentValues[nodewrightCustomizationsComponent]
+	accelerator, ok := values["accelerator"].(string)
+	if !ok {
+		return
+	}
+	if tuned, differs := nodewrightTunedAccelerators[accelerator]; differs {
+		values["accelerator"] = tuned
 	}
 }
