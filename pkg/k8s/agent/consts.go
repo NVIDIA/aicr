@@ -61,6 +61,9 @@ const (
 	perconaAPIGroup = "psmdb.percona.com"
 	perconaResource = "perconaservermongodbs"
 
+	nodeResourceTopologyAPIGroup = "topology.node.k8s.io"
+	nodeResourceTopologyResource = "noderesourcetopologies"
+
 	// rbacAPIGroup is the API group RoleRef / ClusterRoleRef values bind
 	// against, and that PolicyRules use when permitting Role / RoleBinding
 	// / ClusterRole / ClusterRoleBinding resources.
