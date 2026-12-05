@@ -198,7 +198,8 @@ func LoadFromFileWithProviderProfile(
 					fmt.Sprintf("failed to strictly decode profile recipe from %q", path))
 			}
 		}
-		if notice, deprecated := rec.NormalizeDeprecated(); deprecated {
+		// Announced, not rewritten: the recipe is used as it was written.
+		if notice, deprecated := rec.DeprecatedNotice(); deprecated {
 			notice.Subject += " in " + path
 			deprecation.Warn(notice)
 		}

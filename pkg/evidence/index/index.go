@@ -199,6 +199,9 @@ func pointersFor(id string) ([]sourcePointer, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The index is keyed by the current recipe name. A recipe saved by an
+	// earlier release derives the earlier one.
+	id, _ = recipe.CurrentRecipeName(id)
 	return doc[id], nil
 }
 

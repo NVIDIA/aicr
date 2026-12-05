@@ -325,7 +325,10 @@ func ToInternalAllowLists(al *AllowLists) *recipe.AllowLists {
 	accelerators := typesFromStrings[recipe.CriteriaAcceleratorType](al.Accelerators)
 	for i, accelerator := range accelerators {
 		entry := recipe.Criteria{Accelerator: accelerator}
-		entry.NormalizeDeprecated()
+		if notice, deprecated := entry.NormalizeDeprecated(); deprecated {
+			notice.Subject += " in an allowlist"
+			warnDeprecation(notice)
+		}
 		accelerators[i] = entry.Accelerator
 	}
 	return &recipe.AllowLists{

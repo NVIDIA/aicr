@@ -343,10 +343,14 @@ func staticOverlaySources(ctx context.Context, dp DataProvider, add func(string,
 		if h.Metadata.Name == "" {
 			return nil
 		}
-		if prior, ok := seen[h.Metadata.Name]; ok {
-			add(name, "metadata.name", aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf("duplicate overlay name %q also declared in %s", h.Metadata.Name, prior)))
+		// Compared by the name the overlay loads under: one written with
+		// an earlier name collides with the current one when the catalog
+		// loads, so it has to collide here too.
+		loadedName, _ := CurrentRecipeName(h.Metadata.Name)
+		if prior, ok := seen[loadedName]; ok {
+			add(name, "metadata.name", aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf("duplicate overlay name %q also declared in %s", loadedName, prior)))
 		}
-		seen[h.Metadata.Name] = name
+		seen[loadedName] = name
 		sources[h.Metadata.Name] = name
 		return nil
 	})
@@ -401,9 +405,11 @@ func validateStaticOverlayName(ctx context.Context, dp DataProvider, path, dataD
 			return aicrerrors.WrapWithContext(aicrerrors.ErrCodeInvalidRequest, "invalid overlay header", err,
 				map[string]any{"file": name})
 		}
-		if source.Kind == RecipeMetadataKind && source.Metadata.Name == hdr.Metadata.Name {
+		sourceName, _ := CurrentRecipeName(source.Metadata.Name)
+		candidateName, _ := CurrentRecipeName(hdr.Metadata.Name)
+		if source.Kind == RecipeMetadataKind && sourceName == candidateName {
 			return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
-				fmt.Sprintf("duplicate overlay name %q also declared in %s", hdr.Metadata.Name, name))
+				fmt.Sprintf("duplicate overlay name %q also declared in %s", candidateName, name))
 		}
 		return nil
 	})

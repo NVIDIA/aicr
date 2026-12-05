@@ -382,7 +382,7 @@ constrained:
       ParseRuntimeInventoryMode: behavioral
       QueryRequest: type
       RecipeResult: type
-      RecipeResult.NormalizeDeprecated: behavioral
+      RecipeResult.DeprecatedNotice: behavioral
       RecipeResultKind: const
       RuntimeInventoryModes: behavioral
   pkg/snapshotter:
