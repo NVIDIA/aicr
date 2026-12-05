@@ -39,8 +39,12 @@ func TestDeploymentVersionConstraintsAdmitPins(t *testing.T) {
 	}
 
 	names := make([]string, 0, len(store.Overlays))
-	for name := range store.Overlays {
+	declared := make(map[string]Criteria, len(store.Overlays))
+	for name, overlay := range store.Overlays {
 		names = append(names, name)
+		if overlay.Spec.Criteria != nil {
+			declared[name] = *overlay.Spec.Criteria
+		}
 	}
 	sort.Strings(names)
 
@@ -53,13 +57,13 @@ func TestDeploymentVersionConstraintsAdmitPins(t *testing.T) {
 		}
 	}
 	for _, name := range names {
-		if store.Overlays[name].Spec.Criteria == nil {
+		filled, ok := declared[name]
+		if !ok {
 			continue
 		}
 		// FillUnsetWithAny writes through its receiver, and the store is the
 		// shared cached catalog.
-		declared := *store.Overlays[name].Spec.Criteria
-		criteria := declared.FillUnsetWithAny()
+		criteria := filled.FillUnsetWithAny()
 		result, err := store.BuildRecipeResult(ctx, criteria)
 		if err != nil {
 			t.Errorf("%s: BuildRecipeResult: %v", name, err)
@@ -88,6 +92,20 @@ func TestDeploymentVersionConstraintsAdmitPins(t *testing.T) {
 				continue
 			}
 			check(name+" with "+selection, result)
+		}
+	}
+
+	for _, name := range names {
+		want, ok := declared[name]
+		if !ok {
+			continue
+		}
+		got := store.Overlays[name].Spec.Criteria
+		switch {
+		case got == nil:
+			t.Errorf("%s: resolving recipes cleared the cached overlay's criteria %+v", name, want)
+		case *got != want:
+			t.Errorf("%s: resolving recipes changed the cached overlay's criteria from %+v to %+v", name, want, *got)
 		}
 	}
 
