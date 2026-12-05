@@ -495,7 +495,9 @@ same `--data` directory, unedited, and the same `--external-only` choice. If
 the catalog has changed on purpose, resolve the recipe again with `aicr
 recipe`. Point `--data` at a directory without VCS metadata, such as a `git
 archive` export or a subdirectory of the clone. For a recipe with no record,
-resolving it again records its catalog and stops the warning.
+resolve it again from the catalog you intend to load it with. That records
+the catalog and stops the warning, provided the catalog records an identity:
+an OCI source or a `--data` directory read without capture does not.
 
 ## Removed
 
