@@ -1385,3 +1385,85 @@ func TestBundleHandler_SplitReturnsSetZip(t *testing.T) {
 		t.Errorf("zip has a root deploy.sh; a set has one per class")
 	}
 }
+
+// A recipe posted to /v1/bundle that an earlier release wrote is announced
+// with the deprecation link, whichever earlier spelling it carries. The
+// header is set before the recipe is checked further, so the client learns of
+// the replacement even when the request is then rejected.
+func TestBundleHandler_EarlierReleaseRecipe(t *testing.T) {
+	h := newTestBundleHandler(t)
+	wantLink := "<" + deprecation.DocsURL + "#earlier-vera-rubin-accelerator-value>; rel=\"deprecation\""
+
+	for _, tt := range []struct {
+		name     string
+		body     string
+		wantLink bool
+	}{
+		{
+			name:     "earlier accelerator value",
+			body:     `{"kind":"RecipeResult","apiVersion":"aicr.run/v1","criteria":{"service":"rke2","accelerator":"vr200"},"componentRefs":[]}`,
+			wantLink: true,
+		},
+		{
+			name: "earlier benchmark profile only",
+			body: `{"kind":"RecipeResult","apiVersion":"aicr.run/v1","criteria":{"service":"rke2","accelerator":"vera-rubin-nvl72"},` +
+				`"validation":{"performance":{"constraints":[{"name":"nccl-benchmark-profile","value":"vr200/rke2"}]}},"componentRefs":[]}`,
+			wantLink: true,
+		},
+		{
+			name: "current spellings",
+			body: `{"kind":"RecipeResult","apiVersion":"aicr.run/v1","criteria":{"service":"rke2","accelerator":"vera-rubin-nvl72"},` +
+				`"validation":{"performance":{"constraints":[{"name":"nccl-benchmark-profile","value":"vera-rubin-nvl72/rke2"}]}},"componentRefs":[]}`,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/v1/bundle", strings.NewReader(tt.body))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			h.HandleBundles(w, req)
+
+			link := w.Header().Get("Link")
+			if tt.wantLink && link != wantLink {
+				t.Errorf("Link = %q, want %q (status %d, body %s)", link, wantLink, w.Code, w.Body.String())
+			}
+			if !tt.wantLink && link != "" {
+				t.Errorf("Link = %q, want none for current spellings", link)
+			}
+		})
+	}
+}
+
+// A set parameter that gives the tuning accelerator in its earlier spelling
+// is announced with the deprecation link, like its CLI equivalent. Other
+// overrides, and the current spelling, are not.
+func TestBundleHandler_EarlierTunedOverride(t *testing.T) {
+	h := newTestBundleHandler(t)
+	wantLink := "<" + deprecation.DocsURL + "#earlier-vera-rubin-accelerator-value>; rel=\"deprecation\""
+
+	for _, tt := range []struct {
+		name     string
+		target   string
+		wantLink bool
+	}{
+		{"earlier spelling", "/v1/bundle?set=nodewrightcustomizations:accelerator=vr200", true},
+		{"earlier spelling, component name", "/v1/bundle?set=nodewright-customizations:accelerator=vr200", true},
+		{"current spelling", "/v1/bundle?set=nodewrightcustomizations:accelerator=vera-rubin-nvl72", false},
+		{"another override of the component", "/v1/bundle?set=nodewrightcustomizations:service=rke2", false},
+		{"the same key on another component", "/v1/bundle?set=gpuoperator:accelerator=vr200", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, tt.target, strings.NewReader("not-json"))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			h.HandleBundles(w, req)
+
+			link := w.Header().Get("Link")
+			if tt.wantLink && link != wantLink {
+				t.Errorf("Link = %q, want %q (status %d)", link, wantLink, w.Code)
+			}
+			if !tt.wantLink && link != "" {
+				t.Errorf("Link = %q, want none", link)
+			}
+		})
+	}
+}

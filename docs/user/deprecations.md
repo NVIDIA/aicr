@@ -423,6 +423,9 @@ The earlier value and the earlier overlay names are still accepted as input:
 - `metadata.name` and `spec.base` in an overlay under a `--data` directory, and
   an overlay or manifest file there that is still named for the earlier value.
 - `conditions.accelerator` in a `--data` registry.
+- The `accelerator` override of `nodewright-customizations` in an overlay,
+  mixin or profile declaration, and on `--set`.
+- The accelerator half of an `nccl-benchmark-profile` constraint in an overlay.
 
 Each is read as the current value, and AICR warns once for each. A REST
 response carries a `Link` header with `rel="deprecation"` that points at this

@@ -16,6 +16,8 @@ package recipe
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -942,5 +944,422 @@ func TestNormalizeDeprecatedOverlayProfileAndBenchmark(t *testing.T) {
 	}
 	if got := constraints[1].Value; got != ">= 600" {
 		t.Errorf("another constraint was rewritten to %q", got)
+	}
+}
+
+// ResolveTunedAccelerator rewrites only the tuning component's accelerator,
+// and only a value whose profile name differs.
+func TestResolveTunedAccelerator(t *testing.T) {
+	tests := []struct {
+		name      string
+		component string
+		values    map[string]any
+		want      any
+	}{
+		{"Vera Rubin NVL72", nodewrightCustomizationsComponent, map[string]any{"accelerator": "vera-rubin-nvl72"}, "vr200"},
+		{"the profile name itself", nodewrightCustomizationsComponent, map[string]any{"accelerator": "vr200"}, "vr200"},
+		{"another accelerator", nodewrightCustomizationsComponent, map[string]any{"accelerator": "gb300"}, "gb300"},
+		{"padded profile name from a values file", nodewrightCustomizationsComponent, map[string]any{"accelerator": " vr200 "}, "vr200"},
+		{"padded current value", nodewrightCustomizationsComponent, map[string]any{"accelerator": " Vera-Rubin-NVL72 "}, "vr200"},
+		{"not a string", nodewrightCustomizationsComponent, map[string]any{"accelerator": 7}, 7},
+		{"another component", "gpu-operator", map[string]any{"accelerator": "vera-rubin-nvl72"}, "vera-rubin-nvl72"},
+		{"no values", nodewrightCustomizationsComponent, nil, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ResolveTunedAccelerator(tt.component, tt.values)
+			if got := tt.values["accelerator"]; got != tt.want {
+				t.Errorf("accelerator = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// A value query returns what a caller deploys, so the tuning accelerator
+// comes back as the profile name the tuning package publishes while the
+// recipe's criteria keep the AICR value.
+func TestHydrateResultTunedAccelerator(t *testing.T) {
+	criteria := NewCriteria()
+	criteria.Service = CriteriaServiceRKE2
+	criteria.Accelerator = CriteriaAcceleratorVeraRubinNVL72
+	criteria.OS = CriteriaOSUbuntu
+	criteria.Intent = CriteriaIntentTraining
+	result, err := NewBuilder().BuildFromCriteria(context.Background(), criteria)
+	if err != nil {
+		t.Fatalf("BuildFromCriteria: %v", err)
+	}
+	hydrated, err := HydrateResultWithContext(context.Background(), result)
+	if err != nil {
+		t.Fatalf("HydrateResultWithContext: %v", err)
+	}
+	components, ok := hydrated["components"].(map[string]any)
+	if !ok {
+		t.Fatalf("components is %T", hydrated["components"])
+	}
+	tuning, ok := components[nodewrightCustomizationsComponent].(map[string]any)
+	if !ok {
+		t.Fatalf("no %s component in the hydrated recipe", nodewrightCustomizationsComponent)
+	}
+	values, ok := tuning["values"].(map[string]any)
+	if !ok {
+		t.Fatalf("values is %T", tuning["values"])
+	}
+	if got := values["accelerator"]; got != "vr200" {
+		t.Errorf("queried tuning accelerator = %v, want the profile name nvidia-tuned publishes", got)
+	}
+	if result.Criteria.Accelerator != CriteriaAcceleratorVeraRubinNVL72 {
+		t.Errorf("the recipe's criteria changed to %q", result.Criteria.Accelerator)
+	}
+}
+
+// A mixin in a --data directory that names a manifest by its earlier path is
+// rewritten as the catalog loads, before component references merge.
+func TestExternalMixinManifestPathIsRewrittenAtLoad(t *testing.T) {
+	ctx := context.Background()
+	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), "")
+	registry, err := embedded.ReadFile(ctx, RegistryFileName)
+	if err != nil {
+		t.Fatalf("read embedded registry: %v", err)
+	}
+	const mixin = `kind: RecipeMixin
+apiVersion: aicr.run/v1beta1
+metadata:
+  name: site-nic-policy
+spec:
+  componentRefs:
+    - name: network-operator
+      type: Helm
+      manifestFiles:
+        - components/network-operator/manifests/nic-cluster-policy-nvke-vr200.yaml
+`
+	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+		ExternalDir: providertest.WriteDir(t, map[string][]byte{
+			RegistryFileName:              registry,
+			"mixins/site-nic-policy.yaml": []byte(mixin),
+		}),
+	})
+	if err != nil {
+		t.Fatalf("NewLayeredDataProvider: %v", err)
+	}
+	store, err := LoadMetadataStoreFor(ctx, provider)
+	if err != nil {
+		t.Fatalf("LoadMetadataStoreFor: %v", err)
+	}
+	loaded, ok := store.Mixins["site-nic-policy"]
+	if !ok {
+		t.Fatal("the external mixin did not load")
+	}
+	if got, want := loaded.Spec.ComponentRefs[0].ManifestFiles[0], "components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml"; got != want {
+		t.Errorf("mixin manifestFiles[0] = %q, want %q", got, want)
+	}
+}
+
+// An overlay file written against an earlier release and passed directly as a
+// recipe is hydrated under the current names.
+func TestLoadFromFileEarlierOverlay(t *testing.T) {
+	const overlay = `kind: RecipeMetadata
+apiVersion: aicr.run/v1beta1
+metadata:
+  name: vr200-rke2-ubuntu-training
+spec:
+  base: rke2-training
+  criteria:
+    service: rke2
+    accelerator: vr200
+    os: ubuntu
+    intent: training
+`
+	path := filepath.Join(t.TempDir(), "overlay.yaml")
+	if err := os.WriteFile(path, []byte(overlay), 0o600); err != nil {
+		t.Fatalf("write overlay: %v", err)
+	}
+	result, err := LoadFromFileWithProvider(context.Background(), path, "", "test", nil)
+	if err != nil {
+		t.Fatalf("LoadFromFileWithProvider: %v", err)
+	}
+	if result.Criteria.Accelerator != CriteriaAcceleratorVeraRubinNVL72 {
+		t.Errorf("criteria.accelerator = %q, want %q", result.Criteria.Accelerator, CriteriaAcceleratorVeraRubinNVL72)
+	}
+	if !slices.Contains(result.Metadata.AppliedOverlays, "vera-rubin-nvl72-rke2-ubuntu-training") {
+		t.Errorf("applied %v, want the Vera Rubin NVL72 training leaf", result.Metadata.AppliedOverlays)
+	}
+}
+
+// A value override can still spell the tuning accelerator the earlier way.
+// It is brought to the current value for the profile locks, which compare
+// what the recipe and its profile declare, and then turned into the value
+// that is deployed. Both spellings end as the same deployed value.
+func TestTunedAcceleratorAroundTheProfileLock(t *testing.T) {
+	for _, given := range []string{"vr200", " VR200 ", "vera-rubin-nvl72"} {
+		values := map[string]any{"accelerator": given}
+
+		CanonicalTunedAccelerator(nodewrightCustomizationsComponent, values)
+		if got := values["accelerator"]; got != string(CriteriaAcceleratorVeraRubinNVL72) {
+			t.Errorf("given %q: value compared by the locks = %v, want the current AICR value", given, got)
+		}
+		ResolveTunedAccelerator(nodewrightCustomizationsComponent, values)
+		if got := values["accelerator"]; got != "vr200" {
+			t.Errorf("given %q: deployed value = %v, want the profile name nvidia-tuned publishes", given, got)
+		}
+	}
+
+	other := map[string]any{"accelerator": "vr200"}
+	CanonicalTunedAccelerator("gpu-operator", other)
+	if other["accelerator"] != "vr200" {
+		t.Errorf("another component's value was rewritten to %v", other["accelerator"])
+	}
+	unrelated := map[string]any{"accelerator": "gb300"}
+	CanonicalTunedAccelerator(nodewrightCustomizationsComponent, unrelated)
+	if unrelated["accelerator"] != "gb300" {
+		t.Errorf("another accelerator was rewritten to %v", unrelated["accelerator"])
+	}
+}
+
+// The file may pad or case the tuning accelerator. The recorded form has to
+// hold exactly what the file held, or the recipe's digest changes.
+func TestAsRecordedKeepsTunedAcceleratorVerbatim(t *testing.T) {
+	const held = " vr200 "
+	loaded := &RecipeResult{Criteria: &Criteria{Accelerator: CriteriaAcceleratorVeraRubinNVL72}}
+	loaded.ComponentRefs = []ComponentRef{{Name: nodewrightCustomizationsComponent, Overrides: map[string]any{"accelerator": held}}}
+	if _, deprecated := loaded.NormalizeDeprecated(); !deprecated {
+		t.Fatal("the padded earlier value was not rewritten")
+	}
+	if got := loaded.ComponentRefs[0].Overrides["accelerator"]; got != string(CriteriaAcceleratorVeraRubinNVL72) {
+		t.Errorf("loaded tuning accelerator = %q, want the current value", got)
+	}
+	if got := loaded.AsRecorded().ComponentRefs[0].Overrides["accelerator"]; got != held {
+		t.Errorf("recorded tuning accelerator = %q, want %q exactly", got, held)
+	}
+}
+
+// A caller can insert an entry after loading. The entries that were there
+// still come back as the file held them, wherever they now sit.
+func TestAsRecordedSurvivesInsertedEntries(t *testing.T) {
+	const earlier = "components/network-operator/manifests/nic-cluster-policy-nvke-vr200.yaml"
+	loaded := &RecipeResult{Criteria: &Criteria{Accelerator: earlierAccelerator}}
+	loaded.Metadata.AppliedOverlays = []string{"base", "vr200-nvke-ubuntu-training"}
+	loaded.ComponentRefs = []ComponentRef{{Name: "network-operator", ManifestFiles: []string{earlier}}}
+	if _, deprecated := loaded.NormalizeDeprecated(); !deprecated {
+		t.Fatal("the earlier spellings were not rewritten")
+	}
+
+	edited := loaded.DeepCopy()
+	edited.ComponentRefs[0].ManifestFiles = append([]string{"components/network-operator/manifests/nfd-network-rule.yaml"},
+		edited.ComponentRefs[0].ManifestFiles...)
+	edited.Metadata.AppliedOverlays = append([]string{"site-first"}, edited.Metadata.AppliedOverlays...)
+
+	recorded := edited.AsRecorded()
+	wantFiles := []string{"components/network-operator/manifests/nfd-network-rule.yaml", earlier}
+	if !slices.Equal(recorded.ComponentRefs[0].ManifestFiles, wantFiles) {
+		t.Errorf("manifestFiles = %v, want %v", recorded.ComponentRefs[0].ManifestFiles, wantFiles)
+	}
+	wantApplied := []string{"site-first", "base", "vr200-nvke-ubuntu-training"}
+	if !slices.Equal(recorded.Metadata.AppliedOverlays, wantApplied) {
+		t.Errorf("appliedOverlays = %v, want %v", recorded.Metadata.AppliedOverlays, wantApplied)
+	}
+}
+
+// A saved recipe can carry a benchmark profile that names the earlier
+// accelerator. It is read with the current one, announced even when it is
+// the only earlier spelling in the file, and restored for the recorded form.
+func TestRecipeResultBenchmarkProfile(t *testing.T) {
+	loaded := &RecipeResult{Criteria: &Criteria{Accelerator: CriteriaAcceleratorVeraRubinNVL72}}
+	loaded.Validation = &ValidationConfig{Performance: &ValidationPhase{Constraints: []Constraint{
+		{Name: "nccl-all-reduce-bw", Value: ">= 600"},
+		{Name: benchmarkProfileConstraint, Value: "vr200/rke2"},
+	}}}
+	notice, deprecated := loaded.NormalizeDeprecated()
+	if !deprecated {
+		t.Fatal("a recipe whose only earlier spelling is a benchmark profile was not announced")
+	}
+	if !strings.Contains(notice.Subject, "vr200/rke2") {
+		t.Errorf("notice subject = %q, want it to name the earlier benchmark profile", notice.Subject)
+	}
+	constraints := loaded.Validation.Performance.Constraints
+	if got, want := constraints[1].Value, "vera-rubin-nvl72/rke2"; got != want {
+		t.Errorf("loaded benchmark profile = %q, want %q", got, want)
+	}
+	if constraints[0].Value != ">= 600" {
+		t.Errorf("another constraint was rewritten to %q", constraints[0].Value)
+	}
+	if got := loaded.AsRecorded().Validation.Performance.Constraints[1].Value; got != "vr200/rke2" {
+		t.Errorf("recorded benchmark profile = %q, want the value the file held", got)
+	}
+}
+
+// A mixin or overlay that names one manifest by both its earlier and its
+// current path names it once after the rewrite, so a caller is not handed the
+// same object twice. A repeat that no rewrite produced is left as it was.
+func TestNormalizeDeprecatedComponentRefsDropsRepeats(t *testing.T) {
+	const (
+		earlier = "components/network-operator/manifests/nic-cluster-policy-nvke-vr200.yaml"
+		current = "components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml"
+		other   = "components/network-operator/manifests/other.yaml"
+	)
+	refs := []ComponentRef{
+		{Name: "network-operator", ManifestFiles: []string{earlier, other, current, other}},
+		{Name: "untouched", ManifestFiles: []string{other, other}},
+	}
+	normalizeDeprecatedComponentRefs(refs, "mixin.yaml")
+
+	if want := []string{current, other, other}; !slices.Equal(refs[0].ManifestFiles, want) {
+		t.Errorf("manifestFiles = %v, want %v", refs[0].ManifestFiles, want)
+	}
+	if want := []string{other, other}; !slices.Equal(refs[1].ManifestFiles, want) {
+		t.Errorf("a list no rewrite touched changed: %v", refs[1].ManifestFiles)
+	}
+}
+
+// A caller can load a recipe, set its accelerator again to the deprecated
+// constant its configuration still holds, and adopt it. That normalizes the
+// recipe a second time, with the names already current. The second pass must
+// keep what the first recorded, or the attestation changes for a recipe the
+// caller did not really alter.
+func TestRenormalizingKeepsTheFirstRecord(t *testing.T) {
+	loaded := &RecipeResult{Criteria: &Criteria{Accelerator: earlierAccelerator}}
+	loaded.Metadata.AppliedOverlays = []string{"base", "vr200-rke2-ubuntu-training"}
+	loaded.ComponentRefs = []ComponentRef{{
+		Name:          nodewrightCustomizationsComponent,
+		Overrides:     map[string]any{"accelerator": earlierAccelerator},
+		ManifestFiles: []string{"components/sriov-ib-networks/manifests/nvke-vr200.yaml"},
+	}}
+	before := loaded.DeepCopy()
+	if _, deprecated := loaded.NormalizeDeprecated(); !deprecated {
+		t.Fatal("the earlier spellings were not rewritten")
+	}
+
+	again := loaded.DeepCopy()
+	again.Criteria.Accelerator = CriteriaAcceleratorVR200
+	if _, deprecated := again.NormalizeDeprecated(); !deprecated {
+		t.Fatal("the accelerator set again was not rewritten")
+	}
+
+	recorded := again.AsRecorded()
+	if recorded.Criteria.Accelerator != before.Criteria.Accelerator {
+		t.Errorf("recorded accelerator = %q, want %q", recorded.Criteria.Accelerator, before.Criteria.Accelerator)
+	}
+	if !slices.Equal(recorded.Metadata.AppliedOverlays, before.Metadata.AppliedOverlays) {
+		t.Errorf("recorded appliedOverlays = %v, want %v", recorded.Metadata.AppliedOverlays, before.Metadata.AppliedOverlays)
+	}
+	if got, want := recorded.ComponentRefs[0].Overrides["accelerator"], before.ComponentRefs[0].Overrides["accelerator"]; got != want {
+		t.Errorf("recorded tuning accelerator = %v, want %v", got, want)
+	}
+	if !slices.Equal(recorded.ComponentRefs[0].ManifestFiles, before.ComponentRefs[0].ManifestFiles) {
+		t.Errorf("recorded manifestFiles = %v, want %v", recorded.ComponentRefs[0].ManifestFiles, before.ComponentRefs[0].ManifestFiles)
+	}
+
+	// A pass that finds nothing to rewrite leaves the record in place too.
+	unchanged := loaded.DeepCopy()
+	if _, deprecated := unchanged.NormalizeDeprecated(); deprecated {
+		t.Error("a recipe already normalized was reported as rewritten")
+	}
+	if got := unchanged.AsRecorded().Metadata.AppliedOverlays[1]; got != "vr200-rke2-ubuntu-training" {
+		t.Errorf("a pass with nothing to rewrite dropped the record: appliedOverlays[1] = %q", got)
+	}
+}
+
+// Two warnings for one overlay differ in the constraint that failed. A file
+// can name the overlay the earlier way in just one of them, and a caller can
+// reorder them after loading. Each still comes back as the file held it.
+func TestAsRecordedTellsWarningsApartByConstraint(t *testing.T) {
+	loaded := &RecipeResult{Criteria: &Criteria{Accelerator: CriteriaAcceleratorVeraRubinNVL72}}
+	loaded.Metadata.ConstraintWarnings = []ConstraintWarning{
+		{Overlay: "vera-rubin-nvl72-rke2-site-gate", Constraint: "K8s.server.version"},
+		{Overlay: "vr200-rke2-site-gate", Constraint: "OS.release.VERSION_ID"},
+	}
+	if _, deprecated := loaded.NormalizeDeprecated(); !deprecated {
+		t.Fatal("the earlier spelling was not rewritten")
+	}
+
+	reordered := loaded.DeepCopy()
+	warnings := reordered.Metadata.ConstraintWarnings
+	warnings[0], warnings[1] = warnings[1], warnings[0]
+
+	want := map[string]string{
+		"K8s.server.version":    "vera-rubin-nvl72-rke2-site-gate",
+		"OS.release.VERSION_ID": "vr200-rke2-site-gate",
+	}
+	for _, warning := range reordered.AsRecorded().Metadata.ConstraintWarnings {
+		if warning.Overlay != want[warning.Constraint] {
+			t.Errorf("warning for %s names %q, but the file held %q", warning.Constraint, warning.Overlay, want[warning.Constraint])
+		}
+	}
+	for _, warning := range loaded.AsRecorded().Metadata.ConstraintWarnings {
+		if warning.Overlay != want[warning.Constraint] {
+			t.Errorf("in file order: warning for %s names %q, want %q", warning.Constraint, warning.Overlay, want[warning.Constraint])
+		}
+	}
+}
+
+// A caller can put an earlier leaf name back into a loaded recipe and adopt
+// it. The second pass rewrites that one name, and must not lose the record
+// of the other names the first pass rewrote in the same list.
+func TestRenormalizingOneNameKeepsTheOthers(t *testing.T) {
+	file := []string{"base", "vr200-rke2-ubuntu-training", "vr200-rke2-ubuntu-training-kubeflow"}
+	loaded := &RecipeResult{Criteria: &Criteria{Accelerator: earlierAccelerator}}
+	loaded.Metadata.AppliedOverlays = slices.Clone(file)
+	if _, deprecated := loaded.NormalizeDeprecated(); !deprecated {
+		t.Fatal("the earlier spellings were not rewritten")
+	}
+
+	again := loaded.DeepCopy()
+	again.Metadata.AppliedOverlays[2] = "vr200-rke2-ubuntu-training-kubeflow"
+	if _, deprecated := again.NormalizeDeprecated(); !deprecated {
+		t.Fatal("the leaf name put back was not rewritten")
+	}
+	if got := again.AsRecorded().Metadata.AppliedOverlays; !slices.Equal(got, file) {
+		t.Errorf("recorded appliedOverlays = %v, want %v", got, file)
+	}
+	if got := again.AsRecorded().Criteria.Accelerator; string(got) != earlierAccelerator {
+		t.Errorf("recorded accelerator = %q, want the value the file held", got)
+	}
+}
+
+// Two warnings for one overlay can fail the same constraint and differ only
+// in the value they expected. Removing one after loading must leave the other
+// as the file held it.
+func TestAsRecordedTellsWarningsApartByExpectedValue(t *testing.T) {
+	loaded := &RecipeResult{Criteria: &Criteria{Accelerator: CriteriaAcceleratorVeraRubinNVL72}}
+	loaded.Metadata.ConstraintWarnings = []ConstraintWarning{
+		{Overlay: "vr200-rke2-site-gate", Constraint: "NodeTopology.gpu-nodes.label", Expected: "fabric=ib"},
+		{Overlay: "vera-rubin-nvl72-rke2-site-gate", Constraint: "NodeTopology.gpu-nodes.label", Expected: "tuning=on"},
+	}
+	if _, deprecated := loaded.NormalizeDeprecated(); !deprecated {
+		t.Fatal("the earlier spelling was not rewritten")
+	}
+
+	edited := loaded.DeepCopy()
+	edited.Metadata.ConstraintWarnings = edited.Metadata.ConstraintWarnings[1:]
+
+	remaining := edited.AsRecorded().Metadata.ConstraintWarnings
+	if len(remaining) != 1 || remaining[0].Overlay != "vera-rubin-nvl72-rke2-site-gate" {
+		t.Errorf("the surviving warning came back as %+v, but the file held the current name for it", remaining)
+	}
+	all := loaded.AsRecorded().Metadata.ConstraintWarnings
+	if all[0].Overlay != "vr200-rke2-site-gate" || all[1].Overlay != "vera-rubin-nvl72-rke2-site-gate" {
+		t.Errorf("unedited warnings came back as %+v", all)
+	}
+}
+
+// A caller can replace a padded earlier tuning value with a padded current
+// one after loading. That is an edit, not the value loading wrote, so the
+// recorded form keeps it.
+func TestAsRecordedKeepsAnEditedTunedAccelerator(t *testing.T) {
+	loaded := &RecipeResult{Criteria: &Criteria{Accelerator: CriteriaAcceleratorVeraRubinNVL72}}
+	loaded.ComponentRefs = []ComponentRef{{Name: nodewrightCustomizationsComponent, Overrides: map[string]any{"accelerator": " vr200 "}}}
+	if _, deprecated := loaded.NormalizeDeprecated(); !deprecated {
+		t.Fatal("the padded earlier value was not rewritten")
+	}
+
+	edited := loaded.DeepCopy()
+	edited.ComponentRefs[0].Overrides["accelerator"] = " vera-rubin-nvl72 "
+	if _, deprecated := edited.NormalizeDeprecated(); deprecated {
+		t.Error("a current value was reported as deprecated")
+	}
+	if got := edited.AsRecorded().ComponentRefs[0].Overrides["accelerator"]; got != " vera-rubin-nvl72 " {
+		t.Errorf("recorded tuning accelerator = %q, want the value the caller set", got)
+	}
+	if got := loaded.AsRecorded().ComponentRefs[0].Overrides["accelerator"]; got != " vr200 " {
+		t.Errorf("the unedited recipe's recorded value = %q, want %q", got, " vr200 ")
 	}
 }

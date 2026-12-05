@@ -111,8 +111,9 @@ constrained:
       layers it over the config file's with LayerArgoCDSettings (flag-over-
       config precedence, kept out of pkg/cli because it spans both spellings),
       and passes it with WithArgoCDSettings; the REST handler reads
-      Config.LegacyDeployerNotice only to attach the per-request deprecation
-      headers, which is response presentation. The runtime metrics additions
+      Config.LegacyDeployerNotice, and Config.ValueOverrides for a deprecated
+      spelling among the set overrides, only to attach the per-request
+      deprecation headers, which is response presentation. The runtime metrics additions
       (ADR-026) follow the second use: the CLI takes each RuntimeMetrics list
       from its --runtime-metrics-* flag or the config file and passes the
       result with WithRuntimeMetrics; the bundler validates it.
@@ -124,6 +125,7 @@ constrained:
       Config: type
       Config.LegacyDeployerNotice: behavioral
       Config.Split: behavioral
+      Config.ValueOverrides: behavioral
       Config.VendorCharts: behavioral
       DefaultFleetNamespace: const
       DefaultFluxNamespace: const

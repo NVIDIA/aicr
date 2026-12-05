@@ -189,7 +189,7 @@ func (h *bundleHandler) handleBundles(w http.ResponseWriter, r *http.Request) {
 		WriteErrorFromErr(w, r, err, "Invalid query parameters", nil)
 		return
 	}
-	markLegacyDeployerOverrides(w, bundleConfig)
+	markDeprecatedOverrides(w, bundleConfig)
 
 	if h.vendorChartsRejected(w, r, bundleConfig) {
 		return
@@ -342,6 +342,31 @@ func (h *bundleHandler) handleBundles(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.writeZipResponse(ctx, w, r, outputDir, output)
+}
+
+// markDeprecatedOverrides attaches the deprecation response headers for every
+// deprecated spelling among the request's value overrides.
+func markDeprecatedOverrides(w http.ResponseWriter, cfg *bundlercfg.Config) {
+	markLegacyDeployerOverrides(w, cfg)
+	markDeprecatedTunedOverride(w, cfg)
+}
+
+// tunedOverrideKey is the value-override key of the tuning component, which
+// set also accepts under the component's hyphenated name.
+const tunedOverrideKey = "nodewrightcustomizations"
+
+// markDeprecatedTunedOverride attaches the deprecation response headers when
+// a set parameter gives the tuning accelerator in its earlier spelling. The
+// bundler accepts it and reads it as the current value.
+func markDeprecatedTunedOverride(w http.ResponseWriter, cfg *bundlercfg.Config) {
+	for component, overrides := range cfg.ValueOverrides() {
+		if strings.ReplaceAll(component, "-", "") != tunedOverrideKey {
+			continue
+		}
+		if notice, deprecated := recipe.DeprecatedAcceleratorNotice(overrides["accelerator"]); deprecated {
+			deprecation.SetHTTPHeaders(w.Header(), notice)
+		}
+	}
 }
 
 // normalizeDeprecatedRecipeCriteria bundles a recipe written by an earlier
