@@ -872,8 +872,10 @@ func componentIdentities(
 		if r.internal != nil {
 			if ref := r.internal.GetComponentRef(c.Name); ref != nil {
 				id.Path = ref.Path
-				id.ManifestFiles = ref.ManifestFiles
-				id.PreManifestFiles = ref.PreManifestFiles
+				// A recipe saved by an earlier release names a renamed
+				// manifest by its earlier path; it is the same manifest.
+				id.ManifestFiles = recipe.CurrentManifestPaths(ref.ManifestFiles)
+				id.PreManifestFiles = recipe.CurrentManifestPaths(ref.PreManifestFiles)
 			}
 		}
 		table[c.Name] = id

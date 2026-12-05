@@ -3768,11 +3768,11 @@ func TestResolveRecipeInheritSelectionRejects(t *testing.T) {
 	}
 }
 
-// A recipe file saved by an earlier release is read with current values, but
-// is still identified by what it records: the digest command and an emitted
-// attestation both hash the recorded form, so evidence emitted for the file
-// is not stale against its own digest.
-func TestLoadRecipe_EarlierReleaseFileKeepsRecordedIdentity(t *testing.T) {
+// A recipe file saved by an earlier release loads exactly as it was written.
+// Its digest and the subject of an attestation emitted for it are both the
+// digest of that content, so evidence for the file is not stale against its
+// own digest, and neither moves because a value was renamed since.
+func TestLoadRecipe_EarlierReleaseFileIsUsedAsWritten(t *testing.T) {
 	const saved = `kind: RecipeResult
 apiVersion: aicr.run/v1
 metadata:
@@ -3802,15 +3802,14 @@ componentRefs: []
 		t.Fatalf("LoadRecipe: %v", err)
 	}
 	loaded := result.Resolved()
-	if loaded.Criteria.Accelerator != recipe.CriteriaAcceleratorVeraRubinNVL72 {
-		t.Errorf("loaded criteria.accelerator = %q, want %q", loaded.Criteria.Accelerator, recipe.CriteriaAcceleratorVeraRubinNVL72)
+	if got := string(loaded.Criteria.Accelerator); got != "vr200" {
+		t.Errorf("loaded criteria.accelerator = %q, want the value the file holds", got)
 	}
-	recorded := loaded.AsRecorded()
-	if got := string(recorded.Criteria.Accelerator); got != "vr200" {
-		t.Fatalf("recorded criteria.accelerator = %q, want the value the file holds", got)
+	if got := loaded.Metadata.AppliedOverlays[1]; got != "vr200-rke2-ubuntu-training" {
+		t.Errorf("loaded appliedOverlays[1] = %q, want the name the file holds", got)
 	}
-	if got := recorded.Metadata.AppliedOverlays[1]; got != "vr200-rke2-ubuntu-training" {
-		t.Errorf("recorded appliedOverlays[1] = %q, want the name the file holds", got)
+	if _, deprecated := loaded.DeprecatedNotice(); !deprecated {
+		t.Error("the loaded recipe does not report its earlier spellings")
 	}
 
 	digest, err := client.RecipeDigest(t.Context(), aicr.RecipeDigestOptions{Path: recipePath})
@@ -3818,31 +3817,44 @@ componentRefs: []
 		t.Fatalf("RecipeDigest: %v", err)
 	}
 	// What an attestation for this recipe records as its subject.
-	recordedYAML, err := serializer.MarshalYAMLDeterministic(recorded)
+	loadedYAML, err := serializer.MarshalYAMLDeterministic(loaded)
 	if err != nil {
-		t.Fatalf("marshal recorded recipe: %v", err)
+		t.Fatalf("marshal loaded recipe: %v", err)
 	}
-	attested, err := attestation.SubjectDigestV4(recordedYAML)
+	attested, err := attestation.SubjectDigestV4(loadedYAML)
 	if err != nil {
 		t.Fatalf("SubjectDigestV4: %v", err)
 	}
 	if digest != attested {
 		t.Errorf("RecipeDigest = %s, attestation subject = %s; they must agree for one file", digest, attested)
 	}
-	// Control: the rewritten form hashes differently, so the agreement above
-	// is not vacuous.
-	loadedYAML, err := serializer.MarshalYAMLDeterministic(loaded)
+
+	// Independent of the loader: the digest is that of the file as decoded,
+	// with nothing renamed. This is what an earlier release computed for it.
+	decoded, err := recipe.DecodeRecipeResult([]byte(saved), serializer.FormatYAML)
 	if err != nil {
-		t.Fatalf("marshal loaded recipe: %v", err)
+		t.Fatalf("DecodeRecipeResult: %v", err)
 	}
-	if rewritten, _ := attestation.SubjectDigestV4(loadedYAML); rewritten == digest {
-		t.Error("the rewritten recipe has the same digest as the recorded one; the test cannot tell them apart")
+	decodedYAML, err := serializer.MarshalYAMLDeterministic(decoded)
+	if err != nil {
+		t.Fatalf("marshal decoded recipe: %v", err)
+	}
+	fromFile, err := attestation.SubjectDigestV4(decodedYAML)
+	if err != nil {
+		t.Fatalf("SubjectDigestV4: %v", err)
+	}
+	if digest != fromFile {
+		t.Errorf("RecipeDigest = %s, but the file as written digests to %s", digest, fromFile)
+	}
+	if !strings.Contains(string(decodedYAML), "accelerator: vr200") {
+		t.Error("the decoded file does not hold the earlier value; the comparison above proves nothing")
 	}
 }
 
 // A Go caller can decode a recipe an earlier release wrote and adopt it, with
 // an allowlist that still names the earlier accelerator value. The adopted
-// recipe is read like a loaded one, so the allowlist admits it.
+// recipe stays as the caller wrote it, and the allowlist admits it because
+// the comparison reads both sides in the current spelling.
 func TestAdoptRecipe_EarlierReleaseRecipeWithEarlierAllowList(t *testing.T) {
 	decoded := &recipe.RecipeResult{
 		Kind:       recipe.RecipeResultKind,
@@ -3856,10 +3868,8 @@ func TestAdoptRecipe_EarlierReleaseRecipeWithEarlierAllowList(t *testing.T) {
 	}
 	decoded.Metadata.AppliedOverlays = []string{"base", "vr200-rke2-ubuntu-training"}
 
-	client, err := aicr.NewClient(
-		aicr.WithRecipeSource(aicr.EmbeddedSource()),
-		aicr.WithAllowLists(&aicr.AllowLists{Accelerators: []string{"vr200"}}),
-	)
+	allow := &aicr.AllowLists{Accelerators: []string{"vr200"}}
+	client, err := aicr.NewClient(aicr.WithRecipeSource(aicr.EmbeddedSource()), aicr.WithAllowLists(allow))
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
@@ -3870,17 +3880,22 @@ func TestAdoptRecipe_EarlierReleaseRecipeWithEarlierAllowList(t *testing.T) {
 		t.Fatalf("AdoptRecipe: %v", err)
 	}
 	resolved := adopted.Resolved()
-	if resolved.Criteria.Accelerator != recipe.CriteriaAcceleratorVeraRubinNVL72 {
-		t.Errorf("adopted criteria.accelerator = %q, want %q", resolved.Criteria.Accelerator, recipe.CriteriaAcceleratorVeraRubinNVL72)
+	if got := string(resolved.Criteria.Accelerator); got != "vr200" {
+		t.Errorf("adopted criteria.accelerator = %q, want the value the caller gave", got)
 	}
-	if got := resolved.Metadata.AppliedOverlays[1]; got != "vera-rubin-nvl72-rke2-ubuntu-training" {
-		t.Errorf("adopted appliedOverlays[1] = %q, want the current name", got)
+	if got := resolved.Metadata.AppliedOverlays[1]; got != "vr200-rke2-ubuntu-training" {
+		t.Errorf("adopted appliedOverlays[1] = %q, want the name the caller gave", got)
 	}
-	if err := aicr.ToInternalAllowLists(&aicr.AllowLists{Accelerators: []string{"vr200"}}).ValidateCriteria(resolved.Criteria); err != nil {
+	if err := aicr.ToInternalAllowLists(allow).ValidateCriteria(resolved.Criteria); err != nil {
 		t.Errorf("an allowlist naming the earlier value rejects the adopted recipe: %v", err)
 	}
-	if decoded.Criteria.Accelerator != "vr200" {
-		t.Error("AdoptRecipe changed the caller's recipe")
+	current := &aicr.AllowLists{Accelerators: []string{"vera-rubin-nvl72"}}
+	if err := aicr.ToInternalAllowLists(current).ValidateCriteria(resolved.Criteria); err != nil {
+		t.Errorf("an allowlist naming the current value rejects the adopted recipe: %v", err)
+	}
+	other := &aicr.AllowLists{Accelerators: []string{"h100"}}
+	if err := aicr.ToInternalAllowLists(other).ValidateCriteria(resolved.Criteria); err == nil {
+		t.Error("an allowlist that names another accelerator admitted the recipe")
 	}
 }
 

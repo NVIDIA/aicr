@@ -435,9 +435,11 @@ used the earlier one returns a recipe whose `criteria.accelerator` and
 Two component manifests named for the earlier value were renamed as well, so
 the `manifestFiles` paths of the NVKE training recipes differ too.
 
-A recipe file saved by an earlier release still loads. It is read with the
-current values, and `aicr evidence digest` and a new attestation still identify
-it by the content the file records.
+A recipe file saved by an earlier release still loads, bundles and validates.
+AICR warns about it and uses it as it was written: the file is not rewritten,
+so `aicr evidence digest` returns the same value as before, and a bundle built
+from it carries the file's own contents. To move such a file to the current
+value, resolve the recipe again.
 
 The earlier value is no longer listed in the CLI help, in shell completion, in
 the error for an invalid value, or in the OpenAPI enums.

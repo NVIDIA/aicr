@@ -400,11 +400,9 @@ func (c *Client) adoptRecipe(ctx context.Context, rec *recipe.RecipeResult) (*Re
 	cp := rec.DeepCopy()
 	cp.BindDataProvider(dp)
 
-	// A recipe decoded from a file an earlier release wrote carries
-	// deprecated spellings. Read it the way LoadRecipe does, so allowlists,
-	// manifest references and site replacements treat it like one resolved
-	// today.
-	if notice, deprecated := cp.NormalizeDeprecated(); deprecated {
+	// Announced, not rewritten, as LoadRecipe does: the recipe is used as
+	// the caller wrote it.
+	if notice, deprecated := cp.DeprecatedNotice(); deprecated {
 		warnDeprecation(notice)
 	}
 
@@ -464,9 +462,19 @@ func (c *Client) DeprecatedOverrideNotice(overrides map[string]map[string]string
 	if c == nil {
 		return deprecation.Notice{}, false
 	}
+	// Join the in-flight operations before releasing the lock, as the other
+	// provider-backed lookups do. The lookup reads the component registry;
+	// without this, a Close that ran in between would evict the registry and
+	// this call would put it back for a Client that is closed.
 	c.mu.RLock()
+	if c.builder == nil {
+		c.mu.RUnlock()
+		return deprecation.Notice{}, false
+	}
 	dp := c.dp
+	c.inflight.Add(1)
 	c.mu.RUnlock()
+	defer c.inflight.Done()
 	return recipe.DeprecatedTunedOverride(overrides, dp)
 }
 

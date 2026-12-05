@@ -1534,10 +1534,6 @@ type RecipeResult struct {
 	// an external source before BindDataProvider binds one).
 	provider DataProvider
 
-	// recorded holds the spellings loading rewrote. It is set only when
-	// loading rewrote deprecated values; see AsRecorded.
-	recorded *recordedSpellings
-
 	// owner identifies the *Builder that produced this RecipeResult.
 	// Stamped by Builder.buildWithStore (covers BuildFromCriteria and
 	// BuildFromCriteriaWithEvaluator) using the Builder's pointer
@@ -1694,8 +1690,6 @@ func (r *RecipeResult) DeepCopy() *RecipeResult {
 	out := &RecipeResult{
 		Kind:       r.Kind,
 		APIVersion: r.APIVersion,
-		// recorded is never modified after it is set, so the copy shares it.
-		recorded: r.recorded,
 		// provider intentionally left nil: BindDataProvider sets it on the copy.
 		// owner intentionally left nil: the copy has no producer Builder, so
 		// AssertOwnedBy rejects it. The facade's AdoptRecipe path rebinds

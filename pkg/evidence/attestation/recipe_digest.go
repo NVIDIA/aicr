@@ -66,9 +66,7 @@ func ComputeRecipeDigestWithProfile(
 		return "", err
 	}
 
-	// As recorded: a recipe written by an earlier release must keep the
-	// digest its evidence was signed over.
-	recipeYAML, err := serializer.MarshalYAMLDeterministic(rec.AsRecorded())
+	recipeYAML, err := serializer.MarshalYAMLDeterministic(rec)
 	if err != nil {
 		return "", errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to marshal recipe for digest")
 	}

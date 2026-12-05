@@ -1468,3 +1468,19 @@ func TestBundleHandler_EarlierTunedOverride(t *testing.T) {
 		})
 	}
 }
+
+// A request can owe the same notice twice, for the recipe it posts and for a
+// set override. The response carries the link once.
+func TestBundleHandler_EarlierRecipeAndOverrideLinkOnce(t *testing.T) {
+	h := newTestBundleHandler(t)
+	body := `{"kind":"RecipeResult","apiVersion":"aicr.run/v1","criteria":{"service":"rke2","accelerator":"vr200"},"componentRefs":[]}`
+	req := httptest.NewRequest(http.MethodPost, "/v1/bundle?set=nodewrightcustomizations:accelerator=vr200", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.HandleBundles(w, req)
+
+	links := w.Header().Values("Link")
+	if len(links) != 1 {
+		t.Errorf("Link headers = %q, want exactly one", links)
+	}
+}
