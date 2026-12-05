@@ -105,7 +105,7 @@ The table below is generated from the recipes by `make tuning-docs` — **do not
 | oke     | gb300            | -       | -                   | nvidia-tuned 0.11.2     |
 | oke     | l40s             | -       | nvidia-setup 0.10.0 | -                       |
 | rke2    | *                | generic | -                   | nvidia-tuned 0.11.0     |
-| rke2    | vera-rubin-nvl72 | vr200   | -                   | nvidia-tuned 0.11.0     |
+| rke2    | vera-rubin-nvl72 | -       | -                   | nvidia-tuned 0.11.0     |
 
 {/* END AICR-TUNING */}
 

@@ -272,8 +272,15 @@ func TestSignerClassesCoversEmbeddedIndex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if len(classes) != len(doc.Recipes) {
-		t.Fatalf("SignerClasses has %d recipes, embedded index has %d", len(classes), len(doc.Recipes))
+	// An entry committed under an earlier recipe name and one committed
+	// under the current name describe the same recipe.
+	distinct := make(map[string]bool, len(doc.Recipes))
+	for _, recipeEntry := range doc.Recipes {
+		id, _ := recipe.CurrentRecipeName(recipeEntry.ID)
+		distinct[id] = true
+	}
+	if len(classes) != len(distinct) {
+		t.Fatalf("SignerClasses has %d recipes, embedded index has %d distinct recipes", len(classes), len(distinct))
 	}
 	for _, recipeEntry := range doc.Recipes {
 		// Lookups carry the current recipe name, whatever id the entry was

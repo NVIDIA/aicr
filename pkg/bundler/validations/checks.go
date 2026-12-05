@@ -189,7 +189,7 @@ func checkConditions(recipeResult *recipe.RecipeResult, conditions map[string][]
 		case "service":
 			actualValue = string(recipeResult.Criteria.Service)
 		case "accelerator":
-			actualValue = string(recipeResult.Criteria.Accelerator)
+			actualValue = currentAccelerator(string(recipeResult.Criteria.Accelerator))
 		case "os":
 			actualValue = string(recipeResult.Criteria.OS)
 		case "platform":
@@ -202,6 +202,9 @@ func checkConditions(recipeResult *recipe.RecipeResult, conditions map[string][]
 		// Check if actualValue matches any of the expected values (OR matching)
 		found := false
 		for _, expectedStr := range expectedValues {
+			if key == "accelerator" {
+				expectedStr = currentAccelerator(expectedStr)
+			}
 			// Use recipe.MatchesCriteriaField for consistent matching logic
 			if recipe.MatchesCriteriaField(actualValue, expectedStr) {
 				found = true
@@ -4160,4 +4163,16 @@ func CheckNVSentinelPreflightGangSchedulerRequired(ctx context.Context, componen
 			"resolution and the webhook (failurePolicy: Ignore) admits every GPU pod unchecked. Re-enable %s or drop the "+
 			"nvsentinel-preflight mixin", componentName, strings.Join(declared, " and "), verb, strings.Join(kaiPodGroupCRDProviders, ", "),
 			strings.Join(declared, " or ")))}
+}
+
+// currentAccelerator returns the current spelling of an accelerator value. A
+// registry condition written against an earlier release names the accelerator
+// by a deprecated value, and a recipe carries only the current one, so both
+// sides of the comparison go through it.
+func currentAccelerator(value string) string {
+	criteria := recipe.Criteria{Accelerator: recipe.CriteriaAcceleratorType(value)}
+	if _, deprecated := criteria.NormalizeDeprecated(); deprecated {
+		return string(criteria.Accelerator)
+	}
+	return value
 }

@@ -335,7 +335,7 @@ spec:
         - components/nodewright-customizations/manifests/tuning-rke2.yaml
       overrides:
         service: rke2
-        accelerator: vr200
+        accelerator: vera-rubin-nvl72
         intent: multiNodeTraining
         rdmaNetnsExclusive: true
       dependencyRefs:

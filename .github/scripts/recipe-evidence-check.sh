@@ -768,7 +768,9 @@ while IFS= read -r slug; do
       fi
     fi
 
-    echo "| \`$(md_escape "$row_slug")\` | \`$(md_escape "$source")\` | \`$(md_escape "$pointer_id")\` | ${verify_cell} | ${digest_cell} |" >> "$REPORT_OUT"
+    # The row names the recipe as it resolves today; the pointer keeps the
+    # directory it was published under.
+    echo "| \`$(md_escape "$(current_recipe_slug "$row_slug")")\` | \`$(md_escape "$source")\` | \`$(md_escape "$pointer_id")\` | ${verify_cell} | ${digest_cell} |" >> "$REPORT_OUT"
     rows_written=$((rows_written + 1))
   done
 done < <(echo "$protected" | jq -r '.[]')

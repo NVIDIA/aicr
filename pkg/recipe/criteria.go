@@ -168,8 +168,12 @@ const (
 const CriteriaAcceleratorVR200 CriteriaAcceleratorType = "vr200"
 
 // legacyAcceleratorAnchor is the docs/user/deprecations.md entry for the
-// earlier Vera Rubin accelerator value and overlay names.
-const legacyAcceleratorAnchor = "earlier-vera-rubin-accelerator-value"
+// earlier Vera Rubin accelerator value and the names built from it, and
+// legacyAcceleratorRemovedIn the release that stops accepting them.
+const (
+	legacyAcceleratorAnchor    = "earlier-vera-rubin-accelerator-value"
+	legacyAcceleratorRemovedIn = "v2.0.0"
+)
 
 // DeprecatedAcceleratorNotice returns the deprecation notice owed when raw is
 // a deprecated accelerator spelling, so a caller that only holds the request
@@ -181,7 +185,7 @@ func DeprecatedAcceleratorNotice(raw string) (deprecation.Notice, bool) {
 	return deprecation.Notice{
 		Subject:     fmt.Sprintf("accelerator %q", normalizeCriteriaValue(raw)),
 		Replacement: fmt.Sprintf("%q", string(CriteriaAcceleratorVeraRubinNVL72)),
-		RemovedIn:   "v2.0.0",
+		RemovedIn:   legacyAcceleratorRemovedIn,
 		Anchor:      legacyAcceleratorAnchor,
 	}, true
 }

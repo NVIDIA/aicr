@@ -1955,7 +1955,7 @@ gb200-nvke-ubuntu-training-kubeflow:
   016-network-operator-post/Chart.yaml: 8494f0b792c6ee63558a69da1dfd0c42749b6beb9363d0b95fbbbed4459a76fe
   016-network-operator-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-network-operator-post/install.sh: 95f69b34ff635b03c53c5f2558235ab92b3ef34b1e0db07d4d37c0c94226562f
-  016-network-operator-post/templates/nic-cluster-policy-nvke-gb200.yaml: 14167aef2a3d2f55b4db95d78f6503773d53903401cc7935efa0b6948ece5675
+  016-network-operator-post/templates/nic-cluster-policy-nvke-gb200.yaml: 032ead21c7d93ece51e16f07b02dd2983dc5da91c46d24392f3a315301b0b40c
   016-network-operator-post/values.yaml: e9d6f1481a61bac0626eecd824ba302bde4ea1258648b8bfd0fd8ca6a96330fc
   017-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   017-nvidia-dra-driver-gpu/install.sh: de3850a471fce9565ff715d9dee990b48ec22c474a7065e499234c090d0cb167
@@ -1974,7 +1974,7 @@ gb200-nvke-ubuntu-training-kubeflow:
   README.md: 8aa42505dac48a96c9740581042e07fe6e564022194109fb5553405fccfe858c
   UPGRADING.md: bd1e18df70512e9a18ac8a8fdfc07cc4a29533579a4fde70d3058a467b4548eb
   bundle-info.yaml: 9b46009a6d07c80c50ad6a85548a326b9f5aeeefb7dd5ef190f37e3fb6e767f1
-  checksums.txt: 0200d026e389beb89509f207f8920541df0c5d2d5fa0255bfb5fbdf42e3643c7
+  checksums.txt: 573d0e61d6cb5ad2d50c5a0d7aa5216ebaff71faa282164f2a7dbe7399c7d6a7
   deploy.sh: d53f0dd9aeba38cd386e164d6f4e11d741c5d0571b046de9f754e1b1dd55eee4
   recipe.yaml: 9c10d574fb0adcaa95c19d46a4b39c2dc310fd6e74bfd7e0b5c3f55d3d81a7ed
 gb200-oke-ubuntu-inference-dynamo:
@@ -7235,7 +7235,7 @@ vera-rubin-nvl72-nvke-ubuntu-training-kubeflow:
   012-network-operator-post/Chart.yaml: 8494f0b792c6ee63558a69da1dfd0c42749b6beb9363d0b95fbbbed4459a76fe
   012-network-operator-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   012-network-operator-post/install.sh: 95f69b34ff635b03c53c5f2558235ab92b3ef34b1e0db07d4d37c0c94226562f
-  012-network-operator-post/templates/nic-cluster-policy-nvke-vr200.yaml: e9f1d8e8f76deeac0c25e65bf1d85168b9c88e38711769a8bee90a30f6f812ff
+  012-network-operator-post/templates/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml: c1a7d0a2a04f96ee844b4797dd55b9e21f1517b8ee52a365e16de0b6c3e97268
   012-network-operator-post/values.yaml: e9d6f1481a61bac0626eecd824ba302bde4ea1258648b8bfd0fd8ca6a96330fc
   013-nktp/apply-crds.sh: 0402e6f84d86d16247ad8882956ad657900872f629df633c69845d3c8b165e02
   013-nktp/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -7258,14 +7258,14 @@ vera-rubin-nvl72-nvke-ubuntu-training-kubeflow:
   017-sriov-ib-networks/Chart.yaml: cf11fef32f24b6aefc8716a9431095cfb684127211b920f22faa6070114dd946
   017-sriov-ib-networks/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   017-sriov-ib-networks/install.sh: 8f4bff183a9169f137fd0c47dc059b67b1fa6121531af7d3000b093de7c277fc
-  017-sriov-ib-networks/templates/nvke-vr200.yaml: 180c525d224c7da829462d150a6823e772e482eb97d12ac3df4330a96e9976b0
+  017-sriov-ib-networks/templates/nvke-vera-rubin-nvl72.yaml: 180c525d224c7da829462d150a6823e772e482eb97d12ac3df4330a96e9976b0
   017-sriov-ib-networks/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   README.md: 8838b8028686ecbeb0e15dcb70c56d6d3ff2739805b8791d6150dcec9cff317b
   UPGRADING.md: bd912b731d53075920d02ff0b0a3221ad5cf8d485e60d2b20830a34362e84cb9
-  bundle-info.yaml: 41744a4efb0691b3b76bddabeacc66a37fcbdaf28575313cd2919c90aff0a541
-  checksums.txt: 59271ceaf264606e2af8d01332ff83b4f764677ff92a777741113cf3b372650f
+  bundle-info.yaml: e371fcc32401263676cd41f8a4b100fcba23d9cb9c5b8e1db91b762943531eab
+  checksums.txt: e665ac00d7d37ef5a2bdcf3d439401c80f871c5ceb02e7015f4fd5e03e2415bb
   deploy.sh: d55b51ae7dbf0f34bd6f5376d9c948715c726e8ff2b9517c6e9e077143300c55
-  recipe.yaml: 4e90066550c81f1f3f70adf8952dea7d15d241d31622bec82c54973515649cf5
+  recipe.yaml: ec1cf46015f5f7d314d4db4cb259313e89e1f25c1b6205e038bdfda1223818c9
 vera-rubin-nvl72-rke2-ubuntu-inference-dynamo:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
@@ -7291,7 +7291,7 @@ vera-rubin-nvl72-rke2-ubuntu-inference-dynamo:
   005-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   005-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
   005-nodewright-customizations/templates/tuning-rke2.yaml: cef1d78e48ddd311587b487eeb898d56b4bebd27ddcf52269a31688e2e195003
-  005-nodewright-customizations/values.yaml: dee8ff46c4da7faebf53dd0b38619b565b97e599daa01a3a19c3a3dc6d0d79d6
+  005-nodewright-customizations/values.yaml: 2dd536173fc85f66c1dd108fa302ef166afbe362cc0c59efc5537645aa98273c
   006-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   006-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
   006-prometheus-operator-crds/upstream.env: e04172a7dacf508a709f2c22ec97d22f62eb65a9a45d28c5e07cb2819afba27d
@@ -7357,10 +7357,10 @@ vera-rubin-nvl72-rke2-ubuntu-inference-dynamo:
   020-prometheus-adapter/values.yaml: 0bd5bfcf4947a30ea12ccfcee961eae880524a1fcc02778ca04861b021408a02
   README.md: 48f4a9c19f5ba2628b6dade5f11cc311a64c14022e6652af48ba36b92282866d
   UPGRADING.md: 90a0cf7e858455df079852060a37334ecfde8e9cc690f147b4ebc5b79413766a
-  bundle-info.yaml: 0e28edce08b72bc12598d0b6d64f05d7dd183f78c4e77c9ef5733adb91c09c47
-  checksums.txt: b250392bec1804196b5c5988f442ddb9f8f78f9b42eefe0ca6cba6bb74f8cefe
+  bundle-info.yaml: 6c7e2ad9cfaf9c70cb31eb5129022b5393ea8b9b22c4798ae89c52765c895251
+  checksums.txt: 286ec832c00df9a41715de9f8746139f35286876c27716f096b77e338c6450bf
   deploy.sh: 0eef0c0ae12d7500822fe1935fc774a99971a69194b43cea60c4a9dfc41e01c5
-  recipe.yaml: 824e571ca6f55f3a83aa6d5df193c6f7649c8f794745c34b386d2c6a5634fc90
+  recipe.yaml: 55f91eac82d836a369ac4794465e3027a39813005b1457eee15c14452f6cc1ae
 vera-rubin-nvl72-rke2-ubuntu-training-kubeflow:
   001-dranet/Chart.yaml: afeb8fc7d2d11ad349641c63cb13d55d7528027571c2061f0754bd96fcef0e16
   001-dranet/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -7375,7 +7375,7 @@ vera-rubin-nvl72-rke2-ubuntu-training-kubeflow:
   003-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
   003-nodewright-customizations/templates/tuning-rke2.yaml: 26d273323b9e130b41c4394029703c7031d0f89dc012bf936931688db73e3a45
-  003-nodewright-customizations/values.yaml: 393a1b3cc65393331da510cea3c0f89d22e173a62babcd4b7f33c6d9d4c15937
+  003-nodewright-customizations/values.yaml: 0c421b0e3e3ccaa81898ed9ecf43c465cb1a69360f17f01cc6c41852f596aefb
   004-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
   004-prometheus-operator-crds/upstream.env: e04172a7dacf508a709f2c22ec97d22f62eb65a9a45d28c5e07cb2819afba27d
@@ -7433,7 +7433,7 @@ vera-rubin-nvl72-rke2-ubuntu-training-kubeflow:
   016-prometheus-adapter/values.yaml: 0bd5bfcf4947a30ea12ccfcee961eae880524a1fcc02778ca04861b021408a02
   README.md: 3ace2a45da5e570da01f188ec341e97b1b0ae806742df27ad5293f3fe5a7873d
   UPGRADING.md: 6f8830020d2349a4138c9ce02a3a378695a12cb73df3db2c1e6bf05b764a1762
-  bundle-info.yaml: 4c9f66b636e651b9358bad868254d9235ab76cf189a4da5eca03a4f90da1d5ef
-  checksums.txt: e49f70fddd347d7e55095f83b24b8e03f261e753dcd7969615e171ff1f9da8dd
+  bundle-info.yaml: c53ac399511c19f4b6132bcba44456e2edf3c199ec15dd371a906d03865e16ae
+  checksums.txt: 02afecb71a59fc0f695df59d51a036477bf9a38aa0b00ebf7ccbd826ba2b5fd3
   deploy.sh: 70637d0eb2de1629336d45a229122cc25ed65bc4e111bfdcb51692efdf9d94d2
-  recipe.yaml: ffc3f0b19f1632ca265c2bb2dad99f511d854448b4669b3a78545e2f07ff6afb
+  recipe.yaml: 34867e8f40da43242ee75a3d833d81de58ed92127a8a3ba6edd04f019fb745b8

@@ -190,7 +190,7 @@ spec:
       version: "26.10.0"
       valuesFile: components/network-operator/values-nvke-gb200.yaml
       manifestFiles:
-        - components/network-operator/manifests/nic-cluster-policy-nvke-vr200.yaml
+        - components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml
       dependencyRefs:
         - nfd
         - cert-manager
@@ -216,7 +216,7 @@ spec:
     - name: sriov-ib-networks
       type: Helm
       manifestFiles:
-        - components/sriov-ib-networks/manifests/nvke-vr200.yaml
+        - components/sriov-ib-networks/manifests/nvke-vera-rubin-nvl72.yaml
       dependencyRefs:
         - network-operator
 

@@ -210,7 +210,9 @@ func (c *Client) EmitRecipeEvidenceWithResult(
 		InsecureTLS: opts.InsecureTLS,
 		NoSign:      opts.NoSign,
 		Full:        opts.Full,
-		Recipe:      rec.Resolved(),
+		// As recorded, so the attestation carries the digest
+		// "aicr evidence digest" reports for the same file.
+		Recipe: rec.Resolved().AsRecorded(),
 
 		AllowMutableValidatorTags: opts.AllowMutableValidatorTags,
 

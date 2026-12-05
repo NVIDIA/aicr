@@ -420,13 +420,21 @@ The earlier value and the earlier overlay names are still accepted as input:
 - `--accelerator` and `--gpu` on the CLI, and `accelerator` and `gpu` on the
   REST API.
 - `criteria.accelerator` in a recipe, overlay or config file.
-- `metadata.name` and `spec.base` in an overlay under a `--data` directory.
+- `metadata.name` and `spec.base` in an overlay under a `--data` directory, and
+  an overlay or manifest file there that is still named for the earlier value.
+- `conditions.accelerator` in a `--data` registry.
 
 Each is read as the current value, and AICR warns once for each. A REST
 response carries a `Link` header with `rel="deprecation"` that points at this
-entry. Nothing AICR writes carries the earlier value, so a request that used it
-returns a recipe whose `criteria.accelerator` and `metadata.appliedOverlays`
-differ from what v1.4 returned for the same request.
+entry. A recipe AICR resolves carries only the current value, so a request that
+used the earlier one returns a recipe whose `criteria.accelerator` and
+`metadata.appliedOverlays` differ from what v1.4 returned for the same request.
+Two component manifests named for the earlier value were renamed as well, so
+the `manifestFiles` paths of the NVKE training recipes differ too.
+
+A recipe file saved by an earlier release still loads. It is read with the
+current values, and `aicr evidence digest` and a new attestation still identify
+it by the content the file records.
 
 The earlier value is no longer listed in the CLI help, in shell completion, in
 the error for an invalid value, or in the OpenAPI enums.

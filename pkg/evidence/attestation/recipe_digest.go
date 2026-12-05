@@ -61,14 +61,14 @@ func ComputeRecipeDigestWithProfile(
 		return "", errors.New(errors.ErrCodeInvalidRequest, "recipe path is required")
 	}
 
-	// As recorded: a recipe written by an earlier release must keep the
-	// digest its evidence was signed over.
-	rec, err := recipe.LoadFromFileAsRecorded(ctx, path, kubeconfig, version, dp, profile)
+	rec, err := recipe.LoadFromFileWithProviderProfile(ctx, path, kubeconfig, version, dp, profile)
 	if err != nil {
 		return "", err
 	}
 
-	recipeYAML, err := serializer.MarshalYAMLDeterministic(rec)
+	// As recorded: a recipe written by an earlier release must keep the
+	// digest its evidence was signed over.
+	recipeYAML, err := serializer.MarshalYAMLDeterministic(rec.AsRecorded())
 	if err != nil {
 		return "", errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to marshal recipe for digest")
 	}

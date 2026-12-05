@@ -110,8 +110,8 @@ carries two rebooting packages:
 
 - `nvidia-tuned` — writes its native profile for this accelerator on rke2 to
   `/etc/default/grub.d`. nodewright-packages publishes that profile as
-  `vr200/rke2`, so that is the name `tuned-adm` and the recipe's
-  `nodewright-customizations` override show; the specific profile is intent-dependent, so
+  `vr200/rke2`, so that is the name `tuned-adm` and the rendered Skyhook
+  resource show; the specific profile is intent-dependent, so
   `tuned-adm active` reports different profiles on different leaves:
   - Training (`vera-rubin-nvl72-rke2-ubuntu-training`) applies `multiNodeTraining`,
     whose `[bootloader]` stanza adds IOMMU passthrough,

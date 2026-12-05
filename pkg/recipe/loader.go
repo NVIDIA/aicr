@@ -56,32 +56,6 @@ func LoadFromFileWithProviderProfile(
 	profile string,
 ) (*RecipeResult, error) {
 
-	return loadFromFile(ctx, path, kubeconfig, version, dp, profile, false)
-}
-
-// LoadFromFileAsRecorded is LoadFromFileWithProviderProfile for callers that
-// identify a hydrated recipe by its content, such as a digest compared with
-// signed evidence. It leaves deprecated values in a hydrated recipe as the
-// file records them. An overlay input is still resolved against the current
-// catalog, since it records no resolved content.
-func LoadFromFileAsRecorded(
-	ctx context.Context,
-	path, kubeconfig, version string,
-	dp DataProvider,
-	profile string,
-) (*RecipeResult, error) {
-
-	return loadFromFile(ctx, path, kubeconfig, version, dp, profile, true)
-}
-
-func loadFromFile(
-	ctx context.Context,
-	path, kubeconfig, version string,
-	dp DataProvider,
-	profile string,
-	asRecorded bool,
-) (*RecipeResult, error) {
-
 	// Validate the selection's wire form up front so a malformed --profile
 	// fails with the profile-core error before any file I/O results are
 	// misattributed to it.
@@ -224,11 +198,9 @@ func loadFromFile(
 					fmt.Sprintf("failed to strictly decode profile recipe from %q", path))
 			}
 		}
-		if !asRecorded {
-			if notice, deprecated := rec.NormalizeDeprecated(); deprecated {
-				notice.Subject += " in " + path
-				deprecation.Warn(notice)
-			}
+		if notice, deprecated := rec.NormalizeDeprecated(); deprecated {
+			notice.Subject += " in " + path
+			deprecation.Warn(notice)
 		}
 		if err := CheckArtifactInputs(rec.Metadata.Artifacts, dp); err != nil {
 			return nil, err

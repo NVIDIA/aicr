@@ -54,6 +54,40 @@ func swapNamePrefix(name, from, to string) (string, bool) {
 // overlaysDir is the catalog directory that holds overlay files.
 const overlaysDir = "overlays/"
 
+// renamedManifests maps the catalog path a component manifest had while it
+// was named for the earlier accelerator value to its current path.
+var renamedManifests = map[string]string{
+	"components/network-operator/manifests/nic-cluster-policy-nvke-vr200.yaml": "components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml",
+	"components/sriov-ib-networks/manifests/nvke-vr200.yaml":                   "components/sriov-ib-networks/manifests/nvke-vera-rubin-nvl72.yaml",
+}
+
+// currentCatalogPath returns the path a catalog file named for the earlier
+// accelerator value has now, and reports whether catalogPath is one.
+func currentCatalogPath(catalogPath string) (string, bool) {
+	if current, renamed := renamedManifests[catalogPath]; renamed {
+		return current, true
+	}
+	return currentOverlayPath(catalogPath)
+}
+
+// currentManifestPaths rewrites, in place, the manifest references a recipe
+// or overlay written against an earlier release makes by their earlier paths.
+// It returns the first earlier path it rewrote, or "" when there was none.
+func currentManifestPaths(refs []ComponentRef) string {
+	first := ""
+	for i := range refs {
+		for j, file := range refs[i].ManifestFiles {
+			if current, renamed := renamedManifests[file]; renamed {
+				refs[i].ManifestFiles[j] = current
+				if first == "" {
+					first = file
+				}
+			}
+		}
+	}
+	return first
+}
+
 // currentOverlayPath returns the catalog path an overlay file named for the
 // earlier accelerator value has now, and reports whether catalogPath is one.
 func currentOverlayPath(catalogPath string) (string, bool) {
@@ -66,19 +100,67 @@ func currentOverlayPath(catalogPath string) (string, bool) {
 }
 
 // NormalizeDeprecated rewrites a recipe written by an earlier release to the
-// current criteria values and overlay names, and returns the notice owed for
-// a rewritten criteria value.
+// current criteria values, overlay names and manifest paths. It returns one
+// notice when it rewrote anything: the one for the criteria value when that
+// was rewritten, otherwise one naming the first earlier spelling it found, so
+// a recipe migrated only in part is still announced.
+//
+// The recipe as it was recorded stays available through AsRecorded.
 func (r *RecipeResult) NormalizeDeprecated() (deprecation.Notice, bool) {
 	if r == nil {
 		return deprecation.Notice{}, false
 	}
+	recorded := r.DeepCopy()
+
+	earlier := ""
+	note := func(spelling string) {
+		if earlier == "" {
+			earlier = spelling
+		}
+	}
 	for i, name := range r.Metadata.AppliedOverlays {
-		r.Metadata.AppliedOverlays[i], _ = CurrentRecipeName(name)
+		if current, renamed := CurrentRecipeName(name); renamed {
+			r.Metadata.AppliedOverlays[i] = current
+			note(name)
+		}
 	}
 	for i := range r.Metadata.ExcludedOverlays {
-		r.Metadata.ExcludedOverlays[i].Name, _ = CurrentRecipeName(r.Metadata.ExcludedOverlays[i].Name)
+		name := r.Metadata.ExcludedOverlays[i].Name
+		if current, renamed := CurrentRecipeName(name); renamed {
+			r.Metadata.ExcludedOverlays[i].Name = current
+			note(name)
+		}
 	}
-	return r.Criteria.NormalizeDeprecated()
+	if file := currentManifestPaths(r.ComponentRefs); file != "" {
+		note(file)
+	}
+
+	notice, deprecated := r.Criteria.NormalizeDeprecated()
+	if !deprecated && earlier == "" {
+		return deprecation.Notice{}, false
+	}
+	r.recorded = recorded
+	if !deprecated {
+		notice = deprecation.Notice{
+			Subject:     fmt.Sprintf("%q in a recipe", earlier),
+			Replacement: fmt.Sprintf("the %q spelling", string(CriteriaAcceleratorVeraRubinNVL72)),
+			RemovedIn:   legacyAcceleratorRemovedIn,
+			Anchor:      legacyAcceleratorAnchor,
+		}
+	}
+	return notice, true
+}
+
+// AsRecorded returns the recipe as the file it was loaded from recorded it.
+// Loading rewrites deprecated values so the recipe behaves like one resolved
+// today, but a caller that identifies the recipe by its content, such as a
+// digest or an attestation compared with signed evidence, needs the values
+// the file holds. It returns r itself when loading rewrote nothing.
+func (r *RecipeResult) AsRecorded() *RecipeResult {
+	if r != nil && r.recorded != nil {
+		return r.recorded
+	}
+	return r
 }
 
 // normalizeDeprecatedOverlay rewrites an overlay decoded from source to the
@@ -95,6 +177,7 @@ func normalizeDeprecatedOverlay(md *RecipeMetadata, source string) bool {
 		notice.Subject += " in " + source
 		deprecation.Warn(notice)
 	}
+	currentManifestPaths(md.Spec.ComponentRefs)
 	current, nameRewritten := CurrentRecipeName(md.Metadata.Name)
 	if nameRewritten {
 		deprecation.Warn(overlayNameNotice("metadata.name", md.Metadata.Name, current, source))
@@ -111,7 +194,7 @@ func overlayNameNotice(field, earlier, current, source string) deprecation.Notic
 	return deprecation.Notice{
 		Subject:     fmt.Sprintf("%s %q in %s", field, earlier, source),
 		Replacement: fmt.Sprintf("%q", current),
-		RemovedIn:   "v2.0.0",
+		RemovedIn:   legacyAcceleratorRemovedIn,
 		Anchor:      legacyAcceleratorAnchor,
 	}
 }

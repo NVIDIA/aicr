@@ -95,7 +95,7 @@ spec:
       {{- end }}
       {{- end }}
   # Addressing for the RoCE rails' IPPools. Added with
-  # manifests/nvke-vr200.yaml in sriov-ib-networks; without it the SriovNetwork
+  # manifests/nvke-vera-rubin-nvl72.yaml in sriov-ib-networks; without it the SriovNetwork
   # ipam block names a pool nothing serves.
   nvIpam:
     image: nvidia-k8s-ipam

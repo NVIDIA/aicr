@@ -177,7 +177,7 @@ func TestNicConfigurationDaemonResources(t *testing.T) {
 				OS:          recipe.CriteriaOSUbuntu,
 				Intent:      recipe.CriteriaIntentTraining,
 			},
-			manifest: "nic-cluster-policy-nvke-vr200.yaml",
+			manifest: "nic-cluster-policy-nvke-vera-rubin-nvl72.yaml",
 		},
 	}
 	cases := []struct {

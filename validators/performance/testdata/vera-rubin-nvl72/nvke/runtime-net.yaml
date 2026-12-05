@@ -18,7 +18,7 @@
 # rails, each exposed as SR-IOV VFs (nvidia.com/sriov_resource_rail_<n>) and
 # attached through the roce-network-rail-<n> SriovNetworks, whose
 # NetworkAttachmentDefinitions live in the default namespace
-# (recipes/components/sriov-ib-networks/manifests/nvke-vr200.yaml). NVLS and
+# (recipes/components/sriov-ib-networks/manifests/nvke-vera-rubin-nvl72.yaml). NVLS and
 # MNNVL are forced off so NCCL uses its built-in verbs transport over the VFs
 # rather than the NVLink fabric the NVLS variant measures.
 #
