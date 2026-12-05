@@ -73,6 +73,9 @@ operator:
 # Remove once a gpu-operator release ships an exporter that degrades instead of
 # exiting on a refused watch. Upstream: NVIDIA/dcgm-exporter#777, fix proposed
 # in #778 (open); NVIDIA/gpu-operator#3304.
+#
+# A second copy of this pin lives in recipes/components/gpu-operator-ocp/values.yaml
+# (digest-pinned to the certified OpenShift bundle's images). Remove both together.
 dcgm:
   enabled: true
   version: 4.6.1-1-ubuntu24.04
