@@ -983,19 +983,24 @@ components:
       name: accelerator
       in: query
       required: false
-      description: GPU/accelerator type.
+      description: >-
+        GPU/accelerator type. The earlier Vera Rubin accelerator value is
+        deprecated: it is still accepted through v1, and the response then
+        carries a Link header with rel="deprecation".
       schema:
         type: string
-        enum: [h100, h200, gb10, gb200, gb300, b200, b300, a100, l40, l40s, rtx-pro-6000, vr200, any]
+        enum: [h100, h200, gb10, gb200, gb300, b200, b300, a100, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any]
         default: any
     GPUAlias:
       name: gpu
       in: query
       required: false
-      description: Backward-compatible alias for accelerator.
+      description: >-
+        Backward-compatible alias for accelerator, including its deprecated
+        earlier value.
       schema:
         type: string
-        enum: [h100, h200, gb10, gb200, gb300, b200, b300, a100, l40, l40s, rtx-pro-6000, vr200, any]
+        enum: [h100, h200, gb10, gb200, gb300, b200, b300, a100, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any]
         default: any
     Intent:
       name: intent
@@ -1460,7 +1465,7 @@ components:
         accelerator:
           type: string
           description: GPU/accelerator type
-          enum: [h100, h200, gb10, gb200, gb300, b200, b300, a100, l40, l40s, rtx-pro-6000, vr200, any]
+          enum: [h100, h200, gb10, gb200, gb300, b200, b300, a100, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any]
           example: h100
         intent:
           type: string

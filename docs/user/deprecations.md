@@ -405,6 +405,57 @@ Two cases are not reported through v1.x:
 staged `bundle` directory, so also run the command from a working directory
 outside the `--data` directory.
 
+### Earlier Vera Rubin accelerator value
+
+**Surface:** CLI, REST, recipe and overlay files, Go SDK ·
+**Deprecated in:** v1.5 · **Removed in:** v2.0.0
+
+The accelerator value for NVIDIA Vera Rubin NVL72 is `vera-rubin-nvl72`. It
+replaces the value AICR used for that system through v1.4. The eight overlays
+named after the earlier value were renamed with it, so their names now start
+with `vera-rubin-nvl72-`.
+
+The earlier value and the earlier overlay names are still accepted as input:
+
+- `--accelerator` and `--gpu` on the CLI, and `accelerator` and `gpu` on the
+  REST API.
+- `criteria.accelerator` in a recipe, overlay or config file.
+- `metadata.name` and `spec.base` in an overlay under a `--data` directory, and
+  an overlay or manifest file there that is still named for the earlier value.
+  A directory that holds one overlay or one manifest under both its earlier
+  and its current name is rejected: keep one of the two.
+- `conditions.accelerator` in a `--data` registry.
+- The `accelerator` override of `nodewright-customizations` in an overlay,
+  mixin or profile declaration, and on `--set`.
+- The accelerator half of an `nccl-benchmark-profile` constraint in an overlay.
+
+Each is read as the current value, and AICR warns once for each. A REST
+response carries a `Link` header with `rel="deprecation"` that points at this
+entry. A recipe AICR resolves carries only the current value, so a request that
+used the earlier one returns a recipe whose `criteria.accelerator` and
+`metadata.appliedOverlays` differ from what v1.4 returned for the same request.
+Two component manifests named for the earlier value were renamed as well, so
+the `manifestFiles` paths of the NVKE training recipes differ too.
+
+A recipe file saved by an earlier release still loads, bundles and validates.
+AICR warns about it and uses it as it was written: the file is not rewritten,
+so `aicr evidence digest` returns the same value as before, and a bundle built
+from it carries the file's own contents. To move such a file to the current
+value, resolve the recipe again.
+
+The earlier value is no longer listed in the CLI help, in shell completion, in
+the error for an invalid value, in the OpenAPI enums, or in the generated JSON
+schemas. A tool that validates a file against those schemas before it calls
+AICR has to use the current value.
+
+Evidence published before the rename is unchanged and is still found for the
+renamed recipes.
+
+**What to do.** Use `vera-rubin-nvl72` wherever you pass the accelerator, and
+update scripts that match on the accelerator or on an overlay name in recipe
+output. In your own overlays, rename
+`metadata.name` and `spec.base` to start with `vera-rubin-nvl72-`.
+
 ## Removed
 
 ### Alpha artifact `apiVersion` values

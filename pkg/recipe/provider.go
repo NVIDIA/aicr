@@ -202,7 +202,13 @@ func (p *EmbeddedDataProvider) ReadFile(ctx context.Context, path string) ([]byt
 	}
 	fullPath := filepath.ToSlash(filepath.Clean(filepath.Join(p.prefix, path)))
 	slog.Debug("reading file from embedded provider", "path", path, "fullPath", fullPath)
-	return p.fs.ReadFile(fullPath)
+	data, err := p.fs.ReadFile(fullPath)
+	if err != nil {
+		if current, renamed := renamedCatalogFile(path); renamed {
+			return p.fs.ReadFile(filepath.ToSlash(filepath.Clean(filepath.Join(p.prefix, current))))
+		}
+	}
+	return data, err
 }
 
 // WalkDir walks the embedded filesystem.
@@ -265,6 +271,10 @@ type LayeredDataProvider struct {
 
 	// Track which files came from external (for debugging)
 	externalFiles map[string]bool
+
+	// earlierPaths maps one path of a renamed file to the other path, for
+	// a file the external directory ships under only that other path.
+	earlierPaths map[string]string
 
 	// patchedOverlays holds the overlay paths whose external file was a profile
 	// patch, recorded by ReadFile so Source can report their embedded origin.
@@ -431,6 +441,26 @@ func NewLayeredDataProvider(embedded *EmbeddedDataProvider, config LayeredProvid
 		slog.Debug("external file registered", "path", path)
 	}
 
+	// A renamed manifest can be asked for by either path, and the external
+	// directory can ship it under either. A request for the path it does
+	// not ship reads the one it does, so the external copy wins over the
+	// embedded one whichever spelling is used. Shipping both is refused:
+	// the two paths name one manifest, and which file a recipe got would
+	// depend on the spelling it happened to carry.
+	earlierPaths := make(map[string]string)
+	for earlier, current := range renamedManifests {
+		switch {
+		case externalFiles[earlier] && externalFiles[current]:
+			return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf(
+				"external data directory ships %s and %s, one manifest under its earlier and its current name; keep one of them",
+				earlier, current))
+		case externalFiles[earlier]:
+			earlierPaths[current] = earlier
+		case externalFiles[current]:
+			earlierPaths[earlier] = current
+		}
+	}
+
 	return &LayeredDataProvider{
 		externalOnly:  config.ExternalOnly,
 		embedded:      embedded,
@@ -438,6 +468,7 @@ func NewLayeredDataProvider(embedded *EmbeddedDataProvider, config LayeredProvid
 		maxFileSize:   config.MaxFileSize,
 		allowSymlinks: config.AllowSymlinks,
 		externalFiles: externalFiles,
+		earlierPaths:  earlierPaths,
 	}, nil
 }
 
@@ -487,6 +518,9 @@ func (p *LayeredDataProvider) ReadFile(ctx context.Context, path string) ([]byte
 	slog.Debug("reading file from layered provider", "path", path)
 
 	lookupPath := filepath.ToSlash(path)
+	if earlier, renamed := p.earlierPaths[lookupPath]; renamed {
+		lookupPath = earlier
+	}
 	if p.externalOnly {
 		data, err := readExternalFile(p.externalDir, lookupPath, p.maxFileSize, p.allowSymlinks)
 		if err != nil {
@@ -580,6 +614,12 @@ func (p *LayeredDataProvider) WalkDir(ctx context.Context, root string, fn fs.Wa
 			slashRelPath := filepath.ToSlash(relPath)
 
 			visited[slashRelPath] = true
+			// An external file named for the earlier accelerator value
+			// replaced the embedded file of that name. The embedded file
+			// has since been renamed, so shadow its current path too.
+			if current, renamed := currentCatalogPath(slashRelPath); renamed {
+				visited[current] = true
+			}
 			slog.Debug("visiting external file", "path", slashRelPath, "isDir", d.IsDir())
 			return fn(slashRelPath, d, nil)
 		})
@@ -615,6 +655,9 @@ func (p *LayeredDataProvider) Source(path string) string {
 		return sourceExternal
 	}
 	normalizedPath := filepath.ToSlash(path)
+	if earlier, renamed := p.earlierPaths[normalizedPath]; renamed {
+		normalizedPath = earlier
+	}
 	var source string
 	// The catalog loader reads a file before asking for its source, so ReadFile
 	// has already recorded whether the file was a profile patch.

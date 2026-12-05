@@ -65,6 +65,11 @@ func (p *ArtifactProvider) ReadFile(ctx context.Context, name string) ([]byte, e
 	}
 	data, ok := p.files[path.Clean(filepath.ToSlash(name))]
 	if !ok {
+		if current, renamed := renamedCatalogFile(name); renamed {
+			data, ok = p.files[current]
+		}
+	}
+	if !ok {
 		return nil, &fs.PathError{Op: "read", Path: name, Err: fs.ErrNotExist}
 	}
 	return bytes.Clone(data), nil
@@ -264,6 +269,19 @@ func captureExternalLayer(ctx context.Context, p *LayeredDataProvider, modes map
 }
 
 func mergeCapturedCatalog(embedded, external map[string][]byte, origins map[string]string) (map[string][]byte, error) {
+	// The merge below is by path. A file the external directory ships under
+	// the path it had before the accelerator rename replaces the embedded
+	// file at the current path, as it did while the two shared a path. A
+	// directory that ships both keeps both, so the catalog load can report
+	// the duplicate.
+	external = maps.Clone(external)
+	for name, data := range external {
+		current, renamed := currentCatalogPath(name)
+		if _, both := external[current]; renamed && !both {
+			external[current] = data
+			delete(external, name)
+		}
+	}
 	for name := range external {
 		origins[name] = sourceExternal
 	}

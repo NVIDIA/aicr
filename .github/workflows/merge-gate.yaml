@@ -230,6 +230,7 @@ jobs:
               - 'pkg/chainsaw/validation/*.go'
               - 'pkg/constraints/expr/*.go'
               - 'pkg/defaults/*.go'
+              - 'pkg/deprecation/*.go'
               - 'pkg/errors/*.go'
               - 'pkg/fileformat/*.go'
               - 'pkg/header/*.go'

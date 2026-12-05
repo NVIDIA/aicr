@@ -406,6 +406,11 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	if exposureErr := r.resolveAgentgatewayExposure(componentValues); exposureErr != nil {
 		return nil, exposureErr
 	}
+	// A value override can still spell the tuning accelerator the earlier
+	// way. Bring it to the current value before the locks compare it.
+	for component, values := range componentValues {
+		recipe.CanonicalTunedAccelerator(component, values, recipeResult.GetComponentRef(component))
+	}
 
 	if artifactErr := profileBaseline.ValidateArtifactLock(ctx, recipeResult.ComponentRefs, componentValues, dynamicValues); artifactErr != nil {
 		return nil, artifactErr
@@ -415,6 +420,9 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	); lockErr != nil {
 		return nil, lockErr
 	}
+	// After the locks: they compare against what the recipe and its profile
+	// declare, which is the AICR value, not the one deployed.
+	ResolveNodewrightTunedAccelerator(componentValues)
 
 	// Run component-specific validations against the SAME resolved values
 	// this bundle emits. componentValues (extractComponentValues plus the
@@ -5084,5 +5092,13 @@ func (b *DefaultBundler) injectDRAChartVersionAnnotation(
 			section["podAnnotations"] = annotations
 		}
 		annotations[draChartVersionAnnotation] = gpuOperatorVersion
+	}
+}
+
+// ResolveNodewrightTunedAccelerator applies recipe.ResolveTunedAccelerator to
+// every component's resolved values.
+func ResolveNodewrightTunedAccelerator(componentValues map[string]map[string]any) {
+	for component, values := range componentValues {
+		recipe.ResolveTunedAccelerator(component, values)
 	}
 }

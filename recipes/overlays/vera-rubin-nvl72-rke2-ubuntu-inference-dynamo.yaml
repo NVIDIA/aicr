@@ -15,10 +15,10 @@
 kind: RecipeMetadata
 apiVersion: aicr.run/v1beta1
 metadata:
-  name: vr200-rke2-ubuntu-inference-dynamo
+  name: vera-rubin-nvl72-rke2-ubuntu-inference-dynamo
 
 spec:
-  # PREVIEW: publishes an early-adopter VR200 (Vera Rubin) recipe path
+  # PREVIEW: publishes an early-adopter Vera Rubin NVL72 recipe path
   # without the full production support and lifecycle qualification
   # required for Supported status. See validation.aicr.run for published
   # evidence for this Preview coordinate — the recipe has since changed
@@ -27,16 +27,16 @@ spec:
   # precedent, not as validating the current recipe content. Fresh
   # hardware validation is pending VR cluster access.
   #
-  # Inherits every VR200-specific safety override (host-managed driver,
+  # Inherits every Vera Rubin NVL72-specific safety override (host-managed driver,
   # tuning scaffold, NFD topology updater) from the platform-neutral
-  # vr200-rke2-ubuntu-inference base, and adds only the Dynamo platform
+  # vera-rubin-nvl72-rke2-ubuntu-inference base, and adds only the Dynamo platform
   # components — mirroring gb200-eks-ubuntu-inference-dynamo (the other
   # arm64 NVL72 platform).
-  base: vr200-rke2-ubuntu-inference
+  base: vera-rubin-nvl72-rke2-ubuntu-inference
 
   criteria:
     service: rke2
-    accelerator: vr200
+    accelerator: vera-rubin-nvl72
     os: ubuntu
     intent: inference
     platform: dynamo
@@ -78,7 +78,7 @@ spec:
         - gpu-operator
         - kai-scheduler
 
-  # Performance validation (inference-perf) is deferred: no VR200-measured
+  # Performance validation (inference-perf) is deferred: no Vera Rubin NVL72-measured
   # throughput/TTFT floor exists yet in the public catalog. This is not
   # just a missing measurement — as of 2026-09-01 the fix isn't reachable
   # from any image this recipe can pull, and the requirement is CUDA
@@ -100,16 +100,16 @@ spec:
   #     branch pins v0.28.0 (has the code, not yet CUDA 13.4); neither is
   #     what this leaf needs, and nothing built from main is published.
   #   - The inference-perf validator runs vllm-runtime at the recipe's
-  #     dynamo-platform chart version. It can exercise a VR200-capable
+  #     dynamo-platform chart version. It can exercise a Vera Rubin NVL72-capable
   #     image only after a Dynamo release ships one and the chart pin
   #     moves to it.
-  # Add a `validation.performance` block once that image runs on VR200
+  # Add a `validation.performance` block once that image runs on Vera Rubin NVL72
   # hardware and a throughput/TTFT floor is measured on it. A CUDA
   # version check is not enough, since runtime kernel compilers crash
   # without sm_107a support even when PTX JIT runs plain CUDA kernels.
   #
   # Deployment phase and baseline conformance checks are inherited from
-  # vr200-rke2-ubuntu-inference (checks union across the overlay chain);
+  # vera-rubin-nvl72-rke2-ubuntu-inference (checks union across the overlay chain);
   # this adds the Dynamo-specific checks, mirroring
   # gb200-eks-ubuntu-inference-dynamo.
   validation:

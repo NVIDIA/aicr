@@ -153,19 +153,19 @@ func TestDriverTargetForRecipe(t *testing.T) {
 // newly added value fails here until its architecture is decided.
 func TestArchitectureForAccelerator(t *testing.T) {
 	want := map[recipe.CriteriaAcceleratorType]string{
-		recipe.CriteriaAcceleratorAny:        "",
-		recipe.CriteriaAcceleratorH100:       bom.ArchAMD64,
-		recipe.CriteriaAcceleratorH200:       bom.ArchAMD64,
-		recipe.CriteriaAcceleratorB200:       bom.ArchAMD64,
-		recipe.CriteriaAcceleratorB300:       bom.ArchAMD64,
-		recipe.CriteriaAcceleratorA100:       bom.ArchAMD64,
-		recipe.CriteriaAcceleratorL40:        bom.ArchAMD64,
-		recipe.CriteriaAcceleratorL40S:       bom.ArchAMD64,
-		recipe.CriteriaAcceleratorRTXPro6000: bom.ArchAMD64,
-		recipe.CriteriaAcceleratorGB10:       bom.ArchARM64,
-		recipe.CriteriaAcceleratorGB200:      bom.ArchARM64,
-		recipe.CriteriaAcceleratorGB300:      bom.ArchARM64,
-		recipe.CriteriaAcceleratorVR200:      bom.ArchARM64,
+		recipe.CriteriaAcceleratorAny:            "",
+		recipe.CriteriaAcceleratorH100:           bom.ArchAMD64,
+		recipe.CriteriaAcceleratorH200:           bom.ArchAMD64,
+		recipe.CriteriaAcceleratorB200:           bom.ArchAMD64,
+		recipe.CriteriaAcceleratorB300:           bom.ArchAMD64,
+		recipe.CriteriaAcceleratorA100:           bom.ArchAMD64,
+		recipe.CriteriaAcceleratorL40:            bom.ArchAMD64,
+		recipe.CriteriaAcceleratorL40S:           bom.ArchAMD64,
+		recipe.CriteriaAcceleratorRTXPro6000:     bom.ArchAMD64,
+		recipe.CriteriaAcceleratorGB10:           bom.ArchARM64,
+		recipe.CriteriaAcceleratorGB200:          bom.ArchARM64,
+		recipe.CriteriaAcceleratorGB300:          bom.ArchARM64,
+		recipe.CriteriaAcceleratorVeraRubinNVL72: bom.ArchARM64,
 	}
 	accelerators := append(recipe.GetCriteriaAcceleratorTypes(), recipe.CriteriaAnyValue)
 	for _, name := range accelerators {

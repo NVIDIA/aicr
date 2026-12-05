@@ -224,6 +224,10 @@ func LoadContext() (*Context, error) {
 		cancel()
 		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to load validation", err)
 	}
+	// A recipe saved by an earlier release is validated as written, so its
+	// criteria can carry a deprecated value. The checks key on the current
+	// one.
+	validation.Criteria.NormalizeDeprecated()
 
 	// Parse optional scheduling overrides for inner workloads.
 	nodeSelector, err := parseNodeSelectorEnv()

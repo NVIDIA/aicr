@@ -189,7 +189,7 @@ func (h *bundleHandler) handleBundles(w http.ResponseWriter, r *http.Request) {
 		WriteErrorFromErr(w, r, err, "Invalid query parameters", nil)
 		return
 	}
-	markLegacyDeployerOverrides(w, bundleConfig)
+	markDeprecatedOverrides(w, h.client, bundleConfig)
 
 	if h.vendorChartsRejected(w, r, bundleConfig) {
 		return
@@ -227,6 +227,7 @@ func (h *bundleHandler) handleBundles(w http.ResponseWriter, r *http.Request) {
 			})
 		return
 	}
+	markDeprecatedRecipe(w, &recipeResult)
 	if componentRefsRejected(w, r, &recipeResult) {
 		return
 	}
@@ -341,6 +342,39 @@ func (h *bundleHandler) handleBundles(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.writeZipResponse(ctx, w, r, outputDir, output)
+}
+
+// markDeprecatedOverrides attaches the deprecation response headers for every
+// deprecated spelling among the request's value overrides: the legacy
+// deployer spelling, and a set parameter that gives the tuning accelerator in
+// its earlier spelling, under any key the component is registered with. The
+// bundler accepts the latter and reads it as the current value.
+func markDeprecatedOverrides(w http.ResponseWriter, client *aicr.Client, cfg *bundlercfg.Config) {
+	markLegacyDeployerOverrides(w, cfg)
+	if notice, deprecated := client.DeprecatedOverrideNotice(cfg.ValueOverrides()); deprecated {
+		setDeprecationHeadersOnce(w, notice)
+	}
+}
+
+// markDeprecatedRecipe attaches the deprecation response headers when the
+// posted recipe carries a spelling from an earlier release. The recipe is
+// bundled as it was written.
+func markDeprecatedRecipe(w http.ResponseWriter, result *recipe.RecipeResult) {
+	if notice, deprecated := result.DeprecatedNotice(); deprecated {
+		setDeprecationHeadersOnce(w, notice)
+	}
+}
+
+// setDeprecationHeadersOnce attaches the deprecation response headers for a
+// notice unless its link is already there. A request can owe the same notice
+// twice, for the recipe it posts and for a set override.
+func setDeprecationHeadersOnce(w http.ResponseWriter, notice deprecation.Notice) {
+	for _, link := range w.Header().Values("Link") {
+		if strings.Contains(link, notice.URL()) {
+			return
+		}
+	}
+	deprecation.SetHTTPHeaders(w.Header(), notice)
 }
 
 // markLegacyDeployerOverrides attaches the deprecation response headers when

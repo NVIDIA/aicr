@@ -16,7 +16,7 @@ a100-aks-ubuntu-training-kubeflow:
   002-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   002-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
   002-nodewright-customizations/templates/toolkit-hardening-aks.yaml: 9c3ffa1f9abc5e357b52af0ef9d046cf665a677a7579a8606c1a92699b0ca4a4
-  002-nodewright-customizations/templates/tuning.yaml: 6bc085e6ff0616309f6fb1d84ec223e2a35513fb45ac5b783f381c715e45d3a9
+  002-nodewright-customizations/templates/tuning.yaml: 6104fd6eda6703785b2eb66bc4defe9f51ea682ea23789615c6dbd61d42981b3
   002-nodewright-customizations/values.yaml: ae08fea1fc22a1662a897b8479911684a156d03bdf53940494b26263b8d9482e
   003-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -87,7 +87,7 @@ a100-aks-ubuntu-training-kubeflow:
   README.md: 943e6504b8a5e98489c2caf3504acd550727bfc1a9337bbe2691225ab23dda49
   UPGRADING.md: c2188bcb8d42dd4576b5ef1aaa157a1df543443805b288feab359b3be77cde78
   bundle-info.yaml: e3e8e74e84d86336ee439ec36cf3f2ed536eede5b4d5e61b8a4a51ced678c48b
-  checksums.txt: 1d2bab97e6855d3d1d217009e0ab6fa2b50fd11cdde39251fff65fc27c60f024
+  checksums.txt: a6d48706bea9441fc561da917a57fc7d04ee0ca86b04464e91a2fffb4f9a77e7
   deploy.sh: 8d779afe107d794903106237adfb375711f0f38c3e26c2276f4bcd19d7157b42
   recipe.yaml: 5dc38ca63db5eee9f238b20b62ae7872265dad6eca0dedf822250193468d2f95
 a100-any:
@@ -159,7 +159,7 @@ a100-eks-ubuntu-training-kubeflow:
   003-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   003-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  003-nodewright-customizations/templates/tuning.yaml: 132da1e6142eb6cba63204110629b4dc554fe26bd1bcc1ab28bee6107ae02e88
+  003-nodewright-customizations/templates/tuning.yaml: 4c8aa7b8a45d27282b595d0fb09cadd4dc9dea9fa06fd879db17a3910033359a
   003-nodewright-customizations/values.yaml: 8a82d857a462cc9a195280dc3d60ec4fae5990fd986df93ea90f7be37dc7363d
   004-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -223,7 +223,7 @@ a100-eks-ubuntu-training-kubeflow:
   README.md: d7f89b2470ddfbd283e07e3284e03696df6d1b16863a5b21b146bf2e90df7ea9
   UPGRADING.md: 4c66d80bfe237ba0d4930d4a7c8d43f6d8f27d12d355d99c523140126e9e5ade
   bundle-info.yaml: beb26d3771fc290aca4f4967340da0f836c22296a7ab7e58db468a181bec7eaa
-  checksums.txt: 45d6452d9f6efd0c65ef58e4d8cb167d48cbc4241a2417c8a86179059e8cdd3f
+  checksums.txt: 29f2195273c434276647f9f9056a05922a995c3d92095de4166f3d3caedd445e
   deploy.sh: 9f6fea7fc8568ab8837436b7ec9feebf259c0d92f8ae0d66a89d6d7d6c38aca9
   recipe.yaml: 64d0a1028dddd45e3c3ed8a33e8025554ef8f4e7b54d9e668e4f5ba36db5d9b9
 a100-gke-cos-training-kubeflow:
@@ -1255,7 +1255,7 @@ gb200-eks-ubuntu-inference-dynamo:
   005-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   005-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   005-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  005-nodewright-customizations/templates/tuning.yaml: f48d5ee572dc3d568edaa3eb36721ed94c334eb6766e02878f59b426540f9ec3
+  005-nodewright-customizations/templates/tuning.yaml: 6ba4f9e0e691b1a515ae8ce1f243b9dcffc7fe8dd093b130c4bfb0a8dface9ce
   005-nodewright-customizations/values.yaml: acf073c225ef77524d63765a36221f27acb610046837003d776ae264f7a364ef
   006-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   006-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -1332,7 +1332,7 @@ gb200-eks-ubuntu-inference-dynamo:
   README.md: a801c8f19d355c614888f2880e6044d096326f38f6bffca9d92126f95e42406f
   UPGRADING.md: a12129204769e3ccbcf6b2904caecad27a84b49a53728ec82855d6fb57c33087
   bundle-info.yaml: 292f3f12ba8a027f31a61fb34bd68bcf4899113481061df45a6b47ac150ad0da
-  checksums.txt: 239655f4bb4503d5b27e0349237a1eac5258819a28ff4225192bcfbdb641ba35
+  checksums.txt: 7e8ffac253ece8abd779ce9c9d4886c32b3c8279775cda7c09553e39c378c68b
   deploy.sh: 212fc08a28e10cd728ee970b3b95f14a4e1921798819e88c08e2b71eee30d486
   recipe.yaml: ba9906e96e164dd4fd1ea8137e91d19168b486e99c85d3aa24281a0c850b5112
 gb200-eks-ubuntu-training-kubeflow:
@@ -1347,7 +1347,7 @@ gb200-eks-ubuntu-training-kubeflow:
   003-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   003-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  003-nodewright-customizations/templates/tuning.yaml: 1955068df23de1c07f843c69e68797e26065c3e53ba6bfcac29da89d81e63453
+  003-nodewright-customizations/templates/tuning.yaml: 423d56811e65d9e3d553502e5b3ab2848da2618438601f1e0b37db9dd2662ac3
   003-nodewright-customizations/values.yaml: 079263741790412d389bf751125b546160458cbd417de66a85902dbe58fc21ad
   004-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -1416,7 +1416,7 @@ gb200-eks-ubuntu-training-kubeflow:
   README.md: c0c00584ad14aa6bbd80af69582491668a0038611b7f941ee56d0eab3c7d735f
   UPGRADING.md: 4c66d80bfe237ba0d4930d4a7c8d43f6d8f27d12d355d99c523140126e9e5ade
   bundle-info.yaml: 55f70eb2b6411b7a9abfca86f23d950d1f27b0306d96624e3779d2732df799ec
-  checksums.txt: 05a911301031c29df87fcc911b93dc4d914b17b6718f973e40e473a5e66a61da
+  checksums.txt: 87d8f0a2d5c2d30ff4a069e0fd1e21bdcfbbf5e5f4f2da58981d179ad1eafe29
   deploy.sh: 9f6fea7fc8568ab8837436b7ec9feebf259c0d92f8ae0d66a89d6d7d6c38aca9
   recipe.yaml: 98aa4510a390f3bfde001665ea93bf81099a2cd17505d52705a90527caa34aaa
 gb200-eks-ubuntu-training-slurm:
@@ -1431,7 +1431,7 @@ gb200-eks-ubuntu-training-slurm:
   003-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   003-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  003-nodewright-customizations/templates/tuning.yaml: 1955068df23de1c07f843c69e68797e26065c3e53ba6bfcac29da89d81e63453
+  003-nodewright-customizations/templates/tuning.yaml: 423d56811e65d9e3d553502e5b3ab2848da2618438601f1e0b37db9dd2662ac3
   003-nodewright-customizations/values.yaml: 079263741790412d389bf751125b546160458cbd417de66a85902dbe58fc21ad
   004-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -1509,7 +1509,7 @@ gb200-eks-ubuntu-training-slurm:
   README.md: ab69afcc503c1a5d621b3faf46629e77d3b7c7efb454da49028cc11bec963c9e
   UPGRADING.md: 0bc1a7471b66e797d818c46fbebcaaca4eca877996ce8a28221e2997bd774dd7
   bundle-info.yaml: 8c8907a35407641e8db02b807585187a5f99661c79805f9b219670f0abccf7f6
-  checksums.txt: d43ae1f734e37509564cb4c4694f8892fbe6b74c2d4d3d63921695a528e1f6da
+  checksums.txt: 36a0d02a67c6c8260673a954eea2267100a15ddf803595b6ba79a530a93ab0e8
   deploy.sh: bef08882eafd47a1adefe5a6d101da276bcfb9f9e82b94112b6e39733fdbd1f4
   recipe.yaml: 63647952cc308f95747ca69d31d19909f6dfaf5dfbb0b82ccc54fa4118313359
 gb200-gke-cos-inference-dynamo:
@@ -1955,7 +1955,7 @@ gb200-nvke-ubuntu-training-kubeflow:
   016-network-operator-post/Chart.yaml: 8494f0b792c6ee63558a69da1dfd0c42749b6beb9363d0b95fbbbed4459a76fe
   016-network-operator-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-network-operator-post/install.sh: 95f69b34ff635b03c53c5f2558235ab92b3ef34b1e0db07d4d37c0c94226562f
-  016-network-operator-post/templates/nic-cluster-policy-nvke-gb200.yaml: e791fe864e0ad4b3ebc181f796872f45ea823acc1db7c876925f14ab1206f747
+  016-network-operator-post/templates/nic-cluster-policy-nvke-gb200.yaml: 032ead21c7d93ece51e16f07b02dd2983dc5da91c46d24392f3a315301b0b40c
   016-network-operator-post/values.yaml: e9d6f1481a61bac0626eecd824ba302bde4ea1258648b8bfd0fd8ca6a96330fc
   017-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   017-nvidia-dra-driver-gpu/install.sh: de3850a471fce9565ff715d9dee990b48ec22c474a7065e499234c090d0cb167
@@ -1972,9 +1972,9 @@ gb200-nvke-ubuntu-training-kubeflow:
   019-sriov-ib-networks/templates/nvke-gb200.yaml: 1d78efb71cf8ecff1e40e37775d37270e9a3d9515fc23c5686ba590d611a454f
   019-sriov-ib-networks/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   README.md: 8aa42505dac48a96c9740581042e07fe6e564022194109fb5553405fccfe858c
-  UPGRADING.md: dcdbc1e9c458c5dbbdf9ddcc30fbed77df4f34adf7b9db818f448989fc76c409
+  UPGRADING.md: bd1e18df70512e9a18ac8a8fdfc07cc4a29533579a4fde70d3058a467b4548eb
   bundle-info.yaml: 9b46009a6d07c80c50ad6a85548a326b9f5aeeefb7dd5ef190f37e3fb6e767f1
-  checksums.txt: f8560aa0fdf0facbbebbc987485204b355c1cf0c801fcffa15544ac66776c6d0
+  checksums.txt: 573d0e61d6cb5ad2d50c5a0d7aa5216ebaff71faa282164f2a7dbe7399c7d6a7
   deploy.sh: d53f0dd9aeba38cd386e164d6f4e11d741c5d0571b046de9f754e1b1dd55eee4
   recipe.yaml: 9c10d574fb0adcaa95c19d46a4b39c2dc310fd6e74bfd7e0b5c3f55d3d81a7ed
 gb200-oke-ubuntu-inference-dynamo:
@@ -2319,7 +2319,7 @@ gb300-eks-ubuntu-inference-dynamo:
   005-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   005-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   005-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  005-nodewright-customizations/templates/tuning.yaml: 6b499c4ed7d3411c162ed0ffe0eb3d27e97137d14d19721a939985dde6150a26
+  005-nodewright-customizations/templates/tuning.yaml: 9b7dd6bc9e9b05008e36c1db0b62295b6cff26a7872f68b49643a2fc3d3bd8eb
   005-nodewright-customizations/values.yaml: 84af207e827ef4ef3c4739d7c815d042f40982f67bdc6b3326a420bcdecdd673
   006-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   006-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -2396,7 +2396,7 @@ gb300-eks-ubuntu-inference-dynamo:
   README.md: cbce780b925c82129ff6759a26b60b9a7701afc9809e65bb106c25a39dbf7105
   UPGRADING.md: a12129204769e3ccbcf6b2904caecad27a84b49a53728ec82855d6fb57c33087
   bundle-info.yaml: b02d98580f1da12a3ca83309619fa606c57c04144b353741e22252fde732b274
-  checksums.txt: 81b663515cfd105b6f5e7f3850747f93f4eb574716715263c3ef875be9e6963d
+  checksums.txt: 904b71bd52d7c331824d809d7085f5d18a33f40a41927906a6e96cafe22c7bc5
   deploy.sh: 212fc08a28e10cd728ee970b3b95f14a4e1921798819e88c08e2b71eee30d486
   recipe.yaml: 3f266fc4eab538a12cea26f00e3c8f45ffdcf91da304b0bfbf1cb3b9922bd3e6
 gb300-eks-ubuntu-training-kubeflow:
@@ -2411,7 +2411,7 @@ gb300-eks-ubuntu-training-kubeflow:
   003-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   003-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  003-nodewright-customizations/templates/tuning.yaml: c64ce7e4d43d235252b1371695452400bd717a92efc53932b672fef9a22ba818
+  003-nodewright-customizations/templates/tuning.yaml: 2db78c97143610e7bf0ac7ee2c4c944fa81a27555ffafaf22c156c88167eab7d
   003-nodewright-customizations/values.yaml: 3c1f319fe6c08a1e40a0c37f401245a990f61c61ae815b5f0c67329ca997fab1
   004-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -2485,7 +2485,7 @@ gb300-eks-ubuntu-training-kubeflow:
   README.md: 9995d4e2182b4ac327c734facdc4691cfb63d4aaf5815c799ee52de32077af5b
   UPGRADING.md: 096ecb44730196979f14bf7b2c715c4bc94e9f68585d21794ca1352e0b684f42
   bundle-info.yaml: fe3f3f36facd20dcdb76f6b339de72d3059dccccfd3c272c663c7bef0400ab2b
-  checksums.txt: 74be8f5ed67aefa636989b07df6c391f2fad4051fd389d3274add91e842c8083
+  checksums.txt: b627ee0801a1bcdeb20641b3f3d2439019e15f6adaf5e372ce6745f064987493
   deploy.sh: e708c427f523dc36fdd8464953e38228cf243897e9e7bdef3a2ed50d837bc902
   recipe.yaml: f2e83c63d48db4207029a61773178fb271f4a92d86107efd09b9a11bbbb20244
 gb300-eks-ubuntu-training-slurm:
@@ -2500,7 +2500,7 @@ gb300-eks-ubuntu-training-slurm:
   003-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   003-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  003-nodewright-customizations/templates/tuning.yaml: c64ce7e4d43d235252b1371695452400bd717a92efc53932b672fef9a22ba818
+  003-nodewright-customizations/templates/tuning.yaml: 2db78c97143610e7bf0ac7ee2c4c944fa81a27555ffafaf22c156c88167eab7d
   003-nodewright-customizations/values.yaml: 3c1f319fe6c08a1e40a0c37f401245a990f61c61ae815b5f0c67329ca997fab1
   004-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -2578,7 +2578,7 @@ gb300-eks-ubuntu-training-slurm:
   README.md: 44cf98245300745df3e695a687bd59d66e4aaae74376b7acf56a15be8f724a63
   UPGRADING.md: 0bc1a7471b66e797d818c46fbebcaaca4eca877996ce8a28221e2997bd774dd7
   bundle-info.yaml: b3d00db771d28477302ff92d19240a3b1929a507d187faa878d8a99978268fc6
-  checksums.txt: f57848329f7f99b02a193d857404981c60aec36655419688cd15f35c13a80cdc
+  checksums.txt: 7eea971f636bef89ec200f90fef85bcdaeb6408e548d4441969ed2480872fa09
   deploy.sh: bef08882eafd47a1adefe5a6d101da276bcfb9f9e82b94112b6e39733fdbd1f4
   recipe.yaml: 31f7351630fc13cef890e3234f50f0e728d59e3abf3960ce272e8642ae373682
 gb300-generic-ubuntu-training:
@@ -2589,7 +2589,7 @@ gb300-generic-ubuntu-training:
   002-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   002-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   002-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  002-nodewright-customizations/templates/tuning-gb300.yaml: db6e4fcced15c4168da4e777014fd267840dcb722025f65e7d10220fb881c77f
+  002-nodewright-customizations/templates/tuning-gb300.yaml: d05bcb919e53d890c92c1bfa31b7721bb4374c7bf4da2a200fe9babaebefc31a
   002-nodewright-customizations/values.yaml: e394db9af9f703dac18a0339d6450f3016624601ba072b19abe20d04123778c2
   003-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -2649,7 +2649,7 @@ gb300-generic-ubuntu-training:
   README.md: 931cb058fd6a311b44793b182633fe1b9073aaaf87ccd12c2864b21213e5a278
   UPGRADING.md: 28241bd6177ca8d0ca5f3a7d8a17440e57628dcd5bc786933ed0d8e34c2d143e
   bundle-info.yaml: 0c94dd4d141da31308bb006d1a55a62a250b50657817c4befb69d1212a874bb3
-  checksums.txt: c0f06e60ce7f93c706e35c22a57c1697629ca37239b3f0f656c5ddef48fa462a
+  checksums.txt: 1a716edd5a880efd0fbfb4ee9e9048c51daea4474a836e0479980f92cd63ade6
   deploy.sh: 21371477dae04e3a4c8bf7af21f03f87d582825bfeee5244c8d88b37f1cc3999
   recipe.yaml: 7f3ec0da67747ea90e1d7f3f728b0008664d885622f0565fdea04b79f71a437f
 gb300-gke-cos-inference-dynamo:
@@ -3072,7 +3072,7 @@ h100-aks-ubuntu-inference-dynamo:
   004-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
   004-nodewright-customizations/templates/toolkit-hardening-aks.yaml: 9c3ffa1f9abc5e357b52af0ef9d046cf665a677a7579a8606c1a92699b0ca4a4
-  004-nodewright-customizations/templates/tuning.yaml: 6bc085e6ff0616309f6fb1d84ec223e2a35513fb45ac5b783f381c715e45d3a9
+  004-nodewright-customizations/templates/tuning.yaml: 6104fd6eda6703785b2eb66bc4defe9f51ea682ea23789615c6dbd61d42981b3
   004-nodewright-customizations/values.yaml: e2887d3682bf2cac216069d5f9e93c5e874e9b4aaa793cde556d8db09aa06bbf
   005-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   005-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -3151,7 +3151,7 @@ h100-aks-ubuntu-inference-dynamo:
   README.md: e9142080e83cbcd1ba79f1f2584513101cdeea61ede941b2e72af3cc7aeadd68
   UPGRADING.md: 8200e50c4d4d4586ed5bc965d6ddf4bf0960f7f2696b50ae545720e25b606089
   bundle-info.yaml: e621fc67b4787671381e9d59033bf21af2971cf19e4fc67b3046b7e4e0cb56a2
-  checksums.txt: 8a05649114c0b0bc478d5ddb203044a72978cd5aad780610c7892c794e4a59af
+  checksums.txt: 089f838dde3c8a20645784601c9e3db8628afd8e85557ac3e3f07872722d5896
   deploy.sh: cbaa83b5839e3ede6bc8c100b7a25e43aeea91d37d2dc21b72335bdf3ba0e312
   recipe.yaml: 45bf61ff3b6ceb521519931bf4bf6a7e70bf7308a98119ae4ba3ed6a0e6f39b5
 h100-aks-ubuntu-training-kubeflow:
@@ -3163,7 +3163,7 @@ h100-aks-ubuntu-training-kubeflow:
   002-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   002-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
   002-nodewright-customizations/templates/toolkit-hardening-aks.yaml: 9c3ffa1f9abc5e357b52af0ef9d046cf665a677a7579a8606c1a92699b0ca4a4
-  002-nodewright-customizations/templates/tuning.yaml: 6bc085e6ff0616309f6fb1d84ec223e2a35513fb45ac5b783f381c715e45d3a9
+  002-nodewright-customizations/templates/tuning.yaml: 6104fd6eda6703785b2eb66bc4defe9f51ea682ea23789615c6dbd61d42981b3
   002-nodewright-customizations/values.yaml: ae08fea1fc22a1662a897b8479911684a156d03bdf53940494b26263b8d9482e
   003-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -3234,7 +3234,7 @@ h100-aks-ubuntu-training-kubeflow:
   README.md: 068887abab472892a58d069f5eab85bf8cd26cc40193abc60484e38392d8ed18
   UPGRADING.md: c2188bcb8d42dd4576b5ef1aaa157a1df543443805b288feab359b3be77cde78
   bundle-info.yaml: 5729779fea0fad5391fb3ee4782388390905b21ac83d4dda2c74c5ffdab8d270
-  checksums.txt: 64893d9272002a3c1a0bbd7317990ca8e595ba6aa65bda33a1cfdb046187c4a9
+  checksums.txt: 133f26c55952bf295a622495f21961c1ef639759f6b45a5720bcfc1348281551
   deploy.sh: 8d779afe107d794903106237adfb375711f0f38c3e26c2276f4bcd19d7157b42
   recipe.yaml: 5f59f581d651386deab805c3d8e50d32ab98f6dd3b8cb087aab4d4a03fb8dccf
 h100-aks-ubuntu-training-slurm:
@@ -3246,7 +3246,7 @@ h100-aks-ubuntu-training-slurm:
   002-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   002-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
   002-nodewright-customizations/templates/toolkit-hardening-aks.yaml: 9c3ffa1f9abc5e357b52af0ef9d046cf665a677a7579a8606c1a92699b0ca4a4
-  002-nodewright-customizations/templates/tuning.yaml: 6bc085e6ff0616309f6fb1d84ec223e2a35513fb45ac5b783f381c715e45d3a9
+  002-nodewright-customizations/templates/tuning.yaml: 6104fd6eda6703785b2eb66bc4defe9f51ea682ea23789615c6dbd61d42981b3
   002-nodewright-customizations/values.yaml: ae08fea1fc22a1662a897b8479911684a156d03bdf53940494b26263b8d9482e
   003-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -3325,7 +3325,7 @@ h100-aks-ubuntu-training-slurm:
   README.md: 04c686d7b3fda3fe99ba66f82157dc4e0dd4f56e70ea2e24f398c7074606f9d8
   UPGRADING.md: 156fe1bb319915401fd0c3f8595d1e6d97f53e273f4d50414da2c9e0fbd854c1
   bundle-info.yaml: 60cb48d99e0a2c8e9e5880d45a458e486ca281253b82508829b65c51bf3719c2
-  checksums.txt: 2fdf30412457c4877a3be23004eddc05fad4344311b5137e2a56d29ad947d43b
+  checksums.txt: c635bf1d9753ff661c4df4e7d66d2eef984bf0c51111b26e387aed3509356eef
   deploy.sh: 1cf208b96951418838837b8f582324165495e8e2c59900ea9fd2c7fa3aac549b
   recipe.yaml: af1c58cb306ebd7df9d78e5107e3e9067c5130d91a1d614416f1bfdc0fb11255
 h100-any:
@@ -3606,7 +3606,7 @@ h100-eks-ubuntu-inference-dynamo:
   005-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   005-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   005-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  005-nodewright-customizations/templates/tuning.yaml: 5458ad41f12a56f4c9e8222ff0ec650b049145c51807edbc005679ee8879ffe6
+  005-nodewright-customizations/templates/tuning.yaml: cd1433ee350c9c4b221813be3f9c0f0a485b7bc0adcdd9a9f168b5aad8add142
   005-nodewright-customizations/values.yaml: f7717f874ba63f20996db371fc059ccad2238ee37ab901416bab2239a95fa7e8
   006-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   006-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -3678,7 +3678,7 @@ h100-eks-ubuntu-inference-dynamo:
   README.md: 538abd93d759a211404ec1dcf0b16e983518c025cc4c2cf1ed494e437a3924f8
   UPGRADING.md: a12129204769e3ccbcf6b2904caecad27a84b49a53728ec82855d6fb57c33087
   bundle-info.yaml: 2e7c4080c4c7ea2ce75f0e688b52e993f265ff1b00eb4b621ca70fdee74cc4f6
-  checksums.txt: 4c70a527e3dc39f5690e6f54f151c805900d6fdbd9d70a9cb72b428bf66e99fd
+  checksums.txt: 657688dbaa911e1a5a800cb75054f648cc0f64d8c785d48de0c7efb511e8193b
   deploy.sh: 212fc08a28e10cd728ee970b3b95f14a4e1921798819e88c08e2b71eee30d486
   recipe.yaml: 3fdc0324002d341f2219265c65dc87ed14de20843ecffdbc090399b63f8e3f4a
 h100-eks-ubuntu-inference-nim:
@@ -3703,7 +3703,7 @@ h100-eks-ubuntu-inference-nim:
   005-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   005-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   005-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  005-nodewright-customizations/templates/tuning.yaml: 5458ad41f12a56f4c9e8222ff0ec650b049145c51807edbc005679ee8879ffe6
+  005-nodewright-customizations/templates/tuning.yaml: cd1433ee350c9c4b221813be3f9c0f0a485b7bc0adcdd9a9f168b5aad8add142
   005-nodewright-customizations/values.yaml: f7717f874ba63f20996db371fc059ccad2238ee37ab901416bab2239a95fa7e8
   006-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   006-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -3771,7 +3771,7 @@ h100-eks-ubuntu-inference-nim:
   README.md: b093b1114e6aaa45813f0dfefe553bcc1fd992e67830dc9a87d57a8d29484918
   UPGRADING.md: c3376a68ecd80e22752ecdbc76daa2d6b28205af6b43fcbe11b80e1c0178ce09
   bundle-info.yaml: f1e7caf888f4b9895870cc81d2be8933f05f6839eac73677eaed0024614babdc
-  checksums.txt: f9b39aff09f4e4364c003703c905cf4b412d45b6ac5ccb149c4328fe106c0a35
+  checksums.txt: c2d5fbe97506d2268743cc831328ae864a6125259607fbe6549f694d501f0700
   deploy.sh: 3bbc580880673d4cce1d9f1b8e27a3ab4dde5b1fbf80eafced3c43f40b653bf0
   recipe.yaml: 7b4cf8f394f45aa1b1f7e7a51a20cacd560928fd587818c4f9d852f3712700bb
 h100-eks-ubuntu-inference-nim+lws:
@@ -3800,7 +3800,7 @@ h100-eks-ubuntu-inference-nim+lws:
   006-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   006-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   006-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  006-nodewright-customizations/templates/tuning.yaml: 5458ad41f12a56f4c9e8222ff0ec650b049145c51807edbc005679ee8879ffe6
+  006-nodewright-customizations/templates/tuning.yaml: cd1433ee350c9c4b221813be3f9c0f0a485b7bc0adcdd9a9f168b5aad8add142
   006-nodewright-customizations/values.yaml: f7717f874ba63f20996db371fc059ccad2238ee37ab901416bab2239a95fa7e8
   007-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   007-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -3868,7 +3868,7 @@ h100-eks-ubuntu-inference-nim+lws:
   README.md: 64527a2ce1a700a9302435785da223a20422c01b89efa945bc3b5634f0b9ef45
   UPGRADING.md: c3376a68ecd80e22752ecdbc76daa2d6b28205af6b43fcbe11b80e1c0178ce09
   bundle-info.yaml: 5e8cdd386b05dc7c827ea1191aa24e2f3b057eff27a07a5cc52fcbdb7aefd875
-  checksums.txt: 79c0f51e999cb9d6d11039b8a277aa66f9367570aa67d5ebd592200cfa0de5bc
+  checksums.txt: 4cdc1761916664b733de02a076114d39597675f4fd4a6ef1528fe019d38c658c
   data/overlays/stock-render-opt-in.yaml: e9edcffa5bcbdb0d8b4d3417351f10384501f368791b9cc30934d0deaed6100b
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
   deploy.sh: f7554a5ce673f5a00c0615c3cdf5637a5b1cc1b321e80d3584d06da6b0b9a22a
@@ -3885,7 +3885,7 @@ h100-eks-ubuntu-training-kubeflow:
   003-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   003-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  003-nodewright-customizations/templates/tuning.yaml: 132da1e6142eb6cba63204110629b4dc554fe26bd1bcc1ab28bee6107ae02e88
+  003-nodewright-customizations/templates/tuning.yaml: 4c8aa7b8a45d27282b595d0fb09cadd4dc9dea9fa06fd879db17a3910033359a
   003-nodewright-customizations/values.yaml: 8a82d857a462cc9a195280dc3d60ec4fae5990fd986df93ea90f7be37dc7363d
   004-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -3949,7 +3949,7 @@ h100-eks-ubuntu-training-kubeflow:
   README.md: c05efdd3d1c1ea7bfd6ac4a0466ae65f76d2ef1d893a34f8cc714d2b89bf1e1f
   UPGRADING.md: 4c66d80bfe237ba0d4930d4a7c8d43f6d8f27d12d355d99c523140126e9e5ade
   bundle-info.yaml: 3776381aaa2dee1d9160b29c3bfa57df72d8309fd86514d29307881c293adad6
-  checksums.txt: 866ba71229e6258d5660217527c27b2dae7ee0926308333eea58fe6c5e150872
+  checksums.txt: 3abf23df8927449e35aad0337688b2c969bc90f37957aca4c3f2fce6347c25e2
   deploy.sh: 9f6fea7fc8568ab8837436b7ec9feebf259c0d92f8ae0d66a89d6d7d6c38aca9
   recipe.yaml: 85106d497e488af067ba040280f577d75e8aa15d0ecfd6da5672acbaf7f95d5a
 h100-eks-ubuntu-training-kubeflow+dra-eviction-node-label:
@@ -3964,7 +3964,7 @@ h100-eks-ubuntu-training-kubeflow+dra-eviction-node-label:
   003-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   003-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  003-nodewright-customizations/templates/tuning.yaml: 132da1e6142eb6cba63204110629b4dc554fe26bd1bcc1ab28bee6107ae02e88
+  003-nodewright-customizations/templates/tuning.yaml: 4c8aa7b8a45d27282b595d0fb09cadd4dc9dea9fa06fd879db17a3910033359a
   003-nodewright-customizations/values.yaml: 8a82d857a462cc9a195280dc3d60ec4fae5990fd986df93ea90f7be37dc7363d
   004-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -4033,7 +4033,7 @@ h100-eks-ubuntu-training-kubeflow+dra-eviction-node-label:
   README.md: 528510533130e450da71d0f61734dd1d2621fc23be3974d05e661af617aa1693
   UPGRADING.md: 4c66d80bfe237ba0d4930d4a7c8d43f6d8f27d12d355d99c523140126e9e5ade
   bundle-info.yaml: 89eb217277706989e8c1a06ec4d5f82710a7a39a9866c0ab797f9c910350ae48
-  checksums.txt: 4cc5682e3380cc0934b2863f7fd5ef12c2cb2a3e0991d6a182e0f232f8652f80
+  checksums.txt: 482713190dc10c6736eea50364b815af714b49c6969afb76a10022481e42a08f
   deploy.sh: 7f14d795578c79e1faf4bfcfd77e11c0acb74f0fac891d6101c614c49371dc89
   recipe.yaml: 58635cea7f15b0b8e19a46768f25794931d10c9f6312823436d8ad18a048b407
 h100-eks-ubuntu-training-kubeflow+nktp:
@@ -4048,7 +4048,7 @@ h100-eks-ubuntu-training-kubeflow+nktp:
   003-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   003-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  003-nodewright-customizations/templates/tuning.yaml: 132da1e6142eb6cba63204110629b4dc554fe26bd1bcc1ab28bee6107ae02e88
+  003-nodewright-customizations/templates/tuning.yaml: 4c8aa7b8a45d27282b595d0fb09cadd4dc9dea9fa06fd879db17a3910033359a
   003-nodewright-customizations/values.yaml: 8a82d857a462cc9a195280dc3d60ec4fae5990fd986df93ea90f7be37dc7363d
   004-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -4112,7 +4112,7 @@ h100-eks-ubuntu-training-kubeflow+nktp:
   README.md: c05efdd3d1c1ea7bfd6ac4a0466ae65f76d2ef1d893a34f8cc714d2b89bf1e1f
   UPGRADING.md: 4c66d80bfe237ba0d4930d4a7c8d43f6d8f27d12d355d99c523140126e9e5ade
   bundle-info.yaml: 7df745451fb7ed6b3259e41050d8ce174a6d088c7d3b702167322641b150a8c5
-  checksums.txt: 5bccabcac86867e4d9d1d26a297c93688959681952d0aefd731337baa1037a59
+  checksums.txt: b999096de902a8a541a6bfc0eecb5277463513f7cf152b8906638271dbea065a
   data/overlays/stock-render-opt-in.yaml: 28518490ca46ac3ecf1b7cb220cfc55c3c4d3e3f595446b6aab9894f15f80557
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
   deploy.sh: 9f6fea7fc8568ab8837436b7ec9feebf259c0d92f8ae0d66a89d6d7d6c38aca9
@@ -4134,7 +4134,7 @@ h100-eks-ubuntu-training-kubeflow+user-overlay-components:
   004-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   004-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  004-nodewright-customizations/templates/tuning.yaml: 132da1e6142eb6cba63204110629b4dc554fe26bd1bcc1ab28bee6107ae02e88
+  004-nodewright-customizations/templates/tuning.yaml: 4c8aa7b8a45d27282b595d0fb09cadd4dc9dea9fa06fd879db17a3910033359a
   004-nodewright-customizations/values.yaml: 8a82d857a462cc9a195280dc3d60ec4fae5990fd986df93ea90f7be37dc7363d
   005-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   005-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -4207,7 +4207,7 @@ h100-eks-ubuntu-training-kubeflow+user-overlay-components:
   README.md: 21737ed6cf3470e4ea337889abbe55d033b99f605c096e8b0b8edb4f671dd5f8
   UPGRADING.md: a71eab506897fce6ae33eae78ea7b1ee6c95dc557961b006e15e51c003df8745
   bundle-info.yaml: e05e992efaaf0bbc03668379b25730f3eac37b358a444f2b215fa66307aa4755
-  checksums.txt: 7154ae720fd43e05acfc19ceddbdaea434436abb7db09fc50104830e235429f4
+  checksums.txt: 3115624ce9c572f94e02c3b3b00983f8bfcff7b4533070c365f51f65247cb1b0
   data/overlays/stock-render-opt-in.yaml: 100a230e36a3fe11b9678bb4ad0dcd59fe8ae0a51534814dace25056bb9a2ba3
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
   deploy.sh: f512b054d9378db2e1fb4149b0f2db0961e6658c963da7154c17ecc916d57ab7
@@ -4224,7 +4224,7 @@ h100-eks-ubuntu-training-kueue:
   003-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   003-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  003-nodewright-customizations/templates/tuning.yaml: 132da1e6142eb6cba63204110629b4dc554fe26bd1bcc1ab28bee6107ae02e88
+  003-nodewright-customizations/templates/tuning.yaml: 4c8aa7b8a45d27282b595d0fb09cadd4dc9dea9fa06fd879db17a3910033359a
   003-nodewright-customizations/values.yaml: 8a82d857a462cc9a195280dc3d60ec4fae5990fd986df93ea90f7be37dc7363d
   004-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -4295,7 +4295,7 @@ h100-eks-ubuntu-training-kueue:
   README.md: 393b074078af70852a7c02b2c497d04af80d3b7680587d6a7845b689854374b1
   UPGRADING.md: 0915e5cda5909118e3bc3fb174568b5110ed5412bfe5f4f0cd305d550fb453f8
   bundle-info.yaml: bee8b08792f1fe7072de3df6d3114b4b4c807c52ce19d7890f35c5ae1832f6e8
-  checksums.txt: c77d6d8a28dad8a06ae73b5977f9b4a02f3010a1356b2e5f5e65b0c49c972d9f
+  checksums.txt: 6e5ade02885911a51fba7fa9c743b307a67dc788672f5db50b03e6d5d61d1846
   deploy.sh: e9df16c4b37f4c6e5202f795b3988ba540715d8204c274eaf9312994051f9cd5
   recipe.yaml: 16dcc1b59300431f1bac130def0354f55d622e0553c0af33f14f4d75c034aa39
 h100-eks-ubuntu-training-runai:
@@ -4326,7 +4326,7 @@ h100-eks-ubuntu-training-runai:
   005-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   005-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   005-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  005-nodewright-customizations/templates/tuning.yaml: 132da1e6142eb6cba63204110629b4dc554fe26bd1bcc1ab28bee6107ae02e88
+  005-nodewright-customizations/templates/tuning.yaml: 4c8aa7b8a45d27282b595d0fb09cadd4dc9dea9fa06fd879db17a3910033359a
   005-nodewright-customizations/values.yaml: 8a82d857a462cc9a195280dc3d60ec4fae5990fd986df93ea90f7be37dc7363d
   006-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   006-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -4381,7 +4381,7 @@ h100-eks-ubuntu-training-runai:
   README.md: 3f15558894d030bd5176a0cc1d105dfedf97a6a71d3753e7b4ae3cb39d54e74a
   UPGRADING.md: d44a19dd4db8597cc5cb62be5f38a50a04578782cb117a59b33c043aab6fafd4
   bundle-info.yaml: 059a65e546929aac7545678c2b2f24e90a4d61e5e21ad68393c13a9eee3ca4b2
-  checksums.txt: b27826a9474f25226a73dc5b6de47c7148aadcb5fc6b867de1e7ccc43cee2afb
+  checksums.txt: 46a93824b7e3806e042b951c7a552a2eef7e54fb001c0c7d338d6871ac3fb785
   deploy.sh: dbe8c366226dfbb6d1cc34a1c97e737225493624a3116b7f8eea9555aa8a4822
   recipe.yaml: b3b1f48215a3fd468fe8f0d6bc56a2666586dea28502afad3ebefb7cdc9592f3
 h100-eks-ubuntu-training-slurm:
@@ -4396,7 +4396,7 @@ h100-eks-ubuntu-training-slurm:
   003-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   003-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  003-nodewright-customizations/templates/tuning.yaml: 132da1e6142eb6cba63204110629b4dc554fe26bd1bcc1ab28bee6107ae02e88
+  003-nodewright-customizations/templates/tuning.yaml: 4c8aa7b8a45d27282b595d0fb09cadd4dc9dea9fa06fd879db17a3910033359a
   003-nodewright-customizations/values.yaml: 8a82d857a462cc9a195280dc3d60ec4fae5990fd986df93ea90f7be37dc7363d
   004-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -4468,7 +4468,7 @@ h100-eks-ubuntu-training-slurm:
   README.md: f875859c25f19147a5a41c3fb92122881132ab34126723dac50a2f4ace226c79
   UPGRADING.md: 0bc1a7471b66e797d818c46fbebcaaca4eca877996ce8a28221e2997bd774dd7
   bundle-info.yaml: dd520d023952b9df1e28c1f092d80d5578fce4f818aea727dc2fc70278abe068
-  checksums.txt: cb57911c75efd64a6d723435aa93f8f0e02e61c02f4359f851ae0ff76f51016e
+  checksums.txt: 89b33235c57af5570c4516715c7e518e3365e42a2757adf503fb1c8cfa65a369
   deploy.sh: bef08882eafd47a1adefe5a6d101da276bcfb9f9e82b94112b6e39733fdbd1f4
   recipe.yaml: c96d4cd03fb6e066bf49ea4a8e1ce2d1c83db99b6d40334ea3288aa7d6d42270
 h100-eks-ubuntu-training-slurm+nvsentinel-slinky-drainer:
@@ -4483,7 +4483,7 @@ h100-eks-ubuntu-training-slurm+nvsentinel-slinky-drainer:
   003-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   003-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  003-nodewright-customizations/templates/tuning.yaml: 3592f79267387dc5b2276632c3f1e10744520929c1ef421c7665355a5701ac8b
+  003-nodewright-customizations/templates/tuning.yaml: 9c4373fabd5329b28255ddc25671f0e5444648edc160b6735f121aebfe6ef8db
   003-nodewright-customizations/values.yaml: f0ccde24f1d54abcda123390ebf717b6dc6d14311e0036a80a5b7b652113c8bc
   004-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -4581,7 +4581,7 @@ h100-eks-ubuntu-training-slurm+nvsentinel-slinky-drainer:
   README.md: a5d9a8437cf6d888b9ebbd5caba4666c63a2053ad3ffca2626895bd4aca0ade3
   UPGRADING.md: 92689d29f845f8293ea92ada597258efe3bf966a47bfe9cea521aa60ece5f978
   bundle-info.yaml: c0f7f1efa42d0468a754f8a09d1511daf7301e2bfbe5a56c114fe025029ab52a
-  checksums.txt: 3d99e56547fafde0b761419ea211bc56615c54e9e1eddc932b0a902004e518ac
+  checksums.txt: 77f9641847b128262093f2d5adeb724ab5cd672c597747ae01d73dfb792c35f1
   data/overlays/stock-render-opt-in.yaml: 328e7217055d4c00c950d690a1579830a95456e9953214a1ec0803416edaaaf3
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
   deploy.sh: 02352012f161b6f88f35548c7b68e842c9dc603839aa95e22bae37f8bc7aa0ff
@@ -4602,7 +4602,7 @@ h100-eks-ubuntu-training-slurm+slurm-accounting-aicr-provided:
   004-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   004-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  004-nodewright-customizations/templates/tuning.yaml: 132da1e6142eb6cba63204110629b4dc554fe26bd1bcc1ab28bee6107ae02e88
+  004-nodewright-customizations/templates/tuning.yaml: 4c8aa7b8a45d27282b595d0fb09cadd4dc9dea9fa06fd879db17a3910033359a
   004-nodewright-customizations/values.yaml: 8a82d857a462cc9a195280dc3d60ec4fae5990fd986df93ea90f7be37dc7363d
   005-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   005-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -4682,7 +4682,7 @@ h100-eks-ubuntu-training-slurm+slurm-accounting-aicr-provided:
   README.md: 7141539d8e707db84e0578501bd9019d53805b0529dfb4222d936cfb8b9d970b
   UPGRADING.md: 0c2b534a222db3bffc2da88c86cac2e79f808c097ffb515739885c1deac4900c
   bundle-info.yaml: b37f92f992182ad3282285f1d927ee944e2da47e633fc00a3a767bfdd45fd5f8
-  checksums.txt: 54c09eb8d4959e6e71a2b746982d8ae2c34cee24bb23b3f47a66b89851b66d4a
+  checksums.txt: 26461f89aaedf4b93c56375eb034b51f554d6456b8355bfd644f493649dcaecb
   deploy.sh: 024cf94e53bc8def4c616126dcc2df617c3c28b4fec7978adc4c26db89aa77f5
   recipe.yaml: 2b4962904cafad21b9463522ada4eb411f38bb2b55f17c39cdfc4e1371c7d133
 h100-gke-cos-inference-dynamo:
@@ -5757,7 +5757,7 @@ h200-eks-inference:
   005-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   005-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   005-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  005-nodewright-customizations/templates/tuning.yaml: 5458ad41f12a56f4c9e8222ff0ec650b049145c51807edbc005679ee8879ffe6
+  005-nodewright-customizations/templates/tuning.yaml: cd1433ee350c9c4b221813be3f9c0f0a485b7bc0adcdd9a9f168b5aad8add142
   005-nodewright-customizations/values.yaml: f7717f874ba63f20996db371fc059ccad2238ee37ab901416bab2239a95fa7e8
   006-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   006-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -5821,7 +5821,7 @@ h200-eks-inference:
   README.md: c7ebab63d1780d7b44af71b62e3074df8e573ce283d262a04390910ef1553815
   UPGRADING.md: d3552b6ad24420f31cb211ea31875d86ff7ad40f8c1cae871c737c10e3c6b36a
   bundle-info.yaml: ceac1e70e8fc0c1d1aae18d70464239af5107d28ba8fb061edeef7e22aa28db4
-  checksums.txt: 05ebf87be582c8f475b2e83614cdecb70140e3f6056571705ca65f1b0e3f0e86
+  checksums.txt: 10b014a9f006bce9ef31be79df14d4ddd6f6f409bd9eaf47c5a40b01efc017d6
   deploy.sh: d12f07432e62ddf2c45520880114a7f8a8a6607bfe14a8908049906703597dc2
   recipe.yaml: 3853a41101b0c6af428a3d79c0b49ba80fe57d824dd1a356762c18e319081fc3
 h200-eks-training-kubeflow:
@@ -5836,7 +5836,7 @@ h200-eks-training-kubeflow:
   003-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   003-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  003-nodewright-customizations/templates/tuning.yaml: 132da1e6142eb6cba63204110629b4dc554fe26bd1bcc1ab28bee6107ae02e88
+  003-nodewright-customizations/templates/tuning.yaml: 4c8aa7b8a45d27282b595d0fb09cadd4dc9dea9fa06fd879db17a3910033359a
   003-nodewright-customizations/values.yaml: 8a82d857a462cc9a195280dc3d60ec4fae5990fd986df93ea90f7be37dc7363d
   004-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -5900,7 +5900,7 @@ h200-eks-training-kubeflow:
   README.md: f4417cad2063d2a19ef7bf0ff2c695993477e92ffd07491330583e82e983c830
   UPGRADING.md: 4c66d80bfe237ba0d4930d4a7c8d43f6d8f27d12d355d99c523140126e9e5ade
   bundle-info.yaml: 2b8c53f8b00534c29acca3beb177344f1f2474c71301d72408864aaba66a0eae
-  checksums.txt: 0479e00c144f0a80a0c4268e5b275cd298f528382873feba065eca3691b71e91
+  checksums.txt: df061df05cce78caa58cbb12b00dca22a7cfbe82107d6369f3fbac26dda7c075
   deploy.sh: 9f6fea7fc8568ab8837436b7ec9feebf259c0d92f8ae0d66a89d6d7d6c38aca9
   recipe.yaml: 9b49c0719b6f25b92639e6ee7387b755bff0dfad07f948d45dd1e13fe12e4bc6
 h200-k0s-ubuntu-training:
@@ -6460,7 +6460,7 @@ rke2-sles:
   002-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   002-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   002-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  002-nodewright-customizations/templates/tuning-generic.yaml: 2a413a222653bf3b91952ebda49bcea5e3daf24e94a544fbb32253b6a5fd6b1b
+  002-nodewright-customizations/templates/tuning-generic.yaml: 455524aa3e3e9ef5222bca45f8f65e6755bec3ac314317bd3d0799fb62f706e5
   002-nodewright-customizations/values.yaml: 515cd88b39bc1829b1247a494605f0ea9bf58b0f30da9ec43e532e0899d6fe01
   003-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -6511,7 +6511,7 @@ rke2-sles:
   README.md: 40c2bfdeb4afd76ece697d12e05c96a1613358f275af7489a6334e5e0aca602e
   UPGRADING.md: 3e79c41f9c2a43a46b30196a9ce75f89129bf4cc6029e44a1af9645d54d9121e
   bundle-info.yaml: 96258846debc51bb65cf5b4c96b2e4b743ec866a16fde35de5938120753a3b06
-  checksums.txt: 85a0541640e033359dd186fd39f5fb63f9c4a7d3f7ea13f1a325ec73c7e7e27c
+  checksums.txt: b695b4293ee4d50677d386d7a56d0b88ef1e963aefb4237693c13c4ba2b3a986
   deploy.sh: c208f3fb64ed64b13337e3eeb8674a566c1bacf151c5ea6e7d79b368b5918c5f
   recipe.yaml: 65c3c25ef2761a4a968c899217d493c6dfec68b8884e144a2d4592c808adac90
 rtx-pro-6000-any:
@@ -6713,7 +6713,7 @@ rtx-pro-6000-eks-ubuntu-inference-dynamo:
   005-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   005-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   005-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  005-nodewright-customizations/templates/tuning-generic.yaml: a3b95b8709d7732ca513a5490dd61e5cf98bb1d9adc309644dfe085232101410
+  005-nodewright-customizations/templates/tuning-generic.yaml: 0d47c5b80b9ea76d7000fd124d3d11b2f43481d602615392bf15afad8947afae
   005-nodewright-customizations/values.yaml: 3c4865e4ef9af9210b3fbe0fcc13c4e36677488bf6e750ae047d1ded6816ec6d
   006-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   006-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -6785,7 +6785,7 @@ rtx-pro-6000-eks-ubuntu-inference-dynamo:
   README.md: b48a24d452ffcf0c8673b449230e9ab3984c99bb26bfad2bd7db5ff774a24ae4
   UPGRADING.md: a12129204769e3ccbcf6b2904caecad27a84b49a53728ec82855d6fb57c33087
   bundle-info.yaml: 97aeb6521b00ca7bbe0d5d8ad727d2749281e3593ec4c2704bf804851d53cd4a
-  checksums.txt: d93f9eeeb6b4dc798f1138326d4622a5cc631e01eb42674893ff7e6f7ac21322
+  checksums.txt: addcb61168eac770f71924de94afe25cf81d0d55d02681ee216b794aa1f3c894
   deploy.sh: 212fc08a28e10cd728ee970b3b95f14a4e1921798819e88c08e2b71eee30d486
   recipe.yaml: 2af3e208d4ed5e9cd249ffdc2b0cfd1ffcdc871143597e811f57cfffef565304
 rtx-pro-6000-eks-ubuntu-inference-nim:
@@ -6810,7 +6810,7 @@ rtx-pro-6000-eks-ubuntu-inference-nim:
   005-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   005-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   005-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  005-nodewright-customizations/templates/tuning-generic.yaml: a3b95b8709d7732ca513a5490dd61e5cf98bb1d9adc309644dfe085232101410
+  005-nodewright-customizations/templates/tuning-generic.yaml: 0d47c5b80b9ea76d7000fd124d3d11b2f43481d602615392bf15afad8947afae
   005-nodewright-customizations/values.yaml: 3c4865e4ef9af9210b3fbe0fcc13c4e36677488bf6e750ae047d1ded6816ec6d
   006-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   006-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -6878,7 +6878,7 @@ rtx-pro-6000-eks-ubuntu-inference-nim:
   README.md: 8721bdb31cf3b69b6bada6a4c3525a351925728ac17ea2be8b42780a2f2abe40
   UPGRADING.md: c3376a68ecd80e22752ecdbc76daa2d6b28205af6b43fcbe11b80e1c0178ce09
   bundle-info.yaml: f9d219c487ac7dcc93d97f9fe4e0af676456de8d93d29f206b72bd569bcf6170
-  checksums.txt: d309424f463ffe2fe8818a2063c6dcc066dd75c648cc6a8e159eb7a1146610df
+  checksums.txt: 4545b2376055611a6bbfa694ecd39d2048967f1f3e8246aa6c281e7fd023ce32
   deploy.sh: 3bbc580880673d4cce1d9f1b8e27a3ab4dde5b1fbf80eafced3c43f40b653bf0
   recipe.yaml: d73d9e5dec9ed7dc22024d10cb0228f99c101b24a50df7099f30a1a9cb8dfec1
 rtx-pro-6000-eks-ubuntu-training-kubeflow:
@@ -6893,7 +6893,7 @@ rtx-pro-6000-eks-ubuntu-training-kubeflow:
   003-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   003-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  003-nodewright-customizations/templates/tuning-generic.yaml: 438d9aa975590455fa2ed33e54025d4c1355f9687f6157d9be4d269924f82f4e
+  003-nodewright-customizations/templates/tuning-generic.yaml: 6468fe98a39d6372438c10be9f10469190c04186ece1b34823a26d2bac1a8bb8
   003-nodewright-customizations/values.yaml: c336a8895af5a45a4bea55497e5c7e9be80878e7a009b9fed031510da50dc759
   004-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -6957,7 +6957,7 @@ rtx-pro-6000-eks-ubuntu-training-kubeflow:
   README.md: fab22e47fe8ba15b69a167d999571d61ef9e89408f89618ef3db56fc9565a78f
   UPGRADING.md: 4c66d80bfe237ba0d4930d4a7c8d43f6d8f27d12d355d99c523140126e9e5ade
   bundle-info.yaml: 2e3ffdc4600377c228e3559d11f82f7e571ab1afabbe4fa3133aa237430a397b
-  checksums.txt: 1c2bf577f1cd7e0e9121b95337fd7a270690918a629e59fd1ae83cc412dd1618
+  checksums.txt: 5b60f62bfb974a28803e355ee6d4a01ebde9d9ff904061db17063884b2704e6c
   deploy.sh: 9f6fea7fc8568ab8837436b7ec9feebf259c0d92f8ae0d66a89d6d7d6c38aca9
   recipe.yaml: 9f191e23c2915152663588c34709cde0d3e6fe7db54cec3c62b8e1821826e438
 rtx-pro-6000-lke-ubuntu-inference:
@@ -7102,7 +7102,7 @@ rtx-pro-6000-lke-ubuntu-training-kubeflow:
   checksums.txt: 99cb77cc4fe891cbbd8d06cedd9bd1bb0714dc3466ecdd099b6eaa729991ff14
   deploy.sh: 02a87e2199106698d4d10cf0e6dacb5f7b027b7a0de0be2aaddfd5749b36c955
   recipe.yaml: 205adb20d8ea3b30e053aebde346bf8ba3b8390019e502f222290f8cdcefbbff
-vr200-nvke-ubuntu-inference-dynamo:
+vera-rubin-nvl72-nvke-ubuntu-inference-dynamo:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
   001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
@@ -7180,13 +7180,13 @@ vr200-nvke-ubuntu-inference-dynamo:
   018-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   018-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   018-prometheus-adapter/values.yaml: 0bd5bfcf4947a30ea12ccfcee961eae880524a1fcc02778ca04861b021408a02
-  README.md: ff93c5f8194566d3145542b1c7c8121ed045dd15ad2404362e00b2083b2c8d65
+  README.md: a961db6436de204c17d8bae7126ddf9e9d323014f81d8de78828c81bd0c7e93d
   UPGRADING.md: 90a0cf7e858455df079852060a37334ecfde8e9cc690f147b4ebc5b79413766a
-  bundle-info.yaml: a402e3d54148bec2111a8496e0e18bd1c5aee5d2b7b6f02b0758f1c520a60a04
-  checksums.txt: a18d3c44db91426ff1a44a92df6b31b646ff7e78116d5f17226ed85a1e634edd
+  bundle-info.yaml: ac59e56b9891b57d4a7242115f9ec47d9739482b5d2ea4fbd4c39f84e0f20894
+  checksums.txt: a2b6bddb3d387b06663510d802626a1617db8ed99a560cb13e27b4a3e38ac9a3
   deploy.sh: b36c7b4fdd7d8801764610ca4853046995ce37f7d0cec1002c86d2d32bec733d
-  recipe.yaml: be0ac299326508604b907e54ab545dedb9bf9d38a78176e417fe62402100d233
-vr200-nvke-ubuntu-training-kubeflow:
+  recipe.yaml: 8be5b131d053fae736e8a6cc02f4651b5b4091fd9d9993954632df5f7433201e
+vera-rubin-nvl72-nvke-ubuntu-training-kubeflow:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
   001-nodewright-operator/upstream.env: 418814e7a0a1cd7009e81fc8ef57650e708931f00285c3b2a5b6667a12b7e763
@@ -7235,7 +7235,7 @@ vr200-nvke-ubuntu-training-kubeflow:
   012-network-operator-post/Chart.yaml: 8494f0b792c6ee63558a69da1dfd0c42749b6beb9363d0b95fbbbed4459a76fe
   012-network-operator-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   012-network-operator-post/install.sh: 95f69b34ff635b03c53c5f2558235ab92b3ef34b1e0db07d4d37c0c94226562f
-  012-network-operator-post/templates/nic-cluster-policy-nvke-vr200.yaml: 43d6ce31f16c1cb0ccc34085ef0040c048442a2ad8e8f669dee73be2d8da4931
+  012-network-operator-post/templates/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml: c1a7d0a2a04f96ee844b4797dd55b9e21f1517b8ee52a365e16de0b6c3e97268
   012-network-operator-post/values.yaml: e9d6f1481a61bac0626eecd824ba302bde4ea1258648b8bfd0fd8ca6a96330fc
   013-nktp/apply-crds.sh: 0402e6f84d86d16247ad8882956ad657900872f629df633c69845d3c8b165e02
   013-nktp/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -7258,15 +7258,15 @@ vr200-nvke-ubuntu-training-kubeflow:
   017-sriov-ib-networks/Chart.yaml: cf11fef32f24b6aefc8716a9431095cfb684127211b920f22faa6070114dd946
   017-sriov-ib-networks/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   017-sriov-ib-networks/install.sh: 8f4bff183a9169f137fd0c47dc059b67b1fa6121531af7d3000b093de7c277fc
-  017-sriov-ib-networks/templates/nvke-vr200.yaml: f1f98e74ff094c8a3ff6a5a501bfef10207ff92694ee9698f23a1b5f2088aba3
+  017-sriov-ib-networks/templates/nvke-vera-rubin-nvl72.yaml: 180c525d224c7da829462d150a6823e772e482eb97d12ac3df4330a96e9976b0
   017-sriov-ib-networks/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  README.md: 3b3d1975fbd6df5cdba243a337e086f889c5605512fecfbcdb6f83dfc2196cc3
-  UPGRADING.md: 0f2f642a1d59f5d50636df47aefa19d08a1ffb7d42d1a5c42fb900ba90b72803
-  bundle-info.yaml: bef1a5cf87ee27f602bdd6ecd355ce2b77dab589b4a73abfd7380f121a23abcd
-  checksums.txt: cfae047771f47025dd9693ccbfd6dccb9befe88497cd0331fcd21df91918aae5
+  README.md: 8838b8028686ecbeb0e15dcb70c56d6d3ff2739805b8791d6150dcec9cff317b
+  UPGRADING.md: bd912b731d53075920d02ff0b0a3221ad5cf8d485e60d2b20830a34362e84cb9
+  bundle-info.yaml: e371fcc32401263676cd41f8a4b100fcba23d9cb9c5b8e1db91b762943531eab
+  checksums.txt: e665ac00d7d37ef5a2bdcf3d439401c80f871c5ceb02e7015f4fd5e03e2415bb
   deploy.sh: d55b51ae7dbf0f34bd6f5376d9c948715c726e8ff2b9517c6e9e077143300c55
-  recipe.yaml: a03062adde1d5f12631edf7433e73e7cec873e6a53014f457711407fb59decdd
-vr200-rke2-ubuntu-inference-dynamo:
+  recipe.yaml: ec1cf46015f5f7d314d4db4cb259313e89e1f25c1b6205e038bdfda1223818c9
+vera-rubin-nvl72-rke2-ubuntu-inference-dynamo:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
   001-agentgateway-crds/upstream.env: 1753893ca0b03e20983125283db9f9ec47dd428697636b9a950bbbb220858ba3
@@ -7281,7 +7281,7 @@ vr200-rke2-ubuntu-inference-dynamo:
   003-dranet/Chart.yaml: afeb8fc7d2d11ad349641c63cb13d55d7528027571c2061f0754bd96fcef0e16
   003-dranet/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-dranet/install.sh: 73c95f06b87cec0844c51cffb5eff5cf4333d51d6bde9750b935fb3089756a4b
-  003-dranet/templates/dranet.yaml: 278b29a7f5dea711e0f7d227dd39b37b767cd6b62eebac2908b5c3e11bd1086f
+  003-dranet/templates/dranet.yaml: 3eb494a0fd51202ca8bb57147aff0414af1f3771e388548482caedd3b27cc5d5
   003-dranet/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
@@ -7290,7 +7290,7 @@ vr200-rke2-ubuntu-inference-dynamo:
   005-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   005-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   005-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  005-nodewright-customizations/templates/tuning-rke2.yaml: 3a348e056938470434e49b7707dbb050bea231f4780a519183f41ee3a5b9b925
+  005-nodewright-customizations/templates/tuning-rke2.yaml: cef1d78e48ddd311587b487eeb898d56b4bebd27ddcf52269a31688e2e195003
   005-nodewright-customizations/values.yaml: dee8ff46c4da7faebf53dd0b38619b565b97e599daa01a3a19c3a3dc6d0d79d6
   006-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   006-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -7355,17 +7355,17 @@ vr200-rke2-ubuntu-inference-dynamo:
   020-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   020-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   020-prometheus-adapter/values.yaml: 0bd5bfcf4947a30ea12ccfcee961eae880524a1fcc02778ca04861b021408a02
-  README.md: faf47ea5020dec2634971c400e69c623a099a512caef1e89448f07aa9fcd89ba
+  README.md: 48f4a9c19f5ba2628b6dade5f11cc311a64c14022e6652af48ba36b92282866d
   UPGRADING.md: 90a0cf7e858455df079852060a37334ecfde8e9cc690f147b4ebc5b79413766a
-  bundle-info.yaml: 4a0cef9af2807f1f7a3d65ef5e26afdb76fdc1f423986f814641602848b11bec
-  checksums.txt: d93fc11672cb8d1de18dc1747efac2ed1684173dd4c7c2e1942f05f5de00df99
+  bundle-info.yaml: 6c7e2ad9cfaf9c70cb31eb5129022b5393ea8b9b22c4798ae89c52765c895251
+  checksums.txt: d4f3ce923f5b395104f23e26a20831eae2511bca8a5e3bed150bc84b5303b072
   deploy.sh: 0eef0c0ae12d7500822fe1935fc774a99971a69194b43cea60c4a9dfc41e01c5
-  recipe.yaml: 33151f8bb1cf0e030194d1ee8d60803233be480942ae5d66ad3d14193bdaead8
-vr200-rke2-ubuntu-training-kubeflow:
+  recipe.yaml: 55f91eac82d836a369ac4794465e3027a39813005b1457eee15c14452f6cc1ae
+vera-rubin-nvl72-rke2-ubuntu-training-kubeflow:
   001-dranet/Chart.yaml: afeb8fc7d2d11ad349641c63cb13d55d7528027571c2061f0754bd96fcef0e16
   001-dranet/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-dranet/install.sh: 73c95f06b87cec0844c51cffb5eff5cf4333d51d6bde9750b935fb3089756a4b
-  001-dranet/templates/dranet.yaml: 278b29a7f5dea711e0f7d227dd39b37b767cd6b62eebac2908b5c3e11bd1086f
+  001-dranet/templates/dranet.yaml: 3eb494a0fd51202ca8bb57147aff0414af1f3771e388548482caedd3b27cc5d5
   001-dranet/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   002-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   002-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
@@ -7374,7 +7374,7 @@ vr200-rke2-ubuntu-training-kubeflow:
   003-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   003-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   003-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  003-nodewright-customizations/templates/tuning-rke2.yaml: 236fa1472cbb5b7236fc8850c654b3b3e66c9ac2d3c837d6860fa23f88d58f44
+  003-nodewright-customizations/templates/tuning-rke2.yaml: 26d273323b9e130b41c4394029703c7031d0f89dc012bf936931688db73e3a45
   003-nodewright-customizations/values.yaml: 393a1b3cc65393331da510cea3c0f89d22e173a62babcd4b7f33c6d9d4c15937
   004-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   004-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -7431,9 +7431,9 @@ vr200-rke2-ubuntu-training-kubeflow:
   016-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   016-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   016-prometheus-adapter/values.yaml: 0bd5bfcf4947a30ea12ccfcee961eae880524a1fcc02778ca04861b021408a02
-  README.md: 306388cfcb56794998e7a4456a614e145af8fe39a25c9244db669a93c6df175b
+  README.md: 3ace2a45da5e570da01f188ec341e97b1b0ae806742df27ad5293f3fe5a7873d
   UPGRADING.md: 6f8830020d2349a4138c9ce02a3a378695a12cb73df3db2c1e6bf05b764a1762
-  bundle-info.yaml: 060c876d38c559e91db4359499b3143b6986a1bf6bac4d7537a72d79a483eb5e
-  checksums.txt: a19bbe49ddc46a06cfcee2af026d3ab13b0b669988608ed96e7b18c8f3bc1ac1
+  bundle-info.yaml: c53ac399511c19f4b6132bcba44456e2edf3c199ec15dd371a906d03865e16ae
+  checksums.txt: 315dc6cc95eb819ee0181a4dad905cbedd5bcd7777ffaef7fa4cadd9a3d7953b
   deploy.sh: 70637d0eb2de1629336d45a229122cc25ed65bc4e111bfdcb51692efdf9d94d2
-  recipe.yaml: 12cc121547ce3f5823fe0c5cc4ed08c2ec99aebaa0890d4bda86437978f83ffb
+  recipe.yaml: 34867e8f40da43242ee75a3d833d81de58ed92127a8a3ba6edd04f019fb745b8
