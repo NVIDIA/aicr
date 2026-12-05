@@ -77,7 +77,11 @@ func (c *Client) checkCatalogIdentity(ctx context.Context, rec *recipe.RecipeRes
 	case <-ctx.Done():
 	case result := <-done:
 		if result.err != nil {
-			return false, result.err
+			// Through v1.x the comparison refuses nothing, so a catalog
+			// that cannot be identified must not fail a recipe that loads.
+			slog.Warn("could not identify the selected catalog, so the recipe's recorded catalog was not checked",
+				"error", result.err)
+			return false, nil
 		}
 		cmp = result.cmp
 	}
