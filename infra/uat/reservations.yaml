@@ -228,6 +228,9 @@ reservations:
     # key, so contending runs queue exactly as on the reserved clouds; a
     # quota-exhausted provision fails loudly at actuator apply time (the
     # same posture as GCP — no pre-flight capacity assertion).
+    # Nightly runs use the standing cluster aicr-h100-standing instead of
+    # provisioning (STANDING_CLUSTER in uat-azure.yaml): westus has no
+    # on-demand H100 capacity. See docs/contributor/uat.md.
     accelerator: h100
     gpu-count: 8
     cluster-config-path: tests/uat/azure/cluster-config.yaml
