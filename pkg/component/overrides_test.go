@@ -1260,6 +1260,20 @@ func TestSplitDynamicValues(t *testing.T) {
 			wantMissing: []string{"top", "a.z"},
 		},
 		{
+			name:        "missing paths are reported in path order",
+			paths:       []string{"b", "a"},
+			wantStatic:  map[string]any{},
+			wantDynamic: map[string]any{"a": "", "b": ""},
+			wantMissing: []string{"a", "b"},
+		},
+		{
+			name:        "missing path repeated around another is reported once",
+			paths:       []string{"b", "a", "b"},
+			wantStatic:  map[string]any{},
+			wantDynamic: map[string]any{"a": "", "b": ""},
+			wantMissing: []string{"a", "b"},
+		},
+		{
 			name:        "nil values",
 			paths:       []string{"a.b"},
 			wantStatic:  map[string]any{},
