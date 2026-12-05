@@ -1154,7 +1154,8 @@ them:
    images uniformly, including the inner `aiperf-bench` runner the
    `performance` validator launches (so both must exist at that tag).
    It does not retag the Dynamo runtime images (`vllm-runtime`,
-   `dynamo-frontend`) the inference-perf workload runs. Those take the
+   `dynamo-frontend`) the inference-perf workload runs, nor the
+   `vllm-runtime` image the dynamo-snapshot-restore check runs. Those take the
    recipe's `dynamo-platform` chart version, so they match the deployed
    operator even when an overlay or `--data` overrides the chart pin. When
    the recipe's ref carries no version they fall back to
@@ -1305,7 +1306,10 @@ Deferred cluster cleanup must use a **fresh, timeout-bounded context**, not the
 canceled check context, and should leave time to flush the termination message
 inside the pod's **60s** termination grace: the 30s cleanup grace
 (`ValidatorCleanupGrace`) plus a 30s result flush margin
-(`ValidatorResultFlushMargin`). The cleanup audit found the existing cleanup
+(`ValidatorResultFlushMargin`). A cleanup wait that may outlive the deadline but
+must stop on SIGTERM watches `validators.SignalContext(ctx.Ctx)`, which only
+SIGTERM cancels, since after a deadline the check context's error stays
+`DeadlineExceeded`. The cleanup audit found the existing cleanup
 helpers already detach from the check context. `K8sCleanupTimeout` and
 `PreflightCleanupTimeout` each consume at most the 30s cleanup grace, leaving the
 flush margin intact. Other paths are not guaranteed to complete within grace:

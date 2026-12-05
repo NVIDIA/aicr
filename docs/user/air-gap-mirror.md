@@ -422,3 +422,14 @@ follows the `dynamo-platform` chart the recipe deploys, so a retag would run a
 runtime that differs from the operator. Registry redirection does not make the
 check fully offline, since its model-cache Job still downloads weights from
 Hugging Face.
+
+The opt-in `dynamo-snapshot-restore` conformance check runs the
+`vllm-runtime` image, redirected by the same rule and tagged with the
+`dynamo-platform` version, and its worker downloads `Qwen/Qwen3-0.6B` from
+Hugging Face with no endpoint or cache override, so it needs egress to
+huggingface.co and cannot run on a disconnected cluster. Unlike
+`inference-perf`, it has no model-cache Job. Its capture pod also runs the
+Snapshot agent image (`ghcr.io/ai-dynamo/snapshot/agent`), which Snapshot
+injects as an init container. That image follows the `snapshot` chart, not
+`AICR_VALIDATOR_IMAGE_REGISTRY`. Mirror it through the chart's image values and
+pass a Secret that can pull it with `--image-pull-secret`.
