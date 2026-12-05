@@ -63,7 +63,7 @@ var (
 	}
 	veraRubinNVKERefs = []recipe.ComponentRef{
 		{Name: sriovIBNetworksComponent, Namespace: testNetworkOperatorNamespace,
-			ManifestFiles: []string{"components/sriov-ib-networks/manifests/nvke-vr200.yaml"}},
+			ManifestFiles: []string{"components/sriov-ib-networks/manifests/nvke-vera-rubin-nvl72.yaml"}},
 	}
 	gb300OKERefs = []recipe.ComponentRef{
 		{Name: networkOperatorComponent, Namespace: testNetworkOperatorNamespace,

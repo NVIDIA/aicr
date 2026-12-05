@@ -72,12 +72,11 @@ func TestCompute_Structure(t *testing.T) {
 		// rke2-sles pins no accelerator, so it takes the generic profile.
 		{"rke2", "*", "generic", "", "nvidia-tuned"},
 		// Vera Rubin NVL72 runs its native rke2 tuning (nvidia-tuned's rke2
-		// service, added in nodewright-packages 0.9.0). The profile column
-		// names the nvidia-tuned profile, which nodewright-packages still
-		// publishes under its earlier name. No setup package — the
-		// kernel-headers aliasing the prior bcm stopgap provided is specific
-		// to the bcm path.
-		{"rke2", "vera-rubin-nvl72", "vr200", "", "nvidia-tuned"},
+		// service, added in nodewright-packages 0.9.0), so the profile column
+		// is not-applicable: the override accelerator matches the criteria
+		// accelerator. No setup package — the kernel-headers aliasing the
+		// prior bcm stopgap provided is specific to the bcm path.
+		{"rke2", "vera-rubin-nvl72", "-", "", "nvidia-tuned"},
 	}
 	if len(report.Rows) != len(want) {
 		t.Fatalf("got %d rows, want %d: %+v", len(report.Rows), len(want), report.Rows)

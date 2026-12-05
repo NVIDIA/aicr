@@ -382,6 +382,33 @@ func TestNodewrightTuningRKE2RDMAGate(t *testing.T) {
 		})
 	}
 
+	// The overlays carry the AICR accelerator value. nvidia-tuned publishes
+	// the Vera Rubin NVL72 profile under an earlier name, so the manifest
+	// renders that name for it and passes every other value through. A
+	// change here changes the package's configMap, which reboots the node.
+	t.Run("accelerator is rendered as the nvidia-tuned profile name", func(t *testing.T) {
+		for accelerator, want := range map[string]string{
+			"vera-rubin-nvl72": "vr200",
+			"vr200":            "vr200",
+			"gb300":            "gb300",
+		} {
+			packages := renderedNodewrightPackages(t, content, map[string]any{
+				"service": "rke2", "accelerator": accelerator, "intent": "inference",
+			})
+			tuned, ok := packages["nvidia-tuned"].(map[string]any)
+			if !ok {
+				t.Fatalf("accelerator %q: nvidia-tuned is %T, want map[string]any", accelerator, packages["nvidia-tuned"])
+			}
+			configMap, ok := tuned["configMap"].(map[string]any)
+			if !ok {
+				t.Fatalf("accelerator %q: configMap is %T, want map[string]any", accelerator, tuned["configMap"])
+			}
+			if got := configMap["accelerator"]; got != want {
+				t.Errorf("accelerator %q rendered as %v, want %q", accelerator, got, want)
+			}
+		}
+	})
+
 	// Both packages reboot. nodewright merges their reboots only when they are
 	// runnable in the same pass (neither dependsOn the other), and the first
 	// package in name order issues the merged reboot as soon as no package Job

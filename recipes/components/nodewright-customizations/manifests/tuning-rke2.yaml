@@ -157,7 +157,8 @@ spec:
         {{- if $cust.intent }}
         intent: {{ $cust.intent }}
         {{- end }}
-        accelerator: {{ $cust.accelerator }}
+        {{- /* nvidia-tuned publishes the Vera Rubin NVL72 profile as vr200. */}}
+        accelerator: {{ if eq (toString $cust.accelerator) "vera-rubin-nvl72" }}vr200{{ else }}{{ $cust.accelerator }}{{ end }}
         {{- if $cust.service }}
         service: {{ $cust.service }}
         {{- end }}

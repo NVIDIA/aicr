@@ -105,8 +105,8 @@ func TestDiscoverSecondaryNetworks_RealManifests(t *testing.T) {
 			name: "NVKE Vera Rubin NVL72 SriovNetwork per rail",
 			refs: []recipe.ComponentRef{
 				networkOperator("components/network-operator/values-nvke-gb200.yaml",
-					"components/network-operator/manifests/nic-cluster-policy-nvke-vr200.yaml"),
-				sriovIBNetworks("components/sriov-ib-networks/manifests/nvke-vr200.yaml"),
+					"components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml"),
+				sriovIBNetworks("components/sriov-ib-networks/manifests/nvke-vera-rubin-nvl72.yaml"),
 			},
 			wantNetworks: railNetworks(8, "roce-network-rail-", kindSriovNetwork),
 			wantPools:    railPools(8),

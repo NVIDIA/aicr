@@ -30,9 +30,11 @@ import (
 	aicr "aicr.run/pkg/client/v1"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/evidence/attestation"
 	"aicr.run/pkg/measurement"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/providertest"
+	"aicr.run/pkg/serializer"
 	"aicr.run/pkg/snapshotter"
 	yamlv3 "gopkg.in/yaml.v3"
 	"sigs.k8s.io/yaml"
@@ -3763,5 +3765,77 @@ func TestResolveRecipeInheritSelectionRejects(t *testing.T) {
 				t.Fatalf("error = %v, want INVALID_REQUEST containing %q", err, tt.want)
 			}
 		})
+	}
+}
+
+// A recipe file saved by an earlier release is read with current values, but
+// is still identified by what it records: the digest command and an emitted
+// attestation both hash the recorded form, so evidence emitted for the file
+// is not stale against its own digest.
+func TestLoadRecipe_EarlierReleaseFileKeepsRecordedIdentity(t *testing.T) {
+	const saved = `kind: RecipeResult
+apiVersion: aicr.run/v1
+metadata:
+  version: test
+  appliedOverlays:
+    - base
+    - vr200-rke2-ubuntu-training
+criteria:
+  service: rke2
+  accelerator: vr200
+  os: ubuntu
+  intent: training
+componentRefs: []
+`
+	recipePath := filepath.Join(t.TempDir(), "recipe.yaml")
+	if err := os.WriteFile(recipePath, []byte(saved), 0o600); err != nil {
+		t.Fatalf("setup: write recipe: %v", err)
+	}
+	client, err := aicr.NewClient(aicr.WithRecipeSource(aicr.EmbeddedSource()))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	result, err := client.LoadRecipe(t.Context(), recipePath, "")
+	if err != nil {
+		t.Fatalf("LoadRecipe: %v", err)
+	}
+	loaded := result.Resolved()
+	if loaded.Criteria.Accelerator != recipe.CriteriaAcceleratorVeraRubinNVL72 {
+		t.Errorf("loaded criteria.accelerator = %q, want %q", loaded.Criteria.Accelerator, recipe.CriteriaAcceleratorVeraRubinNVL72)
+	}
+	recorded := loaded.AsRecorded()
+	if got := string(recorded.Criteria.Accelerator); got != "vr200" {
+		t.Fatalf("recorded criteria.accelerator = %q, want the value the file holds", got)
+	}
+	if got := recorded.Metadata.AppliedOverlays[1]; got != "vr200-rke2-ubuntu-training" {
+		t.Errorf("recorded appliedOverlays[1] = %q, want the name the file holds", got)
+	}
+
+	digest, err := client.RecipeDigest(t.Context(), aicr.RecipeDigestOptions{Path: recipePath})
+	if err != nil {
+		t.Fatalf("RecipeDigest: %v", err)
+	}
+	// What an attestation for this recipe records as its subject.
+	recordedYAML, err := serializer.MarshalYAMLDeterministic(recorded)
+	if err != nil {
+		t.Fatalf("marshal recorded recipe: %v", err)
+	}
+	attested, err := attestation.SubjectDigestV4(recordedYAML)
+	if err != nil {
+		t.Fatalf("SubjectDigestV4: %v", err)
+	}
+	if digest != attested {
+		t.Errorf("RecipeDigest = %s, attestation subject = %s; they must agree for one file", digest, attested)
+	}
+	// Control: the rewritten form hashes differently, so the agreement above
+	// is not vacuous.
+	loadedYAML, err := serializer.MarshalYAMLDeterministic(loaded)
+	if err != nil {
+		t.Fatalf("marshal loaded recipe: %v", err)
+	}
+	if rewritten, _ := attestation.SubjectDigestV4(loadedYAML); rewritten == digest {
+		t.Error("the rewritten recipe has the same digest as the recorded one; the test cannot tell them apart")
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"aicr.run/pkg/recipe/providertest"
@@ -338,6 +339,13 @@ func TestRecipeResultNormalizeDeprecated(t *testing.T) {
 	result := &RecipeResult{Criteria: &Criteria{Accelerator: earlierAccelerator}}
 	result.Metadata.AppliedOverlays = []string{"base", "rke2", "vr200-rke2-ubuntu-training"}
 	result.Metadata.ExcludedOverlays = []ExcludedOverlay{{Name: "vr200-rke2-ubuntu-training-kubeflow"}}
+	result.ComponentRefs = []ComponentRef{{
+		Name: "sriov-ib-networks",
+		ManifestFiles: []string{
+			"components/sriov-ib-networks/manifests/nvke-vr200.yaml",
+			"components/sriov-ib-networks/manifests/other.yaml",
+		},
+	}}
 
 	if _, deprecated := result.NormalizeDeprecated(); !deprecated {
 		t.Error("the earlier accelerator was not reported")
@@ -351,6 +359,72 @@ func TestRecipeResultNormalizeDeprecated(t *testing.T) {
 	}
 	if got, want := result.Metadata.ExcludedOverlays[0].Name, "vera-rubin-nvl72-rke2-ubuntu-training-kubeflow"; got != want {
 		t.Errorf("excludedOverlays[0].name = %q, want %q", got, want)
+	}
+	wantFiles := []string{
+		"components/sriov-ib-networks/manifests/nvke-vera-rubin-nvl72.yaml",
+		"components/sriov-ib-networks/manifests/other.yaml",
+	}
+	if !slices.Equal(result.ComponentRefs[0].ManifestFiles, wantFiles) {
+		t.Errorf("manifestFiles = %v, want %v", result.ComponentRefs[0].ManifestFiles, wantFiles)
+	}
+}
+
+// Every renamed manifest still exists at its current path, and no longer at
+// its earlier one, in the embedded catalog.
+func TestRenamedManifestsExistAtCurrentPath(t *testing.T) {
+	ctx := context.Background()
+	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), "")
+	if len(renamedManifests) == 0 {
+		t.Fatal("no renamed manifests; this test would pass vacuously")
+	}
+	for earlier, current := range renamedManifests {
+		if _, err := embedded.ReadFile(ctx, current); err != nil {
+			t.Errorf("current path %s is not in the embedded catalog: %v", current, err)
+		}
+		if _, err := embedded.ReadFile(ctx, earlier); err == nil {
+			t.Errorf("earlier path %s is still in the embedded catalog", earlier)
+		}
+	}
+}
+
+// A --data directory written against an earlier release replaces an embedded
+// manifest by shipping a file at the path it had then. A recipe now names the
+// manifest by its current path, and must still get the external copy.
+func TestExternalManifestAtEarlierPathReplacesEmbedded(t *testing.T) {
+	ctx := context.Background()
+	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), "")
+	registry, err := embedded.ReadFile(ctx, RegistryFileName)
+	if err != nil {
+		t.Fatalf("read embedded registry: %v", err)
+	}
+	const (
+		earlier = "components/sriov-ib-networks/manifests/nvke-vr200.yaml"
+		current = "components/sriov-ib-networks/manifests/nvke-vera-rubin-nvl72.yaml"
+		marker  = "# site copy\n"
+	)
+	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+		ExternalDir: providertest.WriteDir(t, map[string][]byte{
+			RegistryFileName: registry,
+			earlier:          []byte(marker),
+		}),
+	})
+	if err != nil {
+		t.Fatalf("NewLayeredDataProvider: %v", err)
+	}
+	got, err := provider.ReadFile(ctx, current)
+	if err != nil {
+		t.Fatalf("ReadFile(%s): %v", current, err)
+	}
+	if string(got) != marker {
+		t.Errorf("ReadFile(%s) returned the embedded manifest, want the external copy", current)
+	}
+	if source := provider.Source(current); source != CatalogSourceExternal {
+		t.Errorf("Source(%s) = %q, want %q", current, source, CatalogSourceExternal)
+	}
+	// A manifest that was not renamed still comes from the embedded catalog.
+	const other = "components/network-operator/manifests/nic-cluster-policy-nvke-gb200.yaml"
+	if source := provider.Source(other); source != CatalogSourceEmbedded {
+		t.Errorf("Source(%s) = %q, want %q", other, source, CatalogSourceEmbedded)
 	}
 }
 
@@ -385,5 +459,128 @@ func TestOverlayDefinedUnderBothSpellingsIsRejected(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not name %s", err, want)
 		}
+	}
+}
+
+// Callers share one criteria value between concurrent builds. The builder
+// rewrites a deprecated value on its own copy: it neither changes the
+// caller's value nor races with another build reading it.
+func TestBuilderDoesNotModifySharedCriteria(t *testing.T) {
+	shared := NewCriteria()
+	shared.Service = CriteriaServiceRKE2
+	shared.Accelerator = CriteriaAcceleratorVR200
+	shared.OS = CriteriaOSUbuntu
+	shared.Intent = CriteriaIntentTraining
+
+	builder := NewBuilder()
+	var wg sync.WaitGroup
+	errs := make(chan error, 4)
+	for range 4 {
+		wg.Go(func() {
+			if _, err := builder.BuildFromCriteria(context.Background(), shared); err != nil {
+				errs <- err
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Errorf("BuildFromCriteria: %v", err)
+	}
+	if shared.Accelerator != CriteriaAcceleratorVR200 {
+		t.Errorf("the caller's criteria.accelerator became %q", shared.Accelerator)
+	}
+}
+
+// The captured catalog merges the external directory over the embedded one
+// by path, so a file shipped under its earlier path has to stand for the
+// current path.
+func TestMergeCapturedCatalogEarlierPaths(t *testing.T) {
+	const (
+		earlierOverlay  = "overlays/vr200-rke2-ubuntu-training.yaml"
+		currentOverlay  = "overlays/vera-rubin-nvl72-rke2-ubuntu-training.yaml"
+		earlierManifest = "components/sriov-ib-networks/manifests/nvke-vr200.yaml"
+		currentManifest = "components/sriov-ib-networks/manifests/nvke-vera-rubin-nvl72.yaml"
+	)
+	embedded := map[string][]byte{
+		currentOverlay:  []byte("embedded overlay"),
+		currentManifest: []byte("embedded manifest"),
+	}
+
+	t.Run("earlier paths replace the embedded files", func(t *testing.T) {
+		external := map[string][]byte{
+			earlierOverlay:  []byte("site overlay"),
+			earlierManifest: []byte("site manifest"),
+		}
+		origins := map[string]string{}
+		files, err := mergeCapturedCatalog(embedded, external, origins)
+		if err != nil {
+			t.Fatalf("mergeCapturedCatalog: %v", err)
+		}
+		for path, want := range map[string]string{currentOverlay: "site overlay", currentManifest: "site manifest"} {
+			if got := string(files[path]); got != want {
+				t.Errorf("%s = %q, want %q", path, got, want)
+			}
+			if origins[path] != sourceExternal {
+				t.Errorf("%s origin = %q, want %q", path, origins[path], sourceExternal)
+			}
+		}
+		for _, path := range []string{earlierOverlay, earlierManifest} {
+			if _, present := files[path]; present {
+				t.Errorf("%s is still in the merged catalog beside its current path", path)
+			}
+		}
+		if len(external) != 2 {
+			t.Errorf("the caller's external map was modified: %d entries", len(external))
+		}
+	})
+
+	t.Run("a directory shipping both spellings keeps both", func(t *testing.T) {
+		external := map[string][]byte{
+			earlierOverlay: []byte("site overlay, earlier name"),
+			currentOverlay: []byte("site overlay, current name"),
+		}
+		files, err := mergeCapturedCatalog(embedded, external, map[string]string{})
+		if err != nil {
+			t.Fatalf("mergeCapturedCatalog: %v", err)
+		}
+		if string(files[earlierOverlay]) != "site overlay, earlier name" || string(files[currentOverlay]) != "site overlay, current name" {
+			t.Errorf("both external files should survive so the catalog load reports the duplicate: %q, %q",
+				files[earlierOverlay], files[currentOverlay])
+		}
+	})
+}
+
+// A recipe migrated only in part still names an overlay the earlier way. It
+// is rewritten, announced, and kept available as it was recorded.
+func TestRecipeResultPartialMigration(t *testing.T) {
+	result := &RecipeResult{Criteria: &Criteria{Accelerator: CriteriaAcceleratorVeraRubinNVL72}}
+	result.Metadata.AppliedOverlays = []string{"base", "vr200-rke2-ubuntu-training"}
+
+	notice, deprecated := result.NormalizeDeprecated()
+	if !deprecated {
+		t.Fatal("a recipe naming an overlay the earlier way was not announced")
+	}
+	if !strings.Contains(notice.Subject, "vr200-rke2-ubuntu-training") || notice.RemovedIn != "v2.0.0" {
+		t.Errorf("notice = %+v, want it to name the earlier overlay and v2.0.0", notice)
+	}
+	if got := result.Metadata.AppliedOverlays[1]; got != "vera-rubin-nvl72-rke2-ubuntu-training" {
+		t.Errorf("appliedOverlays[1] = %q, want the current name", got)
+	}
+	recorded := result.AsRecorded()
+	if recorded == result || recorded.Metadata.AppliedOverlays[1] != "vr200-rke2-ubuntu-training" {
+		t.Errorf("AsRecorded() = %v, want the recipe with the names it was loaded with", recorded.Metadata.AppliedOverlays)
+	}
+	if copied := result.DeepCopy().AsRecorded(); copied.Metadata.AppliedOverlays[1] != "vr200-rke2-ubuntu-training" {
+		t.Error("a copy of the recipe lost its recorded form")
+	}
+
+	untouched := &RecipeResult{Criteria: &Criteria{Accelerator: CriteriaAcceleratorH100}}
+	untouched.Metadata.AppliedOverlays = []string{"base", "h100-eks-ubuntu-training"}
+	if _, deprecated := untouched.NormalizeDeprecated(); deprecated {
+		t.Error("a recipe with current names was announced as deprecated")
+	}
+	if untouched.AsRecorded() != untouched {
+		t.Error("AsRecorded() of an unchanged recipe should be the recipe itself")
 	}
 }
