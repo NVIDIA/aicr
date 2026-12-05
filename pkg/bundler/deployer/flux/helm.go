@@ -255,6 +255,12 @@ func (g *Generator) trialRenderManifests(ctx context.Context, refs []recipe.Comp
 			continue
 		}
 		values := g.ComponentValues[ref.Name]
+		// helm-controller installs a release with no spec.targetNamespace
+		// into its HelmRelease's namespace.
+		namespace := ref.Namespace
+		if namespace == "" {
+			namespace = g.resolveNamespace()
+		}
 		for _, chart := range []struct {
 			name      string
 			manifests map[string][]byte
@@ -265,7 +271,7 @@ func (g *Generator) trialRenderManifests(ctx context.Context, refs []recipe.Comp
 			data := g.chartDataFor(chart.name, ref.Version)
 			input := manifest.RenderInput{
 				ComponentName: ref.Name,
-				Namespace:     ref.Namespace,
+				Namespace:     namespace,
 				ChartName:     data.Name,
 				ChartVersion:  data.AICRVersion,
 				Values:        values,
