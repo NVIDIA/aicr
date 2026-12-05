@@ -6335,9 +6335,9 @@ ocp-inference-nim:
   008-gpu-operator-ocp/Chart.yaml: 01229e93fb7fef75acd5f53e37a196eefc0ef2673ba411c5c160b2f723286832
   008-gpu-operator-ocp/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   008-gpu-operator-ocp/install.sh: a09d9bf7117900ef27b644912f02abbf6cc02220571cb314e8149c4c763c7b38
-  008-gpu-operator-ocp/templates/clusterpolicy.yaml: 177fee453f832e276bca0f3038d0e1290e3aae40361e34bf99cb39479d542047
+  008-gpu-operator-ocp/templates/clusterpolicy.yaml: 73e9f2ab53233a380d2b5f33ed24f4fbb91cd389dc381f75cf941eafa4cf83a4
   008-gpu-operator-ocp/templates/dcgm-exporter-configmap.yaml: ca2e9765435bb6a904eea08f6d94d1add674d8cb5a6043fee37ba679218ae16b
-  008-gpu-operator-ocp/values.yaml: 99c3bb0e6698ecff086991ac0997d6f6b0d45eccf8a08d386c10287fe6d27b90
+  008-gpu-operator-ocp/values.yaml: 0acb96ed624dc51b48ff5db6462ec7dafcc098cb8980146a75a152208fb70c4f
   009-k8s-nim-operator-ocp/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   009-k8s-nim-operator-ocp/install.sh: a5f11efbaca0cc821d0ee8e32dc9579f9b9c09e57aef9da7ef09e00e418ad0ac
   009-k8s-nim-operator-ocp/upstream.env: a150597d228603c4ddc024dae47918e30dede96b1f89483930887e46d8f7b68a
@@ -6374,7 +6374,7 @@ ocp-inference-nim:
   README.md: 2b056d30a9a976bcfabb7e083b1163100a031b5bbd399152187dfa28c51f475d
   UPGRADING.md: 1bfd4842009e306d952c298e47acd3a10aa8139fe04057adba905971ff67c01f
   bundle-info.yaml: b9704ca5b5d69b64680d51aa89bca97e08051d39e1bb52f45fdc654a93156330
-  checksums.txt: 55b5c4e18889ca9f993b0d11e320a583f0df09e47ee311436cea3230a6a800d8
+  checksums.txt: 3a1083d413f9f49ac3e5eb37c5ba41826b8ef4a146df08a829c6f8a6f6323706
   deploy.sh: 797b558855ef87cca43038afdf85b43811049703a05250b60fdb43076e55901d
   recipe.yaml: c17c37c93eb9c74a338b35d57fe998bbfd583094eee5edb1fbcf8a53086e932f
 ocp-training:
@@ -6420,9 +6420,9 @@ ocp-training:
   008-gpu-operator-ocp/Chart.yaml: 01229e93fb7fef75acd5f53e37a196eefc0ef2673ba411c5c160b2f723286832
   008-gpu-operator-ocp/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   008-gpu-operator-ocp/install.sh: a09d9bf7117900ef27b644912f02abbf6cc02220571cb314e8149c4c763c7b38
-  008-gpu-operator-ocp/templates/clusterpolicy.yaml: 177fee453f832e276bca0f3038d0e1290e3aae40361e34bf99cb39479d542047
+  008-gpu-operator-ocp/templates/clusterpolicy.yaml: 73e9f2ab53233a380d2b5f33ed24f4fbb91cd389dc381f75cf941eafa4cf83a4
   008-gpu-operator-ocp/templates/dcgm-exporter-configmap.yaml: ca2e9765435bb6a904eea08f6d94d1add674d8cb5a6043fee37ba679218ae16b
-  008-gpu-operator-ocp/values.yaml: 99c3bb0e6698ecff086991ac0997d6f6b0d45eccf8a08d386c10287fe6d27b90
+  008-gpu-operator-ocp/values.yaml: 0acb96ed624dc51b48ff5db6462ec7dafcc098cb8980146a75a152208fb70c4f
   009-nvidia-dra-driver-gpu-ocp-pre/Chart.yaml: ef94c3d5b6f5264de5c9ff06518725ebafcead20e5bc4d88d47548e8bb197129
   009-nvidia-dra-driver-gpu-ocp-pre/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   009-nvidia-dra-driver-gpu-ocp-pre/install.sh: f7cf353a0afe5f92a56f6b0f26b5aed4210d53fc31ca501ddfd64be3b943720c
@@ -6449,7 +6449,7 @@ ocp-training:
   013-prometheus-adapter-ocp-post/values.yaml: 3460e55ec99c80aabc35acfe3dfbce6922627e918cab1f90d4973702fa7e7a6d
   README.md: 0a454e19be8aa48e17ff4950f4cb633c5ffdeae1a01ae65f84638090eda92982
   bundle-info.yaml: 5eb5776976cd4570ee719a022f5a913dd014ec27102a8508a8933a8b532f216d
-  checksums.txt: 320820612aca77a67ff3f3659e9ba9e2a42a55124a109feffccff5e14569cfe9
+  checksums.txt: 4ae9276054ffbcddad618f1d1f2bce1a8ba1a8a11d538681d79745d87557d3d5
   deploy.sh: 3f25ba5f28d252a254da369d2a1190577319682066fbeff77d5b7629e627af63
   recipe.yaml: 969fc381b03aec06c1245c553745f17f2f749fa2db9ec28e55d90c20aef5475c
 rke2-sles:
