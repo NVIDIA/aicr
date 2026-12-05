@@ -195,9 +195,11 @@ run_case "mongod still serving the earlier certificate is waited on" 1 0 "MongoD
 
 # Every certificate chains to ca1, but the CA is re-issued as ca2 right after
 # the helper first reads it, so ca1 is no longer current when the checks pass.
+# The next pass reads ca2, which did not sign the server certificate.
 setup ca1 server1 client1 no
 echo ca2 >"${FIX}/ca-after-read"
-run_case "a CA re-issued during a pass is not reported as current" 1 0 "by the deadline"
+run_case "a CA re-issued during a pass is not reported as current" 1 0 \
+  "MongoDB's server certificate to be re-issued"
 
 setup ca2 server2 client2 no
 if out=$(set -u; nvsentinel_mongodb_ensure_tls_chain kind-test nvsentinel $((SECONDS - 1)) 2>&1); then
@@ -208,20 +210,24 @@ else
   pass "an expired deadline reports why under set -u"
 fi
 
-# Every request takes 0.7s, so the six requests of the success path cannot
-# finish inside a 1-second budget. The helper must not report success, must
-# not report a reason from the pass the deadline cut short, and must send
-# nothing once the deadline has passed: at most two requests can start within
-# a second, whatever the host's load.
+# Every request takes 0.7s, so the nine requests of the success path cannot
+# finish inside a 1-second budget. The helper must not report success and must
+# not report a reason from the pass the deadline cut short. The case starts
+# on a tick of $SECONDS, so nearly the whole second is left and the first
+# request starts inside it; the count below fails if none did. A second can
+# start only if the first ended inside the second, and a third would have
+# started after the deadline.
 setup ca2 server2 client2 no
 STUB_DELAY=0.7
+tick=${SECONDS}
+while ((SECONDS == tick)); do command sleep 0.01; done
 run_case "a slow API does not report success after the deadline" 1 0 \
   "still waiting for the CA Certificate to settle" 1
 calls=$(grep -c . "${FIX}/calls")
-if ((calls <= 2)); then
-  pass "a slow API gets no request after the deadline (${calls} sent)"
+if ((calls >= 1 && calls <= 2)); then
+  pass "a slow API gets one or two requests under a 1-second deadline (${calls} sent)"
 else
-  fail "a slow API got ${calls} requests under a 1-second deadline, want at most 2"
+  fail "a slow API got ${calls} requests under a 1-second deadline, want 1 or 2"
 fi
 STUB_DELAY=0
 
