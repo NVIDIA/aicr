@@ -351,7 +351,7 @@ func staticOverlaySources(ctx context.Context, dp DataProvider, add func(string,
 			add(name, "metadata.name", aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf("duplicate overlay name %q also declared in %s", loadedName, prior)))
 		}
 		seen[loadedName] = name
-		sources[h.Metadata.Name] = name
+		sources[loadedName] = name
 		return nil
 	})
 	if walkErr != nil {
@@ -371,6 +371,16 @@ func validateStaticOverlayName(ctx context.Context, dp DataProvider, path, dataD
 	inputPath, err = filepath.EvalSymlinks(inputPath)
 	if err != nil {
 		return aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest, "failed to resolve validation input symlinks", err)
+	}
+	// The current catalog path of the input, when it is a file of dataDir
+	// named for the earlier accelerator value; empty otherwise.
+	var inputCurrentPath string
+	if root, rootErr := filepath.EvalSymlinks(dataDir); rootErr == nil {
+		if rel, relErr := filepath.Rel(root, inputPath); relErr == nil {
+			if current, renamed := currentOverlayPath(filepath.ToSlash(rel)); renamed {
+				inputCurrentPath = current
+			}
+		}
 	}
 	walkErr := dp.WalkDir(ctx, "overlays", func(name string, entry fs.DirEntry, entryErr error) error {
 		if entryErr != nil {
@@ -394,6 +404,12 @@ func validateStaticOverlayName(ctx context.Context, dp DataProvider, path, dataD
 		}
 
 		if sourcePath == inputPath {
+			return nil
+		}
+		// A captured catalog lists an overlay file named for the earlier
+		// accelerator value under its current path, where the directory
+		// has no file. That entry is the input, not a second overlay.
+		if stderrors.Is(resolveErr, fs.ErrNotExist) && name == inputCurrentPath {
 			return nil
 		}
 		content, err := dp.ReadFile(ctx, name)

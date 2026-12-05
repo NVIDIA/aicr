@@ -166,6 +166,20 @@ func loadMetadataStore(ctx context.Context) (*MetadataStore, error) {
 	return LoadMetadataStoreFor(ctx, defaultEmbeddedProvider)
 }
 
+// renamedOverlayCollision reports two files of one catalog layer that name
+// the same overlay once an earlier name is read as the current one. Loading
+// both would keep whichever the walk reached last and drop the other unseen.
+// An external file that repeats an embedded overlay's name loses to it, as it
+// did before the rename, so that pair is not an error.
+func renamedOverlayCollision(provider DataProvider, prior, path, name string) error {
+	if provider.Source(prior) != provider.Source(path) {
+		return nil
+	}
+	return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+		fmt.Sprintf("overlays %s and %s both define %q, one under its earlier name; keep one of them",
+			prior, path, name))
+}
+
 // buildMetadataStore performs the actual catalog walk against the supplied
 // provider. It is pure with respect to shared package state — the
 // only side effect on package state is the call to seedCriteriaRegistry,
@@ -354,14 +368,11 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 		if filename == "base.yaml" && strings.Contains(path, "overlays/") {
 			store.Base = &metadata
 		} else {
-			// Two files that differ only in the spelling of the accelerator
-			// segment now name the same overlay. Loading both would keep
-			// whichever the walk reached last and drop the other unseen.
 			name := metadata.Metadata.Name
 			if prior, loaded := overlayPaths[name]; loaded && (nameRewritten || rewrittenNames[name]) {
-				return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
-					fmt.Sprintf("overlays %s and %s both define %q, one under its earlier name; keep one of them",
-						prior, path, name))
+				if collisionErr := renamedOverlayCollision(provider, prior, path, name); collisionErr != nil {
+					return collisionErr
+				}
 			}
 			overlayPaths[name] = path
 			if nameRewritten {

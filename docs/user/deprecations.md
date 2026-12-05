@@ -545,6 +545,8 @@ The earlier value and the earlier overlay names are still accepted as input:
 - `criteria.accelerator` in a recipe, overlay or config file.
 - `metadata.name` and `spec.base` in an overlay under a `--data` directory, and
   an overlay or manifest file there that is still named for the earlier value.
+  A directory that holds one overlay or one manifest under both its earlier
+  and its current name is rejected: keep one of the two.
 - `conditions.accelerator` in a `--data` registry.
 - The `accelerator` override of `nodewright-customizations` in an overlay,
   mixin or profile declaration, and on `--set`.
@@ -565,7 +567,9 @@ from it carries the file's own contents. To move such a file to the current
 value, resolve the recipe again.
 
 The earlier value is no longer listed in the CLI help, in shell completion, in
-the error for an invalid value, or in the OpenAPI enums.
+the error for an invalid value, in the OpenAPI enums, or in the generated JSON
+schemas. A tool that validates a file against those schemas before it calls
+AICR has to use the current value.
 
 Evidence published before the rename is unchanged and is still found for the
 renamed recipes.
