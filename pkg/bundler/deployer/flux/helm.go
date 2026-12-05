@@ -246,7 +246,8 @@ func (g *Generator) chartDataFor(dirName, payloadVersion string) ChartData {
 // Nothing else refuses the bundle, because Helm renders these templates on
 // the cluster and may accept what this render does not. A template that
 // manifest.Render cannot parse or execute is logged. A component with dynamic
-// paths is not rendered: the operator edits their values before installing.
+// paths is not rendered: their values are completed in the component's
+// valuesFrom ConfigMap at install time.
 // The render uses Sprig's default, so that default does not steer the check
 // away from what Helm does.
 func (g *Generator) trialRenderManifests(ctx context.Context, refs []recipe.ComponentRef) error {

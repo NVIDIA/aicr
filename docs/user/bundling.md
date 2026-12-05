@@ -608,9 +608,10 @@ it at install time from the values in `network-operator-post/helmrelease.yaml`.
 Set `spec.values.network-operator.nicConfigurationOperator.configurationDaemon.resources`
 there to resize the daemon without regenerating the bundle, with the same three
 fields. Under `flux`, as under the other deployers, `aicr bundle` refuses an
-override missing either memory value, unless a `--dynamic` path is declared
-for `network-operator`; a value edited in the HelmRelease afterwards is
-checked when Flux renders the release.
+override missing either memory value. The exception is `flux` alone: its
+check skips `network-operator` when a `--dynamic` path is declared for it. A
+value edited in the HelmRelease afterwards is checked when Flux renders the
+release.
 
 At bundle time, scope each resources path in the table with its override key:
 
@@ -790,9 +791,9 @@ references.
 `aicr bundle` also renders the manifests of a `flux` bundle once, with the
 bundle-time values, and discards the result, so values that a template
 rejects with `fail` fail the bundle before it reaches the cluster. It
-skips a component that has a `--dynamic` path, because its values can be
-edited before the release is installed; Flux reports a template that rejects
-them when it reconciles the release.
+skips a component that has a `--dynamic` path, because that path's value is
+completed in the ConfigMap at install time; Flux reports a template that
+rejects the result when it reconciles the release.
 
 That check uses AICR's own renderer, not Helm, and only a template's own
 `fail` refuses the bundle. For the check alone, `default` follows Helm's rule
