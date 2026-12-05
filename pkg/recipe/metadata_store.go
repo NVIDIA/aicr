@@ -321,6 +321,8 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 			return aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf("failed to parse %s", path), parseErr)
 		}
 
+		normalizeDeprecatedOverlay(&metadata, path)
+
 		if profileErr := ValidateRecipeMetadataProfile(&metadata); profileErr != nil {
 			return aicrerrors.PropagateOrWrap(profileErr, aicrerrors.ErrCodeInvalidRequest,
 				fmt.Sprintf("invalid profile declaration in %s", path))

@@ -12,9 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# NCCL all-reduce TrainingRuntime for VR200 on NVKE, NET/RoCE-transport variant.
+# NCCL all-reduce TrainingRuntime for Vera Rubin NVL72 on NVKE, NET/RoCE-transport variant.
 #
-# Measures the east-west fabric the vr200-nvke leaf builds: eight ConnectX-9
+# Measures the east-west fabric the vera-rubin-nvl72-nvke leaf builds: eight ConnectX-9
 # rails, each exposed as SR-IOV VFs (nvidia.com/sriov_resource_rail_<n>) and
 # attached through the roce-network-rail-<n> SriovNetworks, whose
 # NetworkAttachmentDefinitions live in the default namespace

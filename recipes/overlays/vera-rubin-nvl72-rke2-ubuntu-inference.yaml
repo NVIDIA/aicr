@@ -15,22 +15,22 @@
 kind: RecipeMetadata
 apiVersion: aicr.run/v1beta1
 metadata:
-  name: vr200-rke2-ubuntu-inference
+  name: vera-rubin-nvl72-rke2-ubuntu-inference
 
 spec:
-  # Platform-neutral VR200 inference base: carries every VR200-specific
-  # safety override so that resolving rke2/vr200 inference WITHOUT
+  # Platform-neutral Vera Rubin NVL72 inference base: carries every Vera Rubin NVL72-specific
+  # safety override so that resolving rke2/vera-rubin-nvl72 inference WITHOUT
   # --platform can never fall through to generic rke2-inference with the
   # driver container enabled. The dynamo leaf inherits from here.
   base: rke2-inference
 
   criteria:
     service: rke2
-    accelerator: vr200
+    accelerator: vera-rubin-nvl72
     os: ubuntu
     intent: inference
 
-  # Same VR200 NVL72 platform constraints as vr200-rke2-ubuntu-training —
+  # Same Vera Rubin NVL72 platform constraints as vera-rubin-nvl72-rke2-ubuntu-training —
   # see that leaf for the full rationale (Ubuntu 26.04 reference image,
   # Vera arm64 64k-page kernel, K8s floor aligned with the rke2
   # root's CDI/NRI containerd 2.1 requirement). The 615-branch host-driver
@@ -58,7 +58,7 @@ spec:
   componentRefs:
     # Host-managed 615-branch driver (reference image), operator-managed
     # toolkit over the rke2 root's CDI/NRI path — identical to the
-    # training leaf; see vr200-rke2-ubuntu-training for the full VR200
+    # training leaf; see vera-rubin-nvl72-rke2-ubuntu-training for the full Vera Rubin NVL72
     # driver strategy.
     - name: gpu-operator
       type: Helm
@@ -70,18 +70,18 @@ spec:
       overrides:
         driver:
           enabled: false
-        # No NRI management allowlist; see vr200-rke2-ubuntu-training.
+        # No NRI management allowlist; see vera-rubin-nvl72-rke2-ubuntu-training.
         toolkit:
           env: []
 
-    # See vr200-rke2-ubuntu-training for the host-managed-driver /
+    # See vera-rubin-nvl72-rke2-ubuntu-training for the host-managed-driver /
     # NVSentinel labeler rationale.
     - name: nvsentinel
       type: Helm
       overrides:
         labeler:
           assumeDriverInstalled: true
-        # See vr200-rke2-ubuntu-training for the metadata-collector NRI-mode
+        # See vera-rubin-nvl72-rke2-ubuntu-training for the metadata-collector NRI-mode
         # host-mount rationale (NVIDIA/NVSentinel#1742, released in v1.22.0).
         # Path picks Ubuntu 26.04 arm64 driver libs — same reference image
         # as the training leaf. Only libnvidia-ml.so.1 is mounted because of
@@ -114,14 +114,14 @@ spec:
                 resetJob:
                   hostDriverRootPath: /
 
-    # See vr200-rke2-ubuntu-training for the host-managed-driver root
+    # See vera-rubin-nvl72-rke2-ubuntu-training for the host-managed-driver root
     # rationale and the host nvidia-imex/ComputeDomain conflict note.
     - name: nvidia-dra-driver-gpu
       type: Helm
       overrides:
         nvidiaDriverRoot: /
 
-    # See vr200-rke2-ubuntu-training for the nodewright-operator naming-drift
+    # See vera-rubin-nvl72-rke2-ubuntu-training for the nodewright-operator naming-drift
     # rationale (NVIDIA/aicr#1828) and for why the Deployment assert below is
     # name-agnostic rather than pinning either install path's name.
     - name: nodewright-operator
@@ -199,12 +199,12 @@ spec:
                       status:
                         ((initContainerStatuses || `[]`)[?state.waiting.reason == 'CrashLoopBackOff' || state.waiting.reason == 'ImagePullBackOff' || state.waiting.reason == 'ErrImagePull' || state.waiting.reason == 'CreateContainerConfigError'] | length(@) > `0`): true
 
-    # Same native vr200/rke2 tuning as vr200-rke2-ubuntu-training — the recipe
+    # Same native vr200/rke2 tuning as vera-rubin-nvl72-rke2-ubuntu-training — the recipe
     # catalog requires every leaf sharing (service, accelerator) to apply the
     # same tuning manifest and pins, so this base leaf (and its
     # inference-dynamo child) matches the training leaf. Only the intent
     # differs, which the catalog permits and which selects vr200's inference
-    # profile rather than multiNodeTraining. See vr200-rke2-ubuntu-training
+    # profile rather than multiNodeTraining. See vera-rubin-nvl72-rke2-ubuntu-training
     # for the reboot semantics and the full rationale.
     #
     # rdmaNetnsExclusive adds the host RDMA exclusive netns-mode package to
@@ -215,7 +215,7 @@ spec:
     # mode included, but not dranet, which hardcodes nodeSelector
     # nvidia.com/gpu.present. Identical on the NFD-labeled reference
     # clusters; only diverges if you narrow the GPU node set. See
-    # vr200-rke2-ubuntu-training for the full note.
+    # vera-rubin-nvl72-rke2-ubuntu-training for the full note.
     - name: nodewright-customizations
       type: Helm
       manifestFiles:
@@ -252,7 +252,7 @@ spec:
     # disaggregated prefill/decode with cross-node KV-cache transfer) needs
     # it the same way training does; a purely single-node inference
     # deployment doesn't exercise it either way. See
-    # vr200-rke2-ubuntu-training for the full mechanism and reboot rationale.
+    # vera-rubin-nvl72-rke2-ubuntu-training for the full mechanism and reboot rationale.
     - name: dranet
       type: Helm
       manifestFiles:
@@ -262,7 +262,7 @@ spec:
   # autoscaler, so there is nothing to exercise.
   #
   # pod-autoscaling and secure-accelerator-access ARE included — see
-  # vr200-rke2-ubuntu-training for the full rationale (this leaf does not
+  # vera-rubin-nvl72-rke2-ubuntu-training for the full rationale (this leaf does not
   # DRA-allocate GPUs, so dcgm-exporter attribution is unaffected, and the
   # secure-accelerator-access validator has been dual-mode since #1620).
   # Both verified on vr200-aicr-cluster-2 (2026-09-03).
@@ -274,7 +274,7 @@ spec:
         - gpu-operator-version
         - check-nvidia-smi
       constraints:
-        # See vr200-rke2-ubuntu-training for why this does NOT actually
+        # See vera-rubin-nvl72-rke2-ubuntu-training for why this does NOT actually
         # gate nvidia-dra-driver-gpu's deployed version — it only covers
         # what a freshly generated bundle would pull.
         - name: Deployment.gpu-operator.version

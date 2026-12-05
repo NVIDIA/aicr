@@ -236,7 +236,15 @@ func decodePointers(raw []byte) (map[string][]sourcePointer, error) {
 			return nil, errors.New(errors.ErrCodeInternal,
 				fmt.Sprintf("evidence pointer index lists recipe %q with no sources", recipeEntry.ID))
 		}
-		out[recipeEntry.ID] = recipeEntry.Sources
+		// Evidence published before the accelerator rename keeps its
+		// committed id; the recipe it attests now resolves under the current
+		// name, which is what every lookup carries.
+		id, _ := recipe.CurrentRecipeName(recipeEntry.ID)
+		if _, exists := out[id]; exists {
+			return nil, errors.New(errors.ErrCodeInternal,
+				fmt.Sprintf("evidence pointer index lists recipe %q more than once", id))
+		}
+		out[id] = recipeEntry.Sources
 	}
 	return out, nil
 }

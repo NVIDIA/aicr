@@ -217,11 +217,14 @@ func evidenceCell(crit *recipe.Criteria, presence *testgrid.Presence) string {
 		return evidencePending
 	}
 	co, err := recipe.CoordinateFor(crit)
-	if err != nil || !presence.Has(co) {
+	if err != nil {
 		return evidencePending
 	}
-	path := co.Path()
-	return fmt.Sprintf("[%s](%s)", path, testgrid.LinkFor(co))
+	published, ok := presence.Published(co)
+	if !ok {
+		return evidencePending
+	}
+	return fmt.Sprintf("[%s](%s)", co.Path(), testgrid.LinkFor(published))
 }
 
 // dimCell renders a single criteria dimension. An unspecified dimension ("any"

@@ -696,10 +696,12 @@ func TestEveryPublishedCoordinateHasARow(t *testing.T) {
 		t.Fatalf("read %s: %v", matrixFile, err)
 	}
 
-	// Assert on the rendered Evidence cell, which is what a reader follows —
-	// a row alone is not enough if the deep-link is missing.
+	// Assert on the rendered deep-link, which is what a reader follows — a
+	// row alone is not enough if the link is missing. The link text is not
+	// compared: it is the recipe's current coordinate, which differs from the
+	// published route for runs recorded under an earlier accelerator value.
 	for _, path := range paths {
-		cell := "[" + path + "](" + testgrid.Origin + "/#/" + path + ")"
+		cell := "](" + testgrid.Origin + "/#/" + path + ")"
 		if !strings.Contains(string(rendered), cell) {
 			t.Errorf("published coordinate %q has no Evidence deep-link in the generated matrix; "+
 				"its validation.aicr.run link would be dropped", path)
@@ -722,7 +724,7 @@ func TestHasPublishedEvidence(t *testing.T) {
 
 	published := &recipe.Criteria{
 		Service:     recipe.CriteriaServiceRKE2,
-		Accelerator: recipe.CriteriaAcceleratorVR200,
+		Accelerator: recipe.CriteriaAcceleratorVeraRubinNVL72,
 		OS:          recipe.CriteriaOSUbuntu,
 		Intent:      recipe.CriteriaIntentTraining,
 	}
@@ -734,11 +736,11 @@ func TestHasPublishedEvidence(t *testing.T) {
 
 	// A concrete coordinate the manifest does not list. Asserted below rather
 	// than assumed: any specific coordinate can gain evidence later (this case
-	// previously used rke2/vr200 training-kubeflow, which did), so the test
+	// previously used rke2/vera-rubin-nvl72 training-kubeflow, which did), so the test
 	// fails loudly with a clear message instead of silently inverting.
 	unpublished := &recipe.Criteria{
 		Service:     recipe.CriteriaServiceRKE2,
-		Accelerator: recipe.CriteriaAcceleratorVR200,
+		Accelerator: recipe.CriteriaAcceleratorVeraRubinNVL72,
 		OS:          recipe.CriteriaOSUbuntu,
 		Intent:      recipe.CriteriaIntentInference,
 	}

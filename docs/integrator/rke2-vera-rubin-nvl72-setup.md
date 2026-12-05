@@ -1,15 +1,15 @@
-# RKE2 VR200 Setup
+# RKE2 Vera Rubin NVL72 Setup
 
-Bare-metal setup guide for the four Preview coordinates AICR publishes on VR200
+Bare-metal setup guide for the four Preview coordinates AICR publishes on Vera Rubin NVL72
 (Vera Rubin) NVL72 hardware running RKE2:
 
-- [`rke2/vr200-ubuntu/training`](https://validation.aicr.run/#/rke2/vr200-ubuntu/training)
-- [`rke2/vr200-ubuntu/training-kubeflow`](https://validation.aicr.run/#/rke2/vr200-ubuntu/training-kubeflow) — adds Kubeflow Trainer to
+- [`rke2/vera-rubin-nvl72-ubuntu/training`](https://validation.aicr.run/#/rke2/vr200-ubuntu/training)
+- [`rke2/vera-rubin-nvl72-ubuntu/training-kubeflow`](https://validation.aicr.run/#/rke2/vr200-ubuntu/training-kubeflow) — adds Kubeflow Trainer to
   the training leaf
-- [`rke2/vr200-ubuntu/inference`](https://validation.aicr.run/#/rke2/vr200-ubuntu/inference) — platform-neutral inference base (resolves when `--platform` is omitted)
-- [`rke2/vr200-ubuntu/inference-dynamo`](https://validation.aicr.run/#/rke2/vr200-ubuntu/inference-dynamo)
+- [`rke2/vera-rubin-nvl72-ubuntu/inference`](https://validation.aicr.run/#/rke2/vr200-ubuntu/inference) — platform-neutral inference base (resolves when `--platform` is omitted)
+- [`rke2/vera-rubin-nvl72-ubuntu/inference-dynamo`](https://validation.aicr.run/#/rke2/vr200-ubuntu/inference-dynamo)
 
-> **`service=rke2` and `accelerator=vr200` are Preview.** They publish an early-adopter recipe path without the full production support and lifecycle qualification required for Supported status. Published validation evidence exists for all four coordinates at [validation.aicr.run](https://validation.aicr.run/); freshness against the current recipe is captured in the **Evidence status** note below.
+> **`service=rke2` and `accelerator=vera-rubin-nvl72` are Preview.** They publish an early-adopter recipe path without the full production support and lifecycle qualification required for Supported status. Published validation evidence exists for all four coordinates at [validation.aicr.run](https://validation.aicr.run/); freshness against the current recipe is captured in the **Evidence status** note below.
 
 **Evidence status.** The recipes for the three original coordinates have
 changed since evidence publication (`aicr evidence digest` reports a mismatch
@@ -21,17 +21,17 @@ was published from a three-phase run against the recipe as it ships today.
 **Which prerequisites apply where.** The node-level requirements — Ubuntu 26.04
 with the 64k-page kernel, the Skyhook-driven kernel-cmdline reboots, and the
 host `nvidia-imex` masking — apply to **all four** coordinates. The Kubeflow
-leaf inherits them from `vr200-rke2-ubuntu-training`.
+leaf inherits them from `vera-rubin-nvl72-rke2-ubuntu-training`.
 
 The two families do **not** otherwise share a chain: training resolves through
-`vr200-rke2-ubuntu-training -> rke2-training -> rke2`, inference through
+`vera-rubin-nvl72-rke2-ubuntu-training -> rke2-training -> rke2`, inference through
 `rke2-inference -> rke2`. Requirements that follow from the inference chain —
 the `< 1.36.0` Kubernetes cap and the Gateway API / LoadBalancer prerequisites
 — are inference-only and are marked as such where they appear below.
 
 ## Cluster Prerequisites
 
-- **Bare-metal RKE2.** These recipes target physical VR200 NVL72 racks; there
+- **Bare-metal RKE2.** These recipes target physical Vera Rubin NVL72 racks; there
   is no cloud-managed RKE2 lane in scope for v1. Node lifecycle (reimage,
   reboot recovery, BMC intervention) is the operator's responsibility — plan
   BMC access before rollout because the Skyhook-driven kernel-cmdline changes
@@ -40,15 +40,15 @@ the `< 1.36.0` Kubernetes cap and the Gateway API / LoadBalancer prerequisites
   `K8s.server.version >= 1.34.1` because ComputeDomain / IMEX for the NVL72
   MNNVL fabric uses the GA DRA API (`resource.k8s.io/v1`), and the RKE2 root's
   CDI/NRI containerd 2.1 lands at `v1.34.1+rke2r1`. **Both** inference
-  leaves (`vr200-rke2-ubuntu-inference` and `vr200-rke2-ubuntu-inference-dynamo`)
+  leaves (`vera-rubin-nvl72-rke2-ubuntu-inference` and `vera-rubin-nvl72-rke2-ubuntu-inference-dynamo`)
   additionally **cap** the window at `< 1.36.0` — the cap is authored on the
-  `rke2-inference` base, restated on the VR200 inference base, and inherited
+  `rke2-inference` base, restated on the Vera Rubin NVL72 inference base, and inherited
   by the Dynamo child. RKE2 v1.36 changes the default packaged ingress to
   Traefik, whose bundled `rke2-traefik-crd` release would collide with the
   Gateway API CRDs `rke2-inference` installs itself.
 - **Ubuntu 26.04 with the Vera-optimized arm64 64k-page kernel.** The
   `os-ubuntu` mixin is deliberately not used — it pins Ubuntu 24.04, while the
-  VR200 NVL72 reference image ships Ubuntu 26.04 with
+  Vera Rubin NVL72 reference image ships Ubuntu 26.04 with
   `7.0.0-*-nvidia-bos-64k`.
 - **StorageClass.** RKE2 ships no default StorageClass (unlike k3s, which
   bundles `local-path-provisioner`). None of the four recipes needs one:
@@ -105,18 +105,18 @@ the `< 1.36.0` Kubernetes cap and the Gateway API / LoadBalancer prerequisites
 
 ## Rollout Behavior
 
-**All four VR200 coordinates reboot every GPU node they touch.** One
+**All four Vera Rubin NVL72 coordinates reboot every GPU node they touch.** One
 Skyhook CR (`tuning`, from `nodewright-customizations`) ships in each leaf and
 carries two rebooting packages:
 
-- `nvidia-tuned` — writes the native `vr200/rke2` `nvidia-tuned` profile to
+- `nvidia-tuned` — writes the native `vera-rubin-nvl72/rke2` `nvidia-tuned` profile to
   `/etc/default/grub.d`; the specific profile is intent-dependent, so
   `tuned-adm active` reports different profiles on different leaves:
-  - Training (`vr200-rke2-ubuntu-training`) applies `multiNodeTraining`,
+  - Training (`vera-rubin-nvl72-rke2-ubuntu-training`) applies `multiNodeTraining`,
     whose `[bootloader]` stanza adds IOMMU passthrough,
     `init_on_alloc=0`, NUMA balancing off, hugepages, and earlycon.
-  - Inference and inference-dynamo (`vr200-rke2-ubuntu-inference*`) apply
-    VR200's `inference` profile, whose `[bootloader]` stanza differs.
+  - Inference and inference-dynamo (`vera-rubin-nvl72-rke2-ubuntu-inference*`) apply
+    Vera Rubin NVL72's `inference` profile, whose `[bootloader]` stanza differs.
 
   In both cases the kernel cmdline is written at config time and nothing is
   live until the reboot. `post-interrupt-bootloader-check` then asserts
@@ -145,7 +145,7 @@ CRs ([#2572](https://github.com/NVIDIA/aicr/issues/2572)).
 
 **Practical implications:**
 
-- `count: 1` sizing suits the small NVL72 clusters VR200 Preview targets
+- `count: 1` sizing suits the small NVL72 clusters Vera Rubin NVL72 Preview targets
   and gradual rollout onto a cluster already running work; it does not
   scale to hundreds of nodes.
 - The CR is `runtimeRequired`, so each node keeps the runtime-required
@@ -204,7 +204,7 @@ already-tuned nodes, which costs one more reboot per GPU node.
 
 ## Coordinating on a Shared Reference Cluster
 
-Coordination on a shared VR200 reference cluster is a **results-validity**
+Coordination on a shared Vera Rubin NVL72 reference cluster is a **results-validity**
 requirement, not a stability one. `nvidia-tuned` allows multiple Skyhook CRs
 to coexist in `complete` state; adding this recipe's `tuning` CR alongside
 an out-of-band tuning CR means the profile actually in effect is decided by
@@ -217,11 +217,11 @@ evidence.
 This coordinate is Preview, not Supported. Explicit gaps beyond the [Preview
 recipes definition](recipe-development.md#preview-recipes):
 
-- **SKU auto-detection cannot identify `vr200` yet.** The pre-release driver
+- **SKU auto-detection cannot identify `vera-rubin-nvl72` yet.** The pre-release driver
   reports the generic `NVIDIA Graphics Device` placeholder, so
-  snapshot-backed recipe generation on VR200 hardware resolves
+  snapshot-backed recipe generation on Vera Rubin NVL72 hardware resolves
   `accelerator: any`; the coordinate must be selected explicitly with
-  `--accelerator vr200` (or the equivalent query parameter).
+  `--accelerator vera-rubin-nvl72` (or the equivalent query parameter).
 - **`Deployment.gpu-operator.version >= v26.7.0` does not gate
   `nvidia-dra-driver-gpu`'s deployed version.** No per-component deployment
   check exists for the DRA driver. The current registry default is
@@ -231,14 +231,14 @@ recipes definition](recipe-development.md#preview-recipes):
   [#3500](https://github.com/NVIDIA/aicr/issues/3500)), which matches the
   constraint; but an independently upgraded / downgraded /
   older-bundle cluster can pass the `gpu-operator` gate while still running
-  the previous 0.4.1 default, which crash-loops on VR200's NVML arch value.
+  the previous 0.4.1 default, which crash-loops on Vera Rubin NVL72's NVML arch value.
 - **`configure_bootloader.sh` duplicates TuneD's native `$tuned_params`
   hook**, an upstream `nodewright-packages` defect the recipe cannot work
   around. Tracked upstream at NVIDIA/nodewright-packages#136.
 
 ## Related Issues
 
-- [#2326](https://github.com/NVIDIA/aicr/issues/2326) — VR200 Preview epic
+- [#2326](https://github.com/NVIDIA/aicr/issues/2326) — Vera Rubin NVL72 Preview epic
   (v1 milestone, Preview boundary and post-v1 qualification list).
 - [#2564](https://github.com/NVIDIA/aicr/issues/2564) — added the
   `training-kubeflow` leaf for `rke2/vr200` and fixed the underlying

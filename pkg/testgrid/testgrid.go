@@ -141,8 +141,26 @@ func quote(s string) string { return "\"" + s + "\"" }
 
 // Has reports whether the coordinate has a committed dashboard presence.
 func (p *Presence) Has(co recipe.Coordinate) bool {
-	_, ok := p.paths[co.Path()]
+	_, ok := p.Published(co)
 	return ok
+}
+
+// Published returns the coordinate a recipe's runs are served at. Runs
+// recorded before the accelerator rename stay at the route they were
+// published under, so a coordinate absent under its current spelling falls
+// back to the earlier one.
+func (p *Presence) Published(co recipe.Coordinate) (recipe.Coordinate, bool) {
+	if _, ok := p.paths[co.Path()]; ok {
+		return co, true
+	}
+	earlier, renamed := recipe.EarlierRecipeName(co.Dashboard)
+	if !renamed {
+		return co, false
+	}
+	published := co
+	published.Dashboard = earlier
+	_, ok := p.paths[published.Path()]
+	return published, ok
 }
 
 // Paths returns the committed coordinate paths, sorted, for deterministic

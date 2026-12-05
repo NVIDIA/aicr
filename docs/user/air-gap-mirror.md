@@ -269,7 +269,7 @@ GPU driver, GDRCopy (`gdrdrv`), GDS (`nvidia-fs`) and vGPU Manager
 driver. `mirror list` reads the OS from the recipe's `OS.release.ID` and
 `OS.release.VERSION_ID` constraints (`ubuntu` and `rhel` are supported; for
 `rhel` the GPU Operator tags use only the major version, for example
-`580.173.02-rhel9`) and the DOCA architecture from the accelerator (`gb200`, `gb300`, and `vr200` are
+`580.173.02-rhel9`) and the DOCA architecture from the accelerator (`gb200`, `gb300`, and `vera-rubin-nvl72` are
 `arm64`; other accelerators are `amd64`). A driver whose tag cannot be resolved
 for the recipe is not listed. This happens when the recipe does not pin one OS,
 the OS has no known tag pattern, the accelerator is `any` (DOCA driver only),

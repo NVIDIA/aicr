@@ -434,6 +434,7 @@ func validateStaticAuthoringFile(ctx context.Context, path string, data []byte, 
 		add(path, "spec", err)
 		return
 	}
+	normalizeDeprecatedOverlay(&overlay, path)
 	if _, _, err := classifyRecipeMetadataCatalogHeader(&hdr, path); err != nil {
 		add(path, "apiVersion", err)
 	}

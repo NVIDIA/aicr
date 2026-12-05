@@ -50,3 +50,35 @@ acknowledgements:
       Additive `generic` service criteria value (#2566); no existing value
       changed or removed, so only clients strictly validating the response
       enum are affected. Goes away when the baseline next moves.
+  - id: request-parameter-enum-value-removed
+    path: /v1/recipe
+    reason: >-
+      The earlier Vera Rubin accelerator value leaves the documented enum
+      (#4215). Runtime is unchanged: requests are parsed by ParseAccelerator,
+      not validated against this spec, and it still accepts the value through
+      v1 and answers with the `Link: rel="deprecation"` header. Goes away when
+      the baseline next moves.
+  - id: request-property-enum-value-removed
+    path: /v1/recipe
+    reason: >-
+      The earlier Vera Rubin accelerator value leaves the documented enum
+      (#4215). Runtime is unchanged: requests are parsed by ParseAccelerator,
+      not validated against this spec, and it still accepts the value through
+      v1 and answers with the `Link: rel="deprecation"` header. Goes away when
+      the baseline next moves.
+  - id: request-parameter-enum-value-removed
+    path: /v1/query
+    reason: >-
+      The earlier Vera Rubin accelerator value leaves the documented enum
+      (#4215). Runtime is unchanged: requests are parsed by ParseAccelerator,
+      not validated against this spec, and it still accepts the value through
+      v1 and answers with the `Link: rel="deprecation"` header. Goes away when
+      the baseline next moves.
+  - id: request-property-enum-value-removed
+    path: /v1/query
+    reason: >-
+      The earlier Vera Rubin accelerator value leaves the documented enum
+      (#4215). Runtime is unchanged: requests are parsed by ParseAccelerator,
+      not validated against this spec, and it still accepts the value through
+      v1 and answers with the `Link: rel="deprecation"` header. Goes away when
+      the baseline next moves.

@@ -84,8 +84,8 @@ spec:
   # match zero nodes at bringup and only start matching after the GPU driver
   # stack is already up, inverting the tune-then-driver ordering that
   # runtimeRequired and the provisioner's runtime-required pre-taint exist to
-  # enforce. tuning-rke2.yaml is safe because VR200 is a deliberate day-2 flow
-  # on an already-labeled cluster (docs/integrator/rke2-vr200-setup.md).
+  # enforce. tuning-rke2.yaml is safe because Vera Rubin NVL72 is a deliberate day-2 flow
+  # on an already-labeled cluster (docs/integrator/rke2-vera-rubin-nvl72-setup.md).
   {{- if $cust.acceleratedNodeSelector }}
   nodeSelectors:
     matchLabels:
