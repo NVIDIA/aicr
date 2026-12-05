@@ -188,10 +188,10 @@ type AgentConfig struct {
 	Requests corev1.ResourceList
 
 	// Limits overrides the agent container's per-resource limits. When
-	// nil, the privileged/restricted defaults are used. RequireGPU
-	// defaults nvidia.com/gpu=1 only when the caller has not supplied
-	// that key in Limits — e.g. --require-gpu --limits nvidia.com/gpu=4
-	// keeps 4, not 1.
+	// nil, the privileged/restricted defaults are used. In privileged
+	// mode, RequireGPU defaults nvidia.com/gpu=1 only when the caller has
+	// not supplied that key in Limits — e.g. --require-gpu --limits
+	// nvidia.com/gpu=4 keeps 4, not 1.
 	Limits corev1.ResourceList
 
 	// RunID scopes every resource this deployment creates (Job, RBAC, and

@@ -55,6 +55,21 @@ func TestMaybeInjectGPUNodeSelector(t *testing.T) {
 		}
 	})
 
+	t.Run("injects selector in privileged mode without RequireGPU", func(t *testing.T) {
+		clientset := fake.NewClientset(gpuNode())
+		cfg := &AgentConfig{Privileged: true}
+
+		injected := maybeInjectGPUNodeSelector(ctx, clientset, cfg)
+
+		if !injected {
+			t.Error("expected injection in privileged mode without RequireGPU")
+		}
+		if cfg.NodeSelector["nvidia.com/gpu.present"] != "true" {
+			t.Errorf("NodeSelector[nvidia.com/gpu.present] = %q, want %q",
+				cfg.NodeSelector["nvidia.com/gpu.present"], "true")
+		}
+	})
+
 	t.Run("no-op when GPU nodes exist but NodeSelector already set", func(t *testing.T) {
 		clientset := fake.NewClientset(gpuNode())
 		existing := map[string]string{"kubernetes.io/hostname": "my-gpu-node"}

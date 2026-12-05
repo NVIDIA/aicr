@@ -1361,51 +1361,41 @@ func TestDeployAndCollectGeneratesRunIDWithoutMutatingConfig(t *testing.T) {
 }
 
 func TestJobFailureMessage(t *testing.T) {
+	const (
+		autoInjectedRestricted = "job failed (auto-injected node selector nvidia.com/gpu.present=true — " +
+			"verify matching GPU nodes are Ready and schedulable; if tolerations were " +
+			"explicitly cleared or replaced, pass a matching --toleration " +
+			"key=value:effect. To override placement, pass --node-selector " +
+			"kubernetes.io/hostname=<gpu-node>)"
+		autoInjectedPrivileged = "job failed (auto-injected node selector nvidia.com/gpu.present=true — " +
+			"verify matching GPU nodes are Ready and schedulable; if tolerations were " +
+			"explicitly cleared or replaced, pass a matching --toleration " +
+			"key=value:effect. To override placement, pass --node-selector " +
+			"kubernetes.io/hostname=<gpu-node>; --require-gpu selects a node " +
+			"advertising the nvidia.com/gpu resource)"
+		transientNoInjection = "job failed (verify target nodes are Ready and schedulable; if " +
+			"tolerations were explicitly cleared or replaced, pass a matching " +
+			"--toleration key=value:effect)"
+	)
 	tests := []struct {
-		name           string
-		autoInjected   bool
-		privileged     bool
-		transient      bool
-		wantContains   []string
-		wantNotContain []string
+		name         string
+		autoInjected bool
+		privileged   bool
+		transient    bool
+		want         string
 	}{
-		{
-			name:         "auto-injected privileged suggests require-gpu",
-			autoInjected: true,
-			privileged:   true,
-			wantContains: []string{"auto-injected node selector", "--node-selector", "--require-gpu"},
-		},
-		{
-			name:           "auto-injected restricted omits require-gpu",
-			autoInjected:   true,
-			privileged:     false,
-			wantContains:   []string{"auto-injected node selector", "--node-selector"},
-			wantNotContain: []string{"--require-gpu"},
-		},
-		{
-			name:           "transient without injection",
-			transient:      true,
-			wantContains:   []string{"verify target nodes are Ready"},
-			wantNotContain: []string{"auto-injected", "--require-gpu"},
-		},
-		{
-			name:           "deterministic without injection",
-			wantContains:   []string{"job failed"},
-			wantNotContain: []string{"("},
-		},
+		{"auto-injected privileged", true, true, false, autoInjectedPrivileged},
+		{"auto-injected restricted", true, false, false, autoInjectedRestricted},
+		{"auto-injected privileged transient", true, true, true, autoInjectedPrivileged},
+		{"auto-injected restricted transient", true, false, true, autoInjectedRestricted},
+		{"transient without injection", false, true, true, transientNoInjection},
+		{"deterministic without injection", false, true, false, "job failed"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := jobFailureMessage(tt.autoInjected, tt.privileged, tt.transient)
-			for _, s := range tt.wantContains {
-				if !strings.Contains(got, s) {
-					t.Errorf("jobFailureMessage() = %q, want it to contain %q", got, s)
-				}
-			}
-			for _, s := range tt.wantNotContain {
-				if strings.Contains(got, s) {
-					t.Errorf("jobFailureMessage() = %q, want it not to contain %q", got, s)
-				}
+			if got != tt.want {
+				t.Errorf("jobFailureMessage() = %q, want %q", got, tt.want)
 			}
 		})
 	}
