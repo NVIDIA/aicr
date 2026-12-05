@@ -72,22 +72,22 @@ func (c *Client) checkCatalogIdentity(ctx context.Context, rec *recipe.RecipeRes
 		cmp, err := probe.CompareCatalogIdentity(dp)
 		done <- outcome{cmp, err}
 	}()
-	var cmp recipe.CatalogIdentityComparison
+	var result outcome
 	select {
 	case <-ctx.Done():
-	case result := <-done:
-		if result.err != nil {
-			// Through v1.x the comparison refuses nothing, so a catalog
-			// that cannot be identified must not fail a recipe that loads.
-			slog.Warn("could not identify the selected catalog, so the recipe's recorded catalog was not checked",
-				"error", result.err)
-			return false, nil
-		}
-		cmp = result.cmp
+	case result = <-done:
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return false, errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout, "recipe catalog identity check interrupted")
 	}
+	if result.err != nil {
+		// Through v1.x the comparison refuses nothing, so a catalog that
+		// cannot be identified must not fail a recipe that loads.
+		slog.Warn("could not identify the selected catalog, so the recipe's recorded catalog was not checked",
+			"error", result.err)
+		return false, nil
+	}
+	cmp := result.cmp
 	switch cmp.Status {
 	case recipe.CatalogIdentityUnverified, recipe.CatalogIdentityMatched:
 	case recipe.CatalogIdentityUnrecorded:
