@@ -61,7 +61,9 @@ func ComputeRecipeDigestWithProfile(
 		return "", errors.New(errors.ErrCodeInvalidRequest, "recipe path is required")
 	}
 
-	rec, err := recipe.LoadFromFileWithProviderProfile(ctx, path, kubeconfig, version, dp, profile)
+	// As recorded: a recipe written by an earlier release must keep the
+	// digest its evidence was signed over.
+	rec, err := recipe.LoadFromFileAsRecorded(ctx, path, kubeconfig, version, dp, profile)
 	if err != nil {
 		return "", err
 	}

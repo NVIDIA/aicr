@@ -195,6 +195,11 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 	// transactional with respect to catalog-load success.
 	var pendingRegistry []pendingRegistryEntry
 
+	// The file each overlay name was loaded from, and the names that reached
+	// the store through a rewritten metadata.name.
+	overlayPaths := make(map[string]string)
+	rewrittenNames := make(map[string]bool)
+
 	// Load all YAML files from data directory.
 	walkErr := provider.WalkDir(ctx, "", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -321,7 +326,7 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 			return aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf("failed to parse %s", path), parseErr)
 		}
 
-		normalizeDeprecatedOverlay(&metadata, path)
+		nameRewritten := normalizeDeprecatedOverlay(&metadata, path)
 
 		if profileErr := ValidateRecipeMetadataProfile(&metadata); profileErr != nil {
 			return aicrerrors.PropagateOrWrap(profileErr, aicrerrors.ErrCodeInvalidRequest,
@@ -345,6 +350,19 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 		if filename == "base.yaml" && strings.Contains(path, "overlays/") {
 			store.Base = &metadata
 		} else {
+			// Two files that differ only in the spelling of the accelerator
+			// segment now name the same overlay. Loading both would keep
+			// whichever the walk reached last and drop the other unseen.
+			name := metadata.Metadata.Name
+			if prior, loaded := overlayPaths[name]; loaded && (nameRewritten || rewrittenNames[name]) {
+				return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+					fmt.Sprintf("overlays %s and %s both define %q, one under its earlier name; keep one of them",
+						prior, path, name))
+			}
+			overlayPaths[name] = path
+			if nameRewritten {
+				rewrittenNames[name] = true
+			}
 			store.Overlays[metadata.Metadata.Name] = &metadata
 			store.OverlaySources[metadata.Metadata.Name] = provider.Source(path)
 			// Fail closed when an external overlay gates on nodes: nodes no

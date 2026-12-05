@@ -580,6 +580,12 @@ func (p *LayeredDataProvider) WalkDir(ctx context.Context, root string, fn fs.Wa
 			slashRelPath := filepath.ToSlash(relPath)
 
 			visited[slashRelPath] = true
+			// An external overlay file named for the earlier accelerator
+			// value replaced the embedded file of that name. The embedded
+			// file has since been renamed, so shadow its current path too.
+			if current, renamed := currentOverlayPath(slashRelPath); renamed {
+				visited[current] = true
+			}
 			slog.Debug("visiting external file", "path", slashRelPath, "isDir", d.IsDir())
 			return fn(slashRelPath, d, nil)
 		})

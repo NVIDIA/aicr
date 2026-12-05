@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/deprecation"
 	aicrerrors "aicr.run/pkg/errors"
 )
 
@@ -178,6 +179,11 @@ func (b *Builder) BuildFromCriteriaWithEvaluatorAndProfile(
 func (b *Builder) buildWithStore(ctx context.Context, c *Criteria, opts []BuildOption, buildFn func(*MetadataStore, context.Context) (*RecipeResult, error)) (*RecipeResult, error) {
 	if c == nil {
 		return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, "criteria cannot be nil")
+	}
+	// A Go caller can hand over criteria that never went through a Parse
+	// function, so a deprecated value has to be rewritten here to match.
+	if notice, deprecated := c.NormalizeDeprecated(); deprecated {
+		deprecation.Warn(notice)
 	}
 	buildCfg, err := resolveBuildConfig(c, opts...)
 	if err != nil {

@@ -19,6 +19,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"aicr.run/pkg/recipe/providertest"
 )
 
 // earlierAccelerator is the deprecated input spelling under test.
@@ -186,6 +188,27 @@ func TestEarlierAcceleratorResolvesCurrentRecipe(t *testing.T) {
 	}
 }
 
+// A Go caller can build criteria from the deprecated constant and hand them
+// straight to the builder, with no Parse function in between.
+func TestBuilderAcceptsUnparsedEarlierAccelerator(t *testing.T) {
+	criteria := NewCriteria()
+	criteria.Service = CriteriaServiceRKE2
+	criteria.Accelerator = CriteriaAcceleratorVR200
+	criteria.OS = CriteriaOSUbuntu
+	criteria.Intent = CriteriaIntentTraining
+
+	result, err := NewBuilder().BuildFromCriteria(context.Background(), criteria)
+	if err != nil {
+		t.Fatalf("BuildFromCriteria with the deprecated constant: %v", err)
+	}
+	if !slices.Contains(result.Metadata.AppliedOverlays, "vera-rubin-nvl72-rke2-ubuntu-training") {
+		t.Errorf("applied %v, want the Vera Rubin NVL72 training leaf", result.Metadata.AppliedOverlays)
+	}
+	if result.Criteria.Accelerator != CriteriaAcceleratorVeraRubinNVL72 {
+		t.Errorf("result criteria.accelerator = %q, want %q", result.Criteria.Accelerator, CriteriaAcceleratorVeraRubinNVL72)
+	}
+}
+
 func TestCriteriaNormalizeDeprecated(t *testing.T) {
 	var nilCriteria *Criteria
 	if _, deprecated := nilCriteria.NormalizeDeprecated(); deprecated {
@@ -206,5 +229,161 @@ func TestCriteriaNormalizeDeprecated(t *testing.T) {
 		notice.Anchor != legacyAcceleratorAnchor {
 
 		t.Errorf("notice = %+v, want removal in v2.0.0 naming the replacement and the docs entry", notice)
+	}
+}
+
+// A --data directory written against an earlier release replaces an embedded
+// leaf by shipping a file of the same name. The embedded file has since been
+// renamed, so the external one must still win, not load beside it and lose.
+func TestExternalOverlayNamedForEarlierValueReplacesEmbedded(t *testing.T) {
+	ctx := context.Background()
+	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), "")
+	registry, err := embedded.ReadFile(ctx, RegistryFileName)
+	if err != nil {
+		t.Fatalf("read embedded registry: %v", err)
+	}
+	const leaf = "vera-rubin-nvl72-rke2-ubuntu-training"
+	current, err := embedded.ReadFile(ctx, overlaysDir+leaf+".yaml")
+	if err != nil {
+		t.Fatalf("read embedded leaf: %v", err)
+	}
+	// Spell the file the way v1.4 shipped it, and move one constraint so the
+	// external copy is distinguishable from the embedded one.
+	const marker = ">= 9.99.0"
+	earlier := strings.NewReplacer(
+		"name: "+leaf, "name: vr200-rke2-ubuntu-training",
+		"    accelerator: vera-rubin-nvl72\n", "    accelerator: "+earlierAccelerator+"\n",
+	).Replace(string(current))
+	lines := strings.Split(earlier, "\n")
+	marked := false
+	for i, line := range lines {
+		if strings.Contains(line, "name: K8s.server.version") && i+1 < len(lines) {
+			lines[i+1] = strings.Repeat(" ", len(lines[i+1])-len(strings.TrimLeft(lines[i+1], " "))) + `value: "` + marker + `"`
+			marked = true
+			break
+		}
+	}
+	if !marked || !strings.Contains(earlier, "accelerator: "+earlierAccelerator) {
+		t.Fatal("could not build the earlier-release overlay from the embedded leaf")
+	}
+
+	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+		ExternalDir: providertest.WriteDir(t, map[string][]byte{
+			RegistryFileName: registry,
+			overlaysDir + "vr200-rke2-ubuntu-training.yaml": []byte(strings.Join(lines, "\n")),
+		}),
+	})
+	if err != nil {
+		t.Fatalf("NewLayeredDataProvider: %v", err)
+	}
+	store, err := LoadMetadataStoreFor(ctx, provider)
+	if err != nil {
+		t.Fatalf("LoadMetadataStoreFor: %v", err)
+	}
+
+	if _, exists := store.Overlays["vr200-rke2-ubuntu-training"]; exists {
+		t.Error("the overlay joined the store under its earlier name")
+	}
+	overlay, exists := store.GetRecipeByName(leaf)
+	if !exists {
+		t.Fatalf("overlay %q is missing from the store", leaf)
+	}
+	if got := store.OverlaySources[leaf]; got != CatalogSourceExternal {
+		t.Errorf("overlay %q source = %q, want %q: the embedded file replaced the external one", leaf, got, CatalogSourceExternal)
+	}
+	found := false
+	for _, constraint := range overlay.Spec.Constraints {
+		if constraint.Name == "K8s.server.version" {
+			found = true
+			if constraint.Value != marker {
+				t.Errorf("K8s.server.version = %q, want the external overlay's %q", constraint.Value, marker)
+			}
+		}
+	}
+	if !found {
+		t.Error("the loaded overlay has no K8s.server.version constraint")
+	}
+}
+
+func TestCurrentOverlayPath(t *testing.T) {
+	tests := []struct {
+		name        string
+		path        string
+		want        string
+		wantRenamed bool
+	}{
+		{"earlier overlay file", "overlays/vr200-rke2-ubuntu-training.yaml", "overlays/vera-rubin-nvl72-rke2-ubuntu-training.yaml", true},
+		{"current overlay file", "overlays/vera-rubin-nvl72-rke2-ubuntu-training.yaml", "overlays/vera-rubin-nvl72-rke2-ubuntu-training.yaml", false},
+		{"another overlay", "overlays/gb200-eks-ubuntu-training.yaml", "overlays/gb200-eks-ubuntu-training.yaml", false},
+		{"outside overlays", "components/x/vr200-values.yaml", "components/x/vr200-values.yaml", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, renamed := currentOverlayPath(tt.path)
+			if got != tt.want || renamed != tt.wantRenamed {
+				t.Errorf("currentOverlayPath(%q) = %q, %v; want %q, %v", tt.path, got, renamed, tt.want, tt.wantRenamed)
+			}
+		})
+	}
+}
+
+// A hydrated recipe written by an earlier release names the accelerator and
+// its overlays by the earlier spellings.
+func TestRecipeResultNormalizeDeprecated(t *testing.T) {
+	var nilResult *RecipeResult
+	if _, deprecated := nilResult.NormalizeDeprecated(); deprecated {
+		t.Error("nil recipe reported a deprecated value")
+	}
+
+	result := &RecipeResult{Criteria: &Criteria{Accelerator: earlierAccelerator}}
+	result.Metadata.AppliedOverlays = []string{"base", "rke2", "vr200-rke2-ubuntu-training"}
+	result.Metadata.ExcludedOverlays = []ExcludedOverlay{{Name: "vr200-rke2-ubuntu-training-kubeflow"}}
+
+	if _, deprecated := result.NormalizeDeprecated(); !deprecated {
+		t.Error("the earlier accelerator was not reported")
+	}
+	if result.Criteria.Accelerator != CriteriaAcceleratorVeraRubinNVL72 {
+		t.Errorf("criteria.accelerator = %q, want %q", result.Criteria.Accelerator, CriteriaAcceleratorVeraRubinNVL72)
+	}
+	wantApplied := []string{"base", "rke2", "vera-rubin-nvl72-rke2-ubuntu-training"}
+	if !slices.Equal(result.Metadata.AppliedOverlays, wantApplied) {
+		t.Errorf("appliedOverlays = %v, want %v", result.Metadata.AppliedOverlays, wantApplied)
+	}
+	if got, want := result.Metadata.ExcludedOverlays[0].Name, "vera-rubin-nvl72-rke2-ubuntu-training-kubeflow"; got != want {
+		t.Errorf("excludedOverlays[0].name = %q, want %q", got, want)
+	}
+}
+
+// An external catalog that carries one overlay under both spellings would
+// otherwise keep whichever file the walk reached last.
+func TestOverlayDefinedUnderBothSpellingsIsRejected(t *testing.T) {
+	ctx := context.Background()
+	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), "")
+	registry, err := embedded.ReadFile(ctx, RegistryFileName)
+	if err != nil {
+		t.Fatalf("read embedded registry: %v", err)
+	}
+	overlay := func(name string) []byte {
+		return []byte("kind: RecipeMetadata\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: " + name +
+			"\nspec:\n  base: rke2\n  criteria:\n    service: rke2\n    accelerator: vera-rubin-nvl72\n    os: ubuntu\n    intent: training\n    platform: slurm\n")
+	}
+	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+		ExternalDir: providertest.WriteDir(t, map[string][]byte{
+			RegistryFileName:                           registry,
+			overlaysDir + "vr200-site.yaml":            overlay("vr200-site"),
+			overlaysDir + "vera-rubin-nvl72-site.yaml": overlay("vera-rubin-nvl72-site"),
+		}),
+	})
+	if err != nil {
+		t.Fatalf("NewLayeredDataProvider: %v", err)
+	}
+	_, err = LoadMetadataStoreFor(ctx, provider)
+	if err == nil {
+		t.Fatal("a catalog defining one overlay under both spellings loaded without error")
+	}
+	for _, want := range []string{"vr200-site.yaml", "vera-rubin-nvl72-site.yaml", `"vera-rubin-nvl72-site"`} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not name %s", err, want)
+		}
 	}
 }

@@ -416,3 +416,47 @@ const indexHeader = `# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All
 # Generated from recipes/evidence. Do not edit. Regenerate with
 # AICR_UPDATE_EVIDENCE_INDEX=1 go test ./pkg/evidence/index/ -run TestPointersYAMLMatchesTree -count=1
 `
+
+// Evidence published before the accelerator rename keeps its committed id,
+// and evidence published after it lands under the current id. The two entries
+// describe one recipe: a lookup must see both sources, and the second entry
+// must not make the whole index unreadable.
+func TestDecodePointersMergesEarlierAndCurrentIDs(t *testing.T) {
+	const doc = `schemaVersion: 1
+recipes:
+  - id: vr200-rke2-ubuntu-training
+    sources:
+      - slug: aaaa
+        class: community
+  - id: vera-rubin-nvl72-rke2-ubuntu-training
+    sources:
+      - slug: bbbb
+        class: partner
+`
+	got, err := decodePointers([]byte(doc))
+	if err != nil {
+		t.Fatalf("decodePointers: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("decoded %d recipes, want 1: %v", len(got), got)
+	}
+	sources := got["vera-rubin-nvl72-rke2-ubuntu-training"]
+	if len(sources) != 2 || sources[0].Slug != "aaaa" || sources[1].Slug != "bbbb" {
+		t.Errorf("sources = %+v, want both entries in order", sources)
+	}
+
+	const repeated = `schemaVersion: 1
+recipes:
+  - id: vr200-rke2-ubuntu-training
+    sources:
+      - slug: aaaa
+        class: community
+  - id: vr200-rke2-ubuntu-training
+    sources:
+      - slug: bbbb
+        class: community
+`
+	if _, err := decodePointers([]byte(repeated)); err == nil {
+		t.Error("an id listed twice was accepted")
+	}
+}

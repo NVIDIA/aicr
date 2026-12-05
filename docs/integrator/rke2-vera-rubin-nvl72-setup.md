@@ -11,12 +11,11 @@ Bare-metal setup guide for the four Preview coordinates AICR publishes on Vera R
 
 > **`service=rke2` and `accelerator=vera-rubin-nvl72` are Preview.** They publish an early-adopter recipe path without the full production support and lifecycle qualification required for Supported status. Published validation evidence exists for all four coordinates at [validation.aicr.run](https://validation.aicr.run/); freshness against the current recipe is captured in the **Evidence status** note below.
 
-**Evidence status.** The recipes for the three original coordinates have
-changed since evidence publication (`aicr evidence digest` reports a mismatch
-against each pointer's `predicate.recipe.digest`); treat that linked evidence
-as historical precedent for the recipe content at publication time, not as
-validating the current recipe. The `training-kubeflow` evidence is current — it
-was published from a three-phase run against the recipe as it ships today.
+**Evidence status.** The recipes for all four coordinates have changed since
+evidence publication (`aicr evidence digest` reports a mismatch against each
+pointer's `predicate.recipe.digest`); treat the linked evidence as historical
+precedent for the recipe content at publication time, not as validating the
+current recipe.
 
 **Which prerequisites apply where.** The node-level requirements — Ubuntu 26.04
 with the 64k-page kernel, the Skyhook-driven kernel-cmdline reboots, and the
@@ -109,8 +108,10 @@ the `< 1.36.0` Kubernetes cap and the Gateway API / LoadBalancer prerequisites
 Skyhook CR (`tuning`, from `nodewright-customizations`) ships in each leaf and
 carries two rebooting packages:
 
-- `nvidia-tuned` — writes the native `vera-rubin-nvl72/rke2` `nvidia-tuned` profile to
-  `/etc/default/grub.d`; the specific profile is intent-dependent, so
+- `nvidia-tuned` — writes its native profile for this accelerator on rke2 to
+  `/etc/default/grub.d`. nodewright-packages publishes that profile as
+  `vr200/rke2`, so that is the name `tuned-adm` and the recipe's
+  `nodewright-customizations` override show; the specific profile is intent-dependent, so
   `tuned-adm active` reports different profiles on different leaves:
   - Training (`vera-rubin-nvl72-rke2-ubuntu-training`) applies `multiNodeTraining`,
     whose `[bootloader]` stanza adds IOMMU passthrough,
@@ -241,7 +242,7 @@ recipes definition](recipe-development.md#preview-recipes):
 - [#2326](https://github.com/NVIDIA/aicr/issues/2326) — Vera Rubin NVL72 Preview epic
   (v1 milestone, Preview boundary and post-v1 qualification list).
 - [#2564](https://github.com/NVIDIA/aicr/issues/2564) — added the
-  `training-kubeflow` leaf for `rke2/vr200` and fixed the underlying
+  `training-kubeflow` leaf for `rke2/vera-rubin-nvl72` and fixed the underlying
   `pkg/health` leaf-scoring gap that had deferred it.
 - [#2569](https://github.com/NVIDIA/aicr/issues/2569) —
   `nccl-benchmark-runtime-ref` cannot satisfy namespaced DRA dependencies
