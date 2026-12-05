@@ -1,22 +1,22 @@
 {
-  "generatedAt": "2026-12-03T08:12:34Z",
+  "generatedAt": "2026-12-05T08:06:10Z",
   "repo": "NVIDIA/aicr",
   "windowDays": 3,
-  "commit": "934e9718d6561333c7e2659cc135aadb46965048",
-  "runUrl": "https://github.com/NVIDIA/aicr/actions/runs/47064355296",
+  "commit": "b44986a57a1d7618babc89057ef7c7b5d26a1e71",
+  "runUrl": "https://github.com/NVIDIA/aicr/actions/runs/47497314704",
   "summary": {
     "total": 12,
-    "pass": 5,
-    "fail": 3,
+    "pass": 6,
+    "fail": 2,
     "noRun": 0,
     "inProgress": 0,
     "optedOut": 4
   },
   "excluded": {
-    "offBranch": 3,
+    "offBranch": 0,
     "offEvent": 0,
     "stale": 0,
-    "nonNightly": 34
+    "nonNightly": 25
   },
   "lanes": [
     {
@@ -28,12 +28,12 @@
       "intent": "inference",
       "status": "pass",
       "lastRun": {
-        "id": "47043445671",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/47043445671",
-        "createdAt": "2026-12-03T05:33:27Z",
+        "id": "47484735576",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/47484735576",
+        "createdAt": "2026-12-05T05:36:58Z",
         "conclusion": "success"
       },
-      "passed": 1,
+      "passed": 3,
       "completed": 3
     },
     {
@@ -45,9 +45,26 @@
       "intent": "training",
       "status": "pass",
       "lastRun": {
-        "id": "47032361341",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/47032361341",
-        "createdAt": "2026-12-03T04:03:33Z",
+        "id": "47476548369",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/47476548369",
+        "createdAt": "2026-12-05T04:03:13Z",
+        "conclusion": "success"
+      },
+      "passed": 3,
+      "completed": 3
+    },
+    {
+      "id": "gcp-h100/inference",
+      "reservation": "gcp-h100",
+      "cloud": "gcp",
+      "service": "GKE",
+      "accelerator": "h100",
+      "intent": "inference",
+      "status": "pass",
+      "lastRun": {
+        "id": "47482630662",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/47482630662",
+        "createdAt": "2026-12-05T05:12:32Z",
         "conclusion": "success"
       },
       "passed": 1,
@@ -62,9 +79,9 @@
       "intent": "training",
       "status": "pass",
       "lastRun": {
-        "id": "47032356262",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/47032356262",
-        "createdAt": "2026-12-03T04:03:31Z",
+        "id": "47476539238",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/47476539238",
+        "createdAt": "2026-12-05T04:03:08Z",
         "conclusion": "success"
       },
       "passed": 3,
@@ -79,9 +96,9 @@
       "intent": "inference",
       "status": "pass",
       "lastRun": {
-        "id": "47036731781",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/47036731781",
-        "createdAt": "2026-12-03T04:38:23Z",
+        "id": "47478938964",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/47478938964",
+        "createdAt": "2026-12-05T04:29:44Z",
         "conclusion": "success"
       },
       "passed": 3,
@@ -96,9 +113,9 @@
       "intent": "training",
       "status": "pass",
       "lastRun": {
-        "id": "47032380538",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/47032380538",
-        "createdAt": "2026-12-03T04:03:42Z",
+        "id": "47476547600",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/47476547600",
+        "createdAt": "2026-12-05T04:03:12Z",
         "conclusion": "success"
       },
       "passed": 3,
@@ -115,9 +132,9 @@
       "detail": "bringup infra failed",
       "signal": "infra",
       "lastRun": {
-        "id": "47042337079",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/47042337079",
-        "createdAt": "2026-12-03T05:24:21Z",
+        "id": "47484112731",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/47484112731",
+        "createdAt": "2026-12-05T05:29:53Z",
         "conclusion": "failure"
       },
       "passed": 0,
@@ -134,31 +151,12 @@
       "detail": "bringup infra failed",
       "signal": "infra",
       "lastRun": {
-        "id": "47032366506",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/47032366506",
-        "createdAt": "2026-12-03T04:03:36Z",
+        "id": "47476559636",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/47476559636",
+        "createdAt": "2026-12-05T04:03:20Z",
         "conclusion": "failure"
       },
       "passed": 0,
-      "completed": 3
-    },
-    {
-      "id": "gcp-h100/inference",
-      "reservation": "gcp-h100",
-      "cloud": "gcp",
-      "service": "GKE",
-      "accelerator": "h100",
-      "intent": "inference",
-      "status": "fail",
-      "detail": "validate (all phases) + emit signed evidence failed",
-      "signal": "product",
-      "lastRun": {
-        "id": "47041206904",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/47041206904",
-        "createdAt": "2026-12-03T05:15:10Z",
-        "conclusion": "failure"
-      },
-      "passed": 2,
       "completed": 3
     },
     {
@@ -169,6 +167,7 @@
       "accelerator": "gb300",
       "status": "opted-out",
       "detail": "not in the nightly batch (nightly-intents: [])",
+      "note": "GB300 bring-up; future daytime slot",
       "passed": 0,
       "completed": 0
     },
@@ -180,6 +179,7 @@
       "accelerator": "gb300",
       "status": "opted-out",
       "detail": "not in the nightly batch (nightly-intents: [])",
+      "note": "GB300 bring-up; future nightly slot, enrolled once the lane is proven",
       "passed": 0,
       "completed": 0
     },
@@ -191,6 +191,7 @@
       "accelerator": "h100",
       "status": "opted-out",
       "detail": "not in the nightly batch (nightly-intents: [])",
+      "note": "shared reservation with no free capacity; AWS H100 nightly runs on aws-h100-ct-2",
       "passed": 0,
       "completed": 0
     },
@@ -202,6 +203,7 @@
       "accelerator": "h100",
       "status": "opted-out",
       "detail": "not in the nightly batch (nightly-intents: [])",
+      "note": "daytime slot: hosts the held human-access cluster",
       "passed": 0,
       "completed": 0
     }
