@@ -637,8 +637,8 @@ resolved from it is unaffected.
 **The recipe's recorded catalog is compared with the server's.** A recipe
 records the catalog it was resolved from in `metadata.catalog`, and the server
 reads values files and manifests from its own catalog. A recipe resolved from
-the embedded catalog of another `aicr` release is accepted. A recipe that
-records any other catalog, such as one resolved by the CLI with `--data`, is
+the embedded catalog of another `aicr` release is accepted when the server
+also uses the embedded catalog. A recipe that records any other catalog, such as one resolved by the CLI with `--data`, is
 **deprecated**: through v1.x it still gets its bundle, with a
 `Link: <…/deprecations.md#recipes-loaded-against-a-different-catalog>; rel="deprecation"`
 response header, and from v2.0.0 it is rejected with HTTP 400
