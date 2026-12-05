@@ -405,6 +405,27 @@ Two cases are not reported through v1.x:
 staged `bundle` directory, so also run the command from a working directory
 outside the `--data` directory.
 
+### `--require-gpu` skipping GPU node auto-targeting in restricted snapshot mode
+
+**Surface:** CLI, config file, Go SDK ·
+**Deprecated in:** v1.5 · **Removed in:** v1.5 (entry moves to Removed when its tag lands)
+
+`aicr snapshot --privileged=false --require-gpu`, with no `--node-selector` or
+`--runtime-class`, now targets nodes labeled `nvidia.com/gpu.present=true`, as
+every other restricted run does. It used to skip
+[GPU node auto-targeting](agent-deployment.md#gpu-node-auto-targeting). Restricted
+mode adds no `nvidia.com/gpu` request, so the agent could land on a CPU node. The
+same applies to `spec.snapshot.agent.requireGpu` with
+`spec.snapshot.execution.privileged: false`, and to a Go SDK `AgentConfig` with
+`RequireGPU` set and `Privileged` false. Each run placed this way logs a warning.
+
+If the labeled GPU nodes cannot run the agent, the run now times out instead of
+finishing on a CPU node.
+
+**What to do.** Nothing, if the agent should run on a GPU node. To choose its node,
+set `--node-selector`, `spec.snapshot.agent.nodeSelector`, or
+`AgentConfig.NodeSelector`.
+
 ## Removed
 
 ### Alpha artifact `apiVersion` values

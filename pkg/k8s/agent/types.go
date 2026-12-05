@@ -127,7 +127,7 @@ type Config struct {
 	Output           string
 	Debug            bool
 	Privileged       bool   // If true, run with privileged security context (required for GPU/SystemD collectors)
-	RequireGPU       bool   // If true, request nvidia.com/gpu resource (required for CDI environments)
+	RequireGPU       bool   // If true and Privileged, request nvidia.com/gpu resource (required for CDI environments)
 	RuntimeClassName string // If set, use this runtimeClassName on the pod and inject NVIDIA_VISIBLE_DEVICES=all (alternative to RequireGPU)
 	MaxNodesPerEntry int    // Max node names per topology entry (0 = unlimited)
 	OS               string // Recipe OS criteria value. When set to oskind.Talos, systemd hostPath mounts are skipped and the in-pod agent uses the Talos service backend.
@@ -159,9 +159,8 @@ type Config struct {
 
 	// Limits overrides the per-resource container limits on the agent pod.
 	// When nil, the privileged/restricted defaults in job.go are used.
-	// RequireGPU adds nvidia.com/gpu=1 to the merged limits ONLY when the
-	// caller did not already supply that key — so a caller can request
-	// e.g. nvidia.com/gpu=4 alongside RequireGPU and keep their value.
+	// In privileged mode, RequireGPU adds nvidia.com/gpu=1 only when Limits
+	// does not set that key, so nvidia.com/gpu=4 with RequireGPU keeps 4.
 	Limits corev1.ResourceList
 
 	// OwnsOutputConfigMap is true when Output names the staging ConfigMap
