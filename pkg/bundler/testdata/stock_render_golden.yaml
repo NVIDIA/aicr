@@ -4278,7 +4278,7 @@ h100-eks-ubuntu-training-kueue:
   015-prometheus-adapter/values.yaml: 0bd5bfcf4947a30ea12ccfcee961eae880524a1fcc02778ca04861b021408a02
   016-topograph/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-topograph/install.sh: 68abcc0a6bbf2c3f5ac40318afcb512847cbcbcacf4f33631068bd22bdb89598
-  016-topograph/upstream.env: dda993ee795d95551c98e5e1f97587c6cf1e2c5a722f61fb90726a097788cfba
+  016-topograph/upstream.env: d32cbe72cd04b530223757972705433808bbdb9e7f7c32c4c0df401a173e513e
   016-topograph/values.yaml: 7cf4177fe92eec9bcf9dc28f3631e1fb14975308a90fe50a054594421f1a40d4
   017-kueue/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   017-kueue/install.sh: c64a05fc853ece9bb0089ff34e4f81e3e05e75501abded03f6176cd6e9afa2ca
@@ -4292,12 +4292,12 @@ h100-eks-ubuntu-training-kueue:
   018-kueue-post/templates/tas-flavor.yaml: 96016a5899b403b6fc980013e7deee18f51c4ae820be6c840ba18cd17d7ce3ed
   018-kueue-post/templates/topology-tiers-3.yaml: b5bb53f7c4dcbedb14332f5309913fe5252db2756081ddbea64d2148be4331d7
   018-kueue-post/values.yaml: 9ae0af1abd28154ef1efc514bd20ee1daf35cfccbfaa0c6d97e08092b211d6fc
-  README.md: 721cd708da23a16681589617def7bd8c8e588f8b6dd6f791b13e192468824292
+  README.md: 393b074078af70852a7c02b2c497d04af80d3b7680587d6a7845b689854374b1
   UPGRADING.md: 0915e5cda5909118e3bc3fb174568b5110ed5412bfe5f4f0cd305d550fb453f8
-  bundle-info.yaml: 9b352b5bf1ed31a3b4c2732a1923c41c4c910545df95fa8c67f6b7df3a339887
-  checksums.txt: 6fec3596b4767d41875049466291cccec00524de4e5a9d50be4ca1488adfab45
+  bundle-info.yaml: bee8b08792f1fe7072de3df6d3114b4b4c807c52ce19d7890f35c5ae1832f6e8
+  checksums.txt: c77d6d8a28dad8a06ae73b5977f9b4a02f3010a1356b2e5f5e65b0c49c972d9f
   deploy.sh: e9df16c4b37f4c6e5202f795b3988ba540715d8204c274eaf9312994051f9cd5
-  recipe.yaml: 90b207b435c0d01d4c0d4295121ca2a209fc6043a89c5377dfecd130aa32f171
+  recipe.yaml: 16dcc1b59300431f1bac130def0354f55d622e0553c0af33f14f4d75c034aa39
 h100-eks-ubuntu-training-runai:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
@@ -5150,7 +5150,7 @@ h100-gke-cos-training-kueue:
   016-prometheus-adapter/values.yaml: 0bd5bfcf4947a30ea12ccfcee961eae880524a1fcc02778ca04861b021408a02
   017-topograph/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   017-topograph/install.sh: 68abcc0a6bbf2c3f5ac40318afcb512847cbcbcacf4f33631068bd22bdb89598
-  017-topograph/upstream.env: dda993ee795d95551c98e5e1f97587c6cf1e2c5a722f61fb90726a097788cfba
+  017-topograph/upstream.env: d32cbe72cd04b530223757972705433808bbdb9e7f7c32c4c0df401a173e513e
   017-topograph/values.yaml: 4ae7173f67ffcc6b760e12ecac3e6487d055c935863415ae6bfd9aab7e265c49
   018-kueue/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   018-kueue/install.sh: c64a05fc853ece9bb0089ff34e4f81e3e05e75501abded03f6176cd6e9afa2ca
@@ -5164,12 +5164,12 @@ h100-gke-cos-training-kueue:
   019-kueue-post/templates/tas-flavor.yaml: 96016a5899b403b6fc980013e7deee18f51c4ae820be6c840ba18cd17d7ce3ed
   019-kueue-post/templates/topology-tiers-3.yaml: b5bb53f7c4dcbedb14332f5309913fe5252db2756081ddbea64d2148be4331d7
   019-kueue-post/values.yaml: 9ae0af1abd28154ef1efc514bd20ee1daf35cfccbfaa0c6d97e08092b211d6fc
-  README.md: e9d203c2effd7fc4ebc3e94e7ce60ed0e062a88363e03e82ce3ebcb6c8db50d4
+  README.md: 385a92ec6a86ed133e289e2b1f67902499211a0e5e24172a611360bed4ef2150
   UPGRADING.md: 1292e52e8d86383c5005f0aea180f452b176f4a661ec471a02b21b18bbf186d7
-  bundle-info.yaml: d0bee85c79a95771c59d0a7d76bd511796fd4b4636b9bf7473c2fcd7f9af79bc
-  checksums.txt: 7d01de58e1477c15570b2cf254c8d2ed50b6e970820e12314be2c654c44758aa
+  bundle-info.yaml: 46b7041a7b1ba0594a45333f0f6bcabaaab86e8fca85d77b028bac1bcea61730
+  checksums.txt: c99bdea39e252d58dcd4b07f630dfe503b1cd7989f671fcc8a1dc9230c35abde
   deploy.sh: cfcc5fa1fa64bfd3ca8f45c8c1a3a5627f270eedc9bf7f7b35c2677e1f09fe57
-  recipe.yaml: 813cd39287b4bba7b9f0d9618580ee7222a19afa82d40c3a840cd0a2634f6cee
+  recipe.yaml: 4639d3c3176c7319bb276b99c1fce48b89ef42e06b6d1f1da8c4dfbc406cccc5
 h100-gke-cos-training-runai:
   001-gcp-driver-installer/Chart.yaml: b0476226ebbc9a7738c4e5c2828ce5a73dbd371f3fa7cf1139c5fe9b2e825c02
   001-gcp-driver-installer/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -5353,14 +5353,14 @@ h100-gke-cos-training-slurm:
   020-slinky-slurm/values.yaml: b273c36baa0dae120350cb527e8aafb531d0ab5416d95d5dcaee1ac8216c32f7
   021-slinky-topograph/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   021-slinky-topograph/install.sh: a9032e234a557bd3b089d34005689e9e385682c085676ff137c8b532b3423dc6
-  021-slinky-topograph/upstream.env: dda993ee795d95551c98e5e1f97587c6cf1e2c5a722f61fb90726a097788cfba
+  021-slinky-topograph/upstream.env: d32cbe72cd04b530223757972705433808bbdb9e7f7c32c4c0df401a173e513e
   021-slinky-topograph/values.yaml: f11e2c423e180afd7141528eabed1ea9f0c1a81839f9b8218e194b7a61726bdb
-  README.md: af878a36f5d3c924f62e01ffe837c39bb62e4bc5cecfb99747644a4a505bc262
+  README.md: 022c2f84175771e494ba12b870d013aee49c1564604a267e74fa95d15619969c
   UPGRADING.md: 781903f18ba429083534019f03bbd1e8b64400f639f04d3dbc2bb77c0fdfe447
-  bundle-info.yaml: aa216663672144f9b53e435e9c1ee8df35321024dbb9d8b100e423d1cebc2c95
-  checksums.txt: 10be0d7460c557452893e30cde04eb6c8ef40e056cdd37521c8d13b7d246753c
+  bundle-info.yaml: a58286af8d6cf601e4b324935814ef5c72fdc62474fc07f01aeec0de83d9aa5f
+  checksums.txt: 7b4503357e2b4f89a8f5290a2551efedd4a2250ac88cf1659663a48800a4ec2b
   deploy.sh: 85b4a4005787e90b0b641665314da8aeadef25c14fdbef8ec958b1396a0ba1b0
-  recipe.yaml: ab1d8e6c03f6e77d7eb137b3b2d22a367bfd632174170f20d369498211919bb2
+  recipe.yaml: 58d87657d5d5637931ef1dfb9c6c380fd63c9a38a37dec36f475b73684bea35d
 h100-kind-inference-dynamo:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
@@ -5576,7 +5576,7 @@ h100-kind-training-kueue:
   013-prometheus-adapter/values.yaml: 0bd5bfcf4947a30ea12ccfcee961eae880524a1fcc02778ca04861b021408a02
   014-topograph/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   014-topograph/install.sh: 68abcc0a6bbf2c3f5ac40318afcb512847cbcbcacf4f33631068bd22bdb89598
-  014-topograph/upstream.env: dda993ee795d95551c98e5e1f97587c6cf1e2c5a722f61fb90726a097788cfba
+  014-topograph/upstream.env: d32cbe72cd04b530223757972705433808bbdb9e7f7c32c4c0df401a173e513e
   014-topograph/values.yaml: 5e203737fb65ae9f990eac5d02402f685d4093f08bb58e9feb3d18b68561d525
   015-kueue/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   015-kueue/install.sh: c64a05fc853ece9bb0089ff34e4f81e3e05e75501abded03f6176cd6e9afa2ca
@@ -5590,12 +5590,12 @@ h100-kind-training-kueue:
   016-kueue-post/templates/tas-flavor.yaml: 96016a5899b403b6fc980013e7deee18f51c4ae820be6c840ba18cd17d7ce3ed
   016-kueue-post/templates/topology-accelerator.yaml: 1ca4ffa711704422d5ec1796cac645bfc0e10d0b1538e2d48c22013300609ea9
   016-kueue-post/values.yaml: 9ae0af1abd28154ef1efc514bd20ee1daf35cfccbfaa0c6d97e08092b211d6fc
-  README.md: 2d6b9681a32eef93db60eb001c97e5b7edb3ae75df81a6a4a0638ac82f0613a9
+  README.md: 4db098e15dbd29c3b54e1d7bd75ee256b48ed94bf0c462be2a1309b62dd05ade
   UPGRADING.md: 016e7e0ff9dfddea77c335a1d76809b445775fe434330a7d39397dd7101a5d05
-  bundle-info.yaml: badf94ee0859492a800c79a2f8c08eecdef6c61d340bb0c7b869e6130b8146ef
-  checksums.txt: 57daf9764ecb20d2a3294f235122de6396fb7bdf0a794b80fbfca3255ec35ced
+  bundle-info.yaml: 2afe304638bf2a737de0ef84d10a9302f4c47cb357e2d2158f3aefaf463c6c68
+  checksums.txt: bd0ea78a769575834847d10e46f5e42f5c4f4d1828c95096a19e8118205fd42d
   deploy.sh: fd0def74bf39cc7d68982a6ed92c506f0c042dde5e19fc57f66a21e9bd4fab2b
-  recipe.yaml: a44d4560499a6c1b959230b951ca6bc952924686e12baf099e4764d3949f5ab2
+  recipe.yaml: 3645ac06931944bdfcf94e0b2adedc2d377fe4307acbf1a6942117d4995e2a36
 h100-kind-training-slurm:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
@@ -5670,14 +5670,14 @@ h100-kind-training-slurm:
   017-slinky-slurm/values.yaml: 94842abdc07807198d923ad297e064c8eb036b81afcf80a02e954e8a8550f8ec
   018-slinky-topograph/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   018-slinky-topograph/install.sh: a9032e234a557bd3b089d34005689e9e385682c085676ff137c8b532b3423dc6
-  018-slinky-topograph/upstream.env: dda993ee795d95551c98e5e1f97587c6cf1e2c5a722f61fb90726a097788cfba
+  018-slinky-topograph/upstream.env: d32cbe72cd04b530223757972705433808bbdb9e7f7c32c4c0df401a173e513e
   018-slinky-topograph/values.yaml: c9015074818102d8727cfd38e96941c5c285175852fa71f81182c4323f751e05
-  README.md: 1e2e122540fcc9fde43a41678d8252f041c56e090701d148f93d21afbbbc4e9f
+  README.md: 6110d1d560c4802feec77d9b9be0f49b82e054849669596084478747f97cb5a6
   UPGRADING.md: c88e0b84705b19467354b47d08797ce568d6fbbda3c9488b92c7c8e25681fe68
-  bundle-info.yaml: d2a9d86cc41dbecbdbe20c9e329d0c88c5a5663160f5ee6b0984580a3b00ef89
-  checksums.txt: 0740971a350eea7c28c687c4271f7d06c5e5920c46b618e74ad8bbca63ca6977
+  bundle-info.yaml: 4d5a686deb4051580054e4313fbe18d393ef1b92e9d4fec6f4a75ae94903a75e
+  checksums.txt: 647deb5d3612daca57d1ad64aa119e2a60559aee6ea2432a01813c8c2c2dfdc5
   deploy.sh: 189d0cfd11ca7309b6da113ddaf36bf314036352e35037c91f3335b2e937e2e5
-  recipe.yaml: e7d0c8a61b60bcd14e6dcde4f6c99668f5a05ceadd73f542ce89f235cbc9647e
+  recipe.yaml: a4caaabb82c529e78161cade039614916a685f1bc1bf6511588528710a5e4848
 h200-any:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
