@@ -634,6 +634,19 @@ recipe with `aicr bundle`, which builds on the machine that runs it. No
 component in the embedded catalog is a Kustomize component, so a recipe
 resolved from it is unaffected.
 
+**The recipe's recorded catalog is compared with the server's.** A recipe
+records the catalog it was resolved from in `metadata.catalog`, and the server
+reads values files and manifests from its own catalog. A recipe resolved from
+the embedded catalog of another `aicr` release is accepted when the server
+also uses the embedded catalog. A recipe that records any other catalog, such as one resolved by the CLI with `--data`, is
+**deprecated**: through v1.x it still gets its bundle, with a
+`Link: <…/deprecations.md#recipes-loaded-against-a-different-catalog>; rel="deprecation"`
+response header, and from v2.0.0 it is rejected with HTTP 400
+(`INVALID_REQUEST`). A recipe without `metadata.catalog` is accepted. A
+recipe resolved with an artifact inventory is still rejected first when its
+recorded inputs differ from the server's. See
+[Recipes loaded against a different catalog](deprecations.md#recipes-loaded-against-a-different-catalog).
+
 #### Components
 
 These are the recipe **components** in [`recipes/registry.yaml`](https://github.com/NVIDIA/aicr/blob/main/recipes/registry.yaml) — the names the `bundlers` query parameter accepts (a request may only name components the recipe declares). The registry is the authoritative source — see the [component catalog](component-catalog.md) for detailed descriptions, pinned versions, and per-component caveats.

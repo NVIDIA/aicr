@@ -254,6 +254,8 @@ func (h *bundleHandler) handleBundles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	markCatalogMismatch(w, adopted)
+
 	// Create the output directory only after the raw artifact gate succeeds.
 	tempDir, err := os.MkdirTemp("", "aicr-bundle-*")
 	if err != nil {
@@ -351,6 +353,16 @@ func (h *bundleHandler) handleBundles(w http.ResponseWriter, r *http.Request) {
 // the client should learn of the replacement either way.
 func markLegacyDeployerOverrides(w http.ResponseWriter, cfg *bundlercfg.Config) {
 	if notice, ok := cfg.LegacyDeployerNotice(); ok {
+		deprecation.SetHTTPHeaders(w.Header(), notice)
+	}
+}
+
+// markCatalogMismatch attaches the deprecation response headers when the
+// posted recipe records a catalog other than the server's. Such a recipe is
+// accepted through v1.x, so the headers tell the client what the server only
+// logs.
+func markCatalogMismatch(w http.ResponseWriter, adopted *aicr.RecipeResult) {
+	if notice, ok := adopted.CatalogNotice(); ok {
 		deprecation.SetHTTPHeaders(w.Header(), notice)
 	}
 }

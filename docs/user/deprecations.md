@@ -405,6 +405,81 @@ Two cases are not reported through v1.x:
 staged `bundle` directory, so also run the command from a working directory
 outside the `--data` directory.
 
+### Recipes loaded against a different catalog
+
+**Surface:** CLI, REST, Go SDK ·
+**Deprecated in:** v1.5 · **Removed in:** v2.0.0
+
+A saved recipe records the catalog it was resolved from (`metadata.catalog`).
+Its values files and manifests are read again, from the catalog selected at
+that time, when the recipe is bundled or validated. If that catalog is not the
+recorded one, the bundle can combine the recipe's component versions with
+another catalog's files.
+
+These read a saved recipe and compare its record with the selected catalog:
+
+- `aicr bundle --recipe`, `aicr validate --recipe`, `aicr query --recipe` and
+  `aicr mirror list --recipe`;
+- `POST /v1/bundle`, for the recipe in the request body; and
+- the Go SDK's `Client.LoadRecipe` and `Client.AdoptRecipe`.
+
+The comparison has four outcomes:
+
+- **The same catalog.** Nothing is reported.
+- **Both are the embedded catalog, with different digests.** The recipe was
+  resolved by another `aicr` release. It loads, and an info-level log line
+  says so. This is not deprecated and stays after v2.0.0, so a saved recipe
+  keeps loading after an upgrade.
+- **Any other difference.** This is the deprecated case. Examples are a
+  `--data` directory edited since the recipe was resolved, a recipe resolved
+  with `--data` and loaded without it, and a recipe resolved without `--data`
+  and loaded with it. A layered recipe also differs after an `aicr` upgrade
+  that changes the embedded catalog, because its digest covers the embedded
+  files as well as the directory.
+  A `--data` directory that is the root of a git clone differs after a
+  commit or a fetch, and between two clones of the same commit, because
+  files under `.git/` count.
+- **No record.** A recipe written by v1.4 or earlier, or resolved from a
+  source that records no identity, loads. The command warns that the recipe
+  cannot be compared, for the embedded catalog too, because a recipe
+  resolved with `--data` and loaded without it looks the same. A Go SDK
+  `Client` and the API server log this warning once. This is not deprecated.
+
+Through v1.x, the deprecated case still loads and the command warns, naming
+the recorded and selected mode and digest. The warning does not name the
+recipe file or URL. From v2.0.0 it fails with
+`INVALID_REQUEST`. `POST /v1/bundle` returns the bundle with a `Link` response
+header, `rel="deprecation"`, pointing at this entry. Go SDK callers see the
+warning through `slog`, and `RecipeResult.CatalogNotice` reports it; no
+identifier is deprecated, so `staticcheck` reports nothing.
+
+Three cases make no comparison:
+
+- **A catalog that records no identity.** This is an OCI catalog source, or a
+  `--data` directory read without capture. Recipes resolved from it carry no
+  record, so a recipe without one is not reported here either. See
+  [Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes).
+- **The recipes of `aicr upgrade-check --from` and `--to`.** The command
+  compares the two recipes with each other. It always runs on the embedded
+  catalog and has no `--data` flag.
+- **The prior recipe of `--inherit-from`.** It supplies component
+  identity to a new resolution, which records the selected catalog.
+
+If the selected catalog's identity cannot be computed, the command warns that
+the recipe was not checked and continues.
+
+A recipe resolved with an artifact inventory is unchanged: it is already
+rejected when its recorded inputs differ from the supplied ones.
+
+**What to do.** Load the recipe with the catalog it was resolved from: the
+same `--data` directory, unedited, and the same `--external-only` choice. If
+the catalog has changed on purpose, resolve the recipe again with `aicr
+recipe`. Point `--data` at a directory without VCS metadata, such as a `git
+archive` export or a subdirectory of the clone. For a recipe with no record,
+resolve it again from the catalog you intend to load it with. That records
+the catalog and stops the warning, provided the catalog records an identity:
+an OCI source or a `--data` directory read without capture does not.
+
 ## Removed
 
 ### Alpha artifact `apiVersion` values
