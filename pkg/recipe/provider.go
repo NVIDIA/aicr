@@ -272,8 +272,8 @@ type LayeredDataProvider struct {
 	// Track which files came from external (for debugging)
 	externalFiles map[string]bool
 
-	// earlierPaths maps the current catalog path of a renamed file to the
-	// earlier path the external directory ships it under.
+	// earlierPaths maps one path of a renamed file to the other path, for
+	// a file the external directory ships under only that other path.
 	earlierPaths map[string]string
 
 	// patchedOverlays holds the overlay paths whose external file was a profile
@@ -441,13 +441,17 @@ func NewLayeredDataProvider(embedded *EmbeddedDataProvider, config LayeredProvid
 		slog.Debug("external file registered", "path", path)
 	}
 
-	// A recipe names a renamed manifest by its current path. Where the
-	// external directory still ships that manifest under its earlier path,
-	// and not under the current one, the earlier file is the one to read.
+	// A renamed manifest can be asked for by either path, and the external
+	// directory can ship it under either. Where it ships exactly one of
+	// the two, a request for the other reads that file, so the external
+	// copy wins over the embedded one whichever spelling is used.
 	earlierPaths := make(map[string]string)
 	for earlier, current := range renamedManifests {
-		if externalFiles[earlier] && !externalFiles[current] {
+		switch {
+		case externalFiles[earlier] && !externalFiles[current]:
 			earlierPaths[current] = earlier
+		case externalFiles[current] && !externalFiles[earlier]:
+			earlierPaths[earlier] = current
 		}
 	}
 

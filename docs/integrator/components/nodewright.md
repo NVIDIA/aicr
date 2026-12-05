@@ -77,7 +77,7 @@ Every AKS recipe also carries a second NodeWright CR, `toolkit-hardening` (`tool
 
 Every OKE recipe carries the same `toolkit-hardening` CR from `toolkit-hardening-oke.yaml`, running `nvidia-setup` as `oci-any` on every node OKE labels `nvidia.com/gpu=true`. The OKE rows below without a tuning package are that CR; the `oke gb300` row describes the GB300 `tuning` CR beside it. See [OKE GPU setup](../oke-gpu-setup.md).
 
-The table below is generated from the recipes by `make tuning-docs` — **do not edit it by hand**. **Setup** and **Tuning** are the pinned nodewright package versions applied for each service + accelerator. **Profile** is the tuning profile accelerator when it differs from the selected accelerator (for example, `h200` and `a100` nodes use the `h100` profile), and `-` when identical. In the **Setup** and **Tuning** columns, `-` means no such package is applied for that service + accelerator. `*` means the recipe pins no value for that dimension.
+The table below is generated from the recipes by `make tuning-docs` — **do not edit it by hand**. **Setup** and **Tuning** are the pinned nodewright package versions applied for each service + accelerator. **Profile** is the tuning profile accelerator when it differs from the selected accelerator (for example, `h200` and `a100` nodes use the `h100` profile), and `-` when identical. The `rke2` / `vera-rubin-nvl72` row is the one exception to "identical": the recipe selects that accelerator's own profile, which the tuning package publishes under an earlier Vera Rubin identifier. In the **Setup** and **Tuning** columns, `-` means no such package is applied for that service + accelerator. `*` means the recipe pins no value for that dimension.
 
 {/* BEGIN AICR-TUNING */}
 

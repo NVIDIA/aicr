@@ -399,6 +399,14 @@ func (c *Client) adoptRecipe(ctx context.Context, rec *recipe.RecipeResult) (*Re
 	cp := rec.DeepCopy()
 	cp.BindDataProvider(dp)
 
+	// A recipe decoded from a file an earlier release wrote carries
+	// deprecated spellings. Read it the way LoadRecipe does, so allowlists,
+	// manifest references and site replacements treat it like one resolved
+	// today.
+	if notice, deprecated := cp.NormalizeDeprecated(); deprecated {
+		warnDeprecation(notice)
+	}
+
 	// Canonicalize the artifact kind before anything serializes the copy. The
 	// decoded body may carry an absent, empty, or legacy "Recipe" kind (all
 	// accepted by the /v1/bundle contract), and Kind has no omitempty, so

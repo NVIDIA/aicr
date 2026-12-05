@@ -631,6 +631,15 @@ func TestStoreQueriesAcceptUnparsedEarlierAccelerator(t *testing.T) {
 		t.Errorf("BuildRecipeResult(earlier) applied %v", result.Metadata.AppliedOverlays)
 	}
 
+	passAll := func(Constraint) ConstraintEvalResult { return ConstraintEvalResult{Passed: true} }
+	evaluated, err := store.BuildRecipeResultWithEvaluator(ctx, earlier, passAll)
+	if err != nil {
+		t.Fatalf("BuildRecipeResultWithEvaluator(earlier): %v", err)
+	}
+	if !slices.Contains(evaluated.Metadata.AppliedOverlays, "vera-rubin-nvl72-rke2-ubuntu-training") {
+		t.Errorf("BuildRecipeResultWithEvaluator(earlier) applied %v", evaluated.Metadata.AppliedOverlays)
+	}
+
 	filter := &Criteria{Accelerator: CriteriaAcceleratorVR200}
 	if got, wantCount := len(store.ListCatalog(filter)), len(store.ListCatalog(&Criteria{Accelerator: CriteriaAcceleratorVeraRubinNVL72})); got != wantCount || got == 0 {
 		t.Errorf("ListCatalog(earlier) returned %d entries, want %d (non-zero)", got, wantCount)
@@ -736,5 +745,202 @@ func TestGetRecipeByEarlierName(t *testing.T) {
 	}
 	if _, ok := store.GetRecipeByName("vr200-no-such-overlay"); ok {
 		t.Error("an earlier-style name with no overlay behind it was found")
+	}
+}
+
+// A recipe migrated only in part can hold one overlay name in both spellings:
+// here the excluded-overlay entry is already current and the constraint
+// warning is not. Restoring by name alone would rewrite the entry that was
+// current all along and change the recipe's digest.
+func TestAsRecordedRestoresEachPlaceSeparately(t *testing.T) {
+	loaded := &RecipeResult{Criteria: &Criteria{Accelerator: CriteriaAcceleratorVeraRubinNVL72}}
+	loaded.Metadata.ExcludedOverlays = []ExcludedOverlay{{Name: "vera-rubin-nvl72-rke2-site-gate"}}
+	loaded.Metadata.ConstraintWarnings = []ConstraintWarning{{Overlay: "vr200-rke2-site-gate"}}
+	before := loaded.DeepCopy()
+
+	if _, deprecated := loaded.NormalizeDeprecated(); !deprecated {
+		t.Fatal("the earlier spelling was not rewritten")
+	}
+	recorded := loaded.AsRecorded()
+	if got, want := recorded.Metadata.ExcludedOverlays[0].Name, before.Metadata.ExcludedOverlays[0].Name; got != want {
+		t.Errorf("excludedOverlays[0].name restored to %q, but the file held %q", got, want)
+	}
+	if got, want := recorded.Metadata.ConstraintWarnings[0].Overlay, before.Metadata.ConstraintWarnings[0].Overlay; got != want {
+		t.Errorf("constraintWarnings[0].overlay restored to %q, but the file held %q", got, want)
+	}
+}
+
+// An overlay or mixin written against an earlier release names a manifest by
+// its earlier path and sets the tuning accelerator to the earlier value. Both
+// are rewritten when it loads: the first so a manifest named twice is not
+// rendered twice, the second so a fresh recipe carries the current value.
+func TestNormalizeDeprecatedComponentRefs(t *testing.T) {
+	refs := []ComponentRef{
+		{
+			Name:          "network-operator",
+			ManifestFiles: []string{"components/network-operator/manifests/nic-cluster-policy-nvke-vr200.yaml"},
+		},
+		{
+			Name:      nodewrightCustomizationsComponent,
+			Overrides: map[string]any{"service": "rke2", "accelerator": earlierAccelerator},
+		},
+		{
+			// The same key on another component is not the tuning accelerator.
+			Name:      "some-other-component",
+			Overrides: map[string]any{"accelerator": earlierAccelerator},
+		},
+		{Name: nodewrightCustomizationsComponent + "-none"},
+	}
+	normalizeDeprecatedComponentRefs(refs, "mixin.yaml")
+
+	if got, want := refs[0].ManifestFiles[0], "components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml"; got != want {
+		t.Errorf("manifestFiles[0] = %q, want %q", got, want)
+	}
+	if got := refs[1].Overrides["accelerator"]; got != string(CriteriaAcceleratorVeraRubinNVL72) {
+		t.Errorf("nodewright-customizations accelerator = %v, want the current value", got)
+	}
+	if got := refs[1].Overrides["service"]; got != "rke2" {
+		t.Errorf("another override was changed: service = %v", got)
+	}
+	if got := refs[2].Overrides["accelerator"]; got != earlierAccelerator {
+		t.Errorf("an unrelated component's override was rewritten to %v", got)
+	}
+}
+
+// The external directory can ship a renamed manifest under either path, and a
+// recipe can ask for it by either. Whichever it ships wins over the embedded
+// copy, and in external-only mode a request for the other path still finds it.
+func TestExternalManifestWinsUnderEitherSpelling(t *testing.T) {
+	ctx := context.Background()
+	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), "")
+	registry, err := embedded.ReadFile(ctx, RegistryFileName)
+	if err != nil {
+		t.Fatalf("read embedded registry: %v", err)
+	}
+	const (
+		earlier = "components/network-operator/manifests/nic-cluster-policy-nvke-vr200.yaml"
+		current = "components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml"
+		marker  = "# site copy\n"
+	)
+	for _, shipped := range []string{earlier, current} {
+		for _, externalOnly := range []bool{false, true} {
+			provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+				ExternalOnly: externalOnly,
+				ExternalDir: providertest.WriteDir(t, map[string][]byte{
+					RegistryFileName: registry,
+					shipped:          []byte(marker),
+				}),
+			})
+			if err != nil {
+				t.Fatalf("NewLayeredDataProvider: %v", err)
+			}
+			for _, asked := range []string{earlier, current} {
+				got, err := provider.ReadFile(ctx, asked)
+				if err != nil {
+					t.Errorf("shipped %s, externalOnly=%v: ReadFile(%s): %v", shipped, externalOnly, asked, err)
+					continue
+				}
+				if string(got) != marker {
+					t.Errorf("shipped %s, externalOnly=%v: ReadFile(%s) returned the embedded manifest", shipped, externalOnly, asked)
+				}
+			}
+		}
+	}
+}
+
+// One overlay can have several constraint warnings. A file edited by hand can
+// name the overlay the current way in one and the earlier way in another, and
+// each has to come back as the file held it.
+func TestAsRecordedRestoresEachOccurrence(t *testing.T) {
+	loaded := &RecipeResult{Criteria: &Criteria{Accelerator: CriteriaAcceleratorVeraRubinNVL72}}
+	loaded.Metadata.ConstraintWarnings = []ConstraintWarning{
+		{Overlay: "vera-rubin-nvl72-rke2-site-gate", Constraint: "K8s.server.version"},
+		{Overlay: "vr200-rke2-site-gate", Constraint: "OS.release.VERSION_ID"},
+	}
+	loaded.Metadata.AppliedOverlays = []string{"vera-rubin-nvl72-rke2-ubuntu-training", "vr200-rke2-ubuntu-training"}
+	before := loaded.DeepCopy()
+
+	if _, deprecated := loaded.NormalizeDeprecated(); !deprecated {
+		t.Fatal("the earlier spellings were not rewritten")
+	}
+	recorded := loaded.AsRecorded()
+	for i := range before.Metadata.ConstraintWarnings {
+		if got, want := recorded.Metadata.ConstraintWarnings[i].Overlay, before.Metadata.ConstraintWarnings[i].Overlay; got != want {
+			t.Errorf("constraintWarnings[%d].overlay restored to %q, but the file held %q", i, got, want)
+		}
+	}
+	if !slices.Equal(recorded.Metadata.AppliedOverlays, before.Metadata.AppliedOverlays) {
+		t.Errorf("appliedOverlays restored to %v, but the file held %v", recorded.Metadata.AppliedOverlays, before.Metadata.AppliedOverlays)
+	}
+}
+
+// A saved RKE2 recipe sets the tuning accelerator to the earlier value. It is
+// read with the current one, so the loaded recipe agrees with its criteria,
+// and restored for the recipe's recorded form.
+func TestRecipeResultTunedAcceleratorOverride(t *testing.T) {
+	loaded := &RecipeResult{Criteria: &Criteria{Accelerator: earlierAccelerator}}
+	loaded.ComponentRefs = []ComponentRef{
+		{Name: nodewrightCustomizationsComponent, Overrides: map[string]any{"service": "rke2", "accelerator": earlierAccelerator}},
+		{Name: "another-component", Overrides: map[string]any{"accelerator": earlierAccelerator}},
+	}
+	if _, deprecated := loaded.NormalizeDeprecated(); !deprecated {
+		t.Fatal("the earlier spellings were not rewritten")
+	}
+	if got := loaded.ComponentRefs[0].Overrides["accelerator"]; got != string(CriteriaAcceleratorVeraRubinNVL72) {
+		t.Errorf("loaded tuning accelerator = %v, want the current value", got)
+	}
+	if got := loaded.ComponentRefs[1].Overrides["accelerator"]; got != earlierAccelerator {
+		t.Errorf("another component's override was rewritten to %v", got)
+	}
+	recorded := loaded.AsRecorded()
+	if got := recorded.ComponentRefs[0].Overrides["accelerator"]; got != earlierAccelerator {
+		t.Errorf("recorded tuning accelerator = %v, want the value the file held", got)
+	}
+	if got := loaded.ComponentRefs[0].Overrides["accelerator"]; got != string(CriteriaAcceleratorVeraRubinNVL72) {
+		t.Errorf("restoring the recorded form changed the loaded recipe: %v", got)
+	}
+
+	// A recipe whose only earlier spelling is this override is still announced.
+	only := &RecipeResult{Criteria: &Criteria{Accelerator: CriteriaAcceleratorVeraRubinNVL72}}
+	only.ComponentRefs = []ComponentRef{{Name: nodewrightCustomizationsComponent, Overrides: map[string]any{"accelerator": earlierAccelerator}}}
+	if _, deprecated := only.NormalizeDeprecated(); !deprecated {
+		t.Error("a recipe whose tuning accelerator used the earlier value was not announced")
+	}
+}
+
+// An overlay written against an earlier release can name the earlier value
+// in a profile declaration's tuning override and in a benchmark profile
+// constraint. Both are rewritten at load, so a fresh recipe carries neither
+// and a profile that owns the tuning accelerator agrees with the recipe.
+func TestNormalizeDeprecatedOverlayProfileAndBenchmark(t *testing.T) {
+	overlay := &RecipeMetadata{}
+	overlay.Metadata.Name = "site-rke2-training"
+	overlay.Spec.Criteria = &Criteria{Service: CriteriaServiceRKE2, Accelerator: CriteriaAcceleratorVeraRubinNVL72}
+	overlay.Spec.Profile = &ProfileDeclaration{
+		Name:    "tuning",
+		Default: "on",
+		Values: map[string]ProfileValue{
+			"on": {ComponentRefs: []ProfileComponentRef{{
+				Name:      nodewrightCustomizationsComponent,
+				Overrides: map[string]any{"accelerator": earlierAccelerator},
+			}}},
+		},
+	}
+	overlay.Spec.Validation = &ValidationConfig{Performance: &ValidationPhase{Constraints: []Constraint{
+		{Name: benchmarkProfileConstraint, Value: earlierAccelerator + "/rke2"},
+		{Name: "nccl-all-reduce-bw", Value: ">= 600"},
+	}}}
+
+	normalizeDeprecatedOverlay(overlay, "site.yaml")
+
+	if got := overlay.Spec.Profile.Values["on"].ComponentRefs[0].Overrides["accelerator"]; got != string(CriteriaAcceleratorVeraRubinNVL72) {
+		t.Errorf("profile tuning accelerator = %v, want the current value", got)
+	}
+	constraints := overlay.Spec.Validation.Performance.Constraints
+	if got, want := constraints[0].Value, "vera-rubin-nvl72/rke2"; got != want {
+		t.Errorf("benchmark profile = %q, want %q", got, want)
+	}
+	if got := constraints[1].Value; got != ">= 600" {
+		t.Errorf("another constraint was rewritten to %q", got)
 	}
 }

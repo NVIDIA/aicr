@@ -406,7 +406,6 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	if exposureErr := r.resolveAgentgatewayExposure(componentValues); exposureErr != nil {
 		return nil, exposureErr
 	}
-	resolveNodewrightTunedAccelerator(componentValues)
 
 	if artifactErr := profileBaseline.ValidateArtifactLock(ctx, recipeResult.ComponentRefs, componentValues, dynamicValues); artifactErr != nil {
 		return nil, artifactErr
@@ -416,6 +415,9 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	); lockErr != nil {
 		return nil, lockErr
 	}
+	// After the locks: they compare against what the recipe and its profile
+	// declare, which is the AICR value, not the one deployed.
+	ResolveNodewrightTunedAccelerator(componentValues)
 
 	// Run component-specific validations against the SAME resolved values
 	// this bundle emits. componentValues (extractComponentValues plus the
@@ -5099,13 +5101,14 @@ var nodewrightTunedAccelerators = map[string]string{
 	string(recipe.CriteriaAcceleratorVeraRubinNVL72): "vr200",
 }
 
-// resolveNodewrightTunedAccelerator rewrites the accelerator value handed to
+// ResolveNodewrightTunedAccelerator rewrites the accelerator value handed to
 // the nodewright tuning manifests to the profile name nvidia-tuned knows.
 // nvidia-tuned builds its profile directory from this value and exits when
 // the directory is missing. It is rewritten here, in the values, rather than
 // in the embedded manifest, so a manifest a site supplies through --data
-// receives the same value.
-func resolveNodewrightTunedAccelerator(componentValues map[string]map[string]any) {
+// receives the same value. Every path that hands component values to a
+// renderer or a caller applies it; the recipe itself keeps the AICR value.
+func ResolveNodewrightTunedAccelerator(componentValues map[string]map[string]any) {
 	values := componentValues[nodewrightCustomizationsComponent]
 	accelerator, ok := values["accelerator"].(string)
 	if !ok {

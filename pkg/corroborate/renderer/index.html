@@ -1741,7 +1741,16 @@ function currentDashboardSeg(s){
 function route(){
   const seg = (location.hash || "").replace(/^#\/?/, "").split("/").filter(Boolean)
     .map(s => { try { return decodeURIComponent(s); } catch (e) { return s; } });
-  if (seg.length > 1) seg[1] = currentDashboardSeg(seg[1]);
+  if (seg.length > 1){
+    const current = currentDashboardSeg(seg[1]);
+    if (current !== seg[1]){
+      // Replace the earlier link's history entry. Assigning the hash would
+      // add one, and Back would land on the earlier link and be sent here
+      // again.
+      seg[1] = current;
+      history.replaceState(null, "", hashSegs(...seg));
+    }
+  }
   if (seg.length === 0){ showLanding(); return; }
   if (seg.length < 3){ // 1-2 segments => group catalog
     const group = TREE.find(g => g.name === seg[0]);
