@@ -1957,7 +1957,7 @@ func (c *Client) loadRecipe(ctx context.Context, path, kubeconfig string, checkI
 
 	mismatch := false
 	if checkIdentity {
-		if mismatch, err = c.checkCatalogIdentity(loaded, dp); err != nil {
+		if mismatch, err = c.checkCatalogIdentity(ctx, loaded, dp); err != nil {
 			return nil, err
 		}
 	}

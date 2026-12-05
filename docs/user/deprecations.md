@@ -438,7 +438,7 @@ The comparison has four outcomes:
   files as well as the directory.
 - **No record.** A recipe written by v1.4 or earlier, or resolved from a
   source that records no identity, loads. The command warns that the recipe
-  cannot be compared, whichever catalog is selected, because a recipe
+  cannot be compared, for the embedded catalog too, because a recipe
   resolved with `--data` and loaded without it looks the same. A Go SDK
   `Client` and the API server log this warning once. This is not deprecated.
 
@@ -453,7 +453,8 @@ identifier is deprecated, so `staticcheck` reports nothing.
 Three cases make no comparison:
 
 - **A catalog that records no identity.** This is an OCI catalog source, or a
-  `--data` directory read without capture. See
+  `--data` directory read without capture. Recipes resolved from it carry no
+  record, so a recipe without one is not reported here either. See
   [Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes).
 - **The recipes of `aicr upgrade-check --from` and `--to`.** The command
   compares the two recipes with each other. It always runs on the embedded

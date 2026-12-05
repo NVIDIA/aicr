@@ -16,13 +16,17 @@ package aicr
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"aicr.run/pkg/deprecation"
+	aicrerrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/logging/loggingtest"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/providertest"
@@ -252,6 +256,53 @@ func TestUpgradeCheckCatalogIdentity(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The comparison can outlast the caller's context, so a context that ends
+// during it fails the load instead of returning a recipe late.
+func TestCatalogIdentityCheckHonorsContext(t *testing.T) {
+	embedded, _, _ := identityClients(t)
+	rec := resolvedForIdentity(t, embedded)
+
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, release := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer release()
+
+	for _, tt := range []struct {
+		name string
+		ctx  context.Context
+		want aicrerrors.ErrorCode
+	}{
+		{"canceled", canceled, aicrerrors.ErrCodeCanceled},
+		{"deadline exceeded", expired, aicrerrors.ErrCodeTimeout},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := embedded.checkCatalogIdentity(tt.ctx, rec, embedded.dp)
+			errorstest.WantReportedCode(t, err, tt.want)
+		})
+	}
+	if _, err := embedded.checkCatalogIdentity(t.Context(), rec, embedded.dp); err != nil {
+		t.Fatalf("live context: %v", err)
+	}
+
+	t.Run("canceled during the comparison", func(t *testing.T) {
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		_, err := embedded.checkCatalogIdentity(ctx, rec, cancelingProvider{DataProvider: embedded.dp, cancel: stop})
+		errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeCanceled)
+	})
+}
+
+// cancelingProvider ends the caller's context while it identifies its catalog.
+type cancelingProvider struct {
+	recipe.DataProvider
+	cancel context.CancelFunc
+}
+
+func (p cancelingProvider) CatalogIdentity() (*recipe.CatalogIdentity, error) { //nolint:unparam // the provider identity interface returns an error
+	p.cancel()
+	return &recipe.CatalogIdentity{Mode: recipe.CatalogModeEmbedded, Digest: otherCatalogDigest}, nil
 }
 
 func TestCatalogNoticeNilRecipe(t *testing.T) {
