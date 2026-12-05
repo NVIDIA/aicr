@@ -57,12 +57,30 @@ func (r *RecipeResult) CatalogNotice() (deprecation.Notice, bool) {
 // The logs name no recipe: LoadRecipe accepts a URL, which can carry
 // credentials.
 func (c *Client) checkCatalogIdentity(ctx context.Context, rec *recipe.RecipeResult, dp recipe.DataProvider) (bool, error) {
-	cmp, err := rec.CompareCatalogIdentity(dp)
-	if err != nil {
-		return false, err
-	}
 	// The first comparison on an embedded catalog hashes it under its own
-	// bounded context, so the caller's context can end during it.
+	// bounded context, so it runs aside and the caller's context can end the
+	// wait. It reads a copy of the record: the caller owns rec again once
+	// this returns.
+	probe := &recipe.RecipeResult{}
+	probe.Metadata.Catalog = rec.Metadata.Catalog.Clone()
+	type outcome struct {
+		cmp recipe.CatalogIdentityComparison
+		err error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		cmp, err := probe.CompareCatalogIdentity(dp)
+		done <- outcome{cmp, err}
+	}()
+	var cmp recipe.CatalogIdentityComparison
+	select {
+	case <-ctx.Done():
+	case result := <-done:
+		if result.err != nil {
+			return false, result.err
+		}
+		cmp = result.cmp
+	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return false, errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout, "recipe catalog identity check interrupted")
 	}

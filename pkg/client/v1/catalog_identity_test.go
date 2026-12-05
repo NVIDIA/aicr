@@ -259,7 +259,7 @@ func TestUpgradeCheckCatalogIdentity(t *testing.T) {
 }
 
 // The comparison can outlast the caller's context, so a context that ends
-// during it fails the load instead of returning a recipe late.
+// before or during it fails the load without waiting for it.
 func TestCatalogIdentityCheckHonorsContext(t *testing.T) {
 	embedded, _, _ := identityClients(t)
 	rec := resolvedForIdentity(t, embedded)
@@ -286,22 +286,33 @@ func TestCatalogIdentityCheckHonorsContext(t *testing.T) {
 		t.Fatalf("live context: %v", err)
 	}
 
+	// A caller whose context ends returns while the catalog is still being
+	// identified.
 	t.Run("canceled during the comparison", func(t *testing.T) {
+		provider := blockingProvider{DataProvider: embedded.dp, started: make(chan struct{}), release: make(chan struct{})}
+		defer close(provider.release)
 		ctx, stop := context.WithCancel(t.Context())
 		defer stop()
-		_, err := embedded.checkCatalogIdentity(ctx, rec, cancelingProvider{DataProvider: embedded.dp, cancel: stop})
+		go func() {
+			<-provider.started
+			stop()
+		}()
+		_, err := embedded.checkCatalogIdentity(ctx, rec, provider)
 		errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeCanceled)
 	})
 }
 
-// cancelingProvider ends the caller's context while it identifies its catalog.
-type cancelingProvider struct {
+// blockingProvider reports that it started identifying its catalog, then
+// blocks until released.
+type blockingProvider struct {
 	recipe.DataProvider
-	cancel context.CancelFunc
+	started chan struct{}
+	release chan struct{}
 }
 
-func (p cancelingProvider) CatalogIdentity() (*recipe.CatalogIdentity, error) { //nolint:unparam // the provider identity interface returns an error
-	p.cancel()
+func (p blockingProvider) CatalogIdentity() (*recipe.CatalogIdentity, error) { //nolint:unparam // the provider identity interface returns an error
+	close(p.started)
+	<-p.release
 	return &recipe.CatalogIdentity{Mode: recipe.CatalogModeEmbedded, Digest: otherCatalogDigest}, nil
 }
 
