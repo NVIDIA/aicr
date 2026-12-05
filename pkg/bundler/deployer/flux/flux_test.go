@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"context"
 	"flag"
+	"fmt"
 	"log/slog"
 	"os"
 	"path"
@@ -29,6 +30,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/bundler/deployer"
 	"aicr.run/pkg/bundler/deployer/localformat"
 	"aicr.run/pkg/bundler/deployer/localformat/localformattest"
@@ -3824,6 +3826,73 @@ metadata:
 				cm := readFile(t, filepath.Join(outputDir, mainDir, "configmap-values.yaml"))
 				if !strings.Contains(cm, tt.wantConfigMap) {
 					t.Errorf("configmap-values.yaml does not carry %q:\n%s", tt.wantConfigMap, cm)
+				}
+			}
+		})
+	}
+}
+
+// TestGenerate_ManifestTemplatesRenderedInReleaseNamespace checks that a
+// component with no namespace is rendered in the namespace its release
+// installs into: its HelmRelease's, since the release names no target.
+func TestGenerate_ManifestTemplatesRenderedInReleaseNamespace(t *testing.T) {
+	const guardFormat = `{{- if ne .Release.Namespace "%s" }}{{- fail (printf "rendered in %%q" .Release.Namespace) }}{{- end }}
+kind: ConfigMap
+`
+	tests := []struct {
+		name          string
+		fluxNamespace string
+		oci           string
+		want          string
+	}{
+		{name: "default flux namespace", want: config.DefaultFluxNamespace},
+		{name: "configured flux namespace", fluxNamespace: "gitops", want: "gitops"},
+		{name: "chartRef shape", fluxNamespace: "gitops", oci: "aicr-bundle", want: "gitops"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			const comp = "network-operator"
+			recipeResult := &recipe.RecipeResult{}
+			recipeResult.Metadata.Version = testVersion
+			recipeResult.ComponentRefs = []recipe.ComponentRef{{
+				Name:    comp,
+				Chart:   "network-operator",
+				Version: "v25.4.0",
+				Type:    recipe.ComponentTypeHelm,
+				Source:  "https://helm.ngc.nvidia.com/nvidia",
+			}}
+			guard := []byte(fmt.Sprintf(guardFormat, tt.want))
+			g := &Generator{
+				RecipeResult:          recipeResult,
+				ComponentPreManifests: map[string]map[string][]byte{comp: {"pre.yaml": guard}},
+				ComponentManifests:    map[string]map[string][]byte{comp: {"post.yaml": guard}},
+				Version:               "v0.9.0",
+				RepoURL:               "https://github.com/my-org/gitops.git",
+				Namespace:             tt.fluxNamespace,
+				OCISourceName:         tt.oci,
+			}
+			outputDir := t.TempDir()
+			if _, err := g.Generate(context.Background(), outputDir); err != nil {
+				t.Fatalf("Generate() error = %v", err)
+			}
+			for _, dir := range []string{comp + "-pre", comp + "-post"} {
+				var release struct {
+					Metadata struct {
+						Namespace string `yaml:"namespace"`
+					} `yaml:"metadata"`
+					Spec struct {
+						TargetNamespace *string `yaml:"targetNamespace"`
+					} `yaml:"spec"`
+				}
+				raw := readFile(t, filepath.Join(outputDir, dir, "helmrelease.yaml"))
+				if err := yaml.Unmarshal([]byte(raw), &release); err != nil {
+					t.Fatalf("parse %s/helmrelease.yaml: %v\n%s", dir, err, raw)
+				}
+				if release.Metadata.Namespace != tt.want {
+					t.Errorf("%s: metadata.namespace = %q, want %q", dir, release.Metadata.Namespace, tt.want)
+				}
+				if release.Spec.TargetNamespace != nil {
+					t.Errorf("%s: spec.targetNamespace = %q, want none", dir, *release.Spec.TargetNamespace)
 				}
 			}
 		})
