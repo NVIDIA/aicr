@@ -2,22 +2,26 @@
   {
     "id": "aws-gb300-1",
     "status": "opted-out",
-    "detail": "not in the nightly batch (nightly-intents: [])"
+    "detail": "not in the nightly batch (nightly-intents: [])",
+    "note": "GB300 bring-up; future daytime slot"
   },
   {
     "id": "aws-gb300-2",
     "status": "opted-out",
-    "detail": "not in the nightly batch (nightly-intents: [])"
+    "detail": "not in the nightly batch (nightly-intents: [])",
+    "note": "GB300 bring-up; future nightly slot, enrolled once the lane is proven"
   },
   {
     "id": "aws-h100",
     "status": "opted-out",
-    "detail": "not in the nightly batch (nightly-intents: [])"
+    "detail": "not in the nightly batch (nightly-intents: [])",
+    "note": "shared reservation with no free capacity; AWS H100 nightly runs on aws-h100-ct-2"
   },
   {
     "id": "aws-h100-ct-1",
     "status": "opted-out",
-    "detail": "not in the nightly batch (nightly-intents: [])"
+    "detail": "not in the nightly batch (nightly-intents: [])",
+    "note": "daytime slot: hosts the held human-access cluster"
   },
   {
     "id": "aws-h100-ct-2/inference",
@@ -41,9 +45,7 @@
   },
   {
     "id": "gcp-h100/inference",
-    "status": "fail",
-    "detail": "validate (all phases) + emit signed evidence failed",
-    "signal": "product"
+    "status": "pass"
   },
   {
     "id": "gcp-h100/training",
