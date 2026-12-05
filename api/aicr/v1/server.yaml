@@ -680,7 +680,8 @@ paths:
         catalog other than the server's is deprecated: it still gets its
         bundle, with a Link response header with rel="deprecation" pointing at
         the migration entry. A recipe resolved from the embedded catalog of
-        another release is not affected.
+        another release is not affected when the server also uses the embedded
+        catalog.
       parameters:
         - $ref: "#/components/parameters/RequestId"
         - $ref: "#/components/parameters/BundleComponents"
