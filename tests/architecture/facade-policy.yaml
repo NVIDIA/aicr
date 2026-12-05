@@ -366,6 +366,7 @@ constrained:
       CriteriaRegistry.ParseService: behavioral
       CriteriaRegistry.SetStrict: behavioral
       DecodeRecipeResult: behavioral
+      DeprecatedAcceleratorNotice: behavioral
       GetCriteriaAcceleratorTypes: behavioral
       GetCriteriaIntentTypes: behavioral
       GetCriteriaOSTypes: behavioral
@@ -379,6 +380,7 @@ constrained:
       ParseRuntimeInventoryMode: behavioral
       QueryRequest: type
       RecipeResult: type
+      RecipeResult.NormalizeDeprecated: behavioral
       RecipeResultKind: const
       RuntimeInventoryModes: behavioral
   pkg/snapshotter:

@@ -425,8 +425,8 @@ The earlier value and the earlier overlay names are still accepted as input:
 Each is read as the current value, and AICR warns once for each. A REST
 response carries a `Link` header with `rel="deprecation"` that points at this
 entry. Nothing AICR writes carries the earlier value, so a request that used it
-returns a recipe whose `criteria.accelerator` and `metadata.name` differ from
-what v1.4 returned for the same request.
+returns a recipe whose `criteria.accelerator` and `metadata.appliedOverlays`
+differ from what v1.4 returned for the same request.
 
 The earlier value is no longer listed in the CLI help, in shell completion, in
 the error for an invalid value, or in the OpenAPI enums.
@@ -435,7 +435,8 @@ Evidence published before the rename is unchanged and is still found for the
 renamed recipes.
 
 **What to do.** Use `vera-rubin-nvl72` wherever you pass the accelerator, and
-update scripts that match on the recipe name. In your own overlays, rename
+update scripts that match on the accelerator or on an overlay name in recipe
+output. In your own overlays, rename
 `metadata.name` and `spec.base` to start with `vera-rubin-nvl72-`.
 
 ## Removed

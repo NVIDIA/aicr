@@ -16,6 +16,7 @@ package recipe
 
 import (
 	"fmt"
+	"path"
 	"strings"
 
 	"aicr.run/pkg/deprecation"
@@ -50,19 +51,52 @@ func swapNamePrefix(name, from, to string) (string, bool) {
 	return to + rest, true
 }
 
+// overlaysDir is the catalog directory that holds overlay files.
+const overlaysDir = "overlays/"
+
+// currentOverlayPath returns the catalog path an overlay file named for the
+// earlier accelerator value has now, and reports whether catalogPath is one.
+func currentOverlayPath(catalogPath string) (string, bool) {
+	if !strings.HasPrefix(catalogPath, overlaysDir) {
+		return catalogPath, false
+	}
+	dir, file := path.Split(catalogPath)
+	current, renamed := CurrentRecipeName(file)
+	return dir + current, renamed
+}
+
+// NormalizeDeprecated rewrites a recipe written by an earlier release to the
+// current criteria values and overlay names, and returns the notice owed for
+// a rewritten criteria value.
+func (r *RecipeResult) NormalizeDeprecated() (deprecation.Notice, bool) {
+	if r == nil {
+		return deprecation.Notice{}, false
+	}
+	for i, name := range r.Metadata.AppliedOverlays {
+		r.Metadata.AppliedOverlays[i], _ = CurrentRecipeName(name)
+	}
+	for i := range r.Metadata.ExcludedOverlays {
+		r.Metadata.ExcludedOverlays[i].Name, _ = CurrentRecipeName(r.Metadata.ExcludedOverlays[i].Name)
+	}
+	return r.Criteria.NormalizeDeprecated()
+}
+
 // normalizeDeprecatedOverlay rewrites an overlay decoded from source to the
 // current accelerator value and overlay names, warning once per rewritten
 // field. It runs before the overlay joins a store, so matching, inheritance,
-// and the criteria registry only ever see the current spellings.
-func normalizeDeprecatedOverlay(md *RecipeMetadata, source string) {
+// and the criteria registry only ever see the current spellings. It reports
+// whether it rewrote metadata.name, which is the key the overlay is stored
+// under.
+func normalizeDeprecatedOverlay(md *RecipeMetadata, source string) bool {
 	if md == nil {
-		return
+		return false
 	}
 	if notice, deprecated := md.Spec.Criteria.NormalizeDeprecated(); deprecated {
 		notice.Subject += " in " + source
 		deprecation.Warn(notice)
 	}
-	if current, renamed := CurrentRecipeName(md.Metadata.Name); renamed {
+	current, nameRewritten := CurrentRecipeName(md.Metadata.Name)
+	if nameRewritten {
 		deprecation.Warn(overlayNameNotice("metadata.name", md.Metadata.Name, current, source))
 		md.Metadata.Name = current
 	}
@@ -70,6 +104,7 @@ func normalizeDeprecatedOverlay(md *RecipeMetadata, source string) {
 		deprecation.Warn(overlayNameNotice("spec.base", md.Spec.Base, current, source))
 		md.Spec.Base = current
 	}
+	return nameRewritten
 }
 
 func overlayNameNotice(field, earlier, current, source string) deprecation.Notice {

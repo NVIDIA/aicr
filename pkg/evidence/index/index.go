@@ -224,11 +224,12 @@ func decodePointers(raw []byte) (map[string][]sourcePointer, error) {
 			fmt.Sprintf("evidence pointer index schemaVersion %d is unsupported", doc.SchemaVersion))
 	}
 	out := make(map[string][]sourcePointer, len(doc.Recipes))
+	ids := make(map[string]bool, len(doc.Recipes))
 	for _, recipeEntry := range doc.Recipes {
 		if recipeEntry.ID == "" {
 			return nil, errors.New(errors.ErrCodeInternal, "evidence pointer index entry is missing an id")
 		}
-		if _, exists := out[recipeEntry.ID]; exists {
+		if ids[recipeEntry.ID] {
 			return nil, errors.New(errors.ErrCodeInternal,
 				fmt.Sprintf("evidence pointer index lists recipe %q more than once", recipeEntry.ID))
 		}
@@ -236,15 +237,14 @@ func decodePointers(raw []byte) (map[string][]sourcePointer, error) {
 			return nil, errors.New(errors.ErrCodeInternal,
 				fmt.Sprintf("evidence pointer index lists recipe %q with no sources", recipeEntry.ID))
 		}
+		ids[recipeEntry.ID] = true
 		// Evidence published before the accelerator rename keeps its
 		// committed id; the recipe it attests now resolves under the current
-		// name, which is what every lookup carries.
+		// name, which is what every lookup carries. Evidence published after
+		// the rename lands under the current id beside it, so the two
+		// entries describe one recipe and their sources are merged.
 		id, _ := recipe.CurrentRecipeName(recipeEntry.ID)
-		if _, exists := out[id]; exists {
-			return nil, errors.New(errors.ErrCodeInternal,
-				fmt.Sprintf("evidence pointer index lists recipe %q more than once", id))
-		}
-		out[id] = recipeEntry.Sources
+		out[id] = append(out[id], recipeEntry.Sources...)
 	}
 	return out, nil
 }

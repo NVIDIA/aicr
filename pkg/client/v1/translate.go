@@ -267,12 +267,13 @@ func ToInternalCriteria(c *Criteria) *recipe.Criteria {
 // pkg/recipe.Criteria enum-typed shape the resolver consumes. The string
 // values are wrapped in the corresponding pkg/recipe enum types without
 // validation — registry-strict mode at resolve time is the gate that
-// rejects unknown values (with ErrCodeInvalidRequest).
+// rejects unknown values (with ErrCodeInvalidRequest). A deprecated value is
+// rewritten to its replacement, since no catalog entry matches it.
 func toInternalCriteria(c *Criteria) *recipe.Criteria {
 	if c == nil {
 		return nil
 	}
-	return &recipe.Criteria{
+	internal := &recipe.Criteria{
 		Service:     recipe.CriteriaServiceType(c.Service),
 		Accelerator: recipe.CriteriaAcceleratorType(c.Accelerator),
 		Intent:      recipe.CriteriaIntentType(c.Intent),
@@ -280,6 +281,10 @@ func toInternalCriteria(c *Criteria) *recipe.Criteria {
 		Platform:    recipe.CriteriaPlatformType(c.Platform),
 		Nodes:       c.Nodes,
 	}
+	if notice, deprecated := internal.NormalizeDeprecated(); deprecated {
+		warnDeprecation(notice)
+	}
+	return internal
 }
 
 // WrapAllowLists projects a pkg/recipe.AllowLists into the facade
@@ -315,8 +320,16 @@ func ToInternalAllowLists(al *AllowLists) *recipe.AllowLists {
 	if al == nil {
 		return nil
 	}
+	// Requests are compared after their own deprecated values are rewritten,
+	// so an allowlist entry spelled the earlier way has to be rewritten too.
+	accelerators := typesFromStrings[recipe.CriteriaAcceleratorType](al.Accelerators)
+	for i, accelerator := range accelerators {
+		entry := recipe.Criteria{Accelerator: accelerator}
+		entry.NormalizeDeprecated()
+		accelerators[i] = entry.Accelerator
+	}
 	return &recipe.AllowLists{
-		Accelerators: typesFromStrings[recipe.CriteriaAcceleratorType](al.Accelerators),
+		Accelerators: accelerators,
 		Services:     typesFromStrings[recipe.CriteriaServiceType](al.Services),
 		Intents:      typesFromStrings[recipe.CriteriaIntentType](al.Intents),
 		OSTypes:      typesFromStrings[recipe.CriteriaOSType](al.OSTypes),

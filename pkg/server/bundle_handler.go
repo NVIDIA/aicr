@@ -348,7 +348,7 @@ func (h *bundleHandler) handleBundles(w http.ResponseWriter, r *http.Request) {
 // release under the current criteria values and attaches the deprecation
 // response headers for any value it rewrote.
 func normalizeDeprecatedRecipeCriteria(w http.ResponseWriter, result *recipe.RecipeResult) {
-	if notice, deprecated := result.Criteria.NormalizeDeprecated(); deprecated {
+	if notice, deprecated := result.NormalizeDeprecated(); deprecated {
 		deprecation.SetHTTPHeaders(w.Header(), notice)
 	}
 }

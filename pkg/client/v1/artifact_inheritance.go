@@ -45,6 +45,9 @@ func readInheritanceSource(ctx context.Context, path string, mode recipe.Inherit
 	if err := result.ValidateCoherence(); err != nil {
 		return nil, err
 	}
+	// The prior recipe is compared with the one being resolved, which
+	// carries current criteria values only.
+	result.NormalizeDeprecated()
 	seen := map[string]bool{}
 	for i := range result.ComponentRefs {
 		ref := &result.ComponentRefs[i]
