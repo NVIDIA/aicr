@@ -22,8 +22,15 @@ name: cluster-policy
 operator:
   defaultRuntime: crio
 
+# Operand pin (#4135, #4146), matching the gpu-operator Helm values: the v26.7.3
+# default exporter 4.9.0 exits on a refused NVLink field watch. Both operands
+# move together. repository, image and version are set as a set so the operator
+# resolves a complete image path. Remove with the Helm-path pin.
 dcgm:
   enabled: true
+  repository: nvcr.io/nvidia/cloud-native
+  image: dcgm
+  version: 4.6.1-1-ubuntu24.04
 
 toolkit:
   enabled: true
@@ -36,6 +43,9 @@ toolkit:
 
 dcgmExporter:
   enabled: true
+  repository: nvcr.io/nvidia/k8s
+  image: dcgm-exporter
+  version: 4.6.1-4.8.4-distroless
   serviceMonitor:
     enabled: true
   config:
