@@ -192,13 +192,11 @@ The agent Job tolerates all taints, so without a selector it can land on a
 non-GPU node and return a snapshot with no GPU data. `aicr snapshot` guards
 against that in two ways:
 
-- **Auto-targeting.** When `--node-selector`, `--require-gpu`, and
-  `--runtime-class` (and their `--config` equivalents) are all unset, and the
-  cluster has a node labeled `nvidia.com/gpu.present=true`, the CLI injects that
-  selector and logs `auto-targeting GPU nodes`. Setting any of the three
-  disables it, except `--require-gpu` with `--privileged=false`, which adds no
-  GPU request and so leaves auto-targeting on. The node lookup is
-  presence-only, bounded by a 5-second timeout, and fails open: an API error
+- **Auto-targeting.** When `--node-selector`, `--runtime-class`, and
+  privileged-mode `--require-gpu` (and their `--config` equivalents) are all
+  unset, and the cluster has a node labeled `nvidia.com/gpu.present=true`, the
+  CLI injects that selector and logs `auto-targeting GPU nodes`. The node lookup is
+  presence-only, bounded by a 5-second timeout, and fails open. An API error
   logs a warning and the Job runs without a selector. If the Job then fails,
   the error names the injected selector.
 - **Placement-mismatch warning.** If the snapshot has no GPU data but its node

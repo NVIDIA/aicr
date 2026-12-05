@@ -309,10 +309,10 @@ func TestAwaitAgentResult_RealDeployer(t *testing.T) {
 	}
 }
 
-// TestDeployAndWaitForResult_AutoInjectedSelectorTimeout checks that a Job
-// wait timing out on the auto-injected GPU selector names the selector, and
-// suggests --require-gpu only in privileged mode. In both modes the Job's pod
-// targets GPU nodes without requesting a GPU.
+// TestDeployAndWaitForResult_AutoInjectedSelectorTimeout checks a Job wait
+// timeout on the auto-injected GPU selector. The error names the selector and
+// suggests --require-gpu only when privileged. The pod targets GPU nodes
+// without a GPU request, and the caller's NodeSelector stays nil.
 func TestDeployAndWaitForResult_AutoInjectedSelectorTimeout(t *testing.T) {
 	const runID = "20260821-142233-9f3a1c0b7e2d4a55"
 	tests := []struct {
@@ -373,6 +373,9 @@ func TestDeployAndWaitForResult_AutoInjectedSelectorTimeout(t *testing.T) {
 				if _, ok := c.Resources.Limits["nvidia.com/gpu"]; ok {
 					t.Errorf("container %q limits = %v, want no nvidia.com/gpu", c.Name, c.Resources.Limits)
 				}
+			}
+			if cfg.NodeSelector != nil {
+				t.Errorf("caller's NodeSelector = %v after the run, want it left nil", cfg.NodeSelector)
 			}
 		})
 	}

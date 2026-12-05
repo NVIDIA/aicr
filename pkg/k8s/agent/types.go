@@ -159,10 +159,8 @@ type Config struct {
 
 	// Limits overrides the per-resource container limits on the agent pod.
 	// When nil, the privileged/restricted defaults in job.go are used.
-	// In privileged mode, RequireGPU adds nvidia.com/gpu=1 to the merged
-	// limits ONLY when the caller did not already supply that key — so a
-	// caller can request e.g. nvidia.com/gpu=4 alongside RequireGPU and
-	// keep their value.
+	// In privileged mode, RequireGPU adds nvidia.com/gpu=1 only when Limits
+	// does not set that key, so nvidia.com/gpu=4 with RequireGPU keeps 4.
 	Limits corev1.ResourceList
 
 	// OwnsOutputConfigMap is true when Output names the staging ConfigMap
