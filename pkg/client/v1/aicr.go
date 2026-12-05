@@ -1903,7 +1903,9 @@ func facadeResultFromInternal(r *recipe.RecipeResult, name string) *RecipeResult
 //     cannot be compared.
 //
 // A Client whose source records no identity (an OCI source, or a --data
-// directory read without capture) makes no comparison.
+// directory read without capture) makes no comparison. A catalog whose
+// identity cannot be computed is logged as a warning and does not fail the
+// load.
 //
 // Errors:
 //   - ErrCodeInvalidRequest when the Client is nil, ctx is nil, path is

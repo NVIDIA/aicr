@@ -21,6 +21,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -345,6 +346,31 @@ func TestCatalogIdentityCheckUnidentifiedCatalog(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Through v1.x the comparison refuses nothing, so a catalog whose identity
+// cannot be computed leaves a loadable recipe loadable.
+func TestCatalogIdentityCheckLookupFailure(t *testing.T) {
+	embedded, _, _ := identityClients(t)
+	rec := resolvedForIdentity(t, embedded)
+	notices, logs := captureOutputNotices(t)
+
+	mismatch, err := embedded.checkCatalogIdentity(t.Context(), rec, failingProvider{DataProvider: embedded.dp})
+	if err != nil || mismatch || len(*notices) != 0 {
+		t.Fatalf("mismatch = %v, err = %v, notices = %+v; want the recipe accepted", mismatch, err, *notices)
+	}
+	warning := loggingtest.FindRecord(t, logs.Bytes(),
+		"could not identify the selected catalog, so the recipe's recorded catalog was not checked")
+	if text, _ := warning["error"].(string); !strings.Contains(text, "catalog unreadable") {
+		t.Errorf("warning error = %v, want the lookup failure", warning["error"])
+	}
+}
+
+// failingProvider cannot identify its catalog.
+type failingProvider struct{ recipe.DataProvider }
+
+func (failingProvider) CatalogIdentity() (*recipe.CatalogIdentity, error) {
+	return nil, aicrerrors.New(aicrerrors.ErrCodeUnavailable, "catalog unreadable")
 }
 
 func TestCatalogNoticeNilRecipe(t *testing.T) {

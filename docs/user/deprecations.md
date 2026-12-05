@@ -465,6 +465,9 @@ Three cases make no comparison:
 - **The prior recipe of `--inherit-from`.** It supplies component
   identity to a new resolution, which records the selected catalog.
 
+If the selected catalog's identity cannot be computed, the command warns that
+the recipe was not checked and continues.
+
 A recipe resolved with an artifact inventory is unchanged: it is already
 rejected when its recorded inputs differ from the supplied ones.
 
