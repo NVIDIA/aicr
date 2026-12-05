@@ -65,6 +65,11 @@ func (p *ArtifactProvider) ReadFile(ctx context.Context, name string) ([]byte, e
 	}
 	data, ok := p.files[path.Clean(filepath.ToSlash(name))]
 	if !ok {
+		if current, renamed := renamedCatalogFile(name); renamed {
+			data, ok = p.files[current]
+		}
+	}
+	if !ok {
 		return nil, &fs.PathError{Op: "read", Path: name, Err: fs.ErrNotExist}
 	}
 	return bytes.Clone(data), nil

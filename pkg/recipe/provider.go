@@ -202,7 +202,13 @@ func (p *EmbeddedDataProvider) ReadFile(ctx context.Context, path string) ([]byt
 	}
 	fullPath := filepath.ToSlash(filepath.Clean(filepath.Join(p.prefix, path)))
 	slog.Debug("reading file from embedded provider", "path", path, "fullPath", fullPath)
-	return p.fs.ReadFile(fullPath)
+	data, err := p.fs.ReadFile(fullPath)
+	if err != nil {
+		if current, renamed := renamedCatalogFile(path); renamed {
+			return p.fs.ReadFile(filepath.ToSlash(filepath.Clean(filepath.Join(p.prefix, current))))
+		}
+	}
+	return data, err
 }
 
 // WalkDir walks the embedded filesystem.

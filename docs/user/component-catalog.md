@@ -86,14 +86,14 @@ Eight coordinates ship — four on RKE2 and four on NVKE:
 
 | Coordinate | Evidence |
 |---|---|
-| `rke2 / vera-rubin-nvl72 / ubuntu / training` | [validation dashboard](https://validation.aicr.run/#/rke2/vr200-ubuntu/training) |
-| `rke2 / vera-rubin-nvl72 / ubuntu / training / kubeflow` | [validation dashboard](https://validation.aicr.run/#/rke2/vr200-ubuntu/training-kubeflow) |
-| `rke2 / vera-rubin-nvl72 / ubuntu / inference` | [validation dashboard](https://validation.aicr.run/#/rke2/vr200-ubuntu/inference) |
-| `rke2 / vera-rubin-nvl72 / ubuntu / inference / dynamo` | [validation dashboard](https://validation.aicr.run/#/rke2/vr200-ubuntu/inference-dynamo) |
+| `rke2 / vera-rubin-nvl72 / ubuntu / training` | [validation dashboard](https://validation.aicr.run/#/rke2/vera-rubin-nvl72-ubuntu/training) |
+| `rke2 / vera-rubin-nvl72 / ubuntu / training / kubeflow` | [validation dashboard](https://validation.aicr.run/#/rke2/vera-rubin-nvl72-ubuntu/training-kubeflow) |
+| `rke2 / vera-rubin-nvl72 / ubuntu / inference` | [validation dashboard](https://validation.aicr.run/#/rke2/vera-rubin-nvl72-ubuntu/inference) |
+| `rke2 / vera-rubin-nvl72 / ubuntu / inference / dynamo` | [validation dashboard](https://validation.aicr.run/#/rke2/vera-rubin-nvl72-ubuntu/inference-dynamo) |
 | `nvke / vera-rubin-nvl72 / ubuntu / training` | no signed recipe evidence; CNCF conformance evidence in [#3621](https://github.com/NVIDIA/aicr/pull/3621) |
-| `nvke / vera-rubin-nvl72 / ubuntu / training / kubeflow` | [validation dashboard](https://validation.aicr.run/#/nvke/vr200-ubuntu/training-kubeflow) |
+| `nvke / vera-rubin-nvl72 / ubuntu / training / kubeflow` | [validation dashboard](https://validation.aicr.run/#/nvke/vera-rubin-nvl72-ubuntu/training-kubeflow) |
 | `nvke / vera-rubin-nvl72 / ubuntu / inference` | no signed recipe evidence; CNCF conformance evidence in [#3695](https://github.com/NVIDIA/aicr/pull/3695) |
-| `nvke / vera-rubin-nvl72 / ubuntu / inference / dynamo` | [validation dashboard](https://validation.aicr.run/#/nvke/vr200-ubuntu/inference-dynamo) |
+| `nvke / vera-rubin-nvl72 / ubuntu / inference / dynamo` | [validation dashboard](https://validation.aicr.run/#/nvke/vera-rubin-nvl72-ubuntu/inference-dynamo) |
 
 The platform-neutral `inference` coordinate is the base the Dynamo leaf inherits from; it exists so that resolving `rke2/vera-rubin-nvl72/ubuntu/inference` **without** `--platform` resolves to the Vera Rubin NVL72-safe overlay rather than falling through to the generic `rke2-inference` base. It carries the same Vera Rubin NVL72 hardware overrides as its Dynamo child.
 

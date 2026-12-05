@@ -541,6 +541,11 @@ func (s *CatalogSnapshot) ReadFile(ctx context.Context, name string) ([]byte, er
 	}
 	data, ok := s.files[path.Clean(filepath.ToSlash(name))]
 	if !ok {
+		if current, renamed := renamedCatalogFile(name); renamed {
+			data, ok = s.files[current]
+		}
+	}
+	if !ok {
 		missing := &fs.PathError{Op: "read", Path: name, Err: fs.ErrNotExist}
 		if len(s.embedded) == 0 {
 			// Matches LayeredDataProvider in external-only mode.

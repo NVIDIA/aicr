@@ -1726,10 +1726,22 @@ function setHash(h){
   location.hash = h;
 }
 
+// EARLIER_ACCELERATORS maps an accelerator value a dashboard segment was once
+// published under to its current value, so a link written before the rename
+// still opens its recipe.
+const EARLIER_ACCELERATORS = { "vr200": "vera-rubin-nvl72" };
+function currentDashboardSeg(s){
+  for (const [earlier, current] of Object.entries(EARLIER_ACCELERATORS)){
+    if (s === earlier || s.startsWith(earlier + "-")) return current + s.slice(earlier.length);
+  }
+  return s;
+}
+
 // route renders the view named by the current hash.
 function route(){
   const seg = (location.hash || "").replace(/^#\/?/, "").split("/").filter(Boolean)
     .map(s => { try { return decodeURIComponent(s); } catch (e) { return s; } });
+  if (seg.length > 1) seg[1] = currentDashboardSeg(seg[1]);
   if (seg.length === 0){ showLanding(); return; }
   if (seg.length < 3){ // 1-2 segments => group catalog
     const group = TREE.find(g => g.name === seg[0]);

@@ -3,11 +3,11 @@
 Bare-metal setup guide for the four Preview coordinates AICR publishes on Vera Rubin NVL72
 (Vera Rubin) NVL72 hardware running RKE2:
 
-- [`rke2/vera-rubin-nvl72-ubuntu/training`](https://validation.aicr.run/#/rke2/vr200-ubuntu/training)
-- [`rke2/vera-rubin-nvl72-ubuntu/training-kubeflow`](https://validation.aicr.run/#/rke2/vr200-ubuntu/training-kubeflow) — adds Kubeflow Trainer to
+- [`rke2/vera-rubin-nvl72-ubuntu/training`](https://validation.aicr.run/#/rke2/vera-rubin-nvl72-ubuntu/training)
+- [`rke2/vera-rubin-nvl72-ubuntu/training-kubeflow`](https://validation.aicr.run/#/rke2/vera-rubin-nvl72-ubuntu/training-kubeflow) — adds Kubeflow Trainer to
   the training leaf
-- [`rke2/vera-rubin-nvl72-ubuntu/inference`](https://validation.aicr.run/#/rke2/vr200-ubuntu/inference) — platform-neutral inference base (resolves when `--platform` is omitted)
-- [`rke2/vera-rubin-nvl72-ubuntu/inference-dynamo`](https://validation.aicr.run/#/rke2/vr200-ubuntu/inference-dynamo)
+- [`rke2/vera-rubin-nvl72-ubuntu/inference`](https://validation.aicr.run/#/rke2/vera-rubin-nvl72-ubuntu/inference) — platform-neutral inference base (resolves when `--platform` is omitted)
+- [`rke2/vera-rubin-nvl72-ubuntu/inference-dynamo`](https://validation.aicr.run/#/rke2/vera-rubin-nvl72-ubuntu/inference-dynamo)
 
 > **`service=rke2` and `accelerator=vera-rubin-nvl72` are Preview.** They publish an early-adopter recipe path without the full production support and lifecycle qualification required for Supported status. Published validation evidence exists for all four coordinates at [validation.aicr.run](https://validation.aicr.run/); freshness against the current recipe is captured in the **Evidence status** note below.
 
@@ -109,12 +109,11 @@ Skyhook CR (`tuning`, from `nodewright-customizations`) ships in each leaf and
 carries two rebooting packages:
 
 - `nvidia-tuned` — writes its native profile for this accelerator on rke2 to
-  `/etc/default/grub.d`. nodewright-packages names its profiles
-  `{service}-{accelerator}-{intent}` and publishes this accelerator as
-  `vr200`, which is also the `accelerator` value in the rendered Skyhook
-  resource. The profile is intent-dependent, so `tuned-adm active` reports
-  `rke2-vr200-multiNodeTraining` on the training leaves and
-  `rke2-vr200-inference` on the inference leaves:
+  `/etc/default/grub.d`. The profile is intent-dependent, so `tuned-adm active`
+  reports the rke2 multi-node training profile on the training leaves and the
+  rke2 inference profile on the inference leaves. nodewright-packages names
+  its profiles after its own accelerator identifier, which differs from the
+  AICR value:
   - Training (`vera-rubin-nvl72-rke2-ubuntu-training`) applies `multiNodeTraining`,
     whose `[bootloader]` stanza adds IOMMU passthrough,
     `init_on_alloc=0`, NUMA balancing off, hugepages, and earlycon.

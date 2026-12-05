@@ -30,6 +30,7 @@ import (
 
 	"aicr.run/pkg/artifact"
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/deprecation"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/header"
 	"gopkg.in/yaml.v3"
@@ -570,6 +571,15 @@ func (s *MetadataStore) GetRecipeByName(name string) (*RecipeMetadata, bool) {
 		return s.Base, s.Base != nil
 	}
 	overlay, exists := s.Overlays[name]
+	if !exists {
+		// An overlay renamed with its accelerator value is still found by
+		// the name it had before.
+		if current, renamed := CurrentRecipeName(name); renamed {
+			if overlay, exists = s.Overlays[current]; exists {
+				deprecation.Warn(overlayNameNotice("overlay name", name, current, "a lookup"))
+			}
+		}
+	}
 	return overlay, exists
 }
 

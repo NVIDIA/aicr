@@ -381,7 +381,9 @@ func TestRenamedManifestsExistAtCurrentPath(t *testing.T) {
 		if _, err := embedded.ReadFile(ctx, current); err != nil {
 			t.Errorf("current path %s is not in the embedded catalog: %v", current, err)
 		}
-		if _, err := embedded.ReadFile(ctx, earlier); err == nil {
+		// Read the filesystem itself: the provider falls back to the
+		// current path for an earlier one.
+		if _, err := GetEmbeddedFS().ReadFile(earlier); err == nil {
 			t.Errorf("earlier path %s is still in the embedded catalog", earlier)
 		}
 	}
@@ -636,5 +638,103 @@ func TestStoreQueriesAcceptUnparsedEarlierAccelerator(t *testing.T) {
 
 	if earlier.Accelerator != CriteriaAcceleratorVR200 || filter.Accelerator != CriteriaAcceleratorVR200 {
 		t.Error("a store query changed the caller's criteria")
+	}
+}
+
+// A recipe edited after it was loaded is still identified by its content as
+// it stands: AsRecorded restores only the spellings loading rewrote, and a
+// copy of the recipe cannot change what the original reports.
+func TestAsRecordedKeepsLaterEdits(t *testing.T) {
+	loaded := &RecipeResult{Criteria: &Criteria{Accelerator: earlierAccelerator}}
+	loaded.Metadata.AppliedOverlays = []string{"base", "vr200-rke2-ubuntu-training"}
+	loaded.Metadata.ExcludedOverlays = []ExcludedOverlay{{Name: "vr200-rke2-site-gate"}}
+	loaded.Metadata.ConstraintWarnings = []ConstraintWarning{{Overlay: "vr200-rke2-site-gate", Constraint: "K8s.server.version"}}
+	loaded.ComponentRefs = []ComponentRef{{
+		Name:             "cert-manager",
+		Namespace:        "cert-manager",
+		PreManifestFiles: []string{"components/sriov-ib-networks/manifests/nvke-vr200.yaml"},
+	}}
+	if _, deprecated := loaded.NormalizeDeprecated(); !deprecated {
+		t.Fatal("the earlier spellings were not rewritten")
+	}
+	if got, want := loaded.Metadata.ConstraintWarnings[0].Overlay, loaded.Metadata.ExcludedOverlays[0].Name; got != want {
+		t.Errorf("constraintWarnings names %q but excludedOverlays names %q; one overlay has two names", got, want)
+	}
+	if got, want := loaded.ComponentRefs[0].PreManifestFiles[0], "components/sriov-ib-networks/manifests/nvke-vera-rubin-nvl72.yaml"; got != want {
+		t.Errorf("preManifestFiles[0] = %q, want %q", got, want)
+	}
+
+	edited := loaded.DeepCopy()
+	edited.ComponentRefs[0].Namespace = "site-cert-manager"
+
+	recorded := edited.AsRecorded()
+	if got := recorded.ComponentRefs[0].Namespace; got != "site-cert-manager" {
+		t.Errorf("recorded namespace = %q; the edit made after loading was dropped", got)
+	}
+	if string(recorded.Criteria.Accelerator) != earlierAccelerator ||
+		recorded.Metadata.AppliedOverlays[1] != "vr200-rke2-ubuntu-training" ||
+		recorded.Metadata.ConstraintWarnings[0].Overlay != "vr200-rke2-site-gate" ||
+		recorded.ComponentRefs[0].PreManifestFiles[0] != "components/sriov-ib-networks/manifests/nvke-vr200.yaml" {
+
+		t.Errorf("recorded spellings were not restored: %+v %v %+v %v", recorded.Criteria,
+			recorded.Metadata.AppliedOverlays, recorded.Metadata.ConstraintWarnings, recorded.ComponentRefs[0].PreManifestFiles)
+	}
+
+	// Changing what one recipe reports as recorded must not reach another.
+	recorded.Metadata.AppliedOverlays[1] = "tampered"
+	recorded.Criteria.Accelerator = "tampered"
+	original := loaded.AsRecorded()
+	if original.Metadata.AppliedOverlays[1] != "vr200-rke2-ubuntu-training" || string(original.Criteria.Accelerator) != earlierAccelerator {
+		t.Errorf("the original's recorded form changed: %v %q", original.Metadata.AppliedOverlays, original.Criteria.Accelerator)
+	}
+	if original.ComponentRefs[0].Namespace != "cert-manager" {
+		t.Errorf("the original picked up the copy's edit: namespace %q", original.ComponentRefs[0].Namespace)
+	}
+}
+
+// A manifest that was renamed is still read by the path it had before. That
+// covers references that reach a provider without having been rewritten, such
+// as a mixin or a recipe a Go caller decoded and adopted.
+func TestRenamedManifestReadByEarlierPath(t *testing.T) {
+	ctx := context.Background()
+	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), "")
+	for earlier, current := range renamedManifests {
+		want, err := embedded.ReadFile(ctx, current)
+		if err != nil {
+			t.Fatalf("ReadFile(%s): %v", current, err)
+		}
+		got, err := embedded.ReadFile(ctx, earlier)
+		if err != nil {
+			t.Errorf("embedded ReadFile(%s): %v", earlier, err)
+		} else if string(got) != string(want) {
+			t.Errorf("embedded ReadFile(%s) did not return the renamed manifest", earlier)
+		}
+		captured := &ArtifactProvider{files: map[string][]byte{current: want}}
+		if got, err := captured.ReadFile(ctx, earlier); err != nil || string(got) != string(want) {
+			t.Errorf("captured ReadFile(%s) = %d bytes, %v; want the renamed manifest", earlier, len(got), err)
+		}
+	}
+	if _, err := embedded.ReadFile(ctx, "components/sriov-ib-networks/manifests/no-such-file.yaml"); err == nil {
+		t.Error("a path that was never a manifest was read")
+	}
+}
+
+// An overlay renamed with its accelerator value is still found by the name it
+// had before, the way a Go caller holding that name would look it up.
+func TestGetRecipeByEarlierName(t *testing.T) {
+	store, err := LoadMetadataStoreFor(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("LoadMetadataStoreFor: %v", err)
+	}
+	current, ok := store.GetRecipeByName("vera-rubin-nvl72-rke2-ubuntu-training")
+	if !ok {
+		t.Fatal("the current name is not in the store")
+	}
+	earlier, ok := store.GetRecipeByName("vr200-rke2-ubuntu-training")
+	if !ok || earlier != current {
+		t.Errorf("GetRecipeByName(earlier name) = %v, %v; want the renamed overlay", earlier, ok)
+	}
+	if _, ok := store.GetRecipeByName("vr200-no-such-overlay"); ok {
+		t.Error("an earlier-style name with no overlay behind it was found")
 	}
 }
