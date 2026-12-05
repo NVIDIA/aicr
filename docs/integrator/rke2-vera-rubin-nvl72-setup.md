@@ -109,10 +109,12 @@ Skyhook CR (`tuning`, from `nodewright-customizations`) ships in each leaf and
 carries two rebooting packages:
 
 - `nvidia-tuned` — writes its native profile for this accelerator on rke2 to
-  `/etc/default/grub.d`. nodewright-packages publishes that profile as
-  `vr200/rke2`, so that is the name `tuned-adm` and the rendered Skyhook
-  resource show; the specific profile is intent-dependent, so
-  `tuned-adm active` reports different profiles on different leaves:
+  `/etc/default/grub.d`. nodewright-packages names its profiles
+  `{service}-{accelerator}-{intent}` and publishes this accelerator as
+  `vr200`, which is also the `accelerator` value in the rendered Skyhook
+  resource. The profile is intent-dependent, so `tuned-adm active` reports
+  `rke2-vr200-multiNodeTraining` on the training leaves and
+  `rke2-vr200-inference` on the inference leaves:
   - Training (`vera-rubin-nvl72-rke2-ubuntu-training`) applies `multiNodeTraining`,
     whose `[bootloader]` stanza adds IOMMU passthrough,
     `init_on_alloc=0`, NUMA balancing off, hugepages, and earlycon.

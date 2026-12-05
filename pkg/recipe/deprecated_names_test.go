@@ -584,3 +584,57 @@ func TestRecipeResultPartialMigration(t *testing.T) {
 		t.Error("AsRecorded() of an unchanged recipe should be the recipe itself")
 	}
 }
+
+// The store's exported queries are reachable by a Go caller without the
+// builder, so they accept the deprecated constant on their own and leave the
+// caller's criteria as they were.
+func TestStoreQueriesAcceptUnparsedEarlierAccelerator(t *testing.T) {
+	ctx := context.Background()
+	store, err := LoadMetadataStoreFor(ctx, nil)
+	if err != nil {
+		t.Fatalf("LoadMetadataStoreFor: %v", err)
+	}
+	criteria := func(accelerator CriteriaAcceleratorType) *Criteria {
+		c := NewCriteria()
+		c.Service = CriteriaServiceRKE2
+		c.Accelerator = accelerator
+		c.OS = CriteriaOSUbuntu
+		c.Intent = CriteriaIntentTraining
+		return c
+	}
+	earlier := criteria(CriteriaAcceleratorVR200)
+	current := criteria(CriteriaAcceleratorVeraRubinNVL72)
+
+	names := func(overlays []*RecipeMetadata) []string {
+		out := make([]string, 0, len(overlays))
+		for _, overlay := range overlays {
+			out = append(out, overlay.Metadata.Name)
+		}
+		slices.Sort(out)
+		return out
+	}
+	want := names(store.FindMatchingOverlays(current))
+	if len(want) == 0 {
+		t.Fatal("the current value matches no overlay; the comparison below would pass vacuously")
+	}
+	if got := names(store.FindMatchingOverlays(earlier)); !slices.Equal(got, want) {
+		t.Errorf("FindMatchingOverlays(earlier) = %v, want %v", got, want)
+	}
+
+	result, err := store.BuildRecipeResult(ctx, earlier)
+	if err != nil {
+		t.Fatalf("BuildRecipeResult(earlier): %v", err)
+	}
+	if !slices.Contains(result.Metadata.AppliedOverlays, "vera-rubin-nvl72-rke2-ubuntu-training") {
+		t.Errorf("BuildRecipeResult(earlier) applied %v", result.Metadata.AppliedOverlays)
+	}
+
+	filter := &Criteria{Accelerator: CriteriaAcceleratorVR200}
+	if got, wantCount := len(store.ListCatalog(filter)), len(store.ListCatalog(&Criteria{Accelerator: CriteriaAcceleratorVeraRubinNVL72})); got != wantCount || got == 0 {
+		t.Errorf("ListCatalog(earlier) returned %d entries, want %d (non-zero)", got, wantCount)
+	}
+
+	if earlier.Accelerator != CriteriaAcceleratorVR200 || filter.Accelerator != CriteriaAcceleratorVR200 {
+		t.Error("a store query changed the caller's criteria")
+	}
+}
