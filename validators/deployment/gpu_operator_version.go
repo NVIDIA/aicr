@@ -16,6 +16,7 @@ package main
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"strings"
 
@@ -116,15 +117,19 @@ func getGPUOperatorVersion(ctx context.Context, clientset kubernetes.Interface) 
 			if err == nil && (version != "" || pinnedImage != "") {
 				return version, pinnedImage, nil
 			}
-			// Keep the most telling failure: a later NotFound (the operator
-			// lives elsewhere) must not replace a denied or timed-out read, or
-			// the caller reports an internal error instead of the RBAC cause.
-			if err != nil && (lastErr == nil || apierrors.IsNotFound(lastErr) || !apierrors.IsNotFound(err)) {
+			// Keep the first error that is not NotFound: a later NotFound (the
+			// operator lives elsewhere) or a later failed read must not replace
+			// a denied read, so a caller can still name RBAC as the cause.
+			if err != nil && (lastErr == nil || apierrors.IsNotFound(lastErr)) {
 				lastErr = err
 			}
 		}
 	}
 
+	// A failed read is not a missing Deployment: keep the read's code.
+	if se, ok := stderrors.AsType[*errors.StructuredError](lastErr); ok && se.Code != errors.ErrCodeNotFound {
+		return "", "", errors.Wrap(se.Code, "could not read the GPU operator deployment", lastErr)
+	}
 	return "", "", errors.Wrap(errors.ErrCodeNotFound,
 		"could not find GPU operator deployment in common namespaces", lastErr)
 }
@@ -137,8 +142,13 @@ func getGPUOperatorVersion(ctx context.Context, clientset kubernetes.Interface) 
 func getVersionFromDeployment(ctx context.Context, clientset kubernetes.Interface, namespace, name string) (string, string, error) {
 	deployment, err := clientset.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
-		return "", "", errors.Wrap(errors.ErrCodeNotFound,
-			fmt.Sprintf("failed to get deployment %s/%s", namespace, name), err)
+		// Only a missing Deployment is NOT_FOUND; a denied or failed read keeps
+		// the code of its cause.
+		code := errors.ErrCodeNotFound
+		if !apierrors.IsNotFound(err) {
+			code = readErrorCode(err)
+		}
+		return "", "", errors.Wrap(code, fmt.Sprintf("failed to get deployment %s/%s", namespace, name), err)
 	}
 
 	// Strategy 1: Check standard version label. A blank value counts as absent.

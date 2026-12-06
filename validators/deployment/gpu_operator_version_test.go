@@ -309,7 +309,44 @@ func TestGetGPUOperatorVersionKeepsADeniedRead(t *testing.T) {
 			if !apierrors.IsForbidden(err) {
 				t.Fatalf("getGPUOperatorVersion() error = %v, want the Forbidden read to be kept", err)
 			}
+			if got := errorstest.ReportedCode(err); got != errors.ErrCodeUnauthorized {
+				t.Errorf("code = %s, want %s", got, errors.ErrCodeUnauthorized)
+			}
+			if strings.Contains(err.Error(), string(errors.ErrCodeNotFound)) {
+				t.Errorf("error %q calls a denied read NOT_FOUND", err)
+			}
 		})
+	}
+
+	// A later failed read must not replace the denied one either.
+	t.Run("denied, then timed out", func(t *testing.T) {
+		client := k8sfake.NewClientset()
+		client.PrependReactor("get", "deployments", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			switch action.GetNamespace() {
+			case gpuOperatorNamespace:
+				return true, nil, apierrors.NewForbidden(corev1.Resource("deployments"), "gpu-operator", fmt.Errorf("RBAC: access denied"))
+			case "nvidia-gpu-operator":
+				return true, nil, apierrors.NewTimeoutError("request timed out", 1)
+			}
+			return false, nil, nil
+		})
+
+		_, _, err := getGPUOperatorVersion(context.Background(), client)
+		if !apierrors.IsForbidden(err) {
+			t.Fatalf("getGPUOperatorVersion() error = %v, want the first, Forbidden read to be kept", err)
+		}
+	})
+}
+
+// TestGetGPUOperatorVersionNotFoundCode: only a cluster where no candidate
+// Deployment exists reports NOT_FOUND.
+func TestGetGPUOperatorVersionNotFoundCode(t *testing.T) {
+	_, _, err := getGPUOperatorVersion(context.Background(), k8sfake.NewClientset())
+	if got := errorstest.ReportedCode(err); got != errors.ErrCodeNotFound {
+		t.Errorf("code = %s, want %s (error %v)", got, errors.ErrCodeNotFound, err)
+	}
+	if !strings.Contains(fmt.Sprint(err), "could not find GPU operator deployment") {
+		t.Errorf("error %v should say no deployment was found", err)
 	}
 }
 

@@ -102,9 +102,10 @@ var (
 	}
 )
 
-// snapshotRequirement is the outcome of one prerequisite. code is set on every
-// failed read and empty when the cluster was read and does not meet the
-// requirement.
+// snapshotRequirement is the outcome of one prerequisite. code is set when a
+// read the outcome rests on failed, and empty when the cluster was read and
+// does not meet the requirement. A failed read that only explains a failure,
+// such as the agent DaemonSet's events, leaves it empty.
 type snapshotRequirement struct {
 	name   string
 	ok     bool
@@ -112,12 +113,12 @@ type snapshotRequirement struct {
 	code   errors.ErrorCode
 }
 
-// snapshotReadCode names the error code for a failed read of a prerequisite: a
+// readErrorCode names the error code for a failed read of a prerequisite: a
 // denied read is UNAUTHORIZED (the validator cannot see it, which is an RBAC
 // problem, not a cluster fault), a timeout is TIMEOUT, an unavailable API
 // server or a dropped connection is SERVICE_UNAVAILABLE (as in
 // classifyCapabilityProbeError), anything else INTERNAL.
-func snapshotReadCode(err error) errors.ErrorCode {
+func readErrorCode(err error) errors.ErrorCode {
 	switch {
 	case apierrors.IsForbidden(err), apierrors.IsUnauthorized(err):
 		return errors.ErrCodeUnauthorized
@@ -180,7 +181,7 @@ func checkSnapshotRequirements(ctx *validators.Context) error {
 			)
 		}
 	} else {
-		results = append(results, snapshotRequirement{name: snapshotGPUNodesName, code: snapshotReadCode(err),
+		results = append(results, snapshotRequirement{name: snapshotGPUNodesName, code: readErrorCode(err),
 			detail: "could not list GPU nodes, so the node requirements (kernel, container-runtime, driver, mig) were not evaluated: " + err.Error()})
 	}
 	namespace := snapshotNamespace(ctx)
@@ -223,7 +224,8 @@ func snapshotNamespace(ctx *validators.Context) string {
 func snapshotGPUNodesRequirement(nodes []corev1.Node) snapshotRequirement {
 	if len(nodes) == 0 {
 		return snapshotRequirement{name: snapshotGPUNodesName, detail: "no node carries " + snapshotGPUPresentLabel +
-			"=true; Snapshot's agent runs only on GPU nodes"}
+			"=true, so the node requirements (kernel, container-runtime, driver, mig) were not evaluated; " +
+			"Snapshot's agent runs only on GPU nodes"}
 	}
 	return snapshotRequirement{name: snapshotGPUNodesName, ok: true, detail: fmt.Sprintf("%d GPU node(s)", len(nodes))}
 }
@@ -274,16 +276,18 @@ func snapshotRuntimeRequirement(nodes []corev1.Node) snapshotRequirement {
 func snapshotDriverRequirement(nodes []corev1.Node) snapshotRequirement {
 	var bad []string
 	for _, n := range nodes {
-		raw, found := n.Labels[snapshotDriverMajorLabel]
+		label := snapshotDriverMajorLabel
+		raw, found := n.Labels[label]
 		if !found {
-			raw, found = n.Labels[snapshotLegacyDriverMajorLabel]
+			label = snapshotLegacyDriverMajorLabel
+			raw, found = n.Labels[label]
 		}
 		major, err := strconv.Atoi(raw)
 		switch {
 		case !found:
 			bad = append(bad, fmt.Sprintf("%s does not report %s", n.Name, snapshotDriverMajorLabel))
 		case err != nil:
-			bad = append(bad, fmt.Sprintf("%s reports a non-numeric %s: %q", n.Name, snapshotDriverMajorLabel, raw))
+			bad = append(bad, fmt.Sprintf("%s reports a non-numeric %s: %q", n.Name, label, raw))
 		case major < snapshotDriverMajorFloor:
 			bad = append(bad, fmt.Sprintf("%s runs driver %d", n.Name, major))
 		}
@@ -311,7 +315,7 @@ func snapshotMIGRequirement(nodes []corev1.Node) snapshotRequirement {
 func snapshotGPUOperatorRequirement(ctx *validators.Context) snapshotRequirement {
 	version, pinnedImage, err := getGPUOperatorVersion(ctx.Ctx, ctx.Clientset)
 	if err != nil {
-		return snapshotRequirement{name: gpuOperatorComponent, detail: "could not detect the GPU Operator version: " + err.Error(), code: snapshotReadCode(err)}
+		return snapshotRequirement{name: gpuOperatorComponent, detail: "could not detect the GPU Operator version: " + err.Error(), code: readErrorCode(err)}
 	}
 	// A digest is not a version, so the floor cannot be evaluated: fail closed.
 	if version == "" {
@@ -396,7 +400,7 @@ func snapshotSharedNodeProblem(ctx *validators.Context, deploy *appsv1.Deploymen
 	}
 	all, err := ctx.Clientset.CoreV1().Nodes().List(ctx.Ctx, metav1.ListOptions{})
 	if err != nil {
-		return "could not list the nodes to see where the snapshot operator can run: " + err.Error(), snapshotReadCode(err)
+		return "could not list the nodes to see where the snapshot operator can run: " + err.Error(), readErrorCode(err)
 	}
 	affinity := nodeaffinity.GetRequiredNodeAffinity(&corev1.Pod{Spec: deploy.Spec.Template.Spec})
 	gpuMatches := false
@@ -486,7 +490,7 @@ func snapshotStoreRequirement(ctx *validators.Context, namespace string, gpuNode
 	name := "checkpoint-store"
 	deploy, found, err := snapshotFindOperator(ctx, namespace)
 	if err != nil {
-		return snapshotRequirement{name: name, code: snapshotReadCode(err),
+		return snapshotRequirement{name: name, code: readErrorCode(err),
 			detail: fmt.Sprintf("could not list the Deployments in %s, so the snapshot operator and the checkpoint claim it mounts are unknown: %v",
 				namespace, err)}
 	}
@@ -502,7 +506,7 @@ func snapshotStoreRequirement(ctx *validators.Context, namespace string, gpuNode
 			"claim %s/%s, which the snapshot operator mounts, does not exist", namespace, claimName)}
 	}
 	if err != nil {
-		return snapshotRequirement{name: name, code: snapshotReadCode(err),
+		return snapshotRequirement{name: name, code: readErrorCode(err),
 			detail: fmt.Sprintf("could not read claim %s/%s: %v", namespace, claimName, err)}
 	}
 	if claim.Status.Phase != corev1.ClaimBound {
@@ -568,7 +572,7 @@ func snapshotNamespaceRequirement(ctx *validators.Context, namespace string, gpu
 		return snapshotRequirement{name: name, detail: "namespace " + namespace + " does not exist, so Snapshot is not installed there"}
 	}
 	if err != nil {
-		return snapshotRequirement{name: name, code: snapshotReadCode(err),
+		return snapshotRequirement{name: name, code: readErrorCode(err),
 			detail: fmt.Sprintf("could not read namespace %s: %v", namespace, err)}
 	}
 	level := ns.Labels[snapshotPodSecurityLabel]
@@ -578,7 +582,7 @@ func snapshotNamespaceRequirement(ctx *validators.Context, namespace string, gpu
 	}
 	agent, found, err := snapshotFindAgent(ctx, namespace)
 	if err != nil {
-		return snapshotRequirement{name: name, code: snapshotReadCode(err),
+		return snapshotRequirement{name: name, code: readErrorCode(err),
 			detail: fmt.Sprintf("could not read the snapshot agent DaemonSet in %s, so whether its pods were admitted is unknown: %v", namespace, err)}
 	}
 	if found && agent.Status.DesiredNumberScheduled > 0 {
@@ -741,17 +745,28 @@ func snapshotAdmitsPrivilegedPod(ctx *validators.Context, name, namespace, servi
 			return snapshotRequirement{name: name, detail: fmt.Sprintf(
 				"namespace %s has no %s label and Pod Security would not admit a privileged pod there (dry run): %v; the node agent is privileged, so label the namespace %s=%s",
 				namespace, snapshotPodSecurityLabel, err, snapshotPodSecurityLabel, snapshotPrivilegedLevel)}
-		case apierrors.IsForbidden(err):
+		case snapshotAdmissionRefused(err):
 			return snapshotRequirement{name: name, detail: fmt.Sprintf(
 				"namespace %s has no %s label and admission refused a privileged pod there (dry run) for a reason other than Pod Security, so the label would not fix it: %v",
 				namespace, snapshotPodSecurityLabel, err)}
 		}
-		return snapshotRequirement{name: name, code: snapshotReadCode(err), detail: fmt.Sprintf(
+		return snapshotRequirement{name: name, code: readErrorCode(err), detail: fmt.Sprintf(
 			"namespace %s has no %s label and the privileged-pod admission dry run failed, so admission could not be evaluated: %v",
 			namespace, snapshotPodSecurityLabel, err)}
 	}
 	return snapshotRequirement{name: name, ok: true, detail: "namespace " + namespace +
 		" admits a privileged pod (server-side dry run sent by the validator; no snapshot agent pods to judge by)"}
+}
+
+// snapshotAdmissionRefused reports whether admission refused the dry run. A
+// webhook denial carries the code the webhook set, 400 when it set none, and a
+// ValidatingAdmissionPolicy's carries the reason its validation names, 422 by
+// default, so those two are known by their message.
+func snapshotAdmissionRefused(err error) bool {
+	msg := err.Error()
+	return apierrors.IsForbidden(err) ||
+		(strings.Contains(msg, "admission webhook") && strings.Contains(msg, "denied the request")) ||
+		(strings.Contains(msg, "ValidatingAdmissionPolicy") && strings.Contains(msg, "denied request"))
 }
 
 // snapshotKernelRelease picks major and minor off a kernel release; Azure Linux

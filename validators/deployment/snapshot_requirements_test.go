@@ -18,6 +18,7 @@ import (
 	"context"
 	stderrors "errors"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"slices"
@@ -388,6 +389,12 @@ func TestCheckSnapshotRequirements_OperatorImageReferences(t *testing.T) {
 		},
 		{name: "release candidate annotation of the floor version", annotation: "v26.3.0-rc.1", image: digestOnly},
 		{
+			name:    "a version that does not compare fails closed",
+			label:   "main",
+			image:   digestOnly,
+			wantErr: "could not compare GPU Operator vmain with >= v26.3.0",
+		},
+		{
 			name:       "release candidate annotation below the floor",
 			annotation: "v26.2.0-rc.1",
 			image:      digestOnly,
@@ -442,8 +449,10 @@ func TestCheckSnapshotRequirements_ReportsEveryFailure(t *testing.T) {
 }
 
 // TestCheckSnapshotRequirements_SingleNodeReadWriteOnceIsAccepted covers the
-// node-local checkpoint store: a ReadWriteOnce claim works while there is one
-// GPU node, because only that node's agent ever mounts it.
+// node-local checkpoint store: a ReadWriteOnce claim passes when the one GPU
+// node is the only node the operator can run on, so the operator and that
+// node's agent mount the claim from the same node. This cluster has no other
+// node.
 func TestCheckSnapshotRequirements_SingleNodeReadWriteOnceIsAccepted(t *testing.T) {
 	t.Parallel()
 
@@ -620,6 +629,8 @@ func TestSnapshotKernelSupported(t *testing.T) {
 		{"4.18.0-513.el8.x86_64", false},
 		{"not-a-version", false},
 		{"", false},
+		{"99999999999999999999.1", false}, // major overflows int
+		{"6.99999999999999999999", false}, // minor overflows int
 	}
 	for _, tt := range tests {
 		if got := snapshotKernelSupported(tt.kernel); got != tt.want {
@@ -683,16 +694,20 @@ func TestCheckSnapshotRequirements_DriverLabels(t *testing.T) {
 
 	const current, legacy = "nvidia.com/cuda.driver-version.major", "nvidia.com/cuda.driver.major"
 	tests := []struct {
-		name    string
-		labels  map[string]string // replaces the node's driver labels
-		wantErr bool
+		name     string
+		labels   map[string]string // replaces the node's driver labels
+		wantErr  bool
+		wantText string
 	}{
 		{name: "current label only", labels: map[string]string{current: "580"}},
 		{name: "legacy label only", labels: map[string]string{legacy: "580"}},
 		{name: "current label wins over a stale legacy one", labels: map[string]string{current: "575", legacy: "580"}, wantErr: true},
 		{name: "old driver on the current label", labels: map[string]string{current: "570"}, wantErr: true},
 		{name: "neither label", labels: map[string]string{}, wantErr: true},
-		{name: "not a number", labels: map[string]string{current: "latest"}, wantErr: true},
+		{name: "not a number", labels: map[string]string{current: "latest"}, wantErr: true,
+			wantText: "reports a non-numeric " + current + `: "latest"`},
+		{name: "not a number on the legacy label", labels: map[string]string{legacy: "latest"}, wantErr: true,
+			wantText: "reports a non-numeric " + legacy + `: "latest"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -712,6 +727,9 @@ func TestCheckSnapshotRequirements_DriverLabels(t *testing.T) {
 			}
 			if err != nil && !strings.Contains(err.Error(), "driver") {
 				t.Errorf("error %q should name the driver requirement", err)
+			}
+			if tt.wantText != "" && (err == nil || !strings.Contains(err.Error(), tt.wantText)) {
+				t.Errorf("error %v should contain %q", err, tt.wantText)
 			}
 		})
 	}
@@ -1186,6 +1204,33 @@ func TestCheckSnapshotRequirements_ReportsEachRequirement(t *testing.T) {
 	}
 }
 
+// TestCheckSnapshotRequirements_NoGPUNodeSkipsTheNodeRequirements: with no GPU
+// node, gpu-nodes fails and says the four node requirements were not
+// evaluated, and no empty line is printed for them.
+func TestCheckSnapshotRequirements_NoGPUNodeSkipsTheNodeRequirements(t *testing.T) {
+	c := readySnapshotCluster()
+	c.nodes = nil
+	c.namespace = map[string]string{snapshotPodSecurityLabel: snapshotPrivilegedLevel}
+
+	out, err := captureStdout(t, func() error {
+		return checkSnapshotRequirements(snapshotContext(true, c.objects()))
+	})
+	if err == nil {
+		t.Fatal("checkSnapshotRequirements() = nil, want the gpu-nodes failure")
+	}
+	want := []string{
+		"FAIL gpu-nodes: no node carries nvidia.com/gpu.present=true, so the node requirements " +
+			"(kernel, container-runtime, driver, mig) were not evaluated; Snapshot's agent runs only on GPU nodes",
+		"PASS gpu-operator: GPU Operator v26.7.2 meets >= v26.3.0",
+		"PASS checkpoint-store: claim snapshot/snapshot-pvc is bound and ReadWriteMany",
+		"PASS privileged-namespace: namespace snapshot enforces the privileged Pod Security level",
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if !slices.Equal(lines, want) {
+		t.Errorf("report lines =\n%s\nwant\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 // TestCheckSnapshotRequirements_RawBlockClaimIsRejected: Snapshot mounts the
 // checkpoint claim as a filesystem, so an explicit Block volume mode fails
 // whatever the access mode; an omitted or Filesystem mode is fine.
@@ -1490,6 +1535,22 @@ func TestCheckSnapshotRequirements_AdmissionDryRunErrors(t *testing.T) {
 			want:     errors.ErrCodeInternal,
 			wantText: refused + `: pods "probe" is forbidden: ` + webhook403,
 		},
+		{
+			name: "a policy webhook refuses with no code (400)",
+			denial: &apierrors.StatusError{ErrStatus: metav1.Status{Status: metav1.StatusFailure, Code: http.StatusBadRequest,
+				Message: `admission webhook "validate.kyverno.svc-fail" denied the request: privileged containers are not allowed`}},
+			want:     errors.ErrCodeInternal,
+			wantText: refused + `: admission webhook "validate.kyverno.svc-fail" denied the request`,
+		},
+		{
+			name: "a ValidatingAdmissionPolicy refuses (422)",
+			denial: &apierrors.StatusError{ErrStatus: metav1.Status{Status: metav1.StatusFailure, Code: http.StatusUnprocessableEntity,
+				Reason: metav1.StatusReasonInvalid, Message: "ValidatingAdmissionPolicy 'no-privileged' with binding 'all' denied request: privileged is not allowed"}},
+			want:     errors.ErrCodeInternal,
+			wantText: refused + ": ValidatingAdmissionPolicy 'no-privileged' with binding 'all' denied request",
+		},
+		{name: "an invalid request that no policy denied", denial: apierrors.NewBadRequest("the server rejected our request"),
+			want: errors.ErrCodeInternal, wantText: notJudged},
 		{
 			name:     "an exhausted ResourceQuota refuses",
 			denial:   apierrors.NewForbidden(corev1.Resource("pods"), "probe", stderrors.New("exceeded quota: pods, requested: pods=1, used: pods=10, limited: pods=10")),
