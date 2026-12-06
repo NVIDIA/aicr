@@ -933,7 +933,9 @@ is therefore the single source of truth for a component's version, and
 `base`/overlay/mixin `componentRefs` carry **no version pins** apart
 from declared divergences (#1616): resolution falls back to the
 registry default, so a version bump edits `registry.yaml` in one place
-and no overlay needs touching. `TestOverlayVersionPinsMatchRegistry`
+and no overlay pin needs touching. A deployment constraint the new pin no
+longer satisfies still needs updating, as described at the end of this
+section. `TestOverlayVersionPinsMatchRegistry`
 (`pkg/recipe/version_pin_guard_test.go`, run by `make test` →
 `make qualify`) fails on a non-exempted pin whenever the component has
 a matching registry default: a pin that diverges from it is undeclared
@@ -951,6 +953,18 @@ today; a Kustomize `tag` exemption is rejected until the BOM variants
 pipeline can represent it. Do **not** exempt a component whose only
 consumer diverges; that reinstates the exact fiction the guard
 prevents.
+
+A `Deployment.<component>.version` constraint must admit the recipe's
+own pin for that component, for components whose chart version tracks
+the running version the deployment check measures, as gpu-operator's
+does. `TestDeploymentVersionConstraintsAdmitPins` in `pkg/recipe`
+resolves every overlay with criteria, and each of its profile
+selections, and fails when a constraint does not admit the pin. A bump
+past an exact-match constraint therefore fails until the constraint
+moves with it. A floor is the oldest version the recipe supports. Do
+not raise it to the pin on every bump, because that rejects older
+clusters the recipe still supports. `Deployment.gpu-driver.version`
+names no component and is not compared.
 
 ## Common Pitfalls
 
@@ -983,7 +997,9 @@ prevents.
 - **Pinning a component version/tag in a recipe ref.** The registry
   default (`helm.defaultVersion` / `kustomize.defaultTag`) is the single
   source of truth and `base`/overlay/mixin refs carry no non-exempted
-  version/tag pins; a bump edits `registry.yaml` only.
+  version/tag pins. A bump edits `registry.yaml` and any
+  [deployment constraint](#version-pinning-is-single-source) the new pin
+  no longer satisfies.
   `TestOverlayVersionPinsMatchRegistry` fails on a non-exempted pin with
   a matching registry default — divergent (undeclared drift; most
   dangerously, when the diverging overlay is the component's sole
