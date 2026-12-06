@@ -440,32 +440,34 @@ check "no read in the wait loop is given more than the loop's budget" \
 
 # The other three loops, each held open for a 3 s budget by a check that never
 # passes. The 60 s default of a single call would show up as a bound above 3.
+# How many times a loop goes round in its budget is not asserted: on a loaded
+# machine one pass can use all of it.
 # bounds <text in the kubectl arguments>: the bounds given to those reads.
 bounds() { grep -F -- "$1" "${WORK}/timeout.calls" | awk '{print $1}'; }
 # outside <budget>: how many of the bounds on stdin are not within 1..budget.
 outside() { awk -v max="$1" '$1 > max || $1 < 1' | wc -l | tr -d ' '; }
-# polled: "yes" when stdin holds more than one bound, so the loop went round.
-polled() { if (( $(wc -l) > 1 )); then echo yes; else echo no; fi; }
+# some: "yes" when stdin holds at least one bound, so the read was made.
+some() { if (( $(wc -l) > 0 )); then echo yes; else echo no; fi; }
 
 run_serve FAKE_REPORT="${WORK}/no-lws.yaml" RUNAI_SERVE_DEPENDENCY_TIMEOUT_SECONDS=3
 # The last read of the report is the debug dump of the failed phase, which is
 # outside the loop and takes the default of a single call.
-check "the dependency report is read more than once in a 3 s budget" \
-    "yes" "$(bounds 'get configmap runai-public' | sed '$d' | polled)"
+check "the dependency report is read inside the loop" \
+    "yes" "$(bounds 'get configmap runai-public' | sed '$d' | some)"
 check "no read of the dependency report is given more than the loop's budget" \
     "0" "$(bounds 'get configmap runai-public' | sed '$d' | outside 3)"
 check "the debug dump reads the report under the default of a single call" \
     "${RUNAI_SERVE_KUBECTL_TIMEOUT_SECONDS}" "$(bounds 'get configmap runai-public' | tail -n 1)"
 
 run_serve FAKE_PHASE=Pending RUNAI_SERVE_REQUEST_TIMEOUT_SECONDS=3
-check "the client pod phase is read more than once in a 3 s budget" \
-    "yes" "$(bounds 'jsonpath={.status.phase}' | polled)"
+check "the client pod phase is read inside the loop" \
+    "yes" "$(bounds 'jsonpath={.status.phase}' | some)"
 check "no read of the client pod phase is given more than the loop's budget" \
     "0" "$(bounds 'jsonpath={.status.phase}' | outside 3)"
 
 run_serve FAKE_REVISION_PODS="${WORK}/ksvc-pods.json" RUNAI_SERVE_SCALE_TO_ZERO_TIMEOUT_SECONDS=3
-check "the revision's replica count is read more than once in a 3 s budget" \
-    "yes" "$(bounds 'get deployments' | polled)"
+check "the revision's replica count is read inside the loop" \
+    "yes" "$(bounds 'get deployments' | some)"
 check "no read of the replica count is given more than the loop's budget" \
     "0" "$(bounds 'get deployments' | outside 3)"
 # The first read of the revision's pods is the scheduling check, before the

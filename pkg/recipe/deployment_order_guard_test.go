@@ -175,7 +175,7 @@ func TestDeploymentOrderGuards(t *testing.T) {
 				{"gpu-operator", "nvsentinel"},
 			},
 		},
-		// The two Run:ai leaves disable the base chain's kai-scheduler (the
+		// The two Run:ai training leaves disable the base chain's kai-scheduler (the
 		// chart bundles its own) but keep the ref, so the resolver still sees
 		// the component and the preflight mixin's edge still resolves.
 		// runai-cluster's own edges order it after the GPU and monitoring

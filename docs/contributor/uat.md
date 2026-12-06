@@ -92,7 +92,7 @@ AICR_RUNAI_PROJECT_NAMESPACE="${PROJECT_NAMESPACE}" AICR_BIN="$(command -v aicr)
   ./tests/uat/gcp/run runai-serve tests/uat/gcp/tests/h100-inference-config.yaml
 ```
 
-The config file is only checked for existence by this phase. Run that way, it passed once on a GKE cluster under Run:ai 3.0.26. What a lane still needs: a control plane to register with, a cluster record and a bootstrap token minted per run, a Project with quota, and a `platform` input on the cloud workflow. Training on Run:ai has no CUJ of its own yet: `cuj_phase_for training runai` still returns `train`, which submits a Kubeflow Trainer `TrainJob` that a Run:ai recipe has no CRD for.
+The config file is only checked for existence by this phase. Run that way, it passed once on a GKE cluster under Run:ai 3.0.26. What a lane still needs: a control plane to register with, a cluster record and a bootstrap token minted per run, a Project with quota, and a `platform` input on the cloud workflow that also selects the CUJ step. The cloud workflows pick that step from `inputs.intent` alone, so an inference cell would run Dynamo's `serve`, not `runai-serve`. Training on Run:ai has no CUJ of its own yet: `cuj_phase_for training runai` still returns `train`, which submits a Kubeflow Trainer `TrainJob` that a Run:ai recipe has no CRD for.
 
 ### Nightly intent cadence (both intents, all three clouds)
 
