@@ -38,10 +38,8 @@ const (
 // ReadWriteMany unless storage.pvc.create is false, and with no class it binds
 // only where the cluster's default class supports ReadWriteMany; on a
 // block-only default, such as stock EKS's, the operator stays Pending and the
-// install stops at the snapshot step. It models the bundler's order: recipe
-// values, then --set, then --shared-storage-class injected into the
-// component's registry sharedStorageClassPaths unless --set names the path,
-// then --set-json and --set-file, which can still clear the class. A --dynamic
+// install stops at the snapshot step. Values resolve as the bundler resolves
+// them, including DefaultBundler.applySharedStorageClassOverride. A --dynamic
 // path on or above the class counts as set, since the operator supplies it at
 // install time. A --dynamic storage.pvc.create counts as true, since it can be
 // turned on then.
