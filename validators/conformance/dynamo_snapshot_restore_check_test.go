@@ -51,6 +51,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/rest"
@@ -770,6 +771,23 @@ func TestCheckDynamoSnapshotRestore_RestoreFailures(t *testing.T) {
 			wantErr: []string{"the worker pod ended", "main exited 112", "restore proxy exits 112"},
 		},
 		{
+			name: "frontend crash-loops after the restore",
+			opts: []dgdFakeOpt{notReadyDGD, func(f *dgdFake) {
+				f.pods = func(namespace string) []*corev1.Pod {
+					return []*corev1.Pod{capturePod(namespace), restoredWorker(namespace),
+						graphPod(namespace, "frontend", dgdFrontend, time.Now(), func(p *corev1.Pod) {
+							p.Status.Conditions = nil
+							p.Status.ContainerStatuses = []corev1.ContainerStatus{{
+								Name:                 dgdMainContainer,
+								State:                corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}},
+								LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 1, Reason: "Error"}},
+							}}
+						})}
+				}
+			}},
+			wantErr: []string{"the Dynamo graph did not come up from the checkpoint", "pod frontend stuck", "CrashLoopBackOff"},
+		},
+		{
 			name:    "worker started cold: no restore-from annotation",
 			opts:    []dgdFakeOpt{func(f *dgdFake) { f.pods = workerWith(func(p *corev1.Pod) { p.Annotations = nil }) }},
 			timeout: true,
@@ -862,6 +880,7 @@ func TestCheckDynamoSnapshotRestore_AnswerFailures(t *testing.T) {
 		answer  func(call int) (string, error)
 		wantErr []string
 		fast    bool // fails on the first answer rather than at the timeout
+		code    errors.ErrorCode
 	}{
 		{
 			name:    "wrong answer",
@@ -890,6 +909,16 @@ func TestCheckDynamoSnapshotRestore_AnswerFailures(t *testing.T) {
 			answer:  func(int) (string, error) { return body(""), nil },
 			wantErr: []string{"gave no answer", "has no content"},
 		},
+		{
+			name: "a denied exec ends the wait at once",
+			answer: func(int) (string, error) {
+				return "", errors.Wrap(errors.ErrCodeInternal, "could not ask the frontend",
+					k8serrors.NewForbidden(corev1.Resource("pods/exec"), "frontend", stderrors.New("rbac")))
+			},
+			wantErr: []string{"not permitted to exec into frontend pod frontend", "pods/exec"},
+			fast:    true,
+			code:    errors.ErrCodeUnauthorized,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -911,8 +940,53 @@ func TestCheckDynamoSnapshotRestore_AnswerFailures(t *testing.T) {
 			if tt.fast && time.Since(start) > 30*time.Second {
 				t.Error("a wrong answer must end the wait at once")
 			}
+			if tt.code != "" {
+				errorstest.WantReportedCode(t, err, tt.code)
+			}
 			requireNoLeakedNamespace(t, f.clientset)
 		})
+	}
+}
+
+func TestCheckDynamoSnapshotRestore_ADeniedPodListEndsTheAnswerWaitAtOnce(t *testing.T) {
+	denied := false
+	f := newDGDFake(t, func(f *dgdFake) {
+		// The first ask fails as a lost connection would, and the denial starts
+		// then, so the restore wait has passed and the answer wait's next list is
+		// the one denied.
+		f.answer = func(int) (string, error) {
+			denied = true
+			return "", stderrors.New("connection refused")
+		}
+	})
+	dgdAnswerTimeout = time.Minute
+	f.clientset.PrependReactor("list", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if !denied || action.GetNamespace() == "" {
+			return false, nil, nil
+		}
+		return true, nil, k8serrors.NewForbidden(corev1.Resource("pods"), "", stderrors.New("rbac"))
+	})
+	// The teardown's own pod reads are not under test: lift the denial once the DGD is deleted.
+	f.dyn.PrependReactor("delete", "dynamographdeployments", func(k8stesting.Action) (bool, runtime.Object, error) {
+		denied = false
+		return false, nil, nil
+	})
+	start := time.Now()
+	_, err := f.run(t)
+	errorstest.WantReportedCode(t, err, errors.ErrCodeUnauthorized)
+	if err == nil || !strings.Contains(err.Error(), "not permitted to list pods in namespace") {
+		t.Errorf("error %v should name the missing permission (list pods in the run's namespace)", err)
+	}
+	if time.Since(start) > 30*time.Second {
+		t.Error("a denied pod list must end the answer wait, not run into the answer timeout")
+	}
+	requireNoLeakedNamespace(t, f.clientset)
+}
+
+func TestFrontendResponse_AFailedExecWithNoOutputHasOneSeparator(t *testing.T) {
+	_, err := frontendResponse(podExecResult{}, stderrors.New("stream failed"))
+	if err == nil || strings.Contains(err.Error(), ": :") || !strings.Contains(err.Error(), "could not ask the frontend") {
+		t.Errorf("frontendResponse() error = %v, want \"could not ask the frontend\" and no empty output between separators", err)
 	}
 }
 
@@ -1985,8 +2059,10 @@ func TestCheckDynamoSnapshotRestore_ADeniedPodListEndsTheRestoreWaitAtOnce(t *te
 	dgdRestoreTimeout = time.Minute
 	dgdTeardownTimeout = 100 * time.Millisecond
 	denied := true
-	f.clientset.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
-		if !denied {
+	// Only the graph's namespaced lists are denied: the all-namespace list that
+	// finds a free GPU runs first and must pass for a wait to be reached.
+	f.clientset.PrependReactor("list", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if !denied || action.GetNamespace() == "" {
 			return false, nil, nil
 		}
 		return true, nil, k8serrors.NewForbidden(corev1.Resource("pods"), "", stderrors.New("rbac"))
@@ -1997,10 +2073,13 @@ func TestCheckDynamoSnapshotRestore_ADeniedPodListEndsTheRestoreWaitAtOnce(t *te
 		return false, nil, nil
 	})
 	start := time.Now()
-	_, err := f.run(t)
+	out, err := f.run(t)
 	errorstest.WantReportedCode(t, err, errors.ErrCodeUnauthorized)
-	if err == nil || !strings.Contains(err.Error(), "list pods") {
-		t.Errorf("error %q should name the missing permission (list pods)", err)
+	if err == nil || !strings.Contains(err.Error(), "not permitted to list pods in namespace") {
+		t.Errorf("error %q should name the missing permission (list pods in the run's namespace)", err)
+	}
+	if !strings.Contains(out, "PodSnapshot: ") {
+		t.Errorf("the capture did not complete, so the restore wait was not reached:\n%s", out)
 	}
 	if time.Since(start) > 30*time.Second {
 		t.Error("a denied pod list must end the restore wait, not run into the restore timeout")
@@ -2548,8 +2627,10 @@ func TestCheckDynamoSnapshotRestore_ADeniedPodListEndsTheCaptureWaitAtOnce(t *te
 	f := newDGDFake(t, func(f *dgdFake) { f.dgdStatus = pendingGraph })
 	dgdCaptureTimeout = 10 * time.Second
 	denied := true
-	f.clientset.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
-		if !denied {
+	// Only the graph's namespaced lists are denied: the all-namespace list that
+	// finds a free GPU runs first and must pass for a wait to be reached.
+	f.clientset.PrependReactor("list", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if !denied || action.GetNamespace() == "" {
 			return false, nil, nil
 		}
 		return true, nil, k8serrors.NewForbidden(corev1.Resource("pods"), "", stderrors.New("rbac"))
@@ -2560,10 +2641,13 @@ func TestCheckDynamoSnapshotRestore_ADeniedPodListEndsTheCaptureWaitAtOnce(t *te
 		return false, nil, nil
 	})
 	start := time.Now()
-	_, err := f.run(t)
+	out, err := f.run(t)
 	errorstest.WantReportedCode(t, err, errors.ErrCodeUnauthorized)
-	if err == nil || !strings.Contains(err.Error(), "list pods") {
-		t.Errorf("error %v should name the missing permission (list pods)", err)
+	if err == nil || !strings.Contains(err.Error(), "not permitted to list pods in namespace") {
+		t.Errorf("error %v should name the missing permission (list pods in the run's namespace)", err)
+	}
+	if strings.Contains(out, "PodSnapshot: ") || len(f.dgds) != 1 {
+		t.Errorf("want the capture wait, after the DGD create (%d created), to end the run:\n%s", len(f.dgds), out)
 	}
 	if time.Since(start) > 5*time.Second {
 		t.Error("a denied pod list must end the capture wait, not run into the capture timeout")
@@ -2854,6 +2938,12 @@ func TestRestoreCompatibleNodes(t *testing.T) {
 			names: []string{"a", "b", "c"}, wantCode: errors.ErrCodeUnavailable,
 			wantErr:    []string{"no device-plugin GPU node has an unallocated nvidia.com/gpu", a10Group, "): c; 0 unallocated"},
 			notWantErr: "--toleration"},
+		{name: "every selected group is full, and the error names the selector",
+			nodes:    []*corev1.Node{gpuNodeWith("a", a10, drv, krn), gpuNodeWith("b", a10, drv, krn), pooled},
+			pods:     []*corev1.Pod{gpuPod("on-c", "c", "1", corev1.PodRunning)},
+			selector: map[string]string{"pool": "validation"}, names: []string{"a", "b", "c"}, wantCode: errors.ErrCodeUnavailable,
+			wantErr:    []string{"no device-plugin GPU node that matches --node-selector pool=validation has an unallocated nvidia.com/gpu", "): c; 0 unallocated"},
+			notWantErr: "): a, b"},
 		{name: "every tolerated group is full, tainted nodes with a free GPU are named", nodes: taintedPair(dedicated), tolerations: otherKey,
 			pods:  []*corev1.Pod{gpuPod("on-c", "c", "1", corev1.PodRunning)},
 			names: []string{"a", "b", "c"}, wantCode: errors.ErrCodeUnavailable,
@@ -3157,6 +3247,19 @@ func TestDynamoSnapshotRestore_PodTextCannotForgeAnOutputLine(t *testing.T) {
 		ctx := &validators.Context{Ctx: context.Background(), Clientset: k8sfake.NewClientset(pod)}
 		return podsSummary(ctx, &dgdRun{run: &gpuTestRun{namespace: "ns"}})
 	}
+	phasePod := graphPod("ns", "worker", dgdWorker, time.Now(), func(p *corev1.Pod) { p.Status.Phase = corev1.PodPhase("Running\n" + forged) })
+	failingList := k8sfake.NewClientset()
+	failingList.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, stderrors.New("connection reset\n" + forged)
+	})
+	answerTimeout := func(t *testing.T) string {
+		f := newDGDFake(t, func(f *dgdFake) {
+			f.answer = func(int) (string, error) { return "", stderrors.New("refused\n" + forged) }
+		})
+		dgdAnswerTimeout = 50 * time.Millisecond
+		_, err := f.run(t)
+		return errText("", err)
+	}
 	messages := map[string]string{
 		"a response that is not a chat completion":  errText(completionContent("not json\n" + forged)),
 		"a chat completion without content":         errText(completionContent("{\"choices\":[]\n,\"note\":\"" + forged + "\"}")),
@@ -3166,6 +3269,10 @@ func TestDynamoSnapshotRestore_PodTextCannotForgeAnOutputLine(t *testing.T) {
 		"the worker's Restored status":              describeWorker(restoredStatus, testCheckpointName),
 		"the worker's waiting reason":               describeWorker(waitingPod("ErrImagePull\n"+forged), testCheckpointName),
 		"a pod's waiting reason in the pod summary": summary(waitingPod("ErrImagePull\n" + forged)),
+		"the worker's phase":                        describeWorker(phasePod, testCheckpointName),
+		"a pod's phase in the pod summary":          summary(phasePod),
+		"a failed pod list in the pod summary":      podsSummary(&validators.Context{Ctx: context.Background(), Clientset: failingList}, &dgdRun{run: &gpuTestRun{namespace: "ns"}}),
+		"the answer wait's last problem":            answerTimeout(t),
 	}
 	for name, msg := range messages {
 		if strings.Contains(msg, "\n"+forged) || !strings.Contains(msg, forged) {
@@ -3271,4 +3378,13 @@ func TestDeleteDGDAndWait_RetriesTransientErrors(t *testing.T) {
 			t.Errorf("deleteDGDAndWait() = %q after %d reads, want the read retried until the op timeout", got, *calls)
 		}
 	})
+}
+
+// dgdFailure is dgdFailureOfPods over a fresh list of the graph's pods.
+func dgdFailure(c context.Context, ctx *validators.Context, dynClient dynamic.Interface, r *dgdRun, dgd *unstructured.Unstructured, checkpointReady bool) (string, error) {
+	pods, listErr := dgdPods(c, ctx, r)
+	if denied := forbiddenListError(listErr, "pods", r.run.namespace); denied != nil {
+		return "", denied
+	}
+	return dgdFailureOfPods(c, ctx, dynClient, r, dgd, checkpointReady, pods, listErr == nil)
 }

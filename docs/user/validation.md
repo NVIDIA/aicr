@@ -2033,7 +2033,9 @@ alike in those, read from the `nvidia.com/gpu.product` and
 `nvidia.com/cuda.driver.major`, `.minor` and `.rev` labels) and the kubelet's
 node info. A
 node missing any of these, as one without GPU Feature Discovery labels is, forms
-a group of its own, since it may differ in the value it lacks. Only
+a group of its own, since it may differ in the value it lacks. Snapshot also
+refuses a restore into an image of another digest, so a node that holds an
+older pull of the runtime image's tag can refuse it. Only
 nodes that match `--node-selector` and carry no `NoSchedule` or `NoExecute`
 taint that `--toleration` leaves uncovered are grouped (without `--toleration`
 the graph tolerates every taint), and the check picks the group with the most
@@ -2067,7 +2069,7 @@ worker`, `Frontend answer`) name the failing step:
 | `no device-plugin GPU node for the Dynamo worker` | The worker asks for `nvidia.com/gpu` and no node advertises it |
 | `none of the device-plugin GPU nodes ... matches --node-selector` | The `--node-selector` you passed selects no GPU node the worker can use. Fix the selector, for example `kubernetes.io/hostname=<gpu-node>` |
 | `every device-plugin GPU node ... carries a NoSchedule or NoExecute taint --toleration does not cover` | The `--toleration` you passed replaces the default tolerate-all, and misses the taints named for each node. Add a toleration for each |
-| `no device-plugin GPU node has an unallocated nvidia.com/gpu` | Other workloads hold every GPU on the matching nodes the graph tolerates. The message lists each group of alike nodes, and any node with a free GPU left out for a taint `--toleration` does not cover. Free a GPU, point `--node-selector` at a node with one, or add a `--toleration` for every taint of a named node |
+| `no device-plugin GPU node ... has an unallocated nvidia.com/gpu` | Other workloads hold every GPU on the matching nodes the graph tolerates. With `--node-selector`, the message names it, and only nodes that match it count. The message lists each group of alike nodes, and any node with a free GPU left out for a taint `--toleration` does not cover. Free a GPU, point `--node-selector` at a node with one, or add a `--toleration` for every taint of a named node |
 | `the Dynamo worker of this check is allocated through the device plugin ... but the recipe's GPU allocation policy is ...` | The recipe allocates GPUs through DRA, which the check does not cover |
 | `the Dynamo checkpoint did not complete: ...` | The message names the pod, SnapshotJob or graph state that failed. For an image pull see the image note below; for a SnapshotJob, read the `snapshot-agent` log on that node |
 | `Dynamo did not report the worker's checkpoint ready` | The capture did not finish in time. The message lists the graph and every pod, so look for a slow image pull or model download, or a pod waiting for a GPU. If it adds that the SnapshotJobs could not be listed, a failed SnapshotJob may be hidden, so read the `snapshot-agent` log |
