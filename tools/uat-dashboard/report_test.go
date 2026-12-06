@@ -831,7 +831,7 @@ func TestBuildReportCancelledBeforeAnyJobStartedIsNotAResult(t *testing.T) {
 // headBranch is not provenance on its own: a fork whose default branch is
 // called main reports headBranch "main" on a pull_request run, so without the
 // event check an approved fork PR could set a lane's status and put its own
-// step names into the digest and the pinned issue.
+// step names onto the page and the pinned issue.
 func TestBuildReportRejectsRunsFromOtherEvents(t *testing.T) {
 	forkPR := nightlyRun(1, ConclusionSuccess, "2026-12-02T04:10:00Z")
 	forkPR.Event = "pull_request"

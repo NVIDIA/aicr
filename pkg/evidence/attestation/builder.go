@@ -112,16 +112,16 @@ type Bundle struct {
 	// (pkg/evidence/verifier/identity.go, ADR-015 descriptor-currentness).
 	PolicyDescriptorIdentity string
 
-	// SubjectDigest is SubjectDigestV3(recipe.yaml) as hex.
+	// SubjectDigest is SubjectDigestV4(recipe.yaml) as hex.
 	SubjectDigest string
 
 	// PredicateType is the predicateType the statement carrying Predicate
 	// was (or, for a newly built bundle, will be) signed under. Build sets
-	// it to PredicateTypeV3 unconditionally. loadOnDiskBundle instead
+	// it to PredicateTypeV4 unconditionally. loadOnDiskBundle instead
 	// copies it from the on-disk statement's own predicateType field, so a
 	// reconstructed legacy V1/V2 bundle keeps signing and pointer/OCI
 	// labeling under the algorithm its recipe.digest was actually computed
-	// with, rather than being relabeled V3 and rejected by the verifier's
+	// with, rather than being relabeled V4 and rejected by the verifier's
 	// SubjectDigestForType dispatch.
 	PredicateType string
 
@@ -167,9 +167,9 @@ func Build(ctx context.Context, opts BuildOptions) (*Bundle, error) {
 	}
 	// The bundled recipe.yaml keeps its full content (including
 	// metadata.version) for human/audit purposes. The subject digest that
-	// goes into the predicate uses the V3 content-only canonicalization,
-	// so it does not depend on which aicr binary produced it.
-	subjectDigest, err := SubjectDigestV3(opts.RecipeYAML)
+	// goes into the predicate uses the V4 content-only canonicalization,
+	// so it does not depend on which aicr binary or catalog produced it.
+	subjectDigest, err := SubjectDigestV4(opts.RecipeYAML)
 	if err != nil {
 		return nil, err
 	}

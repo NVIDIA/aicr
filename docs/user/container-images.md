@@ -56,9 +56,9 @@ _Rendering fidelity:_ `catalog-parity: charts are rendered with the shared recip
 | gpu-operator | helm | nvidia/gpu-operator | v26.7.3 | 15 |
 | gpu-operator-ocp | manifest | — | — | 0 |
 | gpu-operator-ocp-olm | manifest | — | — | 0 |
-| grove | helm | grove-charts | v0.1.0-alpha.14 | 1 |
+| grove | helm | grove-charts | v0.1.0-alpha.17 | 1 |
 | k8s-aibom | helm | k8s-aibom | 1.7.0 | 1 |
-| k8s-ephemeral-storage-metrics | helm | k8s-ephemeral-storage-metrics/k8s-ephemeral-storage-metrics | 1.19.2 | 1 |
+| k8s-ephemeral-storage-metrics | helm | k8s-ephemeral-storage-metrics/k8s-ephemeral-storage-metrics | 1.21.3 | 1 |
 | k8s-nim-operator | helm | k8s-nim-operator | 3.1.4 | 1 |
 | k8s-nim-operator-ocp | helm | k8s-nim-operator | 3.1.4 | 1 |
 | kai-scheduler | helm | kai-scheduler | v0.18.8 | 12 |
@@ -87,8 +87,8 @@ _Rendering fidelity:_ `catalog-parity: charts are rendered with the shared recip
 | nvidia-dra-driver-gpu-ocp | helm | dra-driver-nvidia-gpu | 0.5.1 | 1 |
 | nvsentinel | helm | nvsentinel | v1.34.0 | 8 |
 | nvsentinel-mongodb | helm | psmdb-db | 1.23.4 | 5 |
-| prometheus-adapter | helm | prometheus-community/prometheus-adapter | 5.3.0 | 1 |
-| prometheus-adapter-ocp | helm | prometheus-community/prometheus-adapter | 5.3.0 | 1 |
+| prometheus-adapter | helm | prometheus-community/prometheus-adapter | 5.4.2 | 1 |
+| prometheus-adapter-ocp | helm | prometheus-community/prometheus-adapter | 5.4.2 | 1 |
 | prometheus-operator-crds | helm | prometheus-community/prometheus-operator-crds | 31.0.1 | 0 |
 | psmdb-operator | helm | psmdb-operator | 1.23.2 | 1 |
 | rdma-modules | manifest | — | — | 1 |
@@ -98,10 +98,10 @@ _Rendering fidelity:_ `catalog-parity: charts are rendered with the shared recip
 | slinky-slurm | helm | slurm | 1.2.5 | 5 |
 | slinky-slurm-operator | helm | slurm-operator | 1.2.5 | 2 |
 | slinky-slurm-operator-crds | helm | slurm-operator-crds | 1.2.5 | 0 |
-| slinky-topograph | helm | topograph/topograph | 1.1.0 | 1 |
+| slinky-topograph | helm | topograph/topograph | 1.2.0 | 1 |
 | slurm-accounting-mariadb | helm | mariadb-cluster | 26.10.2 | 1 |
 | sriov-ib-networks | manifest | — | — | 0 |
-| topograph | helm | topograph/topograph | 1.1.0 | 1 |
+| topograph | helm | topograph/topograph | 1.2.0 | 1 |
 
 ## Version variants
 
@@ -186,7 +186,7 @@ _No images extracted._
 
 - `gcr.io/gke-release/nri-device-injector:1.0.25-gke.6@sha256:7704e2bd74b8edbb76b6913c7904cc2362f1fa887c4d4aba7b19778ea353537c`
 - `gke.gcr.io/pause:3.8@sha256:880e63f94b145e46f1b1082bb71b85e21f16b99b180b9996407d61240ceb9830`
-- `ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db`
+- `ubuntu:26.04@sha256:2431ef40ba297198424288808116592542a461063c4abe97e2bbe048582b8d49`
 - `us-docker.pkg.dev/gce-ai-infra/gpudirect-tcpxo/nccl-plugin-gpudirecttcpx-dev:v1.0.15@sha256:4c9f0de3f39455a2ea35e844e0fc92564ca5629f6b03250fde40e8160719dae4`
 
 ### gpu-operator
@@ -217,7 +217,7 @@ _No images extracted._
 
 ### grove
 
-- `ghcr.io/ai-dynamo/grove/grove-operator:v0.1.0-alpha.14`
+- `ghcr.io/ai-dynamo/grove/grove-operator:v0.1.0-alpha.17`
 
 ### k8s-aibom
 
@@ -225,7 +225,7 @@ _No images extracted._
 
 ### k8s-ephemeral-storage-metrics
 
-- `ghcr.io/jmcgrath207/k8s-ephemeral-storage-metrics:1.19.2`
+- `ghcr.io/jmcgrath207/k8s-ephemeral-storage-metrics:1.21.3`
 
 ### k8s-nim-operator
 
@@ -464,11 +464,11 @@ _No images extracted._
 
 ### slinky-topograph
 
-- `nvcr.io/nvidia/topograph/topograph:v1.1.0`
+- `nvcr.io/nvidia/topograph/topograph:v1.2.0`
 
 ### slurm-accounting-mariadb
 
-- `mariadb:11.8.10@sha256:73c35e8483b56390cc98f8d6d9840244bd03c929aea7109490641b9389a18088`
+- `mariadb:11.8.10@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24`
 
 ### sriov-ib-networks
 
@@ -476,7 +476,7 @@ _No images extracted._
 
 ### topograph
 
-- `nvcr.io/nvidia/topograph/topograph:v1.1.0`
+- `nvcr.io/nvidia/topograph/topograph:v1.2.0`
 
 ### kubeflow-trainer@2.2.1 (variant)
 

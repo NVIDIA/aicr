@@ -41,7 +41,7 @@ const (
 	// predicate on v1 is rejected.
 	//
 	// v1 and v2 are retained only to keep already-signed evidence
-	// verifiable. PredicateTypeV3 is used for all newly produced evidence.
+	// verifiable. PredicateTypeV4 is used for all newly produced evidence.
 	PredicateTypeV2 = "https://" + header.Domain + "/recipe-evidence/v2"
 
 	// PredicateTypeV3 is the predicateType URI for recipe evidence whose
@@ -54,9 +54,27 @@ const (
 	// The profile block (Predicate.Profile) may be present or absent
 	// regardless of type, unlike v1/v2 where the type alone signaled
 	// profile presence. Existing v1/v2 evidence remains verifiable under
-	// its original algorithm, but must be regenerated and re-signed as v3
-	// to be recognized as current by a v3-aware digest comparison.
+	// its original algorithm; regenerate and re-sign it as v4 to be
+	// recognized as current by a v4 digest comparison.
+	//
+	// v3 is retained so already-signed v3 evidence keeps verifying.
+	// PredicateTypeV4 is used for all newly produced evidence.
 	PredicateTypeV3 = "https://" + header.Domain + "/recipe-evidence/v3"
+
+	// PredicateTypeV4 is the predicateType URI for recipe evidence whose
+	// predicate.recipe.digest is computed with CanonicalizeRecipeYAMLV4,
+	// which excludes metadata.catalog (the catalog identity) as well as
+	// metadata.version. The catalog identity changes with any catalog
+	// file, so including it would make every recipe's evidence stale on an
+	// unrelated catalog edit. For a recipe without metadata.catalog the v4
+	// digest equals the v3 digest. The profile block follows the v3 rule.
+	//
+	// An aicr release that predates v4 rejects v4 evidence as an unknown
+	// predicateType. Separately, a release that predates metadata.catalog
+	// strict-decodes saved aicr.run/v1beta2 recipes, so it rejects any such
+	// recipe carrying metadata.catalog as an unknown field wherever it reads
+	// one.
+	PredicateTypeV4 = "https://" + header.Domain + "/recipe-evidence/v4"
 
 	// PredicateSchemaVersion is the recipe-evidence predicate schema version.
 	// 1.1.0 added PhaseSummary.Other; verifiers accept 1.0.0 predicates too.
@@ -172,8 +190,8 @@ type Predicate struct {
 	Redaction *RedactionInfo `json:"redaction,omitempty" yaml:"redaction,omitempty"`
 
 	// Profile is present exactly when the attested recipe carries
-	// metadata.selectedProfile, and nil otherwise. Under PredicateTypeV3 its
-	// presence is independent of the statement type. Under the legacy V1/V2
+	// metadata.selectedProfile, and nil otherwise. Under PredicateTypeV3 and
+	// V4 its presence is independent of the statement type. Under the legacy V1/V2
 	// types its presence determines the type, nil selects V1 and set
 	// selects V2.
 	Profile *ProfilePredicate `json:"profile,omitempty" yaml:"profile,omitempty"`

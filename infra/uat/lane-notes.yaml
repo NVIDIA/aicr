@@ -47,4 +47,12 @@
 #     - lane: aws-gb300-1
 #       note: "bring-up; enrol once the lane has green runs"
 
-notes: []
+notes:
+  - lane: aws-h100
+    note: "shared reservation with no free capacity; AWS H100 nightly runs on aws-h100-ct-2"
+  - lane: aws-h100-ct-1
+    note: "daytime slot: hosts the held human-access cluster"
+  - lane: aws-gb300-1
+    note: "GB300 bring-up; future daytime slot"
+  - lane: aws-gb300-2
+    note: "GB300 bring-up; future nightly slot, enrolled once the lane is proven"

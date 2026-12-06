@@ -246,7 +246,9 @@ type BundleOptions struct {
 	BinaryAttestation []byte
 
 	// OutputDir is the directory bundle files are written to. Empty
-	// means the current directory ("."), matching Make's default.
+	// means the current directory ("."), matching Make's default. A
+	// directory inside the directory of the Client's FilesystemSource or
+	// ExternalFilesystemSource is deprecated; see Client.CheckOutputPath.
 	OutputDir string
 
 	// Timeout optionally caps the bundle run. When > 0, MakeBundle wraps
@@ -619,6 +621,9 @@ func (c *Client) MakeBundle(ctx context.Context, recipe *RecipeResult, opts Bund
 		return nil, err
 	}
 
+	if err = c.checkOutputDir(opts.OutputDir); err != nil {
+		return nil, err
+	}
 	out, err := b.Make(ctx, recipe.internal, opts.OutputDir)
 	if err != nil {
 		// Propagate as-is: Make returns structured errors (validation,

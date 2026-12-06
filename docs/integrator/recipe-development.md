@@ -446,6 +446,18 @@ componentRefs:
     path: deploy/production
 ```
 
+The three fields are joined into one Kustomize build target
+(`SOURCE//PATH?ref=TAG`), so each is checked when the recipe is resolved
+and again when the bundle is built. A value that breaks a rule is rejected
+with `INVALID_REQUEST` before the build starts. The one check that waits for
+the bundle is whether a `path` without a `source` is an existing directory.
+
+| Field | Rule |
+|---|---|
+| `source` | A git repository URL in a form Kustomize clones: an `https`, `http`, `ssh` or `file` URL, `user@host:org/repo.git`, or `github.com/org/repo`, each naming the repository after the host. It cannot begin with `-`, or contain whitespace, a control character, `?`, or `//` after the scheme; set the git ref in `tag`. In an Azure DevOps URL, nothing follows the repository name after `_git/`. A local directory is not a `source`: put it in `path` and leave `source` out. |
+| `path` | With a `source`, a path inside the repository: no `..` that leaves the repository, no `?`, and no `_git/` unless the `source` has one. Without a `source`, an existing local directory, resolved against the working directory. A control character is not accepted in either case. A Kustomize URL or a `?ref=` query in `path` is not accepted; split it into `source`, `path` and `tag`. |
+| `tag` | A git tag, branch or commit ID. It reaches git exactly as written, so a tag such as `v1.0.0+build.5` or `release/1.4` works. It must be a valid git ref name (see `git check-ref-format`): for example, it cannot contain whitespace, a control character, `..`, `@{` or any of `~ ^ : ? * [ \`, or end with `.lock`. It also cannot begin with `-` or `+`. When omitted, the repository's default branch is built. |
+
 A component must have either `helm` OR `kustomize` configuration, not both.
 
 > **`patches` is not supported.** The `componentRefs[].patches` field is not
@@ -560,7 +572,9 @@ installs the component's registry default. Resolution falls back to the
 registry entry's `helm.defaultVersion` / `kustomize.defaultTag` in
 `recipes/registry.yaml`, which is the single source of truth for component
 versions — bumping a component means bumping the registry default, in one
-place.
+place. A `Deployment.<component>.version` constraint the new pin no longer
+satisfies must move with it
+([details](../contributor/recipe.md#version-pinning-is-single-source)).
 
 Pin a version only when the overlay must intentionally diverge from the
 registry default. For recipes contributed to this repo (the embedded
@@ -1240,7 +1254,7 @@ spec:
 ### Updating Recipes
 
 **Updating versions:** bump the component's registry default in
-`recipes/registry.yaml` — overlays inherit it, so no overlay edit is needed
+`recipes/registry.yaml`. Overlays inherit it, so no overlay pin needs editing
 (see [Chart Version Pinning](#chart-version-pinning)):
 ```yaml
 # recipes/registry.yaml
@@ -1248,6 +1262,9 @@ spec:
   helm:
     defaultVersion: v26.7.3  # Changed from v26.7.2
 ```
+
+Then update any `Deployment.<component>.version` constraint the new pin no
+longer satisfies, such as an exact-match constraint on the old version.
 
 **Adding components:**
 ```yaml
