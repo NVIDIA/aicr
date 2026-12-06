@@ -3946,7 +3946,7 @@ h100-eks-ubuntu-inference-runai:
   017-gpu-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   017-gpu-operator/install.sh: e0221ae90329735340c5154ec3f38dc37558bfd3e061ca8d0363b8a3ac761b03
   017-gpu-operator/upstream.env: 8f416c0219ea7b7cb5cfa43c49405745eca2fb94d9f2175cf782b5b71334532d
-  017-gpu-operator/values.yaml: 6eb7713140cc7759788ee15d7af302372c234eaf9c623ce5231397e66dc1d756
+  017-gpu-operator/values.yaml: c94906db2701b1bb99bbc5352df5c010174aa7eeb0916a0df407287f6f854212
   018-k8s-nim-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   018-k8s-nim-operator/install.sh: 2b9de828b2fb5bd9a1346bae26c10c30ab995b8457838609a25085f1b830482c
   018-k8s-nim-operator/upstream.env: a150597d228603c4ddc024dae47918e30dede96b1f89483930887e46d8f7b68a
@@ -3964,7 +3964,7 @@ h100-eks-ubuntu-inference-runai:
   021-nvsentinel/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   021-nvsentinel/install.sh: 88363f6321e491211026e8aca9a99a75ed1893e7f6e576b9912697269cf15f95
   021-nvsentinel/upstream.env: 079db624d9c126203ae99d20234a64b0040992f6fb6e3da4d5822a7aeeac3d8e
-  021-nvsentinel/values.yaml: b597218adaa6789a1458cc1dd1df95d0959db62bd80076cf31d8284c9e73f282
+  021-nvsentinel/values.yaml: a7e8d00c9ddb8bad8a3ceea550847e212577ed2ac4374189b51d1bd2f13a3201
   022-prometheus-adapter/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   022-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   022-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
@@ -3975,10 +3975,10 @@ h100-eks-ubuntu-inference-runai:
   023-runai-cluster/values.yaml: f085bf9a8e9c6e2cbd8e1bdea9c9139c9610e81e6fb57cd79da9a1f6e52b91e7
   README.md: bda0aca3daa7e9ec22269bdee8ddb64edfc8dbe520c6431b67bc0f5ca4cd1c58
   UPGRADING.md: e5fd3334ec042e3b09b215c5c1a3e1459fc99c1744d50d9afbfbc2d31be60808
-  bundle-info.yaml: 9f309387ab887d89fe3dddf1c734d95253df28ff49ce965f86fa50af0de8c6eb
-  checksums.txt: d9a36458eee1a7e00ee50b19e93d7706da6fd01af56abaf422fe0468b2942868
+  bundle-info.yaml: af8d14856e3ca779a180c374df2addc3864b85e5d2f889fcf030ecbc47cc8db3
+  checksums.txt: f7da279928f26a0774e0d2fbaa15747581150681f1a033ff767b7754d661a6f8
   deploy.sh: ed5dcd410f2108afb81a7a3a88cb813a58c41010ecec6c1db016c1a84ab6d3fb
-  recipe.yaml: 45cecbf6aa2c48763d58b28d0f6b21f765c657405749d66b11448cf6d0753382
+  recipe.yaml: 9215ae45d66f5c3201e18516e3eafb968bfac5edb51ff94d8781350b8a7c27e7
 h100-eks-ubuntu-training-kubeflow:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
@@ -5078,11 +5078,11 @@ h100-gke-cos-inference-runai:
   016-gpu-operator-pre/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-gpu-operator-pre/install.sh: 2d5622c9226209c3e6e88fa0156cd6adb2f6043f532ab85503b3fe1641337ead
   016-gpu-operator-pre/templates/gke-critical-pods-quota.yaml: 56d3c6cc356e0cef396bd21a048af53ce1dc97988fecd47152f5244d2305be7a
-  016-gpu-operator-pre/values.yaml: ab2b4b5efc0df132aa8d6da46891c923068c1330108b61a61731a88a26c5e4bc
+  016-gpu-operator-pre/values.yaml: 7c5f1bb6e5e7823c6debb9474cf172191c03d2b02b5b04c5fd7f8477f9fb9166
   017-gpu-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   017-gpu-operator/install.sh: e0221ae90329735340c5154ec3f38dc37558bfd3e061ca8d0363b8a3ac761b03
   017-gpu-operator/upstream.env: 8f416c0219ea7b7cb5cfa43c49405745eca2fb94d9f2175cf782b5b71334532d
-  017-gpu-operator/values.yaml: ab2b4b5efc0df132aa8d6da46891c923068c1330108b61a61731a88a26c5e4bc
+  017-gpu-operator/values.yaml: 7c5f1bb6e5e7823c6debb9474cf172191c03d2b02b5b04c5fd7f8477f9fb9166
   018-k8s-nim-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   018-k8s-nim-operator/install.sh: 2b9de828b2fb5bd9a1346bae26c10c30ab995b8457838609a25085f1b830482c
   018-k8s-nim-operator/upstream.env: a150597d228603c4ddc024dae47918e30dede96b1f89483930887e46d8f7b68a
@@ -5105,7 +5105,7 @@ h100-gke-cos-inference-runai:
   022-nvsentinel/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   022-nvsentinel/install.sh: 88363f6321e491211026e8aca9a99a75ed1893e7f6e576b9912697269cf15f95
   022-nvsentinel/upstream.env: 079db624d9c126203ae99d20234a64b0040992f6fb6e3da4d5822a7aeeac3d8e
-  022-nvsentinel/values.yaml: ac1002082e0256276649ecb0d2138ea8965ebce11eb93212e5d43ad6542a04d0
+  022-nvsentinel/values.yaml: a4f557dc0f66eb38a66c874d539d67a2a278e1934286d22751fc6bbca8856cbc
   023-prometheus-adapter/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   023-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   023-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
@@ -5116,10 +5116,10 @@ h100-gke-cos-inference-runai:
   024-runai-cluster/values.yaml: f085bf9a8e9c6e2cbd8e1bdea9c9139c9610e81e6fb57cd79da9a1f6e52b91e7
   README.md: 76ef35b41238449b34b66e6bd847695b1365028cb5c1159c3ea9e8ad5cf3f07f
   UPGRADING.md: ce4447a2240c1c69fdd73ee89eca6a632cb88eeb2117601203486b25e4ae3dbf
-  bundle-info.yaml: 2d9c3ca6d0fb72046ac842f0fa4e9061288cdabc4b66be2c92853a05a0415a19
-  checksums.txt: 093224421d7d2ed66d5828cca0bea05abd0d064aff9cedb8dc6d69434cab4258
+  bundle-info.yaml: 75d797d470762307705da34c0b8a49837dccf3c27e1888a564ae558a426cb3d9
+  checksums.txt: 9be74d8751e69f1547306a7b518ed46343754bf8413f6cb93922410ed8774c03
   deploy.sh: 4966c32cd1d493b2527b79e01f8b084c7744b6f291dc7856179b3c3ced5f46bc
-  recipe.yaml: 82225070d17f5429d4ef6990faefd916f6de631b01168fb77aa923226d9c9045
+  recipe.yaml: 20c98353ee81976719f1dc4449ec4c8a8593c4f3be4c23e933e89d50864d4dab
 h100-gke-cos-training-kubeflow:
   001-gcp-driver-installer/Chart.yaml: b0476226ebbc9a7738c4e5c2828ce5a73dbd371f3fa7cf1139c5fe9b2e825c02
   001-gcp-driver-installer/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26

@@ -425,15 +425,20 @@ func TestRunaiLeavesQuarantineAppliesGPUFaultTaint(t *testing.T) {
 	tests := []struct {
 		name     string
 		leaf     string
+		intent   CriteriaIntentType
 		platform CriteriaPlatformType
 		service  CriteriaServiceType
 		os       CriteriaOSType
 		aligned  bool
 	}{
-		{"eks ubuntu runai", "h100-eks-ubuntu-training-runai", CriteriaPlatformRunai, CriteriaServiceEKS, CriteriaOSUbuntu, true},
-		{"gke cos runai", "h100-gke-cos-training-runai", CriteriaPlatformRunai, CriteriaServiceGKE, CriteriaOSCOS, true},
-		{"eks ubuntu parent", "h100-eks-ubuntu-training", CriteriaPlatformAny, CriteriaServiceEKS, CriteriaOSUbuntu, false},
-		{"gke cos parent", "h100-gke-cos-training", CriteriaPlatformAny, CriteriaServiceGKE, CriteriaOSCOS, false},
+		{"eks ubuntu training runai", "h100-eks-ubuntu-training-runai", CriteriaIntentTraining, CriteriaPlatformRunai, CriteriaServiceEKS, CriteriaOSUbuntu, true},
+		{"gke cos training runai", "h100-gke-cos-training-runai", CriteriaIntentTraining, CriteriaPlatformRunai, CriteriaServiceGKE, CriteriaOSCOS, true},
+		{"eks ubuntu inference runai", "h100-eks-ubuntu-inference-runai", CriteriaIntentInference, CriteriaPlatformRunai, CriteriaServiceEKS, CriteriaOSUbuntu, true},
+		{"gke cos inference runai", "h100-gke-cos-inference-runai", CriteriaIntentInference, CriteriaPlatformRunai, CriteriaServiceGKE, CriteriaOSCOS, true},
+		{"eks ubuntu training parent", "h100-eks-ubuntu-training", CriteriaIntentTraining, CriteriaPlatformAny, CriteriaServiceEKS, CriteriaOSUbuntu, false},
+		{"gke cos training parent", "h100-gke-cos-training", CriteriaIntentTraining, CriteriaPlatformAny, CriteriaServiceGKE, CriteriaOSCOS, false},
+		{"eks ubuntu inference parent", "h100-eks-ubuntu-inference", CriteriaIntentInference, CriteriaPlatformAny, CriteriaServiceEKS, CriteriaOSUbuntu, false},
+		{"gke cos inference parent", "h100-gke-cos-inference", CriteriaIntentInference, CriteriaPlatformAny, CriteriaServiceGKE, CriteriaOSCOS, false},
 	}
 
 	for _, tt := range tests {
@@ -444,7 +449,7 @@ func TestRunaiLeavesQuarantineAppliesGPUFaultTaint(t *testing.T) {
 			c.Service = tt.service
 			c.Accelerator = CriteriaAcceleratorH100
 			c.OS = tt.os
-			c.Intent = CriteriaIntentTraining
+			c.Intent = tt.intent
 			c.Platform = tt.platform
 			result, err := NewBuilder().BuildFromCriteria(context.Background(), c)
 			if err != nil {
