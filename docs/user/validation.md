@@ -2029,7 +2029,11 @@ the answer and the result without any AICR change. Snapshot refuses a restore on
 a node that differs from the capture node in GPU model, driver, kernel or CPU
 architecture, so the graph runs only on one group of device-plugin GPU nodes
 alike in those, read from the `nvidia.com/gpu.product` and
-`nvidia.com/cuda.driver-version.full` labels and the kubelet's node info. Only
+`nvidia.com/cuda.driver-version.full` labels (or the older
+`nvidia.com/cuda.driver.major`, `.minor` and `.rev` labels) and the kubelet's
+node info. A
+node missing any of these, as one without GPU Feature Discovery labels is, forms
+a group of its own, since it may differ in the value it lacks. Only
 nodes that match `--node-selector` and carry no `NoSchedule` or `NoExecute`
 taint that `--toleration` leaves uncovered are grouped (without `--toleration`
 the graph tolerates every taint), and the check picks the group with the most

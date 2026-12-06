@@ -2725,6 +2725,11 @@ func TestRestoreCompatibleNodes(t *testing.T) {
 	legacy := gpuNodeWith("b", a10, "", krn)
 	legacy.Labels = map[string]string{gfdGPUProductLabel: a10,
 		gfdLegacyDriverMajorLabel: "580", gfdLegacyDriverMinorLabel: "95", gfdLegacyDriverRevLabel: "05"}
+	noArch := func(name string) *corev1.Node {
+		n := gpuNodeWith(name, a10, drv, krn)
+		n.Status.NodeInfo.Architecture = ""
+		return n
+	}
 	pooled := gpuNodeWith("c", h100, drv, krn)
 	pooled.Labels["pool"] = "validation"
 	taintedPooled := withTaints(gpuNodeWith("c", h100, drv, krn), corev1.Taint{Key: "dedicated", Value: "gpu", Effect: corev1.TaintEffectNoSchedule})
@@ -2799,6 +2804,19 @@ func TestRestoreCompatibleNodes(t *testing.T) {
 			names: []string{"a", "b"}, want: []string{"a"}, leftOut: "): b"},
 		{name: "the legacy driver labels name the same driver", nodes: []*corev1.Node{gpuNodeWith("a", a10, drv, krn), legacy},
 			names: []string{"a", "b"}, want: []string{"a", "b"}},
+		{name: "two unlabeled nodes form a group each", nodes: []*corev1.Node{gpuNodeWith("a", "", "", krn), gpuNodeWith("b", "", "", krn)},
+			names: []string{"a", "b"}, want: []string{"a"}, leftOut: "left out (GPU unknown, driver unknown, kernel " + krn + ", amd64): b;"},
+		{name: "nodes with an unknown GPU model form a group each", nodes: []*corev1.Node{gpuNodeWith("a", " ", drv, krn), gpuNodeWith("b", " ", drv, krn)},
+			names: []string{"a", "b"}, want: []string{"a"}, leftOut: "left out (GPU unknown, driver " + drv + ", kernel " + krn + ", amd64): b;"},
+		{name: "nodes with an unknown driver form a group each", nodes: []*corev1.Node{gpuNodeWith("a", a10, "", krn), gpuNodeWith("b", a10, "", krn)},
+			names: []string{"a", "b"}, want: []string{"a"}, leftOut: "driver unknown, kernel " + krn + ", amd64): b;"},
+		{name: "nodes with an unknown kernel form a group each", nodes: []*corev1.Node{gpuNodeWith("a", a10, drv, ""), gpuNodeWith("b", a10, drv, "")},
+			names: []string{"a", "b"}, want: []string{"a"}, leftOut: "kernel unknown, amd64): b;"},
+		{name: "nodes with an unknown architecture form a group each", nodes: []*corev1.Node{noArch("a"), noArch("b")},
+			names: []string{"a", "b"}, want: []string{"a"}, leftOut: krn + ", unknown): b;"},
+		{name: "a node with an unknown field is not grouped with known ones",
+			nodes: []*corev1.Node{gpuNodeWith("a", a10, "", krn), gpuNodeWith("b", a10, drv, krn), gpuNodeWith("c", a10, drv, krn)},
+			names: []string{"a", "b", "c"}, want: []string{"b", "c"}, leftOut: "driver unknown"},
 		{name: "a node missing from the list is skipped", nodes: []*corev1.Node{gpuNodeWith("a", a10, drv, krn)},
 			names: []string{"a", "gone"}, want: []string{"a"}},
 		{name: "no node in the list", names: []string{"gone"}, wantCode: errors.ErrCodeUnavailable},
@@ -3154,4 +3172,103 @@ func TestDynamoSnapshotRestore_PodTextCannotForgeAnOutputLine(t *testing.T) {
 			t.Errorf("%s: message %q should quote %q on the same line", name, msg, forged)
 		}
 	}
+}
+
+func TestDeleteDGDAndWait_RetriesTransientErrors(t *testing.T) {
+	owned := func(t *testing.T, f *dgdFake) *dgdRun {
+		t.Helper()
+		r := &dgdRun{run: &gpuTestRun{namespace: "ns", token: "t"}, image: "img", createAttempted: true}
+		dgd, err := buildDGD(r, nil, []string{"node1"}, nil)
+		mustDelete(t, err)
+		_, err = f.dyn.Resource(dgdGVR).Namespace("ns").Create(context.Background(), dgd, metav1.CreateOptions{})
+		mustDelete(t, err)
+		return r
+	}
+	gone := func(f *dgdFake) bool {
+		_, err := f.dyn.Resource(dgdGVR).Namespace("ns").Get(context.Background(), dgdName, metav1.GetOptions{})
+		return k8serrors.IsNotFound(err)
+	}
+	// failing makes the first n calls of verb on the DGD fail with err; n < 0
+	// fails every call. It returns the number of calls seen.
+	failing := func(f *dgdFake, verb string, n int, err error) *int {
+		calls := 0
+		f.dyn.PrependReactor(verb, "dynamographdeployments", func(k8stesting.Action) (bool, runtime.Object, error) {
+			calls++
+			if n < 0 || calls <= n {
+				return true, nil, err
+			}
+			return false, nil, nil
+		})
+		return &calls
+	}
+	unavailable := k8serrors.NewServiceUnavailable("apiserver restarting")
+
+	t.Run("one 503 on the read still deletes and waits for the pods", func(t *testing.T) {
+		f := newDGDFake(t)
+		r := owned(t, f)
+		failing(f, "get", 1, unavailable)
+		got := deleteDGDAndWait(f.context(), f.dyn, r)
+		if !strings.Contains(got, "deleted and its pods are gone") || !gone(f) {
+			t.Errorf("deleteDGDAndWait() = %q, DGD gone=%t, want the read retried, the DGD deleted and the pods awaited", got, gone(f))
+		}
+	})
+	t.Run("one 503 on the delete still deletes and waits for the pods", func(t *testing.T) {
+		f := newDGDFake(t)
+		r := owned(t, f)
+		failing(f, "delete", 1, unavailable)
+		got := deleteDGDAndWait(f.context(), f.dyn, r)
+		if !strings.Contains(got, "deleted and its pods are gone") || !gone(f) {
+			t.Errorf("deleteDGDAndWait() = %q, DGD gone=%t, want the delete retried and the pods awaited", got, gone(f))
+		}
+	})
+	t.Run("a permanent read error is not retried", func(t *testing.T) {
+		f := newDGDFake(t)
+		r := owned(t, f)
+		calls := failing(f, "get", -1, k8serrors.NewForbidden(schema.GroupResource{Group: dgdGVR.Group, Resource: dgdGVR.Resource}, dgdName, stderrors.New("denied")))
+		got := deleteDGDAndWait(f.context(), f.dyn, r)
+		if !strings.Contains(got, "could not read") || *calls != 1 {
+			t.Errorf("deleteDGDAndWait() = %q after %d reads, want one read and the namespace cleanup left to remove it", got, *calls)
+		}
+	})
+	t.Run("a permanent delete error is not retried", func(t *testing.T) {
+		f := newDGDFake(t)
+		r := owned(t, f)
+		calls := failing(f, "delete", -1, k8serrors.NewForbidden(schema.GroupResource{Group: dgdGVR.Group, Resource: dgdGVR.Resource}, dgdName, stderrors.New("denied")))
+		got := deleteDGDAndWait(f.context(), f.dyn, r)
+		if !strings.Contains(got, "could not delete") || *calls != 1 {
+			t.Errorf("deleteDGDAndWait() = %q after %d deletes, want one delete and the namespace cleanup left to remove it", got, *calls)
+		}
+	})
+	t.Run("a NotFound read or delete is not retried", func(t *testing.T) {
+		notFound := k8serrors.NewNotFound(schema.GroupResource{Group: dgdGVR.Group, Resource: dgdGVR.Resource}, dgdName)
+		f := newDGDFake(t)
+		reads := failing(f, "get", -1, notFound)
+		r := &dgdRun{run: &gpuTestRun{namespace: "ns", token: "t"}, createAttempted: true}
+		if got := deleteDGDAndWait(f.context(), f.dyn, r); !strings.Contains(got, "no DynamoGraphDeployment to delete") || *reads != 2 {
+			t.Errorf("deleteDGDAndWait() = %q after %d reads, want one ownership read, then the pod wait's", got, *reads)
+		}
+		f = newDGDFake(t)
+		dgdTeardownTimeout = 50 * time.Millisecond
+		r = owned(t, f)
+		deletes := failing(f, "delete", -1, notFound)
+		if got := deleteDGDAndWait(f.context(), f.dyn, r); !strings.Contains(got, "still being removed") || *deletes != 1 {
+			t.Errorf("deleteDGDAndWait() = %q after %d deletes, want a NotFound delete taken as done and the pods awaited", got, *deletes)
+		}
+	})
+	t.Run("a read that keeps failing gives up within the op timeout", func(t *testing.T) {
+		was := cleanupTimeout
+		cleanupTimeout = 200 * time.Millisecond
+		t.Cleanup(func() { cleanupTimeout = was })
+		f := newDGDFake(t)
+		r := owned(t, f)
+		calls := failing(f, "get", -1, unavailable)
+		start := time.Now()
+		got := deleteDGDAndWait(f.context(), f.dyn, r)
+		if elapsed := time.Since(start); elapsed > 10*dgdTeardownOpTimeout() {
+			t.Errorf("deleteDGDAndWait() took %s, want it bounded by the op timeout %s", elapsed, dgdTeardownOpTimeout())
+		}
+		if !strings.Contains(got, "could not read") || *calls < 2 {
+			t.Errorf("deleteDGDAndWait() = %q after %d reads, want the read retried until the op timeout", got, *calls)
+		}
+	})
 }
