@@ -136,8 +136,8 @@ var (
 	signalContext      = validators.SignalContext
 )
 
-// dgdTeardownOpTimeout bounds the teardown's DGD read and delete together: a
-// quarter of cleanupTimeout, as the other checks bound the deletes they issue
+// dgdTeardownOpTimeout bounds the teardown's DGD read and delete together,
+// retries included: a quarter of cleanupTimeout, as the other checks bound the deletes they issue
 // before the namespace cleanup. On SIGTERM they and the namespace cleanup then
 // leave most of the termination grace's result-flush margin.
 func dgdTeardownOpTimeout() time.Duration { return cleanupTimeout / 4 }
@@ -267,6 +267,12 @@ type restoreTarget struct {
 	arch, kernel, gpuModel, driver string
 }
 
+// known reports whether every field is known. Nodes alike only in leaving a
+// field unknown may still differ in it, so such a node is grouped alone.
+func (t restoreTarget) known() bool {
+	return t.arch != "" && t.kernel != "" && t.gpuModel != "" && t.driver != ""
+}
+
 func (t restoreTarget) String() string {
 	known := func(s string) string {
 		if s == "" {
@@ -282,7 +288,7 @@ func restoreTargetOf(n *corev1.Node) restoreTarget {
 	return restoreTarget{
 		arch:     n.Status.NodeInfo.Architecture,
 		kernel:   n.Status.NodeInfo.KernelVersion,
-		gpuModel: n.Labels[gfdGPUProductLabel],
+		gpuModel: strings.TrimSpace(n.Labels[gfdGPUProductLabel]),
 		driver:   driver,
 	}
 }
@@ -302,8 +308,9 @@ func (g *nodeGroup) String() string {
 // restoreCompatibleNodes returns the GPU nodes the graph may run on, and the
 // evidence text. It takes the device-plugin GPU nodes that match
 // --node-selector and carry no NoSchedule or NoExecute taint the graph's
-// tolerations miss, groups them by what Snapshot compares before a restore, and
-// picks the group with the most unallocated nvidia.com/gpu. The graph is
+// tolerations miss, groups them by what Snapshot compares before a restore (a
+// node with any of it unknown forms a group of its own), and picks the group
+// with the most unallocated nvidia.com/gpu. The graph is
 // confined to that group, so the capture and the restore land on alike nodes,
 // Snapshot does not refuse the restore as incompatible on a mixed GPU pool, and
 // the worker has a GPU to start on. A tie goes to the group with more nodes,
@@ -380,7 +387,9 @@ func restoreCompatibleNodes(ctx *validators.Context, names []string) ([]string, 
 		g, seen := byTarget[t]
 		if !seen {
 			g = &nodeGroup{target: t}
-			byTarget[t] = g
+			if t.known() {
+				byTarget[t] = g
+			}
 			groups = append(groups, g)
 		}
 		g.nodes = append(g.nodes, n.Name)
@@ -1385,11 +1394,24 @@ func frontendResponse(res podExecResult, err error) (string, error) {
 	return res.Stdout, nil
 }
 
+// retryTransientAPI calls op until it returns nil, NotFound or a permanent API
+// error, or c ends, and returns op's last error. A throttled, timed-out, 500 or
+// 503 call, or a lost connection, is retried every dgdPollInterval.
+func retryTransientAPI(c context.Context, op func(context.Context) error) error {
+	var last error
+	_ = wait.PollUntilContextCancel(c, dgdPollInterval, true, func(c context.Context) (bool, error) {
+		last = op(c)
+		return last == nil || k8serrors.IsNotFound(last) || isPermanentAPIError(last), nil
+	})
+	return last
+}
+
 // deleteDGDAndWait deletes the DGD this run created and waits for Dynamo to remove
 // it and its pods, which frees the GPU. It returns the text recorded as evidence;
 // the namespace cleanup that follows removes whatever is left. It deletes only if
 // the run attempted a Create, and only a DGD with the run's ownership label, by
-// UID.
+// UID. A read or delete that fails transiently is retried within
+// dgdTeardownOpTimeout, so one failed call does not skip the wait for the pods.
 func deleteDGDAndWait(ctx *validators.Context, dynClient dynamic.Interface, r *dgdRun) string {
 	if r.run.nsForeign || r.run.nsNeverCreated || !r.createAttempted {
 		return "this run created no DynamoGraphDeployment: nothing to delete"
@@ -1405,7 +1427,12 @@ func deleteDGDAndWait(ctx *validators.Context, dynClient dynamic.Interface, r *d
 	// SIGTERM cancels. Only the passive wait for the pods stops on SIGTERM.
 	opCtx, cancelOp := context.WithTimeout(context.WithoutCancel(ctx.Ctx), dgdTeardownOpTimeout())
 	defer cancelOp()
-	existing, getErr := res.Get(opCtx, dgdName, metav1.GetOptions{})
+	var existing *unstructured.Unstructured
+	getErr := retryTransientAPI(opCtx, func(c context.Context) error {
+		var err error
+		existing, err = res.Get(c, dgdName, metav1.GetOptions{})
+		return err
+	})
 	deleted := false // the DGD is gone or its delete was issued, so only the pods remain
 	absent := false  // the DGD was already gone when the teardown began
 	switch {
@@ -1421,7 +1448,9 @@ func deleteDGDAndWait(ctx *validators.Context, dynClient dynamic.Interface, r *d
 		if uid := existing.GetUID(); uid != "" {
 			opts.Preconditions = &metav1.Preconditions{UID: &uid}
 		}
-		if err := res.Delete(opCtx, dgdName, opts); err != nil && !k8serrors.IsNotFound(err) {
+		if err := retryTransientAPI(opCtx, func(c context.Context) error {
+			return res.Delete(c, dgdName, opts)
+		}); err != nil && !k8serrors.IsNotFound(err) {
 			return fmt.Sprintf("could not delete the DynamoGraphDeployment (%v); the namespace cleanup removes it", err)
 		}
 	}
