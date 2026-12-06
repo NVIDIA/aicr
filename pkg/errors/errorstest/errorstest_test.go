@@ -47,11 +47,11 @@ func TestReportedCode(t *testing.T) {
 
 type recordingTB struct {
 	testing.TB
-	failed bool
+	errorfs int
 }
 
 func (r *recordingTB) Helper()               {}
-func (r *recordingTB) Errorf(string, ...any) { r.failed = true }
+func (r *recordingTB) Errorf(string, ...any) { r.errorfs++ }
 
 func TestWantReportedCode(t *testing.T) {
 	buried := errors.Wrap(errors.ErrCodeInternal, "flattened", errors.New(errors.ErrCodeUnavailable, "down"))
@@ -63,13 +63,13 @@ func TestWantReportedCode(t *testing.T) {
 
 	rec := &recordingTB{TB: t}
 	WantReportedCode(rec, buried, errors.ErrCodeUnavailable)
-	if !rec.failed {
+	if rec.errorfs == 0 {
 		t.Error("WantReportedCode passed on a code buried under a different outer code")
 	}
 
 	rec = &recordingTB{TB: t}
 	WantReportedCode(rec, buried, errors.ErrCodeInternal)
-	if rec.failed {
+	if rec.errorfs != 0 {
 		t.Error("WantReportedCode failed on the outermost code")
 	}
 }
@@ -77,29 +77,32 @@ func TestWantReportedCode(t *testing.T) {
 func TestWantError(t *testing.T) {
 	err := errors.New(errors.ErrCodeNotFound, "gpu missing")
 	tests := []struct {
-		name     string
-		err      error
-		code     errors.ErrorCode
-		substr   string
-		wantFail bool
+		name        string
+		err         error
+		code        errors.ErrorCode
+		substr      string
+		wantErrorfs int
 	}{
-		{"matches", err, errors.ErrCodeNotFound, "gpu", false},
-		{"nil error", nil, errors.ErrCodeNotFound, "gpu", true},
-		{"other code", err, errors.ErrCodeInternal, "gpu", true},
-		{"code buried under another", errors.Wrap(errors.ErrCodeInternal, "lookup", err), errors.ErrCodeNotFound, "gpu", true},
-		{"empty code passes on an unstructured error", stderrors.New("gpu missing"), "", "gpu", false},
-		{"empty code fails on a coded error", err, "", "gpu", true},
-		{"substring not in message", err, errors.ErrCodeNotFound, "cpu", true},
-		{"empty substring passes on a matching code", err, errors.ErrCodeNotFound, "", false},
-		{"empty substring still checks the code", err, errors.ErrCodeInternal, "", true},
-		{"empty substring still needs an error", nil, "", "", true},
+		{"matches", err, errors.ErrCodeNotFound, "gpu", 0},
+		{"nil error", nil, errors.ErrCodeNotFound, "gpu", 1},
+		{"other code", err, errors.ErrCodeInternal, "gpu", 1},
+		{"code buried under another", errors.Wrap(errors.ErrCodeInternal, "lookup", err), errors.ErrCodeNotFound, "gpu", 1},
+		{"empty code passes on an unstructured error", stderrors.New("gpu missing"), "", "gpu", 0},
+		{"empty code fails on a coded error", err, "", "gpu", 1},
+		{"substring not in message", err, errors.ErrCodeNotFound, "cpu", 1},
+		{"other code and missing substring both reported", err, errors.ErrCodeInternal, "cpu", 2},
+		{"substring in the code prefix", err, errors.ErrCodeNotFound, "[NOT_FOUND]", 0},
+		{"substring in a wrapped cause", errors.Wrap(errors.ErrCodeNotFound, "lookup", stderrors.New("gpu missing")), errors.ErrCodeNotFound, "gpu missing", 0},
+		{"empty substring passes on a matching code", err, errors.ErrCodeNotFound, "", 0},
+		{"empty substring still checks the code", err, errors.ErrCodeInternal, "", 1},
+		{"empty substring still needs an error", nil, "", "", 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			rec := &recordingTB{TB: t}
 			WantError(rec, tt.err, tt.code, tt.substr)
-			if rec.failed != tt.wantFail {
-				t.Errorf("WantError() failed = %v, want %v", rec.failed, tt.wantFail)
+			if rec.errorfs != tt.wantErrorfs {
+				t.Errorf("WantError() reported %d failures, want %d", rec.errorfs, tt.wantErrorfs)
 			}
 		})
 	}
