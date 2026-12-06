@@ -263,6 +263,9 @@ const gfdGPUProductLabel = "nvidia.com/gpu.product"
 // node and the restore node, and refuses a restore over: the CPU architecture,
 // the kernel, the GPU model and the driver. The worker sees one GPU on either
 // node, so the GPU count matches by construction. An empty field is unknown.
+// Snapshot also refuses an image of another digest and lower memory or CPU
+// limits; the capture and restore pods share one spec, so only the digest can
+// differ, on a node that holds an older pull of the runtime image's tag.
 type restoreTarget struct {
 	arch, kernel, gpuModel, driver string
 }
@@ -402,7 +405,7 @@ func restoreCompatibleNodes(ctx *validators.Context, names []string) ([]string, 
 		}
 	}
 	if best == nil {
-		return nil, "", noFreeGPUError(groups, tainted, taintOf, free)
+		return nil, "", noFreeGPUError(selector, groups, tainted, taintOf, free)
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "the graph runs on %d of %d device-plugin GPU node(s), alike in what Snapshot compares before a restore %s",
@@ -422,17 +425,21 @@ func restoreCompatibleNodes(ctx *validators.Context, names []string) ([]string, 
 }
 
 // noFreeGPUError reports that no group of nodes the graph may run on has an
-// unallocated GPU. It also names the nodes left out for a taint that have a
-// free GPU, each with every taint --toleration would have to cover to make it
-// usable.
-func noFreeGPUError(groups []*nodeGroup, tainted []*corev1.Node, taintOf map[string]string, free map[string]int64) error {
+// unallocated GPU, and names the --node-selector that narrowed them, if any. It
+// also names the nodes left out for a taint that have a free GPU, each with
+// every taint --toleration would have to cover to make it usable.
+func noFreeGPUError(selector k8slabels.Selector, groups []*nodeGroup, tainted []*corev1.Node, taintOf map[string]string, free map[string]int64) error {
 	busy := make([]string, 0, len(groups))
 	for _, g := range groups {
 		busy = append(busy, g.String())
 	}
+	scope := "no device-plugin GPU node"
+	if !selector.Empty() {
+		scope += " that matches --node-selector " + selector.String()
+	}
 	msg := fmt.Sprintf(
-		"no device-plugin GPU node has an unallocated %s for the Dynamo worker, which would wait for one until the capture timeout; free a GPU on one of these nodes: %s",
-		resourceNVIDIAGPU, strings.Join(busy, " | "))
+		"%s has an unallocated %s for the Dynamo worker, which would wait for one until the capture timeout; free a GPU on one of these nodes: %s",
+		scope, resourceNVIDIAGPU, strings.Join(busy, " | "))
 	var usable []string
 	for _, n := range tainted {
 		if free[n.Name] > 0 {
@@ -646,7 +653,7 @@ func runDynamoSnapshotTest(ctx *validators.Context, dynClient dynamic.Interface,
 		return askErr
 	}
 	recordRawTextArtifact(ctx, "Frontend answer", "",
-		fmt.Sprintf("prompt: %q\nanswer: %q\nrestore took: %s (worker created to graph Ready)\nverdict: PASS", dgdPrompt, answer, restoreTook))
+		fmt.Sprintf("prompt: %q\nanswer: %q\nrestore took: %s (checkpoint ready to graph Ready, including the worker's scale-up and scheduling)\nverdict: PASS", dgdPrompt, answer, restoreTook))
 	return nil
 }
 
@@ -987,23 +994,15 @@ func forbiddenListError(err error, resource, namespace string) error {
 		"not permitted to list %s in namespace %s: grant it to the validator", resource, namespace), err)
 }
 
-// dgdFailure returns why the graph cannot reach the state the check waits for,
-// or "" while it may still: a DGD that stays failed, a failed checkpoint
+// dgdFailureOfPods returns why the graph cannot reach the state the check waits
+// for, or "" while it may still: a DGD that stays failed, a failed checkpoint
 // SnapshotJob, or a pod that cannot start or has failed. A capture pod the
 // checkpoint ended is not a failure, and once the checkpoint is ready the capture
 // pod is ignored. An unscheduled pod is left to the wait's own timeout. The error
-// is set when the check lacks the permission to look.
-func dgdFailure(c context.Context, ctx *validators.Context, dynClient dynamic.Interface, r *dgdRun, dgd *unstructured.Unstructured, checkpointReady bool) (string, error) {
-	pods, listErr := dgdPods(c, ctx, r)
-	if denied := forbiddenListError(listErr, "pods", r.run.namespace); denied != nil {
-		return "", denied
-	}
-	return dgdFailureOfPods(c, ctx, dynClient, r, dgd, checkpointReady, pods, listErr == nil)
-}
-
-// dgdFailureOfPods is dgdFailure over a pod list the caller took, so a wait
-// judges its verdict and the failure scan from one snapshot. podsListed is false
-// when the list failed for a reason other than a denial.
+// is set when the check lacks the permission to look. It judges the pod list the
+// caller took, so a wait judges its verdict and the failure scan from one
+// snapshot; podsListed is false when that list failed for a reason other than a
+// denial.
 func dgdFailureOfPods(c context.Context, ctx *validators.Context, dynClient dynamic.Interface, r *dgdRun, dgd *unstructured.Unstructured, checkpointReady bool, pods []corev1.Pod, podsListed bool) (string, error) {
 	if r.trackFailedState(dgd) {
 		return fmt.Sprintf("the DynamoGraphDeployment stayed failed for %s: %s", dgdFailedGrace, describeDGD(dgd)), nil
@@ -1219,7 +1218,7 @@ func describeWorker(pod *corev1.Pod, checkpointName string) string {
 	}
 	restoredFrom := pod.Annotations[snapshotRestoreFromAnnotation]
 	msg := fmt.Sprintf("Name: %s/%s\nNode: %s\nPhase: %s, ready=%t\nrestore-from: %q (the checkpoint is %q)",
-		pod.Namespace, pod.Name, valueOrUnknown(pod.Spec.NodeName), pod.Status.Phase, podIsReady(pod), restoredFrom, checkpointName)
+		pod.Namespace, pod.Name, valueOrUnknown(pod.Spec.NodeName), sanitizeLine(string(pod.Status.Phase)), podIsReady(pod), restoredFrom, checkpointName)
 	for _, cond := range pod.Status.Conditions {
 		if string(cond.Type) == snapshotRestoredCondition {
 			msg += fmt.Sprintf("\nRestored: %s (%s) %s", sanitizeLine(string(cond.Status)), sanitizeLine(cond.Reason), sanitizeLine(cond.Message))
@@ -1238,14 +1237,14 @@ func podsSummary(ctx *validators.Context, r *dgdRun) string {
 	var b strings.Builder
 	pods, listErr := dgdPods(c, ctx, r)
 	if listErr != nil {
-		return "\n  (could not list the pods: " + listErr.Error() + ")"
+		return "\n  (could not list the pods: " + sanitizeLine(listErr.Error()) + ")"
 	}
 	for _, pod := range pods {
 		role := pod.Labels[dgdComponentLabel]
 		if isCapturePod(&pod) {
 			role += " (capture)"
 		}
-		fmt.Fprintf(&b, "\n  pod %s [%s]: phase=%s, %s", pod.Name, role, pod.Status.Phase, sanitizeLine(podWaitingStatus(&pod)))
+		fmt.Fprintf(&b, "\n  pod %s [%s]: phase=%s, %s", pod.Name, role, sanitizeLine(string(pod.Status.Phase)), sanitizeLine(podWaitingStatus(&pod)))
 		for _, cond := range pod.Status.Conditions {
 			if cond.Type == corev1.PodScheduled && cond.Status == corev1.ConditionFalse {
 				fmt.Fprintf(&b, "; not scheduled: %s", sanitizeLine(cond.Message))
@@ -1291,6 +1290,9 @@ func waitForAnswer(ctx *validators.Context, r *dgdRun) (string, error) {
 	var answer string
 	err := wait.PollUntilContextCancel(waitCtx, dgdPollInterval, true, func(c context.Context) (bool, error) {
 		pods, listErr := dgdPods(c, ctx, r)
+		if denied := forbiddenListError(listErr, "pods", r.run.namespace); denied != nil {
+			return false, denied
+		}
 		if listErr != nil {
 			lastProblem = "could not list the graph's pods: " + listErr.Error()
 			return false, nil
@@ -1301,6 +1303,11 @@ func waitForAnswer(ctx *validators.Context, r *dgdRun) (string, error) {
 			return false, nil
 		}
 		body, askErr := askFrontend(c, ctx, r, frontend)
+		if k8serrors.IsForbidden(askErr) {
+			return false, errors.Wrap(errors.ErrCodeUnauthorized, fmt.Sprintf(
+				"not permitted to exec into frontend pod %s in namespace %s (verb create, resource pods/exec): grant it to the validator",
+				frontend.Name, r.run.namespace), askErr)
+		}
 		if askErr != nil {
 			lastProblem = askErr.Error()
 			return false, nil
@@ -1325,7 +1332,7 @@ func waitForAnswer(ctx *validators.Context, r *dgdRun) (string, error) {
 	}
 	if waitCtx.Err() != nil {
 		return "", errors.New(errors.ErrCodeTimeout, fmt.Sprintf(
-			"the frontend gave no answer in %s (last problem: %s)", dgdAnswerTimeout, lastProblem))
+			"the frontend gave no answer in %s (last problem: %s)", dgdAnswerTimeout, sanitizeLine(lastProblem)))
 	}
 	return "", errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed waiting for the frontend's answer")
 }
@@ -1381,7 +1388,11 @@ func execFrontendCompletion(c context.Context, ctx *validators.Context, r *dgdRu
 // execFrontendCompletion, or why there is none.
 func frontendResponse(res podExecResult, err error) (string, error) {
 	if err != nil {
-		return "", errors.Wrap(errors.ErrCodeInternal, "could not ask the frontend: "+truncate(res.Stdout+res.Stderr), err)
+		msg := "could not ask the frontend"
+		if out := truncate(res.Stdout + res.Stderr); out != "" {
+			msg += ": " + out
+		}
+		return "", errors.Wrap(errors.ErrCodeInternal, msg, err)
 	}
 	if res.ExitCode != 0 {
 		// A process that flushed a completion and then failed is not a clean answer.
