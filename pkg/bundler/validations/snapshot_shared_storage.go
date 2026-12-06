@@ -42,8 +42,9 @@ const (
 // values, then --set, then --shared-storage-class injected into the
 // component's registry sharedStorageClassPaths unless --set names the path,
 // then --set-json and --set-file, which can still clear the class. A --dynamic
-// path that covers the class or storage.pvc.create counts as set, since the
-// operator supplies it at install time.
+// path on or above the class counts as set, since the operator supplies it at
+// install time. A --dynamic storage.pvc.create counts as true, since it can be
+// turned on then.
 func CheckSnapshotSharedStorageClass(ctx context.Context, componentName string, recipeResult *recipe.RecipeResult, bundlerConfig *config.Config, conditions map[string][]string) ([]string, []error) {
 	if recipeResult == nil || !checkConditions(recipeResult, conditions) {
 		return nil, nil
@@ -60,10 +61,11 @@ func CheckSnapshotSharedStorageClass(ctx context.Context, componentName string, 
 	if err != nil {
 		return nil, []error{err}
 	}
-	if len(dynamicPathIntersections(bundlerConfig, keys, []string{snapshotPVCCreatePath, snapshotPVCClassPath})) > 0 {
+	if dynamicOnOrAbove(bundlerConfig, keys, snapshotPVCClassPath) {
 		return nil, nil
 	}
-	if create, set := component.GetValueByPath(values, snapshotPVCCreatePath); set && !helmTruthy(create) {
+	createDeferred := dynamicOnOrAbove(bundlerConfig, keys, snapshotPVCCreatePath)
+	if create, set := component.GetValueByPath(values, snapshotPVCCreatePath); set && !helmTruthy(create) && !createDeferred {
 		return nil, nil
 	}
 	if class, ok, _ := resolvedStringValue(values, snapshotPVCClassPath); ok && strings.TrimSpace(class) != "" {
@@ -73,11 +75,16 @@ func CheckSnapshotSharedStorageClass(ctx context.Context, componentName string, 
 	if len(keys) > 0 {
 		key = keys[0]
 	}
-	msg := fmt.Sprintf("%s: the checkpoint store is a ReadWriteMany claim with no StorageClass, so it binds only "+
+	state := "the checkpoint store is a ReadWriteMany claim with no StorageClass"
+	if createDeferred {
+		state = snapshotPVCCreatePath + " is deferred to install time with --dynamic, where it can create a " +
+			"ReadWriteMany claim with no StorageClass"
+	}
+	msg := fmt.Sprintf("%s: %s, so it binds only "+
 		"if the cluster's default StorageClass supports ReadWriteMany, and a block-only default such as stock EKS's "+
 		"leaves the operator Pending. Set --shared-storage-class <class>, or use an existing ReadWriteMany claim "+
 		"with --set %s:%s=false --set %s:storage.pvc.name=<claim>",
-		componentName, key, snapshotPVCCreatePath, key)
+		componentName, state, key, snapshotPVCCreatePath, key)
 	slog.Warn("snapshot checkpoint claim has no StorageClass", logKeyComponent, componentName)
 	return []string{msg}, nil
 }
@@ -118,6 +125,18 @@ func snapshotClaimValues(ctx context.Context, recipeResult *recipe.RecipeResult,
 		}
 	}
 	return values, nil
+}
+
+// dynamicOnOrAbove reports whether a --dynamic path for the component is path
+// itself or one of its parents, so the operator supplies path at install time.
+// A path below it does not count: path holds a scalar.
+func dynamicOnOrAbove(bundlerConfig *config.Config, keys []string, path string) bool {
+	for _, hit := range dynamicPathIntersections(bundlerConfig, keys, []string{path}) {
+		if hit.path == path || strings.HasPrefix(path, hit.path+".") {
+			return true
+		}
+	}
+	return false
 }
 
 // sharedStorageClassPathRegistered reports whether path is one of the

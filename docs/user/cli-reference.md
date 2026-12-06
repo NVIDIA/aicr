@@ -2444,7 +2444,8 @@ applied, bundle creation fails instead of falling back to a potentially RWO-only
 class. For the Snapshot claim, bundle creation only warns: without a class, the
 claim uses the cluster's default StorageClass, which must then support
 `ReadWriteMany`. It does not warn when `storage.pvc.create` is false or
-`--dynamic` defers the class or `storage.pvc.create` to install time. See
+`--dynamic` defers the class to install time. Deferring only
+`storage.pvc.create` still warns, since the claim it can create has no class. See
 [Slurm Shared Storage](slinky-slurm-storage.md)
 and [Enabling Snapshot with Dynamo](component-catalog.md#enabling-snapshot-with-dynamo).
 

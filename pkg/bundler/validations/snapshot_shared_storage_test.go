@@ -43,6 +43,8 @@ func TestCheckSnapshotSharedStorageClass(t *testing.T) {
 	}
 	shared := config.WithSharedStorageClass("rwx")
 	warning := "--shared-storage-class <class>"
+	noClass := "the checkpoint store is a ReadWriteMany claim with no StorageClass"
+	createDeferred := "storage.pvc.create is deferred to install time with --dynamic"
 
 	tests := []struct {
 		name        string
@@ -50,6 +52,7 @@ func TestCheckSnapshotSharedStorageClass(t *testing.T) {
 		opts        []config.Option
 		nilConfig   bool
 		wantWarning bool
+		warnText    string
 		wantErr     string
 	}{
 		{name: "nil recipe"},
@@ -68,8 +71,18 @@ func TestCheckSnapshotSharedStorageClass(t *testing.T) {
 		{name: "an existing claim by --set", rr: result(nil), opts: []config.Option{set(snapshotPVCCreatePath, "false")}},
 		{name: "create true still warns", rr: result(pvc(map[string]any{"create": true})), wantWarning: true},
 		{name: "--dynamic class", rr: result(nil), opts: []config.Option{dynamic(snapshotPVCClassPath)}},
-		{name: "--dynamic create", rr: result(nil), opts: []config.Option{dynamic(snapshotPVCCreatePath)}},
+		{name: "--dynamic create warns as if true", rr: result(nil), opts: []config.Option{dynamic(snapshotPVCCreatePath)},
+			wantWarning: true, warnText: createDeferred},
+		{name: "--dynamic create overrides an existing claim", rr: result(pvc(map[string]any{"create": false})),
+			opts: []config.Option{dynamic(snapshotPVCCreatePath)}, wantWarning: true, warnText: createDeferred},
+		{name: "--dynamic under create still warns", rr: result(nil), opts: []config.Option{dynamic(snapshotPVCCreatePath + ".x")},
+			wantWarning: true, warnText: noClass},
+		{name: "--dynamic under create keeps an existing claim", rr: result(pvc(map[string]any{"create": false})),
+			opts: []config.Option{dynamic(snapshotPVCCreatePath + ".x")}},
+		{name: "--dynamic under the class still warns", rr: result(nil), opts: []config.Option{dynamic(snapshotPVCClassPath + ".x")},
+			wantWarning: true, warnText: noClass},
 		{name: "--dynamic parent of the class", rr: result(nil), opts: []config.Option{dynamic("storage.pvc")}},
+		{name: "--dynamic grandparent of the class", rr: result(nil), opts: []config.Option{dynamic("storage")}},
 		{name: "--dynamic sibling still warns", rr: result(nil), opts: []config.Option{dynamic("storage.pvc.size")}, wantWarning: true},
 		{name: "nil config, no class warns", rr: result(nil), nilConfig: true, wantWarning: true},
 		{name: "nil config, values name one", rr: result(pvc(map[string]any{"storageClass": "rwx"})), nilConfig: true},
@@ -110,6 +123,9 @@ func TestCheckSnapshotSharedStorageClass(t *testing.T) {
 				wantWarnings = []string{warning}
 			}
 			assertDatastoreFindings(t, "warning", warnings, wantWarnings)
+			if tt.warnText != "" {
+				assertDatastoreFindings(t, "warning", warnings, []string{tt.warnText})
+			}
 		})
 	}
 }
