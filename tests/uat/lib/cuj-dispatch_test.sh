@@ -90,8 +90,9 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
 DISPATCH_CONFIG="tests/uat/kind/tests/h100-training-config.yaml"
 
 # Drives the real uat_main with cuj_phase_for stubbed to yield <phase-value>.
-# stdout is discarded here; stderr is left on fd 2 so a caller can choose to
-# capture it.
+# The second argument is the phase uat_main is asked for, `all` unless given.
+# stdout and stderr are left on fd 1 and fd 2 so a caller can choose which to
+# capture.
 dispatch_run() {
     (
         cd "${REPO_ROOT}" || exit 9
@@ -103,13 +104,15 @@ dispatch_run() {
             phase_verify(){ echo "VERIFY RAN"; }
             yq(){ case "$*" in *intent*) echo training ;; *platform*) echo kubeflow ;; esac; }
             cuj_phase_for(){ printf "%s" "'"${1}"'"; }
-            uat_main all "'"${DISPATCH_CONFIG}"'"
-        ' >/dev/null
+            uat_main "'"${2:-all}"'" "'"${DISPATCH_CONFIG}"'"
+        '
     )
 }
 
-dispatch_rc()     { dispatch_run "$1" 2>/dev/null; echo "$?"; }
-dispatch_stderr() { dispatch_run "$1" 2>&1; }
+dispatch_rc()     { dispatch_run "$@" >/dev/null 2>&1; echo "$?"; }
+dispatch_stderr() { { dispatch_run "$@" >/dev/null; } 2>&1; }
+# The CUJ stubs each print one line; the other phases print nothing.
+dispatch_stdout() { dispatch_run "$@" 2>/dev/null | tr '\n' ';'; }
 
 check "an unhandled CUJ phase aborts the run rather than skipping it silently" \
     "2" "$(dispatch_rc sbatch)"
@@ -126,5 +129,22 @@ check "a handled CUJ phase still runs to completion" \
     "0" "$(dispatch_rc train)"
 check "the Run:ai serve CUJ is a handled phase" \
     "0" "$(dispatch_rc runai-serve)"
+# The exit code alone would stay 0 if the `all` arm sent a Run:ai inference
+# cell to Dynamo's serve step, which is what it ran before the cell had a CUJ
+# of its own. Pin which step ran.
+check "a Run:ai inference cell runs the Run:ai serve step, not Dynamo's" \
+    "RUNAI SERVE RAN;VERIFY RAN;" "$(dispatch_stdout runai-serve)"
+check "a Dynamo inference cell still runs Dynamo's serve step" \
+    "SERVE RAN;VERIFY RAN;" "$(dispatch_stdout serve)"
+# The phase asked for by name, the way a workflow step calls it.
+check "the runai-serve phase is callable by name" \
+    "0" "$(dispatch_rc none runai-serve)"
+check "the runai-serve phase by name runs the Run:ai serve step alone" \
+    "RUNAI SERVE RAN;" "$(dispatch_stdout none runai-serve)"
+# The stubs above stand in for the real phase, so they would hide a phases.sh
+# that no longer sources runai-serve.sh. Source it without stubs.
+check "phases.sh defines the Run:ai serve phase" \
+    "phase_runai_serve" \
+    "$(cd "${REPO_ROOT}" && bash -c 'source tests/uat/lib/phases.sh; declare -F phase_runai_serve' 2>/dev/null)"
 
 exit "${fail}"

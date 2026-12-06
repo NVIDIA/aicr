@@ -155,6 +155,9 @@ check "pods in separate PodGroups are a gap: that is not one gang" \
 check "a pod being deleted is ignored" \
     "" "$(runai_serve_pod_gaps "${WORK}/terminating.json" 1)"
 
+check "more pods than wanted is a gap: the count is exact, not a floor" \
+    "found 3 pod(s), want 2" "$(runai_serve_pod_gaps "${WORK}/gang.json" 2)"
+
 printf '{"items": []}' > "${WORK}/none.json"
 check "no pods at all is a gap, never a pass" \
     "found 0 pod(s), want 1" "$(runai_serve_pod_gaps "${WORK}/none.json" 1)"
@@ -235,6 +238,12 @@ for doc in lws ksvc client; do
     check "the ${doc} manifest carries the phase label cleanup selects" \
         "runai-serve" "$(yq -r '.metadata.labels["aicr.run/uat-phase"]' "${WORK}/${doc}.yaml")"
 done
+# The cleanup's leftover-pod check selects pods, and a pod takes its labels
+# from the template, not from the object that owns it.
+check "the LeaderWorkerSet's pods carry the phase label cleanup selects" \
+    "runai-serve" "$(yq -r '.spec.leaderWorkerTemplate.workerTemplate.metadata.labels["aicr.run/uat-phase"]' "${WORK}/lws.yaml")"
+check "the Knative revision's pods carry the phase label cleanup selects" \
+    "runai-serve" "$(yq -r '.spec.template.metadata.labels["aicr.run/uat-phase"]' "${WORK}/ksvc.yaml")"
 
 # --- phase_runai_serve preconditions ---------------------------------------
 # Driven in a subshell because the phase exits. kubectl is a function stub, so
@@ -302,6 +311,10 @@ fake_kubectl() {
         echo "created ${kind}" >> "${WORK}/kubectl.calls"
         ;;
     delete)
+        # FAKE_DELETE_FAILS names the one resource whose delete fails.
+        if [[ "$2" == "${FAKE_DELETE_FAILS:-}" ]]; then
+            return 1
+        fi
         return "${FAKE_DELETE_RC:-0}"
         ;;
     logs)
@@ -311,19 +324,20 @@ fake_kubectl() {
         case "${args}" in
         "get namespace "*) echo "team-a" ;;
         "get configmap runai-public "*) cat "${FAKE_REPORT:-${WORK}/all.yaml}" ;;
-        *"jsonpath={.status.conditions"*) echo "True" ;;
+        *"jsonpath={.status.conditions"*'"Available"'*) echo "${FAKE_AVAILABLE-True}" ;;
+        *"jsonpath={.status.conditions"*'"Ready"'*) echo "${FAKE_READY-True}" ;;
         *"jsonpath={.status.url}"*) echo "${FAKE_URL-http://aicr-uat-ksvc.runai-team-a.svc.cluster.local}" ;;
         *"jsonpath={.status.phase}"*) echo "${FAKE_PHASE-Succeeded}" ;;
         "get deployments "*) echo "${FAKE_REPLICAS-0}" ;;
-        "get podgroups.scheduling.run.ai "*" -o json") cat "${WORK}/podgroup-$3.json" ;;
-        "get pods "*"leaderworkerset.sigs.k8s.io/name="*) cat "${WORK}/gang.json" ;;
+        "get podgroups.scheduling.run.ai "*" -o json") cat "${FAKE_PODGROUPS-${WORK}}/podgroup-$3.json" ;;
+        "get pods "*"leaderworkerset.sigs.k8s.io/name="*) cat "${FAKE_GANG-${WORK}/gang.json}" ;;
         # The revision's pods: one while the request is checked, and
         # FAKE_REVISION_PODS once the phase has asked for the replica count.
         "get pods "*"serving.knative.dev/service="*" -o json")
             if grep -q '^get deployments ' "${WORK}/kubectl.calls"; then
                 cat "${FAKE_REVISION_PODS-${WORK}/none.json}"
             else
-                cat "${WORK}/ksvc-pods.json"
+                cat "${FAKE_KSVC_PODS-${WORK}/ksvc-pods.json}"
             fi
             ;;
         "get pods "*"aicr.run/uat-phase=runai-serve -o json") cat "${WORK}/none.json" ;;
@@ -340,6 +354,7 @@ run_serve() {
         cd "${WORK}" || exit 2
         : > "${WORK}/kubectl.calls"
         : > "${WORK}/timeout.calls"
+        rm -rf "${WORK}/serve-logs"
         kubectl() { fake_kubectl "$@"; }
         RUNAI_SERVE_DEPENDENCY_TIMEOUT_SECONDS=1
         RUNAI_SERVE_READY_TIMEOUT_SECONDS=1
@@ -364,10 +379,25 @@ check "a passing phase deletes its three objects, the client first" \
     "pod services.serving.knative.dev leaderworkersets.leaderworkerset.x-k8s.io " "$(deleted)"
 check "no object is applied: apply would adopt one that already exists" \
     "0" "$(grep -c '^apply' "${WORK}/kubectl.calls")"
+# A foreground delete returns once the pods the object owns are gone. Without
+# it the leftover-pod check that follows would race the garbage collector.
+check "every delete cascades in the foreground" \
+    "0" "$(grep '^delete ' "${WORK}/kubectl.calls" | grep -c -v -- '--cascade=foreground')"
+# The state of a passing run is kept too: it is the record of what Run:ai
+# built, and the only one once the cleanup has run.
+check "a passing phase leaves its captured state in serve-logs" \
+    "yes" "$(if grep -q -- '--- podgroups ---' "${WORK}/serve-logs/runai-serve.log" 2>/dev/null; then echo yes; else echo no; fi)"
 
 # The cleanup's exit status is the phase's, even when every check passed.
 run_serve FAKE_DELETE_RC=1; rc=$?
 check "a delete that fails makes a passing phase fail" "1" "${rc}"
+# One at a time: failing them all at once would pass with two of the three
+# statuses dropped.
+for resource in pod services.serving.knative.dev leaderworkersets.leaderworkerset.x-k8s.io; do
+    run_serve FAKE_DELETE_FAILS="${resource}"; rc=$?
+    check "a failed delete of the ${resource} alone makes a passing phase fail" "1" "${rc}"
+    check "the other two deletes are still issued when the ${resource} delete fails" "3" "$(deletes)"
+done
 
 # Ownership. The Project namespace is not the phase's own, and the three names
 # can be overridden, so a run must never delete an object it did not create.
@@ -406,8 +436,83 @@ check "a client pod that Succeeded without the ok body fails the phase" "1" "${r
 run_serve FAKE_PHASE=Failed; rc=$?
 check "a client pod that Failed fails the phase although its log ends in ok" "1" "${rc}"
 
+# What the phase is there to prove: Run:ai scheduled the pods, as one gang.
+# Each case breaks one thing Run:ai would have done and leaves the rest right,
+# so a phase that stopped checking it would pass.
+said() { if grep -q -F -- "$1" "${WORK}/serve.out"; then echo yes; else echo no; fi; }
+
+run_serve FAKE_AVAILABLE=False; rc=$?
+check "a LeaderWorkerSet that never becomes Available fails the phase" "1" "${rc}"
+check "the failure names the LeaderWorkerSet's condition" \
+    "yes" "$(said 'did not become Available within 1s')"
+check "no Knative Service is created once the LeaderWorkerSet has failed" \
+    "0" "$(grep -c '^created Service' "${WORK}/kubectl.calls")"
+
+run_serve FAKE_READY=False; rc=$?
+check "a Knative Service that never becomes Ready fails the phase" "1" "${rc}"
+check "the failure names the Knative Service's condition" \
+    "yes" "$(said 'did not become Ready within 1s')"
+check "no request is sent to a Knative Service that is not Ready" \
+    "0" "$(grep -c '^created Pod' "${WORK}/kubectl.calls")"
+
+{ pod lws-0 runai-scheduler node-a pg-1; pod lws-0-1 default-scheduler node-a pg-1; pod lws-0-2 runai-scheduler node-b pg-1; } \
+    | pods "${WORK}/gang-other-scheduler.json"
+run_serve FAKE_GANG="${WORK}/gang-other-scheduler.json"; rc=$?
+check "a LeaderWorkerSet pod on another scheduler fails the phase" "1" "${rc}"
+check "the failure names the pod and its scheduler" \
+    "yes" "$(said 'pod lws-0-1 names scheduler default-scheduler, want runai-scheduler')"
+
+{ pod lws-0 runai-scheduler node-a pg-1; pod lws-0-1 runai-scheduler node-a pg-1; pod lws-0-2 runai-scheduler node-b pg-1; pod lws-0-3 runai-scheduler node-b pg-1; } \
+    | pods "${WORK}/gang-four.json"
+run_serve FAKE_GANG="${WORK}/gang-four.json"; rc=$?
+check "a LeaderWorkerSet with more pods than its size fails the phase" "1" "${rc}"
+check "the failure gives the pod count" "yes" "$(said 'found 4 pod(s), want 3')"
+
+run_serve FAKE_GANG="${WORK}/no-such-file.json"; rc=$?
+check "a LeaderWorkerSet pod list that cannot be read fails the phase" "1" "${rc}"
+check "the failure says the pods could not be listed" \
+    "yes" "$(said 'could not list the LeaderWorkerSet pods in runai-team-a')"
+
+# Read with exit status 0 and no content: not the same as a failed read.
+: > "${WORK}/empty.json"
+run_serve FAKE_GANG="${WORK}/empty.json"; rc=$?
+check "an empty LeaderWorkerSet pod list fails the phase" "1" "${rc}"
+check "the failure says the list could not be read" \
+    "yes" "$(said 'the pod list could not be read')"
+
+{ pod ksvc-1 default-scheduler node-a pg-ksvc; } | pods "${WORK}/ksvc-other-scheduler.json"
+run_serve FAKE_KSVC_PODS="${WORK}/ksvc-other-scheduler.json"; rc=$?
+check "a Knative revision pod on another scheduler fails the phase" "1" "${rc}"
+check "the failure names the revision pod and its scheduler" \
+    "yes" "$(said 'pod ksvc-1 names scheduler default-scheduler, want runai-scheduler')"
+
+# A PodGroup owned by a Pod is what KAI builds for a pod it groups alone: the
+# pods were scheduled one by one, not as the workload's gang.
+mkdir -p "${WORK}/lws-pod-owned" "${WORK}/ksvc-pod-owned"
+podgroup "${WORK}/lws-pod-owned/podgroup-pg-1.json" team-a 3 Pod
+cp "${WORK}/podgroup-pg-ksvc.json" "${WORK}/lws-pod-owned/"
+podgroup "${WORK}/ksvc-pod-owned/podgroup-pg-ksvc.json" team-a 1 Pod
+cp "${WORK}/podgroup-pg-1.json" "${WORK}/ksvc-pod-owned/"
+
+run_serve FAKE_PODGROUPS="${WORK}/lws-pod-owned"; rc=$?
+check "a LeaderWorkerSet PodGroup owned by a Pod fails the phase" "1" "${rc}"
+check "the failure names the LeaderWorkerSet PodGroup's owner" \
+    "yes" "$(said 'PodGroup pg-1 is owned by Pod, want LeaderWorkerSet')"
+
+run_serve FAKE_PODGROUPS="${WORK}/ksvc-pod-owned"; rc=$?
+check "a Knative revision PodGroup owned by a Pod fails the phase" "1" "${rc}"
+check "the failure names the revision PodGroup's owner" \
+    "yes" "$(said 'PodGroup pg-1 is owned by Pod, want Revision')"
+
+run_serve FAKE_PODGROUPS="${WORK}/no-such-dir"; rc=$?
+check "a PodGroup that cannot be read fails the phase" "1" "${rc}"
+check "the failure names the missing PodGroup" \
+    "yes" "$(said 'PodGroup pg-1 named by the LeaderWorkerSet pods does not exist')"
+
 run_serve FAKE_REPLICAS=1; rc=$?
 check "a revision that never scales to zero fails the phase" "1" "${rc}"
+check "a failed phase leaves its debug dump in serve-logs" \
+    "yes" "$(if grep -q -- '--- podgroups ---' "${WORK}/serve-logs/runai-serve.log" 2>/dev/null; then echo yes; else echo no; fi)"
 check "a phase that failed at its last check still deletes its three objects" "3" "$(deletes)"
 
 # 0 replicas is what the Deployment asks for, not what is running: a pod of the
@@ -420,6 +525,13 @@ check "the failure names the pod that remains" \
 run_serve FAKE_REVISION_PODS="${WORK}/no-such-file.json"; rc=$?
 check "a revision pod list that cannot be read fails the phase" "1" "${rc}"
 check "the failure says the list could not be read" \
+    "1" "$(grep -c 'its pods were not gone within 1s (could not list the pods)' "${WORK}/serve.out")"
+
+# A read that succeeds with no content is not "no pod left": kubectl prints a
+# list even when it is empty.
+run_serve FAKE_REVISION_PODS="${WORK}/empty.json"; rc=$?
+check "an empty answer for the revision's pods fails the phase" "1" "${rc}"
+check "the failure treats the empty answer as unread" \
     "1" "$(grep -c 'its pods were not gone within 1s (could not list the pods)' "${WORK}/serve.out")"
 
 # Every kubectl call runs under a bound, and inside a polling loop the bound is
@@ -486,6 +598,24 @@ check "no read of the revision's pods is given more than the loop's budget" \
 )
 check "a spent budget still bounds the call, at one second" \
     "1 1 " "$(awk '{print $1}' "${WORK}/timeout.calls" | tr '\n' ' ')"
+
+# --- runai_serve_nap --------------------------------------------------------
+# sleep is stubbed to record what it was asked for.
+(
+    : > "${WORK}/sleep.calls"
+    sleep() { echo "$1" >> "${WORK}/sleep.calls"; }
+    RUNAI_SERVE_POLL_SECONDS=10
+    runai_serve_nap $(( SECONDS + 100 ))
+    runai_serve_nap $(( SECONDS + 3 ))
+    runai_serve_nap $(( SECONDS ))
+    runai_serve_nap $(( SECONDS - 5 ))
+)
+check "a nap far from the deadline lasts one poll interval" \
+    "10" "$(sed -n 1p "${WORK}/sleep.calls")"
+check "a nap near the deadline is cut to what is left of it" \
+    "0" "$(sed -n 2p "${WORK}/sleep.calls" | awk '$1 > 3 || $1 < 1' | wc -l | tr -d ' ')"
+check "no nap is taken at or past the deadline" \
+    "2" "$(wc -l < "${WORK}/sleep.calls" | tr -d ' ')"
 
 # --- runai_serve_cleanup ----------------------------------------------------
 # kubectl is stubbed again: deletes succeed, and the pod list is a fixture.
