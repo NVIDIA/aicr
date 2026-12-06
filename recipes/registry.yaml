@@ -1514,6 +1514,8 @@ components:
       accelerated:
         nodeSelectorPaths:
           - daemonset.nodeSelector
+        # The chart lists these after a fixed tolerate-all entry, so they
+        # widen nothing; only the node selector places the agent.
         tolerationPaths:
           - daemonset.tolerations
 

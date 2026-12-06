@@ -237,7 +237,7 @@ func TestSnapshotHealthCheckClusterStates(t *testing.T) {
 			operator:     operator(convergedOperator),
 			agent:        agent(with(convergedAgent, "updatedNumberScheduled", int64(1))),
 			pods:         healthyPods,
-			wantOutput:   "(status.updatedNumberScheduled || `0`) >= (status.desiredNumberScheduled || `0`)",
+			wantOutput:   "(status.updatedNumberScheduled || `0`) == status.desiredNumberScheduled",
 			wantResource: agentRes,
 		},
 		{

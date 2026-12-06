@@ -20,6 +20,7 @@ import (
 
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/recipe/providertest"
 )
 
 func TestCheckSnapshotSharedStorageClass(t *testing.T) {
@@ -57,7 +58,8 @@ func TestCheckSnapshotSharedStorageClass(t *testing.T) {
 	}{
 		{name: "nil recipe"},
 		{name: "no snapshot component", rr: &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{Name: "gpu-operator"}}}},
-		{name: "no class warns", rr: result(nil), wantWarning: true},
+		{name: "no class warns", rr: result(nil), wantWarning: true,
+			warnText: "--set snapshot:storage.pvc.create=false --set snapshot:storage.pvc.name=<claim>"},
 		{name: "snapshot disabled", rr: result(nil), opts: []config.Option{set("enabled", "false")}},
 		{name: "--shared-storage-class names one", rr: result(nil), opts: []config.Option{shared}},
 		{name: "values name one", rr: result(pvc(map[string]any{"storageClass": "rwx"}))},
@@ -128,4 +130,36 @@ func TestCheckSnapshotSharedStorageClass(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A --data registry that redefines snapshot without sharedStorageClassPaths
+// keeps --shared-storage-class out of the bundle, so the class it names does
+// not count.
+func TestCheckSnapshotSharedStorageClass_DataRegistryWithoutSharedPaths(t *testing.T) {
+	t.Parallel()
+	dir := providertest.WriteDir(t, map[string][]byte{recipe.RegistryFileName: []byte(`apiVersion: aicr.run/v1beta1
+kind: ComponentRegistry
+components:
+  - name: snapshot
+    displayName: Snapshot
+    class: ops
+    helm:
+      defaultRepository: oci://ghcr.io/ai-dynamo/snapshot
+      defaultChart: snapshot
+      defaultVersion: "0.2.0"
+      defaultNamespace: snapshot
+`)})
+	layered, err := recipe.NewLayeredDataProvider(recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "."),
+		recipe.LayeredProviderConfig{ExternalDir: dir})
+	if err != nil {
+		t.Fatalf("NewLayeredDataProvider: %v", err)
+	}
+	rr := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{Name: "snapshot"}}}
+	rr.BindDataProvider(layered)
+	warnings, errs := CheckSnapshotSharedStorageClass(t.Context(), "snapshot", rr,
+		config.NewConfig(config.WithSharedStorageClass("rwx")), nil)
+	if len(errs) > 0 {
+		t.Fatalf("errors = %v, want none", errs)
+	}
+	assertDatastoreFindings(t, "warning", warnings, []string{"--shared-storage-class <class>"})
 }

@@ -71,10 +71,6 @@ func CheckSnapshotSharedStorageClass(ctx context.Context, componentName string, 
 	if class, ok, _ := resolvedStringValue(values, snapshotPVCClassPath); ok && strings.TrimSpace(class) != "" {
 		return nil, nil
 	}
-	key := componentName
-	if len(keys) > 0 {
-		key = keys[0]
-	}
 	state := "the checkpoint store is a ReadWriteMany claim with no StorageClass"
 	if createDeferred {
 		state = snapshotPVCCreatePath + " is deferred to install time with --dynamic, where it can create a " +
@@ -84,7 +80,7 @@ func CheckSnapshotSharedStorageClass(ctx context.Context, componentName string, 
 		"if the cluster's default StorageClass supports ReadWriteMany, and a block-only default such as stock EKS's "+
 		"leaves the operator Pending. Set --shared-storage-class <class>, or use an existing ReadWriteMany claim "+
 		"with --set %s:%s=false --set %s:storage.pvc.name=<claim>",
-		componentName, state, key, snapshotPVCCreatePath, key)
+		componentName, state, componentName, snapshotPVCCreatePath, componentName)
 	slog.Warn("snapshot checkpoint claim has no StorageClass", logKeyComponent, componentName)
 	return []string{msg}, nil
 }
