@@ -146,7 +146,7 @@ func TestMaybeInjectGPUNodeSelector(t *testing.T) {
 		for _, want := range []string{
 			"level=WARN",
 			restrictedRequireGPUWarning,
-			"AgentConfig.NodeSelector",
+			"choose the agent's node with --node-selector, spec.snapshot.agent.nodeSelector, or AgentConfig.NodeSelector",
 			"deprecations.md#" + restrictedRequireGPUAnchor,
 		} {
 			if !strings.Contains(logs.String(), want) {

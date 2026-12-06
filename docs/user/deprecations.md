@@ -420,7 +420,8 @@ same applies to `spec.snapshot.agent.requireGpu` with
 `RequireGPU` set and `Privileged` false. Each run placed this way logs a warning.
 
 If the labeled GPU nodes cannot run the agent, the run now times out instead of
-finishing on a CPU node.
+finishing on a CPU node. This ships without a notice window because the skipped
+auto-targeting left restricted `--require-gpu` runs with no GPU placement at all.
 
 **What to do.** Nothing, if the agent should run on a GPU node. To choose its node,
 set `--node-selector`, `spec.snapshot.agent.nodeSelector`, or
