@@ -53,7 +53,9 @@
   },
   {
     "id": "kind-h100/inference",
-    "status": "pass"
+    "status": "fail",
+    "detail": "readiness gate: expected-resources: deployment phase did not pass 2x consecutively within 3600s (last streak 0, 10…",
+    "signal": "product"
   },
   {
     "id": "kind-h100/training",
