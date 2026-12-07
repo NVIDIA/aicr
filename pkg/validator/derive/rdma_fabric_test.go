@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package main
+package derive
 
 import (
 	"context"
@@ -95,14 +95,14 @@ func TestRDMAFabricResources_RealManifests(t *testing.T) {
 				ManifestFiles: tt.ncpManifests,
 			}
 			refs := append([]recipe.ComponentRef{ref}, tt.extraRefs...)
-			got, err := rdmaFabricResources(context.Background(), ref, refs)
+			got, err := RDMAFabricResources(context.Background(), nil, ref, refs)
 			if err != nil {
-				t.Fatalf("rdmaFabricResources(%v) error = %v, want nil", tt.ncpManifests, err)
+				t.Fatalf("RDMAFabricResources(%v) error = %v, want nil", tt.ncpManifests, err)
 			}
 			want := append([]string(nil), tt.want...)
 			sort.Strings(want)
 			if strings.Join(got, ",") != strings.Join(want, ",") {
-				t.Errorf("rdmaFabricResources(%v) = %v, want %v", tt.ncpManifests, got, want)
+				t.Errorf("RDMAFabricResources(%v) = %v, want %v", tt.ncpManifests, got, want)
 			}
 		})
 	}
@@ -141,12 +141,12 @@ func TestRDMAFabricResources_FailsClosed(t *testing.T) {
 				Namespace:     "network-operator",
 				ManifestFiles: tt.manifestFiles,
 			}
-			_, err := rdmaFabricResources(context.Background(), ref, []recipe.ComponentRef{ref})
+			_, err := RDMAFabricResources(context.Background(), nil, ref, []recipe.ComponentRef{ref})
 			if err == nil {
-				t.Fatalf("rdmaFabricResources() error = nil, want error containing %q", tt.wantErrSub)
+				t.Fatalf("RDMAFabricResources() error = nil, want error containing %q", tt.wantErrSub)
 			}
 			if !strings.Contains(err.Error(), tt.wantErrSub) {
-				t.Fatalf("rdmaFabricResources() error = %v, want substring %q", err, tt.wantErrSub)
+				t.Fatalf("RDMAFabricResources() error = %v, want substring %q", err, tt.wantErrSub)
 			}
 		})
 	}

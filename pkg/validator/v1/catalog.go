@@ -14,7 +14,10 @@
 
 package v1
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 const (
 	// CatalogAPIVersion is the supported catalog API version.
@@ -200,6 +203,12 @@ func FilterEntriesByValidation(entries []ValidatorEntry, phase Phase, validation
 	}
 
 	return filtered
+}
+
+// DeclaresCheck reports whether validationInput declares the named check for
+// phase.
+func DeclaresCheck(validationInput *ValidationInput, phase Phase, name string) bool {
+	return slices.Contains(checksForPhase(phase, validationInput), name)
 }
 
 // UnmatchedCheck describes a declared check name that matched no catalog entry

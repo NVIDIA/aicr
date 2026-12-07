@@ -25,6 +25,7 @@ import (
 
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
+	v1 "aicr.run/pkg/validator/v1"
 	"aicr.run/validators"
 	"aicr.run/validators/helper"
 	corev1 "k8s.io/api/core/v1"
@@ -74,64 +75,6 @@ func cordon(n *corev1.Node) *corev1.Node {
 // allocatable GPUs and `rdma` allocatable shared-fabric units (rdma < 0 omits).
 func rdmaGPUNode(name string, gpu, rdma int64) *corev1.Node {
 	return withMellanoxNIC(gpuNode(name, gpu, rdma))
-}
-
-// TestRecipeDeclaresRDMAFabric proves the gate engages only when the
-// network-operator ComponentRef declares the AKS NicClusterPolicy manifest, and
-// discriminates it from near-miss / OCP / non-fabric manifests.
-func TestRecipeDeclaresRDMAFabric(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name          string
-		manifestFiles []string
-		want          bool
-	}{
-		{
-			name:          "AKS nic-cluster-policy manifest present",
-			manifestFiles: []string{"components/network-operator/manifests/nic-cluster-policy-aks.yaml"},
-			want:          true,
-		},
-		{
-			name: "marker present among several manifests",
-			manifestFiles: []string{
-				"components/network-operator/manifests/talos-namespace.yaml",
-				"components/network-operator/manifests/nic-cluster-policy-aks.yaml",
-				"components/network-operator/manifests/nvidia-peermem-reloader.yaml",
-			},
-			want: true,
-		},
-		{
-			name:          "OCP nicclusterpolicy (no hyphens) does not match",
-			manifestFiles: []string{"components/network-operator-ocp/manifests/nicclusterpolicy.yaml"},
-			want:          false,
-		},
-		{
-			name:          "near-miss cluster-policy without nic- prefix does not match",
-			manifestFiles: []string{"components/somewhere/manifests/cluster-policy.yaml"},
-			want:          false,
-		},
-		{
-			name:          "talos namespace-only ref (no fabric)",
-			manifestFiles: []string{"components/network-operator/manifests/talos-namespace.yaml"},
-			want:          false,
-		},
-		{
-			name:          "no manifests",
-			manifestFiles: nil,
-			want:          false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			ref := recipe.ComponentRef{Name: networkOperatorComponent, ManifestFiles: tt.manifestFiles}
-			if got := recipeDeclaresRDMAFabric(ref); got != tt.want {
-				t.Fatalf("recipeDeclaresRDMAFabric(%v) = %v, want %v", tt.manifestFiles, got, tt.want)
-			}
-		})
-	}
 }
 
 // TestVerifyRDMAFabricReady_Poll drives the fabric readiness poll through a
@@ -497,7 +440,9 @@ func TestVerifyGPUReadinessSignals_RDMADispatch(t *testing.T) {
 			Name:          networkOperatorComponent,
 			ManifestFiles: []string{"components/network-operator/manifests/nic-cluster-policy-aks.yaml"},
 		}}
-		failures, _ := verifyGPUReadinessSignals(newCtx(), refs)
+		ctx := newCtx()
+		ctx.ValidationInput = &v1.ValidationInput{ComponentRefs: refs}
+		failures, _ := verifyGPUReadinessSignals(mustDeriveInputs(t, ctx), refs)
 		if !containsSubstr(failures, fabricErrFragment) {
 			t.Fatalf("expected a fabric failure in %v", failures)
 		}

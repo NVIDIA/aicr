@@ -827,7 +827,7 @@ set on one, both bounded by `PodImage.Valid` and a record cap.
 ### Validation input version
 
 The validation input the Jobs mount carries `inputVersion`, the
-`v1.ValidationInputVersion` of the caller that wrote it (currently `1`).
+`v1.ValidationInputVersion` of the caller that wrote it (currently `2`).
 `validator.EnsureDataConfigMaps` sets it, so a value in a recipe is
 overwritten. An input that would not fit the ConfigMap's 1 MiB limit fails
 with `INVALID_REQUEST` before either data ConfigMap is written.
@@ -846,9 +846,28 @@ the catalog built into the image instead, which a layered or standalone
 catalog can differ from.
 
 `v1.CatalogInputVersion` lists each such check with the first input version
-that carries its inputs. The list is empty today: no check has moved yet. For
-a listed check, when the selected catalog is layered or standalone, or records
-no identity:
+that carries its inputs. Version 2 lists four:
+
+- `nccl-all-reduce-bw`, `nccl-all-reduce-bw-net` and `nccl-all-reduce-bw-nvls`
+  read the selected catalog's `kubeflow-trainer` pin
+  (`catalog.kubeflowTrainerVersion`), the last source for the Trainer release
+  they self-install.
+- `expected-resources` reads `catalog.components`: whether a value-gated
+  component renders no object, the Nodewright CR names a recipe's manifests
+  render, and the extended resources an RDMA fabric advertises.
+
+The caller derives these in `pkg/validator/derive`, reading values and
+manifests through its own `DataProvider`, and `pkg/validator` writes them
+before any Job runs. What only `expected-resources` reads is derived only
+when that check will run. A value that cannot be derived, such as a manifest
+that fails to render, stops the run before it touches the cluster.
+
+A listed check fails with `INVALID_REQUEST` when the input predates the
+version it needs or lacks its entry. It never falls back to the catalog built
+into its image.
+
+For a listed check, when the selected catalog is layered or standalone,
+records no identity, or was composed with an artifact inventory:
 
 - a pass, failure or skip whose result reports an older version, or none, is
   reported `other`, with a message naming the version the check needs. A
@@ -861,9 +880,11 @@ no identity:
 - a check that is not listed is unaffected, including a custom validator that
   reports only through its exit code.
 
-With the embedded catalog no verdict is withheld. As before, the image reads
-the catalog built into it, which is the selected one when the image is built
-from the caller's commit.
+With the embedded catalog and no inventory, no verdict is withheld. A listed
+check still reads the caller's inputs, which then come from the embedded
+catalog. An artifact inventory counts as external although the recipe records
+`mode: embedded`, because it rewrites chart pins and image values the caller
+reads.
 
 To move a check's catalog read to the caller:
 
@@ -879,7 +900,8 @@ The CTRF report of each phase that ran its checks names the catalog the
 caller selected, in `results.environment.extra.catalog`, with the same `mode`
 and `digest` a recipe records as `metadata.catalog`. It does not show that
 every verdict was computed from that catalog: a check not listed in
-`v1.CatalogInputVersion` still reads the catalog built into its image. It is absent when the
+`v1.CatalogInputVersion` still reads the catalog built into its image; today
+that is `secondary-network-attachment`. It is absent when the
 catalog records no identity, in `--no-cluster` mode, and in the report of a
 phase skipped because an earlier one failed. A catalog whose identity cannot
 be computed is logged as a warning and treated as recording none, so the run
@@ -2486,11 +2508,11 @@ manifest whose whole resource is gated behind a value: e.g.
 tuning manifest (`tuning-gke.yaml` / `tuning-generic.yaml`) suppresses the
 entire `tuning` Nodewright CR, so an unconditional
 `assert status.status: complete` would fail on a deliberately-untuned
-cluster. The deployment validator resolves this by rendering the
-component's manifests with the effective values
-(`recipe.GetComponentValues` → `manifest.Render`) and skipping the assert
-when the render yields no matching CR — see `nodewrightHealthCheckSuppressed`
-and `expectedNodewrightNames` in
+cluster. The caller resolves this by rendering the component's manifests
+with the effective values, from the selected recipe catalog
+(`derive.NodewrightCRNames` in `pkg/validator/derive`), and the check skips
+the assert when the render yields no matching CR — see
+`gatedHealthCheckSuppressed` in
 `validators/deployment/expected_resources.go`. The skip is **fail-closed**:
 whenever the values keep the CR, the render still lists it and the assert
 runs, so only an intentionally-absent CR is tolerated (a CR that *should*

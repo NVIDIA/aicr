@@ -406,6 +406,9 @@ func (v *Validator) ValidatePhases(
 	}
 
 	selected := v.selectedCatalog()
+	if err = v.deriveCatalogInputs(ctx, phases, validationInput); err != nil {
+		return nil, err
+	}
 
 	cs, err := v.prepareCluster(ctx, validationInput, snap)
 	if err != nil {
@@ -533,6 +536,9 @@ func (v *Validator) ValidatePhase(
 	}
 
 	selected := v.selectedCatalog()
+	if err = v.deriveCatalogInputs(ctx, []Phase{phase}, validationInput); err != nil {
+		return nil, err
+	}
 
 	cs, err := v.prepareCluster(ctx, validationInput, snap)
 	if err != nil {
@@ -551,8 +557,9 @@ func (v *Validator) ValidatePhase(
 type catalogSelection struct {
 	// identity is the catalog's recorded identity, nil when it records none.
 	identity *ctrf.CatalogIdentity
-	// external reports a layered or standalone catalog, whose files can
-	// differ from the catalog built into a validator image.
+	// external reports a catalog whose files can differ from the catalog
+	// built into a validator image: a layered or standalone catalog, one
+	// that records no identity, or one composed with an artifact inventory.
 	external bool
 }
 
@@ -573,9 +580,13 @@ func (v *Validator) selectedCatalog() catalogSelection {
 	if cmp.Selected == nil {
 		return catalogSelection{external: true}
 	}
+	// An artifact inventory rewrites chart pins and image values in the
+	// files the caller reads, so they can differ from an image's built-in
+	// catalog even when the base, which the mode names, is embedded.
+	_, composed := v.dataProvider.(*recipe.ArtifactProvider)
 	return catalogSelection{
 		identity: &ctrf.CatalogIdentity{Mode: cmp.Selected.Mode, Digest: cmp.Selected.Digest},
-		external: cmp.Selected.Mode != recipe.CatalogModeEmbedded,
+		external: composed || cmp.Selected.Mode != recipe.CatalogModeEmbedded,
 	}
 }
 

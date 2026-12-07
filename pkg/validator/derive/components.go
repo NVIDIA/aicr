@@ -1,0 +1,92 @@
+// Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// Package derive computes, from a recipe catalog, what the validator checks
+// expect of a cluster: which objects a component's values render, which
+// resources a fabric advertises. The caller runs it against the catalog the
+// user selected and sends the results in the validation input, so a check
+// never reads the catalog built into its own image.
+package derive
+
+import (
+	"context"
+
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/recipe"
+	v1 "aicr.run/pkg/validator/v1"
+)
+
+// Names of the components the expected-resources check derives from.
+const (
+	nodewrightCustomizationsComponent = "nodewright-customizations"
+	gcpDriverInstallerComponent       = "gcp-driver-installer"
+	draNodeLabelerComponent           = "dra-node-labeler"
+	networkOperatorComponent          = "network-operator"
+)
+
+// Components derives the v1.ComponentInputs of every enabled ref the
+// expected-resources check derives from, reading values and manifests
+// through dp (nil reads the embedded catalog). A disabled ref gets no entry:
+// the check does not evaluate it.
+//
+// Errors:
+//   - ErrCodeTimeout when ctx ends.
+//   - ErrCodeInternal when a values file or manifest cannot be read or
+//     rendered, or a declared RDMA fabric advertises no resource. A result
+//     that cannot be derived is never reported as nothing to check.
+func Components(ctx context.Context, dp recipe.DataProvider, refs []recipe.ComponentRef) (map[string]v1.ComponentInputs, error) {
+	enabled := make([]recipe.ComponentRef, 0, len(refs))
+	for _, ref := range refs {
+		if ref.IsEnabled() {
+			enabled = append(enabled, ref)
+		}
+	}
+	out := map[string]v1.ComponentInputs{}
+	for _, ref := range enabled {
+		if err := ctx.Err(); err != nil {
+			return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "deriving check inputs from the recipe catalog")
+		}
+		inputs, derives, err := Component(ctx, dp, ref, enabled)
+		if err != nil {
+			return nil, err
+		}
+		if derives {
+			out[ref.Name] = inputs
+		}
+	}
+	return out, nil
+}
+
+// Component derives the v1.ComponentInputs of one ref, whether or not it is
+// enabled. refs are the refs whose manifests may carry the fabric's
+// SriovNetworkNodePolicy documents. The second result is false for a ref the
+// expected-resources check derives nothing from.
+func Component(ctx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, refs []recipe.ComponentRef) (v1.ComponentInputs, bool, error) {
+	switch ref.Name {
+	case nodewrightCustomizationsComponent:
+		names, err := NodewrightCRNames(ctx, dp, ref)
+		return v1.ComponentInputs{NodewrightCRNames: names}, true, err
+	case gcpDriverInstallerComponent, draNodeLabelerComponent:
+		empty, err := RendersNoObjects(ctx, dp, ref)
+		return v1.ComponentInputs{RendersNoObjects: empty}, true, err
+	case networkOperatorComponent:
+		if !v1.DeclaresRDMAFabric(ref) {
+			return v1.ComponentInputs{}, false, nil
+		}
+		resources, err := RDMAFabricResources(ctx, dp, ref, refs)
+		return v1.ComponentInputs{RDMAFabricResources: resources}, true, err
+	default:
+		return v1.ComponentInputs{}, false, nil
+	}
+}

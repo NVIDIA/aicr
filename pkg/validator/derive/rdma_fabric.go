@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package main
+package derive
 
 import (
 	"context"
@@ -26,6 +26,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/manifest"
 	"aicr.run/pkg/recipe"
+	v1 "aicr.run/pkg/validator/v1"
 )
 
 // Resource prefixes applied when a manifest does not carry one:
@@ -38,10 +39,15 @@ import (
 //     Operator, which the network-operator chart pins to "nvidia.com"
 //     (sriov-network-operator.operator.resourcePrefix); the policy itself
 //     carries only resourceName.
+//
+// sriovNodePolicyManifestMarker is the filename substring that marks a
+// manifest carrying SriovNetworkNodePolicy documents.
+const sriovNodePolicyManifestMarker = "sriov"
+
 const (
 	rdmaSharedDefaultResourcePrefix = "rdma"
 	sriovDefaultResourcePrefix      = "intel.com"
-	sriovOperatorResourcePrefix     = "nvidia.com"
+	SriovOperatorResourcePrefix     = "nvidia.com"
 )
 
 // nicClusterPolicyDoc is the minimal NicClusterPolicy shape the fabric gate
@@ -77,7 +83,7 @@ type sriovNetworkNodePolicyDoc struct {
 	} `json:"spec"`
 }
 
-// rdmaFabricResources derives the extended-resource names the recipe's fabric
+// RDMAFabricResources derives the extended-resource names the recipe's fabric
 // actually advertises, by rendering the relevant manifests with each
 // component's effective values and reading the resource declarations: the
 // device-plugin config in ncpRef's NicClusterPolicy, plus every
@@ -95,14 +101,14 @@ type sriovNetworkNodePolicyDoc struct {
 // is a marker-matched manifest set that declares no resource at all. "Could not
 // derive the fabric resource" must never degrade into "skip the fabric gate".
 // The result is sorted and de-duplicated; the gate polls each entry.
-func rdmaFabricResources(goCtx context.Context, ncpRef recipe.ComponentRef, refs []recipe.ComponentRef) ([]string, error) {
+func RDMAFabricResources(goCtx context.Context, dp recipe.DataProvider, ncpRef recipe.ComponentRef, refs []recipe.ComponentRef) ([]string, error) {
 	resources := map[string]struct{}{}
 
 	for _, path := range ncpRef.ManifestFiles {
-		if !strings.Contains(path, nicClusterPolicyManifestMarker) {
+		if !strings.Contains(path, v1.NICClusterPolicyManifestMarker) {
 			continue
 		}
-		rendered, err := renderComponentManifest(goCtx, nil, ncpRef, path, "NicClusterPolicy")
+		rendered, err := RenderComponentManifest(goCtx, dp, ncpRef, path, "NicClusterPolicy")
 		if err != nil {
 			return nil, err
 		}
@@ -121,7 +127,7 @@ func rdmaFabricResources(goCtx context.Context, ncpRef recipe.ComponentRef, refs
 			if !strings.Contains(path, sriovNodePolicyManifestMarker) {
 				continue
 			}
-			rendered, err := renderComponentManifest(goCtx, nil, ref, path, "SriovNetworkNodePolicy")
+			rendered, err := RenderComponentManifest(goCtx, dp, ref, path, "SriovNetworkNodePolicy")
 			if err != nil {
 				return nil, err
 			}
@@ -150,14 +156,14 @@ func rdmaFabricResources(goCtx context.Context, ncpRef recipe.ComponentRef, refs
 	return out, nil
 }
 
-// renderComponentManifest loads one of ref's manifest files from dp (nil
+// RenderComponentManifest loads one of ref's manifest files from dp (nil
 // reads the embedded catalog) and renders it with the component's effective
 // values. kind names the expected document in error messages only.
-func renderComponentManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, path, kind string) ([]byte, error) {
+func RenderComponentManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, path, kind string) ([]byte, error) {
 	select {
 	case <-goCtx.Done():
 		return nil, errors.Wrap(errors.ErrCodeTimeout,
-			fmt.Sprintf("deployment validation canceled while rendering %s manifest %s", kind, path), goCtx.Err())
+			fmt.Sprintf("canceled while rendering %s manifest %s", kind, path), goCtx.Err())
 	default:
 	}
 	values, err := recipe.GetComponentValuesWithContext(goCtx, dp, &ref)
@@ -262,7 +268,7 @@ func sriovNodePolicyResources(rendered []byte) ([]string, error) {
 			return nil, errors.New(errors.ErrCodeInternal,
 				"SriovNetworkNodePolicy declares no resourceName")
 		}
-		out = append(out, sriovOperatorResourcePrefix+"/"+pol.Spec.ResourceName)
+		out = append(out, SriovOperatorResourcePrefix+"/"+pol.Spec.ResourceName)
 	}
 	return out, nil
 }
