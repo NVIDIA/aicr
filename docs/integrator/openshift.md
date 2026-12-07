@@ -399,15 +399,23 @@ flux reconcile helmrelease network-operator-ocp -n flux-system --reset
 
 **Rolling back.** Bundles from earlier releases bring back the all-namespaces OperatorGroup, which the operator does not support: the installed CSV moves to `Failed` with `UnsupportedOperatorGroup`. Under Flux they also re-create the old `nvidia-network-operator-certified` Subscription next to the corrected one, which leaves both unresolved again. When rolling back other changes, keep this component's package, channel and OperatorGroup scope from this release. If a rollback already restored them, deploy this layout again, then remove the old Subscription as above.
 
-With Helm, Helmfile, Terraform and Argo CD, the rollback also deletes the corrected Subscription but leaves its CSV installed. After the redeploy, the new Subscription stays in `ResolutionFailed`, because the CSV `exists and is not referenced by a subscription`. Delete the CSV that message names, and the Subscription installs it again. The operator restarts; its CRDs and the `NicClusterPolicy` stay:
+With Helm, Helmfile, Terraform and Argo CD, the rollback also deletes the corrected Subscription but leaves its CSV installed. After the redeploy, the new Subscription stays in `ResolutionFailed`, because the CSV `exists and is not referenced by a subscription`. Check the condition message:
 
 ```bash
 NAMESPACE="nvidia-network-operator"
 oc get subscription nvidia-network-operator -n "${NAMESPACE}" \
   -o jsonpath='{.status.conditions[?(@.type=="ResolutionFailed")].message}{"\n"}'
-oc delete csv nvidia-network-operator.v26.7.1 -n "${NAMESPACE}"
-oc wait subscription nvidia-network-operator -n "${NAMESPACE}" \
-  --for=jsonpath='{.status.state}'=AtLatestKnown --timeout=15m
+```
+
+If the message identifies an unreferenced Network Operator CSV, enter its exact name below. The operator restarts, and its CRDs and the `NicClusterPolicy` stay in place.
+
+```bash
+read -r -p 'Enter the unreferenced CSV name from the resolution error: ' CSV
+if [ -n "${CSV}" ]; then
+  oc delete csv "${CSV}" -n "${NAMESPACE}" &&
+    oc wait subscription nvidia-network-operator -n "${NAMESPACE}" \
+      --for=jsonpath='{.status.state}'=AtLatestKnown --timeout=15m
+fi
 ```
 
 **Uninstalling under Flux.** The Flux Kustomization that applies the bundle re-creates a HelmRelease deleted only from the cluster, so remove the releases from the bundle's root `kustomization.yaml` and commit instead. With `prune: true`, as the bundle README configures, Flux then deletes each HelmRelease and helm-controller runs `helm uninstall`. That leaves this component's Subscription and OperatorGroup in place, because Flux manages them as Helm hooks, and under Automatic approval the Subscription keeps managing the operator. Other releases can depend on these two: in the stock bundle, `gpu-operator-ocp` lists `network-operator-ocp` under `dependsOn`, and Flux stops reconciling a release whose dependency is gone. Dropping the `dependsOn` entry does not remove the need: the stock GPU Operator enables RDMA (`driver.rdma.enabled`) without a host MOFED, so it relies on the networking driver the Network Operator deploys. Uninstall the Network Operator only once no release depends on it: remove the dependents first, or move them to a configuration that does not use this networking, such as RDMA turned off, drop the `dependsOn` entry, and let them reconcile. To list them:
@@ -419,13 +427,13 @@ oc get helmrelease -n flux-system -o jsonpath='{range .items[*]}{.metadata.name}
 
 Then uninstall in stages:
 
-1. Remove the `network-operator-ocp/` entry and commit. Wait for Flux to prune the policy while the operator still runs and can clean up what it deployed. The policy is `nic-cluster-policy` unless the component's `name` value overrides it:
+1. Remove the `network-operator-ocp/helmrelease.yaml` entry from the root `kustomization.yaml` and commit. Wait for Flux to prune the policy while the operator still runs and can clean up what it deployed. The policy is `nic-cluster-policy` unless the component's `name` value overrides it:
 
    ```bash
    oc wait nicclusterpolicy nic-cluster-policy --for=delete --timeout=15m
    ```
 
-2. Remove the `network-operator-ocp-olm/` entry and commit. Once Flux has removed that release, delete the Subscription it leaves, so OLM stops managing the operator. Read the CSV name first; the Subscription holds it:
+2. Remove the `network-operator-ocp-olm/helmrelease.yaml` entry from the root `kustomization.yaml` and commit. Once Flux has removed that release, delete the Subscription it leaves, so OLM stops managing the operator. Read the CSV name first; the Subscription holds it:
 
    ```bash
    NAMESPACE="nvidia-network-operator"
