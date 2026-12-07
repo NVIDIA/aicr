@@ -639,8 +639,8 @@ metadata:
 - **A saved recipe's value is compared with the catalog in use.** A recipe
   resolved from the embedded catalog of another `aicr` release loads against
   the embedded catalog. Any other difference loads with a warning until
-  v2.0.0 and fails after that, except in the cases that entry lists as not
-  settled. See
+  v2.0.0 and fails after that, except for one case that entry lists as still
+  loading and two it lists as not settled. See
   [Recipes loaded against a different catalog](../user/deprecations.md#recipes-loaded-against-a-different-catalog).
 - **Older aicr releases.** A release that predates this field rejects v4
   evidence as an unknown predicateType. It also decodes saved

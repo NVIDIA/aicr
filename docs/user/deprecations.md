@@ -474,9 +474,9 @@ header, `rel="deprecation"`, pointing at this entry. Go SDK callers see the
 warning through `slog`, and `RecipeResult.CatalogNotice` reports it; no
 identifier is deprecated, so `staticcheck` reports nothing.
 
-From v2.0.0 the deprecated case fails with `INVALID_REQUEST`. Three of its
-examples are not settled, and
-[#4216](https://github.com/NVIDIA/aicr/issues/4216) tracks them:
+From v2.0.0 the deprecated case fails with `INVALID_REQUEST`. One of its
+examples keeps loading and two are not settled.
+[#4216](https://github.com/NVIDIA/aicr/issues/4216) tracks all three:
 
 - **A layered recipe after an `aicr` upgrade.** It keeps loading when its
   `--data` directory is unchanged. It warns through v1.x because the record

@@ -400,15 +400,28 @@ func TestCatalogNoticeAnchors(t *testing.T) {
 		t.Fatal(err)
 	}
 	drop := regexp.MustCompile(`[^a-z0-9 _-]`)
-	slugs := map[string]bool{}
+	removal := regexp.MustCompile(`\*\*Removed in:\*\* (\S+)`)
+	// removedIn maps each entry's anchor to the release its header names.
+	removedIn := map[string]string{}
+	slug := ""
 	for _, line := range strings.Split(string(data), "\n") {
 		if heading, ok := strings.CutPrefix(line, "### "); ok {
-			slugs[strings.ReplaceAll(drop.ReplaceAllString(strings.ToLower(heading), ""), " ", "-")] = true
+			slug = strings.ReplaceAll(drop.ReplaceAllString(strings.ToLower(heading), ""), " ", "-")
+			removedIn[slug] = ""
+			continue
+		}
+		if m := removal.FindStringSubmatch(line); m != nil && slug != "" && removedIn[slug] == "" {
+			removedIn[slug] = m[1]
 		}
 	}
 	for _, notice := range []deprecation.Notice{uncapturedCatalogNotice, outputInsideCatalogNotice, catalogMismatchNotice} {
-		if !slugs[notice.Anchor] {
+		release, ok := removedIn[notice.Anchor]
+		if !ok {
 			t.Errorf("no deprecations.md heading has anchor %q", notice.Anchor)
+			continue
+		}
+		if notice.RemovedIn == "" || notice.RemovedIn != release {
+			t.Errorf("notice %q is removed in %q, but its deprecations.md entry says %q", notice.Anchor, notice.RemovedIn, release)
 		}
 	}
 }
