@@ -78,6 +78,23 @@ func TestNodewrightNamesFromRendered(t *testing.T) {
 			content: "kind: Skyhook\nmetadata:\n  annotations:\n    \"helm.sh/hook\": post-install\n  name: tuning\nspec:\n  additionalTolerations:\n",
 			want:    []string{"tuning"},
 		},
+		{
+			name:    "leading YAML directive",
+			content: "%YAML 1.1\n---\nkind: Skyhook\nmetadata:\n  name: tuning\n",
+			want:    []string{"tuning"},
+		},
+		{
+			name: "CRs wrapped in a List",
+			content: "apiVersion: v1\nkind: List\nitems:\n" +
+				"- kind: ConfigMap\n  metadata:\n    name: my-cm\n" +
+				"- kind: NodeWright\n  metadata:\n    name: tuning\n" +
+				"- kind: List\n  items:\n  - kind: Skyhook\n    metadata:\n      name: nested\n",
+			want: []string{"tuning", "nested"},
+		},
+		{name: "empty List", content: "kind: List\nitems: []\n"},
+		{name: "List with a nameless CR", content: "kind: List\nitems:\n- kind: Skyhook\n  metadata: {}\n", wantErr: true},
+		{name: "List with a scalar item", content: "kind: List\nitems:\n- not-an-object\n", wantErr: true},
+		{name: "name that is not a string", content: "kind: Skyhook\nmetadata:\n  name: [a, b]\n", wantErr: true},
 		{name: "empty content", content: ""},
 		{name: "comment-only document", content: "---\n# gated off\n"},
 		{name: "invalid YAML", content: "kind: Skyhook\nmetadata:\n  name: [unclosed\n", wantErr: true},

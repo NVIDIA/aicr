@@ -858,7 +858,7 @@ that carries its inputs. Version 2 lists four:
 
 The caller derives these in `pkg/validator/derive`, reading values and
 manifests through its own `DataProvider`, and `pkg/validator` writes them
-before any Job runs. What only `expected-resources` reads is derived only
+before any validator Job runs. What only `expected-resources` reads is derived only
 when that check will run. A value that cannot be derived, such as a manifest
 that fails to render, stops the run before the validator prepares the cluster
 or launches a Job. Without `--snapshot`, `aicr validate` has already run its
@@ -873,7 +873,10 @@ nor `AICR_NCCL_TRAINER_VERSION` gives a version.
 `Validator.ValidatePhases` and `ValidatePhase` derive these themselves. A
 controller that calls `validator.EnsureDataConfigMaps` and plans the Jobs
 itself must call `validator.DeriveCatalogInputs` first, or the listed checks
-fail. See `pkg/validator/v1/README.md`.
+fail. That function derives what `expected-resources` reads whenever the
+input declares the check, whichever Jobs the controller goes on to plan, so
+a manifest that fails to render stops such a controller too. See
+`pkg/validator/v1/README.md`.
 
 For a listed check, when the selected catalog is layered or standalone,
 records no identity, or was composed with an artifact inventory:
@@ -891,8 +894,9 @@ records no identity, or was composed with an artifact inventory:
 
 With the embedded catalog and no inventory, no verdict is withheld. An image
 that reads input version 2 takes the caller's inputs, which then come from
-the embedded catalog; an image that reports an older version, or none, reads
-the catalog built into it, as before. An artifact inventory counts as
+the embedded catalog; an image that predates version 2 reads the catalog
+built into it, as before. A result that reports no version does not say
+which: its image may predate version 2, or its logs may not have been read. An artifact inventory counts as
 external although the recipe records `mode: embedded`, because it rewrites
 chart pins and image values the caller reads.
 

@@ -15,12 +15,14 @@
 package derive
 
 import (
+	"bytes"
 	"context"
+	stderrors "errors"
 	"fmt"
+	"io"
 	"slices"
-	"strings"
 
-	"sigs.k8s.io/yaml"
+	"gopkg.in/yaml.v3"
 
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/manifest"
@@ -101,41 +103,67 @@ func NodewrightCRNames(goCtx context.Context, dp recipe.DataProvider, ref recipe
 // from nodewright-operator v0.18.0.
 var nodewrightKinds = []string{"Skyhook", "NodeWright"}
 
-// nodewrightDoc is the part of a rendered document the name extraction
-// reads.
-type nodewrightDoc struct {
-	Kind     string `json:"kind"`
-	Metadata struct {
-		Name string `json:"name"`
-	} `json:"metadata"`
-}
+// listKind is the kind of a Kubernetes List, whose items are deployed as
+// the resources they wrap.
+const listKind = "List"
 
 // nodewrightNamesFromRendered returns the metadata.name of every Nodewright
-// CR in rendered manifest content. It decodes each document, so the result
-// does not depend on how a catalog formats its YAML: a quoted kind or a
-// different indent names the same CR. Other documents are skipped.
+// CR in rendered manifest content, including one wrapped in a List. It
+// decodes the YAML stream, so the result does not depend on how a catalog
+// formats its YAML: a quoted kind, a different indent or a leading directive
+// names the same CR. Other documents are skipped.
 //
 // A document that does not decode, or a Nodewright CR without a name, is an
 // error. Reporting it as no CR would read as every CR suppressed by the
 // values, which the check accepts without looking at the cluster.
 func nodewrightNamesFromRendered(rendered []byte) ([]string, error) {
 	var names []string
-	for _, doc := range strings.Split(string(rendered), "\n---") {
-		if strings.TrimSpace(doc) == "" {
-			continue
+	decoder := yaml.NewDecoder(bytes.NewReader(rendered))
+	for {
+		var doc map[string]any
+		err := decoder.Decode(&doc)
+		if stderrors.Is(err, io.EOF) {
+			return names, nil
 		}
-		var parsed nodewrightDoc
-		if err := yaml.Unmarshal([]byte(doc), &parsed); err != nil {
+		if err != nil {
 			return nil, errors.Wrap(errors.ErrCodeInternal, "failed to parse a rendered manifest document", err)
 		}
-		if !slices.Contains(nodewrightKinds, parsed.Kind) {
-			continue
+		found, err := nodewrightNames(doc)
+		if err != nil {
+			return nil, err
 		}
-		if parsed.Metadata.Name == "" {
-			return nil, errors.New(errors.ErrCodeInternal,
-				fmt.Sprintf("a rendered %s document has no metadata.name", parsed.Kind))
-		}
-		names = append(names, parsed.Metadata.Name)
+		names = append(names, found...)
 	}
-	return names, nil
+}
+
+// nodewrightNames returns the names of the Nodewright CRs that doc is or,
+// for a List, wraps.
+func nodewrightNames(doc map[string]any) ([]string, error) {
+	kind, _ := doc["kind"].(string)
+	if kind == listKind {
+		items, _ := doc["items"].([]any)
+		var names []string
+		for _, item := range items {
+			wrapped, ok := item.(map[string]any)
+			if !ok {
+				return nil, errors.New(errors.ErrCodeInternal, "a rendered List document has an item that is not an object")
+			}
+			found, err := nodewrightNames(wrapped)
+			if err != nil {
+				return nil, err
+			}
+			names = append(names, found...)
+		}
+		return names, nil
+	}
+	if !slices.Contains(nodewrightKinds, kind) {
+		return nil, nil
+	}
+	metadata, _ := doc["metadata"].(map[string]any)
+	name, _ := metadata["name"].(string)
+	if name == "" {
+		return nil, errors.New(errors.ErrCodeInternal,
+			fmt.Sprintf("a rendered %s document has no metadata.name", kind))
+	}
+	return []string{name}, nil
 }

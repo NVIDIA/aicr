@@ -37,8 +37,10 @@ const ValidationInputVersion = 2
 // catalogInputVersions maps a check to the first ValidationInputVersion whose
 // input carries everything the check derives from the recipe catalog. A check
 // listed here no longer reads the catalog built into its image. An image that
-// reports an older version, or none, still does, so with a layered or
-// standalone catalog its verdict describes the wrong files.
+// predates that version still does, so with a layered or standalone catalog
+// its verdict describes the wrong files. A result that reports no version may
+// come from such an image, or from logs that could not be read; either way
+// the caller cannot tell which catalog the verdict describes.
 var catalogInputVersions = map[string]int{
 	// CatalogInputs.KubeflowTrainerVersion, for the Trainer self-install.
 	"nccl-all-reduce-bw":      2,
