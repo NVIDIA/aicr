@@ -262,6 +262,23 @@ func TestDistinctRenamedManifests(t *testing.T) {
 			wantDistinct: true,
 		},
 		{
+			// A release whose name only contains the component's is
+			// another release too.
+			name: "a release named for the component with a prefix renders the same file",
+			from: map[string]string{
+				earlierFile: policy,
+				"020-site-network-operator/templates/nic-cluster-policy-nvke-vr200.yaml": policy,
+			},
+			to:           map[string]string{currentFile: sitePolicy},
+			wantDistinct: true,
+		},
+		{
+			name:         "the manifests applied before the chart",
+			from:         map[string]string{"009-network-operator-pre/templates/nic-cluster-policy-nvke-vr200.yaml": policy},
+			to:           map[string]string{"network-operator-pre/templates/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml": sitePolicy},
+			wantDistinct: true,
+		},
+		{
 			name:         "a second document on one side",
 			from:         map[string]string{earlierFile: policy},
 			to:           map[string]string{currentFile: policy + "---\nkind: ConfigMap\n"},

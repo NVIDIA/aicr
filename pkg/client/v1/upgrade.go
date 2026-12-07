@@ -945,7 +945,7 @@ func renderedManifest(ctx context.Context, ref, earlier, current string) ([]*yam
 				return true
 			}
 			release, file, isTemplate := strings.Cut(slashed, "/templates/")
-			if isTemplate && file == path.Base(catalogPath) && strings.Contains(path.Base(release), component) {
+			if isTemplate && file == path.Base(catalogPath) && componentRelease(path.Base(release), component) {
 				return true
 			}
 		}
@@ -1066,6 +1066,19 @@ func sameYAMLMapping(a, b *yaml.Node) bool {
 		}
 	}
 	return true
+}
+
+// componentRelease reports whether a bundle directory is a release of
+// component. A deployer names it for the component, with an order prefix
+// ("015-") in front where it numbers its releases, and "-pre" or "-post"
+// behind for the manifests applied around the chart. The name has to match
+// whole: a release such as "site-<component>" is another release.
+func componentRelease(dir, component string) bool {
+	name := strings.TrimLeft(dir, "0123456789")
+	if name != dir {
+		name = strings.TrimPrefix(name, "-")
+	}
+	return component != "" && (name == component || name == component+"-pre" || name == component+"-post")
 }
 
 // manifestComponent returns the component a manifest belongs to, from its
