@@ -23,7 +23,7 @@ require (
 	github.com/opencontainers/go-digest v1.0.0
 	github.com/opencontainers/image-spec v1.1.1
 	github.com/prometheus/client_golang v1.25.0
-	github.com/sigstore/protobuf-specs v0.5.3-0.20261201151814-278083dcdefb
+	github.com/sigstore/protobuf-specs v0.5.3-0.20261203203448-755809c7f712
 	github.com/sigstore/rekor-monitor v0.0.0-20261201160826-485342419a12
 	github.com/sigstore/sigstore v1.11.4
 	github.com/sigstore/sigstore-go v1.4.1
