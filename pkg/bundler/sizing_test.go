@@ -209,25 +209,30 @@ func TestApplySizing(t *testing.T) {
 }
 
 func TestCheckRequestsWithinLimits(t *testing.T) {
-	sz := sizingFixtureDocument(t)
+	const base = "operator.resources"
+	limit := []sizedField{{Path: base + "." + sizing.Limits + ".memory"}}
+	request := []sizedField{{Path: base + "." + sizing.Requests + ".memory"}}
 	tests := []struct {
 		name    string
 		values  map[string]any
-		n       int
+		applied []sizedField
 		wantErr bool
 	}{
-		{name: "within", values: resourcesValues("256Mi", "768Mi"), n: 100},
-		{name: "request equals limit", values: resourcesValues("768Mi", "768Mi"), n: 100},
-		{name: "request above limit", values: resourcesValues("1Gi", "768Mi"), n: 100, wantErr: true},
-		{name: "not sized at this count", values: resourcesValues("1Gi", "768Mi"), n: 0},
-		{name: "unparseable", values: resourcesValues("x", "768Mi"), n: 100, wantErr: true},
-		{name: "only one side set", values: resourcesValues(nil, "768Mi"), n: 100},
-		{name: "null limit", values: nullLimitValues("1Gi"), n: 100},
-		{name: "null request", values: nullMemoryValues(sizing.Requests), n: 100},
+		{name: "within", values: resourcesValues("256Mi", "768Mi"), applied: limit},
+		{name: "request equals limit", values: resourcesValues("768Mi", "768Mi"), applied: limit},
+		{name: "request above lowered limit", values: resourcesValues("1Gi", "768Mi"), applied: limit, wantErr: true},
+		{name: "lowered request above limit", values: resourcesValues("1Gi", "768Mi"), applied: request, wantErr: true},
+		{name: "nothing lowered", values: resourcesValues("1Gi", "768Mi")},
+		{name: "another resource lowered", values: resourcesValues("1Gi", "768Mi"),
+			applied: []sizedField{{Path: "other.resources." + sizing.Limits + ".memory"}}},
+		{name: "unparseable", values: resourcesValues("x", "768Mi"), applied: limit, wantErr: true},
+		{name: "only one side set", values: resourcesValues(nil, "768Mi"), applied: limit},
+		{name: "null limit", values: nullLimitValues("1Gi"), applied: request},
+		{name: "null request", values: nullMemoryValues(sizing.Requests), applied: limit},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := checkRequestsWithinLimits(tt.values, sz, tt.n)
+			err := checkRequestsWithinLimits(tt.values, tt.applied)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
 			}
@@ -260,6 +265,13 @@ func TestExtractComponentValuesSizing(t *testing.T) {
 		{name: "--set-json object writing the limit beats the tier", nodes: 200, typed: map[string]any{"operator.resources": map[string]any{"limits": map[string]any{"memory": "2Gi"}}}, wantReq: "256Mi", wantLim: "2Gi"},
 		{name: "lock-set path is not sized", nodes: 200, lock: []string{"operator.resources.limits.memory"}, wantReq: "256Mi", wantLim: "8Gi"},
 		{name: "--dynamic path is not sized", nodes: 200, dynamic: []string{"operator.resources.limits.memory"}, wantReq: "256Mi", wantLim: "8Gi"},
+		{
+			name: "--dynamic limit with a raised --set request is not checked", nodes: 200,
+			dynamic: []string{"operator.resources.limits.memory"},
+			set:     map[string]string{"operator.resources.requests.memory": "10Gi"},
+			wantReq: "10Gi", wantLim: "8Gi",
+		},
+		{name: "--set-json request above the sized limit fails", nodes: 200, typed: map[string]any{"operator.resources.requests.memory": "1Gi"}, wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -373,7 +385,7 @@ func TestExtractComponentValuesInstallSizing(t *testing.T) {
 		lock     []string
 		inline   map[string]any
 		wantRows []argocdhelm.SizingRow
-		wantLim  string
+		wantLim  any
 		wantCode errors.ErrorCode
 	}{
 		{
@@ -417,6 +429,32 @@ func TestExtractComponentValuesInstallSizing(t *testing.T) {
 			name: "count selects a row whose limit a --set request exceeds", nodes: 200,
 			set:      map[string]string{"operator.resources.requests.memory": "900Mi"},
 			wantCode: errors.ErrCodeInvalidRequest,
+		},
+		{
+			name: "count selects a row whose limit a --set-json request exceeds", nodes: 200,
+			typed:    map[string]any{"operator.resources.requests.memory": "1Gi"},
+			wantCode: errors.ErrCodeInvalidRequest,
+		},
+		{
+			name: "--dynamic limit with a raised --set request is not checked", nodes: 200, wantLim: "8Gi",
+			dynamic: []string{"operator.resources.limits.memory"},
+			set:     map[string]string{"operator.resources.requests.memory": "10Gi"},
+		},
+		{
+			name: "--set-json null limits object leaves the limit out of every row", wantLim: nil,
+			typed: map[string]any{"operator.resources.limits": nil},
+			wantRows: []argocdhelm.SizingRow{
+				{MaxNodes: 250, Values: resourcesValues("256Mi", nil)},
+				{MaxNodes: 450, Values: resourcesValues("256Mi", nil)},
+			},
+		},
+		{
+			name: "scalar inline override at an ancestor leaves the limit out of every row", wantLim: nil,
+			inline: map[string]any{"operator": map[string]any{"resources": map[string]any{"limits": "unset"}}},
+			wantRows: []argocdhelm.SizingRow{
+				{MaxNodes: 250, Values: resourcesValues("256Mi", nil)},
+				{MaxNodes: 450, Values: resourcesValues("256Mi", nil)},
+			},
 		},
 		{name: "--dynamic block leaves the component unsized", dynamic: []string{"operator.resources"}, wantLim: "8Gi"},
 		{
@@ -509,7 +547,7 @@ func TestExtractComponentValuesInstallSizing(t *testing.T) {
 				t.Fatal(err)
 			}
 			if gotLim, _ := component.GetValueByPath(values[sizingFixtureComponent], "operator.resources.limits.memory"); gotLim != tt.wantLim {
-				t.Errorf("static limit = %v, want %s", gotLim, tt.wantLim)
+				t.Errorf("static limit = %v, want %v", gotLim, tt.wantLim)
 			}
 			rows, err := b.installSizing(context.Background(), rr, values)
 			if err != nil {
@@ -517,6 +555,37 @@ func TestExtractComponentValuesInstallSizing(t *testing.T) {
 			}
 			if got := rows[sizingFixtureComponent]; !reflect.DeepEqual(got, tt.wantRows) {
 				t.Errorf("rows = %+v, want %+v", got, tt.wantRows)
+			}
+		})
+	}
+}
+
+func TestSizingSkipPredicates(t *testing.T) {
+	const path = "operator.resources.limits.memory"
+	object := func(v any) map[string]any { return map[string]any{"limits": v} }
+	tests := []struct {
+		name  string
+		typed map[string]any
+		inner map[string]any
+		want  bool
+	}{
+		{name: "nothing set"},
+		{name: "typed value at the path", typed: map[string]any{path: "2Gi"}, want: true},
+		{name: "typed null at an ancestor", typed: map[string]any{"operator.resources.limits": nil}, want: true},
+		{name: "typed scalar at an ancestor", typed: map[string]any{"operator.resources": "none"}, want: true},
+		{name: "typed object that sets the path", typed: map[string]any{"operator.resources": object(map[string]any{"memory": "2Gi"})}, want: true},
+		{name: "typed object that replaces an ancestor", typed: map[string]any{"operator.resources": object(nil)}, want: true},
+		{name: "typed object beside the path", typed: map[string]any{"operator.resources": object(map[string]any{"cpu": "1"})}},
+		{name: "typed sibling path", typed: map[string]any{"operator.resources.requests.memory": "1Gi"}},
+		{name: "inline value at the path", inner: map[string]any{"operator": map[string]any{"resources": object(map[string]any{"memory": "2Gi"})}}, want: true},
+		{name: "inline scalar at an ancestor", inner: map[string]any{"operator": map[string]any{"resources": object("unset")}}, want: true},
+		{name: "inline null at an ancestor", inner: map[string]any{"operator": map[string]any{"resources": nil}}, want: true},
+		{name: "inline map beside the path", inner: map[string]any{"operator": map[string]any{"resources": object(map[string]any{"cpu": "1"})}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := typedOverrideWrites(tt.typed, path) || setsPathOrAncestor(tt.inner, path); got != tt.want {
+				t.Errorf("skip = %v, want %v", got, tt.want)
 			}
 		})
 	}

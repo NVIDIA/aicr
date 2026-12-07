@@ -54,9 +54,10 @@ func sizingFileFor(provider recipe.DataProvider, componentName string) (string, 
 }
 
 // sizingPlan is how one component is sized in this bundle. A nil file means
-// it is not sized.
+// it is not sized. applied holds the fields lowered at generation time.
 type sizingPlan struct {
 	file       *sizing.File
+	applied    []sizedField
 	atInstall  bool
 	recipeSets func(string) bool
 }
@@ -89,15 +90,15 @@ func (b *DefaultBundler) planSizing(ctx context.Context, rr *recipe.RecipeResult
 			return p.recipeSets(path) || overrideReaches(sets, path) || typedOverrideWrites(typed, path) ||
 				overrideReaches(dynamic, path)
 		}
-		if err := sizeComponent(ref, values, skip, sz, n); err != nil {
+		if p.applied, err = sizeComponent(ref, values, skip, sz, n); err != nil {
 			return sizingPlan{}, err
 		}
 	}
 	return p, nil
 }
 
-// finishSizing runs once every override is applied and fails when a sized
-// request ends above its limit at the bundle's node count. Rows of a
+// finishSizing runs once every override is applied and fails when a
+// resource sizing lowered ends with its request above its limit. Rows of a
 // component sized at install follow buildRows.
 func (b *DefaultBundler) finishSizing(p sizingPlan, ref *recipe.ComponentRef, values map[string]any,
 	provider recipe.DataProvider) error {
@@ -106,7 +107,7 @@ func (b *DefaultBundler) finishSizing(p sizingPlan, ref *recipe.ComponentRef, va
 		return nil
 	}
 	if !p.atInstall {
-		if err := checkRequestsWithinLimits(values, p.file, b.Config.SizingNodeCount()); err != nil {
+		if err := checkRequestsWithinLimits(values, p.applied); err != nil {
 			return errors.WrapWithContext(errors.ErrCodeInvalidRequest, "memory request exceeds its limit at this node count after overrides", err,
 				map[string]any{errCtxKeyComponent: ref.Name})
 		}
@@ -170,20 +171,21 @@ func (b *DefaultBundler) sizedAtInstall(ref *recipe.ComponentRef) bool {
 	return b.Config.Deployer() == config.DeployerArgoCDHelm && !b.Config.VendorCharts() && ref.HasExternalChart()
 }
 
-// sizeComponent sizes ref's resolved values at the bundle's node count.
+// sizeComponent sizes ref's resolved values at the bundle's node count and
+// returns the fields it lowered.
 func sizeComponent(ref *recipe.ComponentRef, values map[string]any, skip func(string) bool,
-	sz *sizing.File, n int) error {
+	sz *sizing.File, n int) ([]sizedField, error) {
 
 	applied, err := applySizing(values, skip, sz, n)
 	if err != nil {
-		return errors.WrapWithContext(errors.ErrCodeInvalidRequest, "failed to size component memory", err,
+		return nil, errors.WrapWithContext(errors.ErrCodeInvalidRequest, "failed to size component memory", err,
 			map[string]any{errCtxKeyComponent: ref.Name})
 	}
 	for _, a := range applied {
 		slog.Info("sized memory from node count",
 			"component", ref.Name, "path", a.Path, "from", a.From, "to", a.To, "gpuNodes", n)
 	}
-	return nil
+	return applied, nil
 }
 
 // recipeSetsPath reports whether ref's inline overrides or its profile lock
@@ -198,7 +200,8 @@ func recipeSetsPath(rr *recipe.RecipeResult, ref *recipe.ComponentRef) func(stri
 // buildRows builds one row per tier bound for an argocd-helm
 // component sized at install: each row holds the fields that tier lowers
 // from the final values, skipping every path skip reaches. The row that
-// count n selects must keep each request within its limit; any other row
+// count n selects must keep each request within its limit where it lowers
+// either; any other row
 // leaves out a limit that would undercut a request, so a bundle with no
 // count builds whatever its overrides. Rows above the highest one that
 // lowers something are dropped.
@@ -229,7 +232,7 @@ func buildRows(ref *recipe.ComponentRef, values map[string]any, skip func(string
 				map[string]any{errCtxKeyComponent: ref.Name})
 		}
 		if bound == selected {
-			if err := checkRequestsWithinLimits(merged, sz, bound); err != nil {
+			if err := checkRequestsWithinLimits(merged, applied); err != nil {
 				return nil, errors.WrapWithContext(errors.ErrCodeInvalidRequest,
 					fmt.Sprintf("memory request exceeds its limit at %d GPU nodes (tier up to %d) after overrides", n, bound), err,
 					map[string]any{errCtxKeyComponent: ref.Name})
@@ -317,20 +320,23 @@ func applySizing(values map[string]any, skip func(string) bool, sz *sizing.File,
 	return applied, nil
 }
 
-// checkRequestsWithinLimits fails when a resource with a tier at n ends
-// with its memory request above its limit after every override. A null on
-// either side counts as unset: Helm drops the field.
-func checkRequestsWithinLimits(values map[string]any, sz *sizing.File, n int) error {
-	if sz == nil {
-		return nil
-	}
-	for i := range sz.Resources {
-		r := &sz.Resources[i]
-		if _, ok := r.TierFor(n); !ok {
+// checkRequestsWithinLimits fails when a resource with a field in applied
+// ends with its memory request above its limit after every override. A
+// resource sizing left alone is not checked: its values are the caller's. A
+// null on either side counts as unset: Helm drops the field.
+func checkRequestsWithinLimits(values map[string]any, applied []sizedField) error {
+	var checked []string
+	for _, a := range applied {
+		base, ok := strings.CutSuffix(a.Path, "."+sizing.Requests+".memory")
+		if !ok {
+			base, ok = strings.CutSuffix(a.Path, "."+sizing.Limits+".memory")
+		}
+		if !ok || slices.Contains(checked, base) {
 			continue
 		}
-		reqV, hasReq := component.GetValueByPath(values, r.Path+"."+sizing.Requests+".memory")
-		limV, hasLim := component.GetValueByPath(values, r.Path+"."+sizing.Limits+".memory")
+		checked = append(checked, base)
+		reqV, hasReq := component.GetValueByPath(values, base+"."+sizing.Requests+".memory")
+		limV, hasLim := component.GetValueByPath(values, base+"."+sizing.Limits+".memory")
 		if !hasReq || !hasLim || reqV == nil || limV == nil {
 			continue
 		}
@@ -338,12 +344,12 @@ func checkRequestsWithinLimits(values map[string]any, sz *sizing.File, n int) er
 		lim, limErr := quantityOf(limV)
 		if reqErr != nil || limErr != nil {
 			return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-				"%s memory request %v or limit %v is not a quantity", r.Path, reqV, limV))
+				"%s memory request %v or limit %v is not a quantity", base, reqV, limV))
 		}
 		if req.Cmp(lim) > 0 {
 			return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 				"%s memory request %v is above its limit %v at this node count; raise the limit or lower the request",
-				r.Path, reqV, limV))
+				base, reqV, limV))
 		}
 	}
 	return nil
