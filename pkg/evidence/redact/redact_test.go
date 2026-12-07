@@ -427,6 +427,57 @@ func TestCTRFPreservesSignal(t *testing.T) {
 	}
 }
 
+// The report's environment names the recipe catalog by mode and content
+// digest, which identify no cluster, so minimal evidence keeps a well-formed
+// identity and drops anything else published under it.
+func TestCTRFBoundsCatalogIdentity(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("ab", 32)
+	tests := []struct {
+		name    string
+		catalog *ctrf.CatalogIdentity
+		keep    bool
+	}{
+		{"embedded", &ctrf.CatalogIdentity{Mode: "embedded", Digest: digest}, true},
+		{"layered", &ctrf.CatalogIdentity{Mode: "layered", Digest: digest}, true},
+		{"standalone", &ctrf.CatalogIdentity{Mode: "standalone", Digest: digest}, true},
+		{"unknown mode", &ctrf.CatalogIdentity{Mode: "node-7.internal", Digest: digest}, false},
+		{"digest without the algorithm", &ctrf.CatalogIdentity{Mode: "layered", Digest: strings.Repeat("ab", 32)}, false},
+		{"digest with trailing text", &ctrf.CatalogIdentity{Mode: "layered", Digest: digest + " 10.0.0.7"}, false},
+		{"digest with leading text", &ctrf.CatalogIdentity{Mode: "layered", Digest: "node-7 " + digest}, false},
+		{"no catalog", nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := &ctrf.Report{Results: ctrf.Results{Environment: &ctrf.Environment{
+				AppName: "aicr", Extra: &ctrf.EnvironmentExtra{Catalog: tt.catalog},
+			}}}
+
+			out, applied := redact.CTRF(in)
+
+			if !slices.Contains(applied, "ctrf.environment.extra.bound") {
+				t.Errorf("applied rules = %v, want the environment bound named", applied)
+			}
+			env := out.Results.Environment
+			if env == nil || env.AppName != "aicr" {
+				t.Fatalf("environment = %+v, want it kept", env)
+			}
+			if !tt.keep {
+				if env.Extra != nil {
+					t.Errorf("environment extra = %+v, want it dropped", env.Extra)
+				}
+			} else if env.Extra == nil || env.Extra.Catalog == nil || *env.Extra.Catalog != *tt.catalog {
+				t.Errorf("environment extra = %+v, want catalog %+v", env.Extra, tt.catalog)
+			}
+			if env == in.Results.Environment || in.Results.Environment.Extra == nil {
+				t.Error("the input's environment was shared or mutated")
+			}
+		})
+	}
+	if out, _ := redact.CTRF(&ctrf.Report{}); out.Results.Environment != nil {
+		t.Errorf("environment = %+v, want none for a report without one", out.Results.Environment)
+	}
+}
+
 func TestCTRFAllowlistsExtra(t *testing.T) {
 	tests := []struct {
 		name string

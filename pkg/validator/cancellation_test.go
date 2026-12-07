@@ -248,7 +248,7 @@ func runPhaseCancellation(t *testing.T, persistFailure bool) {
 		{Name: "not-started", Phase: "deployment", Image: "example.com/check:v1"},
 	}}
 	v := New(WithRunID("cancel"), WithCleanup(true))
-	partial, err := v.runPhase(ctx, observing, nil, cat, PhaseDeployment, validationWithChecks(map[Phase][]string{PhaseDeployment: {"completed", "interrupted", "not-started"}}))
+	partial, err := v.runPhase(ctx, observing, nil, cat, catalogSelection{}, PhaseDeployment, validationWithChecks(map[Phase][]string{PhaseDeployment: {"completed", "interrupted", "not-started"}}))
 	errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
 	if partial == nil || partial.Status != ctrf.StatusOther {
 		t.Fatalf("partial=%+v", partial)
@@ -310,7 +310,7 @@ func TestRunPhaseCanceledBeforeEntries(t *testing.T) {
 	})
 	v := New()
 	cat := &catalog.ValidatorCatalog{Validators: []catalog.ValidatorEntry{{Name: "not-started", Phase: "deployment"}}}
-	result, err := v.runPhase(ctx, cs, nil, cat, PhaseDeployment, validationWithChecks(map[Phase][]string{PhaseDeployment: {"not-started"}}))
+	result, err := v.runPhase(ctx, cs, nil, cat, catalogSelection{}, PhaseDeployment, validationWithChecks(map[Phase][]string{PhaseDeployment: {"not-started"}}))
 	errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
 	if result == nil || result.Status != ctrf.StatusOther {
 		t.Fatalf("partial=%+v", result)
@@ -420,7 +420,7 @@ func TestRunPhaseNormalCaptureUsesParentContext(t *testing.T) {
 		}}
 		cat := &catalog.ValidatorCatalog{Validators: []catalog.ValidatorEntry{{Name: "completed", Phase: "deployment", Image: "example.com/check:v1"}}}
 		v := New(WithRunID("normal"), WithCleanup(true))
-		result, err := v.runPhase(ctx, observing, nil, cat, PhaseDeployment, validationWithChecks(map[Phase][]string{PhaseDeployment: {"completed"}}))
+		result, err := v.runPhase(ctx, observing, nil, cat, catalogSelection{}, PhaseDeployment, validationWithChecks(map[Phase][]string{PhaseDeployment: {"completed"}}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -506,7 +506,7 @@ func TestRunPhaseCanceledDuringLiveCapture(t *testing.T) {
 				{Name: "not-started", Phase: "deployment", Image: "example.com/check:v1"},
 			}}
 			v := New(WithRunID("live-capture"), WithCleanup(true))
-			result, err := v.runPhase(ctx, observing, nil, cat, PhaseDeployment, validationWithChecks(map[Phase][]string{PhaseDeployment: {"completed", "not-started"}}))
+			result, err := v.runPhase(ctx, observing, nil, cat, catalogSelection{}, PhaseDeployment, validationWithChecks(map[Phase][]string{PhaseDeployment: {"completed", "not-started"}}))
 			errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
 			tests := result.Report.Results.Tests
 			if len(tests) != 3 || tests[0].Status != ctrf.StatusPassed || len(tests[0].Stdout) != 1 || tests[0].Stdout[0] != "RESULT: captured" {
@@ -621,7 +621,7 @@ func TestRunPhaseCanceledDuringDeploy(t *testing.T) {
 	}}
 	v := New()
 	cat := &catalog.ValidatorCatalog{Validators: []catalog.ValidatorEntry{{Name: "interrupted", Phase: "deployment", Image: "example.com/check:v1"}, {Name: "not-started", Phase: "deployment", Image: "example.com/check:v1"}}}
-	result, err := v.runPhase(ctx, c, nil, cat, PhaseDeployment, validationWithChecks(map[Phase][]string{PhaseDeployment: {"interrupted", "not-started"}}))
+	result, err := v.runPhase(ctx, c, nil, cat, catalogSelection{}, PhaseDeployment, validationWithChecks(map[Phase][]string{PhaseDeployment: {"interrupted", "not-started"}}))
 	errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
 	if !deleted {
 		t.Error("ambiguous Job apply was not cleaned up")

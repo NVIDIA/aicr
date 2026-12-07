@@ -824,6 +824,75 @@ allowlist. Do not route structured outcome data through
 `##AICR-IMAGE##` carries image records and `##AICR-PLATFORM##` the platform
 set on one, both bounded by `PodImage.Valid` and a record cap.
 
+### Validation input version
+
+The validation input the Jobs mount carries `inputVersion`, the
+`v1.ValidationInputVersion` of the caller that wrote it (currently `1`).
+`validator.EnsureDataConfigMaps` sets it, so a value in a recipe is
+overwritten. An input that would not fit the ConfigMap's 1 MiB limit fails
+with `INVALID_REQUEST` before either data ConfigMap is written.
+
+The runner's `##AICR-EXTRA##` stamp also carries `inputVersion`: the version
+the image reads. The orchestrator records it under the rule that gates image
+lines, so only from a stamp with the Job's `resultNonce` and a schema of 2 or
+later. It strips the key from every `##AICR-EXTRA##` line, so it is never
+published.
+
+The version exists for checks that derive their expectations from the recipe
+catalog, such as expected resource names read from a values file. Such a
+check must read them from the validation input, which the caller fills from
+the catalog the user selected. An older image ignores the new field and reads
+the catalog built into the image instead, which a layered or standalone
+catalog can differ from.
+
+`v1.CatalogInputVersion` lists each such check with the first input version
+that carries its inputs. The list is empty today: no check has moved yet. For
+a listed check, when the selected catalog is layered or standalone, or records
+no identity:
+
+- a pass, failure or skip whose result reports an older version, or none, is
+  reported `other`, with a message naming the version the check needs. A
+  result reports none when the image predates the version, and also when a
+  failure's or skip's logs could not be read;
+- a result that is not the container's own verdict is reported as before: a
+  timeout, a crash, a pass whose logs could not be read, or an outcome the
+  orchestrator derived from Job state, such as a Job stopped at its deadline
+  whose pod is gone; and
+- a check that is not listed is unaffected, including a custom validator that
+  reports only through its exit code.
+
+With the embedded catalog no verdict is withheld. As before, the image reads
+the catalog built into it, which is the selected one when the image is built
+from the caller's commit.
+
+To move a check's catalog read to the caller:
+
+1. Add the derived field to `v1.ValidationInput`, and fill it in
+   `pkg/validator` from the caller's `DataProvider`, as
+   `resolveBenchmarkRuntimeRef` does.
+2. Bump `v1.ValidationInputVersion` and describe the new version in its
+   comment.
+3. List the check in `catalogInputVersions` with that version.
+4. Delete the check's read of the embedded catalog.
+
+The CTRF report of each phase that ran its checks names the catalog the
+caller selected, in `results.environment.extra.catalog`, with the same `mode`
+and `digest` a recipe records as `metadata.catalog`. It does not show that
+every verdict was computed from that catalog: a check not listed in
+`v1.CatalogInputVersion` still reads the catalog built into its image. It is absent when the
+catalog records no identity, in `--no-cluster` mode, and in the report of a
+phase skipped because an earlier one failed. A catalog whose identity cannot
+be computed is logged as a warning and treated as recording none, so the run
+continues.
+
+With an artifact inventory, this is the identity of the catalog before the
+bindings are applied (`baseCatalogDigest`), as it is in the recipe. It does
+not identify the inventory or the bindings, so do not read equal values as
+the same inventory. The recipe's `metadata.artifacts` records the inventory
+and bindings digests; the report does not. For which files the digest
+covers, see
+[Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes).
+
 ### Structured evidence that survives redaction
 
 `stdout` and `message` are free-form log text: they can leak node names, IPs,
