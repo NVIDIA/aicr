@@ -1859,32 +1859,67 @@ func TestExternalFileAtEarlierPathIsAnnounced(t *testing.T) {
 	}
 }
 
-// One overlay under both file names is refused by the file names, also when
-// both files already carry the current metadata.name, which leaves nothing in
-// them to tell the two apart.
-func TestOverlayFileUnderBothNamesIsRejected(t *testing.T) {
+// Two files that differ only in the accelerator's spelling are the two names
+// of one file. When both define the same overlay the catalog is refused,
+// also when both already declare the current metadata.name, which leaves
+// nothing else in them to tell the two apart. Two different overlays in such
+// a pair of files are a site's own naming and load.
+func TestOverlayFilesUnderBothNames(t *testing.T) {
 	ctx := t.Context()
 	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), "")
 	registry, err := embedded.ReadFile(ctx, RegistryFileName)
 	if err != nil {
 		t.Fatalf("read embedded registry: %v", err)
 	}
-	const overlay = "kind: RecipeMetadata\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: vera-rubin-nvl72-site\nspec:\n  base: rke2\n" +
-		"  criteria:\n    service: rke2\n    accelerator: vera-rubin-nvl72\n    os: ubuntu\n    intent: training\n    platform: slurm\n"
-	_, err = NewLayeredDataProvider(embedded, LayeredProviderConfig{
-		ExternalDir: providertest.WriteDir(t, map[string][]byte{
-			RegistryFileName:                           registry,
-			overlaysDir + "vr200-site.yaml":            []byte(overlay),
-			overlaysDir + "vera-rubin-nvl72-site.yaml": []byte(overlay),
-		}),
-	})
-	if err == nil {
-		t.Fatal("a directory with one overlay under both file names was accepted")
+	overlay := func(name, intent string) []byte {
+		return []byte("kind: RecipeMetadata\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: " + name + "\nspec:\n  base: rke2\n" +
+			"  criteria:\n    service: rke2\n    accelerator: vera-rubin-nvl72\n    os: ubuntu\n    intent: " + intent + "\n    platform: slurm\n")
 	}
-	for _, want := range []string{"vr200-site.yaml", "vera-rubin-nvl72-site.yaml"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q does not name %s", err, want)
-		}
+	tests := []struct {
+		name    string
+		earlier []byte // overlays/vr200-lab.yaml
+		current []byte // overlays/vera-rubin-nvl72-lab.yaml
+		wantErr bool
+	}{
+		{"both define one overlay under the current name", overlay("lab-training", "training"), overlay("lab-training", "training"), true},
+		{"each defines its own overlay", overlay("lab-training", "training"), overlay("lab-inference", "inference"), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			layered, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+				ExternalDir: providertest.WriteDir(t, map[string][]byte{
+					RegistryFileName:                          registry,
+					overlaysDir + "vr200-lab.yaml":            tt.earlier,
+					overlaysDir + "vera-rubin-nvl72-lab.yaml": tt.current,
+				}),
+			})
+			if err != nil {
+				t.Fatalf("NewLayeredDataProvider: %v", err)
+			}
+			snapshot, err := NewCatalogSnapshot(ctx, layered)
+			if err != nil {
+				t.Fatalf("NewCatalogSnapshot: %v", err)
+			}
+			for label, provider := range map[string]DataProvider{"live": layered, "captured": snapshot} {
+				store, err := LoadMetadataStoreFor(ctx, provider)
+				if (err != nil) != tt.wantErr {
+					t.Fatalf("%s catalog: error = %v, wantErr %v", label, err, tt.wantErr)
+				}
+				if err != nil {
+					for _, want := range []string{"vr200-lab.yaml", "vera-rubin-nvl72-lab.yaml"} {
+						if !strings.Contains(err.Error(), want) {
+							t.Errorf("%s catalog: error %q does not name %s", label, err, want)
+						}
+					}
+					continue
+				}
+				for _, want := range []string{"lab-training", "lab-inference"} {
+					if _, found := store.Overlays[want]; !found {
+						t.Errorf("%s catalog: overlay %s was not loaded", label, want)
+					}
+				}
+			}
+		})
 	}
 }
 
@@ -1905,20 +1940,27 @@ func TestRenamedStockLeafKeepsItsMergeOrder(t *testing.T) {
 			"  criteria:\n    service: rke2\n    accelerator: vera-rubin-nvl72\n    os: ubuntu\n    intent: training\n")
 	}
 	tests := []struct {
-		name string
-		site string
-		last string // the leaf merged last, which wins
+		name     string
+		declares string // the metadata.name in the site's file
+		site     string // the name it is loaded under
+		last     string // the leaf merged last, which wins
 	}{
-		{"a site leaf named between the two prefixes", "vip-rke2-ubuntu-training", stock},
-		{"a site leaf named after both prefixes", "zz-rke2-ubuntu-training", "zz-rke2-ubuntu-training"},
-		{"a site leaf named before both prefixes", "aa-rke2-ubuntu-training", stock},
+		{"a site leaf named between the two prefixes", "vip-rke2-ubuntu-training", "vip-rke2-ubuntu-training", stock},
+		{"a site leaf named after both prefixes", "zz-rke2-ubuntu-training", "zz-rke2-ubuntu-training", "zz-rke2-ubuntu-training"},
+		{"a site leaf named before both prefixes", "aa-rke2-ubuntu-training", "aa-rke2-ubuntu-training", stock},
+		// Named with the current prefix by its author: it never had another
+		// name, so it sorts before the stock leaf's earlier name as it did.
+		{"a site leaf its author gave the current prefix", "vera-rubin-nvl72-site-training", "vera-rubin-nvl72-site-training", stock},
+		// Still declaring the earlier prefix: it was renamed at load, and
+		// keeps the place its declared name gave it, after the stock leaf.
+		{"a site leaf that declares the earlier prefix", "vr200-site-training", "vera-rubin-nvl72-site-training", "vera-rubin-nvl72-site-training"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			layered, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
 				ExternalDir: providertest.WriteDir(t, map[string][]byte{
-					RegistryFileName:                     registry,
-					overlaysDir + tt.site + "-site.yaml": leaf(tt.site),
+					RegistryFileName:               registry,
+					overlaysDir + "site-leaf.yaml": leaf(tt.declares),
 				}),
 			})
 			if err != nil {
@@ -1971,5 +2013,51 @@ func TestLiveProviderReadsRenamedManifestByAnyWriting(t *testing.T) {
 		if err != nil || string(got) != siteFile {
 			t.Errorf("ReadFile(%q) = %q, %v, want the site's file", request, got, err)
 		}
+	}
+}
+
+// A captured catalog lists a site file that is still at the path it had
+// before the rename under its current path, and reads it by either. It
+// reports the file's origin by either path too.
+func TestCapturedCatalogSourceFollowsEarlierPath(t *testing.T) {
+	ctx := t.Context()
+	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), "")
+	registry, err := embedded.ReadFile(ctx, RegistryFileName)
+	if err != nil {
+		t.Fatalf("read embedded registry: %v", err)
+	}
+	const (
+		earlier = "components/network-operator/manifests/nic-cluster-policy-nvke-vr200.yaml"
+		current = "components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml"
+		other   = "components/sriov-ib-networks/manifests/nvke-vr200.yaml"
+	)
+	layered, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+		ExternalDir: providertest.WriteDir(t, map[string][]byte{RegistryFileName: registry, earlier: []byte("kind: ConfigMap\n")}),
+	})
+	if err != nil {
+		t.Fatalf("NewLayeredDataProvider: %v", err)
+	}
+	snapshot, err := NewCatalogSnapshot(ctx, layered)
+	if err != nil {
+		t.Fatalf("NewCatalogSnapshot: %v", err)
+	}
+	for _, name := range []string{earlier, current} {
+		if got := snapshot.Source(name); got != CatalogSourceExternal {
+			t.Errorf("Source(%s) = %s, want %s", name, got, CatalogSourceExternal)
+		}
+	}
+	// A renamed manifest the site does not supply is still the embedded one.
+	if got := snapshot.Source(other); got != CatalogSourceEmbedded {
+		t.Errorf("Source(%s) = %s, want %s", other, got, CatalogSourceEmbedded)
+	}
+	// A catalog captured with an artifact inventory answers the same way.
+	inventory := &ArtifactProvider{origins: map[string]string{current: sourceExternal}}
+	for _, name := range []string{earlier, current} {
+		if got := inventory.Source(name); got != CatalogSourceExternal {
+			t.Errorf("with an inventory, Source(%s) = %s, want %s", name, got, CatalogSourceExternal)
+		}
+	}
+	if got := inventory.Source(other); got != CatalogSourceEmbedded {
+		t.Errorf("with an inventory, Source(%s) = %s, want %s", other, got, CatalogSourceEmbedded)
 	}
 }

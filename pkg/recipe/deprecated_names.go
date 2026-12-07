@@ -679,6 +679,7 @@ func normalizeDeprecatedOverlay(md *RecipeMetadata, source string) bool {
 	current, nameRewritten := CurrentRecipeName(md.Metadata.Name)
 	if nameRewritten {
 		warnDeprecated(overlayNameNotice("metadata.name", md.Metadata.Name, current, source))
+		md.renamedFrom = md.Metadata.Name
 		md.Metadata.Name = current
 	}
 	if current, renamed := CurrentRecipeName(md.Spec.Base); renamed {

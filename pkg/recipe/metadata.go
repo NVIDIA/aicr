@@ -1329,6 +1329,10 @@ type RecipeMetadata struct {
 
 	// Spec contains the recipe specification.
 	Spec RecipeMetadataSpec `json:"spec" yaml:"spec"`
+
+	// renamedFrom is the metadata.name the file declared, when loading read
+	// it as the current name of an overlay renamed with its accelerator.
+	renamedFrom string
 }
 
 // ConstraintWarning represents a warning about an overlay that matched criteria

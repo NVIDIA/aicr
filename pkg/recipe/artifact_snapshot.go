@@ -76,8 +76,17 @@ func (p *ArtifactProvider) ReadFile(ctx context.Context, name string) ([]byte, e
 }
 
 func (p *ArtifactProvider) Source(name string) string {
-	if source, ok := p.origins[path.Clean(filepath.ToSlash(name))]; ok {
+	clean := path.Clean(filepath.ToSlash(name))
+	if source, ok := p.origins[clean]; ok {
 		return source
+	}
+	// A file the site still ships under the path it had before the
+	// accelerator rename is listed under its current path, and is read by
+	// either. Its origin follows the same alias.
+	if current, renamed := currentCatalogPath(clean); renamed {
+		if source, ok := p.origins[current]; ok {
+			return source
+		}
 	}
 	return sourceEmbedded
 }

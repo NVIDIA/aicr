@@ -563,8 +563,17 @@ func (s *CatalogSnapshot) WalkDir(ctx context.Context, root string, fn fs.WalkDi
 
 // Source reports where a captured file came from, as LayeredDataProvider.Source does.
 func (s *CatalogSnapshot) Source(name string) string {
-	if source, ok := s.origins[path.Clean(filepath.ToSlash(name))]; ok {
+	clean := path.Clean(filepath.ToSlash(name))
+	if source, ok := s.origins[clean]; ok {
 		return source
+	}
+	// A file the site still ships under the path it had before the
+	// accelerator rename is listed under its current path, and is read by
+	// either. Its origin follows the same alias.
+	if current, renamed := currentCatalogPath(clean); renamed {
+		if source, ok := s.origins[current]; ok {
+			return source
+		}
 	}
 	return sourceEmbedded
 }

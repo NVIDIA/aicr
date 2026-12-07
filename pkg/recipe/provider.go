@@ -447,20 +447,9 @@ func NewLayeredDataProvider(embedded *EmbeddedDataProvider, config LayeredProvid
 	// itself may use an earlier spelling, and at the removal it would stop
 	// replacing anything without a word.
 	for _, path := range slices.Sorted(maps.Keys(externalFiles)) {
-		current, renamed := currentCatalogPath(path)
-		if !renamed {
-			continue
+		if current, renamed := currentCatalogPath(path); renamed {
+			warnDeprecated(overlayNameNotice("file", path, current, "the external data directory"))
 		}
-		// An overlay file under both names is refused here, by the file
-		// names: once both files carry the current metadata.name nothing in
-		// them tells the two apart, and one would be dropped unseen. The
-		// manifests get the same answer below.
-		if _, overlay := currentOverlayPath(path); overlay && externalFiles[current] {
-			return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf(
-				"external data directory ships %s and %s, one overlay under its earlier and its current name; keep one of them",
-				path, current))
-		}
-		warnDeprecated(overlayNameNotice("file", path, current, "the external data directory"))
 	}
 
 	// A renamed manifest can be asked for by either path, and the external

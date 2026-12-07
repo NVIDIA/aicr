@@ -174,7 +174,13 @@ func loadMetadataStore(ctx context.Context) (*MetadataStore, error) {
 func renamedOverlayCollision(layerPaths map[string]loadedOverlay, source, path, name string, rewritten bool) error {
 	key := source + "\x00" + name
 	prior, loaded := layerPaths[key]
-	if loaded && (rewritten || prior.rewritten) {
+	// Two files that differ only in the accelerator's spelling are the two
+	// names of one file, so a name they share is one overlay shipped twice
+	// even when both already declare the current name.
+	priorCurrent, _ := currentOverlayPath(prior.path)
+	pathCurrent, _ := currentOverlayPath(path)
+	paired := loaded && prior.path != path && priorCurrent == pathCurrent
+	if loaded && (rewritten || prior.rewritten || paired) {
 		return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
 			fmt.Sprintf("overlays %s and %s both define %q, one under its earlier name; keep one of them",
 				prior.path, path, name))
@@ -749,14 +755,29 @@ func (s *MetadataStore) FindMatchingOverlays(criteria *Criteria) []*RecipeMetada
 		if si != sj {
 			return si < sj
 		}
-		// Overlays named for the accelerator were renamed with it. They keep
-		// the place their earlier names gave them, so a site leaf of equal
-		// specificity that lost to a stock leaf before the rename still
-		// does.
-		return earlierRecipeName(matches[i].Metadata.Name) < earlierRecipeName(matches[j].Metadata.Name)
+		return s.nameBeforeRename(matches[i]) < s.nameBeforeRename(matches[j])
 	})
 
 	return matches
+}
+
+// nameBeforeRename returns the name an overlay had before the accelerator
+// value was renamed, which orders leaves of equal specificity. Overlays named
+// for the accelerator were renamed with it, and they keep the place their
+// earlier names gave them, so a site leaf that lost to a stock leaf before
+// the rename still does. Only two kinds of overlay were renamed: the stock
+// ones, and a site overlay whose file still declares the earlier name. A
+// site overlay its author named with the current prefix never had another
+// name.
+func (s *MetadataStore) nameBeforeRename(overlay *RecipeMetadata) string {
+	name := overlay.Metadata.Name
+	if overlay.renamedFrom != "" {
+		return overlay.renamedFrom
+	}
+	if s.OverlaySources[name] == CatalogSourceExternal {
+		return name
+	}
+	return earlierRecipeName(name)
 }
 
 // filterToMaximalLeaves removes any matching overlay that is an ancestor

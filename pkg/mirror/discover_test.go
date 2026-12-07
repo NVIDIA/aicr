@@ -1256,12 +1256,12 @@ func TestDiscover_SourceOnlyFallbackShape(t *testing.T) {
 // not.
 func TestPrepareMirrorCandidateAnnouncesEarlierTunedAccelerator(t *testing.T) {
 	tests := []struct {
-		name     string
-		value    string
-		announce bool
+		name    string
+		value   string
+		notices int
 	}{
-		{"the earlier value", "vr200", true},
-		{"the current value", "vera-rubin-nvl72", false},
+		{"the earlier value", "vr200", 1},
+		{"the current value", "vera-rubin-nvl72", 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1275,10 +1275,10 @@ func TestPrepareMirrorCandidateAnnouncesEarlierTunedAccelerator(t *testing.T) {
 			if err != nil {
 				t.Fatalf("prepareMirrorCandidate: %v", err)
 			}
-			if tt.announce != (len(notices) == 1) {
-				t.Fatalf("notices = %+v, want announced = %v", notices, tt.announce)
+			if len(notices) != tt.notices {
+				t.Fatalf("warned %d times (%+v), want %d", len(notices), notices, tt.notices)
 			}
-			if tt.announce && !strings.Contains(notices[0].Message(), "vera-rubin-nvl72") {
+			if tt.notices == 1 && !strings.Contains(notices[0].Message(), "vera-rubin-nvl72") {
 				t.Errorf("the notice %q does not name the replacement", notices[0].Message())
 			}
 		})
