@@ -20,7 +20,6 @@ import (
 	stderrors "errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
 	"os"
 	"path"
@@ -917,80 +916,70 @@ func distinctRenamedManifests(ctx context.Context, fromRef string, from *RecipeR
 	var distinct map[string]map[string]bool
 	for earlier, current := range recipe.RenamedManifests() {
 		for _, ref := range from.internal.ComponentRefs {
-			listed := append(slices.Clone(ref.ManifestFiles), ref.PreManifestFiles...)
-			if !slices.Contains(recipe.CurrentManifestPaths(listed, nil), current) {
-				continue
+			// A manifest listed to apply before the chart and one listed
+			// to apply after it are rendered into different releases.
+			for _, pre := range []bool{false, true} {
+				listed := ref.ManifestFiles
+				if pre {
+					listed = ref.PreManifestFiles
+				}
+				if !slices.Contains(recipe.CurrentManifestPaths(listed, nil), current) {
+					continue
+				}
+				source, sourceOK := renderedManifest(ctx, fromRef, ref.Name, pre, earlier, current)
+				target, targetOK := renderedManifest(ctx, toRef, ref.Name, pre, earlier, current)
+				if !sourceOK || !targetOK || slices.EqualFunc(source, target, sameYAML) {
+					continue
+				}
+				if distinct == nil {
+					distinct = make(map[string]map[string]bool)
+				}
+				if distinct[ref.Name] == nil {
+					distinct[ref.Name] = make(map[string]bool)
+				}
+				distinct[ref.Name][earlier] = true
 			}
-			source, sourceOK := renderedManifest(ctx, fromRef, ref.Name, earlier, current)
-			target, targetOK := renderedManifest(ctx, toRef, ref.Name, earlier, current)
-			if !sourceOK || !targetOK || slices.EqualFunc(source, target, sameYAML) {
-				continue
-			}
-			if distinct == nil {
-				distinct = make(map[string]map[string]bool)
-			}
-			if distinct[ref.Name] == nil {
-				distinct[ref.Name] = make(map[string]bool)
-			}
-			distinct[ref.Name][earlier] = true
 		}
 	}
 	return distinct
 }
 
-// renderedManifest returns the YAML documents the bundle at ref rendered, in
-// the release of component, for the manifest renamed from earlier to
-// current. It reports false when ref is not a bundle directory, when the
-// bundle rendered the manifest under both names or not at all, when the
+// renderedManifest returns the YAML documents the bundle at ref rendered for
+// the manifest renamed from earlier to current, which the recipe lists under
+// component, to apply before the chart when pre is set and after it
+// otherwise. It reports false when ref is not a bundle directory, when the
+// bundle does not record the release that renders the manifest, when that
+// release holds the manifest under both names or not at all, when the
 // rendering cannot be read whole or is not YAML, and when it is still a
 // template.
 //
-// The copies of the site's own files under data/ are inputs, not renderings.
-func renderedManifest(ctx context.Context, ref, component, earlier, current string) ([]*yaml.Node, bool) {
+// The release is the one the bundle's own record names, not one guessed from
+// a directory name: another release may hold a file of the same name.
+func renderedManifest(ctx context.Context, ref, component string, pre bool, earlier, current string) ([]*yaml.Node, bool) {
 	dir, isBundle := bundleDirectory(ref)
 	if !isBundle {
 		return nil, false
 	}
-	// The templates directory of the component's own release: another
-	// release may render a file of the same name. A deployer writes the
-	// manifest there under its file name or under its whole catalog path.
-	matches := func(slashed string) bool {
-		release, file, isTemplate := strings.Cut(slashed, "/templates/")
-		if !isTemplate || !componentRelease(path.Base(release), component) {
-			return false
-		}
-		for _, catalogPath := range []string{earlier, current} {
-			if file == catalogPath || file == path.Base(catalogPath) {
-				return true
-			}
-		}
-		return false
+	info, err := bundleinfo.Read(ctx, dir)
+	if err != nil {
+		return nil, false
 	}
+	release := manifestRelease(info.Layout.Releases, component, pre)
+	if release == nil {
+		return nil, false
+	}
+	// A deployer writes the manifest into the release's templates
+	// directory, under its file name or under its whole catalog path.
 	var found []string
-	walkErr := filepath.WalkDir(dir, func(name string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
-		}
-		rel, relErr := filepath.Rel(dir, name)
-		if relErr != nil {
-			return relErr
-		}
-		slashed := "/" + filepath.ToSlash(rel)
-		if entry.IsDir() {
-			if slashed == "/data" {
-				return filepath.SkipDir
+	for _, catalogPath := range []string{earlier, current} {
+		for _, file := range []string{path.Base(catalogPath), catalogPath} {
+			name := filepath.Join(dir, filepath.FromSlash(release.Path), "templates", filepath.FromSlash(file))
+			if info, statErr := os.Stat(name); statErr == nil && info.Mode().IsRegular() {
+				found = append(found, name)
 			}
-			return nil
 		}
-		if matches(slashed) {
-			found = append(found, name)
-		}
-		return nil
-	})
-	if walkErr != nil || len(found) != 1 {
+	}
+	if len(found) != 1 {
 		return nil, false
 	}
 	f, err := os.Open(found[0])
@@ -1083,17 +1072,27 @@ func sameYAMLMapping(a, b *yaml.Node) bool {
 	return true
 }
 
-// componentRelease reports whether a bundle directory is a release of
-// component. A deployer names it for the component, with an order prefix
-// ("015-") in front where it numbers its releases, and "-pre" or "-post"
-// behind for the manifests applied around the chart. The name has to match
-// whole: a release such as "site-<component>" is another release.
-func componentRelease(dir, component string) bool {
-	name := strings.TrimLeft(dir, "0123456789")
-	if name != dir {
-		name = strings.TrimPrefix(name, "-")
+// manifestRelease returns the release that renders the manifests a recipe
+// lists for component: the "-pre" release for those applied before the
+// chart, and for the others the "-post" release, or the component's own
+// release when it has no chart and so no "-post" one. It returns nil when
+// the bundle records no such release.
+func manifestRelease(releases []bundleinfo.Release, component string, pre bool) *bundleinfo.Release {
+	named := func(name string) *bundleinfo.Release {
+		for i := range releases {
+			if releases[i].Component == component && releases[i].Name == name {
+				return &releases[i]
+			}
+		}
+		return nil
 	}
-	return component != "" && (name == component || name == component+"-pre" || name == component+"-post")
+	if pre {
+		return named(component + "-pre")
+	}
+	if release := named(component + "-post"); release != nil {
+		return release
+	}
+	return named(component)
 }
 
 // plainScalar reports whether a scalar is written without quotes and not as

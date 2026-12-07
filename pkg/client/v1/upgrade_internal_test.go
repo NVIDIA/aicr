@@ -18,9 +18,13 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"aicr.run/pkg/bundler"
+	"aicr.run/pkg/bundler/bundleinfo"
+	"aicr.run/pkg/header"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/upgrade"
 )
@@ -141,7 +145,12 @@ func TestDistinctRenamedManifests(t *testing.T) {
 		sitePolicy = policy + "---\nkind: ConfigMap\n"
 	)
 	// A bundle directory holding files, or a recipe file when files is nil.
-	build := func(t *testing.T, files map[string]string) string {
+	// build makes a bundle directory holding files, with the record of its
+	// releases a bundle carries, or a recipe file when files is nil. A
+	// release is recorded for each directory that holds templates: named
+	// for the directory without its order prefix, and owned by the
+	// component that name stands for, or by owners[name] when given.
+	build := func(t *testing.T, files map[string]string, owners map[string]string) string {
 		t.Helper()
 		dir := t.TempDir()
 		ref := filepath.Join(dir, bundler.RecipeFileName)
@@ -151,6 +160,8 @@ func TestDistinctRenamedManifests(t *testing.T) {
 		if files == nil {
 			return ref
 		}
+		recorded := map[string]bool{}
+		var releases []bundleinfo.Release
 		for name, content := range files {
 			target := filepath.Join(dir, filepath.FromSlash(name))
 			if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
@@ -159,27 +170,92 @@ func TestDistinctRenamedManifests(t *testing.T) {
 			if err := os.WriteFile(target, []byte(content), 0o600); err != nil {
 				t.Fatalf("setup: %v", err)
 			}
+			releasePath, _, isTemplate := strings.Cut(name, "/templates/")
+			if !isTemplate || recorded[releasePath] {
+				continue
+			}
+			recorded[releasePath] = true
+			releaseName := strings.TrimLeft(releasePath, "0123456789-")
+			component, owned := owners[releaseName]
+			if !owned {
+				component = strings.TrimSuffix(strings.TrimSuffix(releaseName, "-post"), "-pre")
+			}
+			releases = append(releases, bundleinfo.Release{Name: releaseName, Component: component, Path: releasePath})
+		}
+		info := &bundleinfo.BundleInfo{
+			APIVersion: header.StableGroupVersion,
+			Kind:       string(header.KindBundleInfo),
+			Build: bundleinfo.Build{
+				Deployer: "helm",
+				Recipe: bundleinfo.Recipe{
+					Path:   bundler.RecipeFileName,
+					Digest: "sha256:3b1f8c2ad9e7546102bb8f4c7d0e9a1358cc4f6b2e8d70a94f1c5b3e6d820947",
+				},
+			},
+			Layout: bundleinfo.Layout{Entrypoint: "deploy.sh", Releases: releases},
+		}
+		if _, err := bundleinfo.Write(t.Context(), dir, info); err != nil {
+			t.Fatalf("setup: write bundle info: %v", err)
 		}
 		return dir
 	}
 
 	// lists returns a recipe that lists the manifest, by path, under
-	// component.
-	lists := func(component, path string) *RecipeResult {
+	// component: to apply before the chart when pre is set, after it
+	// otherwise.
+	lists := func(component, path string, pre bool) *RecipeResult {
+		ref := recipe.ComponentRef{Name: component, ManifestFiles: []string{path}}
+		if pre {
+			ref = recipe.ComponentRef{Name: component, PreManifestFiles: []string{path}}
+		}
 		return &RecipeResult{
 			Components: []ComponentRef{{Name: component}},
-			internal: &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{
-				Name: component, ManifestFiles: []string{path},
-			}}},
+			internal:   &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{ref}},
 		}
 	}
 
 	tests := []struct {
-		name         string
-		from, to     map[string]string
-		component    string // the component that lists the manifest; network-operator when empty
+		name      string
+		from, to  map[string]string
+		component string // the component that lists the manifest; network-operator when empty
+		// owners names the component of a release that is not the one its
+		// name stands for.
+		owners map[string]string
+		// pre lists the manifest to apply before the chart.
+		pre          bool
 		wantDistinct bool
 	}{
+		{
+			// A file of the same name in the release applied before the
+			// chart is another manifest. The one the recipe lists is in
+			// the release applied after it, and its change is seen.
+			name: "the release applied before the chart holds a file of the same name",
+			from: map[string]string{
+				earlierFile: policy,
+				"009-network-operator-pre/templates/nic-cluster-policy-nvke-vr200.yaml": "kind: ConfigMap\n",
+			},
+			to: map[string]string{
+				currentFile: sitePolicy,
+				"009-network-operator-pre/templates/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml": "kind: ConfigMap\n",
+			},
+			wantDistinct: true,
+		},
+		{
+			// Two components of a site's own, one named like the other's
+			// "-post" release. Each release is its own component's.
+			name:      "another component is named like this one's post release",
+			component: "site-rail",
+			owners:    map[string]string{"site-rail-post": "site-rail-post"},
+			from: map[string]string{
+				"016-site-rail/templates/nic-cluster-policy-nvke-vr200.yaml":      policy,
+				"017-site-rail-post/templates/nic-cluster-policy-nvke-vr200.yaml": policy,
+			},
+			to: map[string]string{
+				"016-site-rail/templates/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml":      sitePolicy,
+				"017-site-rail-post/templates/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml": policy,
+			},
+			wantDistinct: true,
+		},
 		{
 			// A recipe may list the manifest under any component. The
 			// rendering is in that component's release, not in the one
@@ -302,6 +378,7 @@ func TestDistinctRenamedManifests(t *testing.T) {
 		},
 		{
 			name:         "the manifests applied before the chart",
+			pre:          true,
 			from:         map[string]string{"009-network-operator-pre/templates/nic-cluster-policy-nvke-vr200.yaml": policy},
 			to:           map[string]string{"network-operator-pre/templates/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml": sitePolicy},
 			wantDistinct: true,
@@ -377,14 +454,14 @@ func TestDistinctRenamedManifests(t *testing.T) {
 			if component == "" {
 				component = "network-operator"
 			}
-			from, to := build(t, tt.from), build(t, tt.to)
-			source := lists(component, earlier)
+			from, to := build(t, tt.from, tt.owners), build(t, tt.to, tt.owners)
+			source := lists(component, earlier, tt.pre)
 			distinct := distinctRenamedManifests(t.Context(), from, source, to)
 			if distinct[component][earlier] != tt.wantDistinct {
 				t.Errorf("distinctRenamedManifests()[%s][%s] = %v, want %v", component, earlier, distinct[component][earlier], tt.wantDistinct)
 			}
 			// The answer does not depend on which bundle is the source.
-			reversed := distinctRenamedManifests(t.Context(), to, lists(component, current), from)
+			reversed := distinctRenamedManifests(t.Context(), to, lists(component, current, tt.pre), from)
 			if reversed[component][earlier] != tt.wantDistinct {
 				t.Errorf("reversed: distinctRenamedManifests()[%s][%s] = %v, want %v", component, earlier, reversed[component][earlier], tt.wantDistinct)
 			}
@@ -392,7 +469,8 @@ func TestDistinctRenamedManifests(t *testing.T) {
 			if tt.wantDistinct {
 				want = earlier
 			}
-			got := componentIdentities(source, nil, distinct)[component].ManifestFiles
+			identity := componentIdentities(source, nil, distinct)[component]
+			got := append(slices.Clone(identity.ManifestFiles), identity.PreManifestFiles...)
 			if len(got) != 1 || got[0] != want {
 				t.Errorf("the source manifest compares as %v, want %s", got, want)
 			}
