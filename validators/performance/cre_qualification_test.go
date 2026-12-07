@@ -152,11 +152,16 @@ var creAKSH100 = creCombination{
 	Accelerator: recipe.CriteriaAcceleratorH100,
 }
 
-// creImageFromPlugin lists the combinations whose workload image CRE derives at
-// run time from the TCPXO plugin release it detects on the cluster, so no fixed
-// digest can be pinned and no closure records one. Each must carry no Image.
-var creImageFromPlugin = map[creCombination]bool{
-	creGKEH100: true,
+// creUnpinned lists the qualified entries that carry no Image, keyed by check
+// and combination, each with the reason no digest is pinned.
+var creUnpinned = map[string]map[creCombination]string{
+	checkNameCRENCCLAllReduceBW: {
+		creGKEH100: "CRE derives its workload image at run time from the TCPXO plugin release it detects " +
+			"on the cluster, so a fixed pin would override that choice",
+	},
+	checkNameCRETrainingGoodput: {
+		creGKEH100: "no committed closure covers gcp; once one does, pin the image from it and drop this exemption",
+	},
 }
 
 // nvcreClosureFor names the committed NVCRE workload closure each qualified
@@ -189,11 +194,10 @@ func TestCREQualifiedImagesMatchWorkloadClosure(t *testing.T) {
 	for checkName, combinations := range creQualifiedEntries {
 		for combination, entry := range combinations {
 			t.Run(checkName+"/"+string(combination.Service)+"-"+string(combination.Accelerator), func(t *testing.T) {
-				if creImageFromPlugin[combination] {
+				if reason, ok := creUnpinned[checkName][combination]; ok {
 					if entry.Image != "" {
-						t.Fatalf("Image = %q on %s x %s, whose workload image CRE derives from the "+
-							"cluster's TCPXO plugin release; a fixed pin would override that choice",
-							entry.Image, combination.Service, combination.Accelerator)
+						t.Fatalf("%s on %s x %s pins Image = %q but is listed as unpinned: %s",
+							checkName, combination.Service, combination.Accelerator, entry.Image, reason)
 					}
 					return
 				}

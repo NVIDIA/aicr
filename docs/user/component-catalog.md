@@ -1684,7 +1684,7 @@ See [AKS GPU Setup](../integrator/aks-gpu-setup.md#default-use-the-aks-azure-man
 
 ## Enabling NVCRE
 
-**nvcre** is on three shipped overlays, `gb300-eks-ubuntu-training-kubeflow`, `h100-eks-ubuntu-training-kubeflow` and `h100-aks-ubuntu-training-kubeflow`, which carry the `componentRefs` in the fragment below. On any other overlay, enabling it means writing them yourself. Three requirements are easy to miss, and each one produces a different failure.
+**nvcre** is on three shipped overlays, `gb300-eks-ubuntu-training-kubeflow`, `h100-eks-ubuntu-training-kubeflow` and `h100-aks-ubuntu-training-kubeflow`. The GB300 leaf carries the `componentRefs` in the 2.2.1 fragment below; the two H100 leaves keep `platform-kubeflow` and carry only the `nvcre` ref. On any other overlay, enabling it means writing them yourself. Three requirements are easy to miss, and each one produces a different failure.
 
 `dependencyRefs` only *orders* components that are already in `componentRefs`: it does not add one. Naming a component that is not present fails resolution outright with `component "nvcre" references unknown dependency "kubeflow-trainer"`. NVCRE drives its benchmarks through Kubeflow Trainer (`TrainJob` / `TrainingRuntime`) and the chart does not install Trainer, so Trainer has to come from somewhere else.
 
@@ -1697,7 +1697,7 @@ Either route resolves; pick the 2.4.0 route if you deploy with Argo CD.
 
 Component values are also never auto-discovered from the component name: a ref with no `valuesFile` and no inline overrides resolves to an empty map. Omit it and the chart defaults apply, which means a `ServiceMonitor` you did not ask for (requiring prometheus-operator CRDs) and a release-prefixed Deployment name such as `aicr-stack-nvcre-manager`, which the shipped health check cannot match.
 
-For the 2.2.1 route, add this to an overlay that already inherits a stock AICR base. For the 2.4.0 route, keep `platform-kubeflow` and add only the `nvcre` ref:
+For the 2.2.1 route, add this to an overlay that already inherits a stock AICR base:
 
 ```yaml
 spec:
@@ -1719,9 +1719,23 @@ spec:
         - gpu-operator
 ```
 
-Leave `platform-kubeflow` out of the overlay's `mixins` and out of its whole `base:` chain. Its `kubeflow-trainer` ref sets `type` and `valuesFile`, which a mixin may not set on a component the overlay already declares, and overlay chains merge before mixins, so the two collide rather than override. Mixins from every overlay in the chain are merged, so basing the overlay on a leaf whose chain includes `platform-kubeflow` fails resolution the same way; base it on the matching training leaf without `platform-kubeflow`, as `gb300-eks-ubuntu-training-kubeflow` does with `gb300-eks-ubuntu-training`.
+For the 2.4.0 route, keep `platform-kubeflow` and add only the `nvcre` ref, without the `kubeflow-trainer` ref above:
 
-An overlay written from an earlier version of this fragment, with `mixins: [platform-kubeflow]` and no `kubeflow-trainer` ref of its own, now resolves Trainer to the registry's `2.4.0`, which is the 2.4.0 route above. To stay on 2.2.1, switch it to the fragment above before regenerating; see [`kubeflow-trainer`: `2.2.x` to `2.4.0`](#kubeflow-trainer-22x-to-240).
+```yaml
+spec:
+  mixins:
+    - platform-kubeflow
+  componentRefs:
+    - name: nvcre
+      type: Helm
+      valuesFile: components/nvcre/values.yaml
+      dependencyRefs:
+        - kubeflow-trainer
+```
+
+On the 2.2.1 route, leave `platform-kubeflow` out of the overlay's `mixins` and out of its whole `base:` chain. Its `kubeflow-trainer` ref sets `type` and `valuesFile`, which a mixin may not set on a component the overlay already declares, and overlay chains merge before mixins, so the two collide rather than override. Mixins from every overlay in the chain are merged, so basing the overlay on a leaf whose chain includes `platform-kubeflow` fails resolution the same way; base it on the matching training leaf without `platform-kubeflow`, as `gb300-eks-ubuntu-training-kubeflow` does with `gb300-eks-ubuntu-training`.
+
+An overlay written from an earlier version of this fragment, with `mixins: [platform-kubeflow]` and no `kubeflow-trainer` ref of its own, now resolves Trainer to the registry's `2.4.0`, which is the 2.4.0 route above. To stay on 2.2.1, switch it to the 2.2.1 fragment above before regenerating; see [`kubeflow-trainer`: `2.2.x` to `2.4.0`](#kubeflow-trainer-22x-to-240).
 
 Prerequisites: NVIDIA GPU Operator and cert-manager, both inherited from `base.yaml` by every stock recipe, plus Kubeflow Trainer, which is not; see the fragment above.
 

@@ -421,6 +421,13 @@ run on a disconnected cluster; it fails at the clone. A `Certification` you
 write yourself can supply the source through a workspace or an image that
 carries it; see the nvcre row of the [Component Catalog](component-catalog.md).
 
+`h100-eks-ubuntu-training-kubeflow` and `h100-aks-ubuntu-training-kubeflow`
+declare `cre-training-goodput`, so on a disconnected cluster their performance
+phase fails at that check. To run the rest of the phase, withhold it with
+`aicr validate --skip-check cre-training-goodput`. `--skip-check` cannot be
+combined with `--evidence-dir`: a withheld check leaves its requirement NOT
+TESTED, so that run produces no conformance evidence for the recipe.
+
 The inference performance check also runs the Dynamo runtime images
 `nvcr.io/nvidia/ai-dynamo/vllm-runtime` and
 `nvcr.io/nvidia/ai-dynamo/dynamo-frontend`. The variable rewrites them by the

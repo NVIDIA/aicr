@@ -817,14 +817,11 @@ jobs:
         # before validate (CENSUS_STABILITY_TIMEOUT_SECONDS, 5m cap; seconds
         # when the census is already settled). A check at its catalog ceiling
         # is already a failing step, so the budget is sized for a passing run.
-        # The H100 training cells also run nccl-cre-all-reduce-bw and
-        # cre-training-goodput, which h100-eks- and h100-aks-ubuntu-training-
-        # kubeflow declare. On aks x h100 (2026-12-04, shipped bundle) they took
-        # 6m41s and 2m28s on nodes that already held the workload images; a
-        # first pull adds the image download. The aws-h100 training cell's
-        # step took 15.0m and 14.7m on main (2026-12-06/07) with the TrainJob
-        # NCCL check those leaves now skip as superseded-by-cre, so the cell
-        # stays near 25m, inside 50 and below the inference cell's ceiling.
+        # The aks-h100 training cell also runs nccl-cre-all-reduce-bw and
+        # cre-training-goodput, which h100-aks-ubuntu-training-kubeflow
+        # declares. On aks x h100 (2026-12-04, shipped bundle) they took 6m41s
+        # and 2m28s on nodes that already held the workload images; a first
+        # pull adds the image download.
         timeout-minutes: 50
         shell: bash
         env:

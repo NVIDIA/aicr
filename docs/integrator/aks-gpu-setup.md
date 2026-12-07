@@ -382,9 +382,13 @@ calibrated all-reduce gate will regress or fail.
 `AKSUbuntu-2404gen2containerd-202606.19.0`, preinstalled driver 580.126.09)
 for both intents: the deployment phase passes all four checks
 (operator-health, expected-resources, gpu-operator-version,
-check-nvidia-smi) for training and inference, and the training performance
-phase passes the calibrated NCCL all-reduce gate at 157.29 GB/s (16 GiB
-message size across 2 nodes, gate >= 150). The Dynamo inference counterpart
+check-nvidia-smi) for training and inference, and on the recipes that run the
+TrainJob check (`h100-aks-training` and `h100-aks-ubuntu-training`) the
+training performance phase passes the calibrated NCCL all-reduce gate at
+157.29 GB/s (16 GiB message size across 2 nodes, gate >= 150).
+`h100-aks-ubuntu-training-kubeflow` skips that check and gates on the CRE
+checks instead: `nccl-cre-all-reduce-bw >= 300` (461.86 GB/s measured) and
+`cre-training-goodput >= 0.4` (0.6272 measured). The Dynamo inference counterpart
 (`h100-aks-ubuntu-inference-dynamo`) passes `inference-perf` at
 148,004 tok/s throughput (gate `>= 50,000`) with 579.70 ms TTFT p99
 (gate `<= 2,000`) — Qwen/Qwen3-8B at 256 concurrency per GPU via
@@ -542,7 +546,10 @@ the conformance-phase `gpu-operator-health` validation is the backstop.
 inference throughput gate (`inference-throughput`) is a fixed absolute
 **full-node** floor calibrated on an 8-GPU H100 node, so this SKU is the
 supported happy path for that gate. The same applies to the AKS H100 training
-NCCL gate (`nccl-all-reduce-bw >= 150`): its floor is calibrated on full
+NCCL gate (`nccl-all-reduce-bw >= 150` on `h100-aks-training` and
+`h100-aks-ubuntu-training`; the kubeflow leaf gates on
+`nccl-cre-all-reduce-bw >= 300` and `cre-training-goodput >= 0.4`, also
+measured on full ND96isr nodes): its floor is calibrated on full
 ND96isr nodes using the Network Operator's RDMA shared device pool
 (`rdma/hca_shared_devices_a`) over the SKU's multi-HCA InfiniBand fabric.
 Smaller NCads H100 SKUs (`Standard_NC80adis_H100_v5` = 2 GPUs,
@@ -566,7 +573,9 @@ anything.
 `recipes/components/nvcre/workload-images-azure.yaml`, so that set has to be
 reachable or mirrored. The goodput workload also clones Megatron-LM from
 GitHub at pod start, and the `Certification` AICR generates cannot supply it
-another way, so that check needs egress to `github.com`; see
+another way, so that check needs egress to `github.com`. Without that egress,
+withhold it with `aicr validate --skip-check cre-training-goodput`, which
+cannot be combined with `--evidence-dir`; see
 [Air-Gapped Mirror](../user/air-gap-mirror.md).
 
 **GDRCopy in the azure-managed profile.** The AKS recipes set

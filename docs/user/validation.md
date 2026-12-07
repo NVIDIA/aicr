@@ -737,7 +737,20 @@ records a digest for it and the run pulls that image by tag. CRE also runs a
 `us-docker.pkg.dev/gce-ai-infra/gpudirect-tcpxo/tcpgpudmarxd-dev`, by the tag
 Google pairs with the plugin release (`v1.0.21` for plugin v1.0.15, `v1.0.22`
 for v1.0.16, `v1.0.23` for v1.0.17) and with `imagePullPolicy: Always`, so a
-mirror for `gke` x `h100` has to serve that image and tag as well.
+mirror for `gke` x `h100` has to serve that image and tag as well. The `gke` x
+`h100` entry of `cre-training-goodput` pins no image either, because no
+committed closure covers `gcp`: the run pulls the catalog's image by tag,
+`nvcr.io/nvidia/pytorch:25.06-py3` for plugin v1.0.15 and v1.0.16 and
+`nvcr.io/nvidia/pytorch:25.08-py3` for v1.0.17, so the `gke` mirror serves
+that image too.
+
+On every combination, `cre-training-goodput` also needs Megatron-LM source at
+pod start, and the image AICR pins does not carry it. The workload clones
+`https://github.com/NVIDIA/Megatron-LM.git` at the tag `core_v0.15.2`, which is
+a mutable tag rather than a commit, so the cluster needs egress to
+`github.com` and two runs can build different source. A disconnected cluster
+cannot run AICR's goodput check; see
+[Air-Gapped Image Mirroring](air-gap-mirror.md#aicr-agent-and-validator-images).
 
 #### Relation to the TrainJob check
 
