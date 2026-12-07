@@ -15,6 +15,7 @@
 package validator
 
 import (
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -29,6 +30,7 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/logging/loggingtest"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/snapshotter"
 	"aicr.run/pkg/validator/catalog"
@@ -59,7 +61,6 @@ func TestSelectedCatalog(t *testing.T) {
 		provider     recipe.DataProvider
 		wantMode     string
 		wantExternal bool
-		wantErr      bool
 	}{
 		{name: "no provider reads the embedded catalog"},
 		{name: "embedded", provider: identified(recipe.CatalogModeEmbedded), wantMode: recipe.CatalogModeEmbedded},
@@ -67,18 +68,11 @@ func TestSelectedCatalog(t *testing.T) {
 		{name: "standalone", provider: identified(recipe.CatalogModeStandalone), wantMode: recipe.CatalogModeStandalone, wantExternal: true},
 		{name: "catalog that records no identity", provider: struct{ recipe.DataProvider }{embedded}, wantExternal: true},
 		{name: "identity cannot be computed", provider: identifiedProvider{DataProvider: embedded,
-			err: errors.New(errors.ErrCodeUnavailable, "catalog unreadable")}, wantErr: true},
+			err: errors.New(errors.ErrCodeUnavailable, "catalog unreadable")}, wantExternal: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := New(WithDataProvider(tt.provider)).selectedCatalog()
-			if tt.wantErr {
-				errorstest.WantReportedCode(t, err, errors.ErrCodeUnavailable)
-				return
-			}
-			if err != nil {
-				t.Fatalf("selectedCatalog() error = %v", err)
-			}
+			got := New(WithDataProvider(tt.provider)).selectedCatalog()
 			if got.external != tt.wantExternal {
 				t.Errorf("external = %v, want %v", got.external, tt.wantExternal)
 			}
@@ -95,12 +89,27 @@ func TestSelectedCatalog(t *testing.T) {
 	}
 }
 
+// A catalog that cannot be identified does not stop the run: the report names
+// no catalog, and the failure is logged.
+func TestSelectedCatalogLogsAnIdentityFailure(t *testing.T) {
+	logs := loggingtest.CaptureJSON(t, slog.LevelInfo)
+	provider := identifiedProvider{DataProvider: recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""),
+		err: errors.New(errors.ErrCodeUnavailable, "catalog unreadable")}
+
+	got := New(WithDataProvider(provider)).selectedCatalog()
+
+	if got.identity != nil || !got.external {
+		t.Errorf("selection = %+v, want an unidentified external catalog", got)
+	}
+	warning := loggingtest.FindRecord(t, logs.Bytes(), "could not identify the recipe catalog; the validation report will not name it")
+	if text, _ := warning["error"].(string); warning["level"] != "WARN" || !strings.Contains(text, "catalog unreadable") {
+		t.Errorf("log record = %v, want a warning carrying the lookup failure", warning)
+	}
+}
+
 func TestSelectedCatalogIdentifiesTheEmbeddedCatalog(t *testing.T) {
 	embedded := recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "")
-	got, err := New(WithDataProvider(embedded)).selectedCatalog()
-	if err != nil {
-		t.Fatalf("selectedCatalog() error = %v", err)
-	}
+	got := New(WithDataProvider(embedded)).selectedCatalog()
 	want, err := embedded.CatalogIdentity()
 	if err != nil {
 		t.Fatal(err)
@@ -297,7 +306,7 @@ func TestEnsureDataConfigMapsRejectsOversizedInput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fits := defaults.ConfigMapMaxBytes - len(validationInputKey) - len(probe) + len(`""`)
+	fits := defaults.ConfigMapMaxBytes - len(probe) + len(`""`)
 
 	t.Run("at the limit", func(t *testing.T) {
 		cs := newFakeClusterClient()

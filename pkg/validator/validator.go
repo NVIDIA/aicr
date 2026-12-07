@@ -405,10 +405,7 @@ func (v *Validator) ValidatePhases(
 		return v.phasesSkipped(cat, phases, "skipped - no-cluster mode"), nil
 	}
 
-	selected, err := v.selectedCatalog()
-	if err != nil {
-		return nil, err
-	}
+	selected := v.selectedCatalog()
 
 	cs, err := v.prepareCluster(ctx, validationInput, snap)
 	if err != nil {
@@ -535,10 +532,7 @@ func (v *Validator) ValidatePhase(
 		return v.phaseSkipped(cat, phase, "skipped - no-cluster mode"), nil
 	}
 
-	selected, err := v.selectedCatalog()
-	if err != nil {
-		return nil, err
-	}
+	selected := v.selectedCatalog()
 
 	cs, err := v.prepareCluster(ctx, validationInput, snap)
 	if err != nil {
@@ -563,22 +557,26 @@ type catalogSelection struct {
 }
 
 // selectedCatalog identifies the catalog of v's data provider. A Validator
-// without a provider reads the embedded catalog and reports no identity.
-func (v *Validator) selectedCatalog() (catalogSelection, error) {
+// without a provider reads the embedded catalog and reports no identity. A
+// catalog whose identity cannot be computed is logged and treated as one that
+// records none: the run needed no identity before, and an unidentified
+// catalog is held to the external rule.
+func (v *Validator) selectedCatalog() catalogSelection {
 	if v.dataProvider == nil {
-		return catalogSelection{}, nil
+		return catalogSelection{}
 	}
 	cmp, err := (&recipe.RecipeResult{}).CompareCatalogIdentity(v.dataProvider)
 	if err != nil {
-		return catalogSelection{}, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to identify the recipe catalog")
+		slog.Warn("could not identify the recipe catalog; the validation report will not name it", "error", err)
+		return catalogSelection{external: true}
 	}
 	if cmp.Selected == nil {
-		return catalogSelection{external: true}, nil
+		return catalogSelection{external: true}
 	}
 	return catalogSelection{
 		identity: &ctrf.CatalogIdentity{Mode: cmp.Selected.Mode, Digest: cmp.Selected.Digest},
 		external: cmp.Selected.Mode != recipe.CatalogModeEmbedded,
-	}, nil
+	}
 }
 
 // requireCatalogInputVersion withholds the verdict of a check that derives
@@ -1140,10 +1138,10 @@ func EnsureDataConfigMaps(
 	if err != nil {
 		return errors.Wrap(errors.ErrCodeInternal, "failed to serialize validation", err)
 	}
-	if size := len(validationInputKey) + len(validationYAML); size > defaults.ConfigMapMaxBytes {
+	if len(validationYAML) > defaults.ConfigMapMaxBytes {
 		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 			"validation input is %d bytes, over the %d-byte limit of the ConfigMap that carries it to the validator Jobs",
-			size, defaults.ConfigMapMaxBytes))
+			len(validationYAML), defaults.ConfigMapMaxBytes))
 	}
 
 	snapshotCMName := defaults.SnapshotConfigMapPrefix + runID

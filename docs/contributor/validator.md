@@ -863,7 +863,9 @@ The CTRF report of each phase that ran its checks names the catalog the run
 read, in `results.environment.extra.catalog`, with the same `mode` and
 `digest` a recipe records as `metadata.catalog`. It is absent when the
 catalog records no identity, in `--no-cluster` mode, and in the report of a
-phase skipped because an earlier one failed.
+phase skipped because an earlier one failed. A catalog whose identity cannot
+be computed is logged as a warning and treated as recording none, so the run
+continues.
 
 All are parsed with `strings.CutPrefix` and the parsers are pure, unit-tested
 functions. They are separate channels on purpose: `RESULT:` surfaces live
