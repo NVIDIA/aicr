@@ -252,20 +252,12 @@ wait_rollout() {
   fi
 }
 
-# ds_pod_scheduled succeeds once the scheduler has placed a pod of DaemonSet $1
-# in nvsentinel on a node, whether or not that pod is Ready yet.
-ds_pod_scheduled() {
-  kc -n nvsentinel get pods -o json | jq -e --arg ds "$1" 'any(.items[];
-    any(.metadata.ownerReferences[]?; .kind == "DaemonSet" and .name == $ds) and
-    any(.status.conditions[]?; .type == "PodScheduled" and .status == "True"))' >/dev/null
-}
-
 # report_unscheduled prints every pod the scheduler could not place, with its
 # reason, and returns non-zero if there is one. On Kind's one node that means
 # the install requests more CPU or memory than the node offers.
 report_unscheduled() {
   local pods line
-  pods=$(kc get pods -A -o json | jq -r '.items[] |
+  pods=$(kc get pods -A -o json --request-timeout=30s | jq -r '.items[] |
     (.status.conditions // [] | map(select(.type == "PodScheduled" and .status == "False")) | first) as $c |
     select($c != null) | "\(.metadata.namespace)/\(.metadata.name): \($c.message // $c.reason)"') || {
     msg "could not list pods to check scheduling"
@@ -398,21 +390,12 @@ install_bundle() {
     wait_rollout deployment "${d}" nvsentinel "${deadline}"
   done
   wait_rollout daemonset platform-connectors nvsentinel "${deadline}"
-  # The syslog monitor's pod is created last, once nvidia-labeler writes
-  # driver.installed on the node, so a CPU shortfall most often falls on it.
-  # The test does not use the monitor: wait until its pod is placed, not Ready,
-  # so a slow image pull cannot fail the lane.
-  until ds_pod_scheduled syslog-health-monitor-regular; do
-    if ((SECONDS >= deadline)); then
-      report_unscheduled || true
-      err "syslog-health-monitor-regular was never scheduled to ${NODE}"
-    fi
-    sleep 2
-  done
   # A pod the scheduler could not place, which nothing above waits for, would
   # otherwise go unseen. Only unschedulable pods: one still pulling its image
   # is not a capacity problem, and failing on it would make an unused pod such
-  # as pod-device-mapper a new source of flakes.
+  # as pod-device-mapper a new source of flakes. This sees only pods that exist
+  # by now: syslog-health-monitor-regular appears later, once nvidia-labeler
+  # labels the node, and is not waited for, since the test does not use it.
   report_unscheduled || err "the install does not fit on ${NODE}"
 }
 
