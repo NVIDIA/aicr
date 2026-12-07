@@ -17,8 +17,10 @@ package derive
 import (
 	"context"
 	"fmt"
-	"regexp"
+	"slices"
 	"strings"
+
+	"sigs.k8s.io/yaml"
 
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/manifest"
@@ -43,8 +45,8 @@ import (
 func NodewrightCRNames(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef) ([]string, error) {
 	values, err := recipe.GetComponentValuesWithContext(goCtx, dp, &ref)
 	if err != nil {
-		return nil, errors.Wrap(errors.ErrCodeInternal,
-			fmt.Sprintf("failed to resolve effective values for component %s", ref.Name), err)
+		return nil, catalogReadError(goCtx, err,
+			fmt.Sprintf("failed to resolve effective values for component %s", ref.Name))
 	}
 
 	chartName := ref.Chart
@@ -64,14 +66,14 @@ func NodewrightCRNames(goCtx context.Context, dp recipe.DataProvider, ref recipe
 	for _, path := range ref.ManifestFiles {
 		select {
 		case <-goCtx.Done():
-			return nil, errors.Wrap(errors.ErrCodeTimeout,
-				"deriving check inputs canceled while rendering Nodewright manifests", goCtx.Err())
+			return nil, errors.WrapCtxErr(goCtx.Err(), errors.ErrCodeTimeout,
+				"deriving check inputs interrupted while rendering Nodewright manifests")
 		default:
 		}
 		content, err := recipe.GetManifestContentWithContext(goCtx, dp, path)
 		if err != nil {
-			return nil, errors.Wrap(errors.ErrCodeInternal,
-				fmt.Sprintf("failed to load manifest %s for component %s", path, ref.Name), err)
+			return nil, catalogReadError(goCtx, err,
+				fmt.Sprintf("failed to load manifest %s for component %s", path, ref.Name))
 		}
 		rendered, rerr := manifest.Render(content, renderInput)
 		if rerr != nil {
@@ -79,7 +81,12 @@ func NodewrightCRNames(goCtx context.Context, dp recipe.DataProvider, ref recipe
 			return nil, errors.Wrap(errors.ErrCodeInternal,
 				fmt.Sprintf("failed to render manifest %s for component %s with effective values", path, ref.Name), rerr)
 		}
-		for _, name := range extractNodewrightNamesFromManifest(rendered) {
+		found, perr := nodewrightNamesFromRendered(rendered)
+		if perr != nil {
+			return nil, errors.Wrap(errors.ErrCodeInternal,
+				fmt.Sprintf("failed to read Nodewright CRs from manifest %s for component %s", path, ref.Name), perr)
+		}
+		for _, name := range found {
 			if seen[name] {
 				continue
 			}
@@ -90,49 +97,45 @@ func NodewrightCRNames(goCtx context.Context, dp recipe.DataProvider, ref recipe
 	return names, nil
 }
 
-// nodewrightKindRE and nodewrightMetadataNameRE are narrow extractors for Nodewright
-// CR names out of a manifest that has been Helm-rendered by NodewrightCRNames
-// (so value-gated CRs are already absent). Rendered output is concrete YAML, but
-// these line-oriented patterns are retained over a full YAML parse because the
-// rendered documents can still carry Helm-hook annotations and blank optional
-// blocks, and the templated-name guard below stays as defense in depth in case a
-// name ever fails to render to a literal.
-//
-// These patterns make three chart-shape assumptions that hold across every
-// manifest AICR ships today (tuning, no-op, tuning-gke in
-// recipes/components/nodewright-customizations/manifests/):
-//   - "kind: Skyhook" (or its v0.18.0 rename "kind: NodeWright") sits at column 0.
-//   - The metadata.name of each Nodewright is a literal string (not templated)
-//     at exactly 2-space indent under a top-level "metadata:" block.
-//   - Document separators use a bare "---" on its own line.
-//
-// If those shapes change, the helper's direct unit tests fail loudly.
-var (
-	nodewrightKindRE         = regexp.MustCompile(`(?m)^kind:\s*(Skyhook|NodeWright)\s*$`)
-	nodewrightDocSeparatorRE = regexp.MustCompile(`(?m)^---\s*$`)
-	nodewrightMetadataNameRE = regexp.MustCompile(`(?m)^  name:\s+(\S+)\s*$`)
-)
+// nodewrightKinds are the kinds of a Nodewright CR: Skyhook, and NodeWright
+// from nodewright-operator v0.18.0.
+var nodewrightKinds = []string{"Skyhook", "NodeWright"}
 
-// extractNodewrightNamesFromManifest returns the metadata.name of every Nodewright
-// CR declared in a (possibly Helm-templated) manifest file. Names that are
-// themselves templated (e.g. "{{ .Chart.Name }}") are skipped — the
-// validator cannot evaluate them, and a templated name is never what a
-// concrete AICR recipe declares today.
-func extractNodewrightNamesFromManifest(content []byte) []string {
+// nodewrightDoc is the part of a rendered document the name extraction
+// reads.
+type nodewrightDoc struct {
+	Kind     string `json:"kind"`
+	Metadata struct {
+		Name string `json:"name"`
+	} `json:"metadata"`
+}
+
+// nodewrightNamesFromRendered returns the metadata.name of every Nodewright
+// CR in rendered manifest content. It decodes each document, so the result
+// does not depend on how a catalog formats its YAML: a quoted kind or a
+// different indent names the same CR. Other documents are skipped.
+//
+// A document that does not decode, or a Nodewright CR without a name, is an
+// error. Reporting it as no CR would read as every CR suppressed by the
+// values, which the check accepts without looking at the cluster.
+func nodewrightNamesFromRendered(rendered []byte) ([]string, error) {
 	var names []string
-	for _, doc := range nodewrightDocSeparatorRE.Split(string(content), -1) {
-		if !nodewrightKindRE.MatchString(doc) {
+	for _, doc := range strings.Split(string(rendered), "\n---") {
+		if strings.TrimSpace(doc) == "" {
 			continue
 		}
-		m := nodewrightMetadataNameRE.FindStringSubmatch(doc)
-		if m == nil {
+		var parsed nodewrightDoc
+		if err := yaml.Unmarshal([]byte(doc), &parsed); err != nil {
+			return nil, errors.Wrap(errors.ErrCodeInternal, "failed to parse a rendered manifest document", err)
+		}
+		if !slices.Contains(nodewrightKinds, parsed.Kind) {
 			continue
 		}
-		name := strings.Trim(m[1], `"'`)
-		if strings.Contains(name, "{{") {
-			continue
+		if parsed.Metadata.Name == "" {
+			return nil, errors.New(errors.ErrCodeInternal,
+				fmt.Sprintf("a rendered %s document has no metadata.name", parsed.Kind))
 		}
-		names = append(names, name)
+		names = append(names, parsed.Metadata.Name)
 	}
-	return names
+	return names, nil
 }

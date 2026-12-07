@@ -41,10 +41,12 @@ const (
 // the check does not evaluate it.
 //
 // Errors:
-//   - ErrCodeTimeout when ctx ends.
-//   - ErrCodeInternal when a values file or manifest cannot be read or
-//     rendered, or a declared RDMA fabric advertises no resource. A result
-//     that cannot be derived is never reported as nothing to check.
+//   - ErrCodeCanceled or ErrCodeTimeout when ctx ends.
+//   - ErrCodeInternal when a values file or manifest a derivation reads
+//     cannot be read or rendered, or a declared RDMA fabric advertises no
+//     resource. A result that cannot be derived is never reported as
+//     nothing to check. RendersNoObjects stops at the first manifest that
+//     renders an object, so it does not read the ones after it.
 func Components(ctx context.Context, dp recipe.DataProvider, refs []recipe.ComponentRef) (map[string]v1.ComponentInputs, error) {
 	enabled := make([]recipe.ComponentRef, 0, len(refs))
 	for _, ref := range refs {
@@ -89,4 +91,15 @@ func Component(ctx context.Context, dp recipe.DataProvider, ref recipe.Component
 	default:
 		return v1.ComponentInputs{}, false, nil
 	}
+}
+
+// catalogReadError wraps a failure to read values or a manifest from the
+// catalog. A read that failed because ctx ended is reported as the
+// interruption it is, so an operator's Ctrl-C is not read as a broken
+// catalog.
+func catalogReadError(ctx context.Context, err error, message string) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout, message)
+	}
+	return errors.Wrap(errors.ErrCodeInternal, message, err)
 }

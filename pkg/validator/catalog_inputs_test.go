@@ -22,12 +22,16 @@ import (
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
 	"aicr.run/pkg/artifact"
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/snapshotter"
 	v1 "aicr.run/pkg/validator/v1"
 )
 
@@ -250,5 +254,60 @@ func TestSelectedCatalogTreatsAnInventoryAsExternal(t *testing.T) {
 	}
 	if plain := New(WithDataProvider(embedded)).selectedCatalog(); plain.external {
 		t.Error("the embedded catalog without an inventory is external")
+	}
+}
+
+// A controller that writes the input and plans the Jobs itself derives with
+// DeriveCatalogInputs. What it derives survives the ConfigMap: an entry with
+// nothing set still reads back as an entry, which the check tells from none.
+func TestDeriveCatalogInputsSurvivesTheConfigMap(t *testing.T) {
+	vi := installerInput()
+	vi.ComponentRefs = append(vi.ComponentRefs, recipe.ComponentRef{Name: "dra-node-labeler"})
+	if err := DeriveCatalogInputs(t.Context(), otherCatalog(t), vi); err != nil {
+		t.Fatalf("DeriveCatalogInputs() error = %v", err)
+	}
+	if vi.Catalog == nil || vi.Catalog.KubeflowTrainerVersion != otherCatalogTrainerPin {
+		t.Fatalf("catalog inputs = %+v, want the given catalog's pin", vi.Catalog)
+	}
+
+	cs := newFakeClusterClient()
+	if err := EnsureDataConfigMaps(t.Context(), cs, "ns", "run", &snapshotter.Snapshot{}, vi); err != nil {
+		t.Fatalf("EnsureDataConfigMaps() error = %v", err)
+	}
+	cm, err := cs.CoreV1().ConfigMaps("ns").Get(t.Context(), defaults.ValidationConfigMapPrefix+"run", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var read v1.ValidationInput
+	if err = yaml.Unmarshal([]byte(cm.Data[validationInputKey]), &read); err != nil {
+		t.Fatal(err)
+	}
+	inputs, err := v1.RequireCatalogInputs(&read, v1.ValidationInputVersion)
+	if err != nil {
+		t.Fatalf("the written input does not satisfy the checks: %v", err)
+	}
+	if inputs.KubeflowTrainerVersion != otherCatalogTrainerPin {
+		t.Errorf("kubeflowTrainerVersion = %q after the round trip", inputs.KubeflowTrainerVersion)
+	}
+	// dra-node-labeler has no manifests here, so its entry sets nothing.
+	if labeler, ok := inputs.Components["dra-node-labeler"]; !ok || labeler.RendersNoObjects {
+		t.Errorf("components[dra-node-labeler] = %+v, present %v; want an entry with nothing set", labeler, ok)
+	}
+	if _, ok := inputs.Components[installerComponent]; !ok {
+		t.Errorf("components lacks %s after the round trip", installerComponent)
+	}
+}
+
+// DeriveCatalogInputs derives the component inputs when the input declares
+// expected-resources, whatever phases a Validator would run.
+func TestDeriveCatalogInputsFollowsTheDeclaration(t *testing.T) {
+	declared := installerInput()
+	if err := DeriveCatalogInputs(t.Context(), nil, declared); err != nil || declared.Catalog.Components == nil {
+		t.Errorf("declared: catalog = %+v, err = %v; want component inputs", declared.Catalog, err)
+	}
+	undeclared := installerInput()
+	undeclared.Config.Deployment.Checks = []string{"operator-health"}
+	if err := DeriveCatalogInputs(t.Context(), nil, undeclared); err != nil || undeclared.Catalog.Components != nil {
+		t.Errorf("undeclared: catalog = %+v, err = %v; want no component inputs", undeclared.Catalog, err)
 	}
 }

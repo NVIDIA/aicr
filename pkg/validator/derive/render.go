@@ -38,8 +38,8 @@ func RendersNoObjects(goCtx context.Context, dp recipe.DataProvider, ref recipe.
 	}
 	values, err := recipe.GetComponentValuesWithContext(goCtx, dp, &ref)
 	if err != nil {
-		return false, errors.Wrap(errors.ErrCodeInternal,
-			fmt.Sprintf("failed to resolve effective values for component %s", ref.Name), err)
+		return false, catalogReadError(goCtx, err,
+			fmt.Sprintf("failed to resolve effective values for component %s", ref.Name))
 	}
 	chartName := ref.Chart
 	if chartName == "" {
@@ -57,14 +57,14 @@ func RendersNoObjects(goCtx context.Context, dp recipe.DataProvider, ref recipe.
 		// this loop must stop once the deployment phase is canceled.
 		select {
 		case <-goCtx.Done():
-			return false, errors.Wrap(errors.ErrCodeTimeout,
-				"deriving check inputs canceled during gated health-check evaluation", goCtx.Err())
+			return false, errors.WrapCtxErr(goCtx.Err(), errors.ErrCodeTimeout,
+				"deriving check inputs interrupted during gated health-check evaluation")
 		default:
 		}
 		content, err := recipe.GetManifestContentWithContext(goCtx, dp, path)
 		if err != nil {
-			return false, errors.Wrap(errors.ErrCodeInternal,
-				fmt.Sprintf("failed to load manifest %s for component %s", path, ref.Name), err)
+			return false, catalogReadError(goCtx, err,
+				fmt.Sprintf("failed to load manifest %s for component %s", path, ref.Name))
 		}
 		rendered, rerr := manifest.Render(content, renderInput)
 		if rerr != nil {

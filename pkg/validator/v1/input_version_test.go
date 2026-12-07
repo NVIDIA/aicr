@@ -15,6 +15,7 @@
 package v1
 
 import (
+	"strings"
 	"testing"
 
 	"aicr.run/pkg/errors"
@@ -54,26 +55,33 @@ func TestCatalogInputVersionsAreWritable(t *testing.T) {
 
 func TestRequireCatalogInputs(t *testing.T) {
 	inputs := &CatalogInputs{KubeflowTrainerVersion: "2.4.0"}
+	const tooOld, notDerived = "this check needs version 2", "the caller must derive it"
 	tests := []struct {
 		name    string
 		input   *ValidationInput
 		needs   int
-		wantErr bool
+		wantErr string
 	}{
 		{name: "input at the needed version", input: &ValidationInput{InputVersion: 2, Catalog: inputs}, needs: 2},
 		{name: "input at a later version", input: &ValidationInput{InputVersion: 3, Catalog: inputs}, needs: 2},
-		{name: "input from an older caller", input: &ValidationInput{InputVersion: 1, Catalog: inputs}, needs: 2, wantErr: true},
-		{name: "input without a version", input: &ValidationInput{Catalog: inputs}, needs: 2, wantErr: true},
-		{name: "input without catalog inputs", input: &ValidationInput{InputVersion: 2}, needs: 2, wantErr: true},
-		{name: "no input", needs: 2, wantErr: true},
+		{name: "input from an older caller", input: &ValidationInput{InputVersion: 1, Catalog: inputs}, needs: 2, wantErr: tooOld},
+		{name: "input without a version", input: &ValidationInput{Catalog: inputs}, needs: 2, wantErr: tooOld},
+		// A caller that writes the input without deriving has the current
+		// version, so the message must not tell it to change releases.
+		{name: "input without catalog inputs", input: &ValidationInput{InputVersion: 2}, needs: 2, wantErr: notDerived},
+		{name: "no input", needs: 2, wantErr: tooOld},
+		{name: "no input and no version needed", needs: 0, wantErr: "this check needs version 0"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := RequireCatalogInputs(tt.input, tt.needs)
-			if tt.wantErr {
+			if tt.wantErr != "" {
 				errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
 				if got != nil {
 					t.Errorf("RequireCatalogInputs() = %+v with an error, want nil", got)
+				}
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Errorf("error = %v, want it to say %q", err, tt.wantErr)
 				}
 				return
 			}

@@ -162,14 +162,14 @@ func RDMAFabricResources(goCtx context.Context, dp recipe.DataProvider, ncpRef r
 func RenderComponentManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, path, kind string) ([]byte, error) {
 	select {
 	case <-goCtx.Done():
-		return nil, errors.Wrap(errors.ErrCodeTimeout,
-			fmt.Sprintf("canceled while rendering %s manifest %s", kind, path), goCtx.Err())
+		return nil, errors.WrapCtxErr(goCtx.Err(), errors.ErrCodeTimeout,
+			fmt.Sprintf("interrupted while rendering %s manifest %s", kind, path))
 	default:
 	}
 	values, err := recipe.GetComponentValuesWithContext(goCtx, dp, &ref)
 	if err != nil {
-		return nil, errors.Wrap(errors.ErrCodeInternal,
-			fmt.Sprintf("failed to resolve effective values for component %s", ref.Name), err)
+		return nil, catalogReadError(goCtx, err,
+			fmt.Sprintf("failed to resolve effective values for component %s", ref.Name))
 	}
 	chartName := ref.Chart
 	if chartName == "" {
@@ -177,8 +177,8 @@ func RenderComponentManifest(goCtx context.Context, dp recipe.DataProvider, ref 
 	}
 	content, err := recipe.GetManifestContentWithContext(goCtx, dp, path)
 	if err != nil {
-		return nil, errors.Wrap(errors.ErrCodeInternal,
-			fmt.Sprintf("failed to load %s manifest %s for component %s", kind, path, ref.Name), err)
+		return nil, catalogReadError(goCtx, err,
+			fmt.Sprintf("failed to load %s manifest %s for component %s", kind, path, ref.Name))
 	}
 	rendered, err := manifest.Render(content, manifest.RenderInput{
 		ComponentName: ref.Name,

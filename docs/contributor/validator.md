@@ -860,11 +860,20 @@ The caller derives these in `pkg/validator/derive`, reading values and
 manifests through its own `DataProvider`, and `pkg/validator` writes them
 before any Job runs. What only `expected-resources` reads is derived only
 when that check will run. A value that cannot be derived, such as a manifest
-that fails to render, stops the run before it touches the cluster.
+that fails to render, stops the run before the validator prepares the cluster
+or launches a Job. Without `--snapshot`, `aicr validate` has already run its
+snapshot agent by then.
 
-A listed check fails with `INVALID_REQUEST` when the input predates the
-version it needs or lacks its entry. It never falls back to the catalog built
-into its image.
+A listed check fails with `INVALID_REQUEST` when it needs a derived value and
+the input predates the version that carries it or lacks its entry. It never
+falls back to the catalog built into its image. An NCCL check needs the
+catalog pin only when it has to self-install Trainer and neither the recipe
+nor `AICR_NCCL_TRAINER_VERSION` gives a version.
+
+`Validator.ValidatePhases` and `ValidatePhase` derive these themselves. A
+controller that calls `validator.EnsureDataConfigMaps` and plans the Jobs
+itself must call `validator.DeriveCatalogInputs` first, or the listed checks
+fail. See `pkg/validator/v1/README.md`.
 
 For a listed check, when the selected catalog is layered or standalone,
 records no identity, or was composed with an artifact inventory:
@@ -880,11 +889,12 @@ records no identity, or was composed with an artifact inventory:
 - a check that is not listed is unaffected, including a custom validator that
   reports only through its exit code.
 
-With the embedded catalog and no inventory, no verdict is withheld. A listed
-check still reads the caller's inputs, which then come from the embedded
-catalog. An artifact inventory counts as external although the recipe records
-`mode: embedded`, because it rewrites chart pins and image values the caller
-reads.
+With the embedded catalog and no inventory, no verdict is withheld. An image
+that reads input version 2 takes the caller's inputs, which then come from
+the embedded catalog; an image that reports an older version, or none, reads
+the catalog built into it, as before. An artifact inventory counts as
+external although the recipe records `mode: embedded`, because it rewrites
+chart pins and image values the caller reads.
 
 To move a check's catalog read to the caller:
 

@@ -28,26 +28,41 @@ import (
 // component, whose pin the NCCL checks self-install.
 const kubeflowTrainerComponent = "kubeflow-trainer"
 
-// deriveCatalogInputs fills vi.Catalog from the Validator's recipe catalog,
-// replacing any value the input carried. The checks listed in
-// v1.CatalogInputVersion read their expectations from it, so they describe
-// the catalog the caller selected and not the one built into their image.
-// What only the expected-resources check reads is derived only when phases
-// will run that check, so a manifest it alone renders cannot fail a run
-// that leaves it out.
+// DeriveCatalogInputs fills vi.Catalog from the recipe catalog dp serves (nil
+// reads the embedded catalog), replacing any value the input carried. The
+// checks listed in v1.CatalogInputVersion read their expectations from it and
+// fail without it. Validator.ValidatePhases and ValidatePhase do this
+// themselves; a controller that calls EnsureDataConfigMaps and plans the Jobs
+// itself must call it first, with the provider it resolved the recipe from.
+// What only the expected-resources check reads is derived when vi declares
+// that check.
 //
 // Errors:
 //   - the provider's error, or ErrCodeInternal, when the catalog cannot be
-//     read or a manifest cannot be rendered. Nothing has been written to the
-//     cluster yet.
+//     read or a manifest cannot be rendered.
+//   - ErrCodeCanceled or ErrCodeTimeout when ctx ends.
+func DeriveCatalogInputs(ctx context.Context, dp recipe.DataProvider, vi *v1.ValidationInput) error {
+	return deriveCatalogInputs(ctx, dp, vi, v1.DeclaresCheck(vi, PhaseDeployment, v1.ExpectedResourcesCheckName))
+}
+
+// deriveCatalogInputs is DeriveCatalogInputs for this Validator's catalog
+// and run: what only the expected-resources check reads is derived only when
+// phases will run that check, so a manifest it alone renders cannot fail a
+// run that leaves it out. Nothing has been written to the cluster yet.
 func (v *Validator) deriveCatalogInputs(ctx context.Context, phases []Phase, vi *v1.ValidationInput) error {
+	runsExpectedResources := slices.Contains(phases, PhaseDeployment) && !v.skipsCheck(v1.ExpectedResourcesCheckName) &&
+		v1.DeclaresCheck(vi, PhaseDeployment, v1.ExpectedResourcesCheckName)
+	return deriveCatalogInputs(ctx, v.dataProvider, vi, runsExpectedResources)
+}
+
+func deriveCatalogInputs(ctx context.Context, dp recipe.DataProvider, vi *v1.ValidationInput, components bool) error {
 	if vi == nil {
 		return nil
 	}
 	if err := ctx.Err(); err != nil {
 		return errors.WrapCtxErr(err, errors.ErrCodeTimeout, "deriving check inputs from the recipe catalog")
 	}
-	registry, err := recipe.GetComponentRegistryFor(v.dataProvider)
+	registry, err := recipe.GetComponentRegistryFor(dp)
 	if err != nil {
 		return errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to load the component registry for check inputs")
 	}
@@ -55,15 +70,13 @@ func (v *Validator) deriveCatalogInputs(ctx context.Context, phases []Phase, vi 
 	if trainer := registry.Get(kubeflowTrainerComponent); trainer != nil {
 		inputs.KubeflowTrainerVersion = trainer.Helm.DefaultVersion
 	}
-	if slices.Contains(phases, PhaseDeployment) && !v.skipsCheck(v1.ExpectedResourcesCheckName) &&
-		v1.DeclaresCheck(vi, PhaseDeployment, v1.ExpectedResourcesCheckName) {
-
-		components, err := derive.Components(ctx, v.dataProvider, vi.ComponentRefs)
+	if components {
+		derived, err := derive.Components(ctx, dp, vi.ComponentRefs)
 		if err != nil {
 			return errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 				"failed to derive the "+v1.ExpectedResourcesCheckName+" check's inputs from the recipe catalog")
 		}
-		inputs.Components = components
+		inputs.Components = derived
 	}
 	vi.Catalog = inputs
 	return nil

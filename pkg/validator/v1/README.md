@@ -55,11 +55,22 @@ runID := v1.GenerateRunID()
 
 ### 2. Create the snapshot + validation ConfigMaps
 
+Derive what the checks read from the recipe catalog first. The checks listed
+in `v1.CatalogInputVersion` take their expectations from
+`validationInput.Catalog` and fail with `INVALID_REQUEST` without it; they
+never read the catalog built into the validator image. Pass the
+`recipe.DataProvider` the recipe was resolved from, or `nil` for the embedded
+catalog.
+
 ```go
 import (
     v1 "aicr.run/pkg/validator/v1"
     "aicr.run/pkg/validator"
 )
+
+if err := validator.DeriveCatalogInputs(ctx, dataProvider, validationInput); err != nil {
+    return err
+}
 
 err := validator.EnsureDataConfigMaps(
     ctx,
@@ -275,6 +286,11 @@ func RunValidation(
     componentRefs []v1.ComponentRef,
 ) error {
     runID := v1.GenerateRunID()
+
+    // nil reads the embedded catalog, as LoadWithDataProvider does below.
+    if err := validator.DeriveCatalogInputs(ctx, nil, validationInput); err != nil {
+        return err
+    }
 
     if err := validator.EnsureDataConfigMaps(
         ctx, clientset, namespace, runID, snapshot, validationInput,

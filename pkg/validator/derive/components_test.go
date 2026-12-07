@@ -116,6 +116,71 @@ func TestComponentsFailsClosed(t *testing.T) {
 	})
 }
 
+// An operator's Ctrl-C during a derivation is reported as a cancellation,
+// which the CLI maps to its own exit code, not as a timeout to retry.
+func TestDerivationsReportCancellation(t *testing.T) {
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	tests := map[string]func() error{
+		"gated manifest": func() error {
+			_, err := RendersNoObjects(canceled, nil, recipe.ComponentRef{Name: gcpDriverInstallerComponent, ManifestFiles: []string{installerManifest}})
+			return err
+		},
+		"Nodewright manifest": func() error {
+			_, err := NodewrightCRNames(canceled, nil, recipe.ComponentRef{Name: nodewrightCustomizationsComponent, ManifestFiles: []string{tuningManifest}})
+			return err
+		},
+		"component manifest": func() error {
+			_, err := RenderComponentManifest(canceled, nil, recipe.ComponentRef{Name: networkOperatorComponent}, aksPolicyManifest, "NicClusterPolicy")
+			return err
+		},
+	}
+	for name, derive := range tests {
+		t.Run(name, func(t *testing.T) {
+			errorstest.WantReportedCode(t, derive(), errors.ErrCodeCanceled)
+		})
+	}
+}
+
+// cancelingProvider cancels the caller's context during a read and fails the
+// read, as a provider does when its context ends mid-read.
+type cancelingProvider struct {
+	recipe.DataProvider
+	cancel context.CancelFunc
+}
+
+func (p *cancelingProvider) ReadFile(ctx context.Context, _ string) ([]byte, error) {
+	p.cancel()
+	return nil, ctx.Err()
+}
+
+// A read that fails because the context ended mid-derivation is reported as
+// the interruption, not as a catalog that cannot be read.
+func TestDerivationsReportCancellationDuringARead(t *testing.T) {
+	embedded := recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "")
+	tests := map[string]func(context.Context, recipe.DataProvider) error{
+		"gated manifest": func(ctx context.Context, dp recipe.DataProvider) error {
+			_, err := RendersNoObjects(ctx, dp, recipe.ComponentRef{Name: gcpDriverInstallerComponent, ManifestFiles: []string{installerManifest}})
+			return err
+		},
+		"Nodewright manifest": func(ctx context.Context, dp recipe.DataProvider) error {
+			_, err := NodewrightCRNames(ctx, dp, recipe.ComponentRef{Name: nodewrightCustomizationsComponent, ManifestFiles: []string{tuningManifest}})
+			return err
+		},
+		"component manifest": func(ctx context.Context, dp recipe.DataProvider) error {
+			_, err := RenderComponentManifest(ctx, dp, recipe.ComponentRef{Name: networkOperatorComponent}, aksPolicyManifest, "NicClusterPolicy")
+			return err
+		},
+	}
+	for name, derive := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			errorstest.WantReportedCode(t, derive(ctx, &cancelingProvider{DataProvider: embedded, cancel: cancel}), errors.ErrCodeCanceled)
+		})
+	}
+}
+
 // replacingProvider serves content in place of one path of the wrapped
 // provider, as a --data directory does over the embedded catalog.
 type replacingProvider struct {

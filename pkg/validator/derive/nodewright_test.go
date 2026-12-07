@@ -19,144 +19,103 @@ import (
 	"slices"
 	"testing"
 
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
 )
 
-// TestExtractNodewrightNamesFromManifest exercises the narrow manifest parser
-// directly. The most important case is Codex's: tuning-gke.yaml's filename
-// suggests "tuning-gke" but the actual metadata.name is "tuning".
-func TestExtractNodewrightNamesFromManifest(t *testing.T) {
+// TestNodewrightNamesFromRendered exercises the extraction on rendered
+// documents. It reads structure, not formatting: a catalog may quote a kind or
+// indent differently and still name the same CR.
+func TestNodewrightNamesFromRendered(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name    string
-		content []byte
+		content string
 		want    []string
+		wantErr bool
 	}{
 		{
-			name: "simple single-document manifest",
-			content: []byte(`---
-apiVersion: skyhook.nvidia.com/v1alpha1
-kind: Skyhook
-metadata:
-  name: tuning
-spec:
-  runtimeRequired: true
-`),
-			want: []string{"tuning"},
+			name:    "simple single-document manifest",
+			content: "---\napiVersion: skyhook.nvidia.com/v1alpha1\nkind: Skyhook\nmetadata:\n  name: tuning\nspec:\n  runtimeRequired: true\n",
+			want:    []string{"tuning"},
 		},
 		{
-			name: "renamed kind (nodewright-operator v0.18.0) is captured too",
-			content: []byte(`---
-apiVersion: nodewright.nvidia.com/v1alpha1
-kind: NodeWright
-metadata:
-  name: tuning
-spec:
-  runtimeRequired: true
-`),
-			want: []string{"tuning"},
+			name:    "renamed kind (nodewright-operator v0.18.0) is captured too",
+			content: "---\napiVersion: nodewright.nvidia.com/v1alpha1\nkind: NodeWright\nmetadata:\n  name: tuning\n",
+			want:    []string{"tuning"},
 		},
 		{
-			name: "multi-document manifest — both Skyhook names captured",
-			content: []byte(`---
-apiVersion: skyhook.nvidia.com/v1alpha1
-kind: Skyhook
-metadata:
-  name: first
----
-apiVersion: skyhook.nvidia.com/v1alpha1
-kind: Skyhook
-metadata:
-  name: second
-`),
+			name: "multi-document manifest — both names captured",
+			content: "---\nkind: Skyhook\nmetadata:\n  name: first\n" +
+				"---\nkind: Skyhook\nmetadata:\n  name: second\n",
 			want: []string{"first", "second"},
 		},
 		{
-			name: "mixed kinds — non-Skyhook documents ignored",
-			content: []byte(`---
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: my-cm
----
-apiVersion: skyhook.nvidia.com/v1alpha1
-kind: Skyhook
-metadata:
-  name: tuning
-`),
+			name: "mixed kinds — other documents ignored",
+			content: "---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: my-cm\n" +
+				"---\nkind: Skyhook\nmetadata:\n  name: tuning\n",
 			want: []string{"tuning"},
 		},
 		{
-			name: "Helm template preamble — not-valid-YAML lines do not break extraction",
-			content: []byte(`{{- $cust := index .Values "nodewright-customizations" }}
-{{- if ne (toString (index $cust "enabled")) "false" }}
----
-apiVersion: skyhook.nvidia.com/v1alpha1
-kind: Skyhook
-metadata:
-  annotations:
-    "helm.sh/hook": post-install,post-upgrade
-  labels:
-    app.kubernetes.io/part-of: nodewright-operator
-  name: tuning
-  namespace: {{ .Release.Namespace }}
-spec:
-  runtimeRequired: true
-  additionalTolerations:
-    {{- if $cust.acceleratedTolerations }}
-    {{- toYaml $cust.acceleratedTolerations | nindent 4 }}
-    {{- end }}
-{{- end }}
-`),
-			want: []string{"tuning"},
+			name:    "quoted kind and name",
+			content: "kind: \"NodeWright\"\nmetadata:\n  name: 'site-tuning'\n",
+			want:    []string{"site-tuning"},
 		},
 		{
-			name:    "empty content",
-			content: []byte(""),
-			want:    nil,
+			name:    "other indentation and key order",
+			content: "metadata:\n    labels:\n        name: not-this\n    name: tuning\nkind: Skyhook\n",
+			want:    []string{"tuning"},
 		},
 		{
-			name: "templated name — skipped (validator cannot evaluate Helm at validate time)",
-			content: []byte(`---
-apiVersion: skyhook.nvidia.com/v1alpha1
-kind: Skyhook
-metadata:
-  name: {{ .Chart.Name }}
-`),
-			want: nil,
+			name:    "flow style",
+			content: "{kind: Skyhook, metadata: {name: tuning}}\n",
+			want:    []string{"tuning"},
 		},
+		{
+			name:    "hook annotations and empty optional blocks",
+			content: "kind: Skyhook\nmetadata:\n  annotations:\n    \"helm.sh/hook\": post-install\n  name: tuning\nspec:\n  additionalTolerations:\n",
+			want:    []string{"tuning"},
+		},
+		{name: "empty content", content: ""},
+		{name: "comment-only document", content: "---\n# gated off\n"},
+		{name: "invalid YAML", content: "kind: Skyhook\nmetadata:\n  name: [unclosed\n", wantErr: true},
+		{name: "unrendered template", content: "kind: Skyhook\nmetadata:\n  name: {{ .Chart.Name }}\n", wantErr: true},
+		{name: "CR without a name", content: "kind: Skyhook\nmetadata:\n  namespace: skyhook\n", wantErr: true},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := extractNodewrightNamesFromManifest(tc.content)
-			if !slices.Equal(got, tc.want) {
-				t.Fatalf("extractNodewrightNamesFromManifest(...) = %v, want %v", got, tc.want)
+			got, err := nodewrightNamesFromRendered([]byte(tc.content))
+			if tc.wantErr {
+				errorstest.WantReportedCode(t, err, errors.ErrCodeInternal)
+				if got != nil {
+					t.Errorf("names = %v with an error, want none: an unreadable CR must not read as no CR", got)
+				}
 				return
+			}
+			if err != nil || !slices.Equal(got, tc.want) {
+				t.Fatalf("nodewrightNamesFromRendered() = %v, %v; want %v", got, err, tc.want)
 			}
 		})
 	}
 }
 
-// TestExtractNodewrightNamesFromManifest_TuningGke is the regression test for
-// Codex's explicit ask: tuning-gke.yaml's metadata.name is "tuning", not
-// "tuning-gke". A basename-derived heuristic would get this wrong.
-func TestExtractNodewrightNamesFromManifest_TuningGke(t *testing.T) {
+// TestNodewrightCRNames_TuningGke is the regression test for the name of the
+// CR in tuning-gke.yaml: it is "tuning", not the file's basename.
+func TestNodewrightCRNames_TuningGke(t *testing.T) {
 	t.Parallel()
 
-	content, err := recipe.GetManifestContent("components/nodewright-customizations/manifests/tuning-gke.yaml")
-	if err != nil {
-		t.Fatalf("failed to load tuning-gke manifest: %v", err)
-		return
+	ref := recipe.ComponentRef{
+		Name:          nodewrightCustomizationsComponent,
+		Namespace:     "skyhook",
+		ManifestFiles: []string{"components/nodewright-customizations/manifests/tuning-gke.yaml"},
 	}
-
-	got := extractNodewrightNamesFromManifest(content)
-	want := []string{"tuning"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("extractNodewrightNamesFromManifest(tuning-gke.yaml) = %v, want %v (metadata.name is 'tuning', not the filename basename)", got, want)
-		return
+	got, err := NodewrightCRNames(context.Background(), nil, ref)
+	if want := []string{"tuning"}; err != nil || !slices.Equal(got, want) {
+		t.Fatalf("NodewrightCRNames(tuning-gke.yaml) = %v, %v; want %v (metadata.name is 'tuning', not the filename basename)", got, err, want)
 	}
 }
 
@@ -213,6 +172,27 @@ func TestNodewrightCRNames_RenderAware(t *testing.T) {
 			if !slices.Equal(got, tc.want) {
 				t.Fatalf("NodewrightCRNames() = %v, want %v", got, tc.want)
 				return
+			}
+		})
+	}
+}
+
+// A manifest whose Nodewright CR cannot be read stops the derivation. If it
+// produced no names instead, the check would take every CR as suppressed and
+// pass without looking at the cluster.
+func TestNodewrightCRNamesFailsOnAnUnreadableCR(t *testing.T) {
+	ref := recipe.ComponentRef{Name: nodewrightCustomizationsComponent, Namespace: "skyhook", ManifestFiles: []string{tuningManifest}}
+	embedded := recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "")
+	for name, content := range map[string]string{
+		"CR without a name": "apiVersion: skyhook.nvidia.com/v1alpha1\nkind: Skyhook\nmetadata:\n  namespace: skyhook\n",
+		"invalid YAML":      "kind: Skyhook\nmetadata:\n  name: [unclosed\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dp := &replacingProvider{DataProvider: embedded, path: tuningManifest, content: content}
+			got, err := NodewrightCRNames(t.Context(), dp, ref)
+			errorstest.WantReportedCode(t, err, errors.ErrCodeInternal)
+			if got != nil {
+				t.Errorf("names = %v with an error, want none", got)
 			}
 		})
 	}

@@ -122,17 +122,23 @@ func DeclaresRDMAFabric(ref recipe.ComponentRef) bool {
 //
 // Errors:
 //   - ErrCodeInvalidRequest when the caller wrote an older input version, or
-//     none, or the input carries no catalog inputs. The check must fail then,
-//     and must not fall back to the catalog built into its image.
+//     none, or the input carries no catalog inputs, as when a caller writes
+//     the input without deriving them. The check must fail then, and must
+//     not fall back to the catalog built into its image.
 func RequireCatalogInputs(vi *ValidationInput, version int) (*CatalogInputs, error) {
 	written := 0
 	if vi != nil {
 		written = vi.InputVersion
 	}
-	if written < version || vi.Catalog == nil {
+	if vi == nil || written < version {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 			"the validation input has version %d and this check needs version %d, which carries what the caller derives "+
 				"from the recipe catalog: run it with an aicr release that matches this validator image", written, version))
+	}
+	if vi.Catalog == nil {
+		return nil, errors.New(errors.ErrCodeInvalidRequest,
+			"the validation input carries nothing derived from the recipe catalog, which this check needs: "+
+				"the caller must derive it before the Jobs run (validator.DeriveCatalogInputs)")
 	}
 	return vi.Catalog, nil
 }

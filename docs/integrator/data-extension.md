@@ -56,9 +56,10 @@ sends the checks what they need from it:
   value-gated health checks, Nodewright CR names and RDMA fabric resources.
 
 One check still reads the image's own catalog: `secondary-network-attachment`.
-A validator image older than your `aicr` does not read these inputs, so with
-`--data` its verdict for those checks is reported `other`; use a validator
-image that matches your `aicr`.
+A validator image that does not read these inputs reports an older input
+version than your `aicr` writes, or none. With `--data`, its verdict for
+those checks is reported `other`; use a validator image that matches your
+`aicr`.
 Artifact-signing commands that specifically sign the shipped
 catalog do not accept `--data` or `--external-only`.
 
