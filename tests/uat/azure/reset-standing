@@ -35,9 +35,12 @@
 # the cleanup it was meant to drive.
 #
 # Usage: STANDING_CLUSTER=<name> reset-standing
-#   Refuses to run unless the current kubectl context is named STANDING_CLUSTER.
-#   Needs an az session with rights on the cluster's node resource group, used
-#   only to reboot a node left carrying an XID.
+#   Refuses to run unless the current kubectl context is named STANDING_CLUSTER,
+#   and passes that context to every kubectl and helm call, so a context switch
+#   or HELM_KUBECONTEXT during the run cannot redirect it. Needs an az session
+#   with rights on the cluster's node resource group, used only to reboot a node
+#   left carrying an XID. STANDING_RESOURCE_GROUP names the cluster's resource
+#   group (default <STANDING_CLUSTER>-rg).
 
 set -euo pipefail
 
@@ -58,22 +61,35 @@ NAMES='{range .items[*]}{.metadata.name}{"\n"}{end}'
 
 log() { echo "reset-standing: $*"; }
 
-# kubectl with a per-request deadline. `kubectl wait` keeps its own --timeout
-# and is called directly.
-k() { kubectl --request-timeout="${REQUEST_TIMEOUT}" "$@"; }
+# kubectl and helm pinned to the standing cluster's context. k adds a
+# per-request deadline; `kubectl wait` keeps its own --timeout and uses kc.
+kc() { kubectl --context "${STANDING_CLUSTER}" "$@"; }
+k() { kc --request-timeout="${REQUEST_TIMEOUT}" "$@"; }
+h() { helm --kube-context "${STANDING_CLUSTER}" "$@"; }
 
-# Names of nodes whose XID condition is True, one per line.
+# Names of nodes whose XID condition is True, one per line. Fails when the node
+# list cannot be read, so a failed read never passes for "no flagged nodes".
 xid_nodes() {
   local rows
-  rows=$(k get nodes -o jsonpath="{range .items[*]}{.metadata.name}{\" \"}{.status.conditions[?(@.type==\"${XID_CONDITION}\")].status}{\"\\n\"}{end}")
+  rows=$(k get nodes -o jsonpath="{range .items[*]}{.metadata.name}{\" \"}{.status.conditions[?(@.type==\"${XID_CONDITION}\")].status}{\"\\n\"}{end}") || return 1
   awk '$2 == "True" {print $1}' <<<"${rows}"
+}
+
+# The standing cluster's node resource group, read once and only when a node
+# needs a reboot.
+node_resource_group() {
+  if [[ -z "${NODE_RG:-}" ]]; then
+    NODE_RG=$(az aks show --resource-group "${STANDING_RESOURCE_GROUP}" --name "${STANDING_CLUSTER}" \
+      --query nodeResourceGroup --output tsv) || return 1
+  fi
+  printf '%s' "${NODE_RG}"
 }
 
 # Reboot a node through its scale-set instance, wait for a new boot ID and
 # Ready, then remove the stale XID condition: the NVSentinel monitor that set it
 # was uninstalled above, so nothing else will.
 reboot_xid_node() {
-  local node="$1" provider boot rg vmss instance deadline now_boot ready idx
+  local node="$1" provider boot rg vmss instance node_rg deadline now_boot ready idx
   provider=$(k get node "${node}" -o jsonpath='{.spec.providerID}')
   boot=$(k get node "${node}" -o jsonpath='{.status.nodeInfo.bootID}')
   if [[ ! "${provider}" =~ /resourceGroups/([^/]+)/providers/Microsoft\.Compute/virtualMachineScaleSets/([^/]+)/virtualMachines/([0-9]+)$ ]]; then
@@ -81,6 +97,11 @@ reboot_xid_node() {
     return 1
   fi
   rg="${BASH_REMATCH[1]}" vmss="${BASH_REMATCH[2]}" instance="${BASH_REMATCH[3]}"
+  node_rg=$(node_resource_group) || return 1
+  if [[ "${rg,,}" != "${node_rg,,}" ]]; then
+    echo "::error::node ${node} names resource group '${rg}', not ${STANDING_CLUSTER}'s node resource group '${node_rg}'; refusing to reboot it" >&2
+    return 1
+  fi
   log "node ${node} carries ${XID_CONDITION}=True; rebooting ${vmss} instance ${instance}"
   az vmss restart --resource-group "${rg}" --name "${vmss}" --instance-ids "${instance}" --output none
   deadline=$((SECONDS + REBOOT_TIMEOUT_SECONDS))
@@ -112,26 +133,27 @@ without() { grep -Ev "$2" <<<"$1" || true; }
 # uninstalled with its release, so they can never be satisfied.
 strip_cr_finalizers() {
   local crd="$1" scope items ns name
-  scope=$(kubectl get crd "${crd}" --request-timeout="${REQUEST_TIMEOUT}" -o jsonpath='{.spec.scope}' 2>/dev/null) || return 0
+  scope=$(k get crd "${crd}" -o jsonpath='{.spec.scope}' 2>/dev/null) || return 0
   if [[ "${scope}" == "Namespaced" ]]; then
-    items=$(kubectl get "${crd}" -A --request-timeout="${REQUEST_TIMEOUT}" \
+    items=$(k get "${crd}" -A \
       -o jsonpath='{range .items[*]}{.metadata.namespace}{" "}{.metadata.name}{"\n"}{end}')
     while read -r ns name; do
       [[ -z "${name}" ]] && continue
-      kubectl patch "${crd}" "${name}" -n "${ns}" --request-timeout="${REQUEST_TIMEOUT}" \
+      k patch "${crd}" "${name}" -n "${ns}" \
         --type=merge -p '{"metadata":{"finalizers":null}}' >/dev/null || log "could not clear finalizers on ${crd}/${name}"
     done <<<"${items}"
   else
-    items=$(kubectl get "${crd}" --request-timeout="${REQUEST_TIMEOUT}" -o jsonpath="${NAMES}")
+    items=$(k get "${crd}" -o jsonpath="${NAMES}")
     while read -r name; do
       [[ -z "${name}" ]] && continue
-      kubectl patch "${crd}" "${name}" --request-timeout="${REQUEST_TIMEOUT}" \
+      k patch "${crd}" "${name}" \
         --type=merge -p '{"metadata":{"finalizers":null}}' >/dev/null || log "could not clear finalizers on ${crd}/${name}"
     done <<<"${items}"
   fi
 }
 
 : "${STANDING_CLUSTER:?set STANDING_CLUSTER to the standing cluster this script may reset}"
+STANDING_RESOURCE_GROUP="${STANDING_RESOURCE_GROUP:-${STANDING_CLUSTER}-rg}"
 context=$(kubectl config current-context)
 if [[ "${context}" != "${STANDING_CLUSTER}" ]]; then
   echo "::error::current kubectl context is '${context}', not the standing cluster '${STANDING_CLUSTER}'; refusing to reset it" >&2
@@ -141,19 +163,19 @@ k get --raw /readyz >/dev/null
 log "connected to ${context}"
 
 # 1. Helm releases. Post-install and customization releases depend on their
-# operators, so they go first; everything outside kube-system goes. `-a`
-# includes releases a cancelled run left pending-install, pending-upgrade or
-# uninstalling, which the default listing omits.
-helm_json=$(helm list -A -a -o json)
+# operators, so they go first; everything outside kube-system goes. With no
+# state flag Helm v4 lists releases in every state, including the
+# pending-install, pending-upgrade and uninstalling ones a cancelled run leaves.
+helm_json=$(h list -A -o json)
 releases=$(jq -r '.[] | select(.namespace != "kube-system")
   | [(if (.name | test("(-post|customizations)$")) then 0 else 1 end), .namespace, .name] | @tsv' <<<"${helm_json}" |
   sort -k1,1n | cut -f2-)
 while IFS=$'\t' read -r ns name; do
   [[ -z "${name}" ]] && continue
   log "helm uninstall ${name} -n ${ns}"
-  if ! helm uninstall "${name}" -n "${ns}" --wait --timeout "${HELM_TIMEOUT}"; then
+  if ! h uninstall "${name}" -n "${ns}" --wait --timeout "${HELM_TIMEOUT}"; then
     log "helm uninstall ${name} did not finish cleanly; retrying without hooks"
-    helm uninstall "${name}" -n "${ns}" --no-hooks --ignore-not-found --wait --timeout "${HELM_TIMEOUT}"
+    h uninstall "${name}" -n "${ns}" --no-hooks --ignore-not-found --wait --timeout "${HELM_TIMEOUT}"
   fi
 done <<<"${releases}"
 
@@ -175,14 +197,14 @@ mapfile -t crds < <(without "${all}" "${KEEP_CRDS}" | sed '/^$/d')
 if [[ "${#crds[@]}" -gt 0 ]]; then
   log "deleting ${#crds[@]} CRDs"
   k delete crd "${crds[@]}" --ignore-not-found --wait=false
-  if ! kubectl wait --for=delete crd "${crds[@]}" --timeout="${DELETE_TIMEOUT}"; then
+  if ! kc wait --for=delete crd "${crds[@]}" --timeout="${DELETE_TIMEOUT}"; then
     for c in "${crds[@]}"; do
       if k get crd "${c}" >/dev/null 2>&1; then
         log "CRD ${c} still terminating; clearing instance finalizers"
         strip_cr_finalizers "${c}"
       fi
     done
-    kubectl wait --for=delete crd "${crds[@]}" --timeout="${DELETE_TIMEOUT}"
+    kc wait --for=delete crd "${crds[@]}" --timeout="${DELETE_TIMEOUT}"
   fi
 fi
 
@@ -192,7 +214,7 @@ mapfile -t namespaces < <(without "${all}" "${KEEP_NAMESPACES}" | sed '/^$/d')
 if [[ "${#namespaces[@]}" -gt 0 ]]; then
   log "deleting namespaces: ${namespaces[*]}"
   k delete ns "${namespaces[@]}" --ignore-not-found --wait=false
-  kubectl wait --for=delete ns "${namespaces[@]}" --timeout="${DELETE_TIMEOUT}"
+  kc wait --for=delete ns "${namespaces[@]}" --timeout="${DELETE_TIMEOUT}"
 fi
 
 # Workloads in the preserved `default` namespace. A fresh cluster has none
@@ -204,7 +226,7 @@ if [[ -n "${left}" ]]; then
   k delete "${DEFAULT_WORKLOADS}" -n default --all --ignore-not-found --wait=false
   mapfile -t pods < <(k get pods -n default -o name)
   if [[ "${#pods[@]}" -gt 0 ]]; then
-    kubectl wait --for=delete "${pods[@]}" -n default --timeout="${DELETE_TIMEOUT}"
+    kc wait --for=delete "${pods[@]}" -n default --timeout="${DELETE_TIMEOUT}"
   fi
 fi
 services=$(k get services -n default -o jsonpath="${NAMES}")
@@ -214,8 +236,17 @@ while read -r svc; do
   k delete service "${svc}" -n default --ignore-not-found
 done <<<"${services}"
 
-# 5. Nodes. Uncordon, and drop taints left by quarantine or node
-# customization; the GPU pool taint and AKS-managed taints stay.
+# 5. Nodes left carrying an XID by the faultinject phase are rebooted first,
+# while still quarantined: a failed reboot stops the script before the uncordon
+# below, so the faulted node stays unschedulable.
+flagged=$(xid_nodes) || { echo "::error::could not read node conditions" >&2; exit 1; }
+while read -r n; do
+  [[ -z "${n}" ]] && continue
+  reboot_xid_node "${n}"
+done <<<"${flagged}"
+
+# Then uncordon, and drop taints left by quarantine or node customization; the
+# GPU pool taint and AKS-managed taints stay.
 nodes=$(k get nodes -o jsonpath="${NAMES}")
 while read -r n; do
   [[ -z "${n}" ]] && continue
@@ -228,22 +259,15 @@ while read -r n; do
   done <<<"${taints}"
 done <<<"${nodes}"
 
-# Nodes left carrying an XID by the faultinject phase.
-flagged=$(xid_nodes)
-while read -r n; do
-  [[ -z "${n}" ]] && continue
-  reboot_xid_node "${n}"
-done <<<"${flagged}"
-
 # 6. Fail closed if anything outside the keep-lists survived.
-helm_json=$(helm list -A -a -o json)
+helm_json=$(h list -A -o json)
 left_releases=$(jq -r '.[] | select(.namespace != "kube-system") | .name' <<<"${helm_json}")
 all=$(k get crd -o jsonpath="${NAMES}")
 left_crds=$(without "${all}" "${KEEP_CRDS}")
 all=$(k get ns -o jsonpath="${NAMES}")
 left_ns=$(without "${all}" "${KEEP_NAMESPACES}")
 left_pods=$(k get pods -n default -o jsonpath="${NAMES}")
-left_xid=$(xid_nodes)
+left_xid=$(xid_nodes) || { echo "::error::could not read node conditions" >&2; exit 1; }
 if [[ -n "${left_releases}${left_crds}${left_ns}${left_pods}${left_xid}" ]]; then
   echo "::error::standing cluster reset incomplete"
   [[ -n "${left_releases}" ]] && echo "::error::releases left: ${left_releases//$'\n'/ }"

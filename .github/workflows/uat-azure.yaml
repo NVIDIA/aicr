@@ -38,7 +38,9 @@ on:
         type: string
         default: training
       lifecycle:
-        description: 'nightly (provision→CUJ→teardown) | daytime-up (provision+deploy+HOLD) | daytime-down (tear down the held daytime cluster).'
+        description: >-
+          nightly (provision→CUJ→teardown; azure-h100 resets and reuses the standing cluster instead) |
+          daytime-up (provision+deploy+HOLD) | daytime-down (tear down the held daytime cluster).
         type: string
         default: nightly
       slug:
@@ -583,10 +585,10 @@ jobs:
       # run, so the IP is added here and removed in the always()-run step
       # before teardown. `az aks update` replaces the whole list, so it is
       # always written as the current list plus this runner.
-      # Attach never prunes runner /32s: it cannot tell a /32 left by a run that
-      # died before its always()-run removal step from one a concurrent run is
-      # still using. Stale entries are removed by hand (docs/contributor/uat.md,
-      # standing clusters).
+      # Attach never prunes /32s: it cannot tell a runner /32 left by a run that
+      # died before its always()-run removal step from an operator's /32. Stale
+      # runner entries are removed by hand (docs/contributor/uat.md, standing
+      # clusters).
       - name: Attach standing cluster
         id: standing
         if: env.STANDING_CLUSTER != ''
@@ -1199,9 +1201,14 @@ jobs:
                 echo "runner ${RUNNER_CIDR} not in the allowlist; nothing to remove"
                 exit 0
               fi
+              # The cluster reports no eTag, so --if-match cannot guard this
+              # write; confirm the removal took by reading the list back.
               if az aks update -n "${STANDING_CLUSTER}" -g "${RG}" \
                 --api-server-authorized-ip-ranges "${KEEP}" \
-                --only-show-errors -o none; then
+                --only-show-errors -o none \
+                && AFTER=$(az aks show -n "${STANDING_CLUSTER}" -g "${RG}" \
+                  --query 'apiServerAccessProfile.authorizedIpRanges' -o tsv --only-show-errors) \
+                && ! grep -qxF "${RUNNER_CIDR}" <<<"${AFTER}"; then
                 echo "removed runner ${RUNNER_CIDR} from ${STANDING_CLUSTER}"
                 exit 0
               fi

@@ -56,6 +56,59 @@ func TestStandingClusterPredicateMatchesDeploymentID(t *testing.T) {
 	}
 }
 
+// topLevelConjuncts splits a workflow expression on the && operators outside
+// parentheses and quoted strings. It returns nil when the expression has a
+// top-level ||, since then no single conjunct is required.
+func topLevelConjuncts(expr string) []string {
+	var parts []string
+	depth, start, quoted := 0, 0, false
+	for i := 0; i < len(expr); i++ {
+		switch c := expr[i]; {
+		case c == '\'':
+			quoted = !quoted
+		case quoted:
+		case c == '(':
+			depth++
+		case c == ')':
+			depth--
+		case depth == 0 && strings.HasPrefix(expr[i:], "||"):
+			return nil
+		case depth == 0 && strings.HasPrefix(expr[i:], "&&"):
+			parts = append(parts, strings.TrimSpace(expr[start:i]))
+			start = i + 2
+			i++
+		}
+	}
+	return append(parts, strings.TrimSpace(expr[start:]))
+}
+
+func hasConjunct(expr, want string) bool {
+	for _, c := range topLevelConjuncts(expr) {
+		if c == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestTopLevelConjuncts(t *testing.T) {
+	tests := []struct {
+		expr string
+		want []string
+	}{
+		{"a && b", []string{"a", "b"}},
+		{"a && (b || c)", []string{"a", "(b || c)"}},
+		{"a || env.X == ''", nil},
+		{"env.X == '&&' && b", []string{"env.X == '&&'", "b"}},
+	}
+	for _, tt := range tests {
+		got := topLevelConjuncts(tt.expr)
+		if strings.Join(got, "|") != strings.Join(tt.want, "|") || (got == nil) != (tt.want == nil) {
+			t.Errorf("topLevelConjuncts(%q) = %q, want %q", tt.expr, got, tt.want)
+		}
+	}
+}
+
 func TestStandingClusterGuardsProvisionAndTeardown(t *testing.T) {
 	_, steps := azureJobSteps(t)
 	for _, name := range []string{
@@ -64,8 +117,19 @@ func TestStandingClusterGuardsProvisionAndTeardown(t *testing.T) {
 		"Destroy Cluster",
 	} {
 		step := uniqueStepNamed(t, steps, name)
-		if !strings.Contains(step.If, "env.STANDING_CLUSTER == ''") {
-			t.Errorf("step %q must be skipped on the standing cluster; got if: %q", name, step.If)
+		if !hasConjunct(step.If, "env.STANDING_CLUSTER == ''") {
+			t.Errorf("step %q must require env.STANDING_CLUSTER == '' as a top-level && term; got if: %q", name, step.If)
+		}
+	}
+	// A failed or canceled run must still withdraw the runner's /32.
+	for _, name := range []string{
+		"Re-authenticate to Azure for standing cluster cleanup",
+		"Remove runner from standing cluster allowlist",
+	} {
+		step := uniqueStepNamed(t, steps, name)
+		terms := topLevelConjuncts(step.If)
+		if len(terms) == 0 || terms[0] != "always()" || !hasConjunct(step.If, "env.RUNNER_CIDR_ADDED == 'true'") {
+			t.Errorf("step %q: if must start with always() and require env.RUNNER_CIDR_ADDED == 'true'; got %q", name, step.If)
 		}
 	}
 	attach := uniqueStepNamed(t, steps, "Attach standing cluster")
