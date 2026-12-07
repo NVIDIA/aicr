@@ -15,7 +15,9 @@
 package bundler
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -587,6 +589,54 @@ func TestExtractComponentValuesRejectsInvalidSizingFile(t *testing.T) {
 			rr.BindDataProvider(provider)
 			_, err = b.extractComponentValues(context.Background(), rr)
 			errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+		})
+	}
+}
+
+// Not parallel: it replaces the default logger.
+func TestSizeMemoryWarnsWhenItChangesNothing(t *testing.T) {
+	provider := sizingFixtureProvider(t)
+	both := map[string]string{"operator.resources.requests.memory": "300Mi", "operator.resources.limits.memory": "8Gi"}
+	tests := []struct {
+		name     string
+		deployer config.DeployerType
+		nodes    int
+		set      map[string]string
+		wantWarn bool
+	}{
+		{name: "no count", deployer: config.DeployerHelm},
+		{name: "a tier lowers a value", deployer: config.DeployerHelm, nodes: 200},
+		{name: "overrides cover every sized value", deployer: config.DeployerHelm, nodes: 200, set: both, wantWarn: true},
+		{name: "count above every tier", deployer: config.DeployerHelm, nodes: 5000, wantWarn: true},
+		{name: "install rows are built", deployer: config.DeployerArgoCDHelm, nodes: 200},
+		{name: "overrides leave no install row", deployer: config.DeployerArgoCDHelm, nodes: 200, set: both, wantWarn: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+			t.Cleanup(func() { slog.SetDefault(prev) })
+
+			b, err := New(WithConfig(config.NewConfig(
+				config.WithDeployer(tt.deployer),
+				config.WithEstimatedNodeCount(tt.nodes),
+				config.WithSizeMemory(tt.nodes > 0),
+				config.WithValueOverrides(map[string]map[string]string{sizingFixtureComponent: tt.set}),
+			)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			rr := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{
+				{Name: sizingFixtureComponent, Type: "helm", ValuesFile: sizingFixtureValues, Source: "https://charts.example.com"},
+			}}
+			rr.BindDataProvider(provider)
+			if _, err := b.extractComponentValues(context.Background(), rr); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(logs.String(), "memory sizing was requested but changed nothing"); got != tt.wantWarn {
+				t.Errorf("warned = %v, want %v; log:\n%s", got, tt.wantWarn, logs.String())
+			}
 		})
 	}
 }

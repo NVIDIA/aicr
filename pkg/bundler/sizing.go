@@ -99,22 +99,23 @@ func (b *DefaultBundler) planSizing(ctx context.Context, rr *recipe.RecipeResult
 
 // finishSizing runs once every override is applied and fails when a
 // resource sizing lowered ends with its request above its limit. Rows of a
-// component sized at install follow buildRows.
+// component sized at install follow buildRows. It reports whether sizing
+// lowered a field or built a row.
 func (b *DefaultBundler) finishSizing(p sizingPlan, ref *recipe.ComponentRef, values map[string]any,
-	provider recipe.DataProvider) error {
+	provider recipe.DataProvider) (bool, error) {
 
 	if p.file == nil {
-		return nil
+		return false, nil
 	}
 	if !p.atInstall {
 		if err := checkRequestsWithinLimits(values, p.applied); err != nil {
-			return errors.WrapWithContext(errors.ErrCodeInvalidRequest, "memory request exceeds its limit at this node count after overrides", err,
+			return false, errors.WrapWithContext(errors.ErrCodeInvalidRequest, "memory request exceeds its limit at this node count after overrides", err,
 				map[string]any{errCtxKeyComponent: ref.Name})
 		}
-		return nil
+		return len(p.applied) > 0, nil
 	}
-	_, err := b.installRows(p, ref, values, provider)
-	return err
+	rows, err := b.installRows(p, ref, values, provider)
+	return len(rows) > 0, err
 }
 
 // installRows builds the argocd-helm rows of a component sized at install,

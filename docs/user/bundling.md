@@ -574,15 +574,18 @@ rendered values are unchanged; an `argocd-helm` bundle carries the sizing rows
 either way. Sizing never touches a path set by the recipe's inline overrides,
 a profile-locked path, a `--dynamic` path, or a `--set`, `--set-json` or
 `--set-file` override, and a bundle whose count and override leave a memory
-request above its limit at the selected tier fails.
+request above its limit at the selected tier fails. When `--size-memory`
+changes nothing, the bundle logs a warning: the OpenShift GPU Operator
+components have no sizing table, and the Kind recipes set the operator's
+memory themselves.
 
 ```bash
 aicr bundle --recipe recipe.yaml --nodes 200 --size-memory --output ./bundles
 ```
 
 Count the GPU nodes the cluster will reach before you next regenerate the
-bundle: a count too high only keeps the default values, while one too low
-risks OOM kills. A cluster with a large CPU pool or far more pods per node
+bundle: a count too high leaves the memory higher than the cluster needs,
+up to the recipe's own values, while one too low risks OOM kills. A cluster with a large CPU pool or far more pods per node
 than usual should state a higher count or override; a tier's readings record
 the cluster's total nodes, and its pods where known.
 
@@ -605,8 +608,9 @@ like local charts, so pass `--nodes` and `--size-memory` then:
 `sizing.nodeCount` does not lower them.
 
 Each sized child Application carries `aicr.run/sizing-node-count`, and
-`aicr.run/sizing-tier` when a tier changed its values. A component's
-own root-chart values still win over the tier, and so does a `--dynamic`
+`aicr.run/sizing-tier` naming the selected tier when that tier lowers a
+value. A component's own root-chart values still win over the tier the
+annotation names, and so does a `--dynamic`
 path: a request or limit made dynamic is not sized. The chart does not compare
 quantities, so an install-time request above the selected limit is rejected
 by the API server when Argo CD syncs, not by `helm install`.

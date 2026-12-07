@@ -2128,7 +2128,7 @@ aicr bundle [flags]
 | `--dra-eviction-node-label` | | string | Opt in to DRA kubelet-plugin eviction coordination with GPU Operator driver upgrades (format: `key=value`; no default — unset means AICR injects nothing). Applied only when both components are enabled. Also deploys `dra-node-labeler`, which applies the label to every GPU node from GFD's `nvidia.com/gpu.present`; pass `--set dra-node-labeler:enabled=false` to provision the label yourself instead. |
 | `--workload-gate` | | string | Taint for nodewright-operator runtime required (format: key=value:effect or key:effect). The key must have no DNS prefix (no `/`) and be at most 53 characters. This is a day 2 option for cluster scaling operations. |
 | `--workload-selector` | | string[] | Label selector for nodewright-customizations to prevent eviction of running training jobs (format: key=value, repeatable). Required when nodewright-customizations is enabled with training intent. |
-| `--nodes` | | int | Estimated number of GPU nodes (default: 0 = unset). At bundle time, written to Helm value paths declared in the registry under `nodeScheduling.nodeCountPaths`. With `--size-memory` it also selects the memory tier of controllers with a sizing table. |
+| `--nodes` | | int | Estimated number of GPU nodes (default: 0 = unset). At bundle time, written to Helm value paths declared in the registry under `nodeScheduling.nodeCountPaths`. With `--size-memory` it also selects the memory tier of controllers with a sizing table, and the bundle fails (`INVALID_REQUEST`) when an override leaves a sized memory request above the selected tier's limit. |
 | `--size-memory` | | bool | Lower the memory of controllers with a sizing table to the measured tier for the `--nodes` count; with `--deployer argocd-helm` the count becomes the default `sizing.nodeCount` instead, for upstream charts that are not vendored. Requires `--nodes`. Pass the count the cluster will reach before its next upgrade: a lower count risks OOM kills. See [Size controller memory to the cluster](bundling.md#size-controller-memory-to-the-cluster). |
 | `--storage-class` | | string | Kubernetes StorageClass name to inject at bundle time. Written to registry-declared `storageClassPaths` for each component. Overrides any `storageClassName` set in recipe overlays. For a component declaring the conditional `requireNodeSelectorIfStorageClassSet` (none in the stock registry today), setting this to a non-empty value (or providing a non-empty value through a per-component `--set` override or an overlay's own `storageClassName` default) also starts requiring `--system-node-selector`/`--accelerated-node-selector`; see the `--system-node-selector` row above. |
 | `--shared-storage-class` | | string | RWX-capable Kubernetes StorageClass for opt-in shared filesystem PVCs. Written to registry-declared `sharedStorageClassPaths`; never falls back to `--storage-class`. |
@@ -2785,9 +2785,11 @@ aicr bundle -r recipe.yaml \
   --accelerated-node-toleration nvidia.com/gpu=present:NoSchedule \
   -o ./bundles
 
-# Set the GPU node count the cluster will reach: writes nodeCountPaths and
-# lowers controller memory to that count's sizing tier
+# Set the GPU node count the cluster will reach: writes nodeCountPaths
 aicr bundle -r recipe.yaml --nodes 8 -o ./bundles
+
+# Also lower controller memory to that count's sizing tier
+aicr bundle -r recipe.yaml --nodes 8 --size-memory -o ./bundles
 
 # Day 2 options: workload-gate and workload-selector for nodewright
 aicr bundle -r recipe.yaml \
@@ -3268,7 +3270,7 @@ The `--nodes` flag is a **bundle-time** option: it is applied when you run `aicr
 - **When to use**: Pass the number of GPU nodes the cluster will reach before its next upgrade, not a typical or current count: with `--size-memory` it also lowers controller memory, so a count too low risks OOM kills. Use `0` (default) to leave the value unset.
 - **Where it goes**: Components that define `nodeCountPaths` in the registry receive the value at those paths in their generated `values.yaml`.
 - **Example**: `aicr bundle -r recipe.yaml --nodes 8 -o ./bundles` writes `8` to every path listed in each component's `nodeScheduling.nodeCountPaths`. Adding `--size-memory` also sizes each component with a sizing table to its lowest tier.
-- **Memory sizing (`--size-memory`)**: Components with a `sizing.yaml` table get each memory request and limit it names lowered to the tier covering the count, never raised; without `--size-memory`, or with a count above the highest tier, nothing changes. An `argocd-helm` bundle applies the tier at install time from `sizing.nodeCount` (default: the bundle's `--nodes` when generated with `--size-memory`, otherwise 0) for components installed from an upstream chart that is not vendored; vendored and local charts are sized from `--nodes` at bundle time. See [Size controller memory to the cluster](bundling.md#size-controller-memory-to-the-cluster).
+- **Memory sizing (`--size-memory`)**: Components with a `sizing.yaml` table get each memory request and limit it names lowered to the tier covering the count, never raised; without `--size-memory`, or with a count above the highest tier, nothing changes. An override that leaves a sized memory request above the selected tier's limit fails the bundle with `INVALID_REQUEST`. An `argocd-helm` bundle applies the tier at install time from `sizing.nodeCount` (default: the bundle's `--nodes` when generated with `--size-memory`, otherwise 0) for components installed from an upstream chart that is not vendored; vendored and local charts are sized from `--nodes` at bundle time. See [Size controller memory to the cluster](bundling.md#size-controller-memory-to-the-cluster).
 
 **Component Validation System:**
 

@@ -1465,7 +1465,9 @@ components:
       description: >-
         Estimated GPU node count for bundle-time injections. With
         size-memory=true it also selects the memory tier of controllers with
-        a sizing table. 0 means unset.
+        a sizing table, and an override that leaves a sized memory request
+        above the selected tier's limit returns 400 (INVALID_REQUEST). 0
+        means unset.
       schema:
         type: integer
         minimum: 0

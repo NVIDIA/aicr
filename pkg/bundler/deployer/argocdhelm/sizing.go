@@ -173,13 +173,17 @@ func (g *Generator) writeSizingReadme(buf *strings.Builder) {
 	sort.Strings(sized)
 	buf.WriteString("\n## Memory Sizing\n\n")
 	fmt.Fprintf(buf, "`--set sizing.nodeCount=<GPU nodes>` lowers the controller memory of %s\n", strings.Join(sized, ", "))
-	buf.WriteString("to the measured tier for that count (ADR-030). It defaults to the\n" +
-		"bundle's `--nodes` (here " + strconv.Itoa(g.SizingNodeCount) + "); 0, or a count above every tier, keeps\n" +
-		"the bundle's values. Count the GPU nodes the cluster will reach before\n" +
-		"the next upgrade: a count too low risks OOM kills. Each sized child\n" +
-		"Application carries `" + annotationSizingNodeCount + "`, and\n" +
-		"`" + annotationSizingTier + "` when a tier changed its values.\n\n" +
-		"A component's own root-chart values still win. The chart never compares\n" +
+	buf.WriteString("to the measured tier for that count (ADR-030). It defaults to 0, or to\n" +
+		"the bundle's `--nodes` when the bundle was built with `--size-memory`\n" +
+		"(here " + strconv.Itoa(g.SizingNodeCount) + "); 0, or a count above every tier, keeps the bundle's\n" +
+		"values. Count the GPU nodes the cluster will reach before the next\n" +
+		"upgrade: a count too low risks OOM kills. To install one bundle on\n" +
+		"clusters of different sizes, build it without `--size-memory` and set\n" +
+		"the count at each install. Each sized child Application carries\n" +
+		"`" + annotationSizingNodeCount + "`, and `" + annotationSizingTier + "`\n" +
+		"naming the selected tier when that tier lowers a value.\n\n" +
+		"A component's own root-chart values still win, over the tier the\n" +
+		"annotation names as well. The chart never compares\n" +
 		"quantities, so a memory request set at install above the selected limit\n" +
 		"is rejected by the API server when Argo CD syncs, not by `helm install`.\n")
 }

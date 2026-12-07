@@ -1891,6 +1891,7 @@ func deployerResultNames(dt config.DeployerType, terraformChildModule bool) (typ
 func (b *DefaultBundler) extractComponentValues(ctx context.Context, recipeResult *recipe.RecipeResult) (map[string]map[string]any, error) {
 	componentValues := make(map[string]map[string]any)
 	provider := recipeResult.DataProvider()
+	sizedAny := false
 
 	for _, ref := range recipeResult.ComponentRefs {
 		if err := ctx.Err(); err != nil {
@@ -2030,9 +2031,11 @@ func (b *DefaultBundler) extractComponentValues(ctx context.Context, recipeResul
 			}
 		}
 
-		if err := b.finishSizing(plan, &ref, values, provider); err != nil {
-			return nil, err
+		sized, sizeErr := b.finishSizing(plan, &ref, values, provider)
+		if sizeErr != nil {
+			return nil, sizeErr
 		}
+		sizedAny = sizedAny || sized
 
 		// Requires every override, including --set-json/--set-file, to have
 		// already been applied; see validateRequiredNodeSelectors.
@@ -2059,6 +2062,11 @@ func (b *DefaultBundler) extractComponentValues(ctx context.Context, recipeResul
 		}
 
 		componentValues[ref.Name] = values
+	}
+
+	if n := b.Config.SizingNodeCount(); n > 0 && !sizedAny {
+		slog.Warn("memory sizing was requested but changed nothing: no component in this bundle has a sizing table "+
+			"that lowers a value at this count, or overrides cover every value it names", "gpuNodes", n)
 	}
 
 	return componentValues, nil
