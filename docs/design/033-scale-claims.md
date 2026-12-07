@@ -24,7 +24,7 @@ scenario results. Each passing result states that a specific revision of
 a scenario passed for a specific resolved recipe at the observed load in
 the declared environment. Think of these as earned tags backed by
 verifiable evidence, not labels an author can assign to a recipe. A
-recipe can earn several independent claims; it never earns a blanket
+recipe can earn several independent entries in a claim; it never earns a blanket
 “scalable” verdict. The consumer decides which authors, checks, environments,
 and signers are relevant and trustworthy.
 
@@ -55,7 +55,7 @@ can stand in for the other or for a run on real GPU nodes.
   values, or set a sizing tier. Recipes without the opt-in are unchanged.
 - AICR does not provision environments, require a simulator, classify nodes
   by simulator markers, or migrate existing test pipelines. The proposal
-  does not alter recipe-test evidence or qualify a provider control plane,
+  does not change how recipe-test evidence is verified or qualify a provider control plane,
   hardware, or any behavior the scenarios did not check.
 
 ## Options
@@ -69,9 +69,8 @@ can stand in for the other or for a run on real GPU nodes.
   Rejected. It makes incomparable scenarios share a verdict and risks
   combining counts and densities that were never exercised together.
 - **Scenario definitions in the validation catalog; signed results outside
-  the recipe.** Chosen. The recipe selects tests explicitly. Results build
-  up independently without changing the recipe or weakening existing
-  recipe-test evidence.
+  the recipe.** Chosen. The recipe selects tests explicitly. Publishing another result does not change the recipe digest. Editing the
+  contract does: earlier evidence still verifies for the old revision.
 
 ## The recipe contract
 
@@ -121,8 +120,8 @@ recipes ([ADR-022](022-artifact-maturity-and-deprecation.md) §3).
 ## The scale check
 
 `aicr validate --phase scale --environment <name>` explicitly requests
-scale checks; `all` never includes them. An attested invocation with
-`scale` cannot include another validation phase. Scale skips the ordinary
+scale checks; `all` never includes them. Reject any invocation that combines `scale` with another phase, whether
+or not it emits evidence. Other phases retain their readiness pre-flight. Scale skips the ordinary
 readiness constraints, which can require hardware that a supplied
 simulated environment does not have. It still checks each scenario's own
 prerequisites. A scale result is not a readiness or conformance result.
@@ -133,7 +132,14 @@ one validator Job. Start with kube-burner running directly in the scale
 validator image, pinned by version and architecture-specific checksum.
 Scenario configs, measurement profiles and result interpretation are
 runner-specific; the signed result model is not. This ADR does not add
-another runner or an orchestrator.
+another runner or an orchestrator. Where not all nodes have real kubelets,
+the tester supplies `--scale-runner-node-selector` as a hard constraint
+on the validator Job only. It does not select targets for generated load.
+
+Label scenario-created load and namespaces with run and check ownership.
+If a Job is abandoned or cancelled, validator cleanup removes resources
+owned by that attempt, never pre-existing tester resources. Record any
+residue in the check diagnostics, including in partial output on cancellation.
 
 The tester declares the environment of the run and provides the cluster.
 The declaration describes the environment actually used, including the
@@ -161,23 +167,25 @@ Record the actual observed load and context of each result. A reported
 load tuple comes from contemporaneous measurements during that scenario's
 qualifying measurement window; never combine independent peaks, even
 within one scenario. A target that was configured but not observed is
-not a measured count. If a scenario needs snapshot capture at scale,
-[#3253](https://github.com/NVIDIA/aicr/issues/3253) must be fixed before
-shipping that scenario. A snapshot-agent placement selector, when
-needed, applies to capture only, not to scenario workloads or load
-accounting.
+not a measured count. A scenario without a snapshot prerequisite skips both
+snapshot capture and snapshot ConfigMap transport. Before shipping one that
+needs capture at scale, fix [#3253](https://github.com/NVIDIA/aicr/issues/3253).
+On mixed clusters the tester supplies `--snapshot-node-selector` matching
+only real-kubelet nodes. It places the capture agent, not the runner or load.
 
 ## Scale evidence and signing
 
-`aicr validate --phase scale --environment <name> --emit-attestation`
-writes an ADR-007-style bundle of predicate type
-`https://aicr.run/scale-evidence/v1`. The bundle carries a signed statement,
+`aicr validate --phase scale --environment <name> --emit-attestation <dir>`
+writes an unsigned ADR-007-style bundle locally. Sign at emission with
+`--push` (without `--no-sign`), or later with `aicr evidence publish`.
+The bundle carries a statement of type `https://aicr.run/scale-evidence/v1`,
 the resolved `recipe.yaml`, one CTRF test per attempted scenario, and a
 manifest binding the report and inputs to the signed statement. Bind the
 following in the evidence:
 
 - the resolved recipe digest (including the selected profile, if any),
-  AICR version, and evidence timestamp;
+  the recipe-scoped policy-descriptor identity for a profiled recipe
+  ([ADR-015](015-recipe-configuration-profiles.md)), AICR version and timestamp;
 - the tester's declared environment and relevant observed context, such as
   control-plane distribution and Kubernetes version, when known;
 - for each scenario, its name and digest of its effective definition
@@ -197,9 +205,11 @@ result and contain the required load measurements for that scenario.
 Missing load is not zero. The claim checks this evidence; it does not
 re-evaluate thresholds.
 
-A claim about default-sized recipe values assumes those values were
-actually deployed. A differently configured deployment cannot earn a
-claim for an unchanged configuration that the scenario depends on. The
+Bind the deployment's sizing input to each result and print it per entry:
+`none` for defaults, otherwise the explicit GPU node count and applicable
+component tiers. Record whether the sizing was observed or declared by
+the signer; do not infer defaults from the recipe digest or observed node
+count. If sizing is unknown, say so rather than claiming default sizing. The
 signature binds the signer's statement; it does not prove every live value
 was independently inspected. This rule is the same in simulated and real
 environments and does not change how ADR-030 selects sizing tiers.
@@ -213,11 +223,13 @@ predicate type is not an alias for recipe-test evidence.
 
 `aicr evidence claim <recipe> --recipe <file> --pointers <dir>` computes
 text and JSON from ADR-007-style scale pointers under
-`<dir>/<recipe>/<source>/`. Load the target through the selected recipe
-provider (embedded by default, optionally `--data` or `--external-only`)
-and require its resolved evidence slug to match `<recipe>` before reading
-pointers. For an overlay, `--profile <name=value>` selects a profile using
-existing loading semantics. A hydrated recipe already carries its profile.
+`<dir>/<recipe>/<source>/`. As with `aicr evidence digest`, `--recipe` is
+the required input file or URI. For an overlay, resolve its catalog data
+through the selected provider and apply its default profile unless
+`--profile <name=value>` is given. A hydrated recipe already carries its
+profile and rejects that flag. The positional `<recipe>` is the pointer
+slug, not an overlay lookup: require it to match the resolved slug before
+reading pointers.
 
 Verification and admission answer different questions. `aicr evidence verify`
 checks bundle integrity and, for keyless signatures, verifies against the
@@ -245,7 +257,9 @@ where it was reported, with its verified source, observed load and a reference
 to its signed evidence. Compare currency against the resolved recipe revision and
 the effective inputs for that scenario, including pass conditions,
 referenced values, runner identity and result-interpretation version.
-Change the interpretation version when an evaluator change can alter a
+For profiled recipes also compare the selected profile and the current
+recipe-scoped policy-descriptor identity: lock rules can change without
+changing the recipe digest. Change the interpretation version when an evaluator change can alter a
 verdict. A mismatch makes the result historical, not current.
 Only `passed` earns a positive entry. List admitted `failed`, `skipped`
 and `other` results separately without suppressing passes in the same
@@ -279,9 +293,12 @@ coverage and freshness they require.
   pass conditions inspectable lets consumers make that distinction.
 - Claims depend on the input pointers. A publisher can omit failed runs;
   a claim is not a complete history of every attempt.
-- Opting in and editing the recipe contract changes the recipe digest. It
-  does not change Helm values, sizing, existing validator phases, or the
-  behavior of a recipe that does not opt in.
+- Adding a check or changing a phase timeout changes the resolved recipe
+  digest for every leaf whose effective contract changes. Existing recipe-test
+  evidence then stops matching that revision, and previous scale entries are
+  historical even for unchanged sibling scenarios. This requalification cost
+  applies to contract edits, not to publishing results. Neither changes Helm
+  values or sizing.
 
 ## Adoption plan
 
@@ -299,7 +316,9 @@ coverage and freshness they require.
    signers and only one on the shipped list, both signatures must verify
    but only the listed signer's passing result earns an entry. Replacing
    the list with one naming only the other signer must reverse admission
-   without changing either verification result.
+   without changing either verification result. Test descriptor drift at an
+   unchanged recipe digest, isolated runner and snapshot selectors, snapshot-free
+   execution, and cleanup of an abandoned check without deleting tester resources.
 3. Opt in one reference recipe. Demonstrate different scenarios passing
    at different observed loads or in different declared environments, and
    reproduce the claim from the signed bundles. A second recipe should
