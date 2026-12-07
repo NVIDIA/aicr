@@ -14,8 +14,8 @@
 
 # LeaderWorkerSet Helm values (chart 0.10.0)
 # Runs a leader pod and its workers as one replicated unit, the workload
-# primitive for multi-node inference serving. Opt-in: no stock recipe
-# references this component (ADR-024).
+# primitive for multi-node inference serving. Opt-in everywhere except the
+# Run:ai inference leaves, which reference it (ADR-024, adoption amendment).
 #
 # Chart defaults stand for everything else, deliberately:
 # - enableCertManager stays false. The controller rotates its own webhook

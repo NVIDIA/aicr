@@ -91,7 +91,7 @@ func TestRunaiLeavesCarryMPIOperator(t *testing.T) {
 		t.Errorf("%s assertFile = %q, want %q", mpiOperatorComponent, got, want)
 	}
 
-	for leaf, criteria := range runaiLeafCriteria() {
+	for leaf, criteria := range runaiTrainingLeafCriteria() {
 		t.Run(leaf, func(t *testing.T) {
 			t.Parallel()
 
