@@ -53,7 +53,7 @@
 #       validation runs the stub on the node fault-quarantine cordons,
 #       not-under-quarantine keeps the node cordoned.
 #   nvsentinel-mongodb at one member with smaller requests, and
-#   fault-quarantine and health-events-analyzer at 100m CPU instead of the
+#       fault-quarantine and health-events-analyzer at 100m CPU instead of the
 #       chart's 1 CPU each, so everything fits one runner node. Without them
 #       the install requests about 4.3 CPU against the node's 4 (#4220).
 #
@@ -78,6 +78,8 @@ ROOT="$(cd "${DIR}/../../.." && pwd)"
 . "${ROOT}/tools/common"
 # shellcheck source=/dev/null
 . "${ROOT}/tests/e2e/lib/nvsentinel-mongodb.sh"
+# shellcheck source=/dev/null
+. "${ROOT}/tests/e2e/lib/unscheduled-pods.sh"
 
 CLUSTER_NAME="${CLUSTER_NAME:-aicr-nvsentinel-lc-e2e}"
 KEEP_CLUSTER="${KEEP_CLUSTER:-false}"
@@ -247,27 +249,11 @@ wait_rollout() {
   remaining=$((deadline - SECONDS))
   ((remaining > 0)) || err "${kind}/${name} never became Ready in ${ns}"
   if ! kc -n "${ns}" rollout status "${kind}/${name}" --timeout="${remaining}s"; then
-    report_unscheduled || true
+    unscheduled_pods_report "${KUBE_CONTEXT}" || true
     err "${kind}/${name} never became Ready in ${ns}"
   fi
 }
 
-# report_unscheduled prints every pod the scheduler could not place, with its
-# reason, and returns non-zero if there is one. On Kind's one node that means
-# the install requests more CPU or memory than the node offers.
-report_unscheduled() {
-  local pods line
-  pods=$(kc get pods -A -o json --request-timeout=30s | jq -r '.items[] |
-    (.status.conditions // [] | map(select(.type == "PodScheduled" and .status == "False")) | first) as $c |
-    select($c != null) | "\(.metadata.namespace)/\(.metadata.name): \($c.message // $c.reason)"') || {
-    msg "could not list pods to check scheduling"
-    return 1
-  }
-  [[ -z "${pods}" ]] && return 0
-  msg "Pods the scheduler could not place:"
-  while IFS= read -r line; do printf '  %s\n' "${line}"; done <<<"${pods}" >&2
-  return 1
-}
 
 install_component() {
   (cd "$1" && chmod +x install.sh && KUBE_CONTEXT="${KUBE_CONTEXT}" ./install.sh) ||
@@ -392,11 +378,12 @@ install_bundle() {
   wait_rollout daemonset platform-connectors nvsentinel "${deadline}"
   # A pod the scheduler could not place, which nothing above waits for, would
   # otherwise go unseen. Only unschedulable pods: one still pulling its image
-  # is not a capacity problem, and failing on it would make an unused pod such
+  # is not a scheduling problem, and failing on it would make an unused pod such
   # as pod-device-mapper a new source of flakes. This sees only pods that exist
   # by now: syslog-health-monitor-regular appears later, once nvidia-labeler
   # labels the node, and is not waited for, since the test does not use it.
-  report_unscheduled || err "the install does not fit on ${NODE}"
+  unscheduled_pods_report "${KUBE_CONTEXT}" ||
+    err "pods could not be scheduled on ${NODE}, or could not be listed; the message above names the cause"
 }
 
 # The pinned version's own proto, less the CRD-generator import and the one
