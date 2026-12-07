@@ -394,7 +394,8 @@ oc wait csv "${CSV}" -n "${NAMESPACE}" --for=jsonpath='{.status.phase}'=Succeede
 OLM retries resolution after a back-off, so the install can take a few minutes to start. Once the CSV has `Succeeded`, reconcile the `network-operator-ocp` HelmRelease so its `NicClusterPolicy` applies. `--reset` clears the retries it used up while the CRD was missing:
 
 ```bash
-flux reconcile helmrelease network-operator-ocp -n flux-system --reset
+FLUX_NS="flux-system"   # replace with the bundle's --flux-namespace, if set
+flux reconcile helmrelease network-operator-ocp -n "${FLUX_NS}" --reset
 ```
 
 **Rolling back.** Bundles from earlier releases bring back the all-namespaces OperatorGroup, which the operator does not support: the installed CSV moves to `Failed` with `UnsupportedOperatorGroup`. Under Flux they also re-create the old `nvidia-network-operator-certified` Subscription next to the corrected one, which leaves both unresolved again. When rolling back other changes, keep this component's package, channel and OperatorGroup scope from this release. If a rollback already restored them, deploy this layout again. Under Flux, then delete only the old Subscription; do not wait for the operator yet, because the CSV recovery below may be needed first:
@@ -426,7 +427,8 @@ fi
 **Uninstalling under Flux.** The Flux Kustomization that applies the bundle re-creates a HelmRelease deleted only from the cluster, so remove the releases from the bundle's root `kustomization.yaml` and commit instead. With `prune: true`, as the bundle README configures, Flux then deletes each HelmRelease and helm-controller runs `helm uninstall`. That leaves this component's Subscription and OperatorGroup in place, because Flux manages them as Helm hooks, and under Automatic approval the Subscription keeps managing the operator. Other releases can depend on these two: in the stock bundle, `gpu-operator-ocp` lists `network-operator-ocp` under `dependsOn`, and Flux stops reconciling a release whose dependency is gone. Dropping the `dependsOn` entry does not remove the need: the stock GPU Operator enables RDMA (`driver.rdma.enabled`) without a host MOFED, so it relies on the networking driver the Network Operator deploys. Uninstall the Network Operator only once no release depends on it: remove the dependents first, or move them to a configuration that does not use this networking, such as RDMA turned off, drop the `dependsOn` entry, and let them reconcile. To list them:
 
 ```bash
-oc get helmrelease -n flux-system -o jsonpath='{range .items[*]}{.metadata.name}{": "}{.spec.dependsOn[*].name}{"\n"}{end}' \
+FLUX_NS="flux-system"   # replace with the bundle's --flux-namespace, if set
+oc get helmrelease -n "${FLUX_NS}" -o jsonpath='{range .items[*]}{.metadata.name}{": "}{.spec.dependsOn[*].name}{"\n"}{end}' \
   | grep -v '^network-operator-ocp' | grep network-operator-ocp
 ```
 
@@ -442,7 +444,8 @@ Then uninstall in stages:
 
    ```bash
    NAMESPACE="nvidia-network-operator"   # replace with the component's namespace
-   oc wait helmrelease network-operator-ocp-olm -n flux-system --for=delete --timeout=10m
+   FLUX_NS="flux-system"                 # replace with the bundle's --flux-namespace, if set
+   oc wait helmrelease network-operator-ocp-olm -n "${FLUX_NS}" --for=delete --timeout=10m
    CSV="$(oc get subscription nvidia-network-operator -n "${NAMESPACE}" -o jsonpath='{.status.installedCSV}')"
    oc delete subscription nvidia-network-operator -n "${NAMESPACE}" --ignore-not-found
    ```
@@ -450,8 +453,9 @@ Then uninstall in stages:
 3. Optionally, to remove the operator too, delete its CSV and then the OperatorGroup. Keep the OperatorGroup while the CSV stays: without one, OLM marks the CSV `Failed` with `NoOperatorGroup`.
 
    ```bash
+   OPERATOR_GROUP="network-operator-group"   # replace with the component's operatorGroup.name
    oc delete csv "${CSV}" -n "${NAMESPACE}" --ignore-not-found
-   oc delete operatorgroup network-operator-group -n "${NAMESPACE}" --ignore-not-found
+   oc delete operatorgroup "${OPERATOR_GROUP}" -n "${NAMESPACE}" --ignore-not-found
    ```
 
 ## Values Structure
