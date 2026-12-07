@@ -147,6 +147,9 @@ func LoadFromFileWithProviderProfile(
 			return nil, errors.PropagateOrWrap(parseErr, errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("failed to parse overlay from %q", path))
 		}
+		if twiceErr := renamedManifestNamedTwice(overlay.Spec.ComponentRefs, path); twiceErr != nil {
+			return nil, twiceErr
+		}
 		normalizeDeprecatedOverlay(&overlay, path)
 		if profileErr := ValidateRecipeMetadataProfile(&overlay); profileErr != nil {
 			return nil, profileErr

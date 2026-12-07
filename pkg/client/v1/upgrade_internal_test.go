@@ -136,7 +136,7 @@ func TestDistinctRenamedManifests(t *testing.T) {
 		earlierFile = "010-network-operator-post/templates/nic-cluster-policy-nvke-vr200.yaml"
 		currentFile = "010-network-operator-post/templates/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml"
 
-		policy     = "kind: NicClusterPolicy\nspec: {{ .Values.spec }}\n"
+		policy     = "kind: NicClusterPolicy\nspec: {}\n"
 		sitePolicy = policy + "---\nkind: ConfigMap\n"
 	)
 	// A bundle directory holding files, or a recipe file when files is nil.
@@ -169,13 +169,52 @@ func TestDistinctRenamedManifests(t *testing.T) {
 	}{
 		{
 			name: "the same rendering under each name, comments reworded",
-			from: map[string]string{earlierFile: "# Policy for the earlier name.\n" + policy},
-			to:   map[string]string{currentFile: "# Policy for the current name.\n\n" + policy},
+			from: map[string]string{earlierFile: "# Policy for NVKE VR200, see nvke-vr200.yaml.\n" + policy},
+			to:   map[string]string{currentFile: "# Policy for NVKE Vera Rubin NVL72, see nvke-vera-rubin-nvl72.yaml.\n" + policy},
 		},
 		{
 			name: "a deployer that renders under the whole catalog path",
 			from: map[string]string{"network-operator-post/templates/" + earlier: policy},
 			to:   map[string]string{"network-operator-post/templates/" + current: policy},
+		},
+		{
+			// A line that starts with "#" inside a block scalar is data.
+			name:         "a script in a block scalar that differs in its first line",
+			from:         map[string]string{earlierFile: policy + "data:\n  setup.sh: |\n    #!/bin/sh\n    exit 0\n"},
+			to:           map[string]string{currentFile: policy + "data:\n  setup.sh: |\n    #!/bin/sh -e\n    exit 0\n"},
+			wantDistinct: true,
+		},
+		{
+			name:         "a comment reworded in any other way",
+			from:         map[string]string{earlierFile: "# Policy, first wording.\n" + policy},
+			to:           map[string]string{currentFile: "# Policy, second wording.\n" + policy},
+			wantDistinct: true,
+		},
+		{
+			name:         "a comment added",
+			from:         map[string]string{earlierFile: policy},
+			to:           map[string]string{currentFile: "# A note.\n" + policy},
+			wantDistinct: true,
+		},
+		{
+			name:         "a value that carries the earlier name",
+			from:         map[string]string{earlierFile: policy + "name: policy-vr200\n"},
+			to:           map[string]string{currentFile: policy + "name: policy-vera-rubin-nvl72\n"},
+			wantDistinct: true,
+		},
+		{
+			// A deployer that ships the template renders it later, from
+			// its file name and from values held elsewhere.
+			name:         "a manifest left as a template",
+			from:         map[string]string{earlierFile: "metadata:\n  name: {{ with .Template }}{{ base .Name }}{{ end }}\n"},
+			to:           map[string]string{currentFile: "metadata:\n  name: {{ with .Template }}{{ base .Name }}{{ end }}\n"},
+			wantDistinct: true,
+		},
+		{
+			name:         "a script whose block scalar header carries a comment",
+			from:         map[string]string{earlierFile: policy + "data:\n  setup.sh: | # init script\n    #!/bin/sh\n"},
+			to:           map[string]string{currentFile: policy + "data:\n  setup.sh: | # init script\n    #!/bin/sh -e\n"},
+			wantDistinct: true,
 		},
 		{
 			name:         "a site's manifest on one side",

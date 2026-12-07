@@ -911,28 +911,38 @@ func TestTunedAcceleratorAroundTheProfileLock(t *testing.T) {
 	}
 }
 
-// A mixin or overlay that names one manifest by both its earlier and its
-// current path names it once after the rewrite, so a caller is not handed the
-// same object twice. A repeat that no rewrite produced is left as it was.
-func TestNormalizeDeprecatedComponentRefsDropsRepeats(t *testing.T) {
+// An overlay or mixin that names one renamed manifest by both paths named two
+// files to the release it was written for. It is rejected, not reduced to
+// one reference.
+func TestRenamedManifestNamedTwiceInComponentRefs(t *testing.T) {
 	const (
 		earlier = "components/network-operator/manifests/nic-cluster-policy-nvke-vr200.yaml"
 		current = "components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml"
 		other   = "components/network-operator/manifests/other.yaml"
 	)
-	refs := []ComponentRef{
-		{Name: "network-operator", ManifestFiles: []string{earlier, other, current, other}},
-		{Name: "untouched", ManifestFiles: []string{other, other}},
+	tests := []struct {
+		name    string
+		refs    []ComponentRef
+		wantErr bool
+	}{
+		{"the earlier path only", []ComponentRef{{Name: "network-operator", ManifestFiles: []string{earlier, other}}}, false},
+		{"the current path only", []ComponentRef{{Name: "network-operator", ManifestFiles: []string{current, other, other}}}, false},
+		{"both paths in one list", []ComponentRef{{Name: "network-operator", ManifestFiles: []string{earlier, other, current}}}, true},
+		{"both paths across lists", []ComponentRef{{Name: "network-operator", ManifestFiles: []string{earlier}, PreManifestFiles: []string{current}}}, true},
 	}
-	normalizeDeprecatedComponentRefs(refs, "mixin.yaml")
-
-	if want := []string{current, other, other}; !slices.Equal(refs[0].ManifestFiles, want) {
-		t.Errorf("manifestFiles = %v, want %v", refs[0].ManifestFiles, want)
-	}
-	if want := []string{other, other}; !slices.Equal(refs[1].ManifestFiles, want) {
-		t.Errorf("a list no rewrite touched changed: %v", refs[1].ManifestFiles)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := renamedManifestNamedTwice(tt.refs, "mixin.yaml")
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("renamedManifestNamedTwice() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err != nil && !strings.Contains(err.Error(), "mixin.yaml") {
+				t.Errorf("error %q does not name its source", err)
+			}
+		})
 	}
 }
+
 func TestCurrentRecipeName(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -1512,6 +1522,71 @@ func TestArtifactCatalogKeepsEarlierNamedOverlayOrder(t *testing.T) {
 			earlierNamed := earlierNamedExternalOverlays(provider)
 			if got := keepsRenamedOverlay(provider, earlierNamed, stock, listed); got != tt.wantStock {
 				t.Errorf("the stock overlay is kept = %v, want %v", got, tt.wantStock)
+			}
+		})
+	}
+}
+
+// A site overlay that extends a stock NVKE overlay and lists a file of its
+// own at the path the stock manifest was renamed to added that file before
+// the rename. It would now replace the stock manifest, so the catalog is
+// rejected. Listing the path without supplying the file, or supplying the
+// file without listing it again, is not that case.
+func TestSiteManifestAtRenamedPath(t *testing.T) {
+	ctx := t.Context()
+	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), "")
+	registry, err := embedded.ReadFile(ctx, RegistryFileName)
+	if err != nil {
+		t.Fatalf("read embedded registry: %v", err)
+	}
+	const (
+		manifest = "components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml"
+		siteFile = "kind: ConfigMap\napiVersion: v1\nmetadata:\n  name: site-policy\n"
+	)
+	overlay := func(lists bool) []byte {
+		doc := "kind: RecipeMetadata\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: site-nvke-training\n" +
+			"spec:\n  base: vera-rubin-nvl72-nvke-ubuntu-training\n  criteria:\n    service: nvke\n" +
+			"    accelerator: vera-rubin-nvl72\n    os: ubuntu\n    intent: training\n    platform: slurm\n"
+		if lists {
+			doc += "  componentRefs:\n    - name: network-operator\n      type: Helm\n      manifestFiles:\n        - " + manifest + "\n"
+		}
+		return []byte(doc)
+	}
+	tests := []struct {
+		name     string
+		lists    bool
+		supplies bool
+		wantErr  bool
+	}{
+		{"lists the path and supplies the file", true, true, true},
+		{"lists the path, stock file", true, false, false},
+		{"supplies the file without listing it", false, true, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			files := map[string][]byte{
+				RegistryFileName:               registry,
+				overlaysDir + "site-nvke.yaml": overlay(tt.lists),
+			}
+			if tt.supplies {
+				files[manifest] = []byte(siteFile)
+			}
+			layered, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{ExternalDir: providertest.WriteDir(t, files)})
+			if err != nil {
+				t.Fatalf("NewLayeredDataProvider: %v", err)
+			}
+			snapshot, err := NewCatalogSnapshot(ctx, layered)
+			if err != nil {
+				t.Fatalf("NewCatalogSnapshot: %v", err)
+			}
+			for label, provider := range map[string]DataProvider{"live": layered, "captured": snapshot} {
+				_, err := LoadMetadataStoreFor(ctx, provider)
+				if (err != nil) != tt.wantErr {
+					t.Errorf("%s catalog: error = %v, wantErr %v", label, err, tt.wantErr)
+				}
+				if err != nil && (!strings.Contains(err.Error(), "site-nvke.yaml") || !strings.Contains(err.Error(), "different file name")) {
+					t.Errorf("%s catalog: error %q does not name the overlay file and the remedy", label, err)
+				}
 			}
 		})
 	}

@@ -897,7 +897,8 @@ func componentIdentities(
 //
 // A manifest renamed between releases is one manifest, so its two paths
 // compare as equal, but only on proof: both artifacts are bundles, each
-// rendered the manifest once, and the two renderings agree. A site can
+// rendered the manifest once, and the two renderings agree line for line
+// apart from the comments the rename reworded. A site can
 // replace the file through a data directory or a catalog image, and nothing
 // but the rendering says which file a bundle used. In every other case,
 // including a recipe file, which holds no rendering, the earlier path stands
@@ -907,7 +908,7 @@ func distinctRenamedManifests(ctx context.Context, fromRef, toRef string) map[st
 	for earlier, current := range recipe.RenamedManifests() {
 		source, sourceOK := renderedManifest(ctx, fromRef, earlier, current)
 		target, targetOK := renderedManifest(ctx, toRef, earlier, current)
-		if sourceOK && targetOK && bytes.Equal(source, target) {
+		if sourceOK && targetOK && sameApartFromRename(source, target) {
 			continue
 		}
 		if distinct == nil {
@@ -919,10 +920,9 @@ func distinctRenamedManifests(ctx context.Context, fromRef, toRef string) map[st
 }
 
 // renderedManifest returns what the bundle at ref rendered for the manifest
-// renamed from earlier to current, without its comments, which the rename
-// reworded. It reports false when ref is not a bundle directory, when the
-// bundle rendered the manifest under both names or not at all, and when the
-// rendering cannot be read whole.
+// renamed from earlier to current. It reports false when ref is not a bundle directory, when the
+// bundle rendered the manifest under both names or not at all, when the
+// rendering cannot be read whole, and when it is still a template.
 //
 // A deployer writes a manifest into a templates directory, under its file
 // name or under its whole catalog path. The copies of the site's own files
@@ -975,14 +975,41 @@ func renderedManifest(ctx context.Context, ref, earlier, current string) ([]byte
 	if readErr != nil || closeErr != nil || int64(len(data)) > defaults.MaxSetFileBytes {
 		return nil, false
 	}
-	var rendered bytes.Buffer
-	for line := range bytes.Lines(data) {
-		trimmed := bytes.TrimSpace(line)
-		if len(trimmed) == 0 || trimmed[0] == '#' {
+	// A deployer that leaves the manifest a template renders it later,
+	// from the file name and from values this file does not hold, so its
+	// bytes are no proof of what is deployed.
+	if bytes.Contains(data, []byte("{{")) {
+		return nil, false
+	}
+	return data, true
+}
+
+// renameInComments rewrites the earlier accelerator name to the current one,
+// as the rename reworded the comments of the stock manifests.
+var renameInComments = strings.NewReplacer(
+	"VR200", "Vera Rubin NVL72",
+	"vr200", string(recipe.CriteriaAcceleratorVeraRubinNVL72),
+)
+
+// sameApartFromRename reports whether two renderings of a renamed manifest
+// agree line for line, allowing one difference only: a whole-line comment in
+// which the earlier accelerator name became the current one. Nothing else is
+// ignored, so a changed object, value or script line is a difference.
+func sameApartFromRename(earlier, current []byte) bool {
+	earlierLines := bytes.Split(earlier, []byte("\n"))
+	currentLines := bytes.Split(current, []byte("\n"))
+	if len(earlierLines) != len(currentLines) {
+		return false
+	}
+	for i, line := range earlierLines {
+		if bytes.Equal(line, currentLines[i]) {
 			continue
 		}
-		rendered.Write(bytes.TrimRight(line, "\r\n"))
-		rendered.WriteByte('\n')
+		comments := bytes.HasPrefix(bytes.TrimSpace(line), []byte("#")) &&
+			bytes.HasPrefix(bytes.TrimSpace(currentLines[i]), []byte("#"))
+		if !comments || renameInComments.Replace(string(line)) != string(currentLines[i]) {
+			return false
+		}
 	}
-	return rendered.Bytes(), true
+	return true
 }

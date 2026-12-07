@@ -569,16 +569,25 @@ That copy therefore has a different digest from the file you passed in. To
 move the saved file itself to the current value, resolve the recipe again.
 
 `aicr upgrade-check` reads a renamed manifest's earlier and current paths as
-one manifest only when it compares two bundle directories that rendered the
-same manifest. Comments are ignored, so the stock manifest matches across the
-rename. In every other case the manifest list is reported as changed. That
-includes any comparison with a recipe file, which holds no rendered manifest:
-compare the bundle directories instead.
+one manifest only when it compares two bundle directories that both hold the
+rendered manifest, and the two agree line for line. The one difference it
+allows is a comment in which the earlier name became the current one. In
+every other case the manifest list is reported as changed. That includes:
 
-A saved recipe that names one of the renamed manifests by both its earlier
-and its current path is rejected by `aicr bundle`. The two paths were two
-files to the release that wrote it and are one file now. Resolve the recipe
-again.
+- any comparison with a recipe file, which holds no rendered manifest;
+- Flux bundles, which keep the manifest as a template that Flux renders later.
+
+Two cases are rejected, because the earlier and the current path used to be
+two files, the stock manifest and one of your own, and are now one:
+
+- A recipe, overlay or mixin that names one of the renamed manifests by both
+  paths.
+- A `--data` overlay that extends a stock overlay, lists the manifest's
+  current path again, and supplies a file of its own there. Before the rename
+  that file was added to the stock manifest; it would now replace it.
+
+In both cases, give your own manifest a different file name and update the
+reference.
 
 The earlier value is no longer listed in the CLI help, in shell completion, in
 the error for an invalid value, in the OpenAPI enums, or in the generated JSON

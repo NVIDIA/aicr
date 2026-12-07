@@ -336,14 +336,21 @@ func (r *RecipeResult) NormalizeDeprecated() bool {
 
 // RenamedManifestNamedTwice returns an error when the recipe names one
 // renamed manifest by both its earlier and its current path. The release that
-// wrote such a recipe read them as two files, and they are now one, so
-// producing anything from it would drop one of the two without saying so.
+// wrote such a recipe read them as two files, the stock one and a site's own,
+// and they are now one, so anything produced from it would drop one of the
+// two without saying so.
 func (r *RecipeResult) RenamedManifestNamedTwice() error {
 	if r == nil {
 		return nil
 	}
+	return renamedManifestNamedTwice(r.ComponentRefs, "the recipe")
+}
+
+// renamedManifestNamedTwice is RenamedManifestNamedTwice for the component
+// references of source, a recipe, an overlay or a mixin.
+func renamedManifestNamedTwice(refs []ComponentRef, source string) error {
 	named := make(map[string]bool)
-	for _, ref := range r.ComponentRefs {
+	for _, ref := range refs {
 		for _, file := range ref.ManifestFiles {
 			named[file] = true
 		}
@@ -354,11 +361,69 @@ func (r *RecipeResult) RenamedManifestNamedTwice() error {
 	for _, earlier := range slices.Sorted(maps.Keys(renamedManifests)) {
 		if current := renamedManifests[earlier]; named[earlier] && named[current] {
 			return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf(
-				"recipe names %s and %s, one manifest under its earlier and its current name; resolve the recipe again",
-				earlier, current))
+				"%s names %s and %s, which are one manifest under its earlier and its current name; "+
+					"give your own manifest a different file name and update the reference",
+				source, earlier, current))
 		}
 	}
 	return nil
+}
+
+// siteManifestAtRenamedPath returns an error when a site overlay adds a file
+// of its own at the path a stock manifest was renamed to.
+//
+// Before the rename the stock manifest and such a file had two paths, and an
+// overlay that listed the site's file on top of the stock overlay it extends
+// got both. They now share a path: the site's file replaces the stock one,
+// and the two references merge into one. The sign of it is an external
+// overlay that lists a renamed manifest's current path, which an overlay it
+// extends already lists, while the external directory supplies the file. A
+// site that means to replace the stock manifest has no need to list it again.
+func (s *MetadataStore) siteManifestAtRenamedPath(provider DataProvider, overlayPaths map[string]string) error {
+	lister, ok := provider.(interface{ ExternalFiles() []string })
+	if !ok {
+		return nil
+	}
+	external := lister.ExternalFiles()
+	for _, earlier := range slices.Sorted(maps.Keys(renamedManifests)) {
+		current := renamedManifests[earlier]
+		if !slices.Contains(external, current) {
+			continue
+		}
+		for _, name := range slices.Sorted(maps.Keys(s.Overlays)) {
+			overlay := s.Overlays[name]
+			if s.OverlaySources[name] != CatalogSourceExternal || !listsManifest(overlay.Spec.ComponentRefs, current) {
+				continue
+			}
+			ancestor := overlay.Spec.Base
+			for range len(s.Overlays) {
+				extended, found := s.Overlays[ancestor]
+				if !found {
+					break
+				}
+				if listsManifest(extended.Spec.ComponentRefs, current) {
+					return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf(
+						"%s lists %s, which %s, an overlay it extends, already lists, and the data directory "+
+							"supplies that file, so it replaces the stock manifest and is not added to it; "+
+							"give your own manifest a different file name and update the reference, "+
+							"or drop the reference to replace the stock manifest",
+						overlayPaths[name], current, ancestor))
+				}
+				ancestor = extended.Spec.Base
+			}
+		}
+	}
+	return nil
+}
+
+// listsManifest reports whether any of refs lists file as a manifest.
+func listsManifest(refs []ComponentRef, file string) bool {
+	for _, ref := range refs {
+		if slices.Contains(ref.ManifestFiles, file) || slices.Contains(ref.PreManifestFiles, file) {
+			return true
+		}
+	}
+	return false
 }
 
 // InCurrentSpellings returns the recipe as AICR writes it now. It is r itself
@@ -522,31 +587,8 @@ func normalizeDeprecatedComponentRefs(refs []ComponentRef, source string) {
 		deprecation.Warn(overlayNameNotice("manifest path", manifests[current], current, source))
 	}
 	for i := range refs {
-		// A reference that named one manifest by both paths now names it
-		// twice, and would hand a caller the same object twice.
-		if len(manifests) > 0 {
-			refs[i].ManifestFiles = withoutRepeats(refs[i].ManifestFiles, manifests)
-			refs[i].PreManifestFiles = withoutRepeats(refs[i].PreManifestFiles, manifests)
-		}
 		normalizeTunedAcceleratorOverride(refs[i].Name, refs[i].Overrides, source)
 	}
-}
-
-// withoutRepeats drops the later occurrences of the paths in rewritten, the
-// ones a rewrite can have made repeat. Other repeats are left as they were.
-func withoutRepeats(files []string, rewritten map[string]string) []string {
-	seen := make(map[string]bool, len(rewritten))
-	out := files[:0]
-	for _, file := range files {
-		if _, wasRewritten := rewritten[file]; wasRewritten {
-			if seen[file] {
-				continue
-			}
-			seen[file] = true
-		}
-		out = append(out, file)
-	}
-	return out
 }
 
 // normalizeTunedAcceleratorOverride rewrites the tuning component's

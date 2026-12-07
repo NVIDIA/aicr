@@ -52,6 +52,12 @@ func readInheritanceSource(ctx context.Context, path string, mode recipe.Inherit
 		notice.Subject += " in " + path
 		warnDeprecation(notice)
 	}
+	// Namespace inheritance takes no manifest list from the source.
+	if mode != recipe.InheritNamespace {
+		if err := result.RenamedManifestNamedTwice(); err != nil {
+			return nil, err
+		}
+	}
 	result.NormalizeDeprecated()
 	seen := map[string]bool{}
 	for i := range result.ComponentRefs {
@@ -103,6 +109,11 @@ func loadInheritanceSource(ctx context.Context, path, version string, mode recip
 		return nil, err
 	}
 	// Same as readInheritanceSource; the loader has already announced it.
+	if mode != recipe.InheritNamespace {
+		if err := prior.RenamedManifestNamedTwice(); err != nil {
+			return nil, err
+		}
+	}
 	prior.NormalizeDeprecated()
 	return prior, nil
 }

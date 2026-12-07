@@ -237,6 +237,21 @@ func earlierNamedExternalOverlays(provider DataProvider) map[string]bool {
 	return named
 }
 
+// externalOverlayGatesOnNodes returns the error for an external overlay that
+// sets criteria.nodes, which no longer takes part in overlay selection.
+func externalOverlayGatesOnNodes(provider DataProvider, path string, metadata *RecipeMetadata) error {
+	isExternal := provider.Source(path) == CatalogSourceExternal
+	hasNodes := metadata.Spec.Criteria != nil && metadata.Spec.Criteria.Nodes != 0
+	if !isExternal || !hasNodes {
+		return nil
+	}
+	return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+		fmt.Sprintf("external overlay %q sets criteria.nodes=%d which is no longer used for overlay selection (#1781): "+
+			"nodes is metadata-only and the overlay would silently match every query; "+
+			"remove or zero criteria.nodes in your --data catalog",
+			metadata.Metadata.Name, metadata.Spec.Criteria.Nodes))
+}
+
 // buildMetadataStore performs the actual catalog walk against the supplied
 // provider. It is pure with respect to shared package state — the
 // only side effect on package state is the call to seedCriteriaRegistry,
@@ -330,8 +345,9 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 				mixin.Spec.Constraints, path, locSpecConstraints); pathErr != nil {
 				return pathErr
 			}
-			// Before component references merge, or a manifest named by
-			// both its earlier and its current path would render twice.
+			if twiceErr := renamedManifestNamedTwice(mixin.Spec.ComponentRefs, path); twiceErr != nil {
+				return twiceErr
+			}
 			normalizeDeprecatedComponentRefs(mixin.Spec.ComponentRefs, path)
 			store.Mixins[mixin.Metadata.Name] = &mixin
 			slog.Debug("loaded mixin", "name", mixin.Metadata.Name, "path", path)
@@ -402,6 +418,9 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 			return aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf("failed to parse %s", path), parseErr)
 		}
 
+		if twiceErr := renamedManifestNamedTwice(metadata.Spec.ComponentRefs, path); twiceErr != nil {
+			return twiceErr
+		}
 		nameRewritten := normalizeDeprecatedOverlay(&metadata, path)
 
 		if profileErr := ValidateRecipeMetadataProfile(&metadata); profileErr != nil {
@@ -443,14 +462,8 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 			// (not request time) and surfaces as ErrCodeInvalidRequest so
 			// callers can distinguish it from internal errors. Operators must
 			// either remove criteria.nodes from their overlay or strip it to zero.
-			isExternal := provider.Source(path) == CatalogSourceExternal
-			hasNodes := metadata.Spec.Criteria != nil && metadata.Spec.Criteria.Nodes != 0
-			if isExternal && hasNodes {
-				return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
-					fmt.Sprintf("external overlay %q sets criteria.nodes=%d which is no longer used for overlay selection (#1781): "+
-						"nodes is metadata-only and the overlay would silently match every query; "+
-						"remove or zero criteria.nodes in your --data catalog",
-						metadata.Metadata.Name, metadata.Spec.Criteria.Nodes))
+			if nodesErr := externalOverlayGatesOnNodes(provider, path, &metadata); nodesErr != nil {
+				return nodesErr
 			}
 			// Stage this overlay's criteria for registration; the
 			// actual call to seedCriteriaRegistry is deferred until
@@ -481,13 +494,8 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 		return nil, walkErr
 	}
 
-	if store.Base == nil {
-		return nil, aicrerrors.New(aicrerrors.ErrCodeInternal, "base.yaml not found")
-	}
-
-	// Validate base recipe dependencies
-	if err := store.Base.Spec.ValidateDependencies(); err != nil {
-		return nil, aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest, "base recipe validation failed", err)
+	if err := store.validateLoaded(provider, overlayPaths); err != nil {
+		return nil, err
 	}
 
 	// Catalog fully validated — commit staged criteria registrations
@@ -500,6 +508,18 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 	}
 
 	return store, nil
+}
+
+// validateLoaded checks the catalog as a whole once every file is read.
+// overlayPaths names the file each overlay is held from.
+func (s *MetadataStore) validateLoaded(provider DataProvider, overlayPaths map[string]string) error {
+	if s.Base == nil {
+		return aicrerrors.New(aicrerrors.ErrCodeInternal, "base.yaml not found")
+	}
+	if err := s.Base.Spec.ValidateDependencies(); err != nil {
+		return aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest, "base recipe validation failed", err)
+	}
+	return s.siteManifestAtRenamedPath(provider, overlayPaths)
 }
 
 func validateRecipeMixinCatalogHeader(kind, apiVersion, path string) error {
