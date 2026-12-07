@@ -137,9 +137,8 @@ func (d *Deployer) ExtractResult(ctx context.Context) *ctrf.ValidatorResult {
 // first Extra line that parses carries the Job's result nonce and a
 // resultSchema stamp that passes ctrf.TrustsReportedImages, and the same
 // rule decides whether the stamp's ValidationInput version is recorded. In a
-// validator
-// built on validators.Run, relayed output cannot supply that stamp, and
-// processes the check starts do not inherit the nonce.
+// validator built on validators.Run, relayed output cannot supply that stamp,
+// and processes the check starts do not inherit the nonce.
 func (d *Deployer) captureValidatorOutput(ctx context.Context, podName string, result *ctrf.ValidatorResult) {
 	logs, attempts, logErr := d.readValidatorLogs(ctx, podName)
 	switch {
@@ -454,7 +453,7 @@ func processValidatorLogs(logs string) (s sentinels, stdout []string) {
 // parseSentinels returns logs as cleaned, with every ctrf.ExtraLinePrefix,
 // ctrf.ProvenanceLinePrefix, ctrf.ImageLinePrefix and ctrf.PlatformLinePrefix
 // line removed, and the payloads of those lines. A malformed line is logged
-// and skipped without discarding earlier payloads. ctrf.ExtraKeyResultSchema
+// and skipped without discarding earlier payloads. ctrf.ExtraKeyResultSchema,
 // ctrf.ExtraKeyResultNonce and ctrf.ExtraKeyInputVersion are read only from
 // the first Extra line that parses, and the last two are dropped from every
 // line.

@@ -19,7 +19,12 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+	authorizationv1 "k8s.io/api/authorization/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes"
+	clienttesting "k8s.io/client-go/testing"
 
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
@@ -200,6 +205,59 @@ func TestRunPhaseWithholdsVerdictOfOldImage(t *testing.T) {
 			}
 			if env == nil || env.Extra == nil || env.Extra.Catalog == nil || *env.Extra.Catalog != *identity {
 				t.Errorf("environment = %+v, want catalog %+v", env, identity)
+			}
+		})
+	}
+}
+
+// The public entry points identify the catalog of the Validator's provider
+// and hand it to the phase: a passing Job of a listed check is withheld with
+// a standalone catalog, and the report names that catalog.
+func TestValidateEntryPointsApplyTheSelectedCatalog(t *testing.T) {
+	const check = "operator-health"
+	t.Cleanup(v1.SetCatalogInputVersionForTesting(check, 1))
+	declared := validationWithChecks(map[Phase][]string{PhaseDeployment: {check}})
+	identity := recipe.CatalogIdentity{Mode: recipe.CatalogModeStandalone, Digest: testCatalogDigest}
+	standalone := identifiedProvider{DataProvider: recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""), identity: &identity}
+
+	entryPoints := map[string]func(*Validator) (*PhaseResult, error){
+		"ValidatePhases": func(v *Validator) (*PhaseResult, error) {
+			results, err := v.ValidatePhases(t.Context(), []Phase{PhaseDeployment}, declared, nil)
+			if err != nil || len(results) != 1 {
+				return nil, err
+			}
+			return results[0], nil
+		},
+		"ValidatePhase": func(v *Validator) (*PhaseResult, error) {
+			return v.ValidatePhase(t.Context(), PhaseDeployment, declared, nil)
+		},
+	}
+	for name, run := range entryPoints {
+		t.Run(name, func(t *testing.T) {
+			v := New(WithRunID(testRunID), WithKubeconfig("in-memory"), WithCleanup(false),
+				WithServiceAccountName(existingServiceAccountName), WithDataProvider(standalone))
+			cs := abandonClient(t, false, &corev1.ServiceAccount{
+				ObjectMeta: metav1.ObjectMeta{Name: existingServiceAccountName, Namespace: v.Namespace},
+			})
+			cs.PrependReactor("create", "subjectaccessreviews", func(action clienttesting.Action) (bool, runtime.Object, error) {
+				review := action.(clienttesting.CreateAction).GetObject().(*authorizationv1.SubjectAccessReview)
+				review.Status.Allowed = true
+				return true, review, nil
+			})
+			v.kubeClientFactory = func(string) (kubernetes.Interface, error) { return cs, nil }
+
+			got, err := run(v)
+			if err != nil || got == nil {
+				t.Fatalf("%s = %+v, %v", name, got, err)
+			}
+			result := got.Report.Results.Tests[0]
+			if result.Status != ctrf.StatusOther || !strings.Contains(result.Message, "is not credited") {
+				t.Errorf("result = %s, %q; want the verdict withheld", result.Status, result.Message)
+			}
+			env := got.Report.Results.Environment
+			want := ctrf.CatalogIdentity{Mode: identity.Mode, Digest: identity.Digest}
+			if env == nil || env.Extra == nil || env.Extra.Catalog == nil || *env.Extra.Catalog != want {
+				t.Errorf("environment = %+v, want catalog %+v", env, want)
 			}
 		})
 	}

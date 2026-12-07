@@ -845,8 +845,9 @@ no identity:
 - a check that is not listed is unaffected, including a custom validator that
   reports only through its exit code.
 
-With the embedded catalog nothing changes, because the image's catalog is the
-selected one.
+With the embedded catalog no verdict is withheld. As before, the image reads
+the catalog built into it, which is the selected one when the image is built
+from the caller's commit.
 
 To move a check's catalog read to the caller:
 

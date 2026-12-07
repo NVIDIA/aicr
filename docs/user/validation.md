@@ -1870,6 +1870,23 @@ at all, so it is terminal regardless of `--fail-on-error` (see above).
 Fix: upgrade the cluster, or pick a recipe whose readiness constraints match
 the cluster's actual versions.
 
+### Validation input is too large
+
+```text
+validation input is 1310742 bytes, over the 1048576-byte limit of the ConfigMap that carries it to the validator Jobs
+```
+
+The run stops before any validator Job starts and exits 2 (`INVALID_REQUEST`).
+The validation input is the recipe's validation settings, components and
+constraints, and it reaches the Jobs in one ConfigMap, which Kubernetes caps
+at 1 MiB.
+
+Fix: reduce what the recipe sends. The usual cause is a large benchmark
+runtime. It is sent in full whether the recipe writes it inline as
+`nccl-benchmark-runtime` or names a file with `nccl-benchmark-runtime-ref`
+(see
+[Supplying a benchmark runtime for a private service](#supplying-a-benchmark-runtime-for-a-private-service)).
+
 ### Non-standard GPU labels or taints
 
 Default GPU-node discovery looks for `nodeGroup`, `node.kubernetes.io/instance-type`, or GPU-related label substrings. If your cluster uses custom labels, override the scheduling of inner workloads with `--node-selector` and `--toleration`:
