@@ -11,16 +11,16 @@ prototypes rather than shipped AICR features.
 
 ## Introduction
 
-AICR’s cluster configuration needs to support multiple GPU node pools, each
+NVKE needs to support clusters containing multiple GPU node pools, each
 with its own hardware and software settings. For example, a cluster might have
 H100 nodes for training and L40S nodes for inference, or separate pools using
 the same GPU model with different drivers or tuning. Each pool therefore needs
 its own identity and configuration, alongside settings shared by the cluster.
 
-Use one recipe for the shared runtime and explicit driver settings for each
-pool. AICR should combine common driver defaults with those settings, validate
-the result, and generate named `NVIDIADriver` resources through its own manifest
-renderer. One GPU Operator manages the drivers. The design uses existing
+To configure these pools through AICR, use one recipe for the shared runtime
+and explicit driver settings for each pool. AICR should combine common driver
+defaults with those settings, validate the result, and generate named
+`NVIDIADriver` resources through its own manifest renderer. One GPU Operator manages the drivers. The design uses existing
 catalog and structured-value mechanisms, with focused preparation and
 validation changes rather than a new recipe matcher or top-level result kind.
 
