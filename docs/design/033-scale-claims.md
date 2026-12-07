@@ -106,7 +106,8 @@ remain running without OOM kills while the scenario applies API-object
 load. `scale-controller-recovery` could require the restarted controller
 to return to Ready within the scenario's own threshold. Another recipe
 can select different checks or thresholds. Neither the cluster size nor
-the environment label chooses any of these conditions. AICR may ship
+the environment label chooses any of these conditions. A new threshold for an existing measurement can be data alone; a new
+kind of observation requires a check that knows how to make it. AICR may ship
 reusable measurements and example scenarios, but their thresholds are
 not policy for the scale phase.
 
@@ -142,24 +143,19 @@ need to recognize KWOK, Mokka, or any other simulator to run the test.
 For example, API-only nodes do not provide evidence that a kubelet started
 a pod, regardless of what the declaration says.
 
-For each attempted scenario, record the **scenario result** independently:
+Each scenario's check evaluates its conditions and uses the existing
+[validator contract](../contributor/validator.md#container-contract).
+Record the final per-test CTRF status: `passed`, `failed`, `skipped`, or
+`other`. Neither the phase summary nor the CLI exit code is a scenario
+verdict. Report what failed: a Job that expired before its pod could
+schedule did not establish that the workload failed under load.
 
-- **Pass:** The scenario completed and every required condition passed
-  using the required observations. The scenario's result, not the Job
-  exit code alone, establishes the pass.
-- **Fail:** The evidence shows a required condition was false.
-- **Incomplete:** Completion, prerequisites or measurements could not be
-  established, and no required condition was shown to be false. Record
-  the reason, retaining diagnostics and any measurements already obtained.
-  A scenario that never ran is not a pass.
-
-A failure or incomplete result earns no positive claim and does not erase
-an independently passing scenario. If a scenario needs to observe
-workload stability, evidence must cover the workload's pod lifecycles in
-its measurement window. A watch that resumes with full replay preserves
-that coverage; a relist after lost history does not prove that no pod
-restarted or was OOM-killed. Without coverage, do not report a stability
-pass unless an independent source supplies the missing evidence.
+A check reports success only when its required observations establish its
+conditions. For an API readiness check, a reported Ready transition can
+suffice. A controller stability check must establish that the controller
+actually ran and cover its pod lifecycles, including replacements, during
+its measurement window. Neither a simulated Ready status nor a relist
+after lost watch history proves that the controller survived without an OOM.
 
 Record the actual observed load and context of each result. A reported
 load tuple comes from contemporaneous measurements during that scenario's
@@ -186,15 +182,20 @@ following in the evidence:
   control-plane distribution and Kubernetes version, when known;
 - for each scenario, its name and digest of its effective definition
   (including its pass conditions and referenced runner config), the
-  runner identity, relevant resolved component versions and values, the
-  observed load and measurements, and the result with diagnostics.
+  runner identity and result-interpretation version, relevant resolved
+  component versions and values, the observed load and measurements, and
+  the final per-test status with bounded diagnostics.
 
 Include the effective condition definitions in the bundle so a consumer
 can inspect what earned a pass, not just recognize a scenario name. If a
 provider supplies referenced content such as chart values or a runner
 config, bind the content actually used, not only its path. Keep CTRF
 redaction bounded as in ADR-007; carry structured scenario identity and
-results in the signed predicate, not unrestricted `Extra` fields.
+results in the signed predicate, not unrestricted `Extra` fields or stdout.
+A positive entry requires the signed record to match the individual CTRF
+result and contain the required load measurements for that scenario.
+Missing load is not zero. The claim checks this evidence; it does not
+re-evaluate thresholds.
 
 A claim about default-sized recipe values assumes those values were
 actually deployed. A differently configured deployment cannot earn a
@@ -218,26 +219,41 @@ and require its resolved evidence slug to match `<recipe>` before reading
 pointers. For an overlay, `--profile <name=value>` selects a profile using
 existing loading semantics. A hydrated recipe already carries its profile.
 
-Verify the bundles before applying the consumer's signer policy. A
-broken pointer or a bundle that fails verification, has the wrong
-predicate kind, or belongs to a different recipe fails the claim. An
-unsigned run or a run excluded by signer policy cannot supply a claim
-entry. Consumers use the existing verification pins or a signer
-allowlist. Trust choices admit or exclude evidence; they never rename or
-translate the signed environment. A signature identifies the signer and
-binds what was attested; it does not establish that the check is suitable
-for a particular consumer or independently verify the declared environment.
+Verification and admission answer different questions. `aicr evidence verify`
+checks bundle integrity and, for keyless signatures, verifies against the
+Sigstore trust roots. It does not consult the signer allowlist. Its existing
+identity pins and `--key` verification mode are unchanged.
+
+After verification, `aicr evidence claim` matches the verified signer against
+[`recipes/evidence/allowlist.yaml`](../../recipes/evidence/allowlist.yaml)
+shipped with the binary, using the same file, schema and signer classes as
+recipe-evidence corroboration. A match in any class admits the run. A verified
+but unlisted signer is **reported only**: show the source separately, without
+adding a claim entry or failing other signers' results. `--allowlist <file>`
+replaces the shipped list; it does not extend it. Neither `--pointers` nor
+`--data` selects a signer policy.
+
+Unsigned evidence never earns an entry. If no verification key was supplied
+for a key-signed bundle, the claim reports “not verified: no key supplied,”
+omits that bundle and continues processing the others. A broken pointer, a failed signature
+or integrity check, the wrong predicate kind, or a bundle for another recipe
+fails the claim. Admission never changes the signed environment or independently
+establishes that the declared hardware was present.
 
 List each admitted, current, passing scenario result in the environment
-where it was reported, with its observed load and a reference to its
-signed evidence. Compare currency against the resolved recipe revision and
-the effective inputs for that scenario, including pass conditions and
-referenced values. Results for different recipe or scenario revisions can
-be identified as historical; they do not earn a current entry. List
-admitted failures and incomplete results separately, without suppressing
-independent passes. Deduplicate identical evidence, not different
+where it was reported, with its verified source, observed load and a reference
+to its signed evidence. Compare currency against the resolved recipe revision and
+the effective inputs for that scenario, including pass conditions,
+referenced values, runner identity and result-interpretation version.
+Change the interpretation version when an evaluator change can alter a
+verdict. A mismatch makes the result historical, not current.
+Only `passed` earns a positive entry. List admitted `failed`, `skipped`
+and `other` results separately without suppressing passes in the same
+published bundle. Cancellation may leave a local partial report; it is
+not signed and contributes no entry. Deduplicate identical evidence, not different
 observations. Print the recipe and effective input identities and the
-trust inputs used, and order the results deterministically.
+trust inputs used (including the effective allowlist's digest), and order
+results deterministically.
 
 For example, one recipe has these passing results from separate runs:
 
@@ -273,11 +289,17 @@ coverage and freshness they require.
    explicit `scale` phase excluded from `all`. No scale execution yet.
 2. Add the pinned scale Job image, the scenario result transport,
    `scale-evidence/v1` verification, and `aicr evidence claim`. Include the
-   image in the full validator release lifecycle. Test that an incomplete
-   or failed scenario does not suppress a passing sibling, that a claim
-   never joins loads across scenarios or projects between environments,
-   that different scenario revisions remain distinct, and that recipe-test
-   ingest rejects scale evidence.
+   image in the full validator release lifecycle. Round-trip a mixed pass/fail run through default redaction,
+   signing and claim generation: only the passing scenario earns an entry.
+   An all-skipped phase or a passing exit without measured load earns none;
+   a scheduling deadline is not reported as a workload regression. Test
+   that a claim never joins loads across scenarios or projects between
+   environments, that a changed evaluator version retires an old pass,
+   and that recipe-test ingest rejects scale evidence. With two verified
+   signers and only one on the shipped list, both signatures must verify
+   but only the listed signer's passing result earns an entry. Replacing
+   the list with one naming only the other signer must reverse admission
+   without changing either verification result.
 3. Opt in one reference recipe. Demonstrate different scenarios passing
    at different observed loads or in different declared environments, and
    reproduce the claim from the signed bundles. A second recipe should
@@ -291,7 +313,11 @@ contract. NVIDIA can provision its own environments and run scenarios at
 loads available to it. Existing scale tests and simulator pipelines are
 not prerequisites and are not changed by this proposal.
 
-Use main-pinned workflow identities for NVIDIA's signed scale evidence. If
+When onboarding an NVIDIA scale workflow, add its GitHub Actions issuer and
+exact workflow identity at `refs/heads/main` to the existing allowlist through
+normal review. Until listed, its verified results are reported only by default.
+For a report of NVIDIA's own testing, select only those main-pinned scale
+workflow identities when generating the claim. If
 using a released candidate binary, verify the exact bytes and authenticated
 source provenance against reviewed `main` before executing it in a signing
 job. Where a workflow uses reserved GPU capacity, use the reservation's
