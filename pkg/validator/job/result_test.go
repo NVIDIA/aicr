@@ -347,6 +347,9 @@ func TestExtractResultTerminatedFail(t *testing.T) {
 	if result.TerminationMsg != "DaemonSet check failed" {
 		t.Errorf("TerminationMsg = %q", result.TerminationMsg)
 	}
+	if !result.FromContainer {
+		t.Error("FromContainer = false, want the container's own exit code marked")
+	}
 }
 
 func TestExtractResultTerminatedSkip(t *testing.T) {
@@ -612,6 +615,9 @@ func TestExtractResultPodNotFoundDeadlineExceeded(t *testing.T) {
 			}
 			if result.CTRFStatus() != ctrf.StatusFailed {
 				t.Errorf("CTRFStatus = %q, want %q", result.CTRFStatus(), ctrf.StatusFailed)
+			}
+			if result.FromContainer {
+				t.Error("FromContainer = true for an outcome derived from the Job's deadline")
 			}
 			// The message must name BOTH clocks: the deadline Kubernetes
 			// enforced (now the Job deadline) and the check's own budget from
@@ -1034,6 +1040,9 @@ func TestHandleTimeoutContainerTerminated(t *testing.T) {
 	}
 	if result.TerminationMsg != "killed by deadline" {
 		t.Errorf("TerminationMsg = %q", result.TerminationMsg)
+	}
+	if !result.FromContainer {
+		t.Error("FromContainer = false, want the container's own exit code marked")
 	}
 }
 

@@ -584,11 +584,12 @@ func (v *Validator) selectedCatalog() catalogSelection {
 // ValidationInput version that carries them. Such an image read the catalog
 // built into it, which a layered or standalone catalog can differ from. A
 // failure or skip whose logs could not be read carries no version either, and
-// is withheld the same way. A result that is not a verdict, such as a
-// timeout or a crash, is left as it is.
+// is withheld the same way. A result that is not the container's own verdict
+// is left as it is: a timeout, a crash, or an outcome the orchestrator
+// derived from Job state, such as a Job stopped at its deadline.
 func requireCatalogInputVersion(selected catalogSelection, result *ctrf.ValidatorResult) {
 	required, derives := v1.CatalogInputVersion(result.Name)
-	if !selected.external || !derives || result.InputVersion >= required {
+	if !selected.external || !derives || !result.FromContainer || result.InputVersion >= required {
 		return
 	}
 	verdict := result.CTRFStatus()

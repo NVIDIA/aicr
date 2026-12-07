@@ -99,7 +99,7 @@ func (d *Deployer) ExtractResult(ctx context.Context) *ctrf.ValidatorResult {
 	}
 	switch {
 	case cs.State.Terminated != nil:
-		result.ExitCode = cs.State.Terminated.ExitCode
+		result.ExitCode, result.FromContainer = cs.State.Terminated.ExitCode, true
 		result.TerminationMsg = boundTerminationMsg(cs.State.Terminated.Message, defaults.ValidatorMaxTerminationMsgBytes)
 		if cs.State.Terminated.Reason == "OOMKilled" {
 			result.TerminationMsg = "Container OOMKilled"
@@ -585,7 +585,7 @@ func (d *Deployer) HandleTimeout(ctx context.Context, waitCause error) *ctrf.Val
 	}
 
 	if cs.State.Terminated != nil {
-		result.ExitCode = cs.State.Terminated.ExitCode
+		result.ExitCode, result.FromContainer = cs.State.Terminated.ExitCode, true
 		result.TerminationMsg = boundTerminationMsg(cs.State.Terminated.Message, defaults.ValidatorMaxTerminationMsgBytes)
 		result.StartTime = cs.State.Terminated.StartedAt.Time
 		result.CompletionTime = cs.State.Terminated.FinishedAt.Time

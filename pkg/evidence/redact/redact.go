@@ -38,7 +38,9 @@
 //     that key's validator, so an IP under nodesTotal is dropped. This is the
 //     publication boundary, since raw prefixed stdout can bypass emission-side
 //     checks. An Extra map that retains nothing is omitted. Images keeps up
-//     to defaults.ValidatorMaxImageRecords valid records, unaliased.
+//     to defaults.ValidatorMaxImageRecords valid records, unaliased. The
+//     environment's catalog identity is kept only as a catalog mode and a
+//     sha256 digest.
 //
 // Both functions are pure and never alter their inputs.
 package redact
@@ -648,6 +650,7 @@ func boundImages(in []ctrf.PodImage) []ctrf.PodImage {
 
 // ctrfAppliedRules is the static, sorted description of the CTRF scrub.
 var ctrfAppliedRules = []string{
+	"ctrf.environment.extra.bound",
 	"ctrf.tests.extra.allowlist",
 	"ctrf.tests.images.bound",
 	"ctrf.tests.omit:message",
@@ -744,8 +747,9 @@ func redactHeader(h header.Header) header.Header {
 }
 
 // CTRF returns a redacted deep copy of in with per-test Stdout and Message
-// omitted, each per-test Extra map rebuilt against ctrfExtraAllowlist and
-// Images bounded by boundImages, plus the sorted list of applied rule
+// omitted, each per-test Extra map rebuilt against ctrfExtraAllowlist,
+// Images bounded by boundImages and the environment's catalog identity
+// bounded by boundEnvironment, plus the sorted list of applied rule
 // identifiers. It never mutates in. Returns (nil, nil) when in is nil.
 func CTRF(in *ctrf.Report) (*ctrf.Report, []string) {
 	if in == nil {

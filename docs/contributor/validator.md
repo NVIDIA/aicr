@@ -810,6 +810,20 @@ first lines, where a relayed `##AICR-EXTRA##` line might otherwise come first.
 The orchestrator strips `resultNonce` from every `##AICR-EXTRA##` line, so it
 is never published.
 
+All are parsed with `strings.CutPrefix` and the parsers are pure, unit-tested
+functions. They are separate channels on purpose: `RESULT:` surfaces live
+metrics to a human watching a run, so it carries unbounded free-form text and is
+correctly redacted with the rest of `stdout`; `##AICR-EXTRA##` carries structured
+data that must *outlive* redaction, so it is low-cardinality, allowlisted, and
+stripped from the human evidence; `##AICR-PROVENANCE##` carries the one
+structured record that is neither a count nor a code — content digests plus
+template key paths — under its own bounding rule rather than the `Extra`
+allowlist. Do not route structured outcome data through
+`RESULT:` (it would not survive publication) or human prose through
+`##AICR-EXTRA##` (it would be dropped by the allowlist or leak identifiers).
+`##AICR-IMAGE##` carries image records and `##AICR-PLATFORM##` the platform
+set on one, both bounded by `PodImage.Valid` and a record cap.
+
 ### Validation input version
 
 The validation input the Jobs mount carries `inputVersion`, the
@@ -840,8 +854,10 @@ no identity:
   reported `other`, with a message naming the version the check needs. A
   result reports none when the image predates the version, and also when a
   failure's or skip's logs could not be read;
-- a result that is not a verdict, such as a timeout, a crash, or a pass whose
-  logs could not be read, is reported as before; and
+- a result that is not the container's own verdict is reported as before: a
+  timeout, a crash, a pass whose logs could not be read, or an outcome the
+  orchestrator derived from Job state, such as a Job stopped at its deadline
+  whose pod is gone; and
 - a check that is not listed is unaffected, including a custom validator that
   reports only through its exit code.
 
@@ -859,9 +875,11 @@ To move a check's catalog read to the caller:
 3. List the check in `catalogInputVersions` with that version.
 4. Delete the check's read of the embedded catalog.
 
-The CTRF report of each phase that ran its checks names the catalog the run
-read, in `results.environment.extra.catalog`, with the same `mode` and
-`digest` a recipe records as `metadata.catalog`. It is absent when the
+The CTRF report of each phase that ran its checks names the catalog the
+caller selected, in `results.environment.extra.catalog`, with the same `mode`
+and `digest` a recipe records as `metadata.catalog`. It does not show that
+every verdict was computed from that catalog: a check not listed in
+`v1.CatalogInputVersion` still reads the catalog built into its image. It is absent when the
 catalog records no identity, in `--no-cluster` mode, and in the report of a
 phase skipped because an earlier one failed. A catalog whose identity cannot
 be computed is logged as a warning and treated as recording none, so the run
@@ -874,20 +892,6 @@ the same inventory. The recipe's `metadata.artifacts` records the inventory
 and bindings digests; the report does not. For which files the digest
 covers, see
 [Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes).
-
-All are parsed with `strings.CutPrefix` and the parsers are pure, unit-tested
-functions. They are separate channels on purpose: `RESULT:` surfaces live
-metrics to a human watching a run, so it carries unbounded free-form text and is
-correctly redacted with the rest of `stdout`; `##AICR-EXTRA##` carries structured
-data that must *outlive* redaction, so it is low-cardinality, allowlisted, and
-stripped from the human evidence; `##AICR-PROVENANCE##` carries the one
-structured record that is neither a count nor a code — content digests plus
-template key paths — under its own bounding rule rather than the `Extra`
-allowlist. Do not route structured outcome data through
-`RESULT:` (it would not survive publication) or human prose through
-`##AICR-EXTRA##` (it would be dropped by the allowlist or leak identifiers).
-`##AICR-IMAGE##` carries image records and `##AICR-PLATFORM##` the platform
-set on one, both bounded by `PodImage.Valid` and a record cap.
 
 ### Structured evidence that survives redaction
 

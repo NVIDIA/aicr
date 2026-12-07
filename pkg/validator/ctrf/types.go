@@ -257,9 +257,10 @@ type Environment struct {
 
 // EnvironmentExtra is AICR's extension of the CTRF environment.
 type EnvironmentExtra struct {
-	// Catalog identifies the recipe catalog the validation read: the catalog
+	// Catalog identifies the recipe catalog the caller selected: the catalog
 	// the validator catalog was loaded from, and the one the caller derives
-	// check inputs from. With an artifact inventory it is the catalog before
+	// check inputs from. A check that reads the catalog built into its image
+	// does not use it. With an artifact inventory it is the catalog before
 	// bindings are applied, as in a recipe's metadata.catalog. Nil when that
 	// catalog records no identity.
 	Catalog *CatalogIdentity `json:"catalog,omitempty"`

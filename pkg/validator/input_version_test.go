@@ -130,6 +130,7 @@ func TestRequireCatalogInputVersion(t *testing.T) {
 		check    string
 		exitCode int32
 		reported int
+		derived  bool   // the orchestrator derived the outcome from Job state
 		withheld string // the verdict named in the message, empty when credited
 	}{
 		{name: "image reports the needed version", selected: external, check: derived, reported: 2},
@@ -140,13 +141,15 @@ func TestRequireCatalogInputVersion(t *testing.T) {
 		{name: "skip from an older image", selected: external, check: derived, exitCode: 2, withheld: ctrf.StatusSkipped},
 		{name: "timeout is reported as it is", selected: external, check: derived, exitCode: -1},
 		{name: "crash is reported as it is", selected: external, check: derived, exitCode: 137},
+		{name: "Job stopped at its deadline is reported as it is", selected: external, check: derived, exitCode: 1, derived: true},
 		{name: "embedded catalog", check: derived},
 		{name: "check that derives nothing from the catalog", selected: external, check: plain},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			const message = "message from the check"
-			result := &ctrf.ValidatorResult{Name: tt.check, ExitCode: tt.exitCode, TerminationMsg: message, InputVersion: tt.reported}
+			const message = "validator Job did not complete within its 2m0s Job deadline; no pod remains for it"
+			result := &ctrf.ValidatorResult{Name: tt.check, ExitCode: tt.exitCode, TerminationMsg: message,
+				InputVersion: tt.reported, FromContainer: !tt.derived}
 
 			requireCatalogInputVersion(tt.selected, result)
 

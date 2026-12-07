@@ -643,10 +643,12 @@ metadata:
   loading and two it lists as not settled. See
   [Recipes loaded against a different catalog](../user/deprecations.md#recipes-loaded-against-a-different-catalog).
 - **Validation reports carry it.** The CTRF report of each phase that
-  `aicr validate` runs records the catalog the run read, in
-  `results.environment.extra.catalog`, with the same `mode` and `digest`. This
-  is the catalog selected for the run, which can differ from the one the
-  recipe records. A `--no-cluster` run records none. With an artifact
+  `aicr validate` runs records the catalog selected for the run, in
+  `results.environment.extra.catalog`, with the same `mode` and `digest`. It
+  can differ from the catalog the recipe records, and it does not show that
+  every check used it: some deployment checks still read the catalog built
+  into the validator image. A `--no-cluster` run, or a catalog that records
+  no identity, records none. With an artifact
   inventory it is the catalog before bindings are applied, so it does not
   identify the inventory or the bindings; the recipe's `metadata.artifacts`
   does.

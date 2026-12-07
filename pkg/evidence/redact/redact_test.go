@@ -443,6 +443,7 @@ func TestCTRFBoundsCatalogIdentity(t *testing.T) {
 		{"unknown mode", &ctrf.CatalogIdentity{Mode: "node-7.internal", Digest: digest}, false},
 		{"digest without the algorithm", &ctrf.CatalogIdentity{Mode: "layered", Digest: strings.Repeat("ab", 32)}, false},
 		{"digest with trailing text", &ctrf.CatalogIdentity{Mode: "layered", Digest: digest + " 10.0.0.7"}, false},
+		{"digest with leading text", &ctrf.CatalogIdentity{Mode: "layered", Digest: "node-7 " + digest}, false},
 		{"no catalog", nil, false},
 	}
 	for _, tt := range tests {
@@ -451,8 +452,11 @@ func TestCTRFBoundsCatalogIdentity(t *testing.T) {
 				AppName: "aicr", Extra: &ctrf.EnvironmentExtra{Catalog: tt.catalog},
 			}}}
 
-			out, _ := redact.CTRF(in)
+			out, applied := redact.CTRF(in)
 
+			if !slices.Contains(applied, "ctrf.environment.extra.bound") {
+				t.Errorf("applied rules = %v, want the environment bound named", applied)
+			}
 			env := out.Results.Environment
 			if env == nil || env.AppName != "aicr" {
 				t.Fatalf("environment = %+v, want it kept", env)
