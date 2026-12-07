@@ -160,8 +160,8 @@ done
 if [[ "${cmd}" == list ]]; then
   rows=()
   if on planted; then
-    rows+=('{"name":"aks-managed","namespace":"kube-system"}')
-    for r in gpu-operator:gpu-operator nodewright-customizations:nodewright; do
+    rows+=('{"name":"aks-managed-workload-identity","namespace":"kube-system"}')
+    for r in gpu-operator:gpu-operator nodewright-customizations:nodewright aws-efa:kube-system; do
       n="${r%%:*}"
       if ! on "uninstalled-${n}" || on release-sticks; then
         rows+=("{\"name\":\"${n}\",\"namespace\":\"${r#*:}\"}")
@@ -301,7 +301,8 @@ else
   flunk "release order: customizations line ${first_custom:-none}, operator line ${first_operator:-none}"
 fi
 expect_call "uninstall gpu-operator -n gpu-operator --no-hooks --ignore-not-found" "retries a failed uninstall without hooks"
-expect_no_call "uninstall aks-managed" "keeps kube-system releases"
+expect_no_call "uninstall aks-managed-" "keeps AKS's own add-on releases"
+expect_call "uninstall aws-efa -n kube-system " "uninstalls other releases in kube-system"
 expect_call "delete validatingwebhookconfigurations gpu-operator-validator " "deletes the planted webhook"
 expect_no_call "delete (validating|mutating)webhookconfigurations aks-" "keeps the AKS webhooks"
 expect_call "delete crd clusterpolicies.nvidia.com --ignore-not-found" "deletes the planted CRD"
@@ -323,7 +324,7 @@ expect_call "patch clusterpolicies.nvidia.com cluster-policy -n gpu-operator --t
 
 run_case "${CLUSTER}" "${CLUSTER}" planted release-sticks
 expect_rc 1 "fails when a release survives"
-expect_out "releases left: gpu-operator nodewright-customizations" "names the releases left"
+expect_out "releases left: gpu-operator nodewright-customizations aws-efa" "names the releases left"
 
 run_case "${CLUSTER}" "${CLUSTER}" planted label-sticks
 expect_rc 1 "fails when stack node labels survive"

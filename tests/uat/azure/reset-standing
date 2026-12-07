@@ -49,6 +49,7 @@
 set -euo pipefail
 
 KEEP_NAMESPACES='^(default|kube-system|kube-public|kube-node-lease|aks-command)$'
+KEEP_RELEASES='.namespace == "kube-system" and (.name | startswith("aks-managed-"))'
 KEEP_CRDS='\.snapshot\.storage\.k8s\.io$|\.azure\.com$'
 KEEP_WEBHOOKS='^(aks-node-validating-webhook|aks-node-mutating-webhook|aks-webhook-admission-controller|azure-wi-webhook-mutating-webhook-configuration)$'
 KEEP_TAINTS='^(nvidia\.com/gpu|CriticalAddonsOnly|node\.kubernetes\.io/.+|node\.cloudprovider\.kubernetes\.io/.+|kubernetes\.azure\.com/.+)$'
@@ -172,11 +173,11 @@ k get --raw /readyz >/dev/null
 log "connected to ${context}"
 
 # 1. Helm releases. Post-install and customization releases depend on their
-# operators, so they go first; everything outside kube-system goes. With no
-# state flag Helm v4 lists releases in every state, including the
+# operators, so they go first; everything but AKS's own add-on releases goes.
+# With no state flag Helm v4 lists releases in every state, including the
 # pending-install, pending-upgrade and uninstalling ones a cancelled run leaves.
 helm_json=$(h list -A -o json)
-releases=$(jq -r '.[] | select(.namespace != "kube-system")
+releases=$(jq -r ".[] | select(${KEEP_RELEASES} | not)"'
   | [(if (.name | test("(-post|customizations)$")) then 0 else 1 end), .namespace, .name] | @tsv' <<<"${helm_json}" |
   sort -k1,1n | cut -f2-)
 while IFS=$'\t' read -r ns name; do
@@ -292,7 +293,7 @@ done <<<"${nodes}"
 
 # 6. Fail closed if anything outside the keep-lists survived.
 helm_json=$(h list -A -o json)
-left_releases=$(jq -r '.[] | select(.namespace != "kube-system") | .name' <<<"${helm_json}")
+left_releases=$(jq -r ".[] | select(${KEEP_RELEASES} | not) | .name" <<<"${helm_json}")
 all=$(k get crd -o jsonpath="${NAMES}")
 left_crds=$(without "${all}" "${KEEP_CRDS}")
 all=$(k get ns -o jsonpath="${NAMES}")
