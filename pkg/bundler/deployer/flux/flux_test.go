@@ -3734,6 +3734,10 @@ metadata:
 			dynamic: []string{"resources.limits"}, wantConfigMap: "limits: 2Gi"},
 		{name: "dynamic path with no bundle-time value is not rendered", ref: chartRef, pre: one(refuses), main: one(refuses), values: incomplete,
 			dynamic: []string{"resources.limits"}, wantConfigMap: `limits: ""`},
+		{name: "dynamic path with only a pre chart is not rendered", ref: chartRef, pre: one(refuses), values: complete,
+			dynamic: []string{"resources.limits"}},
+		{name: "dynamic paths are logged sorted and once each", ref: chartRef, main: one(refuses), values: complete,
+			dynamic: []string{"resources.requests", "resources.limits", "resources.requests"}, wantConfigMap: "limits: 2Gi"},
 		{name: "dynamic path with no values at all is not rendered", ref: chartRef, main: one(refuses),
 			dynamic: []string{"resources.limits"}, wantConfigMap: `limits: ""`},
 
@@ -3783,6 +3787,34 @@ metadata:
 
 			outputDir := t.TempDir()
 			_, err := g.Generate(context.Background(), outputDir)
+			var skipWarnings []string
+			for _, line := range strings.Split(logs.String(), "\n") {
+				if strings.Contains(line, "manifest templates of a component with dynamic paths not checked at bundle time") {
+					skipWarnings = append(skipWarnings, line)
+				}
+			}
+			wantSkipWarnings := 0
+			if len(tt.dynamic) > 0 {
+				wantSkipWarnings = 1
+			}
+			if len(skipWarnings) != wantSkipWarnings {
+				t.Fatalf("logged %d skipped-component warnings, want %d:\n%s", len(skipWarnings), wantSkipWarnings, logs.String())
+			}
+			if wantSkipWarnings == 1 {
+				// Sorted, each path once, whatever order and repeats it was
+				// given in.
+				paths := slices.Clone(tt.dynamic)
+				slices.Sort(paths)
+				paths = slices.Compact(paths)
+				// The text handler quotes a value that contains a space.
+				want := fmt.Sprintf("component=%s dynamicPaths=%s", comp, fmt.Sprint(paths))
+				if len(paths) > 1 {
+					want = fmt.Sprintf("component=%s dynamicPaths=%q", comp, fmt.Sprint(paths))
+				}
+				if !strings.Contains(skipWarnings[0], want) {
+					t.Errorf("skipped-component warning %q does not contain %q", skipWarnings[0], want)
+				}
+			}
 			if got := strings.Count(logs.String(), "manifest template not checked at bundle time"); got != len(tt.wantWarn) {
 				t.Errorf("logged %d unchecked-template warnings, want %d:\n%s", got, len(tt.wantWarn), logs.String())
 			}
@@ -3896,6 +3928,39 @@ kind: ConfigMap
 				}
 			}
 		})
+	}
+}
+
+// TestGenerate_DynamicComponentWithoutManifestsLogsNoSkip checks that the
+// skipped-check warning is kept for components that have templates to check.
+func TestGenerate_DynamicComponentWithoutManifestsLogsNoSkip(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	recipeResult := &recipe.RecipeResult{}
+	recipeResult.Metadata.Version = testVersion
+	recipeResult.ComponentRefs = []recipe.ComponentRef{{
+		Name:      "gpu-operator",
+		Namespace: "gpu-operator",
+		Chart:     "gpu-operator",
+		Version:   "v25.3.3",
+		Type:      recipe.ComponentTypeHelm,
+		Source:    "https://helm.ngc.nvidia.com/nvidia",
+	}}
+	g := &Generator{
+		RecipeResult:    recipeResult,
+		ComponentValues: map[string]map[string]any{"gpu-operator": {"driver": map[string]any{"version": "580"}}},
+		DynamicValues:   map[string][]string{"gpu-operator": {"driver.version"}},
+		Version:         "v0.9.0",
+		RepoURL:         "https://github.com/my-org/gitops.git",
+	}
+	if _, err := g.Generate(context.Background(), t.TempDir()); err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+	if strings.Contains(logs.String(), "not checked at bundle time") {
+		t.Errorf("logged a skipped check for a component with no manifests:\n%s", logs.String())
 	}
 }
 

@@ -294,9 +294,10 @@ This closes a fail-open gate rather than deprecating a behavior: Flux already
 refused these values when it rendered the release, so per the
 [deprecation policy](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
 it owes no notice window. Only a template's own `fail` refuses the bundle. A
-component with a `--dynamic` path is not checked, because `flux` moves that
-path's value into a ConfigMap that is completed at install time, and a
-template that AICR's renderer cannot evaluate is logged and left for Flux. See
+component with a `--dynamic` path is logged and not checked, because `flux`
+moves that path's value into a ConfigMap that is completed at install time,
+and a template that AICR's renderer cannot evaluate is logged and left for
+Flux. See
 [Overrides that cannot take effect are rejected](bundling.md#overrides-that-cannot-take-effect-are-rejected).
 
 **What to do.** Nothing, unless a pipeline generates a `flux` bundle from

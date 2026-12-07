@@ -792,7 +792,8 @@ references.
 bundle-time values, and discards the result, so values that a template
 rejects with `fail` fail the bundle before it reaches the cluster. It
 skips a component that has a `--dynamic` path, because that path's value is
-completed in the ConfigMap at install time; Flux reports a template that
+completed in the ConfigMap at install time, and logs a warning that names
+the component and its `--dynamic` paths. Flux reports a template that
 rejects the result when it reconciles the release.
 
 That check uses AICR's own renderer, not Helm, and only a template's own

@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -246,13 +247,21 @@ func (g *Generator) chartDataFor(dirName, payloadVersion string) ChartData {
 // Nothing else refuses the bundle, because Helm renders these templates on
 // the cluster and may accept what this render does not. A template that
 // manifest.Render cannot parse or execute is logged. A component with dynamic
-// paths is not rendered: their values are completed in the component's
-// valuesFrom ConfigMap at install time.
+// paths is not rendered, because their values are completed in the
+// component's valuesFrom ConfigMap at install time; the skip is logged when
+// the component has manifests.
 // The render uses Sprig's default, so that default does not steer the check
 // away from what Helm does.
 func (g *Generator) trialRenderManifests(ctx context.Context, refs []recipe.ComponentRef) error {
 	for _, ref := range refs {
-		if len(g.DynamicValues[ref.Name]) > 0 {
+		if dynamicPaths := g.DynamicValues[ref.Name]; len(dynamicPaths) > 0 {
+			if len(g.ComponentPreManifests[ref.Name])+len(g.ComponentManifests[ref.Name]) > 0 {
+				// The paths arrive in no fixed order and may repeat.
+				paths := slices.Clone(dynamicPaths)
+				slices.Sort(paths)
+				slog.Warn("manifest templates of a component with dynamic paths not checked at bundle time; Flux renders them when it reconciles the release",
+					"component", ref.Name, "dynamicPaths", slices.Compact(paths))
+			}
 			continue
 		}
 		values := g.ComponentValues[ref.Name]

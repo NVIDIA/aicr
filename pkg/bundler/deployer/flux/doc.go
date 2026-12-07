@@ -50,8 +50,8 @@ helm-controller renders them when it reconciles the release. The generator
 also renders each one once, with the component's bundle-time values, and
 discards the output, so that values a template refuses with fail refuse the
 bundle. No other render error does, and a component with dynamic paths is not
-rendered. That render uses Sprig's default, as Helm does, which returns its
-fallback for false, zero, and an empty list or map.
+rendered; both are logged. That render uses Sprig's default, as Helm does,
+which returns its fallback for false, zero, and an empty list or map.
 
 # Source Deduplication
 
