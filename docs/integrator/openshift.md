@@ -375,6 +375,72 @@ aicr bundle -r recipe.yaml -o ./ocp-bundle
 
 Without `--readiness-hooks`, OLM and CR charts still deploy but there is no gate between them. The CR may be applied before the operator is ready, which can cause transient errors until the operator catches up.
 
+### Network Operator Subscription Rename
+
+Bundles from earlier releases subscribed `network-operator-ocp-olm` to package `nvidia-network-operator-certified` on channel `v24.7`, which the certified-operators catalog does not offer, so OLM never installed the Network Operator. The component now subscribes to package `nvidia-network-operator` on channel `v26.7`, and its OperatorGroup targets the component's namespace unless `operatorGroup.targetNamespaces` lists others, since the operator supports only the OwnNamespace and SingleNamespace install modes. The package name is also the Subscription's name, so upgrading replaces one Subscription with another.
+
+Helm, Helmfile, Terraform and Argo CD manage the Subscription as a release resource and remove the old one on upgrade. Flux manages it as a Helm hook, so the upgrade creates the new Subscription and leaves the old one in place. OLM resolves the Subscriptions in a namespace together, so the old, unresolvable one keeps the new one in `ResolutionFailed`. After the first Flux upgrade, remove it and wait for the operator:
+
+```bash
+NAMESPACE="nvidia-network-operator"
+oc get subscription -n "${NAMESPACE}" -o custom-columns=NAME:.metadata.name,PACKAGE:.spec.name,CHANNEL:.spec.channel
+oc delete subscription nvidia-network-operator-certified -n "${NAMESPACE}" --ignore-not-found
+oc wait subscription nvidia-network-operator -n "${NAMESPACE}" \
+  --for=jsonpath='{.status.state}'=AtLatestKnown --timeout=15m
+CSV="$(oc get subscription nvidia-network-operator -n "${NAMESPACE}" -o jsonpath='{.status.installedCSV}')"
+oc wait csv "${CSV}" -n "${NAMESPACE}" --for=jsonpath='{.status.phase}'=Succeeded --timeout=10m
+```
+
+OLM retries resolution after a back-off, so the install can take a few minutes to start. Once the CSV has `Succeeded`, reconcile the `network-operator-ocp` HelmRelease so its `NicClusterPolicy` applies. `--reset` clears the retries it used up while the CRD was missing:
+
+```bash
+flux reconcile helmrelease network-operator-ocp -n flux-system --reset
+```
+
+**Rolling back.** Bundles from earlier releases bring back the all-namespaces OperatorGroup, which the operator does not support: the installed CSV moves to `Failed` with `UnsupportedOperatorGroup`. Under Flux they also re-create the old `nvidia-network-operator-certified` Subscription next to the corrected one, which leaves both unresolved again. When rolling back other changes, keep this component's package, channel and OperatorGroup scope from this release. If a rollback already restored them, deploy this layout again, then remove the old Subscription as above.
+
+With Helm, Helmfile, Terraform and Argo CD, the rollback also deletes the corrected Subscription but leaves its CSV installed. After the redeploy, the new Subscription stays in `ResolutionFailed`, because the CSV `exists and is not referenced by a subscription`. Delete the CSV that message names, and the Subscription installs it again. The operator restarts; its CRDs and the `NicClusterPolicy` stay:
+
+```bash
+NAMESPACE="nvidia-network-operator"
+oc get subscription nvidia-network-operator -n "${NAMESPACE}" \
+  -o jsonpath='{.status.conditions[?(@.type=="ResolutionFailed")].message}{"\n"}'
+oc delete csv nvidia-network-operator.v26.7.1 -n "${NAMESPACE}"
+oc wait subscription nvidia-network-operator -n "${NAMESPACE}" \
+  --for=jsonpath='{.status.state}'=AtLatestKnown --timeout=15m
+```
+
+**Uninstalling under Flux.** The Flux Kustomization that applies the bundle re-creates a HelmRelease deleted only from the cluster, so remove the releases from the bundle's root `kustomization.yaml` and commit instead. With `prune: true`, as the bundle README configures, Flux then deletes each HelmRelease and helm-controller runs `helm uninstall`. That leaves this component's Subscription and OperatorGroup in place, because Flux manages them as Helm hooks, and under Automatic approval the Subscription keeps managing the operator. Other releases can depend on these two: in the stock bundle, `gpu-operator-ocp` lists `network-operator-ocp` under `dependsOn`, and Flux stops reconciling a release whose dependency is gone. Dropping the `dependsOn` entry does not remove the need: the stock GPU Operator enables RDMA (`driver.rdma.enabled`) without a host MOFED, so it relies on the networking driver the Network Operator deploys. Uninstall the Network Operator only once no release depends on it: remove the dependents first, or move them to a configuration that does not use this networking, such as RDMA turned off, drop the `dependsOn` entry, and let them reconcile. To list them:
+
+```bash
+oc get helmrelease -n flux-system -o jsonpath='{range .items[*]}{.metadata.name}{": "}{.spec.dependsOn[*].name}{"\n"}{end}' \
+  | grep -v '^network-operator-ocp' | grep network-operator-ocp
+```
+
+Then uninstall in stages:
+
+1. Remove the `network-operator-ocp/` entry and commit. Wait for Flux to prune the policy while the operator still runs and can clean up what it deployed. The policy is `nic-cluster-policy` unless the component's `name` value overrides it:
+
+   ```bash
+   oc wait nicclusterpolicy nic-cluster-policy --for=delete --timeout=15m
+   ```
+
+2. Remove the `network-operator-ocp-olm/` entry and commit. Once Flux has removed that release, delete the Subscription it leaves, so OLM stops managing the operator. Read the CSV name first; the Subscription holds it:
+
+   ```bash
+   NAMESPACE="nvidia-network-operator"
+   oc wait helmrelease network-operator-ocp-olm -n flux-system --for=delete --timeout=10m
+   CSV="$(oc get subscription nvidia-network-operator -n "${NAMESPACE}" -o jsonpath='{.status.installedCSV}')"
+   oc delete subscription nvidia-network-operator -n "${NAMESPACE}" --ignore-not-found
+   ```
+
+3. Optionally, to remove the operator too, delete its CSV and then the OperatorGroup. Keep the OperatorGroup while the CSV stays: without one, OLM marks the CSV `Failed` with `NoOperatorGroup`.
+
+   ```bash
+   oc delete csv "${CSV}" -n "${NAMESPACE}" --ignore-not-found
+   oc delete operatorgroup network-operator-group -n "${NAMESPACE}" --ignore-not-found
+   ```
+
 ## Values Structure
 
 All OCP components follow a consistent values structure. Understanding this pattern makes it straightforward to customize any operator, whether currently supported or added in the future.
@@ -396,6 +462,8 @@ operatorGroup:
   targetNamespaces:                        # empty list = AllNamespaces install mode
     - <operator-namespace>
 ```
+
+`network-operator-ocp-olm` is the exception: the Network Operator does not support the AllNamespaces install mode, so an empty `targetNamespaces` targets the component's own `namespace`. An explicit override can name only one namespace, since the operator supports the OwnNamespace and SingleNamespace modes but not MultiNamespace.
 
 ### CR Values (Phase 2)
 
