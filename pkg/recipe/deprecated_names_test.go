@@ -1882,6 +1882,7 @@ func TestOverlayFilesUnderBothNames(t *testing.T) {
 		earlier []byte // overlays/vr200-lab.yaml
 		current []byte // overlays/vera-rubin-nvl72-lab.yaml
 		between []byte // overlays/vf-lab.yaml, which sorts between the two
+		other   bool   // the current-named file is not an overlay
 		wantErr bool
 	}{
 		{name: "both define one overlay under the current name", earlier: overlay("lab-training", "training"),
@@ -1892,6 +1893,10 @@ func TestOverlayFilesUnderBothNames(t *testing.T) {
 			current: overlay("lab-training", "training"), between: overlay("lab-training", "training"), wantErr: true},
 		{name: "each defines its own overlay", earlier: overlay("lab-training", "training"),
 			current: overlay("lab-inference", "inference")},
+		// Another kind of document under overlays/ may share the overlay's
+		// name: it is not a second copy of the overlay.
+		{name: "one is an overlay and the other a ConfigMap of the same name", earlier: overlay("lab-training", "training"),
+			current: []byte("kind: ConfigMap\napiVersion: v1\nmetadata:\n  name: lab-training\ndata:\n  key: value\n"), other: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1919,7 +1924,11 @@ func TestOverlayFilesUnderBothNames(t *testing.T) {
 			if err != nil {
 				t.Fatalf("LoadMetadataStoreFor: %v", err)
 			}
-			for _, want := range []string{"lab-training", "lab-inference"} {
+			loaded := []string{"lab-training", "lab-inference"}
+			if tt.other {
+				loaded = loaded[:1]
+			}
+			for _, want := range loaded {
 				if _, found := store.Overlays[want]; !found {
 					t.Errorf("overlay %s was not loaded", want)
 				}

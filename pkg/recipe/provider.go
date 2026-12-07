@@ -497,15 +497,18 @@ func NewLayeredDataProvider(embedded *EmbeddedDataProvider, config LayeredProvid
 // opened, by what the files declare, so that every consumer gets the same
 // answer, including one that never loads the overlays, such as bundling a
 // saved recipe. Two different overlays in such a pair are a site's own
-// naming. A file that cannot be read or parsed is left to the catalog load.
+// naming, and so is a pair in which one file is not an overlay. A file that
+// cannot be read or parsed is left to the catalog load.
 func sameOverlayUnderBothNames(config LayeredProviderConfig, earlier, current string) error {
 	declared := func(path string) string {
 		data, err := readExternalFile(config.ExternalDir, path, config.MaxFileSize, config.AllowSymlinks)
 		if err != nil {
 			return ""
 		}
+		// Only an overlay: any other document kept under overlays/, such as
+		// a ConfigMap an overlay refers to, may share its name.
 		var header RecipeMetadataHeader
-		if yaml.Unmarshal(data, &header) != nil {
+		if yaml.Unmarshal(data, &header) != nil || header.Kind != RecipeMetadataKind {
 			return ""
 		}
 		name, _ := CurrentRecipeName(header.Metadata.Name)
