@@ -56,10 +56,11 @@ on:
       - 'recipes/components/prometheus-operator-crds/**'
       - 'tests/e2e/nvsentinel-log-collector/**'
       - 'pkg/bundler/deployer/localformat/templates/**'
-      # run.sh sources tools/common and tests/e2e/lib/nvsentinel-mongodb.sh, and is
-      # invoked through a make target.
+      # run.sh sources tools/common, tests/e2e/lib/nvsentinel-mongodb.sh and
+      # tests/e2e/lib/unscheduled-pods.sh, and is invoked through a make target.
       - 'tools/common'
       - 'tests/e2e/lib/nvsentinel-mongodb.sh'
+      - 'tests/e2e/lib/unscheduled-pods.sh'
       - 'Makefile'
       - '.github/workflows/nvsentinel-log-collector-e2e.yaml'
       - '.github/actions/setup-build-tools/**'

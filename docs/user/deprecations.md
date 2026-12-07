@@ -405,6 +405,129 @@ Two cases are not reported through v1.x:
 staged `bundle` directory, so also run the command from a working directory
 outside the `--data` directory.
 
+### `--require-gpu` skipping GPU node auto-targeting in restricted snapshot mode
+
+**Surface:** CLI, config file, Go SDK ·
+**Deprecated in:** v1.5 · **Removed in:** v1.5 (entry moves to Removed when its tag lands)
+
+`aicr snapshot --privileged=false --require-gpu`, with no `--node-selector` or
+`--runtime-class`, now targets nodes labeled `nvidia.com/gpu.present=true`, as
+every other restricted run does. It used to skip
+[GPU node auto-targeting](agent-deployment.md#gpu-node-auto-targeting). Restricted
+mode adds no `nvidia.com/gpu` request, so the agent could land on a CPU node. The
+same applies to `spec.snapshot.agent.requireGpu` with
+`spec.snapshot.execution.privileged: false`, and to a Go SDK `AgentConfig` with
+`RequireGPU` set and `Privileged` false. Each run placed this way logs a warning.
+
+If the labeled GPU nodes cannot run the agent, the run now times out instead of
+finishing on a CPU node. This ships without a notice window because the skipped
+auto-targeting left restricted `--require-gpu` runs with no GPU placement at all.
+
+**What to do.** Nothing, if the agent should run on a GPU node. To choose its node,
+set `--node-selector`, `spec.snapshot.agent.nodeSelector`, or
+`AgentConfig.NodeSelector`.
+
+### Recipes loaded against a different catalog
+
+**Surface:** CLI, REST, Go SDK ·
+**Deprecated in:** v1.5 · **Removed in:** v2.0.0
+
+A saved recipe records the catalog it was resolved from (`metadata.catalog`).
+Its values files and manifests are read again, from the catalog selected at
+that time, when the recipe is bundled or validated. If that catalog is not the
+recorded one, the bundle can combine the recipe's component versions with
+another catalog's files.
+
+These read a saved recipe and compare its record with the selected catalog:
+
+- `aicr bundle --recipe`, `aicr validate --recipe`, `aicr query --recipe` and
+  `aicr mirror list --recipe`;
+- `POST /v1/bundle`, for the recipe in the request body; and
+- the Go SDK's `Client.LoadRecipe` and `Client.AdoptRecipe`.
+
+The comparison has four outcomes:
+
+- **The same catalog.** Nothing is reported.
+- **Both are the embedded catalog, with different digests.** The recipe was
+  resolved by another `aicr` release. It loads, and an info-level log line
+  says so. This is not deprecated and stays after v2.0.0, so a saved recipe
+  keeps loading after an upgrade.
+- **Any other difference.** This is the deprecated case. Examples are a
+  `--data` directory edited since the recipe was resolved, a recipe resolved
+  with `--data` and loaded without it, and a recipe resolved without `--data`
+  and loaded with it. A layered recipe also differs after an `aicr` upgrade
+  that changes the embedded catalog, because its digest covers the embedded
+  files as well as the directory.
+  A `--data` directory that is the root of a git clone differs after a
+  commit or a fetch, and between two clones of the same commit, because
+  files under `.git/` count.
+- **No record.** A recipe written by v1.4 or earlier, or resolved from a
+  source that records no identity, loads. The command warns that the recipe
+  cannot be compared, for the embedded catalog too, because a recipe
+  resolved with `--data` and loaded without it looks the same. A Go SDK
+  `Client` and the API server log this warning once. This is not deprecated.
+
+Through v1.x, the deprecated case still loads and the command warns, naming
+the recorded and selected mode and digest. The warning does not name the
+recipe file or URL. `POST /v1/bundle` returns the bundle with a `Link` response
+header, `rel="deprecation"`, pointing at this entry. Go SDK callers see the
+warning through `slog`, and `RecipeResult.CatalogNotice` reports it; no
+identifier is deprecated, so `staticcheck` reports nothing.
+
+From v2.0.0 the deprecated case fails with `INVALID_REQUEST`. One of its
+examples keeps loading and two are not settled.
+[#4216](https://github.com/NVIDIA/aicr/issues/4216) tracks all three:
+
+- **A layered recipe after an `aicr` upgrade.** It keeps loading when its
+  `--data` directory is unchanged. It warns through v1.x because the record
+  cannot yet tell that case from an edited directory.
+- **A `--data` directory given only to `aicr validate`.** Whether this stays
+  supported for a recipe resolved without the directory is undecided.
+- **A directory that differs only under `.git/`.** Whether VCS metadata
+  counts toward the digest is undecided.
+
+Three cases make no comparison:
+
+- **A catalog that records no identity.** This is an OCI catalog source, or a
+  `--data` directory read without capture. Recipes resolved from it carry no
+  record, so a recipe without one is not reported here either. See
+  [Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes).
+- **The recipes of `aicr upgrade-check --from` and `--to`.** The command
+  compares the two recipes with each other. It always runs on the embedded
+  catalog and has no `--data` flag.
+- **The prior recipe of `--inherit-from`.** It supplies component
+  identity to a new resolution, which records the selected catalog.
+
+If the selected catalog's identity cannot be computed, the command warns that
+a saved recipe was not checked and continues. A recipe overlay
+(`kind: RecipeMetadata`) given to `--recipe` is resolved from that catalog and
+records it, so there the command fails.
+
+A recipe resolved with an artifact inventory is unchanged: it is already
+rejected when its recorded inputs differ from the supplied ones.
+
+**What to do.** Load the recipe with the catalog it was resolved from: the
+same `--data` directory, unedited, and the same `--external-only` choice.
+Where that catalog no longer exists, resolve the recipe again with `aicr
+recipe`, from the catalog you load it with:
+
+- **The catalog changed on purpose.** Resolve again.
+- **A layered recipe after an `aicr` upgrade.** The earlier embedded catalog
+  is gone, so resolve again with the new release and the same `--data`
+  directory.
+- **A `--data` directory with VCS metadata.** Point `--data` at a directory
+  without it, such as a `git archive` export or a subdirectory of the clone,
+  and resolve again there. A recipe resolved from the clone recorded the
+  files under `.git/`, so it does not match the export.
+- **A recipe posted to `POST /v1/bundle`.** The API server reads only the
+  embedded catalog and takes no `--data`. Build the bundle with `aicr bundle`
+  and the recipe's `--data` directory instead, or post a recipe resolved from
+  the embedded catalog.
+- **A recipe with no record.** Resolve it again from the catalog you intend
+  to load it with. That records the catalog and stops the warning, provided
+  the catalog records an identity: an OCI source or a `--data` directory
+  read without capture does not.
+
 ## Removed
 
 ### Alpha artifact `apiVersion` values
