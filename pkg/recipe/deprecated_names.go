@@ -136,19 +136,38 @@ func currentOverlayPath(catalogPath string) (string, bool) {
 }
 
 // CurrentManifestPaths returns files with every manifest named by its earlier
-// path replaced by its current one. The input is not modified.
-func CurrentManifestPaths(files []string) []string {
+// path replaced by its current one, except the earlier paths in keep. The
+// input is not modified.
+func CurrentManifestPaths(files []string, keep map[string]bool) []string {
 	if files == nil {
 		return nil
 	}
 	out := make([]string, len(files))
 	for i, file := range files {
 		out[i] = file
-		if current, renamed := renamedManifests[file]; renamed {
+		if current, renamed := renamedManifests[file]; renamed && !keep[file] {
 			out[i] = current
 		}
 	}
 	return out
+}
+
+// RenamedManifests returns the current catalog path of every renamed
+// component manifest, keyed by its earlier path.
+func RenamedManifests() map[string]string {
+	return maps.Clone(renamedManifests)
+}
+
+// earlierOverlayPath returns the catalog path an overlay file named for the
+// current accelerator value had before the rename, and reports whether
+// catalogPath is one.
+func earlierOverlayPath(catalogPath string) (string, bool) {
+	if !strings.HasPrefix(catalogPath, overlaysDir) {
+		return catalogPath, false
+	}
+	dir, file := path.Split(catalogPath)
+	earlier, renamed := swapNamePrefix(file, string(CriteriaAcceleratorVeraRubinNVL72), string(CriteriaAcceleratorVR200))
+	return dir + earlier, renamed
 }
 
 // currentBenchmarkProfile returns an "accelerator/service" benchmark profile
@@ -284,8 +303,8 @@ func (r *RecipeResult) NormalizeDeprecated() bool {
 	}
 	for i := range r.ComponentRefs {
 		ref := &r.ComponentRefs[i]
-		ref.ManifestFiles = CurrentManifestPaths(ref.ManifestFiles)
-		ref.PreManifestFiles = CurrentManifestPaths(ref.PreManifestFiles)
+		ref.ManifestFiles = CurrentManifestPaths(ref.ManifestFiles, nil)
+		ref.PreManifestFiles = CurrentManifestPaths(ref.PreManifestFiles, nil)
 		if ref.Name == nodewrightCustomizationsComponent {
 			if accelerator, ok := ref.Overrides["accelerator"].(string); ok {
 				if _, earlier := DeprecatedAcceleratorNotice(accelerator); earlier {
@@ -387,6 +406,26 @@ func canonicalTunedAccelerator(component string, values map[string]any) (depreca
 		values["accelerator"] = string(CriteriaAcceleratorVeraRubinNVL72)
 	}
 	return notice, deprecated
+}
+
+// withCurrentTunedAccelerator returns values with a tuning accelerator given
+// in the earlier spelling replaced. It returns values itself when there is
+// nothing to replace and a shallow copy otherwise, so a caller's values are
+// never changed.
+func withCurrentTunedAccelerator(component string, values map[string]any) map[string]any {
+	if component != nodewrightCustomizationsComponent {
+		return values
+	}
+	accelerator, ok := values["accelerator"].(string)
+	if !ok {
+		return values
+	}
+	if _, deprecated := DeprecatedAcceleratorNotice(accelerator); !deprecated {
+		return values
+	}
+	current := maps.Clone(values)
+	current["accelerator"] = string(CriteriaAcceleratorVeraRubinNVL72)
+	return current
 }
 
 // DeprecatedTunedOverride returns the notice owed when value overrides, keyed

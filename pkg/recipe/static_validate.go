@@ -375,7 +375,10 @@ func validateStaticOverlayName(ctx context.Context, dp DataProvider, path, dataD
 	// The current catalog path of the input, when it is a file of dataDir
 	// named for the earlier accelerator value; empty otherwise.
 	var inputCurrentPath string
-	if root, rootErr := filepath.EvalSymlinks(dataDir); rootErr == nil {
+	if root, rootErr := filepath.Abs(dataDir); rootErr == nil {
+		if resolved, resolveErr := filepath.EvalSymlinks(root); resolveErr == nil {
+			root = resolved
+		}
 		if rel, relErr := filepath.Rel(root, inputPath); relErr == nil {
 			if current, renamed := currentOverlayPath(filepath.ToSlash(rel)); renamed {
 				inputCurrentPath = current

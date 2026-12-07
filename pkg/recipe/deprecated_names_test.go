@@ -1124,7 +1124,7 @@ func TestAllowListAdmitsEarlierCriteria(t *testing.T) {
 
 func TestCurrentManifestPaths(t *testing.T) {
 	given := []string{"components/sriov-ib-networks/manifests/nvke-vr200.yaml", "components/x/manifests/other.yaml"}
-	got := CurrentManifestPaths(given)
+	got := CurrentManifestPaths(given, nil)
 	want := []string{"components/sriov-ib-networks/manifests/nvke-vera-rubin-nvl72.yaml", "components/x/manifests/other.yaml"}
 	if !slices.Equal(got, want) {
 		t.Errorf("CurrentManifestPaths = %v, want %v", got, want)
@@ -1132,7 +1132,7 @@ func TestCurrentManifestPaths(t *testing.T) {
 	if given[0] != "components/sriov-ib-networks/manifests/nvke-vr200.yaml" {
 		t.Error("the input was modified")
 	}
-	if CurrentManifestPaths(nil) != nil {
+	if CurrentManifestPaths(nil, nil) != nil {
 		t.Error("a nil list did not stay nil")
 	}
 }
@@ -1184,6 +1184,13 @@ func TestValidateStaticOverlayNameEarlierFileInCapturedCatalog(t *testing.T) {
 			err := validateStaticOverlayName(t.Context(), &ArtifactProvider{files: files}, input, dataDir, header)
 			if (err != nil) != tt.wantError {
 				t.Errorf("validateStaticOverlayName() error = %v, wantError %v", err, tt.wantError)
+			}
+
+			t.Chdir(filepath.Dir(dataDir))
+			relative := filepath.Base(dataDir)
+			err = validateStaticOverlayName(t.Context(), &ArtifactProvider{files: files}, input, relative, header)
+			if (err != nil) != tt.wantError {
+				t.Errorf("validateStaticOverlayName() with a relative directory error = %v, wantError %v", err, tt.wantError)
 			}
 		})
 	}
@@ -1268,7 +1275,105 @@ func TestProfileLockAcceptsEarlierTunedAccelerator(t *testing.T) {
 	if err := result.ValidateProfileLock(ctx, result.ComponentRefs, candidate(string(CriteriaAcceleratorVeraRubinNVL72)), nil); err != nil {
 		t.Errorf("the lock rejected the saved recipe's own accelerator: %v", err)
 	}
+	// A caller that does not bring its candidate to the current spelling
+	// hands the lock the saved value, which is left as the caller gave it.
+	saved := candidate(earlierAccelerator)
+	if err := result.ValidateProfileLock(ctx, result.ComponentRefs, saved, nil); err != nil {
+		t.Errorf("the lock rejected the saved recipe's accelerator as saved: %v", err)
+	}
+	if got := saved[nodewrightCustomizationsComponent]["accelerator"]; got != earlierAccelerator {
+		t.Errorf("the lock changed the caller's candidate to %v", got)
+	}
 	if err := result.ValidateProfileLock(ctx, result.ComponentRefs, candidate("gb300"), nil); err == nil {
 		t.Error("the lock accepted a different accelerator")
+	}
+}
+
+// A captured catalog is walked in name order and keeps the file it reaches
+// last. Renaming the stock overlay files moved them earlier in that order, so
+// a site file that repeats a stock overlay's name and sorts between the two
+// file names must keep losing to the stock overlay, and one that sorts after
+// both must keep winning.
+func TestRenamedStockOverlayKeepsItsPrecedence(t *testing.T) {
+	ctx := t.Context()
+	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), "")
+	registry, err := embedded.ReadFile(ctx, RegistryFileName)
+	if err != nil {
+		t.Fatalf("read embedded registry: %v", err)
+	}
+	const stock = "vera-rubin-nvl72-rke2-ubuntu-training"
+	site := []byte("kind: RecipeMetadata\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: vr200-rke2-ubuntu-training\n" +
+		"spec:\n  base: rke2-training\n  criteria:\n    service: rke2\n    accelerator: vr200\n    os: ubuntu\n    intent: training\n")
+
+	tests := []struct {
+		name string
+		file string
+		want string
+	}{
+		{"between the current and the earlier file name", "virtualized-rke2.yaml", CatalogSourceEmbedded},
+		{"after both file names", "zz-site.yaml", CatalogSourceExternal},
+		{"before both file names", "aa-site.yaml", CatalogSourceEmbedded},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			layered, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+				ExternalDir: providertest.WriteDir(t, map[string][]byte{
+					RegistryFileName:      registry,
+					overlaysDir + tt.file: site,
+				}),
+			})
+			if err != nil {
+				t.Fatalf("NewLayeredDataProvider: %v", err)
+			}
+			snapshot, err := NewCatalogSnapshot(ctx, layered)
+			if err != nil {
+				t.Fatalf("NewCatalogSnapshot: %v", err)
+			}
+			store, err := LoadMetadataStoreFor(ctx, snapshot)
+			if err != nil {
+				t.Fatalf("LoadMetadataStoreFor: %v", err)
+			}
+			if got := store.OverlaySources[stock]; got != tt.want {
+				t.Errorf("overlay %s is held from the %s catalog, want %s", stock, got, tt.want)
+			}
+		})
+	}
+}
+
+// Two site files that define one overlay, one under its earlier name, are
+// rejected even when the stock file of that name is walked between them.
+func TestSiteOverlaysUnderBothSpellingsAroundTheStockFile(t *testing.T) {
+	ctx := t.Context()
+	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), "")
+	registry, err := embedded.ReadFile(ctx, RegistryFileName)
+	if err != nil {
+		t.Fatalf("read embedded registry: %v", err)
+	}
+	overlay := func(name string) []byte {
+		return []byte("kind: RecipeMetadata\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: " + name +
+			"\nspec:\n  base: rke2-training\n  criteria:\n    service: rke2\n    accelerator: vera-rubin-nvl72\n    os: ubuntu\n    intent: training\n")
+	}
+	layered, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+		ExternalDir: providertest.WriteDir(t, map[string][]byte{
+			RegistryFileName:             registry,
+			overlaysDir + "aa-site.yaml": overlay("vr200-rke2-ubuntu-training"),
+			overlaysDir + "zz-site.yaml": overlay("vera-rubin-nvl72-rke2-ubuntu-training"),
+		}),
+	})
+	if err != nil {
+		t.Fatalf("NewLayeredDataProvider: %v", err)
+	}
+	snapshot, err := NewCatalogSnapshot(ctx, layered)
+	if err != nil {
+		t.Fatalf("NewCatalogSnapshot: %v", err)
+	}
+	_, err = LoadMetadataStoreFor(ctx, snapshot)
+	if err == nil {
+		t.Fatal("two site files defining one overlay under both spellings loaded without error")
+	}
+	for _, want := range []string{"aa-site.yaml", "zz-site.yaml"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not name %s", err, want)
+		}
 	}
 }

@@ -15,6 +15,7 @@
 package aicr
 
 import (
+	"bytes"
 	"context"
 	stderrors "errors"
 	"fmt"
@@ -28,6 +29,7 @@ import (
 	"aicr.run/pkg/bundler"
 	"aicr.run/pkg/bundler/bundleinfo"
 	"aicr.run/pkg/bundler/config"
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/inventory"
 	k8sclient "aicr.run/pkg/k8s/client"
@@ -235,7 +237,8 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 	defer c.inflight.Done()
 
 	fromNames, toNames, skipped := c.objectNames(ctx, req, to)
-	fromTable, toTable := componentIdentities(from, fromNames), componentIdentities(to, toNames)
+	distinct := distinctRenamedManifests(req.From, req.To)
+	fromTable, toTable := componentIdentities(from, fromNames, distinct), componentIdentities(to, toNames, distinct)
 	var cluster clusterRead
 	if fromCluster {
 		cluster, err = c.clusterVersions(ctx, dp, req, deployer, to)
@@ -848,8 +851,11 @@ func inheritedRecipePath(ref string) (string, error) {
 // chart owns. Dropping a component's fullnameOverride renames every one of
 // them, which Helm applies as delete-and-recreate. objectNames supplies the
 // table, or nil where the artifacts could not state it.
+//
+// distinctManifests holds the earlier paths of renamed manifests that are not
+// read as their current path; see distinctRenamedManifests.
 func componentIdentities(
-	r *RecipeResult, objectNames map[string]map[string]string,
+	r *RecipeResult, objectNames map[string]map[string]string, distinctManifests map[string]bool,
 ) map[string]upgrade.Identity {
 
 	if r == nil {
@@ -873,12 +879,73 @@ func componentIdentities(
 			if ref := r.internal.GetComponentRef(c.Name); ref != nil {
 				id.Path = ref.Path
 				// A recipe saved by an earlier release names a renamed
-				// manifest by its earlier path; it is the same manifest.
-				id.ManifestFiles = recipe.CurrentManifestPaths(ref.ManifestFiles)
-				id.PreManifestFiles = recipe.CurrentManifestPaths(ref.PreManifestFiles)
+				// manifest by its earlier path; it is the same manifest
+				// unless a site replaced it.
+				id.ManifestFiles = recipe.CurrentManifestPaths(ref.ManifestFiles, distinctManifests)
+				id.PreManifestFiles = recipe.CurrentManifestPaths(ref.PreManifestFiles, distinctManifests)
 			}
 		}
 		table[c.Name] = id
 	}
 	return table
+}
+
+// distinctRenamedManifests returns the earlier paths of the renamed component
+// manifests that the two artifacts cannot be shown to share.
+//
+// A manifest renamed between releases is one manifest, so its two paths
+// compare as equal. A site can replace it through an external data directory,
+// and a bundle keeps that file under data/. When either bundle holds such a
+// copy, the paths compare as equal only if the other bundle holds the same
+// bytes; otherwise the earlier path stands and the comparison reports the
+// manifest list as changed. A recipe file keeps no copy, so nothing can be
+// said about it and the stock rename is assumed.
+func distinctRenamedManifests(fromRef, toRef string) map[string]bool {
+	var distinct map[string]bool
+	for earlier, current := range recipe.RenamedManifests() {
+		from, fromSite := bundleSiteManifest(fromRef, earlier, current)
+		to, toSite := bundleSiteManifest(toRef, earlier, current)
+		if !fromSite && !toSite {
+			continue
+		}
+		if from != nil && to != nil && bytes.Equal(from, to) {
+			continue
+		}
+		if distinct == nil {
+			distinct = make(map[string]bool)
+		}
+		distinct[earlier] = true
+	}
+	return distinct
+}
+
+// bundleSiteManifest returns the copy a bundle directory keeps of a site's
+// manifest, looked up under each of the catalog paths given, and reports
+// whether the bundle holds one. The content is nil when the copy is there but
+// cannot be read whole, which never compares as equal.
+func bundleSiteManifest(ref string, catalogPaths ...string) ([]byte, bool) {
+	dir, isBundle := bundleDirectory(ref)
+	if !isBundle {
+		return nil, false
+	}
+	for _, catalogPath := range catalogPaths {
+		name := filepath.Join(dir, "data", filepath.FromSlash(catalogPath))
+		f, err := os.Open(name)
+		if stderrors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, true
+		}
+		data, readErr := io.ReadAll(io.LimitReader(f, defaults.MaxSetFileBytes+1))
+		closeErr := f.Close()
+		if readErr != nil || closeErr != nil || int64(len(data)) > defaults.MaxSetFileBytes {
+			return nil, true
+		}
+		if data == nil {
+			data = []byte{}
+		}
+		return data, true
+	}
+	return nil, false
 }

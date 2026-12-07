@@ -168,16 +168,36 @@ func loadMetadataStore(ctx context.Context) (*MetadataStore, error) {
 
 // renamedOverlayCollision reports two files of one catalog layer that name
 // the same overlay once an earlier name is read as the current one. Loading
-// both would keep whichever the walk reached last and drop the other unseen.
-// An external file that repeats an embedded overlay's name loses to it, as it
-// did before the rename, so that pair is not an error.
-func renamedOverlayCollision(provider DataProvider, prior, path, name string) error {
-	if provider.Source(prior) != provider.Source(path) {
-		return nil
+// both would keep one and drop the other unseen. layerPaths holds, per layer
+// and name, the file already loaded and whether its name was rewritten. An
+// external file that repeats an embedded overlay's name is not an error, as
+// it was not before the rename.
+func renamedOverlayCollision(layerPaths map[string]loadedOverlay, source, path, name string, rewritten bool) error {
+	key := source + "\x00" + name
+	prior, loaded := layerPaths[key]
+	if loaded && (rewritten || prior.rewritten) {
+		return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+			fmt.Sprintf("overlays %s and %s both define %q, one under its earlier name; keep one of them",
+				prior.path, path, name))
 	}
-	return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
-		fmt.Sprintf("overlays %s and %s both define %q, one under its earlier name; keep one of them",
-			prior, path, name))
+	layerPaths[key] = loadedOverlay{path: path, rewritten: rewritten || prior.rewritten}
+	return nil
+}
+
+// loadedOverlay is the file an overlay name was loaded from.
+type loadedOverlay struct {
+	path      string
+	rewritten bool
+}
+
+// keepsRenamedOverlay reports whether prior, already loaded, still defines an
+// overlay that path repeats. A walk in name order keeps the file it reaches
+// last, and the rename moved the stock files earlier in that order. A file
+// that sorts between a stock file's current and earlier name lost to it
+// before the rename, and still does.
+func keepsRenamedOverlay(prior, path string) bool {
+	earlier, renamed := earlierOverlayPath(prior)
+	return renamed && prior < path && path < earlier
 }
 
 // buildMetadataStore performs the actual catalog walk against the supplied
@@ -210,10 +230,10 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 	// transactional with respect to catalog-load success.
 	var pendingRegistry []pendingRegistryEntry
 
-	// The file each overlay name was loaded from, and the names that reached
-	// the store through a rewritten metadata.name.
+	// The file each overlay name is held from, and per catalog layer the file
+	// each name was loaded from.
 	overlayPaths := make(map[string]string)
-	rewrittenNames := make(map[string]bool)
+	layerPaths := make(map[string]loadedOverlay)
 
 	// Load all YAML files from data directory.
 	walkErr := provider.WalkDir(ctx, "", func(path string, d fs.DirEntry, err error) error {
@@ -369,17 +389,15 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 			store.Base = &metadata
 		} else {
 			name := metadata.Metadata.Name
-			if prior, loaded := overlayPaths[name]; loaded && (nameRewritten || rewrittenNames[name]) {
-				if collisionErr := renamedOverlayCollision(provider, prior, path, name); collisionErr != nil {
-					return collisionErr
-				}
+			if collisionErr := renamedOverlayCollision(
+				layerPaths, provider.Source(path), path, name, nameRewritten); collisionErr != nil {
+				return collisionErr
 			}
-			overlayPaths[name] = path
-			if nameRewritten {
-				rewrittenNames[name] = true
+			if prior, loaded := overlayPaths[name]; !loaded || !keepsRenamedOverlay(prior, path) {
+				overlayPaths[name] = path
+				store.Overlays[name] = &metadata
+				store.OverlaySources[name] = provider.Source(path)
 			}
-			store.Overlays[metadata.Metadata.Name] = &metadata
-			store.OverlaySources[metadata.Metadata.Name] = provider.Source(path)
 			// Fail closed when an external overlay gates on nodes: nodes no
 			// longer participates in Criteria.Matches() (#1781), so the
 			// overlay would silently match every query and override configs

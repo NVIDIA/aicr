@@ -566,6 +566,11 @@ so `aicr evidence digest` returns the same value as before, and a bundle built
 from it carries the file's own contents. To move such a file to the current
 value, resolve the recipe again.
 
+`aicr upgrade-check` reads a renamed manifest's earlier and current paths as
+one manifest. If either bundle carries your own copy of that manifest from a
+`--data` directory, the two paths count as one only when both bundles carry
+the same file contents; otherwise the manifest list is reported as changed.
+
 The earlier value is no longer listed in the CLI help, in shell completion, in
 the error for an invalid value, in the OpenAPI enums, or in the generated JSON
 schemas. A tool that validates a file against those schemas before it calls
