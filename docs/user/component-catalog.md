@@ -42,22 +42,22 @@ Every component has a bundle class, `core` or `ops` ([ADR-018](https://github.co
 | **nktp** | `ops` | NKTP, the NVKE Telemetry Pipeline: an OpenTelemetry Operator and a fixed topology of collectors that gather metrics, logs, events, and traces, with bundled `kube-state-metrics` and `node-exporter`. Its default backend, `otel-lgtm`, is for evaluation only. Every stock recipe installs it except `ocp` and `b300-mk8s-ubuntu-inference-dynamo` ([ADR-026](https://github.com/NVIDIA/aicr/blob/main/docs/design/026-nktp-telemetry-collection.md)). See [NKTP Telemetry Pipeline](#nktp-telemetry-pipeline). | [NKTP](https://github.com/dsx-ai-factory/nvke-telemetry-pipeline/tree/main/nktp) |
 | **aws-ebs-csi-driver** | `core` | CSI driver for Amazon EBS volumes. Provides persistent storage for workloads on EKS. EKS-specific. **Cluster-wide default StorageClass:** AICR enables `defaultStorageClass.enabled`, so this component provisions a **cluster-default** gp3 StorageClass (`ebs-csi-default-sc`) on **every** EKS cluster that includes it — not just inference recipes; training overlays inherit it too. EKS ships no default SC of its own, so this makes dynamic provisioning (e.g. the inference-perf model cache) work without naming a class. **The driver still needs AWS credentials, which AICR does not configure** — see [EBS CSI Driver Credentials](#ebs-csi-driver-credentials). Two consequences to note: (1) if the cluster already has a default SC, Kubernetes treats multiple defaults as ambiguous — unset the other; (2) a PVC that previously failed-fast on "no default SC" will now silently bind gp3, which can mask a misconfiguration. | [AWS EBS CSI Driver](https://github.com/kubernetes-sigs/aws-ebs-csi-driver) |
 | **k8s-ephemeral-storage-metrics** | `ops` | Exports ephemeral storage usage metrics per pod. Useful for monitoring scratch space consumption on GPU nodes. | [k8s-ephemeral-storage-metrics](https://github.com/jmcgrath207/k8s-ephemeral-storage-metrics) |
-| **k8s-aibom** | `ops` | Optional runtime AI workload inventory. Produces namespace-scoped CycloneDX 1.6 ML-BOM resources for explicitly opted-in namespaces. Ships by default in two stock recipes, `h100-gke-cos-inference` and its Dynamo descendant `h100-gke-cos-inference-dynamo`; available by opt-in on any other GKE recipe with `aicr recipe --runtime-inventory enabled`, including the `b200`, `gb200`, and `gb300` GKE Dynamo recipes. On the two recipes that ship it by default, decline it with `aicr recipe --runtime-inventory disabled`. CLI aliases: `k8saibom`, `aibom`. See [k8s-aibom Runtime Inventory](#k8s-aibom-runtime-inventory). | [k8s-aibom](https://github.com/GoogleCloudPlatform/k8s-aibom) |
+| **k8s-aibom** | `ops` | Optional runtime AI workload inventory. Produces namespace-scoped CycloneDX 1.6 ML-BOM resources for explicitly opted-in namespaces. Ships by default in three stock recipes, `h100-gke-cos-inference` and its Dynamo and Run:ai descendants `h100-gke-cos-inference-dynamo` and `h100-gke-cos-inference-runai`; available by opt-in on any other GKE recipe with `aicr recipe --runtime-inventory enabled`, including the `b200`, `gb200`, and `gb300` GKE Dynamo recipes. On the three recipes that ship it by default, decline it with `aicr recipe --runtime-inventory disabled`. CLI aliases: `k8saibom`, `aibom`. See [k8s-aibom Runtime Inventory](#k8s-aibom-runtime-inventory). | [k8s-aibom](https://github.com/GoogleCloudPlatform/k8s-aibom) |
 | **kai-scheduler** | `ops` | Gang scheduler with hierarchical queues and topology-aware placement; works with device-plugin (`nvidia.com/gpu`) and DRA GPU allocation alike. Ensures distributed training jobs land on nodes with optimal interconnect topology. AICR pins `defaultQueue.createDefaultQueue: true`, so the chart creates the `default-parent-queue`/`default-queue` hierarchy on install. The `gang-scheduling` conformance check submits its synthetic test PodGroup to `default-queue` by name, so that queue is a hard dependency of validation, not an optional extra. Note the chart creates the queues only on first install and annotates them `helm.sh/resource-policy: keep` — a `helm upgrade` will not recreate them if they are deleted, so restore them manually (or reinstall the release) if that happens. Workloads are not restricted to this queue: Dynamo submits to its own `dynamo`/`dynamo-default` hierarchy, which its chart creates via post-install and post-upgrade hooks. On the `*-inference-dynamo` leaves, which ship Grove, AICR sets `scheduler.args.default-staleness-grace-period: "-1s"`: Grove's KAI backend owns PodGroup termination timing, so the Dynamo platform chart README requires KAI's own stale-PodGroup eviction off. Every other leaf keeps KAI's default cleanup. | [KAI Scheduler](https://github.com/kai-scheduler/KAI-Scheduler) |
 | **grove** | `ops` | Pod lifecycle management for Dynamo inference platform. Installed as a standalone component. Upgrading from `v0.1.0-alpha.8` (or earlier) requires a CRD migration step: see [Upgrade Notes](#grove-v010-alpha8-or-earlier-to-v010-alpha12) below. Upgrading from `v0.1.0-alpha.12` requires a CRD apply: see [Upgrade Notes](#grove-v010-alpha12-to-v010-alpha13) below. Upgrading from `v0.1.0-alpha.13` or `v0.1.0-alpha.14` to `v0.1.0-alpha.17` requires a CRD apply: see [Upgrade Notes](#grove-v010-alpha13-or-v010-alpha14-to-v010-alpha17) below. | [Grove](https://github.com/ai-dynamo/grove) |
 | **dynamo-platform** | `ops` | NVIDIA Dynamo inference serving platform with bundled CRDs. Distributed inference with KV-cache-aware routing, Dynamo request-plane traffic, a ZMQ-based KV-cache event plane, and disaggregated prefill/decode. AICR pins the chart's Grove preflight hook image (`dynamo-operator.grovePreflight.image`, `docker.io/library/python:3.12-slim`) by digest, because the chart pulls it from Docker Hub by tag only; on a mirrored registry, point that value at the mirror. | [Dynamo](https://github.com/ai-dynamo/dynamo) |
 | **agentgateway-crds** | `ops` | Custom Resource Definitions for agentgateway (Kubernetes Gateway API implementation for AI/ML inference). | [agentgateway](https://github.com/agentgateway/agentgateway) |
 | **agentgateway** | `ops` | Kubernetes Gateway API implementation for AI/ML inference. Implements the Gateway API Inference Extension for model-aware ingress routing to InferencePool backends. | [agentgateway](https://github.com/agentgateway/agentgateway) |
 | **k8s-nim-operator** | `ops` | NVIDIA NIM Operator for managing NIM (NVIDIA Inference Microservices) deployments on Kubernetes. AICR installs the operator only — it creates no `NIMService` and no credentials; see [NIM workload credentials](#nim-workload-credentials). | [K8s NIM Operator](https://github.com/NVIDIA/k8s-nim-operator) |
-| **knative-operator** | `ops` | Knative Operator. Installs nothing user-facing by itself: it reconciles the `KnativeServing` resource that `knative-serving` ships. **Not installed by default:** no stock recipe selects it. See [Enabling Knative Serving](#enabling-knative-serving). | [Knative Operator](https://github.com/knative/operator) |
-| **knative-serving** | `ops` | Knative Serving with the Kourier ingress and the HPA autoscaler: request-driven HTTP model serving with scale to zero, which Run:ai's standard inference runs on. A single `KnativeServing` resource that `knative-operator` turns into the Serving Deployments, so it depends on that component. **Not installed by default.** Cluster-local URLs only. Installs into `knative-serving`. See [Enabling Knative Serving](#enabling-knative-serving). | [Knative Serving](https://github.com/knative/serving) |
+| **knative-operator** | `ops` | Knative Operator. Installs nothing user-facing by itself: it reconciles the `KnativeServing` resource that `knative-serving` ships. **Not installed by default:** only the two [Run:ai](#runai-cluster) inference recipes carry it. See [Enabling Knative Serving](#enabling-knative-serving). | [Knative Operator](https://github.com/knative/operator) |
+| **knative-serving** | `ops` | Knative Serving with the Kourier ingress and the HPA autoscaler: request-driven HTTP model serving with scale to zero, which Run:ai's standard inference runs on. A single `KnativeServing` resource that `knative-operator` turns into the Serving Deployments, so it depends on that component. **Not installed by default:** only the two [Run:ai](#runai-cluster) inference recipes carry it. Cluster-local URLs only. Installs into `knative-serving`. See [Enabling Knative Serving](#enabling-knative-serving). | [Knative Serving](https://github.com/knative/serving) |
 | **kueue** | `ops` | Kubernetes-native job queuing system. Manages quotas and admits jobs for batch and AI workloads. Ships default quota CRs (ResourceFlavor `default-flavor`, ClusterQueue `cluster-queue`, LocalQueue `default` in the `default` namespace) so admission works out of the box — tune the ClusterQueue's nominal quotas to cluster capacity to enact real limits. Managed frameworks are pinned to batch/job, JobSet, and TrainJob. Upgrade note: the quota CRs are helm post-install/post-upgrade hooks with a delete-and-recreate policy — quiesce queues before upgrading the bundle (Kueue's resource-in-use finalizer on an active ClusterQueue/ResourceFlavor blocks the delete and can wedge the upgrade), and re-apply tuned quotas afterwards since upgrades reset them to the shipped defaults. Uninstalling leaves the hook-created CRs behind; delete them manually when removing Kueue. Overlays that override the component's `manifestFiles` (replacing the default quota CRs) must also override its health check — the shipped check asserts the default CR names above. The `platform=kueue` leaves (`h100-kind-training-kueue`, `h100-gke-cos-training-kueue`, `h100-eks-ubuntu-training-kueue`) do exactly that to enable topology-aware scheduling; see [Topology-aware scheduling](#topology-aware-scheduling-with-kueue-and-topograph). Upgrading from a 0.18.x bundle needs two checks first: see [Upgrade Notes](#kueue-018x-to-019x) below. | [Kueue](https://github.com/kubernetes-sigs/kueue) |
 | **kubeflow-trainer** | `ops` | Kubeflow Trainer v2 for distributed training jobs (PyTorch, etc.). Manages multi-node training job lifecycle with JobSet integration. | [Kubeflow Trainer](https://github.com/kubeflow/trainer) |
-| **kubeflow-training-operator** | `ops` | Kubeflow Training Operator v1 (`kubeflow.org/v1` PyTorchJob, TFJob, XGBoostJob, PaddleJob and JAXJob), the API Run:ai 3.0 submits distributed training through. MPIJob v1 is left out: Run:ai runs MPI through [MPI Operator v2](https://docs.nvidia.com/run-ai/self-hosted/documentation/installation-and-configuration/install/manual-helm/prerequisites-and-features), which the same leaves install as `mpi-operator`. Not Kubeflow Trainer v2 (`kubeflow-trainer`): different CRD group, and no recipe installs both. Upstream ships v1 only as Kustomize, so the v1.9.4 manifests are vendored, installing into the `kubeflow` namespace as Deployment `training-operator`, the names the Run:ai operator looks up. Added by the `--platform runai` leaves; see [Run:ai cluster](#runai-cluster). CLI aliases: `kubeflowtrainingoperator`, `trainingoperator`. | [Kubeflow Training Operator](https://github.com/kubeflow/training-operator/tree/v1.9.4) |
-| **lws** | `ops` | LeaderWorkerSet: runs a leader pod and its workers as one replicated unit, the workload API for multi-node inference serving. **Not installed by default:** no stock recipe selects it. See [Enabling LWS](#enabling-lws). Must stay in `lws-system`, which the `LeaderWorkerSet` CRD's conversion webhook, Run:ai and the health check all expect. CLI alias: `leaderworkerset`. | [LeaderWorkerSet](https://github.com/kubernetes-sigs/lws) |
-| **mpi-operator** | `ops` | Kubeflow MPI Operator v2 (`kubeflow.org/v2beta1` MPIJob), the API Run:ai 3.0 runs MPI workloads through and the companion of `kubeflow-training-operator`, whose MPI v1 scheme and CRD are left out. Upstream ships a single manifest and no chart, so the v0.8.2 manifest is vendored (the version Run:ai's installer pins; its support matrix lists 0.6.0 to 0.8.2), installing into the `mpi-operator` namespace as Deployment `mpi-operator`, the names the Run:ai operator reads. Added by the `--platform runai` leaves; see [Run:ai cluster](#runai-cluster). CLI alias: `mpioperator`. | [Kubeflow MPI Operator](https://github.com/kubeflow/mpi-operator/tree/v0.8.2) |
+| **kubeflow-training-operator** | `ops` | Kubeflow Training Operator v1 (`kubeflow.org/v1` PyTorchJob, TFJob, XGBoostJob, PaddleJob and JAXJob), the API Run:ai 3.0 submits distributed training through. MPIJob v1 is left out: Run:ai runs MPI through [MPI Operator v2](https://docs.nvidia.com/run-ai/self-hosted/documentation/installation-and-configuration/install/manual-helm/prerequisites-and-features), which the same leaves install as `mpi-operator`. Not Kubeflow Trainer v2 (`kubeflow-trainer`): different CRD group, and no recipe installs both. Upstream ships v1 only as Kustomize, so the v1.9.4 manifests are vendored, installing into the `kubeflow` namespace as Deployment `training-operator`, the names the Run:ai operator looks up. Added by the `--platform runai` training leaves; see [Run:ai cluster](#runai-cluster). CLI aliases: `kubeflowtrainingoperator`, `trainingoperator`. | [Kubeflow Training Operator](https://github.com/kubeflow/training-operator/tree/v1.9.4) |
+| **lws** | `ops` | LeaderWorkerSet: runs a leader pod and its workers as one replicated unit, the workload API for multi-node inference serving. **Not installed by default:** only the two [Run:ai](#runai-cluster) inference recipes carry it. See [Enabling LWS](#enabling-lws). Must stay in `lws-system`, which the `LeaderWorkerSet` CRD's conversion webhook, Run:ai and the health check all expect. CLI alias: `leaderworkerset`. | [LeaderWorkerSet](https://github.com/kubernetes-sigs/lws) |
+| **mpi-operator** | `ops` | Kubeflow MPI Operator v2 (`kubeflow.org/v2beta1` MPIJob), the API Run:ai 3.0 runs MPI workloads through and the companion of `kubeflow-training-operator`, whose MPI v1 scheme and CRD are left out. Upstream ships a single manifest and no chart, so the v0.8.2 manifest is vendored (the version Run:ai's installer pins; its support matrix lists 0.6.0 to 0.8.2), installing into the `mpi-operator` namespace as Deployment `mpi-operator`, the names the Run:ai operator reads. Added by the `--platform runai` training leaves; see [Run:ai cluster](#runai-cluster). CLI alias: `mpioperator`. | [Kubeflow MPI Operator](https://github.com/kubeflow/mpi-operator/tree/v0.8.2) |
 | **runai-cluster** | `ops` | NVIDIA Run:ai cluster side (3.0, open source): the Run:ai operator, KAI Scheduler 0.18 with KAI Resource Management, Karta, and the agent and controllers that register the cluster with a Run:ai control plane you already run. Selected by `--platform runai`; its leaves turn off AICR's `kai-scheduler` because the chart bundles its own. The control plane URL, cluster UID and cluster FQDN (`cluster.url`) are `--set` at bundle time; the bootstrap token is declared with `--dynamic` and written in at install time. Preview. See [Run:ai cluster](#runai-cluster). | [Run:ai](https://github.com/dsx-ai-factory/run-ai) |
-| **nvcre** | `ops` | NVIDIA Cluster Readiness Engine, a GPU cluster burn-in certification controller. Runs training and NCCL workloads, measures goodput and bandwidth. **Not installed by default**: only the `gb300-eks-ubuntu-training-kubeflow` recipe carries it. Enabling it elsewhere takes both a `valuesFile` and Kubeflow Trainer at 2.2.1, the only version NVCRE v0.12.0 supports. See [Enabling NVCRE](#enabling-nvcre) for a fragment that resolves. With that values file referenced, `metrics.serviceMonitor.enabled` is **false** so install does not require prometheus-operator CRDs. Turn it on with `--set cre:metrics.serviceMonitor.enabled=true` only after those CRDs exist, and add `prometheus-operator-crds` to `dependencyRefs`. The chart has no manager `nodeSelector`. For hard placement, set `manager.affinity` in `recipes/components/nvcre/values.yaml` or a complete JSON object, for example `--set-json cre:manager.affinity='{"nodeAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":{"nodeSelectorTerms":[{"matchExpressions":[{"key":"nvidia.com/gpu.present","operator":"Exists"}]}]}}}'` (scalar `--set cre:manager.affinity=...` renders an invalid string). CLI aliases: `cre`, `cluster-readiness-engine`. Shipped EKS H100 training still uses the TrainJob NCCL check. Opt-in AICR validators drive CRE with `Certification` (create, wait, delete), not `WorkloadRun`. **Disconnected installs.** The certification workloads pull images the chart does not render, because the workload catalog is compiled into the manager binary. Mirror the set in `recipes/components/nvcre/workload-images.yaml`, regenerated with `make nvcre-closure`. Each image is listed by tag with the digest that tag resolved to when the file was generated, and `sourceCommit` records the upstream commit it was derived from. A `Certification` you submit yourself pulls by tag, so the mirror has to serve each tag, and serving it at the recorded digest keeps the cluster on the bytes the file describes. On the combinations whose qualification entry pins an image (`eks` x `h100`, `eks` x `gb300`), AICR's `nccl-cre-all-reduce-bw` and `cre-training-goodput` checks pull their workload image by the recorded digest instead, so for them the mirror must serve that digest. The `gke` x `h100` entry pins none, so that run pulls by tag; see the CRE section of [Validation](validation.md). That committed set is scoped, not universal. It resolves the catalog for `platform: aws`, `gpuArchitecture: h100`, and the two certification entries `communication/nccl-all-reduce` and `training/nemotron5-8b`. The NCCL image it names is an EFA build, so another platform or accelerator pulls a different set and mirroring this one leaves those images unmirrored. Derive the set you need instead of reusing this one, writing it somewhere other than the committed path, for example `go run ./tools/nvcre-closure -platform gcp -arch h100 -entries communication/nccl-all-reduce -out /tmp/nvcre-gcp.yaml`. The `gb300-eks-ubuntu-training-kubeflow` recipe's NCCL checks pin the image in `recipes/components/nvcre/workload-images-gb300.yaml` instead, so mirror that set for `eks` x `gb300`. The training path additionally needs Megatron-LM at pod start, and the clone recorded in the closure is its last resort. The init container uses an already-populated workspace if one is mounted, else copies from `/opt/megatron-lm` in the image, and only clones when neither is there. So it can run disconnected, but only once you have provided the source by one of those two routes. The NCCL path needs nothing beyond the mirrored images. | [Cluster Readiness Engine](https://github.com/NVIDIA/cluster-readiness-engine) |
+| **nvcre** | `ops` | NVIDIA Cluster Readiness Engine, a GPU cluster burn-in certification controller. Runs training and NCCL workloads, measures goodput and bandwidth. **Not installed by default**: only the `gb300-eks-ubuntu-training-kubeflow`, `h100-eks-ubuntu-training-kubeflow` and `h100-aks-ubuntu-training-kubeflow` recipes carry it. Enabling it elsewhere takes both a `valuesFile` and a Kubeflow Trainer. NVCRE v0.12.0 documents Trainer 2.2.1 only; the GB300 leaf holds that version, while the two H100 leaves stay on the registry's 2.4.0, on which both CRE checks have passed on `aks` x `h100` only. See [Enabling NVCRE](#enabling-nvcre) for a fragment that resolves. With that values file referenced, `metrics.serviceMonitor.enabled` is **false** so install does not require prometheus-operator CRDs. Turn it on with `--set cre:metrics.serviceMonitor.enabled=true` only after those CRDs exist, and add `prometheus-operator-crds` to `dependencyRefs`. The chart has no manager `nodeSelector`. For hard placement, set `manager.affinity` in `recipes/components/nvcre/values.yaml` or a complete JSON object, for example `--set-json cre:manager.affinity='{"nodeAffinity":{"requiredDuringSchedulingIgnoredDuringExecution":{"nodeSelectorTerms":[{"matchExpressions":[{"key":"nvidia.com/gpu.present","operator":"Exists"}]}]}}}'` (scalar `--set cre:manager.affinity=...` renders an invalid string). CLI aliases: `cre`, `cluster-readiness-engine`. `h100-eks-ubuntu-training-kubeflow` and `h100-aks-ubuntu-training-kubeflow` run the CRE NCCL check in place of the TrainJob one; every other shipped H100 training recipe, including the GKE, BCM and kind kubeflow leaves, keeps the TrainJob check. AICR validators drive CRE with `Certification` (create, wait, delete), not `WorkloadRun`. **Disconnected installs.** The certification workloads pull images the chart does not render, because the workload catalog is compiled into the manager binary. Mirror the set in `recipes/components/nvcre/workload-images.yaml`, regenerated with `make nvcre-closure`. Each image is listed by tag with the digest that tag resolved to when the file was generated, and `sourceCommit` records the upstream commit it was derived from. A `Certification` you submit yourself pulls by tag, so the mirror has to serve each tag, and serving it at the recorded digest keeps the cluster on the bytes the file describes. On the combinations whose qualification entry pins an image (`eks` x `h100`, `eks` x `gb300`, `aks` x `h100`), AICR's `nccl-cre-all-reduce-bw` and `cre-training-goodput` checks pull their workload image by the recorded digest instead, so for them the mirror must serve that digest. The `gke` x `h100` entry pins none, so that run pulls by tag; see the CRE section of [Validation](validation.md). That committed set is scoped, not universal. It resolves the catalog for `platform: aws`, `gpuArchitecture: h100`, and the two certification entries `communication/nccl-all-reduce` and `training/nemotron5-8b`. The NCCL image it names is an EFA build, so another platform or accelerator pulls a different set and mirroring this one leaves those images unmirrored. Derive the set you need instead of reusing this one, writing it somewhere other than the committed path, for example `go run ./tools/nvcre-closure -platform gcp -arch h100 -entries communication/nccl-all-reduce -out /tmp/nvcre-gcp.yaml`. The `gb300-eks-ubuntu-training-kubeflow` recipe's NCCL checks pin the image in `recipes/components/nvcre/workload-images-gb300.yaml` instead, so mirror that set for `eks` x `gb300`, and the `h100-aks-ubuntu-training-kubeflow` recipe's checks pin `recipes/components/nvcre/workload-images-azure.yaml`, so mirror that set for `aks` x `h100`. The training path additionally needs Megatron-LM at pod start, and the clone recorded in the closure is its last resort. The init container uses an already-populated workspace if one is mounted, else copies from `/opt/megatron-lm` in the image, and only clones when neither is there. AICR's own `cre-training-goodput` check can use neither route: the `Certification` it generates mounts no workspace and takes no custom image, so on a disconnected cluster it fails at the clone. Only a `Certification` you write yourself can supply the source. The NCCL path needs nothing beyond the mirrored images. | [Cluster Readiness Engine](https://github.com/NVIDIA/cluster-readiness-engine) |
 | **mariadb-operator-crds** | `ops` | Official MariaDB Operator CRDs. Declared in every Slurm recipe but installed only for `accounting.mode: aicr-provided`. | [MariaDB Operator](https://github.com/mariadb-operator/mariadb-operator) |
 | **mariadb-operator** | `ops` | Official MariaDB Operator controller, webhook, and certificate controller. AICR installs it only for `accounting.mode: aicr-provided`. | [MariaDB Operator](https://github.com/mariadb-operator/mariadb-operator) |
 | **slurm-accounting-mariadb** | `ops` | Installation-managed MariaDB instance whose initial database, all-privileges accounting user, and generated Secret reference are configured atomically on the MariaDB resource. Declared in every Slurm recipe and rendered only for `accounting.mode: aicr-provided`. | [MariaDB Cluster chart](https://artifacthub.io/packages/helm/mariadb-operator/mariadb-cluster) |
@@ -124,7 +124,7 @@ Not every component appears in every recipe. The recipe engine selects component
 - **Base components** (cert-manager, kube-prometheus-stack) appear in most recipes.
 - **Cloud-specific components** (aws-efa, aws-ebs-csi-driver) are added when the service matches. OCP recipes replace base components (gpu-operator, nfd, network-operator, cert-manager) with OLM+CR pairs where a certified operator exists (e.g., `gpu-operator-ocp-olm` + `gpu-operator-ocp`, `cert-manager-ocp-olm` + `cert-manager-ocp`). Components with no certified OCP operator (for example, prometheus-adapter, nvidia-dra-driver-gpu, k8s-nim-operator) instead reuse the same upstream Helm chart as their base component, with OCP-specific manifests (SCC RoleBindings, RBAC, CA bundle injection) layered on top. `k8s-nim-operator-ocp` is available on OCP via the `ocp-inference-nim` overlay and depends on `cert-manager-ocp` for webhook TLS.
 - **Intent-specific components** (agentgateway, agentgateway-crds) are added based on workload intent (e.g., inference recipes include the inference gateway).
-- **Platform-specific components** (slinky-slurm-operator, slinky-slurm, kubeflow-trainer, dynamo-platform, runai-cluster, kubeflow-training-operator, mpi-operator) are added when the recipe selects a matching `--platform`. For `--platform slurm`, all three core Slinky pieces (`slinky-slurm-operator-crds`, `slinky-slurm-operator`, `slinky-slurm`) are declared inline per slurm leaf overlay — the same shape `dynamo-platform` uses across `*-inference-dynamo` leaves. IMEX-capable Slurm leaves attach a fixed ComputeDomain through `slinky-slurm.preManifestFiles` so slurmd pods can consume DRA-provisioned IMEX channels. Leaves that want the operator only inline the CRDs + operator and omit the `slinky-slurm` componentRef. For an end-to-end walkthrough (recipe → bundle → install → validate → `srun` smoke job on AKS, EKS, GKE, or Kind), see [`demos/cuj1-slinky-slurm.md`](https://github.com/NVIDIA/aicr/blob/main/demos/cuj1-slinky-slurm.md).
+- **Platform-specific components** (slinky-slurm-operator, slinky-slurm, kubeflow-trainer, dynamo-platform, runai-cluster, kubeflow-training-operator, mpi-operator, lws, knative-operator, knative-serving) are added when the recipe selects a matching `--platform`. For `--platform slurm`, all three core Slinky pieces (`slinky-slurm-operator-crds`, `slinky-slurm-operator`, `slinky-slurm`) are declared inline per slurm leaf overlay — the same shape `dynamo-platform` uses across `*-inference-dynamo` leaves. IMEX-capable Slurm leaves attach a fixed ComputeDomain through `slinky-slurm.preManifestFiles` so slurmd pods can consume DRA-provisioned IMEX channels. Leaves that want the operator only inline the CRDs + operator and omit the `slinky-slurm` componentRef. For an end-to-end walkthrough (recipe → bundle → install → validate → `srun` smoke job on AKS, EKS, GKE, or Kind), see [`demos/cuj1-slinky-slurm.md`](https://github.com/NVIDIA/aicr/blob/main/demos/cuj1-slinky-slurm.md).
 - **Topology-aware optional components** (`topograph`, `slinky-topograph`) are not installed by default. `topograph` comes with the `platform=kueue` leaves (see [Topology-aware scheduling](#topology-aware-scheduling-with-kueue-and-topograph)); for `slinky-topograph`: Opting in requires an explicit `componentRef` entry for `slinky-topograph` in the leaf overlay — the `componentRef` is what installs it; `dependencyRefs` alone does not. That `componentRef` declares `slinky-slurm` as a `dependencyRef`, so Topograph deploys after the Slurm cluster chart, which owns the ConfigMap Topograph patches. See the wiring example in the [Recipe Development Guide](../integrator/recipe-development.md#slinky-slurm-inline-components).
 - **Accelerator/OS-specific tuning** (nodewright-customizations, nvidia-dra-driver-gpu) varies by hardware and OS combination.
 
@@ -996,7 +996,7 @@ AICR leaves `tls.certManagementPolicy` at Percona's default, `auto`, so the oper
 
 - In the observe step nothing is cordoned or tainted, but the node is not left untouched: `fault-quarantine` writes its quarantine annotations, and `node-drainer` and `fault-remediation` still move the `dgxc.nvidia.com/nvsentinel-state` label through `draining` to `remediation-succeeded`. `node-drainer` still waits for the node's pods outside `systemNamespaces`. Its force-delete after `deleteAfterTimeoutMinutes` is a server-side dry run that deletes nothing, so on a node running any such non-DaemonSet pod the drain finishes only when those pods exit; until then the event never reaches `fault-remediation`.
 - Moving from observe to a live step discards the faults observed so far. Each dry-run quarantine carries a `quarantineHealthEventDryRun: "True"` annotation, and when dry run is switched off `fault-quarantine` removes the dry-run annotations and cancels their events at startup, so `node-drainer` does not act on them. The cancel is best-effort and not retried: if it fails, the events stay `Quarantined` and `node-drainer` can still drain and repair the node. After switching dry run off, check `fault_quarantine_processing_errors_total{error_type="mongodb_cancel_quarantine_error"}`; if it moved, set `healtheventstatus.nodequarantined` to `Cancelled` on that node's remaining `Quarantined` events before the live step acts on them. Faults raised after the move are acted on normally. Annotations written by the observe step before v1.27.0 carry no marker, and `fault-quarantine` reads each of them once as a manual uncordon instead, annotating the node `quarantinedNodeUncordonedManually`.
-- A quarantined node stays cordoned until NVSentinel receives a healthy event for the fault. `kubectl uncordon` cancels the workflow: NVSentinel removes its quarantine annotations and its own `dgxc.nvidia.com/nvsentinel-state` and cordon labels, and marks the events cancelled. From v1.34.0 janitor also refuses a `RebootNode`, `TerminateNode` or `GPUReset` it has not yet acted on for a node that is no longer cordoned or quarantined, ending it with the reason `NodeInService`. A taint or label that a `fault-quarantine` rule set applied stays on the node. Upstream's page lists taints among what is cleaned up, but `fault-quarantine` v1.34.0 leaves them to the operator who took the node over, and the uncordon deletes `quarantineHealthEventAppliedTaints`, the node's only record of which taints NVSentinel applied. So read that annotation before you uncordon, and afterwards remove only a taint it lists with `"preExisting": false`, by key and effect (`kubectl taint node <node> <key>:<effect>-`). On the Run:ai training leaves that taint is `runai/gpu-fault`; follow **Returning a node to service by hand** under [Run:ai cluster](#runai-cluster). To keep NVSentinel off a node entirely, label it `k8saas.nvidia.com/ManagedByNVSentinel=false` or `nvsentinel.dgxc.nvidia.com/managed=false`; every fault-quarantine rule set honors both. Both are upstream's documented procedure ([Cancelling Break-Fix Workflows](https://github.com/NVIDIA/NVSentinel/blob/v1.34.0/docs/cancelling-breakfix.md)). With [External Remediation](#external-remediation), janitor removes `managed=false` from a node when a request for it is set to `True` or deleted, whoever set the label, so use `k8saas.nvidia.com/ManagedByNVSentinel=false` there (see **Interactions** under External Remediation).
+- A quarantined node stays cordoned until NVSentinel receives a healthy event for the fault. `kubectl uncordon` cancels the workflow: NVSentinel removes its quarantine annotations and its own `dgxc.nvidia.com/nvsentinel-state` and cordon labels, and marks the events cancelled. From v1.34.0 janitor also refuses a `RebootNode`, `TerminateNode` or `GPUReset` it has not yet acted on for a node that is no longer cordoned or quarantined, ending it with the reason `NodeInService`. A taint or label that a `fault-quarantine` rule set applied stays on the node. Upstream's page lists taints among what is cleaned up, but `fault-quarantine` v1.34.0 leaves them to the operator who took the node over, and the uncordon deletes `quarantineHealthEventAppliedTaints`, the node's only record of which taints NVSentinel applied. So read that annotation before you uncordon, and afterwards remove only a taint it lists with `"preExisting": false`, by key and effect (`kubectl taint node <node> <key>:<effect>-`). On the Run:ai leaves that taint is `runai/gpu-fault`; follow **Returning a node to service by hand** under [Run:ai cluster](#runai-cluster). To keep NVSentinel off a node entirely, label it `k8saas.nvidia.com/ManagedByNVSentinel=false` or `nvsentinel.dgxc.nvidia.com/managed=false`; every fault-quarantine rule set honors both. Both are upstream's documented procedure ([Cancelling Break-Fix Workflows](https://github.com/NVIDIA/NVSentinel/blob/v1.34.0/docs/cancelling-breakfix.md)). With [External Remediation](#external-remediation), janitor removes `managed=false` from a node when a request for it is set to `True` or deleted, whoever set the label, so use `k8saas.nvidia.com/ManagedByNVSentinel=false` there (see **Interactions** under External Remediation).
 - The remediation step caps repairs at three attempts per equivalence group (for example `reset` or `restart`) within one quarantine (`fault-remediation.maxRemediationAttempts: 3`; the chart default `0` retries without limit). At the cap, NVSentinel labels the node `dgxc.nvidia.com/nvsentinel-state=remediation-failed` and leaves it cordoned for an operator; the count resets when the node returns to service. With post-remediation validation the count survives the hand-off from quarantine and resets only when validation releases the node, so a fault found while it holds the node continues the count. Watch for that label, repair the node by hand, then `kubectl uncordon` it. A node repaired again and again across quarantines is reported by the analyzer's `MultipleRemediations` rule, which the remediation step requires (see [Health Events Analyzer](#health-events-analyzer)).
 - The GPU reset Job has a 300-second `activeDeadlineSeconds` that includes pulling the `gpu-reset` image, and the Job always re-checks the tag against the registry. A slow or unreachable registry can time the reset out, so mirror the image close to the cluster.
 - Only fatal events drive the pipeline. Every step sets `processingStrategy: EXECUTE_REMEDIATION` explicitly on `gpu-health-monitor` and `syslog-health-monitor`, the event sources it acts on, so a chart default change cannot alter that; the syslog NIC patterns, the NIC checks and the NPD object-monitor policies ship `STORE_ONLY` and are not acted on. With [preflight](#preflight-checks) composed as well, a fatal preflight result cordons the node.
@@ -1257,7 +1257,7 @@ kubectl get node "${NODE}" -o json | \
   kubectl replace -f - --subresource=status
 ```
 
-Removing the condition does not release the node. Where a fatal derived event cordoned it (v1.31.0 and later, with a quarantine or remediation step composed), the quarantine and the cordon stay until NVSentinel gets a healthy event for the fault, and the analyzer never sends one. Once the node is safe to return, release it with `kubectl uncordon "${NODE}"`, which cancels the quarantine as described under **Failure behavior and recovery** in [Graded Remediation](#graded-remediation). Check the hardware first, because the uncordon puts the node back in service. On the Run:ai training leaves the uncordon alone does not, because it leaves the `runai/gpu-fault` taint the rule set applied. Follow **Returning a node to service by hand** under [Run:ai cluster](#runai-cluster) there instead of a bare uncordon: its first step comes before the uncordon.
+Removing the condition does not release the node. Where a fatal derived event cordoned it (v1.31.0 and later, with a quarantine or remediation step composed), the quarantine and the cordon stay until NVSentinel gets a healthy event for the fault, and the analyzer never sends one. Once the node is safe to return, release it with `kubectl uncordon "${NODE}"`, which cancels the quarantine as described under **Failure behavior and recovery** in [Graded Remediation](#graded-remediation). Check the hardware first, because the uncordon puts the node back in service. On the Run:ai leaves the uncordon alone does not, because it leaves the `runai/gpu-fault` taint the rule set applied. Follow **Returning a node to service by hand** under [Run:ai cluster](#runai-cluster) there instead of a bare uncordon: its first step comes before the uncordon.
 
 **Resources and privileges.** One replica on a system node, requesting and limited to 1 CPU and 1Gi. With a MongoDB datastore the chart runs it as root (`runAsUser: 0`), and it has a namespaced Role to read and write its own `resume-control` ConfigMap. It publishes through the platform-connector socket; the chart admits its service account for events about any node. For each unhealthy event the analyzer receives, it runs one datastore query per enabled rule whose `when` condition matches the event. `MultipleRemediations` has no `when`, so it queries on every event, and the datastore load grows with the event rate.
 
@@ -1505,7 +1505,7 @@ Bind it to the requester's ServiceAccount with a ClusterRoleBinding.
 
 - **A forgotten request keeps its node cordoned.** Nothing reclaims it, and AICR ships no alert for it: alert routing and paging differ per cluster, so alerting is left to the operator. lifecycle-manager exports no metric for a request's age or `startTime`, so an alert needs your own collection, such as kube-state-metrics custom-resource state on `spec.startTime`. Until then, check for requests left open past their `startTime` yourself, for example with `kubectl get maintenancerequests -o 'custom-columns=NAME:.metadata.name,NODE:.spec.healthEvent.nodeName,CREATED:.metadata.creationTimestamp,START:.spec.startTime'`. Delete a stale request only once its maintenance is done, since deleting it uncordons the node.
 - **`HealthEventEmitted=False` with reason `Blocked`:** a janitor operation, such as a reboot, holds the node's lock, or a request for the node is still being deleted. lifecycle-manager retries every 30 seconds. With reason `Rejected`, the node already has an open request; delete this one.
-- **A deleted request stays `Terminating`:** lifecycle-manager could not publish the clearing event, usually because no platform-connector runs on its node, or lifecycle-manager is down. Fix that and the finalizer is removed. Only as a last resort remove the finalizer by hand, `kubectl patch maintenancerequest <name> --type=merge -p '{"metadata":{"finalizers":null}}'`; no clearing event is published, so the node stays cordoned until you uncordon it, and an uncordon cancels every other active fault on the node, so check `kubectl get node <node> -o jsonpath='{.metadata.annotations.quarantineHealthEvent}'` first. On the Run:ai training leaves the uncordon leaves the `runai/gpu-fault` taint the rule set applied, so follow **Returning a node to service by hand** under [Run:ai cluster](#runai-cluster) instead of a bare uncordon: its first step comes before the uncordon. While lifecycle-manager is down its webhook rejects this patch too.
+- **A deleted request stays `Terminating`:** lifecycle-manager could not publish the clearing event, usually because no platform-connector runs on its node, or lifecycle-manager is down. Fix that and the finalizer is removed. Only as a last resort remove the finalizer by hand, `kubectl patch maintenancerequest <name> --type=merge -p '{"metadata":{"finalizers":null}}'`; no clearing event is published, so the node stays cordoned until you uncordon it, and an uncordon cancels every other active fault on the node, so check `kubectl get node <node> -o jsonpath='{.metadata.annotations.quarantineHealthEvent}'` first. On the Run:ai leaves the uncordon leaves the `runai/gpu-fault` taint the rule set applied, so follow **Returning a node to service by hand** under [Run:ai cluster](#runai-cluster) instead of a bare uncordon: its first step comes before the uncordon. While lifecycle-manager is down its webhook rejects this patch too.
 - **The circuit breaker counts these cordons.** On a small cluster a request can trip it, which halts every cordon and uncordon until an operator resets it (see the [circuit breaker](#graded-remediation) notes).
 - **No history is kept.** A deleted request leaves no record. With [audit logging](#audit-logging-and-tracing), the cordon and uncordon are recorded.
 
@@ -1684,15 +1684,20 @@ See [AKS GPU Setup](../integrator/aks-gpu-setup.md#default-use-the-aks-azure-man
 
 ## Enabling NVCRE
 
-**nvcre** is on one shipped overlay, `gb300-eks-ubuntu-training-kubeflow`, which carries the `componentRefs` in the fragment below. On any other overlay, enabling it means writing them yourself. Three requirements are easy to miss, and each one produces a different failure.
+**nvcre** is on three shipped overlays, `gb300-eks-ubuntu-training-kubeflow`, `h100-eks-ubuntu-training-kubeflow` and `h100-aks-ubuntu-training-kubeflow`. The GB300 leaf carries the `componentRefs` in the 2.2.1 fragment below; the two H100 leaves keep `platform-kubeflow` and carry only the `nvcre` ref. On any other overlay, enabling it means writing them yourself. Three requirements are easy to miss, and each one produces a different failure.
 
 `dependencyRefs` only *orders* components that are already in `componentRefs`: it does not add one. Naming a component that is not present fails resolution outright with `component "nvcre" references unknown dependency "kubeflow-trainer"`. NVCRE drives its benchmarks through Kubeflow Trainer (`TrainJob` / `TrainingRuntime`) and the chart does not install Trainer, so Trainer has to come from somewhere else.
 
-That Trainer has to be one NVCRE supports. NVCRE v0.12.0 supports Kubeflow Trainer **v2.2.1** only: it pins `kubeflowTrainerVersion = "v2.2.1"`, and its `setup status` reports any other Trainer version as unsupported. The registry default is 2.4.0, which is what the `platform-kubeflow` mixin brings, so the fragment declares the mixin's `kubeflow-trainer` ref itself with `version: 2.2.1` instead. A Trainer held at 2.2.1 keeps the Argo CD reconcile loop on its webhook certificate Secrets ([#3425](https://github.com/NVIDIA/aicr/issues/3425)); [#3949](https://github.com/NVIDIA/aicr/issues/3949) tracks moving to the registry default once NVCRE supports it.
+NVCRE v0.12.0 documents Kubeflow Trainer **v2.2.1** only: it pins `kubeflowTrainerVersion = "v2.2.1"`, and its `setup status` reports any other Trainer version as unsupported. That leaves two routes, each with a cost:
+
+- **Registry Trainer `2.4.0`, through `platform-kubeflow`.** Keep the mixin and add only the `nvcre` ref, as `h100-eks-ubuntu-training-kubeflow` and `h100-aks-ubuntu-training-kubeflow` do. `setup status` reports this Trainer as unsupported. Both `nccl-cre-all-reduce-bw` and `cre-training-goodput` have passed on it on `aks` x `h100` only; the EKS H100 runs were on Trainer 2.2.0 and 2.2.1.
+- **Trainer `2.2.1`, declared by the overlay.** Leave `platform-kubeflow` out and declare its `kubeflow-trainer` ref yourself with `version: 2.2.1`, as in the fragment below and as `gb300-eks-ubuntu-training-kubeflow` does. A Trainer held at 2.2.1 keeps the Argo CD reconcile loop on its webhook certificate Secrets ([#3425](https://github.com/NVIDIA/aicr/issues/3425)); [#3949](https://github.com/NVIDIA/aicr/issues/3949) tracks moving to the registry default once NVCRE supports it.
+
+Either route resolves; pick the 2.4.0 route if you deploy with Argo CD.
 
 Component values are also never auto-discovered from the component name: a ref with no `valuesFile` and no inline overrides resolves to an empty map. Omit it and the chart defaults apply, which means a `ServiceMonitor` you did not ask for (requiring prometheus-operator CRDs) and a release-prefixed Deployment name such as `aicr-stack-nvcre-manager`, which the shipped health check cannot match.
 
-Add this to an overlay that already inherits a stock AICR base:
+For the 2.2.1 route, add this to an overlay that already inherits a stock AICR base:
 
 ```yaml
 spec:
@@ -1714,9 +1719,23 @@ spec:
         - gpu-operator
 ```
 
-Leave `platform-kubeflow` out of the overlay's `mixins` and out of its whole `base:` chain. Its `kubeflow-trainer` ref sets `type` and `valuesFile`, which a mixin may not set on a component the overlay already declares, and overlay chains merge before mixins, so the two collide rather than override. Mixins from every overlay in the chain are merged, so basing the overlay on a leaf whose chain includes `platform-kubeflow` fails resolution the same way; base it on the matching training leaf without `platform-kubeflow`, as `gb300-eks-ubuntu-training-kubeflow` does with `gb300-eks-ubuntu-training`.
+For the 2.4.0 route, keep `platform-kubeflow` and add only the `nvcre` ref, without the `kubeflow-trainer` ref above:
 
-An overlay written from an earlier version of this fragment, with `mixins: [platform-kubeflow]` and no `kubeflow-trainer` ref of its own, now resolves Trainer to the registry's `2.4.0`, which NVCRE v0.12.0 reports as unsupported. Switch it to the fragment above before regenerating; see [`kubeflow-trainer`: `2.2.x` to `2.4.0`](#kubeflow-trainer-22x-to-240).
+```yaml
+spec:
+  mixins:
+    - platform-kubeflow
+  componentRefs:
+    - name: nvcre
+      type: Helm
+      valuesFile: components/nvcre/values.yaml
+      dependencyRefs:
+        - kubeflow-trainer
+```
+
+On the 2.2.1 route, leave `platform-kubeflow` out of the overlay's `mixins` and out of its whole `base:` chain. Its `kubeflow-trainer` ref sets `type` and `valuesFile`, which a mixin may not set on a component the overlay already declares, and overlay chains merge before mixins, so the two collide rather than override. Mixins from every overlay in the chain are merged, so basing the overlay on a leaf whose chain includes `platform-kubeflow` fails resolution the same way; base it on the matching training leaf without `platform-kubeflow`, as `gb300-eks-ubuntu-training-kubeflow` does with `gb300-eks-ubuntu-training`.
+
+An overlay written from an earlier version of this fragment, with `mixins: [platform-kubeflow]` and no `kubeflow-trainer` ref of its own, now resolves Trainer to the registry's `2.4.0`, which is the 2.4.0 route above. To stay on 2.2.1, switch it to the 2.2.1 fragment above before regenerating; see [`kubeflow-trainer`: `2.2.x` to `2.4.0`](#kubeflow-trainer-22x-to-240).
 
 Prerequisites: NVIDIA GPU Operator and cert-manager, both inherited from `base.yaml` by every stock recipe, plus Kubeflow Trainer, which is not; see the fragment above.
 
@@ -1738,7 +1757,7 @@ The ownership, upgrade, second-release, uninstall, and reinstall observations we
 
 ## Enabling LWS
 
-**lws** is not on any shipped overlay ([ADR-024](https://github.com/NVIDIA/aicr/blob/main/docs/design/024-lws-optional-component.md)), so enabling it means adding the `componentRef` yourself, in an overlay that inherits a stock AICR base:
+**lws** is on two shipped overlays, the [Run:ai](#runai-cluster) inference recipes `h100-eks-ubuntu-inference-runai` and `h100-gke-cos-inference-runai` ([ADR-024](https://github.com/NVIDIA/aicr/blob/main/docs/design/024-lws-optional-component.md)). On any other recipe, enabling it means adding the `componentRef` yourself, in an overlay that inherits a stock AICR base:
 
 ```yaml
 spec:
@@ -1753,7 +1772,7 @@ Keep the `valuesFile`. Component values are never discovered from the component 
 The component has no dependencies. The controller manages its own webhook certificate, so it does not need cert-manager. Its chart options stay at upstream defaults, which affects three things:
 
 - **Metrics.** There is no `ServiceMonitor`. Setting `--set lws:enablePrometheus=true` renders one, so install `prometheus-operator-crds` first and add it to `dependencyRefs`.
-- **Gang scheduling.** The chart's `gangSchedulingManagement` is unset. That option makes LWS create a scheduler's pod groups itself, and at this pin its only provider is Volcano. KAI Scheduler does not need it: for pods that name it in `schedulerName`, KAI groups each leader with its workers itself and schedules the group together. The `kai-scheduler` component has that grouping at its pinned version, the same KAI 0.18 release Run:ai's cluster chart bundles. A manual run on a GKE cluster at KAI v0.16.9 showed one pod group per leader and its workers, and a group whose workers did not fit kept its leader Pending. That run has not been repeated at the current pin; ADR-024 leaves the standing check to the first recipe that adopts `lws`.
+- **Gang scheduling.** The chart's `gangSchedulingManagement` is unset. That option makes LWS create a scheduler's pod groups itself, and at this pin its only provider is Volcano. KAI Scheduler does not need it: for a `LeaderWorkerSet` created directly, or by Run:ai for a distributed inference workload, whose pods name KAI in `schedulerName`, KAI groups each leader with its workers itself and schedules the group together. A `LeaderWorkerSet` that the NIM operator creates for a multi-node `NIMService` is an exception: under Run:ai 3.0.26 its pods shared one pod group owned by the `NIMService` with `minMember` 1, so they are not placed all-or-nothing (ADR-024, adoption amendment). The `kai-scheduler` component has that grouping at its pinned version, the same KAI 0.18 release Run:ai's cluster chart bundles. A manual run on a GKE cluster at KAI v0.16.9 showed one pod group per leader and its workers, and a group whose workers did not fit kept its leader Pending. That run has not been repeated at the current pin. The standing check ADR-024 asks of an adopting recipe is the Run:ai inference step of the UAT runner, which creates a `LeaderWorkerSet` in a Run:ai Project and asserts one pod group for the whole group; see [Run:ai cluster](#runai-cluster) for what runs it today.
 - **Queueing.** Kueue does not queue `LeaderWorkerSet` workloads: the `kueue` component's pinned `integrations.frameworks` leaves `leaderworkerset` out.
 
 **Privileges.** The chart binds its `lws-manager-role` ClusterRole to the `lws-controller-manager` ServiceAccount cluster-wide. Among its grants are get, list, watch and update on Secrets in every namespace, update on every mutating and validating webhook configuration, delete, patch and update on any pod, and patch and update on Nodes. That reaches every Secret in the cluster, Run:ai's included, so treat `lws-system` and that ServiceAccount as highly privileged.
@@ -1882,7 +1901,7 @@ Credential errors in the `ebs-plugin` log — no credential provider found, an u
 
 ## Enabling Knative Serving
 
-**knative-operator** and **knative-serving** are not on any shipped overlay, so enabling Knative means adding both `componentRef`s yourself, in an overlay that inherits a stock AICR base:
+**knative-operator** and **knative-serving** are on two shipped overlays, the [Run:ai](#runai-cluster) inference recipes `h100-eks-ubuntu-inference-runai` and `h100-gke-cos-inference-runai`. On any other recipe, enabling Knative means adding both `componentRef`s yourself, in an overlay that inherits a stock AICR base:
 
 ```yaml
 spec:
@@ -1907,7 +1926,7 @@ Keep the `constraints` entry as well. Serving 1.23 checks the cluster version wh
 The values file configures Serving the way Run:ai's own installer does:
 
 - **Version.** Serving 1.23.0, the newest release the pinned operator (v1.23.1) carries. `TestKnativeServingVersionMatchesOperator` fails if the operator pin and this version drift apart, so bump them together.
-- **Features.** The two flags Run:ai requires before it reports Knative available, `kubernetes.podspec-schedulername` and `kubernetes.podspec-affinity`, plus the seven pod-spec features its installer also enables.
+- **Features.** The two flags Run:ai requires before it reports Knative available, `kubernetes.podspec-schedulername` and `kubernetes.podspec-affinity`, plus the seven pod-spec features its installer also enables. One more, [`kubernetes.podspec-nodeselector`](https://knative.dev/docs/serving/configuration/feature-flags/#kubernetes-node-selector), comes from Run:ai's install guide and not its installer: it lets a Knative `Service` set a `nodeSelector`, and while it is off the Run:ai control plane refuses a standard inference workload that sets a node type.
 - **Autoscaling.** Scale to zero is on for Knative's default autoscaler (KPA), which scales on request load. The HPA autoscaler extension is installed as well, for a Service that sets `autoscaling.knative.dev/class: hpa.autoscaling.knative.dev` to scale on CPU, memory or a custom metric. A Service on the HPA class [does not scale to zero](https://knative.dev/docs/serving/autoscaling/autoscaler-types/), so an idle GPU workload keeps its GPU. CPU and memory need the resource metrics API (`metrics-server`), and a custom metric needs an adapter that serves it through the custom metrics API, such as `prometheus-adapter`.
 - **Networking.** Kourier is the ingress, with a `ClusterIP` Service.
 
@@ -2009,10 +2028,10 @@ AICR enforces and surfaces inference-gateway exposure in two places:
 ## k8s-aibom Runtime Inventory
 
 AICR qualifies k8s-aibom v1.7.0 as an optional Helm component. It is not in
-the base or a mixin. It ships by default in two stock recipes:
+the base or a mixin. It ships by default in three stock recipes:
 `h100-gke-cos-inference`, under [ADR-019](https://github.com/NVIDIA/aicr/blob/main/docs/design/019-k8s-aibom-runtime-inventory.md)'s
-stock-adoption amendment, and `h100-gke-cos-inference-dynamo`, which inherits
-it from that recipe.
+stock-adoption amendment, and `h100-gke-cos-inference-dynamo` and
+`h100-gke-cos-inference-runai`, which inherit it from that recipe.
 
 **Installing it does not produce AIBOMs.** The controller writes an AIBOM only
 for workloads in a namespace that carries the opt-in label, and AICR never
@@ -2400,8 +2419,9 @@ matching the object's actual rendered version. Moving the assertion to
 identically to serving the rendered version directly; until that evidence
 lands from a GKE UAT lane, the assertion stays at `v1alpha1`.
 
-**Declining the component.** `h100-gke-cos-inference` and
-`h100-gke-cos-inference-dynamo` install `k8s-aibom` by default. Decline it at
+**Declining the component.** `h100-gke-cos-inference`,
+`h100-gke-cos-inference-dynamo` and `h100-gke-cos-inference-runai` install
+`k8s-aibom` by default. Decline it at
 generation time:
 
 ```bash
@@ -3064,8 +3084,9 @@ permission as access to every HPA's input.
 `runai-cluster` installs the cluster side of NVIDIA Run:ai 3.0 in the `runai`
 namespace, from the open-source chart on NGC
 (`https://helm.ngc.nvidia.com/nvidia/runai-oss`, no credentials). It is
-selected by `--platform runai`, which today resolves for two coordinates,
-`eks / h100 / ubuntu / training` and `gke / h100 / cos / training`, both
+selected by `--platform runai`, which today resolves for four coordinates:
+`eks / h100 / ubuntu` and `gke / h100 / cos`, each for `training` and for
+`inference`, all
 [Preview](../integrator/recipe-development.md#preview-recipes). The Run:ai
 control plane is not installed: the recipe registers the cluster with one you
 already run ([#3302](https://github.com/NVIDIA/aicr/issues/3302) records that
@@ -3164,6 +3185,138 @@ gate requires; compose `nvsentinel-preflight-runai` with it so that
 [Preflight Checks](#preflight-checks)). Run:ai's support matrix covers Kubernetes 1.35 through 1.37,
 and the leaves carry that floor.
 
+**Inference leaves.** Run:ai serves models through three workload types, and
+each runs on a controller Run:ai expects to find in the cluster. The two
+inference leaves install all three; they do not install the training operator.
+
+| Run:ai workload type | What it creates | Component |
+|---|---|---|
+| Distributed inference | `LeaderWorkerSet` | `lws` |
+| Standard inference | Knative `Service` | `knative-operator`, `knative-serving` |
+| NIM service | `NIMService` | `k8s-nim-operator` |
+
+The Run:ai operator checks for the first two and publishes the result in its
+dependency report, which is the quickest way to see whether Run:ai can use
+what the recipe installed:
+
+```shell
+kubectl -n runai get configmap runai-public -o jsonpath='{.data.runai-public}' \
+  | yq '.dependencies.optional | pick(["lws", "knative"])'
+```
+
+It reports `lws` available when the `LeaderWorkerSet` API answers and the
+`lws-controller-manager` Deployment in `lws-system` has an available replica.
+It reports `knative` available when it finds the Serving controller in
+`knative-serving` and `config-features` enables
+`kubernetes.podspec-schedulername` and `kubernetes.podspec-affinity`; the HPA
+autoscaler and Kourier are listed as `components` below it. It does not look
+for the NIM operator. Those names and namespaces are the ones the three
+components use ([Enabling LWS](#enabling-lws),
+[Enabling Knative Serving](#enabling-knative-serving)). `runai-cluster`
+deploys after `lws` and `knative-serving`. For `lws` that means its controller
+is up, so the first report shows it. For `knative-serving` it means only that
+the `KnativeServing` resource has been applied: the install does not wait for
+the Knative operator to roll Serving out, so the first report may still list
+`knative` unavailable. Whatever is missing from the first report appears when
+the operator next rewrites it, without a restart. `k8s-nim-operator` deploys
+after `lws` because it decides when it starts whether to watch
+`LeaderWorkerSet` objects.
+
+On the GKE leaf, `k8s-aibom` deploys after `lws` and `k8s-nim-operator`, the
+same ordering the GKE Dynamo recipes use and for the same reason (see
+[k8s-aibom Runtime Inventory](#k8s-aibom-runtime-inventory)): before v1.7.0
+the controller discovered the workload kinds it watches only when it started.
+At the pinned v1.7.0 it starts watching a kind when its CRD is installed
+later, so a cluster moving from `h100-gke-cos-inference` to this leaf needs no
+restart. If you hold `k8s-aibom` at a version before v1.7.0 on such a cluster,
+restart the controller once after `lws` and `k8s-nim-operator` are ready;
+Helm does not restart it:
+
+```bash
+kubectl rollout restart deployment/k8s-aibom -n k8s-aibom-system
+```
+
+Workloads are scheduled by `runai-scheduler`. The control plane writes that
+name into the `LeaderWorkerSet`, Knative `Service` and `NIMService` it
+creates. For objects created any other way, Run:ai's pod webhook sets it on
+every pod in a Project namespace while the Project enforces Run:ai's
+scheduler, which Run:ai documents as the default; outside a Project namespace
+nothing routes a pod to Run:ai.
+
+The NIM operator's admission webhook is off on these leaves, through an
+override on the `k8s-nim-operator` `componentRef`
+(`operator.admissionController.enabled: false`). Run:ai 3.0.26 composes every
+NIM service with `metrics.enabled: true` and an empty `serviceMonitor`, and the
+webhook rejects that object (`serviceMonitor: Required value`). With the
+webhook on, Run:ai accepts the request, the `NIMService` is never created, and
+Run:ai lists the workload as failed with the webhook's message. The operator's
+controller accepts the same object and builds the `ServiceMonitor` itself. The
+cost: an invalid `NIMService` or `NIMCache` is not refused when it is applied
+and fails later, in the controller. A `NIMService` applied with `kubectl` works
+with the webhook on or off. To keep the webhook and create NIM services with
+`kubectl` only, set `--set nimoperator:operator.admissionController.enabled=true`
+at bundle time.
+
+What the first cut leaves out:
+
+- **External access.** No domain is configured, so Knative Services get
+  cluster-local URLs (`http://<name>.<namespace>.svc.cluster.local`), and
+  Run:ai's report lists `external-config-domain` below Kourier as unavailable.
+  External URLs need an inference domain, its certificate, and a route from an
+  ingress controller or Gateway to the Kourier Service.
+- **Dynamo.** The leaves install no `dynamo-platform`, so the
+  `inference-perf` check, which drives Dynamo, is not declared on them.
+- **One optional Knative flag.** Below `knative`, Run:ai's report lists
+  `multi-container-probing` as unavailable: the recipe does not enable it in
+  `config-features`, and neither Run:ai's installer nor its install guide
+  does. Run:ai marks it optional, so `knative` itself stays available. The
+  recipe does enable `kubernetes.podspec-nodeselector`, which Run:ai also
+  marks optional but needs for a standard inference workload that sets a node
+  type. The report lists that flag as available; a workload that sets a node
+  type has not been run.
+- **A UAT lane.** The UAT runner's step for these leaves, `runai-serve`,
+  creates a small `LeaderWorkerSet` and Knative `Service` in a Run:ai Project
+  and asserts that `runai-scheduler` bound their pods as one pod group each.
+  No UAT lane has a Run:ai control plane, so the step runs by hand against a
+  cluster that does; see [UAT](../contributor/uat.md#the-runai-inference-cuj).
+
+What has run, all by hand on GKE under Run:ai 3.0.26:
+
+- **The components, added to a cluster where `runai-cluster` was already
+  running.** Run:ai's report then showed `lws` and `knative` available. The
+  `runai-serve` step passed. A standard inference workload submitted through
+  the control plane became a Knative `Service` that `runai-scheduler`
+  scheduled, answered on its cluster-local URL and scaled to zero. A
+  distributed inference workload became a `LeaderWorkerSet` whose three pods
+  `runai-scheduler` bound as one pod group.
+- **The GKE leaf, installed in one pass from its own bundle.** `RunaiConfig`
+  reached Available and the deployment checks passed. A `NIMService` applied
+  with `kubectl` in a Project namespace was scheduled by `runai-scheduler`,
+  listed by Run:ai as running, and answered a request. A multi-node
+  `NIMService` applied the same way became a `LeaderWorkerSet` that reached
+  Available.
+- **A NIM service submitted through Run:ai's API,** once the NIM operator's
+  admission webhook was turned off on that cluster, for the reason given
+  above. Its pod was bound by `runai-scheduler` and the model answered.
+- **The GKE leaf, installed in one pass with the NIM operator's admission
+  webhook already off.** `RunaiConfig` reached Available, Run:ai's report
+  showed `lws` and `knative` available, the deployment checks passed, the
+  conformance checks passed except `robust-controller`, which skips because
+  the leaf has neither `kubeflow-trainer` nor `dynamo-platform`, and the
+  `runai-serve` step passed. No NIM service was created on that install.
+
+On that GKE cluster every NIM container also needed `/usr/local/nvidia/lib64`
+on `LD_LIBRARY_PATH` to find the GPU driver GKE installs, with or without
+Run:ai.
+
+Not run: a NIM service on an install with the webhook already off, a
+multi-node NIM service created through Run:ai, Run:ai's UI, and anything on
+EKS.
+
+The NIM operator installs into `nvidia-nim`, as on every AICR recipe; Run:ai's
+own installer uses `nim-operator`. Serving 1.23 refuses to start below
+Kubernetes 1.34, which the leaves' 1.35 floor already excludes.
+
 **NVSentinel quarantine.** Run:ai runs two DaemonSets on GPU nodes,
 `gpu-fractioning-fractiond` and `gpu-fractioning-mpsd`, and reports the
 cluster's GPU stack unavailable while either has a pod that is expected on a
@@ -3176,7 +3329,8 @@ DaemonSets tolerate only `nvidia.com/gpu`, so Kubernetes stops expecting them
 on a node that carries it. It recomputes that count the next time one of the
 DaemonSet's pods changes state: a pod that keeps failing drops out within
 about a minute, and a node whose pods are healthy keeps its place until one of
-them changes. The Run:ai training leaves have NVSentinel apply that taint.
+them changes. All four Run:ai leaves, training and inference, have NVSentinel
+apply that taint.
 Every `fault-quarantine` rule set that cordons a node also taints it, and
 `fault-quarantine` removes the taint together with the cordon once every fault
 on the node has recovered. Nothing is tainted as shipped: the rule sets take
@@ -3256,7 +3410,7 @@ would have made to the node's annotations and logs it.
 
 **Kubeflow Training Operator.** Run:ai submits distributed training as
 `kubeflow.org/v1` jobs (PyTorchJob, TFJob, XGBoostJob, JAXJob), so
-both leaves also install `kubeflow-training-operator`, the Kubeflow Training
+both training leaves also install `kubeflow-training-operator`, the Kubeflow Training
 Operator v1 at v1.9.4, into the `kubeflow` namespace as Deployment
 `training-operator`. Those two names are fixed: the Run:ai operator looks the
 Deployment up there to report each framework usable, and it reads the
@@ -3286,8 +3440,8 @@ way Run:ai's [prerequisites page](https://docs.nvidia.com/run-ai/self-hosted/doc
 configures the operator: the Deployment passes `--enable-scheme` for TFJob,
 PyTorchJob, XGBoostJob, PaddleJob and JAXJob only, and `mpijobs.kubeflow.org`
 is not installed, because Run:ai runs MPI through MPI Operator v2
-(`kubeflow.org/v2beta1`), whose CRD has the same name. The leaves install
-MPI Operator v2 as its own component; see **MPI Operator** below. The
+(`kubeflow.org/v2beta1`), whose CRD has the same name. The training leaves
+install MPI Operator v2 as its own component; see **MPI Operator** below. The
 component's health check
 asserts the five `kubeflow.org` CRDs are Established, the Deployment has
 rolled out, the webhook serving certificate was written, and the CA is
@@ -3361,7 +3515,7 @@ kubectl get crd mpijobs.kubeflow.org -o jsonpath='{.spec.versions[?(@.served==tr
 
 **MPI Operator.** Run:ai runs MPI workloads as `kubeflow.org/v2beta1` MPIJobs,
 which need the Kubeflow MPI Operator (MPI v2) next to the Training Operator,
-so both leaves also install `mpi-operator`: MPI Operator v0.8.2, the version
+so both training leaves also install `mpi-operator`: MPI Operator v0.8.2, the version
 Run:ai 3.0's installer pins inside the 0.6.0 to 0.8.2 its support matrix
 lists. Upstream publishes one
 manifest and no chart, so `deploy/v2beta1/mpi-operator.yaml` is vendored from
@@ -4632,7 +4786,7 @@ upstream expects to turn it on later, so prefer `locationType: Secret` or
 
 Do not roll back or uninstall while on `2.3.0`, and leave Terraform's `atomic` off for that step: its CRD templates lack the `helm.sh/resource-policy: keep` annotation `2.4.0` adds, so a rollback to `2.2.x` deletes the CRDs and every TrainJob with them. `aicr upgrade-check` and the bundle's `UPGRADING.md` print the exact commands for each deployer.
 
-`gb300-eks-ubuntu-training-kubeflow` stays on `2.2.1` because NVCRE v0.12.0 supports no other Trainer version (see [Enabling NVCRE](#enabling-nvcre)), so its upgrade path is unchanged for now. An overlay that enabled nvcre with the earlier fragment (`mixins: [platform-kubeflow]` and no `kubeflow-trainer` ref of its own) now resolves Trainer to `2.4.0`, which NVCRE v0.12.0 reports as unsupported. Switch to the current fragment before regenerating. Keep Trainer on `2.2.1` and remove `platform-kubeflow` from the overlay's chain.
+`gb300-eks-ubuntu-training-kubeflow` stays on `2.2.1`, the Trainer version NVCRE v0.12.0 documents (see [Enabling NVCRE](#enabling-nvcre)), so its upgrade path is unchanged for now. `h100-eks-ubuntu-training-kubeflow` and `h100-aks-ubuntu-training-kubeflow` follow the registry to `2.4.0` through `platform-kubeflow`, so they take the sequence above like any other kubeflow overlay. An overlay that enabled nvcre with `mixins: [platform-kubeflow]` and no `kubeflow-trainer` ref of its own resolves Trainer to `2.4.0` the same way; `setup status` reports it as unsupported, and the CRE checks have passed on it on `aks` x `h100` only.
 
 ### `nodewright-operator`: `v0.18.0` renames `Skyhook` to `NodeWright`
 

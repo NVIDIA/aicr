@@ -313,8 +313,13 @@ generate the deployment-specific manifest for a specific deployment.
 > `scalingPodImage` descriptor are the exception: `mirror list` exits nonzero
 > instead of emitting a known-incomplete image set.
 
-> **Run:ai recipes need one image mirrored by hand:** a run with no warnings
-> is still incomplete for a `--platform runai` recipe. The Kubeflow Training
+> **Run:ai recipes need images mirrored by hand:** a run with no warnings
+> is still incomplete for a `--platform runai` recipe. On the inference
+> recipes, Knative Serving's images are started by the Knative Operator at run
+> time and `mirror list` reports none of them; the repositories to copy are
+> listed under
+> [Enabling Knative Serving](component-catalog.md#enabling-knative-serving).
+> On the training recipes, the Kubeflow Training
 > Operator adds an `init-pytorch` init container running
 > `docker.io/library/alpine:3.10` to the workers of every PyTorchJob that has a
 > Master replica. The reference is compiled into the operator, not rendered
@@ -383,17 +388,19 @@ rewrite, such as the NCCL runtime image (override it with
 probe image of the `driver-runtime-management` and `workload-sandboxing`
 conformance checks (override it with `AICR_DRIVER_RUNTIME_IMAGE` and
 `AICR_SANDBOX_PROBE_IMAGE`, each a full reference to your copy); see
-[Validation](validation.md). The opt-in CRE checks `nccl-cre-all-reduce-bw`,
+[Validation](validation.md). The CRE checks `nccl-cre-all-reduce-bw`,
 `nccl-cre-all-reduce-bw-net` and `cre-training-goodput` pull their workload images by digest with no
 override variable, so mirror them at the digests the closure for your
 combination records: `recipes/components/nvcre/workload-images.yaml` for
 `eks` x `h100`, and `recipes/components/nvcre/workload-images-gb300.yaml` for
-`eks` x `gb300` (`gb300-eks-ubuntu-training-kubeflow`); see the CRE section
+`eks` x `gb300` (`gb300-eks-ubuntu-training-kubeflow`), and
+`recipes/components/nvcre/workload-images-azure.yaml` for `aks` x `h100`; see the CRE section
 of [Validation](validation.md). The `gke` x `h100` entry pins no digest, so
 mirror `nvcr.io/nvidia/pytorch:25.06-py3` (TCPXO plugin v1.0.15 and v1.0.16) or
 `nvcr.io/nvidia/pytorch:26.01-py3` (v1.0.17) by tag, whichever your cluster's
-plugin selects, together with the `tcpxo-daemon` image CRE pairs with that
-plugin release:
+plugin selects, plus the `cre-training-goodput` image by tag (`25.06-py3` again
+for v1.0.15 and v1.0.16, `nvcr.io/nvidia/pytorch:25.08-py3` for v1.0.17),
+together with the `tcpxo-daemon` image CRE pairs with that plugin release:
 `us-docker.pkg.dev/gce-ai-infra/gpudirect-tcpxo/tcpgpudmarxd-dev` at `v1.0.21`
 (plugin v1.0.15), `v1.0.22` (v1.0.16) or `v1.0.23` (v1.0.17), pulled with
 `imagePullPolicy: Always`. Their references keep the `public.ecr.aws`,
@@ -401,6 +408,25 @@ plugin release:
 its nodes' container runtime to redirect those registries to your mirror, for example with a
 containerd registry mirror per host. A digest reference resolves through such a
 mirror unchanged.
+
+`cre-training-goodput` also needs Megatron-LM source at pod start, which no
+image mirror supplies. The workload uses a mounted workspace if one is present,
+then copies `/opt/megatron-lm` from its image, and only when neither exists
+clones `https://github.com/NVIDIA/Megatron-LM.git` at the tag `core_v0.15.2`
+(commit `45b404c8aa2f` when last checked). The pinned `pytorch` images do not
+carry `/opt/megatron-lm`. The `Certification` AICR generates sets only the
+pinned image from the qualification entry: it mounts no workspace, takes no
+custom image, and sets no alternative source repository. So AICR's check cannot
+run on a disconnected cluster; it fails at the clone. A `Certification` you
+write yourself can supply the source through a workspace or an image that
+carries it; see the nvcre row of the [Component Catalog](component-catalog.md).
+
+`h100-eks-ubuntu-training-kubeflow` and `h100-aks-ubuntu-training-kubeflow`
+declare `cre-training-goodput`, so on a disconnected cluster their performance
+phase fails at that check. To run the rest of the phase, withhold it with
+`aicr validate --skip-check cre-training-goodput`. `--skip-check` cannot be
+combined with `--evidence-dir`: a withheld check leaves its requirement NOT
+TESTED, so that run produces no conformance evidence for the recipe.
 
 The inference performance check also runs the Dynamo runtime images
 `nvcr.io/nvidia/ai-dynamo/vllm-runtime` and

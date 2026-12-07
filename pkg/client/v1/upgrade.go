@@ -208,7 +208,7 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 		if err != nil {
 			return nil, err
 		}
-		from, err = c.LoadRecipe(ctx, fromPath, req.Kubeconfig)
+		from, err = c.loadRecipe(ctx, fromPath, req.Kubeconfig, false)
 		if err != nil {
 			return nil, artifactConsumerError(err, "artifact-upgrade-unsupported")
 		}
@@ -749,7 +749,7 @@ func (c *Client) upgradeCheckTarget(
 		if err != nil {
 			return nil, err
 		}
-		target, err := c.LoadRecipe(ctx, toPath, req.Kubeconfig)
+		target, err := c.loadRecipe(ctx, toPath, req.Kubeconfig, false)
 		if err != nil {
 			return nil, artifactConsumerError(err, "artifact-upgrade-unsupported")
 		}

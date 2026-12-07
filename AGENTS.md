@@ -71,7 +71,7 @@ make tools-check  # Verify versions match .settings.yaml
 make check-health COMPONENT=nvsentinel  # Direct chainsaw against Kind
 make check-health-all                   # Registry-linked components only
 make validate-local RECIPE=recipe.yaml  # Full pipeline in Kind
-# Live-cluster performance phase (shipped EKS H100 training uses TrainJob NCCL)
+# Live-cluster performance phase (EKS and AKS H100 kubeflow training run the CRE NCCL check)
 make validate-performance RECIPE=recipe.yaml SNAPSHOT=snapshot.yaml
 ```
 
@@ -173,7 +173,7 @@ if stderrors.Is(err, errors.New(errors.ErrCodeNotFound, "")) {
 }
 ```
 
-**Tests asserting a reported code are the exception.** Consumers such as `ExitCodeFromError` read the outermost code, and `errors.Is` still passes when the expected code is buried under a wrap that reports a different one. Assert what a consumer reads with `errorstest.WantReportedCode(t, err, code)` or `errorstest.ReportedCode(err) != code` from `pkg/errors/errorstest`. Keep `errors.Is` for asserting that a code is absent, where matching anywhere in the chain is the stricter check.
+**Tests asserting a reported code are the exception.** Consumers such as `ExitCodeFromError` read the outermost code, and `errors.Is` still passes when the expected code is buried under a wrap that reports a different one. Assert what a consumer reads with `errorstest.WantReportedCode(t, err, code)` or `errorstest.ReportedCode(err) != code` from `pkg/errors/errorstest`. To also check that `err.Error()` contains `substr`, use `errorstest.WantError(t, err, code, substr)`, which fails on a nil error. Keep `errors.Is` for asserting that a code is absent, where matching anywhere in the chain is the stricter check.
 
 **Context with timeout (always):**
 ```go

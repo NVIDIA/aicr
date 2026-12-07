@@ -72,7 +72,8 @@ At v1.0.0, `os=rhel`, `os=amazonlinux`, `os=talos`, `service=metal3`, and
 them as cleanup**: removing a request enum value is breaking on both the CLI and
 REST surfaces and requires the next major. Coverage arrives by adding a recipe,
 which is additive; `platform=runai` gained its first two leaves (H100 training
-on EKS Ubuntu and GKE COS, Preview) this way.
+on EKS Ubuntu and GKE COS, Preview) this way, and two H100 inference leaves on
+the same targets after them.
 
 ### Notice owed before removal
 

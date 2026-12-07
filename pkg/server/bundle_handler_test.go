@@ -1385,3 +1385,62 @@ func TestBundleHandler_SplitReturnsSetZip(t *testing.T) {
 		t.Errorf("zip has a root deploy.sh; a set has one per class")
 	}
 }
+
+// TestBundleHandler_CatalogMismatchDeprecationHeaders pins the REST arm of the
+// catalog identity check: a recipe that records another catalog still gets
+// its bundle, with a Link to the register entry. A recipe from the embedded
+// catalog of another release is not announced.
+func TestBundleHandler_CatalogMismatchDeprecationHeaders(t *testing.T) {
+	client, err := aicr.NewClient(aicr.WithRecipeSource(aicr.EmbeddedSource()))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	h := newBundleHandler(client, nil, nil, false)
+
+	for _, tt := range []struct {
+		name     string
+		edit     func(metadata map[string]any)
+		wantLink bool
+	}{
+		{"recorded catalog is the server's", func(map[string]any) {}, false},
+		{"embedded catalog of another release", func(metadata map[string]any) {
+			metadata["catalog"].(map[string]any)["digest"] = "sha256:" + strings.Repeat("0", 64)
+		}, false},
+		{"recipe resolved with a --data directory", func(metadata map[string]any) {
+			metadata["catalog"].(map[string]any)["mode"] = recipe.CatalogModeLayered
+		}, true},
+		{"no recorded catalog", func(metadata map[string]any) { delete(metadata, "catalog") }, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var body map[string]any
+			if err := json.Unmarshal(resolveEmbeddedBundleBody(t), &body); err != nil {
+				t.Fatal(err)
+			}
+			metadata, ok := body["metadata"].(map[string]any)
+			if _, recorded := metadata["catalog"].(map[string]any); !ok || !recorded {
+				t.Fatal("resolved recipe carries no metadata.catalog")
+			}
+			tt.edit(metadata)
+			encoded, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/v1/bundle", bytes.NewReader(encoded))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			h.HandleBundles(w, req)
+
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200 through v1.x; body: %s", w.Code, w.Body.String())
+			}
+			want := ""
+			if tt.wantLink {
+				want = "<" + deprecation.DocsURL + "#recipes-loaded-against-a-different-catalog>; rel=\"deprecation\""
+			}
+			if link := w.Header().Get("Link"); link != want {
+				t.Errorf("Link = %q, want %q", link, want)
+			}
+		})
+	}
+}

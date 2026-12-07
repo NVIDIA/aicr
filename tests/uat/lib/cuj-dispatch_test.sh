@@ -48,6 +48,16 @@ check "unset platform still defaults to training behaviour" \
 check "unset platform still defaults to inference behaviour" \
     "serve" "$(cuj_phase_for inference '')"
 
+# A Run:ai inference recipe installs no Dynamo, so the serve CUJ's
+# DynamoGraphDeployment has no CRD there; it has a CUJ of its own.
+check "runai inference runs the Run:ai serve CUJ" \
+    "runai-serve" "$(cuj_phase_for inference runai)"
+check "a capitalised runai platform still routes to the Run:ai serve CUJ" \
+    "runai-serve" "$(cuj_phase_for Inference ' Runai ')"
+# Unchanged by the runai arm: training on Run:ai still takes the intent switch.
+check "runai training keeps the intent default" \
+    "train" "$(cuj_phase_for training runai)"
+
 # Criteria values reach this function from a resolved recipe, where
 # ParsePlatform and ParseIntent have already applied
 # strings.ToLower(strings.TrimSpace(s)) (pkg/recipe/criteria.go). Fold case here
@@ -80,8 +90,9 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
 DISPATCH_CONFIG="tests/uat/kind/tests/h100-training-config.yaml"
 
 # Drives the real uat_main with cuj_phase_for stubbed to yield <phase-value>.
-# stdout is discarded here; stderr is left on fd 2 so a caller can choose to
-# capture it.
+# The second argument is the phase uat_main is asked for, `all` unless given.
+# stdout and stderr are left on fd 1 and fd 2 so a caller can choose which to
+# capture.
 dispatch_run() {
     (
         cd "${REPO_ROOT}" || exit 9
@@ -89,16 +100,19 @@ dispatch_run() {
             source tests/uat/lib/phases.sh
             phase_prep(){ :; }; phase_install(){ :; }; phase_readiness(){ :; }; phase_conformance(){ :; }
             phase_train(){ echo "TRAIN RAN"; }; phase_serve(){ echo "SERVE RAN"; }
+            phase_runai_serve(){ echo "RUNAI SERVE RAN"; }
             phase_verify(){ echo "VERIFY RAN"; }
             yq(){ case "$*" in *intent*) echo training ;; *platform*) echo kubeflow ;; esac; }
             cuj_phase_for(){ printf "%s" "'"${1}"'"; }
-            uat_main all "'"${DISPATCH_CONFIG}"'"
-        ' >/dev/null
+            uat_main "'"${2:-all}"'" "'"${DISPATCH_CONFIG}"'"
+        '
     )
 }
 
-dispatch_rc()     { dispatch_run "$1" 2>/dev/null; echo "$?"; }
-dispatch_stderr() { dispatch_run "$1" 2>&1; }
+dispatch_rc()     { dispatch_run "$@" >/dev/null 2>&1; echo "$?"; }
+dispatch_stderr() { { dispatch_run "$@" >/dev/null; } 2>&1; }
+# The CUJ stubs each print one line; the other phases print nothing.
+dispatch_stdout() { dispatch_run "$@" 2>/dev/null | tr '\n' ';'; }
 
 check "an unhandled CUJ phase aborts the run rather than skipping it silently" \
     "2" "$(dispatch_rc sbatch)"
@@ -113,5 +127,24 @@ check "the abort names the offending coordinates on stderr" \
 # unhandled value, not because the harness itself is broken.
 check "a handled CUJ phase still runs to completion" \
     "0" "$(dispatch_rc train)"
+check "the Run:ai serve CUJ is a handled phase" \
+    "0" "$(dispatch_rc runai-serve)"
+# The exit code alone would stay 0 if the `all` arm sent a Run:ai inference
+# cell to Dynamo's serve step, which is what it ran before the cell had a CUJ
+# of its own. Pin which step ran.
+check "a Run:ai inference cell runs the Run:ai serve step, not Dynamo's" \
+    "RUNAI SERVE RAN;VERIFY RAN;" "$(dispatch_stdout runai-serve)"
+check "a Dynamo inference cell still runs Dynamo's serve step" \
+    "SERVE RAN;VERIFY RAN;" "$(dispatch_stdout serve)"
+# The phase asked for by name, the way a workflow step calls it.
+check "the runai-serve phase is callable by name" \
+    "0" "$(dispatch_rc none runai-serve)"
+check "the runai-serve phase by name runs the Run:ai serve step alone" \
+    "RUNAI SERVE RAN;" "$(dispatch_stdout none runai-serve)"
+# The stubs above stand in for the real phase, so they would hide a phases.sh
+# that no longer sources runai-serve.sh. Source it without stubs.
+check "phases.sh defines the Run:ai serve phase" \
+    "phase_runai_serve" \
+    "$(cd "${REPO_ROOT}" && bash -c 'source tests/uat/lib/phases.sh; declare -F phase_runai_serve' 2>/dev/null)"
 
 exit "${fail}"

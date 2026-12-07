@@ -632,11 +632,26 @@ metadata:
   `metadata.artifacts.baseCatalogDigest`, which stays in the digest, so any
   catalog edit makes its evidence stale. `aicr evidence digest` computes the same digest. For a
   recipe without `metadata.catalog` it equals the v3 digest.
-- **A saved recipe's value is checked for form only.** `aicr` rejects, as
+- **A saved recipe's value is checked for form.** `aicr` rejects, as
   `INVALID_REQUEST`, a saved recipe whose `metadata.catalog` has an unknown
   mode, a digest that is not `sha256:` followed by 64 lowercase hex digits,
-  or a digest that differs from `metadata.artifacts.baseCatalogDigest`. It
-  does not compare the value with the catalog in use.
+  or a digest that differs from `metadata.artifacts.baseCatalogDigest`.
+- **A saved recipe's value is compared with the catalog in use.** A recipe
+  resolved from the embedded catalog of another `aicr` release loads against
+  the embedded catalog. Any other difference loads with a warning until
+  v2.0.0 and fails after that, except for one case that entry lists as still
+  loading and two it lists as not settled. See
+  [Recipes loaded against a different catalog](../user/deprecations.md#recipes-loaded-against-a-different-catalog).
+- **Validation reports carry it.** The CTRF report of each phase that
+  `aicr validate` runs records the catalog selected for the run, in
+  `results.environment.extra.catalog`, with the same `mode` and `digest`. It
+  can differ from the catalog the recipe records, and it does not show that
+  every check used it: some deployment checks still read the catalog built
+  into the validator image. A `--no-cluster` run, or a catalog that records
+  no identity, records none. With an artifact
+  inventory it is the catalog before bindings are applied, so it does not
+  identify the inventory or the bindings; the recipe's `metadata.artifacts`
+  does.
 - **Older aicr releases.** A release that predates this field rejects v4
   evidence as an unknown predicateType. It also decodes saved
   `aicr.run/v1beta2` recipes strictly, so it rejects any such recipe carrying

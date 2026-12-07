@@ -149,7 +149,7 @@ aicr snapshot \
 - `--timeout`: Wait timeout (default: `5m`)
 - `--no-cleanup`: Skip removal of Job and RBAC resources on completion. **Warning:** leaves the run-scoped `aicr-node-reader-<run-id>` ClusterRole and ClusterRoleBinding active. By default these grant only read access to nodes, pods, DaemonSets, ClusterPolicy CRDs, Slinky Controller/NodeSet/LoginSet/RestApi/Accounting CRs, official MariaDB CRs, StorageClasses, PerconaServerMongoDB CRs, and NodeResourceTopologies (not cluster-admin); with `--discover-network` the retained ClusterRole additionally reads `configuration.net.nvidia.com` NicDevices (see [Security Considerations](#security-considerations)) and stays read-only.
 - `--privileged`: Run agent in privileged mode (default: enabled; required for GPU/SystemD collectors). Set to `false` for PSS-restricted namespaces.
-- `--require-gpu`: In privileged mode (the default), requests an `nvidia.com/gpu` resource for the agent pod (required in CDI environments). With `--privileged=false` it adds no GPU request, but still disables automatic GPU-node selection; pass `--node-selector` to target GPU nodes.
+- `--require-gpu`: In privileged mode (the default), requests an `nvidia.com/gpu` resource for the agent pod (required in CDI environments). With `--privileged=false` it adds no GPU request, and the agent still [auto-targets GPU nodes](#gpu-node-auto-targeting).
 - `--runtime-class`: Set `runtimeClassName` on the agent pod for `nvidia-smi` access without consuming a GPU. Use with `--node-selector` to target GPU nodes.
 - `--os`: Node OS family (`ubuntu`, `rhel`, `cos`, `amazonlinux`, `ol`, `talos`, `sles`, `rocky`). Selects the per-OS pod configuration and service collector backend.
 - `--requests` / `--limits`: Override agent container resource requests/limits (comma-separated `name=quantity` pairs).
@@ -192,13 +192,13 @@ The agent Job tolerates all taints, so without a selector it can land on a
 non-GPU node and return a snapshot with no GPU data. `aicr snapshot` guards
 against that in two ways:
 
-- **Auto-targeting.** When `--node-selector`, `--require-gpu`, and
-  `--runtime-class` (and their `--config` equivalents) are all unset, and the
-  cluster has a node labeled `nvidia.com/gpu.present=true`, the CLI injects that
-  selector and logs `auto-targeting GPU nodes`. Setting any of the three
-  disables it. The node lookup is presence-only, bounded by a 5-second timeout,
-  and fails open: an API error logs a warning and the Job runs without a
-  selector. If the Job then fails, the error names the injected selector.
+- **Auto-targeting.** When `--node-selector`, `--runtime-class`, and
+  privileged-mode `--require-gpu` (and their `--config` equivalents) are all
+  unset, and the cluster has a node labeled `nvidia.com/gpu.present=true`, the
+  CLI injects that selector and logs `auto-targeting GPU nodes`. The node lookup is
+  presence-only, bounded by a 5-second timeout, and fails open. An API error
+  logs a warning and the Job runs without a selector. If the Job then fails,
+  the error names the injected selector.
 - **Placement-mismatch warning.** If the snapshot has no GPU data but its node
   topology shows `nvidia.com/gpu.*` labels, the CLI warns `snapshot has no GPU
   data but cluster topology shows GPU-capable nodes` and lists the fixes:

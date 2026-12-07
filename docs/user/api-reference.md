@@ -143,7 +143,7 @@ Generate an optimized configuration recipe based on environment parameters.
 
 > **`service=nvke` is Preview**, covering the `nvke / gb200 / ubuntu / training` and `nvke / gb200 / ubuntu / training / kubeflow` coordinates. See [NVKE GB200 Setup](../integrator/nvke-gb200-setup.md) for its prerequisites and known gaps.
 
-> **`platform=runai` is Preview**, covering the `eks / h100 / ubuntu / training / runai` and `gke / h100 / cos / training / runai` coordinates. See [Run:ai cluster](component-catalog.md#runai-cluster) for its per-cluster inputs and known gaps.
+> **`platform=runai` is Preview**, covering the `eks / h100 / ubuntu / training / runai`, `gke / h100 / cos / training / runai`, `eks / h100 / ubuntu / inference / runai` and `gke / h100 / cos / inference / runai` coordinates. See [Run:ai cluster](component-catalog.md#runai-cluster) for its per-cluster inputs and known gaps.
 
 **Examples:**
 
@@ -634,6 +634,19 @@ recipe with `aicr bundle`, which builds on the machine that runs it. No
 component in the embedded catalog is a Kustomize component, so a recipe
 resolved from it is unaffected.
 
+**The recipe's recorded catalog is compared with the server's.** A recipe
+records the catalog it was resolved from in `metadata.catalog`, and the server
+reads values files and manifests from its own catalog. A recipe resolved from
+the embedded catalog of another `aicr` release is accepted when the server
+also uses the embedded catalog. A recipe that records any other catalog, such as one resolved by the CLI with `--data`, is
+**deprecated**: through v1.x it still gets its bundle, with a
+`Link: <…/deprecations.md#recipes-loaded-against-a-different-catalog>; rel="deprecation"`
+response header, and from v2.0.0 it is rejected with HTTP 400
+(`INVALID_REQUEST`). A recipe without `metadata.catalog` is accepted. A
+recipe resolved with an artifact inventory is still rejected first when its
+recorded inputs differ from the server's. See
+[Recipes loaded against a different catalog](deprecations.md#recipes-loaded-against-a-different-catalog).
+
 #### Components
 
 These are the recipe **components** in [`recipes/registry.yaml`](https://github.com/NVIDIA/aicr/blob/main/recipes/registry.yaml) — the names the `bundlers` query parameter accepts (a request may only name components the recipe declares). The registry is the authoritative source — see the [component catalog](component-catalog.md) for detailed descriptions, pinned versions, and per-component caveats.
@@ -667,12 +680,12 @@ These are the recipe **components** in [`recipes/registry.yaml`](https://github.
 | `knative-serving` | Knative Serving with the Kourier ingress — request-driven model serving with scale to zero (not installed by default) |
 | `kube-prometheus-stack` | Prometheus operator and the Prometheus that serves runtime PromQL queries |
 | `kubeflow-trainer` | Kubeflow Trainer v2 for distributed training |
-| `kubeflow-training-operator` | Kubeflow Training Operator v1 (`kubeflow.org/v1` jobs) for the Run:ai leaves |
+| `kubeflow-training-operator` | Kubeflow Training Operator v1 (`kubeflow.org/v1` jobs) for the Run:ai training leaves |
 | `kueue` | Kubernetes-native job queuing for batch and AI workloads |
 | `lws` | LeaderWorkerSet — leader/worker pod groups for multi-node inference serving (not installed by default) |
 | `mariadb-operator` | Official MariaDB Operator; installed only for AICR-provided Slurm accounting |
 | `mariadb-operator-crds` | Official MariaDB Operator CRDs; installed only for AICR-provided Slurm accounting |
-| `mpi-operator` | Kubeflow MPI Operator v2 (`kubeflow.org/v2beta1` MPIJob) for the Run:ai leaves |
+| `mpi-operator` | Kubeflow MPI Operator v2 (`kubeflow.org/v2beta1` MPIJob) for the Run:ai training leaves |
 | `network-operator` | NVIDIA Network Operator — RDMA, SR-IOV, host networking |
 | `network-operator-ocp` | Network Operator variant for OpenShift (OCP) |
 | `network-operator-ocp-olm` | Network Operator for OpenShift via Operator Lifecycle Manager (OLM) |
