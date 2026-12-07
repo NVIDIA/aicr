@@ -175,6 +175,7 @@ constrained:
       WithOCIParentNamespace: behavioral
       WithOCISourceName: behavioral
       WithReadinessHooks: behavioral
+      WithSizeMemory: behavioral
       WithRepoURL: behavioral
       WithRuntimeMetrics: behavioral
       WithSerial: behavioral

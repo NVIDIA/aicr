@@ -2034,6 +2034,16 @@ func TestParseBundleCmdOptions_SizeMemory(t *testing.T) {
 		t.Fatalf("write recipe: %v", err)
 	}
 	base := []string{"--recipe", recipePath, "--output", filepath.Join(tmp, "out")}
+	configWith := func(name, scheduling string) string {
+		path := filepath.Join(tmp, name)
+		doc := "kind: AICRConfig\napiVersion: aicr.run/v1beta1\nspec:\n  bundle:\n    scheduling:\n" + scheduling
+		if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
+			t.Fatalf("write config: %v", err)
+		}
+		return path
+	}
+	sized := configWith("sized.yaml", "      nodes: 200\n      sizeMemory: true\n")
+	noCount := configWith("no-count.yaml", "      sizeMemory: true\n")
 
 	tests := []struct {
 		name    string
@@ -2044,6 +2054,10 @@ func TestParseBundleCmdOptions_SizeMemory(t *testing.T) {
 		{name: "nodes alone does not size", args: []string{"--nodes", "200"}},
 		{name: "nodes with size-memory", args: []string{"--nodes", "200", "--size-memory"}, want: true},
 		{name: "size-memory without nodes", args: []string{"--size-memory"}, wantErr: true},
+		{name: "config file nodes and sizeMemory", args: []string{"--config", sized}, want: true},
+		{name: "config file sizeMemory without nodes", args: []string{"--config", noCount}, wantErr: true},
+		{name: "flag turns config file sizeMemory off", args: []string{"--config", sized, "--size-memory=false"}},
+		{name: "config file sizeMemory with flag nodes", args: []string{"--config", noCount, "--nodes", "200"}, want: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
