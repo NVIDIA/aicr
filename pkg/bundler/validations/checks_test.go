@@ -2426,3 +2426,32 @@ func TestCheckConditionsEarlierAcceleratorValue(t *testing.T) {
 		})
 	}
 }
+
+// A recipe saved by an earlier release carries the earlier accelerator value.
+// A rule conditioned on the current value applies to it, and one conditioned
+// on another accelerator does not.
+func TestCheckConditionsEarlierReleaseRecipe(t *testing.T) {
+	saved := &recipe.RecipeResult{Criteria: &recipe.Criteria{
+		Service:     recipe.CriteriaServiceRKE2,
+		Accelerator: "vr200",
+	}}
+	tests := []struct {
+		name       string
+		conditions map[string][]string
+		want       bool
+	}{
+		{"current value", map[string][]string{"accelerator": {"vera-rubin-nvl72"}}, true},
+		{"earlier value", map[string][]string{"accelerator": {"vr200"}}, true},
+		{"another accelerator", map[string][]string{"accelerator": {"h100"}}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := checkConditions(saved, tt.conditions); got != tt.want {
+				t.Errorf("checkConditions() = %v, want %v", got, tt.want)
+			}
+			if saved.Criteria.Accelerator != "vr200" {
+				t.Errorf("checkConditions changed the recipe's accelerator to %q", saved.Criteria.Accelerator)
+			}
+		})
+	}
+}

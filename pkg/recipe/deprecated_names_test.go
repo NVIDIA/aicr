@@ -378,9 +378,11 @@ func TestOverlayDefinedUnderBothSpellingsIsRejected(t *testing.T) {
 	}
 	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
 		ExternalDir: providertest.WriteDir(t, map[string][]byte{
-			RegistryFileName:                           registry,
-			overlaysDir + "vr200-site.yaml":            overlay("vr200-site"),
-			overlaysDir + "vera-rubin-nvl72-site.yaml": overlay("vera-rubin-nvl72-site"),
+			// File names of the site's own choosing: a pair named for the
+			// two values is refused earlier, by the file names alone.
+			RegistryFileName:            registry,
+			overlaysDir + "site-a.yaml": overlay("vr200-site"),
+			overlaysDir + "site-b.yaml": overlay("vera-rubin-nvl72-site"),
 		}),
 	})
 	if err != nil {
@@ -390,7 +392,7 @@ func TestOverlayDefinedUnderBothSpellingsIsRejected(t *testing.T) {
 	if err == nil {
 		t.Fatal("a catalog defining one overlay under both spellings loaded without error")
 	}
-	for _, want := range []string{"vr200-site.yaml", "vera-rubin-nvl72-site.yaml", `"vera-rubin-nvl72-site"`} {
+	for _, want := range []string{"site-a.yaml", "site-b.yaml", `"vera-rubin-nvl72-site"`} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not name %s", err, want)
 		}
