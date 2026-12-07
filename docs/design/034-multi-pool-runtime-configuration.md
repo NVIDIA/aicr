@@ -201,6 +201,22 @@ its ConfigMap; GB300 has nothing to clear. Names need not contain GPU models,
 and list order does not determine defaults. The integrating system supplies the
 pool labels. Versions here are experimental inputs, not a qualified combination.
 
+With the proposed overlay, values file and native manifest in
+`./pool-catalog`, save the pool list above as `pool-drivers.yaml` and run:
+
+```bash
+aicr recipe --data ./pool-catalog --service nvke --output multi-pool-recipe.yaml
+aicr bundle --data ./pool-catalog --recipe multi-pool-recipe.yaml \
+  --deployer helm --set-file gpuoperator:poolDrivers=pool-drivers.yaml \
+  --output ./multi-pool-bundle
+```
+
+Here, `--data` loads the opt-in catalog configuration. Unlike the single-GPU
+command, recipe selection has no cluster-wide `--accelerator` setting. The
+pool-specific driver settings enter at bundling through `--set-file`. These
+commands require the proposed catalog additions; they do not enable multi-pool
+support with the stock catalog alone.
+
 Pool `driver` fields use the `NVIDIADriver.spec` vocabulary, excluding fields
 owned by the preparer, such as `default` and `nodeSelector`. They are not
 arbitrary GPU Operator chart values: for example, the CR uses
