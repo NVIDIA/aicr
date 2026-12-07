@@ -102,12 +102,11 @@ spec:
               label (foreign), or the snapshot could not list ClusterPolicies
               (unknown). A cluster created with Mistral's GPU Operator option
               needs --profile gpuStack=mistral-managed. A GPU Operator that
-              AICR installed before the label existed also reads foreign:
-              generate its recipe from criteria instead of the snapshot
-              (aicr recipe --service mistral --accelerator gb300 --os ubuntu
-              --intent training --profile gpuStack=operator-managed), then
-              bundle and install. For unknown, fix cluster access and re-run
-              aicr snapshot.
+              AICR installed without the label (an earlier release, or
+              another recipe) also reads foreign: confirm the release is
+              AICR's and not Mistral's, then follow "GPU Operator installs
+              that read foreign" in docs/integrator/mistral-gb300-setup.md.
+              For unknown, fix cluster access and re-run aicr snapshot.
 
   componentRefs:
     - name: gpu-operator

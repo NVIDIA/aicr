@@ -1260,6 +1260,19 @@ func TestGB300NVKENVLSRuntimeMatchesGB200(t *testing.T) {
 	}
 }
 
+// TestGB300MistralNVLSRuntimeMatchesGeneric enforces the "starts from the
+// gb300/generic NVLS runtime" contract in the header of
+// testdata/gb300/mistral/runtime-nvls.yaml, whose recipe floor is the generic
+// GB300 floor.
+func TestGB300MistralNVLSRuntimeMatchesGeneric(t *testing.T) {
+	generic := readTemplateBody(t, filepath.Join("testdata", "gb300", "generic", "runtime-nvls.yaml"))
+	mistral := readTemplateBody(t, filepath.Join("testdata", "gb300", "mistral", "runtime-nvls.yaml"))
+	if generic != mistral {
+		t.Errorf("testdata/gb300/mistral/runtime-nvls.yaml diverged from the generic GB300 NVLS template "+
+			"(comparing bodies after stripping leading comment headers).\nGeneric:\n%s\nMistral:\n%s", generic, mistral)
+	}
+}
+
 // TestNVKENetRuntimeRequestsEveryRail pins the NVKE NET runtime to the fabric
 // the gb200-nvke leaves build: each worker requests one VF on every rail and
 // attaches the matching SriovIBNetwork, in rail order, so multus names them

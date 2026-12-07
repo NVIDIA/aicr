@@ -41,8 +41,8 @@ const policyListConcurrency = 4
 
 // The installedBy reading reports who installed the NVIDIA GPU Operator's
 // ClusterPolicy: InstalledByNone when there is none, InstalledByAICR when it
-// carries the InstalledByLabel that AICR's GPU Operator values stamp,
-// InstalledByForeign when it does not, and InstalledByUnknown when API
+// carries InstalledByLabel with the value "aicr", InstalledByForeign when it
+// does not, and InstalledByUnknown when API
 // discovery failed before the ClusterPolicy API was found or that API exists
 // but could not be listed.
 const (

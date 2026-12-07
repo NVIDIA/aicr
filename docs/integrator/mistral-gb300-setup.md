@@ -37,18 +37,43 @@ and the snapshot's `K8s.policy.installedBy` reading reports:
 |---|---|---|---|
 | `none` | no `ClusterPolicy` yet | fails | passes |
 | `aicr` | GPU Operator installed by AICR | fails | passes |
-| `foreign` | `ClusterPolicy` without the label (Mistral's) | passes | fails |
+| `foreign` | `ClusterPolicy` without the label (Mistral's, or any other install that does not set it) | passes | fails |
 | `unknown` | API discovery failed before the `ClusterPolicy` API was found, or that API exists but could not be listed | fails | fails |
 
 A snapshot with no `installedBy` reading, taken by an earlier AICR release or
 when policy collection failed, fails both values. Capture it again.
 
-A cluster where AICR installed the GPU Operator before this label existed
-reads `foreign`, so a snapshot resolves it as `mistral-managed` and leaves the
-GPU Operator out of the bundle. To label it, generate the recipe from criteria
-with `--profile gpuStack=operator-managed` (see
-[Generate and inspect](#generate-and-inspect)), then bundle and install. The
-next snapshot reads `aicr`.
+### GPU Operator installs that read foreign
+
+Only this recipe sets the label. `foreign` therefore covers every GPU Operator
+that is not this recipe's `operator-managed` install: Mistral's, one an earlier
+AICR release installed, one another AICR recipe installed (for example
+`--service generic`), and one installed by hand. A snapshot of any of them
+resolves as `mistral-managed`, and that bundle contains no GPU Operator.
+
+Do not sync a `mistral-managed` bundle with Argo CD or Flux over a GPU
+Operator that AICR installed. A sync that prunes removes the GPU Operator the
+bundle no longer contains, and the cluster is left without a GPU stack.
+
+To keep an AICR-installed GPU Operator and label it, first confirm the release
+is AICR's and not Mistral's. Both use Helm release `gpu-operator` in namespace
+`gpu-operator`, so AICR cannot check this for you. The release is AICR's only
+if both hold:
+
+- the cluster was created without Mistral's GPU Operator option, and
+- you installed the release from an AICR bundle: its `deploy.sh`, or the
+  Argo CD or Flux objects the bundle generated.
+
+Then generate the recipe from criteria with
+`--profile gpuStack=operator-managed` (see
+[Generate and inspect](#generate-and-inspect)), bundle and install. The next
+snapshot reads `aicr`.
+
+Do not use this procedure if you cannot confirm the release is AICR's. The
+install upgrades whatever release is named `gpu-operator` in the
+`gpu-operator` namespace, Mistral's included: it would replace Mistral's GPU
+Operator configuration with the recipe's and label it as AICR's. On a cluster
+created with Mistral's GPU Operator option, use `mistral-managed`.
 
 ## Cluster prerequisites
 
@@ -78,10 +103,11 @@ aicr bundle --recipe recipe.yaml --deployer argocd \
   --output ./bundle
 ```
 
-`--accelerated-node-selector` is required. Without it the GB300 node tuning
-selects every node and tolerates every taint, and its bootloader profile
-reboots the nodes it tunes, so any non-GB300 node in the cluster would be
-retuned and rebooted.
+`--accelerated-node-selector` is required: `aicr bundle` fails without it,
+under either `gpuStack` value. Without it the GB300 node tuning would select
+every node and tolerate every taint, and its bootloader profile reboots the
+nodes it tunes, so any non-GB300 node in the cluster would be retuned and
+rebooted.
 
 Two labels select the GB300 nodes before any GPU Operator runs:
 
@@ -112,6 +138,27 @@ cluster:
 ```bash
 aicr recipe --service mistral --accelerator gb300 --os ubuntu \
   --intent training --output recipe.yaml
+```
+
+## Metrics server and kubelet certificates
+
+Mistral ships no resource metrics API, so the recipe enables metrics-server
+in `nktp`. It starts metrics-server with `--kubelet-insecure-tls`, which the
+generic GB300 recipe does not: Mistral's kubelet serving certificates do not
+cover the node IP, so verification fails on every scrape. With the flag,
+metrics-server does not verify the kubelet's serving certificate and sends its
+ServiceAccount token to whatever answers on the kubelet port of each node
+address.
+
+Once the kubelet serving certificates cover the addresses metrics-server
+uses, replace the argument list to restore verification. `--set-json`
+replaces the whole list, so pass every argument you want to keep:
+
+```bash
+aicr bundle --recipe recipe.yaml --deployer argocd \
+  --accelerated-node-selector "${GPU_NODES}" \
+  --set-json 'nktp:metrics-server.args=[]' \
+  --output ./bundle
 ```
 
 ## Qualification scope

@@ -15,6 +15,7 @@
 package recipe
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -228,5 +229,62 @@ func TestMistralEmittedRecipeReloads(t *testing.T) {
 	}
 	if err := dropped.ValidateProfileValuesWithContext(t.Context()); err == nil {
 		t.Fatal("a recipe without the gated gpu-operator reference must fail")
+	}
+}
+
+// TestMistralOperatorManagedMirrorsGenericGB300 fails when the GPU Operator
+// values, node tuning or performance validation of operator-managed Mistral
+// diverge from the generic GB300 leaf they are copied from. The ownership
+// label and the profile's install gate are the only GPU Operator differences.
+func TestMistralOperatorManagedMirrorsGenericGB300(t *testing.T) {
+	t.Parallel()
+	generic, err := NewBuilder().BuildFromCriteriaWithProfile(t.Context(), &Criteria{
+		Service: CriteriaServiceGeneric, Accelerator: CriteriaAcceleratorGB300,
+		OS: CriteriaOSUbuntu, Intent: CriteriaIntentTraining,
+	}, "")
+	if err != nil {
+		t.Fatalf("resolve generic GB300 recipe: %v", err)
+	}
+	mistral, err := NewBuilder().BuildFromCriteriaWithProfile(t.Context(), mistralCriteria(), "gpuStack=operator-managed")
+	if err != nil {
+		t.Fatalf("resolve Mistral recipe: %v", err)
+	}
+	values := func(r *RecipeResult, component string) map[string]any {
+		t.Helper()
+		v, valuesErr := r.GetValuesForComponentWithContext(t.Context(), component)
+		if valuesErr != nil {
+			t.Fatalf("hydrate %s: %v", component, valuesErr)
+		}
+		return v
+	}
+
+	got := values(mistral, "gpu-operator")
+	operator, _ := got["operator"].(map[string]any)
+	labels, _ := operator["labels"].(map[string]any)
+	if labels["aicr.run/installed-by"] != "aicr" {
+		t.Errorf("gpu-operator operator.labels = %v, want aicr.run/installed-by: aicr", labels)
+	}
+	delete(labels, "aicr.run/installed-by")
+	if len(labels) == 0 {
+		delete(operator, "labels")
+	}
+	delete(got, "install")
+	if want := values(generic, "gpu-operator"); !reflect.DeepEqual(got, want) {
+		t.Errorf("gpu-operator values diverge from the generic GB300 leaf:\nmistral: %v\ngeneric: %v", got, want)
+	}
+
+	const tuning = "nodewright-customizations"
+	if got, want := values(mistral, tuning), values(generic, tuning); !reflect.DeepEqual(got, want) {
+		t.Errorf("%s values diverge from the generic GB300 leaf:\nmistral: %v\ngeneric: %v", tuning, got, want)
+	}
+	if got, want := mistral.GetComponentRef(tuning).ManifestFiles, generic.GetComponentRef(tuning).ManifestFiles; !slices.Equal(got, want) {
+		t.Errorf("%s manifests = %v, want the generic GB300 leaf's %v", tuning, got, want)
+	}
+
+	if mistral.Validation == nil || generic.Validation == nil {
+		t.Fatalf("validation: mistral %v, generic %v", mistral.Validation, generic.Validation)
+	}
+	if got, want := mistral.Validation.Performance, generic.Validation.Performance; !reflect.DeepEqual(got, want) {
+		t.Errorf("performance validation = %+v, want the generic GB300 leaf's %+v", got, want)
 	}
 }
