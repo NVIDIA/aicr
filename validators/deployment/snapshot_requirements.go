@@ -132,9 +132,9 @@ func readErrorCode(err error) errors.ErrorCode {
 	}
 }
 
-// snapshotCodeRank orders the codes of failed reads for the aggregate failure:
-// a denied read names RBAC and wins, then a timeout, then an unavailable API
-// server. Unranked codes, including INTERNAL, rank lowest.
+// snapshotCodeRank orders the codes of failed reads: a denied read names RBAC
+// and wins, then a timeout, then an unavailable API server. Unranked codes,
+// including INTERNAL, rank 0.
 var snapshotCodeRank = map[errors.ErrorCode]int{
 	errors.ErrCodeUnavailable:  1,
 	errors.ErrCodeTimeout:      2,

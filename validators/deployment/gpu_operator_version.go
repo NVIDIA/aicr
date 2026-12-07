@@ -117,10 +117,9 @@ func getGPUOperatorVersion(ctx context.Context, clientset kubernetes.Interface) 
 			if err == nil && (version != "" || pinnedImage != "") {
 				return version, pinnedImage, nil
 			}
-			// Keep the first error that is not NotFound: a later NotFound (the
-			// operator lives elsewhere) or a later failed read must not replace
-			// a denied read, so a caller can still name RBAC as the cause.
-			if err != nil && (lastErr == nil || apierrors.IsNotFound(lastErr)) {
+			// Keep the highest-ranked error, the first among equals, so a
+			// denied read anywhere in the search is reported.
+			if err != nil && (lastErr == nil || gpuOperatorReadRank(err) > gpuOperatorReadRank(lastErr)) {
 				lastErr = err
 			}
 		}
@@ -132,6 +131,24 @@ func getGPUOperatorVersion(ctx context.Context, clientset kubernetes.Interface) 
 	}
 	return "", "", errors.Wrap(errors.ErrCodeNotFound,
 		"could not find GPU operator deployment in common namespaces", lastErr)
+}
+
+// gpuOperatorReadRank ranks a candidate Deployment's error by its code with
+// snapshotCodeRank. NOT_FOUND ranks below every failed read, and a missing
+// Deployment below one with no version source.
+func gpuOperatorReadRank(err error) int {
+	code := errors.ErrCodeInternal
+	if se, ok := stderrors.AsType[*errors.StructuredError](err); ok {
+		code = se.Code
+	}
+	switch {
+	case code != errors.ErrCodeNotFound:
+		return snapshotCodeRank[code]
+	case apierrors.IsNotFound(err):
+		return -2
+	default:
+		return -1
+	}
 }
 
 // getVersionFromDeployment reads the operator version from one deployment: the
