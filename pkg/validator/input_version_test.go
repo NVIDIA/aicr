@@ -145,17 +145,14 @@ func TestRequireCatalogInputVersion(t *testing.T) {
 			if result.CTRFStatus() != ctrf.StatusOther {
 				t.Errorf("status = %s, want %s", result.CTRFStatus(), ctrf.StatusOther)
 			}
-			for _, want := range []string{"too old", derived, "version 2", "its " + tt.withheld + " verdict is not credited"} {
+			cause := "reports no version, so the image predates it or its output could not be read"
+			if tt.reported > 0 {
+				cause = "the image reads version 1, so it read the catalog built into the image"
+			}
+			for _, want := range []string{"is not credited", derived, "needs validation input version 2", cause, "its " + tt.withheld + " verdict is withheld"} {
 				if !strings.Contains(result.TerminationMsg, want) {
 					t.Errorf("message %q lacks %q", result.TerminationMsg, want)
 				}
-			}
-			reported := "reported none"
-			if tt.reported > 0 {
-				reported = "reported 1"
-			}
-			if !strings.Contains(result.TerminationMsg, reported) {
-				t.Errorf("message %q lacks %q", result.TerminationMsg, reported)
 			}
 		})
 	}
@@ -191,8 +188,8 @@ func TestRunPhaseWithholdsVerdictOfOldImage(t *testing.T) {
 			if result.Status != tt.want {
 				t.Errorf("status = %s, want %s (message %q)", result.Status, tt.want, result.Message)
 			}
-			if withheld := strings.Contains(result.Message, "too old"); withheld != (tt.want == ctrf.StatusOther) {
-				t.Errorf("message = %q, names an old image = %v", result.Message, withheld)
+			if withheld := strings.Contains(result.Message, "is not credited"); withheld != (tt.want == ctrf.StatusOther) {
+				t.Errorf("message = %q, says the verdict is withheld = %v", result.Message, withheld)
 			}
 			env := got.Report.Results.Environment
 			if tt.selected.identity == nil {

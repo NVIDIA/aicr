@@ -836,11 +836,12 @@ that carries its inputs. The list is empty today: no check has moved yet. For
 a listed check, when the selected catalog is layered or standalone, or records
 no identity:
 
-- a pass, failure or skip from an image that reports an older version, or
-  none, is reported `other`, with a message saying the image is too old for
-  the catalog;
-- a result that is not a verdict, such as a timeout or unread logs, is
-  reported as before; and
+- a pass, failure or skip whose result reports an older version, or none, is
+  reported `other`, with a message naming the version the check needs. A
+  result reports none when the image predates the version, and also when a
+  failure's or skip's logs could not be read;
+- a result that is not a verdict, such as a timeout, a crash, or a pass whose
+  logs could not be read, is reported as before; and
 - a check that is not listed is unaffected, including a custom validator that
   reports only through its exit code.
 
@@ -857,10 +858,11 @@ To move a check's catalog read to the caller:
 3. List the check in `catalogInputVersions` with that version.
 4. Delete the check's read of the embedded catalog.
 
-Each phase's CTRF report names the catalog the run read, in
-`results.environment.extra.catalog`, with the same `mode` and `digest` a
-recipe records as `metadata.catalog`. It is absent when the catalog records
-no identity.
+The CTRF report of each phase that ran its checks names the catalog the run
+read, in `results.environment.extra.catalog`, with the same `mode` and
+`digest` a recipe records as `metadata.catalog`. It is absent when the
+catalog records no identity, in `--no-cluster` mode, and in the report of a
+phase skipped because an earlier one failed.
 
 All are parsed with `strings.CutPrefix` and the parsers are pure, unit-tested
 functions. They are separate channels on purpose: `RESULT:` surfaces live

@@ -585,8 +585,9 @@ func (v *Validator) selectedCatalog() (catalogSelection, error) {
 // its expectations from the recipe catalog when its image did not report the
 // ValidationInput version that carries them. Such an image read the catalog
 // built into it, which a layered or standalone catalog can differ from. A
-// result that is not a verdict, such as a timeout or unread logs, is left as
-// it is.
+// failure or skip whose logs could not be read carries no version either, and
+// is withheld the same way. A result that is not a verdict, such as a
+// timeout or a crash, is left as it is.
 func requireCatalogInputVersion(selected catalogSelection, result *ctrf.ValidatorResult) {
 	required, derives := v1.CatalogInputVersion(result.Name)
 	if !selected.external || !derives || result.InputVersion >= required {
@@ -596,15 +597,17 @@ func requireCatalogInputVersion(selected catalogSelection, result *ctrf.Validato
 	if verdict == ctrf.StatusOther {
 		return
 	}
-	reported := "none"
+	// A result without a version is also what unread or rotated logs leave,
+	// so the message does not blame the image alone.
+	cause := "the result reports no version, so the image predates it or its output could not be read"
 	if result.InputVersion > 0 {
-		reported = strconv.Itoa(result.InputVersion)
+		cause = "the image reads version " + strconv.Itoa(result.InputVersion) + ", so it read the catalog built into the image"
 	}
 	result.ExitCode = -1
 	result.TerminationMsg = fmt.Sprintf(
-		"validator image is too old for a layered or standalone recipe catalog: check %q needs validation input version %d "+
-			"and the image reported %s, so it read the catalog built into the image and its %s verdict is not credited",
-		result.Name, required, reported, verdict)
+		"check %q is not credited with a layered or standalone recipe catalog: it needs validation input version %d and %s; "+
+			"its %s verdict is withheld",
+		result.Name, required, cause, verdict)
 }
 
 // preflightDeclaredChecks fails closed when any declared check name does not
