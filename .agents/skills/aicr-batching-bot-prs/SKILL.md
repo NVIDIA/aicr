@@ -107,7 +107,7 @@ PR's `renovate/stability-days` stays pending however old the digest gets.
 Where it does give one, as for a Go pseudo-version on no tag, the date is the
 commit time inside the version, which the publisher sets. So for each PR the
 first-seen row names, date each new pin in its `chore(deps):` commit by when
-the PR first carried it:
+the PR's branch first carried it:
 
 ```bash
 .agents/skills/aicr-batching-bot-prs/first-seen.sh <n> '<value>'
@@ -115,13 +115,13 @@ the PR first carried it:
 
 `<value>` is the new pin as the changed line writes it: an image's
 `sha256:` digest, a commit SHA, or `<module> <version>` as `go.mod` writes it.
-The script reads what GitHub recorded about the PR: when it opened and when
-each force-push landed. Renovate force-pushes whenever it moves a PR to a
-newer release, and it cannot see a release before it is published, so that
-time is never earlier than the release. The script fails a PR that has a
-commit by any author but `github-actions[bot]`: Renovate stops updating a
-branch once someone else commits to it, so it would no longer move the PR off
-a digest that upstream withdrew. Every pin must print `PASS`: at least 7 days,
+The script reads GitHub's record of every push to the PR's branch: the commit
+each push left at the head, and when. Nobody can push a pin before its release
+is published, so that time is never earlier than the release. The script
+fails a PR whose push record has a gap or does not end at its head. It also
+fails a PR that has a commit by any author but `github-actions[bot]`: Renovate
+stops updating a branch once someone else commits to it, so it would no longer
+move the PR off a digest that upstream withdrew. Every pin must print `PASS`: at least 7 days,
 the `minimumReleaseAge` of the digest rules in `.github/renovate.json5`. Any
 other output or a nonzero exit fails the check; the message is the exclusion
 reason. When the message says the base branch already contains the value,
@@ -143,10 +143,12 @@ bump() {
 }
 stop=""
 for n in <included PR numbers>; do
-  git fetch origin "+pull/$n/head:refs/remotes/pr/$n"
+  git fetch origin "+refs/pull/$n/head:refs/remotes/pr/$n"
   want=$(jq -r --argjson n "$n" '.[] | select(.number == $n) | .headRefOid' "${TMPDIR:-/tmp}/bot-prs.json")
   [[ $(git rev-parse "pr/$n") == "$want" ]] || stop="$stop #$n:moved"
   [[ -n $(bump "$n") ]] || stop="$stop #$n:no-bump"
+  authors=$(git log --format='%an' "origin/main..pr/$n") || authors="<git log failed>"
+  [[ -z $(grep -vxF 'github-actions[bot]' <<<"$authors") ]] || stop="$stop #$n:foreign"
 done
 if [[ -n $stop ]]; then
   echo "stopped before cherry-picking:$stop"
@@ -161,10 +163,14 @@ fi
 ```
 
 When the block prints `stopped before cherry-picking`, it took nothing and
-created no branch. A PR marked `moved` changed since step 1 recorded its head,
-so its provenance and first-seen results belong to the old one: re-run step 1,
-triage that PR again, then run the block again. A PR marked `no-bump` has no
-Renovate `chore(deps):` commit: exclude it and run the block again.
+created no branch. A PR marked `no-bump` has no Renovate `chore(deps):`
+commit: exclude it. A PR marked `foreign` has a commit by someone other than
+`github-actions[bot]`, an **Update branch** merge included: exclude it, to be
+landed by hand, because the cherry-picks would drop that commit and Renovate
+no longer maintains the branch. A PR marked `moved` changed since step 1
+recorded its head, so its provenance and first-seen results belong to the old
+one: re-run step 1, which records a new head for every PR, and triage every
+included PR again, not only the moved one. Then run the block again.
 
 The cherry-picks take only Renovate's own `chore(deps):` commits. The
 render-golden refresh that `render-golden-refresh.yaml` pushes on top of a
@@ -245,7 +251,19 @@ wait.
 
 Merge only when all of these hold on the PR's current head SHA: `gate` and
 `Check PR Title` are green, and `gh pr view <N> --json mergeStateStatus` is not
-`BEHIND`. Then:
+`BEHIND`. Then confirm no included PR moved while CI ran:
+
+```bash
+for n in <included PR numbers>; do
+  git fetch origin "+refs/pull/$n/head:refs/remotes/pr/$n"
+  want=$(jq -r --argjson n "$n" '.[] | select(.number == $n) | .headRefOid' "${TMPDIR:-/tmp}/bot-prs.json")
+  [[ $(git rev-parse "pr/$n") == "$want" ]] || echo "#$n moved"
+done
+```
+
+A moved PR may be Renovate taking it off a release that upstream withdrew,
+and the batch still carries the old pin. Do not merge: return to step 1,
+triage every included PR again, and rebuild. When nothing moved:
 
 ```bash
 gh pr ready <N> -R NVIDIA/aicr

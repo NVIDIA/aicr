@@ -95,9 +95,9 @@
 # and job-summary line saying so, and when not to. Update branch is the right
 # first instruction rather than close-and-reopen: it fires the pull_request
 # event that rebinds the checks, and it satisfies the up-to-date-branch
-# requirement these PRs have to meet before merging anyway. Closing and reopening also rebinds the
-# checks, but re-queues the workflow-approval gate, so it costs the maintainer
-# a second visit.
+# requirement these PRs have to meet before merging anyway. Closing and
+# reopening also rebinds the checks, but re-queues the workflow-approval gate,
+# so it costs the maintainer a second visit.
 #
 # It is not always offered, though: GitHub renders that control only while the
 # branch is behind main, and Renovate's own `rebaseWhen: "behind-base-branch"`
@@ -228,8 +228,10 @@ jobs:
           MSG="${MSG} stops Renovate from updating the branch and takes the PR out of"
           MSG="${MSG} the aicr-batching-bot-prs batch, which regenerates the golden"
           MSG="${MSG} itself. So do it only to merge this PR by hand now, and only once"
-          MSG="${MSG} its release-age cooldown has passed: renovate/stability-days is"
-          MSG="${MSG} SUCCESS or, for a digest, the skill's first-seen.sh prints PASS."
+          MSG="${MSG} its release-age cooldown has passed: for a PR that changes a"
+          MSG="${MSG} digest, the skill's first-seen.sh prints PASS for every pin,"
+          MSG="${MSG} whatever renovate/stability-days reports; for any other PR,"
+          MSG="${MSG} renovate/stability-days is SUCCESS."
           MSG="${MSG} Check before you push: after the push neither can pass."
           echo "::notice::${MSG}"
           echo "${MSG}" >> "$GITHUB_STEP_SUMMARY"

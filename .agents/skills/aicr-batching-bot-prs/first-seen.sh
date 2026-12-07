@@ -13,25 +13,26 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Prints the time from which bot PR <number> has carried <value> without a
-# break, then PASS when that is at least <days> (default 7) days ago, else FAIL.
+# Prints the time from which the branch of bot PR <number> has carried <value>
+# without a break, then PASS when that is at least <days> (default 7) days ago,
+# else FAIL.
 #
-# The time comes from what GitHub records about the PR: when it was opened and
-# when each force-push landed. Renovate force-pushes whenever it moves a PR to
-# a newer release, and it cannot see a release before it is published, so this
-# time is never earlier than the release and its publisher cannot set it.
+# The time comes from GitHub's own record of every push to the branch (the
+# repository activity API): the commit each push left at the head, and when.
+# Nobody can push a pin before its release is published, so this time is never
+# earlier than the release, and the release's publisher cannot set it.
 # Renovate stops updating a branch once anyone else commits to it, after which
 # it would no longer move the PR off a release that upstream withdrew, so a PR
 # with a commit by any author but the bot fails.
 #
 # <value> must be a string that only the new pin's line contains, on the base
-# branch and in every earlier state of the PR: an image's `sha256:` digest, a
-# commit SHA, or `<module> <version>` as go.mod writes it.
+# branch and in every earlier state of the branch: an image's `sha256:` digest,
+# a commit SHA, or `<module> <version>` as go.mod writes it.
 #
 # Exits 1 when the PR has a commit by another author, when its base branch
-# already contains <value>, when no recorded state of the PR carries it, or
-# when GitHub returns an error or more commits or force-pushes than one query
-# reads. Exits 2 on bad arguments.
+# already contains <value>, when no recorded push left it at the head, when the
+# push record has a gap or does not end at the PR's head, or when GitHub returns
+# an error or more commits than one query reads. Exits 2 on bad arguments.
 #
 # Usage: first-seen.sh <pr-number> <value> [days]
 
@@ -52,22 +53,13 @@ bot='github-actions[bot]'
 query='query($n: Int!) {
   repository(owner: "NVIDIA", name: "aicr") {
     pullRequest(number: $n) {
-      createdAt
+      isCrossRepository
+      headRefName
       baseRefOid
       headRefOid
       commits(first: 100) {
         totalCount
         nodes { commit { oid authors(first: 10) { nodes { user { login } } } } }
-      }
-      timelineItems(itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT], first: 100) {
-        filteredCount
-        nodes {
-          ... on HeadRefForcePushedEvent {
-            createdAt
-            beforeCommit { oid }
-            afterCommit { oid }
-          }
-        }
       }
     }
   }
@@ -128,24 +120,34 @@ if carries "$base"; then
   exit 1
 fi
 
-# One "<time><TAB><commit>" line per recorded state, oldest first: the PR as
-# opened (the commit the first force-push replaced, or the head if there was
-# none), then each force-push.
-states=$(jq -r '
-  .data.repository.pullRequest as $p
-  | if $p.timelineItems.filteredCount > ($p.timelineItems.nodes | length)
-    then error("more force-pushes than one query reads") else . end
-  | $p.timelineItems.nodes as $fp
-  | [[$p.createdAt,
-      (if ($fp | length) > 0 then $fp[0].beforeCommit.oid else $p.headRefOid end)]]
-    + [$fp[] | [.createdAt, .afterCommit.oid]]
-  | .[]
-  | select(.[1] != null)
-  | @tsv' <<<"$pr_json") || exit 1
+# GitHub's activity record lives on the base repository, so it covers only a
+# branch there.
+head_ref=$(jq -r '.data.repository.pullRequest
+  | if .isCrossRepository then error("its branch is in a fork") else .headRefName end' <<<"$pr_json") || exit 1
+head=$(jq -r '.data.repository.pullRequest.headRefOid' <<<"$pr_json") || exit 1
+ref=$(jq -rn --arg r "refs/heads/$head_ref" '$r | @uri')
+activity=$(gh api --paginate "repos/$repo/activity?ref=$ref&per_page=100") || exit 1
+
+# One "<time><TAB><commit>" line per push, oldest first; a deletion leaves the
+# all-zero commit. Each push must start where the one before it ended, and the
+# last must end at the PR's head, so a push the record misses fails the PR
+# instead of crediting its change to an earlier time.
+states=$(jq -rs --arg head "$head" '
+  add | reverse as $a
+  | if $a[-1].after != $head
+    then error("the last recorded push left \($a[-1].after), not the PR head \($head)") else . end
+  | range(0; $a | length) as $i
+  | $a[$i]
+  | if (.after | type) != "string" or (.after | test("^[0-9a-f]{40}$") | not)
+    then error("a push at \(.timestamp) records no commit") else . end
+  | if $i > 0 and .before != $a[$i - 1].after
+    then error("the push record has a gap before \(.timestamp)") else . end
+  | [.timestamp, .after]
+  | @tsv' <<<"$activity") || exit 1
 
 since=""
 while IFS=$'\t' read -r at oid; do
-  if carries "$oid"; then
+  if [[ ! $oid =~ ^0+$ ]] && carries "$oid"; then
     since=${since:-$at}
   else
     since=""
@@ -153,7 +155,7 @@ while IFS=$'\t' read -r at oid; do
 done <<<"$states"
 
 if [[ -z $since ]]; then
-  echo "PR #$pr: no recorded state carries $value" >&2
+  echo "PR #$pr: no recorded push left $value at the head of $head_ref" >&2
   exit 1
 fi
 
