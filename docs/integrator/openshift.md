@@ -440,22 +440,26 @@ Then uninstall in stages:
    oc wait nicclusterpolicy nic-cluster-policy --for=delete --timeout=15m
    ```
 
-2. Remove the `network-operator-ocp-olm/helmrelease.yaml` entry from the root `kustomization.yaml` and commit. Once Flux has removed that release, delete the Subscription it leaves, so OLM stops managing the operator. Read the CSV name first; the Subscription holds it:
+2. Remove the `network-operator-ocp-olm/helmrelease.yaml` entry from the root `kustomization.yaml` and commit. Once Flux has removed that release, delete the Subscription it leaves, so OLM stops managing the operator. Note the CSV name it prints first; the Subscription holds it, and step 3 needs it:
 
    ```bash
    NAMESPACE="nvidia-network-operator"   # replace with the component's namespace
    FLUX_NS="flux-system"                 # replace with the bundle's --flux-namespace, if set
    oc wait helmrelease network-operator-ocp-olm -n "${FLUX_NS}" --for=delete --timeout=10m
-   CSV="$(oc get subscription nvidia-network-operator -n "${NAMESPACE}" -o jsonpath='{.status.installedCSV}')"
+   oc get subscription nvidia-network-operator -n "${NAMESPACE}" -o jsonpath='{.status.installedCSV}{"\n"}'
    oc delete subscription nvidia-network-operator -n "${NAMESPACE}" --ignore-not-found
    ```
 
-3. Optionally, to remove the operator too, delete its CSV and then the OperatorGroup. Keep the OperatorGroup while the CSV stays: without one, OLM marks the CSV `Failed` with `NoOperatorGroup`.
+3. Optionally, to remove the operator too, delete its CSV and then the OperatorGroup. Keep the OperatorGroup while the CSV stays: without one, OLM marks the CSV `Failed` with `NoOperatorGroup`. Set `CSV` to the name step 2 printed, or to the Network Operator CSV the listing shows. The OperatorGroup is deleted only once the CSV is gone:
 
    ```bash
-   OPERATOR_GROUP="network-operator-group"   # replace with the component's operatorGroup.name
-   oc delete csv "${CSV}" -n "${NAMESPACE}" --ignore-not-found
-   oc delete operatorgroup "${OPERATOR_GROUP}" -n "${NAMESPACE}" --ignore-not-found
+   NAMESPACE="nvidia-network-operator"        # replace with the component's namespace
+   OPERATOR_GROUP="network-operator-group"    # replace with the component's operatorGroup.name
+   oc get csv -n "${NAMESPACE}"
+   CSV="<csv-name>"                           # replace with the Network Operator CSV
+   oc delete csv "${CSV}" -n "${NAMESPACE}" &&
+     oc wait csv "${CSV}" -n "${NAMESPACE}" --for=delete --timeout=5m &&
+     oc delete operatorgroup "${OPERATOR_GROUP}" -n "${NAMESPACE}" --ignore-not-found
    ```
 
 ## Values Structure
