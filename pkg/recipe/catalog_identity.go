@@ -93,6 +93,64 @@ func (c *CatalogIdentity) validate(artifacts *artifact.Provenance) error {
 	return nil
 }
 
+// CatalogIdentityStatus is how the catalog identity a recipe records compares
+// with the catalog a provider serves: the provider cannot identify its catalog
+// (unverified), the recipe records no identity (unrecorded), the two are equal
+// (matched), both are embedded catalogs with different digests, as after an
+// aicr upgrade (revised), or they differ in any other way (mismatched).
+type CatalogIdentityStatus int
+
+const (
+	CatalogIdentityUnverified CatalogIdentityStatus = iota
+	CatalogIdentityUnrecorded
+	CatalogIdentityMatched
+	CatalogIdentityRevised
+	CatalogIdentityMismatched
+)
+
+// CatalogIdentityComparison is the result of CompareCatalogIdentity. Recorded
+// is nil when the recipe records no identity, and Selected is nil when the
+// provider cannot identify its catalog.
+type CatalogIdentityComparison struct {
+	Status   CatalogIdentityStatus
+	Recorded *CatalogIdentity
+	Selected *CatalogIdentity
+}
+
+// CompareCatalogIdentity compares the identity r records in metadata.catalog
+// with the catalog provider serves. It reports the difference and leaves the
+// decision to the caller.
+func (r *RecipeResult) CompareCatalogIdentity(provider DataProvider) (CatalogIdentityComparison, error) {
+	var out CatalogIdentityComparison
+	if r == nil {
+		return out, nil
+	}
+	out.Recorded = r.Metadata.Catalog.Clone()
+	identified, ok := provider.(catalogIdentifier)
+	if !ok {
+		return out, nil
+	}
+	selected, err := identified.CatalogIdentity()
+	if err != nil {
+		return out, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to identify recipe catalog")
+	}
+	if selected == nil {
+		return out, nil
+	}
+	out.Selected = selected
+	switch {
+	case out.Recorded == nil:
+		out.Status = CatalogIdentityUnrecorded
+	case *out.Recorded == *selected:
+		out.Status = CatalogIdentityMatched
+	case out.Recorded.Mode == CatalogModeEmbedded && selected.Mode == CatalogModeEmbedded:
+		out.Status = CatalogIdentityRevised
+	default:
+		out.Status = CatalogIdentityMismatched
+	}
+	return out, nil
+}
+
 // catalogIdentifier is implemented by providers whose catalog bytes are fixed
 // for their lifetime, so an identity computed once describes every read.
 type catalogIdentifier interface {

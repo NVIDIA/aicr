@@ -511,6 +511,18 @@ if err != nil {
 }
 ```
 
+`LoadRecipe` and `AdoptRecipe` compare the catalog the recipe records
+(`metadata.catalog`) with the Client's catalog. A recipe from the embedded
+catalog of another `aicr` release loads against the embedded catalog. Any
+other difference is deprecated: through v1.x the recipe loads, once any
+artifact provenance checks have passed, a warning is
+logged, and `RecipeResult.CatalogNotice()` returns the deprecation notice.
+Read its fields and methods, such as `RemovedIn` and `URL()`, from the
+returned value; do not import `pkg/deprecation`. From v2.0.0 both methods
+return `ErrCodeInvalidRequest`, except for one case the entry lists as still
+loading and two it lists as not settled. See
+[Recipes loaded against a different catalog](../user/deprecations.md#recipes-loaded-against-a-different-catalog).
+
 `LoadRecipe` hydrates overlay inputs (`kind: RecipeMetadata`) against the
 Client's own data provider and returns a Client-owned `*RecipeResult`
 ready for `ValidateState` / `BundleComponents` — it passes the same
@@ -2411,7 +2423,8 @@ you get the deprecation channel for free with no AICR-specific tooling.
 
 A deprecated behavior has no identifier to mark, so it warns through `slog` at
 run time instead. `staticcheck` reports nothing for it, so keep `slog` warnings
-from the SDK visible. Two are active, and both fail from v2.0.0:
+from the SDK visible. Three are active. The first two fail from v2.0.0, and
+the third does with the exceptions its bullet names:
 
 - `NewClient` and `NewClientContext` still load a `--data` directory the
   startup capture refuses. See
@@ -2422,6 +2435,14 @@ from the SDK visible. Two are active, and both fail from v2.0.0:
   Call `Client.CheckOutputPath` with the path of any other output you write,
   such as a serialized recipe. See
   [Outputs written inside the `--data` directory](../user/deprecations.md#outputs-written-inside-the---data-directory).
+- `LoadRecipe` and `AdoptRecipe` still accept a recipe that records a catalog
+  other than the Client's. A recipe from the embedded catalog of another
+  `aicr` release, loaded against the embedded catalog, is not deprecated and
+  logs at info level only. From v2.0.0 the two methods return
+  `ErrCodeInvalidRequest`, except for one case the entry lists as still
+  loading and two it lists as not settled. `RecipeResult.CatalogNotice`
+  reports the deprecated case as well. See
+  [Recipes loaded against a different catalog](../user/deprecations.md#recipes-loaded-against-a-different-catalog).
 
 Each marker names the replacement and the removal release. The complete list of
 active deprecations across all surfaces is in
