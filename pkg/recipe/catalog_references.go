@@ -16,6 +16,7 @@ package recipe
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -55,8 +56,18 @@ type CatalogReference struct {
 	Component string
 
 	// Field locates the reference in the document, for example
-	// "spec.componentRefs[2].valuesFile".
+	// "spec.componentRefs[2].valuesFile". A registry entry is named by its
+	// component, as in "components[kueue].manifestFiles[0]": a layered
+	// catalog merges registries, so an index would not match the file.
 	Field string
+
+	// Required reports that resolving or bundling a recipe already fails
+	// without the file: an enabled component ref's values file or manifest
+	// file, and a registry entry's health check. It is false for a path
+	// those steps never read or only warn about: a disabled ref's files, a
+	// registry entry's manifest files, which a ref's own list replaces, and
+	// an upgrade record.
+	Required bool
 
 	// Kind is what the path is expected to be, one of the CatalogReference
 	// constants.
@@ -71,11 +82,16 @@ type CatalogReference struct {
 }
 
 // Problem describes r as an error whose message names the missing or
-// unreadable file, what it is, and the component that references it.
+// unreadable file, what it is, and the component that references it. A
+// missing file is ErrCodeInvalidRequest. An unreadable one keeps the code of
+// its read error, or ErrCodeInternal when that error carries none.
 func (r CatalogReference) Problem() error {
 	if r.Err != nil {
-		return aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest,
-			fmt.Sprintf("%s %q of component %q cannot be read", r.Kind, r.Path, r.Component), r.Err)
+		code := aicrerrors.ErrCodeInternal
+		if se, ok := stderrors.AsType[*aicrerrors.StructuredError](r.Err); ok {
+			code = se.Code
+		}
+		return aicrerrors.Wrap(code, fmt.Sprintf("%s %q of component %q cannot be read", r.Kind, r.Path, r.Component), r.Err)
 	}
 	return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
 		fmt.Sprintf("%s %q of component %q is not in the catalog", r.Kind, r.Path, r.Component))
@@ -86,7 +102,8 @@ func (r CatalogReference) Problem() error {
 // the references the catalog cannot serve. It covers the component registry
 // and the component refs of the base recipe, every overlay and every mixin,
 // whether or not a ref is enabled. A layered catalog serves a path from
-// either layer.
+// either layer. CatalogReference.Required tells a caller which of them
+// already fail recipe resolution or bundling.
 //
 // The result is ordered by document, then by position within it. An empty
 // result means every reference resolves.
@@ -98,6 +115,9 @@ func (r CatalogReference) Problem() error {
 func MissingCatalogReferences(ctx context.Context, dp DataProvider) ([]CatalogReference, error) {
 	if dp == nil {
 		dp = defaultEmbeddedProvider
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, aicrerrors.WrapCtxErr(err, aicrerrors.ErrCodeTimeout, "catalog reference check interrupted")
 	}
 	registry, err := GetComponentRegistryFor(dp)
 	if err != nil {
@@ -115,15 +135,7 @@ func MissingCatalogReferences(ctx context.Context, dp DataProvider) ([]CatalogRe
 func missingCatalogReferences(ctx context.Context, dp DataProvider, registry *ComponentRegistry, store *MetadataStore) ([]CatalogReference, error) {
 	check := newCatalogReferenceCheck(ctx, dp.ReadFile)
 	check.registry(registry)
-	if store.Base != nil {
-		check.refs(CatalogOwnerBase, "", store.Base.Spec.ComponentRefs)
-	}
-	for _, name := range sortedNames(store.Overlays) {
-		check.refs(CatalogOwnerOverlay, name, store.Overlays[name].Spec.ComponentRefs)
-	}
-	for _, name := range sortedNames(store.Mixins) {
-		check.refs(CatalogOwnerMixin, name, store.Mixins[name].Spec.ComponentRefs)
-	}
+	check.store(store)
 	return check.result()
 }
 
@@ -193,6 +205,20 @@ func (c *catalogReferenceCheck) result() ([]CatalogReference, error) {
 	return c.missing, nil
 }
 
+// store checks the component refs of the base recipe, every overlay and
+// every mixin, in that order and by name within each.
+func (c *catalogReferenceCheck) store(store *MetadataStore) {
+	if store.Base != nil {
+		c.refs(CatalogOwnerBase, "", store.Base.Spec.ComponentRefs)
+	}
+	for _, name := range sortedNames(store.Overlays) {
+		c.refs(CatalogOwnerOverlay, name, store.Overlays[name].Spec.ComponentRefs)
+	}
+	for _, name := range sortedNames(store.Mixins) {
+		c.refs(CatalogOwnerMixin, name, store.Mixins[name].Spec.ComponentRefs)
+	}
+}
+
 // registry checks the manifest files, health check and upgrade record of
 // every registry entry. Naming kinds limits the check to them.
 func (c *catalogReferenceCheck) registry(registry *ComponentRegistry, kinds ...string) {
@@ -200,21 +226,22 @@ func (c *catalogReferenceCheck) registry(registry *ComponentRegistry, kinds ...s
 	for i := range registry.Components {
 		comp := &registry.Components[i]
 		ref := CatalogReference{OwnerKind: CatalogOwnerRegistry, Component: comp.Name}
+		entry := "components[" + comp.Name + "]"
 		if wanted(CatalogReferenceManifestFile) {
-			ref.Kind = CatalogReferenceManifestFile
+			ref.Kind, ref.Required = CatalogReferenceManifestFile, false
 			for j, path := range comp.ManifestFiles {
-				ref.Path, ref.Field = path, fmt.Sprintf("components[%d].manifestFiles[%d]", i, j)
+				ref.Path, ref.Field = path, fmt.Sprintf("%s.manifestFiles[%d]", entry, j)
 				c.add(ref)
 			}
 		}
 		if wanted(CatalogReferenceHealthCheck) {
-			ref.Kind, ref.Path = CatalogReferenceHealthCheck, comp.HealthCheck.AssertFile
-			ref.Field = fmt.Sprintf("components[%d].healthCheck.assertFile", i)
+			ref.Kind, ref.Path, ref.Required = CatalogReferenceHealthCheck, comp.HealthCheck.AssertFile, true
+			ref.Field = entry + ".healthCheck.assertFile"
 			c.add(ref)
 		}
 		if wanted(CatalogReferenceUpgradeRecord) {
-			ref.Kind, ref.Path = CatalogReferenceUpgradeRecord, comp.Upgrades.File
-			ref.Field = fmt.Sprintf("components[%d].upgrades.file", i)
+			ref.Kind, ref.Path, ref.Required = CatalogReferenceUpgradeRecord, comp.Upgrades.File, false
+			ref.Field = entry + ".upgrades.file"
 			c.add(ref)
 		}
 	}
@@ -223,7 +250,7 @@ func (c *catalogReferenceCheck) registry(registry *ComponentRegistry, kinds ...s
 // refs checks the values file and manifest files of each component ref.
 func (c *catalogReferenceCheck) refs(ownerKind, owner string, refs []ComponentRef) {
 	for i := range refs {
-		ref := CatalogReference{OwnerKind: ownerKind, Owner: owner, Component: refs[i].Name}
+		ref := CatalogReference{OwnerKind: ownerKind, Owner: owner, Component: refs[i].Name, Required: refs[i].IsEnabled()}
 		location := fmt.Sprintf("spec.componentRefs[%d]", i)
 		ref.Kind, ref.Path, ref.Field = CatalogReferenceValuesFile, refs[i].ValuesFile, location+".valuesFile"
 		c.add(ref)

@@ -427,6 +427,28 @@ auto-targeting left restricted `--require-gpu` runs with no GPU placement at all
 set `--node-selector`, `spec.snapshot.agent.nodeSelector`, or
 `AgentConfig.NodeSelector`.
 
+### Missing values and manifest files in `aicr recipe validate`
+
+**Surface:** CLI, Go SDK ·
+**Deprecated in:** v1.5 · **Removed in:** v1.5 (entry moves to Removed when its tag lands)
+
+`aicr recipe validate` now fails when an enabled component ref names a
+`valuesFile`, `manifestFiles` or `preManifestFiles` path that the catalog
+does not have. It used to pass such a catalog, which then failed when a
+bundle was built from a recipe that includes the component. The Go SDK's
+`ValidateRecipeCatalog` functions return the same `error` diagnostic.
+
+This ships without a notice window because bundling already rejects the same
+catalog: the change brings the static check in line with it.
+
+Three other missing references are reported as `info` and do not fail the
+command, because nothing rejects a catalog for them today: a disabled ref's
+files, a registry entry's `manifestFiles`, and a registry entry's
+`upgrades.file`. See
+[`aicr recipe validate`](cli-reference.md#aicr-recipe-validate).
+
+**What to do.** Add the file, or correct or remove the path that names it.
+
 ### Recipes loaded against a different catalog
 
 **Surface:** CLI, REST, Go SDK ·

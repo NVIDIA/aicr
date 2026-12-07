@@ -218,3 +218,23 @@ func TestRecipeValidateReportsMissingReference(t *testing.T) {
 		})
 	}
 }
+
+// A missing file that nothing reads today, here a disabled ref's values
+// file, is reported and does not fail the command.
+func TestRecipeValidateReportsUnreadReferenceWithoutFailing(t *testing.T) {
+	const absent = "components/cert-manager/absent-values.yaml"
+	dir := providertest.WriteDir(t, map[string][]byte{
+		"registry.yaml": []byte(providertest.EmptyRegistryYAML),
+		"overlays/example.yaml": []byte("apiVersion: aicr.run/v1beta1\nkind: RecipeMetadata\nmetadata:\n  name: example\nspec:\n  base: base\n" +
+			"  componentRefs:\n    - name: cert-manager\n      valuesFile: " + absent + "\n      overrides:\n        enabled: false\n"),
+	})
+	var output bytes.Buffer
+	cmd := &cli.Command{Name: "aicr", Commands: []*cli.Command{recipeValidateCmd()}, Writer: &output}
+	if err := cmd.Run(t.Context(), []string{"aicr", "validate", "--data", dir}); err != nil {
+		t.Fatalf("validation failed: %v; output %s", err, output.String())
+	}
+	want := "info: overlays/example.yaml: spec.componentRefs[0].valuesFile: "
+	if !strings.Contains(output.String(), want) || !strings.Contains(output.String(), absent) {
+		t.Errorf("output %q lacks %q naming %s", output.String(), want, absent)
+	}
+}

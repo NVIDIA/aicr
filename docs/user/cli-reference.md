@@ -791,8 +791,8 @@ metadata:
 ### aicr recipe validate
 
 Check an overlay, mixin, registry, or entire catalog without connecting to a
-cluster. Diagnostics identify the source and field when available. Current
-checks emit error diagnostics; errors cause a non-zero exit status.
+cluster. Diagnostics identify the source and field when available. An `error`
+diagnostic causes a non-zero exit status; an `info` diagnostic does not.
 
 **Synopsis:**
 
@@ -823,20 +823,34 @@ files and registry entries cannot be supplied by embedded copies.
 `--format json` emits an array of diagnostics with `file`, `field`, `severity`,
 and `message` fields for CI.
 
-**Referenced files must exist.** Validation reports every file the catalog
-names by path and cannot serve:
+**Referenced files are checked.** Validation reports every file the catalog
+names by path and cannot serve. Two kinds of reference are reported as
+`error` and fail the command, because resolving or bundling a recipe already
+fails without the file:
 
-- a component ref's `valuesFile`, `manifestFiles` and `preManifestFiles`, in
-  the base recipe, overlays and mixins, including refs that are disabled; and
-- a registry entry's `manifestFiles`, `healthCheck.assertFile` and
-  `upgrades.file`.
+- an enabled component ref's `valuesFile`, `manifestFiles` and
+  `preManifestFiles`, in the base recipe, overlays and mixins; and
+- a registry entry's `healthCheck.assertFile`.
 
-The diagnostic names the file, the component, and the field that references
-it, for example `spec.componentRefs[2].valuesFile`. Without
-`--external-only`, a path that only the embedded catalog has still resolves.
-A file validated without `--data` resolves its references against the
-embedded catalog only, except that a registry file also finds files next to
-it.
+Three are reported as `info` and do not change the exit status, because
+nothing that resolves or bundles a recipe rejects the catalog for them today:
+
+- the same three fields on a component ref that is disabled;
+- a registry entry's `manifestFiles`, which a ref's own list replaces; and
+- a registry entry's `upgrades.file`. A bundle only warns when it cannot
+  read one; `aicr upgrade-check` fails.
+
+A diagnostic names the file, the component, and the field that references
+it. A component ref is located by position, as in
+`spec.componentRefs[2].valuesFile`, and a registry entry by component name,
+as in `components[kueue].manifestFiles[0]`. The health check is the
+exception: it is reported at `components.healthCheck.assertFile` with the
+read error and no component name.
+
+Without `--external-only`, a path that only the embedded catalog has still
+resolves. A file validated without `--data` resolves its references against
+the embedded catalog only, except that a registry file also finds files next
+to it.
 
 ---
 

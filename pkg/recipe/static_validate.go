@@ -235,15 +235,7 @@ func validateStaticCatalogInput(ctx context.Context, dp DataProvider, path, data
 		return err
 	}
 	check := newCatalogReferenceCheck(ctx, dp.ReadFile)
-	if store.Base != nil {
-		check.refs(CatalogOwnerBase, "", store.Base.Spec.ComponentRefs)
-	}
-	for _, name := range sortedNames(store.Overlays) {
-		check.refs(CatalogOwnerOverlay, name, store.Overlays[name].Spec.ComponentRefs)
-	}
-	for _, name := range sortedNames(store.Mixins) {
-		check.refs(CatalogOwnerMixin, name, store.Mixins[name].Spec.ComponentRefs)
-	}
+	check.store(store)
 	addStaticReferences(check, func(ref CatalogReference) string {
 		switch ref.OwnerKind {
 		case CatalogOwnerOverlay:
@@ -316,7 +308,11 @@ func staticDiagnostic(file, field string, err error) StaticDiagnostic {
 			}
 		}
 	}
-	return StaticDiagnostic{File: file, Field: field, Severity: "error", Message: err.Error()}
+	severity := "error"
+	if _, advisory := stderrors.AsType[staticAdvisory](err); advisory {
+		severity = "info"
+	}
+	return StaticDiagnostic{File: file, Field: field, Severity: severity, Message: err.Error()}
 }
 
 func validateStaticExternalRegistry(dataDir string, add func(string, string, error)) bool {
@@ -516,17 +512,30 @@ func validateStaticAuthoringFile(ctx context.Context, dp DataProvider, path stri
 }
 
 // addStaticReferences reports each reference check could not resolve as a
-// diagnostic on the file that fileOf names for it. A check the context
-// interrupted reports nothing: validateStatic returns the context error.
+// diagnostic on the file that fileOf names for it: an error when recipe
+// resolution or bundling already fails without the file, and an info
+// diagnostic otherwise. A check the context interrupted reports nothing:
+// validateStatic returns the context error.
 func addStaticReferences(check *catalogReferenceCheck, fileOf func(CatalogReference) string, add func(string, string, error)) {
 	missing, err := check.result()
 	if err != nil {
 		return
 	}
 	for _, ref := range missing {
-		add(fileOf(ref), ref.Field, ref.Problem())
+		problem := ref.Problem()
+		if !ref.Required {
+			problem = staticAdvisory{problem}
+		}
+		add(fileOf(ref), ref.Field, problem)
 	}
 }
+
+// staticAdvisory marks a problem that static validation reports without
+// failing: nothing that resolves or bundles a recipe rejects the catalog for
+// it today.
+type staticAdvisory struct{ error }
+
+func (a staticAdvisory) Unwrap() error { return a.error }
 
 func validateStaticCatalog(ctx context.Context, store *MetadataStore, registry *ComponentRegistry, sources map[string]string, add func(string, string, error)) error {
 	names := make([]string, 0, len(store.Overlays))
