@@ -1,0 +1,9 @@
+attestations:
+  - attestedAt: 2026-12-07T10:20:12Z
+    bundle:
+      digest: sha256:8b8186dbe375aae1354fae62397da317ff73733a8bc73bd991e3de9c15b2d2db
+      oci: ghcr.io/cparadis-nvidia/aicr-evidence:h100-gke-cos-training-runai-gpustack-gke-default-16100a666972
+      predicateType: https://aicr.run/recipe-evidence/v4
+profile: gpuStack=gke-default
+recipe: h100-gke-cos-training-runai-gpustack-gke-default
+schemaVersion: 1.0.0
