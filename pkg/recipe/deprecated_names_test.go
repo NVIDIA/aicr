@@ -2142,3 +2142,135 @@ func TestCapturedCatalogReadsSiteFileByItsOwnPath(t *testing.T) {
 		}
 	}
 }
+
+// An overlay or mixin that names one renamed manifest by both paths is
+// refused wherever it is loaded: from a data directory, and as a file loaded
+// directly. Without the check the two paths would be read as one and the
+// refusal would disappear.
+func TestRenamedManifestNamedTwiceIsRefusedAtLoad(t *testing.T) {
+	ctx := t.Context()
+	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), "")
+	registry, err := embedded.ReadFile(ctx, RegistryFileName)
+	if err != nil {
+		t.Fatalf("read embedded registry: %v", err)
+	}
+	const (
+		earlier = "components/network-operator/manifests/nic-cluster-policy-nvke-vr200.yaml"
+		current = "components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml"
+		both    = "      manifestFiles:\n        - " + earlier + "\n        - " + current + "\n"
+		overlay = "kind: RecipeMetadata\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: site-nvke\nspec:\n  base: nvke\n" +
+			"  criteria:\n    service: nvke\n    accelerator: h100\n    os: ubuntu\n    intent: training\n    platform: kubeflow\n"
+		refs  = "  componentRefs:\n    - name: network-operator\n      type: Helm\n" + both
+		mixin = "kind: RecipeMixin\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: site-policy\nspec:\n" +
+			"  componentRefs:\n    - name: network-operator\n" + both
+	)
+	wantBoth := func(t *testing.T, err error) {
+		t.Helper()
+		if err == nil {
+			t.Fatal("a listing of one manifest by both paths was accepted")
+		}
+		for _, want := range []string{earlier, current} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error %q does not name %s", err, want)
+			}
+		}
+	}
+	catalog := func(t *testing.T, files map[string][]byte) error {
+		t.Helper()
+		files[RegistryFileName] = registry
+		layered, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{ExternalDir: providertest.WriteDir(t, files)})
+		if err != nil {
+			t.Fatalf("NewLayeredDataProvider: %v", err)
+		}
+		_, err = LoadMetadataStoreFor(ctx, layered)
+		return err
+	}
+
+	t.Run("an overlay in a data directory", func(t *testing.T) {
+		wantBoth(t, catalog(t, map[string][]byte{overlaysDir + "site.yaml": []byte(overlay + refs)}))
+	})
+	t.Run("a mixin in a data directory", func(t *testing.T) {
+		wantBoth(t, catalog(t, map[string][]byte{"mixins/site-policy.yaml": []byte(mixin)}))
+	})
+	t.Run("an overlay loaded directly", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "overlay.yaml")
+		if err := os.WriteFile(path, []byte(overlay+refs), 0o600); err != nil {
+			t.Fatalf("write overlay: %v", err)
+		}
+		_, err := LoadFromFileWithProvider(ctx, path, "", "test", nil)
+		wantBoth(t, err)
+	})
+	// The same documents listing the manifest once load.
+	t.Run("the current path alone", func(t *testing.T) {
+		once := strings.Replace(overlay+refs, "        - "+earlier+"\n", "", 1)
+		if err := catalog(t, map[string][]byte{overlaysDir + "site.yaml": []byte(once)}); err != nil {
+			t.Errorf("an overlay listing the manifest once was refused: %v", err)
+		}
+	})
+}
+
+// Standalone validation reports an overlay that declares the earlier name of
+// an overlay another catalog file declares under its current name: the two
+// load as one overlay. It holds for a single file checked against a catalog
+// and for a whole catalog.
+func TestValidateStaticDuplicateAcrossSpellings(t *testing.T) {
+	overlay := func(name string) []byte {
+		return []byte("kind: RecipeMetadata\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: " + name + "\nspec:\n  base: rke2\n" +
+			"  criteria:\n    service: rke2\n    accelerator: vera-rubin-nvl72\n    os: ubuntu\n    intent: training\n    platform: slurm\n")
+	}
+	const (
+		earlierName = "vr200-site-training"
+		currentName = "vera-rubin-nvl72-site-training"
+	)
+
+	t.Run("a single file against a captured catalog", func(t *testing.T) {
+		dataDir := t.TempDir()
+		input := filepath.Join(dataDir, "overlays", "mine.yaml")
+		if err := os.MkdirAll(filepath.Dir(input), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(input, overlay(earlierName), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		header := RecipeMetadataHeader{Kind: RecipeMetadataKind}
+		header.Metadata.Name = earlierName
+		captured := &ArtifactProvider{files: map[string][]byte{
+			"overlays/mine.yaml":   overlay(earlierName),
+			"overlays/theirs.yaml": overlay(currentName),
+		}}
+		err := validateStaticOverlayName(t.Context(), captured, input, dataDir, header)
+		if err == nil || !strings.Contains(err.Error(), "overlays/theirs.yaml") {
+			t.Errorf("error = %v, want a duplicate naming overlays/theirs.yaml", err)
+		}
+		// Another name is not a duplicate.
+		captured.files["overlays/theirs.yaml"] = overlay("vera-rubin-nvl72-other-training")
+		if err := validateStaticOverlayName(t.Context(), captured, input, dataDir, header); err != nil {
+			t.Errorf("a file with another name was reported as a duplicate: %v", err)
+		}
+	})
+
+	t.Run("a whole catalog", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.CopyFS(dir, GetEmbeddedFS()); err != nil {
+			t.Fatal(err)
+		}
+		for file, name := range map[string]string{"site-a.yaml": earlierName, "site-b.yaml": currentName} {
+			if err := os.WriteFile(filepath.Join(dir, "overlays", file), overlay(name), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		diagnostics, err := ValidateStaticDirectory(t.Context(), dir)
+		if err != nil {
+			t.Fatalf("ValidateStaticDirectory: %v", err)
+		}
+		reported := false
+		for _, d := range diagnostics {
+			if strings.Contains(d.Message, "duplicate overlay name") && strings.Contains(d.Message, currentName) {
+				reported = true
+			}
+		}
+		if !reported {
+			t.Errorf("no duplicate reported for %s; diagnostics: %+v", currentName, diagnostics)
+		}
+	})
+}

@@ -685,6 +685,11 @@ paths:
         another release is not affected when the server also uses the embedded
         catalog. A recipe resolved with an artifact inventory is still
         rejected with 400 when its recorded inputs differ from the server's.
+        A recipe written by a release that used the earlier Vera Rubin
+        accelerator value, or the overlay and manifest names built from it,
+        is deprecated in favor of `vera-rubin-nvl72`: it is still accepted
+        through v1, its bundle uses the current names, and the response then
+        carries a Link header with rel="deprecation".
       parameters:
         - $ref: "#/components/parameters/RequestId"
         - $ref: "#/components/parameters/BundleComponents"
@@ -1120,7 +1125,11 @@ components:
         cascadeDelete) is deprecated in favor of the argocd-* parameters; it
         still works, and a request that uses it gets a Link response header
         with rel="deprecation" pointing at the migration entry. Supplying the
-        same setting both ways is rejected with HTTP 400.
+        same setting both ways is rejected with HTTP 400. The earlier Vera
+        Rubin accelerator value as the node tuning accelerator
+        (nodewright-customizations:accelerator) is deprecated in favor of
+        `vera-rubin-nvl72`: it is still accepted through v1, and the response
+        then carries a Link header with rel="deprecation".
       schema:
         type: array
         items:
@@ -1475,7 +1484,11 @@ components:
           example: eks
         accelerator:
           type: string
-          description: GPU/accelerator type
+          description: >-
+            GPU/accelerator type. The earlier Vera Rubin accelerator value is
+            deprecated in favor of `vera-rubin-nvl72`: it is still accepted
+            through v1, and the response then carries a Link header with
+            rel="deprecation".
           enum: [h100, h200, gb10, gb200, gb300, b200, b300, a100, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any]
           example: h100
         intent:

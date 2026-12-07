@@ -167,6 +167,12 @@ func TestArchitectureForAccelerator(t *testing.T) {
 		recipe.CriteriaAcceleratorGB300:          bom.ArchARM64,
 		recipe.CriteriaAcceleratorVeraRubinNVL72: bom.ArchARM64,
 	}
+	// A recipe saved by an earlier release reaches here with the earlier
+	// Vera Rubin value, which is no longer among the listed ones.
+	//nolint:staticcheck // SA1019: the deprecated constant is the input under test.
+	if got := architectureForAccelerator(recipe.CriteriaAcceleratorVR200); got != bom.ArchARM64 {
+		t.Errorf("architectureForAccelerator(the earlier Vera Rubin value) = %q, want %q", got, bom.ArchARM64)
+	}
 	accelerators := append(recipe.GetCriteriaAcceleratorTypes(), recipe.CriteriaAnyValue)
 	for _, name := range accelerators {
 		accelerator := recipe.CriteriaAcceleratorType(name)

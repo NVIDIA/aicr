@@ -647,6 +647,16 @@ recipe resolved with an artifact inventory is still rejected first when its
 recorded inputs differ from the server's. See
 [Recipes loaded against a different catalog](deprecations.md#recipes-loaded-against-a-different-catalog).
 
+**The earlier Vera Rubin names are deprecated here too.** A posted recipe
+written by a release that used the earlier accelerator value, or the overlay
+and manifest names built from it, still gets its bundle through v1, and the
+bundle uses the current names. So does a `set` override that gives the earlier
+value as the node tuning accelerator
+(`nodewright-customizations:accelerator`). Either response carries a
+`Link: <…/deprecations.md#earlier-vera-rubin-accelerator-value>; rel="deprecation"`
+header. Use `vera-rubin-nvl72`. See
+[Earlier Vera Rubin accelerator value](deprecations.md#earlier-vera-rubin-accelerator-value).
+
 #### Components
 
 These are the recipe **components** in [`recipes/registry.yaml`](https://github.com/NVIDIA/aicr/blob/main/recipes/registry.yaml) — the names the `bundlers` query parameter accepts (a request may only name components the recipe declares). The registry is the authoritative source — see the [component catalog](component-catalog.md) for detailed descriptions, pinned versions, and per-component caveats.

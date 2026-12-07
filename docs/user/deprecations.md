@@ -615,7 +615,9 @@ AICR has to use the current value.
 - In a `--data` directory, rename an overlay file or a manifest file that is
   named for the earlier value to its current name, and update the
   `manifestFiles` and `preManifestFiles` entries that list the two renamed
-  NVKE manifests.
+  NVKE manifests. Their current paths are
+  `components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml`
+  and `components/sriov-ib-networks/manifests/nvke-vera-rubin-nvl72.yaml`.
 - In Go code, compare validated criteria against
   `recipe.CriteriaAcceleratorVeraRubinNVL72`. Validation rewrites the earlier
   value to it, so a comparison against the deprecated constant no longer

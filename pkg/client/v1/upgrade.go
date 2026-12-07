@@ -31,7 +31,6 @@ import (
 	"aicr.run/pkg/bundler"
 	"aicr.run/pkg/bundler/bundleinfo"
 	"aicr.run/pkg/bundler/config"
-	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/inventory"
 	k8sclient "aicr.run/pkg/k8s/client"
@@ -973,25 +972,23 @@ func renderedManifest(ctx context.Context, ref string, declared []string, compon
 	}
 	// A deployer writes the manifest into the release's templates
 	// directory, under its file name or under its whole catalog path.
-	var found []string
+	// The read is confined to the bundle as its other content is: a
+	// symlink is not followed, and only a regular file is read.
+	var data []byte
+	found := 0
 	for _, catalogPath := range []string{earlier, current} {
 		for _, file := range []string{path.Base(catalogPath), catalogPath} {
-			name := filepath.Join(dir, filepath.FromSlash(release.Path), "templates", filepath.FromSlash(file))
-			if info, statErr := os.Stat(name); statErr == nil && info.Mode().IsRegular() {
-				found = append(found, name)
+			content, exists, readErr := bundleinfo.ReadFile(dir, path.Join(release.Path, "templates", file))
+			if readErr != nil {
+				return nil, false
+			}
+			if exists {
+				data = content
+				found++
 			}
 		}
 	}
-	if len(found) != 1 {
-		return nil, false
-	}
-	f, err := os.Open(found[0])
-	if err != nil {
-		return nil, false
-	}
-	data, readErr := io.ReadAll(io.LimitReader(f, defaults.MaxSetFileBytes+1))
-	closeErr := f.Close()
-	if readErr != nil || closeErr != nil || int64(len(data)) > defaults.MaxSetFileBytes {
+	if found != 1 {
 		return nil, false
 	}
 	// A deployer that leaves the manifest a template renders it later,

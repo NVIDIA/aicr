@@ -223,3 +223,58 @@ func TestResolveRecipeInheritFromEarlierReleaseRecipe(t *testing.T) {
 		t.Errorf("namespace inheritance takes no manifest list, yet the source was refused: %v", namespaceErr)
 	}
 }
+
+// Under a catalog captured with an artifact inventory the inheritance source
+// is read without a provider. A recipe written by the release before the
+// rename is read in the current names there too, and one that names a
+// renamed manifest by both paths is refused.
+func TestReadInheritanceSourceFromEarlierReleaseRecipe(t *testing.T) {
+	client, err := NewClient(WithRecipeSource(EmbeddedSource()))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	write := func(t *testing.T, saved *recipe.RecipeResult) string {
+		t.Helper()
+		data, marshalErr := serializer.MarshalYAMLDeterministic(saved)
+		if marshalErr != nil {
+			t.Fatalf("setup: marshal: %v", marshalErr)
+		}
+		path := filepath.Join(t.TempDir(), "saved.yaml")
+		if writeErr := os.WriteFile(path, data, 0o600); writeErr != nil {
+			t.Fatalf("setup: write: %v", writeErr)
+		}
+		return path
+	}
+
+	source, err := readInheritanceSource(t.Context(), write(t, earlierNVKERecipe(t, client)), recipe.InheritAll)
+	if err != nil {
+		t.Fatalf("readInheritanceSource: %v", err)
+	}
+	data, err := serializer.MarshalYAMLDeterministic(source)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if strings.Contains(string(data), "vr200") {
+		t.Errorf("the inheritance source still carries an earlier name:\n%s", data)
+	}
+	if _, deprecated := source.DeprecatedNotice(); deprecated {
+		t.Error("the inheritance source still carries an earlier spelling")
+	}
+
+	both := earlierNVKERecipe(t, client)
+	for i := range both.ComponentRefs {
+		ref := &both.ComponentRefs[i]
+		for earlier, current := range recipe.RenamedManifests() {
+			for _, file := range ref.ManifestFiles {
+				if file == earlier {
+					ref.ManifestFiles = append(ref.ManifestFiles, current)
+				}
+			}
+		}
+	}
+	if _, err := readInheritanceSource(t.Context(), write(t, both), recipe.InheritAll); err == nil {
+		t.Error("an inheritance source naming one manifest by both paths was accepted")
+	}
+}

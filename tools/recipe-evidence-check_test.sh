@@ -27,10 +27,16 @@ TMP="$(mktemp -d)" || { echo "FAIL could not create a temporary directory" >&2; 
 trap 'rm -rf "${TMP}"' EXIT
 failures=0
 
+# Mirrors openapi-diff_test.sh: skip locally when a tool is missing (macOS
+# ships no timeout), fail in CI where the check must actually run.
 for tool in git yq jq timeout; do
     if ! command -v "${tool}" >/dev/null 2>&1; then
-        echo "FAIL ${tool} is required to run this test" >&2
-        exit 1
+        if [[ -n "${CI:-}" ]]; then
+            echo "FAIL ${tool} is not installed; the evidence check cannot be verified in CI" >&2
+            exit 1
+        fi
+        echo "SKIP ${tool} is not installed; run 'make tools-setup' to install the pinned version"
+        exit 0
     fi
 done
 
@@ -51,12 +57,13 @@ overlay() {
     printf 'kind: RecipeMetadata\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: %s\nspec:\n  criteria:\n    service: rke2\n    accelerator: h100\n' "$1"
 }
 
-# new_repo <dir> <overlay name at base> <overlay name at head>
+# new_repo <dir> <overlay name at base> <overlay name at head> [remove]
 # Builds a repository whose base commit has the overlay and one evidence
 # pointer under its name, and whose head commit renames the overlay file and
 # refreshes the pointer, which stays in the directory it was published under.
+# With "remove", the head commit deletes the pointer instead.
 new_repo() {
-    local dir="$1" base_name="$2" head_name="$3"
+    local dir="$1" base_name="$2" head_name="$3" pointer="${4:-refresh}"
     mkdir -p "${dir}/recipes/overlays" "${dir}/recipes/evidence/${base_name}/source-a"
     (
         cd "${dir}" || exit 1
@@ -69,7 +76,11 @@ new_repo() {
         git add -A && git commit -q -m base
         git mv "recipes/overlays/${base_name}.yaml" "recipes/overlays/${head_name}.yaml"
         overlay "${head_name}" >"recipes/overlays/${head_name}.yaml"
-        printf 'refreshed: true\n' >>"recipes/evidence/${base_name}/source-a/sha256-aaaa.yaml"
+        if [[ "${pointer}" == "remove" ]]; then
+            git rm -q -r "recipes/evidence/${base_name}"
+        else
+            printf 'refreshed: true\n' >>"recipes/evidence/${base_name}/source-a/sha256-aaaa.yaml"
+        fi
         git add -A && git commit -q -m head
     ) || { echo "FAIL could not build the fixture repository" >&2; exit 1; }
 }
@@ -120,8 +131,23 @@ fi
 expect "the renamed recipe is protected" "${RENAMED}/log.txt" 'Protected \(have pointers\): 1; other affected \(no evidence yet\): 0'
 expect "its pointer is not an orphan" "${RENAMED}/log.txt" 'Orphan evidence pointers: 0'
 expect "the report has a protected section" "${RENAMED}/report.md" '### Protected recipes'
-expect "the pointer is attributed to it" "${RENAMED}/report.md" 'source-a.*sha256-aaaa'
+# shellcheck disable=SC2016 # the backticks are literal Markdown
+expect "the pointer is attributed to it under its current name" "${RENAMED}/report.md" \
+    '^\| `vera-rubin-nvl72-x` \| `source-a` \| `sha256-aaaa` \|'
 expect_not "the report lists no orphan" "${RENAMED}/report.md" 'Orphan evidence pointers'
+
+# --- deleting the pointer of a renamed overlay is reported -------------------
+# The pointer existed at base only under the earlier name. Without the
+# base-side lookup of that name the recipe would read as "no evidence yet".
+
+REMOVED="${TMP}/removed"
+new_repo "${REMOVED}" vr200-x vera-rubin-nvl72-x remove
+run_check "${REMOVED}" || true
+# shellcheck disable=SC2016 # the backticks are literal Markdown
+expect "the removed pointer is reported against the renamed recipe" "${REMOVED}/report.md" \
+    '^\| `vera-rubin-nvl72-x` \| — \| — \| :warning: evidence pointer removed \|'
+expect_not "the recipe does not read as never having had evidence" "${REMOVED}/log.txt" \
+    'other affected \(no evidence yet\): 1'
 
 # --- control: any other rename leaves the pointer behind --------------------
 # Proves the assertions above can fail: without the mapping, a renamed

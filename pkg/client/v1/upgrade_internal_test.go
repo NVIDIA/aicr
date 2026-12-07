@@ -544,4 +544,23 @@ func TestDistinctRenamedManifests(t *testing.T) {
 			}
 		})
 	}
+
+	// A rendered manifest that is a symlink is not followed: what it
+	// points at is outside the bundle, and proves nothing about it.
+	t.Run("a rendered manifest that is a symlink out of the bundle", func(t *testing.T) {
+		from := build(t, map[string]string{earlierFile: policy}, nil)
+		to := build(t, map[string]string{"010-network-operator-post/templates/other.yaml": policy}, nil)
+		outside := filepath.Join(t.TempDir(), "elsewhere.yaml")
+		if err := os.WriteFile(outside, []byte(sitePolicy), 0o600); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+		if err := os.Symlink(outside, filepath.Join(to, filepath.FromSlash(currentFile))); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+		source := lists("network-operator", earlier, false)
+		target := lists("network-operator", current, false)
+		if distinct := distinctRenamedManifests(t.Context(), from, source, to, target); distinct["network-operator"][earlier] {
+			t.Error("a file outside the bundle was read through a symlink and compared")
+		}
+	})
 }

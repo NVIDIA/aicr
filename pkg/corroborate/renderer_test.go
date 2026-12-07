@@ -57,6 +57,8 @@ func TestRendererRoutesEarlierAcceleratorLinks(t *testing.T) {
 		`const EARLIER_ACCELERATORS = { "vr200": "vera-rubin-nvl72" };`,
 		`if (s === earlier || s.startsWith(earlier + "-")) return current + s.slice(earlier.length);`,
 		`const current = currentDashboardSeg(seg[1]);`,
+		`if (current !== seg[1]){`,
+		`seg[1] = current;`,
 		`history.replaceState(null, "", hashSegs(...seg));`,
 	}
 	for _, want := range wants {

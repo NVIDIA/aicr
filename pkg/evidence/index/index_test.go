@@ -90,6 +90,15 @@ func TestCheck(t *testing.T) {
 			leafSource: recipe.CatalogSourceEmbedded,
 		},
 		{
+			// A recipe saved before the accelerator rename derives the
+			// earlier recipe name; its evidence is indexed by the current.
+			name: "embedded recipe saved with the earlier accelerator value",
+			result: &recipe.RecipeResult{Criteria: &recipe.Criteria{
+				Accelerator: "vr200", Service: "rke2", OS: "ubuntu", Intent: "training",
+			}},
+			leafSource: recipe.CatalogSourceEmbedded,
+		},
+		{
 			name:       "embedded recipe without a pointer",
 			result:     unattested,
 			leafSource: recipe.CatalogSourceEmbedded,
