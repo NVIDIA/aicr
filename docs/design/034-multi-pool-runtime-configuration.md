@@ -37,13 +37,6 @@ selected software stacks prove necessary.
   Objects deep-merge and arrays replace existing arrays. See
   [Generating Bundles](../user/bundling.md#override-values).
 
-Offline checks used unmodified AICR source at
-[`0e1cdf1`](https://github.com/NVIDIA/aicr/tree/0e1cdf152be892d3a1f1aa546bded7d209f13b0e)
-with GPU Operator v26.7.3, and the NVKE integration’s pinned AICR 1.2.0 release
-with GPU Operator v26.7.2. Both generated a bundle that rendered one operator,
-one ClusterPolicy and two selector-scoped driver resources. No cluster was
-accessed and no GPU workload was run.
-
 | Existing mechanism | What it provides | Limit |
 |---|---|---|
 | Structured bundle overrides | Objects and arrays can reach chart values through `--set-json` or `--set-file`. | `AICRConfig.spec.bundle.deployment.set` itself remains a list of scalar override strings. |
@@ -77,48 +70,9 @@ separate work. Existing guarantees and regressions caused by multi-pool support
 remain in scope. Migrating existing driver ownership is follow-on work unless
 the first required configuration depends on it.
 
-## Alternatives Considered
-
-| Strategy | Assessment |
-|---|---|
-| One shared recipe with structured pool-specific values — proposed first step | Already works for generating multiple driver policies. Reuses existing bundle inputs and component defaults. Pool validation and differences beyond the driver still need attention. |
-| Resolve each pool, then combine the results | Supports independently selected pool recipes, but introduces shared-setting comparison, resource association and result-format work. Retain if the simpler approach cannot express required combinations. |
-| Deploy independent complete bundles per pool | Duplicates ownership of shared operators and other cluster-wide resources. |
-| Replace the matcher with a pool-aware engine | Changes matching and overlay behavior without a demonstrated need. |
-
-### Per-pool resolution and composition
-
-The previous proposal would extend `AICRConfig.spec.recipe` with named pools,
-each containing criteria, placement and software settings, alongside explicit
-shared configuration. The existing scalar matcher would resolve each pool
-separately against the same catalog and AICR version.
-
-A new composition step would then:
-
-1. Separate pool-specific settings and resources from shared components.
-2. Require normalized shared settings to agree, without selecting values by
-   version order or pool order.
-3. Combine dependencies, preserve manifest ordering, give pool resources stable
-   names and update their references. Reject conflicts and unsupported
-   cross-pool references.
-4. Save the pool results, shared configuration, resource associations and input
-   digests in a proposed `ClusterRecipeResult`, preserving existing
-   `RecipeResult` meanings. A new kind would follow
-   [ADR-022](022-artifact-maturity-and-deprecation.md).
-
-This would require changes across the CLI, SDK, REST API, bundlers and
-validation. It would also need to accommodate the existing partitioning of one
-recipe under [ADR-018](018-class-partitioned-bundles.md). The AICR operator would
-need separate integration and qualification if used.
-
-This remains a possible solution for independently selected fabric, NodeWright
-or workload stacks. However, emitting several driver policies does not itself
-require that architecture. First establish which required differences cannot
-be represented through existing component configuration.
-
 ## Proposed Decision
 
-### Input, resolution and saved result
+### Configuration flow
 
 Keep the existing criteria and resolved-recipe format. Use criteria to select
 one baseline recipe for the shared runtime, then supply a pool list through
@@ -132,9 +86,9 @@ and taints and checks their propagation.
 
 Start with the existing CLI and Helm bundle path. Keep the pool list and
 rendered deployment bundle together as the configuration record: the resolved
-recipe alone does not describe the bundle-time pool overrides. No new
-`ClusterRecipeResult` is proposed for this approach. Validation results must
-identify the actual bundle, pool inputs and nodes checked.
+recipe alone does not describe the bundle-time pool overrides. The existing
+`RecipeResult` type remains unchanged. Validation results must identify the
+actual bundle, pool inputs and nodes checked.
 
 ### Worked example
 
@@ -286,10 +240,19 @@ per-pool recipe composition if those requirements justify its broader model.
 
 ## Validation and Implementation Planning
 
-1. **Preserve existing configuration.** Compare generated pool policies with the
-   corresponding single-GPU outputs, including sidecars, probes, tolerations,
-   kernel references and upgrade policy. Check shared resources are installed
-   once and legacy single-pool behavior remains intact.
+Offline checks used unmodified AICR source at
+[`0e1cdf1`](https://github.com/NVIDIA/aicr/tree/0e1cdf152be892d3a1f1aa546bded7d209f13b0e)
+with GPU Operator v26.7.3, and the NVKE integration’s pinned AICR 1.2.0 release
+with GPU Operator v26.7.2. Both generated a bundle that rendered one operator,
+one ClusterPolicy and two selector-scoped driver resources. No cluster was
+accessed and no GPU workload was run.
+
+The remaining work is:
+
+1. **Preserve existing configuration.** Turn the single-GPU comparisons into
+   regression tests covering sidecars, probes, tolerations, kernel references
+   and upgrade policy. Check shared resources are installed once and legacy
+   single-pool behavior remains intact.
 2. **Reject invalid pool inputs.** Add checks for invalid or duplicate names,
    empty or overlapping selectors, missing references and unsupported overrides.
    Run them before deployment and test the same-model, different-settings case.
@@ -311,6 +274,44 @@ creating a second full qualification suite. Record tested configurations as
 results become available. Otherwise valid inputs remain unqualified if untested;
 the test record is not an allowlist. Existing constraints and known
 incompatibilities still apply.
+
+## Alternatives Considered
+
+| Strategy | Assessment |
+|---|---|
+| Resolve each pool, then combine the results | Supports independently selected pool recipes, but introduces shared-setting comparison, resource association and result-format work. Retain if the simpler approach cannot express required combinations. |
+| Deploy independent complete bundles per pool | Duplicates ownership of shared operators and other cluster-wide resources. |
+| Replace the matcher with a pool-aware engine | Changes matching and overlay behavior without a demonstrated need. |
+
+### Per-pool resolution and composition
+
+This alternative would extend `AICRConfig.spec.recipe` with named pools,
+each containing criteria, placement and software settings, alongside explicit
+shared configuration. The existing scalar matcher would resolve each pool
+separately against the same catalog and AICR version.
+
+A new composition step would then:
+
+1. Separate pool-specific settings and resources from shared components.
+2. Require normalized shared settings to agree, without selecting values by
+   version order or pool order.
+3. Combine dependencies, preserve manifest ordering, give pool resources stable
+   names and update their references. Reject conflicts and unsupported
+   cross-pool references.
+4. Save the pool results, shared configuration, resource associations and input
+   digests in a proposed `ClusterRecipeResult`, preserving existing
+   `RecipeResult` meanings. A new kind would follow
+   [ADR-022](022-artifact-maturity-and-deprecation.md).
+
+This would require changes across the CLI, SDK, REST API, bundlers and
+validation. It would also need to accommodate the existing partitioning of one
+recipe under [ADR-018](018-class-partitioned-bundles.md). The AICR operator would
+need separate integration and qualification if used.
+
+This remains a possible solution for independently selected fabric, NodeWright
+or workload stacks. However, emitting several driver policies does not itself
+require that architecture. First establish which required differences cannot
+be represented through existing component configuration.
 
 ## Decisions Requiring External Agreement
 
