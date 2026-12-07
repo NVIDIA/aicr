@@ -629,8 +629,15 @@ Three Cluster Readiness Engine (CRE) checks run against public CRE
 (`nvcre.nvidia.com`, [cluster-readiness-engine](https://github.com/NVIDIA/cluster-readiness-engine)).
 None of them branches on service or accelerator; which combinations are
 qualified is recorded as data. Shipped overlays keep the TrainJob
-`nccl-all-reduce-bw*` path. The one exception is
-`gb300-eks-ubuntu-training-kubeflow`, which installs `nvcre` and declares
+`nccl-all-reduce-bw*` path. The exceptions are three kubeflow leaves, which
+install `nvcre`. `h100-eks-ubuntu-training-kubeflow` and
+`h100-aks-ubuntu-training-kubeflow` declare `nccl-cre-all-reduce-bw` with
+`>= 300` and `cre-training-goodput` with `>= 0.4`; the CRE check stands in for
+`nccl-all-reduce-bw`, and the goodput check adds coverage. Both stay on the
+registry's Kubeflow Trainer `2.4.0` rather than the `2.2.1` NVCRE v0.12.0
+documents. Both checks have passed on `2.4.0` on `aks` x `h100` only; the EKS
+H100 runs were on Trainer `2.2.0` and `2.2.1`.
+`gb300-eks-ubuntu-training-kubeflow` declares
 `nccl-cre-all-reduce-bw` with `>= 700` and `nccl-cre-all-reduce-bw-net` with
 `>= 40`. CRE reports one peak bus bandwidth, which on an NVL72 fabric is the
 NVLS path, so `nccl-cre-all-reduce-bw` stands in for
@@ -641,7 +648,7 @@ are reported as skipped (`superseded-by-cre`). A CRE NCCL check supersedes its
 TrainJob check only when the recipe both lists it in `performance.checks` and
 declares its constraint, on a combination qualified for that variant; a
 constraint declared without the check leaves the TrainJob check running. The
-same rule covers `eks` x `h100` and `gke` x `h100`: a recipe that opts into
+same rule covers `eks` x `h100`, `gke` x `h100` and `aks` x `h100`: a recipe that opts into
 `nccl-cre-all-reduce-bw` there skips `nccl-all-reduce-bw` as
 `superseded-by-cre`. The net floor is 40, the same as the TrainJob check. On
 the newer `nccl-tests` image CRE selects (NCCL 2.31.2, aws-ofi-nccl 1.21.1) the
@@ -649,8 +656,9 @@ EFA-only path measures about 31 GB/s by default, because the NCCL tuner picks
 Ring over Tree for AllReduce
 ([NVIDIA/nccl#2630](https://github.com/NVIDIA/nccl/issues/2630)), so the check
 also sets `NCCL_ALGO=Tree`. Tree measured about 46 GB/s in the
-[#3911](https://github.com/NVIDIA/aicr/issues/3911) diagnostic run; a run
-through this check with the override is pending. On every other
+[#3911](https://github.com/NVIDIA/aicr/issues/3911) diagnostic run, and
+46.90 GB/s through this check on CRE v0.12.0 on 2026-12-01 (2x
+p6e-gb300r.36xlarge). On every other
 overlay, nothing below runs unless you ask for it.
 
 Enabling a CRE check takes two steps and needs both. Add the `nvcre` component
@@ -683,16 +691,23 @@ percentage (`>= 50`) can never be satisfied.
 
 | Check | What it measures | Qualified combinations |
 |---|---|---|
-| `nccl-cre-all-reduce-bw` | Bus bandwidth from a CRE `Certification` `BandwidthMeasurement`; AICR still asserts the transport from launcher logs, falling back to the `status.transport` CRE recorded when the log has no `Using network` banner or cannot be read | `eks` x `h100`, `eks` x `gb300`, `gke` x `h100` |
+| `nccl-cre-all-reduce-bw` | Bus bandwidth from a CRE `Certification` `BandwidthMeasurement`; AICR still asserts the transport from launcher logs, falling back to the `status.transport` CRE recorded when the log has no `Using network` banner or cannot be read | `eks` x `h100`, `eks` x `gb300`, `gke` x `h100`, `aks` x `h100` |
 | `nccl-cre-all-reduce-bw-net` | The same run with `NCCL_NVLS_ENABLE=0` and `NCCL_MNNVL_ENABLE=0` set through `spec.env`, so the peak is the EFA/NET path, plus `NCCL_ALGO=Tree` until NVIDIA/nccl#2630 is fixed | `eks` x `gb300` |
-| `cre-training-goodput` | Runtime goodput from a CRE `Certification` `GoodputMeasurement` | `eks` x `h100` |
+| `cre-training-goodput` | Runtime goodput from a CRE `Certification` `GoodputMeasurement` | `eks` x `h100`, `eks` x `gb300`, `gke` x `h100`, `aks` x `h100` |
 
 The catalog entry each check drives, and the node footprint it runs on, come
 from the qualification record rather than the check: for
-`nccl-cre-all-reduce-bw` on `eks` x `h100`, `eks` x `gb300` and `gke` x `h100`,
+`nccl-cre-all-reduce-bw` on `eks` x `h100`, `eks` x `gb300`, `gke` x `h100` and `aks` x `h100`,
 `communication/nccl-all-reduce` on two nodes, and for `cre-training-goodput` on `eks` x `h100`,
-`training/nemotron5-8b` on two nodes. A combination that no entry records as
+`eks` x `gb300`, `gke` x `h100` and `aks` x `h100`, `training/nemotron5-8b` on two nodes. A combination that no entry records as
 qualified skips with an unsupported-target reason.
+
+On `aks` x `h100` the entries also submit `spec.nicResourceName:
+rdma/hca_shared_devices_a`. CRE requests `nvidia.com/mlnxnics` by default and
+does not detect the NIC resource on Azure, while the Network Operator's shared
+RDMA device plugin advertises the ND-series InfiniBand NICs under the
+`rdma/` name. Without it the workers stay Pending on `Insufficient
+nvidia.com/mlnxnics` and the check times out without a verdict.
 
 The record also pins each entry's workload image by digest, and the check
 submits it as the category's `options.image`, so the run pulls the bytes the
@@ -704,13 +719,16 @@ runs: the EFA `nccl-tests` image for `nccl-cre-all-reduce-bw`, and
 `nvcr.io/nvidia/pytorch:25.08-py3` for `cre-training-goodput`. The `eks` x
 `gb300` entries of both NCCL checks pin a newer `nccl-tests` image (NCCL
 2.31.2) recorded in `recipes/components/nvcre/workload-images-gb300.yaml`
-instead. With the pin,
+instead. The `aks` x `h100` entries pin `nvcr.io/nvidia/pytorch:26.01-py3`
+(`nccl-cre-all-reduce-bw`) and `nvcr.io/nvidia/pytorch:25.08-py3`
+(`cre-training-goodput`), recorded in
+`recipes/components/nvcre/workload-images-azure.yaml`. With the `eks` pins,
 the NCCL launcher's SSH-permissions init container also runs `nccl-tests`
 rather than `nvcr.io/nvidia/pytorch:26.01-py3`, so the NCCL check no longer
 pulls that image. A mirror for a disconnected cluster has to serve the
 images its combination pins at the recorded digests:
-`workload-images.yaml` for `eks` x `h100`, and `workload-images-gb300.yaml`
-for `eks` x `gb300`. The `gke` x `h100` entry of `nccl-cre-all-reduce-bw`
+`workload-images.yaml` for `eks` x `h100`, `workload-images-gb300.yaml`
+for `eks` x `gb300`, and `workload-images-azure.yaml` for `aks` x `h100`. The `gke` x `h100` entry of `nccl-cre-all-reduce-bw`
 pins no image: CRE picks the workload image from the TCPXO plugin release it
 detects on the cluster (`nvcr.io/nvidia/pytorch:25.06-py3` for plugin v1.0.15
 and v1.0.16, `nvcr.io/nvidia/pytorch:26.01-py3` for v1.0.17), so no closure
@@ -719,11 +737,24 @@ records a digest for it and the run pulls that image by tag. CRE also runs a
 `us-docker.pkg.dev/gce-ai-infra/gpudirect-tcpxo/tcpgpudmarxd-dev`, by the tag
 Google pairs with the plugin release (`v1.0.21` for plugin v1.0.15, `v1.0.22`
 for v1.0.16, `v1.0.23` for v1.0.17) and with `imagePullPolicy: Always`, so a
-mirror for `gke` x `h100` has to serve that image and tag as well.
+mirror for `gke` x `h100` has to serve that image and tag as well. The `gke` x
+`h100` entry of `cre-training-goodput` pins no image either, because no
+committed closure covers `gcp`: the run pulls the catalog's image by tag,
+`nvcr.io/nvidia/pytorch:25.06-py3` for plugin v1.0.15 and v1.0.16 and
+`nvcr.io/nvidia/pytorch:25.08-py3` for v1.0.17, so the `gke` mirror serves
+that image too.
+
+On every combination, `cre-training-goodput` also needs Megatron-LM source at
+pod start, and the image AICR pins does not carry it. The workload clones
+`https://github.com/NVIDIA/Megatron-LM.git` at the tag `core_v0.15.2`, which is
+a mutable tag rather than a commit, so the cluster needs egress to
+`github.com` and two runs can build different source. A disconnected cluster
+cannot run AICR's goodput check; see
+[Air-Gapped Image Mirroring](air-gap-mirror.md#aicr-agent-and-validator-images).
 
 #### Relation to the TrainJob check
 
-On `eks` x `h100` and `gke` x `h100`, a recipe that runs
+On `eks` x `h100`, `gke` x `h100` and `aks` x `h100`, a recipe that runs
 `nccl-cre-all-reduce-bw` skips `nccl-all-reduce-bw` as `superseded-by-cre`, so one validation run reports
 only the CRE result. The comparison below predates that supersession; to
 repeat it, run each check in a separate validation. On `eks` x `h100`
@@ -733,7 +764,8 @@ v0.8.2 gave 486.76 to 489.01 GB/s for the
 TrainJob check and 489.63 to 490.03 GB/s for the CRE check, with a per-pair
 offset of 0.92 to 3.14 GB/s. On `gke` x `h100` (2x a3-megagpu-8g, NVCRE
 v0.12.0) three CRE runs gave 337.06 to 338.09 GB/s against 336.98 GB/s from the
-TrainJob check on the same nodes. On EKS both ran over `Using network Libfabric`; the CRE
+TrainJob check on the same nodes. On `aks` x `h100` (2x Standard_ND96isr_H100_v5,
+NVCRE v0.12.0) two CRE runs gave 461.86 and 457.68 GB/s over `IBext_v11`. On EKS both ran over `Using network Libfabric`; the CRE
 check asserts that from its launcher log (or, when the log has no banner or
 cannot be read, from the `status.transport` CRE recorded), and the TrainJob check's default
 template logs at `NCCL_DEBUG=WARN` so it cannot show it. That is the one
@@ -751,9 +783,14 @@ it.
 
 The goodput figure depends on the step count, because startup time counts
 against it. The step count comes from the NVCRE catalog entry, so a figure
-belongs to the CRE version that produced it: 0.5723 on two nodes with
-v0.8.2, the pin at the time and not re-measured on v0.12.0 (462.05 TFLOPS per
-GPU), and 0.5835 on v0.6.0, both measured on a NodeWright-tuned cluster. Both are single measurements, so set the constraint
+belongs to the CRE version that produced it: on v0.12.0 it measured 0.5761 and 0.5807
+on two `eks` x `h100` nodes (458.90 and 468.90 TFLOPS per GPU), against 0.5723 on v0.8.2
+(462.05 TFLOPS per GPU) and 0.5835 on v0.6.0, all on a NodeWright-tuned cluster. It also
+measured 0.3736 and 0.3733 on two `eks` x `gb300` nodes (792.05 and 777.60 TFLOPS per
+GPU) and 0.7111 and 0.7029 on two `gke` x `h100` nodes (411.45 and 410.15 TFLOPS per GPU), and 0.6272 on two `aks` x `h100` nodes (427.20 TFLOPS per
+GPU, 0.99 s per step, no lost work). Startup time
+counts against the ratio, so it does not compare across accelerators. Treat each as a
+single measurement, and set the constraint
 as a floor below the value your cluster reaches, not at it. Run it on nodes
 that completed NodeWright tuning: on a cluster that had not, with the distro
 EFA driver, no hugepages, and an 8 MB memlock limit, a two-node run hung in NCCL
@@ -1173,7 +1210,7 @@ Skipping a CRE NCCL check (`nccl-cre-all-reduce-bw` or
 `nccl-cre-all-reduce-bw-net`) also ends its supersession: the validators no
 longer see that check's constraint, so the TrainJob check it replaces
 (`nccl-all-reduce-bw-nvls` or `nccl-all-reduce-bw-net` on `eks` x `gb300`,
-`nccl-all-reduce-bw` on `eks` x `h100` and `gke` x `h100`) runs instead of skipping
+`nccl-all-reduce-bw` on `eks` x `h100`, `aks` x `h100` and `gke` x `h100`) runs instead of skipping
 as `superseded-by-cre`. A lane without `nvcre` therefore falls back to TrainJob
 coverage rather than measuring nothing.
 

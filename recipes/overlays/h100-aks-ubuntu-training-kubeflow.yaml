@@ -39,9 +39,41 @@ spec:
     - name: K8s.server.version
       value: ">= 1.34"
 
-  componentRefs: []
+  componentRefs:
+    # Drives the performance checks below. Kubeflow Trainer stays on the
+    # registry pin rather than the 2.2.1 CRE v0.12.0 documents (#3949): 2.2.1
+    # brings back the Argo CD webhook-certificate loop (#3425), and both checks
+    # below passed on the registry pin.
+    - name: nvcre
+      type: Helm
+      valuesFile: components/nvcre/values.yaml
+      dependencyRefs:
+        - kubeflow-trainer
 
   validation:
+    performance:
+      # nccl-cre-all-reduce-bw replaces the inherited TrainJob
+      # nccl-all-reduce-bw check, which stays listed and is skipped as
+      # superseded-by-cre while this check is declared and qualified for the
+      # combination. Measured on CRE v0.12.0, 2x Standard_ND96isr_H100_v5,
+      # transport IBext_v11, with this recipe's tuningEnabled: false (NodeWright
+      # host prep only, no nvidia-tuned profile): 461.86 GB/s, then 457.68 GB/s
+      # on a cluster reset and installed from this recipe's bundle. The
+      # inherited floor of 150 is provisional, set from an untuned 157 GB/s
+      # TrainJob run (#1337); this floor is the >= 300 the EKS and GKE H100
+      # leaves hold, and leaves the TrainJob check's own floor untouched.
+      #
+      # cre-training-goodput measured 0.6272 (427.20 TFLOPS per GPU), then
+      # 0.6106 (435.40 TFLOPS per GPU) on the bundle install. Startup time
+      # counts against the ratio, so the floor sits well below both.
+      checks:
+        - nccl-cre-all-reduce-bw
+        - cre-training-goodput
+      constraints:
+        - name: nccl-cre-all-reduce-bw
+          value: ">= 300"
+        - name: cre-training-goodput
+          value: ">= 0.4"
     conformance:
       checks:
         - robust-controller
