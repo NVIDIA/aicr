@@ -104,6 +104,9 @@ community:
   - issuer: https://token.actions.githubusercontent.com
     source: 40e71d0acb503921edf04eb40233699c
     label: SENC275
+  - issuer: https://token.actions.githubusercontent.com
+    source: dbb56e2a4e1e31849b47b0b98968fae7
+    label: cparadis-nvidia
 
 # Partner: vetted partner organizations. None onboarded yet.
 partner: []

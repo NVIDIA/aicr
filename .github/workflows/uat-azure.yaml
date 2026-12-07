@@ -817,6 +817,11 @@ jobs:
         # before validate (CENSUS_STABILITY_TIMEOUT_SECONDS, 5m cap; seconds
         # when the census is already settled). A check at its catalog ceiling
         # is already a failing step, so the budget is sized for a passing run.
+        # The aks-h100 training cell also runs nccl-cre-all-reduce-bw and
+        # cre-training-goodput, which h100-aks-ubuntu-training-kubeflow
+        # declares. On aks x h100 (2026-12-04, shipped bundle) they took 6m41s
+        # and 2m28s on nodes that already held the workload images; a first
+        # pull adds the image download.
         timeout-minutes: 50
         shell: bash
         env:

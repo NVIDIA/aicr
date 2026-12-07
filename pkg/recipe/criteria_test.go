@@ -757,7 +757,7 @@ func TestGetCriteriaAcceleratorTypes(t *testing.T) {
 	types := GetCriteriaAcceleratorTypes()
 
 	// Should return sorted list
-	expected := []string{"a100", "b200", "b300", "gb10", "gb200", "gb300", "h100", "h200", "l40", "l40s", "rtx-pro-6000", "vr200"}
+	expected := []string{"a100", "b200", "b300", "gb10", "gb200", "gb300", "h100", "h200", "l40", "l40s", "rtx-pro-6000", "vera-rubin-nvl72"}
 	if len(types) != len(expected) {
 		t.Errorf("GetCriteriaAcceleratorTypes() returned %d types, want %d", len(types), len(expected))
 	}

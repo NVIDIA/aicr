@@ -36,8 +36,8 @@
 #
 # CAUTION: removing the secondaryNetwork section leaves the multus conf in
 # /etc/cni/net.d on every node, ahead of the OVN-Kubernetes conf, and pod
-# creation then fails cluster-wide (measured on VR200 NVKE; see
-# nic-cluster-policy-nvke-vr200.yaml).
+# creation then fails cluster-wide (measured on Vera Rubin NVL72 NVKE; see
+# nic-cluster-policy-nvke-vera-rubin-nvl72.yaml).
 apiVersion: mellanox.com/v1alpha1
 kind: NicClusterPolicy
 metadata:

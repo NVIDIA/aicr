@@ -722,7 +722,7 @@ func TestHasPublishedEvidence(t *testing.T) {
 
 	published := &recipe.Criteria{
 		Service:     recipe.CriteriaServiceRKE2,
-		Accelerator: recipe.CriteriaAcceleratorVR200,
+		Accelerator: recipe.CriteriaAcceleratorVeraRubinNVL72,
 		OS:          recipe.CriteriaOSUbuntu,
 		Intent:      recipe.CriteriaIntentTraining,
 	}
@@ -734,11 +734,11 @@ func TestHasPublishedEvidence(t *testing.T) {
 
 	// A concrete coordinate the manifest does not list. Asserted below rather
 	// than assumed: any specific coordinate can gain evidence later (this case
-	// previously used rke2/vr200 training-kubeflow, which did), so the test
+	// previously used rke2/vera-rubin-nvl72 training-kubeflow, which did), so the test
 	// fails loudly with a clear message instead of silently inverting.
 	unpublished := &recipe.Criteria{
 		Service:     recipe.CriteriaServiceRKE2,
-		Accelerator: recipe.CriteriaAcceleratorVR200,
+		Accelerator: recipe.CriteriaAcceleratorVeraRubinNVL72,
 		OS:          recipe.CriteriaOSUbuntu,
 		Intent:      recipe.CriteriaIntentInference,
 	}

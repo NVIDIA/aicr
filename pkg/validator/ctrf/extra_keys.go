@@ -45,6 +45,13 @@ const (
 	// orchestrator strips it from every Extra line, so it is never published.
 	ExtraKeyResultNonce = "resultNonce"
 
+	// ExtraKeyInputVersion carries, on the result-contract stamp, the
+	// v1.ValidationInputVersion the validator image reads, as a decimal. The
+	// orchestrator reads it only from a stamp that carries the Job's
+	// ExtraKeyResultNonce and strips it from every Extra line, so it is
+	// never published.
+	ExtraKeyInputVersion = "inputVersion"
+
 	// ExtraValueTrue is the published form of a true boolean extra.
 	ExtraValueTrue = "true"
 

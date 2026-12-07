@@ -254,7 +254,7 @@ type AgentConfig struct {
 //
 // Field meanings match the pkg/recipe.Criteria documentation:
 //   - Service: Kubernetes service flavor (eks/gke/aks/oke/ocp/kind/lke/bcm/metal3/rke2/generic/k0s/mk8s/nvke/cks).
-//   - Accelerator: GPU model identifier (h100/h200/b200/b300/gb10/gb200/gb300/a100/l40/l40s/rtx-pro-6000/vr200).
+//   - Accelerator: GPU model identifier (h100/h200/b200/b300/gb10/gb200/gb300/a100/l40/l40s/rtx-pro-6000/vera-rubin-nvl72).
 //   - Intent: workload intent (training/inference).
 //   - OS: worker-node OS (ubuntu/rhel/cos/amazonlinux/talos/ol/sles/rocky).
 //   - Platform: framework overlay (dynamo/kubeflow/kueue/nim/runai/slurm).
@@ -592,6 +592,11 @@ type RecipeResult struct {
 	// DataProvider may have been evicted; BundleComponents
 	// re-checks via the Client's own state.
 	internal *recipe.RecipeResult
+
+	// catalogMismatch records that LoadRecipe or AdoptRecipe found the
+	// recipe's recorded catalog identity different from the Client's
+	// catalog. See CatalogNotice.
+	catalogMismatch bool
 
 	// owner identifies the Client that produced this RecipeResult.
 	// Set by every Client method that returns a RecipeResult; checked by

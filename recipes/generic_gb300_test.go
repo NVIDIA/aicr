@@ -170,14 +170,14 @@ func TestNicConfigurationDaemonResources(t *testing.T) {
 			manifest: "nic-cluster-policy-generic-gb300.yaml",
 		},
 		{
-			name: "nvke vr200",
+			name: "nvke vera-rubin-nvl72",
 			criteria: &recipe.Criteria{
 				Service:     recipe.CriteriaServiceNVKE,
-				Accelerator: recipe.CriteriaAcceleratorVR200,
+				Accelerator: recipe.CriteriaAcceleratorVeraRubinNVL72,
 				OS:          recipe.CriteriaOSUbuntu,
 				Intent:      recipe.CriteriaIntentTraining,
 			},
-			manifest: "nic-cluster-policy-nvke-vr200.yaml",
+			manifest: "nic-cluster-policy-nvke-vera-rubin-nvl72.yaml",
 		},
 	}
 	cases := []struct {

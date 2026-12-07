@@ -405,6 +405,224 @@ Two cases are not reported through v1.x:
 staged `bundle` directory, so also run the command from a working directory
 outside the `--data` directory.
 
+### `--require-gpu` skipping GPU node auto-targeting in restricted snapshot mode
+
+**Surface:** CLI, config file, Go SDK ·
+**Deprecated in:** v1.5 · **Removed in:** v1.5 (entry moves to Removed when its tag lands)
+
+`aicr snapshot --privileged=false --require-gpu`, with no `--node-selector` or
+`--runtime-class`, now targets nodes labeled `nvidia.com/gpu.present=true`, as
+every other restricted run does. It used to skip
+[GPU node auto-targeting](agent-deployment.md#gpu-node-auto-targeting). Restricted
+mode adds no `nvidia.com/gpu` request, so the agent could land on a CPU node. The
+same applies to `spec.snapshot.agent.requireGpu` with
+`spec.snapshot.execution.privileged: false`, and to a Go SDK `AgentConfig` with
+`RequireGPU` set and `Privileged` false. Each run placed this way logs a warning.
+
+If the labeled GPU nodes cannot run the agent, the run now times out instead of
+finishing on a CPU node. This ships without a notice window because the skipped
+auto-targeting left restricted `--require-gpu` runs with no GPU placement at all.
+
+**What to do.** Nothing, if the agent should run on a GPU node. To choose its node,
+set `--node-selector`, `spec.snapshot.agent.nodeSelector`, or
+`AgentConfig.NodeSelector`.
+
+### Recipes loaded against a different catalog
+
+**Surface:** CLI, REST, Go SDK ·
+**Deprecated in:** v1.5 · **Removed in:** v2.0.0
+
+A saved recipe records the catalog it was resolved from (`metadata.catalog`).
+Its values files and manifests are read again, from the catalog selected at
+that time, when the recipe is bundled or validated. If that catalog is not the
+recorded one, the bundle can combine the recipe's component versions with
+another catalog's files.
+
+These read a saved recipe and compare its record with the selected catalog:
+
+- `aicr bundle --recipe`, `aicr validate --recipe`, `aicr query --recipe` and
+  `aicr mirror list --recipe`;
+- `POST /v1/bundle`, for the recipe in the request body; and
+- the Go SDK's `Client.LoadRecipe` and `Client.AdoptRecipe`.
+
+The comparison has four outcomes:
+
+- **The same catalog.** Nothing is reported.
+- **Both are the embedded catalog, with different digests.** The recipe was
+  resolved by another `aicr` release. It loads, and an info-level log line
+  says so. This is not deprecated and stays after v2.0.0, so a saved recipe
+  keeps loading after an upgrade.
+- **Any other difference.** This is the deprecated case. Examples are a
+  `--data` directory edited since the recipe was resolved, a recipe resolved
+  with `--data` and loaded without it, and a recipe resolved without `--data`
+  and loaded with it. A layered recipe also differs after an `aicr` upgrade
+  that changes the embedded catalog, because its digest covers the embedded
+  files as well as the directory.
+  A `--data` directory that is the root of a git clone differs after a
+  commit or a fetch, and between two clones of the same commit, because
+  files under `.git/` count.
+- **No record.** A recipe written by v1.4 or earlier, or resolved from a
+  source that records no identity, loads. The command warns that the recipe
+  cannot be compared, for the embedded catalog too, because a recipe
+  resolved with `--data` and loaded without it looks the same. A Go SDK
+  `Client` and the API server log this warning once. This is not deprecated.
+
+Through v1.x, the deprecated case still loads and the command warns, naming
+the recorded and selected mode and digest. The warning does not name the
+recipe file or URL. `POST /v1/bundle` returns the bundle with a `Link` response
+header, `rel="deprecation"`, pointing at this entry. Go SDK callers see the
+warning through `slog`, and `RecipeResult.CatalogNotice` reports it; no
+identifier is deprecated, so `staticcheck` reports nothing.
+
+From v2.0.0 the deprecated case fails with `INVALID_REQUEST`. One of its
+examples keeps loading and two are not settled.
+[#4216](https://github.com/NVIDIA/aicr/issues/4216) tracks all three:
+
+- **A layered recipe after an `aicr` upgrade.** It keeps loading when its
+  `--data` directory is unchanged. It warns through v1.x because the record
+  cannot yet tell that case from an edited directory.
+- **A `--data` directory given only to `aicr validate`.** Whether this stays
+  supported for a recipe resolved without the directory is undecided.
+- **A directory that differs only under `.git/`.** Whether VCS metadata
+  counts toward the digest is undecided.
+
+Three cases make no comparison:
+
+- **A catalog that records no identity.** This is an OCI catalog source, or a
+  `--data` directory read without capture. Recipes resolved from it carry no
+  record, so a recipe without one is not reported here either. See
+  [Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes).
+- **The recipes of `aicr upgrade-check --from` and `--to`.** The command
+  compares the two recipes with each other. It always runs on the embedded
+  catalog and has no `--data` flag.
+- **The prior recipe of `--inherit-from`.** It supplies component
+  identity to a new resolution, which records the selected catalog.
+
+If the selected catalog's identity cannot be computed, the command warns that
+a saved recipe was not checked and continues. A recipe overlay
+(`kind: RecipeMetadata`) given to `--recipe` is resolved from that catalog and
+records it, so there the command fails.
+
+A recipe resolved with an artifact inventory is unchanged: it is already
+rejected when its recorded inputs differ from the supplied ones.
+
+**What to do.** Load the recipe with the catalog it was resolved from: the
+same `--data` directory, unedited, and the same `--external-only` choice.
+Where that catalog no longer exists, resolve the recipe again with `aicr
+recipe`, from the catalog you load it with:
+
+- **The catalog changed on purpose.** Resolve again.
+- **A layered recipe after an `aicr` upgrade.** The earlier embedded catalog
+  is gone, so resolve again with the new release and the same `--data`
+  directory.
+- **A `--data` directory with VCS metadata.** Point `--data` at a directory
+  without it, such as a `git archive` export or a subdirectory of the clone,
+  and resolve again there. A recipe resolved from the clone recorded the
+  files under `.git/`, so it does not match the export.
+- **A recipe posted to `POST /v1/bundle`.** The API server reads only the
+  embedded catalog and takes no `--data`. Build the bundle with `aicr bundle`
+  and the recipe's `--data` directory instead, or post a recipe resolved from
+  the embedded catalog.
+- **A recipe with no record.** Resolve it again from the catalog you intend
+  to load it with. That records the catalog and stops the warning, provided
+  the catalog records an identity: an OCI source or a `--data` directory
+  read without capture does not.
+
+### Earlier Vera Rubin accelerator value
+
+**Surface:** CLI, REST, recipe and overlay files, Go SDK ·
+**Deprecated in:** v1.5 · **Removed in:** v2.0.0
+
+The accelerator value for NVIDIA Vera Rubin NVL72 is `vera-rubin-nvl72`. It
+replaces the value AICR used for that system through v1.4. The eight overlays
+named after the earlier value were renamed with it, so their names now start
+with `vera-rubin-nvl72-`.
+
+The earlier value and the earlier overlay names are still accepted as input:
+
+- `--accelerator` and `--gpu` on the CLI, and `accelerator` and `gpu` on the
+  REST API.
+- `criteria.accelerator` in a recipe, overlay or config file.
+- `metadata.name` and `spec.base` in an overlay under a `--data` directory, and
+  an overlay or manifest file there that is still named for the earlier value.
+  A directory that holds one overlay or one manifest under both its earlier
+  and its current name is rejected: keep one of the two.
+- `conditions.accelerator` in a `--data` registry.
+- The `accelerator` override of `nodewright-customizations` in an overlay,
+  mixin or profile declaration, and on `--set`.
+- The accelerator half of an `nccl-benchmark-profile` constraint in an overlay.
+- In the Go SDK: `Criteria` and `AllowLists` passed to the client, and a
+  recipe from an earlier release passed to `AdoptRecipe`.
+
+Each is read as the current value, and AICR warns once for each. A REST
+response carries a `Link` header with `rel="deprecation"` that points at this
+entry. A recipe AICR resolves carries only the current value, so a request that
+used the earlier one returns a recipe whose `criteria.accelerator` and
+`metadata.appliedOverlays` differ from what v1.4 returned for the same request.
+Two component manifests named for the earlier value were renamed as well, so
+the `manifestFiles` paths of the NVKE training recipes differ too.
+
+A recipe file saved by an earlier release still loads, bundles and validates.
+AICR warns about it and does not rewrite the file, so `aicr evidence digest`
+returns the same value for it as before. What AICR produces from it uses the
+current value: `aicr query` answers with the current names, and a bundle built
+from it is written with them, including the `recipe.yaml` inside the bundle.
+That copy therefore has a different digest from the file you passed in. To
+move the saved file itself to the current value, resolve the recipe again.
+
+One value keeps its earlier form on purpose. The `accelerator` value of the
+`nodewright-customizations` component selects a tuning profile, and the
+tuning package still publishes that profile under the earlier identifier. So
+the bundle's values file and rendered tuning manifest for that component,
+`BundleComponents` in the Go SDK, and `aicr query` and `/v1/query` for that
+value carry the earlier identifier, while the recipe itself carries
+`vera-rubin-nvl72`. A Go caller that reads the value through
+`RecipeResult.GetValuesForComponent` gets the recipe's value, and has to
+pass it through `recipe.ResolveTunedAccelerator` before rendering the tuning
+manifest.
+
+The recipes now resolve under new names, so they no longer match the digests
+their evidence was published for. The published evidence is unchanged and is
+still found for the renamed recipes, as historical evidence.
+
+`aicr upgrade-check` reads a renamed manifest's earlier and current paths as
+one manifest, so an upgrade across the rename reports no change for it. The
+one exception is when it compares two bundle directories that both hold the
+rendered manifest and the two differ: then your own copy of the file changed
+along with its name, and the manifest list is reported as changed. Comments
+are ignored.
+
+A file in your `--data` directory at the current path of a renamed manifest
+replaces the stock manifest, as a file at any stock path does. A file still
+at the earlier path keeps replacing it too, with a warning.
+
+A recipe, overlay or mixin that names one of the renamed manifests by both
+its earlier and its current path is rejected: the two are one file now. Keep
+the current path.
+
+The earlier value is no longer listed in the CLI help, in shell completion, in
+the error for an invalid value, in the OpenAPI enums, or in the generated JSON
+schemas. A tool that validates a file against those schemas before it calls
+AICR has to use the current value.
+
+**What to do.**
+
+- Use `vera-rubin-nvl72` wherever you pass the accelerator, and update
+  scripts that match on the accelerator or on an overlay name in recipe
+  output.
+- In your own overlays, rename `metadata.name` and `spec.base` to start with
+  `vera-rubin-nvl72-`.
+- In a `--data` directory, rename an overlay file or a manifest file that is
+  named for the earlier value to its current name, and update the
+  `manifestFiles` and `preManifestFiles` entries that list the two renamed
+  NVKE manifests. Their current paths are
+  `components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml`
+  and `components/sriov-ib-networks/manifests/nvke-vera-rubin-nvl72.yaml`.
+- In Go code, compare validated criteria against
+  `recipe.CriteriaAcceleratorVeraRubinNVL72`. Validation rewrites the earlier
+  value to it, so a comparison against the deprecated constant no longer
+  matches.
+
 ## Removed
 
 ### Alpha artifact `apiVersion` values

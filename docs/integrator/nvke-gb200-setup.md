@@ -346,7 +346,7 @@ to these coordinates. Neither carries a performance block.
 
 NVKE provisions no LoadBalancer controller. Unless the tenant has a bare-metal
 LoadBalancer, generate the bundle with `--set agentgateway:serviceType=ClusterIP`;
-[External address for the gateway](nvke-vr200-setup.md#external-address-for-the-gateway)
+[External address for the gateway](nvke-vera-rubin-nvl72-setup.md#external-address-for-the-gateway)
 applies unchanged.
 
 ```shell
