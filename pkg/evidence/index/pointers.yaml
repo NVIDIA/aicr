@@ -126,6 +126,10 @@ recipes:
     sources:
       - slug: 1d70c50bfd60eaaf472544f2a3cf2b8b
         class: community
+  - id: h100-gke-cos-training-runai-gpustack-gke-default
+    sources:
+      - slug: dbb56e2a4e1e31849b47b0b98968fae7
+        class: community
   - id: h200-k0s-ubuntu-training
     sources:
       - slug: 9d71833b5a62cb2928c1b40fffc6c20f
