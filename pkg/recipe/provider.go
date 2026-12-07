@@ -447,9 +447,16 @@ func NewLayeredDataProvider(embedded *EmbeddedDataProvider, config LayeredProvid
 	// itself may use an earlier spelling, and at the removal it would stop
 	// replacing anything without a word.
 	for _, path := range slices.Sorted(maps.Keys(externalFiles)) {
-		if current, renamed := currentCatalogPath(path); renamed {
-			warnDeprecated(overlayNameNotice("file", path, current, "the external data directory"))
+		current, renamed := currentCatalogPath(path)
+		if !renamed {
+			continue
 		}
+		if _, overlay := currentOverlayPath(path); overlay && externalFiles[current] {
+			if err := sameOverlayUnderBothNames(config, path, current); err != nil {
+				return nil, err
+			}
+		}
+		warnDeprecated(overlayNameNotice("file", path, current, "the external data directory"))
 	}
 
 	// A renamed manifest can be asked for by either path, and the external
@@ -481,6 +488,36 @@ func NewLayeredDataProvider(embedded *EmbeddedDataProvider, config LayeredProvid
 		externalFiles: externalFiles,
 		earlierPaths:  earlierPaths,
 	}, nil
+}
+
+// sameOverlayUnderBothNames returns an error when the two files, which
+// differ only in the accelerator's spelling, define one overlay. They are
+// then one overlay shipped under both names of its file, and loading would
+// keep one and drop the other unseen. It is checked where the directory is
+// opened, by what the files declare, so that every consumer gets the same
+// answer, including one that never loads the overlays, such as bundling a
+// saved recipe. Two different overlays in such a pair are a site's own
+// naming. A file that cannot be read or parsed is left to the catalog load.
+func sameOverlayUnderBothNames(config LayeredProviderConfig, earlier, current string) error {
+	declared := func(path string) string {
+		data, err := readExternalFile(config.ExternalDir, path, config.MaxFileSize, config.AllowSymlinks)
+		if err != nil {
+			return ""
+		}
+		var header RecipeMetadataHeader
+		if yaml.Unmarshal(data, &header) != nil {
+			return ""
+		}
+		name, _ := CurrentRecipeName(header.Metadata.Name)
+		return name
+	}
+	name := declared(earlier)
+	if name == "" || name != declared(current) {
+		return nil
+	}
+	return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf(
+		"external data directory ships %s and %s, which both define overlay %q, one under its earlier file name; keep one of them",
+		earlier, current, name))
 }
 
 // ExternalFiles returns a sorted list of file paths that came from the external

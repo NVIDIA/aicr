@@ -174,13 +174,7 @@ func loadMetadataStore(ctx context.Context) (*MetadataStore, error) {
 func renamedOverlayCollision(layerPaths map[string]loadedOverlay, source, path, name string, rewritten bool) error {
 	key := source + "\x00" + name
 	prior, loaded := layerPaths[key]
-	// Two files that differ only in the accelerator's spelling are the two
-	// names of one file, so a name they share is one overlay shipped twice
-	// even when both already declare the current name.
-	priorCurrent, _ := currentOverlayPath(prior.path)
-	pathCurrent, _ := currentOverlayPath(path)
-	paired := loaded && prior.path != path && priorCurrent == pathCurrent
-	if loaded && (rewritten || prior.rewritten || paired) {
+	if loaded && (rewritten || prior.rewritten) {
 		return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
 			fmt.Sprintf("overlays %s and %s both define %q, one under its earlier name; keep one of them",
 				prior.path, path, name))
@@ -766,19 +760,37 @@ func (s *MetadataStore) FindMatchingOverlays(criteria *Criteria) []*RecipeMetada
 // for the accelerator were renamed with it, and they keep the place their
 // earlier names gave them, so a site leaf that lost to a stock leaf before
 // the rename still does. Only two kinds of overlay were renamed: the stock
-// ones, and a site overlay whose file still declares the earlier name. A
-// site overlay its author named with the current prefix never had another
-// name.
+// ones, under whichever catalog layer supplies them, and a site overlay whose
+// file still declares the earlier name. Any other site overlay its author
+// named with the current prefix never had another name.
 func (s *MetadataStore) nameBeforeRename(overlay *RecipeMetadata) string {
 	name := overlay.Metadata.Name
 	if overlay.renamedFrom != "" {
 		return overlay.renamedFrom
 	}
-	if s.OverlaySources[name] == CatalogSourceExternal {
+	// A stock overlay keeps its place when a site supplies its own copy.
+	if s.OverlaySources[name] == CatalogSourceExternal && !renamedStockOverlays()[name] {
 		return name
 	}
 	return earlierRecipeName(name)
 }
+
+// renamedStockOverlays returns the names of the embedded overlays that were
+// renamed with the accelerator value.
+var renamedStockOverlays = sync.OnceValue(func() map[string]bool {
+	names := make(map[string]bool)
+	entries, err := fs.ReadDir(GetEmbeddedFS(), strings.TrimSuffix(overlaysDir, "/"))
+	if err != nil {
+		return names
+	}
+	for _, entry := range entries {
+		name := strings.TrimSuffix(entry.Name(), ".yaml")
+		if _, renamed := swapNamePrefix(name, string(CriteriaAcceleratorVeraRubinNVL72), string(CriteriaAcceleratorVR200)); renamed {
+			names[name] = true
+		}
+	}
+	return names
+})
 
 // filterToMaximalLeaves removes any matching overlay that is an ancestor
 // (via spec.base chain) of another matching overlay. This ensures only the

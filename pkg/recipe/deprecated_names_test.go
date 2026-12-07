@@ -1860,10 +1860,12 @@ func TestExternalFileAtEarlierPathIsAnnounced(t *testing.T) {
 }
 
 // Two files that differ only in the accelerator's spelling are the two names
-// of one file. When both define the same overlay the catalog is refused,
-// also when both already declare the current metadata.name, which leaves
-// nothing else in them to tell the two apart. Two different overlays in such
-// a pair of files are a site's own naming and load.
+// of one file. When both define the same overlay the directory is refused
+// where it is opened, so that every consumer gets the same answer, including
+// one that never loads the overlays. That holds when both already declare
+// the current metadata.name, and whatever other file sorts between the two.
+// Two different overlays in such a pair of files are a site's own naming and
+// load.
 func TestOverlayFilesUnderBothNames(t *testing.T) {
 	ctx := t.Context()
 	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), "")
@@ -1879,44 +1881,47 @@ func TestOverlayFilesUnderBothNames(t *testing.T) {
 		name    string
 		earlier []byte // overlays/vr200-lab.yaml
 		current []byte // overlays/vera-rubin-nvl72-lab.yaml
+		between []byte // overlays/vf-lab.yaml, which sorts between the two
 		wantErr bool
 	}{
-		{"both define one overlay under the current name", overlay("lab-training", "training"), overlay("lab-training", "training"), true},
-		{"each defines its own overlay", overlay("lab-training", "training"), overlay("lab-inference", "inference"), false},
+		{name: "both define one overlay under the current name", earlier: overlay("lab-training", "training"),
+			current: overlay("lab-training", "training"), wantErr: true},
+		{name: "one declares the earlier name of the other's overlay", earlier: overlay("vr200-lab", "training"),
+			current: overlay("vera-rubin-nvl72-lab", "training"), wantErr: true},
+		{name: "both define one overlay, and so does a file between them", earlier: overlay("lab-training", "training"),
+			current: overlay("lab-training", "training"), between: overlay("lab-training", "training"), wantErr: true},
+		{name: "each defines its own overlay", earlier: overlay("lab-training", "training"),
+			current: overlay("lab-inference", "inference")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			layered, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
-				ExternalDir: providertest.WriteDir(t, map[string][]byte{
-					RegistryFileName:                          registry,
-					overlaysDir + "vr200-lab.yaml":            tt.earlier,
-					overlaysDir + "vera-rubin-nvl72-lab.yaml": tt.current,
-				}),
-			})
-			if err != nil {
-				t.Fatalf("NewLayeredDataProvider: %v", err)
+			files := map[string][]byte{
+				RegistryFileName:                          registry,
+				overlaysDir + "vr200-lab.yaml":            tt.earlier,
+				overlaysDir + "vera-rubin-nvl72-lab.yaml": tt.current,
 			}
-			snapshot, err := NewCatalogSnapshot(ctx, layered)
-			if err != nil {
-				t.Fatalf("NewCatalogSnapshot: %v", err)
+			if tt.between != nil {
+				files[overlaysDir+"vf-lab.yaml"] = tt.between
 			}
-			for label, provider := range map[string]DataProvider{"live": layered, "captured": snapshot} {
-				store, err := LoadMetadataStoreFor(ctx, provider)
-				if (err != nil) != tt.wantErr {
-					t.Fatalf("%s catalog: error = %v, wantErr %v", label, err, tt.wantErr)
-				}
-				if err != nil {
-					for _, want := range []string{"vr200-lab.yaml", "vera-rubin-nvl72-lab.yaml"} {
-						if !strings.Contains(err.Error(), want) {
-							t.Errorf("%s catalog: error %q does not name %s", label, err, want)
-						}
+			layered, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{ExternalDir: providertest.WriteDir(t, files)})
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("NewLayeredDataProvider: error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err != nil {
+				for _, want := range []string{"vr200-lab.yaml", "vera-rubin-nvl72-lab.yaml"} {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("error %q does not name %s", err, want)
 					}
-					continue
 				}
-				for _, want := range []string{"lab-training", "lab-inference"} {
-					if _, found := store.Overlays[want]; !found {
-						t.Errorf("%s catalog: overlay %s was not loaded", label, want)
-					}
+				return
+			}
+			store, err := LoadMetadataStoreFor(ctx, layered)
+			if err != nil {
+				t.Fatalf("LoadMetadataStoreFor: %v", err)
+			}
+			for _, want := range []string{"lab-training", "lab-inference"} {
+				if _, found := store.Overlays[want]; !found {
+					t.Errorf("overlay %s was not loaded", want)
 				}
 			}
 		})
@@ -1944,31 +1949,46 @@ func TestRenamedStockLeafKeepsItsMergeOrder(t *testing.T) {
 		declares string // the metadata.name in the site's file
 		site     string // the name it is loaded under
 		last     string // the leaf merged last, which wins
+		// copyStock also puts an unchanged copy of the stock leaf in the
+		// site's directory, which then supplies it in place of the
+		// embedded one.
+		copyStock bool
 	}{
-		{"a site leaf named between the two prefixes", "vip-rke2-ubuntu-training", "vip-rke2-ubuntu-training", stock},
-		{"a site leaf named after both prefixes", "zz-rke2-ubuntu-training", "zz-rke2-ubuntu-training", "zz-rke2-ubuntu-training"},
-		{"a site leaf named before both prefixes", "aa-rke2-ubuntu-training", "aa-rke2-ubuntu-training", stock},
+		{name: "a site leaf named between the two prefixes", declares: "vip-rke2-ubuntu-training", site: "vip-rke2-ubuntu-training", last: stock},
+		// The stock leaf keeps its place whichever layer supplies it.
+		{name: "the same, with the site's own copy of the stock leaf", declares: "vip-rke2-ubuntu-training", site: "vip-rke2-ubuntu-training", last: stock, copyStock: true},
+		{name: "a site leaf named after both prefixes", declares: "zz-rke2-ubuntu-training", site: "zz-rke2-ubuntu-training", last: "zz-rke2-ubuntu-training"},
+		{name: "a site leaf named before both prefixes", declares: "aa-rke2-ubuntu-training", site: "aa-rke2-ubuntu-training", last: stock},
 		// Named with the current prefix by its author: it never had another
 		// name, so it sorts before the stock leaf's earlier name as it did.
-		{"a site leaf its author gave the current prefix", "vera-rubin-nvl72-site-training", "vera-rubin-nvl72-site-training", stock},
+		{name: "a site leaf its author gave the current prefix", declares: "vera-rubin-nvl72-site-training", site: "vera-rubin-nvl72-site-training", last: stock},
 		// Still declaring the earlier prefix: it was renamed at load, and
 		// keeps the place its declared name gave it, after the stock leaf.
-		{"a site leaf that declares the earlier prefix", "vr200-site-training", "vera-rubin-nvl72-site-training", "vera-rubin-nvl72-site-training"},
+		{name: "a site leaf that declares the earlier prefix", declares: "vr200-site-training", site: "vera-rubin-nvl72-site-training", last: "vera-rubin-nvl72-site-training"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			layered, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
-				ExternalDir: providertest.WriteDir(t, map[string][]byte{
-					RegistryFileName:               registry,
-					overlaysDir + "site-leaf.yaml": leaf(tt.declares),
-				}),
-			})
+			files := map[string][]byte{
+				RegistryFileName:               registry,
+				overlaysDir + "site-leaf.yaml": leaf(tt.declares),
+			}
+			if tt.copyStock {
+				content, readErr := embedded.ReadFile(ctx, overlaysDir+stock+".yaml")
+				if readErr != nil {
+					t.Fatalf("read the stock leaf: %v", readErr)
+				}
+				files[overlaysDir+stock+".yaml"] = content
+			}
+			layered, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{ExternalDir: providertest.WriteDir(t, files)})
 			if err != nil {
 				t.Fatalf("NewLayeredDataProvider: %v", err)
 			}
 			store, err := LoadMetadataStoreFor(ctx, layered)
 			if err != nil {
 				t.Fatalf("LoadMetadataStoreFor: %v", err)
+			}
+			if tt.copyStock && store.OverlaySources[stock] != CatalogSourceExternal {
+				t.Fatalf("setup: the stock leaf is supplied by the %s catalog", store.OverlaySources[stock])
 			}
 			matches := store.FindMatchingOverlays(&Criteria{
 				Service: CriteriaServiceRKE2, Accelerator: CriteriaAcceleratorVeraRubinNVL72,
