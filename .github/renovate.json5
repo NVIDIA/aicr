@@ -263,8 +263,11 @@
     // pending however old the digest is. That check is not required on main
     // either, so GitHub auto-merge lands such a PR the first time its gate
     // passes, cooldown or not (#3784). This rule overrides the auto-merge
-    // rules above; the aicr-batching-bot-prs skill checks each digest's age
-    // itself before landing it.
+    // rules above, and Renovate auto-merges a branch only when every update
+    // in it does, so a group that carries a digest beside patch updates does
+    // not auto-merge either. The aicr-batching-bot-prs skill lands a digest
+    // once its PR has carried it for 7 days. No later rule may set
+    // automerge: true (TestRenovateDigestUpdatesNeverAutomerge).
     {
       matchUpdateTypes: ["digest"],
       automerge: false,

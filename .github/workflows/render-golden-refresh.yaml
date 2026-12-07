@@ -94,10 +94,10 @@
 # maintainer clicks "Update branch" — the hand-off step below leaves a notice
 # and job-summary line saying so. Update branch is the right first instruction
 # rather than close-and-reopen: it fires the pull_request event that rebinds
-# the checks, it satisfies the up-to-date-branch requirement these PRs have to
-# meet before merging anyway, and it leaves auto-merge armed. Closing and
-# reopening also rebinds the checks, but drops auto-merge and re-queues the
-# workflow-approval gate, so it costs the maintainer a second visit.
+# the checks, and it satisfies the up-to-date-branch requirement these PRs
+# have to meet before merging anyway. Closing and reopening also rebinds the
+# checks, but re-queues the workflow-approval gate, so it costs the maintainer
+# a second visit.
 #
 # It is not always offered, though: GitHub renders that control only while the
 # branch is behind main, and Renovate's own `rebaseWhen: "behind-base-branch"`
