@@ -3317,7 +3317,7 @@ Without this selector, the customization will run on all nodes. Consider setting
 
 Neither warning is shown when the only nodewright manifest the recipe wires is a toolkit hardening manifest (`toolkit-hardening-aks.yaml` or `toolkit-hardening-oke.yaml`), as in AKS recipes without an accelerator and every OKE recipe except GB300: its package never cordons or drains a node, and it selects GPU nodes by a fixed label rather than `--accelerated-node-selector`.
 
-On OKE GB300 recipes the missing selector is an error and no bundle is produced, because their tuning CR reboots every node it matches and makes CRI-O wait for Multus.
+On OKE GB300 and Mistral GB300 recipes the missing selector is an error and no bundle is produced, because their tuning CR reboots every node it matches; the OKE one also makes CRI-O wait for Multus.
 
 **Viewing Validation Warnings:**
 

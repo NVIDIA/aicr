@@ -552,6 +552,20 @@ components:
         message: "The OKE GB300 tuning CR reboots every node it matches and
           makes CRI-O depend on Multus. Pass --accelerated-node-selector with a
           label only the GB300 pool carries."
+      - function: CheckAcceleratedSelectorMissing
+        # Blocking for Mistral GB300: tuning-gb300.yaml tolerates every taint
+        # and its bootloader profile reboots each node it matches, so an
+        # unscoped CR would retune and reboot the CPU and system pools.
+        severity: error
+        conditions:
+          service:
+            - mistral
+          accelerator:
+            - gb300
+        message: "The GB300 tuning CR tolerates every taint and reboots every
+          node it matches, so without a selector it retunes the CPU and system
+          nodes too. Pass --accelerated-node-selector with a label only the
+          GB300 nodes carry; see docs/integrator/mistral-gb300-setup.md."
       - function: CheckNetworkOperatorEnabled
         # Blocking for OKE GB300: tuning-oke-gb300.yaml sets CRI-O's default
         # network to Multus, which network-operator installs; without it, pod

@@ -6986,9 +6986,6 @@ func TestEmittedRecipeKeepsProfileGatedRefs(t *testing.T) {
 	}
 }
 
-// TestMakeRecipeReloadsWithProfileGatedComponents fails when the recipe.yaml
-// a bundle writes for a profile that gates components off cannot be loaded
-// and bundled again, for a single bundle and for a split set.
 // bundleFiles lists the files of the bundle in dir, relative to it.
 func bundleFiles(t *testing.T, dir string) []string {
 	t.Helper()
@@ -7037,6 +7034,103 @@ func operatorReadsBundleRecipe(t *testing.T, dir string) {
 // rejects any other.
 const profileGatedBundleVersion = aicrjob.MinAICRVersion
 
+// mistralGB300Nodes is a selector for the GB300 pool, which a Mistral GB300
+// bundle requires.
+var mistralGB300Nodes = config.WithAcceleratedNodeSelector(map[string]string{"mistralcompute.ai/node-pool": "gb300"})
+
+// mistralRecipe resolves the Mistral GB300 training recipe for a gpuStack
+// value.
+func mistralRecipe(t *testing.T, gpuStack string) *recipe.RecipeResult {
+	t.Helper()
+	rr, err := recipe.NewBuilder(recipe.WithVersion(profileGatedBundleVersion)).BuildFromCriteriaWithProfile(t.Context(), &recipe.Criteria{
+		Service: recipe.CriteriaServiceMistral, Accelerator: recipe.CriteriaAcceleratorGB300,
+		OS: recipe.CriteriaOSUbuntu, Intent: recipe.CriteriaIntentTraining,
+	}, "gpuStack="+gpuStack)
+	if err != nil {
+		t.Fatalf("resolve Mistral recipe: %v", err)
+	}
+	return rr
+}
+
+// TestMakeRejectsMistralInstallGateOverride fails when --set moves the
+// profile-owned gpu-operator install gate in either direction.
+func TestMakeRejectsMistralInstallGateOverride(t *testing.T) {
+	tests := []struct {
+		gpuStack string
+		install  string
+	}{
+		{gpuStack: "mistral-managed", install: "true"},
+		{gpuStack: "operator-managed", install: "false"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.gpuStack, func(t *testing.T) {
+			for _, key := range []string{"gpu-operator", "gpuoperator"} {
+				b, err := New(WithConfig(config.NewConfig(mistralGB300Nodes,
+					config.WithVersion(profileGatedBundleVersion),
+					config.WithValueOverrides(map[string]map[string]string{key: {"install": tt.install}}))))
+				if err != nil {
+					t.Fatalf("New: %v", err)
+				}
+				_, err = b.Make(t.Context(), mistralRecipe(t, tt.gpuStack), filepath.Join(t.TempDir(), "bundle"))
+				errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+			}
+		})
+	}
+}
+
+// TestMakeMistralOperatorManaged fails when an operator-managed Mistral
+// bundle loses the GPU Operator or its ownership label, or claims the NFD or
+// Network Operator CRD groups that Mistral's installs own.
+func TestMakeMistralOperatorManaged(t *testing.T) {
+	for _, split := range []bool{false, true} {
+		t.Run(fmt.Sprintf("split=%v", split), func(t *testing.T) {
+			b, err := New(WithConfig(config.NewConfig(mistralGB300Nodes, config.WithSplit(split),
+				config.WithVersion(profileGatedBundleVersion))))
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			dir := filepath.Join(t.TempDir(), "bundle")
+			if _, err := b.Make(t.Context(), mistralRecipe(t, "operator-managed"), dir); err != nil {
+				t.Fatalf("Make: %v", err)
+			}
+			var labeled bool
+			for _, rel := range bundleFiles(t, dir) {
+				data, err := os.ReadFile(filepath.Join(dir, rel))
+				if err != nil {
+					t.Fatal(err)
+				}
+				switch filepath.Base(rel) {
+				case "deploy.sh", "README.md":
+					for _, group := range []string{"nfd.k8s-sigs.io", "nv-ipam.nvidia.com"} {
+						if strings.Contains(string(data), group) {
+							t.Errorf("%s names CRD group %s, which Mistral's installs own", rel, group)
+						}
+					}
+				case "values.yaml":
+					if !strings.Contains(filepath.Dir(rel), "gpu-operator") {
+						continue
+					}
+					var values map[string]any
+					if err := yaml.Unmarshal(data, &values); err != nil {
+						t.Fatalf("unmarshal %s: %v", rel, err)
+					}
+					labels, _ := component.GetValueByPath(values, "operator.labels")
+					if got := labels.(map[string]any)["aicr.run/installed-by"]; got != "aicr" {
+						t.Errorf("%s operator.labels installed-by = %v, want aicr", rel, got)
+					}
+					labeled = true
+				}
+			}
+			if !labeled {
+				t.Error("bundle has no gpu-operator values.yaml")
+			}
+		})
+	}
+}
+
+// TestMakeRecipeReloadsWithProfileGatedComponents fails when the recipe.yaml
+// a bundle writes for a profile that gates components off cannot be loaded
+// and bundled again, for a single bundle and for a split set.
 func TestMakeRecipeReloadsWithProfileGatedComponents(t *testing.T) {
 	for _, split := range []bool{false, true} {
 		t.Run(fmt.Sprintf("split=%v", split), func(t *testing.T) {
@@ -7050,7 +7144,7 @@ func TestMakeRecipeReloadsWithProfileGatedComponents(t *testing.T) {
 			}
 			bundle := func(in *recipe.RecipeResult) string {
 				t.Helper()
-				b, newErr := New(WithConfig(config.NewConfig(config.WithSplit(split),
+				b, newErr := New(WithConfig(config.NewConfig(mistralGB300Nodes, config.WithSplit(split),
 					config.WithVersion(profileGatedBundleVersion), config.WithReadinessHooks(true))))
 				if newErr != nil {
 					t.Fatalf("New: %v", newErr)
