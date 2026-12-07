@@ -387,8 +387,8 @@ TrainJob check (`h100-aks-training` and `h100-aks-ubuntu-training`) the
 training performance phase passes the calibrated NCCL all-reduce gate at
 157.29 GB/s (16 GiB message size across 2 nodes, gate >= 150).
 `h100-aks-ubuntu-training-kubeflow` skips that check and gates on the CRE
-checks instead: `nccl-cre-all-reduce-bw >= 300` (461.86 GB/s measured) and
-`cre-training-goodput >= 0.4` (0.6272 measured). The Dynamo inference counterpart
+checks instead: `nccl-cre-all-reduce-bw >= 300` (461.86 and 457.68 GB/s measured) and
+`cre-training-goodput >= 0.4` (0.6272 and 0.6106 measured). The Dynamo inference counterpart
 (`h100-aks-ubuntu-inference-dynamo`) passes `inference-perf` at
 148,004 tok/s throughput (gate `>= 50,000`) with 579.70 ms TTFT p99
 (gate `<= 2,000`) — Qwen/Qwen3-8B at 256 concurrency per GPU via

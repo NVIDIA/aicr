@@ -765,7 +765,7 @@ TrainJob check and 489.63 to 490.03 GB/s for the CRE check, with a per-pair
 offset of 0.92 to 3.14 GB/s. On `gke` x `h100` (2x a3-megagpu-8g, NVCRE
 v0.12.0) three CRE runs gave 337.06 to 338.09 GB/s against 336.98 GB/s from the
 TrainJob check on the same nodes. On `aks` x `h100` (2x Standard_ND96isr_H100_v5,
-NVCRE v0.12.0) one CRE run gave 461.86 GB/s over `IBext_v11`. On EKS both ran over `Using network Libfabric`; the CRE
+NVCRE v0.12.0) two CRE runs gave 461.86 and 457.68 GB/s over `IBext_v11`. On EKS both ran over `Using network Libfabric`; the CRE
 check asserts that from its launcher log (or, when the log has no banner or
 cannot be read, from the `status.transport` CRE recorded), and the TrainJob check's default
 template logs at `NCCL_DEBUG=WARN` so it cannot show it. That is the one
