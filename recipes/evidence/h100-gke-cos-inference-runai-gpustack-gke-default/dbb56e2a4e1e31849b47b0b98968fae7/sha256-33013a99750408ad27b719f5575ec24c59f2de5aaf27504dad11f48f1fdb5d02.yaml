@@ -4,6 +4,10 @@ attestations:
       digest: sha256:33013a99750408ad27b719f5575ec24c59f2de5aaf27504dad11f48f1fdb5d02
       oci: ghcr.io/cparadis-nvidia/aicr-evidence:h100-gke-cos-inference-runai-gpustack-gke-default-cc372103b83b
       predicateType: https://aicr.run/recipe-evidence/v4
+    signer:
+      identity: https://github.com/cparadis-nvidia/aicr/.github/workflows/evidence-publish.yaml@refs/heads/evidence/runai
+      issuer: https://token.actions.githubusercontent.com
+      rekorLogIndex: 237305725
 profile: gpuStack=gke-default
 recipe: h100-gke-cos-inference-runai-gpustack-gke-default
 schemaVersion: 1.0.0
