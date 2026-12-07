@@ -18,7 +18,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 
 	"aicr.run/pkg/bundler/config"
@@ -38,11 +37,11 @@ const (
 // ReadWriteMany unless storage.pvc.create is false, and with no class it binds
 // only where the cluster's default class supports ReadWriteMany; on a
 // block-only default, such as stock EKS's, the operator stays Pending and the
-// install stops at the snapshot step. Values resolve as the bundler resolves
-// them, including DefaultBundler.applySharedStorageClassOverride. A --dynamic
-// path on or above the class counts as set, since the operator supplies it at
-// install time. A --dynamic storage.pvc.create counts as true, since it can be
-// turned on then.
+// install stops at the snapshot step. It reads the component's resolved
+// values, and the config only for --dynamic and the enabled toggle. A
+// --dynamic path on or above the class counts as set, since the operator
+// supplies it at install time. A --dynamic storage.pvc.create counts as true,
+// since it can be turned on then.
 func CheckSnapshotSharedStorageClass(ctx context.Context, componentName string, recipeResult *recipe.RecipeResult, bundlerConfig *config.Config, conditions map[string][]string) ([]string, []error) {
 	if recipeResult == nil || !checkConditions(recipeResult, conditions) {
 		return nil, nil
@@ -55,9 +54,10 @@ func CheckSnapshotSharedStorageClass(ctx context.Context, componentName string, 
 	if componentDisabled(ref, bundlerConfig, keys) {
 		return nil, nil
 	}
-	values, err := snapshotClaimValues(ctx, recipeResult, bundlerConfig, componentName, keys)
+	values, err := recipeResult.GetValuesForComponentWithContext(ctx, componentName)
 	if err != nil {
-		return nil, []error{err}
+		return nil, []error{aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInvalidRequest,
+			fmt.Sprintf("cannot verify the checkpoint store's StorageClass for component %q: failed to resolve its values", componentName))}
 	}
 	if dynamicOnOrAbove(bundlerConfig, keys, snapshotPVCClassPath) {
 		return nil, nil
@@ -83,44 +83,6 @@ func CheckSnapshotSharedStorageClass(ctx context.Context, componentName string, 
 	return []string{msg}, nil
 }
 
-// snapshotClaimValues returns the component's values as the bundle emits them
-// for the checkpoint claim.
-func snapshotClaimValues(ctx context.Context, recipeResult *recipe.RecipeResult, bundlerConfig *config.Config, componentName string, keys []string) (map[string]any, error) {
-	const purpose = "the checkpoint store's StorageClass"
-	values, err := recipeResult.GetValuesForComponentWithContext(ctx, componentName)
-	if err != nil {
-		return nil, aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInvalidRequest,
-			fmt.Sprintf("cannot verify %s for component %q: failed to resolve its values", purpose, componentName))
-	}
-	if bundlerConfig == nil {
-		return values, nil
-	}
-	explicit := mergeOverridesAcrossKeys(bundlerConfig.ValueOverrides(), keys)
-	delete(explicit, config.ComponentEnabledKey)
-	if len(explicit) > 0 {
-		if applyErr := component.ApplyMapOverrides(values, explicit); applyErr != nil {
-			return nil, aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest,
-				fmt.Sprintf("cannot verify %s for component %q: failed to apply --set overrides", purpose, componentName), applyErr)
-		}
-	}
-	if class := bundlerConfig.SharedStorageClass(); class != "" {
-		if _, set := explicit[snapshotPVCClassPath]; !set && sharedStorageClassPathRegistered(recipeResult, componentName, snapshotPVCClassPath) {
-			// The bundler fails the bundle on a path it cannot write, so an
-			// error here has no finding of its own.
-			_ = component.ApplyMapOverrides(values, map[string]string{snapshotPVCClassPath: class})
-		}
-	}
-	typed := mergeOverridesAcrossKeys(bundlerConfig.ValueOverridesTyped(), keys)
-	delete(typed, config.ComponentEnabledKey)
-	if len(typed) > 0 {
-		if applyErr := component.ApplyTypedOverrides(values, typed); applyErr != nil {
-			return nil, aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest,
-				fmt.Sprintf("cannot verify %s for component %q: failed to apply --set-json/--set-file overrides", purpose, componentName), applyErr)
-		}
-	}
-	return values, nil
-}
-
 // dynamicOnOrAbove reports whether a --dynamic path for the component is path
 // itself or one of its parents, so the operator supplies path at install time.
 // A path below it does not count: path holds a scalar.
@@ -131,16 +93,4 @@ func dynamicOnOrAbove(bundlerConfig *config.Config, keys []string, path string) 
 		}
 	}
 	return false
-}
-
-// sharedStorageClassPathRegistered reports whether path is one of the
-// component's registry sharedStorageClassPaths, which --shared-storage-class
-// writes.
-func sharedStorageClassPathRegistered(recipeResult *recipe.RecipeResult, componentName, path string) bool {
-	registry, err := recipe.GetComponentRegistryFor(recipeResult.DataProvider())
-	if err != nil {
-		return false
-	}
-	comp := registry.Get(componentName)
-	return comp != nil && slices.Contains(comp.GetSharedStorageClassPaths(), path)
 }

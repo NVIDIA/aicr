@@ -15,6 +15,7 @@
 package validations
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -22,7 +23,6 @@ import (
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
-	"aicr.run/pkg/recipe/providertest"
 )
 
 func TestCheckSnapshotSharedStorageClass(t *testing.T) {
@@ -44,6 +44,10 @@ func TestCheckSnapshotSharedStorageClass(t *testing.T) {
 	dynamic := func(path string) config.Option {
 		return config.WithDynamicValues(map[string][]string{snapshot: {path}})
 	}
+	// pinned is a result with resolved values, as component validations get it.
+	pinned := func(values map[string]any) *recipe.RecipeResult {
+		return result(nil).WithResolvedValues(map[string]map[string]any{snapshot: values})
+	}
 	shared := config.WithSharedStorageClass("rwx")
 	warning := "--shared-storage-class <class>"
 	noClass := "the checkpoint store is a ReadWriteMany claim with no StorageClass"
@@ -54,6 +58,7 @@ func TestCheckSnapshotSharedStorageClass(t *testing.T) {
 		rr          *recipe.RecipeResult
 		opts        []config.Option
 		nilConfig   bool
+		cancelled   bool
 		wantWarning bool
 		warnText    string
 		wantErr     string
@@ -64,16 +69,20 @@ func TestCheckSnapshotSharedStorageClass(t *testing.T) {
 		{name: "no class warns", rr: result(nil), wantWarning: true,
 			warnText: "--set snapshot:storage.pvc.create=false --set snapshot:storage.pvc.name=<claim>"},
 		{name: "snapshot disabled", rr: result(nil), opts: []config.Option{set("enabled", "false")}},
-		{name: "--shared-storage-class names one", rr: result(nil), opts: []config.Option{shared}},
 		{name: "values name one", rr: result(pvc(map[string]any{"storageClass": "rwx"}))},
-		{name: "--set names one", rr: result(nil), opts: []config.Option{set(snapshotPVCClassPath, "rwx")}},
 		{name: "an empty class in values warns", rr: result(pvc(map[string]any{"storageClass": " "})), wantWarning: true},
-		{name: "an empty --set beats --shared-storage-class", rr: result(nil),
-			opts: []config.Option{shared, set(snapshotPVCClassPath, "")}, wantWarning: true},
-		{name: "--set-json clears the injected class", rr: result(nil),
-			opts: []config.Option{shared, typed(snapshotPVCClassPath, "")}, wantWarning: true},
 		{name: "an existing claim needs no class", rr: result(pvc(map[string]any{"create": false}))},
-		{name: "an existing claim by --set", rr: result(nil), opts: []config.Option{set(snapshotPVCCreatePath, "false")}},
+		{name: "pinned values name one", rr: pinned(pvc(map[string]any{"storageClass": "rwx"}))},
+		{name: "pinned values without one warn", rr: pinned(map[string]any{}), wantWarning: true},
+		{name: "an existing claim in pinned values", rr: pinned(pvc(map[string]any{"create": false}))},
+		{name: "pinned values decide over --set and --shared-storage-class", rr: pinned(map[string]any{}),
+			opts: []config.Option{shared, set(snapshotPVCClassPath, "rwx")}, wantWarning: true},
+		{name: "a --set-json null after a --set into it", rr: pinned(map[string]any{"operator": map[string]any{"nodeSelector": nil}}),
+			opts: []config.Option{
+				set("operator.nodeSelector.pool", "system"),
+				typed("operator.nodeSelector", nil),
+			},
+			wantWarning: true},
 		{name: "create true still warns", rr: result(pvc(map[string]any{"create": true})), wantWarning: true},
 		{name: "--dynamic class", rr: result(nil), opts: []config.Option{dynamic(snapshotPVCClassPath)}},
 		{name: "--dynamic create warns as if true", rr: result(nil), opts: []config.Option{dynamic(snapshotPVCCreatePath)},
@@ -93,17 +102,12 @@ func TestCheckSnapshotSharedStorageClass(t *testing.T) {
 		{name: "nil config, values name one", rr: result(pvc(map[string]any{"storageClass": "rwx"})), nilConfig: true},
 		{name: "unresolvable values", rr: &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{
 			Name: snapshot, ValuesFile: "components/snapshot/does-not-exist.yaml"}}},
-			wantErr: "components/snapshot/does-not-exist.yaml"},
+			wantErr: "components/snapshot/does-not-exist.yaml", wantCode: aicrerrors.ErrCodeInternal},
+		{name: "a cancelled bundle", rr: pinned(map[string]any{}), cancelled: true,
+			wantErr: "context canceled", wantCode: aicrerrors.ErrCodeTimeout},
 		{name: "--dynamic does not hide unresolvable values", rr: &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{
 			Name: snapshot, ValuesFile: "components/snapshot/does-not-exist.yaml"}}},
 			opts: []config.Option{dynamic(snapshotPVCClassPath)}, wantErr: "components/snapshot/does-not-exist.yaml"},
-		{name: "--set that cannot be applied", rr: result(pvc(map[string]any{"create": true})),
-			opts: []config.Option{set(snapshotPVCCreatePath+".nested", "1")}, wantErr: "failed to apply --set overrides",
-			wantCode: aicrerrors.ErrCodeInvalidRequest},
-		{name: "--set-json that cannot be applied", rr: result(pvc(map[string]any{"create": true})),
-			opts:     []config.Option{typed(snapshotPVCCreatePath+".nested", true)},
-			wantErr:  "failed to apply --set-json/--set-file overrides",
-			wantCode: aicrerrors.ErrCodeInvalidRequest},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -112,7 +116,13 @@ func TestCheckSnapshotSharedStorageClass(t *testing.T) {
 			if tt.nilConfig {
 				cfg = nil
 			}
-			warnings, errs := CheckSnapshotSharedStorageClass(t.Context(), snapshot, tt.rr, cfg, nil)
+			ctx := t.Context()
+			if tt.cancelled {
+				cancelled, cancel := context.WithCancel(ctx)
+				cancel()
+				ctx = cancelled
+			}
+			warnings, errs := CheckSnapshotSharedStorageClass(ctx, snapshot, tt.rr, cfg, nil)
 			if tt.wantErr != "" {
 				if len(errs) != 1 || !strings.Contains(errs[0].Error(), tt.wantErr) {
 					t.Fatalf("errors = %v, want one containing %q", errs, tt.wantErr)
@@ -138,36 +148,4 @@ func TestCheckSnapshotSharedStorageClass(t *testing.T) {
 			}
 		})
 	}
-}
-
-// A --data registry that redefines snapshot without sharedStorageClassPaths
-// keeps --shared-storage-class out of the bundle, so the class it names does
-// not count.
-func TestCheckSnapshotSharedStorageClass_DataRegistryWithoutSharedPaths(t *testing.T) {
-	t.Parallel()
-	dir := providertest.WriteDir(t, map[string][]byte{recipe.RegistryFileName: []byte(`apiVersion: aicr.run/v1beta1
-kind: ComponentRegistry
-components:
-  - name: snapshot
-    displayName: Snapshot
-    class: ops
-    helm:
-      defaultRepository: oci://ghcr.io/ai-dynamo/snapshot
-      defaultChart: snapshot
-      defaultVersion: "0.2.0"
-      defaultNamespace: snapshot
-`)})
-	layered, err := recipe.NewLayeredDataProvider(recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "."),
-		recipe.LayeredProviderConfig{ExternalDir: dir})
-	if err != nil {
-		t.Fatalf("NewLayeredDataProvider: %v", err)
-	}
-	rr := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{Name: "snapshot"}}}
-	rr.BindDataProvider(layered)
-	warnings, errs := CheckSnapshotSharedStorageClass(t.Context(), "snapshot", rr,
-		config.NewConfig(config.WithSharedStorageClass("rwx")), nil)
-	if len(errs) > 0 {
-		t.Fatalf("errors = %v, want none", errs)
-	}
-	assertDatastoreFindings(t, "warning", warnings, []string{"--shared-storage-class <class>"})
 }
