@@ -379,10 +379,10 @@ Without `--readiness-hooks`, OLM and CR charts still deploy but there is no gate
 
 Bundles from earlier releases subscribed `network-operator-ocp-olm` to package `nvidia-network-operator-certified` on channel `v24.7`, which the certified-operators catalog does not offer, so OLM never installed the Network Operator. The component now subscribes to package `nvidia-network-operator` on channel `v26.7`, and its OperatorGroup targets the component's namespace unless `operatorGroup.targetNamespaces` lists others, since the operator supports only the OwnNamespace and SingleNamespace install modes. The package name is also the Subscription's name, so upgrading replaces one Subscription with another.
 
-Helm, Helmfile, Terraform and Argo CD manage the Subscription as a release resource and remove the old one on upgrade. Flux manages it as a Helm hook, so the upgrade creates the new Subscription and leaves the old one in place. OLM resolves the Subscriptions in a namespace together, so the old, unresolvable one keeps the new one in `ResolutionFailed`. After the first Flux upgrade, remove it and wait for the operator:
+Every deployer except Flux manages the Subscription as a release resource and removes the old one on upgrade. Flux manages it as a Helm hook, so the upgrade creates the new Subscription and leaves the old one in place. OLM resolves the Subscriptions in a namespace together, so the old, unresolvable one keeps the new one in `ResolutionFailed`. After the first Flux upgrade, remove it and wait for the operator:
 
 ```bash
-NAMESPACE="nvidia-network-operator"
+NAMESPACE="nvidia-network-operator"   # replace with the component's namespace
 oc get subscription -n "${NAMESPACE}" -o custom-columns=NAME:.metadata.name,PACKAGE:.spec.name,CHANNEL:.spec.channel
 oc delete subscription nvidia-network-operator-certified -n "${NAMESPACE}" --ignore-not-found
 oc wait subscription nvidia-network-operator -n "${NAMESPACE}" \
@@ -397,20 +397,25 @@ OLM retries resolution after a back-off, so the install can take a few minutes t
 flux reconcile helmrelease network-operator-ocp -n flux-system --reset
 ```
 
-**Rolling back.** Bundles from earlier releases bring back the all-namespaces OperatorGroup, which the operator does not support: the installed CSV moves to `Failed` with `UnsupportedOperatorGroup`. Under Flux they also re-create the old `nvidia-network-operator-certified` Subscription next to the corrected one, which leaves both unresolved again. When rolling back other changes, keep this component's package, channel and OperatorGroup scope from this release. If a rollback already restored them, deploy this layout again, then remove the old Subscription as above.
-
-With Helm, Helmfile, Terraform and Argo CD, the rollback also deletes the corrected Subscription but leaves its CSV installed. After the redeploy, the new Subscription stays in `ResolutionFailed`, because the CSV `exists and is not referenced by a subscription`. Check the condition message:
+**Rolling back.** Bundles from earlier releases bring back the all-namespaces OperatorGroup, which the operator does not support: the installed CSV moves to `Failed` with `UnsupportedOperatorGroup`. Under Flux they also re-create the old `nvidia-network-operator-certified` Subscription next to the corrected one, which leaves both unresolved again. When rolling back other changes, keep this component's package, channel and OperatorGroup scope from this release. If a rollback already restored them, deploy this layout again. Under Flux, then delete only the old Subscription; do not wait for the operator yet, because the CSV recovery below may be needed first:
 
 ```bash
-NAMESPACE="nvidia-network-operator"
+NAMESPACE="nvidia-network-operator"   # replace with the component's namespace
+oc delete subscription nvidia-network-operator-certified -n "${NAMESPACE}" --ignore-not-found
+```
+
+The redeploy leaves the CSV installed but the corrected Subscription re-created: every deployer except Flux deletes it on rollback, and Flux deletes and re-creates it as a hook. The new Subscription then stays in `ResolutionFailed`, because the CSV `exists and is not referenced by a subscription`. Check the condition message:
+
+```bash
+NAMESPACE="nvidia-network-operator"   # replace with the component's namespace
 oc get subscription nvidia-network-operator -n "${NAMESPACE}" \
   -o jsonpath='{.status.conditions[?(@.type=="ResolutionFailed")].message}{"\n"}'
 ```
 
-If the message identifies an unreferenced Network Operator CSV, enter its exact name below. The operator restarts, and its CRDs and the `NicClusterPolicy` stay in place.
+If the message names an unreferenced Network Operator CSV, set `CSV` to that exact name and run the block. The operator restarts, and its CRDs and the `NicClusterPolicy` stay in place.
 
 ```bash
-read -r -p 'Enter the unreferenced CSV name from the resolution error: ' CSV
+CSV="<csv-name>"   # replace with the CSV named in the message
 if [ -n "${CSV}" ]; then
   oc delete csv "${CSV}" -n "${NAMESPACE}" &&
     oc wait subscription nvidia-network-operator -n "${NAMESPACE}" \
@@ -436,7 +441,7 @@ Then uninstall in stages:
 2. Remove the `network-operator-ocp-olm/helmrelease.yaml` entry from the root `kustomization.yaml` and commit. Once Flux has removed that release, delete the Subscription it leaves, so OLM stops managing the operator. Read the CSV name first; the Subscription holds it:
 
    ```bash
-   NAMESPACE="nvidia-network-operator"
+   NAMESPACE="nvidia-network-operator"   # replace with the component's namespace
    oc wait helmrelease network-operator-ocp-olm -n flux-system --for=delete --timeout=10m
    CSV="$(oc get subscription nvidia-network-operator -n "${NAMESPACE}" -o jsonpath='{.status.installedCSV}')"
    oc delete subscription nvidia-network-operator -n "${NAMESPACE}" --ignore-not-found

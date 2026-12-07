@@ -19,8 +19,7 @@ namespace: nvidia-network-operator
 subscription:
   # The certified-operators catalog publishes the operator as package
   # nvidia-network-operator (#4155). v26.7 matches the network-operator Helm
-  # chart pin (26.7.x) and the NicClusterPolicy defaults in
-  # network-operator-ocp.
+  # chart pin (26.7.x).
   name: nvidia-network-operator
   channel: v26.7
   source: certified-operators
