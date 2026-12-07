@@ -60,7 +60,7 @@ on:
         type: string
         required: true
       skip_delete:
-        description: 'Skip cluster teardown (manual runs only; the nightly batch always deletes).'
+        description: 'Skip cluster teardown (manual runs only; the nightly batch always deletes, except the azure-h100 standing cluster, which is never deleted).'
         type: boolean
         default: false
       skip_tests:
@@ -156,19 +156,22 @@ jobs:
       # its nodes back to a pool we cannot reacquire from. The standing cluster
       # is never provisioned or destroyed by this workflow: Bringup and every
       # teardown step are skipped for it, and the janitor's id patterns do not
-      # match its name.
+      # match its name. Only main's code may touch it, the same rule the janitor
+      # applies to its delete authority: an azure-h100 nightly dispatched from
+      # any other ref provisions per run like every other cell.
       STANDING_CLUSTER: >-
-        ${{ inputs.reservation == 'azure-h100' && inputs.lifecycle == 'nightly'
+        ${{ github.ref == 'refs/heads/main' && inputs.reservation == 'azure-h100' && inputs.lifecycle == 'nightly'
         && 'aicr-h100-standing' || '' }}
       DEPLOYMENT_ID: >-
-        ${{ inputs.reservation == 'azure-h100' && inputs.lifecycle == 'nightly'
+        ${{ github.ref == 'refs/heads/main' && inputs.reservation == 'azure-h100' && inputs.lifecycle == 'nightly'
         && 'aicr-h100-standing'
         || inputs.lifecycle == 'daytime-up'
         && format('aicr-uat-day-{0}-{1}-{2}', inputs.slug, inputs.slot, github.run_id)
         || format('aicr-uat-{0}', github.run_id) }}
       CLUSTER_CONFIG: ${{ inputs.cluster_config_path }}
       # DC2 selects the AICRConfig by intent; both intents drive the same
-      # cluster-config (GPU pool from the reservation, system/CPU pools dynamic).
+      # cluster-config (GPU pool from the reservation, system/CPU pools dynamic),
+      # except on the standing cluster, which reads no cluster-config.
       TEST_CONFIG: ${{ inputs.test_config_dir }}/h100-${{ inputs.intent }}-config.yaml
       # v0.1.9 — still carries the 60m worker-pool create/update timeouts
       # (mchmarny/cluster#31); the pin before those killed H100 pool
@@ -545,7 +548,8 @@ jobs:
           yq -i '.deployment.id = strenv(DEPLOYMENT_ID)' "$CLUSTER_CONFIG"
           cat "$CLUSTER_CONFIG"
 
-      # Bringup — skipped for daytime-down (teardown-only; nothing to provision).
+      # Bringup — skipped for daytime-down (teardown-only; nothing to provision)
+      # and for the standing cluster (attached below, never provisioned).
       # The actuator reads Azure credentials from the mounted az CLI context
       # (~/.azure, written by azure/login above); ARM_* env vars are not
       # needed. The image runs as user `builder`, so the mount target is
@@ -1189,7 +1193,10 @@ jobs:
           # each attempt re-reads the list and a final failure names what to
           # remove by hand.
           for attempt in 1 2 3; do
-            if RANGES=$(az aks show -n "${STANDING_CLUSTER}" -g "${RG}" \
+            # A canceled Attach leaves its update running server-side; reading
+            # before it lands would rewrite the list it is about to replace.
+            if az aks wait -n "${STANDING_CLUSTER}" -g "${RG}" --updated --timeout 900 --only-show-errors \
+              && RANGES=$(az aks show -n "${STANDING_CLUSTER}" -g "${RG}" \
               --query 'apiServerAccessProfile.authorizedIpRanges' -o tsv --only-show-errors); then
               KEEP=$(grep -vxF "${RUNNER_CIDR}" <<<"${RANGES}" | paste -sd, - || true)
               # An empty list would make the API server reachable from anywhere.

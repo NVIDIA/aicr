@@ -79,7 +79,8 @@
 #                       the same per-reservation lease (intent inner-loop,
 #                       version outer-loop) — no second cron, no contention, and
 #                       `main` lands both intents before any release cell. Each
-#                       (version × intent) is a full provision→CUJ→teardown cell,
+#                       (version × intent) is a full provision→CUJ→teardown cell
+#                       (azure-h100: reset→CUJ on its standing cluster),
 #                       so listing both intents roughly doubles a reservation's
 #                       nightly cell count; the batch time-box drops the oldest
 #                       cells first if the budget is exceeded (tune previous_n /

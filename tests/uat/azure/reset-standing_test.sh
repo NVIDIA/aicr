@@ -24,6 +24,15 @@
 #   xid-read-fails reading the node conditions fails
 #   workload       default holds a Deployment and its pod until deleted
 #   pod-sticks     the pod in default survives deletion
+#   pod-read-fails listing the pods in default fails
+#   planted        a previous run's stack beside the fresh-AKS baseline: Helm
+#                  releases (one a -customizations release), a webhook, a CRD,
+#                  a namespace, a nodewright taint and stack node labels and
+#                  annotations; each is gone once deleted
+#   hook-fails     uninstalling gpu-operator fails unless hooks are skipped
+#   crd-sticks     the planted CRD stays until its instance's finalizers clear
+#   release-sticks uninstalled releases are still listed
+#   label-sticks   the stack node labels survive removal
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SUBJECT="${SCRIPT_DIR}/reset-standing"
@@ -40,6 +49,7 @@ make_stubs() {
 #!/bin/bash
 echo "kubectl $*" >>"${STUB_STATE}/calls"
 on() { [[ -e "${STUB_STATE}/$1" ]]; }
+mark() { touch "${STUB_STATE}/$1"; }
 args=()
 for a in "$@"; do
   case "${a}" in
@@ -52,6 +62,19 @@ if [[ "$1" == --context ]]; then
   [[ "$2" == "${STUB_CLUSTER}" ]] || { echo "wrong context $2" >&2; exit 1; }
   shift 2
 fi
+node_json() {
+  local labels='"kubernetes.io/hostname":"node1","accelerator":"nvidia","nodeGroup":"gpu-worker","kubernetes.azure.com/agentpool":"gpuworker1"'
+  local annotations='"node.alpha.kubernetes.io/ttl":"0"'
+  if on planted && { ! on labels-cleared || on label-sticks; }; then
+    labels+=',"feature.node.kubernetes.io/pci-15b3.present":"true","nvidia.com/gpu.present":"true","nodewright.nvidia.com/status":"complete"'
+  fi
+  if on planted && ! on annotations-cleared; then
+    annotations+=',"nfd.node.kubernetes.io/feature-labels":"x","nvsentinel.dgxc.nvidia.com/dcgm-bootstrap-completed":"true"'
+  fi
+  printf '{"metadata":{"name":"node1","labels":{%s},"annotations":{%s}},"status":{"conditions":[{"type":"Ready"},{"type":"SysLogsXIDError"}]}}' \
+    "${labels}" "${annotations}"
+}
+crd=clusterpolicies.nvidia.com
 joined="$*"
 case "${joined}" in
   "config current-context") cat "${STUB_STATE}/context" ;;
@@ -60,27 +83,52 @@ case "${joined}" in
     on xid-read-fails && { echo "the server is unavailable" >&2; exit 1; }
     if on xid && ! on patched; then echo "node1 True"; else echo "node1 "; fi ;;
   "get nodes -o jsonpath="*) echo node1 ;;
+  "get nodes -o json") printf '{"items":[%s]}\n' "$(node_json)" ;;
+  "get node node1 -o json") node_json ;;
   "get node node1 -o jsonpath={.spec.providerID}")
     rg=MC_rg; on foreign-rg && rg=other-rg
     echo "azure:///subscriptions/s/resourceGroups/${rg}/providers/Microsoft.Compute/virtualMachineScaleSets/aks-gpu-vmss/virtualMachines/3" ;;
   "get node node1 -o jsonpath={.status.nodeInfo.bootID}")
     if on rebooted; then echo b2; else echo b1; fi ;;
   "get node node1 -o jsonpath="*Ready*) echo True ;;
-  "get node node1 -o jsonpath="*taints*) ;;
-  "get node node1 -o json")
-    echo '{"status":{"conditions":[{"type":"Ready"},{"type":"SysLogsXIDError"}]}}' ;;
-  "patch node node1 --subresource=status"*) on patch-noop || touch "${STUB_STATE}/patched" ;;
-  "get ns -o jsonpath="*) printf 'default\nkube-system\n' ;;
+  "get node node1 -o jsonpath="*taints*)
+    if on planted; then
+      printf 'nvidia.com/gpu NoSchedule\nkubernetes.azure.com/scalesetpriority NoSchedule\n'
+      on taint-gone || printf 'nodewright.nvidia.com NoSchedule\n'
+    fi ;;
+  "taint node node1 nodewright.nvidia.com:NoSchedule-") mark taint-gone ;;
+  "label node node1 "*) mark labels-cleared ;;
+  "annotate node node1 "*) mark annotations-cleared ;;
+  "patch node node1 --subresource=status"*) on patch-noop || mark patched ;;
+  "get validatingwebhookconfigurations -o jsonpath="*)
+    echo aks-node-validating-webhook
+    on planted && ! on webhook-gone && echo gpu-operator-validator ;;
+  "get mutatingwebhookconfigurations -o jsonpath="*) echo aks-webhook-admission-controller ;;
+  "delete validatingwebhookconfigurations gpu-operator-validator --ignore-not-found") mark webhook-gone ;;
+  "get crd -o jsonpath="*)
+    printf 'volumesnapshots.snapshot.storage.k8s.io\nnodeconfigs.azure.com\n'
+    on planted && ! on crd-gone && echo "${crd}" ;;
+  "delete crd ${crd} --ignore-not-found --wait=false") on crd-sticks || mark crd-gone ;;
+  "wait --for=delete crd ${crd} "*) on crd-gone; exit ;;
+  "get crd ${crd}") ! on crd-gone; exit ;;
+  "get crd ${crd} -o jsonpath={.spec.scope}") echo Namespaced ;;
+  "get ${crd} -A -o jsonpath="*) echo "gpu-operator cluster-policy" ;;
+  "patch ${crd} cluster-policy -n gpu-operator --type=merge -p "*finalizers*) mark crd-gone ;;
+  "get ns -o jsonpath="*)
+    printf 'default\nkube-system\naks-command\n'
+    on planted && ! on ns-gone && echo gpu-operator ;;
+  "delete ns gpu-operator --ignore-not-found --wait=false") mark ns-gone ;;
+  "wait --for=delete ns gpu-operator "*) on ns-gone; exit ;;
   "get services -n default -o jsonpath="*) echo kubernetes ;;
   "get deployments,"*" -n default -o name")
     on workload && ! on workload-deleted && printf 'deployment.apps/web\npod/web-1\n' ;;
-  "delete deployments,"*" -n default --all"*) touch "${STUB_STATE}/workload-deleted" ;;
+  "delete deployments,"*" -n default --all"*) mark workload-deleted ;;
   "get pods -n default -o name")
+    on pod-read-fails && { echo "the server is unavailable" >&2; exit 1; }
     on workload && { ! on workload-deleted || on pod-sticks; } && echo pod/web-1 ;;
   "get pods -n default -o jsonpath="*)
     on workload && { ! on workload-deleted || on pod-sticks; } && echo web-1 ;;
-  wait*) ;;
-  get*) ;;
+  "wait --for=delete pod/"*) ;;
   uncordon*) ;;
   *) echo "unexpected kubectl ${joined}" >&2; exit 1 ;;
 esac
@@ -91,23 +139,43 @@ EOF
   cat >"${bin}/helm" <<'EOF'
 #!/bin/bash
 echo "helm $*" >>"${STUB_STATE}/calls"
+on() { [[ -e "${STUB_STATE}/$1" ]]; }
 [[ "$1" == --kube-context && "$2" == "${STUB_CLUSTER}" ]] || { echo "helm: missing --kube-context ${STUB_CLUSTER}" >&2; exit 1; }
 shift 2
 cmd="$1"; shift
+name="" no_hooks=""
 while [[ $# -gt 0 ]]; do
   case "${cmd}:$1" in
     list:-A|list:--all-namespaces) shift ;;
     list:-o) [[ "$2" == json ]] || exit 1; shift 2 ;;
     uninstall:-n) shift 2 ;;
     uninstall:--timeout) shift 2 ;;
-    uninstall:--wait|uninstall:--no-hooks|uninstall:--ignore-not-found) shift ;;
+    uninstall:--no-hooks) no_hooks=1; shift ;;
+    uninstall:--wait|uninstall:--ignore-not-found) shift ;;
     uninstall:-*) echo "Error: unknown flag: $1" >&2; exit 1 ;;
-    uninstall:*) shift ;;
+    uninstall:*) name="$1"; shift ;;
     *) echo "Error: unknown shorthand flag or argument: $1" >&2; exit 1 ;;
   esac
 done
-[[ "${cmd}" == list ]] && echo '[]'
-exit 0
+if [[ "${cmd}" == list ]]; then
+  rows=()
+  if on planted; then
+    rows+=('{"name":"aks-managed","namespace":"kube-system"}')
+    for r in gpu-operator:gpu-operator nodewright-customizations:nodewright; do
+      n="${r%%:*}"
+      if ! on "uninstalled-${n}" || on release-sticks; then
+        rows+=("{\"name\":\"${n}\",\"namespace\":\"${r#*:}\"}")
+      fi
+    done
+  fi
+  (IFS=,; echo "[${rows[*]}]")
+  exit 0
+fi
+if on hook-fails && [[ "${name}" == gpu-operator && -z "${no_hooks}" ]]; then
+  echo "Error: pre-delete hook failed" >&2
+  exit 1
+fi
+touch "${STUB_STATE}/uninstalled-${name}"
 EOF
   cat >"${bin}/az" <<'EOF'
 #!/bin/bash
@@ -162,7 +230,7 @@ expect_out() {
   if grep -qF "$1" <<<"${out}"; then pass "$2"; else flunk "$2: output lacks '$1': ${out}"; fi
 }
 
-mutating='(delete|patch|uncordon|taint|uninstall|vmss restart)'
+mutating='(delete|patch|uncordon|taint|label|annotate|uninstall|vmss restart)'
 
 run_case "${CLUSTER}" -unset-
 expect_rc 1 "refuses to run without STANDING_CLUSTER"
@@ -215,8 +283,51 @@ run_case "${CLUSTER}" "${CLUSTER}" xid patch-noop
 expect_rc 1 "fails when the XID condition survives"
 expect_out "nodes still carrying SysLogsXIDError=True: node1" "names the node still carrying the XID"
 
+run_case "${CLUSTER}" "${CLUSTER}" workload pod-read-fails
+expect_rc 1 "fails when the pods in default cannot be listed"
+expect_no_call " uncordon " "stops before the nodes when the pods in default cannot be listed"
+
 run_case "${CLUSTER}" "${CLUSTER}" workload pod-sticks
 expect_rc 1 "fails when a pod survives in default"
 expect_out "pods left in default: web-1" "names the pod left in default"
+
+run_case "${CLUSTER}" "${CLUSTER}" planted hook-fails
+expect_rc 0 "removes a previous run's stack"
+first_custom=$(grep -n 'uninstall nodewright-customizations ' <<<"${calls}" | head -1 | cut -d: -f1)
+first_operator=$(grep -n 'uninstall gpu-operator ' <<<"${calls}" | head -1 | cut -d: -f1)
+if [[ -n "${first_custom}" && -n "${first_operator}" && "${first_custom}" -lt "${first_operator}" ]]; then
+  pass "uninstalls -customizations releases before the operators they depend on"
+else
+  flunk "release order: customizations line ${first_custom:-none}, operator line ${first_operator:-none}"
+fi
+expect_call "uninstall gpu-operator -n gpu-operator --no-hooks --ignore-not-found" "retries a failed uninstall without hooks"
+expect_no_call "uninstall aks-managed" "keeps kube-system releases"
+expect_call "delete validatingwebhookconfigurations gpu-operator-validator " "deletes the planted webhook"
+expect_no_call "delete (validating|mutating)webhookconfigurations aks-" "keeps the AKS webhooks"
+expect_call "delete crd clusterpolicies.nvidia.com --ignore-not-found" "deletes the planted CRD"
+expect_no_call "delete crd .*(snapshot\.storage\.k8s\.io|\.azure\.com)" "keeps the baseline CRDs"
+expect_call "delete ns gpu-operator " "deletes the planted namespace"
+expect_no_call "delete ns .*(default|kube-system|aks-command)" "keeps the baseline namespaces"
+expect_call "taint node node1 nodewright.nvidia.com:NoSchedule-$" "removes the nodewright taint"
+expect_no_call "taint node node1 (nvidia\.com/gpu|kubernetes\.azure\.com/)" "keeps the GPU pool and AKS taints"
+expect_call "label node node1 feature.node.kubernetes.io/pci-15b3.present- nodewright.nvidia.com/status- nvidia.com/gpu.present-$" \
+  "removes exactly the stack node labels"
+expect_call "annotate node node1 nfd.node.kubernetes.io/feature-labels- nvsentinel.dgxc.nvidia.com/dcgm-bootstrap-completed-$" \
+  "removes exactly the stack node annotations"
+expect_no_call "patch clusterpolicies" "leaves finalizers alone when the CRD deletes in time"
+
+run_case "${CLUSTER}" "${CLUSTER}" planted crd-sticks
+expect_rc 0 "unblocks a CRD whose instances keep their finalizers"
+expect_call "patch clusterpolicies.nvidia.com cluster-policy -n gpu-operator --type=merge -p .*finalizers\":null" \
+  "clears the stuck instance's finalizers"
+
+run_case "${CLUSTER}" "${CLUSTER}" planted release-sticks
+expect_rc 1 "fails when a release survives"
+expect_out "releases left: gpu-operator nodewright-customizations" "names the releases left"
+
+run_case "${CLUSTER}" "${CLUSTER}" planted label-sticks
+expect_rc 1 "fails when stack node labels survive"
+expect_out "stack node labels or annotations left: node1 label feature.node.kubernetes.io/pci-15b3.present" \
+  "names the node label left"
 
 exit "${fail}"

@@ -15,6 +15,8 @@
 package uat
 
 import (
+	"os"
+	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
@@ -142,20 +144,19 @@ func TestStandingClusterGuardsProvisionAndTeardown(t *testing.T) {
 // refusal is the last guard between a mis-set lifecycle and deleting the
 // standing cluster, so its patterns must reject the standing name.
 func TestDestroyIDGuardRejectsStandingCluster(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not available on PATH")
+	}
 	_, steps := azureJobSteps(t)
-	destroy := uniqueStepNamed(t, steps, "Destroy Cluster")
-	matches := regexp.MustCompile(`=~ (\^\S+\$)`).FindAllStringSubmatch(destroy.Run, -1)
-	if len(matches) == 0 {
+	run := uniqueStepNamed(t, steps, "Destroy Cluster").Run
+	guard := regexp.MustCompile(`(?ms)^if \[\[ ! "\$\{DEPLOYMENT_ID\}" =~ .*?^fi$`).FindStringIndex(run)
+	if guard == nil {
 		t.Fatalf("Destroy Cluster run has no DEPLOYMENT_ID shape guard")
 	}
-	accepts := func(id string) bool {
-		for _, m := range matches {
-			if regexp.MustCompile(m[1]).MatchString(id) {
-				return true
-			}
-		}
-		return false
+	if actuator := strings.Index(run, "docker run"); actuator < 0 || guard[1] > actuator {
+		t.Errorf("the DEPLOYMENT_ID guard must end before the first docker run (guard ends %d, docker run at %d)", guard[1], actuator)
 	}
+	block := run[guard[0]:guard[1]]
 	tests := []struct {
 		id   string
 		want bool
@@ -166,8 +167,36 @@ func TestDestroyIDGuardRejectsStandingCluster(t *testing.T) {
 		{"aicr-uat-day-azure-h100-1-12345", true},
 	}
 	for _, tt := range tests {
-		if got := accepts(tt.id); got != tt.want {
-			t.Errorf("Destroy guard accepts %q = %v, want %v", tt.id, got, tt.want)
+		cmd := exec.Command("bash", "-c", "set -euo pipefail\n"+block+"\necho guard-passed")
+		cmd.Env = append(os.Environ(), "DEPLOYMENT_ID="+tt.id)
+		out, err := cmd.CombinedOutput()
+		passed := err == nil && strings.Contains(string(out), "guard-passed")
+		if passed != tt.want {
+			t.Errorf("Destroy guard lets %q through = %v, want %v (err %v):\n%s", tt.id, passed, tt.want, err, out)
+		}
+	}
+}
+
+// The predicate that sends a run to the standing cluster, and the disjunct
+// that lets the connect steps run on it. Dropping the lifecycle or ref term
+// sends other runs to the standing cluster; dropping the disjunct skips every
+// phase and the nightly finishes green.
+func TestStandingClusterPredicateAndConnectSteps(t *testing.T) {
+	env, steps := azureJobSteps(t)
+	const want = "${{ github.ref == 'refs/heads/main' && inputs.reservation == 'azure-h100' && inputs.lifecycle == 'nightly' && '" +
+		standingCluster + "' || '' }}"
+	if got := strings.Join(strings.Fields(env["STANDING_CLUSTER"]), " "); got != want {
+		t.Errorf("STANDING_CLUSTER = %q, want %q", got, want)
+	}
+	const connect = "steps.infra.outcome == 'success' || steps.standing.outcome == 'success'"
+	for _, name := range []string{
+		"Refresh Azure credentials before cluster connect",
+		"Grant run-scoped cluster admin",
+		"Install kubelogin",
+		"Connect to Cluster",
+	} {
+		if got := strings.TrimSpace(uniqueStepNamed(t, steps, name).If); got != connect {
+			t.Errorf("step %q: if = %q, want %q", name, got, connect)
 		}
 	}
 }

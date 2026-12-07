@@ -25,10 +25,14 @@
 # rebooted through its scale set, because a syslog XID clears only on a reboot,
 # and the stale condition is then removed from the Node.
 #
+# Node labels and annotations under the prefixes the stack writes (NFD, GPU
+# feature discovery and the GPU, Network and NVSentinel operators, nodewright)
+# are removed. Host state is not: nodewright's runtime configuration stays on
+# the node until it is reimaged, so a run here does not prove fresh-node host
+# configuration.
+#
 # Never touches the cluster resource itself or its node pools. The cluster is
-# dedicated to UAT: anything else installed on it is removed. Node labels and
-# annotations written by the previous stack (NFD, GPU feature discovery,
-# NVSentinel, nodewright) are not reset.
+# dedicated to UAT: anything else installed on it is removed.
 #
 # Every listing is captured in a plain assignment so a failed API call stops
 # the script under `set -e`, rather than reading as an empty list and skipping
@@ -48,6 +52,7 @@ KEEP_NAMESPACES='^(default|kube-system|kube-public|kube-node-lease|aks-command)$
 KEEP_CRDS='\.snapshot\.storage\.k8s\.io$|\.azure\.com$'
 KEEP_WEBHOOKS='^(aks-node-validating-webhook|aks-node-mutating-webhook|aks-webhook-admission-controller|azure-wi-webhook-mutating-webhook-configuration)$'
 KEEP_TAINTS='^(nvidia\.com/gpu|CriticalAddonsOnly|node\.kubernetes\.io/.+|node\.cloudprovider\.kubernetes\.io/.+|kubernetes\.azure\.com/.+)$'
+STACK_NODE_KEYS='^(feature\.node\.kubernetes\.io|nfd\.node\.kubernetes\.io|([a-z0-9-]+\.)*nvidia\.com)/'
 
 XID_CONDITION=SysLogsXIDError
 DEFAULT_WORKLOADS=deployments,statefulsets,daemonsets,replicasets,jobs,cronjobs,pods,persistentvolumeclaims
@@ -75,21 +80,26 @@ xid_nodes() {
   awk '$2 == "True" {print $1}' <<<"${rows}"
 }
 
-# The standing cluster's node resource group, read once and only when a node
-# needs a reboot.
-node_resource_group() {
-  if [[ -z "${NODE_RG:-}" ]]; then
-    NODE_RG=$(az aks show --resource-group "${STANDING_RESOURCE_GROUP}" --name "${STANDING_CLUSTER}" \
-      --query nodeResourceGroup --output tsv) || return 1
+# Label and annotation keys under STACK_NODE_KEYS, as "<node> label|annotation
+# <key>" lines; with a node name, that node's only.
+stack_node_keys() {
+  local json
+  if [[ $# -gt 0 ]]; then
+    json=$(k get node "$1" -o json) || return 1
+    json=$(jq '{items: [.]}' <<<"${json}") || return 1
+  else
+    json=$(k get nodes -o json) || return 1
   fi
-  printf '%s' "${NODE_RG}"
+  jq -r --arg re "${STACK_NODE_KEYS}" '.items[] | .metadata as $m
+    | (($m.labels // {} | keys[] | select(test($re)) | "\($m.name) label \(.)"),
+       ($m.annotations // {} | keys[] | select(test($re)) | "\($m.name) annotation \(.)"))' <<<"${json}"
 }
 
 # Reboot a node through its scale-set instance, wait for a new boot ID and
 # Ready, then remove the stale XID condition: the NVSentinel monitor that set it
-# was uninstalled above, so nothing else will.
+# was uninstalled above, so nothing else will. NODE_RG must be set.
 reboot_xid_node() {
-  local node="$1" provider boot rg vmss instance node_rg deadline now_boot ready idx
+  local node="$1" provider boot rg vmss instance deadline now_boot ready idx
   provider=$(k get node "${node}" -o jsonpath='{.spec.providerID}')
   boot=$(k get node "${node}" -o jsonpath='{.status.nodeInfo.bootID}')
   if [[ ! "${provider}" =~ /resourceGroups/([^/]+)/providers/Microsoft\.Compute/virtualMachineScaleSets/([^/]+)/virtualMachines/([0-9]+)$ ]]; then
@@ -97,9 +107,8 @@ reboot_xid_node() {
     return 1
   fi
   rg="${BASH_REMATCH[1]}" vmss="${BASH_REMATCH[2]}" instance="${BASH_REMATCH[3]}"
-  node_rg=$(node_resource_group) || return 1
-  if [[ "${rg,,}" != "${node_rg,,}" ]]; then
-    echo "::error::node ${node} names resource group '${rg}', not ${STANDING_CLUSTER}'s node resource group '${node_rg}'; refusing to reboot it" >&2
+  if [[ "${rg,,}" != "${NODE_RG,,}" ]]; then
+    echo "::error::node ${node} names resource group '${rg}', not ${STANDING_CLUSTER}'s node resource group '${NODE_RG}'; refusing to reboot it" >&2
     return 1
   fi
   log "node ${node} carries ${XID_CONDITION}=True; rebooting ${vmss} instance ${instance}"
@@ -224,7 +233,8 @@ left=$(k get "${DEFAULT_WORKLOADS}" -n default -o name)
 if [[ -n "${left}" ]]; then
   log "deleting workloads in default: ${left//$'\n'/ }"
   k delete "${DEFAULT_WORKLOADS}" -n default --all --ignore-not-found --wait=false
-  mapfile -t pods < <(k get pods -n default -o name)
+  pod_list=$(k get pods -n default -o name)
+  mapfile -t pods < <(sed '/^$/d' <<<"${pod_list}")
   if [[ "${#pods[@]}" -gt 0 ]]; then
     kc wait --for=delete "${pods[@]}" -n default --timeout="${DELETE_TIMEOUT}"
   fi
@@ -240,6 +250,11 @@ done <<<"${services}"
 # while still quarantined: a failed reboot stops the script before the uncordon
 # below, so the faulted node stays unschedulable.
 flagged=$(xid_nodes) || { echo "::error::could not read node conditions" >&2; exit 1; }
+if [[ -n "${flagged}" ]]; then
+  NODE_RG=$(az aks show --resource-group "${STANDING_RESOURCE_GROUP}" --name "${STANDING_CLUSTER}" \
+    --query nodeResourceGroup --output tsv)
+  [[ -n "${NODE_RG}" ]] || { echo "::error::could not read ${STANDING_CLUSTER}'s node resource group" >&2; exit 1; }
+fi
 while read -r n; do
   [[ -z "${n}" ]] && continue
   reboot_xid_node "${n}"
@@ -257,6 +272,22 @@ while read -r n; do
     log "node ${n}: remove taint ${key}:${effect}"
     k taint node "${n}" "${key}:${effect}-"
   done <<<"${taints}"
+  stack_keys=$(stack_node_keys "${n}")
+  labels=() annotations=()
+  while read -r _ kind key; do
+    case "${kind}" in
+      label) labels+=("${key}-") ;;
+      annotation) annotations+=("${key}-") ;;
+    esac
+  done <<<"${stack_keys}"
+  if [[ "${#labels[@]}" -gt 0 ]]; then
+    log "node ${n}: remove ${#labels[@]} stack labels"
+    k label node "${n}" "${labels[@]}" >/dev/null
+  fi
+  if [[ "${#annotations[@]}" -gt 0 ]]; then
+    log "node ${n}: remove ${#annotations[@]} stack annotations"
+    k annotate node "${n}" "${annotations[@]}" >/dev/null
+  fi
 done <<<"${nodes}"
 
 # 6. Fail closed if anything outside the keep-lists survived.
@@ -268,13 +299,15 @@ all=$(k get ns -o jsonpath="${NAMES}")
 left_ns=$(without "${all}" "${KEEP_NAMESPACES}")
 left_pods=$(k get pods -n default -o jsonpath="${NAMES}")
 left_xid=$(xid_nodes) || { echo "::error::could not read node conditions" >&2; exit 1; }
-if [[ -n "${left_releases}${left_crds}${left_ns}${left_pods}${left_xid}" ]]; then
+left_keys=$(stack_node_keys) || { echo "::error::could not read node labels" >&2; exit 1; }
+if [[ -n "${left_releases}${left_crds}${left_ns}${left_pods}${left_xid}${left_keys}" ]]; then
   echo "::error::standing cluster reset incomplete"
   [[ -n "${left_releases}" ]] && echo "::error::releases left: ${left_releases//$'\n'/ }"
   [[ -n "${left_crds}" ]] && echo "::error::CRDs left: ${left_crds//$'\n'/ }"
   [[ -n "${left_ns}" ]] && echo "::error::namespaces left: ${left_ns//$'\n'/ }"
   [[ -n "${left_pods}" ]] && echo "::error::pods left in default: ${left_pods//$'\n'/ }"
   [[ -n "${left_xid}" ]] && echo "::error::nodes still carrying ${XID_CONDITION}=True: ${left_xid//$'\n'/ }"
+  [[ -n "${left_keys}" ]] && echo "::error::stack node labels or annotations left: ${left_keys//$'\n'/; }"
   exit 1
 fi
-log "releases, CRDs, webhooks, namespaces, default workloads and XID conditions match the fresh-AKS baseline (node labels are not reset)"
+log "releases, CRDs, webhooks, namespaces, default workloads, XID conditions and stack node labels match the fresh-AKS baseline (node host state is not reset)"
