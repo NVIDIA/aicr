@@ -80,10 +80,6 @@ type MetadataStore struct {
 	// callers that need provider-bound lookups (component registry, manifest
 	// content) should consult this field rather than the embedded default so
 	// per-provider isolation holds.
-	// siteManifests names, per renamed manifest's current path, an external
-	// catalog file that lists the site's own file there.
-	siteManifests map[string]string
-
 	provider DataProvider
 }
 
@@ -349,10 +345,8 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 				mixin.Spec.Constraints, path, locSpecConstraints); pathErr != nil {
 				return pathErr
 			}
-			var listErr error
-			external := provider.Source(path) == CatalogSourceExternal
-			if mixin.renamedManifests, listErr = store.classifyRenamedManifests(mixin.Spec.ComponentRefs, path, external); listErr != nil {
-				return listErr
+			if twiceErr := renamedManifestNamedTwice(mixin.Spec.ComponentRefs, path); twiceErr != nil {
+				return twiceErr
 			}
 			normalizeDeprecatedComponentRefs(mixin.Spec.ComponentRefs, path)
 			store.Mixins[mixin.Metadata.Name] = &mixin
@@ -424,10 +418,8 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 			return aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf("failed to parse %s", path), parseErr)
 		}
 
-		var listErr error
-		external := provider.Source(path) == CatalogSourceExternal
-		if metadata.renamedManifests, listErr = store.classifyRenamedManifests(metadata.Spec.ComponentRefs, path, external); listErr != nil {
-			return listErr
+		if twiceErr := renamedManifestNamedTwice(metadata.Spec.ComponentRefs, path); twiceErr != nil {
+			return twiceErr
 		}
 		nameRewritten := normalizeDeprecatedOverlay(&metadata, path)
 
@@ -1316,9 +1308,6 @@ func (s *MetadataStore) BuildRecipeResultWithProfile(ctx context.Context, criter
 	if err != nil {
 		return nil, err
 	}
-	if collisionErr := s.renamedManifestCollision(appliedOverlays, mergedSpec.ComponentRefs); collisionErr != nil {
-		return nil, collisionErr
-	}
 	result, err := finalizeRecipeResult(s.provider, criteria, &mergedSpec, appliedOverlays) //nolint:contextcheck // finalizeRecipeResult routes registry lookups through GetComponentRegistryFor, which is sync.Once-cached and bounds first-load I/O via an internal bounded background context (loadComponentRegistryFor). Threading ctx here is tracked separately if/when the cascade needs caller-driven cancellation.
 	if err != nil {
 		return nil, err
@@ -1485,9 +1474,6 @@ func (s *MetadataStore) BuildRecipeResultWithEvaluatorAndProfile(
 	selected, err := applyEffectiveProfile(&mergedSpec, effectiveProfile, selection, evaluator)
 	if err != nil {
 		return nil, err
-	}
-	if collisionErr := s.renamedManifestCollision(appliedOverlays, mergedSpec.ComponentRefs); collisionErr != nil {
-		return nil, collisionErr
 	}
 	result, err := finalizeRecipeResult(s.provider, criteria, &mergedSpec, appliedOverlays) //nolint:contextcheck // see BuildRecipeResult: registry I/O is sync.Once-cached + bounded inside loadComponentRegistryFor.
 	if err != nil {

@@ -21,13 +21,16 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/deprecation"
 	aicrerrors "aicr.run/pkg/errors"
 	"gopkg.in/yaml.v3"
 )
@@ -439,6 +442,15 @@ func NewLayeredDataProvider(embedded *EmbeddedDataProvider, config LayeredProvid
 	// Log all external files at debug level for troubleshooting
 	for path := range externalFiles {
 		slog.Debug("external file registered", "path", path)
+	}
+	// A file still at the path it had before the accelerator rename keeps
+	// replacing the renamed embedded file. Say so: nothing in the file
+	// itself may use an earlier spelling, and at the removal it would stop
+	// replacing anything without a word.
+	for _, path := range slices.Sorted(maps.Keys(externalFiles)) {
+		if current, renamed := currentCatalogPath(path); renamed {
+			deprecation.Warn(overlayNameNotice("file", path, current, "the external data directory"))
+		}
 	}
 
 	// A renamed manifest can be asked for by either path, and the external

@@ -125,9 +125,10 @@ func TestComponentIdentities(t *testing.T) {
 	}
 }
 
-// A renamed manifest compares as one manifest only on proof: both artifacts
-// are bundles, each rendered it once, and the renderings hold the same YAML
-// documents. Comments are not data; everything else is.
+// A renamed manifest compares as one manifest unless two bundles show it is
+// not: both hold it rendered, and the renderings are not the same YAML.
+// Comments are not data; everything else is. Where there is no rendering to
+// compare, the two paths are one manifest.
 func TestDistinctRenamedManifests(t *testing.T) {
 	const (
 		earlier = "components/network-operator/manifests/nic-cluster-policy-nvke-vr200.yaml"
@@ -237,10 +238,9 @@ func TestDistinctRenamedManifests(t *testing.T) {
 			wantDistinct: true,
 		},
 		{
-			name:         "a rendering that is not YAML",
-			from:         map[string]string{earlierFile: "kind: [unclosed\n"},
-			to:           map[string]string{currentFile: "kind: [unclosed\n"},
-			wantDistinct: true,
+			name: "a rendering that is not YAML",
+			from: map[string]string{earlierFile: "kind: [unclosed\n"},
+			to:   map[string]string{currentFile: "kind: [unclosed\n"},
 		},
 		{
 			name:         "a value that carries the earlier name",
@@ -250,11 +250,10 @@ func TestDistinctRenamedManifests(t *testing.T) {
 		},
 		{
 			// A deployer that ships the template renders it later, from
-			// its file name and from values held elsewhere.
-			name:         "a manifest left as a template",
-			from:         map[string]string{earlierFile: "metadata:\n  name: {{ with .Template }}{{ base .Name }}{{ end }}\n"},
-			to:           map[string]string{currentFile: "metadata:\n  name: {{ with .Template }}{{ base .Name }}{{ end }}\n"},
-			wantDistinct: true,
+			// values held elsewhere, so there is no rendering to compare.
+			name: "a manifest left as a template",
+			from: map[string]string{earlierFile: "metadata:\n  name: {{ with .Template }}{{ base .Name }}{{ end }}\n"},
+			to:   map[string]string{currentFile: "metadata:\n  name: {{ with .Template }}{{ base .Name }}{{ end }}\n"},
 		},
 		{
 			name:         "a script whose block scalar header carries a comment",
@@ -277,28 +276,24 @@ func TestDistinctRenamedManifests(t *testing.T) {
 			wantDistinct: true,
 		},
 		{
-			name:         "a bundle that rendered both names",
-			from:         map[string]string{earlierFile: policy, currentFile: policy},
-			to:           map[string]string{currentFile: policy},
-			wantDistinct: true,
+			name: "a bundle that rendered both names",
+			from: map[string]string{earlierFile: policy, currentFile: policy},
+			to:   map[string]string{currentFile: policy},
 		},
 		{
-			name:         "a bundle that rendered neither",
-			from:         map[string]string{"data/" + earlier: policy},
-			to:           map[string]string{currentFile: policy},
-			wantDistinct: true,
+			name: "a bundle that rendered neither",
+			from: map[string]string{"data/" + earlier: policy},
+			to:   map[string]string{currentFile: policy},
 		},
 		{
-			name:         "a recipe file as the source",
-			from:         nil,
-			to:           map[string]string{currentFile: policy},
-			wantDistinct: true,
+			name: "a recipe file as the source",
+			from: nil,
+			to:   map[string]string{currentFile: policy},
 		},
 		{
-			name:         "a recipe file as the target",
-			from:         map[string]string{earlierFile: policy},
-			to:           nil,
-			wantDistinct: true,
+			name: "a recipe file as the target",
+			from: map[string]string{earlierFile: policy},
+			to:   nil,
 		},
 	}
 	for _, tt := range tests {

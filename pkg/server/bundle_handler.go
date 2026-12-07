@@ -359,8 +359,8 @@ func markDeprecatedOverrides(w http.ResponseWriter, client *aicr.Client, cfg *bu
 }
 
 // markDeprecatedRecipe attaches the deprecation response headers when the
-// posted recipe carries a spelling from an earlier release. The recipe is
-// bundled as it was written.
+// posted recipe carries a spelling from an earlier release. The bundle is
+// written in the current spellings.
 func markDeprecatedRecipe(w http.ResponseWriter, result *recipe.RecipeResult) {
 	if notice, deprecated := result.DeprecatedNotice(); deprecated {
 		setDeprecationHeadersOnce(w, notice)

@@ -1074,14 +1074,6 @@ func (c *Client) inheritIdentity(
 			return namesErr
 		}
 	}
-	// With the inheritance applied, which components the recipe deploys is
-	// settled. One that took a stock manifest from the source whose path the
-	// site's catalog has since taken would deploy the site's file instead.
-	for _, ref := range resolved.ComponentRefs {
-		if takenErr := priorInternal.TakenStockManifest(ref); takenErr != nil {
-			return takenErr
-		}
-	}
 	// An inherited namespace lands after registry defaulting checked it, so a
 	// prior artifact could otherwise move a component out of a namespace its
 	// chart hard-codes.
@@ -2101,11 +2093,6 @@ func (c *Client) BundleComponents(ctx context.Context, r *RecipeResult) ([]Compo
 	// disk-bound) values reads.
 	if err := ctx.Err(); err != nil {
 		return nil, errors.Wrap(errors.ErrCodeTimeout, "context cancelled before bundling", err)
-	}
-	// After the closed-Client guard and the in-flight registration: the
-	// check loads the catalog, which a closed Client must not put back.
-	if err := r.internal.RenamedManifestCollision(ctx); err != nil {
-		return nil, err
 	}
 
 	// Agree with DefaultBundler.Make (bundler.go), which fails closed with

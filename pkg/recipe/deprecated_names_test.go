@@ -15,7 +15,10 @@
 package recipe
 
 import (
+	"bytes"
 	"context"
+	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -889,7 +892,7 @@ func TestTunedAcceleratorAroundTheProfileLock(t *testing.T) {
 	for _, given := range []string{"vr200", " VR200 ", "vera-rubin-nvl72"} {
 		values := map[string]any{"accelerator": given}
 
-		CanonicalTunedAccelerator(nodewrightCustomizationsComponent, values, nil)
+		CanonicalTunedAccelerator(nodewrightCustomizationsComponent, values)
 		if got := values["accelerator"]; got != string(CriteriaAcceleratorVeraRubinNVL72) {
 			t.Errorf("given %q: value compared by the locks = %v, want the current AICR value", given, got)
 		}
@@ -900,12 +903,12 @@ func TestTunedAcceleratorAroundTheProfileLock(t *testing.T) {
 	}
 
 	other := map[string]any{"accelerator": "vr200"}
-	CanonicalTunedAccelerator("gpu-operator", other, nil)
+	CanonicalTunedAccelerator("gpu-operator", other)
 	if other["accelerator"] != "vr200" {
 		t.Errorf("another component's value was rewritten to %v", other["accelerator"])
 	}
 	unrelated := map[string]any{"accelerator": "gb300"}
-	CanonicalTunedAccelerator(nodewrightCustomizationsComponent, unrelated, nil)
+	CanonicalTunedAccelerator(nodewrightCustomizationsComponent, unrelated)
 	if unrelated["accelerator"] != "gb300" {
 		t.Errorf("another accelerator was rewritten to %v", unrelated["accelerator"])
 	}
@@ -1063,11 +1066,27 @@ func TestDeprecatedNoticeFindsEachSpelling(t *testing.T) {
 			if !deprecated {
 				t.Fatal("the earlier spelling was not announced")
 			}
-			if !strings.Contains(notice.Subject, tt.want) {
-				t.Errorf("notice subject = %q, want it to name %q", notice.Subject, tt.want)
+			// The subject does not quote the recipe. Notices are kept by
+			// subject for the life of the process, and a recipe posted to
+			// the server is written by whoever posts it.
+			if strings.Contains(notice.Subject, tt.want) || strings.Contains(notice.Replacement, tt.want) {
+				t.Errorf("the notice %q quotes %q from the recipe", notice.Message(), tt.want)
+			}
+			if earlier, found := r.earlierSpelling(); !found || !strings.Contains(earlier, tt.want) {
+				t.Errorf("the earlier spelling found is %q, want %q", earlier, tt.want)
+			}
+			first, _ := current().withEarlierOverlay().DeprecatedNotice()
+			if notice.Subject != first.Subject {
+				t.Errorf("subject %q differs from %q for another spelling", notice.Subject, first.Subject)
 			}
 		})
 	}
+}
+
+// withEarlierOverlay returns r with one overlay name from an earlier release.
+func (r *RecipeResult) withEarlierOverlay() *RecipeResult {
+	r.Metadata.AppliedOverlays = []string{"vr200-anything-" + r.Kind}
+	return r
 }
 
 // A recipe used as the source of a new resolution is read with the current
@@ -1578,230 +1597,6 @@ func TestArtifactCatalogKeepsEarlierNamedOverlayOrder(t *testing.T) {
 	}
 }
 
-// Before the rename a site could add a file of its own at the path a stock
-// manifest now has, and a recipe that merged both listings got both files.
-// Such a recipe is refused now, because the site's file would replace the
-// stock manifest. Nothing else in the catalog is affected, and a site that
-// lists its own file with no stock listing in the chain gets what it got.
-func TestRenamedManifestCollisionAtResolution(t *testing.T) {
-	ctx := t.Context()
-	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), "")
-	registry, err := embedded.ReadFile(ctx, RegistryFileName)
-	if err != nil {
-		t.Fatalf("read embedded registry: %v", err)
-	}
-	const (
-		manifest = "components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml"
-		siteFile = "kind: ConfigMap\napiVersion: v1\nmetadata:\n  name: site-policy\n"
-		listing  = "  componentRefs:\n    - name: network-operator\n      type: Helm\n      manifestFiles:\n        - " + manifest + "\n"
-		stock    = "vera-rubin-nvl72-nvke-ubuntu-training-kubeflow"
-	)
-	overlayFor := func(accelerator, name, base, rest string) []byte {
-		return []byte("kind: RecipeMetadata\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: " + name + "\n" +
-			"spec:\n  base: " + base + "\n  criteria:\n    service: nvke\n    accelerator: " + accelerator + "\n" +
-			"    os: ubuntu\n    intent: training\n    platform: kubeflow\n" + rest)
-	}
-	overlay := func(name, base, rest string) []byte {
-		return overlayFor(string(CriteriaAcceleratorVeraRubinNVL72), name, base, rest)
-	}
-	mixin := []byte("kind: RecipeMixin\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: site-policy\nspec:\n" +
-		"  componentRefs:\n    - name: network-operator\n      manifestFiles:\n        - " + manifest + "\n")
-
-	tests := []struct {
-		name        string
-		accelerator CriteriaAcceleratorType
-		registry    func(stock []byte) []byte
-		files       map[string][]byte
-		wantErr     bool
-	}{
-		{
-			name: "a site overlay on a stock overlay lists and supplies the file",
-			files: map[string][]byte{
-				overlaysDir + "site.yaml": overlay("site-nvke", stock, listing),
-				manifest:                  []byte(siteFile),
-			},
-			wantErr: true,
-		},
-		{
-			name: "a site mixin lists the file",
-			files: map[string][]byte{
-				overlaysDir + "site.yaml": overlay("site-nvke", stock, "  mixins:\n    - site-policy\n"),
-				"mixins/site-policy.yaml": mixin,
-				manifest:                  []byte(siteFile),
-			},
-			wantErr: true,
-		},
-		{
-			// The site's listing is in an overlay this recipe does not
-			// merge, but its file still sits at the stock manifest's path,
-			// where the stock overlay's listing would read it.
-			name: "a site overlay the recipe does not merge lists the file",
-			files: map[string][]byte{
-				overlaysDir + "site.yaml": overlayFor("h100", "site-nvke", "nvke", listing),
-				manifest:                  []byte(siteFile),
-			},
-			wantErr: true,
-		},
-		{
-			// A component the recipe does not deploy deploys no manifest,
-			// whoever lists one.
-			name: "the site disables the component",
-			files: map[string][]byte{
-				overlaysDir + "site.yaml": overlay("site-nvke", stock,
-					"  componentRefs:\n    - name: network-operator\n      type: Helm\n      overrides:\n        enabled: false\n"+
-						"      manifestFiles:\n        - "+manifest+"\n"+
-						"    - name: sriov-ib-networks\n      type: Helm\n      overrides:\n        enabled: false\n"),
-				manifest: []byte(siteFile),
-			},
-		},
-		{
-			// The stock listing belongs to a component the site disabled.
-			// The site's file is used by another, enabled component, as it
-			// was before the rename.
-			name: "a disabled component lists the stock manifest, another uses the site's file",
-			files: map[string][]byte{
-				overlaysDir + "site.yaml": overlay("site-nvke", stock,
-					"  componentRefs:\n    - name: network-operator\n      type: Helm\n      overrides:\n        enabled: false\n"+
-						"    - name: sriov-ib-networks\n      type: Helm\n      overrides:\n        enabled: false\n"+
-						"    - name: cert-manager\n      type: Helm\n      manifestFiles:\n        - "+manifest+"\n"),
-				manifest: []byte(siteFile),
-			},
-		},
-		{
-			// The registry lists the NIC policy by both paths, which is one
-			// file as long as the site has none of its own there. A site
-			// file at the other renamed manifest's path does not change
-			// that: each manifest is judged by its own path.
-			name:        "a registry entry lists one manifest twice, the site took the other's path",
-			accelerator: CriteriaAcceleratorH100,
-			registry: func(stock []byte) []byte {
-				return []byte(strings.Replace(string(stock), "  - name: network-operator\n",
-					"  - name: network-operator\n    manifestFiles:\n"+
-						"      - components/network-operator/manifests/nic-cluster-policy-nvke-vr200.yaml\n"+
-						"      - "+manifest+"\n", 1))
-			},
-			files: map[string][]byte{
-				// The component lists no manifest, so it takes the default.
-				overlaysDir + "site.yaml": overlayFor("h100", "site-nvke", "nvke",
-					"  componentRefs:\n    - name: network-operator\n      type: Helm\n"),
-				overlaysDir + "site-gb200.yaml": overlayFor("gb200", "site-gb200", "nvke",
-					"  componentRefs:\n    - name: cert-manager\n      type: Helm\n      manifestFiles:\n"+
-						"        - components/sriov-ib-networks/manifests/nvke-vera-rubin-nvl72.yaml\n"),
-				"components/sriov-ib-networks/manifests/nvke-vera-rubin-nvl72.yaml": []byte(siteFile),
-			},
-		},
-		{
-			// The site's file is listed by its registry entry, which is one
-			// merged document with the stock registry, and the stock
-			// manifest by an overlay's earlier path.
-			name:        "a site registry entry lists the file, an overlay the stock manifest",
-			accelerator: CriteriaAcceleratorH100,
-			registry: func(stock []byte) []byte {
-				return []byte(strings.Replace(string(stock), "  - name: network-operator\n",
-					"  - name: network-operator\n    manifestFiles:\n      - "+manifest+"\n", 1))
-			},
-			files: map[string][]byte{
-				overlaysDir + "site.yaml": overlayFor("h100", "site-nvke", "nvke",
-					"  componentRefs:\n    - name: network-operator\n      type: Helm\n      preManifestFiles:\n"+
-						"        - components/network-operator/manifests/nic-cluster-policy-nvke-vr200.yaml\n"),
-				manifest: []byte(siteFile),
-			},
-			wantErr: true,
-		},
-		{
-			// The stock listing comes from a default in the site's registry,
-			// which names the manifest by its earlier path.
-			name:        "a site registry default lists the stock manifest",
-			accelerator: CriteriaAcceleratorH100,
-			registry: func(stock []byte) []byte {
-				return []byte(strings.Replace(string(stock), "  - name: network-operator\n",
-					"  - name: network-operator\n    manifestFiles:\n"+
-						"      - components/network-operator/manifests/nic-cluster-policy-nvke-vr200.yaml\n", 1))
-			},
-			files: map[string][]byte{
-				overlaysDir + "site.yaml": overlayFor("h100", "site-nvke", "nvke",
-					"  componentRefs:\n    - name: network-operator\n      type: Helm\n      preManifestFiles:\n        - "+manifest+"\n"),
-				manifest: []byte(siteFile),
-			},
-			wantErr: true,
-		},
-		{
-			// No stock listing in the chain: the site's file was the only
-			// one before the rename and still is.
-			name:        "a site parent and child list the site's file, on no stock overlay",
-			accelerator: CriteriaAcceleratorH100,
-			files: map[string][]byte{
-				overlaysDir + "site-parent.yaml": overlayFor("h100", "site-nvke-parent", "nvke", listing),
-				overlaysDir + "site.yaml":        overlayFor("h100", "site-nvke", "site-nvke-parent", listing),
-				manifest:                         []byte(siteFile),
-			},
-		},
-		{
-			name: "the listing without the file",
-			files: map[string][]byte{
-				overlaysDir + "site.yaml": overlay("site-nvke", stock, listing),
-			},
-		},
-		{
-			name: "the file without the listing",
-			files: map[string][]byte{
-				overlaysDir + "site.yaml": overlay("site-nvke", stock, ""),
-				manifest:                  []byte(siteFile),
-			},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			tt.files[RegistryFileName] = registry
-			if tt.registry != nil {
-				tt.files[RegistryFileName] = tt.registry(registry)
-				if string(tt.files[RegistryFileName]) == string(registry) {
-					t.Fatal("could not add the default to the registry")
-				}
-			}
-			layered, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{ExternalDir: providertest.WriteDir(t, tt.files)})
-			if err != nil {
-				t.Fatalf("NewLayeredDataProvider: %v", err)
-			}
-			snapshot, err := NewCatalogSnapshot(ctx, layered)
-			if err != nil {
-				t.Fatalf("NewCatalogSnapshot: %v", err)
-			}
-			accelerator := tt.accelerator
-			if accelerator == "" {
-				accelerator = CriteriaAcceleratorVeraRubinNVL72
-			}
-			builder := NewBuilder(WithDataProvider(snapshot))
-			result, err := builder.BuildFromCriteria(ctx, &Criteria{
-				Service: CriteriaServiceNVKE, Accelerator: accelerator,
-				OS: CriteriaOSUbuntu, Intent: CriteriaIntentTraining, Platform: CriteriaPlatformKubeflow,
-			})
-			if (err != nil) != tt.wantErr {
-				t.Fatalf("resolving the site recipe: error = %v, wantErr %v", err, tt.wantErr)
-			}
-			if err != nil && (!strings.Contains(err.Error(), manifest) || !strings.Contains(err.Error(), "different file name")) {
-				t.Errorf("error %q does not name the manifest and the remedy", err)
-			}
-			if err == nil && tt.files[overlaysDir+"site.yaml"] != nil && !slices.Contains(result.Metadata.AppliedOverlays, "site-nvke") {
-				t.Fatalf("the site overlay was not applied: %v", result.Metadata.AppliedOverlays)
-			}
-			if err == nil && tt.registry != nil {
-				ref := result.GetComponentRef("network-operator")
-				if ref == nil || !slices.Equal(ref.ManifestFiles, []string{manifest}) {
-					t.Errorf("the component took %+v from the registry, want the manifest once", ref)
-				}
-			}
-			// A recipe that merges neither listing is resolved as before.
-			if _, err := builder.BuildFromCriteria(ctx, &Criteria{
-				Service: CriteriaServiceEKS, Accelerator: CriteriaAcceleratorH100,
-				OS: CriteriaOSUbuntu, Intent: CriteriaIntentTraining,
-			}); err != nil {
-				t.Errorf("resolving an unrelated recipe from the same catalog: %v", err)
-			}
-		})
-	}
-}
-
 // A site's registry written against an earlier release lists a renamed
 // manifest by its earlier path as a component default. A recipe resolved now
 // takes the current path from it, and the registry entry is left as it is.
@@ -1862,62 +1657,6 @@ func TestRegistryDefaultManifestIsRenamed(t *testing.T) {
 	}
 }
 
-// A recipe saved by an earlier release lists the stock manifest by its
-// earlier path. Bundled against a catalog that took the manifest's current
-// path for a file of its own, it would get that file in place of the stock
-// manifest, so it is refused before its paths are rewritten.
-func TestSavedRecipeRenamedManifestCollision(t *testing.T) {
-	ctx := t.Context()
-	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), "")
-	registry, err := embedded.ReadFile(ctx, RegistryFileName)
-	if err != nil {
-		t.Fatalf("read embedded registry: %v", err)
-	}
-	const (
-		earlier  = "components/network-operator/manifests/nic-cluster-policy-nvke-vr200.yaml"
-		current  = "components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml"
-		siteFile = "kind: ConfigMap\napiVersion: v1\nmetadata:\n  name: site-policy\n"
-		overlay  = "kind: RecipeMetadata\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: site-nvke\nspec:\n  base: nvke\n" +
-			"  criteria:\n    service: nvke\n    accelerator: h100\n    os: ubuntu\n    intent: training\n    platform: kubeflow\n" +
-			"  componentRefs:\n    - name: network-operator\n      type: Helm\n      manifestFiles:\n        - " + current + "\n"
-	)
-	tests := []struct {
-		name    string
-		files   map[string][]byte
-		lists   string
-		wantErr bool
-	}{
-		{"the site took the path, the recipe lists the earlier one",
-			map[string][]byte{overlaysDir + "site.yaml": []byte(overlay), current: []byte(siteFile)}, earlier, true},
-		{"the site took the path, the recipe lists the current one",
-			map[string][]byte{overlaysDir + "site.yaml": []byte(overlay), current: []byte(siteFile)}, current, false},
-		{"a site file nothing lists replaces the stock manifest",
-			map[string][]byte{current: []byte(siteFile)}, earlier, false},
-		{"a site listing without the file",
-			map[string][]byte{overlaysDir + "site.yaml": []byte(overlay)}, earlier, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			tt.files[RegistryFileName] = registry
-			layered, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{ExternalDir: providertest.WriteDir(t, tt.files)})
-			if err != nil {
-				t.Fatalf("NewLayeredDataProvider: %v", err)
-			}
-			saved := &RecipeResult{
-				ComponentRefs: []ComponentRef{{Name: "network-operator", ManifestFiles: []string{tt.lists}}},
-				provider:      layered,
-			}
-			err = saved.RenamedManifestCollision(ctx)
-			if (err != nil) != tt.wantErr {
-				t.Fatalf("RenamedManifestCollision() error = %v, wantErr %v", err, tt.wantErr)
-			}
-			if err != nil && !strings.Contains(err.Error(), "site.yaml") {
-				t.Errorf("error %q does not name the site's listing", err)
-			}
-		})
-	}
-}
-
 // A registry entry that lists one renamed manifest by both paths is refused
 // only for a recipe that takes its default. A recipe without the component
 // resolves as it did.
@@ -1953,30 +1692,90 @@ func TestUnusedRegistryEntryDoesNotBlockOtherRecipes(t *testing.T) {
 	}
 }
 
-// An inheritance source's finding applies to a component of the resulting
-// recipe only when that component deploys a renamed manifest.
-func TestTakenStockManifestAppliesToWhatIsDeployed(t *testing.T) {
-	const current = "components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml"
-	finding := takenManifestError("the recipe", current, "overlays/site.yaml")
-	source := &RecipeResult{takenStockManifests: map[string]error{"network-operator": finding}}
-
-	tests := []struct {
-		name    string
-		ref     ComponentRef
-		wantErr bool
-	}{
-		{"enabled and lists the manifest", ComponentRef{Name: "network-operator", ManifestFiles: []string{current}}, true},
-		{"lists it before the chart", ComponentRef{Name: "network-operator", PreManifestFiles: []string{current}}, true},
-		{"disabled", ComponentRef{Name: "network-operator", ManifestFiles: []string{current},
-			Overrides: map[string]any{"enabled": false}}, false},
-		{"took no manifest list, as on a change of deployment type", ComponentRef{Name: "network-operator", Type: ComponentTypeKustomize}, false},
-		{"another component", ComponentRef{Name: "gpu-operator", ManifestFiles: []string{current}}, false},
+// A site replaces a stock file by supplying a file at the same path, and may
+// list it in an overlay of its own. That holds for a renamed manifest at its
+// current path as it does for any other file: the recipe resolves and reads
+// the site's file.
+func TestSiteReplacesRenamedManifestAtItsCurrentPath(t *testing.T) {
+	ctx := t.Context()
+	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), "")
+	registry, err := embedded.ReadFile(ctx, RegistryFileName)
+	if err != nil {
+		t.Fatalf("read embedded registry: %v", err)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if err := source.TakenStockManifest(tt.ref); (err != nil) != tt.wantErr {
-				t.Errorf("TakenStockManifest() error = %v, wantErr %v", err, tt.wantErr)
-			}
-		})
+	const (
+		manifest = "components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml"
+		siteFile = "kind: ConfigMap\napiVersion: v1\nmetadata:\n  name: site-policy\n"
+		overlay  = "kind: RecipeMetadata\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: site-nvke\nspec:\n" +
+			"  base: vera-rubin-nvl72-nvke-ubuntu-training-kubeflow\n  criteria:\n    service: nvke\n" +
+			"    accelerator: vera-rubin-nvl72\n    os: ubuntu\n    intent: training\n    platform: kubeflow\n" +
+			"  componentRefs:\n    - name: network-operator\n      type: Helm\n      manifestFiles:\n        - " + manifest + "\n"
+	)
+	layered, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+		ExternalDir: providertest.WriteDir(t, map[string][]byte{
+			RegistryFileName:          registry,
+			overlaysDir + "site.yaml": []byte(overlay),
+			manifest:                  []byte(siteFile),
+		}),
+	})
+	if err != nil {
+		t.Fatalf("NewLayeredDataProvider: %v", err)
+	}
+	result, err := NewBuilder(WithDataProvider(layered)).BuildFromCriteria(ctx, &Criteria{
+		Service: CriteriaServiceNVKE, Accelerator: CriteriaAcceleratorVeraRubinNVL72,
+		OS: CriteriaOSUbuntu, Intent: CriteriaIntentTraining, Platform: CriteriaPlatformKubeflow,
+	})
+	if err != nil {
+		t.Fatalf("resolving against a directory that replaces the manifest: %v", err)
+	}
+	ref := result.GetComponentRef("network-operator")
+	if ref == nil || !slices.Contains(ref.ManifestFiles, manifest) {
+		t.Fatalf("the recipe does not list the manifest: %+v", ref)
+	}
+	got, err := layered.ReadFile(ctx, manifest)
+	if err != nil || string(got) != siteFile {
+		t.Errorf("the manifest reads %q (%v), want the site's file", got, err)
+	}
+}
+
+// A site file still at the path it had before the rename keeps replacing the
+// renamed embedded file. Opening the directory says so, also when nothing
+// inside the file uses an earlier spelling, and says nothing about a file at
+// a current path.
+func TestExternalFileAtEarlierPathIsAnnounced(t *testing.T) {
+	ctx := t.Context()
+	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), "")
+	registry, err := embedded.ReadFile(ctx, RegistryFileName)
+	if err != nil {
+		t.Fatalf("read embedded registry: %v", err)
+	}
+	// Names no other test uses: a notice is logged once per subject.
+	const (
+		earlierFile = overlaysDir + "vr200-announce-probe.yaml"
+		currentFile = overlaysDir + "vera-rubin-nvl72-announce-probe-b.yaml"
+		overlay     = "kind: RecipeMetadata\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: %s\nspec:\n  base: rke2\n" +
+			"  criteria:\n    service: rke2\n    accelerator: vera-rubin-nvl72\n    os: ubuntu\n    intent: training\n    platform: slurm\n"
+	)
+	var logged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	_, err = NewLayeredDataProvider(embedded, LayeredProviderConfig{
+		ExternalDir: providertest.WriteDir(t, map[string][]byte{
+			RegistryFileName: registry,
+			earlierFile:      fmt.Appendf(nil, overlay, "vera-rubin-nvl72-announce-probe"),
+			currentFile:      fmt.Appendf(nil, overlay, "vera-rubin-nvl72-announce-probe-b"),
+		}),
+	})
+	if err != nil {
+		t.Fatalf("NewLayeredDataProvider: %v", err)
+	}
+	out := logged.String()
+	if !strings.Contains(out, earlierFile) || !strings.Contains(out, overlaysDir+"vera-rubin-nvl72-announce-probe.yaml") {
+		t.Errorf("the file at an earlier path was not announced with its current path:\n%s", out)
+	}
+	if strings.Contains(out, currentFile) {
+		t.Errorf("a file at a current path was announced:\n%s", out)
 	}
 }

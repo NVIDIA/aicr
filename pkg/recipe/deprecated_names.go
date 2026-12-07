@@ -15,7 +15,6 @@
 package recipe
 
 import (
-	"context"
 	"fmt"
 	"maps"
 	"path"
@@ -267,38 +266,36 @@ func phasesOf(validation *ValidationConfig) []*ValidationPhase {
 }
 
 // earlierSpelling returns the first spelling from an earlier release the
-// recipe carries outside its criteria, with its replacement, looking in a
-// fixed order so the notice that names it is stable.
-func (r *RecipeResult) earlierSpelling() (earlier, current string, found bool) {
+// recipe carries outside its criteria, looking in a fixed order.
+func (r *RecipeResult) earlierSpelling() (earlier string, found bool) {
 	for _, name := range r.Metadata.AppliedOverlays {
-		if current, renamed := CurrentRecipeName(name); renamed {
-			return name, current, true
+		if _, renamed := CurrentRecipeName(name); renamed {
+			return name, true
 		}
 	}
 	for i := range r.Metadata.ExcludedOverlays {
-		if current, renamed := CurrentRecipeName(r.Metadata.ExcludedOverlays[i].Name); renamed {
-			return r.Metadata.ExcludedOverlays[i].Name, current, true
+		if _, renamed := CurrentRecipeName(r.Metadata.ExcludedOverlays[i].Name); renamed {
+			return r.Metadata.ExcludedOverlays[i].Name, true
 		}
 	}
 	for i := range r.Metadata.ConstraintWarnings {
-		if current, renamed := CurrentRecipeName(r.Metadata.ConstraintWarnings[i].Overlay); renamed {
-			return r.Metadata.ConstraintWarnings[i].Overlay, current, true
+		if _, renamed := CurrentRecipeName(r.Metadata.ConstraintWarnings[i].Overlay); renamed {
+			return r.Metadata.ConstraintWarnings[i].Overlay, true
 		}
 	}
 	for i := range r.ComponentRefs {
 		ref := &r.ComponentRefs[i]
 		for _, files := range [][]string{ref.ManifestFiles, ref.PreManifestFiles} {
 			for _, file := range files {
-				if current, renamed := renamedManifests[cleanManifestPath(file)]; renamed {
-					return file, current, true
+				if _, renamed := renamedManifests[cleanManifestPath(file)]; renamed {
+					return file, true
 				}
 			}
 		}
 		if ref.Name == nodewrightCustomizationsComponent {
 			if accelerator, ok := ref.Overrides["accelerator"].(string); ok {
 				if _, deprecated := DeprecatedAcceleratorNotice(accelerator); deprecated {
-					return nodewrightCustomizationsComponent + " accelerator " + normalizeCriteriaValue(accelerator),
-						string(CriteriaAcceleratorVeraRubinNVL72), true
+					return nodewrightCustomizationsComponent + " accelerator " + normalizeCriteriaValue(accelerator), true
 				}
 			}
 		}
@@ -308,25 +305,26 @@ func (r *RecipeResult) earlierSpelling() (earlier, current string, found bool) {
 			if phase.Constraints[i].Name != benchmarkProfileConstraint {
 				continue
 			}
-			if current, rewritten := currentBenchmarkProfile(phase.Constraints[i].Value); rewritten {
-				return phase.Constraints[i].Value, current, true
+			if _, rewritten := currentBenchmarkProfile(phase.Constraints[i].Value); rewritten {
+				return phase.Constraints[i].Value, true
 			}
 		}
 	}
-	return "", "", false
+	return "", false
 }
 
 // DeprecatedNotice reports whether a recipe carries a spelling from an
 // earlier release, and returns the notice owed for it. It does not change
 // the recipe.
 //
-// A hydrated recipe is an artifact: it is bundled, validated and attested as
-// it was written, and its digest identifies exactly that content. So a recipe
-// written by an earlier release is not rewritten when it is loaded. It keeps
-// working because the places that read these values accept both spellings:
-// the allowlist and registry-condition comparisons, the catalog providers for
-// a renamed manifest, the bundler for the tuning accelerator, and the
-// validators for the accelerator and the benchmark profile.
+// A hydrated recipe is an artifact: it is validated and attested as it was
+// written, and its digest identifies exactly that content. So a recipe
+// written by an earlier release is not rewritten when it is loaded. What
+// AICR produces from it, a bundle or the answer to a query, reads it through
+// InCurrentSpellings. The other places that read these values accept both
+// spellings: the allowlist and registry-condition comparisons, the catalog
+// providers for a renamed manifest, and the validators for the accelerator
+// and the benchmark profile.
 func (r *RecipeResult) DeprecatedNotice() (deprecation.Notice, bool) {
 	if r == nil {
 		return deprecation.Notice{}, false
@@ -336,13 +334,15 @@ func (r *RecipeResult) DeprecatedNotice() (deprecation.Notice, bool) {
 			return notice, true
 		}
 	}
-	earlier, current, found := r.earlierSpelling()
-	if !found {
+	if _, found := r.earlierSpelling(); !found {
 		return deprecation.Notice{}, false
 	}
+	// A fixed subject. Notices are remembered by subject for the life of
+	// the process, and what the recipe spells comes from its author, who
+	// for a server is whoever posts one.
 	return deprecation.Notice{
-		Subject:     fmt.Sprintf("%q in a recipe", earlier),
-		Replacement: fmt.Sprintf("%q", current),
+		Subject:     "a recipe that uses an earlier Vera Rubin NVL72 name",
+		Replacement: fmt.Sprintf("the %q names, by resolving the recipe again", CriteriaAcceleratorVeraRubinNVL72),
 		RemovedIn:   legacyAcceleratorRemovedIn,
 		Anchor:      legacyAcceleratorAnchor,
 	}, true
@@ -393,10 +393,9 @@ func (r *RecipeResult) NormalizeDeprecated() bool {
 }
 
 // RenamedManifestNamedTwice returns an error when the recipe names one
-// renamed manifest by both its earlier and its current path. The release that
-// wrote such a recipe read them as two files, the stock one and a site's own,
-// and they are now one, so anything produced from it would drop one of the
-// two without saying so.
+// renamed manifest by both its earlier and its current path. The two paths
+// are one file now, so the listing is ambiguous and nothing is produced from
+// it.
 func (r *RecipeResult) RenamedManifestNamedTwice() error {
 	if r == nil {
 		return nil
@@ -407,306 +406,11 @@ func (r *RecipeResult) RenamedManifestNamedTwice() error {
 // renamedManifestNamedTwice is RenamedManifestNamedTwice for the component
 // references of source, a recipe, an overlay or a mixin.
 func renamedManifestNamedTwice(refs []ComponentRef, source string) error {
-	named := make(map[string]bool)
-	for _, ref := range refs {
-		for _, file := range ref.ManifestFiles {
-			named[cleanManifestPath(file)] = true
-		}
-		for _, file := range ref.PreManifestFiles {
-			named[cleanManifestPath(file)] = true
-		}
-	}
 	for _, earlier := range slices.Sorted(maps.Keys(renamedManifests)) {
-		if current := renamedManifests[earlier]; named[earlier] && named[current] {
+		if current := renamedManifests[earlier]; listsManifest(refs, earlier) && listsManifest(refs, current) {
 			return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf(
-				"%s names %s and %s, which are one manifest under its earlier and its current name; "+
-					"give your own manifest a different file name and update the reference",
+				"%s names %s and %s, one manifest under its earlier and its current name; keep the current one",
 				source, earlier, current))
-		}
-	}
-	return nil
-}
-
-// renamedManifestRefs records, for one catalog file, the renamed manifests
-// it listed, by their current paths, and which file each listing meant when
-// it was written. The stock manifest and a site's own file had two paths
-// before the rename and share one now.
-type renamedManifestRefs struct {
-	// stock: the stock manifest, each entry being its current path and the
-	// component that lists it, joined by stockListingSep. An embedded file
-	// lists it by either path, an external one by the earlier path.
-	stock []string
-	// site: a file of the external directory, which an external file listed
-	// by the path that is now the stock manifest's.
-	site []string
-}
-
-// stockListingSep joins a manifest path and a component name in
-// renamedManifestRefs.stock. It occurs in neither.
-const stockListingSep = "\x00"
-
-// classifyRenamedManifests returns the renamed manifests refs lists, read as
-// the file at source wrote them, before any path is rewritten. It returns an
-// error when refs lists one manifest by both paths.
-func classifyRenamedManifests(refs []ComponentRef, source string, external bool) (renamedManifestRefs, error) {
-	if err := renamedManifestNamedTwice(refs, source); err != nil {
-		return renamedManifestRefs{}, err
-	}
-	return listedRenamedManifests(refs, external), nil
-}
-
-// listedRenamedManifests is classifyRenamedManifests without the error: refs
-// that list one manifest by both paths list the stock manifest and a site's
-// own file.
-func listedRenamedManifests(refs []ComponentRef, external bool) renamedManifestRefs {
-	var listed renamedManifestRefs
-	for _, earlier := range slices.Sorted(maps.Keys(renamedManifests)) {
-		current := renamedManifests[earlier]
-		for _, ref := range refs {
-			one := []ComponentRef{ref}
-			if listsManifest(one, earlier) || (!external && listsManifest(one, current)) {
-				listed.stock = append(listed.stock, current+stockListingSep+ref.Name)
-			}
-		}
-		if external && listsManifest(refs, current) {
-			listed.site = append(listed.site, current)
-		}
-	}
-	return listed
-}
-
-// classifyRenamedManifests is the package function of that name, and also
-// remembers the external files that list a site's own file at a renamed
-// manifest's current path.
-func (s *MetadataStore) classifyRenamedManifests(refs []ComponentRef, source string, external bool) (renamedManifestRefs, error) {
-	listed, err := classifyRenamedManifests(refs, source, external)
-	for _, current := range listed.site {
-		if s.siteManifests == nil {
-			s.siteManifests = make(map[string]string)
-		}
-		s.siteManifests[current] = source
-	}
-	return listed, err
-}
-
-// takenManifestPaths returns the current paths of the renamed manifests the
-// site took for files of its own, each with what lists the site's file.
-//
-// Before the rename a stock manifest and such a file had two paths. They
-// share one now, so a listing of the stock manifest would read the site's
-// file. The site took a path when the external directory supplies a file
-// there and an external catalog file, or an entry of an external registry,
-// lists it. A file nothing in the site's catalog lists replaces the stock
-// manifest, which is what a file at a stock path is for.
-func (s *MetadataStore) takenManifestPaths() (map[string]string, error) {
-	listed := map[string]string{}
-	lister, ok := s.provider.(interface{ ExternalFiles() []string })
-	if !ok {
-		return listed, nil
-	}
-	external := lister.ExternalFiles()
-	maps.Copy(listed, s.siteManifests)
-	registry, err := GetComponentRegistryFor(s.provider)
-	if err != nil {
-		return nil, err
-	}
-	for i := range registry.Components {
-		config := &registry.Components[i]
-		defaults := listedRenamedManifests(
-			[]ComponentRef{{Name: config.Name, ManifestFiles: config.ManifestFiles}}, siteRegistryEntry(config))
-		for _, current := range defaults.site {
-			listed[current] = "the registry entry for " + config.Name
-		}
-	}
-	maps.DeleteFunc(listed, func(current, _ string) bool { return !slices.Contains(external, current) })
-	return listed, nil
-}
-
-// renamedManifestCollision returns an error when the recipe being resolved
-// lists a stock manifest whose current path the site took for a file of its
-// own; see takenManifestPaths. The stock manifest would go missing without a
-// word.
-//
-// overlays names the overlays that survived selection. merged is the recipe's
-// component references before registry defaults are filled in: a component
-// that lists no manifest takes the registry's, which is a listing too.
-//
-// Only a recipe with a stock listing is refused. A site that lists its own
-// file with no stock listing in the recipe gets what it got before.
-func (s *MetadataStore) renamedManifestCollision(overlays []string, merged []ComponentRef) error {
-	taken, err := s.takenManifestPaths()
-	if err != nil || len(taken) == 0 {
-		return err
-	}
-	type listing struct {
-		from string
-		refs renamedManifestRefs
-	}
-	listings := []listing{{baseRecipeName, s.Base.renamedManifests}}
-	var mixins []string
-	for _, name := range overlays {
-		if overlay, found := s.Overlays[name]; found {
-			listings = append(listings, listing{name, overlay.renamedManifests})
-			mixins = append(mixins, overlay.Spec.Mixins...)
-		}
-	}
-	for _, name := range mixins {
-		if mixin, found := s.Mixins[name]; found {
-			listings = append(listings, listing{"mixin " + name, mixin.renamedManifests})
-		}
-	}
-	registry, err := GetComponentRegistryFor(s.provider)
-	if err != nil {
-		return err
-	}
-	var deployed []ComponentRef
-	for _, ref := range merged {
-		config := registry.Get(ref.Name)
-		if config == nil || len(ref.ManifestFiles) > 0 || !ref.IsEnabled() {
-			continue
-		}
-		// An entry that lists one manifest by both paths is refused only
-		// when the recipe takes its default and the site has a file of its
-		// own at that manifest's current path: then the two paths were two
-		// files. Otherwise they are one file, listed once.
-		from := "the registry entry for " + ref.Name
-		entry := []ComponentRef{{Name: config.Name, ManifestFiles: config.ManifestFiles}}
-		for _, current := range slices.Sorted(maps.Keys(taken)) {
-			if earlier := earlierManifestPath(current); listsManifest(entry, earlier) && listsManifest(entry, current) {
-				return renamedManifestNamedTwice(
-					[]ComponentRef{{ManifestFiles: []string{earlier, current}}}, from)
-			}
-		}
-		listings = append(listings, listing{from, listedRenamedManifests(entry, siteRegistryEntry(config))})
-		ref.ManifestFiles = CurrentManifestPaths(config.ManifestFiles, nil)
-		deployed = append(deployed, ref)
-	}
-	// A stock listing counts only when the recipe deploys it: the component
-	// that lists it is in the merged recipe, enabled, and still lists the
-	// manifest. A disabled component deploys nothing, whatever it lists.
-	for _, ref := range merged {
-		if ref.IsEnabled() {
-			deployed = append(deployed, ref)
-		}
-	}
-	for _, current := range slices.Sorted(maps.Keys(taken)) {
-		for _, ref := range deployed {
-			if !listsManifest([]ComponentRef{ref}, current) {
-				continue
-			}
-			for _, l := range listings {
-				if slices.Contains(l.refs.stock, current+stockListingSep+ref.Name) {
-					return takenManifestError(l.from, current, taken[current])
-				}
-			}
-		}
-	}
-	return nil
-}
-
-// siteRegistryEntry reports whether a registry entry's manifest defaults were
-// written by the site. A layered registry is one merged document, so the
-// entry is compared with the embedded registry's: defaults the embedded
-// entry does not carry came from the site.
-func siteRegistryEntry(config *ComponentConfig) bool {
-	stock, err := GetComponentRegistryFor(defaultEmbeddedProvider)
-	if err != nil {
-		return true
-	}
-	embedded := stock.Get(config.Name)
-	return embedded == nil || !slices.Equal(embedded.ManifestFiles, config.ManifestFiles)
-}
-
-// takenManifestError is the error for a listing of a stock manifest whose
-// path the site took.
-func takenManifestError(stock, current, site string) error {
-	return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf(
-		"%s lists the stock manifest %s, and %s lists a file of the data directory at the same path, "+
-			"so that file would replace the stock manifest; "+
-			"give your own manifest a different file name and update the reference",
-		stock, current, site))
-}
-
-// RenamedManifestCollision returns an error when the recipe, saved by an
-// earlier release, lists a stock manifest by its earlier path while the
-// catalog it is bound to took the manifest's current path for a file of its
-// own. Read in the current spellings, the recipe would get the site's file
-// in place of the stock manifest. A recipe that lists the current path was
-// resolved by a release that knows the rename, which checked it then.
-func (r *RecipeResult) RenamedManifestCollision(ctx context.Context) error {
-	if r == nil || r.provider == nil {
-		return nil
-	}
-	var deployed []ComponentRef
-	for _, ref := range r.ComponentRefs {
-		if ref.IsEnabled() {
-			deployed = append(deployed, ref)
-		}
-	}
-	return takenStockManifest(ctx, r.provider, deployed)
-}
-
-// takenStockManifest returns the error for the first of refs that lists a
-// stock manifest by its earlier path while the catalog of provider took the
-// manifest's current path.
-func takenStockManifest(ctx context.Context, provider DataProvider, refs []ComponentRef) error {
-	var listed []string
-	for _, earlier := range slices.Sorted(maps.Keys(renamedManifests)) {
-		if listsManifest(refs, earlier) {
-			listed = append(listed, renamedManifests[earlier])
-		}
-	}
-	if _, lists := provider.(interface{ ExternalFiles() []string }); len(listed) == 0 || !lists {
-		return nil
-	}
-	store, err := LoadMetadataStoreFor(ctx, provider)
-	if err != nil {
-		return err
-	}
-	taken, err := store.takenManifestPaths()
-	if err != nil {
-		return err
-	}
-	for _, current := range listed {
-		if site, isTaken := taken[current]; isTaken {
-			return takenManifestError("the recipe", current, site)
-		}
-	}
-	return nil
-}
-
-// NoteTakenStockManifests records, for a recipe about to be read in the
-// current spellings as the source of an identity inheritance, which of its
-// components would hand on a stock manifest whose path the catalog of
-// provider took. It must run before NormalizeDeprecated, which rewrites the
-// paths that tell. Whether a component is enabled is not settled until the
-// inheritance is applied, so the finding is kept for TakenStockManifest.
-func (r *RecipeResult) NoteTakenStockManifests(ctx context.Context, provider DataProvider) {
-	if r == nil || provider == nil {
-		return
-	}
-	for _, ref := range r.ComponentRefs {
-		if err := takenStockManifest(ctx, provider, []ComponentRef{ref}); err != nil {
-			if r.takenStockManifests == nil {
-				r.takenStockManifests = make(map[string]error)
-			}
-			r.takenStockManifests[ref.Name] = err
-		}
-	}
-}
-
-// TakenStockManifest returns the error NoteTakenStockManifests recorded for
-// the component ref names, when ref, a component of the recipe the
-// inheritance produced, deploys a renamed manifest: it is enabled and lists
-// one. A component the target dropped, disabled, or moved to a deployment
-// type that takes no manifest list from the source deploys none.
-func (r *RecipeResult) TakenStockManifest(ref ComponentRef) error {
-	if r == nil || !ref.IsEnabled() {
-		return nil
-	}
-	for earlier, current := range renamedManifests {
-		if listsManifest([]ComponentRef{ref}, earlier) || listsManifest([]ComponentRef{ref}, current) {
-			return r.takenStockManifests[ref.Name]
 		}
 	}
 	return nil
@@ -793,26 +497,16 @@ func ResolveTunedAccelerator(component string, values map[string]any) {
 }
 
 // CanonicalTunedAccelerator rewrites, in the resolved values of component, a
-// tuning accelerator given in the earlier spelling to the current AICR value.
-// A value override such as --set can still carry the earlier spelling, and
-// the profile locks compare against what the recipe and its profile declare,
-// which ValidateProfileLock reads in the current spelling too.
+// tuning accelerator given in the earlier spelling to the current AICR value,
+// and warns about it. The bundler reads a saved recipe in the current
+// spellings, so the earlier one reaches it only through a value override such
+// as --set. The profile locks compare against what the recipe and its profile
+// declare, which ValidateProfileLock reads in the current spelling too.
 // ResolveTunedAccelerator then turns the value into the one that is deployed.
-//
-// declared is the recipe's own reference to the component. It warns unless
-// declared holds the earlier spelling itself: a saved recipe is announced
-// when it loads, and the value then did not come from an override.
-func CanonicalTunedAccelerator(component string, values map[string]any, declared *ComponentRef) {
+func CanonicalTunedAccelerator(component string, values map[string]any) {
 	notice, rewritten := canonicalTunedAccelerator(component, values)
 	if !rewritten {
 		return
-	}
-	if declared != nil {
-		if own, ok := declared.Overrides["accelerator"].(string); ok {
-			if _, earlier := DeprecatedAcceleratorNotice(own); earlier {
-				return
-			}
-		}
 	}
 	notice.Subject = nodewrightCustomizationsComponent + " " + notice.Subject
 	deprecation.Warn(notice)

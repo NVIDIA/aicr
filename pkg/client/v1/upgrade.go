@@ -895,23 +895,23 @@ func componentIdentities(
 }
 
 // distinctRenamedManifests returns the earlier paths of the renamed component
-// manifests that the two artifacts cannot be shown to share.
+// manifests that the two artifacts are shown to differ in.
 //
 // A manifest renamed between releases is one manifest, so its two paths
-// compare as equal, but only on proof: both artifacts are bundles, each
-// rendered the manifest once, and the two renderings hold the same YAML
-// documents; see sameYAML. Comments are not data, and the rename reworded
-// them. A site can
-// replace the file through a data directory or a catalog image, and nothing
-// but the rendering says which file a bundle used. In every other case,
-// including a recipe file, which holds no rendering, the earlier path stands
-// and the comparison reports the manifest list as changed.
+// compare as equal: the comparison is of identity by path, here as for every
+// other manifest, and the rename moved the path and nothing else. The one
+// exception is evidence to the contrary. When both artifacts are bundles
+// that hold the manifest rendered, and the two renderings are not the same
+// YAML, a site changed the file along with its name, and the earlier path
+// stands so that the manifest list is reported as changed. A recipe file, a
+// bundle that keeps the manifest as a template and an omitted target hold no
+// rendering to compare, as they hold no object names.
 func distinctRenamedManifests(ctx context.Context, fromRef, toRef string) map[string]bool {
 	var distinct map[string]bool
 	for earlier, current := range recipe.RenamedManifests() {
 		source, sourceOK := renderedManifest(ctx, fromRef, earlier, current)
 		target, targetOK := renderedManifest(ctx, toRef, earlier, current)
-		if sourceOK && targetOK && slices.EqualFunc(source, target, sameYAML) {
+		if !sourceOK || !targetOK || slices.EqualFunc(source, target, sameYAML) {
 			continue
 		}
 		if distinct == nil {

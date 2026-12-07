@@ -330,9 +330,6 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	if err := recipeResult.RenamedManifestNamedTwice(); err != nil {
 		return nil, err
 	}
-	if err := recipeResult.RenamedManifestCollision(ctx); err != nil {
-		return nil, err
-	}
 	recipeResult = recipeResult.InCurrentSpellings()
 	validated := *recipeResult
 	validated.ComponentRefs = append([]recipe.ComponentRef(nil), recipeResult.ComponentRefs...)
@@ -420,7 +417,7 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	// A value override can still spell the tuning accelerator the earlier
 	// way. Bring it to the current value before the locks compare it.
 	for component, values := range componentValues {
-		recipe.CanonicalTunedAccelerator(component, values, recipeResult.GetComponentRef(component))
+		recipe.CanonicalTunedAccelerator(component, values)
 	}
 
 	if artifactErr := profileBaseline.ValidateArtifactLock(ctx, recipeResult.ComponentRefs, componentValues, dynamicValues); artifactErr != nil {
