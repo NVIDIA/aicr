@@ -232,6 +232,36 @@ func TestDistinctRenamedManifests(t *testing.T) {
 			wantDistinct: true,
 		},
 		{
+			// The order of a mapping's keys is layout, not data.
+			name: "the keys of a mapping in another order",
+			from: map[string]string{earlierFile: policy + "metadata:\n  annotations:\n    a: one\n    b: two\n"},
+			to:   map[string]string{currentFile: policy + "metadata:\n  annotations:\n    b: two\n    a: one\n"},
+		},
+		{
+			name:         "the items of a sequence in another order",
+			from:         map[string]string{earlierFile: policy + "items:\n  - one\n  - two\n"},
+			to:           map[string]string{currentFile: policy + "items:\n  - two\n  - one\n"},
+			wantDistinct: true,
+		},
+		{
+			name:         "a repeated key",
+			from:         map[string]string{earlierFile: policy + "a: one\na: one\n"},
+			to:           map[string]string{currentFile: policy + "a: one\na: one\n"},
+			wantDistinct: true,
+		},
+		{
+			// Another release may render a file of the same name. The
+			// manifest is found in its own component's release, so the
+			// change to it is still seen.
+			name: "another release renders a file of the same name",
+			from: map[string]string{
+				earlierFile: policy,
+				"020-other-release/templates/nic-cluster-policy-nvke-vr200.yaml": policy,
+			},
+			to:           map[string]string{currentFile: sitePolicy},
+			wantDistinct: true,
+		},
+		{
 			name:         "a second document on one side",
 			from:         map[string]string{earlierFile: policy},
 			to:           map[string]string{currentFile: policy + "---\nkind: ConfigMap\n"},

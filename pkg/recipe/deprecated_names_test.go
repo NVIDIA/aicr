@@ -290,6 +290,8 @@ func TestCurrentOverlayPath(t *testing.T) {
 		{"earlier overlay file", "overlays/vr200-rke2-ubuntu-training.yaml", "overlays/vera-rubin-nvl72-rke2-ubuntu-training.yaml", true},
 		{"current overlay file", "overlays/vera-rubin-nvl72-rke2-ubuntu-training.yaml", "overlays/vera-rubin-nvl72-rke2-ubuntu-training.yaml", false},
 		{"another overlay", "overlays/gb200-eks-ubuntu-training.yaml", "overlays/gb200-eks-ubuntu-training.yaml", false},
+		{"a file named for the bare value", "overlays/vr200.yaml", "overlays/vera-rubin-nvl72.yaml", true},
+		{"a longer value sharing the prefix", "overlays/vr2000.yaml", "overlays/vr2000.yaml", false},
 		{"outside overlays", "components/x/vr200-values.yaml", "components/x/vr200-values.yaml", false},
 	}
 	for _, tt := range tests {
@@ -1883,6 +1885,7 @@ func TestOverlayFilesUnderBothNames(t *testing.T) {
 		current []byte // overlays/vera-rubin-nvl72-lab.yaml
 		between []byte // overlays/vf-lab.yaml, which sorts between the two
 		other   bool   // the current-named file is not an overlay
+		bare    bool   // the files are named for the bare value: vr200.yaml
 		wantErr bool
 	}{
 		{name: "both define one overlay under the current name", earlier: overlay("lab-training", "training"),
@@ -1893,6 +1896,9 @@ func TestOverlayFilesUnderBothNames(t *testing.T) {
 			current: overlay("lab-training", "training"), between: overlay("lab-training", "training"), wantErr: true},
 		{name: "each defines its own overlay", earlier: overlay("lab-training", "training"),
 			current: overlay("lab-inference", "inference")},
+		// A file named for the accelerator value alone is renamed too.
+		{name: "both define one overlay, in files named for the bare value", earlier: overlay("lab-training", "training"),
+			current: overlay("lab-training", "training"), bare: true, wantErr: true},
 		// Another kind of document under overlays/ may share the overlay's
 		// name: it is not a second copy of the overlay.
 		{name: "one is an overlay and the other a ConfigMap of the same name", earlier: overlay("lab-training", "training"),
@@ -1900,10 +1906,14 @@ func TestOverlayFilesUnderBothNames(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			earlierFile, currentFile := "vr200-lab.yaml", "vera-rubin-nvl72-lab.yaml"
+			if tt.bare {
+				earlierFile, currentFile = "vr200.yaml", "vera-rubin-nvl72.yaml"
+			}
 			files := map[string][]byte{
-				RegistryFileName:                          registry,
-				overlaysDir + "vr200-lab.yaml":            tt.earlier,
-				overlaysDir + "vera-rubin-nvl72-lab.yaml": tt.current,
+				RegistryFileName:          registry,
+				overlaysDir + earlierFile: tt.earlier,
+				overlaysDir + currentFile: tt.current,
 			}
 			if tt.between != nil {
 				files[overlaysDir+"vf-lab.yaml"] = tt.between
@@ -1913,7 +1923,7 @@ func TestOverlayFilesUnderBothNames(t *testing.T) {
 				t.Fatalf("NewLayeredDataProvider: error = %v, wantErr %v", err, tt.wantErr)
 			}
 			if err != nil {
-				for _, want := range []string{"vr200-lab.yaml", "vera-rubin-nvl72-lab.yaml"} {
+				for _, want := range []string{overlaysDir + earlierFile, overlaysDir + currentFile} {
 					if !strings.Contains(err.Error(), want) {
 						t.Errorf("error %q does not name %s", err, want)
 					}

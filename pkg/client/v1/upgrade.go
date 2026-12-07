@@ -936,9 +936,20 @@ func renderedManifest(ctx context.Context, ref, earlier, current string) ([]*yam
 	if !isBundle {
 		return nil, false
 	}
-	suffixes := []string{
-		"/templates/" + path.Base(earlier), "/templates/" + earlier,
-		"/templates/" + path.Base(current), "/templates/" + current,
+	// The component's own templates directory: a manifest of another
+	// component may have the same file name.
+	component := manifestComponent(current)
+	matches := func(slashed string) bool {
+		for _, catalogPath := range []string{earlier, current} {
+			if strings.HasSuffix(slashed, "/templates/"+catalogPath) {
+				return true
+			}
+			release, file, isTemplate := strings.Cut(slashed, "/templates/")
+			if isTemplate && file == path.Base(catalogPath) && strings.Contains(path.Base(release), component) {
+				return true
+			}
+		}
+		return false
 	}
 	var found []string
 	walkErr := filepath.WalkDir(dir, func(name string, entry fs.DirEntry, err error) error {
@@ -959,11 +970,8 @@ func renderedManifest(ctx context.Context, ref, earlier, current string) ([]*yam
 			}
 			return nil
 		}
-		for _, suffix := range suffixes {
-			if strings.HasSuffix(slashed, suffix) {
-				found = append(found, name)
-				break
-			}
+		if matches(slashed) {
+			found = append(found, name)
 		}
 		return nil
 	})
@@ -1001,8 +1009,8 @@ func renderedManifest(ctx context.Context, ref, earlier, current string) ([]*yam
 }
 
 // sameYAML reports whether two YAML nodes hold the same data: the same
-// structure, in the same order, with the same type and the same text for
-// every scalar. Comments and layout are not data. Scalars are compared as
+// structure, with sequences in the same order, and the same type and text
+// for every scalar. Comments and layout are not data. Scalars are compared as
 // written and not as the values they parse to, because what reads the
 // manifest may keep two spellings of one date or number apart.
 func sameYAML(a, b *yaml.Node) bool {
@@ -1021,7 +1029,53 @@ func sameYAML(a, b *yaml.Node) bool {
 	if a.Kind == yaml.ScalarNode && (plainScalar(a) != plainScalar(b) || a.Style&fixed != b.Style&fixed) {
 		return false
 	}
-	return sameYAML(a.Alias, b.Alias) && slices.EqualFunc(a.Content, b.Content, sameYAML)
+	if !sameYAML(a.Alias, b.Alias) {
+		return false
+	}
+	if a.Kind == yaml.MappingNode {
+		return sameYAMLMapping(a, b)
+	}
+	return slices.EqualFunc(a.Content, b.Content, sameYAML)
+}
+
+// sameYAMLMapping reports whether two mappings hold the same keys with the
+// same values. The order of the keys is layout, not data: no reader of the
+// manifest tells two orders apart. A mapping with a repeated key is never
+// the same as another, since readers differ on which value they keep.
+func sameYAMLMapping(a, b *yaml.Node) bool {
+	if len(a.Content) != len(b.Content) || len(a.Content)%2 != 0 {
+		return false
+	}
+	matched := make([]bool, len(b.Content)/2)
+	for i := 0; i < len(a.Content); i += 2 {
+		found := false
+		for j := 0; j < len(b.Content); j += 2 {
+			if !sameYAML(a.Content[i], b.Content[j]) {
+				continue
+			}
+			if found || matched[j/2] {
+				return false
+			}
+			found, matched[j/2] = true, true
+			if !sameYAML(a.Content[i+1], b.Content[j+1]) {
+				return false
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+// manifestComponent returns the component a manifest belongs to, from its
+// catalog path, components/<component>/manifests/<file>.
+func manifestComponent(catalogPath string) string {
+	parts := strings.Split(catalogPath, "/")
+	if len(parts) < 2 {
+		return ""
+	}
+	return parts[1]
 }
 
 // plainScalar reports whether a scalar is written without quotes and not as

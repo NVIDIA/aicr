@@ -158,9 +158,12 @@ func currentOverlayPath(catalogPath string) (string, bool) {
 	if !strings.HasPrefix(catalogPath, overlaysDir) {
 		return catalogPath, false
 	}
+	// The name without its extension, so that a file named for the bare
+	// accelerator value, "vr200.yaml", is one too.
 	dir, file := path.Split(catalogPath)
-	current, renamed := CurrentRecipeName(file)
-	return dir + current, renamed
+	ext := path.Ext(file)
+	current, renamed := CurrentRecipeName(strings.TrimSuffix(file, ext))
+	return dir + current + ext, renamed
 }
 
 // CurrentManifestPaths returns files with every manifest named by its earlier
@@ -245,8 +248,10 @@ func earlierOverlayPath(catalogPath string) (string, bool) {
 		return catalogPath, false
 	}
 	dir, file := path.Split(catalogPath)
-	earlier, renamed := swapNamePrefix(file, string(CriteriaAcceleratorVeraRubinNVL72), string(CriteriaAcceleratorVR200))
-	return dir + earlier, renamed
+	ext := path.Ext(file)
+	earlier, renamed := swapNamePrefix(strings.TrimSuffix(file, ext),
+		string(CriteriaAcceleratorVeraRubinNVL72), string(CriteriaAcceleratorVR200))
+	return dir + earlier + ext, renamed
 }
 
 // currentBenchmarkProfile returns an "accelerator/service" benchmark profile
