@@ -118,6 +118,10 @@ recipes:
     sources:
       - slug: 5bf9e82f0e90a11528ac85f4bcb866c8
         class: community
+  - id: h100-gke-cos-inference-runai-gpustack-gke-default
+    sources:
+      - slug: dbb56e2a4e1e31849b47b0b98968fae7
+        class: community
   - id: h100-gke-cos-training
     sources:
       - slug: 7c4c0edc8c765a95a0f3afdb3bbb8e91

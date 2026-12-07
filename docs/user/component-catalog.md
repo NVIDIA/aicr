@@ -3279,13 +3279,20 @@ What has run, all by hand on GKE under Run:ai 3.0.26:
 - **A NIM service submitted through Run:ai's API,** once the NIM operator's
   admission webhook was turned off on that cluster, for the reason given
   above. Its pod was bound by `runai-scheduler` and the model answered.
+- **The GKE leaf, installed in one pass with the NIM operator's admission
+  webhook already off.** `RunaiConfig` reached Available, Run:ai's report
+  showed `lws` and `knative` available, the deployment checks passed, the
+  conformance checks passed except `robust-controller`, which skips because
+  the leaf has neither `kubeflow-trainer` nor `dynamo-platform`, and the
+  `runai-serve` step passed. No NIM service was created on that install.
 
 On that GKE cluster every NIM container also needed `/usr/local/nvidia/lib64`
 on `LD_LIBRARY_PATH` to find the GPU driver GKE installs, with or without
 Run:ai.
 
-Not run: a fresh install with the webhook already off, a multi-node NIM
-service created through Run:ai, Run:ai's UI, and anything on EKS.
+Not run: a NIM service on an install with the webhook already off, a
+multi-node NIM service created through Run:ai, Run:ai's UI, and anything on
+EKS.
 
 The NIM operator installs into `nvidia-nim`, as on every AICR recipe; Run:ai's
 own installer uses `nim-operator`. Serving 1.23 refuses to start below

@@ -118,7 +118,7 @@ Today every committed pointer is `community`, published from a contributor fork 
 | gb300-gke-cos-inference-dynamo | gke | gb300 | cos | inference | dynamo | pass | R:0 D:4 P:0 C:12 | pending | — |
 | gb300-gke-cos-training-kubeflow | gke | gb300 | cos | training | kubeflow | pass | R:0 D:4 P:0 C:11 | pending | — |
 | h100-gke-cos-inference-dynamo | gke | h100 | cos | inference | dynamo | pass | R:0 D:4 P:1 C:12 | pending | — |
-| h100-gke-cos-inference-runai | gke | h100 | cos | inference | runai | pass | R:0 D:4 P:0 C:12 | pending | — |
+| h100-gke-cos-inference-runai | gke | h100 | cos | inference | runai | pass | R:0 D:4 P:0 C:12 | pending | community |
 | h100-gke-cos-training-kubeflow | gke | h100 | cos | training | kubeflow | pass | R:0 D:6 P:1 C:11 | pending | community |
 | h100-gke-cos-training-kueue | gke | h100 | cos | training | kueue | pass | R:0 D:6 P:1 C:10 | pending | — |
 | h100-gke-cos-training-runai | gke | h100 | cos | training | runai | pass | R:0 D:6 P:1 C:10 | pending | community |
