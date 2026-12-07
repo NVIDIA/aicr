@@ -163,11 +163,39 @@ func TestDistinctRenamedManifests(t *testing.T) {
 		return dir
 	}
 
+	// lists returns a recipe that lists the manifest, by path, under
+	// component.
+	lists := func(component, path string) *RecipeResult {
+		return &RecipeResult{
+			Components: []ComponentRef{{Name: component}},
+			internal: &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{
+				Name: component, ManifestFiles: []string{path},
+			}}},
+		}
+	}
+
 	tests := []struct {
 		name         string
 		from, to     map[string]string
+		component    string // the component that lists the manifest; network-operator when empty
 		wantDistinct bool
 	}{
+		{
+			// A recipe may list the manifest under any component. The
+			// rendering is in that component's release, not in the one
+			// the manifest's catalog path is named for.
+			name:         "a site component lists the manifest, and its rendering changed",
+			component:    "site-network",
+			from:         map[string]string{"016-site-network/templates/nic-cluster-policy-nvke-vr200.yaml": policy},
+			to:           map[string]string{"016-site-network/templates/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml": sitePolicy},
+			wantDistinct: true,
+		},
+		{
+			name:      "a site component lists the manifest, unchanged",
+			component: "site-network",
+			from:      map[string]string{"016-site-network/templates/nic-cluster-policy-nvke-vr200.yaml": policy},
+			to:        map[string]string{"016-site-network/templates/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml": policy},
+		},
 		{
 			name: "the same rendering under each name, comments reworded",
 			from: map[string]string{earlierFile: "# Policy for NVKE VR200, see nvke-vr200.yaml.\n" + policy},
@@ -345,26 +373,26 @@ func TestDistinctRenamedManifests(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			component := tt.component
+			if component == "" {
+				component = "network-operator"
+			}
 			from, to := build(t, tt.from), build(t, tt.to)
-			distinct := distinctRenamedManifests(t.Context(), from, to)
-			if distinct[earlier] != tt.wantDistinct {
-				t.Errorf("distinctRenamedManifests()[%s] = %v, want %v", earlier, distinct[earlier], tt.wantDistinct)
+			source := lists(component, earlier)
+			distinct := distinctRenamedManifests(t.Context(), from, source, to)
+			if distinct[component][earlier] != tt.wantDistinct {
+				t.Errorf("distinctRenamedManifests()[%s][%s] = %v, want %v", component, earlier, distinct[component][earlier], tt.wantDistinct)
 			}
 			// The answer does not depend on which bundle is the source.
-			if reversed := distinctRenamedManifests(t.Context(), to, from); reversed[earlier] != tt.wantDistinct {
-				t.Errorf("reversed: distinctRenamedManifests()[%s] = %v, want %v", earlier, reversed[earlier], tt.wantDistinct)
-			}
-			source := &RecipeResult{
-				Components: []ComponentRef{{Name: "network-operator"}},
-				internal: &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{
-					Name: "network-operator", ManifestFiles: []string{earlier},
-				}}},
+			reversed := distinctRenamedManifests(t.Context(), to, lists(component, current), from)
+			if reversed[component][earlier] != tt.wantDistinct {
+				t.Errorf("reversed: distinctRenamedManifests()[%s][%s] = %v, want %v", component, earlier, reversed[component][earlier], tt.wantDistinct)
 			}
 			want := current
 			if tt.wantDistinct {
 				want = earlier
 			}
-			got := componentIdentities(source, nil, distinct)["network-operator"].ManifestFiles
+			got := componentIdentities(source, nil, distinct)[component].ManifestFiles
 			if len(got) != 1 || got[0] != want {
 				t.Errorf("the source manifest compares as %v, want %s", got, want)
 			}

@@ -241,7 +241,7 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 	defer c.inflight.Done()
 
 	fromNames, toNames, skipped := c.objectNames(ctx, req, to)
-	distinct := distinctRenamedManifests(ctx, req.From, req.To)
+	distinct := distinctRenamedManifests(ctx, req.From, from, req.To)
 	fromTable, toTable := componentIdentities(from, fromNames, distinct), componentIdentities(to, toNames, distinct)
 	var cluster clusterRead
 	if fromCluster {
@@ -856,10 +856,10 @@ func inheritedRecipePath(ref string) (string, error) {
 // them, which Helm applies as delete-and-recreate. objectNames supplies the
 // table, or nil where the artifacts could not state it.
 //
-// distinctManifests holds the earlier paths of renamed manifests that are not
+// distinctManifests holds, per component, the earlier paths of renamed manifests that are not
 // read as their current path; see distinctRenamedManifests.
 func componentIdentities(
-	r *RecipeResult, objectNames map[string]map[string]string, distinctManifests map[string]bool,
+	r *RecipeResult, objectNames map[string]map[string]string, distinctManifests map[string]map[string]bool,
 ) map[string]upgrade.Identity {
 
 	if r == nil {
@@ -885,8 +885,8 @@ func componentIdentities(
 				// A recipe saved by an earlier release names a renamed
 				// manifest by its earlier path; it is the same manifest
 				// unless a site replaced it.
-				id.ManifestFiles = recipe.CurrentManifestPaths(ref.ManifestFiles, distinctManifests)
-				id.PreManifestFiles = recipe.CurrentManifestPaths(ref.PreManifestFiles, distinctManifests)
+				id.ManifestFiles = recipe.CurrentManifestPaths(ref.ManifestFiles, distinctManifests[c.Name])
+				id.PreManifestFiles = recipe.CurrentManifestPaths(ref.PreManifestFiles, distinctManifests[c.Name])
 			}
 		}
 		table[c.Name] = id
@@ -906,46 +906,61 @@ func componentIdentities(
 // stands so that the manifest list is reported as changed. A recipe file, a
 // bundle that keeps the manifest as a template and an omitted target hold no
 // rendering to compare, as they hold no object names.
-func distinctRenamedManifests(ctx context.Context, fromRef, toRef string) map[string]bool {
-	var distinct map[string]bool
+//
+// A recipe lists a manifest under a component, and any component may list
+// it, so the rendering is looked for in the release of the component the
+// source recipe lists it under. The result is keyed by that component.
+func distinctRenamedManifests(ctx context.Context, fromRef string, from *RecipeResult, toRef string) map[string]map[string]bool {
+	if from == nil || from.internal == nil {
+		return nil
+	}
+	var distinct map[string]map[string]bool
 	for earlier, current := range recipe.RenamedManifests() {
-		source, sourceOK := renderedManifest(ctx, fromRef, earlier, current)
-		target, targetOK := renderedManifest(ctx, toRef, earlier, current)
-		if !sourceOK || !targetOK || slices.EqualFunc(source, target, sameYAML) {
-			continue
+		for _, ref := range from.internal.ComponentRefs {
+			listed := append(slices.Clone(ref.ManifestFiles), ref.PreManifestFiles...)
+			if !slices.Contains(recipe.CurrentManifestPaths(listed, nil), current) {
+				continue
+			}
+			source, sourceOK := renderedManifest(ctx, fromRef, ref.Name, earlier, current)
+			target, targetOK := renderedManifest(ctx, toRef, ref.Name, earlier, current)
+			if !sourceOK || !targetOK || slices.EqualFunc(source, target, sameYAML) {
+				continue
+			}
+			if distinct == nil {
+				distinct = make(map[string]map[string]bool)
+			}
+			if distinct[ref.Name] == nil {
+				distinct[ref.Name] = make(map[string]bool)
+			}
+			distinct[ref.Name][earlier] = true
 		}
-		if distinct == nil {
-			distinct = make(map[string]bool)
-		}
-		distinct[earlier] = true
 	}
 	return distinct
 }
 
-// renderedManifest returns the YAML documents the bundle at ref rendered for
-// the manifest renamed from earlier to current. It reports false when ref is not a bundle directory, when the
+// renderedManifest returns the YAML documents the bundle at ref rendered, in
+// the release of component, for the manifest renamed from earlier to
+// current. It reports false when ref is not a bundle directory, when the
 // bundle rendered the manifest under both names or not at all, when the
 // rendering cannot be read whole or is not YAML, and when it is still a
 // template.
 //
-// A deployer writes a manifest into a templates directory, under its file
-// name or under its whole catalog path. The copies of the site's own files
-// under data/ are inputs, not renderings.
-func renderedManifest(ctx context.Context, ref, earlier, current string) ([]*yaml.Node, bool) {
+// The copies of the site's own files under data/ are inputs, not renderings.
+func renderedManifest(ctx context.Context, ref, component, earlier, current string) ([]*yaml.Node, bool) {
 	dir, isBundle := bundleDirectory(ref)
 	if !isBundle {
 		return nil, false
 	}
-	// The component's own templates directory: a manifest of another
-	// component may have the same file name.
-	component := manifestComponent(current)
+	// The templates directory of the component's own release: another
+	// release may render a file of the same name. A deployer writes the
+	// manifest there under its file name or under its whole catalog path.
 	matches := func(slashed string) bool {
+		release, file, isTemplate := strings.Cut(slashed, "/templates/")
+		if !isTemplate || !componentRelease(path.Base(release), component) {
+			return false
+		}
 		for _, catalogPath := range []string{earlier, current} {
-			if strings.HasSuffix(slashed, "/templates/"+catalogPath) {
-				return true
-			}
-			release, file, isTemplate := strings.Cut(slashed, "/templates/")
-			if isTemplate && file == path.Base(catalogPath) && componentRelease(path.Base(release), component) {
+			if file == catalogPath || file == path.Base(catalogPath) {
 				return true
 			}
 		}
@@ -1079,16 +1094,6 @@ func componentRelease(dir, component string) bool {
 		name = strings.TrimPrefix(name, "-")
 	}
 	return component != "" && (name == component || name == component+"-pre" || name == component+"-post")
-}
-
-// manifestComponent returns the component a manifest belongs to, from its
-// catalog path, components/<component>/manifests/<file>.
-func manifestComponent(catalogPath string) string {
-	parts := strings.Split(catalogPath, "/")
-	if len(parts) < 2 {
-		return ""
-	}
-	return parts[1]
 }
 
 // plainScalar reports whether a scalar is written without quotes and not as
