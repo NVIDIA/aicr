@@ -284,8 +284,9 @@ func TestDynamoSnapshotMixin_NotAdoptedByShippedRecipes(t *testing.T) {
 }
 
 // TestDynamoSnapshotMixin_FailsWithoutDynamo composes the mixin onto a leaf
-// that has no dynamo-platform. Resolution must fail rather than install a bare
-// dynamo-platform with registry defaults and checkpointing on.
+// that has no dynamo-platform. Its requiredComponents fails resolution rather
+// than let its dynamo-platform entry install a bare dynamo-platform with
+// registry defaults and checkpointing on.
 func TestDynamoSnapshotMixin_FailsWithoutDynamo(t *testing.T) {
 	const leaf = "h100-eks-ubuntu-inference"
 	ctx, store := dynamoSnapshotUncachedStore(t)
@@ -308,7 +309,8 @@ func TestDynamoSnapshotMixin_FailsWithoutDynamo(t *testing.T) {
 		t.Fatalf("composing %s onto %s resolved; it must fail without dynamo-platform", dynamoSnapshotMixin, leaf)
 	}
 	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
-	if !strings.Contains(err.Error(), "dynamo-platform") {
-		t.Errorf("error = %v, want it to name dynamo-platform", err)
+	want := `mixin "` + dynamoSnapshotMixin + `" requires component "dynamo-platform"`
+	if !strings.Contains(err.Error(), want) {
+		t.Errorf("error = %v, want it to contain %q", err, want)
 	}
 }

@@ -133,7 +133,7 @@ components:
 | `validations` | []`ComponentValidationConfig` | no | Bundle-time validation checks (function, severity, conditions, message) |
 | `healthCheck.assertFile` | string | **yes** | Chainsaw assert YAML (relative to data dir) consumed by `aicr validate --phase deployment` (runtime — #1220) and by `make check-health` locally. Content is restricted to the read-only `assert` / `error` operation allowlist. Enforced at PR time by `pkg/recipe.TestComponentRegistry_RequiresHealthCheck` (every component must declare a path) and `pkg/chainsaw.TestValidateTestReadOnly_RegistryContent` (every declared path must pass the allowlist) — see #1223. |
 | `upgrades.file` | string | no | Path to a `ComponentUpgrades` transition record (relative to data dir, e.g. `components/nodewright-operator/upgrades.yaml`), ADR-021. Empty means the component has no transition records. See [Transition records](#transition-records) below. |
-| `mixinSafeOverridePaths` | []string | no | Exact dotted value paths a `RecipeMixin` may set on this component via `Overrides` (see [Mixin Composition](#mixin-composition)). Empty (the default) means the component hasn't opted in: a mixin introducing it fresh keeps unrestricted `valuesFile`/`overrides`, but once it's already in the chain every mixin `Overrides` path is rejected. Non-empty, a mixin introducing it fresh sets no `valuesFile`, and an entry with `overrides` but no `type` cannot introduce it. Entries must be exact leaf paths — an ancestor/descendant pair is rejected at registry load |
+| `mixinSafeOverridePaths` | []string | no | Exact dotted value paths a `RecipeMixin` may set on this component via `Overrides` (see [Mixin Composition](#mixin-composition)). Empty (the default) means the component hasn't opted in: a mixin introducing it fresh keeps unrestricted `valuesFile`/`overrides`, but once it's already in the chain every mixin `Overrides` path is rejected. Non-empty, a mixin introducing it fresh sets no `valuesFile` and only listed paths; for `dynamo-platform` that only warns until v2.0.0 ([Deprecations](../user/deprecations.md#mixins-that-introduce-dynamo-platform-with-a-values-file-or-other-overrides)). Entries must be exact leaf paths — an ancestor/descendant pair is rejected at registry load |
 | `telemetry` | `TelemetryConfig` | no | Runtime metrics contract (ADR-026): a consumer declares `promql.monitorsFrom` and `promql.series`; the runtime Prometheus server declares `promqlServer` value paths the bundler fills. See [Runtime metrics declarations](../integrator/recipe-development.md#runtime-metrics-declarations) |
 | `argocd.syncRetry` | `ArgoCDSyncRetryConfig` | no | Default `spec.syncPolicy.retry` for the component's primary Application under the `argocd` and `argocd-helm` deployers, applied only when the recipe includes every component in `whenComponents`. A sync retry set for the bundle (`--argocd-sync-retry-*` or the config file) replaces it. The limit must be at least `1`, and `whenComponents` must name other registry components |
 | `gkeCriticalPriority` | bool | no | Synthesize ResourceQuota on GKE so `system-*-critical` pods admit |
@@ -409,8 +409,17 @@ an overlay composes at most one of them.
 
 **Mixin rules:**
 
-- A mixin carries only `constraints` and `componentRefs`. Setting
-  `criteria`, `base`, `mixins`, or `validation` is rejected at load.
+- A mixin carries only `constraints`, `componentRefs` and
+  `requiredComponents`. Setting `criteria`, `base`, `mixins`, or
+  `validation` is rejected at load.
+- `requiredComponents` names components the recipe must already include,
+  from its inheritance chain or a mixin earlier in `spec.mixins`; the
+  mixin's own `componentRefs` do not count. On a recipe without one,
+  resolution fails with `INVALID_REQUEST`. `dynamo-snapshot` requires
+  `dynamo-platform`, whose overrides it sets: without the requirement, its
+  entry would install a `dynamo-platform` with registry defaults on a leaf
+  without Dynamo. Static validation rejects an empty, repeated or unknown
+  name.
 - Resolution order: base chain merged first, then mixins applied to
   the merged result, in `spec.mixins` list order. A leaf adopts a
   mixin by listing its file basename in `spec.mixins`.
@@ -446,15 +455,11 @@ an overlay composes at most one of them.
   permitting it would let a mixin smuggle in a non-allowlisted value
   (e.g. `nvsentinel`'s deliberately-excluded `global.tracing.endpoint`)
   that it could not set via `overrides`. Such a component must receive
-  its values through allowlisted `overrides` only.
-  Such a component also cannot be introduced by an entry that sets
-  `overrides` but no `type`: its overrides tune the component the chain
-  already chose, so on a chain without it resolution fails with
-  `INVALID_REQUEST` rather than install it with registry defaults
-  (`dynamo-snapshot` on a leaf without `dynamo-platform`). An untyped
-  entry with no `overrides` may still introduce one, for example an
-  entry that names only `nvsentinel` and its `namespace` on a chain
-  without `nvsentinel`.
+  its values through allowlisted `overrides` only. `dynamo-platform`,
+  whose list arrived after v1.0.0, is the exception until v2.0.0:
+  introducing it with a `valuesFile` or overrides outside the list
+  warns instead of failing
+  ([Deprecations](../user/deprecations.md#mixins-that-introduce-dynamo-platform-with-a-values-file-or-other-overrides)).
 - `overrides` is neither unconditionally allowed nor unconditionally
   rejected: `mixinOverridesSafeForMerge` (see
   `pkg/recipe/metadata_store.go`) permits it path-by-path, gated by
@@ -471,7 +476,8 @@ an overlay composes at most one of them.
   doesn't own. This applies the same way whether the mixin is
   introducing the component fresh or it's already in the chain — a
   component with a *non-empty* declared allowlist can't have it
-  bypassed by claiming to add the component as new. A component whose
+  bypassed by claiming to add the component as new (for
+  `dynamo-platform` that only warns until v2.0.0, as above). A component whose
   owner has never declared `mixinSafeOverridePaths` at all (no
   registry entry, or a registry entry with no allowlist — most
   components today, e.g. `agentgateway-crds`, `kubeflow-trainer`)
@@ -569,8 +575,9 @@ base chain (root → leaf) → mixins → selected profile → registry defaults
 
 The base inheritance chain is merged first (root → leaf, later
 ancestors override earlier ones on same-named entries). Mixins are
-applied **after** the chain, not before it: `mergeMixins` appends each
-referenced mixin's constraints and componentRefs. A mixin constraint
+applied **after** the chain, not before it: `mergeMixins` checks each
+referenced mixin's `requiredComponents`, then appends its constraints and
+componentRefs. A mixin constraint
 whose name already exists in the chain (or in another mixin) is
 **rejected** — constraints have no merge semantic, so a name collision
 is treated as an unambiguous conflict, not resolved by last-wins

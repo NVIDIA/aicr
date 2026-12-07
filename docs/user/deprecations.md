@@ -623,6 +623,30 @@ AICR has to use the current value.
   value to it, so a comparison against the deprecated constant no longer
   matches.
 
+### Mixins that introduce `dynamo-platform` with a values file or other overrides
+
+**Surface:** CLI, Go SDK ·
+**Deprecated in:** v1.5 · **Removed in:** v2.0.0
+
+`dynamo-platform` now declares `mixinSafeOverridePaths`
+(`dynamo-operator.checkpoint.enabled`), so the `dynamo-snapshot` mixin can turn
+on the Dynamo operator's checkpoint feature. A mixin may introduce a component
+that declares the list only without a `valuesFile` and with overrides on the
+listed paths ([Mixin Composition](../contributor/recipe.md#mixin-composition)).
+Before v1.5, a `RecipeMixin` in a `--data` catalog could introduce
+`dynamo-platform` on a recipe without it with any `valuesFile` or `overrides`.
+
+Through v1.x, such a mixin resolves as before, and resolution warns, naming
+the mixin, its `valuesFile`, every override path outside the list and any
+override key that is empty or contains a dot. From v2.0.0
+resolution fails with `INVALID_REQUEST`. Go SDK callers see the warning through
+`slog`; no identifier is deprecated, so `staticcheck` reports nothing. The
+embedded catalog has no such mixin.
+
+**What to do.** Declare `dynamo-platform` in your overlay's `componentRefs`,
+where its `valuesFile` and `overrides` are not restricted, and keep only the
+listed paths in the mixin.
+
 ## Removed
 
 ### Alpha artifact `apiVersion` values

@@ -25,6 +25,9 @@ apiVersion: aicr.run/v1beta1
 metadata:
   name: dynamo-snapshot
 spec:
+  # Tunes the recipe's own dynamo-platform; a recipe without it fails resolution.
+  requiredComponents:
+    - dynamo-platform
   componentRefs:
     - name: snapshot
       type: Helm
@@ -34,9 +37,7 @@ spec:
         - gpu-operator
 
     # The checkpoint feature watches the Snapshot CRDs, so Snapshot goes first.
-    # The override path is allowlisted in mixinSafeOverridePaths. With no type,
-    # this entry cannot introduce dynamo-platform, so a recipe without it fails
-    # resolution.
+    # The override path is allowlisted in mixinSafeOverridePaths.
     - name: dynamo-platform
       dependencyRefs:
         - snapshot

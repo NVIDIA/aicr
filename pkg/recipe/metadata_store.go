@@ -30,6 +30,7 @@ import (
 
 	"aicr.run/pkg/artifact"
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/deprecation"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/header"
 	"gopkg.in/yaml.v3"
@@ -878,6 +879,13 @@ func (s *MetadataStore) mergeMixins(ctx context.Context, mergedSpec *RecipeMetad
 				fmt.Sprintf("mixin %q not found in recipes/mixins/", mixinName))
 		}
 
+		for _, name := range mixin.Spec.RequiredComponents {
+			if !existingComponents[name] {
+				return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+					fmt.Sprintf("mixin %q requires component %q, which the recipe does not include; apply the mixin to a recipe that includes it", mixinName, name))
+			}
+		}
+
 		// Constraint conflict: a mixin constraint with the same name as one
 		// already in scope is unambiguously a conflict because constraints
 		// don't compose.
@@ -927,24 +935,19 @@ func (s *MetadataStore) mergeMixins(ctx context.Context, mergedSpec *RecipeMetad
 				// existing component) -- a mixin could otherwise smuggle a
 				// non-allowlisted value (e.g. nvsentinel's excluded
 				// global.tracing.endpoint) through a values file instead of
-				// inline Overrides.
-				hasAllowlist, err := componentHasMixinAllowlist(s.provider, c.Name)
+				// inline Overrides. A component in
+				// mixinIntroductionDeprecations only warns until the notice's
+				// release.
+				allowlist, err := componentMixinAllowlist(s.provider, c.Name)
 				if err != nil {
 					return nil, err
 				}
-				if !hasAllowlist {
+				if len(allowlist) == 0 {
 					continue
 				}
-				// On a component with an allowlist, overrides on an entry
-				// with no type tune the component the chain already chose.
-				// Introduced fresh, the entry would install it with registry
-				// defaults and none of the leaf's values (e.g. a bare
-				// dynamo-platform from dynamo-snapshot on a leaf without
-				// Dynamo), so resolution fails instead. An untyped entry
-				// without overrides may still introduce one.
-				if c.Type == "" && len(c.Overrides) > 0 {
-					return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
-						fmt.Sprintf("mixin %q component %q sets overrides but no type, so it only tunes a component the recipe already has, and the recipe has no %q; apply the mixin to a recipe that includes it", mixinName, c.Name, c.Name))
+				if notice, deferred := mixinIntroductionDeprecations[c.Name]; deferred {
+					warnDeprecatedMixinIntroduction(mixinName, c, allowlist, notice)
+					continue
 				}
 				if c.ValuesFile != "" {
 					return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
@@ -1707,19 +1710,83 @@ func duplicateComponentRefName(refs []ComponentRef) (string, bool) {
 	return "", false
 }
 
-// componentHasMixinAllowlist reports whether name's registry entry declares
-// a non-empty MixinSafeOverridePaths. A component the owner hasn't opted
-// into this mechanism at all (no entry, or an entry with no allowlist) is
-// unaffected by mixin-override validation -- e.g. agentgateway-crds and
+// componentMixinAllowlist returns the MixinSafeOverridePaths name's registry
+// entry declares. A component the owner hasn't opted into this mechanism at
+// all (no entry, or an entry with no allowlist) gets none, and a mixin
+// introducing it fresh is unaffected by mixin-override validation -- e.g.
+// agentgateway-crds and
 // kubeflow-trainer, whose mixins have always freely supplied their initial
 // ValuesFile/Overrides when introducing them fresh.
-func componentHasMixinAllowlist(provider DataProvider, name string) (bool, error) {
+func componentMixinAllowlist(provider DataProvider, name string) ([]string, error) {
 	registry, err := GetComponentRegistryFor(provider)
 	if err != nil {
-		return false, aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInternal, "load component registry for mixin override validation")
+		return nil, aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInternal, "load component registry for mixin override validation")
 	}
-	comp := registry.Get(name)
-	return comp != nil && len(comp.MixinSafeOverridePaths) > 0, nil
+	if comp := registry.Get(name); comp != nil {
+		return comp.MixinSafeOverridePaths, nil
+	}
+	return nil, nil
+}
+
+// mixinIntroductionDeprecations names the components that gained
+// mixinSafeOverridePaths after v1.0.0. Before that a mixin could introduce
+// one with any valuesFile or overrides, so for these the rules on introducing
+// an allowlisted component warn instead of fail until the notice's release.
+var mixinIntroductionDeprecations = map[string]deprecation.Notice{
+	"dynamo-platform": {
+		Subject:     "introducing dynamo-platform from a mixin with a valuesFile or overrides outside its mixinSafeOverridePaths",
+		Replacement: "a recipe overlay that declares dynamo-platform",
+		RemovedIn:   "v2.0.0",
+		Anchor:      "mixins-that-introduce-dynamo-platform-with-a-values-file-or-other-overrides",
+	},
+}
+
+// warnDeprecatedMixinIntroduction checks c, an entry introducing a component
+// with allowlist as its mixinSafeOverridePaths, against the rules mergeMixins
+// enforces for one: no valuesFile, and overrides only on listed paths, with
+// no empty map and no key that is empty or contains a dot. A broken rule is
+// logged with the valuesFile, every path outside the list and every such
+// key, notice is emitted, and resolution goes on.
+func warnDeprecatedMixinIntroduction(mixinName string, c ComponentRef, allowlist []string, notice deprecation.Notice) {
+	var outside, invalidKeys []string
+	var walk func(map[string]any, string)
+	walk = func(values map[string]any, prefix string) {
+		for key, value := range values {
+			if key == "" || strings.Contains(key, ".") {
+				invalidKeys = append(invalidKeys, key)
+				continue
+			}
+			path := key
+			if prefix != "" {
+				path = prefix + "." + key
+			}
+			if nested, ok := value.(map[string]any); ok && len(nested) > 0 {
+				walk(nested, path)
+				continue
+			}
+			if _, isMap := value.(map[string]any); isMap || !slices.Contains(allowlist, path) {
+				outside = append(outside, path)
+			}
+		}
+	}
+	walk(c.Overrides, "")
+	if c.ValuesFile == "" && len(outside) == 0 && len(invalidKeys) == 0 {
+		return
+	}
+	sort.Strings(outside)
+	sort.Strings(invalidKeys)
+	attrs := []any{slog.String("mixin", mixinName), slog.String("component", c.Name)}
+	if c.ValuesFile != "" {
+		attrs = append(attrs, slog.String("valuesFile", c.ValuesFile))
+	}
+	if len(outside) > 0 {
+		attrs = append(attrs, slog.Any("paths", outside))
+	}
+	if len(invalidKeys) > 0 {
+		attrs = append(attrs, slog.Any("invalidKeys", invalidKeys))
+	}
+	slog.Warn("a mixin introduces a component with values outside its mixinSafeOverridePaths; resolution fails from "+notice.RemovedIn, attrs...)
+	warnDeprecated(notice)
 }
 
 // mixinOverridesSafeForMerge validates a mixin's Overrides against the

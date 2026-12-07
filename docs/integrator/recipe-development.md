@@ -168,7 +168,7 @@ spec:
     platform: kubeflow
 ```
 
-Mixins use `kind: RecipeMixin` and carry only `constraints` and `componentRefs`. They live in `recipes/mixins/` and are applied after inheritance chain merging. See [Data Architecture](../contributor/recipe.md#mixin-composition) for details.
+Mixins use `kind: RecipeMixin` and carry only `constraints`, `componentRefs` and `requiredComponents`, the components the recipe must already include, from its inheritance chain or an earlier mixin, for the mixin to apply. They live in `recipes/mixins/` and are applied after inheritance chain merging. See [Data Architecture](../contributor/recipe.md#mixin-composition) for details.
 
 **A mixin only composes when its overlay is part of the resolved catalog.** Passing a leaf overlay file directly — `aicr bundle -r <file>`, `aicr validate -r <file>` — hydrates it by re-resolving `spec.criteria` against the catalog. Only `spec.criteria` is read from the file; `spec.mixins` is not.
 
