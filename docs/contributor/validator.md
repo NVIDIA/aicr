@@ -867,6 +867,12 @@ phase skipped because an earlier one failed. A catalog whose identity cannot
 be computed is logged as a warning and treated as recording none, so the run
 continues.
 
+With an artifact inventory, this is the identity of the catalog before the
+bindings are applied (`baseCatalogDigest`), as it is in the recipe. Two runs
+with different inventories or bindings over the same catalog report the same
+value. The recipe's `metadata.artifacts` records the inventory and bindings
+digests; the report does not.
+
 All are parsed with `strings.CutPrefix` and the parsers are pure, unit-tested
 functions. They are separate channels on purpose: `RESULT:` surfaces live
 metrics to a human watching a run, so it carries unbounded free-form text and is

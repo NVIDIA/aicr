@@ -646,7 +646,10 @@ metadata:
   `aicr validate` runs records the catalog the run read, in
   `results.environment.extra.catalog`, with the same `mode` and `digest`. This
   is the catalog selected for the run, which can differ from the one the
-  recipe records. A `--no-cluster` run records none.
+  recipe records. A `--no-cluster` run records none. With an artifact
+  inventory it is the catalog before bindings are applied, so it does not
+  tell two inventories over the same catalog apart; the recipe's
+  `metadata.artifacts` does.
 - **Older aicr releases.** A release that predates this field rejects v4
   evidence as an unknown predicateType. It also decodes saved
   `aicr.run/v1beta2` recipes strictly, so it rejects any such recipe carrying

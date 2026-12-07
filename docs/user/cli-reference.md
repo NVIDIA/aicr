@@ -1660,7 +1660,7 @@ Results are output in CTRF (Common Test Report Format) — an industry-standard 
 
 > **Note:** The `tests` array above is truncated for brevity. A full validation run produces one entry per check across all phases. Each entry includes `stdout` with detailed diagnostic output.
 
-The report also names the recipe catalog the run read, in `results.environment.extra.catalog`. It has the same `mode` and `digest` a recipe records as `metadata.catalog`, so you can tell whether a report came from the embedded catalog or from a `--data` directory, and from which contents. It is absent when the catalog records no identity and in a `--no-cluster` run. See [Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes).
+The report also names the recipe catalog the run read, in `results.environment.extra.catalog`. It has the same `mode` and `digest` a recipe records as `metadata.catalog`, so you can tell whether a report came from the embedded catalog or from a `--data` directory, and from which contents. It is absent when the catalog records no identity and in a `--no-cluster` run. With an artifact inventory it identifies the catalog before bindings are applied, as `metadata.catalog` does. See [Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes).
 
 ```json
 "environment": {
