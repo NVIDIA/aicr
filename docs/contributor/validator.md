@@ -869,11 +869,11 @@ continues.
 
 With an artifact inventory, this is the identity of the catalog before the
 bindings are applied (`baseCatalogDigest`), as it is in the recipe. It does
-not identify the inventory or the bindings: two runs that differ only in
-those can report the same value. They need not, because an inventory file
-selected from inside the `--data` directory is left out of the digest while
-any other file there counts. The recipe's `metadata.artifacts` records the
-inventory and bindings digests; the report does not.
+not identify the inventory or the bindings, so do not read equal values as
+the same inventory. The recipe's `metadata.artifacts` records the inventory
+and bindings digests; the report does not. For which files the digest
+covers, see
+[Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes).
 
 All are parsed with `strings.CutPrefix` and the parsers are pure, unit-tested
 functions. They are separate channels on purpose: `RESULT:` surfaces live
