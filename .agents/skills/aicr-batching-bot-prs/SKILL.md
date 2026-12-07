@@ -50,11 +50,11 @@ jq -r -f .agents/skills/aicr-batching-bot-prs/triage.jq "${TMPDIR:-/tmp}/bot-prs
 ```
 
 Each row is: PR, branch, `renovate/stability-days` state, review decision,
-highest update type across the PR's `from → to` rows (`major`, `minor`,
-`patch` or `digest`), and changed files. For every PR whose review decision is
-`CHANGES_REQUESTED`, read the reviews and their inline comments before
-triaging it (`gh pr view <n> --json reviews`, `gh api
-repos/NVIDIA/aicr/pulls/<n>/comments`).
+`armed` when GitHub auto-merge is on (else `-`), highest update type across
+the PR's `from → to` rows (`major`, `minor`, `patch` or `digest`), and changed
+files. For every PR whose review decision is `CHANGES_REQUESTED`, read the
+reviews and their inline comments before triaging it (`gh pr view <n> --json
+reviews`, `gh api repos/NVIDIA/aicr/pulls/<n>/comments`).
 
 ## 2. Triage
 
@@ -76,7 +76,7 @@ description.
 | Anything else | **Include.** |
 
 Whatever its verdict, turn GitHub auto-merge off on every PR whose
-`chore(deps):` commit changes a digest and whose `autoMergeRequest` is set:
+`chore(deps):` commit changes a digest and whose triage row shows `armed`:
 `gh pr merge <n> -R NVIDIA/aicr --disable-auto`. Renovate arms auto-merge when
 every update in a PR auto-merges and never disarms it, so a group PR that
 gained a digest later, or one armed before digest updates stopped
@@ -137,7 +137,6 @@ the change, and a registry's upload date can predate the tag moving to it.
 DATE=$(date -u +%F)
 BRANCH=chore/deps-batch-${DATE}   # add -2, -3 ... when the remote already has it
 git fetch origin main
-git switch -c "${BRANCH}" origin/main
 bump() {
   git rev-list --reverse --no-merges --author='^github-actions\[bot\] <' \
     --grep='^chore(deps):' "origin/main..pr/$1"
@@ -152,6 +151,7 @@ done
 if [[ -n $stop ]]; then
   echo "stopped before cherry-picking:$stop"
 else
+  git switch -c "${BRANCH}" origin/main
   for n in <included PR numbers>; do
     for c in $(bump "$n"); do
       git cherry-pick -n "$c"
@@ -160,12 +160,14 @@ else
 fi
 ```
 
-When the block prints `stopped before cherry-picking`, it took nothing. A PR
-marked `moved` changed since triage read it: triage it again, because its
-provenance and first-seen results belong to the old head. A PR marked
-`no-bump` has no Renovate `chore(deps):` commit: exclude it. Then run the
-block again. The cherry-picks take only Renovate's own `chore(deps):` commits.
-The render-golden refresh that `render-golden-refresh.yaml` pushes on top of a
+When the block prints `stopped before cherry-picking`, it took nothing and
+created no branch. A PR marked `moved` changed since step 1 recorded its head,
+so its provenance and first-seen results belong to the old one: re-run step 1,
+triage that PR again, then run the block again. A PR marked `no-bump` has no
+Renovate `chore(deps):` commit: exclude it and run the block again.
+
+The cherry-picks take only Renovate's own `chore(deps):` commits. The
+render-golden refresh that `render-golden-refresh.yaml` pushes on top of a
 bot PR is regenerated below, and a merge from `main` is already in the base;
 cherry-picking the tip alone would take the refresh and drop the bump.
 

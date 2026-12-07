@@ -135,6 +135,18 @@ check "carried since opening, 10 days: PASS at createdAt" "0 ${T10} PASS" "${RC}
 run 1 "${NEW}" 11
 check "carried since opening, 11-day threshold: FAIL" "0 ${T10} FAIL" "${RC} ${OUT}"
 
+# The default threshold is 7 days, either side of it.
+reset
+put a go.mod "require ${NEW}"
+T71=$(ago 7.1)
+timeline "${T71}" a 0
+run 1 "${NEW}"
+check "carried 7.1 days, default threshold: PASS" "0 ${T71} PASS" "${RC} ${OUT}"
+T69=$(ago 6.9)
+timeline "${T69}" a 0
+run 1 "${NEW}"
+check "carried 6.9 days, default threshold: FAIL" "0 ${T69} FAIL" "${RC} ${OUT}"
+
 # Arrived with a force-push: dated at the push, not at the opening.
 reset
 put a go.mod "require ${OLD}"

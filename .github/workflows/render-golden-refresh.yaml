@@ -92,10 +92,10 @@
 # names, not merge-gate.yaml's "gate" aggregate. After this workflow commits
 # a refresh, the PR's checks stay bound to the pre-refresh head SHA until a
 # maintainer clicks "Update branch" — the hand-off step below leaves a notice
-# and job-summary line saying so. Update branch is the right first instruction
-# rather than close-and-reopen: it fires the pull_request event that rebinds
-# the checks, and it satisfies the up-to-date-branch requirement these PRs
-# have to meet before merging anyway. Closing and reopening also rebinds the
+# and job-summary line saying so, and when not to. Update branch is the right
+# first instruction rather than close-and-reopen: it fires the pull_request
+# event that rebinds the checks, and it satisfies the up-to-date-branch
+# requirement these PRs have to meet before merging anyway. Closing and reopening also rebinds the
 # checks, but re-queues the workflow-approval gate, so it costs the maintainer
 # a second visit.
 #
@@ -225,8 +225,11 @@ jobs:
           MSG="${MSG} head SHA. Click \"Update branch\" on the PR to re-bind them. GitHub"
           MSG="${MSG} only offers that control while the branch is behind main, so if it"
           MSG="${MSG} is not there, push any commit to the branch instead. Either one"
-          MSG="${MSG} stops Renovate from updating the branch, so do it only to merge"
-          MSG="${MSG} this PR now: the aicr-batching-bot-prs batch regenerates the"
-          MSG="${MSG} golden itself and skips a digest PR someone else has pushed to."
+          MSG="${MSG} stops Renovate from updating the branch and takes the PR out of"
+          MSG="${MSG} the aicr-batching-bot-prs batch, which regenerates the golden"
+          MSG="${MSG} itself. So do it only to merge this PR by hand now, and only once"
+          MSG="${MSG} its release-age cooldown has passed: renovate/stability-days is"
+          MSG="${MSG} SUCCESS or, for a digest, the skill's first-seen.sh prints PASS."
+          MSG="${MSG} Check before you push: after the push neither can pass."
           echo "::notice::${MSG}"
           echo "${MSG}" >> "$GITHUB_STEP_SUMMARY"
