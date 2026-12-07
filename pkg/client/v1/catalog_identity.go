@@ -38,8 +38,9 @@ var catalogMismatchNotice = deprecation.Notice{
 // false for every other recipe, including one resolved from the embedded
 // catalog of another aicr release and loaded against the embedded catalog.
 //
-// A REST adapter passes the notice to deprecation.SetHTTPHeaders, so the
-// client that posted the recipe learns what the server only logs.
+// The notice is a pkg/deprecation.Notice, whose fields and methods are part
+// of this package's contract. Read them from the returned value; the API
+// server reports the same notice in its response headers.
 func (r *RecipeResult) CatalogNotice() (deprecation.Notice, bool) {
 	if r == nil || !r.catalogMismatch {
 		return deprecation.Notice{}, false

@@ -516,9 +516,11 @@ if err != nil {
 catalog of another `aicr` release loads against the embedded catalog. Any
 other difference is deprecated: through v1.x the recipe loads, once any
 artifact provenance checks have passed, a warning is
-logged, and `RecipeResult.CatalogNotice()` returns the deprecation notice, for
-example to pass to `deprecation.SetHTTPHeaders`. From v2.0.0 both methods
-return `ErrCodeInvalidRequest`. See
+logged, and `RecipeResult.CatalogNotice()` returns the deprecation notice.
+Read its fields and methods, such as `RemovedIn` and `URL()`, from the
+returned value; do not import `pkg/deprecation`. From v2.0.0 both methods
+return `ErrCodeInvalidRequest`, except in the cases the entry lists as not
+settled. See
 [Recipes loaded against a different catalog](../user/deprecations.md#recipes-loaded-against-a-different-catalog).
 
 `LoadRecipe` hydrates overlay inputs (`kind: RecipeMetadata`) against the
@@ -2421,7 +2423,7 @@ you get the deprecation channel for free with no AICR-specific tooling.
 
 A deprecated behavior has no identifier to mark, so it warns through `slog` at
 run time instead. `staticcheck` reports nothing for it, so keep `slog` warnings
-from the SDK visible. Two are active, and both fail from v2.0.0:
+from the SDK visible. Three are active, and all fail from v2.0.0:
 
 - `NewClient` and `NewClientContext` still load a `--data` directory the
   startup capture refuses. See
@@ -2432,6 +2434,10 @@ from the SDK visible. Two are active, and both fail from v2.0.0:
   Call `Client.CheckOutputPath` with the path of any other output you write,
   such as a serialized recipe. See
   [Outputs written inside the `--data` directory](../user/deprecations.md#outputs-written-inside-the---data-directory).
+- `LoadRecipe` and `AdoptRecipe` still accept a recipe that records a catalog
+  other than the Client's. `RecipeResult.CatalogNotice` reports it as well.
+  See
+  [Recipes loaded against a different catalog](../user/deprecations.md#recipes-loaded-against-a-different-catalog).
 
 Each marker names the replacement and the removal release. The complete list of
 active deprecations across all surfaces is in

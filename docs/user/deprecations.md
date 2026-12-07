@@ -469,11 +469,22 @@ The comparison has four outcomes:
 
 Through v1.x, the deprecated case still loads and the command warns, naming
 the recorded and selected mode and digest. The warning does not name the
-recipe file or URL. From v2.0.0 it fails with
-`INVALID_REQUEST`. `POST /v1/bundle` returns the bundle with a `Link` response
+recipe file or URL. `POST /v1/bundle` returns the bundle with a `Link` response
 header, `rel="deprecation"`, pointing at this entry. Go SDK callers see the
 warning through `slog`, and `RecipeResult.CatalogNotice` reports it; no
 identifier is deprecated, so `staticcheck` reports nothing.
+
+From v2.0.0 the deprecated case fails with `INVALID_REQUEST`. Three of its
+examples are not settled, and
+[#4216](https://github.com/NVIDIA/aicr/issues/4216) tracks them:
+
+- **A layered recipe after an `aicr` upgrade.** It keeps loading when its
+  `--data` directory is unchanged. It warns through v1.x because the record
+  cannot yet tell that case from an edited directory.
+- **A `--data` directory given only to `aicr validate`.** Whether this stays
+  supported for a recipe resolved without the directory is undecided.
+- **A directory that differs only under `.git/`.** Whether VCS metadata
+  counts toward the digest is undecided.
 
 Three cases make no comparison:
 
@@ -488,19 +499,34 @@ Three cases make no comparison:
   identity to a new resolution, which records the selected catalog.
 
 If the selected catalog's identity cannot be computed, the command warns that
-the recipe was not checked and continues.
+a saved recipe was not checked and continues. A recipe overlay
+(`kind: RecipeMetadata`) given to `--recipe` is resolved from that catalog and
+records it, so there the command fails.
 
 A recipe resolved with an artifact inventory is unchanged: it is already
 rejected when its recorded inputs differ from the supplied ones.
 
 **What to do.** Load the recipe with the catalog it was resolved from: the
-same `--data` directory, unedited, and the same `--external-only` choice. If
-the catalog has changed on purpose, resolve the recipe again with `aicr
-recipe`. Point `--data` at a directory without VCS metadata, such as a `git
-archive` export or a subdirectory of the clone. For a recipe with no record,
-resolve it again from the catalog you intend to load it with. That records
-the catalog and stops the warning, provided the catalog records an identity:
-an OCI source or a `--data` directory read without capture does not.
+same `--data` directory, unedited, and the same `--external-only` choice.
+Where that catalog no longer exists, resolve the recipe again with `aicr
+recipe`, from the catalog you load it with:
+
+- **The catalog changed on purpose.** Resolve again.
+- **A layered recipe after an `aicr` upgrade.** The earlier embedded catalog
+  is gone, so resolve again with the new release and the same `--data`
+  directory.
+- **A `--data` directory with VCS metadata.** Point `--data` at a directory
+  without it, such as a `git archive` export or a subdirectory of the clone,
+  and resolve again there. A recipe resolved from the clone recorded the
+  files under `.git/`, so it does not match the export.
+- **A recipe posted to `POST /v1/bundle`.** The API server reads only the
+  embedded catalog and takes no `--data`. Build the bundle with `aicr bundle`
+  and the recipe's `--data` directory instead, or post a recipe resolved from
+  the embedded catalog.
+- **A recipe with no record.** Resolve it again from the catalog you intend
+  to load it with. That records the catalog and stops the warning, provided
+  the catalog records an identity: an OCI source or a `--data` directory
+  read without capture does not.
 
 ## Removed
 

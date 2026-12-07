@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"aicr.run/pkg/deprecation"
@@ -200,21 +201,31 @@ func TestRecipeCatalogIdentityCheck(t *testing.T) {
 				if got := len(notices) == 1 && notices[0] == catalogMismatchNotice; got != tt.deprecate || (!tt.deprecate && len(notices) != 0) {
 					t.Errorf("deprecation notices = %+v, want mismatch notice %v", notices, tt.deprecate)
 				}
-				if tt.wantMsg != mismatchMsg {
+				if tt.wantMsg == "" {
 					return
 				}
-				warning := loggingtest.FindRecord(t, logs.Bytes(), mismatchMsg)
 				selected, err := tt.loader.dp.(interface {
 					CatalogIdentity() (*recipe.CatalogIdentity, error)
 				}).CatalogIdentity()
 				if err != nil {
 					t.Fatal(err)
 				}
-				if warning["selectedMode"] != selected.Mode || warning["selectedDigest"] != selected.Digest {
-					t.Errorf("warning selects %v/%v, want the client's %+v", warning["selectedMode"], warning["selectedDigest"], selected)
+				want := map[string]any{"selectedDigest": selected.Digest}
+				switch tt.wantMsg {
+				case mismatchMsg:
+					want["selectedMode"] = selected.Mode
+					want["recordedMode"] = rec.Metadata.Catalog.Mode
+					want["recordedDigest"] = rec.Metadata.Catalog.Digest
+				case revisedMsg:
+					want["recordedDigest"] = rec.Metadata.Catalog.Digest
+				case unrecordedMsg:
+					want["selectedMode"] = selected.Mode
 				}
-				if warning["recordedMode"] != rec.Metadata.Catalog.Mode || warning["recordedDigest"] != rec.Metadata.Catalog.Digest {
-					t.Errorf("warning records %v/%v, want the recipe's %+v", warning["recordedMode"], warning["recordedDigest"], rec.Metadata.Catalog)
+				record := loggingtest.FindRecord(t, logs.Bytes(), tt.wantMsg)
+				for _, key := range []string{"recordedMode", "recordedDigest", "selectedMode", "selectedDigest"} {
+					if record[key] != want[key] {
+						t.Errorf("log attribute %s = %v, want %v", key, record[key], want[key])
+					}
 				}
 			})
 		}
@@ -309,6 +320,107 @@ func TestCatalogIdentityCheckHonorsContext(t *testing.T) {
 			t.Fatal("the check waited for the provider after its context was canceled")
 		}
 	})
+}
+
+// LoadRecipe and AdoptRecipe fail when their context ends during the
+// comparison, rather than returning a recipe that was not checked.
+func TestRecipeLoadFailsWhenIdentityCheckInterrupted(t *testing.T) {
+	embedded, _, _ := identityClients(t)
+	rec := resolvedForIdentity(t, embedded)
+	data, err := yaml.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "recipe.yaml")
+	if err = os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	entries := map[string]func(context.Context, *Client) (*RecipeResult, error){
+		"LoadRecipe":  func(ctx context.Context, c *Client) (*RecipeResult, error) { return c.LoadRecipe(ctx, path, "") },
+		"AdoptRecipe": func(ctx context.Context, c *Client) (*RecipeResult, error) { return c.AdoptRecipe(ctx, rec) },
+	}
+	for entry, call := range entries {
+		t.Run(entry, func(t *testing.T) {
+			client, err := NewClientContext(t.Context(), WithRecipeSource(EmbeddedSource()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = client.Close() })
+			provider := blockingProvider{DataProvider: client.dp, started: make(chan struct{}), release: make(chan struct{})}
+			defer close(provider.release)
+			client.dp = provider
+
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
+			go func() {
+				<-provider.started
+				stop()
+			}()
+			type outcome struct {
+				result *RecipeResult
+				err    error
+			}
+			returned := make(chan outcome, 1)
+			go func() {
+				result, err := call(ctx, client)
+				returned <- outcome{result, err}
+			}()
+			select {
+			case got := <-returned:
+				errorstest.WantReportedCode(t, got.err, aicrerrors.ErrCodeCanceled)
+				if got.result != nil {
+					t.Errorf("%s returned a recipe after its context ended", entry)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatalf("%s waited for the provider after its context was canceled", entry)
+			}
+		})
+	}
+}
+
+// The comparison runs on a goroutine that can outlive the call. It must not
+// read the caller's recipe after the call returns, and it must finish once the
+// provider answers, with nobody left to receive its result.
+func TestCatalogIdentityCheckAbandonedComparison(t *testing.T) {
+	embedded, _, _ := identityClients(t)
+	resolved := resolvedForIdentity(t, embedded)
+
+	for _, tt := range []struct {
+		name        string
+		cancelFirst bool
+	}{
+		{"context ended before the call", true},
+		{"context ended during the comparison", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			// The bubble fails the test if the comparison goroutine is still
+			// blocked when the function returns.
+			synctest.Test(t, func(t *testing.T) {
+				rec := resolved.DeepCopy()
+				provider := blockingProvider{DataProvider: embedded.dp, started: make(chan struct{}), release: make(chan struct{})}
+				ctx, stop := context.WithCancel(t.Context())
+				defer stop()
+				if tt.cancelFirst {
+					stop()
+				} else {
+					go func() {
+						<-provider.started
+						stop()
+					}()
+				}
+				_, err := embedded.checkCatalogIdentity(ctx, rec, provider)
+				errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeCanceled)
+
+				// The caller owns rec again. Under the race detector this
+				// write conflicts with any read the goroutine still makes.
+				rec.Metadata.Catalog.Digest = otherCatalogDigest
+				rec.Metadata.Catalog = nil
+				close(provider.release)
+				synctest.Wait()
+			})
+		})
+	}
 }
 
 // blockingProvider reports that it started identifying its catalog, then

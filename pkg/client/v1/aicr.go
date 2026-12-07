@@ -1896,16 +1896,21 @@ func facadeResultFromInternal(r *recipe.RecipeResult, name string) *RecipeResult
 //     aicr release. It loads, with an info log. This stays so after v2.0.0.
 //   - Any other difference: through v1.x the recipe loads with a warning and
 //     a deprecation notice, and RecipeResult.CatalogNotice reports it. From
-//     v2.0.0 LoadRecipe returns ErrCodeInvalidRequest. A recipe resolved
-//     with an artifact inventory is rejected first, as before, when its
-//     recorded inputs differ from the Client's.
+//     v2.0.0 LoadRecipe returns ErrCodeInvalidRequest, with one exception
+//     and two cases still undecided (NVIDIA/aicr#4216): a layered recipe
+//     whose --data directory is unchanged keeps loading after an aicr
+//     upgrade, and a directory supplied only for validation or differing
+//     only in VCS metadata may. A recipe resolved with an artifact
+//     inventory is rejected first, as before, when its recorded inputs
+//     differ from the Client's.
 //   - No record: the recipe loads, and the Client warns once that it
 //     cannot be compared.
 //
 // A Client whose source records no identity (an OCI source, or a --data
-// directory read without capture) makes no comparison. A catalog whose
-// identity cannot be computed is logged as a warning and does not fail the
-// load.
+// directory read without capture) makes no comparison. For a saved recipe, a
+// catalog whose identity cannot be computed is logged as a warning and does
+// not fail the load. An overlay input records the Client's catalog when it
+// is hydrated, so there the same failure is a loader error.
 //
 // Errors:
 //   - ErrCodeInvalidRequest when the Client is nil, ctx is nil, path is
@@ -1913,6 +1918,8 @@ func facadeResultFromInternal(r *recipe.RecipeResult, name string) *RecipeResult
 //   - All loader errors propagate with their structured codes (e.g.,
 //     ErrCodeInvalidRequest for an overlay without criteria,
 //     ErrCodeInternal for a read or parse failure).
+//   - ErrCodeCanceled or ErrCodeTimeout when ctx ends during the catalog
+//     identity comparison.
 func (c *Client) LoadRecipe(ctx context.Context, path, kubeconfig string) (*RecipeResult, error) {
 	return c.loadRecipe(ctx, path, kubeconfig, true)
 }
