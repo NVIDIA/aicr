@@ -203,14 +203,19 @@ func TestDistinctRenamedManifests(t *testing.T) {
 	// lists returns a recipe that lists the manifest, by path, under
 	// component: to apply before the chart when pre is set, after it
 	// otherwise.
-	lists := func(component, path string, pre bool) *RecipeResult {
+	lists := func(component, path string, pre bool, alsoDeclares ...string) *RecipeResult {
 		ref := recipe.ComponentRef{Name: component, ManifestFiles: []string{path}}
 		if pre {
 			ref = recipe.ComponentRef{Name: component, PreManifestFiles: []string{path}}
 		}
+		refs := make([]recipe.ComponentRef, 0, 1+len(alsoDeclares))
+		refs = append(refs, ref)
+		for _, name := range alsoDeclares {
+			refs = append(refs, recipe.ComponentRef{Name: name})
+		}
 		return &RecipeResult{
 			Components: []ComponentRef{{Name: component}},
-			internal:   &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{ref}},
+			internal:   &recipe.RecipeResult{ComponentRefs: refs},
 		}
 	}
 
@@ -222,7 +227,9 @@ func TestDistinctRenamedManifests(t *testing.T) {
 		// name stands for.
 		owners map[string]string
 		// pre lists the manifest to apply before the chart.
-		pre          bool
+		pre bool
+		// alsoDeclares names other components the recipe declares.
+		alsoDeclares []string
 		wantDistinct bool
 	}{
 		{
@@ -243,9 +250,30 @@ func TestDistinctRenamedManifests(t *testing.T) {
 		{
 			// Two components of a site's own, one named like the other's
 			// "-post" release. Each release is its own component's.
-			name:      "another component is named like this one's post release",
-			component: "site-rail",
-			owners:    map[string]string{"site-rail-post": "site-rail-post"},
+			name:         "another component is named like this one's post release",
+			component:    "site-rail",
+			alsoDeclares: []string{"site-rail-post"},
+			owners:       map[string]string{"site-rail-post": "site-rail-post"},
+			from: map[string]string{
+				"016-site-rail/templates/nic-cluster-policy-nvke-vr200.yaml":      policy,
+				"017-site-rail-post/templates/nic-cluster-policy-nvke-vr200.yaml": policy,
+			},
+			to: map[string]string{
+				"016-site-rail/templates/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml":      sitePolicy,
+				"017-site-rail-post/templates/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml": policy,
+			},
+			wantDistinct: true,
+		},
+		{
+			// Two components of a site's own, one named like the other's
+			// "-post" release. Each release is its own component's.
+			// Some deployers record both releases under the first
+			// component. The recipe declares the second one, so its
+			// release is not an injected one of the first.
+			name:         "the same, with both releases recorded under one component",
+			component:    "site-rail",
+			alsoDeclares: []string{"site-rail-post"},
+			owners:       map[string]string{"site-rail-post": "site-rail"},
 			from: map[string]string{
 				"016-site-rail/templates/nic-cluster-policy-nvke-vr200.yaml":      policy,
 				"017-site-rail-post/templates/nic-cluster-policy-nvke-vr200.yaml": policy,
@@ -455,13 +483,13 @@ func TestDistinctRenamedManifests(t *testing.T) {
 				component = "network-operator"
 			}
 			from, to := build(t, tt.from, tt.owners), build(t, tt.to, tt.owners)
-			source := lists(component, earlier, tt.pre)
+			source := lists(component, earlier, tt.pre, tt.alsoDeclares...)
 			distinct := distinctRenamedManifests(t.Context(), from, source, to)
 			if distinct[component][earlier] != tt.wantDistinct {
 				t.Errorf("distinctRenamedManifests()[%s][%s] = %v, want %v", component, earlier, distinct[component][earlier], tt.wantDistinct)
 			}
 			// The answer does not depend on which bundle is the source.
-			reversed := distinctRenamedManifests(t.Context(), to, lists(component, current, tt.pre), from)
+			reversed := distinctRenamedManifests(t.Context(), to, lists(component, current, tt.pre, tt.alsoDeclares...), from)
 			if reversed[component][earlier] != tt.wantDistinct {
 				t.Errorf("reversed: distinctRenamedManifests()[%s][%s] = %v, want %v", component, earlier, reversed[component][earlier], tt.wantDistinct)
 			}

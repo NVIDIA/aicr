@@ -913,6 +913,10 @@ func distinctRenamedManifests(ctx context.Context, fromRef string, from *RecipeR
 	if from == nil || from.internal == nil {
 		return nil
 	}
+	declared := make([]string, 0, len(from.internal.ComponentRefs))
+	for _, ref := range from.internal.ComponentRefs {
+		declared = append(declared, ref.Name)
+	}
 	var distinct map[string]map[string]bool
 	for earlier, current := range recipe.RenamedManifests() {
 		for _, ref := range from.internal.ComponentRefs {
@@ -926,8 +930,8 @@ func distinctRenamedManifests(ctx context.Context, fromRef string, from *RecipeR
 				if !slices.Contains(recipe.CurrentManifestPaths(listed, nil), current) {
 					continue
 				}
-				source, sourceOK := renderedManifest(ctx, fromRef, ref.Name, pre, earlier, current)
-				target, targetOK := renderedManifest(ctx, toRef, ref.Name, pre, earlier, current)
+				source, sourceOK := renderedManifest(ctx, fromRef, declared, ref.Name, pre, earlier, current)
+				target, targetOK := renderedManifest(ctx, toRef, declared, ref.Name, pre, earlier, current)
 				if !sourceOK || !targetOK || slices.EqualFunc(source, target, sameYAML) {
 					continue
 				}
@@ -947,7 +951,7 @@ func distinctRenamedManifests(ctx context.Context, fromRef string, from *RecipeR
 // renderedManifest returns the YAML documents the bundle at ref rendered for
 // the manifest renamed from earlier to current, which the recipe lists under
 // component, to apply before the chart when pre is set and after it
-// otherwise. It reports false when ref is not a bundle directory, when the
+// otherwise. declared names the recipe's components. It reports false when ref is not a bundle directory, when the
 // bundle does not record the release that renders the manifest, when that
 // release holds the manifest under both names or not at all, when the
 // rendering cannot be read whole or is not YAML, and when it is still a
@@ -955,7 +959,7 @@ func distinctRenamedManifests(ctx context.Context, fromRef string, from *RecipeR
 //
 // The release is the one the bundle's own record names, not one guessed from
 // a directory name: another release may hold a file of the same name.
-func renderedManifest(ctx context.Context, ref, component string, pre bool, earlier, current string) ([]*yaml.Node, bool) {
+func renderedManifest(ctx context.Context, ref string, declared []string, component string, pre bool, earlier, current string) ([]*yaml.Node, bool) {
 	dir, isBundle := bundleDirectory(ref)
 	if !isBundle {
 		return nil, false
@@ -964,7 +968,7 @@ func renderedManifest(ctx context.Context, ref, component string, pre bool, earl
 	if err != nil {
 		return nil, false
 	}
-	release := manifestRelease(info.Layout.Releases, component, pre)
+	release := manifestRelease(info.Layout.Releases, declared, component, pre)
 	if release == nil {
 		return nil, false
 	}
@@ -1077,7 +1081,12 @@ func sameYAMLMapping(a, b *yaml.Node) bool {
 // chart, and for the others the "-post" release, or the component's own
 // release when it has no chart and so no "-post" one. It returns nil when
 // the bundle records no such release.
-func manifestRelease(releases []bundleinfo.Release, component string, pre bool) *bundleinfo.Release {
+//
+// A release named "<component>-post" is one injected around component only
+// when the recipe declares no component of that name. A bundle may record
+// such a component's release under this component, so declared, the names of
+// the recipe's components, decides.
+func manifestRelease(releases []bundleinfo.Release, declared []string, component string, pre bool) *bundleinfo.Release {
 	named := func(name string) *bundleinfo.Release {
 		for i := range releases {
 			if releases[i].Component == component && releases[i].Name == name {
@@ -1086,10 +1095,16 @@ func manifestRelease(releases []bundleinfo.Release, component string, pre bool) 
 		}
 		return nil
 	}
-	if pre {
-		return named(component + "-pre")
+	injected := func(name string) *bundleinfo.Release {
+		if slices.Contains(declared, name) {
+			return nil
+		}
+		return named(name)
 	}
-	if release := named(component + "-post"); release != nil {
+	if pre {
+		return injected(component + "-pre")
+	}
+	if release := injected(component + "-post"); release != nil {
 		return release
 	}
 	return named(component)
