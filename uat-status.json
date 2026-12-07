@@ -1,13 +1,13 @@
 {
-  "generatedAt": "2026-12-05T08:06:10Z",
+  "generatedAt": "2026-12-07T08:38:26Z",
   "repo": "NVIDIA/aicr",
   "windowDays": 3,
-  "commit": "b44986a57a1d7618babc89057ef7c7b5d26a1e71",
-  "runUrl": "https://github.com/NVIDIA/aicr/actions/runs/47497314704",
+  "commit": "69c8c980cc892fb4b23525eb3a6d222177161442",
+  "runUrl": "https://github.com/NVIDIA/aicr/actions/runs/47782150085",
   "summary": {
     "total": 12,
-    "pass": 6,
-    "fail": 2,
+    "pass": 5,
+    "fail": 3,
     "noRun": 0,
     "inProgress": 0,
     "optedOut": 4
@@ -16,7 +16,7 @@
     "offBranch": 0,
     "offEvent": 0,
     "stale": 0,
-    "nonNightly": 25
+    "nonNightly": 21
   },
   "lanes": [
     {
@@ -28,9 +28,9 @@
       "intent": "inference",
       "status": "pass",
       "lastRun": {
-        "id": "47484735576",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/47484735576",
-        "createdAt": "2026-12-05T05:36:58Z",
+        "id": "47757659142",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/47757659142",
+        "createdAt": "2026-12-07T05:37:26Z",
         "conclusion": "success"
       },
       "passed": 3,
@@ -45,9 +45,9 @@
       "intent": "training",
       "status": "pass",
       "lastRun": {
-        "id": "47476548369",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/47476548369",
-        "createdAt": "2026-12-05T04:03:13Z",
+        "id": "47746571496",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/47746571496",
+        "createdAt": "2026-12-07T04:03:47Z",
         "conclusion": "success"
       },
       "passed": 3,
@@ -62,12 +62,12 @@
       "intent": "inference",
       "status": "pass",
       "lastRun": {
-        "id": "47482630662",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/47482630662",
-        "createdAt": "2026-12-05T05:12:32Z",
+        "id": "47754556228",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/47754556228",
+        "createdAt": "2026-12-07T05:12:29Z",
         "conclusion": "success"
       },
-      "passed": 1,
+      "passed": 3,
       "completed": 3
     },
     {
@@ -79,26 +79,9 @@
       "intent": "training",
       "status": "pass",
       "lastRun": {
-        "id": "47476539238",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/47476539238",
-        "createdAt": "2026-12-05T04:03:08Z",
-        "conclusion": "success"
-      },
-      "passed": 3,
-      "completed": 3
-    },
-    {
-      "id": "kind-h100/inference",
-      "reservation": "kind-h100",
-      "cloud": "kind",
-      "service": "Kind",
-      "accelerator": "h100",
-      "intent": "inference",
-      "status": "pass",
-      "lastRun": {
-        "id": "47478938964",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/47478938964",
-        "createdAt": "2026-12-05T04:29:44Z",
+        "id": "47746576732",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/47746576732",
+        "createdAt": "2026-12-07T04:03:49Z",
         "conclusion": "success"
       },
       "passed": 3,
@@ -113,9 +96,9 @@
       "intent": "training",
       "status": "pass",
       "lastRun": {
-        "id": "47476547600",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/47476547600",
-        "createdAt": "2026-12-05T04:03:12Z",
+        "id": "47746573586",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/47746573586",
+        "createdAt": "2026-12-07T04:03:48Z",
         "conclusion": "success"
       },
       "passed": 3,
@@ -132,9 +115,9 @@
       "detail": "bringup infra failed",
       "signal": "infra",
       "lastRun": {
-        "id": "47484112731",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/47484112731",
-        "createdAt": "2026-12-05T05:29:53Z",
+        "id": "47756019165",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/47756019165",
+        "createdAt": "2026-12-07T05:24:15Z",
         "conclusion": "failure"
       },
       "passed": 0,
@@ -151,12 +134,31 @@
       "detail": "bringup infra failed",
       "signal": "infra",
       "lastRun": {
-        "id": "47476559636",
-        "url": "https://github.com/NVIDIA/aicr/actions/runs/47476559636",
-        "createdAt": "2026-12-05T04:03:20Z",
+        "id": "47746583920",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/47746583920",
+        "createdAt": "2026-12-07T04:03:53Z",
         "conclusion": "failure"
       },
       "passed": 0,
+      "completed": 3
+    },
+    {
+      "id": "kind-h100/inference",
+      "reservation": "kind-h100",
+      "cloud": "kind",
+      "service": "Kind",
+      "accelerator": "h100",
+      "intent": "inference",
+      "status": "fail",
+      "detail": "readiness gate: expected-resources: deployment phase did not pass 2x consecutively within 3600s (last streak 0, 10…",
+      "signal": "product",
+      "lastRun": {
+        "id": "47749997420",
+        "url": "https://github.com/NVIDIA/aicr/actions/runs/47749997420",
+        "createdAt": "2026-12-07T04:32:26Z",
+        "conclusion": "failure"
+      },
+      "passed": 2,
       "completed": 3
     },
     {
