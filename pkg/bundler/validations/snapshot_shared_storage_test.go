@@ -19,6 +19,8 @@ import (
 	"testing"
 
 	"aicr.run/pkg/bundler/config"
+	aicrerrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/providertest"
 )
@@ -55,6 +57,7 @@ func TestCheckSnapshotSharedStorageClass(t *testing.T) {
 		wantWarning bool
 		warnText    string
 		wantErr     string
+		wantCode    aicrerrors.ErrorCode
 	}{
 		{name: "nil recipe"},
 		{name: "no snapshot component", rr: &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{Name: "gpu-operator"}}}},
@@ -95,10 +98,12 @@ func TestCheckSnapshotSharedStorageClass(t *testing.T) {
 			Name: snapshot, ValuesFile: "components/snapshot/does-not-exist.yaml"}}},
 			opts: []config.Option{dynamic(snapshotPVCClassPath)}, wantErr: "components/snapshot/does-not-exist.yaml"},
 		{name: "--set that cannot be applied", rr: result(pvc(map[string]any{"create": true})),
-			opts: []config.Option{set(snapshotPVCCreatePath+".nested", "1")}, wantErr: "failed to apply --set overrides"},
+			opts: []config.Option{set(snapshotPVCCreatePath+".nested", "1")}, wantErr: "failed to apply --set overrides",
+			wantCode: aicrerrors.ErrCodeInvalidRequest},
 		{name: "--set-json that cannot be applied", rr: result(pvc(map[string]any{"create": true})),
-			opts:    []config.Option{typed(snapshotPVCCreatePath+".nested", true)},
-			wantErr: "failed to apply --set-json/--set-file overrides"},
+			opts:     []config.Option{typed(snapshotPVCCreatePath+".nested", true)},
+			wantErr:  "failed to apply --set-json/--set-file overrides",
+			wantCode: aicrerrors.ErrCodeInvalidRequest},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -111,6 +116,9 @@ func TestCheckSnapshotSharedStorageClass(t *testing.T) {
 			if tt.wantErr != "" {
 				if len(errs) != 1 || !strings.Contains(errs[0].Error(), tt.wantErr) {
 					t.Fatalf("errors = %v, want one containing %q", errs, tt.wantErr)
+				}
+				if tt.wantCode != "" {
+					errorstest.WantReportedCode(t, errs[0], tt.wantCode)
 				}
 				if len(warnings) > 0 {
 					t.Errorf("warnings = %v, want none with an error", warnings)
