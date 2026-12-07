@@ -180,3 +180,41 @@ func TestRecipeValidateExternalOnlyFile(t *testing.T) {
 		})
 	}
 }
+
+// A values file an overlay names and the catalog lacks fails the command and
+// is named in both output formats.
+func TestRecipeValidateReportsMissingReference(t *testing.T) {
+	const absent = "components/cert-manager/absent-values.yaml"
+	dir := providertest.WriteDir(t, map[string][]byte{
+		"registry.yaml": []byte(providertest.EmptyRegistryYAML),
+		"overlays/example.yaml": []byte("apiVersion: aicr.run/v1beta1\nkind: RecipeMetadata\nmetadata:\n  name: example\nspec:\n  base: base\n" +
+			"  componentRefs:\n    - name: cert-manager\n      valuesFile: " + absent + "\n"),
+	})
+	for _, format := range []string{"json", "text"} {
+		t.Run(format, func(t *testing.T) {
+			var output bytes.Buffer
+			cmd := &cli.Command{Name: "aicr", Commands: []*cli.Command{recipeValidateCmd()}, Writer: &output}
+			err := cmd.Run(t.Context(), []string{"aicr", "validate", "--data", dir, "--format", format})
+			if err == nil {
+				t.Fatalf("validation passed; output %s", output.String())
+			}
+			const field = "spec.componentRefs[0].valuesFile"
+			if format == "text" {
+				want := "error: overlays/example.yaml: " + field + ": "
+				if !strings.Contains(output.String(), want) || !strings.Contains(output.String(), absent) {
+					t.Errorf("output %q lacks %q naming %s", output.String(), want, absent)
+				}
+				return
+			}
+			var diagnostics []aicr.RecipeDiagnostic
+			if err := json.Unmarshal(output.Bytes(), &diagnostics); err != nil {
+				t.Fatal(err)
+			}
+			if len(diagnostics) != 1 || diagnostics[0].File != "overlays/example.yaml" || diagnostics[0].Field != field ||
+				diagnostics[0].Severity != "error" || !strings.Contains(diagnostics[0].Message, absent) {
+
+				t.Errorf("diagnostics = %+v, want one error on %s naming %s", diagnostics, field, absent)
+			}
+		})
+	}
+}

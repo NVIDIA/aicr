@@ -228,10 +228,36 @@ func validateStaticCatalogInput(ctx context.Context, dp DataProvider, path, data
 			add(path, "metadata.name", nameErr)
 			return nil
 		}
-		validateStaticAuthoringFile(ctx, path, data, hdr, store, registry, add)
+		validateStaticAuthoringFile(ctx, dp, path, data, hdr, store, registry, add)
 		return nil
 	}
-	return validateStaticCatalog(ctx, store, registry, sources, add)
+	if err := validateStaticCatalog(ctx, store, registry, sources, add); err != nil {
+		return err
+	}
+	check := newCatalogReferenceCheck(ctx, dp.ReadFile)
+	if store.Base != nil {
+		check.refs(CatalogOwnerBase, "", store.Base.Spec.ComponentRefs)
+	}
+	for _, name := range sortedNames(store.Overlays) {
+		check.refs(CatalogOwnerOverlay, name, store.Overlays[name].Spec.ComponentRefs)
+	}
+	for _, name := range sortedNames(store.Mixins) {
+		check.refs(CatalogOwnerMixin, name, store.Mixins[name].Spec.ComponentRefs)
+	}
+	addStaticReferences(check, func(ref CatalogReference) string {
+		switch ref.OwnerKind {
+		case CatalogOwnerOverlay:
+			if source := sources[ref.Owner]; source != "" {
+				return source
+			}
+			return ref.Owner
+		case CatalogOwnerMixin:
+			return "mixins/" + ref.Owner + ".yaml"
+		default:
+			return "overlays/base.yaml"
+		}
+	}, add)
+	return nil
 }
 
 func readStaticInput(path string) ([]byte, error) {
@@ -435,7 +461,7 @@ func validateStaticOverlayName(ctx context.Context, dp DataProvider, path, dataD
 	return aicrerrors.PropagateOrWrap(walkErr, aicrerrors.ErrCodeInvalidRequest, "failed to check overlay names")
 }
 
-func validateStaticAuthoringFile(ctx context.Context, path string, data []byte, hdr RecipeMetadataHeader, store *MetadataStore, registry *ComponentRegistry, add func(string, string, error)) {
+func validateStaticAuthoringFile(ctx context.Context, dp DataProvider, path string, data []byte, hdr RecipeMetadataHeader, store *MetadataStore, registry *ComponentRegistry, add func(string, string, error)) {
 	if hdr.Kind == RecipeMixinKind {
 		var mix RecipeMixin
 		if err := decodeStaticYAML(data, &mix); err != nil {
@@ -455,6 +481,9 @@ func validateStaticAuthoringFile(ctx context.Context, path string, data []byte, 
 			add(path, locSpecConstraints, err)
 		}
 		validateStaticMixinRefs(path, mix.Spec.ComponentRefs, registry, add)
+		check := newCatalogReferenceCheck(ctx, dp.ReadFile)
+		check.refs(CatalogOwnerMixin, mix.Metadata.Name, mix.Spec.ComponentRefs)
+		addStaticReferences(check, func(CatalogReference) string { return path }, add)
 		return
 	}
 	var overlay RecipeMetadata
@@ -481,6 +510,22 @@ func validateStaticAuthoringFile(ctx context.Context, path string, data []byte, 
 	}
 	store.Overlays[overlay.Metadata.Name] = &overlay
 	validateStaticOverlay(ctx, store, &overlay, registry, path, add)
+	check := newCatalogReferenceCheck(ctx, dp.ReadFile)
+	check.refs(CatalogOwnerOverlay, overlay.Metadata.Name, overlay.Spec.ComponentRefs)
+	addStaticReferences(check, func(CatalogReference) string { return path }, add)
+}
+
+// addStaticReferences reports each reference check could not resolve as a
+// diagnostic on the file that fileOf names for it. A check the context
+// interrupted reports nothing: validateStatic returns the context error.
+func addStaticReferences(check *catalogReferenceCheck, fileOf func(CatalogReference) string, add func(string, string, error)) {
+	missing, err := check.result()
+	if err != nil {
+		return
+	}
+	for _, ref := range missing {
+		add(fileOf(ref), ref.Field, ref.Problem())
+	}
 }
 
 func validateStaticCatalog(ctx context.Context, store *MetadataStore, registry *ComponentRegistry, sources map[string]string, add func(string, string, error)) error {
@@ -613,6 +658,21 @@ func validateStaticRegistry(ctx context.Context, registry *ComponentRegistry, dp
 	for _, err := range registry.Validate() {
 		add(file, "components", err)
 	}
+	// A registry file validated on its own names files next to it; the
+	// catalog serves the rest.
+	read := dp.ReadFile
+	if local {
+		read = func(ctx context.Context, name string) ([]byte, error) {
+			content, err := readExternalFile(filepath.Dir(file), name, defaults.MaxExternalDataFileBytes, false)
+			if stderrors.Is(err, os.ErrNotExist) {
+				return dp.ReadFile(ctx, name)
+			}
+			return content, err
+		}
+	}
+	check := newCatalogReferenceCheck(ctx, read)
+	check.registry(registry, CatalogReferenceManifestFile, CatalogReferenceUpgradeRecord)
+	addStaticReferences(check, func(CatalogReference) string { return file }, add)
 	for _, comp := range registry.Components {
 		if err := validateComponentClass(&comp); err != nil {
 			add(file, "components.class", err)

@@ -32,6 +32,13 @@ on the embedded catalog. The flag also works with a positional file to check
 its references against only the external catalog. Current checks emit error diagnostics; errors cause
 a non-zero exit status.
 
+Validation also fails when a values file, manifest file, health check or
+upgrade record that the catalog names by path is missing, so a renamed or
+deleted file is caught here and not when a bundle is built. See
+[`aicr recipe validate`](../user/cli-reference.md#aicr-recipe-validate) for
+the fields it covers. The check is `recipe.MissingCatalogReferences`, which
+takes any `DataProvider`.
+
 For pre-commit, install a local hook such as:
 
 ```yaml

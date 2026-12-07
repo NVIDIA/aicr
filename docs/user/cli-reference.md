@@ -823,6 +823,21 @@ files and registry entries cannot be supplied by embedded copies.
 `--format json` emits an array of diagnostics with `file`, `field`, `severity`,
 and `message` fields for CI.
 
+**Referenced files must exist.** Validation reports every file the catalog
+names by path and cannot serve:
+
+- a component ref's `valuesFile`, `manifestFiles` and `preManifestFiles`, in
+  the base recipe, overlays and mixins, including refs that are disabled; and
+- a registry entry's `manifestFiles`, `healthCheck.assertFile` and
+  `upgrades.file`.
+
+The diagnostic names the file, the component, and the field that references
+it, for example `spec.componentRefs[2].valuesFile`. Without
+`--external-only`, a path that only the embedded catalog has still resolves.
+A file validated without `--data` resolves its references against the
+embedded catalog only, except that a registry file also finds files next to
+it.
+
 ---
 
 ### aicr recipe list
