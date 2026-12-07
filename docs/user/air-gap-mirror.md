@@ -19,6 +19,14 @@ you must supply `--data` again on each `mirror list` run that needs the
 overlay. The output is available in four formats — two general-purpose
 (YAML, JSON) and two tool-specific (Hauler, Zarf).
 
+An image is found in a rendered container's `image:` field, and in any
+container `args`, `command` or `env` value that is a whole image reference
+with a registry host and a tag or digest. For a flag element such as
+kube-prometheus-stack's `--prometheus-config-reloader=<image>`, the value
+after the `=` is checked. This is how a chart hands an operator an image it
+launches at run time. An untagged value is not listed, nor is an image an
+operator builds from parts or has compiled in.
+
 > **Trust boundary:** Discovery shells out to `helm template`, which executes
 > the full Go template engine (`tpl`, `include`, `lookup`). AICR recipes
 > reference trusted, pinned charts from known repositories. Do not run

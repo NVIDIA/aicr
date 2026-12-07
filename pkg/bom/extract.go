@@ -26,8 +26,10 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/distribution/reference"
 	"github.com/opencontainers/go-digest"
 	"gopkg.in/yaml.v3"
+	corev1 "k8s.io/api/core/v1"
 
 	"aicr.run/pkg/errors"
 )
@@ -109,6 +111,13 @@ func stripHelmTemplates(data []byte) []byte {
 //
 // A scalar that is itself a serialized YAML document is also recursed into,
 // e.g. a ConfigMap data value embedding a whole manifest.
+//
+// In a mapping with an `image` scalar, each `args` and `command` element, the
+// value of each `--flag=value` element, and each `env` entry's `value` is
+// also returned when it is a whole image reference with a tag or a digest.
+// Its first path segment must be a registry host that contains a "." or is
+// "localhost". A value tagged with a taint effect, such as
+// nvidia.com/gpu:NoSchedule, is not returned.
 //
 // Operator-built driver descriptors are returned as written in policy, which
 // is not a pullable tag; use ExtractImageSetFromYAML and DriverImage.Qualify to
@@ -377,6 +386,9 @@ func walkForImages(n *yaml.Node, parentKey string, x *extraction) error {
 					x.seen[withDigest] = struct{}{}
 				}
 			}
+		}
+		for _, img := range containerValueImages(n) {
+			x.seen[img] = struct{}{}
 		}
 
 		// Second pass: recurse into every value to catch image references
@@ -744,6 +756,80 @@ func hasTagOrDigest(v string) bool {
 func hasRegistryFirstSegment(v string) bool {
 	first, _, _ := strings.Cut(v, "/")
 	return isRegistryHost(first)
+}
+
+// containerValueImages returns the image references that mapping n passes
+// to its process as an args or command element, the value of a --flag=value
+// element, or an env entry's value, when n also has an image scalar. Each
+// value must pass isPassedImage.
+func containerValueImages(n *yaml.Node) []string {
+	if img := mappingValue(n, "image"); img == nil || img.Kind != yaml.ScalarNode {
+		return nil
+	}
+	var c struct {
+		Args, Command []string
+		Env           []struct{ Value string }
+	}
+	// A type error, such as a non-scalar args element, leaves c holding every
+	// member that did decode.
+	_ = n.Decode(&c)
+	var out []string
+	for _, v := range slices.Concat(c.Args, c.Command) {
+		if strings.HasPrefix(v, "-") {
+			// A bare flag is skipped. The element after it is checked on its own.
+			_, flagValue, ok := strings.Cut(v, "=")
+			if !ok {
+				continue
+			}
+			v = flagValue
+		}
+		if isPassedImage(v) {
+			out = append(out, v)
+		}
+	}
+	for _, e := range c.Env {
+		if isPassedImage(e.Value) {
+			out = append(out, e.Value)
+		}
+	}
+	return out
+}
+
+// isPassedImage reports whether v, a value a container passes to its
+// process, is a pullable image reference. It is stricter than isLikelyImage
+// because such values are mostly not images. v must parse as a reference on
+// its own, which rules out whitespace, URLs and paths. Its first path segment
+// must be a registry host that contains a "." or is "localhost", with an
+// optional port, and it must carry a tag or a digest.
+//
+// An extended resource and quantity such as example.com/foo:1 cannot be told
+// apart from an image and is accepted.
+func isPassedImage(v string) bool {
+	if strings.Contains(v, helmTemplatePlaceholder) {
+		return false
+	}
+	ref, err := reference.Parse(v)
+	if err != nil {
+		return false
+	}
+	named, ok := ref.(reference.Named)
+	if !ok {
+		return false
+	}
+	if host, _, _ := strings.Cut(reference.Domain(named), ":"); host != "localhost" && !strings.Contains(host, ".") {
+		return false
+	}
+	if tagged, ok := ref.(reference.Tagged); ok {
+		switch corev1.TaintEffect(tagged.Tag()) {
+		case corev1.TaintEffectNoSchedule, corev1.TaintEffectPreferNoSchedule, corev1.TaintEffectNoExecute:
+			// A taint written key:effect, such as nvidia.com/gpu:NoSchedule,
+			// parses as a tagged reference.
+			return false
+		}
+		return true
+	}
+	_, digested := ref.(reference.Digested)
+	return digested
 }
 
 // ImageRef is a parsed container image reference.

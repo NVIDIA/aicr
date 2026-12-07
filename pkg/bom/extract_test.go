@@ -581,6 +581,202 @@ spec:
 	}
 }
 
+func TestExtractImagesFromYAML_ContainerValues(t *testing.T) {
+	const (
+		operator = "nvcr.io/nvidia/example-operator:v1.0.0"
+		reloader = "quay.io/prometheus-operator/prometheus-config-reloader:v0.90.1"
+		digest   = "sha256:9b5a29b1a2ab4dd15e6bb1b9e0ad6d8ad2d4e1c2c8d1a5d3e3b8f6e2a1c0d9f8"
+	)
+	tests := []struct {
+		name string
+		// container holds the members of a container mapping other than its
+		// image. The image is operator, which is always extracted.
+		container string
+		// doc replaces the generated Pod when the case is not a container.
+		doc  string
+		want []string
+	}{
+		{
+			name: "env value",
+			container: `env:
+  - name: RELOADER_IMAGE
+    value: ` + reloader,
+			want: []string{reloader},
+		},
+		{
+			name:      "flag=value arg",
+			container: "args:\n  - --prometheus-config-reloader=" + reloader,
+			want:      []string{reloader},
+		},
+		{
+			name:      "single-dash flag=value arg",
+			container: "args:\n  - -reloader-image=" + reloader,
+			want:      []string{reloader},
+		},
+		{
+			name:      "flag then value args",
+			container: "args:\n  - --prometheus-config-reloader\n  - " + reloader,
+			want:      []string{reloader},
+		},
+		{
+			name:      "command element",
+			container: "command:\n  - /manager\n  - --agent-image=ghcr.io/nvidia/nodewright/agent:v0.15.0",
+			want:      []string{"ghcr.io/nvidia/nodewright/agent:v0.15.0"},
+		},
+		{
+			name:      "digest",
+			container: "args:\n  - --agent-image=ghcr.io/nvidia/nodewright/agent@" + digest,
+			want:      []string{"ghcr.io/nvidia/nodewright/agent@" + digest},
+		},
+		{
+			name:      "tag and digest",
+			container: "args:\n  - --agent-image=ghcr.io/nvidia/nodewright/agent:v0.15.0@" + digest,
+			want:      []string{"ghcr.io/nvidia/nodewright/agent:v0.15.0@" + digest},
+		},
+		{
+			name:      "registry with port",
+			container: "args:\n  - --image=registry.example.com:5000/team/app:v2\n  - --mirror=localhost:5000/app:v2",
+			want:      []string{"localhost:5000/app:v2", "registry.example.com:5000/team/app:v2"},
+		},
+		{
+			name: "env alias",
+			container: `env:
+  - &reloaderEnv
+    name: RELOADER_IMAGE
+    value: ` + reloader + `
+  - *reloaderEnv`,
+			want: []string{reloader},
+		},
+		{
+			name: "beside a non-scalar arg",
+			container: `args:
+  - {mode: fast}
+  - --prometheus-config-reloader=` + reloader,
+			want: []string{reloader},
+		},
+		{
+			name: "host and port",
+			container: `args:
+  - --otlp-endpoint=svc:4317
+  - --collector=otel-collector.monitoring.svc:4317
+env:
+  - name: OTEL_ENDPOINT
+    value: svc:4317`,
+		},
+		{
+			name:      "url",
+			container: "args:\n  - --registry-url=https://quay.io/prometheus-operator/prometheus-config-reloader:v0.90.1",
+		},
+		{
+			name:      "file path",
+			container: "args:\n  - --config=/etc/quay.io/config:v1\n  - --dir=./nvcr.io/cache:v1",
+		},
+		{
+			name:      "untagged repository",
+			container: "args:\n  - --prometheus-config-reloader=quay.io/prometheus-operator/prometheus-config-reloader",
+		},
+		{
+			name: "registry on its own",
+			container: `args:
+  - --registry=nvcr.io
+  - --registry-with-port=nvcr.io:443
+env:
+  - name: REGISTRY
+    value: nvcr.io/`,
+		},
+		{
+			name:      "repository name without a registry host",
+			container: "args:\n  - --image=prometheus-config-reloader:v0.90.1\n  - --cuda=nvidia/cuda:12.8.0",
+		},
+		{
+			name: "taint",
+			container: `args:
+  - --taint=nvidia.com/gpu:NoSchedule
+  - --soft-taint=nvidia.com/gpu:PreferNoSchedule
+  - --evict-taint=nvidia.com/gpu:NoExecute`,
+		},
+		{
+			name:      "helm template placeholder",
+			container: "args:\n  - --image=nvcr.io/nvidia/example:{{ .Values.tag }}",
+		},
+		{
+			name:      "value inside a shell command",
+			container: "command:\n  - sh\n  - -c\n  - exec /manager --image=" + reloader,
+		},
+		{
+			name:      "bare flag",
+			container: "args:\n  - --prometheus-config-reloader",
+		},
+		{
+			name:      "uppercase repository",
+			container: "args:\n  - --image=quay.io/Prometheus/reloader:v1",
+		},
+		{
+			name: "env valueFrom",
+			container: `env:
+  - name: RELOADER_IMAGE
+    valueFrom:
+      configMapKeyRef:
+        name: images
+        key: ` + reloader,
+		},
+		{
+			name: "malformed digest",
+			container: `args:
+  - --agent-image=ghcr.io/nvidia/nodewright/agent@sha256:abc
+  - --agent-image=ghcr.io/nvidia/nodewright/agent@sha256:` + strings.ToUpper(digest[len("sha256:"):]),
+		},
+		{
+			name: "structured image mapping",
+			doc: `kind: Pod
+spec:
+  containers:
+    - name: operator
+      image:
+        repository: nvcr.io/nvidia/example-operator
+        tag: v1.0.0
+      args:
+        - --prometheus-config-reloader=` + reloader + `
+`,
+			want: []string{"nvcr.io/nvidia/example-operator:v1.0.0"},
+		},
+		{
+			name: "not a container",
+			doc: `kind: Job
+spec:
+  args:
+    - --prometheus-config-reloader=` + reloader + `
+  env:
+    - name: RELOADER_IMAGE
+      value: ` + reloader + `
+`,
+			want: []string{},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in, want := tt.doc, tt.want
+			if in == "" {
+				var b strings.Builder
+				b.WriteString("kind: Pod\nspec:\n  containers:\n    - name: operator\n      image: " + operator + "\n")
+				for line := range strings.SplitSeq(tt.container, "\n") {
+					b.WriteString("      " + line + "\n")
+				}
+				in = b.String()
+				want = append([]string{operator}, want...)
+				sort.Strings(want)
+			}
+			got, err := ExtractImagesFromYAML([]byte(in))
+			if err != nil {
+				t.Fatalf("ExtractImagesFromYAML() error = %v", err)
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("ExtractImagesFromYAML() = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
 func TestExtractImagesFromYAML_InvalidStructuredImageDescriptor(t *testing.T) {
 	tests := []struct {
 		name       string

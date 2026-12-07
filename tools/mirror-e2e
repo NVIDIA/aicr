@@ -111,8 +111,7 @@ SLURM_DRAIN_MONITOR_IMAGE="ghcr.io/nvidia/nvsentinel/slurm-drain-monitor:v1.34.0
 # from its ConfigMap and runs it as a Job, so discovery reaches it only
 # through the embedded-YAML walk. The Percona images are AICR's pins in the
 # psmdb-operator and nvsentinel-mongodb components. The reboot Job image is
-# left out on purpose: janitor-provider gets it as an env var, which discovery
-# cannot see, and the busybox it is pinned to already comes from the NIC
+# left out on purpose. The busybox it is pinned to already comes from the NIC
 # mixin, so listing it would prove nothing.
 REMEDIATION_IMAGES=(
     "ghcr.io/nvidia/nvsentinel/fault-quarantine:v1.34.0"

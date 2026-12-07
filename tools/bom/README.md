@@ -88,6 +88,18 @@ supply-chain dashboards without conversion.
   reference. Other fields are ignored. Descriptors that rely on separate
   `registry` or `digest` fields are unsupported and can yield an incomplete or
   incorrectly resolved reference.
+- A mapping with an `image:` scalar is treated as a container. Each of its
+  `args` and `command` elements and each `env` entry's `value` is also listed
+  when it parses on its own as an image reference, with a lowercase path and
+  no whitespace, URL scheme, or leading `/` or `.`. Its first path segment
+  must be a registry host that contains a `.` or is `localhost` (optionally
+  with a port), followed by a repository path, and it must carry a tag or
+  digest. For an element that starts with `-`, such as `--flag=value` or
+  `-flag=value`, the part after the first `=` is checked, and a flag with no
+  `=` is skipped. An untagged value, such as a repository prefix an operator
+  completes, is not listed. A value tagged with a taint effect (`nvidia.com/gpu:NoSchedule`) is
+  taken to be a taint. An extended resource and quantity such as
+  `example.com/foo:1` cannot be told apart from an image and is listed.
 - False positives are possible but rare in valid Kubernetes manifests. CRDs
   that use `image` as an unrelated scalar field may be flagged.
 - Unrendered Go template directives (`{{ .Values.image }}`) are skipped — they
