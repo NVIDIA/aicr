@@ -63,9 +63,18 @@ func (p *ArtifactProvider) ReadFile(ctx context.Context, name string) ([]byte, e
 	if err := ctx.Err(); err != nil {
 		return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "read captured artifact catalog")
 	}
-	data, ok := p.files[path.Clean(filepath.ToSlash(name))]
+	clean := path.Clean(filepath.ToSlash(name))
+	data, ok := p.files[clean]
 	if !ok {
 		if current, renamed := renamedCatalogFile(name); renamed {
+			data, ok = p.files[current]
+		}
+	}
+	// Capture lists a site file under overlays/ that is named for the
+	// earlier accelerator value under its current path. A reference that
+	// still uses the path the site gave it reads the same file.
+	if !ok {
+		if current, renamed := currentOverlayPath(clean); renamed {
 			data, ok = p.files[current]
 		}
 	}

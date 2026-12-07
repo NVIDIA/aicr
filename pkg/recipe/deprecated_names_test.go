@@ -2090,3 +2090,45 @@ func TestCapturedCatalogSourceFollowsEarlierPath(t *testing.T) {
 		t.Errorf("with an inventory, Source(%s) = %s, want %s", other, got, CatalogSourceEmbedded)
 	}
 }
+
+// Capture lists a site file under overlays/ that is named for the earlier
+// accelerator value under its current path, whatever kind of document it is.
+// A reference that still uses the path the site gave the file, such as a
+// manifest listing, must read it from the captured catalog as it does from
+// the live one.
+func TestCapturedCatalogReadsSiteFileByItsOwnPath(t *testing.T) {
+	ctx := t.Context()
+	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), "")
+	registry, err := embedded.ReadFile(ctx, RegistryFileName)
+	if err != nil {
+		t.Fatalf("read embedded registry: %v", err)
+	}
+	const (
+		own       = overlaysDir + "vr200-site-config.yaml"
+		listed    = overlaysDir + "vera-rubin-nvl72-site-config.yaml"
+		configMap = "kind: ConfigMap\napiVersion: v1\nmetadata:\n  name: site-config\n"
+	)
+	layered, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+		ExternalDir: providertest.WriteDir(t, map[string][]byte{RegistryFileName: registry, own: []byte(configMap)}),
+	})
+	if err != nil {
+		t.Fatalf("NewLayeredDataProvider: %v", err)
+	}
+	snapshot, err := NewCatalogSnapshot(ctx, layered)
+	if err != nil {
+		t.Fatalf("NewCatalogSnapshot: %v", err)
+	}
+	inventory := &ArtifactProvider{
+		files:   map[string][]byte{listed: []byte(configMap)},
+		origins: map[string]string{listed: sourceExternal},
+	}
+	for label, provider := range map[string]DataProvider{"live": layered, "captured": snapshot, "captured with an inventory": inventory} {
+		got, err := provider.ReadFile(ctx, own)
+		if err != nil || string(got) != configMap {
+			t.Errorf("%s catalog: ReadFile(%s) = %q, %v, want the site's file", label, own, got, err)
+		}
+		if source := provider.Source(own); source != CatalogSourceExternal {
+			t.Errorf("%s catalog: Source(%s) = %s, want %s", label, own, source, CatalogSourceExternal)
+		}
+	}
+}
