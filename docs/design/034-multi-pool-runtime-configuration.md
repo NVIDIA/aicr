@@ -75,12 +75,14 @@ the first required configuration depends on it.
 ### Configuration flow
 
 Keep the existing criteria and resolved-recipe format. Use criteria to select
-one baseline recipe for the shared runtime, then supply a pool list through
+a common baseline recipe without a GPU-specific leaf, then supply a pool list through
 structured bundle overrides. This list is component configuration, not a new
 criteria dimension or a built-in AICR pool API.
 
 Each entry supplies a stable driver resource name, a node selector and any
-supported driver overrides. The integrating system provides the pool labels;
+supported driver settings and auxiliary objects. Each pool must specify its
+driver version; hardware-specific settings do not belong in the common baseline.
+The integrating system provides the pool labels;
 AICR does not create infrastructure pools. NVKE already supports node labels
 and taints and checks their propagation.
 
@@ -92,77 +94,177 @@ actual bundle, pool inputs and nodes checked.
 
 ### Worked example
 
-The local experiment started from `nvke` / `gb200` / `ubuntu` / `training` and
-supplied the following `pool-drivers.yaml`. The first pool inherits the baseline
-driver settings. The second changes the driver version and clears the
-GB200-specific kernel-configuration reference, matching the existing GB300
-driver configuration.
+An existing single-GPU deployment selects a hardware-specific recipe:
+
+```bash
+aicr recipe --service nvke --accelerator gb200 --os ubuntu --intent training --output recipe.yaml
+aicr bundle --recipe recipe.yaml --deployer helm --output ./single-gpu-bundle
+```
+
+The `gb200-nvke-ubuntu-training` overlay inherits from `nvke`, which inherits
+from `base`. Other matching overlays also contribute settings. The resulting
+recipe combines shared runtime configuration with the GB200 driver, kernel,
+fabric and OS requirements. GPU Operator receives one driver configuration.
+
+For multiple pools, start from the common `nvke` overlay instead. Select no
+GPU-specific leaf, and supply each pool’s hardware settings separately:
+
+| | Existing single-GPU path | Proposed multi-pool path |
+|---|---|---|
+| Criteria | NVKE, GB200, Ubuntu, training | NVKE only; pool checks must cover hardware and OS |
+| Catalog selection | Common configuration plus a GPU-specific leaf | Common configuration plus a reusable pool-rendering overlay |
+| Driver settings | One set from the resolved recipe | Common defaults plus explicit settings for every pool |
+| Auxiliary objects | Declared by the hardware-specific recipe | Declared alongside the pool that uses them |
+| Result | One driver configuration | One shared operator and independently named driver policies |
+
+The following files show the proposed configuration convention. They are
+prototype catalog content and values, not a new AICRConfig schema. The example
+covers driver configuration; it does not reproduce the complete GB200 fabric
+stack or establish hardware compatibility.
+
+Create a small external catalog. Its `pool-catalog/registry.yaml` adds no new
+components:
+
+```yaml
+kind: ComponentRegistry
+apiVersion: aicr.run/v1beta1
+components: []
+```
+
+`pool-catalog/overlays/nvke-gpu-pools.yaml` inherits the common NVKE runtime.
+It carries the toolkit and device-plugin settings shared by the existing GB200
+and GB300 leaves, rather than inheriting either leaf’s hardware configuration:
+
+```yaml
+kind: RecipeMetadata
+apiVersion: aicr.run/v1beta1
+metadata:
+  name: nvke-gpu-pools
+spec:
+  base: nvke
+  criteria:
+    service: nvke
+  componentRefs:
+    - name: gpu-operator
+      overrides:
+        driver:
+          nvidiaDriverCRD:
+            enabled: true
+            deployDefaultCR: false
+        toolkit:
+          env:
+            - name: RUNTIME_CONFIG_SOURCE
+              value: file
+            - name: ACCEPT_NVIDIA_VISIBLE_DEVICES_ENVVAR_WHEN_UNPRIVILEGED
+              value: "false"
+        devicePlugin:
+          env:
+            - name: DP_DISABLE_HEALTHCHECKS
+              value: "109"
+            - name: DEVICE_LIST_STRATEGY
+              value: cdi-cri,cdi-annotations,volume-mounts
+            - name: MOFED_ENABLED
+              value: "false"
+        extraObjects: []
+    - name: nfd
+      overrides:
+        topologyUpdater:
+          enable: true
+```
+
+`pool-drivers.yaml` declares both driver versions explicitly. Only the GB200
+pool declares a kernel configuration and its ConfigMap; the GB300 pool has
+nothing to clear:
 
 ```yaml
 - name: aicr-gb200
   nodeSelector:
     example.com/gpu-pool: gb200
+  driver:
+    version: "580.173.02"
+    kernelModuleConfig:
+      name: aicr-gb200-kernel-params
+  objects:
+    - apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: aicr-gb200-kernel-params
+        namespace: gpu-operator
+      data:
+        nvidia.conf: |-
+          options nvidia NVreg_GrdmaPciTopoCheckOverride=1
 - name: aicr-gb300
   nodeSelector:
     example.com/gpu-pool: gb300
   driver:
     version: "595.91.07"
-    kernelModuleConfig:
-      name: ""
 ```
 
-Names need not include GPU models: two same-model pools can have different
-names, selectors and settings. The key `example.com/gpu-pool` illustrates a label
-provided by the integration. Driver versions here describe the render experiment,
-not a qualified hardware, OS or driver combination.
+Each pool starts from the same common defaults. Neither uses another pool’s
+settings. Names need not contain GPU models: two same-model pools can use
+different names and selectors. The label key is provided by the integration.
+The component defaults still contain a driver-version pin, but each pool must
+supply its own version; changing the common pin does not change either policy.
+Versions here describe the render experiment, not a qualified combination.
 
-The experiment supplied this small adapter as `pool-driver-template.yaml`:
+The adapter in `pool-driver-template.yaml` copies the common values for each
+pool and reuses the upstream single-driver template. It retains manager images,
+probes, tolerations, sidecars and upgrade defaults while applying that pool’s
+explicit settings and rendering its auxiliary objects:
 
 ```yaml
 - |
+  {{- if (get (default (dict) .Values.driver.kernelModuleConfig) "name") }}
+  {{- fail "shared driver configuration contains kernelModuleConfig; move it to pool.driver" }}
+  {{- end }}
   {{- range $pool := .Values.poolDrivers }}
+  {{- $driver := default (dict) $pool.driver }}
+  {{- $_ := required (printf "pool %s requires an explicit driver.version" $pool.name) $driver.version }}
   {{- $values := deepCopy $.Values }}
-  {{- $_ := set $values "driver" (mergeOverwrite $values.driver (default (dict) $pool.driver)) }}
+  {{- $_ := set $values "driver" (mergeOverwrite $values.driver $driver) }}
   {{- $_ := set $values.driver.nvidiaDriverCRD "deployDefaultCR" true }}
   {{- $object := include "gpu-operator/templates/nvidiadriver.yaml" (dict "Values" $values) | fromYaml }}
   {{- $_ := set $object.metadata "name" $pool.name }}
   {{- $_ := set $object.spec "default" false }}
   {{- $_ := set $object.spec "nodeSelector" $pool.nodeSelector }}
+  {{- range $auxiliary := default (list) $pool.objects }}
+  ---
+  {{ toYaml $auxiliary }}
+  {{- end }}
   ---
   {{ toYaml $object }}
   {{- end }}
 ```
 
-It copies the shared chart values for each pool, applies that pool’s driver
-settings and reuses the upstream single-driver template. This preserves the
-manager image, GDRCopy, probes, tolerations and upgrade defaults that a minimal
-handwritten driver object would omit. The template is a prototype; the missing
-checks described below must be added before deployment. Package the reviewed
-adapter as reusable catalog configuration so each deployment supplies only its
-pool values.
+The adapter rejects a missing pool version and an inherited shared kernel
+reference at Helm rendering. Other input and reference checks are still needed.
+The global `deployDefaultCR=false` suppresses the automatic default policy. The
+adapter enables it only inside each copied context to obtain the upstream
+policy fields, then supplies that pool’s name and selector and disables fallback
+coverage. Package the reviewed adapter with the catalog for reuse; the separate
+file here makes the template and its inputs visible for review.
 
-Generate the recipe and bundle using existing commands:
+Generate the common recipe and the multi-pool bundle:
 
 ```bash
-aicr recipe --service nvke --accelerator gb200 --os ubuntu --intent training --output recipe.yaml
-aicr bundle --recipe recipe.yaml --deployer helm --output ./bundle \
-  --set gpuoperator:driver.nvidiaDriverCRD.enabled=true \
-  --set gpuoperator:driver.nvidiaDriverCRD.deployDefaultCR=false \
+aicr recipe --service nvke --data ./pool-catalog --output recipe.yaml
+aicr bundle --recipe recipe.yaml --data ./pool-catalog --deployer helm --output ./bundle \
   --set-file gpuoperator:poolDrivers=pool-drivers.yaml \
   --set-file gpuoperator:extraObjects=pool-driver-template.yaml
 ```
 
-The global `deployDefaultCR=false` suppresses the automatic default policy. The
-adapter enables it only in a copied template context to obtain the upstream
-policy fields, then replaces the resource name, default flag and selector.
-These commands generate files; they do not deploy them.
+The selected overlays are `base`, `monitoring-hpa`, `nvke` and `nvke-gpu-pools`.
+The baseline has no accelerator or OS-specific criteria or constraints. Those
+requirements still need pool-scoped validation; omitting a GPU-specific leaf
+does not make every hardware combination supported. These commands generate
+files without deploying them.
 
 | Generated resource | Purpose |
 |---|---|
 | One GPU Operator release and ClusterPolicy | Shared operator and operand configuration. |
-| `NVIDIADriver/aicr-gb200` | GB200 pool selection and inherited driver settings. |
-| `NVIDIADriver/aicr-gb300` | GB300 pool selection and explicit driver differences. |
-| `ConfigMap/nvidia-kernel-module-params` | Existing GB200 kernel configuration, generated before the operator chart. |
+| `NVIDIADriver/aicr-gb200` | Explicit GB200 pool selection, version and kernel reference. |
+| `NVIDIADriver/aicr-gb300` | Explicit GB300 pool selection and version, with no kernel reference. |
+| `ConfigMap/aicr-gb200-kernel-params` | Kernel configuration owned by the GB200 pool in the same Helm release. |
 
 ### Shared and pool-specific settings
 
@@ -170,16 +272,17 @@ These commands generate files; they do not deploy them.
 |---|---|
 | GPU Operator, NFD and other shared releases | Select and install once through the baseline recipe. |
 | Toolkit, device-plugin and exporter versions | Keep shared. Review compatibility with every selected pool; this approach does not select independent versions per pool. |
-| Driver version, module configuration and upgrade policy | Inherit existing settings and apply supported per-pool driver overrides. The prototype currently accepts overrides under `driver`; extending other per-driver fields requires explicit template support. |
+| Driver version, module configuration and upgrade policy | Require an explicit version per pool and inherit only common defaults. Apply pool-specific module configuration and supported driver overrides. The prototype currently accepts overrides under `driver`; extending other per-driver fields requires explicit template support. |
 | Driver names, selectors and tolerations | Use stable names and disjoint selectors. The prototype inherits common tolerations; add explicit per-pool toleration support before using pools that require different tolerations. |
-| Auxiliary objects | Keep names and references consistent. Generate required objects before their consumers. |
+| Auxiliary objects | Declare them with the owning pool. Keep names and references consistent and verify installation dependencies. |
 | Fabric, RDMA, NFD rules and NodeWright settings | Review and target each resource using existing component values and manifest configuration. Driver selectors do not scope these resources. |
 
-The GB200 baseline includes a fabric stack and NFD rules that the GB300 recipe
-omits. Its OS constraints also describe Ubuntu 24.04, while the GB300 recipe
-requires Ubuntu 26.04. Generating the correct driver objects does not resolve
-those differences. The first POC must explicitly account for the chosen pools’
-requirements; a GB200 recipe cannot qualify the whole mixed cluster unchanged.
+The existing GB200 leaf includes a fabric stack and NFD rules that the GB300
+recipe omits. It also requires Ubuntu 24.04, while the GB300 recipe requires
+Ubuntu 26.04. The common baseline deliberately inherits neither leaf. Add the
+required fabric resources with explicit pool targeting and validate each pool’s
+OS and runtime requirements. Removing hardware-specific constraints from the
+baseline does not replace those checks.
 
 ### Membership, observations and updates
 
@@ -244,8 +347,12 @@ Offline checks used unmodified AICR source at
 [`0e1cdf1`](https://github.com/NVIDIA/aicr/tree/0e1cdf152be892d3a1f1aa546bded7d209f13b0e)
 with GPU Operator v26.7.3, and the NVKE integration’s pinned AICR 1.2.0 release
 with GPU Operator v26.7.2. Both generated a bundle that rendered one operator,
-one ClusterPolicy and two selector-scoped driver resources. No cluster was
-accessed and no GPU workload was run.
+one ClusterPolicy and two selector-scoped driver resources. A subsequent check
+used the common NVKE baseline and explicit pool versions: reversing the pool
+list preserved the resource inventory, removing either pool left the other
+unchanged, and changing the common driver pin did not change the pool policies.
+Two same-model pools also rendered independently. Missing pool versions failed
+at Helm rendering. No cluster was accessed and no GPU workload was run.
 
 The remaining work is:
 
