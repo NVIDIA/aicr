@@ -4103,7 +4103,7 @@ h100-eks-ubuntu-training-kubeflow+dra-eviction-node-label:
   011-dra-node-labeler/Chart.yaml: 58bb63cbcd76f8077189545c72d0bbad4503ea392e67cd533d5f91435635dc50
   011-dra-node-labeler/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   011-dra-node-labeler/install.sh: 4acbd445011c41fbcdda9381a33c61b1711b1ac9a14902d865a67a0b650233e2
-  011-dra-node-labeler/templates/dra-node-labeler.yaml: 0c88aaaf625741dc5383948dc6ebe1701c4423aafca92e165b299d8853b4f279
+  011-dra-node-labeler/templates/dra-node-labeler.yaml: 2658cfd64517f4bad1d07eedfa503522dc64afdbc0042efa2c66df11bff0fbe2
   011-dra-node-labeler/values.yaml: b031d0171f8e9b9ebf4a83a60e961eb48a29e1cd2d6c255d134e5139f4508e27
   012-kai-scheduler/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   012-kai-scheduler/install.sh: 2a3dc2ac598bb9d501ac36283706847e9753cdac9fb239dfa516c1c3be1555a5
@@ -4139,7 +4139,7 @@ h100-eks-ubuntu-training-kubeflow+dra-eviction-node-label:
   README.md: 528510533130e450da71d0f61734dd1d2621fc23be3974d05e661af617aa1693
   UPGRADING.md: 4c66d80bfe237ba0d4930d4a7c8d43f6d8f27d12d355d99c523140126e9e5ade
   bundle-info.yaml: 89eb217277706989e8c1a06ec4d5f82710a7a39a9866c0ab797f9c910350ae48
-  checksums.txt: 4cc5682e3380cc0934b2863f7fd5ef12c2cb2a3e0991d6a182e0f232f8652f80
+  checksums.txt: 1fae5a54cbbd23ddc2420e48ad59fc1d28ff907d702b7c9f1c2d9273647c1e49
   deploy.sh: 7f14d795578c79e1faf4bfcfd77e11c0acb74f0fac891d6101c614c49371dc89
   recipe.yaml: 58635cea7f15b0b8e19a46768f25794931d10c9f6312823436d8ad18a048b407
 h100-eks-ubuntu-training-kubeflow+nktp:
@@ -5166,7 +5166,7 @@ h100-gke-cos-training-kubeflow:
   011-gke-nccl-tcpxo/Chart.yaml: e25a9f6fc8e192d7427cbf100d13efa1ae3670e1bdc5c67238b7a1dcf508bd98
   011-gke-nccl-tcpxo/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   011-gke-nccl-tcpxo/install.sh: d15b387b2ff18c783039f64a3c83ef7c83594a8c749cb6fcb470e90038538626
-  011-gke-nccl-tcpxo/templates/nccl-tcpxo-installer.yaml: e5a9265dac270289b3f7c4508cd0b66ed301004766536d28bcd6aaf9953e85cb
+  011-gke-nccl-tcpxo/templates/nccl-tcpxo-installer.yaml: 5a2baec890d7416d375ae7c0c4c3507cd01120e42c6fbf90866ad76efaa73543
   011-gke-nccl-tcpxo/templates/nri-device-injector.yaml: df6636ec3f59af79ba1d60ef9997d99761c0c941bb82c4c7a35ea3747b9a0de6
   011-gke-nccl-tcpxo/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   012-kai-scheduler/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -5204,7 +5204,7 @@ h100-gke-cos-training-kubeflow:
   README.md: 398175c021b743c88554fb15c2830527c44f795bd52e9df23e2259dc52bb6edc
   UPGRADING.md: 6f8830020d2349a4138c9ce02a3a378695a12cb73df3db2c1e6bf05b764a1762
   bundle-info.yaml: 2e4761f91df1fe29238b4e95c8ce056ccc262497839406dfc77d2730efbbc70a
-  checksums.txt: 3f588f8cd26f0e349bbb07cd9e1fb114064b780cc94f358e30445e6815fec511
+  checksums.txt: 837a193d1937136618387240c8b5f8d85d9dea6f1d9901e60d9eef7c7f4f7d67
   deploy.sh: e815c212827f20362a7b5153da7aef08010d205721c97bc00171c6e7e2ee4090
   recipe.yaml: 8d9a5d21f9b90e612d5e91649e20714401d72141d07b76e8277c48cbefae2a44
 h100-gke-cos-training-kubeflow+gpustack-dra:
@@ -5254,7 +5254,7 @@ h100-gke-cos-training-kubeflow+gpustack-dra:
   011-gke-nccl-tcpxo/Chart.yaml: e25a9f6fc8e192d7427cbf100d13efa1ae3670e1bdc5c67238b7a1dcf508bd98
   011-gke-nccl-tcpxo/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   011-gke-nccl-tcpxo/install.sh: d15b387b2ff18c783039f64a3c83ef7c83594a8c749cb6fcb470e90038538626
-  011-gke-nccl-tcpxo/templates/nccl-tcpxo-installer.yaml: e5a9265dac270289b3f7c4508cd0b66ed301004766536d28bcd6aaf9953e85cb
+  011-gke-nccl-tcpxo/templates/nccl-tcpxo-installer.yaml: 5a2baec890d7416d375ae7c0c4c3507cd01120e42c6fbf90866ad76efaa73543
   011-gke-nccl-tcpxo/templates/nri-device-injector.yaml: df6636ec3f59af79ba1d60ef9997d99761c0c941bb82c4c7a35ea3747b9a0de6
   011-gke-nccl-tcpxo/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   012-kai-scheduler/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -5292,7 +5292,7 @@ h100-gke-cos-training-kubeflow+gpustack-dra:
   README.md: 4529e70a5f5005921dd6db9ac581bcd005d576f4d53773d41ef067a684121135
   UPGRADING.md: 6f8830020d2349a4138c9ce02a3a378695a12cb73df3db2c1e6bf05b764a1762
   bundle-info.yaml: e9a91af2bf767abbf463aa579c2c7c3f4ffcea1ba0337b7cb7bfaabd6fc179a3
-  checksums.txt: e9f775af0edaf56d28419e0827b073603d8b750d90b2e312de22a6c7a0240794
+  checksums.txt: 0331b37f0de566819497790754ea86cf583802b3a2304090b85ad4f817c734e8
   deploy.sh: e815c212827f20362a7b5153da7aef08010d205721c97bc00171c6e7e2ee4090
   recipe.yaml: 35f27bef6299285ff7f093d0579eede15f24eef9cd1069904a4e498e577be267
 h100-gke-cos-training-kueue:
@@ -5341,7 +5341,7 @@ h100-gke-cos-training-kueue:
   011-gke-nccl-tcpxo/Chart.yaml: e25a9f6fc8e192d7427cbf100d13efa1ae3670e1bdc5c67238b7a1dcf508bd98
   011-gke-nccl-tcpxo/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   011-gke-nccl-tcpxo/install.sh: d15b387b2ff18c783039f64a3c83ef7c83594a8c749cb6fcb470e90038538626
-  011-gke-nccl-tcpxo/templates/nccl-tcpxo-installer.yaml: e5a9265dac270289b3f7c4508cd0b66ed301004766536d28bcd6aaf9953e85cb
+  011-gke-nccl-tcpxo/templates/nccl-tcpxo-installer.yaml: 5a2baec890d7416d375ae7c0c4c3507cd01120e42c6fbf90866ad76efaa73543
   011-gke-nccl-tcpxo/templates/nri-device-injector.yaml: df6636ec3f59af79ba1d60ef9997d99761c0c941bb82c4c7a35ea3747b9a0de6
   011-gke-nccl-tcpxo/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   012-kai-scheduler/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -5385,7 +5385,7 @@ h100-gke-cos-training-kueue:
   README.md: 385a92ec6a86ed133e289e2b1f67902499211a0e5e24172a611360bed4ef2150
   UPGRADING.md: 1292e52e8d86383c5005f0aea180f452b176f4a661ec471a02b21b18bbf186d7
   bundle-info.yaml: 46b7041a7b1ba0594a45333f0f6bcabaaab86e8fca85d77b028bac1bcea61730
-  checksums.txt: c99bdea39e252d58dcd4b07f630dfe503b1cd7989f671fcc8a1dc9230c35abde
+  checksums.txt: da17e378d1e3a7981208bd7d79fa3a83cc8e5abcc7f2f710a6ed4bf6c4ae5c73
   deploy.sh: cfcc5fa1fa64bfd3ca8f45c8c1a3a5627f270eedc9bf7f7b35c2677e1f09fe57
   recipe.yaml: 4639d3c3176c7319bb276b99c1fce48b89ef42e06b6d1f1da8c4dfbc406cccc5
 h100-gke-cos-training-runai:
@@ -5450,7 +5450,7 @@ h100-gke-cos-training-runai:
   013-gke-nccl-tcpxo/Chart.yaml: e25a9f6fc8e192d7427cbf100d13efa1ae3670e1bdc5c67238b7a1dcf508bd98
   013-gke-nccl-tcpxo/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   013-gke-nccl-tcpxo/install.sh: d15b387b2ff18c783039f64a3c83ef7c83594a8c749cb6fcb470e90038538626
-  013-gke-nccl-tcpxo/templates/nccl-tcpxo-installer.yaml: e5a9265dac270289b3f7c4508cd0b66ed301004766536d28bcd6aaf9953e85cb
+  013-gke-nccl-tcpxo/templates/nccl-tcpxo-installer.yaml: 5a2baec890d7416d375ae7c0c4c3507cd01120e42c6fbf90866ad76efaa73543
   013-gke-nccl-tcpxo/templates/nri-device-injector.yaml: df6636ec3f59af79ba1d60ef9997d99761c0c941bb82c4c7a35ea3747b9a0de6
   013-gke-nccl-tcpxo/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   014-nktp/apply-crds.sh: 0402e6f84d86d16247ad8882956ad657900872f629df633c69845d3c8b165e02
@@ -5478,7 +5478,7 @@ h100-gke-cos-training-runai:
   README.md: 0e1a12e31c2f0041b89dff3a6aeed18f33456e0408fccc2fab356b81948b24b6
   UPGRADING.md: 1e0cef1966bae872f04773c7cb924fe71953fc5abec4aaed2f4eb3beb047ca10
   bundle-info.yaml: 6a2ff7353710d5c809c37e4c56e8608793de4a3c163409343eb0b59c5ddbc24c
-  checksums.txt: af57c1e09cedd24b15cfd802794da93499d8e3c509ae794367ea75992c56f8f4
+  checksums.txt: 5005c9d02cc56bc36b9f79af1db8710bb4e6b4449d248b9790b6d23704f74f29
   deploy.sh: 7e7e80aba6e34de20267c09f4719a198fe6a8b3cb93e554f0c472e0dee6d6501
   recipe.yaml: 92688e66613313678f5b7e44b896f171a4745320da56516232161ba6a56b0073
 h100-gke-cos-training-slurm:
@@ -5527,7 +5527,7 @@ h100-gke-cos-training-slurm:
   011-gke-nccl-tcpxo/Chart.yaml: e25a9f6fc8e192d7427cbf100d13efa1ae3670e1bdc5c67238b7a1dcf508bd98
   011-gke-nccl-tcpxo/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   011-gke-nccl-tcpxo/install.sh: d15b387b2ff18c783039f64a3c83ef7c83594a8c749cb6fcb470e90038538626
-  011-gke-nccl-tcpxo/templates/nccl-tcpxo-installer.yaml: e5a9265dac270289b3f7c4508cd0b66ed301004766536d28bcd6aaf9953e85cb
+  011-gke-nccl-tcpxo/templates/nccl-tcpxo-installer.yaml: 5a2baec890d7416d375ae7c0c4c3507cd01120e42c6fbf90866ad76efaa73543
   011-gke-nccl-tcpxo/templates/nri-device-injector.yaml: df6636ec3f59af79ba1d60ef9997d99761c0c941bb82c4c7a35ea3747b9a0de6
   011-gke-nccl-tcpxo/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   012-kai-scheduler/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -5576,7 +5576,7 @@ h100-gke-cos-training-slurm:
   README.md: 022c2f84175771e494ba12b870d013aee49c1564604a267e74fa95d15619969c
   UPGRADING.md: 781903f18ba429083534019f03bbd1e8b64400f639f04d3dbc2bb77c0fdfe447
   bundle-info.yaml: a58286af8d6cf601e4b324935814ef5c72fdc62474fc07f01aeec0de83d9aa5f
-  checksums.txt: 7b4503357e2b4f89a8f5290a2551efedd4a2250ac88cf1659663a48800a4ec2b
+  checksums.txt: de4c12e75de5d5354e7fbfe49fa6139f4be5962ba8bbb9ab4b6dbb9d7769e497
   deploy.sh: 85b4a4005787e90b0b641665314da8aeadef25c14fdbef8ec958b1396a0ba1b0
   recipe.yaml: 58d87657d5d5637931ef1dfb9c6c380fd63c9a38a37dec36f475b73684bea35d
 h100-kind-inference-dynamo:
