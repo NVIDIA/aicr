@@ -824,21 +824,34 @@ files and registry entries cannot be supplied by embedded copies.
 and `message` fields for CI.
 
 **Referenced files are checked.** Validation reports every file the catalog
-names by path and cannot serve. Two kinds of reference are reported as
-`error` and fail the command, because resolving or bundling a recipe already
-fails without the file:
+names by path and cannot serve:
 
-- an enabled component ref's `valuesFile`, `manifestFiles` and
-  `preManifestFiles`, in the base recipe, overlays and mixins; and
-- a registry entry's `healthCheck.assertFile`.
+- a component ref's `valuesFile`, `manifestFiles` and `preManifestFiles`, in
+  the base recipe, overlays and mixins; and
+- a registry entry's `manifestFiles`, `healthCheck.assertFile` and
+  `upgrades.file`.
 
-Three are reported as `info` and do not change the exit status, because
-nothing that resolves or bundles a recipe rejects the catalog for them today:
+A missing file is an `error`, and fails the command, when a recipe that
+validation resolves reads it, because bundling that recipe fails. Validation
+resolves one recipe for each overlay that declares criteria, using those
+criteria. A missing health check is an `error` too.
 
-- the same three fields on a component ref that is disabled;
-- a registry entry's `manifestFiles`, which a ref's own list replaces; and
-- a registry entry's `upgrades.file`. A bundle only warns when it cannot
-  read one; `aicr upgrade-check` fails.
+Every other missing file is reported as `info` and does not change the exit
+status. Validation does not fail a catalog for a file it has not seen a
+recipe read:
+
+- a file named by a ref whose component the recipe disables, or whose path a
+  later overlay replaces;
+- a file named only by an overlay without criteria that no selectable overlay
+  inherits from, or by a mixin no such overlay uses;
+- a registry entry's `manifestFiles` when every recipe's ref brings its own
+  list;
+- a file that only a profile value's recipe reads; and
+- a registry entry's `upgrades.file`, which bundling does not need. A bundle
+  warns when it cannot read one, and `aicr upgrade-check` fails.
+
+So an `info` diagnostic can still name a file that some recipe needs.
+Bundling that recipe reports it.
 
 A diagnostic names the file, the component, and the field that references
 it. A component ref is located by position, as in
@@ -848,9 +861,9 @@ exception: it is reported at `components.healthCheck.assertFile` with the
 read error and no component name.
 
 Without `--external-only`, a path that only the embedded catalog has still
-resolves. A file validated without `--data` resolves its references against
-the embedded catalog only, except that a registry file also finds files next
-to it.
+resolves. When neither `--data` nor `spec.recipe.data` selects a catalog, a
+file resolves its references against the embedded catalog only, except that
+a registry file also finds files next to it.
 
 ---
 

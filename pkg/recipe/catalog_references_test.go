@@ -24,20 +24,53 @@ import (
 	"strings"
 	"testing"
 
-	"gopkg.in/yaml.v3"
-
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/recipe/providertest"
 )
 
-// catalogCopy writes the embedded catalog to a directory the test may edit.
-func catalogCopy(t *testing.T) string {
-	t.Helper()
-	dir := t.TempDir()
-	if err := os.CopyFS(dir, GetEmbeddedFS()); err != nil {
-		t.Fatal(err)
+// Paths the small catalog names. Each test removes or adds files around them.
+const (
+	smallValues      = "components/custom/values.yaml"
+	smallManifest    = "components/custom/manifests/extra.yaml"
+	smallHealthCheck = "checks/custom/health-check.yaml"
+	smallUpgrades    = "components/custom/upgrades.yaml"
+)
+
+const smallOverlayHeader = "apiVersion: aicr.run/v1beta1\nkind: RecipeMetadata\nmetadata:\n  name: "
+
+// smallCatalog returns a complete standalone catalog of one component whose
+// registry entry names a manifest file, a health check and an upgrade record,
+// a base recipe that names its values file, and one selectable leaf. "custom"
+// is deliberately not the first registry entry.
+func smallCatalog() map[string][]byte {
+	return map[string][]byte{
+		"registry.yaml": []byte("apiVersion: aicr.run/v1beta1\nkind: ComponentRegistry\ncomponents:\n" +
+			"  - name: unused\n    displayName: Unused\n    class: ops\n    helm:\n      defaultRepository: https://example.invalid/charts\n" +
+			"      defaultChart: unused\n      defaultVersion: 1.0.0\n" +
+			"  - name: custom\n    displayName: Custom\n    class: ops\n    helm:\n      defaultRepository: https://example.invalid/charts\n" +
+			"      defaultChart: custom\n      defaultVersion: 1.2.3\n" +
+			"    healthCheck:\n      assertFile: " + smallHealthCheck + "\n" +
+			"    upgrades:\n      file: " + smallUpgrades + "\n" +
+			"    manifestFiles:\n      - " + smallManifest + "\n"),
+		"overlays/base.yaml": []byte(smallOverlayHeader + "base\nspec:\n" +
+			"  componentRefs:\n    - name: custom\n      type: helm\n      valuesFile: " + smallValues + "\n"),
+		"overlays/eks.yaml": []byte(smallOverlayHeader + "small-eks\nspec:\n  base: base\n  criteria:\n    service: eks\n"),
+		smallValues:         []byte("marker: small\n"),
+		smallManifest:       []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: extra\n"),
+		smallHealthCheck:    []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: health\n"),
+		smallUpgrades:       []byte("{}\n"),
 	}
-	return dir
+}
+
+// smallCatalogDir writes the small catalog, after edit has changed it.
+func smallCatalogDir(t *testing.T, edit func(files map[string][]byte)) string {
+	t.Helper()
+	files := smallCatalog()
+	if edit != nil {
+		edit(files)
+	}
+	return providertest.WriteDir(t, files)
 }
 
 // catalogProvider serves dir over the embedded catalog, or alone.
@@ -56,65 +89,8 @@ func catalogProvider(t *testing.T, dir string, externalOnly bool) DataProvider {
 	return dp
 }
 
-// writeTestMixin adds a mixin named name with one ref to the catalog in dir.
-func writeTestMixin(t *testing.T, dir, name string, ref ComponentRef) {
-	t.Helper()
-	mix := RecipeMixin{Kind: RecipeMixinKind, APIVersion: "aicr.run/v1beta1"}
-	mix.Metadata.Name = name
-	mix.Spec.ComponentRefs = []ComponentRef{ref}
-	content, err := yaml.Marshal(mix)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = os.WriteFile(filepath.Join(dir, "mixins", name+".yaml"), content, 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// embeddedReferences returns a path of each kind the embedded catalog names,
-// with the document and component that name it.
-func embeddedReferences(t *testing.T) map[string]CatalogReference {
-	t.Helper()
-	registry, err := GetComponentRegistryFor(defaultEmbeddedProvider)
-	if err != nil {
-		t.Fatal(err)
-	}
-	store, err := LoadMetadataStoreFor(t.Context(), defaultEmbeddedProvider)
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := map[string]CatalogReference{}
-	for i := range registry.Components {
-		comp := &registry.Components[i]
-		ref := CatalogReference{OwnerKind: CatalogOwnerRegistry, Component: comp.Name}
-		if _, ok := found[CatalogReferenceHealthCheck]; !ok && comp.HealthCheck.AssertFile != "" {
-			ref.Kind, ref.Path = CatalogReferenceHealthCheck, comp.HealthCheck.AssertFile
-			found[ref.Kind] = ref
-		}
-		if _, ok := found[CatalogReferenceUpgradeRecord]; !ok && comp.Upgrades.File != "" {
-			ref.Kind, ref.Path = CatalogReferenceUpgradeRecord, comp.Upgrades.File
-			found[ref.Kind] = ref
-		}
-		if _, ok := found[CatalogReferenceManifestFile]; !ok && len(comp.ManifestFiles) > 0 {
-			ref.Kind, ref.Path = CatalogReferenceManifestFile, comp.ManifestFiles[0]
-			found[ref.Kind] = ref
-		}
-	}
-	for _, ref := range store.Base.Spec.ComponentRefs {
-		if ref.ValuesFile != "" {
-			found[CatalogReferenceValuesFile] = CatalogReference{OwnerKind: CatalogOwnerBase, Component: ref.Name,
-				Kind: CatalogReferenceValuesFile, Path: ref.ValuesFile}
-			break
-		}
-	}
-	for _, kind := range []string{CatalogReferenceValuesFile, CatalogReferenceManifestFile, CatalogReferenceHealthCheck, CatalogReferenceUpgradeRecord} {
-		if _, ok := found[kind]; !ok {
-			t.Fatalf("the embedded catalog names no %s, so this test would prove nothing for it", kind)
-		}
-	}
-	return found
-}
-
+// The one check against the real catalog: nothing the embedded catalog names
+// is missing from it.
 func TestMissingCatalogReferencesEmbeddedCatalog(t *testing.T) {
 	for _, dp := range []DataProvider{nil, defaultEmbeddedProvider} {
 		missing, err := MissingCatalogReferences(t.Context(), dp)
@@ -127,105 +103,116 @@ func TestMissingCatalogReferencesEmbeddedCatalog(t *testing.T) {
 	}
 }
 
-// Deleting a file the embedded catalog names is reported for each kind when
-// the directory is the whole catalog, and not when the embedded layer still
-// serves it.
 func TestMissingCatalogReferencesByKind(t *testing.T) {
-	for kind, want := range embeddedReferences(t) {
-		t.Run(kind, func(t *testing.T) {
-			dir := catalogCopy(t)
-			if err := os.Remove(filepath.Join(dir, filepath.FromSlash(want.Path))); err != nil {
-				t.Fatal(err)
-			}
+	complete, err := MissingCatalogReferences(t.Context(), catalogProvider(t, smallCatalogDir(t, nil), true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(complete) != 0 {
+		t.Fatalf("the complete small catalog reports %+v", complete)
+	}
 
-			layered, err := MissingCatalogReferences(t.Context(), catalogProvider(t, dir, false))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(layered) != 0 {
-				t.Errorf("layered catalog reports %+v, want the embedded layer to serve %s", layered, want.Path)
-			}
-
+	tests := []struct {
+		path string
+		want CatalogReference
+	}{
+		{smallValues, CatalogReference{OwnerKind: CatalogOwnerBase, Component: "custom",
+			Field: "spec.componentRefs[0].valuesFile", Kind: CatalogReferenceValuesFile}},
+		{smallManifest, CatalogReference{OwnerKind: CatalogOwnerRegistry, Component: "custom",
+			Field: "components[custom].manifestFiles[0]", Kind: CatalogReferenceManifestFile}},
+		// Every resolved recipe fails without the health check.
+		{smallHealthCheck, CatalogReference{OwnerKind: CatalogOwnerRegistry, Component: "custom",
+			Field: "components[custom].healthCheck.assertFile", Kind: CatalogReferenceHealthCheck, Required: true}},
+		{smallUpgrades, CatalogReference{OwnerKind: CatalogOwnerRegistry, Component: "custom",
+			Field: "components[custom].upgrades.file", Kind: CatalogReferenceUpgradeRecord}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.want.Kind, func(t *testing.T) {
+			dir := smallCatalogDir(t, func(files map[string][]byte) { delete(files, tt.path) })
 			missing, err := MissingCatalogReferences(t.Context(), catalogProvider(t, dir, true))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(missing) == 0 {
-				t.Fatalf("external-only catalog reports nothing after deleting %s", want.Path)
+			tt.want.Path = tt.path
+			if !slices.Equal(missing, []CatalogReference{tt.want}) {
+				t.Fatalf("missing = %+v, want %+v", missing, tt.want)
 			}
-			reported := false
+			message := missing[0].Problem().Error()
+			for _, part := range []string{tt.want.Kind, tt.path, `"custom"`, "is not in the catalog"} {
+				if !strings.Contains(message, part) {
+					t.Errorf("problem %q lacks %q", message, part)
+				}
+			}
+			errorstest.WantReportedCode(t, missing[0].Problem(), aicrerrors.ErrCodeInvalidRequest)
+		})
+	}
+}
+
+// A layered catalog serves a path from either layer, and a standalone one
+// only from its own directory.
+func TestCatalogReferenceCheckResolvesEitherLayer(t *testing.T) {
+	const embeddedOnly = "components/cert-manager/values.yaml"
+	if _, err := defaultEmbeddedProvider.ReadFile(t.Context(), embeddedOnly); err != nil {
+		t.Fatalf("the embedded catalog lacks %s, so this test would prove nothing: %v", embeddedOnly, err)
+	}
+	dir := smallCatalogDir(t, nil)
+	refs := []ComponentRef{{Name: "custom", ValuesFile: embeddedOnly, ManifestFiles: []string{smallManifest}}}
+	for _, tt := range []struct {
+		name         string
+		externalOnly bool
+		want         []string
+	}{
+		{"layered", false, nil},
+		{"standalone", true, []string{embeddedOnly}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			check := newCatalogReferenceCheck(t.Context(), catalogProvider(t, dir, tt.externalOnly).ReadFile)
+			check.refs(CatalogOwnerOverlay, "leaf", refs)
+			missing, err := check.result()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
 			for _, ref := range missing {
-				if ref.Path != want.Path {
-					t.Errorf("reported %s %q, want only %q", ref.Kind, ref.Path, want.Path)
-				}
-				if ref.Err != nil {
-					t.Errorf("Err = %v, want none for a file the catalog lacks", ref.Err)
-				}
-				if ref.OwnerKind == want.OwnerKind && ref.Component == want.Component && ref.Kind == kind {
-					reported = true
-					// Resolution or bundling already fails without a values
-					// file or a health check, and reads neither of the others.
-					if wantRequired := kind == CatalogReferenceValuesFile || kind == CatalogReferenceHealthCheck; ref.Required != wantRequired {
-						t.Errorf("Required = %v, want %v", ref.Required, wantRequired)
-					}
-					message := ref.Problem().Error()
-					for _, part := range []string{kind, want.Path, want.Component, "is not in the catalog"} {
-						if !strings.Contains(message, part) {
-							t.Errorf("problem %q lacks %q", message, part)
-						}
-					}
-					errorstest.WantReportedCode(t, ref.Problem(), aicrerrors.ErrCodeInvalidRequest)
-				}
+				got = append(got, ref.Path)
 			}
-			if !reported {
-				t.Errorf("no reference from %s component %q among %+v", want.OwnerKind, want.Component, missing)
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("missing %v, want %v", got, tt.want)
 			}
 		})
 	}
 }
 
 // Every file field of a component ref is checked, in overlays and mixins,
-// for disabled refs too, and each reference carries its location.
+// for disabled refs too, and each reference carries its location. None is
+// Required: the document alone does not say a resolved recipe keeps the path.
 func TestMissingCatalogReferencesComponentRefFields(t *testing.T) {
-	dir := catalogCopy(t)
-	writeTestMixin(t, dir, "reference-test", ComponentRef{
-		Name:             "cert-manager",
-		Overrides:        map[string]any{componentEnabledOverrideKey: false},
-		ValuesFile:       "components/cert-manager/absent-values.yaml",
-		PreManifestFiles: []string{"components/cert-manager/values.yaml", "components/cert-manager/absent-pre.yaml"},
-		ManifestFiles:    []string{"components/cert-manager/absent-manifest.yaml"},
+	dir := smallCatalogDir(t, func(files map[string][]byte) {
+		files["overlays/leaf.yaml"] = []byte(smallOverlayHeader + "reference-test-overlay\nspec:\n  base: base\n" +
+			"  componentRefs:\n    - name: custom\n      valuesFile: components/custom/absent-overlay-values.yaml\n")
+		files["mixins/reference-test.yaml"] = []byte("apiVersion: aicr.run/v1beta1\nkind: RecipeMixin\nmetadata:\n  name: reference-test\nspec:\n" +
+			"  componentRefs:\n    - name: custom\n      overrides:\n        enabled: false\n" +
+			"      valuesFile: components/custom/absent-values.yaml\n" +
+			"      preManifestFiles:\n        - " + smallManifest + "\n        - components/custom/absent-pre.yaml\n" +
+			"      manifestFiles:\n        - components/custom/absent-manifest.yaml\n")
 	})
-	overlay := "apiVersion: aicr.run/v1beta1\nkind: RecipeMetadata\nmetadata:\n  name: reference-test-overlay\nspec:\n  base: base\n" +
-		"  componentRefs:\n    - name: cert-manager\n      valuesFile: components/cert-manager/absent-overlay-values.yaml\n"
-	if err := os.WriteFile(filepath.Join(dir, "overlays", "reference-test-overlay.yaml"), []byte(overlay), 0o600); err != nil {
-		t.Fatal(err)
-	}
 
-	missing, err := MissingCatalogReferences(t.Context(), catalogProvider(t, dir, false))
+	missing, err := MissingCatalogReferences(t.Context(), catalogProvider(t, dir, true))
 	if err != nil {
 		t.Fatal(err)
 	}
-	type reference struct {
-		ownerKind, owner, field, kind, path string
-		required                            bool
+	want := []CatalogReference{
+		{OwnerKind: CatalogOwnerOverlay, Owner: "reference-test-overlay", Component: "custom", Kind: CatalogReferenceValuesFile,
+			Field: "spec.componentRefs[0].valuesFile", Path: "components/custom/absent-overlay-values.yaml"},
+		{OwnerKind: CatalogOwnerMixin, Owner: "reference-test", Component: "custom", Kind: CatalogReferenceValuesFile,
+			Field: "spec.componentRefs[0].valuesFile", Path: "components/custom/absent-values.yaml"},
+		{OwnerKind: CatalogOwnerMixin, Owner: "reference-test", Component: "custom", Kind: CatalogReferenceManifestFile,
+			Field: "spec.componentRefs[0].preManifestFiles[1]", Path: "components/custom/absent-pre.yaml"},
+		{OwnerKind: CatalogOwnerMixin, Owner: "reference-test", Component: "custom", Kind: CatalogReferenceManifestFile,
+			Field: "spec.componentRefs[0].manifestFiles[0]", Path: "components/custom/absent-manifest.yaml"},
 	}
-	got := make([]reference, 0, len(missing))
-	for _, ref := range missing {
-		got = append(got, reference{ref.OwnerKind, ref.Owner, ref.Field, ref.Kind, ref.Path, ref.Required})
-		if ref.Component != "cert-manager" {
-			t.Errorf("component = %q, want cert-manager", ref.Component)
-		}
-	}
-	want := []reference{
-		// The overlay's ref is enabled, so bundling fails without its file.
-		{CatalogOwnerOverlay, "reference-test-overlay", "spec.componentRefs[0].valuesFile", CatalogReferenceValuesFile, "components/cert-manager/absent-overlay-values.yaml", true},
-		// The mixin's ref is disabled, so nothing reads its files.
-		{CatalogOwnerMixin, "reference-test", "spec.componentRefs[0].valuesFile", CatalogReferenceValuesFile, "components/cert-manager/absent-values.yaml", false},
-		{CatalogOwnerMixin, "reference-test", "spec.componentRefs[0].preManifestFiles[1]", CatalogReferenceManifestFile, "components/cert-manager/absent-pre.yaml", false},
-		{CatalogOwnerMixin, "reference-test", "spec.componentRefs[0].manifestFiles[0]", CatalogReferenceManifestFile, "components/cert-manager/absent-manifest.yaml", false},
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("missing references:\n got %+v\nwant %+v", got, want)
+	if !slices.Equal(missing, want) {
+		t.Errorf("missing references:\n got %+v\nwant %+v", missing, want)
 	}
 }
 
@@ -309,6 +296,16 @@ func TestCatalogReferenceCheckReadOutcomes(t *testing.T) {
 }
 
 func TestCatalogReferenceCheckHonorsContext(t *testing.T) {
+	absent := map[string]error{"first.yaml": fs.ErrNotExist, "second.yaml": fs.ErrNotExist}
+	interrupted := func(t *testing.T, check *catalogReferenceCheck) {
+		t.Helper()
+		missing, err := check.result()
+		errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeCanceled)
+		if missing != nil {
+			t.Errorf("result = %+v, want none from an interrupted check", missing)
+		}
+	}
+
 	t.Run("canceled before the check", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
@@ -321,171 +318,213 @@ func TestCatalogReferenceCheckHonorsContext(t *testing.T) {
 	t.Run("canceled before the catalog loads", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		_, err := MissingCatalogReferences(ctx, catalogProvider(t, catalogCopy(t), false))
+		_, err := MissingCatalogReferences(ctx, catalogProvider(t, smallCatalogDir(t, nil), true))
 		errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeCanceled)
 	})
-	t.Run("canceled during the check", func(t *testing.T) {
+	t.Run("canceled during a read", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		provider := &scriptedProvider{DataProvider: defaultEmbeddedProvider, reads: map[string]int{},
-			fail: map[string]error{"first.yaml": fs.ErrNotExist}, after: func(string) { cancel() }}
+			fail: absent, after: func(string) { cancel() }}
 		check := newCatalogReferenceCheck(ctx, provider.ReadFile)
 		check.refs(CatalogOwnerOverlay, "leaf", []ComponentRef{
 			{Name: "a", ValuesFile: "first.yaml"}, {Name: "b", ValuesFile: "second.yaml"},
 		})
-
-		missing, err := check.result()
-		errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeCanceled)
-		if missing != nil {
-			t.Errorf("result = %+v, want none from an interrupted check", missing)
-		}
+		interrupted(t, check)
 		if provider.reads["second.yaml"] != 0 {
 			t.Error("the check kept reading after its context ended")
 		}
 	})
-}
-
-// referenceDiagnostics returns the diagnostics whose message names path.
-func referenceDiagnostics(diagnostics []StaticDiagnostic, path string) []StaticDiagnostic {
-	var out []StaticDiagnostic
-	for _, d := range diagnostics {
-		if strings.Contains(d.Message, `"`+path+`"`) {
-			out = append(out, d)
+	// A path two fields share is read once. The second use must still see
+	// that the context ended in between.
+	t.Run("canceled before a cached outcome is used", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		provider := &scriptedProvider{DataProvider: defaultEmbeddedProvider, reads: map[string]int{}, fail: absent}
+		check := newCatalogReferenceCheck(ctx, provider.ReadFile)
+		check.refs(CatalogOwnerOverlay, "leaf", []ComponentRef{{Name: "a", ValuesFile: "first.yaml"}})
+		cancel()
+		check.refs(CatalogOwnerOverlay, "leaf", []ComponentRef{{Name: "b", ValuesFile: "first.yaml"}})
+		if len(check.missing) != 1 {
+			t.Errorf("recorded %d references, want the one made before the context ended", len(check.missing))
 		}
-	}
-	return out
+		interrupted(t, check)
+	})
+	t.Run("canceled after the last reference", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		provider := &scriptedProvider{DataProvider: defaultEmbeddedProvider, reads: map[string]int{}, fail: absent}
+		check := newCatalogReferenceCheck(ctx, provider.ReadFile)
+		check.refs(CatalogOwnerOverlay, "leaf", []ComponentRef{{Name: "a", ValuesFile: "first.yaml"}})
+		cancel()
+		interrupted(t, check)
+	})
 }
 
-// Catalog validation reports a reference the catalog cannot serve on the
-// document that names it.
-func TestValidateStaticCatalogReportsMissingReferences(t *testing.T) {
-	refs := embeddedReferences(t)
-	registryField := func(kind, suffix string) string {
-		return "components[" + refs[kind].Component + "]" + suffix
+// smallOverlay returns an overlay document with one ref to "custom".
+func smallOverlay(name, base, criteria, ref string) []byte {
+	doc := smallOverlayHeader + name + "\nspec:\n  base: " + base + "\n"
+	if criteria != "" {
+		doc += "  criteria:\n    service: " + criteria + "\n"
 	}
+	return []byte(doc + "  componentRefs:\n    - name: custom\n" + ref)
+}
+
+const absentValues = "components/custom/absent-values.yaml"
+
+// wantReference is one expected diagnostic for a missing file.
+func wantReference(file, field, severity, kind, path string) StaticDiagnostic {
+	return StaticDiagnostic{File: file, Field: field, Severity: severity,
+		Message: "[INVALID_REQUEST] " + kind + ` "` + path + `" of component "custom" is not in the catalog`}
+}
+
+// Catalog validation fails for a missing file only when a recipe it resolved
+// reads that file, which is when bundling the recipe fails. Any other missing
+// file is reported without failing.
+func TestValidateStaticCatalogReportsMissingReferences(t *testing.T) {
 	tests := []struct {
-		kind         string
-		wantFile     string
-		wantField    string // a prefix when it ends in "["
-		wantSeverity string
+		name string
+		edit func(files map[string][]byte)
+		want []StaticDiagnostic
 	}{
-		{CatalogReferenceValuesFile, "overlays/base.yaml", "spec.componentRefs[", "error"},
-		// Nothing rejects a catalog for these two today, so they are reported
-		// without failing validation.
-		{CatalogReferenceManifestFile, "registry.yaml", registryField(CatalogReferenceManifestFile, ".manifestFiles[0]"), "info"},
-		{CatalogReferenceUpgradeRecord, "registry.yaml", registryField(CatalogReferenceUpgradeRecord, ".upgrades.file"), "info"},
-		// The registry check already reads the health check to inspect it.
-		{CatalogReferenceHealthCheck, "registry.yaml", "components.healthCheck.assertFile", "error"},
+		{name: "complete catalog"},
+		{
+			name: "values file the leaf inherits from the base",
+			edit: func(files map[string][]byte) { delete(files, smallValues) },
+			want: []StaticDiagnostic{wantReference("overlays/base.yaml", "spec.componentRefs[0].valuesFile", "error", CatalogReferenceValuesFile, smallValues)},
+		},
+		{
+			name: "registry manifest the leaf inherits",
+			edit: func(files map[string][]byte) { delete(files, smallManifest) },
+			want: []StaticDiagnostic{wantReference("registry.yaml", "components[custom].manifestFiles[0]", "error", CatalogReferenceManifestFile, smallManifest)},
+		},
+		{
+			// The leaf's own manifest list replaces the registry's, so no
+			// resolved recipe reads the registry's file.
+			name: "registry manifest every recipe replaces",
+			edit: func(files map[string][]byte) {
+				delete(files, smallManifest)
+				files["components/custom/manifests/own.yaml"] = []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: own\n")
+				files["overlays/base.yaml"] = []byte(smallOverlayHeader + "base\nspec:\n  componentRefs:\n    - name: custom\n      type: helm\n" +
+					"      valuesFile: " + smallValues + "\n      manifestFiles:\n        - components/custom/manifests/own.yaml\n")
+			},
+			want: []StaticDiagnostic{wantReference("registry.yaml", "components[custom].manifestFiles[0]", "info", CatalogReferenceManifestFile, smallManifest)},
+		},
+		{
+			name: "upgrade record",
+			edit: func(files map[string][]byte) { delete(files, smallUpgrades) },
+			want: []StaticDiagnostic{wantReference("registry.yaml", "components[custom].upgrades.file", "info", CatalogReferenceUpgradeRecord, smallUpgrades)},
+		},
+		{
+			// A parent no query selects names a missing file, and its only
+			// selectable child replaces it: the catalog resolves and bundles.
+			name: "parent reference every child replaces",
+			edit: func(files map[string][]byte) {
+				files["components/custom/new.yaml"] = []byte("marker: new\n")
+				files["overlays/parent.yaml"] = smallOverlay("parent", "base", "", "      valuesFile: "+absentValues+"\n")
+				files["overlays/child.yaml"] = smallOverlay("child", "parent", "gke", "      valuesFile: components/custom/new.yaml\n")
+			},
+			want: []StaticDiagnostic{wantReference("overlays/parent.yaml", "spec.componentRefs[0].valuesFile", "info", CatalogReferenceValuesFile, absentValues)},
+		},
+		{
+			name: "leaf that keeps its parent's missing file",
+			edit: func(files map[string][]byte) {
+				files["overlays/parent.yaml"] = smallOverlay("parent", "base", "", "      valuesFile: "+absentValues+"\n")
+				files["overlays/child.yaml"] = smallOverlay("child", "parent", "gke", "      overrides:\n        marker: child\n")
+			},
+			want: []StaticDiagnostic{wantReference("overlays/parent.yaml", "spec.componentRefs[0].valuesFile", "error", CatalogReferenceValuesFile, absentValues)},
+		},
+		{
+			name: "pre-manifest file a leaf reads",
+			edit: func(files map[string][]byte) {
+				files["overlays/pre.yaml"] = smallOverlay("pre", "base", "gke", "      preManifestFiles:\n        - components/custom/absent-pre.yaml\n")
+			},
+			want: []StaticDiagnostic{wantReference("overlays/pre.yaml", "spec.componentRefs[0].preManifestFiles[0]", "error",
+				CatalogReferenceManifestFile, "components/custom/absent-pre.yaml")},
+		},
+		{
+			name: "leaf whose component is disabled",
+			edit: func(files map[string][]byte) {
+				files["overlays/off.yaml"] = smallOverlay("off", "base", "gke", "      valuesFile: "+absentValues+"\n      overrides:\n        enabled: false\n")
+			},
+			want: []StaticDiagnostic{wantReference("overlays/off.yaml", "spec.componentRefs[0].valuesFile", "info", CatalogReferenceValuesFile, absentValues)},
+		},
+		{
+			name: "mixin no recipe uses",
+			edit: func(files map[string][]byte) {
+				files["mixins/reference-test.yaml"] = []byte("apiVersion: aicr.run/v1beta1\nkind: RecipeMixin\nmetadata:\n  name: reference-test\nspec:\n" +
+					"  componentRefs:\n    - name: custom\n      manifestFiles:\n        - components/custom/absent-manifest.yaml\n")
+			},
+			want: []StaticDiagnostic{wantReference("mixins/reference-test.yaml", "spec.componentRefs[0].manifestFiles[0]", "info",
+				CatalogReferenceManifestFile, "components/custom/absent-manifest.yaml")},
+		},
 	}
 	for _, tt := range tests {
-		t.Run(tt.kind, func(t *testing.T) {
-			path := refs[tt.kind].Path
-			dir := catalogCopy(t)
-			if err := os.Remove(filepath.Join(dir, filepath.FromSlash(path))); err != nil {
-				t.Fatal(err)
-			}
-
-			layered, err := ValidateStatic(t.Context(), "", dir)
+		t.Run(tt.name, func(t *testing.T) {
+			diagnostics, err := ValidateStaticDirectory(t.Context(), smallCatalogDir(t, tt.edit))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := referenceDiagnostics(layered, path); len(got) != 0 {
-				t.Errorf("layered catalog reports %+v, want the embedded layer to serve %s", got, path)
-			}
-
-			diagnostics, err := ValidateStaticDirectory(t.Context(), dir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			matched := 0
-			for _, d := range referenceDiagnostics(diagnostics, path) {
-				if d.File != tt.wantFile || !strings.HasPrefix(d.Field, tt.wantField) {
-					continue
-				}
-				matched++
-				if d.Severity != tt.wantSeverity {
-					t.Errorf("severity = %q, want %q", d.Severity, tt.wantSeverity)
-				}
-			}
-			all := referenceDiagnostics(diagnostics, path)
-			if matched != 1 {
-				t.Errorf("%d diagnostics on %s %s for %s, want one; all: %+v", matched, tt.wantFile, tt.wantField, path, all)
-			}
-			onFile := 0
-			for _, d := range all {
-				if d.File == tt.wantFile {
-					onFile++
-				}
-			}
-			if tt.wantFile == "registry.yaml" && onFile != 1 {
-				t.Errorf("%d diagnostics on registry.yaml for %s, want one", onFile, path)
+			if !slices.Equal(diagnostics, tt.want) {
+				t.Errorf("diagnostics:\n got %+v\nwant %+v", diagnostics, tt.want)
 			}
 		})
 	}
 
-	t.Run("overlay and mixin", func(t *testing.T) {
-		dir := catalogCopy(t)
-		writeTestMixin(t, dir, "reference-test", ComponentRef{Name: "cert-manager", ValuesFile: "components/cert-manager/absent-values.yaml"})
-		overlay := "apiVersion: aicr.run/v1beta1\nkind: RecipeMetadata\nmetadata:\n  name: reference-test-overlay\nspec:\n  base: base\n" +
-			"  componentRefs:\n    - name: cert-manager\n      manifestFiles:\n        - components/cert-manager/absent-manifest.yaml\n"
-		if err := os.WriteFile(filepath.Join(dir, "overlays", "nested-reference-test.yaml"), []byte(overlay), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		diagnostics, err := ValidateStatic(t.Context(), "", dir)
+	// The registry check already reads the health check to inspect it, so a
+	// missing one is reported once on the registry, in its existing form.
+	t.Run("health check", func(t *testing.T) {
+		diagnostics, err := ValidateStaticDirectory(t.Context(), smallCatalogDir(t, func(files map[string][]byte) { delete(files, smallHealthCheck) }))
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := []StaticDiagnostic{
-			{File: "overlays/nested-reference-test.yaml", Field: "spec.componentRefs[0].manifestFiles[0]", Severity: "error",
-				Message: `[INVALID_REQUEST] manifest file "components/cert-manager/absent-manifest.yaml" of component "cert-manager" is not in the catalog`},
-			{File: "mixins/reference-test.yaml", Field: "spec.componentRefs[0].valuesFile", Severity: "error",
-				Message: `[INVALID_REQUEST] values file "components/cert-manager/absent-values.yaml" of component "cert-manager" is not in the catalog`},
+		var onRegistry []StaticDiagnostic
+		for _, d := range diagnostics {
+			if d.File == "registry.yaml" {
+				onRegistry = append(onRegistry, d)
+			}
 		}
-		if !slices.Equal(diagnostics, want) {
-			t.Errorf("diagnostics:\n got %+v\nwant %+v", diagnostics, want)
+		if len(onRegistry) != 1 || onRegistry[0].Field != "components.healthCheck.assertFile" || onRegistry[0].Severity != "error" ||
+			!strings.Contains(onRegistry[0].Message, smallHealthCheck) {
+
+			t.Errorf("registry diagnostics = %+v, want one error for the health check", onRegistry)
 		}
 	})
 }
 
-// Validating one file reports the references that file makes.
+// Validating one file reports the references that file makes. An overlay
+// with criteria is resolved, so a file its recipe reads is an error.
 func TestValidateStaticFileReportsMissingReferences(t *testing.T) {
-	const absent = "components/cert-manager/absent-values.yaml"
-	mixin := "apiVersion: aicr.run/v1beta1\nkind: RecipeMixin\nmetadata:\n  name: reference-test\nspec:\n" +
-		"  componentRefs:\n    - name: cert-manager\n      valuesFile: " + absent + "\n"
-	overlay := "apiVersion: aicr.run/v1beta1\nkind: RecipeMetadata\nmetadata:\n  name: reference-test-overlay\nspec:\n  base: base\n" +
-		"  componentRefs:\n    - name: cert-manager\n      valuesFile: " + absent + "\n"
-
-	inputs := map[string]struct{ file, content string }{
-		"mixin":   {"mixins/reference-test.yaml", mixin},
-		"overlay": {"overlays/reference-test-overlay.yaml", overlay},
+	ref := "      valuesFile: " + absentValues + "\n"
+	mixin := []byte("apiVersion: aicr.run/v1beta1\nkind: RecipeMixin\nmetadata:\n  name: reference-test\nspec:\n" +
+		"  componentRefs:\n    - name: custom\n" + ref)
+	tests := []struct {
+		name, file, severity string
+		content              []byte
+	}{
+		{"selectable overlay", "overlays/leaf.yaml", "error", smallOverlay("leaf", "base", "gke", ref)},
+		{"overlay no query selects", "overlays/parent.yaml", "info", smallOverlay("parent", "base", "", ref)},
+		{"mixin", "mixins/reference-test.yaml", "info", mixin},
 	}
-	for name, input := range inputs {
-		t.Run(name, func(t *testing.T) {
-			data := catalogCopy(t)
-			path := filepath.Join(data, filepath.FromSlash(input.file))
-			if err := os.WriteFile(path, []byte(input.content), 0o600); err != nil {
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := smallCatalogDir(t, func(files map[string][]byte) { files[tt.file] = tt.content })
+			path := filepath.Join(dir, filepath.FromSlash(tt.file))
+			diagnostics, err := ValidateStaticExternal(t.Context(), path, dir)
+			if err != nil {
 				t.Fatal(err)
 			}
-			for _, dataDir := range []string{"", data} {
-				diagnostics, err := ValidateStatic(t.Context(), path, dataDir)
-				if err != nil {
-					t.Fatal(err)
-				}
-				want := []StaticDiagnostic{{File: path, Field: "spec.componentRefs[0].valuesFile", Severity: "error",
-					Message: `[INVALID_REQUEST] values file "` + absent + `" of component "cert-manager" is not in the catalog`}}
-				if !slices.Equal(diagnostics, want) {
-					t.Errorf("--data %q: diagnostics %+v, want %+v", dataDir, diagnostics, want)
-				}
+			want := []StaticDiagnostic{wantReference(path, "spec.componentRefs[0].valuesFile", tt.severity, CatalogReferenceValuesFile, absentValues)}
+			if !slices.Equal(diagnostics, want) {
+				t.Errorf("diagnostics %+v, want %+v", diagnostics, want)
 			}
-			// The same file is clean once the --data directory supplies the path.
-			target := filepath.Join(data, filepath.FromSlash(absent))
-			if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
+
+			// The same file is clean once the directory supplies the path.
+			target := filepath.Join(dir, filepath.FromSlash(absentValues))
+			if err = os.WriteFile(target, []byte("marker: added\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(target, []byte("installCRDs: true\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			diagnostics, err := ValidateStatic(t.Context(), path, data)
+			diagnostics, err = ValidateStaticExternal(t.Context(), path, dir)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -495,19 +534,39 @@ func TestValidateStaticFileReportsMissingReferences(t *testing.T) {
 		})
 	}
 
+	// Without --data the references resolve against the embedded catalog.
+	t.Run("overlay without a data directory", func(t *testing.T) {
+		const absent = "components/cert-manager/absent-values.yaml"
+		path := filepath.Join(t.TempDir(), "input.yaml")
+		content := smallOverlayHeader + "reference-test-overlay\nspec:\n  base: base\n" +
+			"  componentRefs:\n    - name: cert-manager\n      valuesFile: " + absent + "\n"
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		diagnostics, err := ValidateStatic(t.Context(), path, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []StaticDiagnostic{{File: path, Field: "spec.componentRefs[0].valuesFile", Severity: "info",
+			Message: `[INVALID_REQUEST] values file "` + absent + `" of component "cert-manager" is not in the catalog`}}
+		if !slices.Equal(diagnostics, want) {
+			t.Errorf("diagnostics %+v, want %+v", diagnostics, want)
+		}
+	})
+
 	t.Run("registry", func(t *testing.T) {
 		dir := t.TempDir()
 		path := filepath.Join(dir, RegistryFileName)
 		content := `apiVersion: aicr.run/v1beta1
 kind: ComponentRegistry
 components:
-  - name: example
-    displayName: Example
+  - name: custom
+    displayName: Custom
     class: ops
     upgrades:
-      file: components/example/upgrades.yaml
+      file: ` + smallUpgrades + `
     manifestFiles:
-      - components/example/manifests/extra.yaml
+      - ` + smallManifest + `
 `
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 			t.Fatal(err)
@@ -516,18 +575,17 @@ components:
 		if err != nil {
 			t.Fatal(err)
 		}
+		// No recipe is resolved for a registry file on its own.
 		want := []StaticDiagnostic{
-			{File: path, Field: "components[example].manifestFiles[0]", Severity: "info",
-				Message: `[INVALID_REQUEST] manifest file "components/example/manifests/extra.yaml" of component "example" is not in the catalog`},
-			{File: path, Field: "components[example].upgrades.file", Severity: "info",
-				Message: `[INVALID_REQUEST] upgrade record "components/example/upgrades.yaml" of component "example" is not in the catalog`},
+			wantReference(path, "components[custom].manifestFiles[0]", "info", CatalogReferenceManifestFile, smallManifest),
+			wantReference(path, "components[custom].upgrades.file", "info", CatalogReferenceUpgradeRecord, smallUpgrades),
 		}
 		if !slices.Equal(diagnostics, want) {
 			t.Errorf("diagnostics:\n got %+v\nwant %+v", diagnostics, want)
 		}
 
 		// A registry validated on its own finds the files next to it.
-		for _, name := range []string{"components/example/upgrades.yaml", "components/example/manifests/extra.yaml"} {
+		for _, name := range []string{smallUpgrades, smallManifest} {
 			target := filepath.Join(dir, filepath.FromSlash(name))
 			if err = os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
 				t.Fatal(err)
@@ -544,69 +602,4 @@ components:
 			t.Errorf("diagnostics %+v, want none once the files sit next to the registry", diagnostics)
 		}
 	})
-}
-
-// A layered catalog merges the user's registry into the embedded one, so a
-// registry diagnostic names its component and not a position, and a reference
-// nothing reads today does not fail validation.
-func TestValidateStaticLayeredRegistryReference(t *testing.T) {
-	dir := t.TempDir()
-	registry := `apiVersion: aicr.run/v1beta1
-kind: ComponentRegistry
-components:
-  - name: reference-test
-    displayName: Reference Test
-    class: ops
-    upgrades:
-      file: components/reference-test/upgrades.yaml
-    manifestFiles:
-      - components/reference-test/manifests/extra.yaml
-`
-	if err := os.WriteFile(filepath.Join(dir, RegistryFileName), []byte(registry), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	diagnostics, err := ValidateStatic(t.Context(), "", dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []StaticDiagnostic{
-		{File: "registry.yaml", Field: "components[reference-test].manifestFiles[0]", Severity: "info",
-			Message: `[INVALID_REQUEST] manifest file "components/reference-test/manifests/extra.yaml" of component "reference-test" is not in the catalog`},
-		{File: "registry.yaml", Field: "components[reference-test].upgrades.file", Severity: "info",
-			Message: `[INVALID_REQUEST] upgrade record "components/reference-test/upgrades.yaml" of component "reference-test" is not in the catalog`},
-	}
-	if !slices.Equal(diagnostics, want) {
-		t.Errorf("diagnostics:\n got %+v\nwant %+v", diagnostics, want)
-	}
-}
-
-// A disabled ref's files are never read, so a missing one is reported
-// without failing validation, for a catalog and for a single file.
-func TestValidateStaticDisabledRefReference(t *testing.T) {
-	const absent = "components/cert-manager/absent-values.yaml"
-	dir := catalogCopy(t)
-	writeTestMixin(t, dir, "reference-test", ComponentRef{Name: "cert-manager", ValuesFile: absent,
-		Overrides: map[string]any{componentEnabledOverrideKey: false}})
-	want := StaticDiagnostic{Field: "spec.componentRefs[0].valuesFile", Severity: "info",
-		Message: `[INVALID_REQUEST] values file "` + absent + `" of component "cert-manager" is not in the catalog`}
-
-	path := filepath.Join(dir, "mixins", "reference-test.yaml")
-	for name, run := range map[string]struct {
-		file     string
-		validate func() ([]StaticDiagnostic, error)
-	}{
-		"catalog": {"mixins/reference-test.yaml", func() ([]StaticDiagnostic, error) { return ValidateStatic(t.Context(), "", dir) }},
-		"file":    {path, func() ([]StaticDiagnostic, error) { return ValidateStatic(t.Context(), path, dir) }},
-	} {
-		t.Run(name, func(t *testing.T) {
-			diagnostics, err := run.validate()
-			if err != nil {
-				t.Fatal(err)
-			}
-			want.File = run.file
-			if !slices.Equal(diagnostics, []StaticDiagnostic{want}) {
-				t.Errorf("diagnostics %+v, want %+v", diagnostics, want)
-			}
-		})
-	}
 }

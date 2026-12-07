@@ -34,12 +34,11 @@ a non-zero exit status; an `info` diagnostic does not.
 
 Validation also reports a values file, manifest file, health check or
 upgrade record that the catalog names by path and does not have. It fails
-for the ones a bundle would fail on, so a renamed or deleted file is caught
-here, and reports the rest as `info`. See
+when a recipe it resolves reads the missing file, so a renamed or deleted
+file is caught here, and reports the rest as `info`. See
 [`aicr recipe validate`](../user/cli-reference.md#aicr-recipe-validate) for
-the fields and the two severities. The check is built on
-`recipe.MissingCatalogReferences`, which takes any `DataProvider`; its
-`Required` field separates the two.
+the fields and the rule. The check is built on
+`recipe.MissingCatalogReferences`, which takes any `DataProvider`.
 
 For pre-commit, install a local hook such as:
 

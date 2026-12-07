@@ -61,12 +61,14 @@ type CatalogReference struct {
 	// catalog merges registries, so an index would not match the file.
 	Field string
 
-	// Required reports that resolving or bundling a recipe already fails
-	// without the file: an enabled component ref's values file or manifest
-	// file, and a registry entry's health check. It is false for a path
-	// those steps never read or only warn about: a disabled ref's files, a
-	// registry entry's manifest files, which a ref's own list replaces, and
-	// an upgrade record.
+	// Required reports that every recipe resolved from the catalog fails
+	// without the file, which holds for a registry entry's health check.
+	// It is false for every other reference, because the document alone does
+	// not settle it: a later layer can replace a ref's values file or
+	// disable the component, a ref's own manifest list replaces the
+	// registry's, and bundling only warns about an unreadable upgrade
+	// record. A caller that resolves recipes can tell which of those paths
+	// a recipe reads.
 	Required bool
 
 	// Kind is what the path is expected to be, one of the CatalogReference
@@ -102,8 +104,8 @@ func (r CatalogReference) Problem() error {
 // the references the catalog cannot serve. It covers the component registry
 // and the component refs of the base recipe, every overlay and every mixin,
 // whether or not a ref is enabled. A layered catalog serves a path from
-// either layer. CatalogReference.Required tells a caller which of them
-// already fail recipe resolution or bundling.
+// either layer. CatalogReference.Required marks the references every
+// resolved recipe needs.
 //
 // The result is ordered by document, then by position within it. An empty
 // result means every reference resolves.
@@ -168,20 +170,27 @@ func newCatalogReferenceCheck(ctx context.Context, read func(context.Context, st
 	return &catalogReferenceCheck{ctx: ctx, read: read, seen: map[string]catalogReadOutcome{}}
 }
 
+// interrupted reports whether the context has ended, and records its error
+// the first time it has.
+func (c *catalogReferenceCheck) interrupted() bool {
+	if c.err == nil {
+		if ctxErr := c.ctx.Err(); ctxErr != nil {
+			c.err = aicrerrors.WrapCtxErr(ctxErr, aicrerrors.ErrCodeTimeout, "catalog reference check interrupted")
+		}
+	}
+	return c.err != nil
+}
+
 // add records ref when its path cannot be read. An empty path is no
 // reference. Once the context ends, add records nothing and result reports
 // the context error.
 func (c *catalogReferenceCheck) add(ref CatalogReference) {
-	if ref.Path == "" || c.err != nil {
+	if ref.Path == "" || c.interrupted() {
 		return
 	}
 	outcome, known := c.seen[ref.Path]
 	if !known {
 		_, readErr := c.read(c.ctx, ref.Path)
-		if ctxErr := c.ctx.Err(); ctxErr != nil {
-			c.err = aicrerrors.WrapCtxErr(ctxErr, aicrerrors.ErrCodeTimeout, "catalog reference check interrupted")
-			return
-		}
 		switch {
 		case readErr == nil:
 		case isNotFoundReadError(readErr):
@@ -198,8 +207,10 @@ func (c *catalogReferenceCheck) add(ref CatalogReference) {
 	c.missing = append(c.missing, ref)
 }
 
+// result returns the references the check could not resolve, or the context
+// error when the context ended before result was called.
 func (c *catalogReferenceCheck) result() ([]CatalogReference, error) {
-	if c.err != nil {
+	if c.interrupted() {
 		return nil, c.err
 	}
 	return c.missing, nil
@@ -250,16 +261,17 @@ func (c *catalogReferenceCheck) registry(registry *ComponentRegistry, kinds ...s
 // refs checks the values file and manifest files of each component ref.
 func (c *catalogReferenceCheck) refs(ownerKind, owner string, refs []ComponentRef) {
 	for i := range refs {
-		ref := CatalogReference{OwnerKind: ownerKind, Owner: owner, Component: refs[i].Name, Required: refs[i].IsEnabled()}
+		component := &refs[i]
+		ref := CatalogReference{OwnerKind: ownerKind, Owner: owner, Component: component.Name}
 		location := fmt.Sprintf("spec.componentRefs[%d]", i)
-		ref.Kind, ref.Path, ref.Field = CatalogReferenceValuesFile, refs[i].ValuesFile, location+".valuesFile"
+		ref.Kind, ref.Path, ref.Field = CatalogReferenceValuesFile, component.ValuesFile, location+".valuesFile"
 		c.add(ref)
 		ref.Kind = CatalogReferenceManifestFile
-		for j, path := range refs[i].PreManifestFiles {
+		for j, path := range component.PreManifestFiles {
 			ref.Path, ref.Field = path, fmt.Sprintf("%s.preManifestFiles[%d]", location, j)
 			c.add(ref)
 		}
-		for j, path := range refs[i].ManifestFiles {
+		for j, path := range component.ManifestFiles {
 			ref.Path, ref.Field = path, fmt.Sprintf("%s.manifestFiles[%d]", location, j)
 			c.add(ref)
 		}
