@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"aicr.run/pkg/defaults"
-	"aicr.run/pkg/deprecation"
 	aicrerrors "aicr.run/pkg/errors"
 )
 
@@ -187,7 +186,7 @@ func (b *Builder) buildWithStore(ctx context.Context, c *Criteria, opts []BuildO
 	criteria := *c
 	c = &criteria
 	if notice, deprecated := c.NormalizeDeprecated(); deprecated {
-		deprecation.Warn(notice)
+		warnDeprecated(notice)
 	}
 	buildCfg, err := resolveBuildConfig(c, opts...)
 	if err != nil {

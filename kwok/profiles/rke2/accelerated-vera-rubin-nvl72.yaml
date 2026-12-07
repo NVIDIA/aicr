@@ -52,7 +52,7 @@ spec:
 
   # GPU specifications
   gpu:
-    product: NVIDIA-VR200-288GB
+    product: NVIDIA-Vera-Rubin-NVL72-288GB
     count: 4
     memory: 294912  # MiB per GPU (288GB HBM4, NVIDIA's published spec)
     driver: "615.0.0"

@@ -417,7 +417,9 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	// A value override can still spell the tuning accelerator the earlier
 	// way. Bring it to the current value before the locks compare it.
 	for component, values := range componentValues {
-		recipe.CanonicalTunedAccelerator(component, values)
+		if notice, earlier := recipe.CanonicalTunedAccelerator(component, values); earlier {
+			warnDeprecated(notice)
+		}
 	}
 
 	if artifactErr := profileBaseline.ValidateArtifactLock(ctx, recipeResult.ComponentRefs, componentValues, dynamicValues); artifactErr != nil {

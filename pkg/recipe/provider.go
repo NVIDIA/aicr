@@ -30,7 +30,6 @@ import (
 	"sync"
 
 	"aicr.run/pkg/defaults"
-	"aicr.run/pkg/deprecation"
 	aicrerrors "aicr.run/pkg/errors"
 	"gopkg.in/yaml.v3"
 )
@@ -448,9 +447,20 @@ func NewLayeredDataProvider(embedded *EmbeddedDataProvider, config LayeredProvid
 	// itself may use an earlier spelling, and at the removal it would stop
 	// replacing anything without a word.
 	for _, path := range slices.Sorted(maps.Keys(externalFiles)) {
-		if current, renamed := currentCatalogPath(path); renamed {
-			deprecation.Warn(overlayNameNotice("file", path, current, "the external data directory"))
+		current, renamed := currentCatalogPath(path)
+		if !renamed {
+			continue
 		}
+		// An overlay file under both names is refused here, by the file
+		// names: once both files carry the current metadata.name nothing in
+		// them tells the two apart, and one would be dropped unseen. The
+		// manifests get the same answer below.
+		if _, overlay := currentOverlayPath(path); overlay && externalFiles[current] {
+			return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf(
+				"external data directory ships %s and %s, one overlay under its earlier and its current name; keep one of them",
+				path, current))
+		}
+		warnDeprecated(overlayNameNotice("file", path, current, "the external data directory"))
 	}
 
 	// A renamed manifest can be asked for by either path, and the external
@@ -529,7 +539,9 @@ func (p *LayeredDataProvider) ReadFile(ctx context.Context, path string) ([]byte
 	}
 	slog.Debug("reading file from layered provider", "path", path)
 
-	lookupPath := filepath.ToSlash(path)
+	// Cleaned first: the alias map is keyed by catalog paths, and a request
+	// such as "./x" must find the entry for "x".
+	lookupPath := cleanManifestPath(path)
 	if earlier, renamed := p.earlierPaths[lookupPath]; renamed {
 		lookupPath = earlier
 	}

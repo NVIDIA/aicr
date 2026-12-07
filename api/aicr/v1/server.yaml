@@ -993,8 +993,9 @@ components:
       required: false
       description: >-
         GPU/accelerator type. The earlier Vera Rubin accelerator value is
-        deprecated: it is still accepted through v1, and the response then
-        carries a Link header with rel="deprecation".
+        deprecated in favor of `vera-rubin-nvl72`: it is still accepted
+        through v1, and the response then carries a Link header with
+        rel="deprecation".
       schema:
         type: string
         enum: [h100, h200, gb10, gb200, gb300, b200, b300, a100, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any]
@@ -1004,8 +1005,10 @@ components:
       in: query
       required: false
       description: >-
-        Backward-compatible alias for accelerator, including its deprecated
-        earlier value.
+        Backward-compatible alias for accelerator. It accepts the earlier
+        Vera Rubin accelerator value too, which is deprecated in favor of
+        `vera-rubin-nvl72` and answered with a Link header with
+        rel="deprecation".
       schema:
         type: string
         enum: [h100, h200, gb10, gb200, gb300, b200, b300, a100, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any]

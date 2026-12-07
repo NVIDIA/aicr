@@ -15,10 +15,8 @@
 package recipe
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -28,6 +26,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/recipe/providertest"
 )
 
@@ -1364,6 +1363,10 @@ func TestProfileLockAcceptsEarlierTunedAccelerator(t *testing.T) {
 	if got := saved[nodewrightCustomizationsComponent]["accelerator"]; got != earlierAccelerator {
 		t.Errorf("the lock changed the caller's candidate to %v", got)
 	}
+	// The current value written another way is the same value.
+	if err := result.ValidateProfileLock(ctx, result.ComponentRefs, candidate(" VERA-RUBIN-NVL72 "), nil); err != nil {
+		t.Errorf("the lock rejected the current accelerator, padded and in upper case: %v", err)
+	}
 	if err := result.ValidateProfileLock(ctx, result.ComponentRefs, candidate("gb300"), nil); err == nil {
 		t.Error("the lock accepted a different accelerator")
 	}
@@ -1738,6 +1741,85 @@ func TestSiteReplacesRenamedManifestAtItsCurrentPath(t *testing.T) {
 	}
 }
 
+// observeDeprecations replaces the package's warning seam for the test and
+// returns the notices warned since.
+func observeDeprecations(t *testing.T) *[]deprecation.Notice {
+	t.Helper()
+	var seen []deprecation.Notice
+	previous := warnDeprecated
+	warnDeprecated = func(n deprecation.Notice) { seen = append(seen, n) }
+	t.Cleanup(func() { warnDeprecated = previous })
+	return &seen
+}
+
+// #4215 asks for a warning wherever the earlier value or an earlier name is
+// used. Each input path warns, naming what was used, and the current
+// spelling does not.
+func TestEarlierSpellingsWarn(t *testing.T) {
+	registry := GetCriteriaRegistryFor(NewEmbeddedDataProvider(GetEmbeddedFS(), ""))
+	tests := []struct {
+		name    string
+		use     func(t *testing.T)
+		subject string // what the one notice's subject must name; "" for none
+	}{
+		{"the earlier accelerator value is parsed", func(t *testing.T) {
+			if got, err := registry.ParseAccelerator(" VR200 "); err != nil || got != CriteriaAcceleratorVeraRubinNVL72 {
+				t.Fatalf("ParseAccelerator = %v, %v", got, err)
+			}
+		}, `accelerator "vr200"`},
+		{"the current accelerator value is parsed", func(t *testing.T) {
+			if _, err := registry.ParseAccelerator("vera-rubin-nvl72"); err != nil {
+				t.Fatal(err)
+			}
+		}, ""},
+		{"an overlay with an earlier base is loaded", func(*testing.T) {
+			md := &RecipeMetadata{}
+			md.Metadata.Name = "site-leaf"
+			md.Spec.Base = "vr200-rke2-ubuntu-training"
+			normalizeDeprecatedOverlay(md, "overlays/site-leaf.yaml")
+		}, "spec.base"},
+		{"an overlay with the current base is loaded", func(*testing.T) {
+			md := &RecipeMetadata{}
+			md.Metadata.Name = "site-leaf"
+			md.Spec.Base = "vera-rubin-nvl72-rke2-ubuntu-training"
+			normalizeDeprecatedOverlay(md, "overlays/site-leaf.yaml")
+		}, ""},
+		{"criteria carrying the deprecated constant reach the builder", func(*testing.T) {
+			currentCriteria(&Criteria{Service: CriteriaServiceRKE2, Accelerator: CriteriaAcceleratorVR200}) //nolint:staticcheck // the deprecated constant is the input under test
+		}, `accelerator "vr200"`},
+		{"an overlay is looked up by its earlier name", func(t *testing.T) {
+			store, err := LoadMetadataStoreFor(t.Context(), NewEmbeddedDataProvider(GetEmbeddedFS(), ""))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, found := store.GetRecipeByName("vr200-rke2-ubuntu-training"); !found {
+				t.Fatal("the overlay was not found by its earlier name")
+			}
+		}, "vr200-rke2-ubuntu-training"},
+		{"a registry default names a manifest by its earlier path", func(*testing.T) {
+			currentRegistryManifests("sriov-ib-networks", []string{"components/sriov-ib-networks/manifests/nvke-vr200.yaml"})
+		}, "nvke-vr200.yaml"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			seen := observeDeprecations(t)
+			tt.use(t)
+			if tt.subject == "" {
+				if len(*seen) != 0 {
+					t.Fatalf("the current spelling warned: %+v", *seen)
+				}
+				return
+			}
+			if len(*seen) != 1 || !strings.Contains((*seen)[0].Subject, tt.subject) {
+				t.Fatalf("warned %+v, want one notice naming %q", *seen, tt.subject)
+			}
+			if (*seen)[0].RemovedIn == "" || !strings.Contains((*seen)[0].Message(), "vera-rubin-nvl72") {
+				t.Errorf("the notice %q names no removal release or no replacement", (*seen)[0].Message())
+			}
+		})
+	}
+}
+
 // A site file still at the path it had before the rename keeps replacing the
 // renamed embedded file. Opening the directory says so, also when nothing
 // inside the file uses an earlier spelling, and says nothing about a file at
@@ -1749,33 +1831,143 @@ func TestExternalFileAtEarlierPathIsAnnounced(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read embedded registry: %v", err)
 	}
-	// Names no other test uses: a notice is logged once per subject.
 	const (
-		earlierFile = overlaysDir + "vr200-announce-probe.yaml"
-		currentFile = overlaysDir + "vera-rubin-nvl72-announce-probe-b.yaml"
+		earlierFile = overlaysDir + "vr200-site-probe.yaml"
+		currentFile = overlaysDir + "vera-rubin-nvl72-other-probe.yaml"
 		overlay     = "kind: RecipeMetadata\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: %s\nspec:\n  base: rke2\n" +
 			"  criteria:\n    service: rke2\n    accelerator: vera-rubin-nvl72\n    os: ubuntu\n    intent: training\n    platform: slurm\n"
 	)
-	var logged bytes.Buffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
-	t.Cleanup(func() { slog.SetDefault(previous) })
-
+	seen := observeDeprecations(t)
 	_, err = NewLayeredDataProvider(embedded, LayeredProviderConfig{
 		ExternalDir: providertest.WriteDir(t, map[string][]byte{
 			RegistryFileName: registry,
-			earlierFile:      fmt.Appendf(nil, overlay, "vera-rubin-nvl72-announce-probe"),
-			currentFile:      fmt.Appendf(nil, overlay, "vera-rubin-nvl72-announce-probe-b"),
+			earlierFile:      fmt.Appendf(nil, overlay, "vera-rubin-nvl72-site-probe"),
+			currentFile:      fmt.Appendf(nil, overlay, "vera-rubin-nvl72-other-probe"),
 		}),
 	})
 	if err != nil {
 		t.Fatalf("NewLayeredDataProvider: %v", err)
 	}
-	out := logged.String()
-	if !strings.Contains(out, earlierFile) || !strings.Contains(out, overlaysDir+"vera-rubin-nvl72-announce-probe.yaml") {
-		t.Errorf("the file at an earlier path was not announced with its current path:\n%s", out)
+	if len(*seen) != 1 {
+		t.Fatalf("warned %+v, want one notice", *seen)
 	}
-	if strings.Contains(out, currentFile) {
-		t.Errorf("a file at a current path was announced:\n%s", out)
+	notice := (*seen)[0]
+	if !strings.Contains(notice.Subject, earlierFile) || !strings.Contains(notice.Replacement, overlaysDir+"vera-rubin-nvl72-site-probe.yaml") {
+		t.Errorf("the notice %q does not name the file and its current path", notice.Message())
+	}
+}
+
+// One overlay under both file names is refused by the file names, also when
+// both files already carry the current metadata.name, which leaves nothing in
+// them to tell the two apart.
+func TestOverlayFileUnderBothNamesIsRejected(t *testing.T) {
+	ctx := t.Context()
+	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), "")
+	registry, err := embedded.ReadFile(ctx, RegistryFileName)
+	if err != nil {
+		t.Fatalf("read embedded registry: %v", err)
+	}
+	const overlay = "kind: RecipeMetadata\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: vera-rubin-nvl72-site\nspec:\n  base: rke2\n" +
+		"  criteria:\n    service: rke2\n    accelerator: vera-rubin-nvl72\n    os: ubuntu\n    intent: training\n    platform: slurm\n"
+	_, err = NewLayeredDataProvider(embedded, LayeredProviderConfig{
+		ExternalDir: providertest.WriteDir(t, map[string][]byte{
+			RegistryFileName:                           registry,
+			overlaysDir + "vr200-site.yaml":            []byte(overlay),
+			overlaysDir + "vera-rubin-nvl72-site.yaml": []byte(overlay),
+		}),
+	})
+	if err == nil {
+		t.Fatal("a directory with one overlay under both file names was accepted")
+	}
+	for _, want := range []string{"vr200-site.yaml", "vera-rubin-nvl72-site.yaml"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not name %s", err, want)
+		}
+	}
+}
+
+// A site leaf of equal specificity to a stock leaf is merged in name order,
+// and the later one wins. The stock leaves were renamed, so they keep the
+// place their earlier names gave them: a site leaf named between the two
+// prefixes lost to the stock leaf before the rename and still does.
+func TestRenamedStockLeafKeepsItsMergeOrder(t *testing.T) {
+	ctx := t.Context()
+	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), "")
+	registry, err := embedded.ReadFile(ctx, RegistryFileName)
+	if err != nil {
+		t.Fatalf("read embedded registry: %v", err)
+	}
+	const stock = "vera-rubin-nvl72-rke2-ubuntu-training"
+	leaf := func(name string) []byte {
+		return []byte("kind: RecipeMetadata\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: " + name + "\nspec:\n  base: rke2-training\n" +
+			"  criteria:\n    service: rke2\n    accelerator: vera-rubin-nvl72\n    os: ubuntu\n    intent: training\n")
+	}
+	tests := []struct {
+		name string
+		site string
+		last string // the leaf merged last, which wins
+	}{
+		{"a site leaf named between the two prefixes", "vip-rke2-ubuntu-training", stock},
+		{"a site leaf named after both prefixes", "zz-rke2-ubuntu-training", "zz-rke2-ubuntu-training"},
+		{"a site leaf named before both prefixes", "aa-rke2-ubuntu-training", stock},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			layered, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+				ExternalDir: providertest.WriteDir(t, map[string][]byte{
+					RegistryFileName:                     registry,
+					overlaysDir + tt.site + "-site.yaml": leaf(tt.site),
+				}),
+			})
+			if err != nil {
+				t.Fatalf("NewLayeredDataProvider: %v", err)
+			}
+			store, err := LoadMetadataStoreFor(ctx, layered)
+			if err != nil {
+				t.Fatalf("LoadMetadataStoreFor: %v", err)
+			}
+			matches := store.FindMatchingOverlays(&Criteria{
+				Service: CriteriaServiceRKE2, Accelerator: CriteriaAcceleratorVeraRubinNVL72,
+				OS: CriteriaOSUbuntu, Intent: CriteriaIntentTraining,
+			})
+			var names []string
+			for _, match := range matches {
+				names = append(names, match.Metadata.Name)
+			}
+			if !slices.Contains(names, tt.site) || !slices.Contains(names, stock) {
+				t.Fatalf("the leaves merged are %v, want both %s and %s", names, tt.site, stock)
+			}
+			if got := names[len(names)-1]; got != tt.last {
+				t.Errorf("the leaf merged last is %s, want %s (order %v)", got, tt.last, names)
+			}
+		})
+	}
+}
+
+// The live provider reads a renamed manifest the site supplies however the
+// request writes its path, as the captured catalog does.
+func TestLiveProviderReadsRenamedManifestByAnyWriting(t *testing.T) {
+	ctx := t.Context()
+	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), "")
+	registry, err := embedded.ReadFile(ctx, RegistryFileName)
+	if err != nil {
+		t.Fatalf("read embedded registry: %v", err)
+	}
+	const (
+		earlier  = "components/network-operator/manifests/nic-cluster-policy-nvke-vr200.yaml"
+		current  = "components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml"
+		siteFile = "kind: ConfigMap\n"
+	)
+	layered, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+		ExternalDir: providertest.WriteDir(t, map[string][]byte{RegistryFileName: registry, current: []byte(siteFile)}),
+	})
+	if err != nil {
+		t.Fatalf("NewLayeredDataProvider: %v", err)
+	}
+	for _, request := range []string{current, earlier, "./" + earlier, "./" + current} {
+		got, err := layered.ReadFile(ctx, request)
+		if err != nil || string(got) != siteFile {
+			t.Errorf("ReadFile(%q) = %q, %v, want the site's file", request, got, err)
+		}
 	}
 }

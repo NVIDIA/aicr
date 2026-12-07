@@ -50,3 +50,43 @@ acknowledgements:
       Additive `generic` service criteria value (#2566); no existing value
       changed or removed, so only clients strictly validating the response
       enum are affected. Goes away when the baseline next moves.
+  - id: request-parameter-enum-value-removed
+    path: /v1/recipe
+    reason: >-
+      Accelerator rename (#4215): the earlier Vera Rubin NVL72 accelerator
+      value leaves the request enum of the `accelerator` and `gpu` query parameters. The server still
+      accepts it through v1 and answers with a `Link` rel="deprecation"
+      header; it is unlisted so that the contract documents only the current
+      value, `vera-rubin-nvl72`. Only a client that validates its own request
+      against the enum before sending is affected. Goes away when the baseline
+      next moves.
+  - id: request-property-enum-value-removed
+    path: /v1/recipe
+    reason: >-
+      Accelerator rename (#4215): the earlier Vera Rubin NVL72 accelerator
+      value leaves the request enum of `criteria.accelerator` in the request body. The server still
+      accepts it through v1 and answers with a `Link` rel="deprecation"
+      header; it is unlisted so that the contract documents only the current
+      value, `vera-rubin-nvl72`. Only a client that validates its own request
+      against the enum before sending is affected. Goes away when the baseline
+      next moves.
+  - id: request-parameter-enum-value-removed
+    path: /v1/query
+    reason: >-
+      Accelerator rename (#4215): the earlier Vera Rubin NVL72 accelerator
+      value leaves the request enum of the `accelerator` and `gpu` query parameters. The server still
+      accepts it through v1 and answers with a `Link` rel="deprecation"
+      header; it is unlisted so that the contract documents only the current
+      value, `vera-rubin-nvl72`. Only a client that validates its own request
+      against the enum before sending is affected. Goes away when the baseline
+      next moves.
+  - id: request-property-enum-value-removed
+    path: /v1/query
+    reason: >-
+      Accelerator rename (#4215): the earlier Vera Rubin NVL72 accelerator
+      value leaves the request enum of `criteria.accelerator` in the request body. The server still
+      accepts it through v1 and answers with a `Link` rel="deprecation"
+      header; it is unlisted so that the contract documents only the current
+      value, `vera-rubin-nvl72`. Only a client that validates its own request
+      against the enum before sending is affected. Goes away when the baseline
+      next moves.

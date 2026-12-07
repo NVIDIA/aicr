@@ -238,7 +238,7 @@ func (r *CriteriaRegistry) ParseAccelerator(s string) (CriteriaAcceleratorType, 
 		return CriteriaAcceleratorVeraRubinNVL72, nil
 	default:
 		if notice, deprecated := DeprecatedAcceleratorNotice(s); deprecated {
-			deprecation.Warn(notice)
+			warnDeprecated(notice)
 			return CriteriaAcceleratorVeraRubinNVL72, nil
 		}
 		if r.Has(FieldAccelerator, s) {

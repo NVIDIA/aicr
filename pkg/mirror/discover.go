@@ -465,7 +465,7 @@ func prepareMirrorCandidate(
 	// guards closure-locked components exactly like declared ones.
 	owned := rec.EffectiveLockSet()
 	if notice, deprecated := recipe.DeprecatedTunedOverride(overrideLookup, rec.DataProvider()); deprecated {
-		deprecation.Warn(notice)
+		warnDeprecated(notice)
 	}
 	for _, ref := range rec.ComponentRefs {
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -575,3 +575,7 @@ func extractVersion(expr string) string {
 	}
 	return s
 }
+
+// warnDeprecated is deprecation.Warn, a variable so tests can observe each
+// notice.
+var warnDeprecated = deprecation.Warn

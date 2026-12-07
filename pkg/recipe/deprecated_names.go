@@ -26,6 +26,10 @@ import (
 	aicrerrors "aicr.run/pkg/errors"
 )
 
+// warnDeprecated is deprecation.Warn, a variable so tests can observe each
+// notice without depending on the process-wide once-per-subject record.
+var warnDeprecated = deprecation.Warn
+
 // Overlay and recipe names lead with the accelerator value, so the rename of
 // that value renamed every name built from it. CurrentRecipeName is the only
 // translation: it maps a name read from input written against an earlier
@@ -35,6 +39,13 @@ import (
 // and reports whether name used the earlier one.
 func CurrentRecipeName(name string) (string, bool) {
 	return swapNamePrefix(name, string(CriteriaAcceleratorVR200), string(CriteriaAcceleratorVeraRubinNVL72))
+}
+
+// earlierRecipeName returns the name an overlay named for the current
+// accelerator value had before the rename, and any other name unchanged.
+func earlierRecipeName(name string) string {
+	earlier, _ := swapNamePrefix(name, string(CriteriaAcceleratorVeraRubinNVL72), string(CriteriaAcceleratorVR200))
+	return earlier
 }
 
 // swapNamePrefix replaces a leading accelerator segment. The segment must be
@@ -70,7 +81,7 @@ func currentCriteria(criteria *Criteria) *Criteria {
 	if !deprecated {
 		return criteria
 	}
-	deprecation.Warn(notice)
+	warnDeprecated(notice)
 	return &current
 }
 
@@ -182,7 +193,7 @@ func CurrentManifestPaths(files []string, keep map[string]bool) []string {
 func currentRegistryManifests(component string, files []string) []string {
 	out, earlier := renamedRegistryManifests(files)
 	for _, file := range earlier {
-		deprecation.Warn(overlayNameNotice("manifest path", file, renamedManifests[cleanManifestPath(file)],
+		warnDeprecated(overlayNameNotice("manifest path", file, renamedManifests[cleanManifestPath(file)],
 			"the registry entry for "+component))
 	}
 	return out
@@ -471,10 +482,14 @@ var tunedAccelerators = map[CriteriaAcceleratorType]string{
 // nvidia-tuned knows. nvidia-tuned builds its profile directory from this
 // value and exits when the directory is missing.
 //
-// It is applied to values on their way out of AICR, to a renderer, a bundle
-// or a caller, and not in the embedded manifest, so a manifest a site
-// supplies through --data receives the same value. The recipe itself keeps
-// the AICR value. Other components and other values are left alone.
+// It is applied where AICR hands the values out for rendering: by the
+// bundler, by the SDK's BundleComponents, and in the answer to a query. It is
+// not applied in the embedded manifest, so a manifest a site supplies
+// through --data receives the same value, and not in
+// RecipeResult.GetValuesForComponent, which returns the recipe's own values:
+// a caller that renders the tuning manifest from those applies it itself.
+// The recipe keeps the AICR value. Other components and other values are
+// left alone.
 func ResolveTunedAccelerator(component string, values map[string]any) {
 	if component != nodewrightCustomizationsComponent {
 		return
@@ -498,22 +513,24 @@ func ResolveTunedAccelerator(component string, values map[string]any) {
 
 // CanonicalTunedAccelerator rewrites, in the resolved values of component, a
 // tuning accelerator given in the earlier spelling to the current AICR value,
-// and warns about it. The bundler reads a saved recipe in the current
-// spellings, so the earlier one reaches it only through a value override such
-// as --set. The profile locks compare against what the recipe and its profile
-// declare, which ValidateProfileLock reads in the current spelling too.
-// ResolveTunedAccelerator then turns the value into the one that is deployed.
-func CanonicalTunedAccelerator(component string, values map[string]any) {
+// and returns the notice owed for it. The bundler reads a saved recipe in the
+// current spellings, so the earlier one reaches it only through a value
+// override such as --set. The profile locks compare against what the recipe
+// and its profile declare, which ValidateProfileLock reads in the current
+// spelling too. ResolveTunedAccelerator then turns the value into the one
+// that is deployed.
+//
+//nolint:unparam // the notice is for callers outside this package: the bundler warns with it
+func CanonicalTunedAccelerator(component string, values map[string]any) (deprecation.Notice, bool) {
 	notice, rewritten := canonicalTunedAccelerator(component, values)
-	if !rewritten {
-		return
+	if rewritten {
+		notice.Subject = nodewrightCustomizationsComponent + " " + notice.Subject
 	}
-	notice.Subject = nodewrightCustomizationsComponent + " " + notice.Subject
-	deprecation.Warn(notice)
+	return notice, rewritten
 }
 
-// canonicalTunedAccelerator is CanonicalTunedAccelerator without the warning.
-// It returns the notice for the spelling it replaced.
+// canonicalTunedAccelerator is CanonicalTunedAccelerator with the notice as
+// DeprecatedAcceleratorNotice gives it.
 func canonicalTunedAccelerator(component string, values map[string]any) (deprecation.Notice, bool) {
 	if component != nodewrightCustomizationsComponent {
 		return deprecation.Notice{}, false
@@ -523,10 +540,18 @@ func canonicalTunedAccelerator(component string, values map[string]any) (depreca
 		return deprecation.Notice{}, false
 	}
 	notice, deprecated := DeprecatedAcceleratorNotice(accelerator)
-	if deprecated {
+	if deprecated || currentTunedSpelling(accelerator) {
 		values["accelerator"] = string(CriteriaAcceleratorVeraRubinNVL72)
 	}
 	return notice, deprecated
+}
+
+// currentTunedSpelling reports whether accelerator is the current Vera Rubin
+// value written another way, padded or in another case. It is read the way
+// a criteria value is, so it compares as the plain value.
+func currentTunedSpelling(accelerator string) bool {
+	return accelerator != string(CriteriaAcceleratorVeraRubinNVL72) &&
+		normalizeCriteriaValue(accelerator) == string(CriteriaAcceleratorVeraRubinNVL72)
 }
 
 // withCurrentTunedAccelerator returns values with a tuning accelerator given
@@ -541,7 +566,7 @@ func withCurrentTunedAccelerator(component string, values map[string]any) map[st
 	if !ok {
 		return values
 	}
-	if _, deprecated := DeprecatedAcceleratorNotice(accelerator); !deprecated {
+	if _, deprecated := DeprecatedAcceleratorNotice(accelerator); !deprecated && !currentTunedSpelling(accelerator) {
 		return values
 	}
 	current := maps.Clone(values)
@@ -582,7 +607,7 @@ const benchmarkProfileConstraint = "nccl-benchmark-profile"
 func normalizeDeprecatedComponentRefs(refs []ComponentRef, source string) {
 	manifests := currentManifestPaths(refs)
 	for _, current := range slices.Sorted(maps.Keys(manifests)) {
-		deprecation.Warn(overlayNameNotice("manifest path", manifests[current], current, source))
+		warnDeprecated(overlayNameNotice("manifest path", manifests[current], current, source))
 	}
 	for i := range refs {
 		normalizeTunedAcceleratorOverride(refs[i].Name, refs[i].Overrides, source)
@@ -602,7 +627,7 @@ func normalizeTunedAcceleratorOverride(component string, overrides map[string]an
 	if notice, deprecated := DeprecatedAcceleratorNotice(accelerator); deprecated {
 		overrides["accelerator"] = string(CriteriaAcceleratorVeraRubinNVL72)
 		notice.Subject = nodewrightCustomizationsComponent + " " + notice.Subject + " in " + source
-		deprecation.Warn(notice)
+		warnDeprecated(notice)
 	}
 }
 
@@ -617,7 +642,7 @@ func normalizeBenchmarkProfiles(constraints []Constraint, source string) {
 		if !rewritten {
 			continue
 		}
-		deprecation.Warn(overlayNameNotice(benchmarkProfileConstraint, constraints[i].Value, current, source))
+		warnDeprecated(overlayNameNotice(benchmarkProfileConstraint, constraints[i].Value, current, source))
 		constraints[i].Value = current
 	}
 }
@@ -634,7 +659,7 @@ func normalizeDeprecatedOverlay(md *RecipeMetadata, source string) bool {
 	}
 	if notice, deprecated := md.Spec.Criteria.NormalizeDeprecated(); deprecated {
 		notice.Subject += " in " + source
-		deprecation.Warn(notice)
+		warnDeprecated(notice)
 	}
 	normalizeDeprecatedComponentRefs(md.Spec.ComponentRefs, source)
 	if md.Spec.Profile != nil {
@@ -653,11 +678,11 @@ func normalizeDeprecatedOverlay(md *RecipeMetadata, source string) bool {
 	}
 	current, nameRewritten := CurrentRecipeName(md.Metadata.Name)
 	if nameRewritten {
-		deprecation.Warn(overlayNameNotice("metadata.name", md.Metadata.Name, current, source))
+		warnDeprecated(overlayNameNotice("metadata.name", md.Metadata.Name, current, source))
 		md.Metadata.Name = current
 	}
 	if current, renamed := CurrentRecipeName(md.Spec.Base); renamed {
-		deprecation.Warn(overlayNameNotice("spec.base", md.Spec.Base, current, source))
+		warnDeprecated(overlayNameNotice("spec.base", md.Spec.Base, current, source))
 		md.Spec.Base = current
 	}
 	return nameRewritten

@@ -22,7 +22,6 @@ import (
 	"log/slog"
 	"slices"
 
-	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/header"
 	"aicr.run/pkg/serializer"
@@ -204,7 +203,7 @@ func LoadFromFileWithProviderProfile(
 		// Announced, not rewritten: the recipe is used as it was written.
 		if notice, deprecated := rec.DeprecatedNotice(); deprecated {
 			notice.Subject += " in " + path
-			deprecation.Warn(notice)
+			warnDeprecated(notice)
 		}
 		if err := CheckArtifactInputs(rec.Metadata.Artifacts, dp); err != nil {
 			return nil, err

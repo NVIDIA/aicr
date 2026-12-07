@@ -551,6 +551,8 @@ The earlier value and the earlier overlay names are still accepted as input:
 - The `accelerator` override of `nodewright-customizations` in an overlay,
   mixin or profile declaration, and on `--set`.
 - The accelerator half of an `nccl-benchmark-profile` constraint in an overlay.
+- In the Go SDK: `Criteria` and `AllowLists` passed to the client, and a
+  recipe from an earlier release passed to `AdoptRecipe`.
 
 Each is read as the current value, and AICR warns once for each. A REST
 response carries a `Link` header with `rel="deprecation"` that points at this
@@ -567,6 +569,21 @@ current value: `aicr query` answers with the current names, and a bundle built
 from it is written with them, including the `recipe.yaml` inside the bundle.
 That copy therefore has a different digest from the file you passed in. To
 move the saved file itself to the current value, resolve the recipe again.
+
+One value keeps its earlier form on purpose. The `accelerator` value of the
+`nodewright-customizations` component selects a tuning profile, and the
+tuning package still publishes that profile under the earlier identifier. So
+the bundle's values file and rendered tuning manifest for that component,
+`BundleComponents` in the Go SDK, and `aicr query` and `/v1/query` for that
+value carry the earlier identifier, while the recipe itself carries
+`vera-rubin-nvl72`. A Go caller that reads the value through
+`RecipeResult.GetValuesForComponent` gets the recipe's value, and has to
+pass it through `recipe.ResolveTunedAccelerator` before rendering the tuning
+manifest.
+
+The recipes now resolve under new names, so they no longer match the digests
+their evidence was published for. The published evidence is unchanged and is
+still found for the renamed recipes, as historical evidence.
 
 `aicr upgrade-check` reads a renamed manifest's earlier and current paths as
 one manifest, so an upgrade across the rename reports no change for it. The
@@ -588,13 +605,21 @@ the error for an invalid value, in the OpenAPI enums, or in the generated JSON
 schemas. A tool that validates a file against those schemas before it calls
 AICR has to use the current value.
 
-Evidence published before the rename is unchanged and is still found for the
-renamed recipes.
+**What to do.**
 
-**What to do.** Use `vera-rubin-nvl72` wherever you pass the accelerator, and
-update scripts that match on the accelerator or on an overlay name in recipe
-output. In your own overlays, rename
-`metadata.name` and `spec.base` to start with `vera-rubin-nvl72-`.
+- Use `vera-rubin-nvl72` wherever you pass the accelerator, and update
+  scripts that match on the accelerator or on an overlay name in recipe
+  output.
+- In your own overlays, rename `metadata.name` and `spec.base` to start with
+  `vera-rubin-nvl72-`.
+- In a `--data` directory, rename an overlay file or a manifest file that is
+  named for the earlier value to its current name, and update the
+  `manifestFiles` and `preManifestFiles` entries that list the two renamed
+  NVKE manifests.
+- In Go code, compare validated criteria against
+  `recipe.CriteriaAcceleratorVeraRubinNVL72`. Validation rewrites the earlier
+  value to it, so a comparison against the deprecated constant no longer
+  matches.
 
 ## Removed
 

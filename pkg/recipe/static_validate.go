@@ -448,6 +448,9 @@ func validateStaticAuthoringFile(ctx context.Context, path string, data []byte, 
 		if err := validateRecipeMixinCatalogHeader(mix.Kind, mix.APIVersion, path); err != nil {
 			add(path, "apiVersion", err)
 		}
+		if err := renamedManifestNamedTwice(mix.Spec.ComponentRefs, path); err != nil {
+			add(path, "spec.componentRefs", err)
+		}
 		if err := validateConstraintPaths(mix.Spec.Constraints, path, locSpecConstraints); err != nil {
 			add(path, locSpecConstraints, err)
 		}
@@ -458,6 +461,9 @@ func validateStaticAuthoringFile(ctx context.Context, path string, data []byte, 
 	if err := decodeStaticYAML(data, &overlay); err != nil {
 		add(path, "spec", err)
 		return
+	}
+	if err := renamedManifestNamedTwice(overlay.Spec.ComponentRefs, path); err != nil {
+		add(path, "spec.componentRefs", err)
 	}
 	normalizeDeprecatedOverlay(&overlay, path)
 	if _, _, err := classifyRecipeMetadataCatalogHeader(&hdr, path); err != nil {

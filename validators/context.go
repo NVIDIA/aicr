@@ -219,15 +219,11 @@ func LoadContext() (*Context, error) {
 
 	// Load validation
 	validationPath := envOrDefault("AICR_VALIDATION_PATH", "/data/validation/validation.yaml")
-	validation, err := serializer.FromFile[v1.ValidationInput](validationPath)
+	validation, err := loadValidationInput(validationPath)
 	if err != nil {
 		cancel()
 		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to load validation", err)
 	}
-	// A recipe saved by an earlier release is validated as written, so its
-	// criteria can carry a deprecated value. The checks key on the current
-	// one.
-	validation.Criteria.NormalizeDeprecated()
 
 	// Parse optional scheduling overrides for inner workloads.
 	nodeSelector, err := parseNodeSelectorEnv()
@@ -308,4 +304,16 @@ func envOrDefault(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// loadValidationInput reads the validation input the checks run against. A
+// recipe saved by an earlier release is validated as written, so its criteria
+// can carry a deprecated value; the checks key on the current one.
+func loadValidationInput(path string) (*v1.ValidationInput, error) {
+	validation, err := serializer.FromFile[v1.ValidationInput](path)
+	if err != nil {
+		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to read validation input")
+	}
+	validation.Criteria.NormalizeDeprecated()
+	return validation, nil
 }

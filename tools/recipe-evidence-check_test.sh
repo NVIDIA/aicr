@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Cases for .github/scripts/recipe-evidence-check.sh, run in a temporary Git
+# repository with a stub aicr. They cover the mapping that keeps evidence
+# published under an overlay's earlier name attached to the renamed overlay:
+# the Vera Rubin NVL72 overlays were renamed with their accelerator value, and
+# their evidence stays in the directory named for the recipe as attested.
+# yq, jq and timeout are not stubbed; the script needs the real ones.
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CHECK="${SCRIPT_DIR}/../.github/scripts/recipe-evidence-check.sh"
+TMP="$(mktemp -d)" || { echo "FAIL could not create a temporary directory" >&2; exit 1; }
+trap 'rm -rf "${TMP}"' EXIT
+failures=0
+
+for tool in git yq jq timeout; do
+    if ! command -v "${tool}" >/dev/null 2>&1; then
+        echo "FAIL ${tool} is required to run this test" >&2
+        exit 1
+    fi
+done
+
+# A stub aicr: every pointer verifies, and the recomputed digest matches.
+STUB="${TMP}/aicr"
+cat >"${STUB}" <<'STUB_EOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+    "evidence digest") echo "sha256:0000" ;;
+    "evidence verify") echo '{"exit":0,"pending":false,"predicate":{"recipe":{"digest":"sha256:0000"}}}' ;;
+    *) echo '{}' ;;
+esac
+STUB_EOF
+chmod +x "${STUB}"
+
+overlay() {
+    # A leaf: the check skips overlays without a concrete service and accelerator.
+    printf 'kind: RecipeMetadata\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: %s\nspec:\n  criteria:\n    service: rke2\n    accelerator: h100\n' "$1"
+}
+
+# new_repo <dir> <overlay name at base> <overlay name at head>
+# Builds a repository whose base commit has the overlay and one evidence
+# pointer under its name, and whose head commit renames the overlay file and
+# refreshes the pointer, which stays in the directory it was published under.
+new_repo() {
+    local dir="$1" base_name="$2" head_name="$3"
+    mkdir -p "${dir}/recipes/overlays" "${dir}/recipes/evidence/${base_name}/source-a"
+    (
+        cd "${dir}" || exit 1
+        git init -q
+        git config user.email test@example.invalid
+        git config user.name test
+        git config commit.gpgsign false
+        overlay "${base_name}" >"recipes/overlays/${base_name}.yaml"
+        printf 'recipe: %s\n' "${base_name}" >"recipes/evidence/${base_name}/source-a/sha256-aaaa.yaml"
+        git add -A && git commit -q -m base
+        git mv "recipes/overlays/${base_name}.yaml" "recipes/overlays/${head_name}.yaml"
+        overlay "${head_name}" >"recipes/overlays/${head_name}.yaml"
+        printf 'refreshed: true\n' >>"recipes/evidence/${base_name}/source-a/sha256-aaaa.yaml"
+        git add -A && git commit -q -m head
+    ) || { echo "FAIL could not build the fixture repository" >&2; exit 1; }
+}
+
+# run_check <dir> -> writes <dir>/report.md and <dir>/log.txt
+run_check() {
+    local dir="$1"
+    (
+        cd "${dir}" || exit 1
+        AICR="${STUB}" BASE_SHA="$(git rev-parse HEAD~1)" HEAD_SHA="$(git rev-parse HEAD)" \
+            REPORT_OUT="${dir}/report.md" bash "${CHECK}" >"${dir}/log.txt" 2>&1
+    )
+}
+
+expect() {
+    local label="$1" file="$2" pattern="$3"
+    if grep -qE -- "${pattern}" "${file}"; then
+        echo "ok   ${label}"
+    else
+        echo "FAIL ${label}: ${file} has no line matching: ${pattern}" >&2
+        sed 's/^/    /' "${file}" >&2
+        failures=$((failures + 1))
+    fi
+}
+
+expect_not() {
+    local label="$1" file="$2" pattern="$3"
+    if grep -qE -- "${pattern}" "${file}"; then
+        echo "FAIL ${label}: ${file} has a line matching: ${pattern}" >&2
+        sed 's/^/    /' "${file}" >&2
+        failures=$((failures + 1))
+    else
+        echo "ok   ${label}"
+    fi
+}
+
+# --- an overlay renamed with the accelerator keeps its evidence -------------
+
+RENAMED="${TMP}/renamed"
+new_repo "${RENAMED}" vr200-x vera-rubin-nvl72-x
+if run_check "${RENAMED}"; then
+    echo "ok   the check runs on a renamed overlay"
+else
+    echo "FAIL the check exited non-zero on a renamed overlay" >&2
+    sed 's/^/    /' "${RENAMED}/log.txt" >&2
+    failures=$((failures + 1))
+fi
+expect "the renamed recipe is protected" "${RENAMED}/log.txt" 'Protected \(have pointers\): 1; other affected \(no evidence yet\): 0'
+expect "its pointer is not an orphan" "${RENAMED}/log.txt" 'Orphan evidence pointers: 0'
+expect "the report has a protected section" "${RENAMED}/report.md" '### Protected recipes'
+expect "the pointer is attributed to it" "${RENAMED}/report.md" 'source-a.*sha256-aaaa'
+expect_not "the report lists no orphan" "${RENAMED}/report.md" 'Orphan evidence pointers'
+
+# --- control: any other rename leaves the pointer behind --------------------
+# Proves the assertions above can fail: without the mapping, a renamed
+# overlay has no evidence and its old pointer is an orphan.
+
+OTHER="${TMP}/other"
+new_repo "${OTHER}" site-x site-renamed-x
+run_check "${OTHER}" || true
+expect "an unrelated rename is not protected" "${OTHER}/log.txt" 'Protected \(have pointers\): 0'
+expect "an unrelated rename orphans the pointer" "${OTHER}/log.txt" 'Orphan evidence pointers: 1'
+
+if [[ "${failures}" -ne 0 ]]; then
+    echo "recipe-evidence-check: ${failures} case(s) failed" >&2
+    exit 1
+fi
+
+echo "recipe-evidence-check keeps a renamed overlay's evidence attached to it"

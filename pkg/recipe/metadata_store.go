@@ -30,7 +30,6 @@ import (
 
 	"aicr.run/pkg/artifact"
 	"aicr.run/pkg/defaults"
-	"aicr.run/pkg/deprecation"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/header"
 	"gopkg.in/yaml.v3"
@@ -665,7 +664,7 @@ func (s *MetadataStore) GetRecipeByName(name string) (*RecipeMetadata, bool) {
 		// the name it had before.
 		if current, renamed := CurrentRecipeName(name); renamed {
 			if overlay, exists = s.Overlays[current]; exists {
-				deprecation.Warn(overlayNameNotice("overlay name", name, current, "a lookup"))
+				warnDeprecated(overlayNameNotice("overlay name", name, current, "a lookup"))
 			}
 		}
 	}
@@ -750,7 +749,11 @@ func (s *MetadataStore) FindMatchingOverlays(criteria *Criteria) []*RecipeMetada
 		if si != sj {
 			return si < sj
 		}
-		return matches[i].Metadata.Name < matches[j].Metadata.Name
+		// Overlays named for the accelerator were renamed with it. They keep
+		// the place their earlier names gave them, so a site leaf of equal
+		// specificity that lost to a stock leaf before the rename still
+		// does.
+		return earlierRecipeName(matches[i].Metadata.Name) < earlierRecipeName(matches[j].Metadata.Name)
 	})
 
 	return matches

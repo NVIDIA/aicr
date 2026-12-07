@@ -87,6 +87,26 @@ func TestResolveNCCLBenchmarkProfile(t *testing.T) {
 			},
 		},
 		{
+			// A recipe saved by an earlier release names the accelerator
+			// by its earlier value.
+			name: "earlier accelerator value",
+			ctx:  ctxWithCriteriaAndPerfConstraints("custom-svc", "gb200", profileConstraint("vr200/rke2")),
+			want: &ncclBenchmarkTarget{
+				accelerator: recipe.CriteriaAcceleratorVeraRubinNVL72,
+				service:     recipe.CriteriaServiceRKE2,
+				fromProfile: true,
+			},
+		},
+		{
+			name: "earlier accelerator value, case and whitespace normalized",
+			ctx:  ctxWithCriteriaAndPerfConstraints("custom-svc", "gb200", profileConstraint(" VR200/nvke ")),
+			want: &ncclBenchmarkTarget{
+				accelerator: recipe.CriteriaAcceleratorVeraRubinNVL72,
+				service:     recipe.CriteriaServiceNVKE,
+				fromProfile: true,
+			},
+		},
+		{
 			name:       "missing service segment",
 			ctx:        ctxWithCriteriaAndPerfConstraints("custom-svc", "gb200", profileConstraint("gb200")),
 			wantErr:    true,
