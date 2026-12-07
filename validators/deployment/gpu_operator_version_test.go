@@ -338,15 +338,34 @@ func TestGetGPUOperatorVersionKeepsADeniedRead(t *testing.T) {
 	})
 }
 
-// TestGetGPUOperatorVersionNotFoundCode: only a cluster where no candidate
-// Deployment exists reports NOT_FOUND.
+// TestGetGPUOperatorVersionNotFoundCode: a cluster with no candidate
+// Deployment and a Deployment with no version source both report NOT_FOUND.
 func TestGetGPUOperatorVersionNotFoundCode(t *testing.T) {
-	_, _, err := getGPUOperatorVersion(context.Background(), k8sfake.NewClientset())
-	if got := errorstest.ReportedCode(err); got != errors.ErrCodeNotFound {
-		t.Errorf("code = %s, want %s (error %v)", got, errors.ErrCodeNotFound, err)
+	tests := []struct {
+		name        string
+		deployments []runtime.Object
+		wantMsg     string
+	}{
+		{
+			name:    "no candidate deployment",
+			wantMsg: "could not find GPU operator deployment",
+		},
+		{
+			name:        "a deployment with no version source",
+			deployments: []runtime.Object{operatorDeployment("nvcr.io/nvidia/gpu-operator", nil, nil)},
+			wantMsg:     "could not determine version from deployment",
+		},
 	}
-	if !strings.Contains(fmt.Sprint(err), "could not find GPU operator deployment") {
-		t.Errorf("error %v should say no deployment was found", err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, _, err := getGPUOperatorVersion(context.Background(), k8sfake.NewClientset(tt.deployments...))
+			if got := errorstest.ReportedCode(err); got != errors.ErrCodeNotFound {
+				t.Errorf("code = %s, want %s (error %v)", got, errors.ErrCodeNotFound, err)
+			}
+			if !strings.Contains(fmt.Sprint(err), tt.wantMsg) {
+				t.Errorf("error %v should contain %q", err, tt.wantMsg)
+			}
+		})
 	}
 }
 

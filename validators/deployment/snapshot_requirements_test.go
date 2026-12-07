@@ -1503,9 +1503,10 @@ func connectionError(op, syscallName string, errno syscall.Errno) error {
 }
 
 // TestCheckSnapshotRequirements_AdmissionDryRunErrors: only a Pod Security
-// refusal gets the relabel advice. A policy webhook or an exhausted
-// ResourceQuota also answers Forbidden; that is a refusal the label does not
-// fix, reported with its message. A timeout, a failing webhook or an
+// refusal gets the relabel advice. An exhausted ResourceQuota or a LimitRange
+// also answers Forbidden, and a webhook or policy denial may carry any code;
+// those are refusals the label does not fix, reported with their message. A
+// timeout, a failing webhook or an
 // unavailable API server received no admission decision, so the failure
 // carries the error's code and no advice.
 func TestCheckSnapshotRequirements_AdmissionDryRunErrors(t *testing.T) {

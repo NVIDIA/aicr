@@ -739,8 +739,9 @@ func snapshotAdmitsPrivilegedPod(ctx *validators.Context, name, namespace, servi
 	}
 	if _, err := ctx.Clientset.CoreV1().Pods(namespace).Create(ctx.Ctx, probe, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}}); err != nil {
 		switch {
-		// Only a Pod Security refusal is fixed by the label. A policy webhook,
-		// an exhausted ResourceQuota or a LimitRange also answer Forbidden.
+		// Only a Pod Security refusal is fixed by the label. An exhausted
+		// ResourceQuota or a LimitRange also answers Forbidden, and a webhook
+		// or policy denial may carry any code.
 		case apierrors.IsForbidden(err) && strings.Contains(err.Error(), snapshotPodSecurityRefusal):
 			return snapshotRequirement{name: name, detail: fmt.Sprintf(
 				"namespace %s has no %s label and Pod Security would not admit a privileged pod there (dry run): %v; the node agent is privileged, so label the namespace %s=%s",
