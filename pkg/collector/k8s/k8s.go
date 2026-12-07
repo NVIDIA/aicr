@@ -17,6 +17,7 @@ package k8s
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"sync"
 
 	"aicr.run/pkg/defaults"
@@ -90,6 +91,7 @@ func (k *Collector) collectWithinDeadline(ctx, callerCtx context.Context) (*meas
 		workloadImages workloadImageObservations
 		policies       map[string]measurement.Reading
 		node           map[string]measurement.Reading
+		topology       map[string]measurement.Reading
 		slinky         measurement.Subtype
 		mariaDB        measurement.Subtype
 		okeLegacy      measurement.Subtype
@@ -139,6 +141,14 @@ func (k *Collector) collectWithinDeadline(ctx, callerCtx context.Context) (*meas
 		var err error
 		node, err = collectSafe("node", func() (map[string]measurement.Reading, error) {
 			return k.collectNode(gctx)
+		})
+		return err
+	})
+
+	g.Go(func() error {
+		var err error
+		topology, err = collectSafe("topology manager", func() (map[string]measurement.Reading, error) {
+			return k.collectTopologyManager(gctx, discoveryClient)
 		})
 		return err
 	})
@@ -196,6 +206,11 @@ func (k *Collector) collectWithinDeadline(ctx, callerCtx context.Context) (*meas
 	if err := g.Wait(); err != nil {
 		return nil, errors.Wrap(errors.ErrCodeTimeout, "K8s collection cancelled", err)
 	}
+	// The Topology Manager readings describe the same node as collectNode.
+	if node == nil {
+		node = make(map[string]measurement.Reading)
+	}
+	maps.Copy(node, topology)
 
 	// Join required reads before starting optional enrichment. Reaching the
 	// collector deadline here leaves the completed Pod scan intact.
