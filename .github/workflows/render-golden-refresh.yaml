@@ -19,16 +19,12 @@
 # fully rendered helm-deployer output (TestStockRenderParityGolden). Renovate's `kubernetes`
 # manager bumps digest-pinned images inside recipes/components/*/manifests/**
 # and its `helm-values` manager bumps image tags in
-# recipes/components/*/values.yaml; both classes are configured to
-# auto-merge (matchManagers: ["kubernetes"], matchUpdateTypes: ["digest",
-# "pin"], automerge: true, automergeType: "pr" in .github/renovate.json5).
-# The crd-digest customManager's digest bumps in the same manifests move the
-# golden too, though they never auto-merge.
-# Renovate never regenerates the golden, so such a PR goes red and its
-# auto-merge stalls until a human clones the repo and runs the regeneration
-# command by hand — which is exactly what happened on PR #2773 (a
-# ubuntu:26.04 digest bump), merged over the red gate, which then took main
-# down.
+# recipes/components/*/values.yaml. The crd-digest customManager's digest
+# bumps in the same manifests move the golden too.
+# Renovate never regenerates the golden, so such a PR goes red until a human
+# clones the repo and runs the regeneration command by hand — which is
+# exactly what happened on PR #2773 (a ubuntu:26.04 digest bump), merged
+# over the red gate, which then took main down.
 #
 # Renovate branches only, never a human PR: the golden exists so a human sees
 # an unintended change to rendered output. Auto-refreshing it on every PR

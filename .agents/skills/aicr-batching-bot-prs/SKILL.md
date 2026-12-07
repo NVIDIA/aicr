@@ -65,7 +65,8 @@ description.
 
 | Condition | Verdict |
 |---|---|
-| `renovate/stability-days` is not `SUCCESS` | **Exclude.** The release-age cooldown has not elapsed; `renovate.json5` calls it the only defense against a malicious release. |
+| The update type is `digest`, and the digest age check below fails | **Exclude**, with the date the check found, or "date unknown". |
+| The update type is not `digest`, and `renovate/stability-days` is not `SUCCESS` | **Exclude.** The release-age cooldown has not elapsed; `renovate.json5` calls it the only defense against a malicious release. |
 | Any row's update type is `major` | **Exclude.** A major bump needs its own PR and a reading of the upstream breaking changes. |
 | Branch is `renovate/crd-digest*`, or the diff changes a NicClusterPolicy `version: sha256:` or a Skyhook `containerSHA` | **Exclude.** Policy never auto-merges these; they need a human reading the component. |
 | Branch is `renovate/aiperf*`, or the diff touches `validators/performance/requirements*.txt` or `aiperf-bench.Dockerfile` | **Exclude.** Needs `make python-licenses` and an `.openvex.json` re-audit with the `aicr-managing-openvex` skill. |
@@ -92,6 +93,49 @@ and either the first command prints `sha256:<digest>`, or the second prints a
 version equal to `<tag>`. An official image that has rotated again since the
 bot opened its PR passes on the label. Anything else fails, including an
 image with no version label whose digest is no longer the tag's current one.
+
+**Digest age check.** Renovate gives most digest updates no release date, and
+`minimumReleaseAgeBehaviour` defaults to `timestamp-required`, so a digest
+PR's `renovate/stability-days` stays pending however old the digest gets.
+Date each new digest in the diff from the first source below that fits. The
+check passes when every date is at least 7 days old, the `minimumReleaseAge`
+of the digest rules in `.github/renovate.json5`.
+
+- **Go pseudo-version** (`v0.5.3-0.20261203203448-755809c7f712`): the
+  14-digit UTC timestamp before the hash. It is the commit time, which is what
+  the Go proxy reports and Renovate uses for every other Go update. It passes
+  when it is no later than `date -u -v-7d +%Y%m%d%H%M%S`.
+- **Docker Hub image** (`docker.io/<namespace>/<name>`; a bare `ubuntu` is
+  `library/ubuntu`): the tag's push date, which the registry records:
+
+  ```bash
+  curl -fsS "https://hub.docker.com/v2/namespaces/<namespace>/repositories/<name>/tags/<tag>" \
+    | jq -r '"\(.digest) \(.tag_last_pushed)"'
+  ```
+
+  The date counts only when the printed digest is the PR's. Otherwise the tag
+  has moved on, and Renovate updates the PR to the newer digest on its next
+  run.
+- **ghcr.io image**: the `created_at` of the package version named by the
+  digest (`/users/<owner>` for a user's package):
+
+  ```bash
+  gh api --paginate "/orgs/<owner>/packages/container/<name, / as %2F>/versions" \
+    --jq '.[] | select(.name == "sha256:<digest>") | .created_at'
+  ```
+
+- **Git commit** (a `# renovate-digest:` pin in `.settings.yaml`):
+  `gh api repos/<owner>/<repo>/commits/<sha> --jq .commit.committer.date`.
+
+Anything else, including nvcr.io and the other registries, has no date the
+batch can trust, so the check fails. Never date an image by its own `created`
+field: whoever built the image sets it, and reproducible builds such as
+`ubuntu` report 1970.
+
+A PR that mixes digest rows with version rows takes the higher update type,
+so `renovate/stability-days` decides it. When one of its digests has no
+release date, that check never passes; say so in the exclusion reason, because
+the PR needs a human.
 
 ## 3. Build the batch
 
@@ -146,8 +190,8 @@ the merge will not wait for. Fill the body from
    `Fixes: N/A`, then one `Related: #<n>` line per included PR. The bot
    exemption in `CONTRIBUTING.md` covers a PR that carries only bot changes.
 3. **Implementation Notes:** what was regenerated and why; each provenance
-   result; release-only exposure from step 3; then every **excluded** PR with
-   its triage reason.
+   and digest age result; release-only exposure from step 3; then every
+   **excluded** PR with its triage reason.
 4. **Testing:** the commands from step 3 and their results.
 5. **Risk:** Low when every included update is `patch` or `digest`; Medium
    when one is `minor` or the batch moves `.go-version`.
@@ -206,7 +250,9 @@ run once `main` carries their versions.
 | Mistake | Consequence |
 |---|---|
 | Treating a bot PR's green rollup as CI | Only CodeQL ran; the Merge Gate never did |
-| Batching a PR whose `renovate/stability-days` is pending | Skips the release-age cooldown the repo relies on |
+| Batching a version bump whose `renovate/stability-days` is pending | Skips the release-age cooldown the repo relies on |
+| Waiting for a digest PR's `renovate/stability-days` to pass | It never does; the digest age check decides digest PRs |
+| Dating an image by its `created` field | The builder sets it; reproducible builds such as `ubuntu` report 1970 |
 | Merging a digest bump without the golden refresh | `TestStockRenderParityGolden` turns `gate` red on `main` (PR #2773) |
 | Refreshing the golden but not `make bom-docs` | The BOM gate compares versions, not digests, so a stale digest merges green and air-gapped mirrors miss the new image |
 | Closing the bot PRs before the batch merges | A failed batch leaves nothing open to retry |

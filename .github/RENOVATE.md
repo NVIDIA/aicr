@@ -130,9 +130,9 @@ settings above apply to this run too, so a chart's reported "latest" is really
 its latest release at least 3 days old — the same cooldown that protects
 auto-merged bumps elsewhere in this file.
 
-## Auto-merge and the render golden
+## Renovate PRs and the render golden
 
-`pkg/bundler/testdata/stock_render_golden.yaml` pins, for every leaf overlay, a digest of each file in its fully rendered output. The `kubernetes` manager's digest bumps inside `recipes/components/*/manifests/**` and the `helm-values` manager's tag bumps in `recipes/components/*/values.yaml` both change rendered bytes and move this golden — and both are configured to `automerge: true`. Left alone, such a PR goes red on an unregenerated golden and stalls its own auto-merge until a human clones the repo and runs the regeneration command by hand (this happened on PR #2773 and took `main` down when the red PR was merged anyway).
+`pkg/bundler/testdata/stock_render_golden.yaml` pins, for every leaf overlay, a digest of each file in its fully rendered output. The `kubernetes` manager's digest bumps inside `recipes/components/*/manifests/**` and the `helm-values` manager's tag bumps in `recipes/components/*/values.yaml` both change rendered bytes and move this golden. Left alone, such a PR goes red on an unregenerated golden until a human clones the repo and runs the regeneration command by hand (this happened on PR #2773 and took `main` down when the red PR was merged anyway).
 
 [`render-golden-refresh.yaml`](workflows/render-golden-refresh.yaml) closes half of that gap: on a PR whose branch matches `renovate/*`, it regenerates the golden and, if it drifted, commits the refresh back onto the same PR branch (via GraphQL `createCommitOnBranch`, pinned to the branch's current tip so a concurrent push during regeneration fails loudly instead of landing a stale commit). It does **not** re-fire the PR's checks: a `GITHUB_TOKEN`-authored commit fires no `pull_request` event, and dispatching `merge-gate.yaml` via `workflow_dispatch` does not substitute for that — its checks attach to the commit but never appear in the PR's status-check rollup, so they cannot satisfy the required `gate` check (confirmed against PR #2780: dispatching `merge-gate.yaml` at the refreshed head produced 27 check-runs on the commit and 0 entries in the PR's rollup). After a refresh commit, the PR's checks still point at the pre-refresh head SHA; the workflow leaves a `::notice::` and job-summary line saying a maintainer must click **Update branch**, or push any commit if the branch is already level with `main`, to get a PR-associated run.
 
@@ -142,9 +142,13 @@ If a Renovate PR's checks are still pinned to a stale SHA after the refresh comm
 
 This is guidance for a Renovate-owned branch. `AGENTS.md`'s branch-hygiene rule — rebase from the CLI, never the **Update branch** button — governs a PR you authored, where the point is to keep inline-comment anchors and history intact. Neither concern applies to a bot branch on a squash-merge-only repo.
 
+## Digest updates and the release-age cooldown
+
+Renovate attaches no release date to most digest updates, such as an image digest rotation or a Go pseudo-version on a tagged base like `github.com/sigstore/protobuf-specs`. `minimumReleaseAgeBehaviour` defaults to `timestamp-required`, so such a PR's `renovate/stability-days` check stays pending however old the digest gets. `internalChecksFilter: "strict"` does not hold the PR back, because it only chooses among versions, and `prCreation` is the default `immediate`, so Renovate opens the PR at once. Nor is the check required on `main`: GitHub auto-merge landed #3784 the day it opened, with the check still pending. So digest updates never auto-merge, and the batching skill below checks each digest's age itself, from a Go pseudo-version's commit time or the registry's push date for an image.
+
 ## Landing bot PRs in a batch
 
-Bot PRs never run the Merge Gate on their own (copy-pr-bot holds their workflows for vetting), and `main`'s up-to-date rule makes landing them one at a time cost one serial CI run each. A maintainer lands the day's eligible bot PRs together with the [`aicr-batching-bot-prs`](../.agents/skills/aicr-batching-bot-prs/SKILL.md) skill: it triages each PR (release-age cooldown, update type, digest provenance, open reviews), builds one PR with the regeneration the bumps imply, and closes the bot PRs it supersedes after that PR merges.
+Bot PRs never run the Merge Gate on their own (copy-pr-bot holds their workflows for vetting), and `main`'s up-to-date rule makes landing them one at a time cost one serial CI run each. A maintainer lands the day's eligible bot PRs together with the [`aicr-batching-bot-prs`](../.agents/skills/aicr-batching-bot-prs/SKILL.md) skill: it triages each PR (release-age cooldown or digest age, update type, digest provenance, open reviews), builds one PR with the regeneration the bumps imply, and closes the bot PRs it supersedes after that PR merges.
 
 ## Known limitations
 
