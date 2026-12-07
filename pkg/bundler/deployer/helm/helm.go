@@ -520,19 +520,15 @@ func (g *Generator) generateDeployScript(ctx context.Context, components []Compo
 	}
 
 	data := deployTemplateData{
-		BundlerVersion:      g.Version,
-		Components:          components,
-		Split:               g.Split,
-		MonitoringCRDsOwner: "kube-prometheus-stack",
+		BundlerVersion:  g.Version,
+		Components:      components,
+		Split:           g.Split,
+		OrphanedCRDScan: g.orphanedCRDScan(components),
 		// Helm cannot wait indefinitely on the readiness gate Job, so derive
 		// its --timeout from the gate's own deadline (max-wait) plus a buffer.
 		// Keeping this a derived value — rather than a second hand-tuned knob —
 		// guarantees helm --timeout > gate --max-wait can never silently drift.
 		ReadinessHelmTimeout: (defaults.ReadinessGateMaxWait + defaults.ReadinessGateHelmTimeoutBuffer).String(),
-	}
-
-	if g.Split != nil {
-		data.MonitoringCRDsOwner = "prometheus-operator-crds"
 	}
 
 	deployPath, deploySize, err := deployer.GenerateFromTemplate(deployScriptTemplate, data, outputDir, fileDeployScript)
@@ -575,26 +571,82 @@ type SplitContext struct {
 	SharedCRDGroups  []string
 }
 
-// crdGroupsByComponent is the CRD group table deploy.sh's orphaned-CRD
-// scan uses, keyed by the component that ships the CRDs. The ordinary
-// deploy.sh keeps its historical literal list (which attributes
-// monitoring.coreos.com to kube-prometheus-stack) so non-split bundles stay
-// byte-identical; a class directory keys that group by
-// prometheus-operator-crds, the component that installs it, so an earlier
-// class's CRDs are not reported as orphans when a later class deploys.
+// crdGroupsByComponent maps a component to the CRD groups its release
+// installs, which deploy.sh's orphaned-CRD scan matches exactly: a group
+// listed for one component does not cover a subgroup such as
+// nv-ipam.nvidia.com that another release installs. The NFD group is absent
+// because CRDGroupsInstalledBy attributes it by values. An ordinary bundle
+// attributes monitoring.coreos.com to kube-prometheus-stack instead (see
+// orphanedCRDScan).
 var crdGroupsByComponent = map[string][]string{
 	"kai-scheduler":            {"kai.scheduler", "scheduling.run.ai"},
-	"gpu-operator":             {"nvidia.com", "nfd.k8s-sigs.io"},
+	"gpu-operator":             {"nvidia.com"},
+	"network-operator":         {"nv-ipam.nvidia.com", "maintenance.nvidia.com"},
+	"nodewright-operator":      {"nodewright.nvidia.com", "skyhook.nvidia.com"},
+	"nvidia-dra-driver-gpu":    {"resource.nvidia.com"},
+	"nvcre":                    {"nvcre.nvidia.com"},
 	"dynamo-platform":          {"grove.io", "scheduler.grove.io"},
-	"prometheus-operator-crds": {"monitoring.coreos.com"},
+	"prometheus-operator-crds": {monitoringCRDGroup},
 	"k8s-nim-operator":         {"apps.nvidia.com"},
 	"kubeflow-trainer":         {"trainer.kubeflow.org", "jobset.x-k8s.io"},
 }
 
-// CRDGroupsInstalledBy returns the CRD groups the named component installs,
-// per the table deploy.sh scans in a class directory, in a fixed order.
-func CRDGroupsInstalledBy(component string) []string {
-	return slices.Clone(crdGroupsByComponent[component])
+const (
+	nfdCRDGroup        = "nfd.k8s-sigs.io"
+	monitoringCRDGroup = "monitoring.coreos.com"
+)
+
+// nfdSubchartComponents are the components whose chart installs NFD as a
+// subchart unless nfd.enabled is false.
+var nfdSubchartComponents = []string{"gpu-operator", "network-operator"}
+
+// CRDGroupsInstalledBy returns the CRD groups the release of the named
+// component installs with the given values, in a fixed order. The NFD group
+// belongs to the nfd component, or to a component of nfdSubchartComponents
+// whose values leave the subchart enabled; a bundle with neither leaves
+// NFD's CRDs to whoever provides NFD on the cluster.
+func CRDGroupsInstalledBy(component string, values map[string]any) []string {
+	groups := slices.Clone(crdGroupsByComponent[component])
+	if component == "nfd" || slices.Contains(nfdSubchartComponents, component) && nfdSubchartEnabled(values) {
+		groups = append(groups, nfdCRDGroup)
+	}
+	return groups
+}
+
+// nfdSubchartEnabled reports whether values leave nfd.enabled at the chart
+// default of true.
+func nfdSubchartEnabled(values map[string]any) bool {
+	nfd, ok := values["nfd"].(map[string]any)
+	if !ok {
+		return true
+	}
+	enabled, ok := nfd["enabled"].(bool)
+	return !ok || enabled
+}
+
+// orphanedCRDScan returns, for each component that installs CRD groups, the
+// space-separated groups deploy.sh scans. An ordinary bundle attributes
+// monitoring.coreos.com to kube-prometheus-stack, its historical keying; a
+// class directory keys it by prometheus-operator-crds, the component that
+// installs it, so an earlier class's CRDs are not reported as orphans when a
+// later class deploys.
+func (g *Generator) orphanedCRDScan(components []ComponentData) []string {
+	var scan []string
+	for _, c := range components {
+		groups := CRDGroupsInstalledBy(c.Name, g.ComponentValues[c.Name])
+		if g.Split == nil {
+			switch c.Name {
+			case "prometheus-operator-crds":
+				groups = slices.DeleteFunc(groups, func(group string) bool { return group == monitoringCRDGroup })
+			case "kube-prometheus-stack":
+				groups = append(groups, monitoringCRDGroup)
+			}
+		}
+		if len(groups) > 0 {
+			scan = append(scan, strings.Join(groups, " "))
+		}
+	}
+	return scan
 }
 
 // releaseRef pairs a helm release name with its target namespace. The
@@ -630,9 +682,7 @@ type deployTemplateData struct {
 	ReadinessHelmTimeout string
 	// Split is set for a class directory of a bundle set; nil otherwise.
 	Split *SplitContext
-	// MonitoringCRDsOwner is the component name the orphaned-CRD scan keys
-	// the monitoring.coreos.com group on: kube-prometheus-stack in an
-	// ordinary bundle (the historical table), prometheus-operator-crds in a
-	// class directory, since that is the component that ships the CRDs.
-	MonitoringCRDsOwner string
+	// OrphanedCRDScan holds one entry per component that installs CRD
+	// groups: the space-separated groups the orphaned-CRD scan matches.
+	OrphanedCRDScan []string
 }

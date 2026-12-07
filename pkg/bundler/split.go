@@ -300,7 +300,7 @@ func (b *DefaultBundler) validateSplitHelmIdentities(ctx context.Context, enable
 
 // splitContextFor describes one class directory for the helm deployer: the
 // set's class order and what this class shares with an earlier class.
-func splitContextFor(p *splitPartition, plan classPlan) *helm.SplitContext {
+func splitContextFor(p *splitPartition, plan classPlan, componentValues map[string]map[string]any) *helm.SplitContext {
 	ctxt := &helm.SplitContext{Class: string(plan.class), ClassOrder: p.classNames()}
 	rank, _ := plan.class.Rank()
 
@@ -311,7 +311,7 @@ func splitContextFor(p *splitPartition, plan classPlan) *helm.SplitContext {
 		}
 		for _, ref := range earlier.refs {
 			earlierNamespaces[ref.Namespace] = struct{}{}
-			for _, group := range helm.CRDGroupsInstalledBy(ref.Name) {
+			for _, group := range helm.CRDGroupsInstalledBy(ref.Name, componentValues[ref.Name]) {
 				if !slices.Contains(ctxt.SharedCRDGroups, group) {
 					ctxt.SharedCRDGroups = append(ctxt.SharedCRDGroups, group)
 				}
@@ -452,7 +452,7 @@ func (r *bundleRun) makeSplit(
 			return nil, errors.New(errors.ErrCodeInternal,
 				fmt.Sprintf("--split rendered an unexpected deployer %T; only the helm deployer is supported", d))
 		}
-		gen.Split = splitContextFor(partition, plan)
+		gen.Split = splitContextFor(partition, plan, componentValues)
 		gen.Puller = r.chartPuller
 
 		classDir := filepath.Join(stage, string(plan.class))

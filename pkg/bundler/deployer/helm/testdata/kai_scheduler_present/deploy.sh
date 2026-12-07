@@ -470,11 +470,13 @@ else
 fi
 
 # Check for orphaned CRDs from previous deployments.
-# Scoped to CRD groups belonging to components in this bundle to avoid
-# false positives from unrelated platform installs on shared clusters.
+# Scoped to the CRD groups the releases in this bundle install, matched
+# exactly: a subgroup of a scanned group is scanned only when the bundle
+# installs the release that owns it, so CRDs a provider installed are never
+# offered for deletion.
 ORPHANED_CRD_GROUPS="" ORPHANED_CRD_GROUPS="${ORPHANED_CRD_GROUPS} kai.scheduler scheduling.run.ai"
 for group in ${ORPHANED_CRD_GROUPS}; do
-  orphaned=$(kubectl ${KUBECTL_CONN[@]+"${KUBECTL_CONN[@]}"} get crd -o name 2>/dev/null | grep "\.${group}$" || true)
+  orphaned=$(kubectl ${KUBECTL_CONN[@]+"${KUBECTL_CONN[@]}"} get crd -o name 2>/dev/null | grep "/[^.]*\.${group}$" || true)
   if [[ -n "${orphaned}" ]]; then
     echo "WARNING: orphaned CRDs from previous deployment: ${orphaned}"
     echo "  These may cause conflicts. Delete with: ${KUBECTL_HINT} delete ${orphaned}"
