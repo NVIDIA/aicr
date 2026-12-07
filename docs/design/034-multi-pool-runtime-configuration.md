@@ -84,6 +84,14 @@ No scheduler extension or automatic GPU choice is proposed here.
 
 ## Proposed Decision
 
+Use one shared runtime recipe with a list of named GPU pools in the GPU Operator
+component values. For each pool, AICR merges common driver defaults with explicit
+pool settings, validates the result, and generates a separate `NVIDIADriver`
+resource that selects that pool’s nodes. A single GPU Operator manages all pools;
+AICR packages the driver resources and their supporting configuration through
+its existing post-manifest mechanism. This requires focused preparation and
+validation changes while preserving the existing recipe model.
+
 ### Configuration flow
 
 1. Select a common recipe, without a GPU-specific leaf, for the shared runtime.
