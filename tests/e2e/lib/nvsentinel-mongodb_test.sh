@@ -134,7 +134,7 @@ kubectl() {
 # that must fail then stops after two complete passes however slow the host
 # is; a wall-clock budget short enough to wait out would not always fit one.
 # The kubectl stub's STUB_DELAY sleeps come here too, so a case that must fail
-# and sets STUB_DELAY must pass run_case a [budget], which leaves pauses_left
+# and sets STUB_DELAY must pass run_helper a [budget], which leaves pauses_left
 # at 0.
 pauses_left=0
 sleep() {
@@ -145,18 +145,24 @@ sleep() {
   fi
 }
 
-# run_case <name> <want-rc> <want-deletes> <want-stderr-substring> [budget]
+# run_helper <want-rc> [budget] runs the helper, leaving its exit status in
+# helper_rc and what it reported in WORK/stderr.
 #
 # Without [budget] the deadline is a minute away: a case that must succeed
 # returns as soon as the chain is consistent, and one that must fail ends after
 # two passes. [budget] is a real deadline in whole seconds of $SECONDS, so the
 # time the case gets is up to a second less.
-run_case() {
-  local rc deletes
+run_helper() {
   pauses_left=0
-  if [[ $2 -ne 0 && -z ${5:-} ]]; then pauses_left=2; fi
-  nvsentinel_mongodb_ensure_tls_chain kind-test nvsentinel $((SECONDS + ${5:-60})) 2>"${WORK}/stderr"
-  rc=$?
+  if [[ $1 -ne 0 && -z ${2:-} ]]; then pauses_left=2; fi
+  nvsentinel_mongodb_ensure_tls_chain kind-test nvsentinel $((SECONDS + ${2:-60})) 2>"${WORK}/stderr"
+  helper_rc=$?
+}
+
+# check_case <name> <want-rc> <want-deletes> <want-stderr-substring> passes or
+# fails the case on what the last run_helper left.
+check_case() {
+  local rc=${helper_rc} deletes
   deletes=$(grep -c . "${FIX}/deletes")
   if [[ ${rc} -ne $2 ]]; then
     fail "$1: returned ${rc}, want $2 ($(cat "${WORK}/stderr"))"
@@ -167,6 +173,12 @@ run_case() {
   else
     pass "$1"
   fi
+}
+
+# run_case <name> <want-rc> <want-deletes> <want-stderr-substring>
+run_case() {
+  run_helper "$2"
+  check_case "$1" "$2" "$3" "$4"
 }
 
 setup ca2 server2 client2 no
@@ -214,16 +226,27 @@ fi
 # finish inside a 1-second budget. The helper must not report success and must
 # not report a reason from the pass the deadline cut short. The case starts
 # on a tick of $SECONDS, so nearly the whole second is left and the first
-# request starts inside it; the count below fails if none did. A second can
-# start only if the first ended inside the second, and a third would have
-# started after the deadline.
-setup ca2 server2 client2 no
-STUB_DELAY=0.7
-tick=${SECONDS}
-while ((SECONDS == tick)); do command sleep 0.01; done
-run_case "a slow API does not report success after the deadline" 1 0 \
-  "still waiting for the CA Certificate to settle" 1
-calls=$(grep -c . "${FIX}/calls")
+# request starts inside it. A second can start only if the first ended inside
+# the second, and a third would have started after the deadline.
+#
+# A host that stalls for that whole second sends no request, which is a
+# correct result that proves nothing about the reason, so the case is run up
+# to three times, until a request is sent.
+for _ in 1 2 3; do
+  setup ca2 server2 client2 no
+  STUB_DELAY=0.7
+  tick=${SECONDS}
+  while ((SECONDS == tick)); do command sleep 0.01; done
+  run_helper 1 1
+  calls=$(grep -c . "${FIX}/calls")
+  ((calls > 0)) && break
+done
+if ((calls == 0)); then
+  fail "a slow API does not report success after the deadline: no request was sent in three attempts"
+else
+  check_case "a slow API does not report success after the deadline" 1 0 \
+    "still waiting for the CA Certificate to settle"
+fi
 if ((calls >= 1 && calls <= 2)); then
   pass "a slow API gets one or two requests under a 1-second deadline (${calls} sent)"
 else
