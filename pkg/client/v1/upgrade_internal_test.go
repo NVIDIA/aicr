@@ -228,9 +228,11 @@ func TestDistinctRenamedManifests(t *testing.T) {
 		owners map[string]string
 		// pre lists the manifest to apply before the chart.
 		pre bool
-		// alsoDeclares names other components the recipe declares.
-		alsoDeclares []string
-		wantDistinct bool
+		// alsoDeclares names other components the source recipe declares,
+		// and targetDeclares those the target recipe declares.
+		alsoDeclares   []string
+		targetDeclares []string
+		wantDistinct   bool
 	}{
 		{
 			// A file of the same name in the release applied before the
@@ -250,10 +252,11 @@ func TestDistinctRenamedManifests(t *testing.T) {
 		{
 			// Two components of a site's own, one named like the other's
 			// "-post" release. Each release is its own component's.
-			name:         "another component is named like this one's post release",
-			component:    "site-rail",
-			alsoDeclares: []string{"site-rail-post"},
-			owners:       map[string]string{"site-rail-post": "site-rail-post"},
+			name:           "another component is named like this one's post release",
+			component:      "site-rail",
+			alsoDeclares:   []string{"site-rail-post"},
+			targetDeclares: []string{"site-rail-post"},
+			owners:         map[string]string{"site-rail-post": "site-rail-post"},
 			from: map[string]string{
 				"016-site-rail/templates/nic-cluster-policy-nvke-vr200.yaml":      policy,
 				"017-site-rail-post/templates/nic-cluster-policy-nvke-vr200.yaml": policy,
@@ -270,10 +273,11 @@ func TestDistinctRenamedManifests(t *testing.T) {
 			// Some deployers record both releases under the first
 			// component. The recipe declares the second one, so its
 			// release is not an injected one of the first.
-			name:         "the same, with both releases recorded under one component",
-			component:    "site-rail",
-			alsoDeclares: []string{"site-rail-post"},
-			owners:       map[string]string{"site-rail-post": "site-rail"},
+			name:           "the same, with both releases recorded under one component",
+			component:      "site-rail",
+			alsoDeclares:   []string{"site-rail-post"},
+			targetDeclares: []string{"site-rail-post"},
+			owners:         map[string]string{"site-rail-post": "site-rail"},
 			from: map[string]string{
 				"016-site-rail/templates/nic-cluster-policy-nvke-vr200.yaml":      policy,
 				"017-site-rail-post/templates/nic-cluster-policy-nvke-vr200.yaml": policy,
@@ -412,6 +416,41 @@ func TestDistinctRenamedManifests(t *testing.T) {
 			wantDistinct: true,
 		},
 		{
+			// The second component's own release changed. A deployer that
+			// records both releases under the first component must not
+			// keep it from being found.
+			name:           "a component named like another's post release changed",
+			component:      "site-rail-post",
+			alsoDeclares:   []string{"site-rail"},
+			targetDeclares: []string{"site-rail"},
+			owners:         map[string]string{"site-rail-post": "site-rail"},
+			from: map[string]string{
+				"016-site-rail/templates/nic-cluster-policy-nvke-vr200.yaml":      policy,
+				"017-site-rail-post/templates/nic-cluster-policy-nvke-vr200.yaml": policy,
+			},
+			to: map[string]string{
+				"016-site-rail/templates/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml":      policy,
+				"017-site-rail-post/templates/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml": sitePolicy,
+			},
+			wantDistinct: true,
+		},
+		{
+			// The target adds a component named like the first one's post
+			// release. Each bundle is read with its own recipe, so the
+			// first component, unchanged, is not reported.
+			name:           "the target adds a component named like this one's post release",
+			component:      "site-rail",
+			targetDeclares: []string{"site-rail-post"},
+			owners:         map[string]string{"site-rail-post": "site-rail"},
+			from: map[string]string{
+				"016-site-rail/templates/nic-cluster-policy-nvke-vr200.yaml": policy,
+			},
+			to: map[string]string{
+				"016-site-rail/templates/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml":      policy,
+				"017-site-rail-post/templates/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml": sitePolicy,
+			},
+		},
+		{
 			name:         "a second document on one side",
 			from:         map[string]string{earlierFile: policy},
 			to:           map[string]string{currentFile: policy + "---\nkind: ConfigMap\n"},
@@ -484,12 +523,13 @@ func TestDistinctRenamedManifests(t *testing.T) {
 			}
 			from, to := build(t, tt.from, tt.owners), build(t, tt.to, tt.owners)
 			source := lists(component, earlier, tt.pre, tt.alsoDeclares...)
-			distinct := distinctRenamedManifests(t.Context(), from, source, to)
+			target := lists(component, current, tt.pre, tt.targetDeclares...)
+			distinct := distinctRenamedManifests(t.Context(), from, source, to, target)
 			if distinct[component][earlier] != tt.wantDistinct {
 				t.Errorf("distinctRenamedManifests()[%s][%s] = %v, want %v", component, earlier, distinct[component][earlier], tt.wantDistinct)
 			}
 			// The answer does not depend on which bundle is the source.
-			reversed := distinctRenamedManifests(t.Context(), to, lists(component, current, tt.pre, tt.alsoDeclares...), from)
+			reversed := distinctRenamedManifests(t.Context(), to, target, from, source)
 			if reversed[component][earlier] != tt.wantDistinct {
 				t.Errorf("reversed: distinctRenamedManifests()[%s][%s] = %v, want %v", component, earlier, reversed[component][earlier], tt.wantDistinct)
 			}

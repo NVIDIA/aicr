@@ -227,8 +227,7 @@ func (h *bundleHandler) handleBundles(w http.ResponseWriter, r *http.Request) {
 			})
 		return
 	}
-	markDeprecatedRecipe(w, &recipeResult)
-	if componentRefsRejected(w, r, &recipeResult) {
+	if postedRecipeRejected(w, r, &recipeResult) {
 		return
 	}
 
@@ -414,6 +413,15 @@ func (h *bundleHandler) vendorChartsRejected(w http.ResponseWriter, r *http.Requ
 			keyParam: "vendor-charts",
 		})
 	return true
+}
+
+// postedRecipeRejected announces a posted recipe that carries a spelling
+// from an earlier release, then reports whether its component references are
+// rejected. The headers are set first, so the client learns of the
+// replacement even when the request is then rejected.
+func postedRecipeRejected(w http.ResponseWriter, r *http.Request, rec *recipe.RecipeResult) bool {
+	markDeprecatedRecipe(w, rec)
+	return componentRefsRejected(w, r, rec)
 }
 
 // componentRefsRejected fails fast on a recipe whose component refs this

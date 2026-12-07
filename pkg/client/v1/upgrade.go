@@ -240,7 +240,7 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 	defer c.inflight.Done()
 
 	fromNames, toNames, skipped := c.objectNames(ctx, req, to)
-	distinct := distinctRenamedManifests(ctx, req.From, from, req.To)
+	distinct := distinctRenamedManifests(ctx, req.From, from, req.To, to)
 	fromTable, toTable := componentIdentities(from, fromNames, distinct), componentIdentities(to, toNames, distinct)
 	var cluster clusterRead
 	if fromCluster {
@@ -909,14 +909,13 @@ func componentIdentities(
 // A recipe lists a manifest under a component, and any component may list
 // it, so the rendering is looked for in the release of the component the
 // source recipe lists it under. The result is keyed by that component.
-func distinctRenamedManifests(ctx context.Context, fromRef string, from *RecipeResult, toRef string) map[string]map[string]bool {
+func distinctRenamedManifests(ctx context.Context, fromRef string, from *RecipeResult, toRef string, to *RecipeResult) map[string]map[string]bool {
 	if from == nil || from.internal == nil {
 		return nil
 	}
-	declared := make([]string, 0, len(from.internal.ComponentRefs))
-	for _, ref := range from.internal.ComponentRefs {
-		declared = append(declared, ref.Name)
-	}
+	// Each bundle is read with its own recipe: a component one declares
+	// may be an injected release's name to the other.
+	declared, declaredTo := declaredComponents(from), declaredComponents(to)
 	var distinct map[string]map[string]bool
 	for earlier, current := range recipe.RenamedManifests() {
 		for _, ref := range from.internal.ComponentRefs {
@@ -931,7 +930,7 @@ func distinctRenamedManifests(ctx context.Context, fromRef string, from *RecipeR
 					continue
 				}
 				source, sourceOK := renderedManifest(ctx, fromRef, declared, ref.Name, pre, earlier, current)
-				target, targetOK := renderedManifest(ctx, toRef, declared, ref.Name, pre, earlier, current)
+				target, targetOK := renderedManifest(ctx, toRef, declaredTo, ref.Name, pre, earlier, current)
 				if !sourceOK || !targetOK || slices.EqualFunc(source, target, sameYAML) {
 					continue
 				}
@@ -1076,20 +1075,34 @@ func sameYAMLMapping(a, b *yaml.Node) bool {
 	return true
 }
 
+// declaredComponents returns the names of the components a recipe declares.
+func declaredComponents(r *RecipeResult) []string {
+	if r == nil || r.internal == nil {
+		return nil
+	}
+	names := make([]string, 0, len(r.internal.ComponentRefs))
+	for _, ref := range r.internal.ComponentRefs {
+		names = append(names, ref.Name)
+	}
+	return names
+}
+
 // manifestRelease returns the release that renders the manifests a recipe
 // lists for component: the "-pre" release for those applied before the
 // chart, and for the others the "-post" release, or the component's own
 // release when it has no chart and so no "-post" one. It returns nil when
 // the bundle records no such release.
 //
-// A release named "<component>-post" is one injected around component only
-// when the recipe declares no component of that name. A bundle may record
-// such a component's release under this component, so declared, the names of
-// the recipe's components, decides.
+// Releases are told apart by name and by the recipe, not by the component a
+// bundle records for them: some deployers record the release of a component
+// named "<component>-post" under this component. So a release named
+// "<component>-post" is one injected around component only when the recipe,
+// whose components declared names, declares no component of that name, and a
+// component's own release is the one that carries its name.
 func manifestRelease(releases []bundleinfo.Release, declared []string, component string, pre bool) *bundleinfo.Release {
 	named := func(name string) *bundleinfo.Release {
 		for i := range releases {
-			if releases[i].Component == component && releases[i].Name == name {
+			if releases[i].Name == name {
 				return &releases[i]
 			}
 		}
