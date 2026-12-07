@@ -44,7 +44,7 @@ Non-draft PRs only. Collect everything triage reads in one pass:
 
 ```bash
 gh pr list -R NVIDIA/aicr --author app/github-actions --state open --draft=false \
-  --json number,title,headRefName,headRefOid,files,reviewDecision,statusCheckRollup,body \
+  --json number,title,headRefName,headRefOid,files,reviewDecision,statusCheckRollup,body,autoMergeRequest \
   > "${TMPDIR:-/tmp}/bot-prs.json"
 jq -r -f .agents/skills/aicr-batching-bot-prs/triage.jq "${TMPDIR:-/tmp}/bot-prs.json"
 ```
@@ -65,7 +65,8 @@ description.
 
 | Condition | Verdict |
 |---|---|
-| `renovate/stability-days` is not `SUCCESS`, and the first-seen check below does not print `PASS` for every pin the PR changes | **Exclude**, with what the check printed. The release-age cooldown has not been shown to elapse; `renovate.json5` calls it the only defense against a malicious release. |
+| Branch is not `renovate/*` | **Exclude.** Not a dependency update: it lands on its own, and step 3 takes nothing from it. |
+| The PR's `chore(deps):` commit changes a digest (an image `sha256:`, a commit SHA or a Go pseudo-version), or `renovate/stability-days` is not `SUCCESS`; and the first-seen check below does not print `PASS` for every pin that commit changes | **Exclude**, with what the check printed. The release-age cooldown has not been shown to elapse; `renovate.json5` calls it the only defense against a malicious release. |
 | Any row's update type is `major` | **Exclude.** A major bump needs its own PR and a reading of the upstream breaking changes. |
 | Branch is `renovate/crd-digest*`, or the diff changes a NicClusterPolicy `version: sha256:` or a Skyhook `containerSHA` | **Exclude.** Policy never auto-merges these; they need a human reading the component. |
 | Branch is `renovate/aiperf*`, or the diff touches `validators/performance/requirements*.txt` or `aiperf-bench.Dockerfile` | **Exclude.** Needs `make python-licenses` and an `.openvex.json` re-audit with the `aicr-managing-openvex` skill. |
@@ -73,6 +74,13 @@ description.
 | The diff changes an image digest or tag, and the provenance check below fails | **Exclude**, with the check's output as the reason. |
 | `reviewDecision` is `CHANGES_REQUESTED` and a review point is something step 3 does not do | **Exclude**, citing the review. |
 | Anything else | **Include.** |
+
+Whatever its verdict, turn GitHub auto-merge off on every PR whose
+`chore(deps):` commit changes a digest and whose `autoMergeRequest` is set:
+`gh pr merge <n> -R NVIDIA/aicr --disable-auto`. Renovate arms auto-merge when
+every update in a PR auto-merges and never disarms it, so a group PR that
+gained a digest later, or one armed before digest updates stopped
+auto-merging, would merge on its first `gate` pass.
 
 A `CHANGES_REQUESTED` review asking for exactly the regeneration step 3 does
 (golden, BOM, checksums, CRD inventory) does not exclude the PR: the batch
@@ -95,9 +103,11 @@ image with no version label whose digest is no longer the tag's current one.
 
 **First-seen check.** Renovate gives most digest updates no release date, and
 `minimumReleaseAgeBehaviour` defaults to `timestamp-required`, so a digest
-PR's `renovate/stability-days` stays pending however old the digest gets. For
-a PR whose check is not `SUCCESS`, date each new pin in its `chore(deps):`
-commit by when the PR first carried it:
+PR's `renovate/stability-days` stays pending however old the digest gets.
+Where it does give one, as for a Go pseudo-version on no tag, the date is the
+commit time inside the version, which the publisher sets. So for each PR the
+first-seen row names, date each new pin in its `chore(deps):` commit by when
+the PR first carried it:
 
 ```bash
 .agents/skills/aicr-batching-bot-prs/first-seen.sh <n> '<value>'
@@ -108,11 +118,14 @@ commit by when the PR first carried it:
 The script reads what GitHub recorded about the PR: when it opened and when
 each force-push landed. Renovate force-pushes whenever it moves a PR to a
 newer release, and it cannot see a release before it is published, so that
-time is never earlier than the release. Every pin must print `PASS`: at
-least 7 days, the `minimumReleaseAge` of the digest rules in
-`.github/renovate.json5`. An exit status of 1 fails the check; its message is
-the exclusion reason. When the message says the base branch already contains
-the value, pass more of the changed line.
+time is never earlier than the release. The script fails a PR that has a
+commit by any author but `github-actions[bot]`: Renovate stops updating a
+branch once someone else commits to it, so it would no longer move the PR off
+a digest that upstream withdrew. Every pin must print `PASS`: at least 7 days,
+the `minimumReleaseAge` of the digest rules in `.github/renovate.json5`. Any
+other output or a nonzero exit fails the check; the message is the exclusion
+reason. When the message says the base branch already contains the value,
+pass more of the changed line.
 
 Date a pin no other way. A commit's date, the timestamp inside a Go
 pseudo-version and an image's `created` field are all set by whoever publishes
@@ -125,25 +138,36 @@ DATE=$(date -u +%F)
 BRANCH=chore/deps-batch-${DATE}   # add -2, -3 ... when the remote already has it
 git fetch origin main
 git switch -c "${BRANCH}" origin/main
+bump() {
+  git rev-list --reverse --no-merges --author='^github-actions\[bot\] <' \
+    --grep='^chore(deps):' "origin/main..pr/$1"
+}
+stop=""
 for n in <included PR numbers>; do
-  git fetch origin pull/$n/head:refs/remotes/pr/$n
+  git fetch origin "+pull/$n/head:refs/remotes/pr/$n"
   want=$(jq -r --argjson n "$n" '.[] | select(.number == $n) | .headRefOid' "${TMPDIR:-/tmp}/bot-prs.json")
-  [[ $(git rev-parse pr/$n) == "$want" ]] || echo "#$n moved since triage"
+  [[ $(git rev-parse "pr/$n") == "$want" ]] || stop="$stop #$n:moved"
+  [[ -n $(bump "$n") ]] || stop="$stop #$n:no-bump"
 done
-for n in <included PR numbers>; do
-  for c in $(git rev-list --reverse --no-merges --grep='^chore(deps):' origin/main..pr/$n); do
-    git cherry-pick -n "$c"
+if [[ -n $stop ]]; then
+  echo "stopped before cherry-picking:$stop"
+else
+  for n in <included PR numbers>; do
+    for c in $(bump "$n"); do
+      git cherry-pick -n "$c"
+    done
   done
-done
+fi
 ```
 
-A PR the first loop reports has changed since triage read it: triage it again
-before the second loop, because its provenance and first-seen results belong
-to the old head. The second loop takes only Renovate's own `chore(deps):`
-commits. The render-golden refresh that `render-golden-refresh.yaml` pushes on
-top of a bot PR is regenerated below, and a merge from `main` is already in
-the base; cherry-picking the tip alone would take the refresh and drop the
-bump.
+When the block prints `stopped before cherry-picking`, it took nothing. A PR
+marked `moved` changed since triage read it: triage it again, because its
+provenance and first-seen results belong to the old head. A PR marked
+`no-bump` has no Renovate `chore(deps):` commit: exclude it. Then run the
+block again. The cherry-picks take only Renovate's own `chore(deps):` commits.
+The render-golden refresh that `render-golden-refresh.yaml` pushes on top of a
+bot PR is regenerated below, and a merge from `main` is already in the base;
+cherry-picking the tip alone would take the refresh and drop the bump.
 
 The branch prefix is not cosmetic: `main`'s ruleset rejects branch names
 outside `main|feat/|fix/|chore/|ci/|docs/|refactor/|test/|renovate/|release/|hotfix/|pull-request/|dependabot/`.
@@ -245,8 +269,10 @@ run once `main` carries their versions.
 | Mistake | Consequence |
 |---|---|
 | Treating a bot PR's green rollup as CI | Only CodeQL ran; the Merge Gate never did |
-| Batching a PR whose `renovate/stability-days` is pending without a first-seen `PASS` for each pin | Skips the release-age cooldown the repo relies on |
-| Waiting for a digest PR's `renovate/stability-days` to pass | It never passes for a digest without a release date; the first-seen check decides it |
+| Batching a digest PR, or one whose `renovate/stability-days` is pending, without a first-seen `PASS` for each pin | Skips the release-age cooldown the repo relies on |
+| Trusting a digest PR's `renovate/stability-days` | It never passes for a digest without a release date, and a pass rests on the publisher's commit time; the first-seen check decides digest PRs |
+| Clicking Update branch on a bot PR you mean to batch | Renovate stops updating the branch, so the first-seen check fails the PR from then on |
+| Leaving auto-merge armed on a digest PR | Its first `gate` pass merges it, cooldown or not (#3784) |
 | Dating a pin by a commit date, a pseudo-version timestamp or an image's `created` field | The publisher sets each one, so a malicious release can backdate itself past the cooldown |
 | Cherry-picking a bot PR's tip | On a PR the golden refresh has touched, the batch gets the refresh and not the bump, then closes the bot PR as superseded |
 | Merging a digest bump without the golden refresh | `TestStockRenderParityGolden` turns `gate` red on `main` (PR #2773) |

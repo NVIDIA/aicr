@@ -20,13 +20,18 @@
 # when each force-push landed. Renovate force-pushes whenever it moves a PR to
 # a newer release, and it cannot see a release before it is published, so this
 # time is never earlier than the release and its publisher cannot set it.
+# Renovate stops updating a branch once anyone else commits to it, after which
+# it would no longer move the PR off a release that upstream withdrew, so a PR
+# with a commit by any author but the bot fails.
 #
-# <value> must be a string only the new value's line contains: an image's
-# `sha256:` digest, or `<module> <version>` as go.mod writes it.
+# <value> must be a string that only the new pin's line contains, on the base
+# branch and in every earlier state of the PR: an image's `sha256:` digest, a
+# commit SHA, or `<module> <version>` as go.mod writes it.
 #
-# Exits 1 when the PR's base branch already contains <value>, when no recorded
-# state of the PR carries it, or when GitHub returns an error or more
-# force-pushes than one query reads.
+# Exits 1 when the PR has a commit by another author, when its base branch
+# already contains <value>, when no recorded state of the PR carries it, or
+# when GitHub returns an error or more commits or force-pushes than one query
+# reads. Exits 2 on bad arguments.
 #
 # Usage: first-seen.sh <pr-number> <value> [days]
 
@@ -40,13 +45,20 @@ pr=$1
 value=$2
 days=${3:-7}
 repo=NVIDIA/aicr
+# The identity both Renovate and render-golden-refresh.yaml commit as.
+bot='github-actions[bot]'
 
+# shellcheck disable=SC2016 # $n is a GraphQL variable, not a shell one
 query='query($n: Int!) {
   repository(owner: "NVIDIA", name: "aicr") {
     pullRequest(number: $n) {
       createdAt
       baseRefOid
       headRefOid
+      commits(first: 100) {
+        totalCount
+        nodes { commit { oid authors(first: 10) { nodes { user { login } } } } }
+      }
       timelineItems(itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT], first: 100) {
         filteredCount
         nodes {
@@ -83,6 +95,7 @@ show() {
 carries() {
   local f content
   while IFS= read -r f; do
+    [[ -n $f ]] || continue
     content=$(show "$f" "$1") || exit 1
     if [[ $content == *"$value"* ]]; then
       return 0
@@ -91,10 +104,25 @@ carries() {
   return 1
 }
 
-pr_json=$(gh api graphql -F n="$pr" -f query="$query")
-files=$(gh pr diff "$pr" -R "$repo" --name-only)
+pr_json=$(gh api graphql -F n="$pr" -f query="$query") || exit 1
+files=$(gh pr diff "$pr" -R "$repo" --name-only) || exit 1
 
-base=$(jq -r '.data.repository.pullRequest.baseRefOid' <<<"$pr_json")
+foreign=$(jq -r --arg bot "$bot" '
+  .data.repository.pullRequest.commits as $c
+  | if $c.totalCount > ($c.nodes | length) then "has more commits than one query reads"
+    else [$c.nodes[]
+          | select([.commit.authors.nodes[] | .user.login // ""] | length == 0 or any(. != $bot))
+          | .commit.oid[0:9]]
+      | if length > 0
+        then "has commits by another author (\(join(" "))); Renovate no longer updates a branch someone else pushed to"
+        else "" end
+    end' <<<"$pr_json") || exit 1
+if [[ -n $foreign ]]; then
+  echo "PR #$pr $foreign" >&2
+  exit 1
+fi
+
+base=$(jq -r '.data.repository.pullRequest.baseRefOid' <<<"$pr_json") || exit 1
 if carries "$base"; then
   echo "PR #$pr: its base branch already contains $value, so it cannot date the new value" >&2
   exit 1
@@ -113,7 +141,7 @@ states=$(jq -r '
     + [$fp[] | [.createdAt, .afterCommit.oid]]
   | .[]
   | select(.[1] != null)
-  | @tsv' <<<"$pr_json")
+  | @tsv' <<<"$pr_json") || exit 1
 
 since=""
 while IFS=$'\t' read -r at oid; do

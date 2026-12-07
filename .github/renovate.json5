@@ -263,11 +263,13 @@
     // pending however old the digest is. That check is not required on main
     // either, so GitHub auto-merge lands such a PR the first time its gate
     // passes, cooldown or not (#3784). This rule overrides the auto-merge
-    // rules above, and Renovate auto-merges a branch only when every update
-    // in it does, so a group that carries a digest beside patch updates does
-    // not auto-merge either. The aicr-batching-bot-prs skill lands a digest
-    // once its PR has carried it for 7 days. No later rule may set
-    // automerge: true (TestRenovateDigestUpdatesNeverAutomerge).
+    // rules above, and Renovate arms auto-merge on a branch only when every
+    // update in it auto-merges, so a group that carries a digest beside patch
+    // updates is not armed either. Renovate never disarms a PR it armed
+    // earlier; the aicr-batching-bot-prs skill disarms any that carries a
+    // digest, and lands a digest once its PR has carried it for 7 days.
+    // TestRenovateDigestUpdatesNeverAutomerge holds this rule below every
+    // automerge: true.
     {
       matchUpdateTypes: ["digest"],
       automerge: false,
