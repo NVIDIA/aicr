@@ -1,0 +1,396 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+kind: RecipeMetadata
+apiVersion: aicr.run/v1beta1
+metadata:
+  name: h100-gke-cos-inference-runai
+
+spec:
+  # PREVIEW: resolves and bundles, and has been installed in one pass from its
+  # own bundle on GKE under Run:ai 3.0.26. That install predates the
+  # k8s-nim-operator override below, which was tried on the live release only.
+  # No UAT lane runs this leaf. Qualification on hardware is tracked in
+  # NVIDIA/aicr#3302 (Phase 2).
+  #
+  # Inherits from h100-gke-cos-inference (H100 + GKE COS + inference settings)
+  # and adds the Run:ai cluster side with what Run:ai's inference workload
+  # types run on: LeaderWorkerSet for distributed inference, Knative Serving
+  # for standard inference, and the NIM operator for NIM services. The cluster
+  # registers against a control plane the user already runs; the control plane
+  # is not installed here.
+  #
+  # Knative serves cluster-local URLs only. External access (an inference
+  # domain, its certificate, and a route from an ingress controller or Gateway
+  # to Kourier) is not part of this recipe.
+  base: h100-gke-cos-inference
+
+  criteria:
+    service: gke
+    accelerator: h100
+    os: cos
+    intent: inference
+    platform: runai
+
+  # Run:ai 3.0's support matrix covers upstream Kubernetes 1.35 through 1.37,
+  # with GKE following upstream. Tighter than the parent's 1.32 floor, and
+  # above the 1.34 that Knative Serving 1.23 refuses to start below.
+  # Full precision deliberately: the gpuStack dra value's own ">= 1.35.0"
+  # floor intersects this one (#2643), and same-direction bounds at
+  # different precisions do not order.
+  constraints:
+    - name: K8s.server.version
+      value: ">= 1.35.0"
+
+  componentRefs:
+    # runai-cluster bundles KAI Scheduler 0.18 through its
+    # kai-resource-management subchart and its operator owns the scheduler's
+    # configuration. It ships the same CRDs and PriorityClasses as AICR's
+    # kai-scheduler, so the two cannot coexist (same shape as ocp.yaml).
+    # Inference workloads are scheduled by runai-scheduler in the runai
+    # namespace: the control plane writes that name into the LeaderWorkerSet,
+    # Knative Service and NIMService it creates, and in a Run:ai Project
+    # namespace the Run:ai pod webhook sets it on other pods while the Project
+    # enforces Run:ai's scheduler, its default. The gang-scheduling
+    # conformance check follows the recipe the same way
+    # (docs/contributor/validator.md).
+    - name: kai-scheduler
+      type: Helm
+      overrides:
+        enabled: false
+
+    # Distributed inference. Run:ai reports LWS available when the
+    # LeaderWorkerSet API answers and the lws-controller-manager Deployment in
+    # lws-system has an available replica; the component's namespace and
+    # Deployment name are the ones it looks up.
+    - name: lws
+      type: Helm
+      valuesFile: components/lws/values.yaml
+
+    # Standard inference. The operator chart carries the KnativeServing CRD,
+    # so the resource below installs after it.
+    - name: knative-operator
+      type: Helm
+      valuesFile: components/knative-operator/values.yaml
+
+    # Run:ai reports Knative available when it finds the Serving controller,
+    # the HPA autoscaler and the Kourier gateway, and config-features enables
+    # kubernetes.podspec-schedulername and kubernetes.podspec-affinity. The
+    # values file sets all of that.
+    - name: knative-serving
+      type: Helm
+      valuesFile: components/knative-serving/values.yaml
+      dependencyRefs:
+        - knative-operator
+
+    # NIM services. Ordered after lws because the operator decides at start
+    # whether to watch LeaderWorkerSet objects, by whether the CRD exists
+    # then; started first, it would not see a multi-node NIMService's
+    # LeaderWorkerSet change until it restarts.
+    - name: k8s-nim-operator
+      type: Helm
+      source: https://helm.ngc.nvidia.com/nvidia
+      valuesFile: components/k8s-nim-operator/values.yaml
+      # The operator's admission webhook is off on this leaf. Run:ai 3.0.26
+      # composes every NIM service with metrics.enabled: true and an empty
+      # serviceMonitor, and the webhook rejects that ("serviceMonitor:
+      # Required value"), so a NIM service submitted through Run:ai is never
+      # created. The operator's controller accepts the empty value and builds
+      # the ServiceMonitor itself. Off is also the chart's default. The cost:
+      # an invalid NIMService or NIMCache is no longer refused when it is
+      # applied; it fails later, in the controller. Remove this once Run:ai
+      # fills serviceMonitor.
+      overrides:
+        operator:
+          admissionController:
+            enabled: false
+      dependencyRefs:
+        - cert-manager
+        - gpu-operator
+        - lws
+      expectedResources:
+        - kind: Deployment
+          namespace: nvidia-nim
+          name: k8s-nim-operator
+
+    # Ordering only -- the k8s-aibom ref and its values come from
+    # h100-gke-cos-inference. Deployed after lws and k8s-nim-operator install
+    # the LeaderWorkerSet, DisaggregatedSet and NIMService CRDs. Before v1.7.0
+    # the controller discovered the kinds it watches only when it started, and
+    # started first it would not watch those kinds until a restart. The pinned
+    # v1.7.0 picks up a CRD installed later, so the edge is no longer needed;
+    # it stays until #4083 removes it from this leaf and from the Dynamo leaf.
+    - name: k8s-aibom
+      type: Helm
+      dependencyRefs:
+        - lws
+        - k8s-nim-operator
+
+    # Per-cluster inputs: the control plane URL and cluster UID are --set at
+    # bundle time; the bootstrap token is declared with --dynamic and written
+    # into cluster-values.yaml at install time. See
+    # components/runai-cluster/values.yaml. Ordered after lws and
+    # knative-serving. For lws that is after its controller is up, so the
+    # Run:ai operator finds it on its first reconcile. For knative-serving it
+    # is only after the KnativeServing resource is applied: the deployer does
+    # not wait for the Knative operator to roll Serving out, so the first
+    # report may still list standard inference unavailable until the Run:ai
+    # operator's next reconcile.
+    - name: runai-cluster
+      type: Helm
+      valuesFile: components/runai-cluster/values.yaml
+      dependencyRefs:
+        - gpu-operator
+        - kube-prometheus-stack
+        - prometheus-operator-crds
+        - cert-manager
+        - lws
+        - knative-serving
+
+    # NVSentinel quarantine lines up with Run:ai's faulty-GPU-node taint
+    # (#3302, Phase 3). Run:ai reports its GPU stack unavailable while a
+    # gpu-fractioning daemon (fractiond, mpsd) is expected on a node and not
+    # ready there, and a cordon does not take a node out of a DaemonSet. Those
+    # daemons tolerate only nvidia.com/gpu (components/runai-cluster/values.yaml),
+    # so runai/gpu-fault=true:NoSchedule, the taint Run:ai documents for this
+    # case, does. fault-quarantine lifts it together with the cordon once every
+    # fault on the node has recovered.
+    #
+    # Inert as shipped: fault-quarantine renders only once a remediation step
+    # is composed (nvsentinel-observe, nvsentinel-quarantine or
+    # nvsentinel-remediation), and applies no taint in nvsentinel-observe's
+    # dry run.
+    #
+    # Helm replaces lists, so this restates the chart's whole default list
+    # (NVSentinel v1.34.0) and adds the taint to each rule set that cordons.
+    # The NVCRE rule set does not cordon and keeps its own taint.
+    # TestNVSentinelRunaiQuarantineTaintChartRender diffs the list against the
+    # chart's; it pulls the chart, so it runs weekly and on demand, not on a PR.
+    # TestRunaiQuarantineRuleSetsPinnedToVerifiedVersion fails a PR that moves
+    # the nvsentinel pin until runaiQuarantineRuleSetsVerifiedAt names the new
+    # version. It cannot tell whether the diff was rerun first, so its message
+    # says how to rerun it and what a real pass looks like.
+    #
+    # Not yet with nvsentinel-remediation's post-reboot validation, which hands
+    # the taint to lifecycle-manager: the taint would have to be listed under
+    # lifecycle-manager.config.schedulingGate.taints, and the chart's test Job
+    # template writes each listed value unquoted, so "true" reaches the API
+    # server as a boolean. CheckNVSentinelPostRemediationValidationCoherent
+    # refuses that bundle.
+    - name: nvsentinel
+      type: Helm
+      overrides:
+        fault-quarantine:
+          ruleSets:
+            - enabled: true
+              version: "1"
+              name: "GPU fatal error ruleset"
+              match:
+                all:
+                  - kind: "HealthEvent"
+                    expression: "event.agent == 'gpu-health-monitor' && event.componentClass == 'GPU' && event.isFatal == true"
+                  - kind: "Node"
+                    expression: >-
+                      !('k8saas.nvidia.com/ManagedByNVSentinel' in node.metadata.labels && node.metadata.labels['k8saas.nvidia.com/ManagedByNVSentinel'] == "false") &&
+                      !('nvsentinel.dgxc.nvidia.com/managed' in node.metadata.labels && node.metadata.labels['nvsentinel.dgxc.nvidia.com/managed'] == "false")
+              cordon:
+                shouldCordon: true
+              taint:
+                key: runai/gpu-fault
+                value: "true"
+                effect: NoSchedule
+            - enabled: true
+              version: "1"
+              name: "CSP health monitor fatal error ruleset"
+              match:
+                all:
+                  - kind: "HealthEvent"
+                    expression: "event.agent == 'csp-health-monitor' && event.checkName == 'CSPMaintenance' && event.isFatal == true"
+                  - kind: "Node"
+                    expression: >-
+                      !('k8saas.nvidia.com/ManagedByNVSentinel' in node.metadata.labels && node.metadata.labels['k8saas.nvidia.com/ManagedByNVSentinel'] == "false") &&
+                      !('nvsentinel.dgxc.nvidia.com/managed' in node.metadata.labels && node.metadata.labels['nvsentinel.dgxc.nvidia.com/managed'] == "false")
+              cordon:
+                shouldCordon: true
+              taint:
+                key: runai/gpu-fault
+                value: "true"
+                effect: NoSchedule
+            - enabled: true
+              version: "1"
+              name: "Syslog fatal error ruleset"
+              match:
+                all:
+                  - kind: "HealthEvent"
+                    expression: "event.agent == 'syslog-health-monitor' && (event.componentClass == 'GPU' || event.componentClass == 'NIC') && event.isFatal == true"
+                  - kind: "Node"
+                    expression: >-
+                      !('k8saas.nvidia.com/ManagedByNVSentinel' in node.metadata.labels && node.metadata.labels['k8saas.nvidia.com/ManagedByNVSentinel'] == "false") &&
+                      !('nvsentinel.dgxc.nvidia.com/managed' in node.metadata.labels && node.metadata.labels['nvsentinel.dgxc.nvidia.com/managed'] == "false")
+              cordon:
+                shouldCordon: true
+              taint:
+                key: runai/gpu-fault
+                value: "true"
+                effect: NoSchedule
+            - enabled: true
+              version: "1"
+              name: "NIC health monitor fatal error ruleset"
+              match:
+                all:
+                  - kind: "HealthEvent"
+                    expression: "event.agent == 'nic-health-monitor' && event.isFatal == true"
+                  - kind: "Node"
+                    expression: >-
+                      !('k8saas.nvidia.com/ManagedByNVSentinel' in node.metadata.labels && node.metadata.labels['k8saas.nvidia.com/ManagedByNVSentinel'] == "false") &&
+                      !('nvsentinel.dgxc.nvidia.com/managed' in node.metadata.labels && node.metadata.labels['nvsentinel.dgxc.nvidia.com/managed'] == "false")
+              cordon:
+                shouldCordon: true
+              taint:
+                key: runai/gpu-fault
+                value: "true"
+                effect: NoSchedule
+            - enabled: true
+              version: "1"
+              name: "Kubernetes object monitor fatal error ruleset"
+              match:
+                all:
+                  - kind: "HealthEvent"
+                    expression: "event.agent == 'kubernetes-object-monitor' && event.isFatal == true"
+                  - kind: "Node"
+                    expression: >-
+                      !('k8saas.nvidia.com/ManagedByNVSentinel' in node.metadata.labels && node.metadata.labels['k8saas.nvidia.com/ManagedByNVSentinel'] == "false") &&
+                      !('nvsentinel.dgxc.nvidia.com/managed' in node.metadata.labels && node.metadata.labels['nvsentinel.dgxc.nvidia.com/managed'] == "false")
+              cordon:
+                shouldCordon: true
+              taint:
+                key: runai/gpu-fault
+                value: "true"
+                effect: NoSchedule
+            - enabled: true
+              version: "1"
+              name: "NVCRE certification monitor failure ruleset"
+              match:
+                all:
+                  - kind: "HealthEvent"
+                    expression: "event.agent == 'nvcre-certification-monitor' && event.checkName == 'NVCRECertFailed' && event.isFatal == true"
+                  - kind: "Node"
+                    expression: >-
+                      !('k8saas.nvidia.com/ManagedByNVSentinel' in node.metadata.labels && node.metadata.labels['k8saas.nvidia.com/ManagedByNVSentinel'] == "false") &&
+                      !('nvsentinel.dgxc.nvidia.com/managed' in node.metadata.labels && node.metadata.labels['nvsentinel.dgxc.nvidia.com/managed'] == "false")
+              cordon:
+                shouldCordon: false
+              taint:
+                key: "nvsentinel.dgxc.nvidia.com/nvcre-cert-failed"
+                value: "true"
+                effect: "NoSchedule"
+            - enabled: true
+              version: "1"
+              name: "Preflight check fatal error ruleset"
+              match:
+                all:
+                  - kind: "HealthEvent"
+                    expression: "event.agent.startsWith('preflight-') && event.isFatal == true"
+                  - kind: "Node"
+                    expression: >-
+                      !('k8saas.nvidia.com/ManagedByNVSentinel' in node.metadata.labels && node.metadata.labels['k8saas.nvidia.com/ManagedByNVSentinel'] == "false") &&
+                      !('nvsentinel.dgxc.nvidia.com/managed' in node.metadata.labels && node.metadata.labels['nvsentinel.dgxc.nvidia.com/managed'] == "false")
+              cordon:
+                shouldCordon: true
+              taint:
+                key: runai/gpu-fault
+                value: "true"
+                effect: NoSchedule
+            - enabled: true
+              version: "1"
+              name: "Health events analyzer fatal error ruleset"
+              match:
+                all:
+                  - kind: "HealthEvent"
+                    expression: "event.agent == 'health-events-analyzer' && event.isFatal == true"
+                  - kind: "Node"
+                    expression: >-
+                      !('k8saas.nvidia.com/ManagedByNVSentinel' in node.metadata.labels && node.metadata.labels['k8saas.nvidia.com/ManagedByNVSentinel'] == "false") &&
+                      !('nvsentinel.dgxc.nvidia.com/managed' in node.metadata.labels && node.metadata.labels['nvsentinel.dgxc.nvidia.com/managed'] == "false")
+              cordon:
+                shouldCordon: true
+              taint:
+                key: runai/gpu-fault
+                value: "true"
+                effect: NoSchedule
+            - enabled: true
+              version: "1"
+              name: "MaintenanceRequest ruleset"
+              match:
+                all:
+                  - kind: "HealthEvent"
+                    expression: "event.agent == 'lifecycle-manager' && event.metadata != null && 'maintenanceRequestName' in event.metadata"
+                  - kind: "Node"
+                    expression: >-
+                      !('k8saas.nvidia.com/ManagedByNVSentinel' in node.metadata.labels && node.metadata.labels['k8saas.nvidia.com/ManagedByNVSentinel'] == "false") &&
+                      !('nvsentinel.dgxc.nvidia.com/managed' in node.metadata.labels && node.metadata.labels['nvsentinel.dgxc.nvidia.com/managed'] == "false")
+              cordon:
+                shouldCordon: true
+              taint:
+                key: runai/gpu-fault
+                value: "true"
+                effect: NoSchedule
+
+    # The GPU Operator's operands tolerate that taint: one that does not is
+    # left misscheduled on the node, and the operator's upgrade controller then
+    # aborts every driver upgrade in the cluster (#3357). The other two entries
+    # restate base.yaml's list, which a list set here replaces.
+    - name: gpu-operator
+      type: Helm
+      overrides:
+        daemonsets:
+          tolerations:
+            - key: runai/gpu-fault
+              operator: Exists
+              effect: NoSchedule
+            - key: nvsentinel.dgxc.nvidia.com/external-remediation
+              operator: Exists
+              effect: NoSchedule
+            - key: nvidia.com/gpu
+              operator: Exists
+              effect: NoSchedule
+
+  # The parent chain stops at five conformance checks. This block is the one
+  # the -nim leaves declare, which this recipe's component set matches. On a
+  # Run:ai recipe gang-scheduling needs AICR_RUNAI_PROJECT_NAMESPACE and fails
+  # without it. No performance check: inference-perf drives Dynamo.
+  validation:
+    deployment:
+      checks:
+        - operator-health
+        - expected-resources
+        - gpu-operator-version
+        - check-nvidia-smi
+      constraints:
+        - name: Deployment.gpu-operator.version
+          value: ">= v24.6.0"
+    conformance:
+      checks:
+        - platform-health
+        - gpu-operator-health
+        - dra-support
+        - accelerator-metrics
+        - ai-service-metrics
+        - inference-gateway
+        - gang-scheduling
+        - pod-autoscaling
+        - cluster-autoscaling
+        - robust-controller
+        - secure-accelerator-access
+        - driver-runtime-management

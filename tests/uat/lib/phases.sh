@@ -115,6 +115,11 @@ source "$(dirname "${BASH_SOURCE[0]}")/platform-crd-map.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/cuj-dispatch.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/fault-inject.sh"
 
+# The Run:ai inference CUJ (phase_runai_serve), selected by cuj_phase_for for
+# platform=runai inference cells. Source guard: constants and functions only.
+# shellcheck source=./runai-serve.sh
+source "$(dirname "${BASH_SOURCE[0]}")/runai-serve.sh"
+
 # Train-job knobs (overridable for local reproduction or future inference variant).
 TRAINJOB_NAMESPACE="${TRAINJOB_NAMESPACE:-kubeflow}"
 TRAINJOB_NAME="${TRAINJOB_NAME:-pytorch-mnist}"
@@ -1975,7 +1980,7 @@ uat_main() {
 
   if [[ -z "${phase}" || -z "${config}" ]]; then
     echo "Usage: $0 <phase> <test-config.yaml>" >&2
-    echo "Phases: prep | install | readiness | conformance | train | serve | verify | faultinject | debug | all" >&2
+    echo "Phases: prep | install | readiness | conformance | train | serve | runai-serve | verify | faultinject | debug | all" >&2
     exit 2
   fi
 
@@ -1994,6 +1999,7 @@ uat_main() {
     conformance) phase_conformance ;;
     train)       phase_train ;;
     serve)       phase_serve ;;
+    runai-serve) phase_runai_serve ;;
     verify)      phase_verify ;;
     faultinject) phase_fault_inject ;;
     debug)
@@ -2024,6 +2030,7 @@ uat_main() {
       case "$(cuj_phase_for "${intent}" "${platform}")" in
         train) phase_train ;;
         serve) phase_serve ;;
+        runai-serve) phase_runai_serve ;;
         none)  echo "platform=${platform}: no K8s-native CUJ, conformance covers the deployed stack" ;;
         *)
           # Fail closed. cuj_phase_for is total today, so this arm is
@@ -2039,7 +2046,7 @@ uat_main() {
       ;;
     *)
       echo "unknown phase: ${phase}" >&2
-      echo "Phases: prep | install | readiness | conformance | train | serve | verify | faultinject | debug | all" >&2
+      echo "Phases: prep | install | readiness | conformance | train | serve | runai-serve | verify | faultinject | debug | all" >&2
       exit 2
       ;;
   esac

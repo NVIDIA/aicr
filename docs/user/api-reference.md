@@ -143,7 +143,7 @@ Generate an optimized configuration recipe based on environment parameters.
 
 > **`service=nvke` is Preview**, covering the `nvke / gb200 / ubuntu / training` and `nvke / gb200 / ubuntu / training / kubeflow` coordinates. See [NVKE GB200 Setup](../integrator/nvke-gb200-setup.md) for its prerequisites and known gaps.
 
-> **`platform=runai` is Preview**, covering the `eks / h100 / ubuntu / training / runai` and `gke / h100 / cos / training / runai` coordinates. See [Run:ai cluster](component-catalog.md#runai-cluster) for its per-cluster inputs and known gaps.
+> **`platform=runai` is Preview**, covering the `eks / h100 / ubuntu / training / runai`, `gke / h100 / cos / training / runai`, `eks / h100 / ubuntu / inference / runai` and `gke / h100 / cos / inference / runai` coordinates. See [Run:ai cluster](component-catalog.md#runai-cluster) for its per-cluster inputs and known gaps.
 
 **Examples:**
 
@@ -667,12 +667,12 @@ These are the recipe **components** in [`recipes/registry.yaml`](https://github.
 | `knative-serving` | Knative Serving with the Kourier ingress — request-driven model serving with scale to zero (not installed by default) |
 | `kube-prometheus-stack` | Prometheus operator and the Prometheus that serves runtime PromQL queries |
 | `kubeflow-trainer` | Kubeflow Trainer v2 for distributed training |
-| `kubeflow-training-operator` | Kubeflow Training Operator v1 (`kubeflow.org/v1` jobs) for the Run:ai leaves |
+| `kubeflow-training-operator` | Kubeflow Training Operator v1 (`kubeflow.org/v1` jobs) for the Run:ai training leaves |
 | `kueue` | Kubernetes-native job queuing for batch and AI workloads |
 | `lws` | LeaderWorkerSet — leader/worker pod groups for multi-node inference serving (not installed by default) |
 | `mariadb-operator` | Official MariaDB Operator; installed only for AICR-provided Slurm accounting |
 | `mariadb-operator-crds` | Official MariaDB Operator CRDs; installed only for AICR-provided Slurm accounting |
-| `mpi-operator` | Kubeflow MPI Operator v2 (`kubeflow.org/v2beta1` MPIJob) for the Run:ai leaves |
+| `mpi-operator` | Kubeflow MPI Operator v2 (`kubeflow.org/v2beta1` MPIJob) for the Run:ai training leaves |
 | `network-operator` | NVIDIA Network Operator — RDMA, SR-IOV, host networking |
 | `network-operator-ocp` | Network Operator variant for OpenShift (OCP) |
 | `network-operator-ocp-olm` | Network Operator for OpenShift via Operator Lifecycle Manager (OLM) |
