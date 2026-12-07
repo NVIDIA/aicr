@@ -52,8 +52,10 @@
 #       requests is not an action the remediation step validates; if new-node
 #       validation runs the stub on the node fault-quarantine cordons,
 #       not-under-quarantine keeps the node cordoned.
-#   nvsentinel-mongodb at one member with smaller requests, so everything fits
-#       one runner node.
+#   nvsentinel-mongodb at one member with smaller requests, and
+#   fault-quarantine and health-events-analyzer at 100m CPU instead of the
+#       chart's 1 CPU each, so everything fits one runner node. Without them
+#       the install requests about 4.3 CPU against the node's 4 (#4220).
 #
 # The GPU reset itself cannot run on Kind (no nvidia RuntimeClass); the test
 # reads only that it is requested after collection.
@@ -177,6 +179,8 @@ REGISTRY_EOF
     --set "nvsentinel:janitor-provider.csp.provider=kind" \
     --set "nvsentinel:node-drainer.systemNamespaces=${DRAIN_SYSTEM_NAMESPACES}" \
     --set "nvsentinel:fault-quarantine.circuitBreaker.enabled=false" \
+    --set "nvsentinel:fault-quarantine.resources.requests.cpu=100m" \
+    --set "nvsentinel:health-events-analyzer.resources.requests.cpu=100m" \
     --set-json "nvsentinel:lifecycle-manager.config.tests.dcgm-diag-test=${diag_stub}" \
     --set-json "nvsentinel:lifecycle-manager.config.readinessCriteria=${readiness}" \
     --set "nvsentinelmongodb:unsafeFlags.replsetSize=true" \
@@ -242,8 +246,35 @@ wait_rollout() {
   # kubectl reads --timeout=0s as "wait forever".
   remaining=$((deadline - SECONDS))
   ((remaining > 0)) || err "${kind}/${name} never became Ready in ${ns}"
-  kc -n "${ns}" rollout status "${kind}/${name}" --timeout="${remaining}s" ||
+  if ! kc -n "${ns}" rollout status "${kind}/${name}" --timeout="${remaining}s"; then
+    report_unscheduled || true
     err "${kind}/${name} never became Ready in ${ns}"
+  fi
+}
+
+# ds_pod_scheduled succeeds once the scheduler has placed a pod of DaemonSet $1
+# in nvsentinel on a node, whether or not that pod is Ready yet.
+ds_pod_scheduled() {
+  kc -n nvsentinel get pods -o json | jq -e --arg ds "$1" 'any(.items[];
+    any(.metadata.ownerReferences[]?; .kind == "DaemonSet" and .name == $ds) and
+    any(.status.conditions[]?; .type == "PodScheduled" and .status == "True"))' >/dev/null
+}
+
+# report_unscheduled prints every pod the scheduler could not place, with its
+# reason, and returns non-zero if there is one. On Kind's one node that means
+# the install requests more CPU or memory than the node offers.
+report_unscheduled() {
+  local pods line
+  pods=$(kc get pods -A -o json | jq -r '.items[] |
+    (.status.conditions // [] | map(select(.type == "PodScheduled" and .status == "False")) | first) as $c |
+    select($c != null) | "\(.metadata.namespace)/\(.metadata.name): \($c.message // $c.reason)"') || {
+    msg "could not list pods to check scheduling"
+    return 1
+  }
+  [[ -z "${pods}" ]] && return 0
+  msg "Pods the scheduler could not place:"
+  while IFS= read -r line; do printf '  %s\n' "${line}"; done <<<"${pods}" >&2
+  return 1
 }
 
 install_component() {
@@ -367,6 +398,22 @@ install_bundle() {
     wait_rollout deployment "${d}" nvsentinel "${deadline}"
   done
   wait_rollout daemonset platform-connectors nvsentinel "${deadline}"
+  # The syslog monitor's pod is created last, once nvidia-labeler writes
+  # driver.installed on the node, so a CPU shortfall most often falls on it.
+  # The test does not use the monitor: wait until its pod is placed, not Ready,
+  # so a slow image pull cannot fail the lane.
+  until ds_pod_scheduled syslog-health-monitor-regular; do
+    if ((SECONDS >= deadline)); then
+      report_unscheduled || true
+      err "syslog-health-monitor-regular was never scheduled to ${NODE}"
+    fi
+    sleep 2
+  done
+  # A pod the scheduler could not place, which nothing above waits for, would
+  # otherwise go unseen. Only unschedulable pods: one still pulling its image
+  # is not a capacity problem, and failing on it would make an unused pod such
+  # as pod-device-mapper a new source of flakes.
+  report_unscheduled || err "the install does not fit on ${NODE}"
 }
 
 # The pinned version's own proto, less the CRD-generator import and the one
