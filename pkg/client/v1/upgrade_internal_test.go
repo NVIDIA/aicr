@@ -125,21 +125,33 @@ func TestComponentIdentities(t *testing.T) {
 	}
 }
 
-// A renamed manifest compares as one manifest unless a bundle keeps a site's
-// copy of it that the other bundle does not hold byte for byte.
+// A renamed manifest compares as one manifest only on proof: both artifacts
+// are bundles, each rendered it once, and the renderings agree apart from
+// comments.
 func TestDistinctRenamedManifests(t *testing.T) {
 	const (
 		earlier = "components/network-operator/manifests/nic-cluster-policy-nvke-vr200.yaml"
 		current = "components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml"
+
+		earlierFile = "010-network-operator-post/templates/nic-cluster-policy-nvke-vr200.yaml"
+		currentFile = "010-network-operator-post/templates/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml"
+
+		policy     = "kind: NicClusterPolicy\nspec: {{ .Values.spec }}\n"
+		sitePolicy = policy + "---\nkind: ConfigMap\n"
 	)
-	bundle := func(t *testing.T, files map[string]string) string {
+	// A bundle directory holding files, or a recipe file when files is nil.
+	build := func(t *testing.T, files map[string]string) string {
 		t.Helper()
 		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, bundler.RecipeFileName), []byte("kind: RecipeResult\n"), 0o600); err != nil {
+		ref := filepath.Join(dir, bundler.RecipeFileName)
+		if err := os.WriteFile(ref, []byte("kind: RecipeResult\n"), 0o600); err != nil {
 			t.Fatalf("setup: %v", err)
 		}
+		if files == nil {
+			return ref
+		}
 		for name, content := range files {
-			target := filepath.Join(dir, "data", filepath.FromSlash(name))
+			target := filepath.Join(dir, filepath.FromSlash(name))
 			if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
 				t.Fatalf("setup: %v", err)
 			}
@@ -149,67 +161,80 @@ func TestDistinctRenamedManifests(t *testing.T) {
 		}
 		return dir
 	}
-	recipeFile := func(t *testing.T) string {
-		t.Helper()
-		name := filepath.Join(t.TempDir(), "recipe.yaml")
-		if err := os.WriteFile(name, []byte("kind: RecipeResult\n"), 0o600); err != nil {
-			t.Fatalf("setup: %v", err)
-		}
-		return name
-	}
 
 	tests := []struct {
 		name         string
-		from, to     func(t *testing.T) string
+		from, to     map[string]string
 		wantDistinct bool
 	}{
 		{
-			name: "stock manifest in both bundles",
-			from: func(t *testing.T) string { return bundle(t, nil) },
-			to:   func(t *testing.T) string { return bundle(t, nil) },
+			name: "the same rendering under each name, comments reworded",
+			from: map[string]string{earlierFile: "# Policy for the earlier name.\n" + policy},
+			to:   map[string]string{currentFile: "# Policy for the current name.\n\n" + policy},
 		},
 		{
-			name: "recipe files",
-			from: recipeFile,
-			to:   recipeFile,
+			name: "a deployer that renders under the whole catalog path",
+			from: map[string]string{"network-operator-post/templates/" + earlier: policy},
+			to:   map[string]string{"network-operator-post/templates/" + current: policy},
 		},
 		{
-			name: "the same site manifest under each name",
-			from: func(t *testing.T) string { return bundle(t, map[string]string{earlier: "policy: v1\n"}) },
-			to:   func(t *testing.T) string { return bundle(t, map[string]string{current: "policy: v1\n"}) },
-		},
-		{
-			name:         "a different site manifest under each name",
-			from:         func(t *testing.T) string { return bundle(t, map[string]string{earlier: "policy: v1\n"}) },
-			to:           func(t *testing.T) string { return bundle(t, map[string]string{current: "policy: v2\n"}) },
+			name:         "a site's manifest on one side",
+			from:         map[string]string{earlierFile: sitePolicy},
+			to:           map[string]string{currentFile: policy},
 			wantDistinct: true,
 		},
 		{
-			name:         "a site manifest only in the source bundle",
-			from:         func(t *testing.T) string { return bundle(t, map[string]string{earlier: "policy: v1\n"}) },
-			to:           func(t *testing.T) string { return bundle(t, nil) },
+			// The inputs a bundle archived do not say what it rendered: a
+			// catalog image leaves none, and an archived file may be unused.
+			name:         "the same archived site file, different renderings",
+			from:         map[string]string{earlierFile: policy, "data/" + current: sitePolicy},
+			to:           map[string]string{currentFile: sitePolicy, "data/" + current: sitePolicy},
 			wantDistinct: true,
 		},
 		{
-			name:         "a site manifest against a recipe file",
-			from:         func(t *testing.T) string { return bundle(t, map[string]string{earlier: "policy: v1\n"}) },
-			to:           recipeFile,
+			name:         "a bundle that rendered both names",
+			from:         map[string]string{earlierFile: policy, currentFile: policy},
+			to:           map[string]string{currentFile: policy},
+			wantDistinct: true,
+		},
+		{
+			name:         "a bundle that rendered neither",
+			from:         map[string]string{"data/" + earlier: policy},
+			to:           map[string]string{currentFile: policy},
+			wantDistinct: true,
+		},
+		{
+			name:         "a recipe file as the source",
+			from:         nil,
+			to:           map[string]string{currentFile: policy},
+			wantDistinct: true,
+		},
+		{
+			name:         "a recipe file as the target",
+			from:         map[string]string{earlierFile: policy},
+			to:           nil,
 			wantDistinct: true,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			distinct := distinctRenamedManifests(tt.from(t), tt.to(t))
+			distinct := distinctRenamedManifests(t.Context(), build(t, tt.from), build(t, tt.to))
 			if distinct[earlier] != tt.wantDistinct {
 				t.Errorf("distinctRenamedManifests()[%s] = %v, want %v", earlier, distinct[earlier], tt.wantDistinct)
 			}
-			got := recipe.CurrentManifestPaths([]string{earlier}, distinct)
+			source := &RecipeResult{
+				Components: []ComponentRef{{Name: "network-operator"}},
+				internal: &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{
+					Name: "network-operator", ManifestFiles: []string{earlier},
+				}}},
+			}
 			want := current
 			if tt.wantDistinct {
 				want = earlier
 			}
-			if got[0] != want {
-				t.Errorf("the source manifest compares as %s, want %s", got[0], want)
+			got := componentIdentities(source, nil, distinct)["network-operator"].ManifestFiles
+			if len(got) != 1 || got[0] != want {
+				t.Errorf("the source manifest compares as %v, want %s", got, want)
 			}
 		})
 	}

@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"aicr.run/pkg/deprecation"
+	aicrerrors "aicr.run/pkg/errors"
 )
 
 // Overlay and recipe names lead with the accelerator value, so the rename of
@@ -92,13 +93,23 @@ func currentCatalogPath(catalogPath string) (string, bool) {
 	return currentOverlayPath(catalogPath)
 }
 
-// renamedCatalogFile returns the current path of a catalog file that is asked
-// for by the path it had before it was renamed. Providers fall back to it
-// when the earlier path is not there, so a reference that reaches a provider
-// without having been rewritten (a mixin, an adopted recipe) still resolves.
+// renamedCatalogFile returns the other path of a renamed catalog file: the
+// current path for the earlier one, and the earlier path for the current one.
+// Providers fall back to it when the path asked for is not there. A reference
+// that reaches a provider without having been rewritten (a mixin, an adopted
+// recipe) then still resolves, and so does a current path asked of a catalog
+// from an earlier release, which holds the file under its earlier name.
 func renamedCatalogFile(catalogPath string) (string, bool) {
-	current, renamed := renamedManifests[path.Clean(filepath.ToSlash(catalogPath))]
-	return current, renamed
+	clean := path.Clean(filepath.ToSlash(catalogPath))
+	if current, renamed := renamedManifests[clean]; renamed {
+		return current, true
+	}
+	for earlier, current := range renamedManifests {
+		if current == clean {
+			return earlier, true
+		}
+	}
+	return "", false
 }
 
 // currentManifestPaths rewrites, in place, the manifest references a recipe
@@ -321,6 +332,53 @@ func (r *RecipeResult) NormalizeDeprecated() bool {
 		}
 	}
 	return true
+}
+
+// RenamedManifestNamedTwice returns an error when the recipe names one
+// renamed manifest by both its earlier and its current path. The release that
+// wrote such a recipe read them as two files, and they are now one, so
+// producing anything from it would drop one of the two without saying so.
+func (r *RecipeResult) RenamedManifestNamedTwice() error {
+	if r == nil {
+		return nil
+	}
+	named := make(map[string]bool)
+	for _, ref := range r.ComponentRefs {
+		for _, file := range ref.ManifestFiles {
+			named[file] = true
+		}
+		for _, file := range ref.PreManifestFiles {
+			named[file] = true
+		}
+	}
+	for _, earlier := range slices.Sorted(maps.Keys(renamedManifests)) {
+		if current := renamedManifests[earlier]; named[earlier] && named[current] {
+			return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf(
+				"recipe names %s and %s, one manifest under its earlier and its current name; resolve the recipe again",
+				earlier, current))
+		}
+	}
+	return nil
+}
+
+// InCurrentSpellings returns the recipe as AICR writes it now. It is r itself
+// when r carries no spelling from an earlier release, and otherwise a copy,
+// bound to the same catalog, with those spellings replaced. r is not changed,
+// so its digest still identifies the file it was loaded from.
+//
+// It is for what AICR produces from a saved recipe: a bundle and the answer
+// to a query carry only the current spellings.
+func (r *RecipeResult) InCurrentSpellings() *RecipeResult {
+	if _, deprecated := r.DeprecatedNotice(); !deprecated {
+		return r
+	}
+	current := r.DeepCopy()
+	current.provider = r.provider
+	current.owner = r.owner
+	current.resolvedValues = r.resolvedValues
+	current.declaredComponents = r.declaredComponents
+	current.NormalizeDeprecated()
+	return current
 }
 
 // nodewrightCustomizationsComponent is the component whose accelerator

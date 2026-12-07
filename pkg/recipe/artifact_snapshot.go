@@ -82,6 +82,12 @@ func (p *ArtifactProvider) Source(name string) string {
 	return sourceEmbedded
 }
 
+// ExternalFiles returns the sorted paths captured from the external
+// directory, as that directory named them.
+func (p *ArtifactProvider) ExternalFiles() []string {
+	return slices.Sorted(maps.Keys(p.external))
+}
+
 func (p *ArtifactProvider) WalkDir(ctx context.Context, root string, fn fs.WalkDirFunc) error {
 	return walkCapturedFiles(ctx, p.files, root, fn)
 }

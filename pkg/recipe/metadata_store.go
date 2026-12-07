@@ -192,12 +192,49 @@ type loadedOverlay struct {
 
 // keepsRenamedOverlay reports whether prior, already loaded, still defines an
 // overlay that path repeats. A walk in name order keeps the file it reaches
-// last, and the rename moved the stock files earlier in that order. A file
-// that sorts between a stock file's current and earlier name lost to it
-// before the rename, and still does.
-func keepsRenamedOverlay(prior, path string) bool {
-	earlier, renamed := earlierOverlayPath(prior)
-	return renamed && prior < path && path < earlier
+// last, and the rename moved the files named for the earlier accelerator
+// value earlier in that order. The two files keep the order their names gave
+// them before the rename, so the one that won then still wins. A walk that is
+// not in name order, which reads the embedded catalog last, is left as it is.
+func keepsRenamedOverlay(provider DataProvider, earlierNamed map[string]bool, prior, path string) bool {
+	return prior < path &&
+		overlayPathBeforeRename(provider, earlierNamed, prior) > overlayPathBeforeRename(provider, earlierNamed, path)
+}
+
+// overlayPathBeforeRename returns the catalog path an overlay file had before
+// the accelerator value was renamed. Only two kinds of file were renamed: the
+// stock files, and a site file still named for the earlier value, which a
+// captured catalog lists under its current path. earlierNamed holds the
+// latter by their own paths. A site file that was given the current prefix by
+// its author never had another name.
+func overlayPathBeforeRename(provider DataProvider, earlierNamed map[string]bool, catalogPath string) string {
+	earlier, renamed := earlierOverlayPath(catalogPath)
+	if !renamed {
+		return catalogPath
+	}
+	if provider.Source(catalogPath) != CatalogSourceExternal || earlierNamed[earlier] {
+		return earlier
+	}
+	return catalogPath
+}
+
+// earlierNamedExternalOverlays returns the external overlay files of provider
+// that are named for the earlier accelerator value, by their own paths.
+func earlierNamedExternalOverlays(provider DataProvider) map[string]bool {
+	lister, ok := provider.(interface{ ExternalFiles() []string })
+	if !ok {
+		return nil
+	}
+	var named map[string]bool
+	for _, file := range lister.ExternalFiles() {
+		if _, renamed := currentOverlayPath(file); renamed {
+			if named == nil {
+				named = make(map[string]bool)
+			}
+			named[file] = true
+		}
+	}
+	return named
 }
 
 // buildMetadataStore performs the actual catalog walk against the supplied
@@ -234,6 +271,7 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 	// each name was loaded from.
 	overlayPaths := make(map[string]string)
 	layerPaths := make(map[string]loadedOverlay)
+	earlierNamed := earlierNamedExternalOverlays(provider)
 
 	// Load all YAML files from data directory.
 	walkErr := provider.WalkDir(ctx, "", func(path string, d fs.DirEntry, err error) error {
@@ -393,7 +431,7 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 				layerPaths, provider.Source(path), path, name, nameRewritten); collisionErr != nil {
 				return collisionErr
 			}
-			if prior, loaded := overlayPaths[name]; !loaded || !keepsRenamedOverlay(prior, path) {
+			if prior, loaded := overlayPaths[name]; !loaded || !keepsRenamedOverlay(provider, earlierNamed, prior, path) {
 				overlayPaths[name] = path
 				store.Overlays[name] = &metadata
 				store.OverlaySources[name] = provider.Source(path)

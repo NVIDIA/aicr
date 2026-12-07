@@ -20,8 +20,10 @@ import (
 	stderrors "errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -237,7 +239,7 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 	defer c.inflight.Done()
 
 	fromNames, toNames, skipped := c.objectNames(ctx, req, to)
-	distinct := distinctRenamedManifests(req.From, req.To)
+	distinct := distinctRenamedManifests(ctx, req.From, req.To)
 	fromTable, toTable := componentIdentities(from, fromNames, distinct), componentIdentities(to, toNames, distinct)
 	var cluster clusterRead
 	if fromCluster {
@@ -894,21 +896,18 @@ func componentIdentities(
 // manifests that the two artifacts cannot be shown to share.
 //
 // A manifest renamed between releases is one manifest, so its two paths
-// compare as equal. A site can replace it through an external data directory,
-// and a bundle keeps that file under data/. When either bundle holds such a
-// copy, the paths compare as equal only if the other bundle holds the same
-// bytes; otherwise the earlier path stands and the comparison reports the
-// manifest list as changed. A recipe file keeps no copy, so nothing can be
-// said about it and the stock rename is assumed.
-func distinctRenamedManifests(fromRef, toRef string) map[string]bool {
+// compare as equal, but only on proof: both artifacts are bundles, each
+// rendered the manifest once, and the two renderings agree. A site can
+// replace the file through a data directory or a catalog image, and nothing
+// but the rendering says which file a bundle used. In every other case,
+// including a recipe file, which holds no rendering, the earlier path stands
+// and the comparison reports the manifest list as changed.
+func distinctRenamedManifests(ctx context.Context, fromRef, toRef string) map[string]bool {
 	var distinct map[string]bool
 	for earlier, current := range recipe.RenamedManifests() {
-		from, fromSite := bundleSiteManifest(fromRef, earlier, current)
-		to, toSite := bundleSiteManifest(toRef, earlier, current)
-		if !fromSite && !toSite {
-			continue
-		}
-		if from != nil && to != nil && bytes.Equal(from, to) {
+		source, sourceOK := renderedManifest(ctx, fromRef, earlier, current)
+		target, targetOK := renderedManifest(ctx, toRef, earlier, current)
+		if sourceOK && targetOK && bytes.Equal(source, target) {
 			continue
 		}
 		if distinct == nil {
@@ -919,33 +918,71 @@ func distinctRenamedManifests(fromRef, toRef string) map[string]bool {
 	return distinct
 }
 
-// bundleSiteManifest returns the copy a bundle directory keeps of a site's
-// manifest, looked up under each of the catalog paths given, and reports
-// whether the bundle holds one. The content is nil when the copy is there but
-// cannot be read whole, which never compares as equal.
-func bundleSiteManifest(ref string, catalogPaths ...string) ([]byte, bool) {
+// renderedManifest returns what the bundle at ref rendered for the manifest
+// renamed from earlier to current, without its comments, which the rename
+// reworded. It reports false when ref is not a bundle directory, when the
+// bundle rendered the manifest under both names or not at all, and when the
+// rendering cannot be read whole.
+//
+// A deployer writes a manifest into a templates directory, under its file
+// name or under its whole catalog path. The copies of the site's own files
+// under data/ are inputs, not renderings.
+func renderedManifest(ctx context.Context, ref, earlier, current string) ([]byte, bool) {
 	dir, isBundle := bundleDirectory(ref)
 	if !isBundle {
 		return nil, false
 	}
-	for _, catalogPath := range catalogPaths {
-		name := filepath.Join(dir, "data", filepath.FromSlash(catalogPath))
-		f, err := os.Open(name)
-		if stderrors.Is(err, os.ErrNotExist) {
+	suffixes := []string{
+		"/templates/" + path.Base(earlier), "/templates/" + earlier,
+		"/templates/" + path.Base(current), "/templates/" + current,
+	}
+	var found []string
+	walkErr := filepath.WalkDir(dir, func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		rel, relErr := filepath.Rel(dir, name)
+		if relErr != nil {
+			return relErr
+		}
+		slashed := "/" + filepath.ToSlash(rel)
+		if entry.IsDir() {
+			if slashed == "/data" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		for _, suffix := range suffixes {
+			if strings.HasSuffix(slashed, suffix) {
+				found = append(found, name)
+				break
+			}
+		}
+		return nil
+	})
+	if walkErr != nil || len(found) != 1 {
+		return nil, false
+	}
+	f, err := os.Open(found[0])
+	if err != nil {
+		return nil, false
+	}
+	data, readErr := io.ReadAll(io.LimitReader(f, defaults.MaxSetFileBytes+1))
+	closeErr := f.Close()
+	if readErr != nil || closeErr != nil || int64(len(data)) > defaults.MaxSetFileBytes {
+		return nil, false
+	}
+	var rendered bytes.Buffer
+	for line := range bytes.Lines(data) {
+		trimmed := bytes.TrimSpace(line)
+		if len(trimmed) == 0 || trimmed[0] == '#' {
 			continue
 		}
-		if err != nil {
-			return nil, true
-		}
-		data, readErr := io.ReadAll(io.LimitReader(f, defaults.MaxSetFileBytes+1))
-		closeErr := f.Close()
-		if readErr != nil || closeErr != nil || int64(len(data)) > defaults.MaxSetFileBytes {
-			return nil, true
-		}
-		if data == nil {
-			data = []byte{}
-		}
-		return data, true
+		rendered.Write(bytes.TrimRight(line, "\r\n"))
+		rendered.WriteByte('\n')
 	}
-	return nil, false
+	return rendered.Bytes(), true
 }

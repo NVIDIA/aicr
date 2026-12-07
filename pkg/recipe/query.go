@@ -67,6 +67,9 @@ func HydrateResultWithContext(ctx context.Context, result *RecipeResult) (map[st
 	if result == nil {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "recipe result is nil")
 	}
+	// A recipe saved by an earlier release answers a query as a recipe
+	// resolved now would.
+	result = result.InCurrentSpellings()
 
 	metadata := map[string]any{
 		"version":            result.Metadata.Version,

@@ -31,6 +31,7 @@ import (
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/component"
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/helm"
 	"aicr.run/pkg/recipe"
@@ -463,6 +464,9 @@ func prepareMirrorCandidate(
 	// the profile owns advertisement, so mirror preparation hydrates and
 	// guards closure-locked components exactly like declared ones.
 	owned := rec.EffectiveLockSet()
+	if notice, deprecated := recipe.DeprecatedTunedOverride(overrideLookup, rec.DataProvider()); deprecated {
+		deprecation.Warn(notice)
+	}
 	for _, ref := range rec.ComponentRefs {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, errors.Wrap(

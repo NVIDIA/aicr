@@ -323,6 +323,14 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	// a provider-preserving defensive copy — a struct copy keeps the bound
 	// provider, and a fresh ComponentRefs slice keeps type back-fill/
 	// canonicalization from mutating the caller's RecipeResult. See #1584.
+	//
+	// A recipe saved by an earlier release is bundled in the current
+	// spellings, on a copy: the bundle then names nothing by an earlier
+	// name, and the caller's recipe keeps the digest of its file.
+	if err := recipeResult.RenamedManifestNamedTwice(); err != nil {
+		return nil, err
+	}
+	recipeResult = recipeResult.InCurrentSpellings()
 	validated := *recipeResult
 	validated.ComponentRefs = append([]recipe.ComponentRef(nil), recipeResult.ComponentRefs...)
 	if err := validated.PrepareAndValidateWithContext(ctx); err != nil {

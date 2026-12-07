@@ -561,15 +561,24 @@ Two component manifests named for the earlier value were renamed as well, so
 the `manifestFiles` paths of the NVKE training recipes differ too.
 
 A recipe file saved by an earlier release still loads, bundles and validates.
-AICR warns about it and uses it as it was written: the file is not rewritten,
-so `aicr evidence digest` returns the same value as before, and a bundle built
-from it carries the file's own contents. To move such a file to the current
-value, resolve the recipe again.
+AICR warns about it and does not rewrite the file, so `aicr evidence digest`
+returns the same value for it as before. What AICR produces from it uses the
+current value: `aicr query` answers with the current names, and a bundle built
+from it is written with them, including the `recipe.yaml` inside the bundle.
+That copy therefore has a different digest from the file you passed in. To
+move the saved file itself to the current value, resolve the recipe again.
 
 `aicr upgrade-check` reads a renamed manifest's earlier and current paths as
-one manifest. If either bundle carries your own copy of that manifest from a
-`--data` directory, the two paths count as one only when both bundles carry
-the same file contents; otherwise the manifest list is reported as changed.
+one manifest only when it compares two bundle directories that rendered the
+same manifest. Comments are ignored, so the stock manifest matches across the
+rename. In every other case the manifest list is reported as changed. That
+includes any comparison with a recipe file, which holds no rendered manifest:
+compare the bundle directories instead.
+
+A saved recipe that names one of the renamed manifests by both its earlier
+and its current path is rejected by `aicr bundle`. The two paths were two
+files to the release that wrote it and are one file now. Resolve the recipe
+again.
 
 The earlier value is no longer listed in the CLI help, in shell completion, in
 the error for an invalid value, in the OpenAPI enums, or in the generated JSON

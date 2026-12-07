@@ -1313,6 +1313,14 @@ func TestRenamedStockOverlayKeepsItsPrecedence(t *testing.T) {
 		{"between the current and the earlier file name", "virtualized-rke2.yaml", CatalogSourceEmbedded},
 		{"after both file names", "zz-site.yaml", CatalogSourceExternal},
 		{"before both file names", "aa-site.yaml", CatalogSourceEmbedded},
+		// A captured catalog lists a site file named for the earlier value
+		// under its current path, so both files moved.
+		{"an earlier-named file before the stock file", "vr200-custom.yaml", CatalogSourceEmbedded},
+		{"an earlier-named file after the stock file", "vr200-zzz.yaml", CatalogSourceExternal},
+		// A site file its author gave the current prefix never had another
+		// name, so it sorts where it always did, before the stock file's
+		// earlier name.
+		{"a current-named file", "vera-rubin-nvl72-zzz.yaml", CatalogSourceEmbedded},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1375,5 +1383,136 @@ func TestSiteOverlaysUnderBothSpellingsAroundTheStockFile(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not name %s", err, want)
 		}
+	}
+}
+
+// What AICR produces from a recipe saved by an earlier release carries the
+// current spellings, and the saved recipe itself is left as it was written.
+func TestInCurrentSpellingsLeavesTheRecipeAsWritten(t *testing.T) {
+	saved := earlierRecipe()
+	before, err := yaml.Marshal(saved)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	current := saved.InCurrentSpellings()
+	if current == saved {
+		t.Fatal("a recipe with earlier spellings was returned as it is")
+	}
+	if _, deprecated := current.DeprecatedNotice(); deprecated {
+		t.Error("the copy still carries an earlier spelling")
+	}
+	if got := current.Metadata.AppliedOverlays[1]; got != "vera-rubin-nvl72-rke2-ubuntu-training" {
+		t.Errorf("the copy names its leaf overlay %s", got)
+	}
+	after, err := yaml.Marshal(saved)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if string(before) != string(after) {
+		t.Error("InCurrentSpellings changed the saved recipe")
+	}
+	if again := current.InCurrentSpellings(); again != current {
+		t.Error("a recipe in the current spellings was copied")
+	}
+
+	hydrated, err := HydrateResultWithContext(t.Context(), saved)
+	if err != nil {
+		t.Fatalf("HydrateResultWithContext: %v", err)
+	}
+	accelerator, err := Select(hydrated, "criteria.accelerator")
+	if err != nil {
+		t.Fatalf("Select: %v", err)
+	}
+	if accelerator != string(CriteriaAcceleratorVeraRubinNVL72) {
+		t.Errorf("a query on the saved recipe answers %v, want %s", accelerator, CriteriaAcceleratorVeraRubinNVL72)
+	}
+}
+
+// A catalog from a release before the rename holds a renamed manifest under
+// its earlier path only. A recipe in the current spellings asks for the
+// current path, and the provider must still find the file.
+func TestRenamedManifestReadByCurrentPathFromEarlierCatalog(t *testing.T) {
+	for earlier, current := range renamedManifests {
+		provider := &ArtifactProvider{files: map[string][]byte{earlier: []byte("kind: Earlier\n")}}
+		got, err := provider.ReadFile(t.Context(), current)
+		if err != nil {
+			t.Fatalf("ReadFile(%s): %v", current, err)
+		}
+		if string(got) != "kind: Earlier\n" {
+			t.Errorf("ReadFile(%s) = %q, want the file at %s", current, got, earlier)
+		}
+		if other, ok := renamedCatalogFile(current); !ok || other != earlier {
+			t.Errorf("renamedCatalogFile(%s) = %s, %v, want %s", current, other, ok, earlier)
+		}
+	}
+}
+
+// The summary of a recipe saved by an earlier release names it as a recipe
+// resolved now would be named.
+func TestBuildSummaryOfEarlierRecipe(t *testing.T) {
+	summary, err := BuildSummary(earlierRecipe())
+	if err != nil {
+		t.Fatalf("BuildSummary: %v", err)
+	}
+	rendered, err := yaml.Marshal(summary)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	for _, earlier := range []string{"accelerator: vr200", "vr200-rke2-ubuntu-training"} {
+		if strings.Contains(string(rendered), earlier) {
+			t.Errorf("the summary still carries %q:\n%s", earlier, rendered)
+		}
+	}
+	if !strings.Contains(string(rendered), "vera-rubin-nvl72-rke2-ubuntu-training") {
+		t.Errorf("the summary does not name the current leaf overlay:\n%s", rendered)
+	}
+}
+
+// A saved recipe that names one renamed manifest by both paths named two
+// files to the release that wrote it. Nothing is produced from it.
+func TestRenamedManifestNamedTwice(t *testing.T) {
+	saved := earlierRecipe()
+	if err := saved.RenamedManifestNamedTwice(); err != nil {
+		t.Fatalf("a recipe naming each manifest once was rejected: %v", err)
+	}
+	saved.ComponentRefs[0].ManifestFiles = append(saved.ComponentRefs[0].ManifestFiles,
+		"components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml")
+	err := saved.RenamedManifestNamedTwice()
+	if err == nil {
+		t.Fatal("a recipe naming one manifest by both paths was accepted")
+	}
+	for _, want := range []string{"nic-cluster-policy-nvke-vr200.yaml", "nic-cluster-policy-nvke-vera-rubin-nvl72.yaml"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not name %s", err, want)
+		}
+	}
+}
+
+// A catalog captured with an artifact inventory lists a site overlay file
+// named for the earlier value under its current path, as a plain snapshot
+// does. It must also say what the site named the file, or the file is taken
+// for one its author gave the current prefix and loses its place.
+func TestArtifactCatalogKeepsEarlierNamedOverlayOrder(t *testing.T) {
+	const stock = overlaysDir + "vera-rubin-nvl72-rke2-ubuntu-training.yaml"
+	tests := []struct {
+		name      string
+		siteFile  string
+		wantStock bool
+	}{
+		{"an earlier-named site file after the stock file", "vr200-zzz.yaml", false},
+		{"a current-named site file", "vera-rubin-nvl72-zzz.yaml", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			const listed = overlaysDir + "vera-rubin-nvl72-zzz.yaml"
+			provider := &ArtifactProvider{
+				external: map[string][]byte{overlaysDir + tt.siteFile: nil},
+				origins:  map[string]string{listed: sourceExternal},
+			}
+			earlierNamed := earlierNamedExternalOverlays(provider)
+			if got := keepsRenamedOverlay(provider, earlierNamed, stock, listed); got != tt.wantStock {
+				t.Errorf("the stock overlay is kept = %v, want %v", got, tt.wantStock)
+			}
+		})
 	}
 }
