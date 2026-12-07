@@ -721,3 +721,58 @@ func TestValidateStaticDirectoryDoesNotMaskDeletions(t *testing.T) {
 		})
 	}
 }
+
+// Standalone validation reports an overlay or mixin that names one renamed
+// manifest by both paths, as loading the catalog and bundling do.
+func TestValidateStaticRenamedManifestNamedTwice(t *testing.T) {
+	const (
+		earlier = "components/network-operator/manifests/nic-cluster-policy-nvke-vr200.yaml"
+		current = "components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml"
+	)
+	refs := func(files ...string) string {
+		block := "  componentRefs:\n    - name: network-operator\n      manifestFiles:\n"
+		for _, file := range files {
+			block += "        - " + file + "\n"
+		}
+		return block
+	}
+	overlay := "kind: RecipeMetadata\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: site-nvke\nspec:\n  base: nvke\n" +
+		"  criteria:\n    service: nvke\n    accelerator: h100\n    os: ubuntu\n    intent: training\n    platform: kubeflow\n"
+	mixin := "kind: RecipeMixin\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: site-policy\nspec:\n"
+
+	tests := []struct {
+		name    string
+		file    string
+		content string
+		twice   bool
+	}{
+		{"an overlay naming both paths", "overlays/site-nvke.yaml", overlay + refs(earlier, current), true},
+		{"an overlay naming the current path", "overlays/site-nvke.yaml", overlay + refs(current), false},
+		{"a mixin naming both paths", "mixins/site-policy.yaml", mixin + refs(current, "./"+earlier), true},
+		{"a mixin naming the current path", "mixins/site-policy.yaml", mixin + refs(current), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), filepath.FromSlash(tt.file))
+			if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(tt.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			diagnostics, err := ValidateStatic(t.Context(), path, "")
+			if err != nil {
+				t.Fatalf("ValidateStatic: %v", err)
+			}
+			reported := false
+			for _, d := range diagnostics {
+				if strings.Contains(d.Message, earlier) && strings.Contains(d.Message, current) {
+					reported = true
+				}
+			}
+			if reported != tt.twice {
+				t.Errorf("both paths reported = %v, want %v; diagnostics: %+v", reported, tt.twice, diagnostics)
+			}
+		})
+	}
+}

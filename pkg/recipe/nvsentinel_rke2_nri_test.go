@@ -97,7 +97,7 @@ func TestRKE2NVSentinelNRIPluginMode(t *testing.T) {
 // TestRKE2NRISettingsPaired enforces the pairing documented at the rke2 root
 // on every rke2 catalog leaf, including ones added later, and on the generic
 // rke2 training and inference recipes, which resolve but are not catalog
-// leaves because the VR200 overlays extend them: metadata-collector
+// leaves because the Vera Rubin NVL72 overlays extend them: metadata-collector
 // NRI plugin mode needs the GPU Operator's NRI plugin and the toolkit's
 // namespace allowlist, the allowlist appears only with that mode (it grants
 // the namespace every GPU), and under NRI the collector needs either that

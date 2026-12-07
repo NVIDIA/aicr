@@ -12,10 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# RKE2 Accelerated Node Profile: VR200 (Vera Rubin) NVL72 compute tray
+# RKE2 Accelerated Node Profile: Vera Rubin NVL72 compute tray
 #
 # Bare-metal Vera Rubin NVL72 GPU worker:
-# - 4x NVIDIA VR200 GPUs (matches the 2-node x 4-GPU topology measured on
+# - 4x NVIDIA Vera Rubin NVL72 GPUs (matches the 2-node x 4-GPU topology measured on
 #   the reference cluster)
 # - Vera CPU (arm64), Ubuntu 26.04 reference image
 # - Memory: 288GB HBM4 per GPU, NVIDIA's published Rubin specification
@@ -25,22 +25,22 @@
 # - gpu.product is a provisional placeholder: the pre-release driver
 #   reports the generic "NVIDIA Graphics Device" string rather than a
 #   stable Vera Rubin marketing name (see
-#   vr200-rke2-ubuntu-training.yaml), so no recipe or validator keys
+#   vera-rubin-nvl72-rke2-ubuntu-training.yaml), so no recipe or validator keys
 #   scheduling on this exact value today — it exists only to keep this
 #   profile's shape consistent with the other accelerated profiles.
 
 apiVersion: aicr.run/v1beta1
 kind: KWOKNodeProfile
 metadata:
-  name: accelerated-vr200
+  name: accelerated-vera-rubin-nvl72
   labels:
     provider: rke2
     nodeType: accelerated
-    accelerator: vr200
+    accelerator: vera-rubin-nvl72
 
 spec:
   # Instance specifications
-  instanceType: vr200-nvl72-tray
+  instanceType: vera-rubin-nvl72-tray
   arch: arm64  # Vera CPU is ARM-based
   osImage: Ubuntu 26.04
 
@@ -52,7 +52,7 @@ spec:
 
   # GPU specifications
   gpu:
-    product: NVIDIA-VR200-288GB
+    product: NVIDIA-Vera-Rubin-NVL72-288GB
     count: 4
     memory: 294912  # MiB per GPU (288GB HBM4, NVIDIA's published spec)
     driver: "615.0.0"

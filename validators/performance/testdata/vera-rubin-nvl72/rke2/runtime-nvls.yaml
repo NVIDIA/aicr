@@ -12,8 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# NCCL all-reduce TrainingRuntime for VR200 on RKE2, NVLS variant.
-# Selected by supportedNCCLCombinations[variantNVLS][rke2] = [vr200]; the
+# NCCL all-reduce TrainingRuntime for Vera Rubin NVL72 on RKE2, NVLS variant.
+# Selected by supportedNCCLCombinations[variantNVLS][rke2] = [vera-rubin-nvl72]; the
 # nccl-all-reduce-bw-nvls check resolves this path via templatePath().
 #
 # Measures MNNVL (multi-node NVLink) across the VR NVL72 IMEX domain.
@@ -33,7 +33,7 @@
 # and needs no operator setup before a run.
 #
 # NODE SELECTION: VR pre-GA nodes report a placeholder nvidia.com/gpu.product
-# value, so acceleratorProductMatchers deliberately has no vr200 entry and the
+# value, so acceleratorProductMatchers deliberately has no vera-rubin-nvl72 entry and the
 # product filter is skipped. On a homogeneous VR cluster that is correct — all
 # schedulable GPU nodes are eligible. On a HETEROGENEOUS cluster it means every
 # GPU family is eligible, so pass --node-selector with a label that actually

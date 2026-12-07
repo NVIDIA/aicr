@@ -103,6 +103,10 @@ func (a *AllowLists) ValidateCriteria(c *Criteria) error {
 	if a == nil || c == nil {
 		return nil
 	}
+	// Compare the current spelling. Criteria from a recipe saved by an
+	// earlier release carry a deprecated value, and the allowlist is
+	// expressed in current ones.
+	c = currentCriteria(c)
 
 	slog.Debug("evaluating criteria against allowlists",
 		"criteria_accelerator", string(c.Accelerator),
@@ -117,7 +121,12 @@ func (a *AllowLists) ValidateCriteria(c *Criteria) error {
 
 	// Check accelerator
 	if len(a.Accelerators) > 0 && c.Accelerator != CriteriaAcceleratorAny {
-		if !slices.Contains(a.Accelerators, c.Accelerator) {
+		// An allowlist built by a Go caller can itself name the
+		// deprecated value.
+		allowed := slices.ContainsFunc(a.Accelerators, func(entry CriteriaAcceleratorType) bool {
+			return currentAccelerator(entry) == c.Accelerator
+		})
+		if !allowed {
 			return aicrerrors.WrapWithContext(
 				aicrerrors.ErrCodeInvalidRequest,
 				"accelerator type not allowed",

@@ -12,10 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# SR-IOV RoCE rails for VR200 NVKE: per rail one nv-ipam IPPool, one
+# SR-IOV RoCE rails for Vera Rubin NVL72 NVKE: per rail one nv-ipam IPPool, one
 # SriovNetworkNodePolicy and one SriovNetwork. Modelled on nvke-gb200.yaml in
 # this directory, which is the only east-west shape NVKE can carry -- SR-IOV
-# on the host's inbox mlx5_core. vr200-rke2's DraNet is not an option here: it
+# on the host's inbox mlx5_core. vera-rubin-nvl72-rke2's DraNet is not an option here: it
 # relies on host DOCA-OFED, which docs/integrator/nvke-gb200-setup.md forbids
 # on NVKE nodes because the DOCA container unloads mlx5_core and takes the
 # node's primary address with it.

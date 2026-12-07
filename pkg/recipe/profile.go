@@ -1239,6 +1239,12 @@ func (r *RecipeResult) ValidateProfileLock(
 	if err != nil {
 		return err
 	}
+	// A recipe saved by an earlier release declares the tuning accelerator
+	// in its earlier spelling. A caller may or may not have brought its
+	// candidate to the current one, so both sides are read in it.
+	for component, values := range baselineValuesByComponent {
+		canonicalTunedAccelerator(component, values)
+	}
 
 	candidateEnabled := make(map[string]bool, len(candidateRefs))
 	for _, ref := range candidateRefs {
@@ -1277,6 +1283,7 @@ func (r *RecipeResult) ValidateProfileLock(
 			return errors.New(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("profile-owned component %q has no candidate values", component))
 		}
+		candidate = withCurrentTunedAccelerator(component, candidate)
 
 		for _, lockedPath := range paths {
 			for _, dynamicPath := range dynamicPaths[component] {

@@ -14,7 +14,7 @@
 
 # gb300-nvke-ubuntu-training plus Kubeflow Trainer: the leaf that carries an AI
 # operator, so robust-controller has a subject. Follows
-# vr200-nvke-ubuntu-training-kubeflow.
+# vera-rubin-nvl72-nvke-ubuntu-training-kubeflow.
 kind: RecipeMetadata
 apiVersion: aicr.run/v1beta1
 metadata:

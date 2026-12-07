@@ -45,6 +45,20 @@ func readInheritanceSource(ctx context.Context, path string, mode recipe.Inherit
 	if err := result.ValidateCoherence(); err != nil {
 		return nil, err
 	}
+	// The prior recipe is a source for the one being resolved: its values
+	// are compared with it and flow into it, so it is read with the current
+	// spellings.
+	if notice, deprecated := result.DeprecatedNotice(); deprecated {
+		notice.Subject += " in " + path
+		warnDeprecation(notice)
+	}
+	// Namespace inheritance takes no manifest list from the source.
+	if mode != recipe.InheritNamespace {
+		if err := result.RenamedManifestNamedTwice(); err != nil {
+			return nil, err
+		}
+	}
+	result.NormalizeDeprecated()
 	seen := map[string]bool{}
 	for i := range result.ComponentRefs {
 		ref := &result.ComponentRefs[i]
@@ -90,5 +104,16 @@ func loadInheritanceSource(ctx context.Context, path, version string, mode recip
 			return prior, nil
 		}
 	}
-	return recipe.LoadFromFileWithProvider(ctx, path, "", version, provider)
+	prior, err := recipe.LoadFromFileWithProvider(ctx, path, "", version, provider)
+	if err != nil {
+		return nil, err
+	}
+	// Same as readInheritanceSource; the loader has already announced it.
+	if mode != recipe.InheritNamespace {
+		if err := prior.RenamedManifestNamedTwice(); err != nil {
+			return nil, err
+		}
+	}
+	prior.NormalizeDeprecated()
+	return prior, nil
 }

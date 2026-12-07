@@ -67,6 +67,9 @@ func HydrateResultWithContext(ctx context.Context, result *RecipeResult) (map[st
 	if result == nil {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "recipe result is nil")
 	}
+	// A recipe saved by an earlier release answers a query as a recipe
+	// resolved now would.
+	result = result.InCurrentSpellings()
 
 	metadata := map[string]any{
 		"version":            result.Metadata.Version,
@@ -202,6 +205,8 @@ func HydrateResultWithContext(ctx context.Context, result *RecipeResult) (map[st
 			return nil, errors.Wrap(errors.ErrCodeInternal,
 				fmt.Sprintf("failed to hydrate values for component %q", ref.Name), err)
 		}
+		// The values a query returns are the ones a caller deploys.
+		ResolveTunedAccelerator(ref.Name, values)
 		if len(values) > 0 {
 			comp["values"] = values
 		}
