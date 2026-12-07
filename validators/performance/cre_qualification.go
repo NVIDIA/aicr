@@ -114,8 +114,8 @@ type creCombination struct {
 // Startup time counts against
 // goodput, so the ratio does not compare across accelerators. The gke entry sets
 // no Image because no committed closure covers gcp; the run pulls the catalog's
-// image by tag. On aks x h100 it was measured on the same version and date
-// against 2x Standard_ND96isr_H100_v5 (16 H100 GPUs): goodput 0.6272, 427.20
+// image by tag. On aks x h100 it was measured on the same version on
+// 2026-12-02 against 2x Standard_ND96isr_H100_v5 (16 H100 GPUs): goodput 0.6272, 427.20
 // TFLOPS per GPU, 0.988 s average step time, no lost work.
 // A combination with no entry reports the check unqualified, so it skips rather
 // than failing a healthy cluster.

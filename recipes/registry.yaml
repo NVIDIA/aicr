@@ -1877,9 +1877,9 @@ components:
   # TrainingRuntime); the chart does not install Trainer. A referencing
   # recipe therefore needs two things this registry entry cannot supply:
   #
-  #   1. kubeflow-trainer in componentRefs, declared in the overlay at the
-  #      version NVCRE supports (below); the platform-kubeflow mixin brings
-  #      the registry default instead. dependencyRefs only
+  #   1. kubeflow-trainer in componentRefs, either from the platform-kubeflow
+  #      mixin at the registry default or declared in the overlay at the
+  #      version NVCRE supports (below). dependencyRefs only
   #      orders components that are already present; it does not add one,
   #      and naming an absent component fails resolution outright
   #      (ValidateDependencies: "references unknown dependency").
@@ -1903,8 +1903,9 @@ components:
   #
   # NVCRE pins kubeflowTrainerVersion = "v2.2.1", and its `setup status`
   # reports any other Trainer as unsupported. The registry's kubeflow-trainer
-  # default is newer, so an NVCRE overlay declares Trainer at 2.2.1 rather
-  # than taking it from platform-kubeflow (#3949).
+  # default is newer. The H100 overlays take that default from
+  # platform-kubeflow, on which the CRE checks have passed on aks x h100 only;
+  # the GB300 overlay declares Trainer at 2.2.1 instead (#3949).
   #
   # Only the overlays in nvcreAdoptingOverlays reference this component
   # (TestNVCRERegisteredAdoptedOnlyByQualifiedOverlays); ADR-025 admits them.

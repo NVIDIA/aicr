@@ -634,8 +634,9 @@ install `nvcre`. `h100-eks-ubuntu-training-kubeflow` and
 `h100-aks-ubuntu-training-kubeflow` declare `nccl-cre-all-reduce-bw` with
 `>= 300` and `cre-training-goodput` with `>= 0.4`; the CRE check stands in for
 `nccl-all-reduce-bw`, and the goodput check adds coverage. Both stay on the
-registry's Kubeflow Trainer `2.4.0`, where both checks passed, rather than the
-`2.2.1` NVCRE v0.12.0 documents.
+registry's Kubeflow Trainer `2.4.0` rather than the `2.2.1` NVCRE v0.12.0
+documents. Both checks have passed on `2.4.0` on `aks` x `h100` only; the EKS
+H100 runs were on Trainer `2.2.0` and `2.2.1`.
 `gb300-eks-ubuntu-training-kubeflow` declares
 `nccl-cre-all-reduce-bw` with `>= 700` and `nccl-cre-all-reduce-bw-net` with
 `>= 40`. CRE reports one peak bus bandwidth, which on an NVL72 fabric is the
@@ -1196,7 +1197,7 @@ Skipping a CRE NCCL check (`nccl-cre-all-reduce-bw` or
 `nccl-cre-all-reduce-bw-net`) also ends its supersession: the validators no
 longer see that check's constraint, so the TrainJob check it replaces
 (`nccl-all-reduce-bw-nvls` or `nccl-all-reduce-bw-net` on `eks` x `gb300`,
-`nccl-all-reduce-bw` on `eks` x `h100` and `gke` x `h100`) runs instead of skipping
+`nccl-all-reduce-bw` on `eks` x `h100`, `aks` x `h100` and `gke` x `h100`) runs instead of skipping
 as `superseded-by-cre`. A lane without `nvcre` therefore falls back to TrainJob
 coverage rather than measuring nothing.
 

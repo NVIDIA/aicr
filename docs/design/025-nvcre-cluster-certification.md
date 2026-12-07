@@ -516,8 +516,8 @@ the registry's Kubeflow Trainer `2.4.0`, although NVCRE v0.12.0 documents
 `2.2.1` only (#3949) and its `setup status` reports `2.4.0` as unsupported.
 Holding `2.2.1` would bring back the Argo CD reconcile loop on Trainer's webhook
 certificate Secrets (#3425) and would lower Trainer for every consumer of these
-leaves. Both checks passed on `2.4.0` on AKS; the EKS measurements below were
-taken on Trainer `2.2.0` and `2.2.1`.
+leaves. Both checks have passed on `2.4.0` on AKS only. No EKS run has used
+`2.4.0`: the EKS measurements below were taken on Trainer `2.2.0` and `2.2.1`.
 
 The AKS entries set `spec.nicResourceName: rdma/hca_shared_devices_a`. CRE
 requests `nvidia.com/mlnxnics` by default and does not detect the NIC resource on
@@ -528,19 +528,20 @@ closures: `workload-images.yaml` (`aws` / `h100`) and
 `workload-images-azure.yaml` (`azure` / `h100`).
 
 Measurements on CRE v0.12.0, 2026-12-02, 2 nodes each. The EKS cluster ran the
-NodeWright tuning profile; the AKS cluster ran the shipped `tuningEnabled: false`,
-which keeps NodeWright's RDMA host preparation and drops the `nvidia-tuned`
-profile:
+NodeWright tuning profile and Kubeflow Trainer `2.2.0`, installed by hand; the
+AKS cluster ran Trainer `2.4.0` and the shipped `tuningEnabled: false`, which
+keeps NodeWright's RDMA host preparation and drops the `nvidia-tuned` profile:
 
 | Leaf | Hardware | `nccl-cre-all-reduce-bw` | `cre-training-goodput` |
 |---|---|---|---|
 | `h100-eks-ubuntu-training-kubeflow` | 2× p5.48xlarge, `Libfabric` | 490.00 GB/s | 0.5761 and 0.5807 |
 | `h100-aks-ubuntu-training-kubeflow` | 2× Standard_ND96isr_H100_v5, `IBext_v11` | 461.86 GB/s | 0.6272 |
 
-A later EKS run on a cluster installed from the shipped
-`h100-eks-ubuntu-training-kubeflow` recipe, so Kubeflow Trainer 2.2.1 and CRE
-v0.12.0 came from the bundle rather than a manual install, measured 489.64 GB/s
-and a goodput ratio of 0.6128 (459.3 TFLOPS per GPU). That run disabled
+A later EKS run on a cluster installed from an earlier revision of
+`h100-eks-ubuntu-training-kubeflow` that held Kubeflow Trainer `2.2.1`, so Trainer
+`2.2.1` and CRE v0.12.0 came from the bundle rather than a manual install,
+measured 489.64 GB/s and a goodput ratio of 0.6128 (459.3 TFLOPS per GPU). The
+leaf now ships Trainer `2.4.0`, on which EKS has not been run. That run disabled
 `dcgmExporter` in the gpu-operator values, because the exporter crash-loops on
 the NodeWright-tuned `7.0.0-1014-aws` kernel and blocks the chart's wait; neither
 check uses it.
@@ -563,22 +564,30 @@ Gate status for this adoption:
 
 | Gate | Status |
 |---|---|
-| Release and supply chain, chart and CRD lifecycle, security | Not re-adjudicated; as in the GB300 amendment |
+| Release and supply chain | Not met at v0.12.0: the chart is signed and carries provenance but has no SBOM ([gap 2](#gap-1-closes-at-the-shipped-pin-and-gap-2-partly)), so follow-up 2 stays open |
+| Chart and CRD lifecycle | Not re-adjudicated at v0.12.0; the v0.8.2 findings above are the last recorded assessment |
+| Security | Never adjudicated |
 | Benchmark execution safety: node cap, run deadline, cleanup | Met by AICR's own limits |
 | Benchmark execution safety: runtime closure inventoried and digest-qualified | Met for the images on `aws` / `h100` and `azure` / `h100`; not met for the Megatron-LM source the goodput workload clones at a mutable tag when the workspace and image provide none |
 | Benchmark execution safety: bounded fault-isolation bisection | Not asserted: the checks drive `communication/nccl-all-reduce` and `training/nemotron5-8b` only |
-| AICR qualification: real GPU run on the expected transport | Met for both checks on both leaves, run end to end with teardown confirmed |
+| AICR qualification: real GPU run on the expected transport | Met for both checks on both leaves, run end to end with teardown confirmed: on the shipped Trainer `2.4.0` on AKS, and on Trainer `2.2.0` and `2.2.1` on EKS |
 
-The rows marked not re-adjudicated, not asserted or not met are accepted risk
-if the maintainers adopt, not passed gates. For the Megatron-LM source the risk
+The rows marked not met, not re-adjudicated, never adjudicated or not asserted
+are accepted risk if the maintainers adopt, not passed gates. For the Megatron-LM source the risk
 is concrete: neither pinned workload image carries `/opt/megatron-lm`, so a
-stock goodput run executes code cloned from a mutable tag, and a disconnected
-cluster cannot run the check unless an operator supplies the source.
+stock goodput run executes code cloned from a mutable tag. AICR's check cannot
+run on a disconnected cluster: the `Certification` it generates mounts no
+workspace and takes no custom image, so it fails at the clone. Only a
+`Certification` written by hand can supply the source.
 
 Consequences for consumers of these leaves: a bundle installs the `nvcre` chart
 (CRDs, `ClusterRole`s, `ClusterRoleBinding`s and `LogProfile`s), runs it
 against a Trainer NVCRE does not list as supported, and a performance run
 uses two nodes' GPUs for the CRE `Certification`s as well as the TrainJob.
+AICR ships `rbac.scope: cluster`, under which the chart binds `nvcre-run-role`
+cluster-wide: the NVCRE manager can create and delete ConfigMaps,
+PersistentVolumeClaims, ResourceClaimTemplates, ComputeDomains,
+TrainingRuntimes and TrainJobs, and read pod logs, in every namespace.
 
 ## Non-Goals
 

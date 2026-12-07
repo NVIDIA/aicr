@@ -552,12 +552,22 @@ calibrations assume; gate on `inference-ttft-p99` only on those until the
 per-GPU normalization in
 [#1254](https://github.com/NVIDIA/aicr/issues/1254) lands.
 
-The NCCL gate's benchmark pods pull the `nccl-tests` image from
+The TrainJob NCCL gate's benchmark pods pull the `nccl-tests` image from
 `public.ecr.aws` (AWS's public registry) — a cross-cloud pull when running on
-Azure. Private or egress-restricted AKS clusters must allow registry egress to
-`public.ecr.aws` or mirror the image into an Azure-reachable registry (e.g.
-ACR) before running the performance phase; otherwise the benchmark workers
-fail at image pull and the check fails without measuring anything.
+Azure. Private or egress-restricted AKS clusters running that gate must allow
+registry egress to `public.ecr.aws` or mirror the image into an Azure-reachable
+registry (e.g. ACR) before running the performance phase; otherwise the
+benchmark workers fail at image pull and the check fails without measuring
+anything.
+
+`h100-aks-ubuntu-training-kubeflow` runs the CRE checks instead
+(`nccl-cre-all-reduce-bw` and `cre-training-goodput`). Their workers pull
+`nvcr.io` images by the digests recorded in
+`recipes/components/nvcre/workload-images-azure.yaml`, so that set has to be
+reachable or mirrored. The goodput workload also clones Megatron-LM from
+GitHub at pod start, and the `Certification` AICR generates cannot supply it
+another way, so that check needs egress to `github.com`; see
+[Air-Gapped Mirror](../user/air-gap-mirror.md).
 
 **GDRCopy in the azure-managed profile.** The AKS recipes set
 `gdrcopy.enabled: false` because the operator deploys GDRCopy as a sidecar

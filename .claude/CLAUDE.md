@@ -71,7 +71,7 @@ make tools-check  # Verify versions match .settings.yaml
 make check-health COMPONENT=nvsentinel  # Direct chainsaw against Kind
 make check-health-all                   # Registry-linked components only
 make validate-local RECIPE=recipe.yaml  # Full pipeline in Kind
-# Live-cluster performance phase (shipped EKS H100 training uses TrainJob NCCL)
+# Live-cluster performance phase (EKS and AKS H100 kubeflow training run the CRE NCCL check)
 make validate-performance RECIPE=recipe.yaml SNAPSHOT=snapshot.yaml
 ```
 
