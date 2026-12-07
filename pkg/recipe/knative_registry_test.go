@@ -57,10 +57,12 @@ var knativeServingJobs = []string{
 	"storage-version-migration-serving-",
 }
 
-// TestKnativeRegisteredWithoutOverlay keeps both Knative components
-// installable from the registry while no shipped overlay or mixin references
-// them. Adoption by a stock recipe removes the overlay half of this test.
-func TestKnativeRegisteredWithoutOverlay(t *testing.T) {
+// TestKnativeRegisteredAdoptedOnlyByRunaiInferenceOverlays keeps both Knative
+// components installable from the registry and confines their componentRefs
+// to runaiInferenceOverlays, with no mixin carrying them. Every other recipe
+// stays opt-in: Serving refuses to start on a Kubernetes older than the
+// inference bases admit, so an adopting overlay also raises that floor.
+func TestKnativeRegisteredAdoptedOnlyByRunaiInferenceOverlays(t *testing.T) {
 	t.Parallel()
 
 	registry, err := GetComponentRegistry()
@@ -100,8 +102,17 @@ func TestKnativeRegisteredWithoutOverlay(t *testing.T) {
 		if comp.HealthCheck.AssertFile != want {
 			t.Errorf("%s assertFile = %q, want %q", comp.Name, comp.HealthCheck.AssertFile, want)
 		}
-		for _, path := range stockFilesReferencing(t, comp.Name) {
-			t.Errorf("%s declares componentRef %s; Knative stays opt-in until a recipe adopts it", path, comp.Name)
+		adopting := stockFilesReferencing(t, comp.Name)
+		for _, path := range adopting {
+			if strings.HasPrefix(path, "overlays/") && slices.Contains(runaiInferenceOverlays, path) {
+				continue
+			}
+			t.Errorf("%s declares componentRef %s; only %v may", path, comp.Name, runaiInferenceOverlays)
+		}
+		for _, path := range runaiInferenceOverlays {
+			if !slices.Contains(adopting, path) {
+				t.Errorf("%s no longer declares componentRef %s; remove it from runaiInferenceOverlays", path, comp.Name)
+			}
 		}
 	}
 }

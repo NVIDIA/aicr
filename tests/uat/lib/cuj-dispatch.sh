@@ -17,7 +17,9 @@
 # Selects the CUJ phase for a cell. The CUJ is a function of BOTH intent and
 # platform: platform decides whether a workload CUJ exists at all, intent
 # decides which one. Slurm leaves have no K8s-native CUJ (a TrainJob would
-# bypass slurmd), so they run conformance and health checks only.
+# bypass slurmd), so they run conformance and health checks only. Run:ai
+# inference leaves have their own (phase_runai_serve): they install no Dynamo,
+# so the served DynamoGraphDeployment of phase_serve has nothing to run on.
 # Source guard: constants and functions only, no side effects at source time
 # (same contract as kwok/scripts/lib/sync-budget.sh).
 
@@ -44,7 +46,7 @@ cuj_normalize_criteria() {
 
 # cuj_phase_for <intent> <platform>
 #
-# Prints `train`, `serve`, or `none` and returns 0.
+# Prints `train`, `serve`, `runai-serve`, or `none` and returns 0.
 #
 # An unset platform keeps the pre-existing intent-only behaviour, which is the
 # backward-compatibility guarantee for every cell whose config predates the
@@ -64,6 +66,14 @@ cuj_phase_for() {
 
     case "${platform}" in
         slurm) printf '%s' "none"; return 0 ;;
+        runai)
+            # Training on Run:ai falls through to the intent switch, as it did
+            # before this arm existed.
+            if [[ "${intent}" == "inference" ]]; then
+                printf '%s' "runai-serve"
+                return 0
+            fi
+            ;;
     esac
     case "${intent}" in
         inference) printf '%s' "serve" ;;

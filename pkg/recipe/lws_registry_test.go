@@ -15,6 +15,8 @@
 package recipe
 
 import (
+	"slices"
+	"strings"
 	"testing"
 
 	aicrerrors "aicr.run/pkg/errors"
@@ -35,10 +37,19 @@ const (
 	lwsControllerDeployment = "lws-controller-manager"
 )
 
-// TestLWSRegisteredWithoutOverlay is ADR-024 Gate 5: lws stays installable
-// from the registry while no shipped overlay or mixin references it. Adoption
-// by a stock recipe amends the ADR and removes the overlay half of this test.
-func TestLWSRegisteredWithoutOverlay(t *testing.T) {
+// runaiInferenceOverlays are the shipped overlays that install what Run:ai's
+// inference workload types run on, and so the only ones that declare the lws,
+// knative-operator and knative-serving componentRefs.
+var runaiInferenceOverlays = []string{
+	"overlays/h100-eks-ubuntu-inference-runai.yaml",
+	"overlays/h100-gke-cos-inference-runai.yaml",
+}
+
+// TestLWSRegisteredAdoptedOnlyByRunaiInferenceOverlays keeps lws installable
+// from the registry and confines its componentRef to the overlays the ADR-024
+// adoption amendment names, with no mixin carrying it. Adding an overlay is
+// that amendment's decision (Gates 6 to 8), not a test edit.
+func TestLWSRegisteredAdoptedOnlyByRunaiInferenceOverlays(t *testing.T) {
 	t.Parallel()
 
 	registry, err := GetComponentRegistry()
@@ -63,8 +74,18 @@ func TestLWSRegisteredWithoutOverlay(t *testing.T) {
 		t.Errorf("lws assertFile = %q, want checks/lws/health-check.yaml", comp.HealthCheck.AssertFile)
 	}
 
-	for _, path := range stockFilesReferencing(t, "lws") {
-		t.Errorf("%s declares componentRef lws; ADR-024 keeps lws opt-in until an adopting recipe amends it", path)
+	adopting := stockFilesReferencing(t, "lws")
+	for _, path := range adopting {
+		if strings.HasPrefix(path, "overlays/") && slices.Contains(runaiInferenceOverlays, path) {
+			continue
+		}
+		t.Errorf("%s declares componentRef lws; only %v may (ADR-024 adoption amendment)",
+			path, runaiInferenceOverlays)
+	}
+	for _, path := range runaiInferenceOverlays {
+		if !slices.Contains(adopting, path) {
+			t.Errorf("%s no longer declares componentRef lws; remove it from runaiInferenceOverlays and amend ADR-024", path)
+		}
 	}
 }
 
