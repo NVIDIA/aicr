@@ -336,7 +336,8 @@ performance check's aiperf-bench pod). Other pods a check launches, such as NCCL
 or conformance probe pods, are not listed. `images` keeps up to 16 well-formed
 image records, unaliased, including any mirror registry host. A record with no
 digest does not prove the image ran, and a digest identifies an image only
-together with its platform. The predicate records the applied policy in a
+together with its platform. A report's `environment.extra.catalog` is kept only
+as a catalog mode and a sha256 digest. The predicate records the applied policy in a
 `redaction` block, which `aicr evidence verify` surfaces. Minimal bundles
 self-verify exactly like full ones, because the digests cover whatever bytes
 shipped. Pass `--full` to `aicr validate --emit-attestation` to publish the raw

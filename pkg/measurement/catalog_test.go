@@ -37,6 +37,10 @@ func TestValidatePath(t *testing.T) {
 		// --- accepted ---
 		{name: "closed scalar key", path: "K8s.server.version"},
 		{name: "closed scalar key on node", path: "K8s.node.kubelet-version"},
+		{name: "topology manager policy on node", path: "K8s.node.topology-manager-policy"},
+		{name: "topology manager scope on node", path: "K8s.node.topology-manager-scope"},
+		{name: "topology manager source on node", path: "K8s.node.topology-manager-source"},
+		{name: "topology manager unavailable reason on node", path: "K8s.node.topology-manager-unavailable"},
 		{name: "workload image coverage", path: "K8s.workload-images.coverage"},
 		{name: "workload image digest", path: "K8s.workload-images[container-type=init].runtime-digest"},
 		{name: "workload image architecture", path: "K8s.workload-images[0].node-architecture"},
