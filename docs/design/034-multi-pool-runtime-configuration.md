@@ -90,9 +90,10 @@ Maintain common defaults in catalog values alongside version pins, rather than
 calling an internal Helm template. The local `component.ApplyTypedOverrides`
 helper demonstrates merging; bundle integration remains to be implemented.
 
-Pool mode must enable operator-managed drivers and driver-CR mode, disable
-automatic default-policy creation, and clear conflicting chart-level legacy
-driver fields. Require pool versions even when a scalar catalog pin exists.
+Supplying `poolDrivers` selects pool mode, which must enable operator-managed
+drivers and driver-CR mode, disable automatic default-policy creation, and clear
+conflicting chart-level legacy driver fields. Require pool versions even when
+a scalar catalog pin exists.
 Generate policies with `spec.default: false`: this flag controls fallback node
 coverage, independently of inherited field defaults. Preserve legacy behavior
 when pool mode is absent.
@@ -122,27 +123,9 @@ requirements to the common NVKE configuration:
 | Hardware validation | Constraints on one resolved recipe | Checks against each pool’s expected hardware, OS and software |
 | Output ownership | Existing single-GPU deployment | Shared operator plus the normal AICR post-manifest component |
 
-The proposed overlay attaches the native manifest:
-
-```yaml
-kind: RecipeMetadata
-apiVersion: aicr.run/v1beta1
-metadata:
-  name: nvke-gpu-pools
-spec:
-  base: nvke
-  criteria:
-    service: nvke
-  componentRefs:
-    - name: gpu-operator
-      valuesFile: components/gpu-operator/values-pools.yaml
-      manifestFiles:
-        - components/gpu-operator/manifests/pool-drivers.yaml
-```
-
-These design fragments are not a complete installable catalog. The values file
-would contain ownership settings, common runtime settings, shared driver defaults
-and `poolDrivers`. Supply the latter from `pool-drivers.yaml`:
+The implementation will add shared driver defaults, ownership settings and the
+native manifest to AICR’s central NVKE catalog. Users will create only the
+cluster-specific `pool-drivers.yaml` file:
 
 ```yaml
 - name: aicr-gb200
@@ -172,19 +155,20 @@ Both pools specify their version; only GB200 declares a kernel ConfigMap. Names
 need not contain GPU models, and order does not determine defaults. The integrating
 system supplies pool labels. These versions are experimental, not qualified.
 
-With the proposed overlay, values file and native manifest in
-`./pool-catalog`, save the pool list above as `pool-drivers.yaml` and run:
+After the catalog and preparation changes are integrated, the CLI will be:
 
 ```bash
-aicr recipe --data ./pool-catalog --service nvke --output multi-pool-recipe.yaml
-aicr bundle --data ./pool-catalog --recipe multi-pool-recipe.yaml \
+aicr recipe --service nvke --output multi-pool-recipe.yaml
+aicr bundle --recipe multi-pool-recipe.yaml \
   --deployer helm --set-file gpuoperator:poolDrivers=pool-drivers.yaml \
   --output ./multi-pool-bundle
 ```
 
-`--data` loads the proposed catalog additions; the stock catalog alone does not
-enable this path. There is no cluster-wide `--accelerator` setting: pool driver
-settings enter at bundling through `--set-file`.
+The recipe command creates `multi-pool-recipe.yaml`; bundling consumes it and
+`pool-drivers.yaml` to create `multi-pool-bundle/`. No custom catalog directory or
+cluster-wide `--accelerator` setting is needed. Pool settings enter at bundling,
+not recipe selection. This is the intended workflow after implementation, not
+multi-pool support already available in the stock catalog.
 
 Pool `driver` fields use `NVIDIADriver.spec`, not arbitrary chart values (for
 example, `upgradePolicy.podDeletion`). The preparer owns `default` and
@@ -278,7 +262,8 @@ the pin; 1.4.0 is a tested candidate, not a proven minimum.
 
 Tests used unmodified AICR source at
 [`0e1cdf1`](https://github.com/NVIDIA/aicr/tree/0e1cdf152be892d3a1f1aa546bded7d209f13b0e),
-a released 1.4.0 binary and pinned GPU Operator schemas. The prototype catalog,
+a released 1.4.0 binary and pinned GPU Operator schemas. Tests loaded the proposed
+catalog additions through a local `--data` directory. The prototype catalog,
 preparation helper and test harness are local exploration artifacts, not tests
 wired into this PR’s CI.
 
@@ -301,7 +286,8 @@ or works on the intended hardware.
 ### Remaining implementation and acceptance checks
 
 1. **Maintain the catalog and preparation path.** Add the native pool manifest,
-   explicit common defaults and opt-in wiring; integrate typed normalization and
+   common defaults and opt-in wiring to the central NVKE catalog; integrate
+   typed normalization and
    Go validation. Preserve legacy single-pool behavior and store effective pool
    configuration for downstream consumers.
 2. **Promote the tests.** Add regression coverage to normal repository checks,
