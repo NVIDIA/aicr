@@ -126,8 +126,8 @@ func TestComponentIdentities(t *testing.T) {
 }
 
 // A renamed manifest compares as one manifest only on proof: both artifacts
-// are bundles, each rendered it once, and the renderings agree apart from
-// comments.
+// are bundles, each rendered it once, and the renderings hold the same YAML
+// documents. Comments are not data; everything else is.
 func TestDistinctRenamedManifests(t *testing.T) {
 	const (
 		earlier = "components/network-operator/manifests/nic-cluster-policy-nvke-vr200.yaml"
@@ -185,15 +185,61 @@ func TestDistinctRenamedManifests(t *testing.T) {
 			wantDistinct: true,
 		},
 		{
-			name:         "a comment reworded in any other way",
-			from:         map[string]string{earlierFile: "# Policy, first wording.\n" + policy},
-			to:           map[string]string{currentFile: "# Policy, second wording.\n" + policy},
+			name: "comments reworded, added and dropped",
+			from: map[string]string{earlierFile: "# First wording.\n" + policy + "# A trailing note.\n"},
+			to:   map[string]string{currentFile: "# Second wording.\n\n" + policy},
+		},
+		{
+			// A line that starts with "#" inside a script is data, also
+			// when all that changed in it is the accelerator name.
+			name:         "a script line that names the accelerator",
+			from:         map[string]string{earlierFile: policy + "data:\n  setup.sh: |\n    echo done\n    # VR200 nodes\n"},
+			to:           map[string]string{currentFile: policy + "data:\n  setup.sh: |\n    echo done\n    # Vera Rubin NVL72 nodes\n"},
 			wantDistinct: true,
 		},
 		{
-			name:         "a comment added",
+			// Two spellings of one instant are two strings to whatever
+			// reads the manifest as text.
+			name:         "a date spelled two ways",
+			from:         map[string]string{earlierFile: policy + "released: 2026-01-02\n"},
+			to:           map[string]string{currentFile: policy + "released: 2026-01-02T00:00:00Z\n"},
+			wantDistinct: true,
+		},
+		{
+			name:         "a number against the same text as a string",
+			from:         map[string]string{earlierFile: policy + "replicas: 1\n"},
+			to:           map[string]string{currentFile: policy + "replicas: \"1\"\n"},
+			wantDistinct: true,
+		},
+		{
+			name: "the same string in single and in double quotes",
+			from: map[string]string{earlierFile: policy + "name: 'policy'\n"},
+			to:   map[string]string{currentFile: policy + "name: \"policy\"\n"},
+		},
+		{
+			// Quoted, the key is the string "on". Plain, it is true to a
+			// reader that follows YAML 1.1.
+			name:         "a key quoted on one side and plain on the other",
+			from:         map[string]string{earlierFile: policy + "data:\n  \"on\": x\n"},
+			to:           map[string]string{currentFile: policy + "data:\n  on: x\n"},
+			wantDistinct: true,
+		},
+		{
+			name:         "a value tagged as a string on one side only",
+			from:         map[string]string{earlierFile: policy + "feature: !!str on\n"},
+			to:           map[string]string{currentFile: policy + "feature: on\n"},
+			wantDistinct: true,
+		},
+		{
+			name:         "a second document on one side",
 			from:         map[string]string{earlierFile: policy},
-			to:           map[string]string{currentFile: "# A note.\n" + policy},
+			to:           map[string]string{currentFile: policy + "---\nkind: ConfigMap\n"},
+			wantDistinct: true,
+		},
+		{
+			name:         "a rendering that is not YAML",
+			from:         map[string]string{earlierFile: "kind: [unclosed\n"},
+			to:           map[string]string{currentFile: "kind: [unclosed\n"},
 			wantDistinct: true,
 		},
 		{
@@ -257,9 +303,14 @@ func TestDistinctRenamedManifests(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			distinct := distinctRenamedManifests(t.Context(), build(t, tt.from), build(t, tt.to))
+			from, to := build(t, tt.from), build(t, tt.to)
+			distinct := distinctRenamedManifests(t.Context(), from, to)
 			if distinct[earlier] != tt.wantDistinct {
 				t.Errorf("distinctRenamedManifests()[%s] = %v, want %v", earlier, distinct[earlier], tt.wantDistinct)
+			}
+			// The answer does not depend on which bundle is the source.
+			if reversed := distinctRenamedManifests(t.Context(), to, from); reversed[earlier] != tt.wantDistinct {
+				t.Errorf("reversed: distinctRenamedManifests()[%s] = %v, want %v", earlier, reversed[earlier], tt.wantDistinct)
 			}
 			source := &RecipeResult{
 				Components: []ComponentRef{{Name: "network-operator"}},

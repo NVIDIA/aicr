@@ -80,6 +80,10 @@ type MetadataStore struct {
 	// callers that need provider-bound lookups (component registry, manifest
 	// content) should consult this field rather than the embedded default so
 	// per-provider isolation holds.
+	// siteManifests names, per renamed manifest's current path, an external
+	// catalog file that lists the site's own file there.
+	siteManifests map[string]string
+
 	provider DataProvider
 }
 
@@ -345,8 +349,10 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 				mixin.Spec.Constraints, path, locSpecConstraints); pathErr != nil {
 				return pathErr
 			}
-			if twiceErr := renamedManifestNamedTwice(mixin.Spec.ComponentRefs, path); twiceErr != nil {
-				return twiceErr
+			var listErr error
+			external := provider.Source(path) == CatalogSourceExternal
+			if mixin.renamedManifests, listErr = store.classifyRenamedManifests(mixin.Spec.ComponentRefs, path, external); listErr != nil {
+				return listErr
 			}
 			normalizeDeprecatedComponentRefs(mixin.Spec.ComponentRefs, path)
 			store.Mixins[mixin.Metadata.Name] = &mixin
@@ -418,8 +424,10 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 			return aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf("failed to parse %s", path), parseErr)
 		}
 
-		if twiceErr := renamedManifestNamedTwice(metadata.Spec.ComponentRefs, path); twiceErr != nil {
-			return twiceErr
+		var listErr error
+		external := provider.Source(path) == CatalogSourceExternal
+		if metadata.renamedManifests, listErr = store.classifyRenamedManifests(metadata.Spec.ComponentRefs, path, external); listErr != nil {
+			return listErr
 		}
 		nameRewritten := normalizeDeprecatedOverlay(&metadata, path)
 
@@ -494,7 +502,7 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 		return nil, walkErr
 	}
 
-	if err := store.validateLoaded(provider, overlayPaths); err != nil {
+	if err := store.validateLoaded(); err != nil {
 		return nil, err
 	}
 
@@ -511,15 +519,14 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 }
 
 // validateLoaded checks the catalog as a whole once every file is read.
-// overlayPaths names the file each overlay is held from.
-func (s *MetadataStore) validateLoaded(provider DataProvider, overlayPaths map[string]string) error {
+func (s *MetadataStore) validateLoaded() error {
 	if s.Base == nil {
 		return aicrerrors.New(aicrerrors.ErrCodeInternal, "base.yaml not found")
 	}
 	if err := s.Base.Spec.ValidateDependencies(); err != nil {
 		return aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest, "base recipe validation failed", err)
 	}
-	return s.siteManifestAtRenamedPath(provider, overlayPaths)
+	return nil
 }
 
 func validateRecipeMixinCatalogHeader(kind, apiVersion, path string) error {
@@ -1309,6 +1316,9 @@ func (s *MetadataStore) BuildRecipeResultWithProfile(ctx context.Context, criter
 	if err != nil {
 		return nil, err
 	}
+	if collisionErr := s.renamedManifestCollision(appliedOverlays, mergedSpec.ComponentRefs); collisionErr != nil {
+		return nil, collisionErr
+	}
 	result, err := finalizeRecipeResult(s.provider, criteria, &mergedSpec, appliedOverlays) //nolint:contextcheck // finalizeRecipeResult routes registry lookups through GetComponentRegistryFor, which is sync.Once-cached and bounds first-load I/O via an internal bounded background context (loadComponentRegistryFor). Threading ctx here is tracked separately if/when the cascade needs caller-driven cancellation.
 	if err != nil {
 		return nil, err
@@ -1475,6 +1485,9 @@ func (s *MetadataStore) BuildRecipeResultWithEvaluatorAndProfile(
 	selected, err := applyEffectiveProfile(&mergedSpec, effectiveProfile, selection, evaluator)
 	if err != nil {
 		return nil, err
+	}
+	if collisionErr := s.renamedManifestCollision(appliedOverlays, mergedSpec.ComponentRefs); collisionErr != nil {
+		return nil, collisionErr
 	}
 	result, err := finalizeRecipeResult(s.provider, criteria, &mergedSpec, appliedOverlays) //nolint:contextcheck // see BuildRecipeResult: registry I/O is sync.Once-cached + bounded inside loadComponentRegistryFor.
 	if err != nil {

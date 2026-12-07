@@ -570,8 +570,7 @@ move the saved file itself to the current value, resolve the recipe again.
 
 `aicr upgrade-check` reads a renamed manifest's earlier and current paths as
 one manifest only when it compares two bundle directories that both hold the
-rendered manifest, and the two agree line for line. The one difference it
-allows is a comment in which the earlier name became the current one. In
+rendered manifest, and the two hold the same YAML. Comments are ignored. In
 every other case the manifest list is reported as changed. That includes:
 
 - any comparison with a recipe file, which holds no rendered manifest;
@@ -582,9 +581,11 @@ two files, the stock manifest and one of your own, and are now one:
 
 - A recipe, overlay or mixin that names one of the renamed manifests by both
   paths.
-- A `--data` overlay that extends a stock overlay, lists the manifest's
-  current path again, and supplies a file of its own there. Before the rename
-  that file was added to the stock manifest; it would now replace it.
+- A recipe that lists the stock manifest, when your `--data` directory has a
+  file of its own at the manifest's current path and one of its overlays,
+  mixins or registry entries lists that file. Before the rename your file was
+  separate from the stock manifest; it would now replace it. Recipes that do
+  not list the stock manifest are not affected.
 
 In both cases, give your own manifest a different file name and update the
 reference.

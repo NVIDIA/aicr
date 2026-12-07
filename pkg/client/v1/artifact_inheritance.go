@@ -26,7 +26,7 @@ import (
 
 // readInheritanceSource validates historical identity without attaching a
 // provider, resolving defaults, or loading any values or manifests.
-func readInheritanceSource(ctx context.Context, path string, mode recipe.InheritMode) (*recipe.RecipeResult, error) {
+func readInheritanceSource(ctx context.Context, path string, mode recipe.InheritMode, provider recipe.DataProvider) (*recipe.RecipeResult, error) {
 	data, format, err := serializer.ReadFileBytesWithKubeconfigContext(ctx, path, "")
 	if err != nil {
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest, "read inheritance source")
@@ -57,6 +57,7 @@ func readInheritanceSource(ctx context.Context, path string, mode recipe.Inherit
 		if err := result.RenamedManifestNamedTwice(); err != nil {
 			return nil, err
 		}
+		result.NoteTakenStockManifests(ctx, provider)
 	}
 	result.NormalizeDeprecated()
 	seen := map[string]bool{}
@@ -79,7 +80,7 @@ func readInheritanceSource(ctx context.Context, path string, mode recipe.Inherit
 func loadInheritanceSource(ctx context.Context, path, version string, mode recipe.InheritMode, provider recipe.DataProvider) (*recipe.RecipeResult, error) {
 	if mode == recipe.InheritNamespace {
 		if _, active := provider.(*recipe.ArtifactProvider); active {
-			return readInheritanceSource(ctx, path, mode)
+			return readInheritanceSource(ctx, path, mode, provider)
 		}
 		data, format, err := serializer.ReadFileBytesWithKubeconfigContext(ctx, path, "")
 		if err != nil {
@@ -90,11 +91,11 @@ func loadInheritanceSource(ctx context.Context, path, version string, mode recip
 			return nil, err
 		}
 		if prior.Metadata.Artifacts != nil {
-			return readInheritanceSource(ctx, path, mode)
+			return readInheritanceSource(ctx, path, mode, provider)
 		}
 	}
 	if _, active := provider.(*recipe.ArtifactProvider); active {
-		prior, err := readInheritanceSource(ctx, path, mode)
+		prior, err := readInheritanceSource(ctx, path, mode, provider)
 		if err != nil {
 			return nil, err
 		}
@@ -113,6 +114,7 @@ func loadInheritanceSource(ctx context.Context, path, version string, mode recip
 		if err := prior.RenamedManifestNamedTwice(); err != nil {
 			return nil, err
 		}
+		prior.NoteTakenStockManifests(ctx, provider)
 	}
 	prior.NormalizeDeprecated()
 	return prior, nil

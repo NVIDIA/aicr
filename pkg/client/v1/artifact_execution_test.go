@@ -235,7 +235,7 @@ func TestArtifactNamespaceInheritance(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			tt.mutate()
 			write()
-			_, err := readInheritanceSource(t.Context(), path, recipe.InheritNamespace)
+			_, err := readInheritanceSource(t.Context(), path, recipe.InheritNamespace, nil)
 			errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
 		})
 	}

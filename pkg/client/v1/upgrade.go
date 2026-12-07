@@ -25,6 +25,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"aicr.run/pkg/artifact"
@@ -38,6 +39,7 @@ import (
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/serializer"
 	"aicr.run/pkg/upgrade"
+	"gopkg.in/yaml.v3"
 )
 
 // FromCluster is the UpgradeCheckRequest.From value that reads the `from`
@@ -897,8 +899,9 @@ func componentIdentities(
 //
 // A manifest renamed between releases is one manifest, so its two paths
 // compare as equal, but only on proof: both artifacts are bundles, each
-// rendered the manifest once, and the two renderings agree line for line
-// apart from the comments the rename reworded. A site can
+// rendered the manifest once, and the two renderings hold the same YAML
+// documents; see sameYAML. Comments are not data, and the rename reworded
+// them. A site can
 // replace the file through a data directory or a catalog image, and nothing
 // but the rendering says which file a bundle used. In every other case,
 // including a recipe file, which holds no rendering, the earlier path stands
@@ -908,7 +911,7 @@ func distinctRenamedManifests(ctx context.Context, fromRef, toRef string) map[st
 	for earlier, current := range recipe.RenamedManifests() {
 		source, sourceOK := renderedManifest(ctx, fromRef, earlier, current)
 		target, targetOK := renderedManifest(ctx, toRef, earlier, current)
-		if sourceOK && targetOK && sameApartFromRename(source, target) {
+		if sourceOK && targetOK && slices.EqualFunc(source, target, sameYAML) {
 			continue
 		}
 		if distinct == nil {
@@ -919,15 +922,16 @@ func distinctRenamedManifests(ctx context.Context, fromRef, toRef string) map[st
 	return distinct
 }
 
-// renderedManifest returns what the bundle at ref rendered for the manifest
-// renamed from earlier to current. It reports false when ref is not a bundle directory, when the
+// renderedManifest returns the YAML documents the bundle at ref rendered for
+// the manifest renamed from earlier to current. It reports false when ref is not a bundle directory, when the
 // bundle rendered the manifest under both names or not at all, when the
-// rendering cannot be read whole, and when it is still a template.
+// rendering cannot be read whole or is not YAML, and when it is still a
+// template.
 //
 // A deployer writes a manifest into a templates directory, under its file
 // name or under its whole catalog path. The copies of the site's own files
 // under data/ are inputs, not renderings.
-func renderedManifest(ctx context.Context, ref, earlier, current string) ([]byte, bool) {
+func renderedManifest(ctx context.Context, ref, earlier, current string) ([]*yaml.Node, bool) {
 	dir, isBundle := bundleDirectory(ref)
 	if !isBundle {
 		return nil, false
@@ -981,35 +985,47 @@ func renderedManifest(ctx context.Context, ref, earlier, current string) ([]byte
 	if bytes.Contains(data, []byte("{{")) {
 		return nil, false
 	}
-	return data, true
+	var documents []*yaml.Node
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	for {
+		var document yaml.Node
+		err := decoder.Decode(&document)
+		if stderrors.Is(err, io.EOF) {
+			return documents, true
+		}
+		if err != nil {
+			return nil, false
+		}
+		documents = append(documents, &document)
+	}
 }
 
-// renameInComments rewrites the earlier accelerator name to the current one,
-// as the rename reworded the comments of the stock manifests.
-var renameInComments = strings.NewReplacer(
-	"VR200", "Vera Rubin NVL72",
-	"vr200", string(recipe.CriteriaAcceleratorVeraRubinNVL72),
-)
-
-// sameApartFromRename reports whether two renderings of a renamed manifest
-// agree line for line, allowing one difference only: a whole-line comment in
-// which the earlier accelerator name became the current one. Nothing else is
-// ignored, so a changed object, value or script line is a difference.
-func sameApartFromRename(earlier, current []byte) bool {
-	earlierLines := bytes.Split(earlier, []byte("\n"))
-	currentLines := bytes.Split(current, []byte("\n"))
-	if len(earlierLines) != len(currentLines) {
+// sameYAML reports whether two YAML nodes hold the same data: the same
+// structure, in the same order, with the same type and the same text for
+// every scalar. Comments and layout are not data. Scalars are compared as
+// written and not as the values they parse to, because what reads the
+// manifest may keep two spellings of one date or number apart.
+func sameYAML(a, b *yaml.Node) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	if a.Kind != b.Kind || a.ShortTag() != b.ShortTag() || a.Value != b.Value || a.Anchor != b.Anchor {
 		return false
 	}
-	for i, line := range earlierLines {
-		if bytes.Equal(line, currentLines[i]) {
-			continue
-		}
-		comments := bytes.HasPrefix(bytes.TrimSpace(line), []byte("#")) &&
-			bytes.HasPrefix(bytes.TrimSpace(currentLines[i]), []byte("#"))
-		if !comments || renameInComments.Replace(string(line)) != string(currentLines[i]) {
-			return false
-		}
+	// A plain scalar is typed by whatever reads it, and readers differ:
+	// "on" is a string to one and true to another. A quoted or block
+	// scalar is a string to all of them, so the two are not the same.
+	// An explicit tag fixes the type too: "!!str on" is a string to every
+	// reader, a bare "on" is not.
+	const fixed = yaml.TaggedStyle
+	if a.Kind == yaml.ScalarNode && (plainScalar(a) != plainScalar(b) || a.Style&fixed != b.Style&fixed) {
+		return false
 	}
-	return true
+	return sameYAML(a.Alias, b.Alias) && slices.EqualFunc(a.Content, b.Content, sameYAML)
+}
+
+// plainScalar reports whether a scalar is written without quotes and not as
+// a block.
+func plainScalar(n *yaml.Node) bool {
+	return n.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle|yaml.LiteralStyle|yaml.FoldedStyle) == 0
 }

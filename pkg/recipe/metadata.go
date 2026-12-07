@@ -313,7 +313,7 @@ func (ref *ComponentRef) ApplyRegistryDefaults(config *ComponentConfig) {
 	// into the shared registry config (see slice-aliasing overlay-merge
 	// anti-pattern in CLAUDE.md).
 	if len(ref.ManifestFiles) == 0 && len(config.ManifestFiles) > 0 {
-		ref.ManifestFiles = slices.Clone(config.ManifestFiles)
+		ref.ManifestFiles = currentRegistryManifests(config.Name, config.ManifestFiles)
 	}
 
 	// healthCheck.assertFile hydration is NOT performed in this method.
@@ -1307,6 +1307,9 @@ type RecipeMixin struct {
 		Constraints   []Constraint   `json:"constraints,omitempty" yaml:"constraints,omitempty"`
 		ComponentRefs []ComponentRef `json:"componentRefs,omitempty" yaml:"componentRefs,omitempty"`
 	} `json:"spec" yaml:"spec"`
+
+	// renamedManifests records which renamed manifests the file listed.
+	renamedManifests renamedManifestRefs
 }
 
 // RecipeMetadataHeader contains the Kubernetes-style header fields.
@@ -1329,6 +1332,9 @@ type RecipeMetadata struct {
 
 	// Spec contains the recipe specification.
 	Spec RecipeMetadataSpec `json:"spec" yaml:"spec"`
+
+	// renamedManifests records which renamed manifests the file listed.
+	renamedManifests renamedManifestRefs
 }
 
 // ConstraintWarning represents a warning about an overlay that matched criteria
@@ -1576,6 +1582,9 @@ type RecipeResult struct {
 	// dropped the gpu-operator ref whose driver.enabled=false is exactly
 	// what the NVSentinel gates key on. See DeclaredComponentRefs.
 	declaredComponents []ComponentRef
+
+	// takenStockManifests is set by NoteTakenStockManifests.
+	takenStockManifests map[string]error
 }
 
 // DataProvider returns the DataProvider that produced this result. A

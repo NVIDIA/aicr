@@ -582,7 +582,7 @@ criteria(service=, accelerator=, intent=inference, os=, platform=runai):
             - service=nvke, accelerator=gb10, os=ubuntu
             - service=nvke, accelerator=gb200, os=ubuntu
             - service=nvke, accelerator=gb300, os=ubuntu
-            - service=nvke, accelerator=vr200, os=ubuntu
+            - service=nvke, accelerator=vera-rubin-nvl72, os=ubuntu
             - service=oke, accelerator=gb200, os=ubuntu
         platform:
             - service=eks, accelerator=h100, os=ubuntu
@@ -844,7 +844,7 @@ criteria(service=, accelerator=, intent=inference, os=ubuntu, platform=runai):
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
-            - service=nvke, accelerator=vr200
+            - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=gb200
         os:
             - service=aks
@@ -853,9 +853,9 @@ criteria(service=, accelerator=, intent=inference, os=ubuntu, platform=runai):
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
-            - service=nvke, accelerator=vr200
+            - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=gb200
-            - service=rke2, accelerator=vr200
+            - service=rke2, accelerator=vera-rubin-nvl72
         platform:
             - service=eks, accelerator=h100
 criteria(service=, accelerator=, intent=training, os=, platform=):

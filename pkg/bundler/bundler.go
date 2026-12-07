@@ -330,6 +330,9 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	if err := recipeResult.RenamedManifestNamedTwice(); err != nil {
 		return nil, err
 	}
+	if err := recipeResult.RenamedManifestCollision(ctx); err != nil {
+		return nil, err
+	}
 	recipeResult = recipeResult.InCurrentSpellings()
 	validated := *recipeResult
 	validated.ComponentRefs = append([]recipe.ComponentRef(nil), recipeResult.ComponentRefs...)

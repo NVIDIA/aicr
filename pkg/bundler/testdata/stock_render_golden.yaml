@@ -3913,7 +3913,7 @@ h100-eks-ubuntu-inference-runai:
   008-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   008-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   008-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  008-nodewright-customizations/templates/tuning.yaml: 5458ad41f12a56f4c9e8222ff0ec650b049145c51807edbc005679ee8879ffe6
+  008-nodewright-customizations/templates/tuning.yaml: cd1433ee350c9c4b221813be3f9c0f0a485b7bc0adcdd9a9f168b5aad8add142
   008-nodewright-customizations/values.yaml: f7717f874ba63f20996db371fc059ccad2238ee37ab901416bab2239a95fa7e8
   009-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   009-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -3981,7 +3981,7 @@ h100-eks-ubuntu-inference-runai:
   README.md: bda0aca3daa7e9ec22269bdee8ddb64edfc8dbe520c6431b67bc0f5ca4cd1c58
   UPGRADING.md: e5fd3334ec042e3b09b215c5c1a3e1459fc99c1744d50d9afbfbc2d31be60808
   bundle-info.yaml: af8d14856e3ca779a180c374df2addc3864b85e5d2f889fcf030ecbc47cc8db3
-  checksums.txt: f7da279928f26a0774e0d2fbaa15747581150681f1a033ff767b7754d661a6f8
+  checksums.txt: f37d2b47e839f969d8d9b533315f9746fb574637fccd831f5b03951a7dd4e83c
   deploy.sh: ed5dcd410f2108afb81a7a3a88cb813a58c41010ecec6c1db016c1a84ab6d3fb
   recipe.yaml: 9215ae45d66f5c3201e18516e3eafb968bfac5edb51ff94d8781350b8a7c27e7
 h100-eks-ubuntu-training-kubeflow:
