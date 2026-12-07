@@ -152,10 +152,12 @@ func parse(data []byte, path string) (*File, error) {
 			fmt.Sprintf("failed to parse sizing file %q", path), err)
 	}
 	if hdr.Kind != Kind {
-		return nil, fileErr(path, "has kind %q, expected %q", hdr.Kind, Kind)
+		return nil, fileErr(path, "has kind %q, expected %q; use a %s document compatible with this aicr release",
+			hdr.Kind, Kind, Kind)
 	}
 	if hdr.APIVersion != header.GroupVersionV1Beta1 {
-		return nil, fileErr(path, "has apiVersion %q, expected %q", hdr.APIVersion, header.GroupVersionV1Beta1)
+		return nil, fileErr(path, "has apiVersion %q, expected %q for %s; update the file header for this aicr release",
+			hdr.APIVersion, header.GroupVersionV1Beta1, Kind)
 	}
 	var s File
 	dec := yaml.NewDecoder(bytes.NewReader(data))
@@ -224,7 +226,12 @@ func (r *Resource) validate(path string) error {
 	above := map[string]resource.Quantity{}
 	for i := len(r.Tiers) - 1; i >= 0; i-- {
 		t := &r.Tiers[i]
-		for field, q := range t.quantities() {
+		set := t.quantities()
+		for _, field := range []string{Requests, Limits} {
+			q, ok := set[field]
+			if !ok {
+				continue
+			}
 			if prev, ok := above[field]; ok && q.Cmp(prev) > 0 {
 				return fileErr(path, "resource %q tier maxNodes %d: %s memory %s is above the next higher tier's %s",
 					r.Path, t.MaxNodes, field, q.String(), prev.String())
@@ -301,8 +308,8 @@ func (t *Tier) validate(path, where string) error {
 			}
 		}
 	}
-	for field := range qs {
-		if !named[field] {
+	for _, field := range []string{Requests, Limits} {
+		if _, set := qs[field]; set && !named[field] {
 			return fileErr(path, "%s: sets %s with no measurement naming it in sets", where, field)
 		}
 	}
