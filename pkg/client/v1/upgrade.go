@@ -15,13 +15,16 @@
 package aicr
 
 import (
+	"bytes"
 	"context"
 	stderrors "errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"aicr.run/pkg/artifact"
@@ -34,6 +37,7 @@ import (
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/serializer"
 	"aicr.run/pkg/upgrade"
+	"gopkg.in/yaml.v3"
 )
 
 // FromCluster is the UpgradeCheckRequest.From value that reads the `from`
@@ -235,7 +239,8 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 	defer c.inflight.Done()
 
 	fromNames, toNames, skipped := c.objectNames(ctx, req, to)
-	fromTable, toTable := componentIdentities(from, fromNames), componentIdentities(to, toNames)
+	distinct := distinctRenamedManifests(ctx, req.From, from, req.To, to)
+	fromTable, toTable := componentIdentities(from, fromNames, distinct), componentIdentities(to, toNames, distinct)
 	var cluster clusterRead
 	if fromCluster {
 		cluster, err = c.clusterVersions(ctx, dp, req, deployer, to)
@@ -848,8 +853,11 @@ func inheritedRecipePath(ref string) (string, error) {
 // chart owns. Dropping a component's fullnameOverride renames every one of
 // them, which Helm applies as delete-and-recreate. objectNames supplies the
 // table, or nil where the artifacts could not state it.
+//
+// distinctManifests holds, per component, the earlier paths of renamed manifests that are not
+// read as their current path; see distinctRenamedManifests.
 func componentIdentities(
-	r *RecipeResult, objectNames map[string]map[string]string,
+	r *RecipeResult, objectNames map[string]map[string]string, distinctManifests map[string]map[string]bool,
 ) map[string]upgrade.Identity {
 
 	if r == nil {
@@ -872,11 +880,248 @@ func componentIdentities(
 		if r.internal != nil {
 			if ref := r.internal.GetComponentRef(c.Name); ref != nil {
 				id.Path = ref.Path
-				id.ManifestFiles = ref.ManifestFiles
-				id.PreManifestFiles = ref.PreManifestFiles
+				// A recipe saved by an earlier release names a renamed
+				// manifest by its earlier path; it is the same manifest
+				// unless a site replaced it.
+				id.ManifestFiles = recipe.CurrentManifestPaths(ref.ManifestFiles, distinctManifests[c.Name])
+				id.PreManifestFiles = recipe.CurrentManifestPaths(ref.PreManifestFiles, distinctManifests[c.Name])
 			}
 		}
 		table[c.Name] = id
 	}
 	return table
+}
+
+// distinctRenamedManifests returns the earlier paths of the renamed component
+// manifests that the two artifacts are shown to differ in.
+//
+// A manifest renamed between releases is one manifest, so its two paths
+// compare as equal: the comparison is of identity by path, here as for every
+// other manifest, and the rename moved the path and nothing else. The one
+// exception is evidence to the contrary. When both artifacts are bundles
+// that hold the manifest rendered, and the two renderings are not the same
+// YAML, a site changed the file along with its name, and the earlier path
+// stands so that the manifest list is reported as changed. A recipe file, a
+// bundle that keeps the manifest as a template and an omitted target hold no
+// rendering to compare, as they hold no object names.
+//
+// A recipe lists a manifest under a component, and any component may list
+// it, so the rendering is looked for in the release of the component the
+// source recipe lists it under. The result is keyed by that component.
+func distinctRenamedManifests(ctx context.Context, fromRef string, from *RecipeResult, toRef string, to *RecipeResult) map[string]map[string]bool {
+	if from == nil || from.internal == nil {
+		return nil
+	}
+	// Each bundle is read with its own recipe: a component one declares
+	// may be an injected release's name to the other.
+	declared, declaredTo := declaredComponents(from), declaredComponents(to)
+	var distinct map[string]map[string]bool
+	for earlier, current := range recipe.RenamedManifests() {
+		for _, ref := range from.internal.ComponentRefs {
+			// A manifest listed to apply before the chart and one listed
+			// to apply after it are rendered into different releases.
+			for _, pre := range []bool{false, true} {
+				listed := ref.ManifestFiles
+				if pre {
+					listed = ref.PreManifestFiles
+				}
+				if !slices.Contains(recipe.CurrentManifestPaths(listed, nil), current) {
+					continue
+				}
+				source, sourceOK := renderedManifest(ctx, fromRef, declared, ref.Name, pre, earlier, current)
+				target, targetOK := renderedManifest(ctx, toRef, declaredTo, ref.Name, pre, earlier, current)
+				if !sourceOK || !targetOK || slices.EqualFunc(source, target, sameYAML) {
+					continue
+				}
+				if distinct == nil {
+					distinct = make(map[string]map[string]bool)
+				}
+				if distinct[ref.Name] == nil {
+					distinct[ref.Name] = make(map[string]bool)
+				}
+				distinct[ref.Name][earlier] = true
+			}
+		}
+	}
+	return distinct
+}
+
+// renderedManifest returns the YAML documents the bundle at ref rendered for
+// the manifest renamed from earlier to current, which the recipe lists under
+// component, to apply before the chart when pre is set and after it
+// otherwise. declared names the recipe's components. It reports false when ref is not a bundle directory, when the
+// bundle does not record the release that renders the manifest, when that
+// release holds the manifest under both names or not at all, when the
+// rendering cannot be read whole or is not YAML, and when it is still a
+// template.
+//
+// The release is the one the bundle's own record names, not one guessed from
+// a directory name: another release may hold a file of the same name.
+func renderedManifest(ctx context.Context, ref string, declared []string, component string, pre bool, earlier, current string) ([]*yaml.Node, bool) {
+	dir, isBundle := bundleDirectory(ref)
+	if !isBundle {
+		return nil, false
+	}
+	info, err := bundleinfo.Read(ctx, dir)
+	if err != nil {
+		return nil, false
+	}
+	release := manifestRelease(info.Layout.Releases, declared, component, pre)
+	if release == nil {
+		return nil, false
+	}
+	// A deployer writes the manifest into the release's templates
+	// directory, under its file name or under its whole catalog path.
+	// The read is confined to the bundle as its other content is: a
+	// symlink is not followed, and only a regular file is read.
+	var data []byte
+	found := 0
+	for _, catalogPath := range []string{earlier, current} {
+		for _, file := range []string{path.Base(catalogPath), catalogPath} {
+			content, exists, readErr := bundleinfo.ReadFile(dir, path.Join(release.Path, "templates", file))
+			if readErr != nil {
+				return nil, false
+			}
+			if exists {
+				data = content
+				found++
+			}
+		}
+	}
+	if found != 1 {
+		return nil, false
+	}
+	// A deployer that leaves the manifest a template renders it later,
+	// from the file name and from values this file does not hold, so its
+	// bytes are no proof of what is deployed.
+	if bytes.Contains(data, []byte("{{")) {
+		return nil, false
+	}
+	var documents []*yaml.Node
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	for {
+		var document yaml.Node
+		err := decoder.Decode(&document)
+		if stderrors.Is(err, io.EOF) {
+			return documents, true
+		}
+		if err != nil {
+			return nil, false
+		}
+		documents = append(documents, &document)
+	}
+}
+
+// sameYAML reports whether two YAML nodes hold the same data: the same
+// structure, with sequences in the same order, and the same type and text
+// for every scalar. Comments and layout are not data. Scalars are compared as
+// written and not as the values they parse to, because what reads the
+// manifest may keep two spellings of one date or number apart.
+func sameYAML(a, b *yaml.Node) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	if a.Kind != b.Kind || a.ShortTag() != b.ShortTag() || a.Value != b.Value || a.Anchor != b.Anchor {
+		return false
+	}
+	// A plain scalar is typed by whatever reads it, and readers differ:
+	// "on" is a string to one and true to another. A quoted or block
+	// scalar is a string to all of them, so the two are not the same.
+	// An explicit tag fixes the type too: "!!str on" is a string to every
+	// reader, a bare "on" is not.
+	const fixed = yaml.TaggedStyle
+	if a.Kind == yaml.ScalarNode && (plainScalar(a) != plainScalar(b) || a.Style&fixed != b.Style&fixed) {
+		return false
+	}
+	if !sameYAML(a.Alias, b.Alias) {
+		return false
+	}
+	if a.Kind == yaml.MappingNode {
+		return sameYAMLMapping(a, b)
+	}
+	return slices.EqualFunc(a.Content, b.Content, sameYAML)
+}
+
+// sameYAMLMapping reports whether two mappings hold the same keys with the
+// same values. The order of the keys is layout, not data: no reader of the
+// manifest tells two orders apart. A mapping with a repeated key is never
+// the same as another, since readers differ on which value they keep.
+func sameYAMLMapping(a, b *yaml.Node) bool {
+	if len(a.Content) != len(b.Content) || len(a.Content)%2 != 0 {
+		return false
+	}
+	matched := make([]bool, len(b.Content)/2)
+	for i := 0; i < len(a.Content); i += 2 {
+		found := false
+		for j := 0; j < len(b.Content); j += 2 {
+			if !sameYAML(a.Content[i], b.Content[j]) {
+				continue
+			}
+			if found || matched[j/2] {
+				return false
+			}
+			found, matched[j/2] = true, true
+			if !sameYAML(a.Content[i+1], b.Content[j+1]) {
+				return false
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+// declaredComponents returns the names of the components a recipe declares.
+func declaredComponents(r *RecipeResult) []string {
+	if r == nil || r.internal == nil {
+		return nil
+	}
+	names := make([]string, 0, len(r.internal.ComponentRefs))
+	for _, ref := range r.internal.ComponentRefs {
+		names = append(names, ref.Name)
+	}
+	return names
+}
+
+// manifestRelease returns the release that renders the manifests a recipe
+// lists for component: the "-pre" release for those applied before the
+// chart, and for the others the "-post" release, or the component's own
+// release when it has no chart and so no "-post" one. It returns nil when
+// the bundle records no such release.
+//
+// Releases are told apart by name and by the recipe, not by the component a
+// bundle records for them: some deployers record the release of a component
+// named "<component>-post" under this component. So a release named
+// "<component>-post" is one injected around component only when the recipe,
+// whose components declared names, declares no component of that name, and a
+// component's own release is the one that carries its name.
+func manifestRelease(releases []bundleinfo.Release, declared []string, component string, pre bool) *bundleinfo.Release {
+	named := func(name string) *bundleinfo.Release {
+		for i := range releases {
+			if releases[i].Name == name {
+				return &releases[i]
+			}
+		}
+		return nil
+	}
+	injected := func(name string) *bundleinfo.Release {
+		if slices.Contains(declared, name) {
+			return nil
+		}
+		return named(name)
+	}
+	if pre {
+		return injected(component + "-pre")
+	}
+	if release := injected(component + "-post"); release != nil {
+		return release
+	}
+	return named(component)
+}
+
+// plainScalar reports whether a scalar is written without quotes and not as
+// a block.
+func plainScalar(n *yaml.Node) bool {
+	return n.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle|yaml.LiteralStyle|yaml.FoldedStyle) == 0
 }

@@ -19,13 +19,13 @@ import (
 	"testing"
 )
 
-// TestVR200TrainingUsesNVLSNCCLCheck pins the VR200 training leaf to the NVLS
+// TestVeraRubinNVL72TrainingUsesNVLSNCCLCheck pins the Vera Rubin NVL72 training leaf to the NVLS
 // NCCL check, guarding a failure mode that is silent rather than loud.
 //
 // The check NAME selects the transport variant and its template: the
 // performance validator dispatches nccl-all-reduce-bw{,-net,-nvls} to
 // different entrypoints, and constraintNameForVariant looks the threshold up
-// under the matching name. VR200 appears only in
+// under the matching name. Vera Rubin NVL72 appears only in
 // supportedNCCLCombinations[variantNVLS], so the bare nccl-all-reduce-bw would
 // dispatch the default variant, miss the matrix, and return validators.Skip —
 // an unsupported combination is treated as "genuinely inapplicable", not as a
@@ -39,9 +39,9 @@ import (
 // validator skip ComputeDomain/IMEX provisioning ("the supplied runtime owns
 // its fabric wiring") while the benchmark moved to a per-run namespace, so the
 // operator-precreated ComputeDomain became unreachable and the launcher
-// failed. VR200 now uses the compiled matrix entry and the embedded
+// failed. Vera Rubin NVL72 now uses the compiled matrix entry and the embedded
 // runtime-nvls.yaml instead, so the validator provisions IMEX itself.
-func TestVR200TrainingUsesNVLSNCCLCheck(t *testing.T) {
+func TestVeraRubinNVL72TrainingUsesNVLSNCCLCheck(t *testing.T) {
 	t.Parallel()
 
 	ctx, cancel := context.WithTimeout(context.Background(), adequateBuildTimeout)
@@ -49,13 +49,13 @@ func TestVR200TrainingUsesNVLSNCCLCheck(t *testing.T) {
 
 	criteria := NewCriteria()
 	criteria.Service = CriteriaServiceRKE2
-	criteria.Accelerator = CriteriaAcceleratorVR200
+	criteria.Accelerator = CriteriaAcceleratorVeraRubinNVL72
 	criteria.OS = CriteriaOSUbuntu
 	criteria.Intent = CriteriaIntentTraining
 
 	result, err := NewBuilder().BuildFromCriteria(ctx, criteria)
 	if err != nil {
-		t.Fatalf("BuildFromCriteria(rke2/vr200/ubuntu/training) failed: %v", err)
+		t.Fatalf("BuildFromCriteria(rke2/vera-rubin-nvl72/ubuntu/training) failed: %v", err)
 	}
 	if result == nil || result.Validation == nil || result.Validation.Performance == nil {
 		t.Fatal("resolved recipe has no performance validation block")
@@ -79,11 +79,11 @@ func TestVR200TrainingUsesNVLSNCCLCheck(t *testing.T) {
 	}
 	if !haveNVLS {
 		t.Errorf("performance checks %v do not include %q — the NVLS variant is what "+
-			"selects testdata/vr200/rke2/runtime-nvls.yaml", perf.Checks, nvlsCheck)
+			"selects testdata/vera-rubin-nvl72/rke2/runtime-nvls.yaml", perf.Checks, nvlsCheck)
 	}
 	if haveGeneric {
 		t.Errorf("performance checks %v include the generic %q, which dispatches the "+
-			"default variant; rke2/vr200 is not in that matrix, so the gate would be "+
+			"default variant; rke2/vera-rubin-nvl72 is not in that matrix, so the gate would be "+
 			"SKIPPED rather than run", perf.Checks, genericCheck)
 	}
 

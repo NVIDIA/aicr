@@ -255,7 +255,7 @@ components:
       defaultNamespace: kube-system
 
   # DraNet DRA network driver (kubernetes-sigs/dranet) for the ConnectX-9 RDMA
-  # fabric on VR200 (Vera Rubin NVL72) RKE2 clusters. Manifest-only (vendored
+  # fabric on Vera Rubin NVL72 RKE2 clusters. Manifest-only (vendored
   # dranet.yaml) — evaluated as a lean alternative to the NVIDIA Network
   # Operator. Publishes the mlx5 NICs as ResourceSlices (driver dra.net) and
   # injects them into pods via NRI; DeviceClass mlnx-cx9.

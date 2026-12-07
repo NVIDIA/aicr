@@ -10,7 +10,7 @@ DCGM exporter and kube-prometheus.
 already certified at [`../nvke/`](../nvke/) — platformVersion 0.22.0, on two
 ARM64 **GB200** workers. This directory does not modify that submission.
 
-It is the inference sibling of [`../trainer-nvke-vr200/`](../trainer-nvke-vr200/),
+It is the inference sibling of [`../trainer-nvke-vera-rubin-nvl72/`](../trainer-nvke-vera-rubin-nvl72/),
 which covers the same hardware under the training profile. The split follows
 the one already in the repository between
 [`v1.35/nim-eks/`](../../v1.35/nim-eks/) and
@@ -194,7 +194,7 @@ those slices belongs to the Go validator rather than the script — which, per
 the section above, did not run on this path. The collector carries no
 multi-node NVLink test of any kind, so nothing here speaks to MNNVL; that claim
 for this hardware lives in
-[`../trainer-nvke-vr200/`](../trainer-nvke-vr200/), which measured 996 GB/s
+[`../trainer-nvke-vera-rubin-nvl72/`](../trainer-nvke-vera-rubin-nvl72/), which measured 996 GB/s
 across both trays.
 
 ## The cluster was not deployed from this recipe
@@ -253,7 +253,7 @@ The workers run the `nvidia-bos-64k` kernel line. On the generic
 `nvidia-64k` kernel no driver brings the GPUs up at all — PRI reads return
 `0xbadf5720`, FSP and GSP never hand off, and every GPU fails probe with
 `-EIO`. That is a node-image property, not a recipe one, and is recorded in
-full in [`../trainer-nvke-vr200/`](../trainer-nvke-vr200/).
+full in [`../trainer-nvke-vera-rubin-nvl72/`](../trainer-nvke-vera-rubin-nvl72/).
 
 ## Caveat
 
@@ -270,6 +270,6 @@ endpoint listings and in Prometheus labels. They are RFC 1918 addresses inside
 one tenant cluster's overlay: they route nowhere outside it and name no site,
 rack or host. Tenant node names, GPU UUIDs, DCGM `pci_bus_id` labels and the
 cluster's `providerID` are retained on the same reasoning, and
-[`../trainer-nvke-vr200/`](../trainer-nvke-vr200/) retains the same classes of
+[`../trainer-nvke-vera-rubin-nvl72/`](../trainer-nvke-vera-rubin-nvl72/) retains the same classes of
 value. Commands, timestamps, versions, outcomes and measured values are
 retained verbatim.

@@ -2059,6 +2059,9 @@ func (c *Client) BundleComponents(ctx context.Context, r *RecipeResult) ([]Compo
 	if err := c.assertOwns(r); err != nil {
 		return nil, err
 	}
+	if err := r.internal.RenamedManifestNamedTwice(); err != nil {
+		return nil, err
+	}
 
 	// Snapshot Client state under the read lock — same pattern as
 	// ResolveRecipe. Capture both builder (for the closed-Client
@@ -2297,6 +2300,9 @@ func resolveHelmComponentValues(
 			helmValues[component.name] = component.values
 		}
 	}
+	// The values a caller deploys carry what the tuning package expects,
+	// as the bundle does; the recipe keeps the AICR accelerator value.
+	bundler.ResolveNodewrightTunedAccelerator(helmValues)
 	return helmValues, nil
 }
 

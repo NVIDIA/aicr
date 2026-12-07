@@ -18,9 +18,9 @@ import (
 	"testing"
 )
 
-// TestVR200NVSentinelNRIHostMountReenable pins the metadata-collector
-// re-enable wiring nvsentinel v1.22.0 unlocked on the VR200/RKE2 preview
-// coordinates (NVIDIA/NVSentinel#1742). It resolves each VR200 leaf from
+// TestVeraRubinNVL72NVSentinelNRIHostMountReenable pins the metadata-collector
+// re-enable wiring nvsentinel v1.22.0 unlocked on the Vera Rubin NVL72/RKE2 preview
+// coordinates (NVIDIA/NVSentinel#1742). It resolves each Vera Rubin NVL72 leaf from
 // the real embedded catalog and asserts the effective values that make
 // metadata-collector schedulable on the host-managed-driver + CDI/NRI
 // path: labeler.assumeDriverInstalled=true so the driver.installed
@@ -41,13 +41,13 @@ import (
 // edit that drops the runtimeClassName override, mislabels the
 // LD_LIBRARY_PATH mount, or forgets readOnly gets a targeted failure
 // rather than a mechanical golden update.
-func TestVR200NVSentinelNRIHostMountReenable(t *testing.T) {
+func TestVeraRubinNVL72NVSentinelNRIHostMountReenable(t *testing.T) {
 	t.Parallel()
 
-	vr200Ubuntu := func(intent CriteriaIntentType, platform CriteriaPlatformType) *Criteria {
+	veraRubinUbuntu := func(intent CriteriaIntentType, platform CriteriaPlatformType) *Criteria {
 		return &Criteria{
 			Service:     CriteriaServiceRKE2,
-			Accelerator: CriteriaAcceleratorVR200,
+			Accelerator: CriteriaAcceleratorVeraRubinNVL72,
 			OS:          CriteriaOSUbuntu,
 			Intent:      intent,
 			Platform:    platform,
@@ -60,15 +60,15 @@ func TestVR200NVSentinelNRIHostMountReenable(t *testing.T) {
 	}{
 		{
 			name:     "training leaf edits the block directly",
-			criteria: vr200Ubuntu(CriteriaIntentTraining, ""),
+			criteria: veraRubinUbuntu(CriteriaIntentTraining, ""),
 		},
 		{
-			name:     "training-kubeflow leaf inherits the block through vr200-rke2-ubuntu-training",
-			criteria: vr200Ubuntu(CriteriaIntentTraining, CriteriaPlatformKubeflow),
+			name:     "training-kubeflow leaf inherits the block through vera-rubin-nvl72-rke2-ubuntu-training",
+			criteria: veraRubinUbuntu(CriteriaIntentTraining, CriteriaPlatformKubeflow),
 		},
 		{
-			name:     "inference-dynamo leaf inherits the block through vr200-rke2-ubuntu-inference",
-			criteria: vr200Ubuntu(CriteriaIntentInference, CriteriaPlatformDynamo),
+			name:     "inference-dynamo leaf inherits the block through vera-rubin-nvl72-rke2-ubuntu-inference",
+			criteria: veraRubinUbuntu(CriteriaIntentInference, CriteriaPlatformDynamo),
 		},
 	}
 
@@ -199,7 +199,7 @@ func TestVR200NVSentinelNRIHostMountReenable(t *testing.T) {
 
 // nestedMetadataCollectorEnabled reads global.metadataCollector.enabled,
 // reporting whether an overlay set it at all. Unset is the wanted state
-// on the VR200 leaves: the chart defaults the subchart on, so only an
+// on the Vera Rubin NVL72 leaves: the chart defaults the subchart on, so only an
 // explicit value can turn it off.
 func nestedMetadataCollectorEnabled(values map[string]any) (value, set bool) {
 	global, ok := values["global"].(map[string]any)

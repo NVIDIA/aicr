@@ -539,7 +539,21 @@ func (s *CatalogSnapshot) ReadFile(ctx context.Context, name string) ([]byte, er
 	if err := ctx.Err(); err != nil {
 		return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "read captured catalog")
 	}
-	data, ok := s.files[path.Clean(filepath.ToSlash(name))]
+	clean := path.Clean(filepath.ToSlash(name))
+	data, ok := s.files[clean]
+	if !ok {
+		if current, renamed := renamedCatalogFile(name); renamed {
+			data, ok = s.files[current]
+		}
+	}
+	// Capture lists a site file under overlays/ that is named for the
+	// earlier accelerator value under its current path. A reference that
+	// still uses the path the site gave it reads the same file.
+	if !ok {
+		if current, renamed := currentOverlayPath(clean); renamed {
+			data, ok = s.files[current]
+		}
+	}
 	if !ok {
 		missing := &fs.PathError{Op: "read", Path: name, Err: fs.ErrNotExist}
 		if len(s.embedded) == 0 {
@@ -558,8 +572,17 @@ func (s *CatalogSnapshot) WalkDir(ctx context.Context, root string, fn fs.WalkDi
 
 // Source reports where a captured file came from, as LayeredDataProvider.Source does.
 func (s *CatalogSnapshot) Source(name string) string {
-	if source, ok := s.origins[path.Clean(filepath.ToSlash(name))]; ok {
+	clean := path.Clean(filepath.ToSlash(name))
+	if source, ok := s.origins[clean]; ok {
 		return source
+	}
+	// A file the site still ships under the path it had before the
+	// accelerator rename is listed under its current path, and is read by
+	// either. Its origin follows the same alias.
+	if current, renamed := currentCatalogPath(clean); renamed {
+		if source, ok := s.origins[current]; ok {
+			return source
+		}
 	}
 	return sourceEmbedded
 }

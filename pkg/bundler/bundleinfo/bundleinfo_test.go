@@ -983,3 +983,99 @@ func TestWarningsAreValidated(t *testing.T) {
 		})
 	}
 }
+
+// ReadFile confines a read of a bundle's content as Read confines the record:
+// a bundle from an OCI registry or a GitOps clone can carry a symlink or a
+// FIFO where a file is expected.
+func TestReadFileIsConfinedToTheBundle(t *testing.T) {
+	const rel = "010-release/templates/manifest.yaml"
+	plantFile := func(t *testing.T, path, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tests := []struct {
+		name    string
+		rel     string
+		plant   func(t *testing.T, dir string)
+		want    string
+		exists  bool
+		wantErr bool
+	}{
+		{
+			name:   "a regular file",
+			rel:    rel,
+			plant:  func(t *testing.T, dir string) { plantFile(t, filepath.Join(dir, rel), "kind: ConfigMap\n") },
+			want:   "kind: ConfigMap\n",
+			exists: true,
+		},
+		{
+			name:  "no such file",
+			rel:   rel,
+			plant: func(*testing.T, string) {},
+		},
+		{
+			name: "a symlink to a file outside the bundle",
+			rel:  rel,
+			plant: func(t *testing.T, dir string) {
+				outside := filepath.Join(t.TempDir(), "elsewhere.yaml")
+				plantFile(t, outside, "kind: Secret\n")
+				if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, rel)), 0o750); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(outside, filepath.Join(dir, rel)); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantErr: true,
+		},
+		{
+			name: "a release directory that is a symlink",
+			rel:  rel,
+			plant: func(t *testing.T, dir string) {
+				outside := t.TempDir()
+				plantFile(t, filepath.Join(outside, "templates", "manifest.yaml"), "kind: Secret\n")
+				if err := os.Symlink(outside, filepath.Join(dir, "010-release")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantErr: true,
+		},
+		{
+			name: "a fifo",
+			rel:  rel,
+			plant: func(t *testing.T, dir string) {
+				if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, rel)), 0o750); err != nil {
+					t.Fatal(err)
+				}
+				if err := unix.Mkfifo(filepath.Join(dir, rel), 0o600); err != nil {
+					t.Skipf("FIFO unsupported: %v", err)
+				}
+			},
+			wantErr: true,
+		},
+		{
+			name:    "a path that leaves the bundle",
+			rel:     "../outside.yaml",
+			plant:   func(*testing.T, string) {},
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			tt.plant(t, dir)
+			data, exists, err := bundleinfo.ReadFile(dir, tt.rel)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("ReadFile() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if exists != tt.exists || string(data) != tt.want {
+				t.Errorf("ReadFile() = %q, %v; want %q, %v", data, exists, tt.want, tt.exists)
+			}
+		})
+	}
+}

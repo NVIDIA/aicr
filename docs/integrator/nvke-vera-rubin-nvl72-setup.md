@@ -1,16 +1,16 @@
-# NVKE VR200 Setup
+# NVKE Vera Rubin NVL72 Setup
 
-The `vr200-nvke-ubuntu-*` recipes target NVKE (NVIDIA Kubernetes Engine,
-formerly NKE): bare-metal Vera Rubin (VR200) NVL72 trays provisioned by
+The `vera-rubin-nvl72-nvke-ubuntu-*` recipes target NVKE (NVIDIA Kubernetes Engine,
+formerly NKE): bare-metal Vera Rubin NVL72 trays provisioned by
 Forge/NICo, running Ubuntu 26.04 on an arm64 `-nvidia-bos-64k` kernel. Four
 Preview coordinates:
 
-- `vr200-nvke-ubuntu-training`
-- `vr200-nvke-ubuntu-training-kubeflow` — adds Kubeflow Trainer to the training
+- `vera-rubin-nvl72-nvke-ubuntu-training`
+- `vera-rubin-nvl72-nvke-ubuntu-training-kubeflow` — adds Kubeflow Trainer to the training
   leaf
-- `vr200-nvke-ubuntu-inference` — platform-neutral inference base, which
+- `vera-rubin-nvl72-nvke-ubuntu-inference` — platform-neutral inference base, which
   resolves when `--platform` is omitted
-- `vr200-nvke-ubuntu-inference-dynamo` — adds `dynamo-platform` and `grove` to
+- `vera-rubin-nvl72-nvke-ubuntu-inference-dynamo` — adds `dynamo-platform` and `grove` to
   the inference leaf
 
 All four declare `gang-scheduling`, a v1.36 MUST: the KAI Scheduler the check
@@ -22,7 +22,7 @@ Everything below applies to all four unless a section says otherwise. See
 and **The workload leaves** for what the other two add.
 
 It pairs the NVKE platform handling of `gb200-nvke-ubuntu-training` with the
-VR200 node facts of `vr200-rke2-ubuntu-training`, and differs from both on the
+Vera Rubin NVL72 node facts of `vera-rubin-nvl72-rke2-ubuntu-training`, and differs from both on the
 driver: the NVKE node image pre-bakes none, so GPU Operator installs it.
 
 ## Cluster prerequisites
@@ -57,10 +57,10 @@ A kernel-flavour measurement, so the recipe can require this, is a follow-up.
 
 ## The inference coordinate
 
-`vr200-nvke-ubuntu-inference` is the same node facts at `intent: inference`. It
+`vera-rubin-nvl72-nvke-ubuntu-inference` is the same node facts at `intent: inference`. It
 adds `agentgateway-crds` and `agentgateway` — the Gateway API surface — and
 nothing that serves a model; actual serving is
-`vr200-nvke-ubuntu-inference-dynamo`, described under **The workload leaves**.
+`vera-rubin-nvl72-nvke-ubuntu-inference-dynamo`, described under **The workload leaves**.
 
 It declares the gateway rather than expecting one on the cluster because AICR
 gates `ai_inference` on the recipe: a leaf that ships no gateway records
@@ -68,14 +68,14 @@ gates `ai_inference` on the recipe: a leaf that ships no gateway records
 "a Gateway left over from another install is not evidence for this recipe".
 
 Three things it deliberately leaves out, each matching
-`vr200-rke2-ubuntu-inference`:
+`vera-rubin-nvl72-rke2-ubuntu-inference`:
 
 - **No performance block.** An all-reduce floor is a training claim; the MNNVL
   measurement stays with the training coordinate.
 - **No AI operator.** `robust_controller_check.go` takes its subject from the
   recipe — `kubeflow-trainer`, else `dynamo-platform`, else skip — so the check
   skips for this leaf, which is why the conformance list does not schedule it.
-  `vr200-nvke-ubuntu-inference-dynamo` is the leaf that establishes
+  `vera-rubin-nvl72-nvke-ubuntu-inference-dynamo` is the leaf that establishes
   `robust_controller` for this coordinate.
 - **No east-west NIC stack.** Serving through the Gateway API needs no RoCE
   rails, so neither `network-operator` nor `sriov-ib-networks` is declared.
@@ -122,7 +122,7 @@ cluster cannot honor; with `ClusterIP` the rendered Service carries no
 
 ### Evidence
 
-Collected on a two-worker VR200 tenant cluster with no LoadBalancer present,
+Collected on a two-worker Vera Rubin NVL72 tenant cluster with no LoadBalancer present,
 with `ai_inference` PASS and `Programmed=True`. The set is recorded in
 [#3695](https://github.com/NVIDIA/aicr/pull/3695). It was collected under an
 earlier version of the collector, so no result count is quoted here.
@@ -134,14 +134,14 @@ held the ComputeDomain channel at collection time.
 
 ## The workload leaves
 
-`vr200-nvke-ubuntu-training-kubeflow` and `vr200-nvke-ubuntu-inference-dynamo`
+`vera-rubin-nvl72-nvke-ubuntu-training-kubeflow` and `vera-rubin-nvl72-nvke-ubuntu-inference-dynamo`
 exist so this coordinate can establish `robust_controller`, a v1.36 MUST. The
 check takes its subject from the recipe — `kubeflow-trainer`, else
 `dynamo-platform`, else skip — and the two plain leaves declare no AI operator,
 so a submission from either stops short of the full MUST set. Each workload
 leaf adds the operator and declares the check, following
 `gb200-nvke-ubuntu-training-kubeflow` and
-`vr200-rke2-ubuntu-inference-dynamo`.
+`vera-rubin-nvl72-rke2-ubuntu-inference-dynamo`.
 
 - **`-training-kubeflow`** takes the `platform-kubeflow` mixin, which brings
   Kubeflow Trainer and the torch-distributed `ClusterTrainingRuntime` the check
@@ -149,7 +149,7 @@ leaf adds the operator and declares the check, following
 - **`-inference-dynamo`** adds `dynamo-platform` and `grove` to the inference
   leaf — the serving platform the base deliberately leaves out.
 
-Both establish the requirement. Measured on 2026-11-07 against a VR200 NVKE
+Both establish the requirement. Measured on 2026-11-07 against a Vera Rubin NVL72 NVKE
 tenant cluster deployed from the `-inference-dynamo` bundle, the Dynamo path
 reports `robust_controller: Implemented` with no documented entry configured,
 on operator pods, an Established CRD and a webhook that rejects an invalid
@@ -158,7 +158,7 @@ because a `DynamoGraphDeployment` cannot reach a terminal condition without a
 model and GPU workers; the Kubeflow path adds a `TrainJob` reconciled to
 `Complete` on top of the same base.
 
-Neither carries a performance block. Nothing has been measured on VR200 under
+Neither carries a performance block. Nothing has been measured on Vera Rubin NVL72 under
 Dynamo, and a throughput or TTFT floor copied from another accelerator would be
 a claim about hardware these leaves have never run on.
 
@@ -287,7 +287,7 @@ is exercised by CI on merge, not on hardware here.
 
 ## Withholding the network check
 
-`nccl-all-reduce-bw-net` runs on this leaf: `vr200/nvke` is in the compiled
+`nccl-all-reduce-bw-net` runs on this leaf: `vera-rubin-nvl72/nvke` is in the compiled
 `supportedNCCLCombinations[variantNET]` matrix and the recipe declares the
 check. On a tenant where the DPU bridges only the port carrying the node
 address, the rails have no path between workers, so the check fails the
@@ -320,6 +320,6 @@ does a signed recipe attestation (`--emit-attestation`), which carries the
 - A run of thick multus (network-operator 26.10.0) on this cluster: no
   measurement yet shows pods still starting more than an hour after multus
   starts, or the 26.10.0 nic-configuration-daemon discovering ConnectX-9.
-- A stable VR200 product matcher; until then, mixed GPU pools need
+- A stable Vera Rubin NVL72 product matcher; until then, mixed GPU pools need
   `--node-selector`.
 

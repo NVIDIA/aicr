@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# vr200-nvke-ubuntu-training plus Kubeflow Trainer, so this coordinate has a
+# vera-rubin-nvl72-nvke-ubuntu-training plus Kubeflow Trainer, so this coordinate has a
 # leaf that can establish robust_controller.
 #
 # robust_controller is a v1.36 MUST, and robust_controller_check.go takes its
@@ -23,26 +23,26 @@
 kind: RecipeMetadata
 apiVersion: aicr.run/v1beta1
 metadata:
-  name: vr200-nvke-ubuntu-training-kubeflow
+  name: vera-rubin-nvl72-nvke-ubuntu-training-kubeflow
 
 spec:
-  base: vr200-nvke-ubuntu-training
+  base: vera-rubin-nvl72-nvke-ubuntu-training
 
   criteria:
     service: nvke
-    accelerator: vr200
+    accelerator: vera-rubin-nvl72
     os: ubuntu
     intent: training
     platform: kubeflow
 
   # The os-ubuntu mixin is deliberately NOT used, matching the base and
-  # vr200-rke2-ubuntu-training-kubeflow: it pins Ubuntu 24.04 / kernel >= 6.8,
-  # while VR200 runs Ubuntu 26.04 on the 7.0 arm64 64k-page kernel.
+  # vera-rubin-nvl72-rke2-ubuntu-training-kubeflow: it pins Ubuntu 24.04 / kernel >= 6.8,
+  # while Vera Rubin NVL72 runs Ubuntu 26.04 on the 7.0 arm64 64k-page kernel.
   mixins:
     - platform-kubeflow
 
   # Restated from the base: snapshot resolution checks a leaf's own
-  # constraints. The kernel floor is load-bearing on VR200 -- the generic
+  # constraints. The kernel floor is load-bearing on Vera Rubin NVL72 -- the generic
   # nvidia-64k kernel brings no GPU up at all.
   constraints:
     - name: K8s.server.version
