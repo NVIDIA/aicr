@@ -1,0 +1,190 @@
+// Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package bom
+
+import (
+	"bytes"
+	stderrors "errors"
+	"fmt"
+	"io"
+	"path"
+	"strings"
+
+	"github.com/distribution/reference"
+	"gopkg.in/yaml.v3"
+
+	"aicr.run/pkg/errors"
+)
+
+// DeclaredImagesFile is the name of the file, beside a component's values in
+// recipes/components/<name>/, that declares the images it deploys that no
+// default render shows.
+const DeclaredImagesFile = "images.yaml"
+
+const declaredRereadHint = "Read the images its operator launches at that version and add an entry"
+
+// DeclaredImages lists the images a component's operator launches at run
+// time, which rendering its chart does not show.
+//
+// Each entry is recorded against the chart version it was read for, so a pin
+// bump has no entry until someone re-reads the operator's images.
+type DeclaredImages struct {
+	Component string          `yaml:"component"`
+	Charts    []DeclaredChart `yaml:"charts"`
+}
+
+// DeclaredChart lists the declared images of one chart version. Launched
+// holds the images the chart's operator launches at run time.
+type DeclaredChart struct {
+	Repository    string          `yaml:"repository"`
+	Chart         string          `yaml:"chart"`
+	SourceVersion string          `yaml:"sourceVersion"`
+	Launched      []DeclaredImage `yaml:"launched"`
+}
+
+// DeclaredImage is one declared image reference. Source says where the
+// reference comes from, such as the env var the operator reads.
+type DeclaredImage struct {
+	Image  string `yaml:"image"`
+	Source string `yaml:"source"`
+}
+
+// ParseDeclaredImages decodes and validates the images.yaml document of the
+// named component. It returns an ErrCodeInvalidRequest error for an empty
+// document, an unknown field, a missing required field, a second YAML
+// document, a component other than component, a duplicate entry or image, or
+// an image that is not a valid reference with a tag or digest.
+func ParseDeclaredImages(component string, data []byte) (*DeclaredImages, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	var d DeclaredImages
+	if err := dec.Decode(&d); err != nil {
+		if stderrors.Is(err, io.EOF) {
+			return nil, errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("declared images document of component %q is empty", component))
+		}
+		return nil, errors.Wrap(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("parse declared images of component %q", component), err)
+	}
+	var extra any
+	if err := dec.Decode(&extra); !stderrors.Is(err, io.EOF) {
+		return nil, errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("declared images of component %q hold more than one YAML document", component))
+	}
+	if d.Component != component {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"declared images of component %q name component %q", component, d.Component))
+	}
+	if err := d.validate(); err != nil {
+		return nil, err
+	}
+	return &d, nil
+}
+
+func (d *DeclaredImages) validate() error {
+	if len(d.Charts) == 0 {
+		return d.invalid("declares no charts")
+	}
+	seen := map[string]struct{}{}
+	for _, c := range d.Charts {
+		if c.Repository == "" || c.Chart == "" || c.SourceVersion == "" {
+			return d.invalid("chart entry needs repository, chart and sourceVersion")
+		}
+		key := fmt.Sprintf("chart %s %s@%s", strings.TrimSuffix(c.Repository, "/"), path.Base(c.Chart), c.SourceVersion)
+		if err := d.checkEntry(seen, key, c.Launched); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (d *DeclaredImages) checkEntry(seen map[string]struct{}, key string, images []DeclaredImage) error {
+	if _, dup := seen[key]; dup {
+		return d.invalid("duplicate entry for " + key)
+	}
+	seen[key] = struct{}{}
+	if len(images) == 0 {
+		return d.invalid(key + " lists no launched images")
+	}
+	refs := map[string]struct{}{}
+	for _, i := range images {
+		if err := validImageRef(i.Image); err != nil {
+			return d.invalid(fmt.Sprintf("%s: image %q: %v", key, i.Image, err))
+		}
+		if i.Source == "" {
+			return d.invalid(fmt.Sprintf("%s: image %q has no source", key, i.Image))
+		}
+		if _, dup := refs[i.Image]; dup {
+			return d.invalid(fmt.Sprintf("%s lists image %q twice", key, i.Image))
+		}
+		refs[i.Image] = struct{}{}
+	}
+	return nil
+}
+
+func (d *DeclaredImages) invalid(msg string) error {
+	return errors.New(errors.ErrCodeInvalidRequest,
+		fmt.Sprintf("declared images of component %q: %s", d.Component, msg))
+}
+
+// validImageRef rejects a reference that does not parse or that names neither
+// a tag nor a digest, which a runtime would resolve to a moving latest tag.
+func validImageRef(ref string) error {
+	named, err := reference.ParseNormalizedNamed(ref)
+	if err != nil {
+		return err
+	}
+	if reference.IsNameOnly(named) {
+		return stderrors.New("needs a tag or digest")
+	}
+	return nil
+}
+
+// ChartFor returns the entry for a deployed chart. Charts match by the last
+// path segment of chart and by version, and the entry from repository wins.
+// When repository has no entry for the chart at any version, as for a chart
+// mirrored to an internal repository, the only entry from another repository
+// with that chart and version applies. It returns an ErrCodeInvalidRequest
+// error when no entry applies, or when several do.
+func (d *DeclaredImages) ChartFor(repository, chart, version string) (*DeclaredChart, error) {
+	var matches []*DeclaredChart
+	repositoryKnown := false
+	for i := range d.Charts {
+		c := &d.Charts[i]
+		if path.Base(c.Chart) != path.Base(chart) {
+			continue
+		}
+		if strings.TrimSuffix(c.Repository, "/") == strings.TrimSuffix(repository, "/") {
+			if c.SourceVersion == version {
+				return c, nil
+			}
+			repositoryKnown = true
+		} else if c.SourceVersion == version {
+			matches = append(matches, c)
+		}
+	}
+	deployed := fmt.Sprintf("chart %s %s@%s", repository, path.Base(chart), version)
+	if repositoryKnown {
+		matches = nil
+	}
+	switch len(matches) {
+	case 0:
+		return nil, d.invalid("no entry for " + deployed + ". " + declaredRereadHint)
+	case 1:
+		return matches[0], nil
+	}
+	return nil, d.invalid(fmt.Sprintf("%s matches entries from %d other repositories. Add an entry for %s",
+		deployed, len(matches), repository))
+}
