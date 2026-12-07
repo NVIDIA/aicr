@@ -50,6 +50,11 @@ type ValidatorResult struct {
 	// (see TestResult.Images).
 	Images []PodImage
 
+	// InputVersion is the ValidationInput version the validator image reads,
+	// from its result-contract stamp. Zero when the stamp carries none or is
+	// not the runner's own. It is not copied into the report.
+	InputVersion int
+
 	// Duration is the wall-clock execution time.
 	Duration time.Duration
 

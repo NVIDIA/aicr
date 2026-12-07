@@ -249,4 +249,26 @@ type Environment struct {
 
 	// TestEnvironment is the logical test environment (e.g., "eks-h100-training").
 	TestEnvironment string `json:"testEnvironment,omitempty"`
+
+	// Extra holds AICR's additions to the environment, mirroring the CTRF
+	// spec's extra object.
+	Extra *EnvironmentExtra `json:"extra,omitempty"`
+}
+
+// EnvironmentExtra is AICR's extension of the CTRF environment.
+type EnvironmentExtra struct {
+	// Catalog identifies the recipe catalog the validation read: the catalog
+	// the validator catalog was loaded from, and the one the caller derives
+	// check inputs from. Nil when that catalog records no identity.
+	Catalog *CatalogIdentity `json:"catalog,omitempty"`
+}
+
+// CatalogIdentity mirrors recipe.CatalogIdentity, the value a recipe records
+// as metadata.catalog.
+type CatalogIdentity struct {
+	// Mode is "embedded", "layered" or "standalone".
+	Mode string `json:"mode"`
+
+	// Digest is "sha256:" followed by the hex digest of the catalog's files.
+	Digest string `json:"digest"`
 }

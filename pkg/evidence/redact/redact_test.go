@@ -427,6 +427,20 @@ func TestCTRFPreservesSignal(t *testing.T) {
 	}
 }
 
+// The report's environment names the recipe catalog by mode and content
+// digest, which identify no cluster, so minimal evidence keeps them.
+func TestCTRFKeepsCatalogIdentity(t *testing.T) {
+	catalog := ctrf.CatalogIdentity{Mode: "standalone", Digest: "sha256:" + strings.Repeat("ab", 32)}
+	in := &ctrf.Report{Results: ctrf.Results{Environment: &ctrf.Environment{Extra: &ctrf.EnvironmentExtra{Catalog: &catalog}}}}
+
+	out, _ := redact.CTRF(in)
+
+	env := out.Results.Environment
+	if env == nil || env.Extra == nil || env.Extra.Catalog == nil || *env.Extra.Catalog != catalog {
+		t.Errorf("environment = %+v, want catalog %+v kept", env, catalog)
+	}
+}
+
 func TestCTRFAllowlistsExtra(t *testing.T) {
 	tests := []struct {
 		name string

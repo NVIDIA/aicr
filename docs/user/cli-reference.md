@@ -1660,6 +1660,19 @@ Results are output in CTRF (Common Test Report Format) — an industry-standard 
 
 > **Note:** The `tests` array above is truncated for brevity. A full validation run produces one entry per check across all phases. Each entry includes `stdout` with detailed diagnostic output.
 
+The report also names the recipe catalog the run read, in `results.environment.extra.catalog`. It has the same `mode` and `digest` a recipe records as `metadata.catalog`, so you can tell whether a report came from the embedded catalog or from a `--data` directory, and from which contents. It is absent when the catalog records no identity. See [Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes).
+
+```json
+"environment": {
+  "extra": {
+    "catalog": {
+      "mode": "layered",
+      "digest": "sha256:3f6c0e1b7a52d94c8e0b1f2a6d7c5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d"
+    }
+  }
+}
+```
+
 **Test Statuses:**
 | Status | Description |
 |--------|-------------|

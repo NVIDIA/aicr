@@ -1129,6 +1129,11 @@ const (
 	PreflightCleanupTimeout = 30 * time.Second
 )
 
+// ConfigMapMaxBytes is the most the keys and values of one ConfigMap may total
+// (the API server's limit of 1 MiB). The validation input is checked against
+// it before validator Jobs launch.
+const ConfigMapMaxBytes = 1 << 20
+
 // HTTP response limits for conformance checks.
 const (
 	// HTTPResponseBodyLimit is the maximum size in bytes for HTTP response bodies

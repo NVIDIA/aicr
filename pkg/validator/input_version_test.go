@@ -1,0 +1,268 @@
+// Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package validator
+
+import (
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/snapshotter"
+	"aicr.run/pkg/validator/catalog"
+	"aicr.run/pkg/validator/ctrf"
+	v1 "aicr.run/pkg/validator/v1"
+)
+
+const testCatalogDigest = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+
+// identifiedProvider reports a fixed catalog identity, or fails to.
+type identifiedProvider struct {
+	recipe.DataProvider
+	identity *recipe.CatalogIdentity
+	err      error
+}
+
+func (p identifiedProvider) CatalogIdentity() (*recipe.CatalogIdentity, error) {
+	return p.identity, p.err
+}
+
+func TestSelectedCatalog(t *testing.T) {
+	embedded := recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "")
+	identified := func(mode string) recipe.DataProvider {
+		return identifiedProvider{DataProvider: embedded, identity: &recipe.CatalogIdentity{Mode: mode, Digest: testCatalogDigest}}
+	}
+	tests := []struct {
+		name         string
+		provider     recipe.DataProvider
+		wantMode     string
+		wantExternal bool
+		wantErr      bool
+	}{
+		{name: "no provider reads the embedded catalog"},
+		{name: "embedded", provider: identified(recipe.CatalogModeEmbedded), wantMode: recipe.CatalogModeEmbedded},
+		{name: "layered", provider: identified(recipe.CatalogModeLayered), wantMode: recipe.CatalogModeLayered, wantExternal: true},
+		{name: "standalone", provider: identified(recipe.CatalogModeStandalone), wantMode: recipe.CatalogModeStandalone, wantExternal: true},
+		{name: "catalog that records no identity", provider: struct{ recipe.DataProvider }{embedded}, wantExternal: true},
+		{name: "identity cannot be computed", provider: identifiedProvider{DataProvider: embedded,
+			err: errors.New(errors.ErrCodeUnavailable, "catalog unreadable")}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := New(WithDataProvider(tt.provider)).selectedCatalog()
+			if tt.wantErr {
+				errorstest.WantReportedCode(t, err, errors.ErrCodeUnavailable)
+				return
+			}
+			if err != nil {
+				t.Fatalf("selectedCatalog() error = %v", err)
+			}
+			if got.external != tt.wantExternal {
+				t.Errorf("external = %v, want %v", got.external, tt.wantExternal)
+			}
+			if tt.wantMode == "" {
+				if got.identity != nil {
+					t.Errorf("identity = %+v, want none", got.identity)
+				}
+				return
+			}
+			if want := (ctrf.CatalogIdentity{Mode: tt.wantMode, Digest: testCatalogDigest}); got.identity == nil || *got.identity != want {
+				t.Errorf("identity = %+v, want %+v", got.identity, want)
+			}
+		})
+	}
+}
+
+func TestSelectedCatalogIdentifiesTheEmbeddedCatalog(t *testing.T) {
+	embedded := recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "")
+	got, err := New(WithDataProvider(embedded)).selectedCatalog()
+	if err != nil {
+		t.Fatalf("selectedCatalog() error = %v", err)
+	}
+	want, err := embedded.CatalogIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.external || got.identity == nil || got.identity.Mode != recipe.CatalogModeEmbedded || got.identity.Digest != want.Digest {
+		t.Errorf("selection = %+v (identity %+v), want the embedded catalog %+v", got, got.identity, want)
+	}
+}
+
+func TestRequireCatalogInputVersion(t *testing.T) {
+	const derived, plain = "derives-from-catalog", "reads-no-catalog"
+	t.Cleanup(v1.SetCatalogInputVersionForTesting(derived, 2))
+	external := catalogSelection{external: true}
+
+	tests := []struct {
+		name     string
+		selected catalogSelection
+		check    string
+		exitCode int32
+		reported int
+		withheld string // the verdict named in the message, empty when credited
+	}{
+		{name: "image reports the needed version", selected: external, check: derived, reported: 2},
+		{name: "image reports a later version", selected: external, check: derived, reported: 3},
+		{name: "pass from an image without a version", selected: external, check: derived, withheld: ctrf.StatusPassed},
+		{name: "pass from an image with an older version", selected: external, check: derived, reported: 1, withheld: ctrf.StatusPassed},
+		{name: "failure from an older image", selected: external, check: derived, exitCode: 1, withheld: ctrf.StatusFailed},
+		{name: "skip from an older image", selected: external, check: derived, exitCode: 2, withheld: ctrf.StatusSkipped},
+		{name: "timeout is reported as it is", selected: external, check: derived, exitCode: -1},
+		{name: "crash is reported as it is", selected: external, check: derived, exitCode: 137},
+		{name: "embedded catalog", check: derived},
+		{name: "check that derives nothing from the catalog", selected: external, check: plain},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			const message = "message from the check"
+			result := &ctrf.ValidatorResult{Name: tt.check, ExitCode: tt.exitCode, TerminationMsg: message, InputVersion: tt.reported}
+
+			requireCatalogInputVersion(tt.selected, result)
+
+			if tt.withheld == "" {
+				if result.ExitCode != tt.exitCode || result.TerminationMsg != message {
+					t.Errorf("result = exit %d, %q; want it unchanged", result.ExitCode, result.TerminationMsg)
+				}
+				return
+			}
+			if result.CTRFStatus() != ctrf.StatusOther {
+				t.Errorf("status = %s, want %s", result.CTRFStatus(), ctrf.StatusOther)
+			}
+			for _, want := range []string{"too old", derived, "version 2", "its " + tt.withheld + " verdict is not credited"} {
+				if !strings.Contains(result.TerminationMsg, want) {
+					t.Errorf("message %q lacks %q", result.TerminationMsg, want)
+				}
+			}
+			reported := "reported none"
+			if tt.reported > 0 {
+				reported = "reported 1"
+			}
+			if !strings.Contains(result.TerminationMsg, reported) {
+				t.Errorf("message %q lacks %q", result.TerminationMsg, reported)
+			}
+		})
+	}
+}
+
+// A check whose Job passes is credited or withheld by runPhase according to
+// the selected catalog. The fake cluster's pod logs carry no result stamp, as
+// an image that predates the input version would.
+func TestRunPhaseWithholdsVerdictOfOldImage(t *testing.T) {
+	const check = "derives-from-catalog"
+	t.Cleanup(v1.SetCatalogInputVersionForTesting(check, 1))
+	cat := &catalog.ValidatorCatalog{Validators: []catalog.ValidatorEntry{
+		{Name: check, Phase: "deployment", Image: "example.com/check:v1"},
+	}}
+	identity := &ctrf.CatalogIdentity{Mode: recipe.CatalogModeStandalone, Digest: testCatalogDigest}
+
+	for _, tt := range []struct {
+		name     string
+		selected catalogSelection
+		want     string
+	}{
+		{"standalone catalog", catalogSelection{identity: identity, external: true}, ctrf.StatusOther},
+		{"embedded catalog", catalogSelection{}, ctrf.StatusPassed},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			v := New(WithRunID(testRunID), WithCleanup(false))
+			got, err := v.runPhase(t.Context(), abandonClient(t, false), nil, cat, tt.selected, PhaseDeployment,
+				validationWithChecks(map[Phase][]string{PhaseDeployment: {check}}))
+			if err != nil {
+				t.Fatalf("runPhase: %v", err)
+			}
+			result := got.Report.Results.Tests[0]
+			if result.Status != tt.want {
+				t.Errorf("status = %s, want %s (message %q)", result.Status, tt.want, result.Message)
+			}
+			if withheld := strings.Contains(result.Message, "too old"); withheld != (tt.want == ctrf.StatusOther) {
+				t.Errorf("message = %q, names an old image = %v", result.Message, withheld)
+			}
+			env := got.Report.Results.Environment
+			if tt.selected.identity == nil {
+				if env != nil {
+					t.Errorf("environment = %+v, want none without a catalog identity", env)
+				}
+				return
+			}
+			if env == nil || env.Extra == nil || env.Extra.Catalog == nil || *env.Extra.Catalog != *identity {
+				t.Errorf("environment = %+v, want catalog %+v", env, identity)
+			}
+		})
+	}
+}
+
+func TestEnsureDataConfigMapsStampsInputVersion(t *testing.T) {
+	cs := newFakeClusterClient()
+	in := &v1.ValidationInput{InputVersion: 99}
+
+	if err := EnsureDataConfigMaps(t.Context(), cs, "ns", "run", &snapshotter.Snapshot{}, in); err != nil {
+		t.Fatalf("EnsureDataConfigMaps() error = %v", err)
+	}
+	cm, err := cs.CoreV1().ConfigMaps("ns").Get(t.Context(), defaults.ValidationConfigMapPrefix+"run", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get validation ConfigMap: %v", err)
+	}
+	var written v1.ValidationInput
+	if err = yaml.Unmarshal([]byte(cm.Data[validationInputKey]), &written); err != nil {
+		t.Fatal(err)
+	}
+	if written.InputVersion != v1.ValidationInputVersion {
+		t.Errorf("written inputVersion = %d, want %d", written.InputVersion, v1.ValidationInputVersion)
+	}
+	if in.InputVersion != 99 {
+		t.Errorf("caller's input was mutated: inputVersion = %d", in.InputVersion)
+	}
+}
+
+func TestEnsureDataConfigMapsRejectsOversizedInput(t *testing.T) {
+	sized := func(valueBytes int) *v1.ValidationInput {
+		return &v1.ValidationInput{Constraints: []recipe.Constraint{{Name: "filler", Value: strings.Repeat("x", valueBytes)}}}
+	}
+	// The serialized input is the filler plus a fixed overhead, measured here
+	// so the two cases straddle the limit exactly.
+	probe, err := yaml.Marshal(&v1.ValidationInput{InputVersion: v1.ValidationInputVersion,
+		Constraints: []recipe.Constraint{{Name: "filler", Value: ""}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fits := defaults.ConfigMapMaxBytes - len(validationInputKey) - len(probe) + len(`""`)
+
+	t.Run("at the limit", func(t *testing.T) {
+		cs := newFakeClusterClient()
+		if err := EnsureDataConfigMaps(t.Context(), cs, "ns", "run", &snapshotter.Snapshot{}, sized(fits)); err != nil {
+			t.Fatalf("EnsureDataConfigMaps() error = %v, want an input at the limit accepted", err)
+		}
+	})
+	t.Run("one byte over", func(t *testing.T) {
+		cs := newFakeClusterClient()
+		err := EnsureDataConfigMaps(t.Context(), cs, "ns", "run", &snapshotter.Snapshot{}, sized(fits+1))
+		errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+		if err == nil || !strings.Contains(err.Error(), "over the 1048576-byte limit") {
+			t.Errorf("error = %v, want it to name the limit", err)
+		}
+		list, listErr := cs.CoreV1().ConfigMaps("ns").List(t.Context(), metav1.ListOptions{})
+		if listErr != nil {
+			t.Fatal(listErr)
+		}
+		if len(list.Items) != 0 {
+			t.Errorf("wrote %d ConfigMap(s) before rejecting the input, want none", len(list.Items))
+		}
+	})
+}

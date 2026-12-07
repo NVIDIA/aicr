@@ -1930,3 +1930,50 @@ func TestCaptureValidatorOutputGatesImagesOnSchema(t *testing.T) {
 		})
 	}
 }
+
+// TestCaptureValidatorOutputReadsInputVersion verifies the ValidationInput
+// version is recorded only from the runner's own stamp, under the rule that
+// gates image lines, and is never published.
+func TestCaptureValidatorOutputReadsInputVersion(t *testing.T) {
+	stamp := func(schema, nonce, version string) string {
+		return ctrf.ExtraLinePrefix + `{"inputVersion":"` + version + `","resultNonce":"` + nonce + `","resultSchema":"` + schema + `"}` + "\n"
+	}
+	current := ctrf.ResultSchemaVersion
+	unversioned := ctrf.ExtraLinePrefix + `{"resultNonce":"` + testNonce + `","resultSchema":"` + current + `"}` + "\n"
+	relayed := ctrf.ExtraLinePrefix + `{"inputVersion":"7"}` + "\n"
+	tests := []struct {
+		name string
+		logs string
+		want int
+	}{
+		{"runner stamp", stamp(current, testNonce, "3"), 3},
+		{"stamp without a version", unversioned, 0},
+		{"no stamp", "plain output\n", 0},
+		{"stamp without the nonce", stamp(current, "", "3"), 0},
+		{"another Job's nonce", stamp(current, "OTHERNONCE", "3"), 0},
+		{"schema that relays output unfiltered", stamp("1", testNonce, "3"), 0},
+		{"version on a later line only", unversioned + relayed, 0},
+		{"later line does not replace the stamp", stamp(current, testNonce, "3") + relayed, 3},
+		{"zero", stamp(current, testNonce, "0"), 0},
+		{"negative", stamp(current, testNonce, "-1"), 0},
+		{"not canonical", stamp(current, testNonce, "03"), 0},
+		{"not a number", stamp(current, testNonce, "latest"), 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := NewDeployer(Config{Namespace: "ns", Entry: testEntry(),
+				LogReader: scriptedLogs(logResponse{logs: tt.logs}).read})
+			d.resultNonce = testNonce
+			result := d.newResult()
+
+			d.captureValidatorOutput(t.Context(), "pod", result)
+
+			if result.InputVersion != tt.want {
+				t.Errorf("InputVersion = %d, want %d", result.InputVersion, tt.want)
+			}
+			if got, ok := result.Extra[ctrf.ExtraKeyInputVersion]; ok {
+				t.Errorf("published inputVersion = %q, want none", got)
+			}
+		})
+	}
+}

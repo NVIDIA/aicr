@@ -642,6 +642,11 @@ metadata:
   v2.0.0 and fails after that, except for one case that entry lists as still
   loading and two it lists as not settled. See
   [Recipes loaded against a different catalog](../user/deprecations.md#recipes-loaded-against-a-different-catalog).
+- **Validation reports carry it.** Each phase's CTRF report from
+  `aicr validate` records the catalog the run read, in
+  `results.environment.extra.catalog`, with the same `mode` and `digest`. This
+  is the catalog selected for the run, which can differ from the one the
+  recipe records.
 - **Older aicr releases.** A release that predates this field rejects v4
   evidence as an unknown predicateType. It also decodes saved
   `aicr.run/v1beta2` recipes strictly, so it rejects any such recipe carrying

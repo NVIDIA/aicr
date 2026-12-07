@@ -19,6 +19,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,6 +35,7 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	k8sclient "aicr.run/pkg/k8s/client"
+	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/snapshotter"
 	"aicr.run/pkg/validator/catalog"
 	"aicr.run/pkg/validator/ctrf"
@@ -403,6 +405,11 @@ func (v *Validator) ValidatePhases(
 		return v.phasesSkipped(cat, phases, "skipped - no-cluster mode"), nil
 	}
 
+	selected, err := v.selectedCatalog()
+	if err != nil {
+		return nil, err
+	}
+
 	cs, err := v.prepareCluster(ctx, validationInput, snap)
 	if err != nil {
 		return nil, err
@@ -414,7 +421,7 @@ func (v *Validator) ValidatePhases(
 	}()
 
 	results, err = v.runPhases(ctx, func(phase Phase) (*PhaseResult, error) {
-		return v.runPhase(ctx, cs.clientset, cs.factory, cat, phase, validationInput)
+		return v.runPhase(ctx, cs.clientset, cs.factory, cat, selected, phase, validationInput)
 	}, cat, phases)
 	if err != nil {
 		return results, err
@@ -528,6 +535,11 @@ func (v *Validator) ValidatePhase(
 		return v.phaseSkipped(cat, phase, "skipped - no-cluster mode"), nil
 	}
 
+	selected, err := v.selectedCatalog()
+	if err != nil {
+		return nil, err
+	}
+
 	cs, err := v.prepareCluster(ctx, validationInput, snap)
 	if err != nil {
 		return nil, err
@@ -538,7 +550,61 @@ func (v *Validator) ValidatePhase(
 		err = v.clusterCleanupError(err, v.deferClusterCleanup(cs.clientset))
 	}()
 
-	return v.runPhase(ctx, cs.clientset, cs.factory, cat, phase, validationInput)
+	return v.runPhase(ctx, cs.clientset, cs.factory, cat, selected, phase, validationInput)
+}
+
+// catalogSelection describes the recipe catalog a run reads.
+type catalogSelection struct {
+	// identity is the catalog's recorded identity, nil when it records none.
+	identity *ctrf.CatalogIdentity
+	// external reports a layered or standalone catalog, whose files can
+	// differ from the catalog built into a validator image.
+	external bool
+}
+
+// selectedCatalog identifies the catalog of v's data provider. A Validator
+// without a provider reads the embedded catalog and reports no identity.
+func (v *Validator) selectedCatalog() (catalogSelection, error) {
+	if v.dataProvider == nil {
+		return catalogSelection{}, nil
+	}
+	cmp, err := (&recipe.RecipeResult{}).CompareCatalogIdentity(v.dataProvider)
+	if err != nil {
+		return catalogSelection{}, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to identify the recipe catalog")
+	}
+	if cmp.Selected == nil {
+		return catalogSelection{external: true}, nil
+	}
+	return catalogSelection{
+		identity: &ctrf.CatalogIdentity{Mode: cmp.Selected.Mode, Digest: cmp.Selected.Digest},
+		external: cmp.Selected.Mode != recipe.CatalogModeEmbedded,
+	}, nil
+}
+
+// requireCatalogInputVersion withholds the verdict of a check that derives
+// its expectations from the recipe catalog when its image did not report the
+// ValidationInput version that carries them. Such an image read the catalog
+// built into it, which a layered or standalone catalog can differ from. A
+// result that is not a verdict, such as a timeout or unread logs, is left as
+// it is.
+func requireCatalogInputVersion(selected catalogSelection, result *ctrf.ValidatorResult) {
+	required, derives := v1.CatalogInputVersion(result.Name)
+	if !selected.external || !derives || result.InputVersion >= required {
+		return
+	}
+	verdict := result.CTRFStatus()
+	if verdict == ctrf.StatusOther {
+		return
+	}
+	reported := "none"
+	if result.InputVersion > 0 {
+		reported = strconv.Itoa(result.InputVersion)
+	}
+	result.ExitCode = -1
+	result.TerminationMsg = fmt.Sprintf(
+		"validator image is too old for a layered or standalone recipe catalog: check %q needs validation input version %d "+
+			"and the image reported %s, so it read the catalog built into the image and its %s verdict is not credited",
+		result.Name, required, reported, verdict)
 }
 
 // preflightDeclaredChecks fails closed when any declared check name does not
@@ -624,6 +690,7 @@ func (v *Validator) runPhase(
 	clientset kubernetes.Interface,
 	factory informers.SharedInformerFactory,
 	cat *catalog.ValidatorCatalog,
+	selected catalogSelection,
 	phase Phase,
 	validationInput *v1.ValidationInput,
 ) (*PhaseResult, error) {
@@ -632,6 +699,9 @@ func (v *Validator) runPhase(
 	allEntries := cat.ForPhase(phase)
 
 	builder := ctrf.NewBuilder("aicr", v.Version, string(phase))
+	if selected.identity != nil {
+		builder.SetEnvironment(&ctrf.Environment{Extra: &ctrf.EnvironmentExtra{Catalog: selected.identity}})
+	}
 
 	// Filter catalog entries by checks declared in the validation for this
 	// phase, then withhold the ones the caller skipped, recording each on the
@@ -763,6 +833,7 @@ func (v *Validator) runPhase(
 			captureCtx, captureCancel = detachedCleanupContext(ctx)
 			result = deployer.ExtractResult(captureCtx)
 		}
+		requireCatalogInputVersion(selected, result)
 
 		builder.AddResult(result)
 		slog.Info("validator completed", "name", entry.Name, "status", result.CTRFStatus())
@@ -1029,12 +1100,19 @@ func (v *Validator) phaseSkipped(cat *catalog.ValidatorCatalog, phase Phase, rea
 	}
 }
 
+// validationInputKey is the key of the validation input in its ConfigMap.
+const validationInputKey = "validation.yaml"
+
 // EnsureDataConfigMaps creates or updates snapshot and validation ConfigMaps.
 // Creates ConfigMaps named aicr-snapshot-{runID} and aicr-validation-{runID}
 // (defaults.SnapshotConfigMapPrefix / defaults.ValidationConfigMapPrefix + the
 // run ID) with create-or-update semantics. External controllers should call
 // this after generating a runID and before rendering validator Jobs. The Jobs
 // mount these ConfigMaps at /data/snapshot and /data/validation.
+//
+// The validation input is written with v1.ValidationInputVersion as its
+// InputVersion. An input too large for a ConfigMap returns
+// ErrCodeInvalidRequest before either ConfigMap is written.
 func EnsureDataConfigMaps(
 	ctx context.Context,
 	clientset kubernetes.Interface,
@@ -1049,9 +1127,20 @@ func EnsureDataConfigMaps(
 		return errors.Wrap(errors.ErrCodeInternal, "failed to serialize snapshot", err)
 	}
 
-	validationYAML, err := yaml.Marshal(validationInput)
+	stamped := validationInput
+	if validationInput != nil {
+		versioned := *validationInput
+		versioned.InputVersion = v1.ValidationInputVersion
+		stamped = &versioned
+	}
+	validationYAML, err := yaml.Marshal(stamped)
 	if err != nil {
 		return errors.Wrap(errors.ErrCodeInternal, "failed to serialize validation", err)
+	}
+	if size := len(validationInputKey) + len(validationYAML); size > defaults.ConfigMapMaxBytes {
+		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"validation input is %d bytes, over the %d-byte limit of the ConfigMap that carries it to the validator Jobs",
+			size, defaults.ConfigMapMaxBytes))
 	}
 
 	snapshotCMName := defaults.SnapshotConfigMapPrefix + runID
@@ -1063,7 +1152,7 @@ func EnsureDataConfigMaps(
 		data string
 	}{
 		{snapshotCMName, "snapshot.yaml", string(snapshotYAML)},
-		{validationCMName, "validation.yaml", string(validationYAML)},
+		{validationCMName, validationInputKey, string(validationYAML)},
 	} {
 		configMap := &corev1.ConfigMap{
 			ObjectMeta: metav1.ObjectMeta{

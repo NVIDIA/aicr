@@ -810,6 +810,58 @@ first lines, where a relayed `##AICR-EXTRA##` line might otherwise come first.
 The orchestrator strips `resultNonce` from every `##AICR-EXTRA##` line, so it
 is never published.
 
+### Validation input version
+
+The validation input the Jobs mount carries `inputVersion`, the
+`v1.ValidationInputVersion` of the caller that wrote it (currently `1`).
+`validator.EnsureDataConfigMaps` sets it, so a value in a recipe is
+overwritten. An input that would not fit the ConfigMap's 1 MiB limit fails
+with `INVALID_REQUEST` before either data ConfigMap is written.
+
+The runner's `##AICR-EXTRA##` stamp also carries `inputVersion`: the version
+the image reads. The orchestrator records it under the rule that gates image
+lines, so only from a stamp with the Job's `resultNonce` and a schema of 2 or
+later. It strips the key from every `##AICR-EXTRA##` line, so it is never
+published.
+
+The version exists for checks that derive their expectations from the recipe
+catalog, such as expected resource names read from a values file. Such a
+check must read them from the validation input, which the caller fills from
+the catalog the user selected. An older image ignores the new field and reads
+the catalog built into the image instead, which a layered or standalone
+catalog can differ from.
+
+`v1.CatalogInputVersion` lists each such check with the first input version
+that carries its inputs. The list is empty today: no check has moved yet. For
+a listed check, when the selected catalog is layered or standalone, or records
+no identity:
+
+- a pass, failure or skip from an image that reports an older version, or
+  none, is reported `other`, with a message saying the image is too old for
+  the catalog;
+- a result that is not a verdict, such as a timeout or unread logs, is
+  reported as before; and
+- a check that is not listed is unaffected, including a custom validator that
+  reports only through its exit code.
+
+With the embedded catalog nothing changes, because the image's catalog is the
+selected one.
+
+To move a check's catalog read to the caller:
+
+1. Add the derived field to `v1.ValidationInput`, and fill it in
+   `pkg/validator` from the caller's `DataProvider`, as
+   `resolveBenchmarkRuntimeRef` does.
+2. Bump `v1.ValidationInputVersion` and describe the new version in its
+   comment.
+3. List the check in `catalogInputVersions` with that version.
+4. Delete the check's read of the embedded catalog.
+
+Each phase's CTRF report names the catalog the run read, in
+`results.environment.extra.catalog`, with the same `mode` and `digest` a
+recipe records as `metadata.catalog`. It is absent when the catalog records
+no identity.
+
 All are parsed with `strings.CutPrefix` and the parsers are pure, unit-tested
 functions. They are separate channels on purpose: `RESULT:` surfaces live
 metrics to a human watching a run, so it carries unbounded free-form text and is

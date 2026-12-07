@@ -1457,7 +1457,9 @@ the inference performance check's aiperf-bench pod). Other pods a check
 launches, such as NCCL or conformance probe pods, are not listed. `images` keeps
 up to 16 well-formed image records, unaliased, including any mirror registry
 host. A record with no digest does not prove the image ran, and a digest
-identifies an image only together with its platform. The signed predicate
+identifies an image only together with its platform. Each report's
+`environment.extra.catalog` keeps the mode and digest of the recipe catalog the
+run read. The signed predicate
 records the applied policy in a `redaction` block, and the bundle self-verifies
 exactly like a full one. Pass `--full` to publish the raw payloads instead.
 
