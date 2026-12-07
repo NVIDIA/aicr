@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 
 	"aicr.run/pkg/bundler/config"
@@ -68,6 +69,11 @@ func sizingFixtureProvider(t *testing.T) recipe.DataProvider {
 
 func sizingFixtureProviderWithValues(t *testing.T, valuesDoc string) recipe.DataProvider {
 	t.Helper()
+	return sizingFixtureProviderWithDocs(t, sizingFixtureDoc, valuesDoc)
+}
+
+func sizingFixtureProviderWithDocs(t *testing.T, sizingDoc, valuesDoc string) recipe.DataProvider {
+	t.Helper()
 	registryYAML := []byte(`apiVersion: aicr.run/v1beta1
 kind: ComponentRegistry
 components:
@@ -79,7 +85,7 @@ components:
 `)
 	tmpData := providertest.WriteDir(t, map[string][]byte{
 		recipe.RegistryFileName: registryYAML,
-		sizingFixtureFile:       []byte(sizingFixtureDoc),
+		sizingFixtureFile:       []byte(sizingDoc),
 		sizingFixtureValues:     []byte(valuesDoc),
 	})
 	embedded := recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "")
@@ -556,6 +562,31 @@ func TestExtractComponentValuesInstallSizing(t *testing.T) {
 			if got := rows[sizingFixtureComponent]; !reflect.DeepEqual(got, tt.wantRows) {
 				t.Errorf("rows = %+v, want %+v", got, tt.wantRows)
 			}
+		})
+	}
+}
+
+// TestExtractComponentValuesRejectsInvalidSizingFile fails when an invalid
+// sizing file bundles the component unsized instead of failing the bundle.
+func TestExtractComponentValuesRejectsInvalidSizingFile(t *testing.T) {
+	invalid := strings.Replace(sizingFixtureDoc, "basis: gpuNodes", "basis: nodes", 1)
+	if invalid == sizingFixtureDoc {
+		t.Fatal("fixture has no basis line to break")
+	}
+	provider := sizingFixtureProviderWithDocs(t, invalid, sizingFixtureValuesDoc)
+	for _, deployer := range []config.DeployerType{config.DeployerHelm, config.DeployerArgoCDHelm} {
+		t.Run(string(deployer), func(t *testing.T) {
+			b, err := New(WithConfig(config.NewConfig(config.WithDeployer(deployer),
+				config.WithEstimatedNodeCount(200), config.WithSizeMemory(true))))
+			if err != nil {
+				t.Fatal(err)
+			}
+			rr := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{
+				{Name: sizingFixtureComponent, Type: "helm", ValuesFile: sizingFixtureValues, Source: "https://charts.example.com"},
+			}}
+			rr.BindDataProvider(provider)
+			_, err = b.extractComponentValues(context.Background(), rr)
+			errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
 		})
 	}
 }

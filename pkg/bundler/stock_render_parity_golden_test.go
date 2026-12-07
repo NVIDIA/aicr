@@ -124,6 +124,12 @@ func runaiStockRenderInputs() []config.Option {
 
 var stockRenderOptIns = []stockRenderOptIn{
 	{
+		// The stock leaves pin a node count without memory sizing.
+		name: "h100-eks-ubuntu-training-kubeflow+size-memory",
+		leaf: "h100-eks-ubuntu-training-kubeflow",
+		opts: []config.Option{config.WithSizeMemory(true)},
+	},
+	{
 		name:   "h100-eks-ubuntu-training-kubeflow+dra-eviction-node-label",
 		leaf:   "h100-eks-ubuntu-training-kubeflow",
 		opts:   []config.Option{config.WithDRAEvictionNodeLabel(config.DefaultDRAEvictionNodeLabel())},
@@ -512,7 +518,6 @@ func renderLeafFileDigests(ctx context.Context, t *testing.T, rr *recipe.RecipeR
 		config.WithStorageClass("aicr-parity-rwo"),
 		config.WithSharedStorageClass("aicr-parity-rwx"),
 		config.WithEstimatedNodeCount(3),
-		config.WithSizeMemory(true),
 	}
 
 	b, err := New(WithConfig(config.NewConfig(append(opts, extra...)...)))

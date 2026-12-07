@@ -106,6 +106,42 @@ func TestBundleGolden_Sizing(t *testing.T) {
 	}
 }
 
+// TestGenerate_SizesOnlyThePrimaryApplication fails when a sized component's
+// -pre, -post or -readiness Application is treated as sized: those are
+// path-based, which sizing rejects.
+func TestGenerate_SizesOnlyThePrimaryApplication(t *testing.T) {
+	g := sizingFixtureGenerator(200)
+	g.RepoURL = "https://github.com/example/repo.git"
+	manifest := func(name string) map[string]map[string][]byte {
+		return map[string]map[string][]byte{"gpu-operator": {
+			"components/gpu-operator/manifests/" + name + ".yaml": []byte(
+				"apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: " + name + "\n"),
+		}}
+	}
+	g.ComponentPreManifests = manifest("pre")
+	g.ComponentPostManifests = manifest("post")
+	g.ComponentReadiness = map[string]map[string][]byte{"gpu-operator": {"readiness.yaml": readinessGateManifest(t)}}
+
+	outputDir := t.TempDir()
+	if _, err := g.Generate(context.Background(), outputDir); err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+	for name, wantSized := range map[string]bool{
+		"gpu-operator":           true,
+		"gpu-operator-pre":       false,
+		"gpu-operator-post":      false,
+		"gpu-operator-readiness": false,
+	} {
+		tmpl, err := os.ReadFile(filepath.Join(outputDir, "templates", name+".yaml"))
+		if err != nil {
+			t.Fatalf("read %s template: %v", name, err)
+		}
+		if got := strings.Contains(string(tmpl), annotationSizingNodeCount); got != wantSized {
+			t.Errorf("%s template carries the sizing annotation = %v, want %v", name, got, wantSized)
+		}
+	}
+}
+
 func TestHelmTemplate_Sizing(t *testing.T) {
 	helmtest.RequireBinary(t)
 
