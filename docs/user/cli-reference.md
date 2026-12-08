@@ -873,11 +873,12 @@ read error and no component name.
 Validating one file checks the references that file makes itself, and
 resolves only that file's own recipe: an overlay with criteria resolves for
 those criteria, and a mixin, a registry file or an overlay without criteria
-resolves none. A missing file the file names is then `info`, even when a
-selectable overlay elsewhere reads it and bundling that overlay fails. A
-file that a selectable overlay inherits from its base, or from a mixin, is
-not checked either. Validate the catalog, with no file argument, to fail on
-those.
+resolves none. A missing file is an `error` when the file's own recipe
+reads it, and a missing health check is an `error` as before. Any other
+missing file the file names is `info`, even when a selectable overlay
+elsewhere reads it and bundling that overlay fails. A file that a selectable
+overlay inherits from its base, or from a mixin, is not checked either.
+Validate the catalog, with no file argument, to fail on those.
 
 Without `--external-only`, a path that only the embedded catalog has still
 resolves. When neither `--data` nor `spec.recipe.data` selects a catalog, a

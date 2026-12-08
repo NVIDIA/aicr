@@ -439,14 +439,19 @@ file resolves at most that file's own overlay. It used to pass such a
 catalog, which then failed when a bundle was built from that recipe. The Go
 SDK's `ValidateRecipeCatalog` functions return the same `error` diagnostic.
 
-This ships without a notice window for a recipe that bundles without
-options, because bundling already rejects it: the change brings the static
-check in line with it.
+This ships without a notice window. Bundling already rejects the recipe as
+authored, so the change brings the static check in line with it, as
+[RELEASE.md](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#notice-owed-before-removal)
+allows for closing a fail-open gate.
 
 One case is newly rejected even though it bundles. Validation does not apply
 bundle-time options, so a recipe that bundles only because an option drops
 the missing file now fails. Two examples are `--set <component>:enabled=false`
-and `--set dynamo-platform:a4xStorageClass.create=false`.
+and `--set dynamo-platform:a4xStorageClass.create=false`. The maintainers
+decided that the waiver covers this case too. A bundle-time option is the
+operator's change to the recipe at install time, not part of the catalog,
+and the catalog itself names a file it does not have. No ADR governs this
+check, so this entry records the rationale.
 
 A missing health check also fails the command, as before. Any other missing
 file that the catalog names is reported as `info` and does not fail the
