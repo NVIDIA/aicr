@@ -100,7 +100,8 @@ func (b *DefaultBundler) planSizing(ctx context.Context, rr *recipe.RecipeResult
 // finishSizing runs once every override is applied and fails when a
 // resource sizing lowered ends with its request above its limit. Rows of a
 // component sized at install follow buildRows. It reports whether sizing
-// lowered a field or built a row.
+// lowered a field, or for a component sized at install whether the row the
+// bundle's own count selects lowers one.
 func (b *DefaultBundler) finishSizing(p sizingPlan, ref *recipe.ComponentRef, values map[string]any,
 	provider recipe.DataProvider) (bool, error) {
 
@@ -115,7 +116,15 @@ func (b *DefaultBundler) finishSizing(p sizingPlan, ref *recipe.ComponentRef, va
 		return len(p.applied) > 0, nil
 	}
 	rows, err := b.installRows(p, ref, values, provider)
-	return len(rows) > 0, err
+	if err != nil {
+		return false, err
+	}
+	for i := range rows {
+		if b.Config.SizingNodeCount() <= rows[i].MaxNodes {
+			return len(rows[i].Values) > 0, nil
+		}
+	}
+	return false, nil
 }
 
 // installRows builds the argocd-helm rows of a component sized at install,
@@ -165,7 +174,7 @@ func (b *DefaultBundler) installSizing(ctx context.Context, rr *recipe.RecipeRes
 }
 
 // sizedAtInstall reports whether ref is sized from the argocd-helm root value
-// sizing.nodeCount instead of --nodes. Only an upstream chart that is not
+// deployer.sizing.nodeCount instead of --nodes. Only an upstream chart that is not
 // vendored reads its values from static/ at install; every other component
 // bakes them at generation time.
 func (b *DefaultBundler) sizedAtInstall(ref *recipe.ComponentRef) bool {

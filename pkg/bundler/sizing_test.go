@@ -610,6 +610,7 @@ func TestSizeMemoryWarnsWhenItChangesNothing(t *testing.T) {
 		{name: "count above every tier", deployer: config.DeployerHelm, nodes: 5000, wantWarn: true},
 		{name: "install rows are built", deployer: config.DeployerArgoCDHelm, nodes: 200},
 		{name: "overrides leave no install row", deployer: config.DeployerArgoCDHelm, nodes: 200, set: both, wantWarn: true},
+		{name: "install count above every tier", deployer: config.DeployerArgoCDHelm, nodes: 5000, wantWarn: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -737,7 +738,7 @@ func TestNodeCountAloneDoesNotSizeMemory(t *testing.T) {
 }
 
 // TestBuildDeployerHandsSizingToArgoCDHelm fails when the argocd-helm
-// generator does not receive the rows and the default sizing.nodeCount.
+// generator does not receive the rows and the default deployer.sizing.nodeCount.
 func TestBuildDeployerHandsSizingToArgoCDHelm(t *testing.T) {
 	provider := sizingFixtureProvider(t)
 	cfg := config.NewConfig(
