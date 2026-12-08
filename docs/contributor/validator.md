@@ -916,13 +916,16 @@ chart pins and image values the caller reads.
 
 To move a check's catalog read to the caller:
 
-1. Add the derived field to `v1.ValidationInput`, and fill it in
-   `pkg/validator` from the caller's `DataProvider`, as
-   `resolveBenchmarkRuntimeRef` does.
-2. Bump `v1.ValidationInputVersion` and describe the new version in its
+1. Add the derived field to `v1.CatalogInputs` or `v1.ComponentInputs`, and
+   fill it in `deriveCatalogInputs` in `pkg/validator`, which reads the
+   caller's `DataProvider`. External controllers reach it through
+   `validator.DeriveCatalogInputs`.
+2. Read the field in the check through `v1.RequireCatalogInputs`, which
+   fails closed on an input older than the check needs.
+3. Bump `v1.ValidationInputVersion` and describe the new version in its
    comment.
-3. List the check in `catalogInputVersions` with that version.
-4. Delete the check's read of the embedded catalog.
+4. List the check in `catalogInputVersions` with that version.
+5. Delete the check's read of the embedded catalog.
 
 The CTRF report of each phase that ran its checks names the catalog the
 caller selected, in `results.environment.extra.catalog`, with the same `mode`
@@ -2566,10 +2569,10 @@ components' asserts are subject only to their own render-based suppression.
 The suppression must be expressed **in the recipe** — an overlay-declared
 component `overrides:` (how `tuningEnabled: false` ships as the AKS default)
 or an inline `overrides:` in the recipe file — because that is what the
-render sees. Two boundaries follow from *where* the deployment validator
-gets its inputs (it runs in-cluster inside a Job, reading the recipe from a
-mounted ConfigMap with **no `DataProvider`** — only the embedded data baked
-into the validator image):
+render sees. `aicr validate` renders the recipe's manifests from the
+selected catalog, embedded or `--data`, before the validator Jobs run, and
+passes the result in the validation input (`catalog.components`). Two
+boundaries follow:
 
 - **A bundle-time-only `--set` is not honored.** `aicr bundle --set
   nodewrightcustomizations:tuningEnabled=false` is applied in the bundler and
@@ -2601,13 +2604,12 @@ into the validator image):
   see cleared. When the Deployment or env is absent it falls back to the two
   chart defaults. A list error or more than one matching Deployment fails
   closed, and the same cardinality check fails the operator's health check.
-- **`--data`-external files referenced by path are not readable in the Job.**
-  A component whose `manifestFiles` or base `valuesFile` exist only in an
-  external `--data` directory cannot be read by the embedded-only validator
-  (a pre-existing constraint for `manifestFiles`; the render's `valuesFile`
-  read shares the same embedded scope). It fails **closed** — an error, never
-  a false pass. In practice `nodewright-customizations` ships no values file
-  and uses inline `overrides:`, so there is no exposure here today.
+
+A component whose `manifestFiles` or `valuesFile` exist only in a `--data`
+directory is rendered from that directory, because the render reads the
+selected catalog. A file the catalog cannot serve, or a manifest that does
+not render, stops the run before any Job launches: an error, never a false
+pass.
 
 **Chart-shape constants are pinned to the charts (#2629).** The Go readiness
 checks hardcode facts that upstream charts define, not AICR:

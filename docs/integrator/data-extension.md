@@ -30,7 +30,10 @@ An explicit `--external-only=false` overrides the config setting. Neither
 Your directory must provide `registry.yaml`, `overlays/base.yaml` for recipe
 resolution, and every referenced overlay, mixin, component values file,
 manifest, upgrade record and health-check assertion. Validator operations
-also require `validators/catalog.yaml`. Required files or entries that are
+also require `validators/catalog.yaml`. An NCCL check that self-installs
+Kubeflow Trainer also needs a `kubeflow-trainer` entry in `registry.yaml`,
+unless the recipe or `AICR_NCCL_TRAINER_VERSION` gives the version; without
+one it fails with `INVALID_REQUEST`. Required files or entries that are
 missing produce an error naming the missing input. Optional files remain
 optional; they never inherit embedded content. `aicr recipe validate --data
 ./catalog --external-only` reports every referenced file that is missing in
@@ -57,9 +60,12 @@ sends the checks what they need from it:
 
 One check still reads the image's own catalog: `secondary-network-attachment`.
 A validator image that does not read these inputs reports an older input
-version than your `aicr` writes, or none. With `--data`, its verdict for
-those checks is reported `other`; use a validator image that matches your
-`aicr`.
+version than your `aicr` writes, or none. With `--data` or an artifact
+inventory, its verdict for those checks is reported `other`. The reverse
+skew fails, whatever the catalog: a check in a newer image that needs a
+derived value fails with `INVALID_REQUEST` on the older input. Use a
+validator image that matches your `aicr`; a newer image, such as `edge`,
+needs an `aicr` built from the same or a later commit.
 Artifact-signing commands that specifically sign the shipped
 catalog do not accept `--data` or `--external-only`.
 
