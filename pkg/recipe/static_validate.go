@@ -540,15 +540,26 @@ func (s *staticReferences) record(result *RecipeResult) {
 			continue
 		}
 		if ref.ValuesFile != "" {
-			s.read[ref.ValuesFile] = true
+			s.read[readKey(ref.ValuesFile)] = true
 		}
 		for _, name := range ref.PreManifestFiles {
-			s.read[name] = true
+			s.read[readKey(name)] = true
 		}
 		for _, name := range ref.ManifestFiles {
-			s.read[name] = true
+			s.read[readKey(name)] = true
 		}
 	}
+}
+
+// readKey is the form in which record and report compare a path. A resolved
+// recipe names a renamed manifest by its current path, whichever path the
+// document wrote, and either path can carry a leading "./".
+func readKey(file string) string {
+	clean := cleanManifestPath(file)
+	if current, renamed := renamedManifests[clean]; renamed {
+		return current
+	}
+	return clean
 }
 
 // report adds a diagnostic for each reference check could not resolve, on
@@ -563,7 +574,7 @@ func (s *staticReferences) report(check *catalogReferenceCheck, fileOf func(Cata
 	}
 	for _, ref := range missing {
 		problem := ref.Problem()
-		if !ref.Required && !s.read[ref.Path] {
+		if !ref.Required && !s.read[readKey(ref.Path)] {
 			problem = staticAdvisory{problem}
 		}
 		add(fileOf(ref), ref.Field, problem)

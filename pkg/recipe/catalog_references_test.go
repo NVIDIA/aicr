@@ -216,6 +216,18 @@ func TestMissingCatalogReferencesComponentRefFields(t *testing.T) {
 	}
 }
 
+// cancelingWalk cancels the caller's context when the catalog is walked, as
+// the metadata store does while it loads.
+type cancelingWalk struct {
+	DataProvider
+	cancel context.CancelFunc
+}
+
+func (p *cancelingWalk) WalkDir(ctx context.Context, root string, fn fs.WalkDirFunc) error {
+	p.cancel()
+	return p.DataProvider.WalkDir(ctx, root, fn)
+}
+
 // scriptedProvider fails chosen paths and counts reads.
 type scriptedProvider struct {
 	DataProvider
@@ -321,6 +333,21 @@ func TestCatalogReferenceCheckHonorsContext(t *testing.T) {
 		_, err := MissingCatalogReferences(ctx, catalogProvider(t, smallCatalogDir(t, nil), true))
 		errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeCanceled)
 	})
+	t.Run("canceled while the catalog loads", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		provider := &cancelingWalk{DataProvider: catalogProvider(t, smallCatalogDir(t, nil), true), cancel: cancel}
+		t.Cleanup(func() {
+			EvictCachedStore(provider)
+			EvictCachedRegistry(provider)
+			EvictCachedCriteriaRegistry(provider)
+		})
+		missing, err := MissingCatalogReferences(ctx, provider)
+		errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeCanceled)
+		if missing != nil {
+			t.Errorf("result = %+v, want none from an interrupted check", missing)
+		}
+	})
 	t.Run("canceled during a read", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -371,6 +398,12 @@ func smallOverlay(name, base, criteria, ref string) []byte {
 }
 
 const absentValues = "components/custom/absent-values.yaml"
+
+// A manifest renamed by #4217, by its earlier and its current path.
+const (
+	earlierManifest = "components/sriov-ib-networks/manifests/nvke-vr200.yaml"
+	currentManifest = "components/sriov-ib-networks/manifests/nvke-vera-rubin-nvl72.yaml"
+)
 
 // wantReference is one expected diagnostic for a missing file.
 func wantReference(file, field, severity, kind, path string) StaticDiagnostic {
@@ -443,6 +476,55 @@ func TestValidateStaticCatalogReportsMissingReferences(t *testing.T) {
 				CatalogReferenceManifestFile, "components/custom/absent-pre.yaml")},
 		},
 		{
+			// The registry keeps the path as written, and a resolved recipe
+			// names the manifest by its current path, which bundling reads.
+			name: "registry manifest named by its earlier path",
+			edit: func(files map[string][]byte) {
+				delete(files, smallManifest)
+				files["registry.yaml"] = []byte(strings.Replace(string(files["registry.yaml"]), smallManifest, earlierManifest, 1))
+			},
+			want: []StaticDiagnostic{wantReference("registry.yaml", "components[custom].manifestFiles[0]", "error",
+				CatalogReferenceManifestFile, earlierManifest)},
+		},
+		{
+			// Resolution writes a renamed manifest's current path in its
+			// canonical form, without the "./".
+			name: "registry manifest named by its current path with a leading ./",
+			edit: func(files map[string][]byte) {
+				delete(files, smallManifest)
+				files["registry.yaml"] = []byte(strings.Replace(string(files["registry.yaml"]), smallManifest, "./"+currentManifest, 1))
+			},
+			want: []StaticDiagnostic{wantReference("registry.yaml", "components[custom].manifestFiles[0]", "error",
+				CatalogReferenceManifestFile, "./"+currentManifest)},
+		},
+		{
+			// Loading an overlay already rewrites the path, with a deprecation
+			// warning, so the diagnostic names the current one.
+			name: "overlay manifest named by its earlier path",
+			edit: func(files map[string][]byte) {
+				files["overlays/base.yaml"] = []byte(smallOverlayHeader + "base\nspec:\n  componentRefs:\n    - name: custom\n      type: helm\n" +
+					"      valuesFile: " + smallValues + "\n      manifestFiles:\n        - " + earlierManifest + "\n")
+			},
+			want: []StaticDiagnostic{wantReference("overlays/base.yaml", "spec.componentRefs[0].manifestFiles[0]", "error",
+				CatalogReferenceManifestFile, currentManifest)},
+		},
+		{
+			name: "earlier manifest path the catalog has under its current name",
+			edit: func(files map[string][]byte) {
+				files[currentManifest] = []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: renamed\n")
+				files["overlays/base.yaml"] = []byte(smallOverlayHeader + "base\nspec:\n  componentRefs:\n    - name: custom\n      type: helm\n" +
+					"      valuesFile: " + smallValues + "\n      manifestFiles:\n        - " + earlierManifest + "\n")
+			},
+		},
+		{
+			name: "current manifest path the catalog has under its earlier name",
+			edit: func(files map[string][]byte) {
+				files[earlierManifest] = []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: renamed\n")
+				files["overlays/base.yaml"] = []byte(smallOverlayHeader + "base\nspec:\n  componentRefs:\n    - name: custom\n      type: helm\n" +
+					"      valuesFile: " + smallValues + "\n      manifestFiles:\n        - " + currentManifest + "\n")
+			},
+		},
+		{
 			// Bundling resolves values for every component, whatever its
 			// type, so a Kustomize component's missing values file fails it.
 			name: "values file of a Kustomize component",
@@ -452,6 +534,56 @@ func TestValidateStaticCatalogReportsMissingReferences(t *testing.T) {
 			},
 			want: []StaticDiagnostic{{File: "overlays/kustomize.yaml", Field: "spec.componentRefs[0].valuesFile", Severity: "error",
 				Message: `[INVALID_REQUEST] values file "` + absentValues + `" of component "unused" is not in the catalog`}},
+		},
+		{
+			// A resolved recipe keeps a path as written, so "./" must not
+			// hide that the recipe reads it.
+			name: "paths a leaf reads written with a leading ./",
+			edit: func(files map[string][]byte) {
+				files["registry.yaml"] = []byte(strings.Replace(string(files["registry.yaml"]), "      - "+smallManifest, "      - ./"+smallManifest, 1))
+				delete(files, smallManifest)
+				files["overlays/dotted.yaml"] = smallOverlay("dotted", "base", "gke",
+					"      valuesFile: ./"+absentValues+"\n      preManifestFiles:\n        - ./components/custom/absent-pre.yaml\n")
+			},
+			// The registry is reported after the overlays it is checked
+			// against.
+			want: []StaticDiagnostic{
+				wantReference("overlays/dotted.yaml", "spec.componentRefs[0].valuesFile", "error", CatalogReferenceValuesFile, "./"+absentValues),
+				wantReference("overlays/dotted.yaml", "spec.componentRefs[0].preManifestFiles[0]", "error",
+					CatalogReferenceManifestFile, "./components/custom/absent-pre.yaml"),
+				wantReference("registry.yaml", "components[custom].manifestFiles[0]", "error", CatalogReferenceManifestFile, "./"+smallManifest),
+			},
+		},
+		{
+			name: "empty registry manifest entry a leaf inherits",
+			edit: func(files map[string][]byte) {
+				files["registry.yaml"] = []byte(strings.Replace(string(files["registry.yaml"]), "      - "+smallManifest+"\n",
+					"      - "+smallManifest+"\n      - \"\"\n", 1))
+			},
+			want: []StaticDiagnostic{{File: "registry.yaml", Field: "components[custom].manifestFiles[1]", Severity: "error",
+				Message: `[INVALID_REQUEST] manifest file entry of component "custom" is empty`}},
+		},
+		{
+			name: "empty manifest and pre-manifest entries a leaf reads",
+			edit: func(files map[string][]byte) {
+				files["overlays/empty.yaml"] = smallOverlay("empty", "base", "gke",
+					"      preManifestFiles:\n        - \"\"\n      manifestFiles:\n        - \"\"\n")
+			},
+			want: []StaticDiagnostic{
+				{File: "overlays/empty.yaml", Field: "spec.componentRefs[0].preManifestFiles[0]", Severity: "error",
+					Message: `[INVALID_REQUEST] manifest file entry of component "custom" is empty`},
+				{File: "overlays/empty.yaml", Field: "spec.componentRefs[0].manifestFiles[0]", Severity: "error",
+					Message: `[INVALID_REQUEST] manifest file entry of component "custom" is empty`},
+			},
+		},
+		{
+			name: "empty manifest entry no recipe reads",
+			edit: func(files map[string][]byte) {
+				files["mixins/reference-test.yaml"] = []byte("apiVersion: aicr.run/v1beta1\nkind: RecipeMixin\nmetadata:\n  name: reference-test\nspec:\n" +
+					"  componentRefs:\n    - name: custom\n      manifestFiles:\n        - \"\"\n")
+			},
+			want: []StaticDiagnostic{{File: "mixins/reference-test.yaml", Field: "spec.componentRefs[0].manifestFiles[0]", Severity: "info",
+				Message: `[INVALID_REQUEST] manifest file entry of component "custom" is empty`}},
 		},
 		{
 			name: "leaf whose component is disabled",
@@ -544,6 +676,21 @@ func TestValidateStaticFileReportsMissingReferences(t *testing.T) {
 			}
 		})
 	}
+
+	// One file's own references are checked, not the ones it inherits.
+	t.Run("selectable overlay that inherits a missing file", func(t *testing.T) {
+		dir := smallCatalogDir(t, func(files map[string][]byte) {
+			delete(files, smallValues)
+			files["overlays/leaf.yaml"] = smallOverlay("leaf", "base", "gke", "      overrides:\n        marker: leaf\n")
+		})
+		diagnostics, err := ValidateStaticExternal(t.Context(), filepath.Join(dir, "overlays", "leaf.yaml"), dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(diagnostics) != 0 {
+			t.Errorf("diagnostics %+v, want none: the missing file is the base's reference", diagnostics)
+		}
+	})
 
 	// Without --data the references resolve against the embedded catalog.
 	t.Run("overlay without a data directory", func(t *testing.T) {

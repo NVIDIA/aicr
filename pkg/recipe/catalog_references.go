@@ -61,14 +61,16 @@ type CatalogReference struct {
 	// catalog merges registries, so an index would not match the file.
 	Field string
 
-	// Required reports that every recipe resolved from the catalog fails
-	// without the file, which holds for a registry entry's health check.
-	// It is false for every other reference, because the document alone does
-	// not settle it: a later layer can replace a ref's values file or
-	// disable the component, a ref's own manifest list replaces the
-	// registry's, and bundling only warns about an unreadable upgrade
-	// record. A caller that resolves recipes can tell which of those paths
-	// a recipe reads.
+	// Required reports that catalog validation treats the missing file as
+	// fatal whatever recipes the catalog resolves to. It is true for a
+	// registry entry's health check, which static validation has always
+	// failed on, although a recipe that skips health checks resolves
+	// without one. It is false for every other reference, because the
+	// document alone does not settle whether a recipe reads it: a later
+	// layer can replace a ref's values file or disable the component, a
+	// ref's own manifest list replaces the registry's, and bundling only
+	// warns about an unreadable upgrade record. A caller that resolves
+	// recipes can tell which of those paths a recipe reads.
 	Required bool
 
 	// Kind is what the path is expected to be, one of the CatalogReference
@@ -88,6 +90,10 @@ type CatalogReference struct {
 // missing file is ErrCodeInvalidRequest. An unreadable one keeps the code of
 // its read error, or ErrCodeInternal when that error carries none.
 func (r CatalogReference) Problem() error {
+	if r.Path == "" {
+		return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+			fmt.Sprintf("%s entry of component %q is empty", r.Kind, r.Component))
+	}
 	if r.Err != nil {
 		code := aicrerrors.ErrCodeInternal
 		if se, ok := stderrors.AsType[*aicrerrors.StructuredError](r.Err); ok {
@@ -104,8 +110,10 @@ func (r CatalogReference) Problem() error {
 // the references the catalog cannot serve. It covers the component registry
 // and the component refs of the base recipe, every overlay and every mixin,
 // whether or not a ref is enabled. A layered catalog serves a path from
-// either layer. CatalogReference.Required marks the references every
-// resolved recipe needs.
+// either layer. CatalogReference.Required marks the references catalog
+// validation treats as fatal on their own. An empty entry in a manifest list
+// is reported too; an empty values file or other single path is no
+// reference.
 //
 // The result is ordered by document, then by position within it. An empty
 // result means every reference resolves.
@@ -123,13 +131,23 @@ func MissingCatalogReferences(ctx context.Context, dp DataProvider) ([]CatalogRe
 	}
 	registry, err := GetComponentRegistryFor(dp)
 	if err != nil {
-		return nil, aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInvalidRequest, "failed to load component registry")
+		return nil, loadFailure(ctx, err, "failed to load component registry")
 	}
 	store, err := LoadMetadataStoreFor(ctx, dp)
 	if err != nil {
-		return nil, aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInvalidRequest, "failed to load recipe catalog")
+		return nil, loadFailure(ctx, err, "failed to load recipe catalog")
 	}
 	return missingCatalogReferences(ctx, dp, registry, store)
+}
+
+// loadFailure classifies a catalog load error. A load the context ended
+// reports the context's own code, since loaders report any context error as
+// a timeout; any other keeps the code the loader gave it.
+func loadFailure(ctx context.Context, err error, message string) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return aicrerrors.WrapCtxErr(ctxErr, aicrerrors.ErrCodeTimeout, "catalog reference check interrupted")
+	}
+	return aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInvalidRequest, message)
 }
 
 // missingCatalogReferences is MissingCatalogReferences over a registry and a
@@ -207,6 +225,18 @@ func (c *catalogReferenceCheck) add(ref CatalogReference) {
 	c.missing = append(c.missing, ref)
 }
 
+// addListed is add for an entry of a list of paths. An empty entry is
+// recorded as missing without a read: a list names each entry on purpose,
+// and a reader of the list rejects an empty one. result drops what was
+// recorded once the context has ended.
+func (c *catalogReferenceCheck) addListed(ref CatalogReference) {
+	if ref.Path != "" {
+		c.add(ref)
+		return
+	}
+	c.missing = append(c.missing, ref)
+}
+
 // result returns the references the check could not resolve, or the context
 // error when the context ended before result was called.
 func (c *catalogReferenceCheck) result() ([]CatalogReference, error) {
@@ -242,7 +272,7 @@ func (c *catalogReferenceCheck) registry(registry *ComponentRegistry, kinds ...s
 			ref.Kind, ref.Required = CatalogReferenceManifestFile, false
 			for j, path := range comp.ManifestFiles {
 				ref.Path, ref.Field = path, fmt.Sprintf("%s.manifestFiles[%d]", entry, j)
-				c.add(ref)
+				c.addListed(ref)
 			}
 		}
 		if wanted(CatalogReferenceHealthCheck) {
@@ -269,11 +299,11 @@ func (c *catalogReferenceCheck) refs(ownerKind, owner string, refs []ComponentRe
 		ref.Kind = CatalogReferenceManifestFile
 		for j, path := range component.PreManifestFiles {
 			ref.Path, ref.Field = path, fmt.Sprintf("%s.preManifestFiles[%d]", location, j)
-			c.add(ref)
+			c.addListed(ref)
 		}
 		for j, path := range component.ManifestFiles {
 			ref.Path, ref.Field = path, fmt.Sprintf("%s.manifestFiles[%d]", location, j)
-			c.add(ref)
+			c.addListed(ref)
 		}
 	}
 }

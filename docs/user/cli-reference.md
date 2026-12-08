@@ -831,6 +831,9 @@ names by path and cannot serve:
 - a registry entry's `manifestFiles`, `healthCheck.assertFile` and
   `upgrades.file`.
 
+An empty entry in a `manifestFiles` or `preManifestFiles` list is reported
+like a missing file.
+
 A missing file is an `error`, and fails the command, when a recipe that
 validation resolves reads it, because bundling that recipe fails. Validation
 resolves one recipe for each overlay that declares criteria, using those
@@ -865,6 +868,10 @@ it. A component ref is located by position, as in
 as in `components[kueue].manifestFiles[0]`. The health check is the
 exception: it is reported at `components.healthCheck.assertFile` with the
 read error and no component name.
+
+Validating one file checks the references that file makes itself. A file
+that a selectable overlay inherits from its base, or from a mixin, is not
+checked; validate the catalog, with no file argument, to check those.
 
 Without `--external-only`, a path that only the embedded catalog has still
 resolves. When neither `--data` nor `spec.recipe.data` selects a catalog, a
