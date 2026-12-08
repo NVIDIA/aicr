@@ -342,8 +342,45 @@ func TestReadmeDocumentsSizingOnlyWhenSized(t *testing.T) {
 			if tt.rows && !strings.Contains(string(readme), "here 300") {
 				t.Error("README does not name the bundle's default count")
 			}
+			if tt.rows && !strings.Contains(string(readme), "--set deployer.sizing.nodeCount=") {
+				t.Error("README does not show how to set deployer.sizing.nodeCount")
+			}
 		})
 	}
+}
+
+// TestGenerateRejectsNonDirectorySizingPath fails when a stale rows file is
+// removed before the sizing path is checked: cert-manager has no rows and is
+// first in the deployment order.
+func TestGenerateRejectsNonDirectorySizingPath(t *testing.T) {
+	t.Run("regular file", func(t *testing.T) {
+		outputDir := t.TempDir()
+		sizingPath := filepath.Join(outputDir, "sizing")
+		if err := os.WriteFile(sizingPath, []byte("keep"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := sizingFixtureGenerator(300).Generate(context.Background(), outputDir)
+		errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+		if got, readErr := os.ReadFile(sizingPath); readErr != nil || string(got) != "keep" {
+			t.Errorf("file at the sizing path = %q, %v; want it untouched", got, readErr)
+		}
+	})
+	t.Run("symlink", func(t *testing.T) {
+		outputDir := t.TempDir()
+		target := t.TempDir()
+		outside := filepath.Join(target, "cert-manager.yaml")
+		if err := os.WriteFile(outside, []byte("keep"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(outputDir, "sizing")); err != nil {
+			t.Skipf("symlinks unsupported here: %v", err)
+		}
+		_, err := sizingFixtureGenerator(300).Generate(context.Background(), outputDir)
+		errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+		if got, readErr := os.ReadFile(outside); readErr != nil || string(got) != "keep" {
+			t.Errorf("file behind the symlink = %q, %v; want it untouched", got, readErr)
+		}
+	})
 }
 
 // TestGenerateRejectsNegativeSizingCount fails when Generate stops calling

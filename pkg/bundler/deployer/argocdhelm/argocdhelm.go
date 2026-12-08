@@ -1102,6 +1102,11 @@ func (g *Generator) writeStaticValuesAndBuildStubs(outputDir string) ([]string, 
 	if err != nil {
 		return nil, 0, nil, err
 	}
+	// Checked before the loop: a component without rows removes its stale
+	// rows file, and that must not reach through a symlink at sizing/.
+	if err := checkStaticPath(sizingRowsDir); err != nil {
+		return nil, 0, nil, err
+	}
 	sizingDirReady := false
 
 	var files []string
@@ -1193,9 +1198,6 @@ func (g *Generator) writeStaticValuesAndBuildStubs(outputDir string) ([]string, 
 
 		if rows := g.SizingRows[ref.Name]; len(rows) > 0 {
 			if !sizingDirReady {
-				if err := checkStaticPath(sizingRowsDir); err != nil {
-					return nil, 0, nil, err
-				}
 				if mkdirErr := os.MkdirAll(sizingRowsDir, 0755); mkdirErr != nil {
 					return nil, 0, nil, errors.Wrap(errors.ErrCodeInternal, "failed to create sizing directory", mkdirErr)
 				}

@@ -610,6 +610,7 @@ func TestSizeMemoryWarnsWhenItChangesNothing(t *testing.T) {
 		{name: "count above every tier", deployer: config.DeployerHelm, nodes: 5000, wantWarn: true},
 		{name: "install rows are built", deployer: config.DeployerArgoCDHelm, nodes: 200},
 		{name: "overrides leave no install row", deployer: config.DeployerArgoCDHelm, nodes: 200, set: both, wantWarn: true},
+		{name: "install count on a tier bound", deployer: config.DeployerArgoCDHelm, nodes: 450},
 		{name: "install count above every tier", deployer: config.DeployerArgoCDHelm, nodes: 5000, wantWarn: true},
 	}
 	for _, tt := range tests {
