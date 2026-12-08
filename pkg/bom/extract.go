@@ -770,22 +770,26 @@ func hasRegistryFirstSegment(v string) bool {
 // also has an image scalar, set directly or through a YAML merge key. Each
 // value must pass isPassedImage.
 func containerValueImages(n *yaml.Node) []string {
-	if mappingValue(n, imageKey) == nil && mappingValue(n, "<<") == nil {
+	// Decoding a whole wide mapping, such as a ConfigMap's data, takes time
+	// quadratic in its key count, so only the members read below are decoded.
+	members := &yaml.Node{Kind: yaml.MappingNode}
+	mayHaveImage := false
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		switch dealias(n.Content[i]).Value {
+		case imageKey, "<<":
+			mayHaveImage = true
+			fallthrough
+		case "args", "command", "env":
+			members.Content = append(members.Content, n.Content[i], n.Content[i+1])
+		}
+	}
+	if !mayHaveImage {
 		return nil
 	}
 	var c struct {
 		Image         string
 		Args, Command []string
 		Env           []struct{ Value string }
-	}
-	// Decoding a whole wide mapping, such as a ConfigMap's data, takes time
-	// quadratic in its key count, so only the members read below are decoded.
-	members := &yaml.Node{Kind: yaml.MappingNode}
-	for i := 0; i+1 < len(n.Content); i += 2 {
-		switch n.Content[i].Value {
-		case imageKey, "args", "command", "env", "<<":
-			members.Content = append(members.Content, n.Content[i], n.Content[i+1])
-		}
 	}
 	// Decode applies merge keys. A type error, such as a mapping-valued image
 	// or a non-scalar args element, leaves c holding every member that did
