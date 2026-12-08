@@ -71,32 +71,19 @@ policies and supporting configuration through its existing post-manifest
 mechanism. This needs preparation and validation changes while retaining the
 existing recipe model.
 
-### Configuration flow
+### User workflow
 
-1. Select the common runtime recipe, without a GPU-specific leaf.
-2. Supply named pools with explicit driver versions, nonempty selectors and
-   any hardware-specific settings.
-3. Merge each pool from a fresh copy of common defaults using existing
-   [typed overrides](../../pkg/component/overrides.go). Objects deep-merge,
-   arrays replace, and explicit false/zero values remain meaningful.
-4. Normalize and validate the complete pool set in Go, then render native
-   manifests.
-5. Package policies and auxiliary objects for application after the shared
-   operator is installed.
+1. Create `pool-drivers.yaml` with each pool’s name, node selector, driver version
+   and any pool-specific settings. Shared defaults come from the NVKE catalog.
+2. Generate the common NVKE recipe, then generate a bundle using that recipe
+   and the pool file.
+3. Review and deploy the bundle through the existing NVKE deployment workflow.
+4. Validate the deployed pools using the saved bundle recipe. Review results by
+   pool, including which nodes were checked and any unverified capacity.
 
-Supplying `poolDrivers` enables driver-CR mode, disables automatic default-policy
-creation and clears conflicting legacy chart fields. A pool must specify its
-version even when the catalog pins a single-driver version. Set
-`spec.default: false` so policies cover only selected nodes; inherited field
-defaults do not imply fallback node coverage. Absence of `poolDrivers` preserves
-the legacy path; an explicitly empty list is invalid.
-
-Maintain defaults with catalog version pins and reuse
-`component.ApplyTypedOverrides` in the preparation helper. Persist the normalized
-pool specifications, defaults and ownership settings in the GPU Operator
-component’s `overrides` in the bundle’s [RecipeResult](../../pkg/recipe/metadata.go).
-Rebundling, validation and image inventory must recover the values actually
-rendered. Preserve caller-owned maps and test save/reload equivalence.
+Existing single-GPU deployments keep their current workflow. Users opting into
+pool configuration do not maintain a separate catalog or edit GPU Operator’s
+shared chart values to configure each driver.
 
 ### Worked example
 
@@ -175,137 +162,81 @@ GB200 ConfigMap. AICR’s post-manifest component owns the policies and ConfigMa
 separately from the operator chart release. This does not reproduce the GB200
 leaf’s network/fabric configuration, which needs separate targeting below.
 
-### Input validation, placement and ownership
+### Required AICR changes
 
-Require stable names and one permitted membership label key with distinct values
-per pool, so selectors cannot overlap. Validate names, labels, types, reserved
-fields, supported overrides and resource identities. Restrict auxiliary objects
-to supported kinds and scopes. Check ConfigMap and Secret ownership/references,
-including explicitly allowed existing or shared objects.
+The existing matcher, merge helpers, manifest renderer and deployment formats
+remain in use. The changes are to catalog configuration and the Go paths that
+prepare, validate and report it:
 
-Driver selection does not scope shared node services, NFD, RDMA, fabric resources
-or workloads; their selectors and tolerations need separate treatment. The GB200
-leaf includes fabric/NFD configuration and Ubuntu 24.04 constraints; GB300 omits
-that fabric stack and requires Ubuntu 26.04. The common recipe inherits neither:
-supply required resources with explicit targeting and retain each pool’s hardware,
-OS, kernel and software checks.
+| Area / code | Existing support and gap | Required change |
+|---|---|---|
+| Central NVKE catalog: `recipes/overlays/`, `recipes/components/gpu-operator/` | Driver manifests already exist, but the catalog supplies one GPU configuration. | Add shared pool defaults and one named, non-default driver policy per pool (`spec.default: false`). Keep shared components installed once. |
+| Bundle preparation: [bundler](../../pkg/bundler/bundler.go), [component helpers](../../pkg/component/overrides.go) | Structured overrides and deep merging already work; no integrated preparation/validation of a pool list exists. | Merge defaults independently into each pool. Apply existing input checks to pool entries; add cross-pool name/resource uniqueness, distinct values of one membership label, and auxiliary-reference ownership checks. For pool input, configure operator-managed driver-CR mode without an automatic default policy. |
+| Saved configuration: [recipe](../../pkg/recipe/metadata.go) and bundler | Bundle-time values do not automatically become persistent recipe configuration. | Save effective pool specifications, defaults and ownership settings in component `overrides`, so rebundling, validation and image tooling consume what was rendered. Preserve caller-owned inputs. |
+| Hardware and placement: catalog, [collectors](../../pkg/collector/), [snapshotter](../../pkg/snapshotter/), [validators](../../pkg/validator/), [checks](../../validators/) | Topology and node selection exist, but scalar GPU observations and homogeneous-node assumptions do not describe several pools. The common recipe also omits GPU-specific leaf constraints/resources. | Supply expected GPU/OS/architecture from NVKE pool/machine configuration; scope observations, constraints and every validator worker to the intended pool, including [NCCL](https://github.com/NVIDIA/aicr/issues/4063). Preserve shared checks and target required NFD/fabric/RDMA resources separately from driver policies. |
+| Images: [mirror](../../pkg/mirror/driver.go), [BOM](../../pkg/bom/) | BOM extraction already recognizes driver resources; mirror target derivation is scalar and lacks typed bundle inputs. | Enumerate each pool’s driver/sidecar images with its OS/architecture target and saved effective settings; support those inputs in mirroring. |
+| Results and evidence: [CTRF](../../pkg/validator/ctrf/types.go), [evidence builder](../../pkg/evidence/attestation/), [redaction](../../pkg/evidence/redact/), [verifier](../../pkg/evidence/verifier/) | Reports, coverage counts and signing already exist; pool/configuration associations are missing. | Add the scoped records below and preserve their meaning through reporting, minimization and verification. Reuse existing artifact hashes and signatures. |
 
-Edits retain resource identity; renames replace resources. Remove only the pool’s
-managed objects and retain shared resources. Follow upgrade approval and check
-installation/readiness/removal ordering. Per-policy upgrade limits can permit
-more simultaneous upgrades across pools; assess the aggregate. Shared sizing
-uses aggregate counts under [ADR-030](030-node-count-sizing.md).
+Bundle preparation runs in `aicr bundle` through its shared CLI/SDK/API library;
+observation and check changes run during snapshot capture and `aicr validate`.
+CI tests verify these production changes.
 
-### Pool-scoped validation and evidence
+### Validation and evidence additions
 
-Use the saved bundle recipe for pool names, selectors and intended driver
-settings. The NVKE integration must also provide expected GPU, OS and architecture
-from its pool and machine configuration. This mapping is implementation work; neither
-a pool name nor a driver version supplies those expectations. Missing inputs leave
-the corresponding compatibility checks unavailable.
+Add per-node pool observations using existing structured measurement items
+(proposed subtype `GPU.pool-node`), and an optional, versioned `poolScope` in
+CTRF results. Together they must identify:
 
-**Observations and targeting.** Add a `GPU.pool-node` subtype using existing
-[measurement items](../../pkg/measurement/types.go). Each record identifies its
-pool and Node name/UID, time, source and available hardware/driver readings.
-Enumerate complete pool membership, including cordoned nodes and nodes with no
-allocatable GPUs. Probe selected participants and record missing or sampled data;
-confirm membership again when the run finishes. UIDs distinguish replacements
-that reuse a name.
+- The configured pool and the intended hardware/software used by the check.
+- Pool membership and actual participants, with Node identity, observation
+  time/source, outcomes and missing data.
+- Whether the check claims the whole pool or only its participants, and its
+  actual coverage.
 
-Forward pool context when validation captures a snapshot. Preserve legacy scalar
-readings, but do not interpret one sampled node as every pool’s state. An older
-scalar-only snapshot cannot prove pool coverage. Coordinate with
-[#3922](https://github.com/NVIDIA/aicr/issues/3922) and
-[#3923](https://github.com/NVIDIA/aicr/issues/3923).
+The validation plan determines the required scope. A sampled pass must not become
+a pool-wide pass; incomplete required pool coverage remains inconclusive.
+Inventory must retain cordoned nodes and nodes with no allocatable GPUs so they
+do not disappear from coverage. Scalar-only snapshots and zero-node pools cannot
+establish a live pool pass. NVKE retains responsibility for desired capacity.
+Existing checks are reused; their coverage becomes explicit for each pool.
 
-Run pool-specific constraints and validator workers against that pool’s members,
-including every NCCL worker ([#4063](https://github.com/NVIDIA/aicr/issues/4063)).
-Retain shared cluster checks. Driver labels report software state; they do not
-prove GPU execution. General all-node compliance redesign remains outside scope.
+Reuse existing evidence binding for the saved recipe, snapshot and reports; add
+the deployed bundle identity when available. Keep node identities outside CTRF’s
+low-cardinality `extra` map. Extend minimal-evidence redaction to preserve linked
+aliases and coverage, and extend verification to reject unsupported pool claims.
+Verification must match scoped results to the saved pool configuration; its
+existing cluster-wide fingerprint comparison alone is insufficient.
 
-**Results and coverage.** Add a versioned, optional `poolScope` extension to
-[CTRF results](../../pkg/validator/ctrf/types.go), outside its low-cardinality
-`extra` map. The contract must record:
+### Compatibility with selected software
 
-| Content | Required meaning |
-|---|---|
-| `version`, `poolName`, `expectedHardware` | Contract version, configured pool name and expected hardware used by the check. Driver settings come from the saved effective recipe. |
-| `members`, `nodeResults` | Complete observed Node membership, actual participants, per-node outcomes, observation times/sources and reasons for missing data. |
-| `claim`, `coverage` | Claim is `pool` or `participants`; actual coverage is `all`, `sampled` or `none`. Counts must agree with the recorded nodes. |
+Shared toolkit, device-plugin and exporter versions must support every selected
+pool. GB200/GB300 recipes already differ in OS, fabric and NFD requirements;
+changing driver policies alone does not preserve those differences. Include the
+required resources and constraints in the implementation and physical tests.
 
-Identify results by pool and check name; shared checks run once without
-`poolScope`. Required claims come from the validation plan, not result-supplied
-labels. Reuse CTRF statuses: a mismatch is `failed`; an incomplete required
-pool-wide check is `other`, blocking acceptance. Missing or truncated observations
-or detected membership changes cannot produce a pool-wide pass. A sampled check
-can pass for its participants without qualifying omitted nodes. Inapplicable
-checks remain `skipped`. A zero-node pool has no live GPU pass; NVKE separately
-checks desired capacity. This adds no AICR `desiredNodes` field.
-
-**Signed evidence.** Reuse the
-[existing evidence pipeline](../user/validation.md#emitting-recipe-evidence).
-Use its manifest to bind the saved effective recipe, snapshot and CTRF reports,
-without repeating those digests in every test result. Include the deployed bundle’s
-build/checksum identity when supplied; otherwise do not claim which bundle was
-deployed. The verifier must check pool and configuration references, membership and
-coverage, rather than treating a global fingerprint or scalar pass as pool proof.
-
-Full/local results retain Node identities. Minimal evidence must keep joinable
-run-local aliases and coverage while keeping the identity mapping private.
-Update result/redaction contracts and verification together, hashing the payloads
-actually published. Reject a pool-support claim if minimization loses its scope.
-Preserve legacy evidence semantics.
-
-### Images and deployment
-
-BOM extraction recognizes `NVIDIADriver`, but exact image tags also depend on
-the node operating system, its version and sometimes architecture. [DriverTargetForRecipe](../../pkg/mirror/driver.go)
-currently derives one target from scalar recipe criteria and constraints. Mirroring
-needs per-pool targets and effective values; `mirror list` does not accept the
-bundle command’s typed `--set-json`/`--set-file` inputs. Close that input gap
-before claiming mirroring or air-gap support; retain image-pin and BOM conventions.
-
-Start with NVKE’s CLI/bundle/`deploy.sh` path. Install operator APIs before pool
-resources and avoid readiness gates waiting for resources not yet applied.
-The [AICR operator](027-aicr-operator.md) remains a separate integration unless
-selected; its homogeneous-group assumptions require review.
-
-The guarded prototype fails on AICR 1.2.0 (missing `fail`) and renders on released
-1.4.0. Verify the complete integration before changing NVKE’s pin. Rendering on
-1.4.0 does not establish the oldest compatible version or complete pool support.
+The initial proposal uses NVKE’s CLI/bundle deployment path. If NVKE selects the
+[AICR operator](027-aicr-operator.md), its homogeneous-group assumptions also need
+changes. The prototype renders on AICR 1.4.0 but fails on 1.2.0 (missing `fail`);
+the production changes and full NVKE integration still need version testing.
 
 ## Consequences
 
-- Pool values become a maintained configuration contract. Catalog work alone is
-  insufficient: preparation, validation, image/evidence consumers and regression
-  coverage need changes.
-- AICR owns driver manifests/default mappings. Depend on the public driver CRD,
-  supported ownership settings and version pins, with schema/regression checks
-  on upgrades.
-- Post-manifest ownership differs from the earlier `extraObjects` prototype;
-  do not switch existing releases implicitly. Reuse typed merging and Go
-  validation rather than growing an inheritance/validation engine in templates.
+- Pool values become a maintained configuration contract. Alongside catalog
+  updates, bundle preparation, live validation, image tooling and evidence
+  handling need changes.
+- AICR maintains the driver templates and default mappings against the public
+  driver CRD. Component upgrades require schema and regression coverage.
+- Shared component versions constrain which pools can coexist, even when their
+  driver versions differ.
 
-## Implementation and Acceptance
-
-### Implementation changes
-
-These changes run in AICR, not only in CI. Reuse the shared library paths used
-by the CLI, SDK and API.
-
-| Location | Implementation change |
-|---|---|
-| NVKE catalog: `recipes/overlays/`, `recipes/components/gpu-operator/` | Add opt-in pool defaults, manifest and ownership wiring. |
-| [Bundler](../../pkg/bundler/bundler.go), [component helpers](../../pkg/component/overrides.go), [recipe](../../pkg/recipe/metadata.go) | After typed overrides, prepare/validate pools before rendering; persist effective component overrides for reload/rebundle. This runs during `aicr bundle`. |
-| [Collectors](../../pkg/collector/), [snapshotter](../../pkg/snapshotter/), [validator](../../pkg/validator/), [checks](../../validators/) | Add per-node observations, NVKE expected-hardware input, pool-targeted constraints/workers and the typed result/coverage contract. This runs during snapshot/cluster validation. |
-| [Mirroring](../../pkg/mirror/driver.go), [BOM](../../pkg/bom/) | Consume effective pool values and OS/architecture targets for driver/sidecar images. |
-| [Evidence builder](../../pkg/evidence/attestation/), [redaction](../../pkg/evidence/redact/), [verifier](../../pkg/evidence/verifier/) | Bind scoped results and optional deployment identity through existing artifacts; preserve scope across minimization and semantic verification. |
+## Compatibility and Verification
 
 ### Backward compatibility and acceptance
 
 - **Legacy behavior:** without pool input, preserve values, rendered resources,
   ownership, validation and evidence semantics. Reject invalid/empty pool lists
-  rather than falling back to a global policy. No implicit migration.
+  rather than falling back to a global policy. A pool must specify its driver
+  version even if the catalog has a global pin. No implicit migration.
 - **Artifacts:** retain input forms and kinds; use existing measurement containers
   and omit scoped fields on legacy results. Follow
   [ADR-022](022-artifact-maturity-and-deprecation.md) for wire changes and strict
@@ -316,12 +247,14 @@ by the CLI, SDK and API.
   inputs, save/reload, ownership, image targets and removal. Include a same-model
   pair with one wrong driver, missing/zero-node/truncated/sampled coverage, NCCL
   worker selection, redacted identity joins and tampered/mismatched evidence.
-  Normalize only established build/catalog identity fields in golden tests.
 - **Integrated acceptance:** exercise targeting, install/readiness ordering,
   updates, concurrency and recovery in simulation. Then verify software and GPU
   execution on physical pools, recording deployed artifacts, versions, nodes and
   limits. Cover required OS/fabric/RDMA/NFD and explicit job selection on the
-  selected NVKE path. Operator integration remains conditional on that choice.
+  selected NVKE path. Check stable resource identity on edits, replacement on
+  rename, pool-local removal, aggregate upgrade limits and unchanged shared
+  resources. Shared sizing follows [ADR-030](030-node-count-sizing.md).
+  Operator integration remains conditional on the selected path.
 
 Extend existing tests and documentation. Valid but untested configurations remain
 unqualified, not rejected merely for being absent from an evidence allowlist;
