@@ -166,44 +166,47 @@ var networkOperatorTagRE = regexp.MustCompile(`(?m)^\s*# renovate: datasource=do
 // that list it.
 func overlayNetworkOperatorPins(t *testing.T, registryPin string) map[string]map[string]bool {
 	t.Helper()
-	entries, err := fs.ReadDir(FS, "overlays")
-	if err != nil {
-		t.Fatalf("read overlays: %v", err)
-	}
 	pins := map[string]map[string]bool{}
-	for _, e := range entries {
-		if e.IsDir() || path.Ext(e.Name()) != ".yaml" {
-			continue
+	// The maintained opt-in catalog can attach manifests at a different pin.
+	for _, source := range []fs.FS{FS, os.DirFS("../examples/nvke-multi-pool/catalog")} {
+		entries, err := fs.ReadDir(source, "overlays")
+		if err != nil {
+			t.Fatalf("read overlays: %v", err)
 		}
-		data, rerr := fs.ReadFile(FS, path.Join("overlays", e.Name()))
-		if rerr != nil {
-			t.Fatalf("read overlay %s: %v", e.Name(), rerr)
-		}
-		var ov struct {
-			Spec struct {
-				ComponentRefs []struct {
-					Name          string   `yaml:"name"`
-					Version       string   `yaml:"version"`
-					ManifestFiles []string `yaml:"manifestFiles"`
-				} `yaml:"componentRefs"`
-			} `yaml:"spec"`
-		}
-		if err = yaml.Unmarshal(data, &ov); err != nil {
-			t.Fatalf("parse overlay %s: %v", e.Name(), err)
-		}
-		for _, ref := range ov.Spec.ComponentRefs {
-			if ref.Name != "network-operator" {
+		for _, e := range entries {
+			if e.IsDir() || path.Ext(e.Name()) != ".yaml" {
 				continue
 			}
-			pin := ref.Version
-			if pin == "" {
-				pin = registryPin
+			data, rerr := fs.ReadFile(source, path.Join("overlays", e.Name()))
+			if rerr != nil {
+				t.Fatalf("read overlay %s: %v", e.Name(), rerr)
 			}
-			for _, mf := range ref.ManifestFiles {
-				if pins[mf] == nil {
-					pins[mf] = map[string]bool{}
+			var ov struct {
+				Spec struct {
+					ComponentRefs []struct {
+						Name          string   `yaml:"name"`
+						Version       string   `yaml:"version"`
+						ManifestFiles []string `yaml:"manifestFiles"`
+					} `yaml:"componentRefs"`
+				} `yaml:"spec"`
+			}
+			if err = yaml.Unmarshal(data, &ov); err != nil {
+				t.Fatalf("parse overlay %s: %v", e.Name(), err)
+			}
+			for _, ref := range ov.Spec.ComponentRefs {
+				if ref.Name != "network-operator" {
+					continue
 				}
-				pins[mf][pin] = true
+				pin := ref.Version
+				if pin == "" {
+					pin = registryPin
+				}
+				for _, mf := range ref.ManifestFiles {
+					if pins[mf] == nil {
+						pins[mf] = map[string]bool{}
+					}
+					pins[mf][pin] = true
+				}
 			}
 		}
 	}
