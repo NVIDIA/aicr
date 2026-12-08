@@ -66,6 +66,41 @@ func TestValidateCRDOwnership(t *testing.T) {
 			"  versions:\n" +
 			"{{ toYaml .Values.versions | indent 4 }}\n"),
 		"components/b/backends.yaml": []byte(crdDoc("backends.example.io")),
+		"components/b/widgets.yaml":  []byte(crdDoc("widgets.example.io")),
+		"components/a/block-after-name.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\n" +
+			"metadata:\n" +
+			"  name: backends.example.io\n" +
+			"  {{- with .Values.labels }}\n" +
+			"  labels:\n" +
+			"    {{- toYaml . | nindent 4 }}\n" +
+			"  {{- end }}\n"),
+		"components/a/right-trimmed-block-after-name.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\n" +
+			"metadata:\n" +
+			"  name: backends.example.io\n" +
+			"  {{- if .Values.internal -}}\n" +
+			"  .internal\n" +
+			"  {{- end }}\n"),
+		"components/a/trimming-comment-on-name.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\n" +
+			"metadata:\n" +
+			"  name: backends.example.io{{- /* suffix */ -}}\n" +
+			"  {{ .Values.suffix }}\n"),
+		"components/a/trimming-comments-around-name.yaml": []byte("{{/* header */ -}}\n" +
+			"apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\n" +
+			"metadata:\n" +
+			"  name: backends.example.io\n" +
+			"  {{- /* labels follow */}}\n" +
+			"  labels:\n" +
+			"    app: {{ .Chart.Name }}\n"),
+		"components/a/spaced-kind-crd.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind : CustomResourceDefinition\n" +
+			"metadata:\n" +
+			"  name: backends.example.io\n" +
+			"  labels:\n" +
+			"    app: {{ .Chart.Name }}\n"),
 		"components/a/conditional.yaml": []byte("{{- if .Values.installCRDs }}\n" +
 			crdDoc("backends.example.io") + "{{- end }}\n"),
 		"components/a/quoted-template-name.yaml": []byte(strings.Replace(crdDoc("x"),
@@ -521,6 +556,56 @@ func TestValidateCRDOwnership(t *testing.T) {
 				{Name: "a", ManifestFiles: []string{"components/a/tagged-separator.yaml"}},
 				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
 			},
+		},
+		{
+			name: "the document after a tagged separator is read",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/tagged-separator.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/widgets.yaml"}},
+			},
+			wantErr: "widgets.example.io",
+			code:    errors.ErrCodeInvalidRequest,
+		},
+		{
+			name: "a left-trimmed block that adds a sibling field does not hide the name",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/block-after-name.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+			wantErr: "backends.example.io",
+			code:    errors.ErrCodeInvalidRequest,
+		},
+		{
+			name: "a block that trims on both sides can extend the name",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/right-trimmed-block-after-name.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+		},
+		{
+			name: "a trimming comment on the name line can join it to the next action",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/trimming-comment-on-name.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+		},
+		{
+			name: "a trimming comment on its own line does not hide the name",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/trimming-comments-around-name.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+			wantErr: "backends.example.io",
+			code:    errors.ErrCodeInvalidRequest,
+		},
+		{
+			name: "a templated CRD with a spaced kind key is still recognized",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/spaced-kind-crd.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+			wantErr: "backends.example.io",
+			code:    errors.ErrCodeInvalidRequest,
 		},
 		{
 			name: "a byte order mark does not hide a CRD",

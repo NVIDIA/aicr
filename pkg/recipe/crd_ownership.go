@@ -40,7 +40,7 @@ const (
 )
 
 var (
-	crdKindLine       = regexp.MustCompile(`(?m)^["']?kind["']?:[ \t]*["']?CustomResourceDefinition["']?[ \t]*(?:#.*)?\r?$`)
+	crdKindLine       = regexp.MustCompile(`(?m)^["']?kind["']?[ \t]*:[ \t]*["']?CustomResourceDefinition["']?[ \t]*(?:#.*)?\r?$`)
 	metadataLine      = regexp.MustCompile(`^metadata:[ \t]*(?:#.*)?$`)
 	nameLine          = regexp.MustCompile(`^name:[ \t]*(.*?)[ \t]*(?:[ \t]#.*)?$`)
 	staticCRDName     = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+$`)
@@ -49,6 +49,7 @@ var (
 	closedValue       = regexp.MustCompile(`^[^"'\[{]*:[ \t]+(?:"[^"\\]*"|'[^']*'|\{[^{}\[\]"'#]*\}|\[[^{}\[\]"'#]*\])(?:[ \t]+#.*)?[ \t]*$`)
 	templateAction    = regexp.MustCompile(`\{\{.*?\}\}`)
 	templateComment   = regexp.MustCompile(`(?s)\{\{-?\s*/\*.*?\*/\s*-?\}\}`)
+	silentLeftTrim    = regexp.MustCompile(`^\{\{-[ \t]*(?:(?:if|with|range|else|end)\b(?:[^{}]*[^-{}])?|/\*\*/)\}\}$`)
 )
 
 // crdOwnershipNotice announces that resolution stops accepting a recipe that
@@ -190,8 +191,21 @@ func manifestCRDNames(ctx context.Context, provider DataProvider, file string) (
 	text := strings.TrimPrefix(string(data), "\ufeff")
 	templated := strings.Contains(text, "{{")
 	if templated {
-		// A template comment renders to nothing, so nothing inside it is installed.
-		text = templateComment.ReplaceAllString(text, "")
+		// A template comment renders to nothing, so nothing inside it is
+		// installed, but its trim markers still join the text around it.
+		text = templateComment.ReplaceAllStringFunc(text, func(comment string) string {
+			left, right := strings.HasPrefix(comment, "{{-"), strings.HasSuffix(comment, "-}}")
+			switch {
+			case left && right:
+				return "{{-/**/-}}"
+			case left:
+				return "{{-/**/}}"
+			case right:
+				return "{{/**/-}}"
+			default:
+				return ""
+			}
+		})
 	}
 	var names []string
 	depth := 0
@@ -298,9 +312,9 @@ func yamlDocuments(text string) []string {
 // a plain static CRD name on its own `name:` line under an unquoted
 // `metadata:` key: a template action, a block scalar, a flow-style metadata,
 // an anchor or tag, a name that a template block still open at its line
-// selects, a name whose next line opens with a left-trimming action, or a
-// name that follows a line opensValue reports, since such a value can stay
-// open across lines that then look like keys.
+// selects, a name whose next line opens with a left-trimming action that may
+// emit text on that line, or a name that follows a line opensValue reports,
+// since such a value can stay open across lines that then look like keys.
 func crdName(doc string) (string, bool) {
 	depth := 0
 	inMetadata := false
@@ -313,8 +327,11 @@ func crdName(doc string) (string, bool) {
 			if trimmed == "" {
 				continue
 			}
-			// A left-trimming action joins its output to the name.
-			return name, !strings.HasPrefix(trimmed, "{{-")
+			// A left-trimming action joins what it emits on its line to the
+			// name. A block boundary without a right trim, alone on the line,
+			// emits nothing there, and neither does the stand-in for a comment.
+			joins := strings.HasPrefix(trimmed, "{{-") && !silentLeftTrim.MatchString(strings.TrimSpace(trimmed))
+			return name, !joins
 		}
 		rest := strings.TrimSpace(templateAction.ReplaceAllString(trimmed, ""))
 		if rest == "" || strings.HasPrefix(trimmed, "#") {
