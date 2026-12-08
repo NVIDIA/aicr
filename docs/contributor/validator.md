@@ -882,8 +882,10 @@ The caller renders manifests with the Helm bundle's context: the effective
 chart name and the chart version as deployed (`renderInputFor` in
 `pkg/bundler/deployer/localformat`). Other deployers can differ; Flux renders
 a manifest-only component in a generated chart stamped with the AICR version.
+Flux also renders a component's post-manifests in a separate `-post` chart.
 So a manifest should not make the name or presence of an object a check
-derives, such as a Nodewright CR, depend on `.Chart.Version`.
+derives, such as a Nodewright CR, depend on `.Chart.Version` or
+`.Chart.Name`.
 
 A catalog entry can run a check under another name: its first argument names
 the check `validators.Run` dispatches on (`v1.ValidatorEntry.Check`). The

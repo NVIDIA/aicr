@@ -97,6 +97,15 @@ func TestNodewrightNamesFromRendered(t *testing.T) {
 			content: "apiVersion: nodewright.nvidia.com/v1alpha1\nkind: NodeWrightList\nitems:\n- kind: NodeWright\n  metadata:\n    name: tuning\n",
 			want:    []string{"tuning"},
 		},
+		{
+			name:    "typed list item without kind or apiVersion",
+			content: "apiVersion: nodewright.nvidia.com/v1alpha1\nkind: NodeWrightList\nitems:\n- metadata:\n    name: tuning\n",
+			want:    []string{"tuning"},
+		},
+		{
+			name:    "generic List item without kind is not given one",
+			content: "kind: List\nitems:\n- metadata:\n    name: tuning\n",
+		},
 		{name: "List with a nameless CR", content: "kind: List\nitems:\n- kind: Skyhook\n  metadata: {}\n", wantErr: true},
 		{name: "List with a scalar item", content: "kind: List\nitems:\n- not-an-object\n", wantErr: true},
 		{name: "name that is not a string", content: "kind: Skyhook\nmetadata:\n  name: [a, b]\n", wantErr: true},

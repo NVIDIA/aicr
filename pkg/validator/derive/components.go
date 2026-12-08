@@ -24,6 +24,7 @@ import (
 	"context"
 	stderrors "errors"
 	"io"
+	"maps"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -164,7 +165,8 @@ func flattenList(doc map[string]any) ([]map[string]any, error) {
 	if len(doc) == 0 {
 		return nil, nil
 	}
-	if kind, _ := doc["kind"].(string); !strings.HasSuffix(kind, listKindSuffix) {
+	kind, _ := doc["kind"].(string)
+	if !strings.HasSuffix(kind, listKindSuffix) {
 		return []map[string]any{doc}, nil
 	}
 	items, _ := doc["items"].([]any)
@@ -173,6 +175,16 @@ func flattenList(doc map[string]any) ([]map[string]any, error) {
 		object, ok := item.(map[string]any)
 		if !ok {
 			return nil, errors.New(errors.ErrCodeInternal, "a rendered List document has an item that is not an object")
+		}
+		// Helm gives an item of a typed list that names neither kind nor
+		// apiVersion the list's apiVersion and its kind without the suffix. A
+		// generic List's item gets an empty kind, as before.
+		_, hasKind := object["kind"]
+		_, hasAPIVersion := object["apiVersion"]
+		if !hasKind && !hasAPIVersion {
+			object = maps.Clone(object)
+			object["kind"] = strings.TrimSuffix(kind, listKindSuffix)
+			object["apiVersion"] = doc["apiVersion"]
 		}
 		objects, err := flattenList(object)
 		if err != nil {
