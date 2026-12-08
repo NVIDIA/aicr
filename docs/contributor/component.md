@@ -558,8 +558,8 @@ PR. Still run `make bom-docs` locally on any chart-touching change.
 Apart from the driver images whose tags it completes from the recipe,
 `aicr mirror list` finds the images a rendered chart or manifest names,
 including an `args`, `command` or `env` value, or the part after the first
-`=` in a flag element, that is a tagged or digested reference with a registry
-host that contains a `.` or is `localhost`. It
+`=` in an `args` or `command` flag element, that is a tagged or digested
+reference with a registry host that contains a `.` or is `localhost`. It
 misses other images an operator launches or injects at run time, such as one
 whose tag the operator appends itself, one named without such a registry host
 (`nvidia/cuda:12.8.0`), or one inside a shell command.

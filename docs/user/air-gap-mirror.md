@@ -21,10 +21,11 @@ overlay. The output is available in four formats — two general-purpose
 
 An image is found in a rendered container's `image:` field, and in its
 `args`, `command` and `env` values. Such a value is listed when it is a whole
-image reference, or when the part after the first `=` in an element that
-starts with `-` is one, such as kube-prometheus-stack's
-`--prometheus-config-reloader=<image>`. It must carry a tag or digest, and its
-registry host must contain a `.` or be `localhost`, optionally with a port.
+image reference. In `args` and `command`, the part after the first `=` in an
+element that starts with `-` is also checked, such as kube-prometheus-stack's
+`--prometheus-config-reloader=<image>`. An `env` value is checked only as a
+whole. The reference must carry a tag or digest, and its registry host must
+contain a `.` or be `localhost`, optionally with a port.
 This is how a chart hands an operator an image it launches at run time.
 
 An `args`, `command` or `env` value with neither a tag nor a digest is not
