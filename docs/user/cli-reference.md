@@ -3887,8 +3887,9 @@ through the overlay so overlay-shadowed paths take precedence over embedded.
 An image a container passes to its process as a whole `args`, `command` or
 `env` value, or as the part after the first `=` in an argument that starts
 with `-` such as `--flag=value`, with a tag or digest and a registry host that
-contains a `.` or is `localhost` (optionally with a port) is listed too (see
-[Air-Gapped Mirroring](air-gap-mirror.md#overview)).
+contains a `.` or is `localhost` (optionally with a port) is listed too,
+unless its tag is a Kubernetes taint effect (see
+[Air-Gapped Mirroring](air-gap-mirror.md#overview) for what to mirror by hand).
 Recognized mapping-valued image descriptors with null, empty, or non-scalar
 members are rejected so the command cannot succeed with a known-incomplete
 image set. GPU and DOCA driver images are listed with the OS-qualified tag the

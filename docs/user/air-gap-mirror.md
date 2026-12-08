@@ -29,7 +29,10 @@ This is how a chart hands an operator an image it launches at run time.
 
 An `args`, `command` or `env` value with neither a tag nor a digest is not
 listed, nor is one such as `registry:5000/team/app:v1` or
-`nvidia/cuda:12.8.0`, or a reference inside a shell command. Mirror those
+`nvidia/cuda:12.8.0`, or a reference inside a shell command. A value tagged
+`NoSchedule`, `PreferNoSchedule` or `NoExecute` is not listed either, because
+a Kubernetes taint such as `nvidia.com/gpu:NoSchedule` has the same shape as
+an image reference. Mirror those
 yourself, along with any image an operator builds from parts or has compiled
 in. A value shaped like an image that is not one, such as the extended
 resource and quantity `example.com/foo:1`, cannot be told apart and is
