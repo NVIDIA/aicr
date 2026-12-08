@@ -4,9 +4,10 @@
 
 **Proposed** — 2026-12-01. Related to
 [#2516](https://github.com/NVIDIA/aicr/issues/2516).
-Documentation only: the catalog, preparation helper and tests are local
-prototypes, not shipped features. The design is not accepted or qualified on
-mixed GPU hardware.
+Documentation only. [Draft catalog implementation #4246](https://github.com/NVIDIA/aicr/pull/4246)
+provides generation examples, not shipped or mixed-hardware-qualified support.
+The design remains under review, including the pool input model and propagation
+of pool settings beyond the GPU driver.
 
 ## Introduction
 
@@ -17,17 +18,19 @@ the same GPU model with different drivers or tuning. Each pool therefore needs
 its own identity and configuration, alongside settings shared by the cluster.
 
 This proposal uses one shared runtime recipe and explicit settings for each
-pool, managed by one GPU Operator. Local generation tests support this approach;
-pool-specific hardware checks, image targeting and lifecycle validation remain
-implementation work.
+pool, managed by one GPU Operator. This ADR covers generating Helm values and
+Kubernetes resources for those pools, including checks on the configuration
+being generated. Runtime validation, pool-scoped results and signed evidence
+belong to the broader NVKE multi-pool effort.
 
 ## Background and Existing Support
 
 AICR combines [overlays](../contributor/recipe.md) selected by criteria into a
 recipe. Bundling turns it into deployment artifacts;
 [structured overrides](../user/bundling.md#override-values) supply values
-without selecting more overlays. The proposed pool fields are a new component
-convention, not top-level AICRConfig fields.
+without selecting more overlays. The prototype driver fields use a component
+convention, not top-level AICRConfig fields. The recipe-owned pool input still
+needs design work.
 
 The existing [driver manifest](../../recipes/components/gpu-operator/manifests/nvidia-driver.yaml)
 and [post-manifest mechanism](../user/component-catalog.md#opt-in-nvidiadriver-cr-ownership)
@@ -42,7 +45,8 @@ remain shared through the ClusterPolicy.
 ## Requirements and Scope
 
 - Configure named pools independently, including pools using the same GPU model.
-- Install shared components once and check that their settings suit every pool.
+- Install shared components once and reject known configuration conflicts
+  between pools; generation alone cannot establish runtime compatibility.
 - Give each pool stable driver resources, explicit node selection, tolerations
   and any required auxiliary configuration.
 - Preserve legacy single-pool behavior and avoid changing another pool’s
@@ -50,13 +54,23 @@ remain shared through the ClusterPolicy.
 - Support one pool through the new path as well, so it can eventually become
   the default for new clusters without requiring a second configuration model.
 - Reject invalid names, selection, types and references before deployment.
-- Bind validation and signed evidence to each pool’s effective configuration,
-  actual nodes checked and coverage limits.
+- Keep pool definitions and their effective settings in the recipe input and
+  saved recipe, rather than requiring a separate bundle-time source of truth.
+- Account for hardware-specific catalog settings and pool selection in every
+  affected component. Driver configuration alone is insufficient.
 
 The initial scope is fresh pools with whole GPUs, one GPU model per node, and
 GPU Operator-managed drivers. Workloads explicitly select a GPU type or pool:
 job templates must carry GPU resource requests and worker selectors or affinity
-separately from driver-policy selection. The POC must check both paths.
+separately from driver-policy selection. Selecting and targeting intent-specific
+services needs an explicit design; the driver list below does not provide it.
+
+This change does not add pool-aware snapshot collection, runtime validators,
+CTRF fields, evidence signing/redaction or verifier behavior. Simulation,
+deployment and physical-GPU qualification are follow-on work in the broader
+multi-pool effort, not acceptance criteria for this generation change. Existing
+validation behavior is preserved; its results must not be presented as proof
+of multi-pool support.
 
 Mixed preinstalled/operator-managed ownership, existing-cluster ownership
 migration, dynamic scheduling, MIG/sharing and broader lifecycle guarantees are
@@ -65,29 +79,35 @@ and fix regressions introduced by this change.
 
 ## Proposed Decision
 
-Use one shared runtime recipe with a list of named GPU pools in the GPU
-Operator component values. AICR merges common defaults with each pool’s explicit
-driver settings, validates the result, and generates a `NVIDIADriver` resource
-selecting that pool’s nodes. One GPU Operator manages all pools; AICR packages
+Use one shared runtime recipe with named GPU pools. AICR merges common defaults
+with each pool’s explicit driver settings, checks the configuration, and
+generates a `NVIDIADriver` resource selecting that pool’s nodes. One GPU Operator
+manages all pools; AICR packages
 policies and supporting configuration through its existing post-manifest
-mechanism. This needs preparation and validation changes while retaining the
-existing recipe model.
+mechanism. This needs catalog and configuration-preparation changes while
+retaining the existing matcher. The driver example demonstrates that packaging
+mechanism; the complete recipe input and component selection still need the
+generation gaps below addressed before this design can be accepted.
 
 ### User workflow
 
-1. Create `pool-drivers.yaml` with each pool’s name, node selector, driver version
-   and any pool-specific settings. Shared defaults come from the NVKE catalog.
-2. Generate the common NVKE recipe, then generate a bundle using that recipe
-   and the pool file.
-3. Review and deploy the bundle through the existing NVKE deployment workflow.
-4. Validate the deployed pools using the saved bundle recipe. Review results by
-   pool, including which nodes were checked and any unverified capacity.
+1. Describe the pools in the recipe input, including identity, hardware,
+   selection and required software settings. Shared defaults come from the
+   NVKE catalog; the input model must also account for workload intent.
+2. Generate a recipe that retains those inputs and effective settings, then
+   generate the bundle from that recipe.
+3. Review the generated shared and pool-specific configuration. Deployment
+   and runtime qualification follow through the broader NVKE workflow.
 
 Existing single-GPU deployments keep their current workflow. Users opting into
 pool configuration do not maintain a separate catalog or edit GPU Operator’s
 shared chart values to configure each driver.
 
-### Worked example
+### Worked driver example
+
+This example isolates driver generation. Its bundle-time `pool-drivers.yaml`
+demonstrates structured input, not the final recipe-owned pool model. It does
+not select per-pool workload services or replace the hardware-specific leaves.
 
 An existing single-GPU deployment selects a hardware-specific recipe:
 
@@ -103,12 +123,12 @@ requirements to the common NVKE configuration:
 |---|---|---|
 | Catalog selection | Common configuration plus a hardware-specific leaf | Common runtime configuration and an opt-in pool manifest |
 | Driver configuration | `ClusterPolicy.spec.driver` from the hardware-specific recipe | One `NVIDIADriver` resource per pool, using common defaults and explicit pool settings |
-| Hardware validation | Constraints on one resolved recipe | Checks against each pool’s expected hardware, OS and software |
+| Configuration checks | Constraints on one resolved recipe | Check pool inputs, references and known configuration conflicts; runtime hardware checks are follow-on work |
 | Resource ownership | Operator chart and existing auxiliary manifests | Shared operator chart and pool resources in AICR’s post-manifest component |
 
-The implementation will add shared driver defaults, ownership settings and the
-native manifest to AICR’s central NVKE catalog. Users will create only the
-cluster-specific `pool-drivers.yaml` file.
+The catalog supplies shared driver defaults, ownership settings and the native
+manifest. Users supply cluster-specific settings; the production workflow must
+retain them in the recipe rather than rely on this separate driver-only file.
 
 Supported `driver` fields follow the public `NVIDIADriver.spec` schema, including
 keys such as `upgradePolicy.podDeletion`. The preparer owns `default` and
@@ -145,7 +165,7 @@ Only GB200 declares a kernel ConfigMap; GB300 has nothing to clear. Pool names
 need not contain GPU models, and order does not determine defaults. The NVKE
 integration supplies pool labels. These versions are experimental, not qualified.
 
-After the catalog and preparation changes are integrated, the CLI will be:
+The driver-only generation path being explored is:
 
 ```bash
 aicr recipe --service nvke --output multi-pool-recipe.yaml
@@ -155,9 +175,10 @@ aicr bundle --recipe multi-pool-recipe.yaml \
 ```
 
 Recipe generation creates `multi-pool-recipe.yaml`; bundling reads it and
-`pool-drivers.yaml` to create `multi-pool-bundle/`. No custom catalog directory or
-cluster-wide `--accelerator` is needed. This workflow is proposed, not supported
-by the current stock catalog.
+`pool-drivers.yaml` to create `multi-pool-bundle/`. These commands describe the
+proposed central-catalog driver example, not a supported stock-catalog workflow
+or the final pool-input CLI. The draft implementation still requires an explicit
+`--data` catalog; its README gives runnable commands.
 
 The output contains one shared operator, two non-default driver policies and a
 GB200 ConfigMap. AICR’s post-manifest component owns the policies and ConfigMap
@@ -169,46 +190,38 @@ also carry the applicable fabric settings and targeting described below.
 
 The existing matcher, merge helpers, manifest renderer and deployment formats
 remain in use. The changes are to catalog configuration and the Go paths that
-prepare, validate and report it:
+prepare and check the generated configuration:
 
 | Area / code | Existing support and gap | Required change |
 |---|---|---|
 | Central NVKE catalog: `recipes/overlays/`, `recipes/components/` | Driver manifests already exist, but hardware-specific leaves supply one GPU configuration. | Add shared pool defaults and named, non-default driver policies (`spec.default: false`), retaining the applicable fabric, node-software and discovery settings described below. Keep shared components installed once. |
 | Bundle preparation: [bundler](../../pkg/bundler/bundler.go), [component helpers](../../pkg/component/overrides.go) | Structured overrides and deep merging already work; no integrated preparation/validation of a pool list exists. | Merge defaults independently into each pool. Apply existing input checks to pool entries; add cross-pool name/resource uniqueness, distinct values of one membership label, and auxiliary-reference ownership checks. For pool input, configure operator-managed driver-CR mode without an automatic default policy. |
-| Saved configuration: [recipe](../../pkg/recipe/metadata.go) and bundler | Bundle-time values do not automatically become persistent recipe configuration. | Save effective pool specifications, defaults and ownership settings in component `overrides`, so rebundling, validation and image tooling consume what was rendered. Preserve caller-owned inputs. |
-| Hardware and placement: catalog, [collectors](../../pkg/collector/), [snapshotter](../../pkg/snapshotter/), [validators](../../pkg/validator/), [checks](../../validators/) | Topology and node selection exist, but scalar GPU observations and homogeneous-node assumptions do not describe several pools. The common recipe also omits GPU-specific leaf constraints/resources. | Supply expected GPU/OS/architecture from NVKE pool/machine configuration; scope observations, constraints and every validator worker to the intended pool, including [NCCL](https://github.com/NVIDIA/aicr/issues/4063). Preserve shared checks and target required NFD/fabric/RDMA resources separately from driver policies. |
+| Saved configuration: [recipe](../../pkg/recipe/metadata.go) and bundler | Bundle-time values do not automatically become persistent recipe configuration. | Make the recipe input the source of pool definitions and retain effective defaults and ownership settings in the saved recipe. Rebundling must reproduce the configuration without an unsaved pool file. Preserve caller-owned inputs. |
+| Component selection and placement: catalog and [component helpers](../../pkg/component/overrides.go) | The common recipe omits hardware-specific leaf settings. Accelerated selectors and tolerations currently serve several components, not just drivers. | Preserve applicable hardware/OS/kernel/fabric settings and generate the intended selectors/tolerations for each affected component. Define how pool intent selects and targets optional services without duplicating shared controllers. |
 | Images: [mirror](../../pkg/mirror/driver.go), [BOM](../../pkg/bom/) | BOM extraction already recognizes driver resources; mirror target derivation is scalar and lacks typed bundle inputs. | Enumerate each pool’s driver/sidecar images with its OS/architecture target and saved effective settings; support those inputs in mirroring. |
-| Results and evidence: [CTRF](../../pkg/validator/ctrf/types.go), [evidence builder](../../pkg/evidence/attestation/), [redaction](../../pkg/evidence/redact/), [verifier](../../pkg/evidence/verifier/) | Reports, coverage counts and signing already exist; pool/configuration associations are missing. | Add the scoped records below and preserve their meaning through reporting, minimization and verification. Reuse existing artifact hashes and signatures. |
 
-Bundle preparation runs in `aicr bundle` through its shared CLI/SDK/API library;
-observation and check changes run during snapshot capture and `aicr validate`.
-CI tests verify these production changes.
+Configuration preparation belongs in the shared recipe/bundler libraries used
+by the CLI, SDK and API. CI checks generation behavior; this proposal does not
+change snapshot capture or `aicr validate`.
 
-### Validation and evidence additions
+### Generation gaps under review
 
-Add per-node pool observations using existing structured measurement items
-(proposed subtype `GPU.pool-node`), and an optional, versioned `poolScope` in
-CTRF results. Together they must identify:
+Review feedback identifies three gaps in the driver-only input. They are part
+of configuration generation, not reasons to bring runtime qualification into
+this ADR:
 
-- The configured pool and the intended hardware/software used by the check.
-- Pool membership and actual participants, with Node identity, observation
-  time/source, outcomes and missing data.
-- Whether the check claims the whole pool or only its participants, and its
-  actual coverage.
+- Define a recipe-owned pool model covering hardware, intent, selectors,
+  tolerations and component settings. A GPU Operator override list is only one
+  generated view of that model.
+- Map accelerated selectors and tolerations to every affected component,
+  including optional intent services. Do not use unchecked free-form objects
+  as a substitute for supported component configuration.
+- Preserve the applicable hardware-specific leaf settings when selecting the
+  shared runtime. Omitting `--accelerator` and `--intent` must not silently drop
+  required kernel, OS, fabric or workload configuration.
 
-The validation plan determines the required scope. A sampled pass must not become
-a pool-wide pass; incomplete required pool coverage remains inconclusive.
-Inventory must retain cordoned nodes and nodes with no allocatable GPUs so they
-do not disappear from coverage. Scalar-only snapshots and zero-node pools cannot
-establish a live pool pass. NVKE retains responsibility for desired capacity.
-Existing checks are reused; their coverage becomes explicit for each pool.
-
-Reuse existing evidence binding for the saved recipe, snapshot and reports; add
-the deployed bundle identity when available. Keep node identities outside CTRF’s
-low-cardinality `extra` map. Extend minimal-evidence redaction to preserve linked
-aliases and coverage, and extend verification to reject unsupported pool claims.
-Verification must match scoped results to the saved pool configuration; its
-existing cluster-wide fingerprint comparison alone is insufficient.
+The draft catalog demonstrates parts of this generation path; it does not close
+these design gaps. No new input schema is ratified by the worked driver example.
 
 ### Compatibility with selected software
 
@@ -244,9 +257,9 @@ the production changes and full NVKE integration still need version testing.
 
 ## Consequences
 
-- Pool values become a maintained configuration contract. Alongside catalog
-  updates, bundle preparation, live validation, image tooling and evidence
-  handling need changes.
+- Pool values become a maintained configuration contract. Catalog updates,
+  recipe-input handling, configuration preparation and image tooling need
+  changes; runtime validation and evidence changes are separate work.
 - AICR maintains the driver templates and default mappings against the public
   driver CRD. Component upgrades require schema and regression coverage.
 - Shared component versions constrain which pools can coexist, even when their
@@ -260,28 +273,31 @@ the production changes and full NVKE integration still need version testing.
   ownership, validation and evidence semantics. Reject invalid/empty pool lists
   rather than falling back to a global policy. A pool must specify its driver
   version even if the catalog has a global pin. No implicit migration.
-- **Artifacts:** retain input forms and kinds; use existing measurement containers
-  and omit scoped fields on legacy results. Follow
+- **Artifacts:** retain existing input forms and artifact kinds. Follow
   [ADR-022](022-artifact-maturity-and-deprecation.md) for wire changes and strict
-  readers. New pool artifacts need compatible readers/verifiers; document and
-  test supported versions. Keep old evidence verifiable under its original rules.
-- **CI regression coverage:** legacy outputs for seven deployers, old snapshot/
-  result/evidence fixtures and scalar/typed overrides; pool merging, invalid
-  inputs, save/reload, ownership, image targets and removal. Include a same-model
-  pair with one wrong driver, missing/zero-node/truncated/sampled coverage, NCCL
-  worker selection, redacted identity joins and tampered/mismatched evidence.
-- **Integrated acceptance:** exercise targeting, install/readiness ordering,
-  updates, concurrency and recovery in simulation. Then verify software and GPU
-  execution on physical pools, recording deployed artifacts, versions, nodes and
-  limits. Cover required OS/fabric/RDMA/NFD and explicit job selection on the
-  selected NVKE path. Check stable resource identity on edits, replacement on
-  rename, pool-local removal, aggregate upgrade limits and unchanged shared
-  resources. Shared sizing follows [ADR-030](030-node-count-sizing.md).
-  Operator integration remains conditional on the selected path.
+  readers for saved recipe changes. Preserve legacy snapshot, result and
+  evidence formats; this ADR introduces no pool-scoped result schema.
+- **Generation acceptance:** compare mixed output with each selected single-pool
+  configuration. Cover legacy outputs for seven deployers, scalar/typed
+  overrides, independent defaults, invalid inputs, save/reload, resource
+  ownership, selectors/tolerations and image targets. Check reordering, edits
+  and removal without unintended changes to other pools or shared resources.
+  Render affected charts, check available schemas and verify references and
+  known constraints. Include same-model pools and intent-specific components
+  where supported. Shared sizing follows [ADR-030](030-node-count-sizing.md).
 
-Extend existing tests and documentation. Valid but untested configurations remain
-unqualified, not rejected merely for being absent from an evidence allowlist;
-existing constraints and known incompatibilities still apply.
+### Follow-on runtime qualification
+
+The broader multi-pool effort must test deployment/readiness, actual driver and
+workload placement, pool isolation, updates and recovery in simulation and on
+physical GPUs. It must also define pool-aware observations, validator workers
+(including [NCCL](https://github.com/NVIDIA/aicr/issues/4063)), result coverage
+and signed evidence. A passing check on one pool cannot establish support for
+another. These remain necessary for claiming working multi-pool clusters;
+they do not gate acceptance of this configuration-generation design.
+
+Generation checks do not qualify a configuration for deployment. Existing
+constraints and known incompatibilities still apply.
 
 ### Completed local checks
 
