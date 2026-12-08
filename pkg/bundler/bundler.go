@@ -5039,16 +5039,17 @@ func (b *DefaultBundler) injectDRAChartVersionAnnotation(
 		// the OLM Subscription channel (gpu-operator-ocp-olm) as the
 		// rollout-trigger value instead.
 		//
-		// KNOWN LIMITATION: the channel pin (e.g. "v25.10") only
-		// changes on a channel re-pin, not on every operator update.
-		// With installPlanApproval: Automatic (the default —
-		// components/gpu-operator-ocp-olm/values.yaml), OLM can
-		// upgrade to newer CSVs inside the same channel — reloading
-		// the driver — without the channel string changing, so this
-		// annotation catches bundle-driven operator bumps (a recipe
-		// regenerated against a different channel) but NOT in-channel
-		// auto-upgrades. The stale-NVML gap this annotation exists to
-		// close (#973) remains open for that case on OCP. See #2135.
+		// KNOWN LIMITATION: the channel (e.g. "v26.7") only changes
+		// on a channel re-pin, not on every operator update. The stock
+		// CSV pin defaults installPlanApproval to Manual
+		// (components/gpu-operator-ocp-olm/values.yaml), but an
+		// approved upgrade, or an automatic one once the pin is dropped
+		// or approval is set to Automatic, moves to a newer CSV inside
+		// the same channel — reloading the driver — without the
+		// channel string changing. This annotation therefore catches
+		// bundle-driven channel changes but NOT in-channel upgrades.
+		// The stale-NVML gap this annotation exists to close (#973)
+		// remains open for that case on OCP. See #2135.
 		if olmValues, ok := componentValues[gpuOperatorOCPOLMComponentName]; ok {
 			if sub, ok := olmValues["subscription"].(map[string]any); ok {
 				if channel, ok := sub["channel"].(string); ok {

@@ -963,10 +963,16 @@ Flux with OCI output (--output oci://... or oci-layout:...):
   (default: aicr-bundle). Use --flux-namespace to target a non-default Flux
   installation namespace (default: flux-system).
 
-Flux network-operator migration (git and OCI output):
-  The one-time network-operator migration in the component catalog's upgrade
-  notes needs Flux v2.8+ (helm-controller v1.5.0+) because it sets
-  spec.upgrade.serverSideApply. That is separate from the OCI prerequisites
+Flux hook-to-resource migrations (git and OCI output):
+  The one-time network-operator, gpu-operator-ocp-olm and cert-manager-ocp-olm
+  migrations in the component catalog's upgrade notes need Flux v2.8+
+  (helm-controller v1.5.0+) because they set spec.upgrade.serverSideApply.
+  They apply only to a release that Flux first installed client-side, when
+  upgrading from a bundle generated before the change. Without the patch, the
+  gpu-operator-ocp-olm and cert-manager-ocp-olm upgrade keeps the Subscription
+  unpinned while the HelmRelease reports success; see the catalog note
+  "gpu-operator-ocp-olm and cert-manager-ocp-olm: Subscriptions pinned to a
+  CSV under Manual approval". That is separate from the OCI prerequisites
   above, and AICR does not emit the field.
 
 Helmfile:
