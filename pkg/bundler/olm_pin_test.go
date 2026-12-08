@@ -29,7 +29,7 @@ import (
 var pinnedOLMComponents = []string{"gpu-operator-ocp-olm", "cert-manager-ocp-olm"}
 
 // TestOLMPinnedStockValues checks that each pinned component's stock pin is
-// for its stock package and channel, and that the values leave
+// for its stock package, channel and catalog, and that the values leave
 // installPlanApproval to the template, which makes it Manual for the pin.
 func TestOLMPinnedStockValues(t *testing.T) {
 	for _, component := range pinnedOLMComponents {
@@ -64,10 +64,10 @@ func TestOLMPinnedStockValues(t *testing.T) {
 // OperatorGroup. Neither may be a Helm hook: Flux deletes and re-creates
 // hooks on every upgrade, and OLM fails to resolve a re-created Subscription
 // for a CSV held behind its channel head. The Subscription requests an
-// explicit startingCSV, otherwise the stock pin while its package and
-// channel are the pin's, as a string. Approval is the explicit value,
+// explicit startingCSV, otherwise the stock pin while its package, channel
+// and catalog are the pin's, as a string. Approval is the explicit value,
 // otherwise Manual with a pin and Automatic without, so overriding the
-// channel or package alone behaves as before pinning. Under Manual approval
+// package, channel or catalog alone behaves as before pinning. Under Manual approval
 // it asks Argo CD to skip its health, which a held upgrade keeps Progressing.
 func TestOLMPinnedManifests(t *testing.T) {
 	const pin = "operator.v1.2.3"

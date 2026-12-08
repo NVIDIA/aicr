@@ -76,7 +76,7 @@ The catalogs of every supported OpenShift release (4.19 to 4.22) carry both CSVs
 Two Subscriptions are not pinned and keep following their channel under Automatic approval:
 
 - `nfd-ocp-olm`: Red Hat builds NFD separately for each OpenShift release (`nfd.4.19…`, `nfd.4.22…`), so no single CSV resolves on every supported release.
-- `network-operator-ocp-olm`: not pinned. Bundles from earlier releases subscribed to a package the catalog does not offer; see [Network Operator Subscription Rename](#network-operator-subscription-rename).
+- `network-operator-ocp-olm`: no CSV of its `nvidia-network-operator` package has yet been verified against the catalog of every supported release, so it keeps Automatic approval. Its pin is tracked in [#3660](https://github.com/NVIDIA/aicr/issues/3660).
 
 #### Approving the install
 
@@ -107,7 +107,7 @@ OLM creates an InstallPlan for the pinned CSV and waits. Nothing that needs the 
 
 #### Later versions
 
-Once the pin is installed, OLM holds the next version as another InstallPlan awaiting approval if the channel offers an eligible upgrade; `oc get installplan -n "${NAMESPACE}"` lists it with `APPROVED` `false`. When the pin is the channel head, no such plan appears until the catalog publishes a newer version. Leave any such plan unapproved to stay on the pin.
+Once the pin is installed, OLM holds the next version as another InstallPlan awaiting approval if the channel offers an eligible upgrade; `oc get installplan -n "${NAMESPACE}"` lists it with `APPROVED` `false`. When the pin is the channel head, no such plan appears until the catalog publishes a newer version. Leave any such plan unapproved to stay on the pin, but read it first: an in-channel upgrade can carry a security fix for the operator or for the operand images its CSV lists. Under Automatic approval a cluster picked that fix up on its own; a pinned cluster gets it only when someone approves the plan, and the deployers and readiness gates still report success meanwhile. Moving the pin alone leaves the plan pending: to take the fix and keep the bundle matching the installed version, update the pin and approve the matching plan. Check a pending plan against the operator's security advisories rather than leaving it unread.
 
 To move to a new version, set the pin to the CSV that pending plan installs (`--set gpuoperatorocpolm:subscription.startingCSV=<CSV>`, or the `certmanagerocpolm` key), redeploy, and approve the plan as above. OLM upgrades one step at a time along the operator's upgrade graph and never downgrades, so a new pin takes effect only when it is OLM's next step. If OLM offers a different version than the one you want, either pin and approve that version, or reinstall at the pin you want: stop the deployer from reconciling, delete the Subscription and its CSV, redeploy, approve, and resume reconciliation.
 
@@ -288,7 +288,7 @@ cd ocp-bundle
 ./deploy.sh
 ```
 
-The deployment proceeds through the three-folder cycle per operator: OLM install → readiness gate → CR apply. The GPU Operator and cert-manager wait for a manual InstallPlan approval, so the first run stops at the first CR that needs them; see [Approving the install](#approving-the-install).
+The deployment proceeds through the three-folder cycle per operator: OLM install → readiness gate → CR apply. The GPU Operator and cert-manager wait for a manual InstallPlan approval. With `--readiness-hooks`, as built above, the first run waits in the `cert-manager-ocp-olm` readiness gate, for up to 90 minutes, until that plan is approved, so approve it while the run waits; without readiness hooks, the run stops at the first CR that needs an unapproved operator. See [Approving the install](#approving-the-install).
 
 **Manual step-by-step deployment** is also supported. Each folder can be installed independently using standard Helm:
 
@@ -394,8 +394,15 @@ aicr bundle -r recipe.yaml \
 
 **OLM phase overrides** control operator installation parameters — subscription channel, pinned version, catalog source, and approval strategy. A channel override alone follows that channel under Automatic approval, as in earlier releases; set `startingCSV` with it to pin a version in that channel, under Manual approval (see [Operator Version Pinning](#operator-version-pinning)):
 
+Follow a channel, unpinned:
+
 ```bash
 --set gpuoperatorocpolm:subscription.channel=v25.10
+```
+
+Pin a version in that channel:
+
+```bash
 --set gpuoperatorocpolm:subscription.channel=v25.10 \
   --set gpuoperatorocpolm:subscription.startingCSV=gpu-operator-certified.v25.10.1
 ```

@@ -74,10 +74,17 @@ HelmReleases will not reconcile at deploy time. Git-based bundles
 (--output /path/to/dir) do not use ArtifactGenerator and have no additional
 prerequisites.
 
-**Flux version for the network-operator migration (git and OCI output):** the
-one-time patch in the component catalog's network-operator upgrade note sets
+**Flux version for the hook-to-resource migrations (git and OCI output):** the
+one-time patches in the component catalog's network-operator and
+gpu-operator-ocp-olm/cert-manager-ocp-olm upgrade notes set
 spec.upgrade.serverSideApply, which exists from helm-controller v1.5.0 (Flux
-v2.8.0); helm-controller v1.4.0 (Flux v2.7) rejects it. That requirement is
+v2.8.0); helm-controller v1.4.0 (Flux v2.7) rejects it. The patches apply only
+to a release that Flux first installed client-side, when upgrading from a
+bundle generated before the change. Without the patch, the
+gpu-operator-ocp-olm and cert-manager-ocp-olm upgrade adopts the Subscription
+without its pin while the HelmRelease reports success; see the catalog note
+"gpu-operator-ocp-olm and cert-manager-ocp-olm: Subscriptions pinned to a CSV
+under Manual approval". That requirement is
 separate from the OCI prerequisites above, and the generated HelmReleases
 never set the field.
 
