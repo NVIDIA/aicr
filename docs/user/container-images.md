@@ -12,7 +12,7 @@ You may obtain a copy of the License at
 
 This page lists every container image AICR can deploy across all registered components. It is the canonical reference for security review, air-gap planning, and any workflow that needs to know "what does AICR pull onto my cluster."
 
-The image set below is regenerated from the live Helm chart catalog and the embedded manifests under `recipes/components/*/manifests/`. The auto-generated section is refreshed weekly by the [`bom-refresh`](https://github.com/NVIDIA/aicr/actions/workflows/bom-refresh.yaml) GitHub Action, which opens a chore PR whenever upstream chart rerenders cause drift. Contributors changing recipes are expected to regenerate locally with `make bom-docs` and commit the result alongside their change.
+The image set below is regenerated from the live Helm chart catalog, the embedded manifests under `recipes/components/*/manifests/`, and the images an operator launches at run time that a component declares in `recipes/components/<name>/images.yaml`. The auto-generated section is refreshed weekly by the [`bom-refresh`](https://github.com/NVIDIA/aicr/actions/workflows/bom-refresh.yaml) GitHub Action, which opens a chore PR whenever upstream chart rerenders cause drift. Contributors changing recipes are expected to regenerate locally with `make bom-docs` and commit the result alongside their change.
 
 A machine-readable **CycloneDX 1.6 JSON** companion to this page is produced by `make bom` and published as a release asset. Tooling that consumes SBOMs (Trivy, Grype, Cosign attestation, in-toto) should prefer the JSON; this Markdown is the human-readable view.
 
@@ -28,10 +28,10 @@ The catalog lists the driver version that the default chart render carries. Vers
 ## Summary
 
 - Components: **64**
-- Unique images: **157**
-- Distinct registries: **12**
+- Unique images: **185**
+- Distinct registries: **13**
 
-Registries: `602401143452.dkr.ecr.us-west-2.amazonaws.com`, `cr.agentgateway.dev`, `cr.eu-north1.nebius.cloud`, `docker.io`, `gcr.io`, `ghcr.io`, `gke.gcr.io`, `nvcr.io`, `public.ecr.aws`, `quay.io`, `registry.k8s.io`, `us-docker.pkg.dev`
+Registries: `602401143452.dkr.ecr.us-west-2.amazonaws.com`, `cr.agentgateway.dev`, `cr.eu-north1.nebius.cloud`, `docker.io`, `gcr.io`, `ghcr.io`, `gke.gcr.io`, `nvcr.io`, `public.ecr.aws`, `quay.io`, `registry.access.redhat.com`, `registry.k8s.io`, `us-docker.pkg.dev`
 
 _Rendering fidelity:_ `catalog-parity: charts are rendered with the shared recipes/components/<name>/values.yaml; per-recipe overlay overrides are not applied`
 
@@ -39,7 +39,7 @@ _Rendering fidelity:_ `catalog-parity: charts are rendered with the shared recip
 
 | Component | Type | Chart | Pinned Version | Images |
 |-----------|------|-------|----------------|--------|
-| agentgateway | helm | agentgateway | v1.7.0 | 1 |
+| agentgateway | helm | agentgateway | v1.7.0 | 2 |
 | agentgateway-crds | helm | agentgateway-crds | v1.7.0 | 0 |
 | aws-ebs-csi-driver | helm | aws-ebs-csi-driver/aws-ebs-csi-driver | 2.68.1 | 6 |
 | aws-efa | helm | aws-efa-k8s-device-plugin | v0.5.29 | 1 |
@@ -56,7 +56,7 @@ _Rendering fidelity:_ `catalog-parity: charts are rendered with the shared recip
 | gpu-operator | helm | nvidia/gpu-operator | v26.7.3 | 15 |
 | gpu-operator-ocp | manifest | — | — | 0 |
 | gpu-operator-ocp-olm | manifest | — | — | 0 |
-| grove | helm | grove-charts | v0.1.0-alpha.17 | 1 |
+| grove | helm | grove-charts | v0.1.0-alpha.17 | 2 |
 | k8s-aibom | helm | k8s-aibom | 1.7.0 | 1 |
 | k8s-ephemeral-storage-metrics | helm | k8s-ephemeral-storage-metrics/k8s-ephemeral-storage-metrics | 1.21.3 | 1 |
 | k8s-nim-operator | helm | k8s-nim-operator | 3.1.4 | 1 |
@@ -92,7 +92,7 @@ _Rendering fidelity:_ `catalog-parity: charts are rendered with the shared recip
 | prometheus-operator-crds | helm | prometheus-community/prometheus-operator-crds | 31.0.1 | 0 |
 | psmdb-operator | helm | psmdb-operator | 1.23.2 | 1 |
 | rdma-modules | manifest | — | — | 1 |
-| runai-cluster | helm | runai-cluster | 3.0.26 | 10 |
+| runai-cluster | helm | runai-cluster | 3.0.26 | 46 |
 | slinky-drainer | manifest | — | — | 1 |
 | slinky-drainer-crds | manifest | — | — | 0 |
 | slinky-slurm | helm | slurm | 1.2.5 | 5 |
@@ -119,6 +119,7 @@ from the component's registry default above.
 
 ### agentgateway
 
+- `cr.agentgateway.dev/agentgateway:v1.7.0`
 - `cr.agentgateway.dev/controller:v1.7.0`
 
 ### agentgateway-crds
@@ -218,6 +219,7 @@ _No images extracted._
 
 ### grove
 
+- `ghcr.io/ai-dynamo/grove/grove-initc:v0.1.0-alpha.17`
 - `ghcr.io/ai-dynamo/grove/grove-operator:v0.1.0-alpha.17`
 
 ### k8s-aibom
@@ -427,16 +429,52 @@ _No images extracted._
 
 ### runai-cluster
 
+- `docker.io/valkey/valkey:9.0.4`
 - `ghcr.io/dsx-ai-factory/workload-map/karta-operator:0.2.6`
+- `ghcr.io/kai-scheduler/gpu-fractioning/fractiond:v0.1.9`
+- `ghcr.io/kai-scheduler/gpu-fractioning/metricsd:v0.1.9`
+- `ghcr.io/kai-scheduler/gpu-fractioning/mpsd:v0.1.9`
 - `ghcr.io/kai-scheduler/gpu-fractioning/operator:v0.1.9`
 - `ghcr.io/kai-scheduler/kai-resource-management/helm-hooks:v0.18.8`
 - `ghcr.io/kai-scheduler/kai-resource-management/krm-operator:v0.18.8`
+- `ghcr.io/kai-scheduler/kai-resource-management/nodepool-controller:v0.18.8`
+- `ghcr.io/kai-scheduler/kai-resource-management/pod-group-assigner:v0.18.8`
+- `ghcr.io/kai-scheduler/kai-resource-management/project-controller:v0.18.8`
+- `ghcr.io/kai-scheduler/kai-scheduler/admission:v0.18.8`
+- `ghcr.io/kai-scheduler/kai-scheduler/binder:v0.18.8`
 - `ghcr.io/kai-scheduler/kai-scheduler/helm-hooks:v0.18.8`
+- `ghcr.io/kai-scheduler/kai-scheduler/nodescaleadjuster:v0.18.8`
+- `ghcr.io/kai-scheduler/kai-scheduler/numa-placement-exporter:v0.18.8`
 - `ghcr.io/kai-scheduler/kai-scheduler/operator:v0.18.8`
+- `ghcr.io/kai-scheduler/kai-scheduler/podgroupcontroller:v0.18.8`
+- `ghcr.io/kai-scheduler/kai-scheduler/podgrouper:v0.18.8`
+- `ghcr.io/kai-scheduler/kai-scheduler/queuecontroller:v0.18.8`
+- `ghcr.io/kai-scheduler/kai-scheduler/resourcereservation:v0.18.8`
+- `ghcr.io/kai-scheduler/kai-scheduler/scalingpod:v0.18.8`
+- `ghcr.io/kai-scheduler/kai-scheduler/scheduler:v0.18.8`
+- `nvcr.io/nvidia/runai-oss/accessrule-controller:3.0.26`
+- `nvcr.io/nvidia/runai-oss/admission-controller:3.0.26`
+- `nvcr.io/nvidia/runai-oss/advice-restart-controller:3.0.26`
+- `nvcr.io/nvidia/runai-oss/agent:3.0.26`
+- `nvcr.io/nvidia/runai-oss/anyworkload-controller:3.0.26`
+- `nvcr.io/nvidia/runai-oss/application-controller:3.0.26`
+- `nvcr.io/nvidia/runai-oss/cluster-api:3.0.26`
+- `nvcr.io/nvidia/runai-oss/cluster-sync:3.0.26`
+- `nvcr.io/nvidia/runai-oss/external-workload-integrator:3.0.26`
 - `nvcr.io/nvidia/runai-oss/go-operator:3.0.26`
+- `nvcr.io/nvidia/runai-oss/goofys:3.0.26`
 - `nvcr.io/nvidia/runai-oss/helm-hooks-handler:3.0.26`
+- `nvcr.io/nvidia/runai-oss/init-ca-base:3.0.26`
 - `nvcr.io/nvidia/runai-oss/karta-migrate:3.0.26`
+- `nvcr.io/nvidia/runai-oss/metrics-exporter:3.0.26`
 - `nvcr.io/nvidia/runai-oss/runai-crd-upgrader:3.0.26`
+- `nvcr.io/nvidia/runai-oss/runtime-rules:3.0.26`
+- `nvcr.io/nvidia/runai-oss/shared-objects-controller:3.0.26`
+- `nvcr.io/nvidia/runai-oss/status-updater:3.0.26`
+- `nvcr.io/nvidia/runai-oss/workload-exporter:3.0.26`
+- `quay.io/oauth2-proxy/oauth2-proxy:v7.15.4`
+- `registry.access.redhat.com/ubi9/ubi-minimal:9.8`
+- `registry.k8s.io/git-sync/git-sync:v4.7.0`
 
 ### slinky-drainer
 
@@ -545,7 +583,7 @@ _No images extracted._
 
 ### Explicit vs. implicit images
 
-AICR pins some images directly in this repository — in `recipes/components/<name>/values.yaml` or in embedded Kubernetes manifests under `recipes/components/<name>/manifests/`. Those are the **explicit** images. Everything else comes from upstream Helm charts that AICR consumes without overriding their image references; those are the **implicit** images. The per-component image counts in the table above reflect the union of both.
+AICR pins some images directly in this repository, in `recipes/components/<name>/values.yaml` or in embedded Kubernetes manifests under `recipes/components/<name>/manifests/`. Those are the **explicit** images. Everything else comes from upstream Helm charts that AICR consumes without overriding their image references. Those are the **implicit** images. The per-component image counts in the table above reflect the union of both, plus the images a component declares in its `images.yaml` because its operator launches them at run time.
 
 **OLM-managed components are a third, uninventoried category.** `cert-manager-ocp`, `cert-manager-ocp-olm`, `gpu-operator-ocp`, `gpu-operator-ocp-olm`, `network-operator-ocp`, `network-operator-ocp-olm`, `nfd-ocp`, and `nfd-ocp-olm` install their operator and operand images by resolving a ClusterServiceVersion (CSV) through the Red Hat OperatorHub catalog at install time — not from a local `values.yaml` or vendored manifest. This BOM cannot enumerate those images: they aren't declared anywhere in this repository, and the actual image digests are pinned by whichever CSV version OLM resolves from the subscribed channel on the target cluster. The `0`-image rows for these components in the table above reflect that gap, not an empty deployment.
 
@@ -598,7 +636,7 @@ The opt-in `nvsentinel-slinky-drainer` mixin (see [Slurm Drain Through Slinky](c
 
 The AKS `gpuStack` profile is the twelfth case. Its default value, `azure-managed`, holds the GPU Operator device plugin at `nvcr.io/nvidia/k8s-device-plugin:v0.20.1` instead of the chart's v0.20.2 ([#4096](https://github.com/NVIDIA/aicr/issues/4096)), so every default AKS recipe deploys v0.20.1, which the `gpu-operator` row above does not list. GPU Feature Discovery in those recipes still runs the chart's `k8s-device-plugin:v0.20.2`, so mirror both tags. AKS `operator-managed` recipes and the other families deploy only v0.20.2.
 
-**An image an operator injects at run time is a fifth gap.** The `kubeflow-training-operator` row above lists one image, the operator itself. The operator also adds an `init-pytorch` init container to the worker pods of every PyTorchJob that has a Master replica, and that container runs `alpine:3.10`, which the container runtime resolves to `docker.io/library/alpine:3.10`. The reference is a default compiled into the operator (its `--pytorch-init-container-image` flag, which the vendored Deployment does not set), not an `image:` field in any manifest, so neither this BOM nor `aicr mirror` can discover it, and `aicr mirror list` on a Run:ai recipe returns only the operator image, with no warning. On a cluster that cannot pull from Docker Hub the operator installs and passes its health check, and PyTorch workers then wait in `Init:ImagePullBackOff`. Mirror `docker.io/library/alpine:3.10` yourself. AICR has no value that rewrites the reference, so the nodes' container runtime must redirect `docker.io` to your registry, for example with a containerd registry mirror for that host; keep the `library/alpine` path and the `3.10` tag in the mirror. The tag is upstream's default, not an AICR pin. Only the Run:ai leaves deploy this component. Declaring such images so the BOM and `aicr mirror` include them is tracked in [#3659](https://github.com/NVIDIA/aicr/issues/3659).
+**An image an operator injects at run time is a fifth gap.** The `kubeflow-training-operator` row above lists one image, the operator itself. The operator also adds an `init-pytorch` init container to the worker pods of every PyTorchJob that has a Master replica, and that container runs `alpine:3.10`, which the container runtime resolves to `docker.io/library/alpine:3.10`. The reference is a default compiled into the operator (its `--pytorch-init-container-image` flag, which the vendored Deployment does not set), not an `image:` field in any manifest, so neither this BOM nor `aicr mirror` can discover it, and `aicr mirror list` on a Run:ai recipe returns only the operator image, with no warning. On a cluster that cannot pull from Docker Hub the operator installs and passes its health check, and PyTorch workers then wait in `Init:ImagePullBackOff`. Mirror `docker.io/library/alpine:3.10` yourself. AICR has no value that rewrites the reference, so the nodes' container runtime must redirect `docker.io` to your registry, for example with a containerd registry mirror for that host. Keep the `library/alpine` path and the `3.10` tag in the mirror. The tag is upstream's default, not an AICR pin. Only the Run:ai leaves deploy this component. A Helm component can declare such images in its `images.yaml`, and this BOM lists them, but a manifest-only component such as this one cannot yet, and `aicr mirror` reads no declarations. Both are tracked in [#3659](https://github.com/NVIDIA/aicr/issues/3659).
 
 ### Registries spanned
 
@@ -613,6 +651,7 @@ AICR pulls from a deliberately diverse set of registries:
 - **`gcr.io`, `gke.gcr.io`, `us-docker.pkg.dev`** — GCP/GKE add-ons (gke-nccl-tcpxo).
 - **`cr.agentgateway.dev`** — agentgateway (AI inference gateway).
 - **`docker.io`** — assorted upstream images (`busybox`, `pytorch`, the Percona MongoDB images, etc.).
+- **`registry.access.redhat.com`** serves the Red Hat UBI `ubi-minimal` image that the Run:ai operator launches.
 
 Customers running in air-gapped or private-registry environments need to mirror every registry above. See the [air-gap mirroring guide](air-gap-mirror.md).
 
