@@ -325,7 +325,7 @@ spec:
       value: ">= 1.32.4"
 ```
 
-Mixins carry only `constraints` and `componentRefs` — no `criteria`, `base`, `mixins`, or `validation`. They live in `recipes/mixins/` with `kind: RecipeMixin`.
+Mixins carry only `constraints`, `componentRefs` and `requiredComponents` (components the recipe must already include) — no `criteria`, `base`, `mixins`, or `validation`. They live in `recipes/mixins/` with `kind: RecipeMixin`.
 
 ## Error Wrapping Rules
 
