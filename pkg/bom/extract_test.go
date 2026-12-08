@@ -686,7 +686,7 @@ env:
 		},
 		{
 			name:      "repository name without a registry host",
-			container: "args:\n  - --image=prometheus-config-reloader:v0.90.1\n  - --cuda=nvidia/cuda:12.8.0",
+			container: "args:\n  - --image=prometheus-config-reloader:v0.90.1\n  - --cuda=nvidia/cuda:12.8.0\n  - --mirror=registry:5000/team/app:v1",
 		},
 		{
 			name: "taint",

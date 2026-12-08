@@ -557,9 +557,11 @@ PR. Still run `make bom-docs` locally on any chart-touching change.
 
 Apart from the driver images whose tags it completes from the recipe,
 `aicr mirror list` finds the images a rendered chart or manifest names,
-including a tagged or digested image a container passes as an argument or
-environment value. It misses other images an operator launches or injects at
-run time, such as one whose tag the operator appends itself.
+including a whole argument or environment value that is a tagged or digested
+reference with a registry host that contains a `.` or is `localhost`. It
+misses other images an operator launches or injects at run time, such as one
+whose tag the operator appends itself, one named without such a registry host
+(`nvidia/cuda:12.8.0`), or one inside a shell command.
 `tools/mirror-coverage` prints each image a cluster's pods request that the
 list does not name in the requested form. It compares the image of every
 regular, init and ephemeral container in the pod specs, injected ones such as

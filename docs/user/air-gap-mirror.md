@@ -21,7 +21,10 @@ overlay. The output is available in four formats — two general-purpose
 
 An image is found in a rendered container's `image:` field, and in any
 container `args`, `command` or `env` value that is a whole image reference
-with a registry host and a tag or digest. For a flag element such as
+with a tag or digest and a registry host that contains a `.` or is
+`localhost`. A value such as `registry:5000/team/app:v1`, `nvidia/cuda:12.8.0`
+or a reference inside a shell command is not listed, so mirror it yourself.
+For a flag element such as
 kube-prometheus-stack's `--prometheus-config-reloader=<image>`, the value
 after the `=` is checked. This is how a chart hands an operator an image it
 launches at run time. An untagged value is not listed, nor is an image an
