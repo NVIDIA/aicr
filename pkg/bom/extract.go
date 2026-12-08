@@ -760,19 +760,24 @@ func hasRegistryFirstSegment(v string) bool {
 
 // containerValueImages returns the image references that mapping n passes
 // to its process as an args or command element, the value of a --flag=value
-// element, or an env entry's value, when n also has an image scalar. Each
-// value must pass isPassedImage.
+// element, or an env entry's value, when n also has an image scalar, set
+// directly or through a YAML merge key. Each value must pass isPassedImage.
 func containerValueImages(n *yaml.Node) []string {
-	if img := mappingValue(n, "image"); img == nil || img.Kind != yaml.ScalarNode {
+	if mappingValue(n, "image") == nil && mappingValue(n, "<<") == nil {
 		return nil
 	}
 	var c struct {
+		Image         string
 		Args, Command []string
 		Env           []struct{ Value string }
 	}
-	// A type error, such as a non-scalar args element, leaves c holding every
-	// member that did decode.
+	// Decode applies merge keys. A type error, such as a mapping-valued image
+	// or a non-scalar args element, leaves c holding every member that did
+	// decode.
 	_ = n.Decode(&c)
+	if c.Image == "" {
+		return nil
+	}
 	var out []string
 	for _, v := range slices.Concat(c.Args, c.Command) {
 		if strings.HasPrefix(v, "-") {

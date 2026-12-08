@@ -741,6 +741,18 @@ spec:
 			want: []string{"nvcr.io/nvidia/example-operator:v1.0.0"},
 		},
 		{
+			name: "image through a merge key",
+			doc: `defaults: &base
+  image: quay.io/team/operator:v1
+spec:
+  containers:
+    - <<: *base
+      args:
+        - --worker-image=quay.io/team/worker:v1
+`,
+			want: []string{"quay.io/team/operator:v1", "quay.io/team/worker:v1"},
+		},
+		{
 			name: "not a container",
 			doc: `kind: Job
 spec:
