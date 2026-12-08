@@ -37,6 +37,7 @@ var (
 	yamlDocumentSeparator = regexp.MustCompile(`(?m)^---[ \t]*(?:#.*)?\r?$`)
 	metadataLine          = regexp.MustCompile(`^metadata:[ \t]*(?:#.*)?$`)
 	nameLine              = regexp.MustCompile(`^name:[ \t]*(.*?)[ \t]*(?:#.*)?$`)
+	staticCRDName         = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`)
 	templateBlockOpen     = regexp.MustCompile(`\{\{-?\s*(?:if|with|range|define|block)\b`)
 	templateBlockEnd      = regexp.MustCompile(`\{\{-?\s*end\b`)
 	templateComment       = regexp.MustCompile(`(?s)\{\{-?\s*/\*.*?\*/\s*-?\}\}`)
@@ -177,9 +178,9 @@ func manifestCRDNames(ctx context.Context, provider DataProvider, file string) (
 }
 
 // templatedCRDName reads metadata.name from the lines of a CRD document that
-// contains template actions. It reports false when
-// the name is not a static string, including a name that a template block
-// still open at its line selects.
+// contains template actions. It reports false when the name is not a plain
+// static CRD name: a template action, a block scalar, or a name that a
+// template block still open at its line selects.
 func templatedCRDName(doc string) (string, bool) {
 	lines := strings.Split(doc, "\n")
 	depth := 0
@@ -206,7 +207,7 @@ func templatedCRDName(doc string) (string, bool) {
 			if indent == childIndent {
 				if match := nameLine.FindStringSubmatch(trimmed); match != nil {
 					name := strings.Trim(match[1], `"'`)
-					if depth > 0 || name == "" || strings.Contains(name, "{{") {
+					if depth > 0 || !staticCRDName.MatchString(name) {
 						return "", false
 					}
 					return name, true

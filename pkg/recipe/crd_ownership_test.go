@@ -101,6 +101,20 @@ func TestValidateCRDOwnership(t *testing.T) {
 			"  note: \"{{- if .Values.legacy }}\"\n" +
 			"  name: backends.example.io\n" +
 			"  extra: \"{{- end }}\"\n"),
+		"components/a/block-scalar-name.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\n" +
+			"metadata:\n" +
+			"  labels:\n" +
+			"    app: {{ .Chart.Name }}\n" +
+			"  name: >-\n" +
+			"    widgets.example.io\n"),
+		"components/b/block-scalar-name.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\n" +
+			"metadata:\n" +
+			"  labels:\n" +
+			"    app: {{ .Chart.Name }}\n" +
+			"  name: >-\n" +
+			"    gadgets.example.io\n"),
 		"components/a/templated-name.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
 			"kind: CustomResourceDefinition\n" +
 			"metadata:\n" +
@@ -269,6 +283,13 @@ func TestValidateCRDOwnership(t *testing.T) {
 			refs: []ComponentRef{
 				{Name: "a", ManifestFiles: []string{"components/a/quoted-block-markers.yaml"}},
 				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+		},
+		{
+			name: "a block scalar name is not read as its header",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/block-scalar-name.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/block-scalar-name.yaml"}},
 			},
 		},
 		{
