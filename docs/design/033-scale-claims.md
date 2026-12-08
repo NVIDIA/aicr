@@ -252,7 +252,8 @@ Bind the deployment's sizing input to each result and print it per entry:
 `none` for defaults, otherwise the explicit GPU node count (`--nodes` or
 its install-time equivalent). Report component tiers only once implemented.
 Record whether sizing was observed or signer-declared; do not infer
-defaults from the recipe digest or observed node count. If sizing is unknown, say so rather than claiming default sizing. The
+defaults from the recipe digest or observed node count. If sizing is
+unknown, say so rather than claiming default sizing. The
 signature binds the signer's statement; it does not prove every live value
 was independently inspected. This rule is the same in simulated and real
 environments and does not change how ADR-030 selects sizing tiers.
@@ -322,7 +323,9 @@ Report outcomes in this order; do not invent another validator verdict:
    runner and result-interpretation versions, and any selected profile and
    policy-descriptor identity. Drift is not corruption. Bump the interpretation
    version when an evaluator change can alter a verdict.
-4. **Current, no positive entry:** list non-passing CTRF results as reported.
+4. **Current, no positive entry:** list non-passing CTRF results as reported,
+   with their signed diagnostics. Show a deadline reached before the runner
+   started, or with unknown execution, as such, not as a failure under load.
    Also list a pass here, with its reason, if required load is missing or the
    running target is unknown or differs from the request.
 5. **Current passing entry:** show the verified source, declared environment,
