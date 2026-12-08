@@ -25,7 +25,10 @@ with a registry host and a tag or digest. For a flag element such as
 kube-prometheus-stack's `--prometheus-config-reloader=<image>`, the value
 after the `=` is checked. This is how a chart hands an operator an image it
 launches at run time. An untagged value is not listed, nor is an image an
-operator builds from parts or has compiled in.
+operator builds from parts or has compiled in. A value shaped like an image
+that is not one, such as the extended resource and quantity
+`example.com/foo:1`, cannot be told apart and is listed. Pulling it fails, so
+remove such an entry from the list before mirroring.
 
 > **Trust boundary:** Discovery shells out to `helm template`, which executes
 > the full Go template engine (`tpl`, `include`, `lookup`). AICR recipes

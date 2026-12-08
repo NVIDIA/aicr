@@ -556,8 +556,10 @@ PR. Still run `make bom-docs` locally on any chart-touching change.
 ### Checking a cluster's running images
 
 Apart from the driver images whose tags it completes from the recipe,
-`aicr mirror list` finds the images a rendered chart or manifest names, so it
-misses other images an operator launches or injects at run time.
+`aicr mirror list` finds the images a rendered chart or manifest names,
+including a tagged or digested image a container passes as an argument or
+environment value. It misses other images an operator launches or injects at
+run time, such as one whose tag the operator appends itself.
 `tools/mirror-coverage` prints each image a cluster's pods request that the
 list does not name in the requested form. It compares the image of every
 regular, init and ephemeral container in the pod specs, injected ones such as
