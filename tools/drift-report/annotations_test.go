@@ -118,8 +118,8 @@ func TestRegistryPinsAreRenovateTracked(t *testing.T) {
 		}
 	}
 
-	if tracked != 42 {
-		t.Errorf("tracked chart pins = %d, want 42; update this count and the spec deliberately", tracked)
+	if tracked != 43 {
+		t.Errorf("tracked chart pins = %d, want 43; update this count and the spec deliberately", tracked)
 	}
 
 	// report.go joins Renovate's lookups by DepName alone (lookups[p.DepName]),
