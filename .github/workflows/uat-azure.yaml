@@ -1186,8 +1186,9 @@ jobs:
 
       # Withdraw this runner from the standing cluster's API allowlist. The
       # session minted at the top of the job has expired by now, so log in
-      # again first. Runs on failure and cancellation too, so a hosted runner IP
-      # is never left authorized.
+      # again first. Runs on failure and cancellation too; only a run that dies
+      # before this step (lost runner, job timeout) leaves its /32 behind, which
+      # docs/contributor/uat.md says how to remove by hand.
       - name: Re-authenticate to Azure for standing cluster cleanup
         if: always() && env.RUNNER_CIDR_ADDED == 'true'
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906  # v3.1.0

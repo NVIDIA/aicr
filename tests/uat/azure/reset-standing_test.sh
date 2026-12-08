@@ -79,6 +79,10 @@ set -- "${args[@]}"
 if [[ "$1" == --context ]]; then
   [[ "$2" == "${STUB_CLUSTER}" ]] || { echo "wrong context $2" >&2; exit 1; }
   shift 2
+elif [[ "$*" != "config current-context" ]]; then
+  # Only the context check itself may run unpinned.
+  echo "kubectl call without --context: $*" >&2
+  exit 1
 fi
 node_json() {
   local labels='"kubernetes.io/hostname":"node1","accelerator":"nvidia","nodeGroup":"gpu-worker","kubernetes.azure.com/agentpool":"gpuworker1"'
