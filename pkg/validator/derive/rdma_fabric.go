@@ -38,16 +38,15 @@ import (
 //     the component's values override
 //     sriov-network-operator.operator.resourcePrefix (sriovResourcePrefix);
 //     the policy itself carries only resourceName.
-//
-// sriovNodePolicyManifestMarker is the filename substring that marks a
-// manifest carrying SriovNetworkNodePolicy documents.
-const sriovNodePolicyManifestMarker = "sriov"
-
 const (
 	rdmaSharedDefaultResourcePrefix = "rdma"
 	sriovDefaultResourcePrefix      = "intel.com"
 	SriovOperatorResourcePrefix     = "nvidia.com"
 )
+
+// sriovNodePolicyManifestMarker is the filename substring that marks a
+// manifest carrying SriovNetworkNodePolicy documents.
+const sriovNodePolicyManifestMarker = "sriov"
 
 // nicClusterPolicyDoc is the minimal NicClusterPolicy shape the fabric gate
 // needs: which device-plugin block(s) the policy deploys and their embedded

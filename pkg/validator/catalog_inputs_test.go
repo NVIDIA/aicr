@@ -212,6 +212,12 @@ func TestDeriveCatalogInputsHonorsContext(t *testing.T) {
 	err := New().deriveCatalogInputs(canceled, deploymentCatalog(), []Phase{PhaseDeployment}, installerInput())
 	errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
 
+	// An input whose checks read no component reaches only the entry guard.
+	noComponents := installerInput()
+	noComponents.Config.Deployment.Checks = []string{"operator-health"}
+	err = New().deriveCatalogInputs(canceled, deploymentCatalog(), []Phase{PhaseDeployment}, noComponents)
+	errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
+
 	if err = New().deriveCatalogInputs(t.Context(), deploymentCatalog(), []Phase{PhaseDeployment}, nil); err != nil {
 		t.Errorf("deriveCatalogInputs(nil input) error = %v, want nil", err)
 	}

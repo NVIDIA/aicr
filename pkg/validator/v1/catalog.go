@@ -14,10 +14,7 @@
 
 package v1
 
-import (
-	"slices"
-	"time"
-)
+import "time"
 
 const (
 	// CatalogAPIVersion is the supported catalog API version.
@@ -203,12 +200,6 @@ func FilterEntriesByValidation(entries []ValidatorEntry, phase Phase, validation
 	}
 
 	return filtered
-}
-
-// DeclaresCheck reports whether validationInput declares the named check for
-// phase.
-func DeclaresCheck(validationInput *ValidationInput, phase Phase, name string) bool {
-	return slices.Contains(checksForPhase(phase, validationInput), name)
 }
 
 // Check returns the name of the check e's Job runs: its first argument, which

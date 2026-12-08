@@ -113,6 +113,10 @@ func TestComponentsFailsClosed(t *testing.T) {
 		cancel()
 		_, err := Components(canceled, nil, []recipe.ComponentRef{{Name: gcpDriverInstallerComponent, ManifestFiles: []string{installerManifest}}})
 		errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
+
+		// A ref no derivation reads reaches only the loop's own guard.
+		_, err = Components(canceled, nil, []recipe.ComponentRef{{Name: "cert-manager"}})
+		errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
 	})
 }
 
@@ -224,6 +228,22 @@ func TestDerivationsReadTheGivenProvider(t *testing.T) {
 			if err != nil || got != tt.want {
 				t.Errorf("%s: RendersNoObjects() = %v, %v; want %v", tt.name, got, err, tt.want)
 			}
+		}
+	})
+
+	// A render that does not decode is an error, never "renders nothing",
+	// which would drop the component's health assertion.
+	t.Run("gated manifest that does not decode", func(t *testing.T) {
+		ref := recipe.ComponentRef{Name: gcpDriverInstallerComponent, ManifestFiles: []string{installerManifest}}
+		for name, content := range map[string]string{
+			"invalid YAML":    "kind: [\n",
+			"scalar document": "just a string\n",
+		} {
+			got, err := RendersNoObjects(t.Context(), replace(installerManifest, content), ref)
+			if got {
+				t.Errorf("%s: RendersNoObjects() = true, want false with the error", name)
+			}
+			errorstest.WantReportedCode(t, err, errors.ErrCodeInternal)
 		}
 	})
 

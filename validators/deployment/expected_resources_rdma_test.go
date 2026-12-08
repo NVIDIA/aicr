@@ -448,6 +448,26 @@ func TestVerifyGPUReadinessSignals_RDMADispatch(t *testing.T) {
 		}
 	})
 
+	// An entry that lists no resource must fail the gate, never pass it
+	// with nothing to check.
+	t.Run("fails on an entry that lists no fabric resource", func(t *testing.T) {
+		t.Parallel()
+		refs := []recipe.ComponentRef{{
+			Name:          networkOperatorComponent,
+			ManifestFiles: []string{"components/network-operator/manifests/nic-cluster-policy-aks.yaml"},
+		}}
+		ctx := newCtx()
+		ctx.ValidationInput = &v1.ValidationInput{
+			ComponentRefs: refs,
+			InputVersion:  v1.ValidationInputVersion,
+			Catalog:       &v1.CatalogInputs{Components: map[string]v1.ComponentInputs{networkOperatorComponent: {}}},
+		}
+		failures, _ := verifyGPUReadinessSignals(ctx, refs)
+		if !containsSubstr(failures, "lists no RDMA fabric resource") {
+			t.Fatalf("expected the empty-entry failure in %v", failures)
+		}
+	})
+
 	t.Run("does not fire without the fabric manifest", func(t *testing.T) {
 		t.Parallel()
 		refs := []recipe.ComponentRef{{

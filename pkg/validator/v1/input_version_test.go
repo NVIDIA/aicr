@@ -43,6 +43,16 @@ func TestCatalogInputVersion(t *testing.T) {
 	}
 }
 
+// The checks that read CatalogInputs are listed at the version that added
+// them. A missing or misspelled entry would credit an older image's verdict.
+func TestCatalogInputVersionsListTheCatalogChecks(t *testing.T) {
+	for _, check := range []string{"nccl-all-reduce-bw", "nccl-all-reduce-bw-net", "nccl-all-reduce-bw-nvls", ExpectedResourcesCheckName} {
+		if version, ok := CatalogInputVersion(check); !ok || version != 2 {
+			t.Errorf("CatalogInputVersion(%q) = %d, %v; want 2, true", check, version, ok)
+		}
+	}
+}
+
 // Every listed check must name a version this build can write, or its
 // verdict could never be credited with a layered or standalone catalog.
 func TestCatalogInputVersionsAreWritable(t *testing.T) {
@@ -87,29 +97,6 @@ func TestRequireCatalogInputs(t *testing.T) {
 			}
 			if err != nil || got != inputs {
 				t.Errorf("RequireCatalogInputs() = %+v, %v; want the input's catalog inputs", got, err)
-			}
-		})
-	}
-}
-
-func TestDeclaresCheck(t *testing.T) {
-	input := &ValidationInput{Config: ValidationConfig{Deployment: &ValidationPhase{Checks: []string{ExpectedResourcesCheckName}}}}
-	tests := []struct {
-		name  string
-		input *ValidationInput
-		phase Phase
-		check string
-		want  bool
-	}{
-		{"declared in the phase", input, PhaseDeployment, ExpectedResourcesCheckName, true},
-		{"another check", input, PhaseDeployment, "operator-health", false},
-		{"declared in another phase", input, PhasePerformance, ExpectedResourcesCheckName, false},
-		{"no input", nil, PhaseDeployment, ExpectedResourcesCheckName, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := DeclaresCheck(tt.input, tt.phase, tt.check); got != tt.want {
-				t.Errorf("DeclaresCheck() = %v, want %v", got, tt.want)
 			}
 		})
 	}
