@@ -43,6 +43,17 @@ the generator emits a <name>-pre HelmRelease ahead of the primary chart and
 rewires the primary's dependsOn to point at <name>-pre. The chain becomes:
 previous → <name>-pre → <name> → <name>-post → next.
 
+# Manifest Templates
+
+Charts generated from recipe manifests ship their templates unrendered, and
+helm-controller renders them when it reconciles the release. The generator
+also renders each one once, with the component's bundle-time values, and
+discards the output, so that values a template refuses with fail refuse the
+bundle. It leaves out a partial, a file named with a leading underscore,
+which Helm does not render on its own. No other render error does, and a component with dynamic paths is not
+rendered; both are logged. That render uses Sprig's default, as Helm does,
+which returns its fallback for false, zero, and an empty list or map.
+
 # Source Deduplication
 
 Multiple components sharing the same upstream repository (e.g., two charts from

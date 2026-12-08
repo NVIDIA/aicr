@@ -601,13 +601,16 @@ Earlier releases documented overriding `limits.memory` alone, which kept
 AICR's own requests. That command now fails: add `requests.memory` and
 `requests.cpu` to it.
 
-The `helm`, `helmfile`, `terraform`, `argocd`, and `argocd-helm` deployers
+The `helm`, `helmfile`, `terraform`, `argocd`, `argocd-helm`, and `fleet` deployers
 render this manifest when the bundle is generated, so the install-time overrides
 below do not reach it. A `flux` bundle ships the manifest as a template, and Flux renders
 it at install time from the values in `network-operator-post/helmrelease.yaml`.
 Set `spec.values.network-operator.nicConfigurationOperator.configurationDaemon.resources`
 there to resize the daemon without regenerating the bundle, with the same three
-fields: an override missing either memory value fails when Flux renders the
+fields. Under `flux`, as under the other deployers, `aicr bundle` refuses an
+override missing either memory value. The exception is `flux` alone: its
+check skips `network-operator` when a `--dynamic` path is declared for it. A
+value edited in the HelmRelease afterwards is checked when Flux renders the
 release.
 
 At bundle time, scope each resources path in the table with its override key:
@@ -784,6 +787,26 @@ only those manifests read does not change them; set such a value at bundle
 time. `flux` renders those manifests at reconcile time, with the dynamic
 values from the ConfigMap that each `-pre` or `-post` HelmRelease
 references.
+
+`aicr bundle` also renders the manifests of a `flux` bundle once, with the
+bundle-time values, and discards the result, so values that a template
+rejects with `fail` fail the bundle before it reaches the cluster. It
+skips a component that has a `--dynamic` path, because that path's value is
+completed in the ConfigMap at install time, and logs a warning that names
+the component and its `--dynamic` paths. Flux reports a template that
+rejects the result when it reconciles the release.
+
+That check uses AICR's own renderer, not Helm, and only a template's own
+`fail` refuses the bundle. For the check alone, `default` follows Helm's rule
+and returns its fallback for `false`, `0` and an empty list or map, so that
+`default` does not steer the check away from what Helm does; the other
+deployers keep such a value when they render. A manifest that the renderer
+cannot evaluate, such as one in an external `--data` directory that uses
+`.Release.Name`, `include` or `required`, is logged as not checked and left
+for Flux to render. The other deployers render with AICR's renderer when the
+bundle is built, so they refuse such a manifest. The check also leaves out a
+file whose name starts with `_`, which Helm treats as a partial and does not
+render on its own; the other deployers render it like any other manifest.
 
 A component whose presence a configuration profile owns cannot be removed
 at all — `enabled=false` on it is rejected regardless of the rule above.

@@ -273,6 +273,39 @@ target and nothing else, and it is recorded here for that reason.
 and leave only the directory in `path`. For a local directory, set `path` to
 the whole directory and leave `source` out. Write a `tag` as git names it.
 
+### `flux` bundles with values a manifest template rejects
+
+**Surface:** CLI, REST, Go SDK ·
+**Deprecated in:** v1.5 · **Removed in:** v1.5 (entry moves to Removed when its tag lands)
+
+A manifest template can reject its values with `fail`. The `helm`,
+`helmfile`, `terraform`, `argocd`, `argocd-helm` and `fleet` deployers render
+manifest templates when the bundle is generated, so such values fail
+`aicr bundle` with `INVALID_REQUEST`. The `flux` deployer ships the templates
+unrendered, so the same values produced a bundle, and the release failed when
+Flux rendered it on the cluster. `flux` now renders each template once when
+the bundle is generated, discards the output, and fails the bundle on a
+template's `fail`, with the same message as the other deployers. The check
+evaluates `default` as Helm does, so where a template's `fail` depends on a
+`false`, `0` or empty value passed to `default`, `flux` follows Helm and not
+the other deployers.
+
+This closes a fail-open gate rather than deprecating a behavior: Flux already
+refused these values when it rendered the release, so per the
+[deprecation policy](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
+it owes no notice window. Only a template's own `fail` refuses the bundle. A
+component with a `--dynamic` path is logged and not checked, because `flux`
+moves that path's value into a ConfigMap that is completed at install time,
+and a template that AICR's renderer cannot evaluate is logged and left for
+Flux. A file whose name starts with `_`, which Helm treats as a partial, is
+not checked either. See
+[Overrides that cannot take effect are rejected](bundling.md#overrides-that-cannot-take-effect-are-rejected).
+
+**What to do.** Nothing, unless a pipeline generates a `flux` bundle from
+values a template rejects and expects `aicr bundle` to succeed. Supply the
+values the template's message asks for, or declare them with `--dynamic` to
+set them at install time.
+
 ### `--data` directories the startup capture refuses
 
 **Surface:** CLI, Go SDK ·

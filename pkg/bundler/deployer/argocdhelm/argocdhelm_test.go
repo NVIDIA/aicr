@@ -15,6 +15,7 @@
 package argocdhelm
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -23,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path"
@@ -135,6 +137,44 @@ func TestGenerate(t *testing.T) {
 				}
 				if !strings.Contains(string(staticContent), "nvcr.io") {
 					t.Error("static/gpu-operator.yaml should contain static values like registry")
+				}
+			},
+		},
+		{
+			name: "repeated and overlapping dynamic paths keep their values",
+			input: &Generator{
+				RecipeResult: newRecipeResult("1.0.0", []recipe.ComponentRef{
+					{Name: "gpu-operator", Namespace: "gpu-operator", Type: recipe.ComponentTypeHelm, Source: "https://helm.ngc.nvidia.com/nvidia", Chart: "gpu-operator", Version: "v24.9.0"},
+				}),
+				ComponentValues: map[string]map[string]any{
+					"gpu-operator": {
+						"operator": map[string]any{"priorityClassName": "class-dynamic", "logLevel": "info"},
+						"extra":    map[string]any{"note": "note-dynamic"},
+					},
+				},
+				Version: "test",
+				RepoURL: "https://github.com/example/repo.git",
+				DynamicValues: map[string][]string{
+					"gpu-operator": {"extra.note", "extra.note", "operator.priorityClassName", "operator"},
+				},
+			},
+			assert: func(t *testing.T, outputDir string, _ *deployer.Output) {
+				t.Helper()
+				root, err := os.ReadFile(filepath.Join(outputDir, "values.yaml"))
+				if err != nil {
+					t.Fatalf("failed to read values.yaml: %v", err)
+				}
+				static, err := os.ReadFile(filepath.Join(outputDir, "static", "gpu-operator.yaml"))
+				if err != nil {
+					t.Fatalf("failed to read static values: %v", err)
+				}
+				for _, want := range []string{"class-dynamic", "note-dynamic"} {
+					if !strings.Contains(string(root), want) {
+						t.Errorf("values.yaml does not carry %q:\n%s", want, root)
+					}
+					if strings.Contains(string(static), want) {
+						t.Errorf("static values still carry %q:\n%s", want, static)
+					}
 				}
 			},
 		},
@@ -257,6 +297,56 @@ func TestGenerate(t *testing.T) {
 				tt.assert(t, outputDir, output)
 			}
 		})
+	}
+}
+
+// TestGenerate_MissingDynamicPathWarnings checks what is logged for a dynamic
+// path that has no value: that an empty placeholder is introduced, or that
+// none is because the path lies under a dynamic value that is not a map. A
+// path that only holds a deeper placeholder is not reported as one.
+func TestGenerate_MissingDynamicPathWarnings(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	g := &Generator{
+		RecipeResult: newRecipeResult("1.0.0", []recipe.ComponentRef{
+			{Name: "gpu-operator", Namespace: "gpu-operator", Type: recipe.ComponentTypeHelm, Source: "https://helm.ngc.nvidia.com/nvidia", Chart: "gpu-operator", Version: "v24.9.0"},
+		}),
+		ComponentValues: map[string]map[string]any{
+			"gpu-operator": {"extra": map[string]any{"note": "scalar"}},
+		},
+		Version: "test",
+		RepoURL: "https://github.com/example/repo.git",
+		DynamicValues: map[string][]string{
+			"gpu-operator": {"extra.note", "extra.note.below", "extra.chain", "extra.chain.leaf"},
+		},
+	}
+	if _, err := g.Generate(context.Background(), t.TempDir()); err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+
+	const (
+		placeholder = "introducing empty placeholder"
+		none        = "no placeholder, it lies under a dynamic value that is not a map"
+	)
+	for path, want := range map[string]string{
+		"extra.chain.leaf": placeholder,
+		"extra.note.below": none,
+	} {
+		line := ""
+		for _, l := range strings.Split(logs.String(), "\n") {
+			if strings.Contains(l, "path="+path) && !strings.Contains(l, "path="+path+".") {
+				line = l
+			}
+		}
+		if !strings.Contains(line, want) {
+			t.Errorf("warning for %s = %q, want it to contain %q", path, line, want)
+		}
+	}
+	if got := strings.Count(logs.String(), "dynamic path not found in component values"); got != 2 {
+		t.Errorf("logged %d missing-path warnings, want 2 (none for extra.chain):\n%s", got, logs.String())
 	}
 }
 
