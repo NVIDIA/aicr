@@ -827,7 +827,7 @@ set on one, both bounded by `PodImage.Valid` and a record cap.
 ### Validation input version
 
 The validation input the Jobs mount carries `inputVersion`, the
-`v1.ValidationInputVersion` of the caller that wrote it (currently `1`).
+`v1.ValidationInputVersion` of the caller that wrote it (currently `2`).
 `validator.EnsureDataConfigMaps` sets it, so a value in a recipe is
 overwritten. An input that would not fit the ConfigMap's 1 MiB limit fails
 with `INVALID_REQUEST` before either data ConfigMap is written.
@@ -846,9 +846,54 @@ the catalog built into the image instead, which a layered or standalone
 catalog can differ from.
 
 `v1.CatalogInputVersion` lists each such check with the first input version
-that carries its inputs. The list is empty today: no check has moved yet. For
-a listed check, when the selected catalog is layered or standalone, or records
-no identity:
+that carries its inputs. Version 2 lists four:
+
+- `nccl-all-reduce-bw`, `nccl-all-reduce-bw-net` and `nccl-all-reduce-bw-nvls`
+  read the selected catalog's `kubeflow-trainer` pin
+  (`catalog.kubeflowTrainerVersion`), the last source for the Trainer release
+  they self-install.
+- `expected-resources` reads `catalog.components`: whether a value-gated
+  component renders no object, the Nodewright CR names a recipe's manifests
+  render, and the extended resources an RDMA fabric advertises.
+
+The caller derives these in `pkg/validator/derive`, reading values and
+manifests through its own `DataProvider`, and `pkg/validator` writes them
+before any validator Job runs. What only `expected-resources` reads is derived only
+when that check will run. A value that cannot be derived, such as a manifest
+that fails to render, stops the run before the validator prepares the cluster
+or launches a Job. Without `--snapshot`, `aicr validate` has already run its
+snapshot agent by then.
+
+A listed check fails with `INVALID_REQUEST` when it needs a derived value and
+the input predates the version that carries it or lacks its entry. It never
+falls back to the catalog built into its image. An NCCL check needs the
+catalog pin only when it has to self-install Trainer and neither the recipe
+nor `AICR_NCCL_TRAINER_VERSION` gives a version.
+
+`Validator.ValidatePhases` and `ValidatePhase` derive these themselves. A
+controller that calls `validator.EnsureDataConfigMaps` and plans the Jobs
+itself must call `validator.DeriveCatalogInputs` first, or the listed checks
+fail. That function derives what `expected-resources` reads whenever the
+input declares an entry that runs the check, whichever Jobs the controller
+goes on to plan, so a manifest that fails to render stops such a controller
+too. See `pkg/validator/v1/README.md`.
+
+The caller renders manifests with the Helm bundle's context: the effective
+chart name and the chart version as deployed (`renderInputFor` in
+`pkg/bundler/deployer/localformat`). Other deployers can differ; Flux renders
+a manifest-only component in a generated chart stamped with the AICR version.
+Flux also renders a component's post-manifests in a separate `-post` chart.
+So a manifest should not make the name or presence of an object a check
+derives, such as a Nodewright CR, depend on `.Chart.Version` or
+`.Chart.Name`.
+
+A catalog entry can run a check under another name: its first argument names
+the check `validators.Run` dispatches on (`v1.ValidatorEntry.Check`). The
+derivation and the input-version guard both key on that check, not on the
+entry's name.
+
+For a listed check, when the selected catalog is layered or standalone,
+records no identity, or was composed with an artifact inventory:
 
 - a pass, failure or skip whose result reports an older version, or none, is
   reported `other`, with a message naming the version the check needs. A
@@ -861,25 +906,33 @@ no identity:
 - a check that is not listed is unaffected, including a custom validator that
   reports only through its exit code.
 
-With the embedded catalog no verdict is withheld. As before, the image reads
-the catalog built into it, which is the selected one when the image is built
-from the caller's commit.
+With the embedded catalog and no inventory, no verdict is withheld. An image
+that reads input version 2 takes the caller's inputs, which then come from
+the embedded catalog; an image that predates version 2 reads the catalog
+built into it, as before. A result that reports no version does not say
+which: its image may predate version 2, or its logs may not have been read. An artifact inventory counts as
+external although the recipe records `mode: embedded`, because it rewrites
+chart pins and image values the caller reads.
 
 To move a check's catalog read to the caller:
 
-1. Add the derived field to `v1.ValidationInput`, and fill it in
-   `pkg/validator` from the caller's `DataProvider`, as
-   `resolveBenchmarkRuntimeRef` does.
-2. Bump `v1.ValidationInputVersion` and describe the new version in its
+1. Add the derived field to `v1.CatalogInputs` or `v1.ComponentInputs`, and
+   fill it in `deriveCatalogInputs` in `pkg/validator`, which reads the
+   caller's `DataProvider`. External controllers reach it through
+   `validator.DeriveCatalogInputs`.
+2. Read the field in the check through `v1.RequireCatalogInputs`, which
+   fails closed on an input older than the check needs.
+3. Bump `v1.ValidationInputVersion` and describe the new version in its
    comment.
-3. List the check in `catalogInputVersions` with that version.
-4. Delete the check's read of the embedded catalog.
+4. List the check in `catalogInputVersions` with that version.
+5. Delete the check's read of the embedded catalog.
 
 The CTRF report of each phase that ran its checks names the catalog the
 caller selected, in `results.environment.extra.catalog`, with the same `mode`
 and `digest` a recipe records as `metadata.catalog`. It does not show that
 every verdict was computed from that catalog: a check not listed in
-`v1.CatalogInputVersion` still reads the catalog built into its image. It is absent when the
+`v1.CatalogInputVersion` still reads the catalog built into its image; today
+that is `secondary-network-attachment`. It is absent when the
 catalog records no identity, in `--no-cluster` mode, and in the report of a
 phase skipped because an earlier one failed. A catalog whose identity cannot
 be computed is logged as a warning and treated as recording none, so the run
@@ -2486,11 +2539,11 @@ manifest whose whole resource is gated behind a value: e.g.
 tuning manifest (`tuning-gke.yaml` / `tuning-generic.yaml`) suppresses the
 entire `tuning` Nodewright CR, so an unconditional
 `assert status.status: complete` would fail on a deliberately-untuned
-cluster. The deployment validator resolves this by rendering the
-component's manifests with the effective values
-(`recipe.GetComponentValues` → `manifest.Render`) and skipping the assert
-when the render yields no matching CR — see `nodewrightHealthCheckSuppressed`
-and `expectedNodewrightNames` in
+cluster. The caller resolves this by rendering the component's manifests
+with the effective values, from the selected recipe catalog
+(`derive.NodewrightCRNames` in `pkg/validator/derive`), and the check skips
+the assert when the render yields no matching CR — see
+`gatedHealthCheckSuppressed` in
 `validators/deployment/expected_resources.go`. The skip is **fail-closed**:
 whenever the values keep the CR, the render still lists it and the assert
 runs, so only an intentionally-absent CR is tolerated (a CR that *should*
@@ -2516,10 +2569,10 @@ components' asserts are subject only to their own render-based suppression.
 The suppression must be expressed **in the recipe** — an overlay-declared
 component `overrides:` (how `tuningEnabled: false` ships as the AKS default)
 or an inline `overrides:` in the recipe file — because that is what the
-render sees. Two boundaries follow from *where* the deployment validator
-gets its inputs (it runs in-cluster inside a Job, reading the recipe from a
-mounted ConfigMap with **no `DataProvider`** — only the embedded data baked
-into the validator image):
+render sees. `aicr validate` renders the recipe's manifests from the
+selected catalog, embedded or `--data`, before the validator Jobs run, and
+passes the result in the validation input (`catalog.components`). Two
+boundaries follow:
 
 - **A bundle-time-only `--set` is not honored.** `aicr bundle --set
   nodewrightcustomizations:tuningEnabled=false` is applied in the bundler and
@@ -2551,13 +2604,12 @@ into the validator image):
   see cleared. When the Deployment or env is absent it falls back to the two
   chart defaults. A list error or more than one matching Deployment fails
   closed, and the same cardinality check fails the operator's health check.
-- **`--data`-external files referenced by path are not readable in the Job.**
-  A component whose `manifestFiles` or base `valuesFile` exist only in an
-  external `--data` directory cannot be read by the embedded-only validator
-  (a pre-existing constraint for `manifestFiles`; the render's `valuesFile`
-  read shares the same embedded scope). It fails **closed** — an error, never
-  a false pass. In practice `nodewright-customizations` ships no values file
-  and uses inline `overrides:`, so there is no exposure here today.
+
+A component whose `manifestFiles` or `valuesFile` exist only in a `--data`
+directory is rendered from that directory, because the render reads the
+selected catalog. A file the catalog cannot serve, or a manifest that does
+not render, stops the run before any Job launches: an error, never a false
+pass.
 
 **Chart-shape constants are pinned to the charts (#2629).** The Go readiness
 checks hardcode facts that upstream charts define, not AICR:

@@ -27,6 +27,7 @@ import (
 
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/validator/derive"
 )
 
 // The manifest kinds secondary-network discovery reads, and the API group each
@@ -136,8 +137,8 @@ func (d declaredSecondaryNetworks) anyIPAM() bool {
 }
 
 // discoverSecondaryNetworks derives the NADs the recipe ships by rendering its
-// manifests with each component's effective values, as rdmaFabricResources
-// does for the fabric's device-plugin resources. Every ManifestFiles and
+// manifests with each component's effective values, as
+// derive.RDMAFabricResources does for the fabric's device-plugin resources. Every ManifestFiles and
 // PreManifestFiles entry of every ref is a candidate (networkManifest), so
 // file names play no part, and a kind that only a template action produces,
 // from values or otherwise, is found in the rendered output.
@@ -197,7 +198,7 @@ func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.C
 	if !bytes.Contains(content, templateActionOpen) && !namesSecondaryNetworkKind(content) {
 		return nil, false, nil
 	}
-	rendered, err := renderComponentManifest(goCtx, dp, ref, path, "secondary network")
+	rendered, err := derive.RenderComponentManifest(goCtx, dp, ref, path, "secondary network")
 	if err != nil {
 		return nil, false, err
 	}
@@ -395,7 +396,7 @@ func sriovAttachment(kind string, doc networkManifestDoc, releaseNamespace strin
 	}
 	resource := doc.Spec.ResourceName
 	if !strings.Contains(resource, "/") {
-		resource = sriovOperatorResourcePrefix + "/" + resource
+		resource = derive.SriovOperatorResourcePrefix + "/" + resource
 	}
 	ipam, err := parseIPAMJSON(doc.Spec.IPAM)
 	if err != nil {

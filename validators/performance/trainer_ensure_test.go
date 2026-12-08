@@ -90,7 +90,7 @@ func TestEnsureTrainerInstalled_VersionResolvedOnlyForSelfInstall(t *testing.T) 
 // what the installer created for cleanup.
 func TestEnsureTrainerInstalled_SelfInstallUsesResolvedVersion(t *testing.T) {
 	t.Setenv(trainerVersionEnv, "")
-	resolvedVersion, err := resolveTrainerVersion(nil)
+	resolvedVersion, err := resolveTrainerVersion(trainerRefCtx())
 	if err != nil {
 		t.Fatalf("resolveTrainerVersion: %v", err)
 	}
@@ -106,7 +106,7 @@ func TestEnsureTrainerInstalled_SelfInstallUsesResolvedVersion(t *testing.T) {
 	}
 	defer func() { installTrainerFunc = oldInstall }()
 
-	resolve := func() (string, error) { return resolveTrainerVersion(nil) }
+	resolve := func() (string, error) { return resolveTrainerVersion(trainerRefCtx()) }
 	refs, err := ensureTrainerInstalled(context.Background(), newTrainerFakeClient(), fake.NewClientset(), nil, false, resolve)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
