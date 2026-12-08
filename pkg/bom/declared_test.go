@@ -82,6 +82,14 @@ charts:
     chart: c
     launched: [{image: "a:1", source: s}]
 `, "needs repository, chart and sourceVersion"},
+		{"chart missing repository", `component: c
+charts:
+  - {chart: c, sourceVersion: "1", launched: [{image: "a:1", source: s}]}
+`, "needs repository, chart and sourceVersion"},
+		{"chart missing chart", `component: c
+charts:
+  - {repository: r, sourceVersion: "1", launched: [{image: "a:1", source: s}]}
+`, "needs repository, chart and sourceVersion"},
 		{"duplicate chart", `component: c
 charts:
   - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", source: s}]}
@@ -186,6 +194,14 @@ charts:
 	if err != nil {
 		t.Fatalf("ParseDeclaredImages() error = %v", err)
 	}
+	slashed, err := ParseDeclaredImages("c", []byte(`component: c
+charts:
+  - {repository: "oci://slash.example.com/", chart: c, sourceVersion: 1.0.0, launched: [{image: "slash:1", source: s}]}
+  - {repository: oci://other.example.com, chart: c, sourceVersion: 1.0.0, launched: [{image: "other:1", source: s}]}
+`))
+	if err != nil {
+		t.Fatalf("ParseDeclaredImages() error = %v", err)
+	}
 
 	tests := []struct {
 		name                       string
@@ -203,6 +219,8 @@ charts:
 		{"version with no entry", d, "oci://example.com/charts", "c", "2.0.0", "",
 			`component "c": no entry for chart oci://example.com/charts c@2.0.0`},
 		{"chart with no entry", d, "https://third.example.com", "missing", "3.0.0", "", "no entry for chart"},
+		{"entry trailing slash names the same repository", slashed, "oci://slash.example.com", "c", "1.0.0",
+			"oci://slash.example.com/", ""},
 		{"known repository at another version ignores other publishers", split, "https://ngc.example.com", "c",
 			"1.0.0", "", "no entry for chart https://ngc.example.com c@1.0.0"},
 		{"trailing slash names the same repository", split, "https://ngc.example.com/", "c", "1.0.0", "",
