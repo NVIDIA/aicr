@@ -102,7 +102,7 @@ func (d *DeclaredImages) validate() error {
 		if c.Repository == "" || c.Chart == "" || c.SourceVersion == "" {
 			return d.invalid("chart entry needs repository, chart and sourceVersion")
 		}
-		key := fmt.Sprintf("chart %s %s@%s", strings.TrimSuffix(c.Repository, "/"), path.Base(c.Chart), c.SourceVersion)
+		key := fmt.Sprintf("chart %s %s@%s", repositoryKey(c.Repository), path.Base(c.Chart), c.SourceVersion)
 		if err := d.checkEntry(seen, key, c.Launched); err != nil {
 			return err
 		}
@@ -139,6 +139,13 @@ func (d *DeclaredImages) invalid(msg string) error {
 		fmt.Sprintf("declared images of component %q: %s", d.Component, msg))
 }
 
+// repositoryKey returns repository with every trailing slash removed, the
+// form pkg/helm renders an OCI chart from, so spellings that render the same
+// chart compare equal.
+func repositoryKey(repository string) string {
+	return strings.TrimRight(repository, "/")
+}
+
 // validImageRef rejects a reference that does not parse or that names neither
 // a tag nor a digest, which a runtime would resolve to a moving latest tag.
 func validImageRef(ref string) error {
@@ -166,7 +173,7 @@ func (d *DeclaredImages) ChartFor(repository, chart, version string) (*DeclaredC
 		if path.Base(c.Chart) != path.Base(chart) {
 			continue
 		}
-		if strings.TrimSuffix(c.Repository, "/") == strings.TrimSuffix(repository, "/") {
+		if repositoryKey(c.Repository) == repositoryKey(repository) {
 			if c.SourceVersion == version {
 				return c, nil
 			}

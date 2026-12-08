@@ -105,6 +105,11 @@ charts:
   - {repository: "oci://r", chart: c, sourceVersion: "1", launched: [{image: "a:1", source: s}]}
   - {repository: "oci://r/", chart: c, sourceVersion: "1", launched: [{image: "b:1", source: s}]}
 `, "duplicate entry"},
+		{"duplicate chart under repeated trailing slashes", `component: c
+charts:
+  - {repository: "oci://r", chart: c, sourceVersion: "1", launched: [{image: "a:1", source: s}]}
+  - {repository: "oci://r//", chart: c, sourceVersion: "1", launched: [{image: "b:1", source: s}]}
+`, "duplicate entry"},
 		{"chart lists no images", `component: c
 charts:
   - {repository: r, chart: c, sourceVersion: "1", launched: []}
@@ -220,6 +225,8 @@ charts:
 			`component "c": no entry for chart oci://example.com/charts c@2.0.0`},
 		{"chart with no entry", d, "https://third.example.com", "missing", "3.0.0", "", "no entry for chart"},
 		{"entry trailing slash names the same repository", slashed, "oci://slash.example.com", "c", "1.0.0",
+			"oci://slash.example.com/", ""},
+		{"repeated trailing slashes name the same repository", slashed, "oci://slash.example.com//", "c", "1.0.0",
 			"oci://slash.example.com/", ""},
 		{"known repository at another version ignores other publishers", split, "https://ngc.example.com", "c",
 			"1.0.0", "", "no entry for chart https://ngc.example.com c@1.0.0"},
