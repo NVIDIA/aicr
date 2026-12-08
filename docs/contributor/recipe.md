@@ -29,8 +29,17 @@ catalog. The second checks only the working-tree catalog and emits JSON
 diagnostics for CI, without filling missing files or registry entries from the
 embedded catalog. Omit `--external-only` when validating an extension layered
 on the embedded catalog. The flag also works with a positional file to check
-its references against only the external catalog. Current checks emit error diagnostics; errors cause
-a non-zero exit status.
+its references against only the external catalog. An `error` diagnostic causes
+a non-zero exit status; an `info` diagnostic does not.
+
+Validation also reports a values file, manifest file, health check or
+upgrade record that the catalog names by path and does not have. It fails
+for a missing health check, and when a recipe it resolves reads the missing
+file, so a renamed or deleted file is caught here. It reports the rest as
+`info`. See
+[`aicr recipe validate`](../user/cli-reference.md#aicr-recipe-validate) for
+the fields and the rule. The check shares its reference walk with
+`recipe.MissingCatalogReferences`, which takes any `DataProvider`.
 
 For pre-commit, install a local hook such as:
 
