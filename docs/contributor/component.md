@@ -28,7 +28,7 @@ adding or changing components.
 | Add a bundle-time validation warning | `registry.yaml` `validations:` block | [validator.md](validator.md#component-validations-bundle-time) |
 | Add a chainsaw health check | `registry.yaml` `healthCheck.assertFile` + `recipes/checks/<name>/health-check.yaml` | [validator.md](validator.md) |
 | Adjust where node selectors land in chart values | `registry.yaml` `nodeScheduling` paths | this page |
-| List images an operator launches at run time, for the BOM | `recipes/components/<name>/images.yaml` | [Declared Images](#declared-images) |
+| List images an operator launches at run time, for the BOM and `aicr mirror list` | `recipes/components/<name>/images.yaml` | [Declared Images](#declared-images) |
 
 ## Helm vs Kustomize
 
@@ -93,7 +93,8 @@ operator:
 
 **4. Declare the images the operator launches.** If the chart's operator
 starts or injects images that no rendered `image:` field names, list them in
-`recipes/components/my-operator/images.yaml` so the BOM includes them. See
+`recipes/components/my-operator/images.yaml` so the BOM and `aicr mirror list`
+include them. See
 [Declared Images](#declared-images).
 
 **5. Optional blocks** on the registry entry:
@@ -574,12 +575,20 @@ regular, init and ephemeral container in the pod specs, injected ones such as
 those of a Deployment or GPU node pool scaled to zero, or a Helm hook Job
 deleted after it succeeds.
 
+Of the images an operator launches at run time, `mirror list` does name
+the ones a component declares in its `images.yaml`, at the reference the
+file names (see [Declared Images](#declared-images)). When a `--set`
+override changes the
+registry or tag the operator reads, the cluster pulls a reference the list
+does not name, so the tool prints it as missing.
+
 #### Running the comparison
 
 Generate the mirror list to match the deployed bundle:
 
 - Use the aicr release that built the bundle, since `mirror list` reads the
-  recipe's values files and manifests from its own embedded data.
+  recipe's values files, manifests and `images.yaml` files from its own
+  embedded data.
 - Pass the bundle's `--data` directory.
 - Pass each image-affecting override as a scalar `--set`, including each
   entry of a config file's `spec.bundle.deployment.set`, which `mirror list`
@@ -658,8 +667,8 @@ Rendering a chart finds only the images its templates name. An operator
 often launches more at run time, such as the operands it starts, the init
 containers it injects, or a proxy for each resource it manages. Some of
 those names are compiled into the operator, so no render can find them.
-The BOM also reads `recipes/components/<name>/images.yaml`, which lists
-them by hand.
+The BOM and `aicr mirror list` also read
+`recipes/components/<name>/images.yaml`, which lists them by hand.
 
 ```yaml
 component: example-operator
@@ -711,10 +720,24 @@ a component that deploys no Helm chart has the file. The CI merge gate
 does not read `images.yaml`, so run `make lint` after changing the file
 or bumping the pin of a component that has one.
 
-**`aicr mirror list` does not include declared images yet.** It finds
-images only by rendering, so a disconnected install must mirror the
-images in `images.yaml` separately. The
-[container image list](https://github.com/NVIDIA/aicr/blob/main/docs/user/container-images.md) names them.
+**`aicr mirror list`.** For each component a recipe deploys, `mirror list`
+adds the `launched` images of the entry for the chart repository, chart
+and version the recipe deploys, matched the same way as for the BOM. It
+reads the file through the recipe's data, so `components/<name>/images.yaml`
+in a `--data` directory replaces the embedded one. A declared image is listed
+at the reference the file names. A `--set` override of the registry or tag
+the operator reads does not change it. Where the BOM fails, `mirror list`
+warns on the component and omits its declared images, still listing its
+other images, when:
+
+- the deployed chart version has no entry, or several entries from other
+  repositories match. The warning names the version.
+- the component deploys no external Helm chart.
+- the file cannot be read.
+
+A file that is invalid, as described above, and a read that times out or
+is canceled fail the command. A component with no `images.yaml` adds
+nothing.
 
 ## Boundary: Components Are Metadata
 
