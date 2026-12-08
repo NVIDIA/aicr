@@ -141,9 +141,11 @@ one chart archive, so a stale one fails every `--vendor-charts` bundle of
 that component.
 
 If the component has a `components/<name>/images.yaml`, copy it into your
-directory and add an entry for the new version. Otherwise `aicr mirror list`
-warns and omits the images its operator launches. The copy replaces the embedded
-file, so keep the entries your other recipes still use.
+directory and add an entry for the new version. When the file
+`aicr mirror list` reads has no entry for that version, it warns and omits the
+images the component's operator launches. With `--external-only`, a directory without the
+file omits them with no warning. The copy replaces the embedded file, so keep
+the entries your other recipes still use.
 [Declared Images](../contributor/component.md#declared-images) describes how
 entries are matched.
 
