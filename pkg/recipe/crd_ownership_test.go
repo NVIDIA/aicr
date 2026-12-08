@@ -46,6 +46,8 @@ func TestValidateCRDOwnership(t *testing.T) {
 		"components/a/templated.yaml": []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: {{ .Release.Name }}\n"),
 		"components/a/broken-crd.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
 			"kind: CustomResourceDefinition\nmetadata: [\n"),
+		"components/a/nameless-crd.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\nmetadata:\n  labels:\n    app: x\n"),
 		"components/a/commented.yaml": []byte("# first\n" + strings.Replace(crdDoc("tlsroutes.gateway.networking.k8s.io"),
 			"kind: CustomResourceDefinition", "kind: CustomResourceDefinition # shared", 1) +
 			"--- # second\n" + crdDoc("grpcroutes.gateway.networking.k8s.io")),
@@ -117,6 +119,11 @@ func TestValidateCRDOwnership(t *testing.T) {
 			"    app: {{ .Chart.Name }}\n" +
 			"  name: >-\n" +
 			"    gadgets.example.io\n"),
+		"components/a/static-block-scalar.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\n" +
+			"metadata:\n" +
+			"  name: >-\n" +
+			"    backends.example.io\n"),
 		"components/a/templated-name.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
 			"kind: CustomResourceDefinition\n" +
 			"metadata:\n" +
@@ -295,11 +302,28 @@ func TestValidateCRDOwnership(t *testing.T) {
 			},
 		},
 		{
+			name: "a static name the line reader cannot read is decoded",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/static-block-scalar.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+			wantErr: "backends.example.io",
+			code:    errors.ErrCodeInvalidRequest,
+		},
+		{
 			name: "a CRD document that does not parse fails closed",
 			refs: []ComponentRef{
 				{Name: "a", ManifestFiles: []string{"components/a/broken-crd.yaml"}},
 			},
 			wantErr: "components/a/broken-crd.yaml",
+			code:    errors.ErrCodeInvalidRequest,
+		},
+		{
+			name: "a CRD document with no name fails closed",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/nameless-crd.yaml"}},
+			},
+			wantErr: "has no metadata.name",
 			code:    errors.ErrCodeInvalidRequest,
 		},
 		{
@@ -354,7 +378,7 @@ func TestValidateCRDOwnershipNamesBothOwners(t *testing.T) {
 		t.Fatalf("error %T is not a StructuredError", err)
 	}
 	wantContext := map[string]any{
-		"reason":     "crd-ownership-conflict",
+		"reason":     "crd-duplicate-owner",
 		"crd":        "gateways.gateway.networking.k8s.io",
 		"components": []string{"agentgateway-crds", "gateway-api-crds"},
 		"files":      []string{"a.yaml", "b.yaml"},
@@ -500,5 +524,46 @@ func TestValidateCRDOwnershipSkipsStructuredNotFound(t *testing.T) {
 	provider := notFoundProvider{providertest.NewMap(nil)}
 	if err := validateCRDOwnership(context.Background(), provider, refs); err != nil {
 		t.Errorf("a manifest the provider reports as not found failed the check: %v", err)
+	}
+}
+
+func TestYAMLDocuments(t *testing.T) {
+	tests := []struct {
+		name string
+		text string
+		want []string
+	}{
+		{"no separator", "a: 1\n", []string{"a: 1\n"}},
+		{"empty", "", []string{""}},
+		{"two documents", "a: 1\n---\nb: 2\n", []string{"a: 1\n", "b: 2\n"}},
+		{"leading separator", "---\na: 1\n", []string{"", "a: 1\n"}},
+		{"separator with a comment", "a: 1\n--- # next\nb: 2\n", []string{"a: 1\n", "b: 2\n"}},
+		{"CRLF line endings", "a: 1\r\n---\r\nb: 2\r\n", []string{"a: 1\r\n", "b: 2\r\n"}},
+		{"separator as the last line", "a: 1\n---", []string{"a: 1\n", ""}},
+		{"four dashes is content", "a: 1\n----\nb: 2\n", []string{"a: 1\n----\nb: 2\n"}},
+		{"indented dashes are content", "a:\n  ---\n", []string{"a:\n  ---\n"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := yamlDocuments(tt.text); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("yamlDocuments(%q) = %q, want %q", tt.text, got, tt.want)
+			}
+		})
+	}
+}
+
+// The check runs on every resolution, so its cost on the vendored Gateway API
+// manifests, the largest CRD files a shipped recipe lists, is worth watching.
+func BenchmarkValidateCRDOwnershipVendoredGatewayAPI(b *testing.B) {
+	ctx := context.Background()
+	refs := []ComponentRef{{Name: "agentgateway-crds", ManifestFiles: []string{
+		"components/agentgateway-crds/manifests/gateway-api-crds.yaml",
+		"components/agentgateway-crds/manifests/inference-extension-crds.yaml",
+	}}}
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := validateCRDOwnership(ctx, nil, refs); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

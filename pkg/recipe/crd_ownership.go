@@ -28,11 +28,12 @@ import (
 
 // Manifest files are Go templates rendered by pkg/manifest, so they are matched
 // line by line rather than decoded whole: only a document whose top-level kind
-// is CustomResourceDefinition is read, decoded as YAML when it has no template
-// action and from its metadata lines when it has one.
+// is CustomResourceDefinition is read, and its name comes from its metadata
+// lines. A document with no template action whose name is not on a plain line
+// is decoded as YAML instead.
 var (
 	crdKindLine           = regexp.MustCompile(`(?m)^["']?kind["']?:[ \t]*["']?CustomResourceDefinition["']?[ \t]*(?:#.*)?\r?$`)
-	yamlDocumentSeparator = regexp.MustCompile(`(?m)^---[ \t]*(?:#.*)?\r?$`)
+	yamlDocumentSeparator = regexp.MustCompile(`^---[ \t]*(?:#.*)?\r?$`)
 	metadataLine          = regexp.MustCompile(`^metadata:[ \t]*(?:#.*)?$`)
 	nameLine              = regexp.MustCompile(`^name:[ \t]*(.*?)[ \t]*(?:#.*)?$`)
 	staticCRDName         = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`)
@@ -103,7 +104,7 @@ func validateCRDOwnership(ctx context.Context, provider DataProvider, refs []Com
 						"manifestFiles or preManifestFiles",
 						name, pair[0].component, pair[1].component),
 					map[string]any{
-						"reason":     "crd-ownership-conflict",
+						"reason":     "crd-duplicate-owner",
 						"crd":        name,
 						"components": []string{pair[0].component, pair[1].component},
 						"files":      []string{pair[0].file, pair[1].file},
@@ -128,100 +129,140 @@ func manifestCRDNames(ctx context.Context, provider DataProvider, file string) (
 			"failed to read manifest file "+file)
 	}
 
+	text := string(data)
+	templated := strings.Contains(text, "{{")
+	if templated {
+		// A template comment renders to nothing, so nothing inside it is installed.
+		text = templateComment.ReplaceAllString(text, "")
+	}
 	var names []string
 	depth := 0
-	// A template comment renders to nothing, so nothing inside it is installed.
-	text := templateComment.ReplaceAllString(string(data), "")
-	for _, doc := range yamlDocumentSeparator.Split(text, -1) {
+	for _, doc := range yamlDocuments(text) {
 		kind := crdKindLine.FindStringIndex(doc)
-		if kind == nil {
+		if templated {
+			atKind := depth
+			if kind != nil {
+				atKind = templateDepth(depth, doc[:kind[0]])
+			}
 			depth = templateDepth(depth, doc)
-			continue
-		}
-		atKind := templateDepth(depth, doc[:kind[0]])
-		depth = templateDepth(depth, doc)
-		if atKind > 0 {
-			// The CRD sits inside a template block that may span document
-			// separators; whether it renders depends on values.
-			slog.Debug("skipping CRD inside a template block", "file", file)
-			continue
-		}
-		if strings.Contains(doc, "{{") {
-			// Template actions can make a document unparseable or, quoted,
-			// parse while still deciding the name, so it is read line by line.
-			name, ok := templatedCRDName(doc)
-			if !ok {
-				slog.Debug("skipping templated CRD whose name is not static", "file", file)
+			if kind != nil && atKind > 0 {
+				// The CRD sits inside a template block that may span document
+				// separators; whether it renders depends on values.
+				slog.Debug("skipping CRD inside a template block", "file", file)
 				continue
 			}
-			names = append(names, name)
+		}
+		if kind == nil {
 			continue
 		}
-		var crd struct {
-			Metadata struct {
-				Name string `yaml:"name"`
-			} `yaml:"metadata"`
+		name, ok := crdName(doc)
+		switch {
+		case ok:
+		case strings.Contains(doc, "{{"):
+			slog.Debug("skipping templated CRD whose name is not static", "file", file)
+			continue
+		default:
+			if name, err = decodedCRDName(doc, file); err != nil {
+				return nil, err
+			}
 		}
-		if err := yaml.Unmarshal([]byte(doc), &crd); err != nil {
-			return nil, errors.Wrap(errors.ErrCodeInvalidRequest,
-				"CustomResourceDefinition in manifest file "+file+" is not valid YAML", err)
-		}
-		if crd.Metadata.Name == "" {
-			return nil, errors.New(errors.ErrCodeInvalidRequest,
-				"CustomResourceDefinition in manifest file "+file+" has no metadata.name")
-		}
-		names = append(names, crd.Metadata.Name)
+		names = append(names, name)
 	}
 	return names, nil
 }
 
-// templatedCRDName reads metadata.name from the lines of a CRD document that
-// contains template actions. It reports false when the name is not a plain
-// static CRD name on its own `name:` line under an unquoted `metadata:` key:
-// a template action, a block scalar, a flow mapping, an anchor or tag, or a
-// name that a template block still open at its line selects.
-func templatedCRDName(doc string) (string, bool) {
-	lines := strings.Split(doc, "\n")
+// yamlDocuments splits text at its document separator lines. It scans for
+// them line by line because a multi-line regexp over a manifest of several
+// hundred kilobytes dominated the cost of the whole check.
+func yamlDocuments(text string) []string {
+	var docs []string
+	start := 0
+	for pos := 0; pos < len(text); {
+		end := len(text)
+		if i := strings.IndexByte(text[pos:], '\n'); i >= 0 {
+			end = pos + i
+		}
+		if line := text[pos:end]; strings.HasPrefix(line, "---") && yamlDocumentSeparator.MatchString(line) {
+			docs = append(docs, text[start:pos])
+			start = min(end+1, len(text))
+		}
+		pos = end + 1
+	}
+	return append(docs, text[start:])
+}
+
+// crdName reads metadata.name from the lines of a CRD document without
+// decoding it, which a template action can prevent and which costs far more
+// than the name is worth on a large CRD. It reports false when the name is not
+// a plain static CRD name on its own `name:` line under an unquoted
+// `metadata:` key: a template action, a block scalar, a flow mapping, an
+// anchor or tag, or a name that a template block still open at its line
+// selects.
+func crdName(doc string) (string, bool) {
 	depth := 0
-	for i, line := range lines {
-		if !metadataLine.MatchString(strings.TrimRight(line, "\r")) {
-			depth = templateDepth(depth, line)
+	inMetadata := false
+	childIndent := -1
+	for line := range strings.SplitSeq(doc, "\n") {
+		line = strings.TrimRight(line, "\r")
+		if !inMetadata {
+			if metadataLine.MatchString(line) {
+				inMetadata = true
+			} else {
+				depth = templateDepth(depth, line)
+			}
 			continue
 		}
-		childIndent := -1
-		for _, child := range lines[i+1:] {
-			child = strings.TrimRight(child, "\r")
-			trimmed := strings.TrimLeft(child, " \t")
-			if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "{{") {
-				depth = templateDepth(depth, trimmed)
-				continue
-			}
-			indent := len(child) - len(trimmed)
-			if indent == 0 {
-				return "", false
-			}
-			if childIndent < 0 {
-				childIndent = indent
-			}
-			if indent == childIndent {
-				if match := nameLine.FindStringSubmatch(trimmed); match != nil {
-					name := strings.Trim(match[1], `"'`)
-					if depth > 0 || !staticCRDName.MatchString(name) {
-						return "", false
-					}
-					return name, true
-				}
-			}
+		trimmed := strings.TrimLeft(line, " \t")
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "{{") {
 			depth = templateDepth(depth, trimmed)
+			continue
 		}
-		return "", false
+		indent := len(line) - len(trimmed)
+		if indent == 0 {
+			return "", false
+		}
+		if childIndent < 0 {
+			childIndent = indent
+		}
+		if indent == childIndent {
+			if match := nameLine.FindStringSubmatch(trimmed); match != nil {
+				name := strings.Trim(match[1], `"'`)
+				if depth > 0 || !staticCRDName.MatchString(name) {
+					return "", false
+				}
+				return name, true
+			}
+		}
+		depth = templateDepth(depth, trimmed)
 	}
 	return "", false
+}
+
+// decodedCRDName decodes a CRD document that has no template action and
+// returns its metadata.name, failing when it does not parse or has none.
+func decodedCRDName(doc, file string) (string, error) {
+	var crd struct {
+		Metadata struct {
+			Name string `yaml:"name"`
+		} `yaml:"metadata"`
+	}
+	if err := yaml.Unmarshal([]byte(doc), &crd); err != nil {
+		return "", errors.Wrap(errors.ErrCodeInvalidRequest,
+			"CustomResourceDefinition in manifest file "+file+" is not valid YAML", err)
+	}
+	if crd.Metadata.Name == "" {
+		return "", errors.New(errors.ErrCodeInvalidRequest,
+			"CustomResourceDefinition in manifest file "+file+" has no metadata.name")
+	}
+	return crd.Metadata.Name, nil
 }
 
 // templateDepth returns how many template blocks are open after text, given
 // depth open before it. An unbalanced end does not go below zero.
 func templateDepth(depth int, text string) int {
+	if !strings.Contains(text, "{{") {
+		return depth
+	}
 	depth += len(templateBlockOpen.FindAllStringIndex(text, -1)) -
 		len(templateBlockEnd.FindAllStringIndex(text, -1))
 	return max(depth, 0)
