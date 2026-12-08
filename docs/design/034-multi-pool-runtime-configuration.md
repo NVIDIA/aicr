@@ -21,7 +21,9 @@ This proposal uses one shared runtime recipe and explicit settings for each
 pool, managed by one GPU Operator. This ADR covers generating Helm values and
 Kubernetes resources for those pools, including checks on the configuration
 being generated. Runtime validation, pool-scoped results and signed evidence
-belong to the broader NVKE multi-pool effort.
+are tracked separately in
+[AICR-1290](https://linear.app/nvidia/issue/AICR-1290). Until that support exists,
+runtime validation must reject pool-configured recipes rather than report a pass.
 
 ## Background and Existing Support
 
@@ -68,9 +70,12 @@ services needs an explicit design; the driver list below does not provide it.
 This change does not add pool-aware snapshot collection, runtime validators,
 CTRF fields, evidence signing/redaction or verifier behavior. Simulation,
 deployment and physical-GPU qualification are follow-on work in the broader
-multi-pool effort, not acceptance criteria for this generation change. Existing
-validation behavior is preserved; its results must not be presented as proof
-of multi-pool support.
+multi-pool effort, not acceptance criteria for this generation change. An
+interim runtime-validation guard is required as part of this change: detect pool
+configuration in the recipe and return an explicit unsupported/not-validated
+error with a nonzero exit status. Do not produce a successful validation claim
+or pass attestation. Legacy single-pool validation remains unchanged; static
+configuration checks and bundle generation remain available.
 
 Mixed preinstalled/operator-managed ownership, existing-cluster ownership
 migration, dynamic scheduling, MIG/sharing and broader lifecycle guarantees are
@@ -199,10 +204,12 @@ prepare and check the generated configuration:
 | Saved configuration: [recipe](../../pkg/recipe/metadata.go) and bundler | Bundle-time values do not automatically become persistent recipe configuration. | Make the recipe input the source of pool definitions and retain effective defaults and ownership settings in the saved recipe. Rebundling must reproduce the configuration without an unsaved pool file. Preserve caller-owned inputs. |
 | Component selection and placement: catalog and [component helpers](../../pkg/component/overrides.go) | The common recipe omits hardware-specific leaf settings. Accelerated selectors and tolerations currently serve several components, not just drivers. | Preserve applicable hardware/OS/kernel/fabric settings and generate the intended selectors/tolerations for each affected component. Define how pool intent selects and targets optional services without duplicating shared controllers. |
 | Images: [mirror](../../pkg/mirror/driver.go), [BOM](../../pkg/bom/) | BOM extraction already recognizes driver resources; mirror target derivation is scalar and lacks typed bundle inputs. | Enumerate each pool’s driver/sidecar images with its OS/architecture target and saved effective settings; support those inputs in mirroring. |
+| Interim runtime guard: [CLI](../../pkg/cli/validate.go), [shared client](../../pkg/client/v1/aicr.go), [validator](../../pkg/validator/validator.go) | Existing scalar checks can pass without establishing support for all pools. | Reject unsupported pool configuration before snapshot capture, cluster side effects or success output. Enforce the same restriction at shared validation entry points so other callers cannot bypass it. |
 
 Configuration preparation belongs in the shared recipe/bundler libraries used
-by the CLI, SDK and API. CI checks generation behavior; this proposal does not
-change snapshot capture or `aicr validate`.
+by the CLI, SDK and API. CI checks generation behavior and the interim rejection
+path. This proposal does not extend snapshot capture or execute pool-aware
+runtime checks.
 
 ### Generation gaps under review
 
@@ -259,7 +266,8 @@ the production changes and full NVKE integration still need version testing.
 
 - Pool values become a maintained configuration contract. Catalog updates,
   recipe-input handling, configuration preparation and image tooling need
-  changes; runtime validation and evidence changes are separate work.
+  changes, including the interim validation guard. Pool-aware runtime checks
+  and evidence extensions are separate work.
 - AICR maintains the driver templates and default mappings against the public
   driver CRD. Component upgrades require schema and regression coverage.
 - Shared component versions constrain which pools can coexist, even when their
@@ -285,9 +293,19 @@ the production changes and full NVKE integration still need version testing.
   Render affected charts, check available schemas and verify references and
   known constraints. Include same-model pools and intent-specific components
   where supported. Shared sizing follows [ADR-030](030-node-count-sizing.md).
+- **Interim validation guard:** the agreed pool configuration must survive
+  recipe save/reload and trigger rejection at CLI and shared runtime-validation
+  entry points, before cluster access. Phase selection, skipped checks and
+  `--no-cluster` must not turn that rejection into a pass. Check that no success
+  report or pass attestation is emitted and that ordinary legacy validation is
+  unchanged. Detect declared pool configuration, not GPU names or a node-count
+  heuristic. Remove this restriction only when the follow-on support is
+  implemented and qualified.
 
 ### Follow-on runtime qualification
 
+Tracked in [AICR-1290](https://linear.app/nvidia/issue/AICR-1290), under the
+[multi-pool tracking issue](https://linear.app/nvidia/issue/AICR-634).
 The broader multi-pool effort must test deployment/readiness, actual driver and
 workload placement, pool isolation, updates and recovery in simulation and on
 physical GPUs. It must also define pool-aware observations, validator workers
