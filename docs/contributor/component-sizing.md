@@ -9,9 +9,9 @@ The design is [ADR-030](https://github.com/NVIDIA/aicr/blob/main/docs/design/030
 The schema and loader live in the `pkg/recipe/sizing` package; the generation-time pass
 in `pkg/bundler/sizing.go`; the install-time rows and template in
 `pkg/bundler/deployer/argocdhelm/sizing.go`. The ADR holds the derivation
-rules below. Two things here depart from it: sizing is opt-in
-(`--size-memory`) where the ADR has `--nodes` alone drive it, and a
-`--dynamic` path is left unsized instead of rejected. The tier values and their readings live only in the sizing files, so tuning
+rules below, and its amendment records that sizing is opt-in
+(`--size-memory`), that a `--dynamic` path is left unsized, and the
+`deployer.sizing.nodeCount` key. The tier values and their readings live only in the sizing files, so tuning
 a value is a data change.
 
 ## How sizing applies

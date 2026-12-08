@@ -1170,7 +1170,7 @@ Write the same artifact as an OCI image layout without pushing, then publish it:
 			},
 			&cli.BoolFlag{
 				Name:     "size-memory",
-				Usage:    "Lower the memory of controllers with a sizing table to the measured tier for the --nodes count. Requires --nodes.",
+				Usage:    "Lower the memory of controllers with a sizing table to the measured tier for the node count. Requires a node count, from --nodes or scheduling.nodes in --config.",
 				Category: catScheduling,
 			},
 			&cli.StringFlag{
