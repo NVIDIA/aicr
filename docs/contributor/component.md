@@ -28,6 +28,7 @@ adding or changing components.
 | Add a bundle-time validation warning | `registry.yaml` `validations:` block | [validator.md](validator.md#component-validations-bundle-time) |
 | Add a chainsaw health check | `registry.yaml` `healthCheck.assertFile` + `recipes/checks/<name>/health-check.yaml` | [validator.md](validator.md) |
 | Adjust where node selectors land in chart values | `registry.yaml` `nodeScheduling` paths | this page |
+| List images an operator launches at run time, for the BOM | `recipes/components/<name>/images.yaml` | [Declared Images](#declared-images) |
 
 ## Helm vs Kustomize
 
@@ -90,7 +91,13 @@ operator:
   replicas: 1
 ```
 
-**4. Optional blocks** on the registry entry:
+**4. Declare the images the operator launches.** If the chart's operator
+starts or injects images that the render names neither in an `image:` field
+nor as a tagged container argument or environment value, list them in
+`recipes/components/my-operator/images.yaml` so the BOM includes them. See
+[Declared Images](#declared-images).
+
+**5. Optional blocks** on the registry entry:
 
 - `validations:` — bundle-time misconfiguration warnings ([validator.md](validator.md#component-validations-bundle-time))
 - `healthCheck.assertFile:` — chainsaw conformance assertions ([validator.md](validator.md))
@@ -104,12 +111,12 @@ operator:
 - `podScheduling.workload.workloadSelectorPaths` — for workload-pod placement
 - `gkeCriticalPriority`, `hasSelfRefCRDs`, `manifestsUseChartCRDs` — narrow service-specific quirks (see godoc on `ComponentConfig` for when these apply)
 
-**5. Run `make bom-docs`** and commit the regenerated
+**6. Run `make bom-docs`** and commit the regenerated
 `docs/user/container-images.md` in the same PR. CLAUDE.md treats this
 as a hard rule whenever you change `registry.yaml`, a component's
-`values.yaml`, or any chart version pin. See [BOM regeneration](#bom-regeneration).
+`values.yaml` or `images.yaml`, or any chart version pin. See [BOM regeneration](#bom-regeneration).
 
-**6. Run `make qualify`** — covers tests, lint, and the recipe-resolution
+**7. Run `make qualify`.** It covers tests, lint, and the recipe-resolution
 suite that parses every registry entry.
 
 ## Adding a Kustomize Component
@@ -536,13 +543,16 @@ the deployer matrix.
 ## BOM Regeneration
 
 `docs/user/container-images.md` is rendered fresh from each Helm
-chart's actual templates by `make bom-docs`. Run it and commit the
+chart's actual templates by `make bom-docs`, plus the images each
+component declares in its `images.yaml` (see
+[Declared Images](#declared-images)). Run it and commit the
 regenerated file in the **same PR** whenever you:
 
 - Add or remove a component
 - Bump a chart version (in `registry.yaml`, an overlay, or a mixin)
 - Change a `values.yaml` in a way that affects which images render
   (image-repo override, subchart enable/disable, etc.)
+- Change a component's `images.yaml`
 
 The BOM's version column and component set are gated at PR time
 (`TestCommittedBOMVersionsMatchRegistry` plus the `bom-freshness`
@@ -648,6 +658,73 @@ the CNI, kube-proxy and a managed provider's add-ons. Images mounted as pod
 volumes are not compared, and neither is the container runtime's sandbox
 (pause) image, which no pod spec names. The tool logs each `mirror list`
 discovery warning, since that component may be missing images.
+
+## Declared Images
+
+Rendering a chart finds only the images its templates name. An operator
+often launches more at run time, such as the operands it starts, the init
+containers it injects, or a proxy for each resource it manages. Some of
+those names are compiled into the operator, so no render can find them.
+The BOM also reads `recipes/components/<name>/images.yaml`, which lists
+them by hand. An image the chart passes to its operator as a tagged
+container argument or environment value is found from the render (see
+[Checking a cluster's running images](#checking-a-clusters-running-images)),
+so it needs no declaration.
+
+```yaml
+component: example-operator
+charts:
+  - repository: oci://registry.example.com/charts
+    chart: example-operator
+    sourceVersion: v1.2.0
+    launched:
+      - image: registry.example.com/example/init:v1.2.0
+        source: Init container the operator injects into the pods it manages.
+```
+
+- A `charts` entry is the unit the file is keyed on. It names a chart by
+  repository, chart and version, like `crds.yaml`, so a pin bump has no
+  entry until someone reads the operator's images at the new version.
+- `launched` lists the images the chart's operator launches at run time.
+  Each image is the reference at the component's default values, with a
+  tag or digest. Its `source` says where the reference comes from, such
+  as the env var or flag the operator reads or a default compiled into it.
+  Read it from the chart and operator source at that version, and check
+  that it pulls, for example with `crane digest`.
+- A second list in the same entry, `rendered`, for images the chart
+  renders only behind a value the default values leave off, follows in
+  [#3662](https://github.com/NVIDIA/aicr/issues/3662).
+- The file is parsed fail-closed. An unknown key, a second YAML document,
+  a `component` other than the directory name, a duplicate entry or image,
+  an image with no tag or digest, and an image with no `source` are all
+  errors.
+
+**Lookup.** The BOM lists each entry's `launched` images under the chart
+version it surveys, both the registry pin and every overlay or mixin
+variant. An entry matches by chart name and version, and an entry from
+the registry repository wins. When the registry repository has no entry
+for the chart at any version, the single entry from another repository
+applies.
+
+Versions compare in the form a deployer installs them, each read by its
+own repository's rules. Over HTTP or HTTPS a leading `v` does not count,
+so `v3.0.26` matches `3.0.26`. For an `oci://` repository the tag is
+literal except that `_` and `+` are the same, so `v1.7.0` does not match
+`1.7.0` there. Between an OCI and a non-OCI repository a leading `v` does
+not count either. Two entries that name the same chart version in one
+repository are duplicates.
+
+`make bom-docs`, `make lint` (through `bom-pinning-check`) and so
+`make qualify` fail when a surveyed version has no entry, when several
+entries from other repositories match, when the file is invalid, or when
+a component that deploys no Helm chart has the file. The CI merge gate
+does not read `images.yaml`, so run `make lint` after changing the file
+or bumping the pin of a component that has one.
+
+**`aicr mirror list` does not include declared images yet.** It finds
+images only by rendering, so a disconnected install must mirror the
+images in `images.yaml` separately. The
+[container image list](https://github.com/NVIDIA/aicr/blob/main/docs/user/container-images.md) names them.
 
 ## Boundary: Components Are Metadata
 

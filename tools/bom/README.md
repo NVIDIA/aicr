@@ -3,18 +3,20 @@
 Generates an authoritative inventory of every container image AICR can deploy.
 Renders each Helm chart in `recipes/registry.yaml` at its pinned version,
 extracts recognized container-image references, walks embedded manifests under
-`recipes/components/<name>/manifests/`, and emits:
+`recipes/components/<name>/manifests/`, adds the images each component declares
+in `recipes/components/<name>/images.yaml`, and emits:
 
 - `bom.cdx.json` — CycloneDX 1.6 JSON (canonical, machine-readable)
 - `bom.md` — human-readable Markdown summary
 
 This is a **reference BOM**: it lists images that *would* be deployed at the
-pinned chart versions, based on rendering. It does not pull or scan the images
-themselves — that belongs to a separate provenance audit.
+pinned chart versions, based on rendering and on each component's declared
+images. It does not pull or scan the images themselves, which belongs to a
+separate provenance audit.
 
 ## Architecture
 
-Reusable BOM logic lives in [`pkg/bom`](../../pkg/bom): YAML image extraction, image reference parsing, CycloneDX assembly, Markdown rendering. This tool is a thin CLI wrapper that loads `recipes/registry.yaml`, shells out to `helm template` per chart, and walks embedded manifest directories. `pkg/bom` is also intended for consumption by `pkg/bundler` to emit a per-bundle SBOM during `aicr bundle`.
+Reusable BOM logic lives in [`pkg/bom`](../../pkg/bom): YAML image extraction, image reference parsing, CycloneDX assembly, Markdown rendering. This tool is a thin CLI wrapper that loads `recipes/registry.yaml`, shells out to `helm template` per chart, walks embedded manifest directories, and reads each component's `images.yaml`. `pkg/bom` is also intended for consumption by `pkg/bundler` to emit a per-bundle SBOM during `aicr bundle`.
 
 ## Usage
 
@@ -24,7 +26,7 @@ From the repo root:
 # Default — writes to dist/bom/
 make bom
 
-# Skip helm rendering (manifest-only, no network needed)
+# Skip helm rendering (embedded manifests and declared images only, no network needed)
 BOM_SKIP_HELM=1 make bom
 
 # Fail on unpinned chart versions or render errors
@@ -72,9 +74,15 @@ supply-chain dashboards without conversion.
 ## Limitations
 
 - Charts that fail to render (missing required values, network unreachable)
-  emit a warning property on the component and contribute zero images. Use
+  emit a warning property on the component and contribute no rendered images. Use
   `-strict` to make these fatal. `make bom-docs` always runs strict. Render
   failures are retried up to three times before they count.
+- A component's `images.yaml` adds the `launched` images of its `charts`
+  entry for each surveyed chart version, default and variant, with or
+  without `-skip-helm`. A file with no entry for a surveyed version, an
+  invalid file, or a file on a component that deploys no Helm chart fails
+  the run in every mode. See
+  [Declared Images](../../docs/contributor/component.md#declared-images).
 - A Helm chart that legitimately renders no images (CRD-only charts) must be
   listed in `expectedNoImages` in `main.go`, with a reason. Under `-strict`,
   an unlisted chart with zero images fails, and a listed chart that starts

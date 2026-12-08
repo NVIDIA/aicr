@@ -1,0 +1,29 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Images this component deploys that no rendered `image:` field names. See
+# "Declared Images" in docs/contributor/component.md.
+component: agentgateway
+charts:
+  - repository: oci://cr.agentgateway.dev/charts
+    chart: agentgateway
+    sourceVersion: v1.7.0
+    launched:
+      - image: cr.agentgateway.dev/agentgateway:v1.7.0
+        source: >-
+          Proxy the controller deploys for each Gateway. The reference is
+          AGW_PROXY_IMAGE_REGISTRY/AGW_PROXY_IMAGE_REPOSITORY:tag. The chart
+          sets AGW_PROXY_IMAGE_TAG only when proxy.image.tag or image.tag is
+          set, so the controller uses its linker-set version with a v prefix,
+          which the v1.7.0 release builds as 1.7.0.
