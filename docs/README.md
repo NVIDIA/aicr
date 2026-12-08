@@ -105,7 +105,7 @@ Reference for the terms used across the docs site.
 | **Recipe** | Resolved configuration spec — component refs, constraints, deployment order — produced by `aicr recipe` from criteria or from a snapshot. |
 | **Criteria** | Query parameters that select a recipe: `service`, `accelerator`, `intent`, `os`, `platform`. `nodes` is carried as advisory metadata and does not filter overlays. |
 | **Overlay** | A recipe metadata file (`kind: RecipeMetadata`) under `recipes/overlays/` matched by criteria. Composes via single-parent inheritance (`spec.base`). |
-| **Mixin** | A composable fragment (`kind: RecipeMixin`) under `recipes/mixins/` carrying only `constraints` and `componentRefs`, referenced via `spec.mixins`. |
+| **Mixin** | A composable fragment (`kind: RecipeMixin`) under `recipes/mixins/` carrying only `constraints`, `componentRefs` and `requiredComponents`, referenced via `spec.mixins`. |
 | **Bundle** | Deployment artifacts emitted by `aicr bundle`: Helm values, manifests, install scripts, checksums. |
 | **Bundle set** | The output of `aicr bundle --split`: one helm bundle directory per registry class (`core`, then `ops`) under a root that holds the full `recipe.yaml`, `split.yaml`, `bundle-info.yaml`, `checksums.txt` and, with `--attest`, the attestation for the whole set (ADR-018). |
 | **Bundler** | The single, registry-driven generator (`pkg/bundler`) that turns each recipe component into bundle inputs (values, manifests) from its `recipes/registry.yaml` entry. There is no per-component bundler code. |

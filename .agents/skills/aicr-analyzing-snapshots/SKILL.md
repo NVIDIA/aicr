@@ -92,20 +92,27 @@ Key fields from `GPU.smi`:
 | `gpu.vbios-version` | 97.10.4A.00.1A | Firmware version |
 | `gpu.gsp-firmware-version` | 580.126.16 | GSP firmware |
 
-**Accelerator mapping** (checked in order, case-insensitive):
+**Accelerator mapping** (case-insensitive, on whole words of the model name split
+at spaces and hyphens, as `pkg/fingerprint/gpu_sku.go` does, so order does not
+matter: `GB200` is never read as `B200`, nor `L40S` as `L4`):
 
-| gpu.model contains | Accelerator |
-|--------------------|-------------|
-| `gb200` | gb200 (check before b200) |
-| `gb300` | gb200 class (Blackwell NVL family) |
-| `b200` | b200 |
-| `h100` | h100 |
-| `gh200` | unresolved — Grace Hopper Superchip, not the discrete H200 GPU (check before h200) |
-| `h200` | h200 (discrete H200 GPU) |
-| `a100` | a100 |
-| `l40s` | l40s |
-| `l40` | l40 |
-| `rtx pro 6000` | rtx-pro-6000 |
+| gpu.model word(s) | Accelerator |
+|-------------------|-------------|
+| `GB300` | gb300 |
+| `GB200` | gb200 |
+| `GB10` | gb10 (DGX Spark) |
+| `B300` | b300 |
+| `B200` | b200 |
+| `H200` | h200 (discrete H200 GPU) |
+| `H100` | h100 |
+| `A100` | a100 |
+| `L40S` | l40s |
+| `L40` | l40 |
+| `L4` | l4 |
+| `RTX PRO 6000` | rtx-pro-6000 |
+| `GH200` | unresolved: Grace Hopper Superchip, not the discrete H200 GPU |
+
+`vera-rubin-nvl72` is never detected from a snapshot; pass `--accelerator vera-rubin-nvl72` explicitly.
 
 ### Step 4: Extract OS Info
 
@@ -337,7 +344,7 @@ aicr recipe \
 | Criteria | Extracted From | Valid Values |
 |----------|---------------|--------------|
 | service | K8s.node.provider / K8s.server.version | eks, gke, aks, oke, kind, lke |
-| accelerator | GPU.smi.gpu.model | h100, h200, gb200, b200, a100, l40s, l40, rtx-pro-6000 |
+| accelerator | GPU.smi.gpu.model (see Step 3) | h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000; vera-rubin-nvl72 explicit only |
 | os | OS.release.ID | ubuntu, rhel, cos, amazonlinux, talos, ol, sles, rocky |
 | intent | User-specified | training, inference |
 | platform | User-specified | dynamo, kubeflow, kueue, nim, runai, slurm |

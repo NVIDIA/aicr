@@ -1270,9 +1270,9 @@ type RecipeMetadataSpec struct {
 	Criteria *Criteria `json:"criteria,omitempty" yaml:"criteria,omitempty"`
 
 	// Mixins is a list of mixin names to compose into this overlay.
-	// Mixins are loaded from recipes/mixins/ and carry only constraints
-	// and componentRefs. This field is loader metadata and is stripped
-	// from the materialized recipe result.
+	// Mixins are loaded from recipes/mixins/ and carry only constraints,
+	// componentRefs, and requiredComponents (see [RecipeMixin]). This field
+	// is loader metadata and is stripped from the materialized recipe result.
 	Mixins []string `json:"mixins,omitempty" yaml:"mixins,omitempty"`
 
 	// Constraints are deployment assumptions/requirements.
@@ -1294,9 +1294,9 @@ type RecipeMetadataSpec struct {
 // RecipeMixinKind is the kind value for mixin files.
 const RecipeMixinKind = "RecipeMixin"
 
-// RecipeMixin represents a composable fragment that carries only constraints
-// and componentRefs. Mixins live in recipes/mixins/ and are referenced by
-// overlay spec.mixins fields.
+// RecipeMixin represents a composable fragment that carries only constraints,
+// componentRefs and the components it requires. Mixins live in
+// recipes/mixins/ and are referenced by overlay spec.mixins fields.
 type RecipeMixin struct {
 	Kind       string `json:"kind" yaml:"kind"`
 	APIVersion string `json:"apiVersion" yaml:"apiVersion"`
@@ -1306,6 +1306,10 @@ type RecipeMixin struct {
 	Spec struct {
 		Constraints   []Constraint   `json:"constraints,omitempty" yaml:"constraints,omitempty"`
 		ComponentRefs []ComponentRef `json:"componentRefs,omitempty" yaml:"componentRefs,omitempty"`
+		// RequiredComponents names components the recipe must already
+		// include, from its inheritance chain or an earlier mixin, for the
+		// mixin to apply.
+		RequiredComponents []string `json:"requiredComponents,omitempty" yaml:"requiredComponents,omitempty"`
 	} `json:"spec" yaml:"spec"`
 }
 

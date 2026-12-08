@@ -79,7 +79,8 @@
 #                       the same per-reservation lease (intent inner-loop,
 #                       version outer-loop) — no second cron, no contention, and
 #                       `main` lands both intents before any release cell. Each
-#                       (version × intent) is a full provision→CUJ→teardown cell,
+#                       (version × intent) is a full provision→CUJ→teardown cell
+#                       (azure-h100: reset→CUJ on its standing cluster),
 #                       so listing both intents roughly doubles a reservation's
 #                       nightly cell count; the batch time-box drops the oldest
 #                       cells first if the budget is exceeded (tune previous_n /
@@ -210,6 +211,24 @@ reservations:
     cluster-config-path: tests/uat/aws/cluster-config-gb300.yaml
     test-config-dir: tests/uat/aws/tests
     nightly-intents: []
+  # L4 (Ada, PCIe, amd64), RE-5686.
+  #
+  # A dedicated reservation of 4 x g6.48xlarge (8 L4 each, 32 GPUs) in
+  # us-east-2b, RAM-shared into 615299774277 from 917496247028. That account
+  # is the aws-h100 tenancy, so the GitHub OIDC provider, github-actions-role-aicr
+  # and the us-east-1 state bucket already exist.
+  #
+  # One slot at desired: 2 leaves 2 instances free. In bring-up: inference
+  # only, no nightly cells until a manual intent=inference dispatch is green.
+  - name: aws-l4
+    slug: al4
+    cloud: aws
+    reservation-id: cr-07c0f334c1f036cc6
+    accelerator: l4
+    gpu-count: 8
+    cluster-config-path: tests/uat/aws/cluster-config-l4.yaml
+    test-config-dir: tests/uat/aws/tests
+    nightly-intents: []
   - name: gcp-h100
     slug: gh1
     cloud: gcp
@@ -226,8 +245,12 @@ reservations:
     # No reservation-id: capacity is Azure subscription QUOTA (westus
     # NDSH100v5), not a capacity reservation. The name is still the lease
     # key, so contending runs queue exactly as on the reserved clouds; a
-    # quota-exhausted provision fails loudly at actuator apply time (the
-    # same posture as GCP — no pre-flight capacity assertion).
+    # failed provision fails loudly at actuator apply time (the same posture
+    # as GCP — no pre-flight capacity assertion). Here that failure means no
+    # westus capacity, not exhausted quota.
+    # Nightly runs use the standing cluster aicr-h100-standing instead of
+    # provisioning (STANDING_CLUSTER in uat-azure.yaml): westus has no
+    # on-demand H100 capacity. See docs/contributor/uat.md.
     accelerator: h100
     gpu-count: 8
     cluster-config-path: tests/uat/azure/cluster-config.yaml

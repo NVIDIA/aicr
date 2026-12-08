@@ -448,4 +448,15 @@ func TestRunComponentValidations(t *testing.T) {
 			t.Errorf("error missing dynamic-guard context: %v", err)
 		}
 	})
+
+	t.Run("snapshot claim with no class → one warning via registry wiring", func(t *testing.T) {
+		snapshot := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{Name: "snapshot"}}}
+		warnings, err := RunComponentValidations(context.Background(), snapshot, nil)
+		if err != nil {
+			t.Fatalf("RunComponentValidations() error = %v, want nil", err)
+		}
+		if len(warnings) != 1 || !strings.Contains(warnings[0], "--shared-storage-class") {
+			t.Errorf("warnings = %v, want one naming --shared-storage-class", warnings)
+		}
+	})
 }
