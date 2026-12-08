@@ -26,6 +26,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/helm"
 )
 
 // DeclaredImagesFile is the name of the file, beside a component's values in
@@ -102,7 +103,8 @@ func (d *DeclaredImages) validate() error {
 		if c.Repository == "" || c.Chart == "" || c.SourceVersion == "" {
 			return d.invalid("chart entry needs repository, chart and sourceVersion")
 		}
-		key := fmt.Sprintf("chart %s %s@%s", repositoryKey(c.Repository), path.Base(c.Chart), c.SourceVersion)
+		key := fmt.Sprintf("chart %s %s@%s", repositoryKey(c.Repository), path.Base(c.Chart),
+			chartVersionKey(c.Repository, c.SourceVersion))
 		if err := d.checkEntry(seen, key, c.Launched); err != nil {
 			return err
 		}
@@ -146,6 +148,18 @@ func repositoryKey(repository string) string {
 	return strings.TrimRight(repository, "/")
 }
 
+// chartVersionKey returns version in the form a deployer installs it from
+// repository, so spellings that name the same chart compare equal. An OCI tag
+// keeps its leading "v" and decodes "_" to "+" as helm.ChartVersion does. Any
+// other repository drops a leading "v", as deployer.NormalizeVersion does and
+// as Helm resolves a version from a repository index.
+func chartVersionKey(repository, version string) string {
+	if strings.HasPrefix(repository, "oci://") {
+		return helm.ChartVersion(repository, version)
+	}
+	return strings.TrimPrefix(version, "v")
+}
+
 // validImageRef rejects a reference that does not parse or that names neither
 // a tag nor a digest, which a runtime would resolve to a moving latest tag.
 func validImageRef(ref string) error {
@@ -161,24 +175,28 @@ func validImageRef(ref string) error {
 
 // ChartFor returns the entry for a deployed chart. Charts match by the last
 // path segment of chart and by version, and the entry from repository wins.
-// When repository has no entry for the chart at any version, as for a chart
-// mirrored to an internal repository, the only entry from another repository
-// with that chart and version applies. It returns an ErrCodeInvalidRequest
-// error when no entry applies, or when several do.
+// Versions compare in the form a deployer installs them from repository, so
+// over HTTP or HTTPS a leading "v" does not count, and for an OCI repository
+// "_" and "+" are the same. When repository has no entry for the chart at any
+// version, as for a chart mirrored to an internal repository, the only entry
+// from another repository with that chart and version applies. It returns an
+// ErrCodeInvalidRequest error when no entry applies, or when several do.
 func (d *DeclaredImages) ChartFor(repository, chart, version string) (*DeclaredChart, error) {
 	var matches []*DeclaredChart
 	repositoryKnown := false
+	want := chartVersionKey(repository, version)
 	for i := range d.Charts {
 		c := &d.Charts[i]
 		if path.Base(c.Chart) != path.Base(chart) {
 			continue
 		}
+		sameVersion := chartVersionKey(repository, c.SourceVersion) == want
 		if repositoryKey(c.Repository) == repositoryKey(repository) {
-			if c.SourceVersion == version {
+			if sameVersion {
 				return c, nil
 			}
 			repositoryKnown = true
-		} else if c.SourceVersion == version {
+		} else if sameVersion {
 			matches = append(matches, c)
 		}
 	}

@@ -105,6 +105,11 @@ charts:
   - {repository: "oci://r", chart: c, sourceVersion: "1", launched: [{image: "a:1", source: s}]}
   - {repository: "oci://r/", chart: c, sourceVersion: "1", launched: [{image: "b:1", source: s}]}
 `, "duplicate entry"},
+		{"duplicate HTTPS chart under a v prefix", `component: c
+charts:
+  - {repository: "https://r", chart: c, sourceVersion: 3.0.26, launched: [{image: "a:1", source: s}]}
+  - {repository: "https://r", chart: c, sourceVersion: v3.0.26, launched: [{image: "b:1", source: s}]}
+`, "duplicate entry"},
 		{"duplicate chart under repeated trailing slashes", `component: c
 charts:
   - {repository: "oci://r", chart: c, sourceVersion: "1", launched: [{image: "a:1", source: s}]}
@@ -207,6 +212,17 @@ charts:
 	if err != nil {
 		t.Fatalf("ParseDeclaredImages() error = %v", err)
 	}
+	versioned, err := ParseDeclaredImages("c", []byte(`component: c
+charts:
+  - {repository: https://h.example.com, chart: plain, sourceVersion: 3.0.26, launched: [{image: "plain:1", source: s}]}
+  - {repository: https://h.example.com, chart: prefixed, sourceVersion: v3.0.26, launched: [{image: "prefixed:1", source: s}]}
+  - {repository: oci://o.example.com, chart: tagged, sourceVersion: v1.7.0, launched: [{image: "tagged:1", source: s}]}
+  - {repository: oci://o.example.com, chart: underscore, sourceVersion: 1.2.3_b, launched: [{image: "underscore:1", source: s}]}
+  - {repository: oci://o.example.com, chart: plus, sourceVersion: 1.2.3+b, launched: [{image: "plus:1", source: s}]}
+`))
+	if err != nil {
+		t.Fatalf("ParseDeclaredImages() error = %v", err)
+	}
 
 	tests := []struct {
 		name                       string
@@ -234,6 +250,18 @@ charts:
 			"no entry for chart https://ngc.example.com/ c@1.0.0"},
 		{"unknown repository falls back to the only match", split, "oci://registry.internal", "c", "1.0.0",
 			"oci://vendor.example.com", ""},
+		{"HTTPS entry matched by a v-prefixed version", versioned, "https://h.example.com", "plain", "v3.0.26",
+			"https://h.example.com", ""},
+		{"HTTPS v-prefixed entry matched without the v", versioned, "https://h.example.com", "prefixed", "3.0.26",
+			"https://h.example.com", ""},
+		{"OCI v-prefixed entry not matched without the v", versioned, "oci://o.example.com", "tagged", "1.7.0", "",
+			"no entry for chart oci://o.example.com tagged@1.7.0"},
+		{"OCI entry with underscore matched by plus", versioned, "oci://o.example.com", "underscore", "1.2.3+b",
+			"oci://o.example.com", ""},
+		{"OCI entry with plus matched by underscore", versioned, "oci://o.example.com", "plus", "1.2.3_b",
+			"oci://o.example.com", ""},
+		{"OCI entry relocated to HTTPS compares without the v", versioned, "https://mirror.internal", "tagged", "1.7.0",
+			"oci://o.example.com", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

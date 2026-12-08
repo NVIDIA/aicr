@@ -692,7 +692,12 @@ charts:
 **Lookup.** The BOM lists each entry's `launched` images under the chart
 version it surveys, both the registry pin and every overlay or mixin
 variant. An entry matches by chart name and version, and an entry from
-the registry repository wins. When that repository has no entry for the
+the registry repository wins. Versions compare in the form a deployer
+installs them from the surveyed repository. Over HTTP or HTTPS a leading
+`v` does not count, so `v3.0.26` matches `3.0.26`. For an `oci://`
+repository the tag is literal except that `_` and `+` are the same, so
+`v1.7.0` does not match `1.7.0`. Two entries that name the same chart
+version in one repository are duplicates. When that repository has no entry for the
 chart at any version, the single entry from another repository applies.
 `make bom-docs`, `make lint` (through `bom-pinning-check`) and so
 `make qualify` fail when a surveyed version has no entry, when entries
