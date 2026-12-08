@@ -200,3 +200,32 @@ func TestWithCatalogHeadersWithoutIdentity(t *testing.T) {
 		t.Errorf("headers = %v, want no catalog headers", w.Header())
 	}
 }
+
+// The identity headers ride on every response a route handler writes,
+// errors included, not only on a served recipe.
+func TestWithCatalogHeadersOnEveryRouteAndStatus(t *testing.T) {
+	client, identity, err := newCatalogClient(t.Context(), catalogSelection{}, version, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	routes := withCatalogHeaders(newRoutes(newRecipeHandler(client, nil), nil), identity)
+	for _, tt := range []struct {
+		route, target string
+		wantCode      int
+	}{
+		{"/v1/query", "/v1/query?service=eks&selector=components", http.StatusOK},
+		{"/v1/recipe", "/v1/recipe?service=not-a-service", http.StatusBadRequest},
+		{"/v1/query", "/v1/query?service=not-a-service&selector=components", http.StatusBadRequest},
+	} {
+		w := httptest.NewRecorder()
+		routes[tt.route](w, httptest.NewRequest(http.MethodGet, tt.target, nil))
+		if w.Code != tt.wantCode {
+			t.Fatalf("GET %s = %d, want %d: %s", tt.target, w.Code, tt.wantCode, w.Body.String())
+		}
+		sent := w.Result().Header
+		if sent.Get(headerCatalogMode) != identity.Mode || sent.Get(headerCatalogDigest) != identity.Digest {
+			t.Errorf("GET %s sent headers = %v, want the catalog identity %+v", tt.target, sent, identity)
+		}
+	}
+}

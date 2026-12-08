@@ -586,10 +586,10 @@ recipe`, from the catalog you load it with:
   without it, such as a `git archive` export or a subdirectory of the clone,
   and resolve again there. A recipe resolved from the clone recorded the
   files under `.git/`, so it does not match the export.
-- **A recipe posted to `POST /v1/bundle`.** The API server reads only the
-  embedded catalog and takes no `--data`. Build the bundle with `aicr bundle`
-  and the recipe's `--data` directory instead, or post a recipe resolved from
-  the embedded catalog.
+- **A recipe posted to `POST /v1/bundle`.** Start the API server with the
+  recipe's catalog (`AICR_DATA_DIR`, and `AICR_EXTERNAL_ONLY` for a standalone
+  catalog), or build the bundle with `aicr bundle` and the recipe's `--data`
+  directory instead.
 - **A recipe with no record.** Resolve it again from the catalog you intend
   to load it with. That records the catalog and stops the warning, provided
   the catalog records an identity: an OCI source or a `--data` directory

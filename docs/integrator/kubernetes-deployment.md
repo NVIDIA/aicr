@@ -301,18 +301,15 @@ so these residuals still need a network-layer control.
 
 ### ConfigMap for Custom Recipe Data (Advanced)
 
-> **Note:** The `aicrd` HTTP server resolves recipes from the binary's
-> **embedded** catalog only — it is not wired to consume an external recipe-data
-> overlay at runtime, so there is no ConfigMap mount or environment variable that
-> injects custom recipe data into the server.
->
-> Custom recipe data (`overlays/*.yaml`, `validators/catalog.yaml`, …) is layered
-> on top of the embedded catalog via the `aicr` CLI's `--data <dir>` flag (see
-> [Data Extension](data-extension.md)). To serve customized data over HTTP today,
-> bake the additional overlays/catalog entries into a custom `aicrd` image rather
-> than mounting them at runtime. (Note that the data layout is a directory tree,
-> and ConfigMap data keys must match `[-._a-zA-Z0-9]+` — they cannot contain `/`,
-> so a flat ConfigMap cannot represent the `overlays/…` layout in any case.)
+> **Note:** `aicrd` serves one catalog, selected at startup with the
+> `AICR_DATA_DIR` and `AICR_EXTERNAL_ONLY` environment variables, the server's
+> equivalents of the CLI's `--data` and `--external-only` flags (see
+> [Recipe catalog](../user/api-reference.md#recipe-catalog)). Mount the catalog
+> directory into the pod and point `AICR_DATA_DIR` at it. The catalog is a
+> directory tree, and ConfigMap data keys must match `[-._a-zA-Z0-9]+`, so they
+> cannot contain `/`: a flat ConfigMap cannot represent the `overlays/…` layout.
+> Use a volume that preserves the tree, or bake the directory into a custom
+> `aicrd` image.
 
 ## High Availability
 

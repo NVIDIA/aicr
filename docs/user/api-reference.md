@@ -1109,7 +1109,9 @@ another one, as the CLI's `--data` and `--external-only` flags do:
 
 The server reads the directory once, at startup, and serves those bytes for its
 lifetime. A recipe it resolves is the recipe `aicr recipe` resolves with the
-same `--data` and `--external-only`.
+same `--data` and `--external-only`. A directory the server cannot capture, for
+example one over the catalog limits, is read live instead: edits made after
+startup are served without running the startup check again.
 
 **The server refuses to start on a catalog it cannot serve.** Startup fails
 when:
@@ -1125,8 +1127,10 @@ The error names each missing file. The check follows
 upgrade record or a file that only an overlay without criteria names, are
 logged as warnings.
 
-**Responses name the catalog.** Every response from `/v1/recipe`,
-`/v1/query`, and `/v1/bundle` carries two headers:
+**Responses name the catalog.** Every response the `/v1/recipe`,
+`/v1/query`, and `/v1/bundle` handlers write, errors included, carries two
+headers. A request rejected before it reaches the handler, such as a
+rate-limited `429`, carries neither.
 
 | Header | Value |
 |--------|-------|
