@@ -311,7 +311,9 @@ generate the deployment-specific manifest for a specific deployment.
 > run reported no warnings — otherwise the mirrored set may be silently
 > incomplete. Invalid members in a recognized mapping-valued `image` or
 > `scalingPodImage` descriptor are the exception: `mirror list` exits nonzero
-> instead of emitting a known-incomplete image set.
+> instead of emitting a known-incomplete image set. To find images a running
+> cluster uses that the list misses, such as ones an operator launches, see
+> [Checking a cluster's running images](../contributor/component.md#checking-a-clusters-running-images).
 
 > **Run:ai recipes need images mirrored by hand:** a run with no warnings
 > is still incomplete for a `--platform runai` recipe. On the inference
