@@ -16,6 +16,8 @@ package bom
 
 import (
 	"bytes"
+	"cmp"
+
 	// go-digest rejects a sha256, sha384 or sha512 digest unless its hash is
 	// linked, so linking them here keeps acceptance the same in every binary.
 	_ "crypto/sha256"
@@ -770,18 +772,28 @@ func hasRegistryFirstSegment(v string) bool {
 // also has an image scalar, set directly or through a YAML merge key. Each
 // value must pass isPassedImage.
 func containerValueImages(n *yaml.Node) []string {
-	members, hasImage := containerMembers(n, map[*yaml.Node]bool{})
-	if !hasImage {
+	f := containerFieldsOf(n, map[*yaml.Node]*containerFields{})
+	if f.image == nil {
 		return nil
+	}
+	// Decoding a whole wide mapping, such as a ConfigMap's data, takes time
+	// quadratic in its key count, so only the four resolved values are decoded.
+	members := &yaml.Node{Kind: yaml.MappingNode}
+	for _, m := range []struct {
+		key  string
+		node *yaml.Node
+	}{{imageKey, f.image}, {"args", f.args}, {"command", f.command}, {"env", f.env}} {
+		if m.node != nil {
+			members.Content = append(members.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: m.key}, m.node)
+		}
 	}
 	var c struct {
 		Image         string
 		Args, Command []string
 		Env           []struct{ Value string }
 	}
-	// Decode applies merge keys. A type error, such as a mapping-valued image
-	// or a non-scalar args element, leaves c holding every member that did
-	// decode.
+	// A type error, such as a mapping-valued image or a non-scalar args
+	// element, leaves c holding every member that did decode.
 	_ = members.Decode(&c)
 	if c.Image == "" {
 		return nil
@@ -808,54 +820,60 @@ func containerValueImages(n *yaml.Node) []string {
 	return out
 }
 
-// containerMembers returns a mapping that holds only the image, args, command
-// and env members of mapping n, with each merge target reduced the same way,
-// and reports whether an image key is among them. Decoding a whole wide
-// mapping, such as a ConfigMap's data, takes time quadratic in its key count.
-// seen holds the mappings on the current merge path, so an alias cycle ends.
-func containerMembers(n *yaml.Node, seen map[*yaml.Node]bool) (*yaml.Node, bool) {
+// containerFields holds the value nodes of the members containerValueImages
+// reads. Each is nil when the mapping does not set it.
+type containerFields struct {
+	image, args, command, env *yaml.Node
+}
+
+// containerFieldsOf returns the image, args, command and env value nodes of
+// mapping n after its merge keys apply. A key in n wins over a merged one, and
+// an earlier merge target wins over a later one. memo holds each mapping
+// already resolved, so a target merged many times is resolved once, and maps a
+// mapping still being resolved to nil, so an alias cycle ends.
+func containerFieldsOf(n *yaml.Node, memo map[*yaml.Node]*containerFields) containerFields {
 	n = dealias(n)
-	if n.Kind != yaml.MappingNode || seen[n] {
-		return nil, false
+	if n.Kind != yaml.MappingNode {
+		return containerFields{}
 	}
-	seen[n] = true
-	defer delete(seen, n)
-	out := &yaml.Node{Kind: yaml.MappingNode}
-	hasImage := false
+	if f, ok := memo[n]; ok {
+		if f == nil {
+			return containerFields{}
+		}
+		return *f
+	}
+	memo[n] = nil
+	var f containerFields
+	var merged []containerFields
 	for i := 0; i+1 < len(n.Content); i += 2 {
-		k, v := n.Content[i], n.Content[i+1]
-		switch dealias(k).Value {
+		v := n.Content[i+1]
+		switch dealias(n.Content[i]).Value {
 		case imageKey:
-			hasImage = true
-			out.Content = append(out.Content, k, v)
-		case "args", "command", "env":
-			out.Content = append(out.Content, k, v)
+			f.image = v
+		case "args":
+			f.args = v
+		case "command":
+			f.command = v
+		case "env":
+			f.env = v
 		case "<<":
-			if merged, img := mergeTargetMembers(v, seen); merged != nil {
-				out.Content = append(out.Content, k, merged)
-				hasImage = hasImage || img
+			targets := []*yaml.Node{v}
+			if t := dealias(v); t.Kind == yaml.SequenceNode {
+				targets = t.Content
+			}
+			for _, t := range targets {
+				merged = append(merged, containerFieldsOf(t, memo))
 			}
 		}
 	}
-	return out, hasImage
-}
-
-// mergeTargetMembers applies containerMembers to the value of a merge key,
-// a mapping or a sequence of mappings, either of which may be an alias.
-func mergeTargetMembers(v *yaml.Node, seen map[*yaml.Node]bool) (*yaml.Node, bool) {
-	v = dealias(v)
-	if v.Kind != yaml.SequenceNode {
-		return containerMembers(v, seen)
+	for _, m := range merged {
+		f.image = cmp.Or(f.image, m.image)
+		f.args = cmp.Or(f.args, m.args)
+		f.command = cmp.Or(f.command, m.command)
+		f.env = cmp.Or(f.env, m.env)
 	}
-	out := &yaml.Node{Kind: yaml.SequenceNode}
-	hasImage := false
-	for _, item := range v.Content {
-		if merged, img := containerMembers(item, seen); merged != nil {
-			out.Content = append(out.Content, merged)
-			hasImage = hasImage || img
-		}
-	}
-	return out, hasImage
+	memo[n] = &f
+	return f
 }
 
 // isPassedImage reports whether v, a value a container passes to its

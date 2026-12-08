@@ -788,6 +788,22 @@ spec:
 			want: []string{"quay.io/team/operator:v1", "quay.io/team/worker:v1"},
 		},
 		{
+			name: "merge target merged more than once",
+			doc: `a0: &a0
+  image: quay.io/team/operator:v1
+a1: &a1
+  <<: [*a0, *a0]
+a2: &a2
+  <<: [*a1, *a1]
+spec:
+  containers:
+    - <<: *a2
+      args:
+        - --worker-image=quay.io/team/worker:v1
+`,
+			want: []string{"quay.io/team/operator:v1", "quay.io/team/worker:v1"},
+		},
+		{
 			name: "image through a merge key",
 			doc: `defaults: &base
   image: quay.io/team/operator:v1
