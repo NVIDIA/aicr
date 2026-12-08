@@ -20,8 +20,9 @@
 //   - ExtractImagesFromYAML walks rendered Helm output (or any K8s manifest
 //     bundle) and returns the unique sorted set of scalar `image:` references
 //     plus recognized structured `image:` and `scalingPodImage:` descriptors,
-//     and the registry-qualified, tagged or digested references a container
-//     passes to its process in `args`, `command` or an `env` value.
+//     and the tagged or digested references, with a registry host containing
+//     a "." or "localhost", that a container passes to its process in `args`,
+//     `command` or an `env` value.
 //     Invalid members in a recognized descriptor return an error rather than
 //     silently producing an incomplete inventory.
 //   - ExtractImageSetFromYAML does the same but keeps operator-built driver

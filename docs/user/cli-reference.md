@@ -3823,9 +3823,9 @@ scans referenced manifests to produce a deduplicated image and chart list. When
 the recipe was resolved with `--data <dir>`, both values and manifests are read
 through the overlay so overlay-shadowed paths take precedence over embedded.
 An image a container passes to its process as a whole `args`, `command` or
-`env` value, or as the value of a `--flag=value` argument, with a tag or
-digest and a registry host that contains a `.` or is `localhost` is listed too
-(see
+`env` value, or as the part after the first `=` in an argument that starts
+with `-` such as `--flag=value`, with a tag or digest and a registry host that
+contains a `.` or is `localhost` (optionally with a port) is listed too (see
 [Air-Gapped Mirroring](air-gap-mirror.md#overview)).
 Recognized mapping-valued image descriptors with null, empty, or non-scalar
 members are rejected so the command cannot succeed with a known-incomplete

@@ -113,10 +113,11 @@ func stripHelmTemplates(data []byte) []byte {
 // e.g. a ConfigMap data value embedding a whole manifest.
 //
 // In a mapping with an `image` scalar, each `args` and `command` element, the
-// value of each `--flag=value` element, and each `env` entry's `value` is
-// also returned when it is a whole image reference with a tag or a digest.
-// Its first path segment must be a registry host that contains a "." or is
-// "localhost". A value tagged with a taint effect, such as
+// part after the first "=" in such an element that starts with "-", and each
+// `env` entry's `value` is also returned when it is a whole image reference
+// with a tag or a digest. Its first path segment must be a registry host that
+// contains a "." or is "localhost", with an optional port. A value tagged
+// with a taint effect, such as
 // nvidia.com/gpu:NoSchedule, is not returned.
 //
 // Operator-built driver descriptors are returned as written in policy, which
@@ -759,8 +760,9 @@ func hasRegistryFirstSegment(v string) bool {
 }
 
 // containerValueImages returns the image references that mapping n passes
-// to its process as an args or command element, the value of a --flag=value
-// element, or an env entry's value, when n also has an image scalar, set
+// to its process as an args or command element, the part after the first "="
+// in such an element that starts with "-", or an env entry's value, when n
+// also has an image scalar, set
 // directly or through a YAML merge key. Each value must pass isPassedImage.
 func containerValueImages(n *yaml.Node) []string {
 	if mappingValue(n, "image") == nil && mappingValue(n, "<<") == nil {
