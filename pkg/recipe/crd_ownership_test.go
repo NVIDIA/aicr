@@ -84,6 +84,13 @@ func TestValidateCRDOwnership(t *testing.T) {
 			"  {{- else }}\n" +
 			"  name: backends.v2.example.io\n" +
 			"  {{- end }}\n"),
+		"components/a/trimmed-suffix.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\n" +
+			"metadata:\n" +
+			"  name: backends.example.io\n" +
+			"\n" +
+			"  {{- if .Values.internal }}.internal{{ end }}\n" +
+			"spec: {}\n"),
 		"components/a/conditional-label.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
 			"kind: CustomResourceDefinition\n" +
 			"metadata:\n" +
@@ -256,6 +263,27 @@ func TestValidateCRDOwnership(t *testing.T) {
 			"{apiVersion: v1, kind: ConfigMap, metadata: {name: backends.example.io}, data: {\n" +
 				"kind: CustomResourceDefinition\n" +
 				"}}\n"),
+		"components/a/spaced-kind-configmap.yaml": []byte("apiVersion: v1\n" +
+			"kind : ConfigMap\n" +
+			"metadata:\n" +
+			"  name: backends.example.io\n" +
+			"data: {\n" +
+			"kind: CustomResourceDefinition\n" +
+			"}\n"),
+		"components/a/comment-in-flow-mapping.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\n" +
+			"metadata:\n" +
+			"  labels: {a: b,#}\n" +
+			"  name: other.example.io\n" +
+			"  }\n" +
+			"  name: backends.example.io\n"),
+		"components/a/comment-in-flow-sequence.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\n" +
+			"metadata:\n" +
+			"  finalizers: [#]\n" +
+			"  name: other.example.io\n" +
+			"  ]\n" +
+			"  name: backends.example.io\n"),
 		"components/a/closed-flow-before-name.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
 			"kind: CustomResourceDefinition\n" +
 			"metadata:\n" +
@@ -408,6 +436,13 @@ func TestValidateCRDOwnership(t *testing.T) {
 			name: "a name chosen by a template branch is skipped",
 			refs: []ComponentRef{
 				{Name: "a", ManifestFiles: []string{"components/a/conditional-name.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+		},
+		{
+			name: "a name a left-trimming action can extend is skipped",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/trimmed-suffix.yaml"}},
 				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
 			},
 		},
@@ -650,6 +685,31 @@ func TestValidateCRDOwnership(t *testing.T) {
 				{Name: "a", ManifestFiles: []string{"components/a/flow-configmap.yaml"}},
 				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
 			},
+		},
+		{
+			name: "a kind line inside a value of an object with a spaced kind key is not a CRD",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/spaced-kind-configmap.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+		},
+		{
+			name: "a flow mapping a comment leaves open does not supply the name",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/comment-in-flow-mapping.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+			wantErr: "backends.example.io",
+			code:    errors.ErrCodeInvalidRequest,
+		},
+		{
+			name: "a flow sequence a comment leaves open does not supply the name",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/comment-in-flow-sequence.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+			wantErr: "backends.example.io",
+			code:    errors.ErrCodeInvalidRequest,
 		},
 		{
 			name: "a flow collection closed on its line does not hide a templated document's name",
@@ -934,6 +994,14 @@ func TestCheckCRDOwnership(t *testing.T) {
 			name: "a manifest that cannot be read is warned about as an incomplete check",
 			ctx:  context.Background(),
 			result: &RecipeResult{provider: &pathErrorProvider{delegate: providertest.NewMap(files), failPath: "a.yaml", failErr: stderrors.New("disk fault")}, ComponentRefs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"a.yaml"}},
+			}},
+			wantWarning: "could not be completed",
+		},
+		{
+			name: "a provider error that reports an invalid request is still an incomplete check",
+			ctx:  context.Background(),
+			result: &RecipeResult{provider: &pathErrorProvider{delegate: providertest.NewMap(files), failPath: "a.yaml", failErr: errors.New(errors.ErrCodeInvalidRequest, "external catalog read failed")}, ComponentRefs: []ComponentRef{
 				{Name: "a", ManifestFiles: []string{"a.yaml"}},
 			}},
 			wantWarning: "could not be completed",

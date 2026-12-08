@@ -36,6 +36,7 @@ import (
 const (
 	crdKind                 = "CustomResourceDefinition"
 	crdDuplicateOwnerReason = "crd-duplicate-owner"
+	crdUnreadableReason     = "crd-unreadable"
 )
 
 var (
@@ -45,7 +46,7 @@ var (
 	staticCRDName     = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+$`)
 	templateBlockOpen = regexp.MustCompile(`\{\{-?\s*(?:if|with|range|define|block)\b`)
 	templateBlockEnd  = regexp.MustCompile(`\{\{-?\s*end\b`)
-	closedValue       = regexp.MustCompile(`^[^"'\[{]*:[ \t]+(?:"[^"\\]*"|'[^']*'|\{[^{}\[\]"']*\}|\[[^{}\[\]"']*\])(?:[ \t]+#.*)?[ \t]*$`)
+	closedValue       = regexp.MustCompile(`^[^"'\[{]*:[ \t]+(?:"[^"\\]*"|'[^']*'|\{[^{}\[\]"'#]*\}|\[[^{}\[\]"'#]*\])(?:[ \t]+#.*)?[ \t]*$`)
 	templateAction    = regexp.MustCompile(`\{\{.*?\}\}`)
 	templateComment   = regexp.MustCompile(`(?s)\{\{-?\s*/\*.*?\*/\s*-?\}\}`)
 )
@@ -72,14 +73,20 @@ func (r *RecipeResult) CheckCRDOwnership(ctx context.Context) error {
 	if err == nil || ctx.Err() != nil {
 		return err
 	}
-	if !stderrors.Is(err, errors.New(errors.ErrCodeInvalidRequest, "")) {
+	var reason any
+	var structured *errors.StructuredError
+	if stderrors.As(err, &structured) {
+		reason = structured.Context[errorReasonKey]
+	}
+	// A provider can report an invalid request too, so only the reasons the
+	// check sets tell its findings from a read that failed.
+	if reason != crdDuplicateOwnerReason && reason != crdUnreadableReason {
 		slog.Warn("the CRD ownership check could not be completed", "error", err)
 		return nil
 	}
 	slog.Warn("recipe fails the CRD ownership check; resolution rejects it from "+crdOwnershipNotice.RemovedIn,
 		"error", err)
-	var structured *errors.StructuredError
-	if stderrors.As(err, &structured) && structured.Context["reason"] == crdDuplicateOwnerReason {
+	if reason == crdDuplicateOwnerReason {
 		warnDeprecated(crdOwnershipNotice)
 	}
 	return nil
@@ -155,10 +162,10 @@ func validateCRDOwnership(ctx context.Context, provider DataProvider, refs []Com
 						"manifestFiles or preManifestFiles",
 						name, pair[0].component, pair[1].component),
 					map[string]any{
-						"reason":     crdDuplicateOwnerReason,
-						"crd":        name,
-						"components": []string{pair[0].component, pair[1].component},
-						"files":      []string{pair[0].file, pair[1].file},
+						errorReasonKey: crdDuplicateOwnerReason,
+						"crd":          name,
+						"components":   []string{pair[0].component, pair[1].component},
+						"files":        []string{pair[0].file, pair[1].file},
 					})
 			}
 		}
@@ -206,10 +213,10 @@ func manifestCRDNames(ctx context.Context, provider DataProvider, file string) (
 		if kind == nil && !isFlowStyleCRD(doc) {
 			continue
 		}
-		// A top-level key appears once, so a second kind line sits inside a
-		// value and either one may be the object's kind.
+		// A value still open at the kind line may hold it, and then the
+		// line is not the object's kind.
 		name, ok := "", false
-		if kindLines(doc) < 2 {
+		if kind == nil || !opensValueIn(doc[:kind[0]]) {
 			name, ok = crdName(doc)
 		}
 		switch {
@@ -230,21 +237,36 @@ func manifestCRDNames(ctx context.Context, provider DataProvider, file string) (
 	return names, nil
 }
 
-// kindLines counts the lines of doc that start with a kind key. It walks
-// line starts instead of running a multi-line regexp, which has to reach the
-// end of each document and costs milliseconds on the vendored CRD files.
-func kindLines(doc string) int {
-	count := 0
-	for line := doc; ; {
-		if strings.HasPrefix(line, "kind:") || strings.HasPrefix(line, `"kind":`) || strings.HasPrefix(line, "'kind':") {
-			count++
-		}
-		next := strings.IndexByte(line, '\n')
-		if next < 0 {
-			return count
-		}
-		line = line[next+1:]
+// opensValueIn reports whether a line of text has a quote or a flow
+// collection that opensValue says may stay open.
+func opensValueIn(text string) bool {
+	if !strings.ContainsAny(text, "\"'[{") {
+		return false
 	}
+	for line := range strings.SplitSeq(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if opensValue(strings.TrimSpace(templateAction.ReplaceAllString(trimmed, ""))) {
+			return true
+		}
+	}
+	return false
+}
+
+// opensValue reports whether line, a line without its template actions, has
+// a quote or a flow collection that may stay open across the lines after it.
+// A `key: "value"` and an unnested, unquoted `key: {...}` or `key: [...]`
+// closed on the line do not.
+func opensValue(line string) bool {
+	// With no quote before it, a hash after a space starts a comment.
+	if code, _, found := strings.Cut(strings.ReplaceAll(line, "\t", " "), " #"); found &&
+		!strings.ContainsAny(code, "\"'") {
+
+		line = code
+	}
+	return strings.ContainsAny(line, "\"'[{") && !closedValue.MatchString(line)
 }
 
 // yamlDocuments splits text at its document markers: three dashes that start
@@ -276,17 +298,24 @@ func yamlDocuments(text string) []string {
 // a plain static CRD name on its own `name:` line under an unquoted
 // `metadata:` key: a template action, a block scalar, a flow-style metadata,
 // an anchor or tag, a name that a template block still open at its line
-// selects, or a name that follows a line with a quote or a flow collection
-// other than a `key: "value"` or an unnested, unquoted `key: {...}` or
-// `key: [...]` closed on that line, since such a value can stay open across
-// lines that then look like keys.
+// selects, a name whose next line opens with a left-trimming action, or a
+// name that follows a line opensValue reports, since such a value can stay
+// open across lines that then look like keys.
 func crdName(doc string) (string, bool) {
 	depth := 0
 	inMetadata := false
 	childIndent := -1
+	name := ""
 	for line := range strings.SplitSeq(doc, "\n") {
 		line = strings.TrimRight(line, "\r")
 		trimmed := strings.TrimLeft(line, " \t")
+		if name != "" {
+			if trimmed == "" {
+				continue
+			}
+			// A left-trimming action joins its output to the name.
+			return name, !strings.HasPrefix(trimmed, "{{-")
+		}
 		rest := strings.TrimSpace(templateAction.ReplaceAllString(trimmed, ""))
 		if rest == "" || strings.HasPrefix(trimmed, "#") {
 			depth = templateDepth(depth, trimmed)
@@ -296,13 +325,7 @@ func crdName(doc string) (string, bool) {
 			inMetadata = true
 			continue
 		}
-		// With no quote before it, a hash after a space starts a comment.
-		if code, _, found := strings.Cut(strings.ReplaceAll(rest, "\t", " "), " #"); found &&
-			!strings.ContainsAny(code, "\"'") {
-
-			rest = code
-		}
-		if strings.ContainsAny(rest, "\"'[{") && !closedValue.MatchString(rest) {
+		if opensValue(rest) {
 			return "", false
 		}
 		if !inMetadata {
@@ -318,19 +341,20 @@ func crdName(doc string) (string, bool) {
 		}
 		if indent == childIndent {
 			if match := nameLine.FindStringSubmatch(trimmed); match != nil {
-				name := match[1]
-				if len(name) >= 2 && (name[0] == '"' || name[0] == '\'') && name[len(name)-1] == name[0] {
-					name = name[1 : len(name)-1]
+				value := match[1]
+				if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
+					value = value[1 : len(value)-1]
 				}
-				if depth > 0 || !staticCRDName.MatchString(name) {
+				if depth > 0 || !staticCRDName.MatchString(value) {
 					return "", false
 				}
-				return name, true
+				name = value
+				continue
 			}
 		}
 		depth = templateDepth(depth, trimmed)
 	}
-	return "", false
+	return name, name != ""
 }
 
 // isFlowStyleCRD reports whether doc is a CRD whose kind is on no line of its
@@ -358,15 +382,17 @@ func decodedCRDName(doc, file string) (string, error) {
 		} `yaml:"metadata"`
 	}
 	if err := yaml.Unmarshal([]byte(doc), &crd); err != nil {
-		return "", errors.Wrap(errors.ErrCodeInvalidRequest,
-			"CustomResourceDefinition in manifest file "+file+" is not valid YAML", err)
+		return "", errors.WrapWithContext(errors.ErrCodeInvalidRequest,
+			"CustomResourceDefinition in manifest file "+file+" is not valid YAML", err,
+			map[string]any{errorReasonKey: crdUnreadableReason})
 	}
 	if crd.Kind != crdKind {
 		return "", nil
 	}
 	if crd.Metadata.Name == "" {
-		return "", errors.New(errors.ErrCodeInvalidRequest,
-			"CustomResourceDefinition in manifest file "+file+" has no metadata.name")
+		return "", errors.NewWithContext(errors.ErrCodeInvalidRequest,
+			"CustomResourceDefinition in manifest file "+file+" has no metadata.name",
+			map[string]any{errorReasonKey: crdUnreadableReason})
 	}
 	return crd.Metadata.Name, nil
 }
