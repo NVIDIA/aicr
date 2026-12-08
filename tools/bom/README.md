@@ -102,13 +102,14 @@ supply-chain dashboards without conversion.
   no whitespace, URL scheme, or leading `/` or `.`. Its first path segment
   must be a registry host that contains a `.` or is `localhost` (optionally
   with a port), followed by a repository path, and it must carry a tag or
-  digest. For an element that starts with `-`, such as `--flag=value` or
-  `-flag=value`, the part after the first `=` is checked, and a flag with no
-  `=` is skipped. A value with neither a tag nor a digest, such as a repository
-  prefix an operator completes, is not listed. A value tagged with a taint
-  effect (`nvidia.com/gpu:NoSchedule`) is taken to be a taint. An extended
-  resource and quantity such as
-  `example.com/foo:1` cannot be told apart from an image and is listed.
+  digest. For an `args` or `command` element that starts with `-`, such as
+  `--flag=value` or `-flag=value`, the part after the first `=` is checked,
+  and a flag with no `=` is skipped. An `env` value is checked only as a
+  whole. A value with neither a tag nor a digest, such as a repository prefix
+  an operator completes, is not listed. A value tagged with a taint effect
+  (`nvidia.com/gpu:NoSchedule`) is taken to be a taint and is not listed. An
+  extended resource and quantity such as `example.com/foo:1` cannot be told
+  apart from an image and is listed.
 - False positives are possible but rare in valid Kubernetes manifests. CRDs
   that use `image` as an unrelated scalar field may be flagged.
 - Unrendered Go template directives (`{{ .Values.image }}`) are skipped — they

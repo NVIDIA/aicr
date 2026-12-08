@@ -16,8 +16,10 @@ package bom
 
 import (
 	"bytes"
-	// go-digest rejects a sha256 digest unless crypto/sha256 is linked.
+	// go-digest rejects a sha256 or sha512 digest unless its hash is linked,
+	// so linking both here keeps acceptance the same in every binary.
 	_ "crypto/sha256"
+	_ "crypto/sha512"
 	stderrors "errors"
 	"fmt"
 	"io"
@@ -807,7 +809,8 @@ func containerValueImages(n *yaml.Node) []string {
 // because such values are mostly not images. v must parse as a reference on
 // its own, which rules out whitespace, URLs and paths. Its first path segment
 // must be a registry host that contains a "." or is "localhost", with an
-// optional port, and it must carry a tag or a digest.
+// optional port, and it must carry a tag or a digest. A tag that is a
+// Kubernetes taint effect is rejected.
 //
 // An extended resource and quantity such as example.com/foo:1 cannot be told
 // apart from an image and is accepted.

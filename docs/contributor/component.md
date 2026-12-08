@@ -566,10 +566,14 @@ PR. Still run `make bom-docs` locally on any chart-touching change.
 ### Checking a cluster's running images
 
 Apart from the driver images whose tags it completes from the recipe,
-`aicr mirror list` finds the images a rendered chart or manifest names,
-including an `args`, `command` or `env` value, or the part after the first
-`=` in an `args` or `command` flag element, that is a tagged or digested
-reference with a registry host that contains a `.` or is `localhost`. It
+`aicr mirror list` finds the images a rendered chart or manifest names. In a
+mapping with a scalar `image:` field, set directly or through a YAML merge
+key, it also checks each whole `args`, `command` and `env` value and the part
+after the first `=` in an `args` or `command` element that starts with `-`.
+It lists such a value when it is a tagged or digested reference whose
+registry host contains a `.` or is `localhost`, optionally with a port, and
+whose tag is not a Kubernetes taint effect. A mapping with no scalar `image:`
+field, such as a custom resource, is not checked this way. `aicr mirror list`
 misses other images an operator launches or injects at run time, such as one
 whose tag the operator appends itself, one named without such a registry host
 (`nvidia/cuda:12.8.0`), one inside a shell command, or one tagged with a
@@ -667,10 +671,8 @@ containers it injects, or a proxy for each resource it manages. Some of
 those names are compiled into the operator, so no render can find them.
 The BOM also reads `recipes/components/<name>/images.yaml`, which lists
 them by hand. An image the chart passes to its operator as a container
-argument or environment value is found from the render (see
-[Checking a cluster's running images](#checking-a-clusters-running-images))
-only when it is the whole value or the part after `=` in a flag, its
-registry host contains a `.` or is `localhost`, and it has a tag or digest.
+argument or environment value is found from the render only under the rules
+in [Checking a cluster's running images](#checking-a-clusters-running-images).
 Declare any other such image, such as `nvidia/cuda:12.8.0` or one inside a
 shell command.
 

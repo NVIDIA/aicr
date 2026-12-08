@@ -15,9 +15,6 @@
 package bom
 
 import (
-	// go-digest treats a sha512 digest as unsupported unless crypto/sha512 is
-	// linked, which would reject it before isSHA256Digest's algorithm check.
-	_ "crypto/sha512"
 	stderrors "errors"
 	"fmt"
 	"os"
@@ -587,12 +584,13 @@ func TestExtractImagesFromYAML_ContainerValues(t *testing.T) {
 		reloader = "quay.io/prometheus-operator/prometheus-config-reloader:v0.90.1"
 		digest   = "sha256:9b5a29b1a2ab4dd15e6bb1b9e0ad6d8ad2d4e1c2c8d1a5d3e3b8f6e2a1c0d9f8"
 	)
+	sha512Digest := "sha512:" + strings.Repeat("ab", 64)
 	tests := []struct {
 		name string
 		// container holds the members of a container mapping other than its
 		// image. The image is operator, which is always extracted.
 		container string
-		// doc replaces the generated Pod when the case is not a container.
+		// doc is the whole input, for a case the generated Pod cannot express.
 		doc  string
 		want []string
 	}{
@@ -632,6 +630,11 @@ func TestExtractImagesFromYAML_ContainerValues(t *testing.T) {
 			name:      "tag and digest",
 			container: "args:\n  - --agent-image=ghcr.io/nvidia/nodewright/agent:v0.15.0@" + digest,
 			want:      []string{"ghcr.io/nvidia/nodewright/agent:v0.15.0@" + digest},
+		},
+		{
+			name:      "sha512 digest",
+			container: "args:\n  - --agent-image=ghcr.io/nvidia/nodewright/agent@" + sha512Digest,
+			want:      []string{"ghcr.io/nvidia/nodewright/agent@" + sha512Digest},
 		},
 		{
 			name:      "registry with port",
@@ -710,6 +713,12 @@ env:
 		{
 			name:      "uppercase repository",
 			container: "args:\n  - --image=quay.io/Prometheus/reloader:v1",
+		},
+		{
+			name: "env value shaped like a flag",
+			container: `env:
+  - name: RELOADER_ARGS
+    value: --image=` + reloader,
 		},
 		{
 			name: "env valueFrom",
