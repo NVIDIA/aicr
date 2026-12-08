@@ -424,42 +424,72 @@ if [ -n "${CSV}" ]; then
 fi
 ```
 
-**Uninstalling under Flux.** The Flux Kustomization that applies the bundle re-creates a HelmRelease deleted only from the cluster, so remove the releases from the bundle's root `kustomization.yaml` and commit instead. With `prune: true`, as the bundle README configures, Flux then deletes each HelmRelease and helm-controller runs `helm uninstall`. That leaves this component's Subscription and OperatorGroup in place, because Flux manages them as Helm hooks, and under Automatic approval the Subscription keeps managing the operator. Other releases can depend on these two: in the stock bundle, `gpu-operator-ocp` lists `network-operator-ocp` under `dependsOn`, and Flux stops reconciling a release whose dependency is gone. Dropping the `dependsOn` entry does not remove the need: the stock GPU Operator enables RDMA (`driver.rdma.enabled`) without a host MOFED, so it relies on the networking driver the Network Operator deploys. Uninstall the Network Operator only once no release depends on it: remove the dependents first, or move them to a configuration that does not use this networking, such as RDMA turned off, drop the `dependsOn` entry, and let them reconcile. To list them:
+**Uninstalling under Flux.** The Flux Kustomization that applies the bundle re-creates a HelmRelease deleted only from the cluster, so remove the releases from the bundle's root `kustomization.yaml` and commit instead. With `prune: true`, as the bundle README configures, Flux then deletes each HelmRelease and helm-controller runs `helm uninstall`. That leaves this component's Subscription and OperatorGroup in place, because Flux manages them as Helm hooks, and under Automatic approval the Subscription keeps managing the operator. Other releases can depend on these two: in the stock bundle, `gpu-operator-ocp` lists `network-operator-ocp` under `dependsOn`, and Flux stops reconciling a release whose dependency is gone. Dropping the `dependsOn` entry does not remove the need: the stock GPU Operator enables RDMA (`driver.rdma.enabled`) without a host MOFED, so it relies on the networking driver the Network Operator deploys. Uninstall the Network Operator only once no release depends on it: remove the dependents first, or move them to a configuration that does not use this networking, such as RDMA turned off, drop the `dependsOn` entry, and let them reconcile. To list them, first confirm `FLUX_NS` holds the bundle's releases. The block prints that release's name first. If either command prints an error, stop; otherwise, no further output means no release depends on the Network Operator:
 
 ```bash
 FLUX_NS="flux-system"   # replace with the bundle's --flux-namespace, if set
-oc get helmrelease -n "${FLUX_NS}" -o jsonpath='{range .items[*]}{.metadata.name}{": "}{.spec.dependsOn[*].name}{"\n"}{end}' \
+oc get helmrelease network-operator-ocp -n "${FLUX_NS}" -o name &&
+  oc get helmrelease -n "${FLUX_NS}" -o jsonpath='{range .items[*]}{.metadata.name}{": "}{.spec.dependsOn[*].name}{"\n"}{end}' \
   | grep -v '^network-operator-ocp' | grep network-operator-ocp
 ```
 
 Then uninstall in stages:
 
-1. Remove the `network-operator-ocp/helmrelease.yaml` entry from the root `kustomization.yaml` and commit. Wait for Flux to prune the policy while the operator still runs and can clean up what it deployed. The policy is `nic-cluster-policy` unless the component's `name` value overrides it:
+1. Remove the `network-operator-ocp/helmrelease.yaml` entry from the root `kustomization.yaml` and commit. Wait for Flux to prune the policy while the operator still runs and can clean up what it deployed. A missing policy alone does not show that: a release that never created it looks the same. The block first waits for the `network-operator-ocp` HelmRelease to be gone, then for the policy, then confirms that no `NicClusterPolicy` remains under any name. If the operator never installed, its CRD does not exist and there is no policy to wait for; the block skips the policy checks only when the CRD lookup succeeds and finds nothing. Continue to step 2 only when it prints that the policy is removed or was never created:
 
    ```bash
-   oc wait nicclusterpolicy nic-cluster-policy --for=delete --timeout=15m
+   FLUX_NS="flux-system"          # replace with the bundle's --flux-namespace, if set
+   POLICY="nic-cluster-policy"    # replace with the component's name value, if set
+   oc wait helmrelease network-operator-ocp -n "${FLUX_NS}" --for=delete --timeout=10m &&
+     CRD="$(oc get crd nicclusterpolicies.mellanox.com --ignore-not-found -o name)" &&
+     if [ -z "${CRD}" ]; then
+       echo "NicClusterPolicy CRD absent; no policy was created; continue with step 2"
+     else
+       oc wait nicclusterpolicy "${POLICY}" --for=delete --timeout=15m &&
+         REMAINING="$(oc get nicclusterpolicy -o name)" &&
+         if [ -z "${REMAINING}" ]; then
+           echo "Policy removed; continue with step 2"
+         else
+           echo "Do not continue; NicClusterPolicy remains: ${REMAINING}"
+           false
+         fi
+     fi
    ```
 
-2. Remove the `network-operator-ocp-olm/helmrelease.yaml` entry from the root `kustomization.yaml` and commit. Once Flux has removed that release, delete the Subscription it leaves, so OLM stops managing the operator. Note the CSV name it prints first; the Subscription holds it, and step 3 needs it:
+2. Remove the `network-operator-ocp-olm/helmrelease.yaml` entry from the root `kustomization.yaml` and commit. Once Flux has removed that release, delete the Subscriptions it leaves, so OLM stops managing the operator. The current Subscription is named by the component's `subscription.name` value, `nvidia-network-operator` unless overridden. After an interrupted upgrade, the old `nvidia-network-operator-certified` Subscription can remain beside it, so the block handles both names. It deletes them only after the release is gone, the namespace is confirmed to exist, and the lookup succeeds; a name that does not exist is skipped, and a Subscription is deleted even when the operator never installed and it records no CSV, so OLM cannot install it later. Note the CSVs it prints, because step 3 needs them:
 
    ```bash
-   NAMESPACE="nvidia-network-operator"   # replace with the component's namespace
-   FLUX_NS="flux-system"                 # replace with the bundle's --flux-namespace, if set
-   oc wait helmrelease network-operator-ocp-olm -n "${FLUX_NS}" --for=delete --timeout=10m
-   oc get subscription nvidia-network-operator -n "${NAMESPACE}" -o jsonpath='{.status.installedCSV}{"\n"}'
-   oc delete subscription nvidia-network-operator -n "${NAMESPACE}" --ignore-not-found
+   NAMESPACE="nvidia-network-operator"      # replace with the component's namespace
+   FLUX_NS="flux-system"                    # replace with the bundle's --flux-namespace, if set
+   SUBSCRIPTION="nvidia-network-operator"   # replace with the component's subscription.name, if set
+   oc wait helmrelease network-operator-ocp-olm -n "${FLUX_NS}" --for=delete --timeout=10m &&
+     oc get namespace "${NAMESPACE}" -o name &&
+     SUBS="$(oc get subscription "${SUBSCRIPTION}" nvidia-network-operator-certified \
+       -n "${NAMESPACE}" --ignore-not-found \
+       -o jsonpath='{range .items[*]}{.metadata.name}{" CSV: "}{.status.installedCSV}{"\n"}{end}')" &&
+     echo "${SUBS:-No Subscriptions remain}" &&
+     oc delete subscription "${SUBSCRIPTION}" nvidia-network-operator-certified \
+       -n "${NAMESPACE}" --ignore-not-found
    ```
 
-3. Optionally, to remove the operator too, delete its CSV and then the OperatorGroup. Keep the OperatorGroup while the CSV stays: without one, OLM marks the CSV `Failed` with `NoOperatorGroup`. Set `CSV` to the name step 2 printed, or to the Network Operator CSV the listing shows. The OperatorGroup is deleted only once the CSV is gone:
+3. Optionally, to remove the operator too, delete its CSV and then the OperatorGroup. Keep the OperatorGroup while the CSV stays: without one, OLM marks the CSV `Failed` with `NoOperatorGroup`. Set `CSV` to a name step 2 printed, or to the Network Operator CSV the listing shows; leave it empty when step 2 printed no CSV and the listing shows no Network Operator CSV. The block deletes the OperatorGroup only when no CSV of the namespace's own remains, so it can be rerun if it stopped after the CSV was deleted; it prints the remaining CSVs instead when one, such as an unedited or wrong `CSV`, is still installed:
 
    ```bash
    NAMESPACE="nvidia-network-operator"        # replace with the component's namespace
    OPERATOR_GROUP="network-operator-group"    # replace with the component's operatorGroup.name
    oc get csv -n "${NAMESPACE}"
-   CSV="<csv-name>"                           # replace with the Network Operator CSV
-   oc delete csv "${CSV}" -n "${NAMESPACE}" &&
-     oc wait csv "${CSV}" -n "${NAMESPACE}" --for=delete --timeout=5m &&
-     oc delete operatorgroup "${OPERATOR_GROUP}" -n "${NAMESPACE}" --ignore-not-found
+   CSV="<csv-name>"                           # replace with the Network Operator CSV, or leave empty if none
+   oc get namespace "${NAMESPACE}" -o name &&
+     if [ -n "${CSV}" ]; then
+       oc delete csv "${CSV}" -n "${NAMESPACE}" --ignore-not-found &&
+         oc wait csv "${CSV}" -n "${NAMESPACE}" --for=delete --timeout=5m
+     fi &&
+     REMAINING="$(oc get csv -n "${NAMESPACE}" -l '!olm.copiedFrom' -o name)" &&
+     if [ -z "${REMAINING}" ]; then
+       oc delete operatorgroup "${OPERATOR_GROUP}" -n "${NAMESPACE}" --ignore-not-found
+     else
+       echo "Keeping the OperatorGroup; CSVs remain: ${REMAINING}"
+     fi
    ```
 
 ## Values Structure
