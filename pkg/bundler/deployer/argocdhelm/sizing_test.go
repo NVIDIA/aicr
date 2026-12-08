@@ -97,11 +97,11 @@ func TestBundleGolden_Sizing(t *testing.T) {
 		"templates/gpu-operator.yaml",
 		"templates/cert-manager.yaml",
 		"static/gpu-operator.yaml",
-		"static/gpu-operator-sizing.yaml",
+		"sizing/gpu-operator.yaml",
 	} {
 		assertGolden(t, outputDir, "testdata/sizing", rel)
 	}
-	if _, err := os.Stat(filepath.Join(outputDir, "static", "cert-manager-sizing.yaml")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(outputDir, sizingDir, "cert-manager.yaml")); !os.IsNotExist(err) {
 		t.Errorf("cert-manager has no rows but has a sizing file (stat err %v)", err)
 	}
 }
@@ -157,31 +157,31 @@ func TestHelmTemplate_Sizing(t *testing.T) {
 		wantErrMatch string
 	}{
 		{name: "no count keeps static values", wantReq: "300Mi", wantLim: "8Gi", wantCount: "0"},
-		{name: "count in the lowest row", args: []string{"--set", "sizing.nodeCount=200"},
+		{name: "count in the lowest row", args: []string{"--set", "deployer.sizing.nodeCount=200"},
 			wantReq: "256Mi", wantLim: "768Mi", wantCount: "200", wantTier: "250"},
-		{name: "count on a bound", args: []string{"--set", "sizing.nodeCount=250"},
+		{name: "count on a bound", args: []string{"--set", "deployer.sizing.nodeCount=250"},
 			wantReq: "256Mi", wantLim: "768Mi", wantCount: "250", wantTier: "250"},
-		{name: "row that changes nothing", args: []string{"--set", "sizing.nodeCount=300"},
+		{name: "row that changes nothing", args: []string{"--set", "deployer.sizing.nodeCount=300"},
 			wantReq: "300Mi", wantLim: "8Gi", wantCount: "300"},
-		{name: "count in a higher row", args: []string{"--set", "sizing.nodeCount=500"},
+		{name: "count in a higher row", args: []string{"--set", "deployer.sizing.nodeCount=500"},
 			wantReq: "300Mi", wantLim: "1Gi", wantCount: "500", wantTier: "700"},
-		{name: "count above every row", args: []string{"--set", "sizing.nodeCount=2500"},
+		{name: "count above every row", args: []string{"--set", "deployer.sizing.nodeCount=2500"},
 			wantReq: "300Mi", wantLim: "8Gi", wantCount: "2500"},
-		{name: "count from a values file", valuesFile: "sizing:\n  nodeCount: 200\n",
+		{name: "count from a values file", valuesFile: "deployer:\n  sizing:\n    nodeCount: 200\n",
 			wantReq: "256Mi", wantLim: "768Mi", wantCount: "200", wantTier: "250"},
 		{name: "bundle count is the default", bundleNodes: 500,
 			wantReq: "300Mi", wantLim: "1Gi", wantCount: "500", wantTier: "700"},
-		{name: "install count replaces the bundle count", bundleNodes: 500, args: []string{"--set", "sizing.nodeCount=0"},
+		{name: "install count replaces the bundle count", bundleNodes: 500, args: []string{"--set", "deployer.sizing.nodeCount=0"},
 			wantReq: "300Mi", wantLim: "8Gi", wantCount: "0"},
 		{name: "root-chart value beats the row",
-			args:    []string{"--set", "sizing.nodeCount=200", "--set", "gpuoperator.operator.resources.limits.memory=4Gi"},
+			args:    []string{"--set", "deployer.sizing.nodeCount=200", "--set", "gpuoperator.operator.resources.limits.memory=4Gi"},
 			wantReq: "256Mi", wantLim: "4Gi", wantCount: "200", wantTier: "250"},
-		{name: "negative count fails", args: []string{"--set", "sizing.nodeCount=-1"}, wantErrMatch: "minimum: got -1"},
-		{name: "fractional count fails", valuesFile: "sizing:\n  nodeCount: 250.5\n", wantErrMatch: "want integer"},
-		{name: "negative count fails with the schema skipped", args: []string{"--skip-schema-validation", "--set", "sizing.nodeCount=-1"},
+		{name: "negative count fails", args: []string{"--set", "deployer.sizing.nodeCount=-1"}, wantErrMatch: "minimum: got -1"},
+		{name: "fractional count fails", valuesFile: "deployer:\n  sizing:\n    nodeCount: 250.5\n", wantErrMatch: "want integer"},
+		{name: "negative count fails with the schema skipped", args: []string{"--skip-schema-validation", "--set", "deployer.sizing.nodeCount=-1"},
 			wantErrMatch: "must be a whole number"},
 		{name: "fractional count fails with the schema skipped", args: []string{"--skip-schema-validation"},
-			valuesFile: "sizing:\n  nodeCount: 250.5\n", wantErrMatch: "must be a whole number"},
+			valuesFile: "deployer:\n  sizing:\n    nodeCount: 250.5\n", wantErrMatch: "must be a whole number"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -259,9 +259,6 @@ func TestValidateSizing(t *testing.T) {
 			rows := g.SizingRows["gpu-operator"]
 			rows[1].MaxNodes = 100
 		}, wantCode: errors.ErrCodeInternal},
-		{name: "sizing file collides with a component", mutate: func(g *Generator) {
-			g.RecipeResult.ComponentRefs[1].Name = "gpu-operator-sizing"
-		}, wantCode: errors.ErrCodeInvalidRequest},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -349,32 +346,91 @@ func TestReadmeDocumentsSizingOnlyWhenSized(t *testing.T) {
 	}
 }
 
-func TestValidateSizingRejectsReservedRootKey(t *testing.T) {
-	registryYAML := `apiVersion: aicr.run/v1beta1
-kind: ComponentRegistry
-components:
-  - name: sizer
-    displayName: Sizer
+// TestGenerateRejectsNegativeSizingCount fails when Generate stops calling
+// validateSizing.
+func TestGenerateRejectsNegativeSizingCount(t *testing.T) {
+	_, err := sizingFixtureGenerator(-1).Generate(context.Background(), t.TempDir())
+	errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+}
+
+// TestGenerateLeavesSizingNamesToComponents fails when sizing takes a root
+// values key or a static values path a component can hold: one component
+// here is keyed "sizing", another is named after a sized one plus "-sizing".
+func TestGenerateLeavesSizingNamesToComponents(t *testing.T) {
+	ref := func(name string) recipe.ComponentRef {
+		return recipe.ComponentRef{Name: name, Namespace: name, Chart: name, Version: "v1.0.0",
+			Type: recipe.ComponentTypeHelm, Source: "https://charts.example.com"}
+	}
+	entry := func(name, key string) string {
+		return `  - name: ` + name + `
+    displayName: ` + name + `
     class: ops
-    valueOverrideKeys: [sizing]
+    valueOverrideKeys: [` + key + `]
     helm:
       defaultRepository: https://charts.example.com
-      defaultChart: example/sizer
+      defaultChart: example/` + name + `
       defaultVersion: v1.0.0
 `
+	}
+	registryYAML := "apiVersion: aicr.run/v1beta1\nkind: ComponentRegistry\ncomponents:\n" +
+		entry("foo-sizing", "sizing") + entry("foo", "foo")
 	dataDir := providertest.WriteDir(t, map[string][]byte{recipe.RegistryFileName: []byte(registryYAML)})
 	layered, err := recipe.NewLayeredDataProvider(recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""),
 		recipe.LayeredProviderConfig{ExternalDir: dataDir})
 	if err != nil {
 		t.Fatalf("NewLayeredDataProvider: %v", err)
 	}
-	rr := newRecipeResult("v1.0.0", []recipe.ComponentRef{{
-		Name: "sizer", Namespace: "sizer", Chart: "sizer", Version: "v1.0.0",
-		Type: recipe.ComponentTypeHelm, Source: "https://charts.example.com",
-	}})
+	rr := newRecipeResult("v1.0.0", []recipe.ComponentRef{ref("foo-sizing"), ref("foo")})
+	rr.DeploymentOrder = []string{"foo-sizing", "foo"}
 	rr.BindDataProvider(layered)
-	g := &Generator{RecipeResult: rr}
-	errorstest.WantReportedCode(t, g.validateSizing(), errors.ErrCodeInvalidRequest)
+	g := &Generator{
+		RecipeResult: rr,
+		ComponentValues: map[string]map[string]any{
+			"foo-sizing": {"replicaCount": 2},
+			"foo":        {"replicaCount": 1},
+		},
+		Version:         "v0.0.0-test",
+		SizingNodeCount: 200,
+		SizingRows: map[string][]SizingRow{"foo": {{MaxNodes: 250, Values: map[string]any{
+			"resources": map[string]any{"limits": map[string]any{"memory": "768Mi"}},
+		}}}},
+	}
+	outputDir := t.TempDir()
+	out, err := g.Generate(context.Background(), outputDir)
+	if err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+	static := filepath.Join(outputDir, "static", "foo-sizing.yaml")
+	data, err := os.ReadFile(static)
+	if err != nil {
+		t.Fatalf("static values of foo-sizing: %v", err)
+	}
+	if !strings.Contains(string(data), "replicaCount: 2") {
+		t.Errorf("%s does not hold foo-sizing's values:\n%s", static, data)
+	}
+	rows := filepath.Join(outputDir, sizingDir, "foo.yaml")
+	for _, f := range []string{static, rows} {
+		if !slices.Contains(out.Files, f) {
+			t.Errorf("output does not list %s", f)
+		}
+	}
+	root, err := os.ReadFile(filepath.Join(outputDir, "values.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var values struct {
+		Deployer struct {
+			Sizing struct {
+				NodeCount int `yaml:"nodeCount"`
+			} `yaml:"sizing"`
+		} `yaml:"deployer"`
+	}
+	if err := yaml.Unmarshal(root, &values); err != nil {
+		t.Fatal(err)
+	}
+	if values.Deployer.Sizing.NodeCount != 200 {
+		t.Errorf("deployer.sizing.nodeCount = %d, want 200", values.Deployer.Sizing.NodeCount)
+	}
 }
 
 // TestGenerateRemovesStaleSizingRows fails when a regeneration into the same
@@ -384,7 +440,7 @@ func TestGenerateRemovesStaleSizingRows(t *testing.T) {
 	if _, err := sizingFixtureGenerator(0).Generate(context.Background(), outputDir); err != nil {
 		t.Fatalf("first Generate() error = %v", err)
 	}
-	stale := filepath.Join(outputDir, "static", "gpu-operator"+sizingFileSuffix+".yaml")
+	stale := filepath.Join(outputDir, sizingDir, "gpu-operator.yaml")
 	if _, err := os.Stat(stale); err != nil {
 		t.Fatalf("first run did not write %s: %v", stale, err)
 	}
@@ -402,66 +458,13 @@ func TestGenerateRemovesStaleSizingRows(t *testing.T) {
 			t.Errorf("output lists %s", stale)
 		}
 	}
-}
-
-// TestGenerateKeepsStaticValuesOfSizingSuffixedComponent fails when the
-// stale-rows cleanup for an unsized component deletes the static values of a
-// component whose name is that component's plus the sizing suffix.
-func TestGenerateKeepsStaticValuesOfSizingSuffixedComponent(t *testing.T) {
-	ref := func(name string) recipe.ComponentRef {
-		return recipe.ComponentRef{Name: name, Namespace: name, Chart: name, Version: "v1.0.0",
-			Type: recipe.ComponentTypeHelm, Source: "https://charts.example.com"}
-	}
-	entry := func(name, key string) string {
-		return `  - name: ` + name + `
-    displayName: ` + name + `
-    class: ops
-    valueOverrideKeys: [` + key + `]
-    helm:
-      defaultRepository: https://charts.example.com
-      defaultChart: example/` + name + `
-      defaultVersion: v1.0.0
-`
-	}
-	registryYAML := "apiVersion: aicr.run/v1beta1\nkind: ComponentRegistry\ncomponents:\n" +
-		entry("foo"+sizingFileSuffix, "foosizing") + entry("foo", "foo")
-	dataDir := providertest.WriteDir(t, map[string][]byte{recipe.RegistryFileName: []byte(registryYAML)})
-	layered, err := recipe.NewLayeredDataProvider(recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""),
-		recipe.LayeredProviderConfig{ExternalDir: dataDir})
-	if err != nil {
-		t.Fatalf("NewLayeredDataProvider: %v", err)
-	}
-	rr := newRecipeResult("v1.0.0", []recipe.ComponentRef{ref("foo" + sizingFileSuffix), ref("foo")})
-	rr.DeploymentOrder = []string{"foo" + sizingFileSuffix, "foo"}
-	rr.BindDataProvider(layered)
-	g := &Generator{
-		RecipeResult: rr,
-		ComponentValues: map[string]map[string]any{
-			"foo" + sizingFileSuffix: {"replicaCount": 2},
-			"foo":                    {"replicaCount": 1},
-		},
-		Version: "v0.0.0-test",
-	}
-	outputDir := t.TempDir()
-	out, err := g.Generate(context.Background(), outputDir)
-	if err != nil {
-		t.Fatalf("Generate() error = %v", err)
-	}
-	kept := filepath.Join(outputDir, "static", "foo"+sizingFileSuffix+".yaml")
-	data, err := os.ReadFile(kept)
-	if err != nil {
-		t.Fatalf("static values of foo%s removed: %v", sizingFileSuffix, err)
-	}
-	if !strings.Contains(string(data), "replicaCount: 2") {
-		t.Errorf("%s does not hold foo%s's values:\n%s", kept, sizingFileSuffix, data)
-	}
-	if !slices.Contains(out.Files, kept) {
-		t.Errorf("output does not list %s", kept)
+	if _, err := os.Stat(filepath.Dir(stale)); !os.IsNotExist(err) {
+		t.Errorf("empty %s directory left behind (stat error = %v)", sizingDir, err)
 	}
 }
 
 // TestRootValuesDocumentSizingOnlyWhenSized fails when the root values.yaml
-// documents sizing.nodeCount for a bundle where nothing reads it.
+// documents deployer.sizing.nodeCount for a bundle where nothing reads it.
 func TestRootValuesDocumentSizingOnlyWhenSized(t *testing.T) {
 	for _, tt := range []struct {
 		name  string
@@ -480,8 +483,8 @@ func TestRootValuesDocumentSizingOnlyWhenSized(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := strings.Contains(string(data), "#   sizing.nodeCount"); got != tt.sized {
-				t.Errorf("values.yaml documents sizing.nodeCount = %v, want %v", got, tt.sized)
+			if got := strings.Contains(string(data), "#   deployer.sizing.nodeCount"); got != tt.sized {
+				t.Errorf("values.yaml documents deployer.sizing.nodeCount = %v, want %v", got, tt.sized)
 			}
 			if !strings.Contains(string(data), "deployer.cascadeDelete is intentionally NOT") {
 				t.Error("values.yaml lost the header text after the sizing paragraph")

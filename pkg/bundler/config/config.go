@@ -389,7 +389,7 @@ type Config struct {
 
 	// estimatedNodeCount is the estimated number of GPU nodes (0 = unset). It
 	// is written to each registry nodeCountPaths value and, with sizeMemory,
-	// selects the memory sizing tier and is the argocd-helm sizing.nodeCount
+	// selects the memory sizing tier and is the argocd-helm deployer.sizing.nodeCount
 	// default.
 	estimatedNodeCount int
 

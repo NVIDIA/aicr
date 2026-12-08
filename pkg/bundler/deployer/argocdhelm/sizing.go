@@ -26,36 +26,18 @@ import (
 )
 
 // validateSizing rejects install-time sizing the chart could not render: a
-// negative default count, a component whose values use the reserved root key
-// sizing, rows for a component that does not read its values from static/,
-// rows out of order, and a sizing file that would overwrite another
-// component's static values.
+// negative default count, rows for a component that does not read its
+// values from static/, and rows out of order.
 func (g *Generator) validateSizing() error {
 	if g.SizingNodeCount < 0 {
 		return errors.New(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("sizing node count must be zero or positive, got %d", g.SizingNodeCount))
-	}
-	// The root values key "sizing" holds nodeCount in every bundle, so no
-	// component's values may live under it. A component the registry cannot
-	// resolve is reported where its values are written.
-	for i := range g.RecipeResult.ComponentRefs {
-		name := g.RecipeResult.ComponentRefs[i].Name
-		if key, err := resolveOverrideKey(name, g.RecipeResult.DataProvider()); err == nil && key == rootValuesSizingKey {
-			return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-				"component %q uses the root values key %q, which argocd-helm reserves for sizing.nodeCount",
-				name, rootValuesSizingKey))
-		}
 	}
 	for name, rows := range g.SizingRows {
 		var ref *recipe.ComponentRef
 		for i := range g.RecipeResult.ComponentRefs {
 			if g.RecipeResult.ComponentRefs[i].Name == name {
 				ref = &g.RecipeResult.ComponentRefs[i]
-			}
-			if g.RecipeResult.ComponentRefs[i].Name == name+sizingFileSuffix {
-				return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-					"component %q's static values would collide with component %q's sizing rows",
-					name+sizingFileSuffix, name))
 			}
 		}
 		if ref == nil || !ref.HasExternalChart() || g.VendorCharts {
@@ -72,17 +54,7 @@ func (g *Generator) validateSizing() error {
 	return nil
 }
 
-// componentNamed reports whether the recipe has a component called name.
-func (g *Generator) componentNamed(name string) bool {
-	for i := range g.RecipeResult.ComponentRefs {
-		if g.RecipeResult.ComponentRefs[i].Name == name {
-			return true
-		}
-	}
-	return false
-}
-
-// sizingRowsDocument is the content of static/<name>-sizing.yaml.
+// sizingRowsDocument is the content of sizing/<name>.yaml.
 func sizingRowsDocument(rows []SizingRow) map[string]any {
 	tiers := make([]any, 0, len(rows))
 	for _, r := range rows {
@@ -96,7 +68,7 @@ func sizingRowsDocument(rows []SizingRow) map[string]any {
 }
 
 // sizingSelector returns the template block that picks componentName's row
-// from sizing.nodeCount, prepended to its child Application template. It
+// from deployer.sizing.nodeCount, prepended to its child Application template. It
 // sets $aicrSizingNodeCount, $aicrSizingRow and $aicrSizingTier (0 when the
 // selected row changes nothing). Both operands of the comparison go through
 // int64: --set delivers the count as int64 and a values file as float64, and
@@ -105,21 +77,21 @@ func sizingRowsDocument(rows []SizingRow) map[string]any {
 // that rejects it can be skipped. A count of 0, or above every
 // row, selects nothing.
 func sizingSelector(componentName string) string {
-	return fmt.Sprintf(`{{- $aicrSizingRawCount := (.Values.%[1]s | default dict).nodeCount | default 0 -}}
+	return fmt.Sprintf(`{{- $aicrSizingRawCount := ((.Values.%[1]s | default dict).%[2]s | default dict).nodeCount | default 0 -}}
 {{- $aicrSizingNodeCount := int64 $aicrSizingRawCount -}}
-{{- if or (lt $aicrSizingNodeCount 0) (ne (float64 $aicrSizingRawCount) (float64 $aicrSizingNodeCount)) }}{{ fail (printf "%[1]s.nodeCount must be a whole number, zero or positive, got %%v" $aicrSizingRawCount) }}{{ end -}}
+{{- if or (lt $aicrSizingNodeCount 0) (ne (float64 $aicrSizingRawCount) (float64 $aicrSizingNodeCount)) }}{{ fail (printf "%[1]s.%[2]s.nodeCount must be a whole number, zero or positive, got %%v" $aicrSizingRawCount) }}{{ end -}}
 {{- $aicrSizingRow := dict -}}
 {{- $aicrSizingTier := 0 -}}
 {{- $aicrSizingFound := false -}}
 {{- if gt $aicrSizingNodeCount 0 -}}
-{{- range $row := ((.Files.Get "static/%[2]s%[3]s.yaml") | fromYaml | default dict).tiers -}}
+{{- range $row := ((.Files.Get "%[3]s/%[4]s.yaml") | fromYaml | default dict).tiers -}}
 {{- if and (not $aicrSizingFound) (le $aicrSizingNodeCount (int64 $row.maxNodes)) -}}
 {{- $aicrSizingFound = true -}}
 {{- if $row.values }}{{ $aicrSizingRow = $row.values }}{{ $aicrSizingTier = int64 $row.maxNodes }}{{ end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
-`, rootValuesSizingKey, componentName, sizingFileSuffix)
+`, rootValuesDeployerKey, deployerSizingKey, sizingDir, componentName)
 }
 
 // addSizingAnnotations stamps the selected count on a sized child
@@ -160,7 +132,7 @@ func renderSizingTierAnnotation(out []byte) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// writeSizingReadme documents sizing.nodeCount in the bundle README when any
+// writeSizingReadme documents deployer.sizing.nodeCount in the bundle README when any
 // component is sized at install.
 func (g *Generator) writeSizingReadme(buf *strings.Builder) {
 	if len(g.SizingRows) == 0 {
@@ -172,7 +144,7 @@ func (g *Generator) writeSizingReadme(buf *strings.Builder) {
 	}
 	sort.Strings(sized)
 	buf.WriteString("\n## Memory Sizing\n\n")
-	fmt.Fprintf(buf, "`--set sizing.nodeCount=<GPU nodes>` lowers the controller memory of %s\n", strings.Join(sized, ", "))
+	fmt.Fprintf(buf, "`--set deployer.sizing.nodeCount=<GPU nodes>` lowers the controller memory\nof %s ", strings.Join(sized, ", "))
 	buf.WriteString("to the measured tier for that count (ADR-030). It defaults to 0, or to\n" +
 		"the bundle's `--nodes` when the bundle was built with `--size-memory`\n" +
 		"(here " + strconv.Itoa(g.SizingNodeCount) + "); 0, or a count above every tier, keeps the bundle's\n" +

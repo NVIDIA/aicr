@@ -1479,7 +1479,7 @@ components:
       description: >-
         Lower the memory of controllers with a sizing table to the measured
         tier for the nodes count. With deployer=argocd-helm it sets the
-        default sizing.nodeCount instead for upstream charts that are not
+        default deployer.sizing.nodeCount instead for upstream charts that are not
         vendored; vendored and local charts are sized at bundle time.
         Rejected without nodes.
       schema:

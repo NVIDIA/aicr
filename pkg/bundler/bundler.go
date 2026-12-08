@@ -527,7 +527,7 @@ var staleOutputFiles = []string{localformat.ProvenanceFileName, "undeploy.sh"}
 
 // staleOutputDirs are top-level directories of an earlier bundle that
 // publishing removes when they are empty.
-var staleOutputDirs = []string{"static", "sources"}
+var staleOutputDirs = []string{"static", "sizing", "sources"}
 
 // bundleStage is the private directory a single bundle is built in. When dir
 // is absent the stage sits beside it and one rename publishes it. When dir

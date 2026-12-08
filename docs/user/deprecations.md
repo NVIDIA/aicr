@@ -241,7 +241,7 @@ check.
 
 **Surface:** Go SDK (`pkg/client/v1`) ·
 **Deprecated in:** none (closes a fail-open path) ·
-**Removed in:** the release that follows v1.4.0 (entry moves to Removed when its tag lands)
+**Removed in:** v1.5 (entry moves to Removed when its tag lands)
 
 `Client.MakeBundle` clamped a negative `BundleOptions.Nodes` to 0 and built the
 bundle, while the CLI already rejected a negative `--nodes` and the REST
@@ -357,23 +357,6 @@ deprecated, so `staticcheck` reports nothing.
 **What to do.** Point `--data` at a directory that holds only the catalog: no
 `.git/`, build output or other files, and every file readable. See
 [Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes).
-
-### The `sizing` values key in `argocd-helm` bundles
-
-**Surface:** CLI, REST, config file, Go SDK ·
-**Deprecated in:** none (reserves a root values key) ·
-**Removed in:** the release that follows v1.4.0 (entry moves to Removed when its tag lands)
-
-The root `values.yaml` of an `argocd-helm` bundle now holds
-`sizing.nodeCount`, so `sizing` joins `deployer` as a key no component's
-values may live under. Bundling with `--deployer argocd-helm` fails with
-`INVALID_REQUEST` when a component's values key, the first entry of its
-`valueOverrideKeys` in the registry, is `sizing`. No component in the embedded
-registry uses that key; a registry supplied with `--data` that adds one is
-affected. Other deployers are not.
-
-**What to do.** Give the component a different first `valueOverrideKeys`
-entry.
 
 ### Kustomize components on `POST /v1/bundle`
 

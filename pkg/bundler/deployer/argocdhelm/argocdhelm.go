@@ -196,24 +196,22 @@ const (
 
 // rootValuesDeployerKey is the .Values map that carries deployer-level
 // Argo Application options (namePrefix, destinationServer, project,
-// includeRootApp).
+// includeRootApp) and deployer.sizing.nodeCount, the GPU node count install-time
+// sizing selects a row with.
 // Reserved: the component registry must not use "deployer" as a
 // component name or override key (guard test in pkg/recipe). See #1625.
 const rootValuesDeployerKey = "deployer"
 
-// rootValuesSizingKey is the root values map holding nodeCount, the GPU node
-// count install-time sizing selects a row with.
-const rootValuesSizingKey = "sizing"
-
 const (
-	sizingFileSuffix          = "-sizing"
+	deployerSizingKey         = "sizing"
+	sizingDir                 = "sizing"
 	annotationSizingNodeCount = header.Domain + "/sizing-node-count"
 	annotationSizingTier      = header.Domain + "/sizing-tier"
 	tierSentinel              = "__aicr_sizing_tier__"
 )
 
 // SizingRow is one tier of a component's install-time sizing: the values
-// merged over its static values when sizing.nodeCount is at most MaxNodes
+// merged over its static values when deployer.sizing.nodeCount is at most MaxNodes
 // and above the previous row's MaxNodes. Empty Values change nothing.
 type SizingRow struct {
 	MaxNodes int
@@ -334,13 +332,13 @@ type Generator struct {
 	ComponentReadiness map[string]map[string][]byte
 
 	// SizingRows maps a component sized at install time to its rows,
-	// ordered by MaxNodes. Each is written to static/<name>-sizing.yaml,
-	// and the child template merges the row sizing.nodeCount selects
+	// ordered by MaxNodes. Each is written to sizing/<name>.yaml, and
+	// the child template merges the row deployer.sizing.nodeCount selects
 	// between the static and root-chart values (ADR-030).
 	SizingRows map[string][]SizingRow
 
-	// SizingNodeCount is the default sizing.nodeCount in the root
-	// values.yaml: the bundle's --nodes, or 0.
+	// SizingNodeCount is the default deployer.sizing.nodeCount in the root
+	// values.yaml: the bundle's --nodes with --size-memory, otherwise 0.
 	SizingNodeCount int
 
 	// VendorCharts pulls upstream Helm chart bytes into the bundle at
@@ -1030,13 +1028,6 @@ func (g *Generator) writeValuesFiles(outputDir string, output *deployer.Output) 
 
 	dynamicOnlyValues[rootValuesDeployerKey] = g.deployerValues()
 
-	if _, taken := dynamicOnlyValues[rootValuesSizingKey]; taken {
-		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-			"a component's --dynamic values use the root key %q, which argocd-helm reserves for sizing.nodeCount",
-			rootValuesSizingKey))
-	}
-	dynamicOnlyValues[rootValuesSizingKey] = map[string]any{"nodeCount": g.SizingNodeCount}
-
 	valuesPath, valuesSize, err := writeRootValuesFile(dynamicOnlyValues, outputDir, len(g.SizingRows) > 0)
 	if err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to write root values.yaml", err)
@@ -1077,7 +1068,8 @@ func (g *Generator) deployerValues() map[string]any {
 		// Application at the published chart) set it to false to render
 		// children-only and avoid two parents fighting over the same child
 		// Applications. See #1723.
-		"includeRootApp": true,
+		"includeRootApp":  true,
+		deployerSizingKey: map[string]any{"nodeCount": g.SizingNodeCount},
 	}
 }
 
@@ -1105,6 +1097,12 @@ func (g *Generator) writeStaticValuesAndBuildStubs(outputDir string) ([]string, 
 	if err != nil {
 		return nil, 0, nil, err
 	}
+
+	sizingRowsDir, err := deployer.SafeJoin(outputDir, sizingDir)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	sizingDirReady := false
 
 	var files []string
 	var totalSize int64
@@ -1194,18 +1192,25 @@ func (g *Generator) writeStaticValuesAndBuildStubs(outputDir string) ([]string, 
 		totalSize += staticSize
 
 		if rows := g.SizingRows[ref.Name]; len(rows) > 0 {
-			sizingPath, sizingSize, sizingErr := deployer.WriteValuesFile(sizingRowsDocument(rows), staticDir, ref.Name+sizingFileSuffix+".yaml")
+			if !sizingDirReady {
+				if err := checkStaticPath(sizingRowsDir); err != nil {
+					return nil, 0, nil, err
+				}
+				if mkdirErr := os.MkdirAll(sizingRowsDir, 0755); mkdirErr != nil {
+					return nil, 0, nil, errors.Wrap(errors.ErrCodeInternal, "failed to create sizing directory", mkdirErr)
+				}
+				sizingDirReady = true
+			}
+			sizingPath, sizingSize, sizingErr := deployer.WriteValuesFile(sizingRowsDocument(rows), sizingRowsDir, ref.Name+".yaml")
 			if sizingErr != nil {
 				return nil, 0, nil, errors.Wrap(errors.ErrCodeInternal,
 					fmt.Sprintf("failed to write sizing rows for %s", ref.Name), sizingErr)
 			}
 			files = append(files, sizingPath)
 			totalSize += sizingSize
-		} else if !g.componentNamed(ref.Name + sizingFileSuffix) { // else the path holds that component's static values
-			if rmErr := os.Remove(filepath.Join(staticDir, ref.Name+sizingFileSuffix+".yaml")); rmErr != nil && !os.IsNotExist(rmErr) {
-				return nil, 0, nil, errors.Wrap(errors.ErrCodeInternal,
-					fmt.Sprintf("failed to remove stale sizing rows for %s", ref.Name), rmErr)
-			}
+		} else if rmErr := os.Remove(filepath.Join(sizingRowsDir, ref.Name+".yaml")); rmErr != nil && !os.IsNotExist(rmErr) {
+			return nil, 0, nil, errors.Wrap(errors.ErrCodeInternal,
+				fmt.Sprintf("failed to remove stale sizing rows for %s", ref.Name), rmErr)
 		}
 	}
 
@@ -1213,6 +1218,11 @@ func (g *Generator) writeStaticValuesAndBuildStubs(outputDir string) ([]string, 
 	// where an empty static/ from an earlier run fails validateExactTree.
 	if !staticDirReady {
 		if err := removeStaleStaticDir(staticDir); err != nil {
+			return nil, 0, nil, err
+		}
+	}
+	if !sizingDirReady {
+		if err := removeStaleStaticDir(sizingRowsDir); err != nil {
 			return nil, 0, nil, err
 		}
 	}
@@ -1326,6 +1336,7 @@ type valuesSchemaDeployerProps struct {
 	DestinationServer valuesSchemaProperty `json:"destinationServer"`
 	Project           valuesSchemaProperty `json:"project"`
 	IncludeRootApp    valuesSchemaProperty `json:"includeRootApp"`
+	Sizing            valuesSchemaSizing   `json:"sizing"`
 }
 
 type valuesSchemaDeployer struct {
@@ -1336,7 +1347,6 @@ type valuesSchemaDeployer struct {
 
 type valuesSchemaRootProps struct {
 	Deployer valuesSchemaDeployer `json:"deployer"`
-	Sizing   valuesSchemaSizing   `json:"sizing"`
 }
 
 type valuesSchema struct {
@@ -1410,15 +1420,16 @@ func writeValuesSchema(outputDir string) (string, int64, error) {
 					IncludeRootApp: valuesSchemaProperty{
 						Type: "boolean",
 					},
-				},
-			},
-			// An integer type makes Helm reject a fractional or string count
-			// before the child templates' int64 conversion could truncate it.
-			Sizing: valuesSchemaSizing{
-				Type:                 schemaTypeObject,
-				AdditionalProperties: false,
-				Properties: valuesSchemaSizingProps{
-					NodeCount: valuesSchemaProperty{Type: "integer", Minimum: new(0)},
+					// An integer type makes Helm reject a fractional or
+					// string count before the child templates' int64
+					// conversion could truncate it.
+					Sizing: valuesSchemaSizing{
+						Type:                 schemaTypeObject,
+						AdditionalProperties: false,
+						Properties: valuesSchemaSizingProps{
+							NodeCount: valuesSchemaProperty{Type: "integer", Minimum: new(0)},
+						},
+					},
 				},
 			},
 		},
@@ -1467,18 +1478,20 @@ const rootValuesInstallHeader = `# Generated by AICR
 #
 `
 
-// rootValuesSizingHeader documents sizing.nodeCount; it is written only
-// when a component in the bundle is sized at install.
-const rootValuesSizingHeader = `#   sizing.nodeCount   GPU nodes the target cluster will reach before its
-#                      next upgrade; a count too low risks OOM kills.
-#                      Lowers the memory of controllers that publish a
-#                      sizing table to the tier for that count (ADR-030);
-#                      0, or a count above every tier, keeps the bundle's
-#                      values. Defaults to 0, or to the bundle's --nodes
-#                      when it was built with --size-memory. Root-chart
-#                      values for a component still win, and a request set
-#                      here above the selected limit fails at sync, not at
-#                      install.
+// rootValuesSizingHeader documents deployer.sizing.nodeCount; it is written
+// only when a component in the bundle is sized at install.
+const rootValuesSizingHeader = `#   deployer.sizing.nodeCount    GPU nodes the target cluster will reach
+#                                before its next upgrade; a count too low
+#                                risks OOM kills. Lowers the memory of
+#                                controllers that publish a sizing table to
+#                                the tier for that count (ADR-030); 0, or a
+#                                count above every tier, keeps the bundle's
+#                                values. Defaults to 0, or to the bundle's
+#                                --nodes when it was built with
+#                                --size-memory. Root-chart values for a
+#                                component still win, and a request set here
+#                                above the selected limit fails at sync, not
+#                                at install.
 #
 `
 
