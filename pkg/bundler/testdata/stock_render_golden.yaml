@@ -3708,7 +3708,7 @@ h100-eks-ubuntu-inference-dynamo+dynamo-snapshot:
   005-nodewright-customizations/Chart.yaml: b542c241a0fc96c7d382588d09d8a04e0adc7ffa9558cb6f8d815cc4bc4f8a48
   005-nodewright-customizations/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   005-nodewright-customizations/install.sh: 17a57ee11c5b776ba3866f91d1c5233b709e728df358d8e467b2856dc687e80f
-  005-nodewright-customizations/templates/tuning.yaml: 5458ad41f12a56f4c9e8222ff0ec650b049145c51807edbc005679ee8879ffe6
+  005-nodewright-customizations/templates/tuning.yaml: cd1433ee350c9c4b221813be3f9c0f0a485b7bc0adcdd9a9f168b5aad8add142
   005-nodewright-customizations/values.yaml: f7717f874ba63f20996db371fc059ccad2238ee37ab901416bab2239a95fa7e8
   006-prometheus-operator-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   006-prometheus-operator-crds/install.sh: aa5855376c0e3eb7163e8978a48c05fce88c461f82c5bf527962f1e2da3e1d42
@@ -3784,7 +3784,7 @@ h100-eks-ubuntu-inference-dynamo+dynamo-snapshot:
   README.md: a414dd5ad888fb29ef84677a3cdbe53884b208b997ff160c346f2b2ffee3f391
   UPGRADING.md: bb1d0b6851ee63749cffbd4669fb62fec7c16c3b48f914be1874a980f2e75176
   bundle-info.yaml: 68167fb49d515910f59444a405cd31389c002b34532c1053b94a98203aa29f43
-  checksums.txt: 38f56297f24c4d55f89377135b685be79f7053879e0a2a9f833e45d05228861a
+  checksums.txt: c8b329e046ff99062e771afded6b79eca96e4f604fef772085266cfeb10dea68
   data/overlays/stock-render-opt-in.yaml: 0f887f9a0fb121b8c76921417cab1c6a2b1ba08b365106f44ad081dd97e66815
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
   deploy.sh: d6e626f106c94241382e634998bc9745748f712329b03b52af16361770ccc3f4
