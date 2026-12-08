@@ -100,7 +100,7 @@ func main() {
 	flag.StringVar(&repoRoot, "repo-root", ".", "path to the AICR repository root")
 	flag.StringVar(&outDir, "out-dir", "dist/bom", "directory to write bom.cdx.json and bom.md")
 	flag.StringVar(&aicrVersion, "aicr-version", "dev", "AICR version label embedded in the BOM")
-	flag.BoolVar(&skipHelm, "skip-helm", false, "skip helm template rendering (only walk embedded manifests)")
+	flag.BoolVar(&skipHelm, "skip-helm", false, "skip helm template rendering (only read embedded manifests and declared images)")
 	flag.BoolVar(&strict, "strict", false, "fail if any component fails to render, is missing a pinned chart version, or a Helm chart renders no images and is not in expectedNoImages")
 	flag.BoolVar(&deterministic, "deterministic", false, "suppress per-run metadata (timestamps, version churn) in the Markdown output for committable artifacts")
 	flag.BoolVar(&noTitle, "no-title", false, "omit the H1 title in the Markdown output so the body can be embedded as a section of a larger document")
@@ -353,7 +353,9 @@ func renderHelmComponent(ctx context.Context, repoRoot string, c component, r he
 }
 
 // surveyComponent renders the component's chart (if any) and walks its
-// embedded manifests directory, returning the union of image refs.
+// embedded manifests directory, returning the union of image refs and the
+// images its images.yaml declares. It fails when that file has no entry for
+// the surveyed version.
 func surveyComponent(
 	ctx context.Context,
 	repoRoot string,
@@ -467,6 +469,14 @@ func surveyComponent(
 	}
 	for _, i := range closureImages {
 		images[i] = struct{}{}
+	}
+
+	declared, err := readDeclaredImages(repoRoot, c, version)
+	if err != nil {
+		return res, err
+	}
+	for _, d := range declared {
+		images[d.Image] = struct{}{}
 	}
 
 	res.Images = make([]string, 0, len(images))

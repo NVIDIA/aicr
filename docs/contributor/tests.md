@@ -791,7 +791,7 @@ exists as a file, which catches a renamed or deleted page.
   shell first. This is one of the most common local-only CI-passes-fine
   failure modes.
 - **Forgetting `make bom-docs`** after a `recipes/registry.yaml`,
-  component values, or chart-pin change. The BOM's **version column
+  component values, `images.yaml`, or chart-pin change. The BOM's **version column
   and component set are now gated**: `TestCommittedBOMVersionsMatchRegistry`
   (run by `make test` → `make qualify`, and by the `bom-freshness`
   merge-gate job on docs-only PRs) fails CI if a pinned version drifts
@@ -799,8 +799,10 @@ exists as a file, which catches a renamed or deleted page.
   time is *rendered-image drift* — a chart bumping an image inside its
   own templates with no pin change on our side; `make bom-check` (a full
   re-render comparison) is its **opt-in** blocking check, and the weekly
-  BOM-refresh workflow auto-detects it and opens a PR. So run
-  `make bom-docs` locally any time the change touches charts.
+  BOM-refresh workflow auto-detects it and opens a PR. An `images.yaml`
+  change without `make bom-docs` is not caught at PR time either, because
+  `bom-freshness` does not read declarations. So run `make bom-docs`
+  locally any time the change touches charts or an `images.yaml`.
 - **Assuming `make notices` is needed** after a `go.mod` or `go.sum` change.
   `THIRD_PARTY_NOTICES.md` is the union of every redistributed
   dependency's license across the released OS/arch matrix
