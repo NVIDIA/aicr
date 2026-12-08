@@ -88,6 +88,13 @@ func TestValidateCRDOwnership(t *testing.T) {
 			"apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: settings\n"),
 		"components/a/quoted-kind.yaml": []byte(strings.Replace(crdDoc("backends.example.io"),
 			"kind: CustomResourceDefinition", `"kind": "CustomResourceDefinition"`, 1)),
+		"components/a/deep-inline-conditional.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\n" +
+			"metadata:\n" +
+			"  annotations:\n" +
+			"    note: x {{- if .Values.legacy }}\n" +
+			"  name: backends.example.io\n" +
+			"  {{- end }}\n"),
 		"components/a/templated-name.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
 			"kind: CustomResourceDefinition\n" +
 			"metadata:\n" +
@@ -243,6 +250,13 @@ func TestValidateCRDOwnership(t *testing.T) {
 			},
 			wantErr: "backends.example.io",
 			code:    errors.ErrCodeInvalidRequest,
+		},
+		{
+			name: "a block opened inline on a nested line still guards the name",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/deep-inline-conditional.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
 		},
 		{
 			name: "a CRD document that does not parse fails closed",

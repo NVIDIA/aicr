@@ -201,19 +201,16 @@ func templatedCRDName(doc string) (string, bool) {
 			if childIndent < 0 {
 				childIndent = indent
 			}
-			if indent != childIndent {
-				continue
+			if indent == childIndent {
+				if match := nameLine.FindStringSubmatch(trimmed); match != nil {
+					name := strings.Trim(match[1], `"'`)
+					if depth > 0 || name == "" || strings.Contains(name, "{{") {
+						return "", false
+					}
+					return name, true
+				}
 			}
-			match := nameLine.FindStringSubmatch(trimmed)
-			if match == nil {
-				depth = templateDepth(depth, trimmed)
-				continue
-			}
-			name := strings.Trim(match[1], `"'`)
-			if depth > 0 || name == "" || strings.Contains(name, "{{") {
-				return "", false
-			}
-			return name, true
+			depth = templateDepth(depth, trimmed)
 		}
 		return "", false
 	}
