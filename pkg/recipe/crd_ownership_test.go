@@ -84,6 +84,10 @@ func TestValidateCRDOwnership(t *testing.T) {
 			"    team: {{ .Values.team }}\n" +
 			"  {{- end }}\n" +
 			"  name: backends.example.io\n"),
+		"components/a/template-comment.yaml": []byte("{{/*\n" + crdDoc("backends.example.io") + "*/}}\n" +
+			"apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: settings\n"),
+		"components/a/quoted-kind.yaml": []byte(strings.Replace(crdDoc("backends.example.io"),
+			"kind: CustomResourceDefinition", `"kind": "CustomResourceDefinition"`, 1)),
 		"components/a/templated-name.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
 			"kind: CustomResourceDefinition\n" +
 			"metadata:\n" +
@@ -219,6 +223,22 @@ func TestValidateCRDOwnership(t *testing.T) {
 			name: "a static name after a closed template block is still checked",
 			refs: []ComponentRef{
 				{Name: "a", ManifestFiles: []string{"components/a/conditional-label.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+			wantErr: "backends.example.io",
+			code:    errors.ErrCodeInvalidRequest,
+		},
+		{
+			name: "a CRD inside a template comment is not installed",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/template-comment.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+		},
+		{
+			name: "a quoted kind key is still recognized",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/quoted-kind.yaml"}},
 				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
 			},
 			wantErr: "backends.example.io",
@@ -361,5 +381,43 @@ func TestRecipeResultValidateCRDOwnershipNilReceiver(t *testing.T) {
 	var r *RecipeResult
 	if err := r.ValidateCRDOwnership(context.Background()); err != nil {
 		t.Fatalf("nil RecipeResult: %v", err)
+	}
+}
+
+// The check must read manifests through the provider the builder resolved
+// with. An external-only catalog's files do not exist in the embedded one, so
+// reading them there would treat both as missing and accept the conflict.
+func TestBuilderChecksCRDOwnershipThroughExternalOnlyCatalog(t *testing.T) {
+	ctx := context.Background()
+	registry := "apiVersion: aicr.run/v1beta1\nkind: ComponentRegistry\ncomponents:\n" +
+		"  - name: first-crds\n    displayName: First\n    class: ops\n    helm:\n      defaultRepository: \"\"\n" +
+		"  - name: second-crds\n    displayName: Second\n    class: ops\n    helm:\n      defaultRepository: \"\"\n"
+	base := "apiVersion: aicr.run/v1beta1\nkind: RecipeMetadata\nmetadata:\n  name: base\nspec:\n  componentRefs:\n" +
+		"    - name: first-crds\n      type: Helm\n      manifestFiles:\n        - components/first-crds/manifests/crds.yaml\n" +
+		"    - name: second-crds\n      type: Helm\n      manifestFiles:\n        - components/second-crds/manifests/crds.yaml\n"
+	leaf := "apiVersion: aicr.run/v1beta1\nkind: RecipeMetadata\nmetadata:\n  name: external-eks\n" +
+		"spec:\n  base: base\n  criteria:\n    service: eks\n"
+	provider, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), ""), LayeredProviderConfig{
+		ExternalOnly: true,
+		ExternalDir: providertest.WriteDir(t, map[string][]byte{
+			RegistryFileName:                             []byte(registry),
+			overlaysDir + "base.yaml":                    []byte(base),
+			overlaysDir + "eks.yaml":                     []byte(leaf),
+			"components/first-crds/manifests/crds.yaml":  []byte(crdDoc("widgets.external.example.io")),
+			"components/second-crds/manifests/crds.yaml": []byte(crdDoc("widgets.external.example.io")),
+		}),
+	})
+	if err != nil {
+		t.Fatalf("NewLayeredDataProvider: %v", err)
+	}
+	t.Cleanup(func() { EvictCachedRegistry(provider) })
+
+	_, err = NewBuilder(WithDataProvider(provider)).BuildFromCriteria(ctx, &Criteria{Service: CriteriaServiceEKS})
+	if err == nil {
+		t.Fatal("BuildFromCriteria() succeeded, want the external-only duplicate CRD owner rejected")
+	}
+	errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+	if !strings.Contains(err.Error(), "widgets.external.example.io is installed by both first-crds and second-crds") {
+		t.Errorf("error %q does not name the CRD and both owners", err)
 	}
 }

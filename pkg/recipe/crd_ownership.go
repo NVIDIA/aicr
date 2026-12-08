@@ -33,12 +33,13 @@ import (
 // is CustomResourceDefinition are decoded, and a document that still does not
 // parse because of template actions has its name read from its metadata lines.
 var (
-	crdKindLine           = regexp.MustCompile(`(?m)^kind:[ \t]*["']?CustomResourceDefinition["']?[ \t]*(?:#.*)?\r?$`)
+	crdKindLine           = regexp.MustCompile(`(?m)^["']?kind["']?:[ \t]*["']?CustomResourceDefinition["']?[ \t]*(?:#.*)?\r?$`)
 	yamlDocumentSeparator = regexp.MustCompile(`(?m)^---[ \t]*(?:#.*)?\r?$`)
 	metadataLine          = regexp.MustCompile(`^metadata:[ \t]*(?:#.*)?$`)
 	nameLine              = regexp.MustCompile(`^name:[ \t]*(.*?)[ \t]*(?:#.*)?$`)
 	templateBlockOpen     = regexp.MustCompile(`\{\{-?\s*(?:if|with|range|define|block)\b`)
 	templateBlockEnd      = regexp.MustCompile(`\{\{-?\s*end\b`)
+	templateComment       = regexp.MustCompile(`(?s)\{\{-?\s*/\*.*?\*/\s*-?\}\}`)
 )
 
 // ValidateCRDOwnership rejects the result when two of its enabled components
@@ -123,7 +124,9 @@ func manifestCRDNames(ctx context.Context, provider DataProvider, file string) (
 
 	var names []string
 	depth := 0
-	for _, doc := range yamlDocumentSeparator.Split(string(data), -1) {
+	// A template comment renders to nothing, so nothing inside it is installed.
+	text := templateComment.ReplaceAllString(string(data), "")
+	for _, doc := range yamlDocumentSeparator.Split(text, -1) {
 		kind := crdKindLine.FindStringIndex(doc)
 		if kind == nil {
 			depth = templateDepth(depth, doc)
