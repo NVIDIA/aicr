@@ -1110,32 +1110,26 @@ func (g *Generator) writeStaticValuesAndBuildStubs(outputDir string) ([]string, 
 				fmt.Sprintf("invalid component name %q: must not contain path separators or parent directory references", ref.Name))
 		}
 
-		values := g.ComponentValues[ref.Name]
-		if values == nil {
-			values = make(map[string]any)
-		}
-
-		// Deep-copy values so we can remove dynamic paths without mutating the input
-		staticValues := component.DeepCopyMap(values)
-
 		// Extract dynamic paths: remove from static, build stubs for root values.yaml.
 		// When the path exists in static values, the resolved default is preserved
 		// so users see what value to override. When the path doesn't exist, an
-		// empty string stub is created.
-		if dynPaths, ok := g.DynamicValues[ref.Name]; ok {
+		// empty string stub is created, unless that would replace a default
+		// or a deeper path that doesn't exist is stubbed beneath it.
+		dynPaths, hasDynamic := g.DynamicValues[ref.Name]
+		staticValues, stubs, missing := component.SplitDynamicValues(g.ComponentValues[ref.Name], dynPaths)
+		if hasDynamic {
 			overrideKey, keyErr := resolveOverrideKey(ref.Name, g.RecipeResult.DataProvider())
 			if keyErr != nil {
 				return nil, 0, nil, keyErr
 			}
-			stubs := make(map[string]any)
-			for _, path := range dynPaths {
-				if val, found := component.GetValueByPath(staticValues, path); found {
-					component.RemoveValueByPath(staticValues, path)
-					component.SetValueByPath(stubs, path, val)
-				} else {
+			for _, path := range missing {
+				switch stub, named := component.GetValueByPath(stubs, path); {
+				case !named:
+					slog.Warn("dynamic path not found in component values; no placeholder, it lies under a dynamic value that is not a map",
+						"component", ref.Name, "path", path)
+				case stub == "":
 					slog.Warn("dynamic path not found in component values; introducing empty placeholder",
 						"component", ref.Name, "path", path)
-					component.SetValueByPath(stubs, path, "")
 				}
 			}
 			dynamicOnlyValues[overrideKey] = stubs

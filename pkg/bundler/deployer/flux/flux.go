@@ -316,6 +316,12 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 		return nil, err
 	}
 
+	// Before anything is written or pulled, so that refused values cost no
+	// chart download and leave no partial bundle.
+	if err := g.trialRenderManifests(ctx, sortedRefs); err != nil {
+		return nil, err
+	}
+
 	// Resolve the sources directory path. Creation is deferred to
 	// writeSources, which creates it only when a source CR is written.
 	sourcesDir, err := deployer.SafeJoin(outputDir, "sources")

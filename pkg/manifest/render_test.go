@@ -15,6 +15,7 @@
 package manifest
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -119,6 +120,126 @@ metadata:
 				if !strings.Contains(string(result), tt.wantSub) {
 					t.Errorf("output %q does not contain %q", string(result), tt.wantSub)
 				}
+			}
+		})
+	}
+}
+
+// TestRenderSprigDefault checks that default keeps an explicit false, zero or
+// empty collection unless RenderInput.SprigDefault is set, and then returns
+// the fallback for exactly the values Sprig's default treats as empty.
+func TestRenderSprigDefault(t *testing.T) {
+	var nilMap map[string]any
+	var nilPointer *int
+	one := 1
+	tests := []struct {
+		name      string
+		value     any
+		absent    bool
+		want      string
+		wantSprig string
+		// opaque marks a value that cannot be printed, or prints as an
+		// address, and is reported as set or <nil>.
+		opaque bool
+	}{
+		{name: "absent", absent: true, want: "fallback", wantSprig: "fallback"},
+		{name: "nil", value: nil, want: "fallback", wantSprig: "fallback"},
+		{name: "empty string", value: "", want: "fallback", wantSprig: "fallback"},
+		{name: "false", value: false, want: "false", wantSprig: "fallback"},
+		{name: "zero int", value: 0, want: "0", wantSprig: "fallback"},
+		{name: "zero int8", value: int8(0), want: "0", wantSprig: "fallback"},
+		{name: "zero int16", value: int16(0), want: "0", wantSprig: "fallback"},
+		{name: "zero int32", value: int32(0), want: "0", wantSprig: "fallback"},
+		{name: "zero int64", value: int64(0), want: "0", wantSprig: "fallback"},
+		{name: "zero uint", value: uint(0), want: "0", wantSprig: "fallback"},
+		{name: "zero uint8", value: uint8(0), want: "0", wantSprig: "fallback"},
+		{name: "zero uint16", value: uint16(0), want: "0", wantSprig: "fallback"},
+		{name: "zero uint32", value: uint32(0), want: "0", wantSprig: "fallback"},
+		{name: "zero uint64", value: uint64(0), want: "0", wantSprig: "fallback"},
+		{name: "zero uintptr", value: uintptr(0), want: "0", wantSprig: "fallback"},
+		{name: "zero float32", value: float32(0), want: "0", wantSprig: "fallback"},
+		{name: "zero float64", value: 0.0, want: "0", wantSprig: "fallback"},
+		{name: "zero complex64", value: complex64(0), want: "(0+0i)", wantSprig: "fallback"},
+		{name: "zero complex128", value: complex(0, 0), want: "(0+0i)", wantSprig: "fallback"},
+		{name: "empty list", value: []any{}, want: "[]", wantSprig: "fallback"},
+		{name: "nil list", value: []any(nil), want: "[]", wantSprig: "fallback"},
+		{name: "empty array", value: [0]int{}, want: "[]", wantSprig: "fallback"},
+		{name: "empty map", value: map[string]any{}, want: "map[]", wantSprig: "fallback"},
+		{name: "nil map", value: nilMap, want: "map[]", wantSprig: "fallback"},
+		{name: "nil pointer", value: nilPointer, opaque: true, want: "<nil>", wantSprig: "fallback"},
+		{name: "nil func", value: (func())(nil), opaque: true, want: "<nil>", wantSprig: "fallback"},
+		{name: "nil chan", value: (chan int)(nil), opaque: true, want: "<nil>", wantSprig: "fallback"},
+
+		{name: "string", value: "set", want: "set", wantSprig: "set"},
+		{name: "true", value: true, want: "true", wantSprig: "true"},
+		{name: "int", value: 2, want: "2", wantSprig: "2"},
+		{name: "negative int", value: -1, want: "-1", wantSprig: "-1"},
+		{name: "uint", value: uint(2), want: "2", wantSprig: "2"},
+		{name: "float", value: 0.5, want: "0.5", wantSprig: "0.5"},
+		{name: "not a number", value: math.NaN(), want: "NaN", wantSprig: "NaN"},
+		{name: "list", value: []any{"a"}, want: "[a]", wantSprig: "[a]"},
+		{name: "array", value: [1]int{0}, want: "[0]", wantSprig: "[0]"},
+		{name: "map", value: map[string]any{"a": "b"}, want: "map[a:b]", wantSprig: "map[a:b]"},
+		{name: "struct", value: struct{}{}, want: "{}", wantSprig: "{}"},
+		{name: "pointer", value: &one, opaque: true, want: "set", wantSprig: "set"},
+		{name: "chan", value: make(chan int), opaque: true, want: "set", wantSprig: "set"},
+	}
+	const (
+		printed = `{{ default "fallback" (index .Values "app").value }}`
+		opaque  = `{{ $d := default "fallback" (index .Values "app").value }}` +
+			`{{ if eq (printf "%T" $d) "string" }}{{ $d }}{{ else if $d }}set{{ else }}<nil>{{ end }}`
+	)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			values := map[string]any{}
+			if !tt.absent {
+				values["value"] = tt.value
+			}
+			content := printed
+			if tt.opaque {
+				content = opaque
+			}
+			for _, mode := range []struct {
+				sprig bool
+				want  string
+			}{{false, tt.want}, {true, tt.wantSprig}} {
+				got, err := Render([]byte(content), RenderInput{ComponentName: "app", Values: values, SprigDefault: mode.sprig})
+				if err != nil {
+					t.Fatalf("Render(SprigDefault=%v) error = %v", mode.sprig, err)
+				}
+				if string(got) != mode.want {
+					t.Errorf("Render(SprigDefault=%v) = %q, want %q", mode.sprig, got, mode.want)
+				}
+			}
+		})
+	}
+}
+
+// TestRenderSprigDefaultArguments checks that, under SprigDefault, default
+// takes a lone fallback and ignores values after the first, as Sprig's does,
+// and that without it default takes exactly two arguments.
+func TestRenderSprigDefaultArguments(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{"no value", `{{ default "fallback" }}`, "fallback"},
+		{"second value ignored after an empty first", `{{ default "fallback" 0 7 }}`, "fallback"},
+		{"second value ignored after a set first", `{{ default "fallback" 3 0 }}`, "3"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := Render([]byte(tt.content), RenderInput{ComponentName: "app", SprigDefault: true})
+			if err != nil {
+				t.Fatalf("Render(SprigDefault=true) error = %v", err)
+			}
+			if string(got) != tt.want {
+				t.Errorf("Render(SprigDefault=true) = %q, want %q", got, tt.want)
+			}
+			_, err = Render([]byte(tt.content), RenderInput{ComponentName: "app"})
+			if err == nil || !strings.Contains(err.Error(), "wrong number of args for default") {
+				t.Errorf("Render(SprigDefault=false) error = %v, want a wrong-number-of-args error", err)
 			}
 		})
 	}
@@ -239,17 +360,25 @@ func TestRenderFail(t *testing.T) {
 		content  string
 		wantCode errors.ErrorCode
 		wantSub  string
+		wantFail bool
 	}{
 		{
 			name:     "fail reports an invalid request",
 			content:  `{{ if not .Values.app.limit }}{{ fail "app.limit is required" }}{{ end }}`,
 			wantCode: errors.ErrCodeInvalidRequest,
 			wantSub:  "app.limit is required",
+			wantFail: true,
 		},
 		{
 			name:     "other execution errors stay internal",
 			content:  `{{ template "missing" }}`,
 			wantCode: errors.ErrCodeInternal,
+		},
+		{
+			name:     "a template that does not parse is not a fail",
+			content:  `{{ required "app.limit" .Values.app.limit }}`,
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantSub:  "failed to parse manifest template",
 		},
 	}
 	for _, tt := range tests {
@@ -262,6 +391,15 @@ func TestRenderFail(t *testing.T) {
 			if !strings.Contains(err.Error(), tt.wantSub) {
 				t.Errorf("error %q does not contain %q", err.Error(), tt.wantSub)
 			}
+			if got := IsFail(err); got != tt.wantFail {
+				t.Errorf("IsFail() = %v, want %v", got, tt.wantFail)
+			}
+			if wrapped := errors.Wrap(errors.ErrCodeInvalidRequest, "render", err); IsFail(wrapped) != tt.wantFail {
+				t.Errorf("IsFail() of the wrapped error = %v, want %v", !tt.wantFail, tt.wantFail)
+			}
 		})
+	}
+	if IsFail(nil) {
+		t.Error("IsFail(nil) = true, want false")
 	}
 }
