@@ -221,7 +221,9 @@ func TestDerivationsReadTheGivenProvider(t *testing.T) {
 			// A list renders as one document but carries no objects.
 			{"empty List", replace(installerManifest, "apiVersion: v1\nkind: List\nitems: []\n"), true},
 			{"empty typed list", replace(installerManifest, "apiVersion: v1\nkind: ConfigMapList\nitems: []\n"), true},
-			// Kubernetes decides list-ness by an items sequence, not the kind.
+			// Kubernetes decides list-ness by an items field, not the kind.
+			{"List with null items", replace(installerManifest, "apiVersion: v1\nkind: List\nitems:\n"), true},
+			{"empty items under another kind", replace(installerManifest, "apiVersion: example.com/v1\nkind: Bundle\nitems: []\n"), true},
 			{"kind ending in List without items", replace(installerManifest,
 				"apiVersion: example.com/v1\nkind: IPAllowList\nmetadata:\n  name: allow\n"), false},
 			{"List with an object", replace(installerManifest,
@@ -239,8 +241,9 @@ func TestDerivationsReadTheGivenProvider(t *testing.T) {
 	t.Run("gated manifest that does not decode", func(t *testing.T) {
 		ref := recipe.ComponentRef{Name: gcpDriverInstallerComponent, ManifestFiles: []string{installerManifest}}
 		for name, content := range map[string]string{
-			"invalid YAML":    "kind: [\n",
-			"scalar document": "just a string\n",
+			"invalid YAML":               "kind: [\n",
+			"scalar document":            "just a string\n",
+			"items that are no sequence": "apiVersion: v1\nkind: List\nitems:\n  name: x\n",
 		} {
 			got, err := RendersNoObjects(t.Context(), replace(installerManifest, content), ref)
 			if got {

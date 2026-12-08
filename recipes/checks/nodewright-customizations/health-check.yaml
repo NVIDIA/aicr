@@ -78,12 +78,12 @@ spec:
         # non-terminating NodeWright reports complete.
         #
         # Per-CR completeness is not weakened by this: the render-aware Go
-        # readiness check (verifyNodewrightReady) derives the expected CR names
-        # from the component's rendered manifests and requires every one of
-        # them to be live (not Terminating) and complete, reporting each failure
-        # by name. That per-name gate is what binds readiness to the CRs the
-        # recipe declared — this assert alone would accept a stale or unrelated
-        # complete NodeWright.
+        # readiness check (verifyNodewrightReady) reads the expected CR names
+        # that `aicr validate` derives before the Job runs
+        # (derive.NodewrightCRNames) and requires every one of them to be live
+        # (not Terminating) and complete, reporting each failure by name. That
+        # per-name gate is what binds readiness to the CRs the recipe declared —
+        # this assert alone would accept a stale or unrelated complete NodeWright.
         - assert:
             resource:
               apiVersion: nodewright.nvidia.com/v1alpha1

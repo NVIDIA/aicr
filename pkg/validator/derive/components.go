@@ -130,7 +130,7 @@ func componentRenderInput(ref recipe.ComponentRef, values map[string]any) manife
 }
 
 // listKindSuffix ends the kind of a typed list such as NodeWrightList. An
-// item that names no kind takes the list's kind without it.
+// item that names neither kind nor apiVersion takes the list's kind without it.
 const listKindSuffix = "List"
 
 // renderedObjects decodes rendered manifest content as a YAML stream and
@@ -158,17 +158,25 @@ func renderedObjects(rendered []byte) ([]map[string]any, error) {
 	}
 }
 
-// flattenList returns doc, or the objects a list wraps. As in Kubernetes, a
-// document is a list when its items field is a sequence, whatever its kind:
-// a resource whose kind ends in List without items is an object. A document
-// with no content returns nothing.
+// flattenList returns doc, or the objects a list wraps. As in the Kubernetes
+// decoder, a document is a list when it has an items field, whatever its kind:
+// a null items field lists nothing, one that is not a sequence is an error,
+// and a resource whose kind ends in List without items is an object. A
+// document with no content returns nothing.
 func flattenList(doc map[string]any) ([]map[string]any, error) {
 	if len(doc) == 0 {
 		return nil, nil
 	}
-	items, isList := doc["items"].([]any)
+	field, isList := doc["items"]
 	if !isList {
 		return []map[string]any{doc}, nil
+	}
+	if field == nil {
+		return nil, nil
+	}
+	items, ok := field.([]any)
+	if !ok {
+		return nil, errors.New(errors.ErrCodeInternal, "a rendered list document has an items field that is not a sequence")
 	}
 	kind, _ := doc["kind"].(string)
 	var out []map[string]any
