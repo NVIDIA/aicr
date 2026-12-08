@@ -71,6 +71,7 @@ Today every committed pointer is `community`, published from a contributor fork 
 | gb300-any | — | gb300 | — | — | — | pass | R:0 D:4 P:0 C:0 | pending | — |
 | h100-any | — | h100 | — | — | — | pass | R:0 D:4 P:0 C:0 | pending | — |
 | h200-any | — | h200 | — | — | — | pass | R:0 D:4 P:0 C:0 | pending | — |
+| l4-any | — | l4 | — | — | — | pass | R:0 D:4 P:0 C:0 | pending | — |
 | l40-any | — | l40 | — | — | — | pass | R:0 D:4 P:0 C:0 | pending | — |
 | l40s-any | — | l40s | — | — | — | pass | R:0 D:4 P:0 C:0 | pending | — |
 | rtx-pro-6000-any | — | rtx-pro-6000 | — | — | — | pass | R:0 D:4 P:0 C:0 | pending | — |
@@ -104,6 +105,7 @@ Today every committed pointer is `community`, published from a contributor fork 
 | h100-eks-ubuntu-training-slurm | eks | h100 | ubuntu | training | slurm | pass | R:0 D:4 P:0 C:12 | pending | — |
 | h200-eks-inference | eks | h200 | — | inference | — | pass | R:0 D:4 P:0 C:5 | pending | — |
 | h200-eks-training-kubeflow | eks | h200 | — | training | kubeflow | pass | R:0 D:4 P:1 C:11 | pending | — |
+| l4-eks-ubuntu-inference | eks | l4 | ubuntu | inference | — | pass | R:0 D:4 P:0 C:5 | pending | — |
 | rtx-pro-6000-eks-amazonlinux-inference | eks | rtx-pro-6000 | amazonlinux | inference | — | pass | R:0 D:4 P:0 C:10 | pending | — |
 | rtx-pro-6000-eks-ubuntu-inference-dynamo | eks | rtx-pro-6000 | ubuntu | inference | dynamo | pass | R:0 D:4 P:1 C:12 | pending | community |
 | rtx-pro-6000-eks-ubuntu-inference-nim | eks | rtx-pro-6000 | ubuntu | inference | nim | pass | R:0 D:4 P:0 C:12 | pending | — |
