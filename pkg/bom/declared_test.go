@@ -284,6 +284,8 @@ charts:
 			"underscore", "1.2.3+b", "oci://o.example.com", ""},
 		{"HTTPS v-prefixed entry relocated to OCI matched without the v", versioned, "oci://mirror.internal",
 			"prefixed", "3.0.26", "https://h.example.com", ""},
+		{"HTTPS entry relocated to OCI matched by a v-prefixed tag", versioned, "oci://mirror.internal",
+			"plain", "v3.0.26", "https://h.example.com", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
