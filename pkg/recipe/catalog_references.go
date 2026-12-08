@@ -140,6 +140,53 @@ func MissingCatalogReferences(ctx context.Context, dp DataProvider) ([]CatalogRe
 	return missingCatalogReferences(ctx, dp, registry, store)
 }
 
+// UnreadCatalogReferences checks the references of dp's catalog as catalog
+// validation does, and splits the ones the catalog cannot serve. fatal holds
+// the required references and those a recipe reads: the recipe each overlay
+// resolves to for its own criteria, as bundling it would read them. advisory
+// holds the rest, which no recipe resolved this way reads. An overlay whose
+// criteria do not resolve adds no recipe; serving it fails on its own.
+//
+// Errors are those of MissingCatalogReferences.
+func UnreadCatalogReferences(ctx context.Context, dp DataProvider) (fatal, advisory []CatalogReference, err error) {
+	if dp == nil {
+		dp = defaultEmbeddedProvider
+	}
+	missing, err := MissingCatalogReferences(ctx, dp)
+	if err != nil || len(missing) == 0 {
+		return nil, nil, err
+	}
+	store, err := LoadMetadataStoreFor(ctx, dp)
+	if err != nil {
+		return nil, nil, loadFailure(ctx, err, "failed to load recipe catalog")
+	}
+	var resolved staticReferences
+	for _, name := range sortedNames(store.Overlays) {
+		criteria := store.Overlays[name].Spec.Criteria
+		if criteria == nil {
+			continue
+		}
+		result, buildErr := store.BuildRecipeResult(ctx, criteria.FillUnsetWithAny())
+		if buildErr != nil {
+			continue
+		}
+		resolved.record(result)
+	}
+	// A build the context ended reads nothing, which would pass a fatal
+	// reference as advisory.
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, nil, aicrerrors.WrapCtxErr(ctxErr, aicrerrors.ErrCodeTimeout, "catalog reference check interrupted")
+	}
+	for _, ref := range missing {
+		if ref.Required || resolved.read[readKey(ref.Path)] {
+			fatal = append(fatal, ref)
+		} else {
+			advisory = append(advisory, ref)
+		}
+	}
+	return fatal, advisory, nil
+}
+
 // loadFailure classifies a catalog load error. A load the context ended
 // reports the context's own code, since loaders report any context error as
 // a timeout; any other keeps the code the loader gave it.

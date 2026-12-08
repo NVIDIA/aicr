@@ -17,7 +17,9 @@ package aicr
 import (
 	"context"
 	"log/slog"
+	"strings"
 
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/recipe"
@@ -107,4 +109,85 @@ func (c *Client) checkCatalogIdentity(ctx context.Context, rec *recipe.RecipeRes
 		return true, nil
 	}
 	return false, nil
+}
+
+// CatalogIdentity identifies a catalog by mode and content digest, as a
+// resolved recipe records it in metadata.catalog.
+type CatalogIdentity = recipe.CatalogIdentity
+
+// CatalogIdentity returns the identity of the catalog this Client serves, the
+// one every recipe it resolves records in metadata.catalog. It is nil when the
+// catalog cannot be identified, as for a --data directory that was not
+// captured.
+func (c *Client) CatalogIdentity() (*CatalogIdentity, error) {
+	if c == nil {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, "aicr client not initialized")
+	}
+	c.mu.RLock()
+	if c.builder == nil {
+		c.mu.RUnlock()
+		return nil, errors.New(errors.ErrCodeInvalidRequest, "aicr client not initialized (or already closed)")
+	}
+	dp := c.dp
+	c.inflight.Add(1)
+	c.mu.RUnlock()
+	defer c.inflight.Done()
+	return recipe.IdentifyCatalog(dp)
+}
+
+// VerifyCatalogReferences checks that the Client's catalog serves every
+// values file and manifest its recipes read, as `aicr recipe validate` does
+// for a whole catalog: a missing file that a recipe resolved for an
+// overlay's own criteria reads, or a missing health check, fails the check.
+// Other missing references are logged as warnings.
+//
+// It returns ErrCodeInvalidRequest naming every failing reference, the
+// catalog load error when the catalog does not load, or ErrCodeTimeout or
+// ErrCodeCanceled when ctx ends first.
+func (c *Client) VerifyCatalogReferences(ctx context.Context) error {
+	if c == nil {
+		return errors.New(errors.ErrCodeInvalidRequest, "aicr client not initialized")
+	}
+	if ctx == nil {
+		return errors.New(errors.ErrCodeInvalidRequest, "context is required (got nil)")
+	}
+	c.mu.RLock()
+	if c.builder == nil {
+		c.mu.RUnlock()
+		return errors.New(errors.ErrCodeInvalidRequest, "aicr client not initialized (or already closed)")
+	}
+	dp := c.dp
+	c.inflight.Add(1)
+	c.mu.RUnlock()
+	defer c.inflight.Done()
+
+	ctx, cancel := context.WithTimeout(ctx, defaults.RecipeOperationTimeout)
+	defer cancel()
+
+	fatal, advisory, err := recipe.UnreadCatalogReferences(ctx, dp)
+	if err != nil {
+		return err
+	}
+	for _, ref := range advisory {
+		slog.Warn("catalog references a file it does not serve; no recipe resolved for an overlay's criteria reads it",
+			"reference", catalogReferenceLocation(ref), "error", ref.Problem())
+	}
+	if len(fatal) == 0 {
+		return nil
+	}
+	problems := make([]string, 0, len(fatal))
+	for _, ref := range fatal {
+		problems = append(problems, catalogReferenceLocation(ref)+": "+ref.Problem().Error())
+	}
+	return errors.New(errors.ErrCodeInvalidRequest,
+		"catalog is missing files its recipes read: "+strings.Join(problems, "; "))
+}
+
+// catalogReferenceLocation names the document and field that hold ref.
+func catalogReferenceLocation(ref recipe.CatalogReference) string {
+	owner := ref.OwnerKind
+	if ref.Owner != "" {
+		owner += " " + ref.Owner
+	}
+	return owner + " " + ref.Field
 }

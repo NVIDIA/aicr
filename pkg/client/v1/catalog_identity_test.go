@@ -491,3 +491,108 @@ func TestCatalogNoticeNilRecipe(t *testing.T) {
 		t.Fatalf("CatalogNotice() on nil = %+v, %v; want none", notice, ok)
 	}
 }
+
+// CatalogIdentity reports the identity every recipe the Client resolves
+// records.
+func TestClientCatalogIdentity(t *testing.T) {
+	embedded, standalone, _ := identityClients(t)
+	for name, client := range map[string]*Client{"embedded": embedded, "standalone": standalone} {
+		got, err := client.CatalogIdentity()
+		if err != nil {
+			t.Fatalf("%s: CatalogIdentity() error = %v", name, err)
+		}
+		want := resolvedForIdentity(t, client).Metadata.Catalog
+		if got == nil || *got != *want {
+			t.Errorf("%s: CatalogIdentity() = %+v, want the resolved recipe's %+v", name, got, want)
+		}
+	}
+	if got, _ := standalone.CatalogIdentity(); got.Mode != recipe.CatalogModeStandalone {
+		t.Errorf("standalone CatalogIdentity().Mode = %q, want %q", got.Mode, recipe.CatalogModeStandalone)
+	}
+
+	closed, err := NewClientContext(t.Context(), WithRecipeSource(EmbeddedSource()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = closed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_, err = closed.CatalogIdentity()
+	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+	var nilClient *Client
+	_, err = nilClient.CatalogIdentity()
+	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+}
+
+func TestVerifyCatalogReferences(t *testing.T) {
+	open := func(t *testing.T, edit func(files map[string][]byte)) *Client {
+		t.Helper()
+		files := standaloneIdentityCatalog()
+		if edit != nil {
+			edit(files)
+		}
+		client, err := NewClientContext(t.Context(), WithRecipeSource(ExternalFilesystemSource(providertest.WriteDir(t, files))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = client.Close() })
+		return client
+	}
+
+	t.Run("complete", func(t *testing.T) {
+		if err := open(t, nil).VerifyCatalogReferences(t.Context()); err != nil {
+			t.Fatalf("VerifyCatalogReferences() = %v, want nil", err)
+		}
+	})
+
+	t.Run("embedded", func(t *testing.T) {
+		embedded, _, _ := identityClients(t)
+		if err := embedded.VerifyCatalogReferences(t.Context()); err != nil {
+			t.Fatalf("VerifyCatalogReferences() = %v, want nil", err)
+		}
+	})
+
+	t.Run("values file a recipe reads", func(t *testing.T) {
+		client := open(t, func(files map[string][]byte) { delete(files, "components/custom/values.yaml") })
+		err := client.VerifyCatalogReferences(t.Context())
+		errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+		for _, want := range []string{"base spec.componentRefs[0].valuesFile", `"components/custom/values.yaml"`} {
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("VerifyCatalogReferences() = %v, want it to name %s", err, want)
+			}
+		}
+	})
+
+	t.Run("values file no recipe reads", func(t *testing.T) {
+		client := open(t, func(files map[string][]byte) {
+			files["overlays/unselected.yaml"] = []byte("apiVersion: aicr.run/v1beta1\nkind: RecipeMetadata\nmetadata:\n  name: unselected\n" +
+				"spec:\n  base: base\n  componentRefs:\n    - name: custom\n      valuesFile: components/custom/absent.yaml\n")
+		})
+		logs := loggingtest.CaptureJSON(t, slog.LevelInfo)
+		if err := client.VerifyCatalogReferences(t.Context()); err != nil {
+			t.Fatalf("VerifyCatalogReferences() = %v, want nil", err)
+		}
+		if !strings.Contains(logs.String(), "components/custom/absent.yaml") {
+			t.Errorf("logs = %q, want a warning naming the missing file", logs.String())
+		}
+	})
+
+	t.Run("canceled", func(t *testing.T) {
+		client := open(t, nil)
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		errorstest.WantReportedCode(t, client.VerifyCatalogReferences(ctx), aicrerrors.ErrCodeCanceled)
+	})
+
+	t.Run("closed or nil", func(t *testing.T) {
+		client := open(t, nil)
+		if err := client.Close(); err != nil {
+			t.Fatal(err)
+		}
+		errorstest.WantReportedCode(t, client.VerifyCatalogReferences(t.Context()), aicrerrors.ErrCodeInvalidRequest)
+		var nilClient *Client
+		errorstest.WantReportedCode(t, nilClient.VerifyCatalogReferences(t.Context()), aicrerrors.ErrCodeInvalidRequest)
+		//nolint:staticcheck // a nil context is the case under test
+		errorstest.WantReportedCode(t, open(t, nil).VerifyCatalogReferences(nil), aicrerrors.ErrCodeInvalidRequest)
+	})
+}

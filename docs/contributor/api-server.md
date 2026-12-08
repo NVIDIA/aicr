@@ -180,6 +180,8 @@ Environment variables read at startup:
 | `PORT` | 8080 | `defaults.EnvServerPort` (in `config.go`) |
 | `AICR_SERVER_ADDRESS` | unset → all interfaces | `defaults.EnvServerAddress` (`parseConfig`, `os.LookupEnv`) |
 | `SHUTDOWN_TIMEOUT_SECONDS` | 30 | `defaults.EnvServerShutdownTimeoutSeconds` |
+| `AICR_DATA_DIR` | unset → embedded catalog | `catalogSelectionFromEnv` in `catalog.go` (the CLI's `--data`) |
+| `AICR_EXTERNAL_ONLY` | `false` | same (`strconv.ParseBool`; unparseable, or true without `AICR_DATA_DIR`, refuses to start) |
 | `AICR_ALLOW_VENDOR_CHARTS` | `false` | `allowVendorChartsFromEnv` (`strconv.ParseBool`; unparseable → off with a warning) |
 | `AICR_HELM_REPOSITORY_HOST` | unset → no credentials attached | `attachHelmBasicAuth` in `pkg/bundler/deployer/localformat/vendor.go` (read per vendor-charts request) |
 | `HELM_REPOSITORY_USERNAME` / `HELM_REPOSITORY_PASSWORD` | unset | same; sent only over HTTPS to the host named by `AICR_HELM_REPOSITORY_HOST` |

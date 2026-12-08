@@ -131,6 +131,10 @@ paths:
         '200':
           description: Headers for the response GET would return
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             Cache-Control:
               $ref: '#/components/headers/CacheControl'
             X-RateLimit-Limit:
@@ -202,6 +206,10 @@ paths:
         "200":
           description: Resolved legacy, profile-bearing, or accounting-configured recipe
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
             Cache-Control:
@@ -300,6 +308,10 @@ paths:
         "200":
           description: Resolved legacy or profile-bearing recipe
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
             Cache-Control:
@@ -410,6 +422,10 @@ paths:
         '200':
           description: Headers for the response GET would return
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             Cache-Control:
               $ref: '#/components/headers/CacheControl'
             X-RateLimit-Limit:
@@ -480,6 +496,10 @@ paths:
         "200":
           description: Selected scalar, object, or array
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
             Cache-Control:
@@ -578,6 +598,10 @@ paths:
         "200":
           description: Selected scalar, object, or array
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
             Cache-Control:
@@ -733,6 +757,10 @@ paths:
         "200":
           description: ZIP archive containing generated bundle artifacts
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
             Content-Disposition:
@@ -973,6 +1001,24 @@ components:
         type: integer
       description: Unix timestamp when quota resets
       example: 1705318200
+    CatalogMode:
+      schema:
+        type: string
+        enum: [embedded, layered, standalone]
+      description: >-
+        Mode of the one catalog this server serves, as resolved recipes record
+        it in metadata.catalog.mode. Absent when the server cannot identify its
+        catalog.
+      example: embedded
+    CatalogDigest:
+      schema:
+        type: string
+        pattern: '^sha256:[0-9a-f]{64}$'
+      description: >-
+        Content digest of the catalog this server serves, as resolved recipes
+        record it in metadata.catalog.digest. Absent when the server cannot
+        identify its catalog.
+      example: "sha256:85e1b96d09a6cd0d998aac581a85b9672f74139bee347e950c698dc700c6d88b"
 
   parameters:
     RequestId:

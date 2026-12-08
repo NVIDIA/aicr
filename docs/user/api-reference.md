@@ -30,6 +30,7 @@ AICR discovers a cluster's capabilities, selects a recipe that fits them, genera
 | Value query | ✅ profile- and Slurm-accounting-aware GET/POST `/v1/query` | ✅ `aicr query` |
 | Bundle creation | ✅ profile- and Slurm-accounting-aware POST `/v1/bundle` | ✅ `aicr bundle` |
 | Bundle attestation | ✅ POST `/v1/bundle?attest=true` (server signs as itself) | ✅ `aicr bundle --attest` (interactive or ambient OIDC) |
+| External catalog | ✅ one per server, selected at startup ([Recipe catalog](#recipe-catalog)) | ✅ `--data`, `--external-only` |
 | Bundles with Kustomize components | ❌ Use CLI | ✅ `aicr bundle` |
 | Snapshot capture | ❌ Use CLI | ✅ `aicr snapshot` |
 | ConfigMap I/O | ❌ Use CLI | ✅ `cm://` URIs |
@@ -1094,6 +1095,48 @@ fi
 - **Burst**: 200 requests
 - **Headers**: `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`
 - **429 Response**: Includes `Retry-After` header
+
+## Recipe Catalog
+
+Each server serves one catalog, selected when it starts. By default it is the
+catalog embedded in the `aicrd` binary. Two environment variables select
+another one, as the CLI's `--data` and `--external-only` flags do:
+
+| Variable | Effect |
+|----------|--------|
+| `AICR_DATA_DIR` | Layer this catalog directory on the embedded catalog. Unset or empty serves the embedded catalog. |
+| `AICR_EXTERNAL_ONLY` | When true, serve `AICR_DATA_DIR` alone, without the embedded catalog. Parsed as a Go boolean (`true`, `1`, `false`, `0`, and so on). |
+
+The server reads the directory once, at startup, and serves those bytes for its
+lifetime. A recipe it resolves is the recipe `aicr recipe` resolves with the
+same `--data` and `--external-only`.
+
+**The server refuses to start on a catalog it cannot serve.** Startup fails
+when:
+
+- `AICR_EXTERNAL_ONLY` is not a boolean, or is true without `AICR_DATA_DIR`;
+- the catalog does not load, for example a malformed overlay; or
+- a file its recipes read is missing: a values file or manifest that the
+  recipe an overlay resolves to for its own criteria reads, or a component's
+  health check.
+
+The error names each missing file. The check follows
+`aicr recipe validate --data <dir>`. Other missing references, such as an
+upgrade record or a file that only an overlay without criteria names, are
+logged as warnings.
+
+**Responses name the catalog.** Every response from `/v1/recipe`,
+`/v1/query`, and `/v1/bundle` carries two headers:
+
+| Header | Value |
+|--------|-------|
+| `X-Catalog-Mode` | `embedded`, `layered` (`AICR_DATA_DIR` on the embedded catalog), or `standalone` (`AICR_EXTERNAL_ONLY`) |
+| `X-Catalog-Digest` | The catalog's content digest, `sha256:<hex>` |
+
+They match the `metadata.catalog` a resolved recipe records. A server whose
+catalog directory could not be captured, for example one with more files than
+the catalog limits allow, cannot identify its catalog and omits both headers;
+it logs a warning at startup.
 
 ## Criteria Allowlists
 

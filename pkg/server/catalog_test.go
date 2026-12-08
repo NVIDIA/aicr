@@ -1,0 +1,202 @@
+// Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	aicr "aicr.run/pkg/client/v1"
+	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/recipe/providertest"
+)
+
+// serverCatalog is a small standalone catalog with one selectable recipe and
+// values that differ from the embedded catalog.
+func serverCatalog() map[string][]byte {
+	return map[string][]byte{
+		"registry.yaml": []byte("apiVersion: aicr.run/v1beta1\nkind: ComponentRegistry\ncomponents:\n" +
+			"  - name: custom\n    displayName: Custom\n    class: ops\n    helm:\n      defaultRepository: https://example.invalid/charts\n" +
+			"      defaultChart: custom\n      defaultVersion: 1.2.3\n"),
+		"overlays/base.yaml": []byte("apiVersion: aicr.run/v1beta1\nkind: RecipeMetadata\nmetadata:\n  name: base\nspec:\n" +
+			"  componentRefs:\n    - name: custom\n      type: helm\n      valuesFile: components/custom/values.yaml\n"),
+		"overlays/eks.yaml": []byte("apiVersion: aicr.run/v1beta1\nkind: RecipeMetadata\nmetadata:\n  name: site-eks\n" +
+			"spec:\n  base: base\n  criteria:\n    service: eks\n"),
+		"components/custom/values.yaml": []byte("siteMarker: external\n"),
+	}
+}
+
+// captureOnEveryHost makes an external-only --data directory capturable on
+// a case-insensitive host filesystem, as it is on Linux.
+func captureOnEveryHost(t *testing.T) {
+	t.Helper()
+	t.Cleanup(recipe.SetCaseInsensitiveDirectoryForTesting(func(string) bool { return false }))
+}
+
+func TestCatalogSelectionFromEnv(t *testing.T) {
+	tests := []struct {
+		name         string
+		dataDir      string
+		externalOnly string
+		want         catalogSelection
+		wantErr      bool
+	}{
+		{name: "embedded"},
+		{name: "layered", dataDir: "/catalog", want: catalogSelection{dataDir: "/catalog"}},
+		{name: "standalone", dataDir: "/catalog", externalOnly: "true", want: catalogSelection{dataDir: "/catalog", externalOnly: true}},
+		{name: "external-only off", dataDir: "/catalog", externalOnly: "false", want: catalogSelection{dataDir: "/catalog"}},
+		{name: "external-only without a directory", externalOnly: "1", wantErr: true},
+		{name: "external-only that does not parse", dataDir: "/catalog", externalOnly: "yes", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(defaults.EnvServerDataDir, tt.dataDir)
+			t.Setenv(defaults.EnvServerExternalOnly, tt.externalOnly)
+			got, err := catalogSelectionFromEnv()
+			if tt.wantErr {
+				errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+				return
+			}
+			if err != nil || got != tt.want {
+				t.Errorf("catalogSelectionFromEnv() = %+v, %v; want %+v", got, err, tt.want)
+			}
+		})
+	}
+}
+
+// The server refuses to start on a catalog that lacks a file its recipes
+// read, and names the file.
+func TestNewCatalogClientRefusesMissingFile(t *testing.T) {
+	captureOnEveryHost(t)
+	standalone := serverCatalog()
+	delete(standalone, "components/custom/values.yaml")
+	// Layered on the embedded catalog, a site overlay reads the missing file.
+	layered := map[string][]byte{
+		"registry.yaml": standalone["registry.yaml"],
+		"overlays/site.yaml": []byte("apiVersion: aicr.run/v1beta1\nkind: RecipeMetadata\nmetadata:\n  name: site\n" +
+			"spec:\n  base: base\n  criteria:\n    service: eks\n    intent: inference\n" +
+			"  componentRefs:\n    - name: custom\n      type: helm\n      valuesFile: components/custom/values.yaml\n"),
+	}
+	for externalOnly, files := range map[bool]map[string][]byte{false: layered, true: standalone} {
+		sel := catalogSelection{dataDir: providertest.WriteDir(t, files), externalOnly: externalOnly}
+		client, _, err := newCatalogClient(t.Context(), sel, version, nil)
+		if client != nil {
+			t.Errorf("externalOnly=%v: newCatalogClient() returned a client with the error", externalOnly)
+			_ = client.Close()
+		}
+		errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+		if err == nil || !strings.Contains(err.Error(), `"components/custom/values.yaml"`) {
+			t.Errorf("externalOnly=%v: newCatalogClient() = %v, want it to name the missing values file", externalOnly, err)
+		}
+	}
+}
+
+// A server over an external catalog returns the recipe the CLI resolves from
+// the same --data and --external-only, and every response names the catalog.
+func TestServerServesSelectedCatalog(t *testing.T) {
+	captureOnEveryHost(t)
+	dir := providertest.WriteDir(t, serverCatalog())
+	layer := providertest.WriteDir(t, map[string][]byte{"registry.yaml": serverCatalog()["registry.yaml"]})
+	tests := []struct {
+		sel  catalogSelection
+		cli  aicr.RecipeSourceOption
+		mode string
+	}{
+		{catalogSelection{}, aicr.EmbeddedSource(), recipe.CatalogModeEmbedded},
+		{catalogSelection{dataDir: layer}, aicr.FilesystemSource(layer), recipe.CatalogModeLayered},
+		{catalogSelection{dataDir: dir, externalOnly: true}, aicr.ExternalFilesystemSource(dir), recipe.CatalogModeStandalone},
+	}
+	for _, tt := range tests {
+		t.Run(tt.mode, func(t *testing.T) {
+			client, identity, err := newCatalogClient(t.Context(), tt.sel, version, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = client.Close() })
+			if identity == nil || identity.Mode != tt.mode {
+				t.Fatalf("identity = %+v, want mode %s", identity, tt.mode)
+			}
+
+			cli, err := aicr.NewClientContext(t.Context(), aicr.WithRecipeSource(tt.cli), aicr.WithVersion(version))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = cli.Close() })
+			want, err := cli.ResolveRecipe(t.Context(), aicr.RecipeRequest{Service: "eks"})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			routes := withCatalogHeaders(newRoutes(newRecipeHandler(client, nil), nil), identity)
+			w := httptest.NewRecorder()
+			routes["/v1/recipe"](w, httptest.NewRequest(http.MethodGet, "/v1/recipe?service=eks", nil))
+			if w.Code != http.StatusOK {
+				t.Fatalf("GET /v1/recipe = %d: %s", w.Code, w.Body.String())
+			}
+			if got := w.Header().Get(headerCatalogMode); got != identity.Mode {
+				t.Errorf("%s = %q, want %q", headerCatalogMode, got, identity.Mode)
+			}
+			if got := w.Header().Get(headerCatalogDigest); got != identity.Digest {
+				t.Errorf("%s = %q, want %q", headerCatalogDigest, got, identity.Digest)
+			}
+
+			var served, resolved map[string]any
+			if err = json.Unmarshal(w.Body.Bytes(), &served); err != nil {
+				t.Fatal(err)
+			}
+			body, err := json.Marshal(want.Resolved())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = json.Unmarshal(body, &resolved); err != nil {
+				t.Fatal(err)
+			}
+			servedMeta, _ := served["metadata"].(map[string]any)
+			resolvedMeta, _ := resolved["metadata"].(map[string]any)
+			for _, meta := range []map[string]any{servedMeta, resolvedMeta} {
+				delete(meta, "generatedAt")
+			}
+			servedJSON, _ := json.Marshal(served)
+			resolvedJSON, _ := json.Marshal(resolved)
+			if string(servedJSON) != string(resolvedJSON) {
+				t.Errorf("served recipe differs from the CLI's:\nserved:   %s\nresolved: %s", servedJSON, resolvedJSON)
+			}
+			catalog, _ := servedMeta["catalog"].(map[string]any)
+			if catalog["mode"] != identity.Mode || catalog["digest"] != identity.Digest {
+				t.Errorf("metadata.catalog = %v, want the headers' identity %+v", catalog, identity)
+			}
+		})
+	}
+}
+
+func TestWithCatalogHeadersWithoutIdentity(t *testing.T) {
+	called := false
+	routes := map[string]http.HandlerFunc{"/v1/recipe": func(http.ResponseWriter, *http.Request) { called = true }}
+	got := withCatalogHeaders(routes, nil)
+	w := httptest.NewRecorder()
+	got["/v1/recipe"](w, httptest.NewRequest(http.MethodGet, "/v1/recipe", nil))
+	if !called {
+		t.Error("handler was not called")
+	}
+	if w.Header().Get(headerCatalogMode) != "" || w.Header().Get(headerCatalogDigest) != "" {
+		t.Errorf("headers = %v, want no catalog headers", w.Header())
+	}
+}

@@ -810,3 +810,120 @@ components:
 		}
 	})
 }
+
+// A missing file fails the startup check only when a recipe resolved for an
+// overlay's own criteria reads it, or when it is a required health check.
+func TestUnreadCatalogReferences(t *testing.T) {
+	tests := []struct {
+		name         string
+		edit         func(files map[string][]byte)
+		wantFatal    []string
+		wantAdvisory []string
+	}{
+		{name: "complete catalog"},
+		{
+			name:      "values file a recipe reads",
+			edit:      func(files map[string][]byte) { delete(files, smallValues) },
+			wantFatal: []string{smallValues},
+		},
+		{
+			name:      "manifest a recipe reads",
+			edit:      func(files map[string][]byte) { delete(files, smallManifest) },
+			wantFatal: []string{smallManifest},
+		},
+		{
+			name:      "health check",
+			edit:      func(files map[string][]byte) { delete(files, smallHealthCheck) },
+			wantFatal: []string{smallHealthCheck},
+		},
+		{
+			name:         "upgrade record",
+			edit:         func(files map[string][]byte) { delete(files, smallUpgrades) },
+			wantAdvisory: []string{smallUpgrades},
+		},
+		{
+			name: "values file of an overlay without criteria",
+			edit: func(files map[string][]byte) {
+				files["overlays/unselected.yaml"] = smallOverlay("unselected", "base", "", "      valuesFile: "+absentValues+"\n")
+			},
+			wantAdvisory: []string{absentValues},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dp := catalogProvider(t, smallCatalogDir(t, tt.edit), true)
+			fatal, advisory, err := UnreadCatalogReferences(t.Context(), dp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := referencePaths(fatal); !slices.Equal(got, tt.wantFatal) {
+				t.Errorf("fatal = %v, want %v", got, tt.wantFatal)
+			}
+			if got := referencePaths(advisory); !slices.Equal(got, tt.wantAdvisory) {
+				t.Errorf("advisory = %v, want %v", got, tt.wantAdvisory)
+			}
+		})
+	}
+
+	t.Run("embedded catalog", func(t *testing.T) {
+		fatal, advisory, err := UnreadCatalogReferences(t.Context(), nil)
+		if err != nil || len(fatal) != 0 || len(advisory) != 0 {
+			t.Fatalf("UnreadCatalogReferences(embedded) = %v, %v, %v; want nothing", fatal, advisory, err)
+		}
+	})
+
+	// A context that ends while recipes resolve must not pass a fatal
+	// reference as advisory.
+	t.Run("canceled", func(t *testing.T) {
+		dp := catalogProvider(t, smallCatalogDir(t, func(files map[string][]byte) { delete(files, smallValues) }), true)
+		if _, err := MissingCatalogReferences(t.Context(), dp); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		fatal, advisory, err := UnreadCatalogReferences(ctx, dp)
+		if err == nil {
+			t.Fatalf("UnreadCatalogReferences(canceled) = %v, %v, nil; want an error", fatal, advisory)
+		}
+		errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeCanceled)
+	})
+}
+
+// cancelingIdentity ends a context when a recipe build identifies its
+// catalog, and fails the build.
+type cancelingIdentity struct {
+	DataProvider
+	cancel context.CancelFunc
+}
+
+func (p *cancelingIdentity) CatalogIdentity() (*CatalogIdentity, error) { //nolint:unparam // the provider identity interface returns an identity
+	p.cancel()
+	return nil, aicrerrors.New(aicrerrors.ErrCodeInternal, "identity unavailable")
+}
+
+// A context that ends while recipes resolve fails the check, so a reference
+// no completed build recorded is never reported as advisory.
+func TestUnreadCatalogReferencesCanceledDuringBuild(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	inner := catalogProvider(t, smallCatalogDir(t, func(files map[string][]byte) { delete(files, smallValues) }), true)
+	dp := &cancelingIdentity{DataProvider: inner, cancel: cancel}
+	t.Cleanup(func() {
+		EvictCachedStore(dp)
+		EvictCachedRegistry(dp)
+		EvictCachedCriteriaRegistry(dp)
+	})
+	fatal, advisory, err := UnreadCatalogReferences(ctx, dp)
+	if err == nil {
+		t.Fatalf("UnreadCatalogReferences() = %v, %v, nil; want an error", referencePaths(fatal), referencePaths(advisory))
+	}
+	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeCanceled)
+}
+
+func referencePaths(refs []CatalogReference) []string {
+	out := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		out = append(out, ref.Path)
+	}
+	return out
+}
