@@ -32,7 +32,9 @@ resolution, and every referenced overlay, mixin, component values file,
 manifest, upgrade record and health-check assertion. Validator operations
 also require `validators/catalog.yaml`. Required files or entries that are
 missing produce an error naming the missing input. Optional files remain
-optional; they never inherit embedded content.
+optional; they never inherit embedded content. `aicr recipe validate --data
+./catalog --external-only` reports every referenced file that is missing in
+one run, without a cluster.
 
 The invoking CLI's catalog provider does not read, enumerate, merge or fall
 back to embedded catalog files.

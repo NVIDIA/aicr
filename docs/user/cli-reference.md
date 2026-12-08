@@ -516,7 +516,7 @@ Generate recipes using direct system parameters:
 | Flag | Short | Type | Description |
 |------|-------|------|-------------|
 | `--service` | | string | K8s service: eks, gke, aks, oke, ocp, kind, lke, bcm, metal3, rke2, generic, k0s, mk8s, nvke, cks. `mk8s` identifies Nebius Managed Service for Kubernetes and `nvke` identifies NVIDIA Kubernetes Engine (Forge/NICo bare metal); presence in this list does not imply recipe qualification. `generic` is a concrete value (self-managed Kubernetes with no distinguishing distro or provisioner; `self-managed`, `self`, and `vanilla` are accepted aliases) — unlike the `any` wildcard, which matches every service and does not select `generic` recipes. `generic` is never detected from a snapshot (the fingerprint reports the provisioner it sees, such as `metal3` or `rke2`), so `generic` recipes require this flag as an explicit opt-in, also alongside `--snapshot`; recipe evidence records the service dimension as `not-inferable` with the observed provider, which does not disqualify the evidence |
-| `--accelerator` | `--gpu` | string | Accelerator/GPU type: h100, h200, gb10, gb200, gb300, b200, b300, a100, l40, l40s, rtx-pro-6000, vera-rubin-nvl72. `b300` identifies B300 SXM and is distinct from Grace Blackwell `gb300` |
+| `--accelerator` | `--gpu` | string | Accelerator/GPU type: h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000, vera-rubin-nvl72. `b300` identifies B300 SXM and is distinct from Grace Blackwell `gb300` |
 | `--intent` | | string | Workload intent: training, inference |
 | `--os` | | string | OS family: ubuntu, rhel, cos, amazonlinux, ol, talos, sles, rocky |
 | `--platform` | | string | Platform/framework type: dynamo, kubeflow, kueue, nim, runai, slurm |
@@ -791,8 +791,8 @@ metadata:
 ### aicr recipe validate
 
 Check an overlay, mixin, registry, or entire catalog without connecting to a
-cluster. Diagnostics identify the source and field when available. Current
-checks emit error diagnostics; errors cause a non-zero exit status.
+cluster. Diagnostics identify the source and field when available. An `error`
+diagnostic causes a non-zero exit status; an `info` diagnostic does not.
 
 **Synopsis:**
 
@@ -822,6 +822,68 @@ catalog. Use `--external-only` for a complete working-tree catalog so deleted
 files and registry entries cannot be supplied by embedded copies.
 `--format json` emits an array of diagnostics with `file`, `field`, `severity`,
 and `message` fields for CI.
+
+**Referenced files are checked.** Validation reports every file the catalog
+names by path and cannot serve:
+
+- a component ref's `valuesFile`, `manifestFiles` and `preManifestFiles`, in
+  the base recipe, overlays and mixins; and
+- a registry entry's `manifestFiles`, `healthCheck.assertFile` and
+  `upgrades.file`.
+
+An empty entry in a `manifestFiles` or `preManifestFiles` list is reported
+like a missing file.
+
+A missing file is an `error`, and fails the command, when a recipe that
+validation resolves reads it, because bundling that recipe fails. Catalog
+validation, with no file argument, resolves one recipe for each overlay that
+declares criteria, using those criteria. Validating one file resolves fewer;
+see below. A missing health check is an `error` too.
+
+Validation does not apply bundle-time options, so a file a resolved recipe
+lists is required even when an option would make a bundle leave it out. Two
+examples are a component a bundle disables with `--set <component>:enabled=false`,
+and `dynamo-platform`'s `a4x-storage-class.yaml`, which a bundle built with
+`--set dynamo-platform:a4xStorageClass.create=false` skips.
+
+Every other missing file is reported as `info` and does not change the exit
+status. Validation does not fail a catalog for a file it has not seen a
+recipe read:
+
+- a file named by a ref whose component the recipe disables, or whose path a
+  later overlay replaces;
+- a file named only by an overlay without criteria that no selectable overlay
+  inherits from, or by a mixin no such overlay uses;
+- a registry entry's `manifestFiles` when every recipe's ref brings its own
+  list;
+- a file that only a profile value's recipe reads; and
+- a registry entry's `upgrades.file`, which bundling does not need. A bundle
+  warns when it cannot read one, and `aicr upgrade-check` fails.
+
+So an `info` diagnostic can still name a file that some recipe needs.
+Bundling that recipe reports it.
+
+A diagnostic names the file, the component, and the field that references
+it. A component ref is located by position, as in
+`spec.componentRefs[2].valuesFile`, and a registry entry by component name,
+as in `components[kueue].manifestFiles[0]`. The health check is the
+exception: it is reported at `components.healthCheck.assertFile` with the
+read error and no component name.
+
+Validating one file checks the references that file makes itself, and
+resolves only that file's own recipe: an overlay with criteria resolves for
+those criteria, and a mixin, a registry file or an overlay without criteria
+resolves none. A missing file is an `error` when the file's own recipe
+reads it, and a missing health check is an `error` as before. Any other
+missing file the file names is `info`, even when a selectable overlay
+elsewhere reads it and bundling that overlay fails. A file that a selectable
+overlay inherits from its base, or from a mixin, is not checked either.
+Validate the catalog, with no file argument, to fail on those.
+
+Without `--external-only`, a path that only the embedded catalog has still
+resolves. When neither `--data` nor `spec.recipe.data` selects a catalog, a
+file resolves its references against the embedded catalog only, except that
+a registry file also finds files next to it.
 
 ---
 

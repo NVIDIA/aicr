@@ -78,7 +78,8 @@ func preamble(m Matrix) string {
 	case n > 1:
 		fmt.Fprintf(&b, ", plus the previous %d stable releases, installed from their release artifacts", n)
 	}
-	b.WriteString(". Each version is a full provision, CUJ and teardown cell per intent. ")
+	b.WriteString(". Each version is a full provision, CUJ and teardown cell per intent ")
+	b.WriteString("(`azure-h100` resets and reuses a standing cluster instead). ")
 	b.WriteString("The rows below are version-independent: per-version pass/fail posture is a ")
 	b.WriteString("TestGrid link, not a cell here.\n\n")
 

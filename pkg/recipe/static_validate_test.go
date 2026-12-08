@@ -79,7 +79,7 @@ func TestValidateStaticMixinComponentTypes(t *testing.T) {
 		{name: "Kustomize", ref: ComponentRef{Name: "kubeflow-trainer", Type: ComponentTypeKustomize, Path: "."}},
 		{name: "lowercase Kustomize", ref: ComponentRef{Name: "kubeflow-trainer", Type: "kustomize", Path: "."}},
 		{name: "misspelled Helm", ref: ComponentRef{Name: "kubeflow-trainer", Type: "Heml"}, problem: `unsupported type "Heml"`, catalog: true},
-		{name: "Kustomize with manifests", ref: ComponentRef{Name: "kubeflow-trainer", Type: ComponentTypeKustomize, Path: ".", ManifestFiles: []string{"extra.yaml"}}, problem: "also declares manifestFiles", catalog: true},
+		{name: "Kustomize with manifests", ref: ComponentRef{Name: "kubeflow-trainer", Type: ComponentTypeKustomize, Path: ".", ManifestFiles: []string{"components/kubeflow-trainer/manifests/torch-distributed-cluster-training-runtime.yaml"}}, problem: "also declares manifestFiles", catalog: true},
 		{name: "Kustomize without path", ref: ComponentRef{Name: "kubeflow-trainer", Type: ComponentTypeKustomize}, problem: "has no path"},
 		{name: "Helm with path", ref: ComponentRef{Name: "kubeflow-trainer", Type: ComponentTypeHelm, Path: "."}, problem: "carries Kustomize field"},
 		{name: "unsupported patches", ref: ComponentRef{Name: "kubeflow-trainer", Patches: []string{"patch.yaml"}}, problem: "declares patches"},

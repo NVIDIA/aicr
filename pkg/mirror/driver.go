@@ -89,7 +89,8 @@ func architectureForAccelerator(a recipe.CriteriaAcceleratorType) string {
 		return bom.ArchARM64
 	case recipe.CriteriaAcceleratorH100, recipe.CriteriaAcceleratorH200,
 		recipe.CriteriaAcceleratorB200, recipe.CriteriaAcceleratorB300,
-		recipe.CriteriaAcceleratorA100, recipe.CriteriaAcceleratorL40,
+		recipe.CriteriaAcceleratorA100, recipe.CriteriaAcceleratorL4,
+		recipe.CriteriaAcceleratorL40,
 		recipe.CriteriaAcceleratorL40S, recipe.CriteriaAcceleratorRTXPro6000:
 		return bom.ArchAMD64
 	case recipe.CriteriaAcceleratorAny:

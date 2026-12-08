@@ -553,6 +553,96 @@ bom-check` (a full re-render comparison) is its **opt-in** blocking
 check, and the weekly BOM-refresh workflow auto-detects it and opens a
 PR. Still run `make bom-docs` locally on any chart-touching change.
 
+### Checking a cluster's running images
+
+Apart from the driver images whose tags it completes from the recipe,
+`aicr mirror list` finds the images a rendered chart or manifest names, so it
+misses other images an operator launches or injects at run time.
+`tools/mirror-coverage` prints each image a cluster's pods request that the
+list does not name in the requested form. It compares the image of every
+regular, init and ephemeral container in the pod specs, injected ones such as
+`grove-initc` included. Pods absent at export time are not compared, such as
+those of a Deployment or GPU node pool scaled to zero, or a Helm hook Job
+deleted after it succeeds.
+
+#### Running the comparison
+
+Generate the mirror list to match the deployed bundle:
+
+- Use the aicr release that built the bundle, since `mirror list` reads the
+  recipe's values files and manifests from its own embedded data.
+- Pass the bundle's `--data` directory.
+- Pass each image-affecting override as a scalar `--set`, including each
+  entry of a config file's `spec.bundle.deployment.set`, which `mirror list`
+  does not read, and each install-time value for a `--dynamic` path. An
+  override that needs `--set-json` or `--set-file` cannot be reproduced, so
+  its image prints as missing unless another listed image covers it.
+
+Then, from a clone of this repository:
+
+```shell
+OUT="$(mktemp -d)"
+aicr mirror list --recipe recipe.yaml --format json > "$OUT/mirror.json"
+kubectl get pods -A -o json > "$OUT/pods.json"
+go build -o "$OUT/mirror-coverage" ./tools/mirror-coverage
+"$OUT/mirror-coverage" -mirror-list "$OUT/mirror.json" -pods "$OUT/pods.json"
+```
+
+The export needs `list` on pods, which the built-in `view` ClusterRole grants
+when bound cluster-wide. The export holds pod specs, including inline
+environment values, so keep it out of the repository and remove `$OUT`
+afterward. To compare several exports, such as one per namespace, pass each
+with its own `-pods`. An input with no container, such as the export of a
+mistyped namespace, is logged with "adds nothing to the comparison".
+
+The tool exits 1 when an image is missing, or when an image is a mismatch
+and `-strict` is set, and 0 otherwise. It exits 2 on an invalid argument, an
+input larger than 1 GiB or that it cannot read within 30 seconds, parse or
+compare, a mirror list with no images, or no container in any input. Build the
+binary, since `go run` exits 1 for both 1 and 2.
+
+#### How images match
+
+Both sides are normalized, so `nats:2.10` matches
+`docker.io/library/nats:2.10`, and a reference with neither a tag nor a
+digest gets the `latest` tag. Each image a pod requests is then:
+
+- **covered** when the list names it in the requested form. A pull by digest
+  needs a listed image with its repository and digest. A pull by tag needs
+  its tag listed without a digest.
+- a **mismatch** when the list names it only in a form a mirror may not
+  serve as requested:
+  - a pull by digest whose tag is listed without a digest, since the mirror
+    holds whatever digest that tag had at mirror time
+  - a pull by digest whose digest is listed only under another repository,
+    since a registry serves a manifest only under its own repository
+  - a pull by tag whose tag is listed with a digest, since whether the mirror
+    serves the tag depends on the mirror tool. Zarf, and Hauler before
+    v2.1.0, publish an image listed with both a tag and a digest under its
+    digest only, and Hauler v2.1.0 and later also publish the tag.
+- **missing** otherwise.
+
+Pods must name the upstream references. If an admission webhook such as
+Zarf's agent rewrites them, every pull by tag prints as missing. A pull by
+digest prints as a mismatch when the list names its digest, and as missing
+otherwise. Compare a cluster that pulls through a registry mirror configured
+in the nodes' container runtime instead.
+
+#### Reading the output
+
+The tool prints one tab-separated line per image that is not covered, sorted.
+A line is `missing<TAB>reference` or `mismatch<TAB>reference<TAB>reason`. Each image
+prints once, by its normalized reference. Mirror a missing image by hand by
+that reference. A mismatch is also logged as a warning. Resolve it by
+mirroring the image in the requested form, or by confirming the mirror tool
+serves it that way. Pass `-strict` to make a mismatch fail the run.
+
+The output also lists images no component deploys, such as a model server,
+the CNI, kube-proxy and a managed provider's add-ons. Images mounted as pod
+volumes are not compared, and neither is the container runtime's sandbox
+(pause) image, which no pod spec names. The tool logs each `mirror list`
+discovery warning, since that component may be missing images.
+
 ## Boundary: Components Are Metadata
 
 A component entry describes *what* to deploy and where its values
