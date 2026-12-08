@@ -31,6 +31,8 @@ import (
 // is CustomResourceDefinition is read, and its name comes from its metadata
 // lines. A document with no template action whose name is not on a plain line
 // is decoded as YAML instead.
+const crdKind = "CustomResourceDefinition"
+
 var (
 	crdKindLine       = regexp.MustCompile(`(?m)^["']?kind["']?:[ \t]*["']?CustomResourceDefinition["']?[ \t]*(?:#.*)?\r?$`)
 	metadataLine      = regexp.MustCompile(`^metadata:[ \t]*(?:#.*)?$`)
@@ -38,6 +40,8 @@ var (
 	staticCRDName     = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+$`)
 	templateBlockOpen = regexp.MustCompile(`\{\{-?\s*(?:if|with|range|define|block)\b`)
 	templateBlockEnd  = regexp.MustCompile(`\{\{-?\s*end\b`)
+	closedQuotedValue = regexp.MustCompile(`^[^"'\[{]*:[ \t]+(?:"[^"\\]*"|'[^']*')[ \t]*(?:#.*)?$`)
+	templateAction    = regexp.MustCompile(`\{\{.*?\}\}`)
 	templateComment   = regexp.MustCompile(`(?s)\{\{-?\s*/\*.*?\*/\s*-?\}\}`)
 )
 
@@ -151,7 +155,7 @@ func manifestCRDNames(ctx context.Context, provider DataProvider, file string) (
 				continue
 			}
 		}
-		if kind == nil {
+		if kind == nil && !isFlowStyleCRD(doc) {
 			continue
 		}
 		name, ok := crdName(doc)
@@ -199,8 +203,9 @@ func yamlDocuments(text string) []string {
 // a plain static CRD name on its own `name:` line under an unquoted
 // `metadata:` key: a template action, a block scalar, a flow-style metadata,
 // an anchor or tag, a name that a template block still open at its line
-// selects, or a name that follows a flow collection or quoted scalar left
-// open across lines, whose continuation lines can look like keys.
+// selects, or a name that follows a metadata line with a flow collection or
+// with a quote that is not a `key: "value"` closed on that line, since such a
+// value can stay open across lines that then look like keys.
 func crdName(doc string) (string, bool) {
 	depth := 0
 	inMetadata := false
@@ -229,14 +234,19 @@ func crdName(doc string) (string, bool) {
 		}
 		if indent == childIndent {
 			if match := nameLine.FindStringSubmatch(trimmed); match != nil {
-				name := strings.Trim(match[1], `"'`)
+				name := match[1]
+				if len(name) >= 2 && (name[0] == '"' || name[0] == '\'') && name[len(name)-1] == name[0] {
+					name = name[1 : len(name)-1]
+				}
 				if depth > 0 || !staticCRDName.MatchString(name) {
 					return "", false
 				}
 				return name, true
 			}
 		}
-		if opensMultilineValue(trimmed) {
+		if rest := templateAction.ReplaceAllString(trimmed, ""); strings.ContainsAny(rest, "\"'[{") &&
+			!closedQuotedValue.MatchString(rest) {
+
 			return "", false
 		}
 		depth = templateDepth(depth, trimmed)
@@ -244,16 +254,17 @@ func crdName(doc string) (string, bool) {
 	return "", false
 }
 
-// opensMultilineValue reports whether a `key: value` line starts a flow
-// collection or quoted scalar that its own line does not close.
-func opensMultilineValue(line string) bool {
-	_, value, found := strings.Cut(line, ": ")
-	value = strings.TrimSpace(value)
-	if !found || value == "" {
+// isFlowStyleCRD reports whether doc is a CRD whose kind is on no line of its
+// own, as in a flow mapping. Only a document without template actions that
+// mentions the kind is decoded to find out.
+func isFlowStyleCRD(doc string) bool {
+	if !strings.Contains(doc, crdKind) || strings.Contains(doc, "{{") {
 		return false
 	}
-	closer, opens := map[byte]byte{'{': '}', '[': ']', '"': '"', '\'': '\''}[value[0]]
-	return opens && (len(value) == 1 || value[len(value)-1] != closer)
+	var object struct {
+		Kind string `yaml:"kind"`
+	}
+	return yaml.Unmarshal([]byte(doc), &object) == nil && object.Kind == crdKind
 }
 
 // decodedCRDName decodes a CRD document that has no template action and

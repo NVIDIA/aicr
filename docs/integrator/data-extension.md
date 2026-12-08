@@ -405,8 +405,9 @@ CRDs from the `gateway-api-crds` component: add a ref that lists the two
 manifests, and list it in the gateway's `dependencyRefs` so the CRDs are
 installed before it. Use it on a cluster where `agentgateway-crds` has not
 installed these CRDs. Where it has, the CRDs carry that Helm release's
-ownership annotations, AICR does not hand ownership over, and a
-`gateway-api-crds` Helm release fails Helm's ownership check on each of them.
+ownership annotations, AICR does not hand ownership over, and under the `helm`
+deployer the `gateway-api-crds` release fails Helm's ownership check on each
+of them.
 
 ```yaml
 componentRefs:
@@ -433,10 +434,10 @@ To keep both components in a recipe, disable one of them in the overlay with
 `overrides.enabled: false`. While `agentgateway` stays enabled, disable
 `gateway-api-crds`: the `agentgateway-crds` chart also installs agentgateway's
 own CRDs. Disabling `agentgateway-crds` works only where the overlay chain
-itself declares that component. The shipped inference recipes get it from the
-`platform-inference` mixin, and once an overlay names the component, resolution
-refuses the mixin's ref to it, so on those recipes only `gateway-api-crds` can
-be disabled. The bundler drops a dependency edge that points at a disabled
+itself declares that component. A recipe that takes it from the
+`platform-inference` mixin instead, such as `eks-inference`, can only disable
+`gateway-api-crds`: once an overlay names the component, resolution refuses
+the mixin's ref to it. The bundler drops a dependency edge that points at a disabled
 component, so a gateway that needs these CRDs should list both CRD components
 in its `dependencyRefs`; the enabled one keeps the ordering. A bundle-time
 `--set <component>:enabled=false` cannot resolve the conflict, because bundling

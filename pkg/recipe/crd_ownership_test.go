@@ -162,6 +162,50 @@ func TestValidateCRDOwnership(t *testing.T) {
 			"{{- if .Values.legacy }}\n" +
 			"---\n" + crdDoc("backends.example.io") +
 			"{{- end }}\n"),
+		"components/a/tab-before-flow.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\n" +
+			"metadata:\n" +
+			"  a:\t[\n" +
+			"  name: backends.example.io\n" +
+			"  ]\n" +
+			"  name: widgets.example.io\n"),
+		"components/a/flow-on-own-line.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\n" +
+			"metadata:\n" +
+			"  a:\n" +
+			"    {x: y,\n" +
+			"  name: backends.example.io\n" +
+			"  }\n" +
+			"  name: widgets.example.io\n"),
+		"components/a/anchored-flow.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\n" +
+			"metadata:\n" +
+			"  a: &x [\n" +
+			"  name: backends.example.io\n" +
+			"  ]\n" +
+			"  name: widgets.example.io\n"),
+		"components/a/escaped-closer.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\n" +
+			"metadata:\n" +
+			"  a: \"foo\\\"\n" +
+			"  name: backends.example.io\n" +
+			"  bar\"\n" +
+			"  name: widgets.example.io\n"),
+		"components/a/unclosed-name-quote.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\n" +
+			"metadata:\n" +
+			"  name: \"backends.example.io\n" +
+			"    more\"\n"),
+		"components/a/quoted-annotation-templated.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\n" +
+			"metadata:\n" +
+			"  annotations:\n" +
+			"    helm.sh/resource-policy: \"keep\" # stays\n" +
+			"    owner: '{{ .Release.Name }}'\n" +
+			"  name: backends.example.io\n"),
+		"components/a/flow-document.yaml": []byte("{apiVersion: apiextensions.k8s.io/v1, kind: CustomResourceDefinition, metadata: {name: backends.example.io}}\n"),
+		"components/a/mentions-crd.yaml": []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: backends.example.io\n" +
+			"data:\n  note: installs a CustomResourceDefinition\n"),
 		"components/a/templated-name.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
 			"kind: CustomResourceDefinition\n" +
 			"metadata:\n" +
@@ -417,6 +461,66 @@ func TestValidateCRDOwnership(t *testing.T) {
 			},
 		},
 		{
+			name: "a name line inside an open value is not the name (tab before flow)",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/tab-before-flow.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+		},
+		{
+			name: "a name line inside an open value is not the name (flow on own line)",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/flow-on-own-line.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+		},
+		{
+			name: "a name line inside an open value is not the name (anchored flow)",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/anchored-flow.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+		},
+		{
+			name: "a name line inside an open value is not the name (escaped closer)",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/escaped-closer.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+		},
+		{
+			name: "a name line inside an open value is not the name (unclosed name quote)",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/unclosed-name-quote.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+		},
+		{
+			name: "a quoted value closed on its line does not hide a templated document's name",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/quoted-annotation-templated.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+			wantErr: "backends.example.io",
+			code:    errors.ErrCodeInvalidRequest,
+		},
+		{
+			name: "a flow-style CRD document is still checked",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/flow-document.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+			wantErr: "backends.example.io",
+			code:    errors.ErrCodeInvalidRequest,
+		},
+		{
+			name: "an object that only mentions the CRD kind is not a CRD",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/mentions-crd.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+		},
+		{
 			name: "a CRD document that does not parse fails closed",
 			refs: []ComponentRef{
 				{Name: "a", ManifestFiles: []string{"components/a/broken-crd.yaml"}},
@@ -556,10 +660,11 @@ func TestBuilderAllowsOverlayDisabledCRDOwner(t *testing.T) {
 	}
 }
 
-// agentgateway-crds reaches eks-inference through the platform-inference mixin,
-// and an overlay that names a mixin's component puts it in the chain first, so
-// the mixin's own ref is then refused. Disabling the duplicate owner therefore
-// works for gateway-api-crds there and not for agentgateway-crds.
+// Guards a sentence in docs/integrator/data-extension.md, not a rule of the
+// ownership check: on a recipe that takes agentgateway-crds from the
+// platform-inference mixin, an overlay cannot disable that component, so only
+// gateway-api-crds can be disabled there. Update the page if the mixin merge
+// rule is relaxed and this starts to pass.
 func TestBuilderRejectsDisablingMixinCRDOwner(t *testing.T) {
 	provider := conflictingInferenceOverlay(t, NewEmbeddedDataProvider(GetEmbeddedFS(), ""),
 		"    - name: agentgateway-crds\n      overrides:\n        enabled: false\n")
@@ -569,7 +674,7 @@ func TestBuilderRejectsDisablingMixinCRDOwner(t *testing.T) {
 		t.Fatal("BuildFromCriteria() succeeded, want the overlay's agentgateway-crds ref refused")
 	}
 	errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
-	if want := `mixin "platform-inference" component "agentgateway-crds"`; !strings.Contains(err.Error(), want) {
+	if want := `mixin "platform-inference" component "agentgateway-crds" sets identity/sourcing field`; !strings.Contains(err.Error(), want) {
 		t.Errorf("error %q does not contain %q", err, want)
 	}
 }
