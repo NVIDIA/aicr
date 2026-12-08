@@ -75,8 +75,11 @@ can stand in for the other or for a run on real GPU nodes.
 
 ## The recipe contract
 
-An overlay opts in with an ordinary validation phase. The named checks and
-phase timeout use the existing inheritance rules. The effective phase is
+An overlay opts in with named checks using the existing inheritance rules.
+V1 has no recipe-level scale timeout. Each scenario uses its catalog Job
+deadline within the existing validator limits: the SDK operation cap stays
+75 minutes and the sweep age floor stays two hours. Multi-hour runs are
+out of scope. The effective phase is
 covered by the recipe digest, appears in the bundle's `recipe.yaml`, and is
 available through `aicr query --selector validation.scale`. It affects no
 other deployment output.
@@ -85,7 +88,6 @@ other deployment output.
 spec:
   validation:
     scale:
-      timeout: 8h
       checks: [scale-api-object-load, scale-controller-recovery]
 ```
 
@@ -324,7 +326,7 @@ coverage and freshness they require.
   pass conditions inspectable lets consumers make that distinction.
 - Claims depend on the input pointers. A publisher can omit failed runs;
   a claim is not a complete history of every attempt.
-- Editing `checks` or `timeout` changes the recipe digest for each leaf whose
+- Editing `checks` changes the recipe digest for each leaf whose
   resolved recipe bytes change. Prior recipe-test evidence and all prior scale
   entries for that leaf then become historical. Editing only a referenced
   catalog threshold leaves the recipe digest unchanged: the effective-input
@@ -372,7 +374,7 @@ coverage and freshness they require.
    weight in recipe-test corroboration.
    With two passing scenarios, change only one scenario's catalog threshold:
    the recipe digest must stay fixed and only the sibling pass must remain current.
-   Then change the resolved phase timeout: neither prior pass is current.
+   Then change the effective checks list: neither prior pass is current.
 3. Opt in one reference recipe. Demonstrate different scenarios passing
    at different observed loads or in different declared environments, and
    reproduce the claim from the signed bundles. A second recipe should
@@ -410,7 +412,7 @@ appears in the report; this ADR does not make it a release gate.
 |---|---|
 | Explicit intent | The recipe opts in with `validation.scale`; the tester explicitly requests `--phase scale`. |
 | No size-driven recipe selection | Observed node counts are result data. Only an explicit sizing input can choose an ADR-030 tier. |
-| Reproducible configuration and output | The recipe digest covers check names and phase timeout; each scenario's effective-definition digest covers its catalog definition and referenced runner config. Claim output depends on the resolved inputs, signed results and trust inputs. |
+| Reproducible configuration and output | The recipe digest covers the effective checks list; each scenario's effective-definition digest covers its catalog definition and referenced runner config. Claim output depends on the resolved inputs, signed results and trust inputs. |
 | One source for requirements | The scenario defines the load, prerequisites and pass conditions; evidence records what happened. ADR-030 still owns sizing. |
 | Override and deployer behavior | The contract changes no deployed values. Existing `--set*`, `--dynamic`, and deployer compatibility rules still apply. The test speaks only for the configuration it exercised. |
 | Query, bundle and evidence | The contract appears in the resolved recipe, query output and bundle `recipe.yaml`; the result is in separate, signed scale evidence. |
