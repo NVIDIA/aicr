@@ -7,7 +7,7 @@
 [#2427](https://github.com/NVIDIA/aicr/issues/2427). The check is built under
 [#2432](https://github.com/NVIDIA/aicr/issues/2432) and component requalification
 under [#2430](https://github.com/NVIDIA/aicr/issues/2430).
-[ADR-030](030-node-count-sizing.md) governs sizing;
+The proposed [ADR-030](030-node-count-sizing.md) covers sizing;
 [ADR-007](007-recipe-evidence.md) governs evidence and signing.
 
 ## Decision Summary
@@ -108,23 +108,29 @@ remain running without OOM kills while the scenario applies API-object
 load. `scale-controller-recovery` could require the restarted controller
 to return to Ready within the scenario's own threshold. Another recipe
 can select different checks or thresholds. Neither the cluster size nor
-the environment label chooses any of these conditions. A new threshold for an existing measurement can be data alone; a new
+the environment label chooses any of these conditions. A new threshold
+for an existing measurement can be data alone; a new
 kind of observation requires a check that knows how to make it. AICR may ship
 reusable measurements and example scenarios, but their thresholds are
 not policy for the scale phase.
 
 Resolve and validate the contract after inheritance and profile selection.
-Fail with `ErrCodeInvalidRequest` on an opted-in contract with no checks,
-an unknown check or one from another phase, or a scenario referencing a
+Only `checks` is accepted in `validation.scale`; reject other fields,
+including `constraints`, `infrastructure`, `timeout` and `nodeSelection`.
+An empty effective list is not an opt-in: a leaf may clear inherited checks
+with `checks: []`. Fail with `ErrCodeInvalidRequest` on an unknown check,
+a check from another phase, or a scenario referencing a
 missing or disabled recipe component. Profile-bearing recipes decode
 strictly: release a reader for the new field before adding it to those
 recipes ([ADR-022](022-artifact-maturity-and-deprecation.md) §3).
 
 ## The scale check
 
-`aicr validate --recipe <file> --phase scale --environment <name>` explicitly requests
-scale checks; `all` never includes them. Reject any invocation that combines `scale` with another phase, whether
-or not it emits evidence. Other phases retain their readiness pre-flight. Scale skips the ordinary
+`aicr validate --recipe <file> --phase scale --environment <description>`
+explicitly requests scale checks; `all` never includes them. Reject mixed
+phases, with or without attestation. Reject generic `--node-selector` and
+`--toleration` for scale rather than silently forwarding them to load or
+capture. Other phases retain their readiness pre-flight. Scale skips the ordinary
 readiness constraints, which can require hardware that a supplied
 simulated environment does not have. It still checks each scenario's own
 prerequisites. A scale result is not a readiness or conformance result.
@@ -152,10 +158,15 @@ identify the run, check and observation point. Report confirmed residue or a
 confirmed clean inventory only after cleanup finishes and inventory can be read.
 In partial CTRF captured before the pod-termination wait, report pending cleanup
 if deletion is still in progress, or unreadable inventory if the read failed.
+For a killed CLI, `aicr sweep` must recognize each supported scale namespace
+prefix and cluster-scoped load kind, require the ownership labels, and retain
+its existing age and liveness safeguards. Do not ship a scenario whose load
+cannot be recovered this way.
 
-The tester declares the environment of the run and provides the cluster.
-The declaration describes the environment actually used, including the
-relevant simulation limits or hardware, and is signed with the results.
+The tester supplies the cluster. `--environment` is one required, nonblank
+single-line description including the relevant hardware or simulation limits
+(e.g. `KWOK: API objects only`). Sign its trimmed value verbatim; group only
+identical signed strings, without aliases or inference about actual hardware.
 It is not a way to skip a scenario's required measurements. AICR does not
 need to recognize KWOK, Mokka, or any other simulator to run the test.
 For example, API-only nodes do not provide evidence that a kubelet started
@@ -166,7 +177,10 @@ Each scenario's check evaluates its conditions and uses the existing
 Record the final per-test CTRF status: `passed`, `failed`, `skipped`, or
 `other`. Neither the phase summary nor the CLI exit code is a scenario
 verdict. Report what failed: a Job that expired before its pod could
-schedule did not establish that the workload failed under load.
+schedule did not establish that the workload failed under load. Keep the
+validator's deadline status. If pod observations establish that the runner
+never started, say so; if that history is unavailable, say execution is
+unknown. Neither case is evidence of a workload regression.
 
 A check reports success only when its required observations establish its
 conditions. For an API readiness check, a reported Ready transition can
@@ -187,7 +201,7 @@ only real-kubelet nodes. It places the capture agent, not the runner or load.
 
 ## Scale evidence and signing
 
-`aicr validate --recipe <file> --phase scale --environment <name> --emit-attestation <dir>`
+`aicr validate --recipe <file> --phase scale --environment <description> --emit-attestation <dir>`
 writes an unsigned ADR-007-style bundle locally. Add `--push <oci-ref>`
 (without `--no-sign`) to sign at emission, or sign later with `aicr evidence publish`.
 The bundle carries an in-toto Statement with `_type` set to
@@ -227,8 +241,8 @@ revision or value is unknown or differs from the request, the result cannot
 qualify the requested target.
 
 Bind the deployment's sizing input to each result and print it per entry:
-`none` for defaults, otherwise the explicit GPU node count and applicable
-component tiers. Record whether the sizing was observed or declared by
+`none` for defaults, otherwise the explicit GPU node count (`--nodes` or
+its install-time equivalent). Report component tiers only once implemented. Record whether the sizing was observed or declared by
 the signer; do not infer defaults from the recipe digest or observed node
 count. If sizing is unknown, say so rather than claiming default sizing. The
 signature binds the signer's statement; it does not prove every live value
@@ -244,7 +258,10 @@ predicate type is not an alias for recipe-test evidence.
 
 `aicr evidence claim <recipe> --recipe <file> --pointers <dir>` computes
 text and JSON from ADR-007-style scale pointers under
-`<dir>/<recipe>/<source>/`. As with `aicr evidence digest`, `--recipe` is
+`<dir>/<recipe>/<source>/`. The project's scale pointer root and emit
+copy hint use `recipes/scale-evidence/`; never put scale pointers under
+`recipes/evidence/`. The allowlist at the root is policy, not a pointer.
+As with `aicr evidence digest`, `--recipe` is
 the required input file or URI. For an overlay, resolve its catalog data
 through the selected provider and apply its default profile unless
 `--profile <name=value>` is given. A hydrated recipe already carries its
@@ -265,14 +282,17 @@ list inherits entries from the other. A signer must be listed separately
 for each kind of evidence it contributes. A verified
 but unlisted signer is **reported only**: show the source separately, without
 adding a claim entry or failing other signers' results. `--allowlist <file>`
-replaces the shipped list; it does not extend it. Neither `--pointers` nor
+replaces the shipped list; it does not extend it. Removing an identity
+from the project list takes effect in later binaries, or immediately for a
+consumer using an updated replacement list. Neither `--pointers` nor
 `--data` selects a signer policy.
 
 Unsigned evidence never earns an entry. Before admission, `claim` selects the
 verification mode from each bundle's signature material. It verifies a keyless
 certificate against the Sigstore roots even when `--key` is supplied, and uses
-that key only for key-signed bundles. With no key, it reports “not verified: no
-key supplied” for a key-signed bundle and continues without crediting it.
+that key only for keyed material matching its fingerprint. No matching key
+means not verified, never admitted. A key verifies a signature, not signer
+policy: a key-signed pass needs a list naming that verified key's source slug.
 Verify each pointer independently. If its bundle is unavailable, corrupt,
 wrong-kind, for another recipe, or fails signature verification, identify
 that pointer and reason without crediting it. Do not retry a bad signature
@@ -281,26 +301,30 @@ incomplete in text and JSON, and exit nonzero after emitting both results
 and diagnostics. A pointer path is not a verified signer identity.
 Admission never changes or independently verifies the declared environment.
 
-List each admitted, current, passing scenario result in the environment
-where it was reported, with its verified source, observed load and a reference
-to its signed evidence. Compare currency against the resolved recipe revision and
-the effective inputs for that scenario, including pass conditions,
-referenced values, runner identity and result-interpretation version.
-First verify the recipe digest, slug, profile presence, selection and advertiser
-against the manifest-verified bundle recipe. An inconsistent binding rejects
-the pointer and makes the report incomplete. For profiled scale evidence, compare the selection and well-formed
-signed policy-descriptor identity with the current selection and recipe-scoped
-policy when checking currency: lock rules can change without changing the
-recipe digest. Descriptor drift alone makes the result historical; it does not
-fail verification or the claim. Change the interpretation version when an evaluator change can alter a
-verdict. A mismatch makes the result historical, not current.
-Only `passed` earns a positive entry. List admitted `failed`, `skipped`
-and `other` results separately without suppressing passes in the same
-published bundle. Cancellation may leave a local partial report; it is
-not signed and contributes no entry. Deduplicate identical evidence, not different
-observations. Print the recipe and effective input identities and the
-trust inputs used (including the effective allowlist's digest), and order
-results deterministically.
+Report outcomes in this order; do not invent another validator verdict:
+
+1. **Not verified:** list broken pointers and unsigned or unverifiable bundles
+   with the reason and no entry. Integrity, fetch, signature and binding errors
+   make the report incomplete. Unsigned material or an unsupplied key is an
+   explicit exclusion, not proof of corruption. Check digest, slug and profile
+   presence, selection and advertiser against the manifest-bound recipe.
+2. **Reported only:** list verified sources not admitted by policy.
+3. **Historical:** for admitted results compare the resolved recipe digest,
+   effective scenario inputs (including conditions and referenced values),
+   runner and result-interpretation versions, and any selected profile and
+   policy-descriptor identity. Drift is not corruption. Bump the interpretation
+   version when an evaluator change can alter a verdict.
+4. **Current, no positive entry:** list non-passing CTRF results as reported.
+   Also list a pass here, with its reason, if required load is missing or the
+   running target is unknown or differs from the request.
+5. **Current passing entry:** show the verified source, declared environment,
+   observed load, sizing and evidence reference. A failed sibling cannot erase it.
+
+Deduplicate identical evidence, not distinct observations. Order output
+deterministically. Print input identities, allowlist digest and (for the
+embedded list) source revision, and the content digest of each added trust
+root. Identity pins depend on all accepted roots being trusted for that
+identity. A cancelled run's unsigned local report contributes no entry.
 
 For example, one recipe has these passing results from separate runs:
 
@@ -326,8 +350,8 @@ coverage and freshness they require.
   pass conditions inspectable lets consumers make that distinction.
 - Claims depend on the input pointers. A publisher can omit failed runs;
   a claim is not a complete history of every attempt.
-- Editing `checks` changes the recipe digest for each leaf whose
-  resolved recipe bytes change. Prior recipe-test evidence and all prior scale
+- Any change to a leaf's canonical resolved recipe changes its digest,
+  including inherited chart-pin changes unrelated to a given scenario. Prior recipe-test evidence and all prior scale
   entries for that leaf then become historical. Editing only a referenced
   catalog threshold leaves the recipe digest unchanged: the effective-input
   comparison retires only results for scenarios that use the changed threshold.
@@ -335,51 +359,43 @@ coverage and freshness they require.
 
 ## Adoption plan
 
-1. Add the recipe opt-in, schema and loader checks, query support, and
-   explicit `scale` phase excluded from `all`. No scale execution yet.
-2. Add the pinned scale Job image, the scenario result transport,
-   `scale-evidence/v1` verification, and `aicr evidence claim`. Include the
-   image in the full validator release lifecycle. Round-trip a mixed pass/fail run through default redaction,
-   signing and claim generation: only the passing scenario earns an entry.
-   An all-skipped phase or a passing exit without measured load earns none;
-   a scheduling deadline is not reported as a workload regression. Test
-   that a claim never joins loads across scenarios or projects between
-   environments, that a changed evaluator version retires an old pass,
-   and that recipe-test ingest rejects scale evidence while a scale claim
-   rejects recipe-test evidence. With two verified
-   signers and only one on the shipped list, both signatures must verify
-   but only the listed signer's passing result earns an entry. Replacing
-   the list with one naming only the other signer must reverse admission
-   without changing either verification result. At a fixed recipe digest, process
-   old and current descriptor pointers together: only the current pass earns
-   credit. Corrupt either manifest or sign a profile selection that contradicts
-   the bundled recipe: neither earns credit, but a valid sibling still appears
-   in the incomplete report and the command exits nonzero. Test isolated runner and snapshot
-   selectors, snapshot-free execution, and cleanup of an abandoned check without
-   deleting tester resources. Cancel during deletion: the unsigned partial CTRF
-   must identify the run and check and report cleanup as pending, not final.
-   Test that cleanup leaves a pre-existing object with a colliding name unchanged.
-   At identical recipe digest and load, verify that running revision A cannot
-   qualify requested B and that an 8 Gi or unknown NFD memory limit cannot
-   qualify the 4 Gi default. A passing run with a matching declaration but no
-   independent observation must earn an entry labelled signer-declared.
-   Test one pointer directory with passing keyless and key-signed bundles from
-   admitted signers. The correct key credits both; no key credits only the
-   keyless pass and reports the missing key. A signature that fails under its
-   matching key makes the report incomplete without erasing the keyless pass.
-   Embed the scale allowlist separately. Test a listed, main-pinned scale
-   workflow alongside a non-main `uat-kind.yaml` run listed only for recipe
-   tests: both signatures verify, but only the scale workflow earns a scale
-   entry. Conversely, listing a scale-only signer must not give it any
-   weight in recipe-test corroboration.
-   With two passing scenarios, change only one scenario's catalog threshold:
-   the recipe digest must stay fixed and only the sibling pass must remain current.
-   Then change the effective checks list: neither prior pass is current.
-3. Opt in one reference recipe. Demonstrate different scenarios passing
-   at different observed loads or in different declared environments, and
-   reproduce the claim from the signed bundles. A second recipe should
-   opt in with data alone. Document the CLI, recipe contract, and evidence
-   behavior with each implementation change.
+1. **Resolve the contract.** Add `validation.scale.checks`, query support and
+   the explicit phase excluded from `all`. Cover inherited opt-in and leaf
+   opt-out. Update both validation enums in `api/aicr/v1/server.yaml`,
+   `server.baseline.yaml`, the response-enum release note and API docs.
+2. **Run locally.** Ship the pinned image through the full validator image
+   lifecycle and emit one CTRF result per attempted scenario. In a small,
+   path-filtered kind or KWOK CI lane, test placement isolation, conflicting
+   selectors, snapshot-free execution, and a runner that never schedules.
+   Test cancellation and killed-CLI sweep recovery without deleting a
+   pre-existing resource. Partial output reports pending cleanup, not success.
+3. **Sign and verify.** Bind each scenario and its observed load through
+   the default redacted bundle. In the isolated CI lane sign with a test
+   key, not a production identity. Reject scale evidence in recipe-test
+   ingest. A cancelled run leaves no signed entry.
+4. **Generate the claim.** Embed the separate scale list and extend the CI
+   round trip through `claim`. Check these cases:
+
+   - Mix passing, failing and skipped scenarios. Give no credit for missing
+     load, unknown or mismatched deployment identity, or an untested value;
+     label matching signer-declared inputs. Never join loads or environments.
+   - Keep a valid sibling when another pointer is missing or invalid; verify
+     incomplete text and JSON and nonzero exit. Treat descriptor drift as
+     historical, but a contradictory bundle binding as invalid. Changing a
+     scenario threshold or evaluator revision retires only affected entries;
+     a changed recipe digest retires all entries for that leaf.
+   - Test keyless and keyed bundles together with a replacement list naming
+     both sources. A missing or unrelated key cannot verify the keyed bundle;
+     a damaged signature checked with its matching key is an error. Verify
+     every output category, including unsigned and historical evidence.
+   - A main-pinned scale workflow earns no recipe-test credit merely by
+     appearing in the scale list. A recipe-test-only signer earns no scale
+     entry. Changing lists changes admission, not signature verification.
+5. **Adopt.** Opt in a reference recipe, reproduce the claim from its signed
+   evidence, then opt in a second recipe with data alone. Document the CLI,
+   API, recipe and evidence surfaces with each implementation. Keep the
+   small CI check continuous; run full-scale qualification on demand under
+   #2432 as capacity permits, not as a per-PR or release gate.
 
 ## Appendix A: NVIDIA's own runs
 
@@ -391,6 +407,9 @@ not prerequisites and are not changed by this proposal.
 When onboarding an NVIDIA scale workflow, add its GitHub Actions issuer and
 exact workflow identity at `refs/heads/main` to the scale allowlist through
 normal review. Do not add it to the recipe-test allowlist for this purpose.
+Use non-reusable signing workflows guarded to `NVIDIA/aicr` and `main`;
+restrict their runner group to those workflows at that ref, on fresh single-job
+hosts. Do not admit a reusable callee's identity alone as NVIDIA source proof.
 For NVIDIA's own scale report, select only its reviewed, main-pinned scale
 workflow identities with `--allowlist <file>`. If
 using a released candidate binary, verify the exact bytes and authenticated
