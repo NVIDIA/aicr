@@ -516,7 +516,7 @@ Generate recipes using direct system parameters:
 | Flag | Short | Type | Description |
 |------|-------|------|-------------|
 | `--service` | | string | K8s service: eks, gke, aks, oke, ocp, kind, lke, bcm, metal3, rke2, generic, k0s, mk8s, nvke, cks. `mk8s` identifies Nebius Managed Service for Kubernetes and `nvke` identifies NVIDIA Kubernetes Engine (Forge/NICo bare metal); presence in this list does not imply recipe qualification. `generic` is a concrete value (self-managed Kubernetes with no distinguishing distro or provisioner; `self-managed`, `self`, and `vanilla` are accepted aliases) — unlike the `any` wildcard, which matches every service and does not select `generic` recipes. `generic` is never detected from a snapshot (the fingerprint reports the provisioner it sees, such as `metal3` or `rke2`), so `generic` recipes require this flag as an explicit opt-in, also alongside `--snapshot`; recipe evidence records the service dimension as `not-inferable` with the observed provider, which does not disqualify the evidence |
-| `--accelerator` | `--gpu` | string | Accelerator/GPU type: h100, h200, gb10, gb200, gb300, b200, b300, a100, l40, l40s, rtx-pro-6000, vr200. `b300` identifies B300 SXM and is distinct from Grace Blackwell `gb300` |
+| `--accelerator` | `--gpu` | string | Accelerator/GPU type: h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000, vera-rubin-nvl72. `b300` identifies B300 SXM and is distinct from Grace Blackwell `gb300` |
 | `--intent` | | string | Workload intent: training, inference |
 | `--os` | | string | OS family: ubuntu, rhel, cos, amazonlinux, ol, talos, sles, rocky |
 | `--platform` | | string | Platform/framework type: dynamo, kubeflow, kueue, nim, runai, slurm |
@@ -543,13 +543,13 @@ node shape the resolved recipe targets. See
 
 > **Service / Accelerator / OS / Intent / Platform value listings above are the OSS-embedded set.** When `--data` registers additional values (e.g., undisclosed providers, proprietary platforms), the CLI admits them at runtime through the criteria registry — see [Data Extension](../integrator/data-extension.md). `--criteria-strict` restores the OSS-only set regardless of what `--data` contributes.
 
-> **`--service rke2` and `--accelerator vr200` are Preview.** They publish an early-adopter recipe path without the full production support and lifecycle qualification required for Supported status. See the published validation evidence at [validation.aicr.run](https://validation.aicr.run/) for current coverage.
+> **`--service rke2` and `--accelerator vera-rubin-nvl72` are Preview.** They publish an early-adopter recipe path without the full production support and lifecycle qualification required for Supported status. See the published validation evidence at [validation.aicr.run](https://validation.aicr.run/) for current coverage.
 
 > **`--service k0s` is Preview**, covering the single `k0s / h200 / ubuntu / training` coordinate. See [k0s H200 Setup](../integrator/k0s-h200-setup.md) for its prerequisites and known gaps.
 
 > **`--service cks` is Preview**, covering H100 and RTX PRO 6000 on Ubuntu for training. Pass the service explicitly, including with a snapshot; CKS auto-detection is not implemented. See [CoreWeave H100 Setup](../integrator/cks-h100-setup.md) and [CoreWeave RTX PRO 6000 Setup](../integrator/cks-rtx-pro-6000-setup.md) for provider ownership and qualification gaps.
 
-> **`--service nvke` is Preview**, covering the `nvke / gb200 / ubuntu / training`, `nvke / gb200 / ubuntu / training / kubeflow`, `nvke / gb200 / ubuntu / inference`, `nvke / gb200 / ubuntu / inference / dynamo`, `nvke / vr200 / ubuntu / training`, `nvke / vr200 / ubuntu / training / kubeflow`, `nvke / vr200 / ubuntu / inference`, `nvke / vr200 / ubuntu / inference / dynamo`, `nvke / gb300 / ubuntu / training`, `nvke / gb300 / ubuntu / training / kubeflow`, `nvke / gb300 / ubuntu / inference`, `nvke / gb300 / ubuntu / inference / dynamo`, `nvke / gb10 / ubuntu / training`, `nvke / gb10 / ubuntu / training / kubeflow`, `nvke / gb10 / ubuntu / inference` and `nvke / gb10 / ubuntu / inference / dynamo` coordinates. See [NVKE GB200 Setup](../integrator/nvke-gb200-setup.md), [NVKE VR200 Setup](../integrator/nvke-vr200-setup.md), [NVKE GB300 Setup](../integrator/nvke-gb300-setup.md) and [NVKE GB10 Setup](../integrator/nvke-gb10-setup.md) for their prerequisites and known gaps. The VR200 coordinates require an `nvidia-bos-64k` kernel, which the recipe's constraints cannot express — check it before deploying. The GB10 inference coordinates target a single DGX Spark, and the training coordinates expect two Sparks linked over ConnectX-7; DGX OS ships a containerd config that disables CRI, so replace it with a CRI-enabled one before deploying. Unless the tenant has a bare-metal LoadBalancer, generate the NVKE inference bundles listed above with `--set agentgateway:serviceType=ClusterIP`.
+> **`--service nvke` is Preview**, covering the `nvke / gb200 / ubuntu / training`, `nvke / gb200 / ubuntu / training / kubeflow`, `nvke / gb200 / ubuntu / inference`, `nvke / gb200 / ubuntu / inference / dynamo`, `nvke / vera-rubin-nvl72 / ubuntu / training`, `nvke / vera-rubin-nvl72 / ubuntu / training / kubeflow`, `nvke / vera-rubin-nvl72 / ubuntu / inference`, `nvke / vera-rubin-nvl72 / ubuntu / inference / dynamo`, `nvke / gb300 / ubuntu / training`, `nvke / gb300 / ubuntu / training / kubeflow`, `nvke / gb300 / ubuntu / inference`, `nvke / gb300 / ubuntu / inference / dynamo`, `nvke / gb10 / ubuntu / training`, `nvke / gb10 / ubuntu / training / kubeflow`, `nvke / gb10 / ubuntu / inference` and `nvke / gb10 / ubuntu / inference / dynamo` coordinates. See [NVKE GB200 Setup](../integrator/nvke-gb200-setup.md), [NVKE Vera Rubin NVL72 Setup](../integrator/nvke-vera-rubin-nvl72-setup.md), [NVKE GB300 Setup](../integrator/nvke-gb300-setup.md) and [NVKE GB10 Setup](../integrator/nvke-gb10-setup.md) for their prerequisites and known gaps. The Vera Rubin NVL72 coordinates require an `nvidia-bos-64k` kernel, which the recipe's constraints cannot express — check it before deploying. The GB10 inference coordinates target a single DGX Spark, and the training coordinates expect two Sparks linked over ConnectX-7; DGX OS ships a containerd config that disables CRI, so replace it with a CRI-enabled one before deploying. Unless the tenant has a bare-metal LoadBalancer, generate the NVKE inference bundles listed above with `--set agentgateway:serviceType=ClusterIP`.
 
 > **`--platform runai` is Preview**, covering the `eks / h100 / ubuntu / training / runai`, `gke / h100 / cos / training / runai`, `eks / h100 / ubuntu / inference / runai` and `gke / h100 / cos / inference / runai` coordinates. See [Run:ai cluster](component-catalog.md#runai-cluster) for its per-cluster inputs and known gaps.
 
@@ -791,8 +791,8 @@ metadata:
 ### aicr recipe validate
 
 Check an overlay, mixin, registry, or entire catalog without connecting to a
-cluster. Diagnostics identify the source and field when available. Current
-checks emit error diagnostics; errors cause a non-zero exit status.
+cluster. Diagnostics identify the source and field when available. An `error`
+diagnostic causes a non-zero exit status; an `info` diagnostic does not.
 
 **Synopsis:**
 
@@ -822,6 +822,68 @@ catalog. Use `--external-only` for a complete working-tree catalog so deleted
 files and registry entries cannot be supplied by embedded copies.
 `--format json` emits an array of diagnostics with `file`, `field`, `severity`,
 and `message` fields for CI.
+
+**Referenced files are checked.** Validation reports every file the catalog
+names by path and cannot serve:
+
+- a component ref's `valuesFile`, `manifestFiles` and `preManifestFiles`, in
+  the base recipe, overlays and mixins; and
+- a registry entry's `manifestFiles`, `healthCheck.assertFile` and
+  `upgrades.file`.
+
+An empty entry in a `manifestFiles` or `preManifestFiles` list is reported
+like a missing file.
+
+A missing file is an `error`, and fails the command, when a recipe that
+validation resolves reads it, because bundling that recipe fails. Catalog
+validation, with no file argument, resolves one recipe for each overlay that
+declares criteria, using those criteria. Validating one file resolves fewer;
+see below. A missing health check is an `error` too.
+
+Validation does not apply bundle-time options, so a file a resolved recipe
+lists is required even when an option would make a bundle leave it out. Two
+examples are a component a bundle disables with `--set <component>:enabled=false`,
+and `dynamo-platform`'s `a4x-storage-class.yaml`, which a bundle built with
+`--set dynamo-platform:a4xStorageClass.create=false` skips.
+
+Every other missing file is reported as `info` and does not change the exit
+status. Validation does not fail a catalog for a file it has not seen a
+recipe read:
+
+- a file named by a ref whose component the recipe disables, or whose path a
+  later overlay replaces;
+- a file named only by an overlay without criteria that no selectable overlay
+  inherits from, or by a mixin no such overlay uses;
+- a registry entry's `manifestFiles` when every recipe's ref brings its own
+  list;
+- a file that only a profile value's recipe reads; and
+- a registry entry's `upgrades.file`, which bundling does not need. A bundle
+  warns when it cannot read one, and `aicr upgrade-check` fails.
+
+So an `info` diagnostic can still name a file that some recipe needs.
+Bundling that recipe reports it.
+
+A diagnostic names the file, the component, and the field that references
+it. A component ref is located by position, as in
+`spec.componentRefs[2].valuesFile`, and a registry entry by component name,
+as in `components[kueue].manifestFiles[0]`. The health check is the
+exception: it is reported at `components.healthCheck.assertFile` with the
+read error and no component name.
+
+Validating one file checks the references that file makes itself, and
+resolves only that file's own recipe: an overlay with criteria resolves for
+those criteria, and a mixin, a registry file or an overlay without criteria
+resolves none. A missing file is an `error` when the file's own recipe
+reads it, and a missing health check is an `error` as before. Any other
+missing file the file names is `info`, even when a selectable overlay
+elsewhere reads it and bundling that overlay fails. A file that a selectable
+overlay inherits from its base, or from a mixin, is not checked either.
+Validate the catalog, with no file argument, to fail on those.
+
+Without `--external-only`, a path that only the embedded catalog has still
+resolves. When neither `--data` nor `spec.recipe.data` selects a catalog, a
+file resolves its references against the embedded catalog only, except that
+a registry file also finds files next to it.
 
 ---
 
@@ -1660,6 +1722,19 @@ Results are output in CTRF (Common Test Report Format) — an industry-standard 
 
 > **Note:** The `tests` array above is truncated for brevity. A full validation run produces one entry per check across all phases. Each entry includes `stdout` with detailed diagnostic output.
 
+The report also names the recipe catalog selected for the run, in `results.environment.extra.catalog`. It has the same `mode` and `digest` a recipe records as `metadata.catalog`, so you can tell whether the run selected the embedded catalog or a `--data` directory, and which contents. It does not show that every check used that catalog: with `--data`, some deployment checks still read the catalog built into the validator image (see [Use a fully external catalog](../integrator/data-extension.md#use-a-fully-external-catalog)). It is absent when the catalog records no identity and in a `--no-cluster` run. With an artifact inventory it identifies the catalog before bindings are applied, as `metadata.catalog` does. See [Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes).
+
+```json
+"environment": {
+  "extra": {
+    "catalog": {
+      "mode": "layered",
+      "digest": "sha256:3f6c0e1b7a52d94c8e0b1f2a6d7c5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d"
+    }
+  }
+}
+```
+
 **Test Statuses:**
 | Status | Description |
 |--------|-------------|
@@ -2422,12 +2497,19 @@ If a rendered component creates a PVC at a registry-declared `storageClassPaths`
 
 `--shared-storage-class` is a separate input for registry-declared
 `sharedStorageClassPaths`. It is used by opt-in Slinky Slurm PVCs mounted at
-`/home` and `/scratch/fsw`, which request `ReadWriteMany`; it does not affect
-existing generic storage paths. Enable the feature with
-`--set slinkyslurm:storage.enabled=true`. If either shared PVC has no effective
-class after per-component overrides and `--shared-storage-class` are applied,
-bundle creation fails instead of falling back to a potentially RWO-only class.
-See [Slurm Shared Storage](slinky-slurm-storage.md).
+`/home` and `/scratch/fsw`, which request `ReadWriteMany`, and by the checkpoint
+claim of the opt-in `snapshot` component; it does not affect existing generic
+storage paths. Enable the Slinky feature with
+`--set slinkyslurm:storage.enabled=true`. If either shared Slinky PVC has no
+effective class after per-component overrides and `--shared-storage-class` are
+applied, bundle creation fails instead of falling back to a potentially RWO-only
+class. For the Snapshot claim, bundle creation only warns: without a class, the
+claim uses the cluster's default StorageClass, which must then support
+`ReadWriteMany`. It does not warn when `storage.pvc.create` is false or
+`--dynamic` defers the class to install time. Deferring only
+`storage.pvc.create` still warns, since the claim it can create has no class. See
+[Slurm Shared Storage](slinky-slurm-storage.md)
+and [Enabling Snapshot with Dynamo](component-catalog.md#enabling-snapshot-with-dynamo).
 
 In contrast, when a bundle includes the `agentgateway` component with an empty or unset `allowedSourceRanges`, `aicr bundle` is **private by default**: it injects the RFC1918 private ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) into the inference-gateway's `loadBalancerSourceRanges` and records a bundle note, so the deployed gateway is reachable from inside the cluster/VPC but denied to the public internet — it is never emitted open to `0.0.0.0/0`. (Kubernetes treats an empty `loadBalancerSourceRanges` as allow-all, so the safe default has to be a real list.) An invalid value — a bare-string `--set`, a non-list, an unparseable CIDR, or a non-canonical CIDR such as `1.2.3.4/24` — is rejected with an error. To admit specific clients (e.g. a corporate VPN, which egresses from a public IP not covered by the default), scope it via a recipe `componentRef` override or the list-aware [`--set-json`](#list-and-object-value-overrides) flag (`agentgateway:allowedSourceRanges='["<cidr>"]'`); to deliberately expose it publicly, opt in explicitly with `'["0.0.0.0/0"]'`, which generates with a loud warning. See [Inference Gateway Network Exposure](component-catalog.md#inference-gateway-network-exposure).
 

@@ -269,7 +269,7 @@ GPU driver, GDRCopy (`gdrdrv`), GDS (`nvidia-fs`) and vGPU Manager
 driver. `mirror list` reads the OS from the recipe's `OS.release.ID` and
 `OS.release.VERSION_ID` constraints (`ubuntu` and `rhel` are supported; for
 `rhel` the GPU Operator tags use only the major version, for example
-`580.173.02-rhel9`) and the DOCA architecture from the accelerator (`gb200`, `gb300`, and `vr200` are
+`580.173.02-rhel9`) and the DOCA architecture from the accelerator (`gb200`, `gb300`, and `vera-rubin-nvl72` are
 `arm64`; other accelerators are `amd64`). A driver whose tag cannot be resolved
 for the recipe is not listed. This happens when the recipe does not pin one OS,
 the OS has no known tag pattern, the accelerator is `any` (DOCA driver only),
@@ -311,7 +311,9 @@ generate the deployment-specific manifest for a specific deployment.
 > run reported no warnings — otherwise the mirrored set may be silently
 > incomplete. Invalid members in a recognized mapping-valued `image` or
 > `scalingPodImage` descriptor are the exception: `mirror list` exits nonzero
-> instead of emitting a known-incomplete image set.
+> instead of emitting a known-incomplete image set. To find images a running
+> cluster uses that the list misses, such as ones an operator launches, see
+> [Checking a cluster's running images](../contributor/component.md#checking-a-clusters-running-images).
 
 > **Run:ai recipes need images mirrored by hand:** a run with no warnings
 > is still incomplete for a `--platform runai` recipe. On the inference

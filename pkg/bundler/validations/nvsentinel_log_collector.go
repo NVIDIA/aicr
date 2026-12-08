@@ -71,7 +71,7 @@ const (
 //     GPU Operator's driver container, which it looks up in the single
 //     namespace gpuOperatorNamespaces names, or from GKE's managed driver
 //     install, so a recipe whose node image carries the driver otherwise (AKS,
-//     OKE, Kind, EKS on Amazon Linux, the VR200 RKE2 and H200 k0s leaves)
+//     OKE, Kind, EKS on Amazon Linux, the Vera Rubin NVL72 RKE2 and H200 k0s leaves)
 //     fails every collection.
 //
 // The Job template renders logCollector.env after the variables it sets from

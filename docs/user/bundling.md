@@ -578,7 +578,7 @@ request above its limit is rejected.
 
 The NIC configuration daemon, a per-node DaemonSet whose pods each cache every
 `NicDevice` in the cluster, is not sized by AICR. The generic GB300 and NVKE
-VR200 recipes' `NicClusterPolicy` sets no resources for it, so the Network
+Vera Rubin NVL72 recipes' `NicClusterPolicy` sets no resources for it, so the Network
 Operator applies its own default (100m CPU and 512Mi memory requests, 5Gi
 memory limit). To set them yourself, use the `networkoperator` values path
 `nicConfigurationOperator.configurationDaemon.resources`, which the policy

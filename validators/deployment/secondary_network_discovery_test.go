@@ -63,7 +63,7 @@ func railPools(n int) map[string]netip.Prefix {
 // TestDiscoverSecondaryNetworks_RealManifests derives the networks from the
 // embedded manifests the shipped leaves reference, so discovery and the
 // manifests cannot drift. It covers the three shapes that ship a NAD (NVKE
-// GB200 SriovIBNetworks, NVKE VR200 SriovNetworks, the OKE GB300 raw NAD with
+// GB200 SriovIBNetworks, NVKE Vera Rubin NVL72 SriovNetworks, the OKE GB300 raw NAD with
 // empty IPAM, whose file name carries no marker) and the NicClusterPolicy
 // shapes that ship none.
 func TestDiscoverSecondaryNetworks_RealManifests(t *testing.T) {
@@ -102,11 +102,11 @@ func TestDiscoverSecondaryNetworks_RealManifests(t *testing.T) {
 			wantPools:    railPools(4),
 		},
 		{
-			name: "NVKE VR200 SriovNetwork per rail",
+			name: "NVKE Vera Rubin NVL72 SriovNetwork per rail",
 			refs: []recipe.ComponentRef{
 				networkOperator("components/network-operator/values-nvke-gb200.yaml",
-					"components/network-operator/manifests/nic-cluster-policy-nvke-vr200.yaml"),
-				sriovIBNetworks("components/sriov-ib-networks/manifests/nvke-vr200.yaml"),
+					"components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml"),
+				sriovIBNetworks("components/sriov-ib-networks/manifests/nvke-vera-rubin-nvl72.yaml"),
 			},
 			wantNetworks: railNetworks(8, "roce-network-rail-", kindSriovNetwork),
 			wantPools:    railPools(8),

@@ -54,7 +54,11 @@ func TestParseGPUSKU(t *testing.T) {
 		{"GB300 bare", "NVIDIA GB300", "gb300"},
 		{"GB300 NVL", "NVIDIA GB300 NVL", "gb300"},
 		{"label GB300 NVL", "NVIDIA-GB300-NVL", "gb300"},
-		// L40 / L40S.
+		// L4 (distinct silicon from L40 / L40S) and L40 / L40S.
+		{"L4 bare", "NVIDIA L4", "l4"},
+		{"L4 lowercase", "nvidia l4", "l4"},
+		{"L4 GFD label", "NVIDIA-L4", "l4"},
+		{"L4 GKE accelerator label", "nvidia-l4", "l4"},
 		{"L40 bare", "NVIDIA L40", "l40"},
 		{"L40S", "NVIDIA L40S", "l40s"},
 		// RTX PRO 6000 (multi-token; editions append trailing words).
@@ -83,8 +87,13 @@ func TestParseGPUSKU(t *testing.T) {
 		{"GH200 bare", "NVIDIA GH200", ""},
 		{"GH200 144GB HBM3e", "NVIDIA GH200 144GB HBM3e", ""},
 		{"GH200 label", "NVIDIA-GH200-480GB", ""},
-		// L4 / L20 / L2 vs L40 / L40S (L40S is now a supported SKU above).
-		{"L4", "NVIDIA L4", ""},
+		// L4 vs L40 / L40S / L40G / L2 / L20: each is distinct silicon and
+		// must never be read as l4 (nor l4 as l40*).
+		{"L40 is not l4", "NVIDIA L40", "l40"},
+		{"L40S is not l4", "NVIDIA L40S", "l40s"},
+		{"L40S label is not l4", "NVIDIA-L40S", "l40s"},
+		{"L40G unmodeled", "NVIDIA L40G", ""},
+		{"L4 longer token", "NVIDIA L4X", ""},
 		{"L20", "NVIDIA L20", ""},
 		{"L2", "NVIDIA L2", ""},
 		// A800 / A40 / A30 / A16 / A10 / A2 vs A100.

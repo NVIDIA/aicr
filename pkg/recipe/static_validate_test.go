@@ -79,7 +79,7 @@ func TestValidateStaticMixinComponentTypes(t *testing.T) {
 		{name: "Kustomize", ref: ComponentRef{Name: "kubeflow-trainer", Type: ComponentTypeKustomize, Path: "."}},
 		{name: "lowercase Kustomize", ref: ComponentRef{Name: "kubeflow-trainer", Type: "kustomize", Path: "."}},
 		{name: "misspelled Helm", ref: ComponentRef{Name: "kubeflow-trainer", Type: "Heml"}, problem: `unsupported type "Heml"`, catalog: true},
-		{name: "Kustomize with manifests", ref: ComponentRef{Name: "kubeflow-trainer", Type: ComponentTypeKustomize, Path: ".", ManifestFiles: []string{"extra.yaml"}}, problem: "also declares manifestFiles", catalog: true},
+		{name: "Kustomize with manifests", ref: ComponentRef{Name: "kubeflow-trainer", Type: ComponentTypeKustomize, Path: ".", ManifestFiles: []string{"components/kubeflow-trainer/manifests/torch-distributed-cluster-training-runtime.yaml"}}, problem: "also declares manifestFiles", catalog: true},
 		{name: "Kustomize without path", ref: ComponentRef{Name: "kubeflow-trainer", Type: ComponentTypeKustomize}, problem: "has no path"},
 		{name: "Helm with path", ref: ComponentRef{Name: "kubeflow-trainer", Type: ComponentTypeHelm, Path: "."}, problem: "carries Kustomize field"},
 		{name: "unsupported patches", ref: ComponentRef{Name: "kubeflow-trainer", Patches: []string{"patch.yaml"}}, problem: "declares patches"},
@@ -717,6 +717,123 @@ func TestValidateStaticDirectoryDoesNotMaskDeletions(t *testing.T) {
 			diagnostics, err = ValidateStatic(t.Context(), "", dir)
 			if err != nil || len(diagnostics) != 0 {
 				t.Fatalf("layered catalog changed behavior: diagnostics=%+v err=%v", diagnostics, err)
+			}
+		})
+	}
+}
+
+// Standalone validation reports an overlay or mixin that names one renamed
+// manifest by both paths, as loading the catalog and bundling do.
+func TestValidateStaticRenamedManifestNamedTwice(t *testing.T) {
+	const (
+		earlier = "components/network-operator/manifests/nic-cluster-policy-nvke-vr200.yaml"
+		current = "components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml"
+	)
+	refs := func(files ...string) string {
+		block := "  componentRefs:\n    - name: network-operator\n      manifestFiles:\n"
+		for _, file := range files {
+			block += "        - " + file + "\n"
+		}
+		return block
+	}
+	overlay := "kind: RecipeMetadata\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: site-nvke\nspec:\n  base: nvke\n" +
+		"  criteria:\n    service: nvke\n    accelerator: h100\n    os: ubuntu\n    intent: training\n    platform: kubeflow\n"
+	mixin := "kind: RecipeMixin\napiVersion: aicr.run/v1beta1\nmetadata:\n  name: site-policy\nspec:\n"
+
+	tests := []struct {
+		name    string
+		file    string
+		content string
+		twice   bool
+	}{
+		{"an overlay naming both paths", "overlays/site-nvke.yaml", overlay + refs(earlier, current), true},
+		{"an overlay naming the current path", "overlays/site-nvke.yaml", overlay + refs(current), false},
+		{"a mixin naming both paths", "mixins/site-policy.yaml", mixin + refs(current, "./"+earlier), true},
+		{"a mixin naming the current path", "mixins/site-policy.yaml", mixin + refs(current), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), filepath.FromSlash(tt.file))
+			if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(tt.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			diagnostics, err := ValidateStatic(t.Context(), path, "")
+			if err != nil {
+				t.Fatalf("ValidateStatic: %v", err)
+			}
+			reported := false
+			for _, d := range diagnostics {
+				if strings.Contains(d.Message, earlier) && strings.Contains(d.Message, current) {
+					reported = true
+				}
+			}
+			if reported != tt.twice {
+				t.Errorf("both paths reported = %v, want %v; diagnostics: %+v", reported, tt.twice, diagnostics)
+			}
+		})
+	}
+}
+
+// TestValidateStaticMixinRequiredComponents covers requiredComponents in a
+// mixin file and in a --data catalog: an empty, repeated or unknown name is
+// an error, and a registry component is accepted.
+func TestValidateStaticMixinRequiredComponents(t *testing.T) {
+	const header = "apiVersion: aicr.run/v1beta1\nkind: RecipeMixin\nmetadata:\n  name: test-required\nspec:\n  requiredComponents:\n"
+	tests := []struct{ name, list, want string }{
+		{"empty name", "    - \"\"\n", "required component name is empty"},
+		{"listed twice", "    - dynamo-platform\n    - dynamo-platform\n", `required component "dynamo-platform" is listed more than once`},
+		{"unknown component", "    - no-such-component\n", `unknown component "no-such-component"`},
+		{"registry component", "    - dynamo-platform\n", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "input.yaml")
+			if err := os.WriteFile(path, []byte(header+tt.list), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			fileDiagnostics, err := ValidateStatic(t.Context(), path, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			dir := t.TempDir()
+			registry, readErr := defaultEmbeddedProvider.ReadFile(t.Context(), RegistryFileName)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if err = os.WriteFile(filepath.Join(dir, RegistryFileName), registry, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.Mkdir(filepath.Join(dir, "mixins"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.WriteFile(filepath.Join(dir, "mixins", "test-required.yaml"), []byte(header+tt.list), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			catalogDiagnostics, err := ValidateStatic(t.Context(), "", dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			for source, diagnostics := range map[string][]StaticDiagnostic{"file": fileDiagnostics, "catalog": catalogDiagnostics} {
+				var found []string
+				for _, d := range diagnostics {
+					if d.Field == "spec.requiredComponents" {
+						found = append(found, d.Message)
+					}
+				}
+				if tt.want == "" {
+					if len(found) != 0 {
+						t.Errorf("%s: requiredComponents diagnostics = %q, want none", source, found)
+					}
+					continue
+				}
+				if len(found) != 1 || !strings.Contains(found[0], tt.want) {
+					t.Errorf("%s: requiredComponents diagnostics = %q, want one containing %q", source, found, tt.want)
+				}
 			}
 		})
 	}

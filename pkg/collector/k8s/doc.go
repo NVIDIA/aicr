@@ -32,6 +32,10 @@
 //   - containerRuntime: Runtime and version (containerd, cri-o, docker)
 //   - architecture: CPU architecture (amd64, arm64)
 //   - hostname: Node name
+//   - topology-manager-policy, topology-manager-scope: the kubelet Topology
+//     Manager settings from the node's NodeResourceTopology, with
+//     topology-manager-source and, when no source answers,
+//     topology-manager-unavailable
 //
 // 2. server - Kubernetes server information:
 //   - version: Kubernetes version with vendor suffix (e.g., v1.33.5-eks-3025e55)
@@ -139,6 +143,12 @@
 //     measurement with custom-resource detection marked unknown
 //   - Slinky, MariaDB, StorageClass, or Percona discovery/List failure:
 //     Preserves other subtypes and reports unknown or partial state
+//   - NodeResourceTopology discovery or Get failure: Keeps the rest of the
+//     node subtype and records topology-manager-source unavailable, with the
+//     reason in topology-manager-unavailable; only a canceled or expired
+//     context stops the collection
+//   - No node name in the environment: Leaves the node subtype empty, the
+//     topology-manager keys included
 //
 // Partial data is returned when possible.
 //
@@ -185,6 +195,9 @@
 //	- apiGroups: ["psmdb.percona.com"]
 //	  resources: ["perconaservermongodbs"]
 //	  verbs: ["list"]
+//	- apiGroups: ["topology.node.k8s.io"]
+//	  resources: ["noderesourcetopologies"]
+//	  verbs: ["get"]
 //
 // # Use in Recipes
 //

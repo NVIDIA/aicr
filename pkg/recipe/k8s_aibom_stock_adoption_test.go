@@ -395,7 +395,7 @@ func TestEveryGKEDynamoRecipeAcceptsTheOptIn(t *testing.T) {
 		recipe.CriteriaAcceleratorGB200, recipe.CriteriaAcceleratorGB300,
 		recipe.CriteriaAcceleratorB200, recipe.CriteriaAcceleratorA100,
 		recipe.CriteriaAcceleratorL40, recipe.CriteriaAcceleratorL40S,
-		recipe.CriteriaAcceleratorRTXPro6000, recipe.CriteriaAcceleratorVR200,
+		recipe.CriteriaAcceleratorRTXPro6000, recipe.CriteriaAcceleratorVeraRubinNVL72,
 	}
 
 	var covered []string

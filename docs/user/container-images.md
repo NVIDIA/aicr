@@ -27,8 +27,8 @@ The catalog lists the driver version that the default chart render carries. Vers
 <!-- BEGIN AICR-BOM -->
 ## Summary
 
-- Components: **63**
-- Unique images: **153**
+- Components: **64**
+- Unique images: **157**
 - Distinct registries: **12**
 
 Registries: `602401143452.dkr.ecr.us-west-2.amazonaws.com`, `cr.agentgateway.dev`, `cr.eu-north1.nebius.cloud`, `docker.io`, `gcr.io`, `ghcr.io`, `gke.gcr.io`, `nvcr.io`, `public.ecr.aws`, `quay.io`, `registry.k8s.io`, `us-docker.pkg.dev`
@@ -100,6 +100,7 @@ _Rendering fidelity:_ `catalog-parity: charts are rendered with the shared recip
 | slinky-slurm-operator-crds | helm | slurm-operator-crds | 1.2.5 | 0 |
 | slinky-topograph | helm | topograph/topograph | 1.2.0 | 1 |
 | slurm-accounting-mariadb | helm | mariadb-cluster | 26.10.2 | 1 |
+| snapshot | helm | snapshot | 0.2.0 | 4 |
 | sriov-ib-networks | manifest | — | — | 0 |
 | topograph | helm | topograph/topograph | 1.2.0 | 1 |
 
@@ -112,7 +113,7 @@ from the component's registry default above.
 |-----------|-----------------|-------------|--------|
 | kubeflow-trainer | 2.2.1 | gb300-eks-ubuntu-training-kubeflow | 4 |
 | network-operator | 25.7.0 | b300-mk8s-ubuntu-inference-dynamo | 20 |
-| network-operator | 26.10.0 | gb200-nvke-ubuntu-training, vr200-nvke-ubuntu-training | 20 |
+| network-operator | 26.10.0 | gb200-nvke-ubuntu-training, vera-rubin-nvl72-nvke-ubuntu-training | 20 |
 
 ## Images by component
 
@@ -154,7 +155,7 @@ _No images extracted._
 
 ### dra-node-labeler
 
-- `docker.io/alpine/kubectl:1.37.3@sha256:266a17d072fcee990846c7058d5c4857c73c3f6aec1f33a12036aea2b597e0df`
+- `docker.io/alpine/kubectl:1.37.3@sha256:b35b0e25edaaa9ca3c2d2bd08a19a26983d82dfb82ab9e287f3c9610d0b5eb3d`
 
 ### dranet
 
@@ -186,7 +187,7 @@ _No images extracted._
 
 - `gcr.io/gke-release/nri-device-injector:1.0.25-gke.6@sha256:7704e2bd74b8edbb76b6913c7904cc2362f1fa887c4d4aba7b19778ea353537c`
 - `gke.gcr.io/pause:3.8@sha256:880e63f94b145e46f1b1082bb71b85e21f16b99b180b9996407d61240ceb9830`
-- `ubuntu:26.04@sha256:2431ef40ba297198424288808116592542a461063c4abe97e2bbe048582b8d49`
+- `ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd`
 - `us-docker.pkg.dev/gce-ai-infra/gpudirect-tcpxo/nccl-plugin-gpudirecttcpx-dev:v1.0.15@sha256:4c9f0de3f39455a2ea35e844e0fc92564ca5629f6b03250fde40e8160719dae4`
 
 ### gpu-operator
@@ -469,6 +470,13 @@ _No images extracted._
 ### slurm-accounting-mariadb
 
 - `mariadb:11.8.10@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24`
+
+### snapshot
+
+- `busybox:1.37.0@sha256:9db7b59979c38555a39def84a31fb98b5296952f9e3afd4f6f11f05b07adfab0`
+- `ghcr.io/ai-dynamo/snapshot/agent:v0.2.0`
+- `ghcr.io/ai-dynamo/snapshot/operator:v0.2.0`
+- `ghcr.io/ai-dynamo/snapshot/pagebroker:v0.2.0`
 
 ### sriov-ib-networks
 

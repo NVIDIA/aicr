@@ -994,10 +994,13 @@ jobs:
       # The CUJ phase is selected by intent AND platform, mirroring the
       # runner's `all` (cuj_phase_for, tests/uat/lib/cuj-dispatch.sh): platform
       # decides whether a Kubernetes-native CUJ exists at all, intent decides
-      # which one. Every cell this pipeline runs declares kubeflow or dynamo,
-      # so the intent-only condition below selects the same phase `all` would;
-      # the one platform with no CUJ (slurm, where a TrainJob would bypass
-      # slurmd) has no cell here. Training runs the Kubeflow TrainJob;
+      # which one. Training cells here declare kubeflow, so the intent-only
+      # condition below selects the TrainJob just as `all` would. Inference
+      # cells declare dynamo, except aws-l4, whose recipe ships no
+      # dynamo-platform: `all` selects no CUJ for it, and the serve step below
+      # is disabled for every inference cell, so the two agree. The one
+      # platform with no CUJ (slurm, where a TrainJob would bypass slurmd) has
+      # no cell here. Training runs the Kubeflow TrainJob;
       # inference would run the served DynamoGraphDeployment (phase_serve,
       # DC3). For training, the TrainJob fires; for inference the serve step is
       # currently disabled (see below), so verify/evidence cover the deployed
@@ -1037,6 +1040,9 @@ jobs:
       # `disabled`). Re-enable by uncommenting the step once the pull is addressed
       # (pre-pull/image cache, or pin the Frontend to the GPU node so it reuses
       # the cached image). Kept in lockstep with uat-gcp.yaml. Tracked by #1644.
+      # The intent-only `if` below is not enough on re-enable: it must also
+      # skip recipes without dynamo-platform (aws-l4), which `run all` gives no
+      # CUJ and where the DynamoGraphDeployment has no CRD to land on.
       #
       # - name: UAT - serve (DynamoGraphDeployment + endpoint)
       #   id: serve

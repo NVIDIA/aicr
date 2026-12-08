@@ -2027,11 +2027,12 @@ uat_main() {
       phase_prep; phase_install; phase_readiness; phase_conformance
       intent="$(yq -r '.criteria.intent // "training"' recipe.yaml)"
       platform="$(yq -r '.criteria.platform // ""' recipe.yaml)"
-      case "$(cuj_phase_for "${intent}" "${platform}")" in
+      components="$(yq -r '.componentRefs[].name' recipe.yaml)"
+      case "$(cuj_phase_for "${intent}" "${platform}" "${components}")" in
         train) phase_train ;;
         serve) phase_serve ;;
         runai-serve) phase_runai_serve ;;
-        none)  echo "platform=${platform}: no K8s-native CUJ, conformance covers the deployed stack" ;;
+        none)  echo "intent=${intent} platform=${platform}: no K8s-native CUJ for this recipe, conformance covers the deployed stack" ;;
         *)
           # Fail closed. cuj_phase_for is total today, so this arm is
           # unreachable; if it ever grows a phase this case does not know (a

@@ -24,10 +24,15 @@ metadata:
     helm.sh/hook-delete-policy: before-hook-creation
   labels:
     app.kubernetes.io/managed-by: {{ .Release.Service }}
-{{- if $v.operatorGroup.targetNamespaces }}
 spec:
+  # The operator supports only the OwnNamespace and SingleNamespace install
+  # modes, so the group always targets a namespace: the configured ones, or
+  # else the component's own.
   targetNamespaces:
+  {{- if $v.operatorGroup.targetNamespaces }}
   {{- range $v.operatorGroup.targetNamespaces }}
     - {{ . }}
   {{- end }}
-{{- end }}
+  {{- else }}
+    - {{ $v.namespace }}
+  {{- end }}

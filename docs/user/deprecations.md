@@ -460,6 +460,40 @@ auto-targeting left restricted `--require-gpu` runs with no GPU placement at all
 set `--node-selector`, `spec.snapshot.agent.nodeSelector`, or
 `AgentConfig.NodeSelector`.
 
+### Missing values and manifest files in `aicr recipe validate`
+
+**Surface:** CLI, Go SDK ·
+**Deprecated in:** v1.5 · **Removed in:** v1.5 (entry moves to Removed when its tag lands)
+
+`aicr recipe validate` now fails when a recipe it resolves reads a values
+file or manifest file that the catalog does not have. Validating the catalog
+resolves one recipe for each overlay that declares criteria; validating one
+file resolves at most that file's own overlay. It used to pass such a
+catalog, which then failed when a bundle was built from that recipe. The Go
+SDK's `ValidateRecipeCatalog` functions return the same `error` diagnostic.
+
+This ships without a notice window. Bundling already rejects the recipe as
+authored, so the change brings the static check in line with it, as
+[RELEASE.md](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#notice-owed-before-removal)
+allows for closing a fail-open gate.
+
+One case is newly rejected even though it bundles. Validation does not apply
+bundle-time options, so a recipe that bundles only because an option drops
+the missing file now fails. Two examples are `--set <component>:enabled=false`
+and `--set dynamo-platform:a4xStorageClass.create=false`. The maintainers
+decided that the waiver covers this case too. A bundle-time option is the
+operator's change to the recipe at install time, not part of the catalog,
+and the catalog itself names a file it does not have. No ADR governs this
+check, so this entry records the rationale.
+
+A missing health check also fails the command, as before. Any other missing
+file that the catalog names is reported as `info` and does not fail the
+command. See
+[`aicr recipe validate`](cli-reference.md#aicr-recipe-validate) for which
+files those are.
+
+**What to do.** Add the file, or correct or remove the path that names it.
+
 ### Recipes loaded against a different catalog
 
 **Surface:** CLI, REST, Go SDK ·
@@ -560,6 +594,125 @@ recipe`, from the catalog you load it with:
   to load it with. That records the catalog and stops the warning, provided
   the catalog records an identity: an OCI source or a `--data` directory
   read without capture does not.
+
+### Earlier Vera Rubin accelerator value
+
+**Surface:** CLI, REST, recipe and overlay files, Go SDK ·
+**Deprecated in:** v1.5 · **Removed in:** v2.0.0
+
+The accelerator value for NVIDIA Vera Rubin NVL72 is `vera-rubin-nvl72`. It
+replaces the value AICR used for that system through v1.4. The eight overlays
+named after the earlier value were renamed with it, so their names now start
+with `vera-rubin-nvl72-`.
+
+The earlier value and the earlier overlay names are still accepted as input:
+
+- `--accelerator` and `--gpu` on the CLI, and `accelerator` and `gpu` on the
+  REST API.
+- `criteria.accelerator` in a recipe, overlay or config file.
+- `metadata.name` and `spec.base` in an overlay under a `--data` directory, and
+  an overlay or manifest file there that is still named for the earlier value.
+  A directory that holds one overlay or one manifest under both its earlier
+  and its current name is rejected: keep one of the two.
+- `conditions.accelerator` in a `--data` registry.
+- The `accelerator` override of `nodewright-customizations` in an overlay,
+  mixin or profile declaration, and on `--set`.
+- The accelerator half of an `nccl-benchmark-profile` constraint in an overlay.
+- In the Go SDK: `Criteria` and `AllowLists` passed to the client, and a
+  recipe from an earlier release passed to `AdoptRecipe`.
+
+Each is read as the current value, and AICR warns once for each. A REST
+response carries a `Link` header with `rel="deprecation"` that points at this
+entry. A recipe AICR resolves carries only the current value, so a request that
+used the earlier one returns a recipe whose `criteria.accelerator` and
+`metadata.appliedOverlays` differ from what v1.4 returned for the same request.
+Two component manifests named for the earlier value were renamed as well, so
+the `manifestFiles` paths of the NVKE training recipes differ too.
+
+A recipe file saved by an earlier release still loads, bundles and validates.
+AICR warns about it and does not rewrite the file, so `aicr evidence digest`
+returns the same value for it as before. What AICR produces from it uses the
+current value: `aicr query` answers with the current names, and a bundle built
+from it is written with them, including the `recipe.yaml` inside the bundle.
+That copy therefore has a different digest from the file you passed in. To
+move the saved file itself to the current value, resolve the recipe again.
+
+One value keeps its earlier form on purpose. The `accelerator` value of the
+`nodewright-customizations` component selects a tuning profile, and the
+tuning package still publishes that profile under the earlier identifier. So
+the bundle's values file and rendered tuning manifest for that component,
+`BundleComponents` in the Go SDK, and `aicr query` and `/v1/query` for that
+value carry the earlier identifier, while the recipe itself carries
+`vera-rubin-nvl72`. A Go caller that reads the value through
+`RecipeResult.GetValuesForComponent` gets the recipe's value, and has to
+pass it through `recipe.ResolveTunedAccelerator` before rendering the tuning
+manifest.
+
+The recipes now resolve under new names, so they no longer match the digests
+their evidence was published for. The published evidence is unchanged and is
+still found for the renamed recipes, as historical evidence.
+
+`aicr upgrade-check` reads a renamed manifest's earlier and current paths as
+one manifest, so an upgrade across the rename reports no change for it. The
+one exception is when it compares two bundle directories that both hold the
+rendered manifest and the two differ: then your own copy of the file changed
+along with its name, and the manifest list is reported as changed. Comments
+are ignored.
+
+A file in your `--data` directory at the current path of a renamed manifest
+replaces the stock manifest, as a file at any stock path does. A file still
+at the earlier path keeps replacing it too, with a warning.
+
+A recipe, overlay or mixin that names one of the renamed manifests by both
+its earlier and its current path is rejected: the two are one file now. Keep
+the current path.
+
+The earlier value is no longer listed in the CLI help, in shell completion, in
+the error for an invalid value, in the OpenAPI enums, or in the generated JSON
+schemas. A tool that validates a file against those schemas before it calls
+AICR has to use the current value.
+
+**What to do.**
+
+- Use `vera-rubin-nvl72` wherever you pass the accelerator, and update
+  scripts that match on the accelerator or on an overlay name in recipe
+  output.
+- In your own overlays, rename `metadata.name` and `spec.base` to start with
+  `vera-rubin-nvl72-`.
+- In a `--data` directory, rename an overlay file or a manifest file that is
+  named for the earlier value to its current name, and update the
+  `manifestFiles` and `preManifestFiles` entries that list the two renamed
+  NVKE manifests. Their current paths are
+  `components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml`
+  and `components/sriov-ib-networks/manifests/nvke-vera-rubin-nvl72.yaml`.
+- In Go code, compare validated criteria against
+  `recipe.CriteriaAcceleratorVeraRubinNVL72`. Validation rewrites the earlier
+  value to it, so a comparison against the deprecated constant no longer
+  matches.
+
+### Mixins that introduce `dynamo-platform` with a values file or other overrides
+
+**Surface:** CLI, Go SDK ·
+**Deprecated in:** v1.5 · **Removed in:** v2.0.0
+
+`dynamo-platform` now declares `mixinSafeOverridePaths`
+(`dynamo-operator.checkpoint.enabled`), so the `dynamo-snapshot` mixin can turn
+on the Dynamo operator's checkpoint feature. A mixin may introduce a component
+that declares the list only without a `valuesFile` and with overrides on the
+listed paths ([Mixin Composition](../contributor/recipe.md#mixin-composition)).
+Before v1.5, a `RecipeMixin` in a `--data` catalog could introduce
+`dynamo-platform` on a recipe without it with any `valuesFile` or `overrides`.
+
+Through v1.x, such a mixin resolves as before, and resolution warns, naming
+the mixin, its `valuesFile`, every override path outside the list and any
+override key that is empty or contains a dot. From v2.0.0
+resolution fails with `INVALID_REQUEST`. Go SDK callers see the warning through
+`slog`; no identifier is deprecated, so `staticcheck` reports nothing. The
+embedded catalog has no such mixin.
+
+**What to do.** Declare `dynamo-platform` in your overlay's `componentRefs`,
+where its `valuesFile` and `overrides` are not restricted, and keep only the
+listed paths in the mixin.
 
 ## Removed
 

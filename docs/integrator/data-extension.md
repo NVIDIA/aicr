@@ -32,7 +32,9 @@ resolution, and every referenced overlay, mixin, component values file,
 manifest, upgrade record and health-check assertion. Validator operations
 also require `validators/catalog.yaml`. Required files or entries that are
 missing produce an error naming the missing input. Optional files remain
-optional; they never inherit embedded content.
+optional; they never inherit embedded content. `aicr recipe validate --data
+./catalog --external-only` reports every referenced file that is missing in
+one run, without a cluster.
 
 The invoking CLI's catalog provider does not read, enumerate, merge or fall
 back to embedded catalog files.
@@ -642,6 +644,16 @@ metadata:
   v2.0.0 and fails after that, except for one case that entry lists as still
   loading and two it lists as not settled. See
   [Recipes loaded against a different catalog](../user/deprecations.md#recipes-loaded-against-a-different-catalog).
+- **Validation reports carry it.** The CTRF report of each phase that
+  `aicr validate` runs records the catalog selected for the run, in
+  `results.environment.extra.catalog`, with the same `mode` and `digest`. It
+  can differ from the catalog the recipe records, and it does not show that
+  every check used it: some deployment checks still read the catalog built
+  into the validator image. A `--no-cluster` run, or a catalog that records
+  no identity, records none. With an artifact
+  inventory it is the catalog before bindings are applied, so it does not
+  identify the inventory or the bindings; the recipe's `metadata.artifacts`
+  does.
 - **Older aicr releases.** A release that predates this field rejects v4
   evidence as an unknown predicateType. It also decodes saved
   `aicr.run/v1beta2` recipes strictly, so it rejects any such recipe carrying
