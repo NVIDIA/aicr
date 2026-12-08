@@ -45,7 +45,7 @@ var (
 	staticCRDName     = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+$`)
 	templateBlockOpen = regexp.MustCompile(`\{\{-?\s*(?:if|with|range|define|block)\b`)
 	templateBlockEnd  = regexp.MustCompile(`\{\{-?\s*end\b`)
-	closedQuotedValue = regexp.MustCompile(`^[^"'\[{]*:[ \t]+(?:"[^"\\]*"|'[^']*')(?:[ \t]+#.*)?[ \t]*$`)
+	closedValue       = regexp.MustCompile(`^[^"'\[{]*:[ \t]+(?:"[^"\\]*"|'[^']*'|\{\}|\[\])(?:[ \t]+#.*)?[ \t]*$`)
 	templateAction    = regexp.MustCompile(`\{\{.*?\}\}`)
 	templateComment   = regexp.MustCompile(`(?s)\{\{-?\s*/\*.*?\*/\s*-?\}\}`)
 )
@@ -237,9 +237,9 @@ func yamlDocuments(text string) []string {
 // a plain static CRD name on its own `name:` line under an unquoted
 // `metadata:` key: a template action, a block scalar, a flow-style metadata,
 // an anchor or tag, a name that a template block still open at its line
-// selects, or a name that follows a line with a flow collection or with a
-// quote that is not a `key: "value"` closed on that line, since such a value
-// can stay open across lines that then look like keys.
+// selects, or a name that follows a line with a flow collection or a quote
+// other than a `key: "value"`, `key: {}` or `key: []` closed on that line,
+// since such a value can stay open across lines that then look like keys.
 func crdName(doc string) (string, bool) {
 	depth := 0
 	inMetadata := false
@@ -260,7 +260,7 @@ func crdName(doc string) (string, bool) {
 			// With no quote on the line, a hash after a space starts a comment.
 			rest, _, _ = strings.Cut(strings.ReplaceAll(rest, "\t", " "), " #")
 		}
-		if strings.ContainsAny(rest, "\"'[{") && !closedQuotedValue.MatchString(rest) {
+		if strings.ContainsAny(rest, "\"'[{") && !closedValue.MatchString(rest) {
 			return "", false
 		}
 		if !inMetadata {

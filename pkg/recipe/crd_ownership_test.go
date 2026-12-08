@@ -237,6 +237,14 @@ func TestValidateCRDOwnership(t *testing.T) {
 			"  labels: # [optional labels]\n" +
 			"    app: {{ .Release.Name }}\n" +
 			"  name: backends.example.io\n"),
+		"components/a/empty-flow-before-name.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\n" +
+			"metadata:\n" +
+			"  annotations: {}\n" +
+			"  finalizers: [] # none\n" +
+			"  labels:\n" +
+			"    app: {{ .Release.Name }}\n" +
+			"  name: backends.example.io\n"),
 		"components/a/templated-name.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
 			"kind: CustomResourceDefinition\n" +
 			"metadata:\n" +
@@ -578,6 +586,15 @@ func TestValidateCRDOwnership(t *testing.T) {
 			name: "a bracket in a comment does not hide a templated document's name",
 			refs: []ComponentRef{
 				{Name: "a", ManifestFiles: []string{"components/a/bracket-in-comment.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+			wantErr: "backends.example.io",
+			code:    errors.ErrCodeInvalidRequest,
+		},
+		{
+			name: "an empty flow collection does not hide a templated document's name",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/empty-flow-before-name.yaml"}},
 				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
 			},
 			wantErr: "backends.example.io",
