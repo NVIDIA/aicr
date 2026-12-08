@@ -256,9 +256,11 @@ func crdName(doc string) (string, bool) {
 			inMetadata = true
 			continue
 		}
-		if !strings.ContainsAny(rest, "\"'") {
-			// With no quote on the line, a hash after a space starts a comment.
-			rest, _, _ = strings.Cut(strings.ReplaceAll(rest, "\t", " "), " #")
+		// With no quote before it, a hash after a space starts a comment.
+		if code, _, found := strings.Cut(strings.ReplaceAll(rest, "\t", " "), " #"); found &&
+			!strings.ContainsAny(code, "\"'") {
+
+			rest = code
 		}
 		if strings.ContainsAny(rest, "\"'[{") && !closedValue.MatchString(rest) {
 			return "", false
