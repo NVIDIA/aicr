@@ -231,6 +231,12 @@ func TestValidateCRDOwnership(t *testing.T) {
 			"\"\n" +
 			"metadata:\n" +
 			"  name: widgets.example.io\n"),
+		"components/a/bracket-in-comment.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\n" +
+			"metadata:\n" +
+			"  labels: # [optional labels]\n" +
+			"    app: {{ .Release.Name }}\n" +
+			"  name: backends.example.io\n"),
 		"components/a/templated-name.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
 			"kind: CustomResourceDefinition\n" +
 			"metadata:\n" +
@@ -569,6 +575,15 @@ func TestValidateCRDOwnership(t *testing.T) {
 			},
 		},
 		{
+			name: "a bracket in a comment does not hide a templated document's name",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/bracket-in-comment.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+			wantErr: "backends.example.io",
+			code:    errors.ErrCodeInvalidRequest,
+		},
+		{
 			name: "a CRD document that does not parse fails closed",
 			refs: []ComponentRef{
 				{Name: "a", ManifestFiles: []string{"components/a/broken-crd.yaml"}},
@@ -702,9 +717,14 @@ func conflictingInferenceOverlay(t *testing.T, embedded *EmbeddedDataProvider, e
 func TestBuilderAllowsOverlayDisabledCRDOwner(t *testing.T) {
 	provider := conflictingInferenceOverlay(t, NewEmbeddedDataProvider(GetEmbeddedFS(), ""),
 		"      overrides:\n        enabled: false\n")
-	if _, err := NewBuilder(WithDataProvider(provider)).BuildFromCriteria(context.Background(),
-		&Criteria{Service: CriteriaServiceEKS, Intent: CriteriaIntentInference}); err != nil {
-		t.Fatalf("BuildFromCriteria() error = %v, want the disabled owner ignored", err)
+	ctx := context.Background()
+	result, err := NewBuilder(WithDataProvider(provider)).BuildFromCriteria(ctx,
+		&Criteria{Service: CriteriaServiceEKS, Intent: CriteriaIntentInference})
+	if err != nil {
+		t.Fatalf("BuildFromCriteria() error = %v", err)
+	}
+	if err := result.ValidateCRDOwnership(ctx); err != nil {
+		t.Errorf("ValidateCRDOwnership() error = %v, want the disabled owner ignored", err)
 	}
 }
 
@@ -770,6 +790,7 @@ func TestCheckCRDOwnership(t *testing.T) {
 		"a.yaml": []byte(crdDoc("backends.example.io")),
 		"b.yaml": []byte(crdDoc("backends.example.io")),
 		"c.yaml": []byte(crdDoc("widgets.example.io")),
+		"d.yaml": []byte("kind: CustomResourceDefinition\nmetadata:\n  name: [unclosed\n"),
 	}
 	duplicate := []ComponentRef{
 		{Name: "a", ManifestFiles: []string{"a.yaml"}},
@@ -800,6 +821,14 @@ func TestCheckCRDOwnership(t *testing.T) {
 			result:      &RecipeResult{provider: providertest.NewMap(files), ComponentRefs: duplicate},
 			wantWarning: "backends.example.io is installed by both a and b",
 			wantNotices: 1,
+		},
+		{
+			name: "a CRD document that cannot be read is warned about without the duplicate-owner notice",
+			ctx:  context.Background(),
+			result: &RecipeResult{provider: providertest.NewMap(files), ComponentRefs: []ComponentRef{
+				{Name: "d", ManifestFiles: []string{"d.yaml"}},
+			}},
+			wantWarning: "is not valid YAML",
 		},
 		{
 			name:     "a canceled context is still an error",

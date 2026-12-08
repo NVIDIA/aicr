@@ -16,6 +16,7 @@ package recipe
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -32,7 +33,10 @@ import (
 // is CustomResourceDefinition is read, and its name comes from its metadata
 // lines. A document with no template action whose name is not on a plain line
 // is decoded as YAML instead.
-const crdKind = "CustomResourceDefinition"
+const (
+	crdKind                 = "CustomResourceDefinition"
+	crdDuplicateOwnerReason = "crd-duplicate-owner"
+)
 
 var (
 	crdKindLine       = regexp.MustCompile(`(?m)^["']?kind["']?:[ \t]*["']?CustomResourceDefinition["']?[ \t]*(?:#.*)?\r?$`)
@@ -56,8 +60,9 @@ var crdOwnershipNotice = deprecation.Notice{
 }
 
 // CheckCRDOwnership runs ValidateCRDOwnership the way resolution does through
-// v1.x: a result that fails it is accepted with a warning and a deprecation
-// notice, because such recipes resolved before the check existed. From v2.0.0
+// v1.x: a result that fails it is accepted with a warning, and with a
+// deprecation notice when two components do own one CRD, because such
+// recipes resolved before the check existed. From v2.0.0
 // resolution returns the error instead. The Builder runs it on every resolved
 // recipe; a caller that changes ComponentRefs afterwards, as inheriting a prior
 // artifact's manifest lists does, runs it again. A context that is done is
@@ -69,7 +74,10 @@ func (r *RecipeResult) CheckCRDOwnership(ctx context.Context) error {
 	}
 	slog.Warn("recipe fails the CRD ownership check; resolution rejects it from "+crdOwnershipNotice.RemovedIn,
 		"error", err)
-	warnDeprecated(crdOwnershipNotice)
+	var structured *errors.StructuredError
+	if stderrors.As(err, &structured) && structured.Context["reason"] == crdDuplicateOwnerReason {
+		warnDeprecated(crdOwnershipNotice)
+	}
 	return nil
 }
 
@@ -133,7 +141,7 @@ func validateCRDOwnership(ctx context.Context, provider DataProvider, refs []Com
 						"manifestFiles or preManifestFiles",
 						name, pair[0].component, pair[1].component),
 					map[string]any{
-						"reason":     "crd-duplicate-owner",
+						"reason":     crdDuplicateOwnerReason,
 						"crd":        name,
 						"components": []string{pair[0].component, pair[1].component},
 						"files":      []string{pair[0].file, pair[1].file},
@@ -247,6 +255,10 @@ func crdName(doc string) (string, bool) {
 		if !inMetadata && metadataLine.MatchString(line) {
 			inMetadata = true
 			continue
+		}
+		if !strings.ContainsAny(rest, "\"'") {
+			// With no quote on the line, a hash after a space starts a comment.
+			rest, _, _ = strings.Cut(strings.ReplaceAll(rest, "\t", " "), " #")
 		}
 		if strings.ContainsAny(rest, "\"'[{") && !closedQuotedValue.MatchString(rest) {
 			return "", false
