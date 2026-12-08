@@ -86,6 +86,14 @@ charts:
 charts:
   - {chart: c, sourceVersion: "1", launched: [{image: "a:1", source: s}]}
 `, "needs repository, chart and sourceVersion"},
+		{"HTTPS chart with a bare v version", `component: c
+charts:
+  - {repository: "https://r", chart: c, sourceVersion: v, launched: [{image: "a:1", source: s}]}
+`, "needs repository, chart and sourceVersion"},
+		{"slash-only repository", `component: c
+charts:
+  - {repository: "/", chart: c, sourceVersion: "1", launched: [{image: "a:1", source: s}]}
+`, "needs repository, chart and sourceVersion"},
 		{"chart missing chart", `component: c
 charts:
   - {repository: r, sourceVersion: "1", launched: [{image: "a:1", source: s}]}
@@ -223,6 +231,14 @@ charts:
 	if err != nil {
 		t.Fatalf("ParseDeclaredImages() error = %v", err)
 	}
+	twoTags, err := ParseDeclaredImages("c", []byte(`component: c
+charts:
+  - {repository: oci://o.example.com, chart: c, sourceVersion: 1.7.0, launched: [{image: "plain:1", source: s}]}
+  - {repository: oci://o.example.com, chart: c, sourceVersion: v1.7.0, launched: [{image: "prefixed:1", source: s}]}
+`))
+	if err != nil {
+		t.Fatalf("ParseDeclaredImages() error = %v", err)
+	}
 
 	tests := []struct {
 		name                       string
@@ -236,7 +252,9 @@ charts:
 		{"relocated repository, single match", single, "oci://registry.internal/charts", "c", "1.0.0",
 			"oci://example.com/charts", ""},
 		{"relocated repository, ambiguous", d, "oci://registry.internal/charts", "c", "1.0.0", "",
-			"matches entries from 2 other repositories"},
+			"matches 2 entries from other repositories"},
+		{"two tags of one OCI repository relocated to HTTPS are ambiguous", twoTags, "https://mirror.internal", "c",
+			"1.7.0", "", "matches 2 entries from other repositories"},
 		{"version with no entry", d, "oci://example.com/charts", "c", "2.0.0", "",
 			`component "c": no entry for chart oci://example.com/charts c@2.0.0`},
 		{"chart with no entry", d, "https://third.example.com", "missing", "3.0.0", "", "no entry for chart"},
@@ -262,6 +280,10 @@ charts:
 			"oci://o.example.com", ""},
 		{"OCI entry relocated to HTTPS compares without the v", versioned, "https://mirror.internal", "tagged", "1.7.0",
 			"oci://o.example.com", ""},
+		{"OCI entry with underscore relocated to HTTPS matched by plus", versioned, "https://mirror.internal",
+			"underscore", "1.2.3+b", "oci://o.example.com", ""},
+		{"HTTPS v-prefixed entry relocated to OCI matched without the v", versioned, "oci://mirror.internal",
+			"prefixed", "3.0.26", "https://h.example.com", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -100,11 +100,11 @@ func (d *DeclaredImages) validate() error {
 	}
 	seen := map[string]struct{}{}
 	for _, c := range d.Charts {
-		if c.Repository == "" || c.Chart == "" || c.SourceVersion == "" {
+		repository, version := repositoryKey(c.Repository), chartVersionKey(c.Repository, c.SourceVersion)
+		if repository == "" || c.Chart == "" || version == "" {
 			return d.invalid("chart entry needs repository, chart and sourceVersion")
 		}
-		key := fmt.Sprintf("chart %s %s@%s", repositoryKey(c.Repository), path.Base(c.Chart),
-			chartVersionKey(c.Repository, c.SourceVersion))
+		key := fmt.Sprintf("chart %s %s@%s", repository, path.Base(c.Chart), version)
 		if err := d.checkEntry(seen, key, c.Launched); err != nil {
 			return err
 		}
@@ -154,10 +154,27 @@ func repositoryKey(repository string) string {
 // other repository drops a leading "v", as deployer.NormalizeVersion does and
 // as Helm resolves a version from a repository index.
 func chartVersionKey(repository, version string) string {
-	if strings.HasPrefix(repository, "oci://") {
+	if isOCI(repository) {
 		return helm.ChartVersion(repository, version)
 	}
 	return strings.TrimPrefix(version, "v")
+}
+
+// sameChartVersion reports whether entryVersion, read from entryRepository,
+// and version, read from repository, name the same chart. Each is first read
+// by its own repository's rules. A leading "v" does not count when either
+// repository is not OCI, since a chart that index resolution names with or
+// without it carries the same tag when mirrored to or from OCI.
+func sameChartVersion(entryRepository, entryVersion, repository, version string) bool {
+	e, q := chartVersionKey(entryRepository, entryVersion), chartVersionKey(repository, version)
+	if isOCI(entryRepository) != isOCI(repository) {
+		e, q = strings.TrimPrefix(e, "v"), strings.TrimPrefix(q, "v")
+	}
+	return e == q
+}
+
+func isOCI(repository string) bool {
+	return strings.HasPrefix(repository, "oci://")
 }
 
 // validImageRef rejects a reference that does not parse or that names neither
@@ -175,22 +192,23 @@ func validImageRef(ref string) error {
 
 // ChartFor returns the entry for a deployed chart. Charts match by the last
 // path segment of chart and by version, and the entry from repository wins.
-// Versions compare in the form a deployer installs them from repository, so
-// over HTTP or HTTPS a leading "v" does not count, and for an OCI repository
-// "_" and "+" are the same. When repository has no entry for the chart at any
-// version, as for a chart mirrored to an internal repository, the only entry
-// from another repository with that chart and version applies. It returns an
-// ErrCodeInvalidRequest error when no entry applies, or when several do.
+// Versions compare in the form a deployer installs them, each read by its own
+// repository's rules, so over HTTP or HTTPS a leading "v" does not count, and
+// for an OCI repository "_" and "+" are the same. A leading "v" also does not
+// count between an OCI and a non-OCI repository. When repository has no entry
+// for the chart at any version, as for a chart mirrored to an internal
+// repository, the only entry from another repository with that chart and
+// version applies. It returns an ErrCodeInvalidRequest error when no entry
+// applies, or when several do.
 func (d *DeclaredImages) ChartFor(repository, chart, version string) (*DeclaredChart, error) {
 	var matches []*DeclaredChart
 	repositoryKnown := false
-	want := chartVersionKey(repository, version)
 	for i := range d.Charts {
 		c := &d.Charts[i]
 		if path.Base(c.Chart) != path.Base(chart) {
 			continue
 		}
-		sameVersion := chartVersionKey(repository, c.SourceVersion) == want
+		sameVersion := sameChartVersion(c.Repository, c.SourceVersion, repository, version)
 		if repositoryKey(c.Repository) == repositoryKey(repository) {
 			if sameVersion {
 				return c, nil
@@ -210,6 +228,6 @@ func (d *DeclaredImages) ChartFor(repository, chart, version string) (*DeclaredC
 	case 1:
 		return matches[0], nil
 	}
-	return nil, d.invalid(fmt.Sprintf("%s matches entries from %d other repositories. Add an entry for %s",
+	return nil, d.invalid(fmt.Sprintf("%s matches %d entries from other repositories. Add an entry for %s",
 		deployed, len(matches), repository))
 }
