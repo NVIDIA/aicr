@@ -144,6 +144,24 @@ func TestValidateCRDOwnership(t *testing.T) {
 			"apiVersion: apiextensions.k8s.io/v1\nmetadata:\n  name: backends.example.io\n"),
 		"components/a/hash-in-name.yaml": []byte(strings.Replace(crdDoc("backends.example.io"), "backends.example.io", "backends.example.io#x", 1)),
 		"components/a/null-name.yaml":    []byte(strings.Replace(crdDoc("backends.example.io"), "backends.example.io", "null", 1)),
+		"components/a/quoted-static-templated.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\n" +
+			"metadata:\n" +
+			"  name: \"backends.example.io\"\n" +
+			"  labels:\n" +
+			"    app: {{ .Chart.Name }}\n"),
+		"components/a/block-left-open-by-crd.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\n" +
+			"metadata:\n" +
+			"  name: widgets.example.io\n" +
+			"{{- if .Values.legacy }}\n" +
+			"---\n" + crdDoc("backends.example.io") +
+			"{{- end }}\n"),
+		"components/a/stray-end.yaml": []byte("{{- end }}\n" +
+			"---\n" +
+			"{{- if .Values.legacy }}\n" +
+			"---\n" + crdDoc("backends.example.io") +
+			"{{- end }}\n"),
 		"components/a/templated-name.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
 			"kind: CustomResourceDefinition\n" +
 			"metadata:\n" +
@@ -376,6 +394,29 @@ func TestValidateCRDOwnership(t *testing.T) {
 			code:    errors.ErrCodeInvalidRequest,
 		},
 		{
+			name: "a quoted static name in a templated document is still checked",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/quoted-static-templated.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+			wantErr: "backends.example.io",
+			code:    errors.ErrCodeInvalidRequest,
+		},
+		{
+			name: "a block a CRD document leaves open guards the next document",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/block-left-open-by-crd.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+		},
+		{
+			name: "a stray end does not cancel a later block",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/stray-end.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+		},
+		{
 			name: "a CRD document that does not parse fails closed",
 			refs: []ComponentRef{
 				{Name: "a", ManifestFiles: []string{"components/a/broken-crd.yaml"}},
@@ -462,6 +503,9 @@ func TestValidateCRDOwnershipHonorsCanceledContext(t *testing.T) {
 		t.Fatal("expected a context error, got nil")
 	}
 	errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
+	if want := "CRD ownership check canceled"; !strings.Contains(err.Error(), want) {
+		t.Errorf("error %q does not contain %q, so the loop did not stop the check itself", err, want)
+	}
 }
 
 // conflictingInferenceOverlay returns the eks-inference overlay with a
@@ -509,6 +553,24 @@ func TestBuilderAllowsOverlayDisabledCRDOwner(t *testing.T) {
 	if _, err := NewBuilder(WithDataProvider(provider)).BuildFromCriteria(context.Background(),
 		&Criteria{Service: CriteriaServiceEKS, Intent: CriteriaIntentInference}); err != nil {
 		t.Fatalf("BuildFromCriteria() error = %v, want the disabled owner ignored", err)
+	}
+}
+
+// agentgateway-crds reaches eks-inference through the platform-inference mixin,
+// and an overlay that names a mixin's component puts it in the chain first, so
+// the mixin's own ref is then refused. Disabling the duplicate owner therefore
+// works for gateway-api-crds there and not for agentgateway-crds.
+func TestBuilderRejectsDisablingMixinCRDOwner(t *testing.T) {
+	provider := conflictingInferenceOverlay(t, NewEmbeddedDataProvider(GetEmbeddedFS(), ""),
+		"    - name: agentgateway-crds\n      overrides:\n        enabled: false\n")
+	_, err := NewBuilder(WithDataProvider(provider)).BuildFromCriteria(context.Background(),
+		&Criteria{Service: CriteriaServiceEKS, Intent: CriteriaIntentInference})
+	if err == nil {
+		t.Fatal("BuildFromCriteria() succeeded, want the overlay's agentgateway-crds ref refused")
+	}
+	errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+	if want := `mixin "platform-inference" component "agentgateway-crds"`; !strings.Contains(err.Error(), want) {
+		t.Errorf("error %q does not contain %q", err, want)
 	}
 }
 
