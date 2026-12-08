@@ -95,6 +95,12 @@ func TestValidateCRDOwnership(t *testing.T) {
 			"    note: x {{- if .Values.legacy }}\n" +
 			"  name: backends.example.io\n" +
 			"  {{- end }}\n"),
+		"components/a/quoted-block-markers.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\n" +
+			"metadata:\n" +
+			"  note: \"{{- if .Values.legacy }}\"\n" +
+			"  name: backends.example.io\n" +
+			"  extra: \"{{- end }}\"\n"),
 		"components/a/templated-name.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
 			"kind: CustomResourceDefinition\n" +
 			"metadata:\n" +
@@ -259,6 +265,13 @@ func TestValidateCRDOwnership(t *testing.T) {
 			},
 		},
 		{
+			name: "a name inside a block whose markers parse as strings is skipped",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/quoted-block-markers.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+		},
+		{
 			name: "a CRD document that does not parse fails closed",
 			refs: []ComponentRef{
 				{Name: "a", ManifestFiles: []string{"components/a/broken-crd.yaml"}},
@@ -322,6 +335,7 @@ func TestValidateCRDOwnershipHonorsCanceledContext(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected a context error, got nil")
 	}
+	errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
 }
 
 // conflictingInferenceOverlay returns the eks-inference overlay with a

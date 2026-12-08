@@ -69,7 +69,8 @@ func validateCRDOwnership(ctx context.Context, provider DataProvider, refs []Com
 	if provider == nil {
 		provider = defaultEmbeddedProvider
 	}
-	owners := make(map[string]string)
+	type owner struct{ component, file string }
+	owners := make(map[string]owner)
 	for i := range refs {
 		ref := &refs[i]
 		if !ref.IsEnabled() {
@@ -87,21 +88,27 @@ func validateCRDOwnership(ctx context.Context, provider DataProvider, refs []Com
 				return err
 			}
 			for _, name := range names {
-				owner, seen := owners[name]
+				first, seen := owners[name]
 				if !seen {
-					owners[name] = ref.Name
+					owners[name] = owner{ref.Name, file}
 					continue
 				}
-				if owner == ref.Name {
+				if first.component == ref.Name {
 					continue
 				}
-				pair := []string{owner, ref.Name}
-				sort.Strings(pair)
+				pair := []owner{first, {ref.Name, file}}
+				sort.Slice(pair, func(i, j int) bool { return pair[i].component < pair[j].component })
 				return errors.NewWithContext(errors.ErrCodeInvalidRequest,
 					fmt.Sprintf("CustomResourceDefinition %s is installed by both %s and %s; "+
-						"enable only one of them, or drop the file that carries it from one component's manifestFiles",
-						name, pair[0], pair[1]),
-					map[string]any{"reason": "crd-ownership-conflict", "crd": name, "components": pair, ctxKeyFile: file})
+						"enable only one of them, or drop the file that carries it from one component's "+
+						"manifestFiles or preManifestFiles",
+						name, pair[0].component, pair[1].component),
+					map[string]any{
+						"reason":     "crd-ownership-conflict",
+						"crd":        name,
+						"components": []string{pair[0].component, pair[1].component},
+						"files":      []string{pair[0].file, pair[1].file},
+					})
 			}
 		}
 	}
@@ -140,30 +147,25 @@ func manifestCRDNames(ctx context.Context, provider DataProvider, file string) (
 			slog.Debug("skipping CRD inside a template block", "file", file)
 			continue
 		}
+		if strings.Contains(doc, "{{") {
+			// Template actions can make a document unparseable or, quoted,
+			// parse while still deciding the name, so it is read line by line.
+			name, ok := templatedCRDName(doc)
+			if !ok {
+				slog.Debug("skipping templated CRD whose name is not static", "file", file)
+				continue
+			}
+			names = append(names, name)
+			continue
+		}
 		var crd struct {
 			Metadata struct {
 				Name string `yaml:"name"`
 			} `yaml:"metadata"`
 		}
 		if err := yaml.Unmarshal([]byte(doc), &crd); err != nil {
-			if !strings.Contains(doc, "{{") {
-				return nil, errors.Wrap(errors.ErrCodeInvalidRequest,
-					"CustomResourceDefinition in manifest file "+file+" is not valid YAML", err)
-			}
-			name, ok := templatedCRDName(doc)
-			if !ok {
-				// The name is itself a template action, or metadata is generated
-				// whole: it is only known after rendering.
-				slog.Debug("skipping templated CRD whose name is not static", "file", file)
-				continue
-			}
-			crd.Metadata.Name = name
-		}
-		if strings.Contains(crd.Metadata.Name, "{{") {
-			// A quoted template decodes as a string, but its rendered value is
-			// only known after rendering.
-			slog.Debug("skipping templated CRD whose name is not static", "file", file)
-			continue
+			return nil, errors.Wrap(errors.ErrCodeInvalidRequest,
+				"CustomResourceDefinition in manifest file "+file+" is not valid YAML", err)
 		}
 		if crd.Metadata.Name == "" {
 			return nil, errors.New(errors.ErrCodeInvalidRequest,
@@ -175,7 +177,7 @@ func manifestCRDNames(ctx context.Context, provider DataProvider, file string) (
 }
 
 // templatedCRDName reads metadata.name from the lines of a CRD document that
-// does not parse as YAML because of template actions. It reports false when
+// contains template actions. It reports false when
 // the name is not a static string, including a name that a template block
 // still open at its line selects.
 func templatedCRDName(doc string) (string, bool) {
