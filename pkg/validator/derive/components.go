@@ -24,6 +24,7 @@ import (
 	"context"
 	stderrors "errors"
 	"io"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
@@ -127,13 +128,13 @@ func componentRenderInput(ref recipe.ComponentRef, values map[string]any) manife
 	}
 }
 
-// listKind is the kind of a Kubernetes List, whose items are deployed as the
-// resources they wrap.
-const listKind = "List"
+// listKindSuffix ends the kind of a Kubernetes list, generic (List) or typed
+// (NodeWrightList), whose items Helm deploys as the resources they wrap.
+const listKindSuffix = "List"
 
 // renderedObjects decodes rendered manifest content as a YAML stream and
-// returns its objects, with the items of a List, at any depth, in place of
-// the List. A directive stays with its document. A document that does not
+// returns its objects, with the items of a list, at any depth, in place of
+// the list. A directive stays with its document. A document that does not
 // decode, or a List item that is not an object, is an error, so an object
 // the deployment would carry is never silently left out.
 func renderedObjects(rendered []byte) ([]map[string]any, error) {
@@ -156,13 +157,14 @@ func renderedObjects(rendered []byte) ([]map[string]any, error) {
 	}
 }
 
-// flattenList returns doc, or the objects a List wraps. A document with no
+// flattenList returns doc, or the objects a list wraps: a List, or a typed
+// list such as NodeWrightList, whose kind ends in List. A document with no
 // content returns nothing.
 func flattenList(doc map[string]any) ([]map[string]any, error) {
 	if len(doc) == 0 {
 		return nil, nil
 	}
-	if kind, _ := doc["kind"].(string); kind != listKind {
+	if kind, _ := doc["kind"].(string); !strings.HasSuffix(kind, listKindSuffix) {
 		return []map[string]any{doc}, nil
 	}
 	items, _ := doc["items"].([]any)

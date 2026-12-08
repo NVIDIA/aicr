@@ -365,6 +365,10 @@ func TestRDMAParsersFollowLists(t *testing.T) {
 	if err != nil || !slices.Equal(got, []string{"rdma/hca"}) {
 		t.Errorf("nicClusterPolicyResources(List) = %v, %v", got, err)
 	}
+	typed := "kind: SriovNetworkNodePolicyList\nitems:\n- kind: SriovNetworkNodePolicy\n  spec:\n    resourceName: rail_c\n"
+	if got, err = sriovNodePolicyResources([]byte(typed), SriovOperatorResourcePrefix); err != nil || !slices.Equal(got, []string{"nvidia.com/rail_c"}) {
+		t.Errorf("sriovNodePolicyResources(typed list) = %v, %v", got, err)
+	}
 	if _, err = sriovNodePolicyResources([]byte("kind: List\nitems:\n- not-an-object\n"), SriovOperatorResourcePrefix); err == nil {
 		t.Error("a List item that is not an object was accepted")
 	}

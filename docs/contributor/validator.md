@@ -878,6 +878,13 @@ input declares an entry that runs the check, whichever Jobs the controller
 goes on to plan, so a manifest that fails to render stops such a controller
 too. See `pkg/validator/v1/README.md`.
 
+The caller renders manifests with the Helm bundle's context: the effective
+chart name and the chart version as deployed (`renderInputFor` in
+`pkg/bundler/deployer/localformat`). Other deployers can differ; Flux renders
+a manifest-only component in a generated chart stamped with the AICR version.
+So a manifest should not make the name or presence of an object a check
+derives, such as a Nodewright CR, depend on `.Chart.Version`.
+
 A catalog entry can run a check under another name: its first argument names
 the check `validators.Run` dispatches on (`v1.ValidatorEntry.Check`). The
 derivation and the input-version guard both key on that check, not on the
