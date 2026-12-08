@@ -49,7 +49,8 @@ Charts generated from recipe manifests ship their templates unrendered, and
 helm-controller renders them when it reconciles the release. The generator
 also renders each one once, with the component's bundle-time values, and
 discards the output, so that values a template refuses with fail refuse the
-bundle. No other render error does, and a component with dynamic paths is not
+bundle. It leaves out a partial, a file named with a leading underscore,
+which Helm does not render on its own. No other render error does, and a component with dynamic paths is not
 rendered; both are logged. That render uses Sprig's default, as Helm does,
 which returns its fallback for false, zero, and an empty list or map.
 

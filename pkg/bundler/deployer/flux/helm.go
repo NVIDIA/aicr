@@ -242,7 +242,9 @@ func (g *Generator) chartDataFor(dirName, payloadVersion string) ChartData {
 // trialRenderManifests renders the templates of every chart the generator
 // builds from recipe manifests and discards the output, so that values a
 // template refuses with fail refuse the bundle here instead of failing the
-// release on the cluster. The templates ship unrendered either way.
+// release on the cluster. The templates ship unrendered either way. A partial,
+// a file named with a leading underscore, is left out: Helm does not render
+// one on its own.
 //
 // Nothing else refuses the bundle, because Helm renders these templates on
 // the cluster and may accept what this render does not. A template that
@@ -293,6 +295,9 @@ func (g *Generator) trialRenderManifests(ctx context.Context, refs []recipe.Comp
 			}
 			sort.Strings(names)
 			for _, name := range names {
+				if strings.HasPrefix(filepath.Base(name), "_") {
+					continue
+				}
 				if err := ctx.Err(); err != nil {
 					return errors.WrapCtxErr(err, errors.ErrCodeTimeout, "context cancelled while rendering manifests")
 				}

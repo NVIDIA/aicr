@@ -804,7 +804,9 @@ deployers keep such a value when they render. A manifest that the renderer
 cannot evaluate, such as one in an external `--data` directory that uses
 `.Release.Name`, `include` or `required`, is logged as not checked and left
 for Flux to render. The other deployers render with AICR's renderer when the
-bundle is built, so they refuse such a manifest.
+bundle is built, so they refuse such a manifest. The check also leaves out a
+file whose name starts with `_`, which Helm treats as a partial and does not
+render on its own; the other deployers render it like any other manifest.
 
 A component whose presence a configuration profile owns cannot be removed
 at all — `enabled=false` on it is rejected regardless of the rule above.

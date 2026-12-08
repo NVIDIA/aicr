@@ -297,7 +297,8 @@ it owes no notice window. Only a template's own `fail` refuses the bundle. A
 component with a `--dynamic` path is logged and not checked, because `flux`
 moves that path's value into a ConfigMap that is completed at install time,
 and a template that AICR's renderer cannot evaluate is logged and left for
-Flux. See
+Flux. A file whose name starts with `_`, which Helm treats as a partial, is
+not checked either. See
 [Overrides that cannot take effect are rejected](bundling.md#overrides-that-cannot-take-effect-are-rejected).
 
 **What to do.** Nothing, unless a pipeline generates a `flux` bundle from
