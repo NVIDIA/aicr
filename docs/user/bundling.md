@@ -590,7 +590,7 @@ than usual should state a higher count or override; a tier's readings record
 the cluster's total nodes, and its pods where known.
 
 An `argocd-helm` bundle sizes its upstream charts at install time instead,
-from the root value `sizing.nodeCount`, which defaults to the bundle's
+from the root value `deployer.sizing.nodeCount`, which defaults to the bundle's
 `--nodes` when it was generated with `--size-memory`, and to 0 otherwise.
 Generate a bundle meant for clusters of different sizes without
 `--size-memory`, and set the count when installing. `repoURL` is the registry
@@ -600,12 +600,12 @@ namespace the bundle was published to; a bundle pushed with
 ```bash
 helm install aicr-bundle . \
   --set repoURL=oci://ghcr.io/myorg \
-  --set sizing.nodeCount=200
+  --set deployer.sizing.nodeCount=200
 ```
 
 With `--vendor-charts` the charts are sized when the bundle is generated,
 like local charts, so pass `--nodes` and `--size-memory` then:
-`sizing.nodeCount` does not lower them.
+`deployer.sizing.nodeCount` does not lower them.
 
 Each sized child Application carries `aicr.run/sizing-node-count`, and
 `aicr.run/sizing-tier` naming the selected tier when that tier lowers a
@@ -630,7 +630,7 @@ The Network Operator limit is sized for large clusters only in the generic
 GB300 recipe. Other recipes keep a lower limit (2Gi on OKE, the chart default
 elsewhere), so raise `limits.memory` together with the request there: a
 request above its limit is rejected. The same holds for the GPU Operator when
-you state a GPU node count: every tier up to 2000 GPU nodes lowers its limit
+you request memory sizing (`--size-memory`): every tier up to 2000 GPU nodes lowers its limit
 below 4Gi, so a raised request needs `limits.memory` with it.
 
 The NIC configuration daemon, a per-node DaemonSet whose pods each cache every

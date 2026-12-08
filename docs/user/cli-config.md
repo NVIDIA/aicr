@@ -187,6 +187,7 @@ spec:
       workloadGate: ""
       workloadSelector: {}
       nodes: 2
+      sizeMemory: false               # lower sized controllers' memory for the nodes count; needs nodes
       storageClass: ""
       sharedStorageClass: ""          # RWX class for opt-in shared filesystems
     runtimeMetrics:

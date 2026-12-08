@@ -3,7 +3,7 @@
 A sizing file lowers a controller's memory request and limit for clusters
 smaller than the ones its values files are sized for, keyed on the GPU node
 count a user states with `aicr bundle --nodes --size-memory` or, on an
-`argocd-helm` bundle, `sizing.nodeCount`. This page is how you write or refine one.
+`argocd-helm` bundle, `deployer.sizing.nodeCount`. This page is how you write or refine one.
 
 The design is [ADR-030](https://github.com/NVIDIA/aicr/blob/main/docs/design/030-node-count-sizing.md).
 The schema and loader live in the `pkg/recipe/sizing` package; the generation-time pass
@@ -30,16 +30,17 @@ a value is a data change.
   the bundle's own count selects is checked; every other row leaves out a limit that is
   below the static request, so a bundle with no count always builds.
 - On `argocd-helm`, an upstream chart that is not vendored is sized at install
-  time: the bundler writes `static/<name>-sizing.yaml` with one row per tier
+  time: the bundler writes `sizing/<name>.yaml` with one row per tier
   bound, and the child Application template merges the row
-  `sizing.nodeCount` selects between the static values and the component's
+  `deployer.sizing.nodeCount` selects between the static values and the component's
   root-chart values. Vendored and local charts are sized at generation time.
   The template does not compare quantities, so a request set at install time
   above the selected limit is rejected by the API server at sync.
 - A `--dynamic` path wins over sizing: a request or limit it reaches is left
   out of every row, because its root-chart value is merged after the row.
-- A path that a bundle-rendered manifest reads is never sized: that manifest
-  is rendered at generation time and cannot see install-time values.
+- A sizing file must not name a path that a bundle-rendered manifest reads:
+  that manifest is rendered at generation time and cannot see install-time
+  values. Nothing enforces this; it is checked in review.
 
 ## The file
 
@@ -81,22 +82,25 @@ The block shows the fields. Its values are not a derived tier, and a real
 file declares every shared bound.
 
 The loader fails closed on: an `apiVersion` or `kind` other than
-`aicr.run/v1beta1` and `ComponentSizing`; a malformed `path`; a `basis` other
-than `gpuNodes`; `maxNodes` values that do not strictly ascend; an
-unparseable quantity; a limit below its request; a tier value above the same
+`aicr.run/v1beta1` and `ComponentSizing`; an unknown field; more than one YAML
+document; no `resources`, or a resource with no `tiers`; a malformed `path`,
+or one that overlaps another resource's; a `basis` other than `gpuNodes`;
+`maxNodes` values that are not positive or do not strictly ascend; an
+unparseable, zero or negative quantity; a limit below its request; a tier value above the same
 field in the next higher tier; a request or limit set in a tier above one
 that leaves it out; a limit at or below a `truncatedAt` recorded
 in the same tier; a tier that sets `requests` or `limits` with no measurement
-whose `sets` names it; and a measurement missing `kind`, `gpuNodes`, `max` or
+whose `sets` names it; a `sets` entry other than `requests` or `limits`, or
+one naming a field the tier does not set; and a measurement missing `kind`, `gpuNodes`, `max` or
 `date`, a windowed one missing `window`, or a windowed one that sets `limits`
 missing `nodes`. Any one failure rejects the whole file.
 
 An instantaneous reading that sets a limit without `nodes` covers clusters
 only up to its `gpuNodes` in total.
 
-`TestRegistrySizingPathsAreSet` fails when a sizing path sets memory in none
-of the component's `values*.yaml` files, so a key renamed by a chart bump
-cannot turn sizing into a silent no-op. No unit test asserts a real tier's
+`TestRegistrySizingPathsAreSet` fails when a request or limit a tier sets is
+set in none of the component's `values*.yaml` files, so a key renamed by a
+chart bump or a dropped default cannot turn sizing into a silent no-op. No unit test asserts a real tier's
 values; they are validated against measurements, not pinned in the suite. The
 stock render golden does hash the values the lowest tier produces, so it
 changes with that tier.
@@ -105,7 +109,7 @@ Every component's file declares the same `maxNodes` bounds, so one count
 selects the same row everywhere; `TestRegistrySizingFilesShareBounds` fails
 otherwise. Do not name a path that one of the component's bundle-rendered
 manifests reads: those are rendered at generation time and cannot follow
-`sizing.nodeCount`.
+`deployer.sizing.nodeCount`.
 
 ## Deriving a tier
 
@@ -180,8 +184,8 @@ reading is one `kubectl top pod` sample; it is a floor, not a peak.
    now decide each field, and drop readings nothing uses any more.
 4. Run `go test ./pkg/recipe/sizing/` and bundle the recipe at a count
    inside the tier to see the new values. A change to the lowest tier also
-   moves the stock render golden, which bundles every leaf at `--nodes 3 --size-memory`:
-   regenerate it with
+   moves the stock render golden, whose `h100-eks-ubuntu-training-kubeflow+size-memory`
+   entry bundles that one leaf at `--nodes 3 --size-memory`: regenerate it with
    `AICR_UPDATE_GOLDEN=1 go test ./pkg/bundler/ -run TestStockRenderParityGolden`.
 
 Before each release that changes a sized component's pin or values, re-read
