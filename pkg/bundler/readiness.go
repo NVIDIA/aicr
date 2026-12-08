@@ -338,10 +338,10 @@ func componentBoolValue(values map[string]any, valuePath string) bool {
 // network-operator without attaching an NCP has nothing for the gate to
 // assert on and the gate would poll to --max-wait timeout (#2337).
 //
-// Sibling predicate: validators/deployment/expected_resources.go's
-// recipeDeclaresRDMAFabric encodes the same "does this recipe stand up
-// an NCP?" question for the RDMA-fabric-readiness check, but decides via
-// a filename substring (nicClusterPolicyManifestMarker) over a single
+// Sibling predicate: pkg/validator/v1's DeclaresRDMAFabric encodes the
+// same "does this recipe stand up an NCP?" question for the
+// RDMA-fabric-readiness check, but decides via a filename substring
+// (NICClusterPolicyManifestMarker) over a single
 // ref's ManifestFiles rather than by scanning manifest content across
 // every ref. Package layering blocks direct reuse, so the two functions
 // have deliberately different names and must be kept in sync when a
