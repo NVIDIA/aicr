@@ -245,6 +245,9 @@ func (b *Builder) buildWithStore(ctx context.Context, c *Criteria, opts []BuildO
 	if err := result.ValidateCoherence(); err != nil {
 		return nil, err
 	}
+	if err := validateCRDOwnership(buildCtx, result.DataProvider(), result.ComponentRefs); err != nil {
+		return nil, err
+	}
 
 	if err := result.ValidateArtifactLock(buildCtx, result.ComponentRefs, nil, nil); err != nil {
 		return nil, err

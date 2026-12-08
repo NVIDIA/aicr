@@ -416,7 +416,12 @@ componentRefs:
 ```
 
 The files are the ones `agentgateway-crds` installs, so a recipe enables one of
-the two components, never both.
+the two components, never both. Recipe resolution enforces this: when two
+enabled components list manifest files that carry the same
+CustomResourceDefinition, `aicr recipe` fails with an error that names the CRD
+and both components. The check reads `manifestFiles` and `preManifestFiles`;
+CRDs an upstream chart installs from its own `crds/` directory are not seen
+without rendering the chart.
 
 The performance validator's `gateway-epp` routing mode attaches its HTTPRoute
 from a per-run namespace named `aicr-inference-perf-<run>`, so the Gateway's

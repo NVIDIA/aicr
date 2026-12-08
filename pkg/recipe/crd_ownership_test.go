@@ -1,0 +1,274 @@
+// Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package recipe
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/recipe/providertest"
+)
+
+func crdDoc(name string) string {
+	return "apiVersion: apiextensions.k8s.io/v1\n" +
+		"kind: CustomResourceDefinition\n" +
+		"metadata:\n" +
+		"  name: " + name + "\n" +
+		"spec:\n" +
+		"  group: example.io\n"
+}
+
+func TestValidateCRDOwnership(t *testing.T) {
+	files := map[string][]byte{
+		"components/a/gateway.yaml": []byte(crdDoc("gateways.gateway.networking.k8s.io") + "---\n" +
+			crdDoc("httproutes.gateway.networking.k8s.io")),
+		"components/b/gateway.yaml":   []byte(crdDoc("httproutes.gateway.networking.k8s.io")),
+		"components/b/inference.yaml": []byte(crdDoc("inferencepools.inference.networking.k8s.io")),
+		"components/b/namespace.yaml": []byte("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: shared\n"),
+		"components/a/namespace.yaml": []byte("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: shared\n"),
+		"components/a/templated.yaml": []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: {{ .Release.Name }}\n"),
+		"components/a/broken-crd.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\nmetadata: [\n"),
+		"components/a/commented.yaml": []byte("# first\n" + strings.Replace(crdDoc("tlsroutes.gateway.networking.k8s.io"),
+			"kind: CustomResourceDefinition", "kind: CustomResourceDefinition # shared", 1) +
+			"--- # second\n" + crdDoc("grpcroutes.gateway.networking.k8s.io")),
+		"components/b/commented.yaml": []byte(crdDoc("grpcroutes.gateway.networking.k8s.io")),
+		"components/a/templated-crd.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\n" +
+			"metadata:\n" +
+			"  labels:\n" +
+			"    app.kubernetes.io/name: {{ .Release.Name }}\n" +
+			"  name: backends.example.io # static\n" +
+			"spec:\n" +
+			"  versions:\n" +
+			"{{ toYaml .Values.versions | indent 4 }}\n"),
+		"components/b/backends.yaml": []byte(crdDoc("backends.example.io")),
+		"components/a/conditional.yaml": []byte("{{- if .Values.installCRDs }}\n" +
+			crdDoc("backends.example.io") + "{{- end }}\n"),
+		"components/a/templated-name.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\n" +
+			"metadata:\n" +
+			"  name: {{ .Values.crdName }}\n" +
+			"spec:\n" +
+			"{{ toYaml .Values.spec | indent 2 }}\n"),
+	}
+	disabled := map[string]any{"enabled": false}
+
+	tests := []struct {
+		name    string
+		refs    []ComponentRef
+		wantErr string
+		code    errors.ErrorCode
+	}{
+		{
+			name: "same CRD from two components is rejected and names both owners",
+			refs: []ComponentRef{
+				{Name: "agentgateway-crds", ManifestFiles: []string{"components/a/gateway.yaml"}},
+				{Name: "gateway-api-crds", ManifestFiles: []string{"components/b/gateway.yaml"}},
+			},
+			wantErr: "httproutes.gateway.networking.k8s.io",
+			code:    errors.ErrCodeInvalidRequest,
+		},
+		{
+			name: "same file listed by two components is rejected",
+			refs: []ComponentRef{
+				{Name: "agentgateway-crds", ManifestFiles: []string{"components/b/inference.yaml"}},
+				{Name: "gateway-api-crds", ManifestFiles: []string{"components/b/inference.yaml"}},
+			},
+			wantErr: "inferencepools.inference.networking.k8s.io",
+			code:    errors.ErrCodeInvalidRequest,
+		},
+		{
+			name: "pre-manifest CRDs count toward ownership",
+			refs: []ComponentRef{
+				{Name: "agentgateway-crds", PreManifestFiles: []string{"components/a/gateway.yaml"}},
+				{Name: "gateway-api-crds", ManifestFiles: []string{"components/b/gateway.yaml"}},
+			},
+			wantErr: "httproutes.gateway.networking.k8s.io",
+			code:    errors.ErrCodeInvalidRequest,
+		},
+		{
+			name: "both components present but only one installs the CRDs",
+			refs: []ComponentRef{
+				{Name: "agentgateway-crds", Chart: "agentgateway-crds", Source: "oci://example"},
+				{Name: "gateway-api-crds", ManifestFiles: []string{"components/a/gateway.yaml", "components/b/inference.yaml"}},
+			},
+		},
+		{
+			name: "one component listing a CRD twice is not a conflict",
+			refs: []ComponentRef{
+				{Name: "gateway-api-crds", ManifestFiles: []string{"components/a/gateway.yaml", "components/b/gateway.yaml"}},
+			},
+		},
+		{
+			name: "a disabled component owns nothing",
+			refs: []ComponentRef{
+				{Name: "agentgateway-crds", ManifestFiles: []string{"components/a/gateway.yaml"}, Overrides: disabled},
+				{Name: "gateway-api-crds", ManifestFiles: []string{"components/b/gateway.yaml"}},
+			},
+		},
+		{
+			name: "shared non-CRD objects are out of scope",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/namespace.yaml", "components/a/templated.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/namespace.yaml"}},
+			},
+		},
+		{
+			name: "commented kind and separator lines still split and match",
+			refs: []ComponentRef{
+				{Name: "agentgateway-crds", ManifestFiles: []string{"components/a/commented.yaml"}},
+				{Name: "gateway-api-crds", ManifestFiles: []string{"components/b/commented.yaml"}},
+			},
+			wantErr: "grpcroutes.gateway.networking.k8s.io",
+			code:    errors.ErrCodeInvalidRequest,
+		},
+		{
+			name: "a templated CRD with a static name is still checked",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/templated-crd.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+			wantErr: "backends.example.io",
+			code:    errors.ErrCodeInvalidRequest,
+		},
+		{
+			name: "a CRD whose name is a template action is skipped, not rejected",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/templated-name.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+		},
+		{
+			name: "a CRD inside a conditional template block is skipped",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/conditional.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+		},
+		{
+			name: "a CRD document that does not parse fails closed",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/broken-crd.yaml"}},
+			},
+			wantErr: "components/a/broken-crd.yaml",
+			code:    errors.ErrCodeInvalidRequest,
+		},
+		{
+			name: "a missing manifest file is left for bundling to report",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/missing.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/gateway.yaml"}},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateCRDOwnership(context.Background(), providertest.NewMap(files), tt.refs)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("expected an error containing %q, got nil", tt.wantErr)
+			}
+			errorstest.WantReportedCode(t, err, tt.code)
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("error %q does not contain %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestValidateCRDOwnershipNamesBothOwners(t *testing.T) {
+	files := map[string][]byte{
+		"a.yaml": []byte(crdDoc("gateways.gateway.networking.k8s.io")),
+		"b.yaml": []byte(crdDoc("gateways.gateway.networking.k8s.io")),
+	}
+	refs := []ComponentRef{
+		{Name: "gateway-api-crds", ManifestFiles: []string{"b.yaml"}},
+		{Name: "agentgateway-crds", ManifestFiles: []string{"a.yaml"}},
+	}
+	err := validateCRDOwnership(context.Background(), providertest.NewMap(files), refs)
+	if err == nil {
+		t.Fatal("expected an ownership error, got nil")
+	}
+	want := "CustomResourceDefinition gateways.gateway.networking.k8s.io is installed by both " +
+		"agentgateway-crds and gateway-api-crds"
+	if !strings.Contains(err.Error(), want) {
+		t.Errorf("error %q does not contain %q", err, want)
+	}
+}
+
+func TestValidateCRDOwnershipHonorsCanceledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	refs := []ComponentRef{{Name: "a", ManifestFiles: []string{"a.yaml"}}}
+	err := validateCRDOwnership(ctx, providertest.NewMap(map[string][]byte{"a.yaml": []byte(crdDoc("x.example.io"))}), refs)
+	if err == nil {
+		t.Fatal("expected a context error, got nil")
+	}
+}
+
+// An external overlay that adds gateway-api-crds beside the agentgateway-crds
+// ref the platform-inference mixin carries, both listing the same vendored
+// manifests, must fail resolution rather than produce a bundle whose second
+// release fails Helm's ownership check at install time.
+func TestBuilderRejectsDuplicateCRDOwners(t *testing.T) {
+	ctx := context.Background()
+	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), "")
+	overlay, err := embedded.ReadFile(ctx, overlaysDir+"eks-inference.yaml")
+	if err != nil {
+		t.Fatalf("read eks-inference overlay: %v", err)
+	}
+	conflicting := strings.Replace(string(overlay), "  componentRefs: []",
+		"  componentRefs:\n"+
+			"    - name: gateway-api-crds\n"+
+			"      type: Helm\n"+
+			"      manifestFiles:\n"+
+			"        - components/agentgateway-crds/manifests/gateway-api-crds.yaml\n", 1)
+	if conflicting == string(overlay) {
+		t.Fatal("eks-inference overlay no longer has an empty componentRefs list to extend")
+	}
+	registry, err := embedded.ReadFile(ctx, RegistryFileName)
+	if err != nil {
+		t.Fatalf("read registry: %v", err)
+	}
+	provider, err := NewLayeredDataProvider(embedded, LayeredProviderConfig{
+		ExternalDir: providertest.WriteDir(t, map[string][]byte{
+			RegistryFileName:                   registry,
+			overlaysDir + "eks-inference.yaml": []byte(conflicting),
+		}),
+	})
+	if err != nil {
+		t.Fatalf("NewLayeredDataProvider: %v", err)
+	}
+	t.Cleanup(func() { EvictCachedRegistry(provider) })
+
+	_, err = NewBuilder(WithDataProvider(provider)).BuildFromCriteria(ctx,
+		&Criteria{Service: CriteriaServiceEKS, Intent: CriteriaIntentInference})
+	if err == nil {
+		t.Fatal("BuildFromCriteria() succeeded, want a duplicate CRD owner error")
+	}
+	errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+	if !strings.Contains(err.Error(), "installed by both agentgateway-crds and gateway-api-crds") {
+		t.Errorf("error %q does not name both owners", err)
+	}
+}

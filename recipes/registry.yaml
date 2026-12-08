@@ -1558,8 +1558,9 @@ components:
     # Gateway API Inference Extension CRDs, for an inference gateway other
     # than agentgateway to depend on. Its ref lists the files vendored under
     # components/agentgateway-crds/manifests/ rather than a copy, so the two
-    # install byte-identical CRDs. No shipped recipe enables it, and a recipe
-    # must not enable it beside agentgateway-crds: the second release fails
+    # install byte-identical CRDs. No shipped recipe enables it. Recipe
+    # resolution rejects a recipe in which it and agentgateway-crds both list
+    # the same CRD manifests; installed anyway, the second release would fail
     # Helm's ownership check on the CRDs the first one installed.
     helm:
       defaultRepository: ""

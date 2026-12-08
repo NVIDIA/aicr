@@ -1,0 +1,188 @@
+// Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package recipe
+
+import (
+	"context"
+	stderrors "errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"regexp"
+	"sort"
+	"strings"
+
+	"aicr.run/pkg/errors"
+	"gopkg.in/yaml.v3"
+)
+
+// Manifest files are Go templates rendered by pkg/manifest, so they are matched
+// line by line rather than decoded whole: only documents whose top-level kind
+// is CustomResourceDefinition are decoded, and a document that still does not
+// parse because of template actions has its name read from its metadata lines.
+var (
+	crdKindLine           = regexp.MustCompile(`(?m)^kind:[ \t]*["']?CustomResourceDefinition["']?[ \t]*(?:#.*)?\r?$`)
+	yamlDocumentSeparator = regexp.MustCompile(`(?m)^---[ \t]*(?:#.*)?\r?$`)
+	metadataLine          = regexp.MustCompile(`^metadata:[ \t]*(?:#.*)?$`)
+	nameLine              = regexp.MustCompile(`^name:[ \t]*(.*?)[ \t]*(?:#.*)?$`)
+	templateControl       = regexp.MustCompile(`\{\{-?\s*(?:if|with|range|else|end)\b`)
+)
+
+// validateCRDOwnership rejects a recipe in which two enabled components
+// install the same CustomResourceDefinition from their manifest files. The
+// second Helm release would fail its ownership check on a CRD the first one
+// installed, so the conflict is reported at resolution with the CRD and both
+// owners named.
+//
+// The check is keyed on CRD names, not on component names: two components
+// that are both present are fine as long as only one of them installs a given
+// CRD. It reads ManifestFiles and PreManifestFiles only. CRDs that an upstream
+// chart installs from its own crds/ directory are not known without rendering
+// the chart and are out of scope.
+func validateCRDOwnership(ctx context.Context, provider DataProvider, refs []ComponentRef) error {
+	if provider == nil {
+		provider = defaultEmbeddedProvider
+	}
+	owners := make(map[string]string)
+	for i := range refs {
+		ref := &refs[i]
+		if !ref.IsEnabled() {
+			continue
+		}
+		files := make([]string, 0, len(ref.PreManifestFiles)+len(ref.ManifestFiles))
+		files = append(files, ref.PreManifestFiles...)
+		files = append(files, ref.ManifestFiles...)
+		for _, file := range files {
+			if err := ctx.Err(); err != nil {
+				return errors.WrapCtxErr(err, errors.ErrCodeTimeout, "CRD ownership check canceled")
+			}
+			names, err := manifestCRDNames(ctx, provider, file)
+			if err != nil {
+				return err
+			}
+			for _, name := range names {
+				owner, seen := owners[name]
+				if !seen {
+					owners[name] = ref.Name
+					continue
+				}
+				if owner == ref.Name {
+					continue
+				}
+				pair := []string{owner, ref.Name}
+				sort.Strings(pair)
+				return errors.NewWithContext(errors.ErrCodeInvalidRequest,
+					fmt.Sprintf("CustomResourceDefinition %s is installed by both %s and %s; "+
+						"enable only one of them, or drop the file that carries it from one component's manifestFiles",
+						name, pair[0], pair[1]),
+					map[string]any{"reason": "crd-ownership-conflict", "crd": name, "components": pair, ctxKeyFile: file})
+			}
+		}
+	}
+	return nil
+}
+
+// manifestCRDNames returns the metadata.name of every CustomResourceDefinition
+// document in file, and nothing for a file that does not exist.
+func manifestCRDNames(ctx context.Context, provider DataProvider, file string) ([]string, error) {
+	data, err := provider.ReadFile(ctx, file)
+	if err != nil {
+		if stderrors.Is(err, fs.ErrNotExist) {
+			// Bundling reports a missing manifest against the data directory
+			// it was expected in; resolution has never required the file.
+			return nil, nil
+		}
+		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
+			"failed to read manifest file "+file)
+	}
+
+	var names []string
+	for _, doc := range yamlDocumentSeparator.Split(string(data), -1) {
+		if !crdKindLine.MatchString(doc) {
+			continue
+		}
+		if templateControl.MatchString(doc) {
+			// Whether the CRD renders depends on values only known at bundling.
+			slog.Debug("skipping CRD inside a conditional template block", "file", file)
+			continue
+		}
+		var crd struct {
+			Metadata struct {
+				Name string `yaml:"name"`
+			} `yaml:"metadata"`
+		}
+		if err := yaml.Unmarshal([]byte(doc), &crd); err != nil {
+			if !strings.Contains(doc, "{{") {
+				return nil, errors.Wrap(errors.ErrCodeInvalidRequest,
+					"CustomResourceDefinition in manifest file "+file+" is not valid YAML", err)
+			}
+			name, ok := templatedCRDName(doc)
+			if !ok {
+				// The name is itself a template action, or metadata is generated
+				// whole: it is only known after rendering.
+				slog.Debug("skipping templated CRD whose name is not static", "file", file)
+				continue
+			}
+			crd.Metadata.Name = name
+		}
+		if crd.Metadata.Name == "" {
+			return nil, errors.New(errors.ErrCodeInvalidRequest,
+				"CustomResourceDefinition in manifest file "+file+" has no metadata.name")
+		}
+		names = append(names, crd.Metadata.Name)
+	}
+	return names, nil
+}
+
+// templatedCRDName reads metadata.name from the lines of a CRD document that
+// does not parse as YAML because of template actions. It reports false when
+// the name is not a static string.
+func templatedCRDName(doc string) (string, bool) {
+	lines := strings.Split(doc, "\n")
+	for i, line := range lines {
+		if !metadataLine.MatchString(strings.TrimRight(line, "\r")) {
+			continue
+		}
+		childIndent := -1
+		for _, child := range lines[i+1:] {
+			child = strings.TrimRight(child, "\r")
+			trimmed := strings.TrimLeft(child, " \t")
+			if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "{{") {
+				continue
+			}
+			indent := len(child) - len(trimmed)
+			if indent == 0 {
+				return "", false
+			}
+			if childIndent < 0 {
+				childIndent = indent
+			}
+			if indent != childIndent {
+				continue
+			}
+			match := nameLine.FindStringSubmatch(trimmed)
+			if match == nil {
+				continue
+			}
+			name := strings.Trim(match[1], `"'`)
+			if name == "" || strings.Contains(name, "{{") {
+				return "", false
+			}
+			return name, true
+		}
+		return "", false
+	}
+	return "", false
+}
