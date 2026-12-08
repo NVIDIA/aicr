@@ -582,7 +582,10 @@ func imageReferenceFromMapping(n *yaml.Node) (string, error) {
 	return ref + "@" + digest, nil
 }
 
-const yamlNullTag = "!!null"
+const (
+	yamlNullTag  = "!!null"
+	yamlMergeTag = "!!merge"
+)
 
 func nonNullImageMappingScalar(n *yaml.Node) (string, bool) {
 	n = dealias(n)
@@ -846,8 +849,19 @@ func containerFieldsOf(n *yaml.Node, memo map[*yaml.Node]*containerFields) conta
 	var f containerFields
 	var merged []containerFields
 	for i := 0; i+1 < len(n.Content); i += 2 {
-		v := n.Content[i+1]
-		switch dealias(n.Content[i]).Value {
+		k, v := dealias(n.Content[i]), n.Content[i+1]
+		// A quoted "<<" is a string key, so the resolved tag decides a merge.
+		if k.ShortTag() == yamlMergeTag {
+			targets := []*yaml.Node{v}
+			if t := dealias(v); t.Kind == yaml.SequenceNode {
+				targets = t.Content
+			}
+			for _, t := range targets {
+				merged = append(merged, containerFieldsOf(t, memo))
+			}
+			continue
+		}
+		switch k.Value {
 		case imageKey:
 			f.image = v
 		case "args":
@@ -856,14 +870,6 @@ func containerFieldsOf(n *yaml.Node, memo map[*yaml.Node]*containerFields) conta
 			f.command = v
 		case "env":
 			f.env = v
-		case "<<":
-			targets := []*yaml.Node{v}
-			if t := dealias(v); t.Kind == yaml.SequenceNode {
-				targets = t.Content
-			}
-			for _, t := range targets {
-				merged = append(merged, containerFieldsOf(t, memo))
-			}
 		}
 	}
 	for _, m := range merged {

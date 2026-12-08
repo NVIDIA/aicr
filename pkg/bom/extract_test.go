@@ -804,6 +804,17 @@ spec:
 			want: []string{"quay.io/team/operator:v1", "quay.io/team/worker:v1"},
 		},
 		{
+			name: "quoted merge key is a string key",
+			doc: `spec:
+  containers:
+    - image: quay.io/team/operator:v1
+      "<<":
+        args:
+          - --worker-image=quay.io/team/worker:v1
+`,
+			want: []string{"quay.io/team/operator:v1"},
+		},
+		{
 			name: "image through a merge key",
 			doc: `defaults: &base
   image: quay.io/team/operator:v1
