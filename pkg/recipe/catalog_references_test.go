@@ -443,6 +443,17 @@ func TestValidateStaticCatalogReportsMissingReferences(t *testing.T) {
 				CatalogReferenceManifestFile, "components/custom/absent-pre.yaml")},
 		},
 		{
+			// Bundling resolves values for every component, whatever its
+			// type, so a Kustomize component's missing values file fails it.
+			name: "values file of a Kustomize component",
+			edit: func(files map[string][]byte) {
+				files["overlays/kustomize.yaml"] = []byte(smallOverlayHeader + "kustomize\nspec:\n  base: base\n  criteria:\n    service: gke\n" +
+					"  componentRefs:\n    - name: unused\n      type: Kustomize\n      path: deploy\n      valuesFile: " + absentValues + "\n")
+			},
+			want: []StaticDiagnostic{{File: "overlays/kustomize.yaml", Field: "spec.componentRefs[0].valuesFile", Severity: "error",
+				Message: `[INVALID_REQUEST] values file "` + absentValues + `" of component "unused" is not in the catalog`}},
+		},
+		{
 			name: "leaf whose component is disabled",
 			edit: func(files map[string][]byte) {
 				files["overlays/off.yaml"] = smallOverlay("off", "base", "gke", "      valuesFile: "+absentValues+"\n      overrides:\n        enabled: false\n")
