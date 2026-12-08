@@ -92,9 +92,9 @@ operator:
 ```
 
 **4. Declare the images the operator launches.** If the chart's operator
-starts or injects images that the render names neither in an `image:` field
-nor as a tagged container argument or environment value, list them in
-`recipes/components/my-operator/images.yaml` so the BOM includes them. See
+starts or injects images that the BOM does not find in the render, either in
+an `image:` field or as a container argument or environment value, list them
+in `recipes/components/my-operator/images.yaml` so the BOM includes them. See
 [Declared Images](#declared-images).
 
 **5. Optional blocks** on the registry entry:
@@ -666,10 +666,13 @@ often launches more at run time, such as the operands it starts, the init
 containers it injects, or a proxy for each resource it manages. Some of
 those names are compiled into the operator, so no render can find them.
 The BOM also reads `recipes/components/<name>/images.yaml`, which lists
-them by hand. An image the chart passes to its operator as a tagged
-container argument or environment value is found from the render (see
-[Checking a cluster's running images](#checking-a-clusters-running-images)),
-so it needs no declaration.
+them by hand. An image the chart passes to its operator as a container
+argument or environment value is found from the render (see
+[Checking a cluster's running images](#checking-a-clusters-running-images))
+only when it is the whole value or the part after `=` in a flag, its
+registry host contains a `.` or is `localhost`, and it has a tag or digest.
+Declare any other such image, such as `nvidia/cuda:12.8.0` or one inside a
+shell command.
 
 ```yaml
 component: example-operator
