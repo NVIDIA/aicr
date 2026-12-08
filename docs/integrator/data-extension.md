@@ -419,12 +419,19 @@ The files are the ones `agentgateway-crds` installs, so a recipe enables one of
 the two components, never both. Recipe resolution enforces this: when two
 enabled components list manifest files that carry the same
 CustomResourceDefinition, `aicr recipe` fails with an error that names the CRD
-and both components. The check reads `manifestFiles` and `preManifestFiles`;
-CRDs an upstream chart installs from its own `crds/` directory are not seen
-without rendering the chart. To keep both components in a recipe, disable one
-of them in the overlay with `overrides.enabled: false`; a bundle-time
-`--set <component>:enabled=false` cannot help, because bundling starts from a
-recipe that resolution already produced.
+and both components. The check reads `manifestFiles` and `preManifestFiles`
+only, without rendering them, so it does not see CRDs an upstream chart
+installs from its own `crds/` directory, CRDs inside a template block, or CRDs
+whose name is a template action.
+
+To keep both components in a recipe, disable one of them in the overlay with
+`overrides.enabled: false`. While `agentgateway` stays enabled, disable
+`gateway-api-crds`: the `agentgateway-crds` chart also installs agentgateway's
+own CRDs. The bundler drops a dependency edge that points at a disabled
+component, so a gateway that needs these CRDs should list both CRD components
+in its `dependencyRefs`; the enabled one keeps the ordering. A bundle-time
+`--set <component>:enabled=false` cannot resolve the conflict, because bundling
+starts from a recipe that resolution already produced.
 
 The performance validator's `gateway-epp` routing mode attaches its HTTPRoute
 from a per-run namespace named `aicr-inference-perf-<run>`, so the Gateway's
