@@ -481,7 +481,7 @@ func validateStaticAuthoringFile(ctx context.Context, dp DataProvider, path stri
 		if err := validateConstraintPaths(mix.Spec.Constraints, path, locSpecConstraints); err != nil {
 			add(path, locSpecConstraints, err)
 		}
-		validateStaticMixinRefs(path, mix.Spec.ComponentRefs, registry, add)
+		validateStaticMixin(path, &mix, registry, add)
 		check := newCatalogReferenceCheck(ctx, dp.ReadFile)
 		check.refs(CatalogOwnerMixin, mix.Metadata.Name, mix.Spec.ComponentRefs)
 		resolved.report(check, func(CatalogReference) string { return path }, add)
@@ -610,12 +610,32 @@ func validateStaticCatalog(ctx context.Context, store *MetadataStore, registry *
 	}
 	sort.Strings(mixinNames)
 	for _, name := range mixinNames {
-		validateStaticMixinRefs("mixins/"+name+".yaml", store.Mixins[name].Spec.ComponentRefs, registry, add)
+		validateStaticMixin("mixins/"+name+".yaml", store.Mixins[name], registry, add)
 	}
 	if store.Base != nil {
 		validateStaticRefs("overlays/base.yaml", store.Base.Spec.ComponentRefs, registry, add)
 	}
 	return nil
+}
+
+const locSpecRequiredComponents = "spec.requiredComponents"
+
+// validateStaticMixin checks a mixin's componentRefs and requiredComponents
+// against the registry.
+func validateStaticMixin(file string, mix *RecipeMixin, registry *ComponentRegistry, add func(string, string, error)) {
+	validateStaticMixinRefs(file, mix.Spec.ComponentRefs, registry, add)
+	seen := make(map[string]bool, len(mix.Spec.RequiredComponents))
+	for _, name := range mix.Spec.RequiredComponents {
+		switch {
+		case name == "":
+			add(file, locSpecRequiredComponents, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, "required component name is empty"))
+		case seen[name]:
+			add(file, locSpecRequiredComponents, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf("required component %q is listed more than once", name)))
+		case registry.Get(name) == nil:
+			add(file, locSpecRequiredComponents, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf("unknown component %q", name)))
+		}
+		seen[name] = true
+	}
 }
 
 func validateStaticMixinRefs(file string, refs []ComponentRef, registry *ComponentRegistry, add func(string, string, error)) {
