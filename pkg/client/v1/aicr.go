@@ -1084,7 +1084,11 @@ func (c *Client) inheritIdentity(
 	// and a prior artifact can carry a combination the current registry's
 	// shape rejects, so check again before anything is emitted or bundled.
 	// Object-name pins are written into Overrides above, so this sees them too.
-	return resolved.ValidateCoherence()
+	if err := resolved.ValidateCoherence(); err != nil {
+		return err
+	}
+	// Inherited manifest lists can give two components the same CRD.
+	return resolved.ValidateCRDOwnership(ctx)
 }
 
 // checkInheritCriteria rejects a prior artifact resolved for a different

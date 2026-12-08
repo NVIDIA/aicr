@@ -324,3 +324,10 @@ func TestBuilderRejectsDuplicateCRDOwners(t *testing.T) {
 		t.Errorf("error %q does not name both owners", err)
 	}
 }
+
+func TestRecipeResultValidateCRDOwnershipNilReceiver(t *testing.T) {
+	var r *RecipeResult
+	if err := r.ValidateCRDOwnership(context.Background()); err != nil {
+		t.Fatalf("nil RecipeResult: %v", err)
+	}
+}

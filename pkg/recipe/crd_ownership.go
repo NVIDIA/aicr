@@ -41,6 +41,18 @@ var (
 	templateBlockEnd      = regexp.MustCompile(`\{\{-?\s*end\b`)
 )
 
+// ValidateCRDOwnership rejects the result when two of its enabled components
+// install the same CustomResourceDefinition from their manifest files, reading
+// them through the result's DataProvider. The Builder runs it on every resolved
+// recipe; a caller that changes ComponentRefs afterwards, as inheriting a prior
+// artifact's manifest lists does, runs it again.
+func (r *RecipeResult) ValidateCRDOwnership(ctx context.Context) error {
+	if r == nil {
+		return nil
+	}
+	return validateCRDOwnership(ctx, r.DataProvider(), r.ComponentRefs)
+}
+
 // validateCRDOwnership rejects a recipe in which two enabled components
 // install the same CustomResourceDefinition from their manifest files. The
 // second Helm release would fail its ownership check on a CRD the first one

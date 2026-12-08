@@ -3499,6 +3499,53 @@ func TestResolveRecipe_InheritFromRevalidatesCoherence(t *testing.T) {
 	}
 }
 
+// TestResolveRecipe_InheritFromRevalidatesCRDOwnership covers manifest lists
+// a prior artifact supplies after the builder checked CRD ownership: two
+// components that each inherit the same CRD manifest must be rejected rather
+// than reach a bundle whose second release fails Helm's ownership check.
+func TestResolveRecipe_InheritFromRevalidatesCRDOwnership(t *testing.T) {
+	t.Parallel()
+
+	client := inheritTestClient(t)
+	baseline, err := client.ResolveRecipe(t.Context(), inheritTestRequest(""))
+	if err != nil {
+		t.Fatalf("baseline ResolveRecipe: %v", err)
+	}
+	var helm []string
+	for _, c := range baseline.Components {
+		if c.Kind == "Helm" {
+			helm = append(helm, c.Name)
+		}
+		if len(helm) == 2 {
+			break
+		}
+	}
+	if len(helm) < 2 {
+		t.Fatal("setup: baseline resolved fewer than two Helm components")
+	}
+
+	const crds = "components/agentgateway-crds/manifests/gateway-api-crds.yaml"
+	doc := "kind: RecipeResult\napiVersion: aicr.run/v1\nmetadata:\n  version: test\ncomponentRefs:\n"
+	for _, name := range helm {
+		doc += "  - name: " + name + "\n    type: Helm\n    manifestFiles:\n      - " + crds + "\n"
+	}
+	prior := filepath.Join(t.TempDir(), "prior.yaml")
+	if writeErr := os.WriteFile(prior, []byte(doc), 0o600); writeErr != nil {
+		t.Fatalf("setup: write prior: %v", writeErr)
+	}
+
+	_, err = client.ResolveRecipe(t.Context(), inheritTestRequest(prior))
+	if err == nil {
+		t.Fatal("ResolveRecipe = nil error, want the inherited duplicate CRD owner rejected")
+	}
+	if errorstest.ReportedCode(err) != aicrerrors.ErrCodeInvalidRequest {
+		t.Errorf("error = %v, want ErrCodeInvalidRequest", err)
+	}
+	if !strings.Contains(err.Error(), "is installed by both") {
+		t.Errorf("error = %v, want it to name the duplicate CRD owners", err)
+	}
+}
+
 // inheritTestCriteria is the criteria the option-taking resolvers resolve,
 // which take a Criteria rather than a RecipeRequest. It states the three
 // dimensions TestResolveRecipeFromSnapshot states: naming os as well would be
