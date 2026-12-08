@@ -37,7 +37,8 @@ var (
 	yamlDocumentSeparator = regexp.MustCompile(`(?m)^---[ \t]*(?:#.*)?\r?$`)
 	metadataLine          = regexp.MustCompile(`^metadata:[ \t]*(?:#.*)?$`)
 	nameLine              = regexp.MustCompile(`^name:[ \t]*(.*?)[ \t]*(?:#.*)?$`)
-	templateControl       = regexp.MustCompile(`\{\{-?\s*(?:if|with|range|else|end)\b`)
+	templateBlockOpen     = regexp.MustCompile(`\{\{-?\s*(?:if|with|range|define|block)\b`)
+	templateBlockEnd      = regexp.MustCompile(`\{\{-?\s*end\b`)
 )
 
 // validateCRDOwnership rejects a recipe in which two enabled components
@@ -109,13 +110,19 @@ func manifestCRDNames(ctx context.Context, provider DataProvider, file string) (
 	}
 
 	var names []string
+	depth := 0
 	for _, doc := range yamlDocumentSeparator.Split(string(data), -1) {
-		if !crdKindLine.MatchString(doc) {
+		kind := crdKindLine.FindStringIndex(doc)
+		if kind == nil {
+			depth = templateDepth(depth, doc)
 			continue
 		}
-		if templateControl.MatchString(doc) {
-			// Whether the CRD renders depends on values only known at bundling.
-			slog.Debug("skipping CRD inside a conditional template block", "file", file)
+		atKind := templateDepth(depth, doc[:kind[0]])
+		depth = templateDepth(depth, doc)
+		if atKind > 0 {
+			// The CRD sits inside a template block that may span document
+			// separators; whether it renders depends on values.
+			slog.Debug("skipping CRD inside a template block", "file", file)
 			continue
 		}
 		var crd struct {
@@ -136,6 +143,12 @@ func manifestCRDNames(ctx context.Context, provider DataProvider, file string) (
 				continue
 			}
 			crd.Metadata.Name = name
+		}
+		if strings.Contains(crd.Metadata.Name, "{{") {
+			// A quoted template decodes as a string, but its rendered value is
+			// only known after rendering.
+			slog.Debug("skipping templated CRD whose name is not static", "file", file)
+			continue
 		}
 		if crd.Metadata.Name == "" {
 			return nil, errors.New(errors.ErrCodeInvalidRequest,
@@ -185,4 +198,12 @@ func templatedCRDName(doc string) (string, bool) {
 		return "", false
 	}
 	return "", false
+}
+
+// templateDepth returns how many template blocks are open after text, given
+// depth open before it. An unbalanced end does not go below zero.
+func templateDepth(depth int, text string) int {
+	depth += len(templateBlockOpen.FindAllStringIndex(text, -1)) -
+		len(templateBlockEnd.FindAllStringIndex(text, -1))
+	return max(depth, 0)
 }

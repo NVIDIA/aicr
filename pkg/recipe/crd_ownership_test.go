@@ -60,6 +60,14 @@ func TestValidateCRDOwnership(t *testing.T) {
 		"components/b/backends.yaml": []byte(crdDoc("backends.example.io")),
 		"components/a/conditional.yaml": []byte("{{- if .Values.installCRDs }}\n" +
 			crdDoc("backends.example.io") + "{{- end }}\n"),
+		"components/a/quoted-template-name.yaml": []byte(strings.Replace(crdDoc("x"),
+			"name: x", `name: "{{ .Chart.Name }}s.example.io"`, 1)),
+		"components/b/quoted-template-name.yaml": []byte(strings.Replace(crdDoc("x"),
+			"name: x", `name: "{{ .Chart.Name }}s.example.io"`, 1)),
+		"components/a/conditional-across-docs.yaml": []byte("{{- if .Values.installCRDs }}\n---\n" +
+			crdDoc("backends.example.io") + "---\n{{- end }}\n"),
+		"components/a/conditional-field.yaml": []byte(crdDoc("backends.example.io") +
+			"  {{- if .Values.preserveUnknownFields }}\n  preserveUnknownFields: true\n  {{- end }}\n"),
 		"components/a/templated-name.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
 			"kind: CustomResourceDefinition\n" +
 			"metadata:\n" +
@@ -162,6 +170,29 @@ func TestValidateCRDOwnership(t *testing.T) {
 			},
 		},
 		{
+			name: "a quoted templated name is skipped, not compared as text",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/quoted-template-name.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/quoted-template-name.yaml"}},
+			},
+		},
+		{
+			name: "a conditional that spans document separators is skipped",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/conditional-across-docs.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+		},
+		{
+			name: "a conditional field inside an unconditional CRD does not hide it",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/conditional-field.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+			wantErr: "backends.example.io",
+			code:    errors.ErrCodeInvalidRequest,
+		},
+		{
 			name: "a CRD document that does not parse fails closed",
 			refs: []ComponentRef{
 				{Name: "a", ManifestFiles: []string{"components/a/broken-crd.yaml"}},
@@ -227,13 +258,12 @@ func TestValidateCRDOwnershipHonorsCanceledContext(t *testing.T) {
 	}
 }
 
-// An external overlay that adds gateway-api-crds beside the agentgateway-crds
-// ref the platform-inference mixin carries, both listing the same vendored
-// manifests, must fail resolution rather than produce a bundle whose second
-// release fails Helm's ownership check at install time.
-func TestBuilderRejectsDuplicateCRDOwners(t *testing.T) {
+// conflictingInferenceOverlay returns the eks-inference overlay with a
+// gateway-api-crds ref that lists the manifest agentgateway-crds already
+// carries, plus extra lines appended to that ref.
+func conflictingInferenceOverlay(t *testing.T, embedded *EmbeddedDataProvider, extra string) *LayeredDataProvider {
+	t.Helper()
 	ctx := context.Background()
-	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), "")
 	overlay, err := embedded.ReadFile(ctx, overlaysDir+"eks-inference.yaml")
 	if err != nil {
 		t.Fatalf("read eks-inference overlay: %v", err)
@@ -243,7 +273,7 @@ func TestBuilderRejectsDuplicateCRDOwners(t *testing.T) {
 			"    - name: gateway-api-crds\n"+
 			"      type: Helm\n"+
 			"      manifestFiles:\n"+
-			"        - components/agentgateway-crds/manifests/gateway-api-crds.yaml\n", 1)
+			"        - components/agentgateway-crds/manifests/gateway-api-crds.yaml\n"+extra, 1)
 	if conflicting == string(overlay) {
 		t.Fatal("eks-inference overlay no longer has an empty componentRefs list to extend")
 	}
@@ -261,8 +291,30 @@ func TestBuilderRejectsDuplicateCRDOwners(t *testing.T) {
 		t.Fatalf("NewLayeredDataProvider: %v", err)
 	}
 	t.Cleanup(func() { EvictCachedRegistry(provider) })
+	return provider
+}
 
-	_, err = NewBuilder(WithDataProvider(provider)).BuildFromCriteria(ctx,
+// The way out of a conflict is to disable one owner in the overlay; a
+// bundle-time --set cannot help, because bundling starts from a recipe that
+// resolution already produced.
+func TestBuilderAllowsOverlayDisabledCRDOwner(t *testing.T) {
+	provider := conflictingInferenceOverlay(t, NewEmbeddedDataProvider(GetEmbeddedFS(), ""),
+		"      overrides:\n        enabled: false\n")
+	if _, err := NewBuilder(WithDataProvider(provider)).BuildFromCriteria(context.Background(),
+		&Criteria{Service: CriteriaServiceEKS, Intent: CriteriaIntentInference}); err != nil {
+		t.Fatalf("BuildFromCriteria() error = %v, want the disabled owner ignored", err)
+	}
+}
+
+// An external overlay that adds gateway-api-crds beside the agentgateway-crds
+// ref the platform-inference mixin carries, both listing the same vendored
+// manifests, must fail resolution rather than produce a bundle whose second
+// release fails Helm's ownership check at install time.
+func TestBuilderRejectsDuplicateCRDOwners(t *testing.T) {
+	ctx := context.Background()
+	provider := conflictingInferenceOverlay(t, NewEmbeddedDataProvider(GetEmbeddedFS(), ""), "")
+
+	_, err := NewBuilder(WithDataProvider(provider)).BuildFromCriteria(ctx,
 		&Criteria{Service: CriteriaServiceEKS, Intent: CriteriaIntentInference})
 	if err == nil {
 		t.Fatal("BuildFromCriteria() succeeded, want a duplicate CRD owner error")

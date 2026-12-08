@@ -421,7 +421,10 @@ enabled components list manifest files that carry the same
 CustomResourceDefinition, `aicr recipe` fails with an error that names the CRD
 and both components. The check reads `manifestFiles` and `preManifestFiles`;
 CRDs an upstream chart installs from its own `crds/` directory are not seen
-without rendering the chart.
+without rendering the chart. To keep both components in a recipe, disable one
+of them in the overlay with `overrides.enabled: false`; a bundle-time
+`--set <component>:enabled=false` cannot help, because bundling starts from a
+recipe that resolution already produced.
 
 The performance validator's `gateway-epp` routing mode attaches its HTTPRoute
 from a per-run namespace named `aicr-inference-perf-<run>`, so the Gateway's
