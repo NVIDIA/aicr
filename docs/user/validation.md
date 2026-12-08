@@ -247,7 +247,8 @@ runs, prefer pinning by digest (`name@sha256:...`) over a mutable tag.
 **Choosing the self-installed Kubeflow Trainer release.** When the cluster has
 no Kubeflow Trainer and the recipe does not enable `kubeflow-trainer`, the NCCL
 checks install a temporary Trainer from GitHub and remove it afterward. The
-release defaults to the `kubeflow-trainer` pin in `recipes/registry.yaml`. When
+release defaults to the `kubeflow-trainer` pin in the selected catalog's
+`registry.yaml`, which is `recipes/registry.yaml` without `--data`. When
 the recipe has no `kubeflow-trainer` ref, set `AICR_NCCL_TRAINER_VERSION` in
 the `env` block of each NCCL catalog entry that runs (for example through a
 `--data` overlay) to choose a different release without rebuilding the
@@ -1459,8 +1460,8 @@ up to 16 well-formed image records, unaliased, including any mirror registry
 host. A record with no digest does not prove the image ran, and a digest
 identifies an image only together with its platform. A report's
 `environment.extra.catalog`, when present, keeps the mode and digest of the
-recipe catalog selected for the run, which some deployment checks do not yet
-read. The signed predicate
+recipe catalog selected for the run, which the secondary network attachment
+check does not yet read. The signed predicate
 records the applied policy in a `redaction` block, and the bundle self-verifies
 exactly like a full one. Pass `--full` to publish the raw payloads instead.
 

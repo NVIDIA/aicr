@@ -210,12 +210,14 @@ operator Deployment's `RUNTIME_REQUIRED_TAINT` env, so a `--workload-gate`
 value passed at bundle time is what the gate waits on, together with the legacy
 `skyhook.nvidia.com=runtime-required:NoSchedule` the operator still removes
 during its deprecation window. That check derives its expected names from the
-effective values, so a CR the values suppress is never waited on.
+effective values, rendered by `aicr validate` from the selected catalog, so a
+CR the values suppress is never waited on.
 
 Value-gated readiness: the chainsaw health check asserts a `NodeWright` CR
-reaches `status.status: complete` and cannot read effective values itself. The
-deployment validator renders those values and suppresses the assert only when
-they produce no CR at all — `tuningEnabled: false` on a
+reaches `status.status: complete` and cannot read effective values itself.
+`aicr validate` renders the recipe's manifests with those values from the
+selected catalog before the validator Jobs run, and the deployment validator
+suppresses the assert only when they produce no CR at all — `tuningEnabled: false` on a
 `tuning-gke.yaml`/`tuning-generic.yaml`/`tuning-gb300.yaml` recipe (or on a
 `tuning-rke2.yaml` recipe without `rdmaNetnsExclusive`), or `enabled: false`
 anywhere, including `tuning-oke-gb300.yaml`, whose CR otherwise always renders
