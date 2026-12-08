@@ -124,6 +124,26 @@ func TestValidateCRDOwnership(t *testing.T) {
 			"metadata:\n" +
 			"  name: >-\n" +
 			"    backends.example.io\n"),
+		"components/a/flow-before-name.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\n" +
+			"metadata:\n" +
+			"  annotations: {a: b,\n" +
+			"  name: backends.example.io\n" +
+			"  }\n" +
+			"  name: widgets.example.io\n"),
+		"components/a/quoted-before-name.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\n" +
+			"metadata:\n" +
+			"  note: \"first line\n" +
+			"  name: backends.example.io\n" +
+			"  last line\"\n" +
+			"  name: widgets.example.io\n"),
+		"components/a/tagged-separator.yaml": []byte("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: backends.example.io\n" +
+			"--- !!map\n" + crdDoc("widgets.example.io")),
+		"components/a/bom.yaml": []byte("\ufeffkind: CustomResourceDefinition\n" +
+			"apiVersion: apiextensions.k8s.io/v1\nmetadata:\n  name: backends.example.io\n"),
+		"components/a/hash-in-name.yaml": []byte(strings.Replace(crdDoc("backends.example.io"), "backends.example.io", "backends.example.io#x", 1)),
+		"components/a/null-name.yaml":    []byte(strings.Replace(crdDoc("backends.example.io"), "backends.example.io", "null", 1)),
 		"components/a/templated-name.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
 			"kind: CustomResourceDefinition\n" +
 			"metadata:\n" +
@@ -308,6 +328,51 @@ func TestValidateCRDOwnership(t *testing.T) {
 				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
 			},
 			wantErr: "backends.example.io",
+			code:    errors.ErrCodeInvalidRequest,
+		},
+		{
+			name: "a name line inside a multi-line flow mapping is not the name",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/flow-before-name.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+		},
+		{
+			name: "a name line inside a multi-line quoted scalar is not the name",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/quoted-before-name.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+		},
+		{
+			name: "a separator followed by a tag still ends the document",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/tagged-separator.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+		},
+		{
+			name: "a byte order mark does not hide a CRD",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/bom.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+			wantErr: "backends.example.io",
+			code:    errors.ErrCodeInvalidRequest,
+		},
+		{
+			name: "a hash without a leading space is part of the name",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/hash-in-name.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+		},
+		{
+			name: "a null name is no name",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/null-name.yaml"}},
+			},
+			wantErr: "has no metadata.name",
 			code:    errors.ErrCodeInvalidRequest,
 		},
 		{
@@ -535,10 +600,12 @@ func TestYAMLDocuments(t *testing.T) {
 	}{
 		{"no separator", "a: 1\n", []string{"a: 1\n"}},
 		{"empty", "", []string{""}},
-		{"two documents", "a: 1\n---\nb: 2\n", []string{"a: 1\n", "b: 2\n"}},
-		{"leading separator", "---\na: 1\n", []string{"", "a: 1\n"}},
-		{"separator with a comment", "a: 1\n--- # next\nb: 2\n", []string{"a: 1\n", "b: 2\n"}},
-		{"CRLF line endings", "a: 1\r\n---\r\nb: 2\r\n", []string{"a: 1\r\n", "b: 2\r\n"}},
+		{"two documents", "a: 1\n---\nb: 2\n", []string{"a: 1\n", "\nb: 2\n"}},
+		{"leading separator", "---\na: 1\n", []string{"", "\na: 1\n"}},
+		{"separator with a comment", "a: 1\n--- # next\nb: 2\n", []string{"a: 1\n", " # next\nb: 2\n"}},
+		{"separator with a tag", "a: 1\n--- !!map\nb: 2\n", []string{"a: 1\n", " !!map\nb: 2\n"}},
+		{"separator before a tab", "a: 1\n---\tb: 2\n", []string{"a: 1\n", "\tb: 2\n"}},
+		{"CRLF line endings", "a: 1\r\n---\r\nb: 2\r\n", []string{"a: 1\r\n", "\r\nb: 2\r\n"}},
 		{"separator as the last line", "a: 1\n---", []string{"a: 1\n", ""}},
 		{"four dashes is content", "a: 1\n----\nb: 2\n", []string{"a: 1\n----\nb: 2\n"}},
 		{"indented dashes are content", "a:\n  ---\n", []string{"a:\n  ---\n"}},

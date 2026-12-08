@@ -32,14 +32,13 @@ import (
 // lines. A document with no template action whose name is not on a plain line
 // is decoded as YAML instead.
 var (
-	crdKindLine           = regexp.MustCompile(`(?m)^["']?kind["']?:[ \t]*["']?CustomResourceDefinition["']?[ \t]*(?:#.*)?\r?$`)
-	yamlDocumentSeparator = regexp.MustCompile(`^---[ \t]*(?:#.*)?\r?$`)
-	metadataLine          = regexp.MustCompile(`^metadata:[ \t]*(?:#.*)?$`)
-	nameLine              = regexp.MustCompile(`^name:[ \t]*(.*?)[ \t]*(?:#.*)?$`)
-	staticCRDName         = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`)
-	templateBlockOpen     = regexp.MustCompile(`\{\{-?\s*(?:if|with|range|define|block)\b`)
-	templateBlockEnd      = regexp.MustCompile(`\{\{-?\s*end\b`)
-	templateComment       = regexp.MustCompile(`(?s)\{\{-?\s*/\*.*?\*/\s*-?\}\}`)
+	crdKindLine       = regexp.MustCompile(`(?m)^["']?kind["']?:[ \t]*["']?CustomResourceDefinition["']?[ \t]*(?:#.*)?\r?$`)
+	metadataLine      = regexp.MustCompile(`^metadata:[ \t]*(?:#.*)?$`)
+	nameLine          = regexp.MustCompile(`^name:[ \t]*(.*?)[ \t]*(?:[ \t]#.*)?$`)
+	staticCRDName     = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+$`)
+	templateBlockOpen = regexp.MustCompile(`\{\{-?\s*(?:if|with|range|define|block)\b`)
+	templateBlockEnd  = regexp.MustCompile(`\{\{-?\s*end\b`)
+	templateComment   = regexp.MustCompile(`(?s)\{\{-?\s*/\*.*?\*/\s*-?\}\}`)
 )
 
 // ValidateCRDOwnership rejects the result when two of its enabled components
@@ -129,7 +128,7 @@ func manifestCRDNames(ctx context.Context, provider DataProvider, file string) (
 			"failed to read manifest file "+file)
 	}
 
-	text := string(data)
+	text := strings.TrimPrefix(string(data), "\ufeff")
 	templated := strings.Contains(text, "{{")
 	if templated {
 		// A template comment renders to nothing, so nothing inside it is installed.
@@ -171,9 +170,11 @@ func manifestCRDNames(ctx context.Context, provider DataProvider, file string) (
 	return names, nil
 }
 
-// yamlDocuments splits text at its document separator lines. It scans for
-// them line by line because a multi-line regexp over a manifest of several
-// hundred kilobytes dominated the cost of the whole check.
+// yamlDocuments splits text at its document markers: three dashes that start
+// a line and end it or are followed by a space or tab. What follows a marker
+// on its line, such as a tag or a comment, begins the next document. A regexp
+// is not used because the manifests run to several hundred kilobytes and the
+// check runs on every resolution.
 func yamlDocuments(text string) []string {
 	var docs []string
 	start := 0
@@ -182,9 +183,10 @@ func yamlDocuments(text string) []string {
 		if i := strings.IndexByte(text[pos:], '\n'); i >= 0 {
 			end = pos + i
 		}
-		if line := text[pos:end]; strings.HasPrefix(line, "---") && yamlDocumentSeparator.MatchString(line) {
+		line := text[pos:end]
+		if strings.HasPrefix(line, "---") && (len(line) == 3 || strings.ContainsRune(" \t\r", rune(line[3]))) {
 			docs = append(docs, text[start:pos])
-			start = min(end+1, len(text))
+			start = pos + 3
 		}
 		pos = end + 1
 	}
@@ -195,9 +197,10 @@ func yamlDocuments(text string) []string {
 // decoding it, which a template action can prevent and which costs far more
 // than the name is worth on a large CRD. It reports false when the name is not
 // a plain static CRD name on its own `name:` line under an unquoted
-// `metadata:` key: a template action, a block scalar, a flow mapping, an
-// anchor or tag, or a name that a template block still open at its line
-// selects.
+// `metadata:` key: a template action, a block scalar, a flow-style metadata,
+// an anchor or tag, a name that a template block still open at its line
+// selects, or a name that follows a flow collection or quoted scalar left
+// open across lines, whose continuation lines can look like keys.
 func crdName(doc string) (string, bool) {
 	depth := 0
 	inMetadata := false
@@ -233,9 +236,24 @@ func crdName(doc string) (string, bool) {
 				return name, true
 			}
 		}
+		if opensMultilineValue(trimmed) {
+			return "", false
+		}
 		depth = templateDepth(depth, trimmed)
 	}
 	return "", false
+}
+
+// opensMultilineValue reports whether a `key: value` line starts a flow
+// collection or quoted scalar that its own line does not close.
+func opensMultilineValue(line string) bool {
+	_, value, found := strings.Cut(line, ": ")
+	value = strings.TrimSpace(value)
+	if !found || value == "" {
+		return false
+	}
+	closer, opens := map[byte]byte{'{': '}', '[': ']', '"': '"', '\'': '\''}[value[0]]
+	return opens && (len(value) == 1 || value[len(value)-1] != closer)
 }
 
 // decodedCRDName decodes a CRD document that has no template action and
