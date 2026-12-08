@@ -14,8 +14,8 @@
 
 # Knative Serving values, rendered into the KnativeServing resource in
 # manifests/knative-serving.yaml. The knative-operator component turns that
-# resource into Serving, the Kourier ingress and the HPA autoscaler. Opt-in:
-# no stock recipe references this component.
+# resource into Serving, the Kourier ingress and the HPA autoscaler. Opt-in
+# everywhere except the Run:ai inference leaves, which reference it.
 #
 # No inference domain is set, so Knative serves cluster-local URLs only.
 # External URLs need a domain, a wildcard certificate and a route from the
@@ -46,6 +46,10 @@ config:
     kubernetes.podspec-tolerations: enabled
     kubernetes.podspec-volumes-emptydir: enabled
     multi-container: enabled
+    # Not in Run:ai's installer, but in its install guide. Lets a Knative
+    # Service set a nodeSelector. While it is off, the Run:ai control plane
+    # refuses a standard inference workload that sets a node type.
+    kubernetes.podspec-nodeselector: enabled
   autoscaler:
     enable-scale-to-zero: "true"
   network:

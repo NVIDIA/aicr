@@ -57,8 +57,8 @@ Today every committed pointer is `community`, published from a contributor fork 
 {/* BEGIN AICR-HEALTH */}
 ## Summary
 
-- Recipes: **85**
-- Pass: **85** · Warn: **0** · Fail: **0** · Unknown: **0**
+- Recipes: **87**
+- Pass: **87** · Warn: **0** · Fail: **0** · Unknown: **0**
 
 ## Recipes
 
@@ -78,7 +78,7 @@ Today every committed pointer is `community`, published from a contributor fork 
 | aks-ubuntu | aks | — | ubuntu | — | — | pass | R:0 D:0 P:0 C:5 | pending | — |
 | a100-aks-ubuntu-training-kubeflow | aks | a100 | ubuntu | training | kubeflow | pass | R:0 D:4 P:0 C:11 | pending | — |
 | h100-aks-ubuntu-inference-dynamo | aks | h100 | ubuntu | inference | dynamo | pass | R:0 D:4 P:1 C:12 | pending | community |
-| h100-aks-ubuntu-training-kubeflow | aks | h100 | ubuntu | training | kubeflow | pass | R:0 D:4 P:1 C:11 | pending | community |
+| h100-aks-ubuntu-training-kubeflow | aks | h100 | ubuntu | training | kubeflow | pass | R:0 D:4 P:3 C:11 | pending | community |
 | h100-aks-ubuntu-training-slurm | aks | h100 | ubuntu | training | slurm | pass | R:0 D:4 P:0 C:12 | pending | — |
 | bcm-inference | bcm | — | — | inference | — | pass | R:0 D:0 P:0 C:5 | pending | — |
 | h100-bcm-ubuntu-training-kubeflow | bcm | h100 | ubuntu | training | kubeflow | pass | R:0 D:4 P:0 C:6 | pending | — |
@@ -97,7 +97,8 @@ Today every committed pointer is `community`, published from a contributor fork 
 | h100-eks-amazonlinux-inference-dynamo | eks | h100 | amazonlinux | inference | dynamo | pass | R:0 D:4 P:1 C:12 | pending | — |
 | h100-eks-ubuntu-inference-dynamo | eks | h100 | ubuntu | inference | dynamo | pass | R:0 D:4 P:1 C:12 | [eks/h100-ubuntu/inference-dynamo](https://validation.aicr.run/#/eks/h100-ubuntu/inference-dynamo) | — |
 | h100-eks-ubuntu-inference-nim | eks | h100 | ubuntu | inference | nim | pass | R:0 D:4 P:0 C:12 | pending | — |
-| h100-eks-ubuntu-training-kubeflow | eks | h100 | ubuntu | training | kubeflow | pass | R:0 D:4 P:1 C:11 | [eks/h100-ubuntu/training-kubeflow](https://validation.aicr.run/#/eks/h100-ubuntu/training-kubeflow) | — |
+| h100-eks-ubuntu-inference-runai | eks | h100 | ubuntu | inference | runai | pass | R:0 D:4 P:0 C:12 | pending | — |
+| h100-eks-ubuntu-training-kubeflow | eks | h100 | ubuntu | training | kubeflow | pass | R:0 D:4 P:3 C:11 | [eks/h100-ubuntu/training-kubeflow](https://validation.aicr.run/#/eks/h100-ubuntu/training-kubeflow) | — |
 | h100-eks-ubuntu-training-kueue | eks | h100 | ubuntu | training | kueue | pass | R:0 D:4 P:1 C:10 | pending | — |
 | h100-eks-ubuntu-training-runai | eks | h100 | ubuntu | training | runai | pass | R:0 D:4 P:1 C:10 | pending | — |
 | h100-eks-ubuntu-training-slurm | eks | h100 | ubuntu | training | slurm | pass | R:0 D:4 P:0 C:12 | pending | — |
@@ -117,9 +118,10 @@ Today every committed pointer is `community`, published from a contributor fork 
 | gb300-gke-cos-inference-dynamo | gke | gb300 | cos | inference | dynamo | pass | R:0 D:4 P:0 C:12 | pending | — |
 | gb300-gke-cos-training-kubeflow | gke | gb300 | cos | training | kubeflow | pass | R:0 D:4 P:0 C:11 | pending | — |
 | h100-gke-cos-inference-dynamo | gke | h100 | cos | inference | dynamo | pass | R:0 D:4 P:1 C:12 | pending | — |
+| h100-gke-cos-inference-runai | gke | h100 | cos | inference | runai | pass | R:0 D:4 P:0 C:12 | pending | community |
 | h100-gke-cos-training-kubeflow | gke | h100 | cos | training | kubeflow | pass | R:0 D:6 P:1 C:11 | pending | community |
 | h100-gke-cos-training-kueue | gke | h100 | cos | training | kueue | pass | R:0 D:6 P:1 C:10 | pending | — |
-| h100-gke-cos-training-runai | gke | h100 | cos | training | runai | pass | R:0 D:6 P:1 C:10 | pending | — |
+| h100-gke-cos-training-runai | gke | h100 | cos | training | runai | pass | R:0 D:6 P:1 C:10 | pending | community |
 | h100-gke-cos-training-slurm | gke | h100 | cos | training | slurm | pass | R:0 D:6 P:0 C:12 | pending | — |
 | h200-k0s-ubuntu-training | k0s | h200 | ubuntu | training | — | pass | R:0 D:4 P:0 C:4 | [k0s/h200-ubuntu/training](https://validation.aicr.run/#/k0s/h200-ubuntu/training) | community |
 | h100-kind-inference-dynamo | kind | h100 | — | inference | dynamo | pass | R:0 D:4 P:0 C:11 | pending | — |
@@ -135,8 +137,8 @@ Today every committed pointer is `community`, published from a contributor fork 
 | gb200-nvke-ubuntu-training-kubeflow | nvke | gb200 | ubuntu | training | kubeflow | pass | R:0 D:5 P:2 C:6 | pending | community |
 | gb300-nvke-ubuntu-inference-dynamo | nvke | gb300 | ubuntu | inference | dynamo | pass | R:0 D:4 P:0 C:11 | pending | community |
 | gb300-nvke-ubuntu-training-kubeflow | nvke | gb300 | ubuntu | training | kubeflow | pass | R:0 D:4 P:1 C:6 | pending | community |
-| vr200-nvke-ubuntu-inference-dynamo | nvke | vr200 | ubuntu | inference | dynamo | pass | R:0 D:4 P:0 C:10 | [nvke/vr200-ubuntu/inference-dynamo](https://validation.aicr.run/#/nvke/vr200-ubuntu/inference-dynamo) | community |
-| vr200-nvke-ubuntu-training-kubeflow | nvke | vr200 | ubuntu | training | kubeflow | pass | R:0 D:5 P:2 C:5 | [nvke/vr200-ubuntu/training-kubeflow](https://validation.aicr.run/#/nvke/vr200-ubuntu/training-kubeflow) | community |
+| vera-rubin-nvl72-nvke-ubuntu-inference-dynamo | nvke | vera-rubin-nvl72 | ubuntu | inference | dynamo | pass | R:0 D:4 P:0 C:10 | [nvke/vera-rubin-nvl72-ubuntu/inference-dynamo](https://validation.aicr.run/#/nvke/vera-rubin-nvl72-ubuntu/inference-dynamo) | community |
+| vera-rubin-nvl72-nvke-ubuntu-training-kubeflow | nvke | vera-rubin-nvl72 | ubuntu | training | kubeflow | pass | R:0 D:5 P:2 C:5 | [nvke/vera-rubin-nvl72-ubuntu/training-kubeflow](https://validation.aicr.run/#/nvke/vera-rubin-nvl72-ubuntu/training-kubeflow) | community |
 | ocp-inference-nim | ocp | — | — | inference | nim | pass | R:0 D:3 P:0 C:12 | pending | — |
 | ocp-training | ocp | — | — | training | — | pass | R:0 D:3 P:0 C:1 | pending | — |
 | a100-oke-ubuntu-training-kubeflow | oke | a100 | ubuntu | training | kubeflow | pass | R:0 D:4 P:0 C:11 | pending | — |
@@ -146,8 +148,8 @@ Today every committed pointer is `community`, published from a contributor fork 
 | l40s-oke-inference | oke | l40s | ol | inference | — | pass | R:0 D:4 P:0 C:10 | pending | — |
 | l40s-oke-training-kubeflow | oke | l40s | ol | training | kubeflow | pass | R:0 D:4 P:0 C:11 | pending | — |
 | rke2-sles | rke2 | — | sles | — | — | pass | R:0 D:0 P:0 C:4 | pending | — |
-| vr200-rke2-ubuntu-inference-dynamo | rke2 | vr200 | ubuntu | inference | dynamo | pass | R:0 D:4 P:0 C:11 | [rke2/vr200-ubuntu/inference-dynamo](https://validation.aicr.run/#/rke2/vr200-ubuntu/inference-dynamo) | community |
-| vr200-rke2-ubuntu-training | rke2 | vr200 | ubuntu | training | — | pass | R:0 D:4 P:1 C:9 | [rke2/vr200-ubuntu/training](https://validation.aicr.run/#/rke2/vr200-ubuntu/training) | community |
-| vr200-rke2-ubuntu-training-kubeflow | rke2 | vr200 | ubuntu | training | kubeflow | pass | R:0 D:4 P:1 C:10 | [rke2/vr200-ubuntu/training-kubeflow](https://validation.aicr.run/#/rke2/vr200-ubuntu/training-kubeflow) | community |
+| vera-rubin-nvl72-rke2-ubuntu-inference-dynamo | rke2 | vera-rubin-nvl72 | ubuntu | inference | dynamo | pass | R:0 D:4 P:0 C:11 | [rke2/vera-rubin-nvl72-ubuntu/inference-dynamo](https://validation.aicr.run/#/rke2/vera-rubin-nvl72-ubuntu/inference-dynamo) | community |
+| vera-rubin-nvl72-rke2-ubuntu-training | rke2 | vera-rubin-nvl72 | ubuntu | training | — | pass | R:0 D:4 P:1 C:9 | [rke2/vera-rubin-nvl72-ubuntu/training](https://validation.aicr.run/#/rke2/vera-rubin-nvl72-ubuntu/training) | community |
+| vera-rubin-nvl72-rke2-ubuntu-training-kubeflow | rke2 | vera-rubin-nvl72 | ubuntu | training | kubeflow | pass | R:0 D:4 P:1 C:10 | [rke2/vera-rubin-nvl72-ubuntu/training-kubeflow](https://validation.aicr.run/#/rke2/vera-rubin-nvl72-ubuntu/training-kubeflow) | community |
 
 {/* END AICR-HEALTH */}

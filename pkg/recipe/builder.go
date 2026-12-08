@@ -126,8 +126,8 @@ func (b *Builder) BuildFromCriteriaWithProfile(
 	opts ...BuildOption,
 ) (*RecipeResult, error) {
 
-	return b.buildWithStore(ctx, c, opts, func(store *MetadataStore, buildCtx context.Context) (*RecipeResult, error) {
-		return store.BuildRecipeResultWithProfile(buildCtx, c, profile)
+	return b.buildWithStore(ctx, c, opts, func(store *MetadataStore, buildCtx context.Context, criteria *Criteria) (*RecipeResult, error) {
+		return store.BuildRecipeResultWithProfile(buildCtx, criteria, profile)
 	})
 }
 
@@ -170,14 +170,23 @@ func (b *Builder) BuildFromCriteriaWithEvaluatorAndProfile(
 	opts ...BuildOption,
 ) (*RecipeResult, error) {
 
-	return b.buildWithStore(ctx, c, opts, func(store *MetadataStore, buildCtx context.Context) (*RecipeResult, error) {
-		return store.BuildRecipeResultWithEvaluatorAndProfile(buildCtx, c, evaluator, profile)
+	return b.buildWithStore(ctx, c, opts, func(store *MetadataStore, buildCtx context.Context, criteria *Criteria) (*RecipeResult, error) {
+		return store.BuildRecipeResultWithEvaluatorAndProfile(buildCtx, criteria, evaluator, profile)
 	})
 }
 
-func (b *Builder) buildWithStore(ctx context.Context, c *Criteria, opts []BuildOption, buildFn func(*MetadataStore, context.Context) (*RecipeResult, error)) (*RecipeResult, error) {
+func (b *Builder) buildWithStore(ctx context.Context, c *Criteria, opts []BuildOption, buildFn func(*MetadataStore, context.Context, *Criteria) (*RecipeResult, error)) (*RecipeResult, error) {
 	if c == nil {
 		return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, "criteria cannot be nil")
+	}
+	// A Go caller can hand over criteria that never went through a Parse
+	// function, so a deprecated value has to be rewritten here to match. The
+	// rewrite is made on a copy: the caller's criteria may be shared between
+	// concurrent builds and must not change under it.
+	criteria := *c
+	c = &criteria
+	if notice, deprecated := c.NormalizeDeprecated(); deprecated {
+		warnDeprecated(notice)
 	}
 	buildCfg, err := resolveBuildConfig(c, opts...)
 	if err != nil {
@@ -215,7 +224,7 @@ func (b *Builder) buildWithStore(ctx context.Context, c *Criteria, opts []BuildO
 			aicrerrors.ErrCodeInternal, "failed to load metadata store")
 	}
 
-	result, err := buildFn(store, buildCtx)
+	result, err := buildFn(store, buildCtx, c)
 	if err != nil {
 		return nil, err
 	}

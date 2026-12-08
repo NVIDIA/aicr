@@ -29,7 +29,7 @@ import (
 var outputInsideCatalogNotice = deprecation.Notice{
 	Subject:     "writing output inside the --data directory",
 	Replacement: "an output path outside the --data directory",
-	RemovedIn:   "v2.0.0",
+	RemovedIn:   catalogRemovalRelease,
 	Anchor:      "outputs-written-inside-the---data-directory",
 }
 

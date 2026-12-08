@@ -1385,3 +1385,161 @@ func TestBundleHandler_SplitReturnsSetZip(t *testing.T) {
 		t.Errorf("zip has a root deploy.sh; a set has one per class")
 	}
 }
+
+// TestBundleHandler_CatalogMismatchDeprecationHeaders pins the REST arm of the
+// catalog identity check: a recipe that records another catalog still gets
+// its bundle, with a Link to the register entry. A recipe from the embedded
+// catalog of another release is not announced.
+func TestBundleHandler_CatalogMismatchDeprecationHeaders(t *testing.T) {
+	client, err := aicr.NewClient(aicr.WithRecipeSource(aicr.EmbeddedSource()))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	h := newBundleHandler(client, nil, nil, false)
+
+	for _, tt := range []struct {
+		name     string
+		edit     func(metadata map[string]any)
+		wantLink bool
+	}{
+		{"recorded catalog is the server's", func(map[string]any) {}, false},
+		{"embedded catalog of another release", func(metadata map[string]any) {
+			metadata["catalog"].(map[string]any)["digest"] = "sha256:" + strings.Repeat("0", 64)
+		}, false},
+		{"recipe resolved with a --data directory", func(metadata map[string]any) {
+			metadata["catalog"].(map[string]any)["mode"] = recipe.CatalogModeLayered
+		}, true},
+		{"no recorded catalog", func(metadata map[string]any) { delete(metadata, "catalog") }, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var body map[string]any
+			if err := json.Unmarshal(resolveEmbeddedBundleBody(t), &body); err != nil {
+				t.Fatal(err)
+			}
+			metadata, ok := body["metadata"].(map[string]any)
+			if _, recorded := metadata["catalog"].(map[string]any); !ok || !recorded {
+				t.Fatal("resolved recipe carries no metadata.catalog")
+			}
+			tt.edit(metadata)
+			encoded, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/v1/bundle", bytes.NewReader(encoded))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			h.HandleBundles(w, req)
+
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200 through v1.x; body: %s", w.Code, w.Body.String())
+			}
+			want := ""
+			if tt.wantLink {
+				want = "<" + deprecation.DocsURL + "#recipes-loaded-against-a-different-catalog>; rel=\"deprecation\""
+			}
+			if link := w.Header().Get("Link"); link != want {
+				t.Errorf("Link = %q, want %q", link, want)
+			}
+		})
+	}
+}
+
+// A recipe posted to /v1/bundle that an earlier release wrote is announced
+// with the deprecation link, whichever earlier spelling it carries. The
+// header is set before the recipe is checked further, so the client learns of
+// the replacement even when the request is then rejected.
+func TestBundleHandler_EarlierReleaseRecipe(t *testing.T) {
+	h := newTestBundleHandler(t)
+	wantLink := "<" + deprecation.DocsURL + "#earlier-vera-rubin-accelerator-value>; rel=\"deprecation\""
+
+	for _, tt := range []struct {
+		name     string
+		body     string
+		wantLink bool
+	}{
+		{
+			name:     "earlier accelerator value",
+			body:     `{"kind":"RecipeResult","apiVersion":"aicr.run/v1","criteria":{"service":"rke2","accelerator":"vr200"},"componentRefs":[]}`,
+			wantLink: true,
+		},
+		{
+			name: "earlier benchmark profile only",
+			body: `{"kind":"RecipeResult","apiVersion":"aicr.run/v1","criteria":{"service":"rke2","accelerator":"vera-rubin-nvl72"},` +
+				`"validation":{"performance":{"constraints":[{"name":"nccl-benchmark-profile","value":"vr200/rke2"}]}},"componentRefs":[]}`,
+			wantLink: true,
+		},
+		{
+			name: "current spellings",
+			body: `{"kind":"RecipeResult","apiVersion":"aicr.run/v1","criteria":{"service":"rke2","accelerator":"vera-rubin-nvl72"},` +
+				`"validation":{"performance":{"constraints":[{"name":"nccl-benchmark-profile","value":"vera-rubin-nvl72/rke2"}]}},"componentRefs":[]}`,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/v1/bundle", strings.NewReader(tt.body))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			h.HandleBundles(w, req)
+
+			link := w.Header().Get("Link")
+			if tt.wantLink && link != wantLink {
+				t.Errorf("Link = %q, want %q (status %d, body %s)", link, wantLink, w.Code, w.Body.String())
+			}
+			if !tt.wantLink && link != "" {
+				t.Errorf("Link = %q, want none for current spellings", link)
+			}
+		})
+	}
+}
+
+// A set parameter that gives the tuning accelerator in its earlier spelling
+// is announced with the deprecation link, like its CLI equivalent. Other
+// overrides, and the current spelling, are not.
+func TestBundleHandler_EarlierTunedOverride(t *testing.T) {
+	h := newTestBundleHandler(t)
+	wantLink := "<" + deprecation.DocsURL + "#earlier-vera-rubin-accelerator-value>; rel=\"deprecation\""
+
+	for _, tt := range []struct {
+		name     string
+		target   string
+		wantLink bool
+	}{
+		{"earlier spelling", "/v1/bundle?set=nodewrightcustomizations:accelerator=vr200", true},
+		{"earlier spelling, component name", "/v1/bundle?set=nodewright-customizations:accelerator=vr200", true},
+		{"earlier spelling, another registered alias", "/v1/bundle?set=skyhookcustomizations:accelerator=vr200", true},
+		{"current spelling", "/v1/bundle?set=nodewrightcustomizations:accelerator=vera-rubin-nvl72", false},
+		{"another override of the component", "/v1/bundle?set=nodewrightcustomizations:service=rke2", false},
+		{"the same key on another component", "/v1/bundle?set=gpuoperator:accelerator=vr200", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, tt.target, strings.NewReader("not-json"))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			h.HandleBundles(w, req)
+
+			link := w.Header().Get("Link")
+			if tt.wantLink && link != wantLink {
+				t.Errorf("Link = %q, want %q (status %d)", link, wantLink, w.Code)
+			}
+			if !tt.wantLink && link != "" {
+				t.Errorf("Link = %q, want none", link)
+			}
+		})
+	}
+}
+
+// A request can owe the same notice twice, for the recipe it posts and for a
+// set override. The response carries the link once.
+func TestBundleHandler_EarlierRecipeAndOverrideLinkOnce(t *testing.T) {
+	h := newTestBundleHandler(t)
+	body := `{"kind":"RecipeResult","apiVersion":"aicr.run/v1","criteria":{"service":"rke2","accelerator":"vr200"},"componentRefs":[]}`
+	req := httptest.NewRequest(http.MethodPost, "/v1/bundle?set=nodewrightcustomizations:accelerator=vr200", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.HandleBundles(w, req)
+
+	links := w.Header().Values("Link")
+	if len(links) != 1 {
+		t.Errorf("Link headers = %q, want exactly one", links)
+	}
+}

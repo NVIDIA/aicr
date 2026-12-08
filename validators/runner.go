@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"strconv"
 
 	"aicr.run/pkg/defaults"
 	aicrerrors "aicr.run/pkg/errors"
@@ -193,7 +194,8 @@ func handleTerminated(checkErr error) int {
 }
 
 // publishStamps stamps ExtraKeyResultSchema on the result, with the
-// v1.ResultNonceEnv value as ctrf.ExtraKeyResultNonce when it is set, and
+// ValidationInput version this image reads as ctrf.ExtraKeyInputVersion and
+// the v1.ResultNonceEnv value as ctrf.ExtraKeyResultNonce when it is set, and
 // writes the binary's platform as one ctrf.PlatformLinePrefix line. The
 // validator Dockerfiles copy the binary built for the image's architecture,
 // so the binary's platform is the image's. It unsets v1.ResultNonceEnv, so
@@ -204,6 +206,7 @@ func handleTerminated(checkErr error) int {
 //     line could not be written to stdout.
 func publishStamps() error {
 	stamp := ResultSchemaExtra()
+	stamp[ctrf.ExtraKeyInputVersion] = strconv.Itoa(v1.ValidationInputVersion)
 	if nonce := os.Getenv(v1.ResultNonceEnv); nonce != "" {
 		stamp[ctrf.ExtraKeyResultNonce] = nonce
 	}

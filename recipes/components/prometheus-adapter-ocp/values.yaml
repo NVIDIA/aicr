@@ -35,9 +35,9 @@
 # ServiceAccount's own projected token.
 #
 # The chart exposes extraVolumes, extraVolumeMounts and extraArguments at
-# 5.4.2 (helm show values prometheus-adapter --version 5.4.2), and helm
-# template with these values puts the --prometheus-auth-config flag and both
-# mounts on the adapter Deployment.
+# 5.4.2 (helm show values prometheus-community/prometheus-adapter --version
+# 5.4.2), and helm template with these values puts the
+# --prometheus-auth-config flag and both mounts on the adapter Deployment.
 
 prometheus:
   url: https://thanos-querier.openshift-monitoring.svc.cluster.local

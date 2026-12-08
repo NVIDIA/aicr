@@ -26,6 +26,80 @@ import (
 	"aicr.run/pkg/snapshotter"
 )
 
+// TestEvaluate_TopologyManagerPolicy pins what a recipe gate on the kubelet
+// Topology Manager policy relies on: a recorded policy compares like any other
+// reading, and an unavailable one has no policy key at all, so the gate reports
+// NotFound instead of satisfying an inequality such as "!= single-numa-node".
+func TestEvaluate_TopologyManagerPolicy(t *testing.T) {
+	t.Parallel()
+
+	snapshotWith := func(node map[string]measurement.Reading) *snapshotter.Snapshot {
+		return &snapshotter.Snapshot{Measurements: []*measurement.Measurement{{
+			Type:     measurement.TypeK8s,
+			Subtypes: []measurement.Subtype{{Name: "node", Data: node}},
+		}}}
+	}
+	recorded := snapshotWith(map[string]measurement.Reading{
+		"topology-manager-policy": measurement.Str("single-numa-node"),
+		"topology-manager-scope":  measurement.Str("container"),
+		"topology-manager-source": measurement.Str("noderesourcetopology"),
+	})
+	unavailable := snapshotWith(map[string]measurement.Reading{
+		"topology-manager-source":      measurement.Str("unavailable"),
+		"topology-manager-unavailable": measurement.Str("not-found"),
+	})
+	notSingleNUMA := recipe.Constraint{Name: "K8s.node.topology-manager-policy", Value: "!= single-numa-node"}
+
+	tests := []struct {
+		name       string
+		constraint recipe.Constraint
+		snap       *snapshotter.Snapshot
+		wantPassed bool
+		wantCode   errors.ErrorCode
+	}{
+		{name: "recorded policy fails the inequality it matches", constraint: notSingleNUMA, snap: recorded},
+		{
+			name:       "recorded policy passes an equality",
+			constraint: recipe.Constraint{Name: "K8s.node.topology-manager-policy", Value: "== single-numa-node"},
+			snap:       recorded,
+			wantPassed: true,
+		},
+		{
+			name:       "recorded scope is readable",
+			constraint: recipe.Constraint{Name: "K8s.node.topology-manager-scope", Value: "== container"},
+			snap:       recorded,
+			wantPassed: true,
+		},
+		{
+			name:       "unavailable policy reports NotFound, not a pass",
+			constraint: notSingleNUMA,
+			snap:       unavailable,
+			wantCode:   errors.ErrCodeNotFound,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			result := Evaluate(tt.constraint, tt.snap)
+			if tt.wantCode != "" {
+				errorstest.WantReportedCode(t, result.Error, tt.wantCode)
+				if result.Passed {
+					t.Error("Passed = true for a policy the snapshot does not carry")
+				}
+				return
+			}
+			if result.Error != nil {
+				t.Fatalf("Evaluate() error = %v", result.Error)
+			}
+			if result.Passed != tt.wantPassed {
+				t.Errorf("Passed = %v, want %v (actual %q)", result.Passed, tt.wantPassed, result.Actual)
+			}
+		})
+	}
+}
+
 func evalSnapshot() *snapshotter.Snapshot {
 	return &snapshotter.Snapshot{
 		Measurements: []*measurement.Measurement{

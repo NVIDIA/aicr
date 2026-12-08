@@ -105,8 +105,10 @@ type overlayAddition struct {
 // values are placeholders a cluster would never accept, so the golden pins
 // the shape of the bundle, not a registration.
 var stockRenderLeafInputs = map[string][]config.Option{
-	"h100-eks-ubuntu-training-runai": runaiStockRenderInputs(),
-	"h100-gke-cos-training-runai":    runaiStockRenderInputs(),
+	"h100-eks-ubuntu-inference-runai": runaiStockRenderInputs(),
+	"h100-eks-ubuntu-training-runai":  runaiStockRenderInputs(),
+	"h100-gke-cos-inference-runai":    runaiStockRenderInputs(),
+	"h100-gke-cos-training-runai":     runaiStockRenderInputs(),
 }
 
 func runaiStockRenderInputs() []config.Option {
@@ -151,8 +153,9 @@ var stockRenderOptIns = []stockRenderOptIn{
 		covers: []string{"node-problem-detector", "nvcre", "gatekeeper"},
 	},
 	{
-		// No stock recipe selects Knative yet. The KnativeServing resource
-		// needs the operator's CRD, hence the dependency edge.
+		// Only the Run:ai inference leaves select Knative; this is the
+		// opt-in path on any other recipe. The KnativeServing resource needs
+		// the operator's CRD, hence the dependency edge.
 		name: "h100-gke-cos-inference-dynamo+knative",
 		leaf: "h100-gke-cos-inference-dynamo",
 		overlay: &overlayAddition{
@@ -187,7 +190,8 @@ var stockRenderOptIns = []stockRenderOptIn{
 		covers: []string{"nktp"},
 	},
 	{
-		// No stock recipe selects lws yet (ADR-024); it has no dependencies.
+		// Only the Run:ai inference leaves select lws (ADR-024); this is the
+		// opt-in path on any other recipe. It has no dependencies.
 		name: "h100-eks-ubuntu-inference-nim+lws",
 		leaf: "h100-eks-ubuntu-inference-nim",
 		overlay: &overlayAddition{

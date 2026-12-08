@@ -75,6 +75,67 @@ Each `ItemEntry` mirrors a Subtype's scalar contract: `data` holds `Reading`
 scalars; `context` holds string-typed descriptive fields. `ItemEntry` does
 NOT support nested `items` — the scalar Reading model is preserved.
 
+## K8s node Topology Manager keys
+
+`K8s.node` describes the node the snapshot agent runs on. Four of its keys
+record the kubelet Topology Manager policy and scope, which decide whether the
+kubelet aligns a pod's GPUs and NICs on one NUMA node. They come from the
+node's `NodeResourceTopology` (`topology.node.k8s.io/v1alpha2`), which the NFD
+topology-updater publishes. By default the updater reads the running kubelet's
+configuration from its `/configz` endpoint, command line flags included. Set to
+read the kubelet's configuration file instead (`-kubelet-config-uri=file://...`),
+it publishes that file's values, which a command line flag may override. AICR
+records the attributes the object carries and reads nothing else.
+
+```yaml
+- subtype: node
+  data:
+    topology-manager-policy: single-numa-node
+    topology-manager-scope: container
+    topology-manager-source: noderesourcetopology
+```
+
+When nothing answers, the policy and scope are absent and the snapshot says
+why:
+
+```yaml
+- subtype: node
+  data:
+    topology-manager-source: unavailable
+    topology-manager-unavailable: api-not-installed
+```
+
+The fields are:
+
+- `topology-manager-policy`: the kubelet's `topologyManagerPolicy` (`none`,
+  `best-effort`, `restricted` or `single-numa-node`). Absent when unknown.
+- `topology-manager-scope`: the kubelet's `topologyManagerScope` (`container`
+  or `pod`). Absent when unknown.
+- `topology-manager-source`: `noderesourcetopology` when the values came from
+  the node's NodeResourceTopology, otherwise `unavailable`. All four keys are
+  absent, with the rest of `K8s.node`, when the agent does not know its node
+  name (none of `NODE_NAME`, `KUBERNETES_NODE_NAME` and `HOSTNAME` is set) or
+  the collector could not create its Kubernetes client.
+- `topology-manager-unavailable`: why, when the source is `unavailable`.
+  `api-not-installed` means the cluster does not serve NodeResourceTopology
+  v1alpha2, usually because the NFD topology-updater is not deployed.
+  `not-found` means no NodeResourceTopology exists for this node.
+  `attributes-missing` means the object carries neither value. `forbidden`
+  means the agent may not read it, and `error` covers any other API failure,
+  which the agent logs. The AICR operator's chart grants its snapshot agent
+  the rules of the AICR releases the operator tests
+  ([support policy](../operator/support.md#versions)), so under an operator
+  whose chart predates this collector the read is `forbidden`.
+
+The policy and scope are absent rather than set to a placeholder, so a
+constraint such as `K8s.node.topology-manager-policy: "!= single-numa-node"`
+evaluates as NotFound on a snapshot without the value instead of passing. Read
+`topology-manager-source` to tell a missing value from a recorded one.
+
+All four keys remain in raw snapshots and `--full` evidence, and constraint
+evaluation reads them from the raw snapshot. The default minimal evidence
+policy drops them, because its `K8s.node` allowlist does not include them.
+
 ## K8s workload-images shape
 
 `K8s.workload-images` records requested images from regular, init, and

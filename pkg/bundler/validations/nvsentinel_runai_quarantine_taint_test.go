@@ -37,18 +37,20 @@ var runaiGPUFaultTaintBlock = regexp.MustCompile(`(?m)^[ \t]*\[rule-sets\.taint\
 // runaiLeaves are the shipped leaves that install Run:ai, by the criteria
 // that resolve them.
 func runaiLeaves() map[string]*recipe.Criteria {
-	leaf := func(service recipe.CriteriaServiceType, os recipe.CriteriaOSType) *recipe.Criteria {
+	leaf := func(service recipe.CriteriaServiceType, os recipe.CriteriaOSType, intent recipe.CriteriaIntentType) *recipe.Criteria {
 		c := recipe.NewCriteria()
 		c.Service = service
 		c.Accelerator = recipe.CriteriaAcceleratorH100
 		c.OS = os
-		c.Intent = recipe.CriteriaIntentTraining
+		c.Intent = intent
 		c.Platform = recipe.CriteriaPlatformRunai
 		return c
 	}
 	return map[string]*recipe.Criteria{
-		"h100-eks-ubuntu-training-runai": leaf(recipe.CriteriaServiceEKS, recipe.CriteriaOSUbuntu),
-		"h100-gke-cos-training-runai":    leaf(recipe.CriteriaServiceGKE, recipe.CriteriaOSCOS),
+		"h100-eks-ubuntu-training-runai":  leaf(recipe.CriteriaServiceEKS, recipe.CriteriaOSUbuntu, recipe.CriteriaIntentTraining),
+		"h100-gke-cos-training-runai":     leaf(recipe.CriteriaServiceGKE, recipe.CriteriaOSCOS, recipe.CriteriaIntentTraining),
+		"h100-eks-ubuntu-inference-runai": leaf(recipe.CriteriaServiceEKS, recipe.CriteriaOSUbuntu, recipe.CriteriaIntentInference),
+		"h100-gke-cos-inference-runai":    leaf(recipe.CriteriaServiceGKE, recipe.CriteriaOSCOS, recipe.CriteriaIntentInference),
 	}
 }
 

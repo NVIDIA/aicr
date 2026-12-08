@@ -165,6 +165,92 @@ func loadMetadataStore(ctx context.Context) (*MetadataStore, error) {
 	return LoadMetadataStoreFor(ctx, defaultEmbeddedProvider)
 }
 
+// renamedOverlayCollision reports two files of one catalog layer that name
+// the same overlay once an earlier name is read as the current one. Loading
+// both would keep one and drop the other unseen. layerPaths holds, per layer
+// and name, the file already loaded and whether its name was rewritten. An
+// external file that repeats an embedded overlay's name is not an error, as
+// it was not before the rename.
+func renamedOverlayCollision(layerPaths map[string]loadedOverlay, source, path, name string, rewritten bool) error {
+	key := source + "\x00" + name
+	prior, loaded := layerPaths[key]
+	if loaded && (rewritten || prior.rewritten) {
+		return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+			fmt.Sprintf("overlays %s and %s both define %q, one under its earlier name; keep one of them",
+				prior.path, path, name))
+	}
+	layerPaths[key] = loadedOverlay{path: path, rewritten: rewritten || prior.rewritten}
+	return nil
+}
+
+// loadedOverlay is the file an overlay name was loaded from.
+type loadedOverlay struct {
+	path      string
+	rewritten bool
+}
+
+// keepsRenamedOverlay reports whether prior, already loaded, still defines an
+// overlay that path repeats. A walk in name order keeps the file it reaches
+// last, and the rename moved the files named for the earlier accelerator
+// value earlier in that order. The two files keep the order their names gave
+// them before the rename, so the one that won then still wins. A walk that is
+// not in name order, which reads the embedded catalog last, is left as it is.
+func keepsRenamedOverlay(provider DataProvider, earlierNamed map[string]bool, prior, path string) bool {
+	return prior < path &&
+		overlayPathBeforeRename(provider, earlierNamed, prior) > overlayPathBeforeRename(provider, earlierNamed, path)
+}
+
+// overlayPathBeforeRename returns the catalog path an overlay file had before
+// the accelerator value was renamed. Only two kinds of file were renamed: the
+// stock files, and a site file still named for the earlier value, which a
+// captured catalog lists under its current path. earlierNamed holds the
+// latter by their own paths. A site file that was given the current prefix by
+// its author never had another name.
+func overlayPathBeforeRename(provider DataProvider, earlierNamed map[string]bool, catalogPath string) string {
+	earlier, renamed := earlierOverlayPath(catalogPath)
+	if !renamed {
+		return catalogPath
+	}
+	if provider.Source(catalogPath) != CatalogSourceExternal || earlierNamed[earlier] {
+		return earlier
+	}
+	return catalogPath
+}
+
+// earlierNamedExternalOverlays returns the external overlay files of provider
+// that are named for the earlier accelerator value, by their own paths.
+func earlierNamedExternalOverlays(provider DataProvider) map[string]bool {
+	lister, ok := provider.(interface{ ExternalFiles() []string })
+	if !ok {
+		return nil
+	}
+	var named map[string]bool
+	for _, file := range lister.ExternalFiles() {
+		if _, renamed := currentOverlayPath(file); renamed {
+			if named == nil {
+				named = make(map[string]bool)
+			}
+			named[file] = true
+		}
+	}
+	return named
+}
+
+// externalOverlayGatesOnNodes returns the error for an external overlay that
+// sets criteria.nodes, which no longer takes part in overlay selection.
+func externalOverlayGatesOnNodes(provider DataProvider, path string, metadata *RecipeMetadata) error {
+	isExternal := provider.Source(path) == CatalogSourceExternal
+	hasNodes := metadata.Spec.Criteria != nil && metadata.Spec.Criteria.Nodes != 0
+	if !isExternal || !hasNodes {
+		return nil
+	}
+	return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+		fmt.Sprintf("external overlay %q sets criteria.nodes=%d which is no longer used for overlay selection (#1781): "+
+			"nodes is metadata-only and the overlay would silently match every query; "+
+			"remove or zero criteria.nodes in your --data catalog",
+			metadata.Metadata.Name, metadata.Spec.Criteria.Nodes))
+}
+
 // buildMetadataStore performs the actual catalog walk against the supplied
 // provider. It is pure with respect to shared package state — the
 // only side effect on package state is the call to seedCriteriaRegistry,
@@ -194,6 +280,12 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 	// presence, dependency validation) succeeds. Keeps the registry
 	// transactional with respect to catalog-load success.
 	var pendingRegistry []pendingRegistryEntry
+
+	// The file each overlay name is held from, and per catalog layer the file
+	// each name was loaded from.
+	overlayPaths := make(map[string]string)
+	layerPaths := make(map[string]loadedOverlay)
+	earlierNamed := earlierNamedExternalOverlays(provider)
 
 	// Load all YAML files from data directory.
 	walkErr := provider.WalkDir(ctx, "", func(path string, d fs.DirEntry, err error) error {
@@ -252,6 +344,10 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 				mixin.Spec.Constraints, path, locSpecConstraints); pathErr != nil {
 				return pathErr
 			}
+			if twiceErr := renamedManifestNamedTwice(mixin.Spec.ComponentRefs, path); twiceErr != nil {
+				return twiceErr
+			}
+			normalizeDeprecatedComponentRefs(mixin.Spec.ComponentRefs, path)
 			store.Mixins[mixin.Metadata.Name] = &mixin
 			slog.Debug("loaded mixin", "name", mixin.Metadata.Name, "path", path)
 			return nil
@@ -321,6 +417,11 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 			return aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf("failed to parse %s", path), parseErr)
 		}
 
+		if twiceErr := renamedManifestNamedTwice(metadata.Spec.ComponentRefs, path); twiceErr != nil {
+			return twiceErr
+		}
+		nameRewritten := normalizeDeprecatedOverlay(&metadata, path)
+
 		if profileErr := ValidateRecipeMetadataProfile(&metadata); profileErr != nil {
 			return aicrerrors.PropagateOrWrap(profileErr, aicrerrors.ErrCodeInvalidRequest,
 				fmt.Sprintf("invalid profile declaration in %s", path))
@@ -343,8 +444,16 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 		if filename == "base.yaml" && strings.Contains(path, "overlays/") {
 			store.Base = &metadata
 		} else {
-			store.Overlays[metadata.Metadata.Name] = &metadata
-			store.OverlaySources[metadata.Metadata.Name] = provider.Source(path)
+			name := metadata.Metadata.Name
+			if collisionErr := renamedOverlayCollision(
+				layerPaths, provider.Source(path), path, name, nameRewritten); collisionErr != nil {
+				return collisionErr
+			}
+			if prior, loaded := overlayPaths[name]; !loaded || !keepsRenamedOverlay(provider, earlierNamed, prior, path) {
+				overlayPaths[name] = path
+				store.Overlays[name] = &metadata
+				store.OverlaySources[name] = provider.Source(path)
+			}
 			// Fail closed when an external overlay gates on nodes: nodes no
 			// longer participates in Criteria.Matches() (#1781), so the
 			// overlay would silently match every query and override configs
@@ -352,14 +461,8 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 			// (not request time) and surfaces as ErrCodeInvalidRequest so
 			// callers can distinguish it from internal errors. Operators must
 			// either remove criteria.nodes from their overlay or strip it to zero.
-			isExternal := provider.Source(path) == CatalogSourceExternal
-			hasNodes := metadata.Spec.Criteria != nil && metadata.Spec.Criteria.Nodes != 0
-			if isExternal && hasNodes {
-				return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
-					fmt.Sprintf("external overlay %q sets criteria.nodes=%d which is no longer used for overlay selection (#1781): "+
-						"nodes is metadata-only and the overlay would silently match every query; "+
-						"remove or zero criteria.nodes in your --data catalog",
-						metadata.Metadata.Name, metadata.Spec.Criteria.Nodes))
+			if nodesErr := externalOverlayGatesOnNodes(provider, path, &metadata); nodesErr != nil {
+				return nodesErr
 			}
 			// Stage this overlay's criteria for registration; the
 			// actual call to seedCriteriaRegistry is deferred until
@@ -390,13 +493,8 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 		return nil, walkErr
 	}
 
-	if store.Base == nil {
-		return nil, aicrerrors.New(aicrerrors.ErrCodeInternal, "base.yaml not found")
-	}
-
-	// Validate base recipe dependencies
-	if err := store.Base.Spec.ValidateDependencies(); err != nil {
-		return nil, aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest, "base recipe validation failed", err)
+	if err := store.validateLoaded(); err != nil {
+		return nil, err
 	}
 
 	// Catalog fully validated — commit staged criteria registrations
@@ -409,6 +507,17 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 	}
 
 	return store, nil
+}
+
+// validateLoaded checks the catalog as a whole once every file is read.
+func (s *MetadataStore) validateLoaded() error {
+	if s.Base == nil {
+		return aicrerrors.New(aicrerrors.ErrCodeInternal, "base.yaml not found")
+	}
+	if err := s.Base.Spec.ValidateDependencies(); err != nil {
+		return aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest, "base recipe validation failed", err)
+	}
+	return nil
 }
 
 func validateRecipeMixinCatalogHeader(kind, apiVersion, path string) error {
@@ -550,6 +659,15 @@ func (s *MetadataStore) GetRecipeByName(name string) (*RecipeMetadata, bool) {
 		return s.Base, s.Base != nil
 	}
 	overlay, exists := s.Overlays[name]
+	if !exists {
+		// An overlay renamed with its accelerator value is still found by
+		// the name it had before.
+		if current, renamed := CurrentRecipeName(name); renamed {
+			if overlay, exists = s.Overlays[current]; exists {
+				warnDeprecated(overlayNameNotice("overlay name", name, current, "a lookup"))
+			}
+		}
+	}
 	return overlay, exists
 }
 
@@ -609,6 +727,7 @@ func (s *MetadataStore) resolveInheritanceChain(recipeName string) ([]*RecipeMet
 // This is used by both BuildRecipeResult and BuildRecipeResultWithEvaluator
 // to ensure consistent candidate selection regardless of call site.
 func (s *MetadataStore) FindMatchingOverlays(criteria *Criteria) []*RecipeMetadata {
+	criteria = currentCriteria(criteria)
 	matches := make([]*RecipeMetadata, 0, len(s.Overlays))
 
 	for _, overlay := range s.Overlays {
@@ -630,11 +749,48 @@ func (s *MetadataStore) FindMatchingOverlays(criteria *Criteria) []*RecipeMetada
 		if si != sj {
 			return si < sj
 		}
-		return matches[i].Metadata.Name < matches[j].Metadata.Name
+		return s.nameBeforeRename(matches[i]) < s.nameBeforeRename(matches[j])
 	})
 
 	return matches
 }
+
+// nameBeforeRename returns the name an overlay had before the accelerator
+// value was renamed, which orders leaves of equal specificity. Overlays named
+// for the accelerator were renamed with it, and they keep the place their
+// earlier names gave them, so a site leaf that lost to a stock leaf before
+// the rename still does. Only two kinds of overlay were renamed: the stock
+// ones, under whichever catalog layer supplies them, and a site overlay whose
+// file still declares the earlier name. Any other site overlay its author
+// named with the current prefix never had another name.
+func (s *MetadataStore) nameBeforeRename(overlay *RecipeMetadata) string {
+	name := overlay.Metadata.Name
+	if overlay.renamedFrom != "" {
+		return overlay.renamedFrom
+	}
+	// A stock overlay keeps its place when a site supplies its own copy.
+	if s.OverlaySources[name] == CatalogSourceExternal && !renamedStockOverlays()[name] {
+		return name
+	}
+	return earlierRecipeName(name)
+}
+
+// renamedStockOverlays returns the names of the embedded overlays that were
+// renamed with the accelerator value.
+var renamedStockOverlays = sync.OnceValue(func() map[string]bool {
+	names := make(map[string]bool)
+	entries, err := fs.ReadDir(GetEmbeddedFS(), strings.TrimSuffix(overlaysDir, "/"))
+	if err != nil {
+		return names
+	}
+	for _, entry := range entries {
+		name := strings.TrimSuffix(entry.Name(), ".yaml")
+		if _, renamed := swapNamePrefix(name, string(CriteriaAcceleratorVeraRubinNVL72), string(CriteriaAcceleratorVR200)); renamed {
+			names[name] = true
+		}
+	}
+	return names
+})
 
 // filterToMaximalLeaves removes any matching overlay that is an ancestor
 // (via spec.base chain) of another matching overlay. This ensures only the
@@ -1140,6 +1296,7 @@ func (s *MetadataStore) BuildRecipeResult(ctx context.Context, criteria *Criteri
 // name=value profile selection, or the declaration's default when selection is
 // empty.
 func (s *MetadataStore) BuildRecipeResultWithProfile(ctx context.Context, criteria *Criteria, selection string) (*RecipeResult, error) {
+	criteria = currentCriteria(criteria)
 	select {
 	case <-ctx.Done():
 		return nil, aicrerrors.WrapWithContext(
@@ -1225,6 +1382,7 @@ func (s *MetadataStore) BuildRecipeResultWithEvaluatorAndProfile(
 	selection string,
 ) (*RecipeResult, error) {
 
+	criteria = currentCriteria(criteria)
 	if evaluator == nil {
 		return s.BuildRecipeResultWithProfile(ctx, criteria, selection)
 	}
