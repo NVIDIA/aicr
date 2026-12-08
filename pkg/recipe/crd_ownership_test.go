@@ -68,6 +68,22 @@ func TestValidateCRDOwnership(t *testing.T) {
 			crdDoc("backends.example.io") + "---\n{{- end }}\n"),
 		"components/a/conditional-field.yaml": []byte(crdDoc("backends.example.io") +
 			"  {{- if .Values.preserveUnknownFields }}\n  preserveUnknownFields: true\n  {{- end }}\n"),
+		"components/a/conditional-name.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\n" +
+			"metadata:\n" +
+			"  {{- if .Values.legacy }}\n" +
+			"  name: backends.example.io\n" +
+			"  {{- else }}\n" +
+			"  name: backends.v2.example.io\n" +
+			"  {{- end }}\n"),
+		"components/a/conditional-label.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\n" +
+			"metadata:\n" +
+			"  {{- if .Values.team }}\n" +
+			"  labels:\n" +
+			"    team: {{ .Values.team }}\n" +
+			"  {{- end }}\n" +
+			"  name: backends.example.io\n"),
 		"components/a/templated-name.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
 			"kind: CustomResourceDefinition\n" +
 			"metadata:\n" +
@@ -187,6 +203,22 @@ func TestValidateCRDOwnership(t *testing.T) {
 			name: "a conditional field inside an unconditional CRD does not hide it",
 			refs: []ComponentRef{
 				{Name: "a", ManifestFiles: []string{"components/a/conditional-field.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+			wantErr: "backends.example.io",
+			code:    errors.ErrCodeInvalidRequest,
+		},
+		{
+			name: "a name chosen by a template branch is skipped",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/conditional-name.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+		},
+		{
+			name: "a static name after a closed template block is still checked",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/conditional-label.yaml"}},
 				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
 			},
 			wantErr: "backends.example.io",

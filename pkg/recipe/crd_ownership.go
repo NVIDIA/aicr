@@ -173,11 +173,14 @@ func manifestCRDNames(ctx context.Context, provider DataProvider, file string) (
 
 // templatedCRDName reads metadata.name from the lines of a CRD document that
 // does not parse as YAML because of template actions. It reports false when
-// the name is not a static string.
+// the name is not a static string, including a name that a template block
+// still open at its line selects.
 func templatedCRDName(doc string) (string, bool) {
 	lines := strings.Split(doc, "\n")
+	depth := 0
 	for i, line := range lines {
 		if !metadataLine.MatchString(strings.TrimRight(line, "\r")) {
+			depth = templateDepth(depth, line)
 			continue
 		}
 		childIndent := -1
@@ -185,6 +188,7 @@ func templatedCRDName(doc string) (string, bool) {
 			child = strings.TrimRight(child, "\r")
 			trimmed := strings.TrimLeft(child, " \t")
 			if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "{{") {
+				depth = templateDepth(depth, trimmed)
 				continue
 			}
 			indent := len(child) - len(trimmed)
@@ -199,10 +203,11 @@ func templatedCRDName(doc string) (string, bool) {
 			}
 			match := nameLine.FindStringSubmatch(trimmed)
 			if match == nil {
+				depth = templateDepth(depth, trimmed)
 				continue
 			}
 			name := strings.Trim(match[1], `"'`)
-			if name == "" || strings.Contains(name, "{{") {
+			if depth > 0 || name == "" || strings.Contains(name, "{{") {
 				return "", false
 			}
 			return name, true
