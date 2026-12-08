@@ -58,7 +58,8 @@ run-name: >-
 #   - intent (training|inference) selects the per-intent test config +
 #     recipe criteria.
 #   - lifecycle (nightly|daytime-up|daytime-down) selects the cluster
-#     lifecycle: the nightly provision→CUJ→teardown, the daytime
+#     lifecycle: the nightly provision→CUJ→teardown (azure-h100 resets
+#     and reuses its standing cluster instead), the daytime
 #     provision-and-hold (stable lease-tagged name; holds on success, tears
 #     down on failure or cancellation), or the evening teardown of that held
 #     daytime cluster.
@@ -96,7 +97,9 @@ on:
         type: string
         default: ''
       lifecycle:
-        description: 'Cluster lifecycle. nightly: provision→CUJ→teardown. daytime-up: stable-named cluster, holds on success, tears down on failure or cancellation. daytime-down: tear down cluster.'
+        description: >-
+          Cluster lifecycle. nightly: provision→CUJ→teardown (azure-h100 from main only: reset→CUJ on the standing cluster aicr-h100-standing; other refs provision per run).
+          daytime-up: stable-named cluster, holds on success, tears down on failure or cancellation. daytime-down: tear down cluster.
         type: choice
         options: [nightly, daytime-up, daytime-down]
         default: nightly
