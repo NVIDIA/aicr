@@ -256,6 +256,14 @@ func TestValidateCRDOwnership(t *testing.T) {
 			"{apiVersion: v1, kind: ConfigMap, metadata: {name: backends.example.io}, data: {\n" +
 				"kind: CustomResourceDefinition\n" +
 				"}}\n"),
+		"components/a/closed-flow-before-name.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\n" +
+			"metadata:\n" +
+			"  labels: {app: gateway, tier: edge}\n" +
+			"  finalizers: [a, b] # two\n" +
+			"  name: backends.example.io\n" +
+			"spec:\n" +
+			"  group: {{ .Values.group }}\n"),
 		"components/a/templated-name.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
 			"kind: CustomResourceDefinition\n" +
 			"metadata:\n" +
@@ -626,6 +634,15 @@ func TestValidateCRDOwnership(t *testing.T) {
 				{Name: "a", ManifestFiles: []string{"components/a/flow-configmap.yaml"}},
 				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
 			},
+		},
+		{
+			name: "a flow collection closed on its line does not hide a templated document's name",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/closed-flow-before-name.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+			wantErr: "backends.example.io",
+			code:    errors.ErrCodeInvalidRequest,
 		},
 		{
 			name: "a CRD document that does not parse fails closed",
@@ -1065,6 +1082,9 @@ spec:
 
     - name: example-gateway
       type: Helm
+      overrides:
+        inferenceGateway:
+          gatewayClass: example-gateway-class
       dependencyRefs:
         - gateway-api-crds
         - cert-manager
@@ -1104,7 +1124,10 @@ spec:
 	}
 	gateway := result.GetComponentRef("example-gateway")
 	if gateway == nil || !slices.Contains(gateway.DependencyRefs, "gateway-api-crds") {
-		t.Errorf("example-gateway ref = %+v, want it to depend on gateway-api-crds", gateway)
+		t.Fatalf("example-gateway ref = %+v, want it to depend on gateway-api-crds", gateway)
+	}
+	if _, declared := gateway.Overrides["inferenceGateway"]; !declared {
+		t.Errorf("example-gateway overrides = %v, want the inferenceGateway declaration", gateway.Overrides)
 	}
 }
 

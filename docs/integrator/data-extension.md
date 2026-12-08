@@ -430,8 +430,8 @@ on a recipe file that is already resolved. It reads `manifestFiles` and `preMani
 only, without rendering them, so it does not see CRDs an upstream chart
 installs from its own `crds/` directory, CRDs inside a template block, or, in
 a document that uses template actions, CRDs whose name is not a plain `name:`
-line or follows a line with a non-empty flow collection or a quote not closed
-on that line.
+line or follows a line with a quote or a flow collection that is not closed on
+that line, or with a flow collection that nests or holds a quote.
 
 To keep both components in a recipe, disable one of them in the overlay with
 `overrides.enabled: false`. While `agentgateway` stays enabled, disable
@@ -448,7 +448,8 @@ replace the mixin instead. A file at `mixins/platform-inference.yaml` in the
 [Precedence rules](#precedence-rules)), so the replacement declares
 `gateway-api-crds` and the other gateway, and no overlay has to name a
 component the mixin carries. The gateway also needs its own entry in the
-directory's `registry.yaml`:
+directory's `registry.yaml`, and the `inferenceGateway` declaration described
+above, since the replacement removes the one agentgateway carried:
 
 ```yaml
 kind: RecipeMixin
@@ -465,6 +466,9 @@ spec:
 
     - name: example-gateway
       type: Helm
+      overrides:
+        inferenceGateway:
+          gatewayClass: example-gateway-class
       dependencyRefs:
         - gateway-api-crds
         - cert-manager
