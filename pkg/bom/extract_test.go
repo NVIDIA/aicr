@@ -761,6 +761,33 @@ spec:
 			want: []string{"quay.io/team/operator:v1", "quay.io/team/worker:v1"},
 		},
 		{
+			name: "explicit args override merged args",
+			doc: `defaults: &base
+  args:
+    - --worker-image=quay.io/team/default:v1
+spec:
+  containers:
+    - <<: *base
+      image: quay.io/team/operator:v1
+      args:
+        - --worker-image=quay.io/team/override:v1
+`,
+			want: []string{"quay.io/team/operator:v1", "quay.io/team/override:v1"},
+		},
+		{
+			name: "image and args through a sequence merge key",
+			doc: `operator: &operator
+  image: quay.io/team/operator:v1
+worker: &worker
+  args:
+    - --worker-image=quay.io/team/worker:v1
+spec:
+  containers:
+    - <<: [*operator, *worker]
+`,
+			want: []string{"quay.io/team/operator:v1", "quay.io/team/worker:v1"},
+		},
+		{
 			name: "image through a merge key",
 			doc: `defaults: &base
   image: quay.io/team/operator:v1
