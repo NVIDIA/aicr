@@ -38,7 +38,10 @@ on:
         type: string
         default: training
       lifecycle:
-        description: 'nightly (provision→CUJ→teardown) | daytime-up (provision+deploy+HOLD) | daytime-down (tear down the held daytime cluster).'
+        description: >-
+          nightly (provision→CUJ→teardown; azure-h100 from main resets and reuses the standing cluster instead,
+          other refs provision per run) |
+          daytime-up (provision+deploy+HOLD) | daytime-down (tear down the held daytime cluster).
         type: string
         default: nightly
       slug:
@@ -58,7 +61,7 @@ on:
         type: string
         required: true
       skip_delete:
-        description: 'Skip cluster teardown (manual runs only; the nightly batch always deletes).'
+        description: 'Skip cluster teardown (manual runs only; the nightly batch always deletes, except the azure-h100 standing cluster, which is never deleted).'
         type: boolean
         default: false
       skip_tests:
@@ -147,13 +150,35 @@ jobs:
       # DEPLOYMENT_ID. The slug is a short lowercase-alnum registry key and slot a
       # small integer, so the derived name (and its <name>-rg group) is a valid AKS
       # cluster name well within the 63-char cap.
+      #
+      # Exception: nightly azure-h100 runs target the standing cluster named by
+      # STANDING_CLUSTER. westus has no on-demand ND H100 v5 capacity, so a
+      # per-run provision cannot get GPU nodes and every deleted cluster gives
+      # its nodes back to a pool we cannot reacquire from. The standing cluster
+      # is never provisioned or destroyed by this workflow: Bringup and every
+      # teardown step are skipped for it, and the janitor's id patterns do not
+      # match its name. Only main's runs are routed to it, the same rule the
+      # janitor applies to its delete authority: an azure-h100 nightly
+      # dispatched from any other ref provisions per run like every other cell.
+      # This is a workflow convention, not an access boundary: the Azure
+      # identity is also federated for refs/heads/test/uat and holds
+      # Contributor and cluster admin on the standing cluster, so a test/uat
+      # branch that edits these steps can reset or delete it.
+      STANDING_CLUSTER: >-
+        ${{ github.ref == 'refs/heads/main' && inputs.reservation == 'azure-h100' && inputs.lifecycle == 'nightly'
+        && 'aicr-h100-standing' || '' }}
       DEPLOYMENT_ID: >-
-        ${{ inputs.lifecycle == 'daytime-up'
+        ${{ github.ref == 'refs/heads/main' && inputs.reservation == 'azure-h100' && inputs.lifecycle == 'nightly'
+        && 'aicr-h100-standing'
+        || inputs.lifecycle == 'daytime-up'
         && format('aicr-uat-day-{0}-{1}-{2}', inputs.slug, inputs.slot, github.run_id)
         || format('aicr-uat-{0}', github.run_id) }}
       CLUSTER_CONFIG: ${{ inputs.cluster_config_path }}
       # DC2 selects the AICRConfig by intent; both intents drive the same
-      # cluster-config (GPU pool from the reservation, system/CPU pools dynamic).
+      # cluster-config (GPU pool from the reservation, system/CPU pools dynamic),
+      # except on the standing cluster, where Bringup reads no cluster-config;
+      # the readiness census still takes its GPU node count from the
+      # cluster-config's gpu-worker pool (tests/uat/azure/run).
       TEST_CONFIG: ${{ inputs.test_config_dir }}/h100-${{ inputs.intent }}-config.yaml
       # v0.1.9 — still carries the 60m worker-pool create/update timeouts
       # (mchmarny/cluster#31); the pin before those killed H100 pool
@@ -530,7 +555,8 @@ jobs:
           yq -i '.deployment.id = strenv(DEPLOYMENT_ID)' "$CLUSTER_CONFIG"
           cat "$CLUSTER_CONFIG"
 
-      # Bringup — skipped for daytime-down (teardown-only; nothing to provision).
+      # Bringup — skipped for daytime-down (teardown-only; nothing to provision)
+      # and for the standing cluster (attached below, never provisioned).
       # The actuator reads Azure credentials from the mounted az CLI context
       # (~/.azure, written by azure/login above); ARM_* env vars are not
       # needed. The image runs as user `builder`, so the mount target is
@@ -543,7 +569,7 @@ jobs:
       # a fresh login.
       - name: Bringup Infra
         id: infra
-        if: inputs.lifecycle != 'daytime-down'
+        if: inputs.lifecycle != 'daytime-down' && env.STANDING_CLUSTER == ''
         run: |
           set -euox pipefail
           # Mount a permissive throwaway COPY of the az context, not the live
@@ -564,6 +590,59 @@ jobs:
             -v "$AZ_MOUNT:/home/builder/.azure" \
             ${{ env.AKS_ACTUATOR_IMAGE }} apply
 
+      # Standing-cluster counterpart of Bringup: confirm the cluster is up, then
+      # admit this runner to the API server. The cluster restricts API access
+      # to authorized IP ranges and a hosted runner's egress IP changes per
+      # run, so the IP is added here and removed in the always()-run step
+      # before teardown. `az aks update` replaces the whole list, so it is
+      # always written as the current list plus this runner.
+      # Attach never prunes /32s: it cannot tell a runner /32 left by a run that
+      # died before its always()-run removal step from an operator's /32. Stale
+      # runner entries are removed by hand (docs/contributor/uat.md, standing
+      # clusters).
+      - name: Attach standing cluster
+        id: standing
+        if: env.STANDING_CLUSTER != ''
+        run: |
+          set -euo pipefail
+          RG="${STANDING_CLUSTER}-rg"
+          STATE=$(az aks show -n "${STANDING_CLUSTER}" -g "${RG}" \
+            --query '[provisioningState, powerState.code]' -o tsv --only-show-errors | tr '\n' ' ')
+          if [[ "${STATE}" =~ ^(Updating|Upgrading)\  ]]; then
+            echo "::error::standing cluster ${STANDING_CLUSTER} is not ready (provisioningState powerState: ${STATE}):" \
+              "an AKS operation is in progress; rerun once it finishes, and fix the cluster by hand if it ends Failed"
+            exit 1
+          fi
+          if [[ "${STATE}" != "Succeeded Running " ]]; then
+            echo "::error::standing cluster ${STANDING_CLUSTER} is not ready (provisioningState powerState: ${STATE}); fix it by hand, this workflow never re-provisions it"
+            exit 1
+          fi
+          RUNNER_IP=$(curl -fsS --max-time 10 https://api.ipify.org || curl -fsS --max-time 10 https://checkip.amazonaws.com)
+          RUNNER_IP=$(tr -d '[:space:]' <<<"${RUNNER_IP}")
+          if [[ ! "${RUNNER_IP}" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
+            echo "::error::could not determine the runner's public IPv4 address (got '${RUNNER_IP}')"
+            exit 1
+          fi
+          RUNNER_CIDR="${RUNNER_IP}/32"
+          RANGES=$(az aks show -n "${STANDING_CLUSTER}" -g "${RG}" \
+            --query 'apiServerAccessProfile.authorizedIpRanges' -o tsv --only-show-errors | paste -sd, -)
+          if [[ -z "${RANGES}" ]]; then
+            echo "::error::${STANDING_CLUSTER} has no authorized IP ranges; refusing to manage an unrestricted API server"
+            exit 1
+          fi
+          echo "RUNNER_CIDR=${RUNNER_CIDR}" >> "$GITHUB_ENV"
+          if [[ ",${RANGES}," == *",${RUNNER_CIDR},"* ]]; then
+            echo "runner ${RUNNER_CIDR} already authorized on ${STANDING_CLUSTER}"
+            exit 0
+          fi
+          # Recorded before the update so a partially applied update is still
+          # cleaned up by the always()-run removal step.
+          echo "RUNNER_CIDR_ADDED=true" >> "$GITHUB_ENV"
+          az aks update -n "${STANDING_CLUSTER}" -g "${RG}" \
+            --api-server-authorized-ip-ranges "${RANGES},${RUNNER_CIDR}" \
+            --only-show-errors -o none
+          echo "authorized runner ${RUNNER_CIDR} on ${STANDING_CLUSTER}"
+
       # Fresh federated login before grant + connect. azure/login stores the
       # GitHub OIDC token as the session's client assertion, and that
       # assertion is valid for only ~5 MINUTES: minting a token for a NEW
@@ -576,7 +655,7 @@ jobs:
       # cached in ~/.azure like any other, and the existing per-phase
       # re-logins keep the chain alive.
       - name: Refresh Azure credentials before cluster connect
-        if: steps.infra.outcome == 'success'
+        if: steps.infra.outcome == 'success' || steps.standing.outcome == 'success'
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906  # v3.1.0
         with:
           client-id: ${{ env.AZURE_CLIENT_ID }}
@@ -593,9 +672,11 @@ jobs:
       # the ABAC-scoped RBAC Administrator grant (infra/uat-azure-account
       # federation.tf), whose condition allows exactly this role definition
       # alongside the two the actuator assigns; the assignment is removed
-      # with the resource group at teardown.
+      # with the resource group at teardown. On a standing cluster the
+      # resource group outlives the run, so the assignment persists and later
+      # runs find it already present.
       - name: Grant run-scoped cluster admin
-        if: steps.infra.outcome == 'success'
+        if: steps.infra.outcome == 'success' || steps.standing.outcome == 'success'
         run: |
           set -euo pipefail
           SCOPE="/subscriptions/${AZURE_SUBSCRIPTION_ID}/resourceGroups/${DEPLOYMENT_ID}-rg"
@@ -623,7 +704,7 @@ jobs:
       # kubectl and kubelogin to latest, which would drift from the repo pins
       # (and silently overwrite the kubectl installed by setup-build-tools).
       - name: Install kubelogin
-        if: steps.infra.outcome == 'success'
+        if: steps.infra.outcome == 'success' || steps.standing.outcome == 'success'
         env:
           KUBECTL_VERSION: ${{ steps.versions.outputs.kubectl }}
           KUBELOGIN_VERSION: ${{ steps.versions.outputs.kubelogin }}
@@ -634,7 +715,7 @@ jobs:
 
       - name: Connect to Cluster
         id: client
-        if: steps.infra.outcome == 'success'
+        if: steps.infra.outcome == 'success' || steps.standing.outcome == 'success'
         shell: bash
         run: |
           set -euox pipefail
@@ -696,6 +777,25 @@ jobs:
             "${GITHUB_WORKSPACE}/aks-gpu-pools.json"
           echo "AICR_AKS_GPU_POOLS_PATH=${GITHUB_WORKSPACE}/aks-gpu-pools.json" >> "${GITHUB_ENV}"
 
+      # A standing cluster still carries the previous run's stack. Return it to
+      # the fresh-AKS baseline so this run installs onto the same state a newly
+      # provisioned cluster would have (node host state excepted); prep and every
+      # later phase are skipped if the reset fails. The script refuses any
+      # kubectl context other than the job-level STANDING_CLUSTER.
+      - name: Reset standing cluster
+        id: reset
+        if: steps.standing.outcome == 'success' && steps.client.outcome == 'success' && inputs.skip_tests != true
+        timeout-minutes: 40
+        run: ./tests/uat/azure/reset-standing
+
+      # The reset can outlast the session minted before connect (helm
+      # uninstalls, CRD and namespace waits, a node reboot). Refresh both the
+      # ARM and the AKS-audience tokens before prep, as the per-phase
+      # re-logins in tests/uat/azure/run do.
+      - name: Refresh Azure credentials after standing reset
+        if: steps.reset.outcome == 'success'
+        run: ./tests/uat/azure/relogin.sh
+
       # UAT phases — each step invokes tests/uat/azure/run so the demo
       # (demos/cuj1-training.md) and CI stay in lockstep, and per-phase
       # failures surface as discrete steps in the GitHub Actions UI. Phases
@@ -706,7 +806,7 @@ jobs:
       # evidence reflects a fully successful run.
       - name: UAT - prep (snapshot + recipe + validate + bundle)
         id: prep
-        if: steps.client.outcome == 'success' && inputs.skip_tests != true
+        if: steps.client.outcome == 'success' && inputs.skip_tests != true && (env.STANDING_CLUSTER == '' || steps.reset.outcome == 'success')
         timeout-minutes: 15
         shell: bash
         env:
@@ -1035,8 +1135,15 @@ jobs:
             echo "| Pre-batch guard | ${{ steps.guard.outcome }} |"
             echo "| Dependencies | ${{ steps.deps.outcome }} |"
             echo "| Config | ${{ steps.config.outcome }} |"
-            echo "| Cluster | ${{ steps.infra.outcome }} |"
+            if [[ -n "${STANDING_CLUSTER}" ]]; then
+              echo "| Cluster (standing) | ${{ steps.standing.outcome }} |"
+            else
+              echo "| Cluster | ${{ steps.infra.outcome }} |"
+            fi
             echo "| Connection | ${{ steps.client.outcome }} |"
+            if [[ -n "${STANDING_CLUSTER}" ]]; then
+              echo "| Standing cluster reset | ${{ steps.reset.outcome }} |"
+            fi
             echo "| Prep | ${{ steps.prep.outcome }} |"
             echo "| Install | ${{ steps.install.outcome }} |"
             echo "| Readiness gate | ${{ steps.readiness.outcome }} |"
@@ -1077,6 +1184,64 @@ jobs:
             fi
           done
 
+      # Withdraw this runner from the standing cluster's API allowlist. The
+      # session minted at the top of the job has expired by now, so log in
+      # again first. Runs on failure and cancellation too; only a run that dies
+      # before this step (lost runner, job timeout) leaves its /32 behind, which
+      # docs/contributor/uat.md says how to remove by hand.
+      - name: Re-authenticate to Azure for standing cluster cleanup
+        if: always() && env.RUNNER_CIDR_ADDED == 'true'
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906  # v3.1.0
+        with:
+          client-id: ${{ env.AZURE_CLIENT_ID }}
+          tenant-id: ${{ env.AZURE_TENANT_ID }}
+          subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Remove runner from standing cluster allowlist
+        if: always() && env.RUNNER_CIDR_ADDED == 'true'
+        run: |
+          set -euo pipefail
+          RG="${STANDING_CLUSTER}-rg"
+          # A transient az failure must not leave the runner authorized, so
+          # each attempt re-reads the list and a final failure names what to
+          # remove by hand.
+          for attempt in 1 2 3; do
+            # A canceled Attach leaves its update running server-side; reading
+            # before it lands would rewrite the list it is about to replace.
+            # Waits for any terminal state, not only Succeeded: after a Failed
+            # update the runner may still be listed and must still be removed.
+            if az aks wait -n "${STANDING_CLUSTER}" -g "${RG}" --timeout 900 --only-show-errors \
+              --custom "provisioningState=='Succeeded' || provisioningState=='Failed' || provisioningState=='Canceled'" \
+              && RANGES=$(az aks show -n "${STANDING_CLUSTER}" -g "${RG}" \
+              --query 'apiServerAccessProfile.authorizedIpRanges' -o tsv --only-show-errors); then
+              KEEP=$(grep -vxF "${RUNNER_CIDR}" <<<"${RANGES}" | paste -sd, - || true)
+              # An empty list would make the API server reachable from anywhere.
+              if [[ -z "${KEEP}" ]]; then
+                echo "::error::removing ${RUNNER_CIDR} would leave ${STANDING_CLUSTER} with no authorized IP ranges; remove it by hand"
+                exit 1
+              fi
+              if [[ "$(paste -sd, - <<<"${RANGES}")" == "${KEEP}" ]]; then
+                echo "runner ${RUNNER_CIDR} not in the allowlist; nothing to remove"
+                exit 0
+              fi
+              # The cluster reports no eTag, so --if-match cannot guard this
+              # write; confirm the removal took by reading the list back.
+              if az aks update -n "${STANDING_CLUSTER}" -g "${RG}" \
+                --api-server-authorized-ip-ranges "${KEEP}" \
+                --only-show-errors -o none \
+                && AFTER=$(az aks show -n "${STANDING_CLUSTER}" -g "${RG}" \
+                  --query 'apiServerAccessProfile.authorizedIpRanges' -o tsv --only-show-errors) \
+                && ! grep -qxF "${RUNNER_CIDR}" <<<"${AFTER}"; then
+                echo "removed runner ${RUNNER_CIDR} from ${STANDING_CLUSTER}"
+                exit 0
+              fi
+            fi
+            echo "allowlist removal attempt ${attempt} failed"
+            if [[ "${attempt}" -lt 3 ]]; then sleep 30; fi
+          done
+          echo "::error::could not remove ${RUNNER_CIDR} from ${STANDING_CLUSTER}'s authorized IP ranges after 3 attempts; remove it by hand"
+          exit 1
+
       # Re-authenticate to Azure immediately before teardown: the session
       # minted at the top of the job has long expired by now (the UAT phases
       # can run the full job timeout). id-token: write is granted for the
@@ -1097,9 +1262,10 @@ jobs:
       # provisioned nothing — still no-ops. The Destroy step targets this run's
       # own DEPLOYMENT_ID (aicr-uat-day-<reservation>-<run_id>), which it sets
       # itself, so it tears down exactly the cluster this up-run created.
+      # A standing cluster is never torn down (STANDING_CLUSTER above).
       - name: Re-authenticate to Azure for teardown
         if: >-
-          always() && (
+          always() && env.STANDING_CLUSTER == '' && (
             (inputs.lifecycle == 'daytime-down' && env.DAYTIME_FOUND == 'true') ||
             (inputs.lifecycle == 'nightly' && inputs.skip_delete != true && steps.infra.outcome != 'skipped') ||
             (inputs.lifecycle == 'daytime-up' && (failure() || cancelled()) && steps.infra.outcome != 'skipped')
@@ -1122,7 +1288,7 @@ jobs:
       # on the setup-build-tools step having run either.
       - name: Destroy Cluster
         if: >-
-          always() && (
+          always() && env.STANDING_CLUSTER == '' && (
             (inputs.lifecycle == 'daytime-down' && env.DAYTIME_FOUND == 'true') ||
             (inputs.lifecycle == 'nightly' && inputs.skip_delete != true && steps.infra.outcome != 'skipped') ||
             (inputs.lifecycle == 'daytime-up' && (failure() || cancelled()) && steps.infra.outcome != 'skipped')
@@ -1130,6 +1296,12 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
+          # Only ids this workflow mints are ever destroyed (the janitor's
+          # patterns), so a standing or hand-built cluster cannot be a target.
+          if [[ ! "${DEPLOYMENT_ID}" =~ ^aicr-uat-[0-9]+$ && ! "${DEPLOYMENT_ID}" =~ ^aicr-uat-day-[a-z0-9-]+-[0-9]+$ ]]; then
+            echo "::error::refusing to destroy ${DEPLOYMENT_ID}: not a workflow-provisioned UAT cluster id"
+            exit 1
+          fi
           yq -i '.deployment.id = strenv(DEPLOYMENT_ID) | .deployment.destroy = true' "$CLUSTER_CONFIG"
           cat "$CLUSTER_CONFIG"
           # Break any orphaned Terraform state-blob lease before each destroy
