@@ -836,6 +836,11 @@ validation resolves reads it, because bundling that recipe fails. Validation
 resolves one recipe for each overlay that declares criteria, using those
 criteria. A missing health check is an `error` too.
 
+Validation does not apply bundle-time options, so a file a resolved recipe
+lists is required even when an option would make a bundle skip it. Today that
+is one manifest: `dynamo-platform`'s `a4x-storage-class.yaml`, which a bundle
+built with `--set dynamo-platform:a4xStorageClass.create=false` leaves out.
+
 Every other missing file is reported as `info` and does not change the exit
 status. Validation does not fail a catalog for a file it has not seen a
 recipe read:
