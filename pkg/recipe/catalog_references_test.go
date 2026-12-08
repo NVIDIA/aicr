@@ -148,6 +148,25 @@ func TestMissingCatalogReferencesByKind(t *testing.T) {
 	}
 }
 
+// A catalog that does not load is an error, never an empty result, which
+// would read as every reference resolving.
+func TestMissingCatalogReferencesLoadError(t *testing.T) {
+	for name, edit := range map[string]func(files map[string][]byte){
+		"malformed registry": func(files map[string][]byte) { files["registry.yaml"] = []byte("components: [\n") },
+		"malformed overlay":  func(files map[string][]byte) { files["overlays/eks.yaml"] = []byte("spec: [\n") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			missing, err := MissingCatalogReferences(t.Context(), catalogProvider(t, smallCatalogDir(t, edit), true))
+			if err == nil {
+				t.Fatal("error = nil, want the load error")
+			}
+			if missing != nil {
+				t.Errorf("result = %+v, want none from a catalog that does not load", missing)
+			}
+		})
+	}
+}
+
 // A layered catalog serves a path from either layer, and a standalone one
 // only from its own directory.
 func TestCatalogReferenceCheckResolvesEitherLayer(t *testing.T) {
@@ -577,8 +596,12 @@ func TestValidateStaticCatalogReportsMissingReferences(t *testing.T) {
 			},
 		},
 		{
+			// The resolved leaf also has a ref with no values file, which
+			// must not count as reading the empty entry's path.
 			name: "empty manifest entry no recipe reads",
 			edit: func(files map[string][]byte) {
+				files["overlays/eks.yaml"] = []byte(smallOverlayHeader + "small-eks\nspec:\n  base: base\n  criteria:\n    service: eks\n" +
+					"  componentRefs:\n    - name: unused\n      type: helm\n")
 				files["mixins/reference-test.yaml"] = []byte("apiVersion: aicr.run/v1beta1\nkind: RecipeMixin\nmetadata:\n  name: reference-test\nspec:\n" +
 					"  componentRefs:\n    - name: custom\n      manifestFiles:\n        - \"\"\n")
 			},
@@ -758,6 +781,32 @@ components:
 		}
 		if len(diagnostics) != 0 {
 			t.Errorf("diagnostics %+v, want none once the files sit next to the registry", diagnostics)
+		}
+	})
+
+	// A file not next to the registry resolves against the catalog.
+	t.Run("registry naming files only the catalog serves", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), RegistryFileName)
+		content := `apiVersion: aicr.run/v1beta1
+kind: ComponentRegistry
+components:
+  - name: custom
+    displayName: Custom
+    class: ops
+    upgrades:
+      file: components/agentgateway/upgrades.yaml
+    manifestFiles:
+      - components/gcp-driver-installer/manifests/nvidia-driver-installer.yaml
+`
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		diagnostics, err := ValidateStatic(t.Context(), path, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(diagnostics) != 0 {
+			t.Errorf("diagnostics %+v, want none: the embedded catalog serves both files", diagnostics)
 		}
 	})
 }

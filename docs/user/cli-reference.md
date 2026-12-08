@@ -835,9 +835,10 @@ An empty entry in a `manifestFiles` or `preManifestFiles` list is reported
 like a missing file.
 
 A missing file is an `error`, and fails the command, when a recipe that
-validation resolves reads it, because bundling that recipe fails. Validation
-resolves one recipe for each overlay that declares criteria, using those
-criteria. A missing health check is an `error` too.
+validation resolves reads it, because bundling that recipe fails. Catalog
+validation, with no file argument, resolves one recipe for each overlay that
+declares criteria, using those criteria. Validating one file resolves fewer;
+see below. A missing health check is an `error` too.
 
 Validation does not apply bundle-time options, so a file a resolved recipe
 lists is required even when an option would make a bundle leave it out. Two
@@ -869,9 +870,14 @@ as in `components[kueue].manifestFiles[0]`. The health check is the
 exception: it is reported at `components.healthCheck.assertFile` with the
 read error and no component name.
 
-Validating one file checks the references that file makes itself. A file
-that a selectable overlay inherits from its base, or from a mixin, is not
-checked; validate the catalog, with no file argument, to check those.
+Validating one file checks the references that file makes itself, and
+resolves only that file's own recipe: an overlay with criteria resolves for
+those criteria, and a mixin, a registry file or an overlay without criteria
+resolves none. A missing file the file names is then `info`, even when a
+selectable overlay elsewhere reads it and bundling that overlay fails. A
+file that a selectable overlay inherits from its base, or from a mixin, is
+not checked either. Validate the catalog, with no file argument, to fail on
+those.
 
 Without `--external-only`, a path that only the embedded catalog has still
 resolves. When neither `--data` nor `spec.recipe.data` selects a catalog, a
