@@ -960,6 +960,7 @@ h2{font-size:clamp(24px,3vw,52px);line-height:1.1;margin:0 0 .35em;letter-spacin
 #dots button:hover{background:#6b7a8c}
 #dots button.on{background:var(--green);box-shadow:0 0 10px rgba(118,185,0,.9);transform:scale(1.25)}
 #dots button.has-rec{outline:1px solid #55606e;outline-offset:2px}
+#dots button:focus-visible{outline:2px solid var(--green);outline-offset:3px}
 #counter{position:fixed;right:2vw;bottom:2vh;z-index:40;font-family:var(--mono);font-size:.68em;color:var(--dim)}
 #hint{position:fixed;left:50%;transform:translateX(-50%);bottom:2vh;z-index:40;font-family:var(--mono);font-size:.62em;color:#5c6878;white-space:nowrap}
 .zone{position:fixed;top:8vh;bottom:8vh;width:3.2vw;z-index:35;cursor:pointer;border:0;padding:0;background:none;font:inherit;font-size:2.4em;line-height:1;color:#6b7a8c;opacity:.6;transition:opacity .2s,color .2s}
@@ -995,7 +996,7 @@ h2{font-size:clamp(24px,3vw,52px);line-height:1.1;margin:0 0 .35em;letter-spacin
 
 <main id="deck">
 
-<!-- 0 · cover -->
+<!-- 1 · cover -->
 <section class="slide" data-title="Cover" data-fx="type">
   <div class="wrap">
     <p class="eyebrow">NVIDIA AICR · sprint demo · recorded 2026-11-17</p>
@@ -1005,7 +1006,7 @@ h2{font-size:clamp(24px,3vw,52px);line-height:1.1;margin:0 0 .35em;letter-spacin
   </div>
 </section>
 
-<!-- 1 · the problem -->
+<!-- 2 · the problem -->
 <section class="slide" data-title="The problem" data-fx="count pills">
   <div class="wrap">
     <p class="eyebrow">The problem</p>
@@ -1042,7 +1043,7 @@ h2{font-size:clamp(24px,3vw,52px);line-height:1.1;margin:0 0 .35em;letter-spacin
   </div>
 </section>
 
-<!-- 2 · where Run:ai sits -->
+<!-- 3 · where Run:ai sits -->
 <section class="slide" data-title="Where Run:ai sits" data-fx="diagram">
   <div class="wrap">
     <p class="eyebrow">The shape</p>
@@ -1095,7 +1096,7 @@ h2{font-size:clamp(24px,3vw,52px);line-height:1.1;margin:0 0 .35em;letter-spacin
   </div>
 </section>
 
-<!-- 3 · one command -->
+<!-- 4 · one command -->
 <section class="slide rec-slide" data-title="One flag">
   <div class="wrap">
     <div class="rec-head">
@@ -1107,7 +1108,7 @@ h2{font-size:clamp(24px,3vw,52px);line-height:1.1;margin:0 0 .35em;letter-spacin
   </div>
 </section>
 
-<!-- 6 · bundle -->
+<!-- 5 · bundle -->
 <section class="slide rec-slide" data-title="Bundle">
   <div class="wrap">
     <div class="rec-head">
@@ -1119,7 +1120,7 @@ h2{font-size:clamp(24px,3vw,52px);line-height:1.1;margin:0 0 .35em;letter-spacin
   </div>
 </section>
 
-<!-- 10 · install -->
+<!-- 6 · install -->
 <section class="slide rec-slide" data-title="Install">
   <div class="wrap">
     <div class="rec-head">
@@ -1131,7 +1132,7 @@ h2{font-size:clamp(24px,3vw,52px);line-height:1.1;margin:0 0 .35em;letter-spacin
   </div>
 </section>
 
-<!-- 12 · connected: the control plane -->
+<!-- 7 · connected: the control plane -->
 <section class="slide" data-title="Connected in the UI" data-fx="timeline">
   <div class="wrap">
     <p class="eyebrow">Step 4 · connected</p>
@@ -1147,7 +1148,7 @@ h2{font-size:clamp(24px,3vw,52px);line-height:1.1;margin:0 0 .35em;letter-spacin
   </div>
 </section>
 
-<!-- 14 · bonus: a training job -->
+<!-- 8 · bonus: a training job -->
 <section class="slide rec-slide" data-title="Training workload">
   <div class="wrap">
     <div class="rec-head">
@@ -1159,7 +1160,7 @@ h2{font-size:clamp(24px,3vw,52px);line-height:1.1;margin:0 0 .35em;letter-spacin
   </div>
 </section>
 
-<!-- 15 · bonus: the workload in the control plane -->
+<!-- 9 · bonus: the workload in the control plane -->
 <section class="slide" data-title="Workload in the UI">
   <div class="wrap">
     <p class="eyebrow">Bonus · training workload</p>
@@ -1168,7 +1169,7 @@ h2{font-size:clamp(24px,3vw,52px);line-height:1.1;margin:0 0 .35em;letter-spacin
   </div>
 </section>
 
-<!-- 16 · what is next -->
+<!-- 10 · what is next -->
 <section class="slide" data-title="What is next" data-fx="pills">
   <div class="wrap">
     <p class="eyebrow">What is next · status on 2026-11-17</p>
@@ -1185,7 +1186,7 @@ h2{font-size:clamp(24px,3vw,52px);line-height:1.1;margin:0 0 .35em;letter-spacin
   </div>
 </section>
 
-<!-- 13 · payoff -->
+<!-- 11 · payoff -->
 <section class="slide" data-title="Try it" data-fx="type">
   <div class="wrap">
     <p class="eyebrow">The whole interface</p>
