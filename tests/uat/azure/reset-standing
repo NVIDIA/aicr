@@ -16,8 +16,9 @@
 # Return a standing AKS UAT cluster to its freshly-provisioned state so each run
 # installs onto a clean cluster, the same as a newly provisioned one. Removes
 # every Helm release (in any state), CRD, admission webhook, namespace and node
-# taint that a fresh AKS cluster does not have, and every workload left in the
-# preserved `default` namespace. The keep-lists below are the complete
+# taint that a fresh AKS cluster does not have, AICR's cluster-scoped RBAC, and
+# every workload and Service left in the preserved `default` namespace. The
+# keep-lists below are the complete
 # inventory of a fresh AKS 1.35 cluster built from ../cluster-config.yaml;
 # anything outside them is assumed to belong to a previous run.
 #
@@ -138,6 +139,43 @@ reboot_xid_node() {
 # Lines of $1 not matching the extended regex $2. Never fails on "no lines".
 without() { grep -Ev "$2" <<<"$1" || true; }
 
+# Admission webhooks outside KEEP_WEBHOOKS, as "<kind> <name>" lines.
+extra_webhooks() {
+  local kind all
+  for kind in validatingwebhookconfigurations mutatingwebhookconfigurations; do
+    all=$(k get "${kind}" -o jsonpath="${NAMES}") || return 1
+    without "${all}" "${KEEP_WEBHOOKS}" | sed "/^$/d; s/^/${kind} /"
+  done
+}
+
+delete_webhooks() {
+  local hooks kind name
+  hooks=$(extra_webhooks)
+  while read -r kind name; do
+    [[ -z "${name}" ]] && continue
+    log "delete ${kind}/${name}"
+    k delete "${kind}" "${name}" --ignore-not-found
+  done <<<"${hooks}"
+}
+
+# ClusterRoles and ClusterRoleBindings AICR creates, as kind/name lines: the
+# per-run aicr-validator-<runID> cluster-admin bindings and the snapshot
+# agent's RBAC. A killed validate run leaves its binding behind, and deleting
+# its namespace does not remove a cluster-scoped object. Mirrors
+# isAICRClusterRBAC in tools/cleanup; objects labeled component=agent-rbac are
+# an operator's and stay.
+aicr_cluster_rbac() {
+  local json
+  json=$(k get clusterroles,clusterrolebindings -o json) || return 1
+  jq -r '.items[] | .metadata as $m | ($m.labels // {}) as $l
+    | select($l["app.kubernetes.io/component"] != "agent-rbac")
+    | select($l["app.kubernetes.io/managed-by"] == "aicr"
+        or $l["app.kubernetes.io/name"] == "aicr-validator"
+        or ($m.name | startswith("aicr-validator-"))
+        or $m.name == "aicr" or $m.name == "aicr-node-reader")
+    | "\(.kind | ascii_downcase)/\($m.name)"' <<<"${json}"
+}
+
 # Strip finalizers from every remaining instance of a CRD. Used only after a
 # bounded delete wait expired: the controller that would clear them was
 # uninstalled with its release, so they can never be satisfied.
@@ -172,7 +210,11 @@ fi
 k get --raw /readyz >/dev/null
 log "connected to ${context}"
 
-# 1. Helm releases. Post-install and customization releases depend on their
+# 1. Webhooks, first, so a runtime-created webhook with failurePolicy: Fail
+# whose backend is gone cannot block the uninstalls below.
+delete_webhooks
+
+# 2. Helm releases. Post-install and customization releases depend on their
 # operators, so they go first; everything but AKS's own add-on releases goes.
 # With no state flag Helm v4 lists releases in every state, including the
 # pending-install, pending-upgrade and uninstalling ones a cancelled run leaves.
@@ -189,18 +231,11 @@ while IFS=$'\t' read -r ns name; do
   fi
 done <<<"${releases}"
 
-# 2. Webhooks. Removed before CRDs and namespaces so a webhook whose backend is
-# gone cannot reject the deletes below.
-for kind in validatingwebhookconfigurations mutatingwebhookconfigurations; do
-  all=$(k get "${kind}" -o jsonpath="${NAMES}")
-  while read -r h; do
-    [[ -z "${h}" ]] && continue
-    log "delete ${kind}/${h}"
-    k delete "${kind}" "${h}" --ignore-not-found
-  done <<<"$(without "${all}" "${KEEP_WEBHOOKS}")"
-done
+# 3. Webhooks again: an operator still running during the uninstalls can
+# recreate one, and it must not reject the CRD and namespace deletes below.
+delete_webhooks
 
-# 3. CRDs. Deleting a CRD deletes its instances; instances whose finalizers
+# 4. CRDs. Deleting a CRD deletes its instances; instances whose finalizers
 # can no longer be cleared are unblocked after a bounded wait.
 all=$(k get crd -o jsonpath="${NAMES}")
 mapfile -t crds < <(without "${all}" "${KEEP_CRDS}" | sed '/^$/d')
@@ -218,13 +253,21 @@ if [[ "${#crds[@]}" -gt 0 ]]; then
   fi
 fi
 
-# 4. Namespaces.
+# 5. Namespaces.
 all=$(k get ns -o jsonpath="${NAMES}")
 mapfile -t namespaces < <(without "${all}" "${KEEP_NAMESPACES}" | sed '/^$/d')
 if [[ "${#namespaces[@]}" -gt 0 ]]; then
   log "deleting namespaces: ${namespaces[*]}"
   k delete ns "${namespaces[@]}" --ignore-not-found --wait=false
   kc wait --for=delete ns "${namespaces[@]}" --timeout="${DELETE_TIMEOUT}"
+fi
+
+# AICR's cluster-scoped RBAC, which outlives the namespaces deleted above.
+rbac_list=$(aicr_cluster_rbac)
+mapfile -t rbac < <(sed '/^$/d' <<<"${rbac_list}")
+if [[ "${#rbac[@]}" -gt 0 ]]; then
+  log "deleting AICR cluster RBAC: ${rbac[*]}"
+  k delete "${rbac[@]}" --ignore-not-found
 fi
 
 # Workloads in the preserved `default` namespace. A fresh cluster has none
@@ -234,10 +277,10 @@ left=$(k get "${DEFAULT_WORKLOADS}" -n default -o name)
 if [[ -n "${left}" ]]; then
   log "deleting workloads in default: ${left//$'\n'/ }"
   k delete "${DEFAULT_WORKLOADS}" -n default --all --ignore-not-found --wait=false
-  pod_list=$(k get pods -n default -o name)
-  mapfile -t pods < <(sed '/^$/d' <<<"${pod_list}")
-  if [[ "${#pods[@]}" -gt 0 ]]; then
-    kc wait --for=delete "${pods[@]}" -n default --timeout="${DELETE_TIMEOUT}"
+  workload_list=$(k get "${DEFAULT_WORKLOADS}" -n default -o name)
+  mapfile -t workloads < <(sed '/^$/d' <<<"${workload_list}")
+  if [[ "${#workloads[@]}" -gt 0 ]]; then
+    kc wait --for=delete "${workloads[@]}" -n default --timeout="${DELETE_TIMEOUT}"
   fi
 fi
 services=$(k get services -n default -o jsonpath="${NAMES}")
@@ -247,7 +290,7 @@ while read -r svc; do
   k delete service "${svc}" -n default --ignore-not-found
 done <<<"${services}"
 
-# 5. Nodes left carrying an XID by the faultinject phase are rebooted first,
+# 6. Nodes left carrying an XID by the faultinject phase are rebooted first,
 # while still quarantined: a failed reboot stops the script before the uncordon
 # below, so the faulted node stays unschedulable.
 flagged=$(xid_nodes) || { echo "::error::could not read node conditions" >&2; exit 1; }
@@ -291,24 +334,31 @@ while read -r n; do
   fi
 done <<<"${nodes}"
 
-# 6. Fail closed if anything outside the keep-lists survived.
+# 7. Fail closed if anything outside the keep-lists survived.
 helm_json=$(h list -A -o json)
 left_releases=$(jq -r ".[] | select(${KEEP_RELEASES} | not) | .name" <<<"${helm_json}")
+left_webhooks=$(extra_webhooks) || { echo "::error::could not read admission webhooks" >&2; exit 1; }
 all=$(k get crd -o jsonpath="${NAMES}")
 left_crds=$(without "${all}" "${KEEP_CRDS}")
 all=$(k get ns -o jsonpath="${NAMES}")
 left_ns=$(without "${all}" "${KEEP_NAMESPACES}")
-left_pods=$(k get pods -n default -o jsonpath="${NAMES}")
+left_rbac=$(aicr_cluster_rbac) || { echo "::error::could not read cluster RBAC" >&2; exit 1; }
+left_workloads=$(k get "${DEFAULT_WORKLOADS}" -n default -o name)
+all=$(k get services -n default -o jsonpath="${NAMES}")
+left_services=$(without "${all}" '^kubernetes$')
 left_xid=$(xid_nodes) || { echo "::error::could not read node conditions" >&2; exit 1; }
 left_keys=$(stack_node_keys) || { echo "::error::could not read node labels" >&2; exit 1; }
-if [[ -n "${left_releases}${left_crds}${left_ns}${left_pods}${left_xid}${left_keys}" ]]; then
+if [[ -n "${left_releases}${left_webhooks}${left_crds}${left_ns}${left_rbac}${left_workloads}${left_services}${left_xid}${left_keys}" ]]; then
   echo "::error::standing cluster reset incomplete"
   [[ -n "${left_releases}" ]] && echo "::error::releases left: ${left_releases//$'\n'/ }"
+  [[ -n "${left_webhooks}" ]] && echo "::error::webhooks left: ${left_webhooks//$'\n'/; }"
   [[ -n "${left_crds}" ]] && echo "::error::CRDs left: ${left_crds//$'\n'/ }"
   [[ -n "${left_ns}" ]] && echo "::error::namespaces left: ${left_ns//$'\n'/ }"
-  [[ -n "${left_pods}" ]] && echo "::error::pods left in default: ${left_pods//$'\n'/ }"
+  [[ -n "${left_rbac}" ]] && echo "::error::AICR cluster RBAC left: ${left_rbac//$'\n'/ }"
+  [[ -n "${left_workloads}" ]] && echo "::error::workloads left in default: ${left_workloads//$'\n'/ }"
+  [[ -n "${left_services}" ]] && echo "::error::services left in default: ${left_services//$'\n'/ }"
   [[ -n "${left_xid}" ]] && echo "::error::nodes still carrying ${XID_CONDITION}=True: ${left_xid//$'\n'/ }"
   [[ -n "${left_keys}" ]] && echo "::error::stack node labels or annotations left: ${left_keys//$'\n'/; }"
   exit 1
 fi
-log "releases, CRDs, webhooks, namespaces, default workloads, XID conditions and stack node labels match the fresh-AKS baseline (node host state is not reset)"
+log "releases, webhooks, CRDs, namespaces, AICR cluster RBAC, default workloads and services, XID conditions and stack node labels match the fresh-AKS baseline (node host state is not reset)"

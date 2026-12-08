@@ -220,8 +220,15 @@ func TestStandingResetRunsBeforePrepWithFreshCredentials(t *testing.T) {
 	if got := strings.TrimSpace(steps[reset].Run); got != "./tests/uat/azure/reset-standing" {
 		t.Errorf("reset step runs %q", got)
 	}
-	if !strings.Contains(steps[reset].If, "steps.standing.outcome == 'success'") {
-		t.Errorf("reset step must run only on an attached standing cluster; got if: %q", steps[reset].If)
+	// Prep must not run on the previous night's stack: the reset runs whenever
+	// prep would on a standing cluster, and prep waits for it to succeed.
+	const resetIf = "steps.standing.outcome == 'success' && steps.client.outcome == 'success' && inputs.skip_tests != true"
+	if got := strings.TrimSpace(steps[reset].If); got != resetIf {
+		t.Errorf("reset step: if = %q, want %q", got, resetIf)
+	}
+	const prepIf = "steps.client.outcome == 'success' && inputs.skip_tests != true && (env.STANDING_CLUSTER == '' || steps.reset.outcome == 'success')"
+	if got := strings.TrimSpace(steps[prep].If); got != prepIf {
+		t.Errorf("prep step: if = %q, want %q", got, prepIf)
 	}
 	if got := strings.TrimSpace(steps[refresh].Run); got != "./tests/uat/azure/relogin.sh" {
 		t.Errorf("post-reset refresh runs %q; want ./tests/uat/azure/relogin.sh (ARM and AKS audiences)", got)

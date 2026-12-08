@@ -26,13 +26,20 @@ import (
 // fakeAz answers the az calls the standing-cluster steps make from files in
 // $STUB: state (provisioningState and powerState, one per line), ranges (the
 // authorized IP ranges, one per line), and the flags update-noop (an update
-// that changes nothing) and update-fails. Every call is appended to calls.
+// that changes nothing), update-fails and cluster-failed (provisioningState
+// Failed). `aks wait --updated` returns only on Succeeded; `aks wait --custom`
+// returns when its condition names the current provisioningState. Every call
+// is appended to calls.
 const fakeAz = `#!/bin/bash
 echo "az $*" >>"${STUB}/calls"
+provisioning=Succeeded
+[[ -e "${STUB}/cluster-failed" ]] && provisioning=Failed
 case "$*" in
   "aks show "*"--query [provisioningState, powerState.code] "*) cat "${STUB}/state" ;;
   "aks show "*"--query apiServerAccessProfile.authorizedIpRanges "*) cat "${STUB}/ranges" ;;
-  "aks wait "*) ;;
+  "aks wait "*"--updated"*) [[ "${provisioning}" == Succeeded ]] || exit 1 ;;
+  "aks wait "*"--custom "*"provisioningState=='${provisioning}'"*) ;;
+  "aks wait "*) exit 1 ;;
   "aks update "*)
     [[ -e "${STUB}/update-fails" ]] && exit 1
     [[ -e "${STUB}/update-noop" ]] && exit 0
@@ -131,14 +138,27 @@ func TestStandingAttachAuthorizesRunner(t *testing.T) {
 
 	tests := []struct {
 		name, state, ranges, ip string
+		flags                   []string
 		wantRC                  int
 		wantRanges              string
 		wantOut                 string
 		wantAdded               bool
+		wantUpdates             int
 	}{
 		{
 			name: "appends the runner to the operator ranges", state: ready, ranges: operators, ip: "203.0.113.9",
-			wantRanges: "10.0.0.0/8\n198.51.100.7/32\n203.0.113.9/32", wantAdded: true,
+			wantRanges: "10.0.0.0/8\n198.51.100.7/32\n203.0.113.9/32", wantAdded: true, wantUpdates: 1,
+		},
+		{
+			// The always() removal keys on RUNNER_CIDR_ADDED, so it must be
+			// recorded even when the update fails part-way.
+			name: "records the runner before an update that fails", state: ready, ranges: operators, ip: "203.0.113.9",
+			flags:  []string{"update-fails"},
+			wantRC: 1, wantRanges: strings.TrimSpace(operators), wantAdded: true, wantUpdates: 1,
+		},
+		{
+			name: "names an in-progress AKS operation as transient", state: "Upgrading\nRunning\n", ranges: operators, ip: "203.0.113.9",
+			wantRC: 1, wantRanges: strings.TrimSpace(operators), wantOut: "clears on its own",
 		},
 		{
 			name: "refuses an unrestricted API server", state: ready, ranges: "", ip: "203.0.113.9",
@@ -163,7 +183,7 @@ func TestStandingAttachAuthorizesRunner(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			run := runStandingStep(t, script, tt.state, tt.ranges, tt.ip, nil)
+			run := runStandingStep(t, script, tt.state, tt.ranges, tt.ip, nil, tt.flags...)
 			if run.rc != tt.wantRC {
 				t.Fatalf("rc = %d, want %d; output:\n%s", run.rc, tt.wantRC, run.out)
 			}
@@ -173,8 +193,8 @@ func TestStandingAttachAuthorizesRunner(t *testing.T) {
 			if run.ranges != tt.wantRanges {
 				t.Errorf("ranges after attach = %q, want %q", run.ranges, tt.wantRanges)
 			}
-			if tt.wantRC != 0 && len(run.updates()) > 0 {
-				t.Errorf("a refused attach updated the cluster: %q", run.updates())
+			if got := len(run.updates()); got != tt.wantUpdates {
+				t.Errorf("updates = %d, want %d: %q", got, tt.wantUpdates, run.updates())
 			}
 			added := strings.Contains(run.githubEnv, "RUNNER_CIDR_ADDED=true")
 			if added != tt.wantAdded {
@@ -219,6 +239,11 @@ func TestStandingCleanupWithdrawsRunner(t *testing.T) {
 			name: "fails when every update fails", ranges: "10.0.0.0/8\n" + runner + "\n",
 			flags:  []string{"update-fails"},
 			wantRC: 1, wantRanges: "10.0.0.0/8\n" + runner, wantOut: "after 3 attempts", wantUpdates: 3,
+		},
+		{
+			name: "removes the runner from a cluster a failed update left Failed", ranges: "10.0.0.0/8\n" + runner + "\n",
+			flags:      []string{"cluster-failed"},
+			wantRanges: "10.0.0.0/8", wantOut: "removed runner", wantUpdates: 1,
 		},
 	}
 	for _, tt := range tests {

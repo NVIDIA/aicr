@@ -22,15 +22,26 @@
 #   foreign-rg     node1's providerID names a resource group other than the
 #                  cluster's node resource group
 #   xid-read-fails reading the node conditions fails
-#   workload       default holds a Deployment and its pod until deleted
+#   workload       default holds a Deployment, its pod and a PVC until deleted
 #   pod-sticks     the pod in default survives deletion
-#   pod-read-fails listing the pods in default fails
+#   pvc-sticks     the PVC in default survives deletion
+#   workload-read-fails
+#                  re-listing the workloads in default after deletion fails
+#   service        default holds a Service besides `kubernetes` until deleted
+#   service-sticks that Service survives deletion
 #   planted        a previous run's stack beside the fresh-AKS baseline: Helm
-#                  releases (one a -customizations release), a webhook, a CRD,
-#                  a namespace, a nodewright taint and stack node labels and
-#                  annotations; each is gone once deleted
+#                  releases (a -customizations and a -post release, and a
+#                  non-AKS one in kube-system), a webhook, a CRD, a namespace,
+#                  AICR cluster RBAC, a nodewright taint and stack node labels
+#                  and annotations; each is gone once deleted
 #   hook-fails     uninstalling gpu-operator fails unless hooks are skipped
+#   nohooks-fails  uninstalling gpu-operator fails even without hooks
 #   crd-sticks     the planted CRD stays until its instance's finalizers clear
+#   cluster-crd    the planted CRD is cluster-scoped
+#   crd-reappears  the planted CRD is listed again after it deleted
+#   ns-reappears   the planted namespace is listed again after it deleted
+#   webhook-sticks the planted webhook survives deletion
+#   rbac-sticks    the AICR cluster RBAC survives deletion
 #   release-sticks uninstalled releases are still listed
 #   label-sticks   the stack node labels survive removal
 set -uo pipefail
@@ -104,31 +115,50 @@ case "${joined}" in
     echo aks-node-validating-webhook
     on planted && ! on webhook-gone && echo gpu-operator-validator ;;
   "get mutatingwebhookconfigurations -o jsonpath="*) echo aks-webhook-admission-controller ;;
-  "delete validatingwebhookconfigurations gpu-operator-validator --ignore-not-found") mark webhook-gone ;;
+  "delete validatingwebhookconfigurations gpu-operator-validator --ignore-not-found") on webhook-sticks || mark webhook-gone ;;
   "get crd -o jsonpath="*)
     printf 'volumesnapshots.snapshot.storage.k8s.io\nnodeconfigs.azure.com\n'
-    on planted && ! on crd-gone && echo "${crd}" ;;
+    on planted && { ! on crd-gone || on crd-reappears; } && echo "${crd}" ;;
   "delete crd ${crd} --ignore-not-found --wait=false") on crd-sticks || mark crd-gone ;;
   "wait --for=delete crd ${crd} "*) on crd-gone; exit ;;
   "get crd ${crd}") ! on crd-gone; exit ;;
-  "get crd ${crd} -o jsonpath={.spec.scope}") echo Namespaced ;;
+  "get crd ${crd} -o jsonpath={.spec.scope}") if on cluster-crd; then echo Cluster; else echo Namespaced; fi ;;
   "get ${crd} -A -o jsonpath="*) echo "gpu-operator cluster-policy" ;;
-  "patch ${crd} cluster-policy -n gpu-operator --type=merge -p "*finalizers*) mark crd-gone ;;
+  "get ${crd} -o jsonpath="*) echo cluster-policy ;;
+  "patch ${crd} cluster-policy -n gpu-operator --type=merge -p "*finalizers*) on cluster-crd || mark crd-gone ;;
+  "patch ${crd} cluster-policy --type=merge -p "*finalizers*) on cluster-crd && mark crd-gone ;;
   "get ns -o jsonpath="*)
     printf 'default\nkube-system\naks-command\n'
-    on planted && ! on ns-gone && echo gpu-operator ;;
+    on planted && { ! on ns-gone || on ns-reappears; } && echo gpu-operator ;;
   "delete ns gpu-operator --ignore-not-found --wait=false") mark ns-gone ;;
   "wait --for=delete ns gpu-operator "*) on ns-gone; exit ;;
-  "get services -n default -o jsonpath="*) echo kubernetes ;;
+  "get clusterroles,clusterrolebindings -o json")
+    items='{"kind":"ClusterRole","metadata":{"name":"system:node"}},{"kind":"ClusterRoleBinding","metadata":{"name":"aks-service-rolebinding"}}'
+    if on planted; then
+      items+=',{"kind":"ClusterRole","metadata":{"name":"agent-reader","labels":{"app.kubernetes.io/managed-by":"aicr","app.kubernetes.io/component":"agent-rbac"}}}'
+      if ! on rbac-gone; then
+        items+=',{"kind":"ClusterRole","metadata":{"name":"aicr-node-reader","labels":{"app.kubernetes.io/managed-by":"aicr"}}}'
+        items+=',{"kind":"ClusterRoleBinding","metadata":{"name":"aicr-validator-1a2b"}}'
+      fi
+    fi
+    echo "{\"items\":[${items}]}" ;;
+  "delete clusterrole/aicr-node-reader clusterrolebinding/aicr-validator-1a2b --ignore-not-found") on rbac-sticks || mark rbac-gone ;;
+  "get services -n default -o jsonpath="*)
+    echo kubernetes
+    on service && ! on service-gone && echo web-svc ;;
+  "delete service web-svc -n default --ignore-not-found") on service-sticks || mark service-gone ;;
   "get deployments,"*" -n default -o name")
-    on workload && ! on workload-deleted && printf 'deployment.apps/web\npod/web-1\n' ;;
+    if ! on workload; then exit 0; fi
+    if ! on workload-deleted; then
+      printf 'deployment.apps/web\npod/web-1\npersistentvolumeclaim/data\n'
+      exit 0
+    fi
+    on workload-read-fails && { echo "the server is unavailable" >&2; exit 1; }
+    on pod-sticks && echo pod/web-1
+    on pvc-sticks && echo persistentvolumeclaim/data
+    exit 0 ;;
   "delete deployments,"*" -n default --all"*) mark workload-deleted ;;
-  "get pods -n default -o name")
-    on pod-read-fails && { echo "the server is unavailable" >&2; exit 1; }
-    on workload && { ! on workload-deleted || on pod-sticks; } && echo pod/web-1 ;;
-  "get pods -n default -o jsonpath="*)
-    on workload && { ! on workload-deleted || on pod-sticks; } && echo web-1 ;;
-  "wait --for=delete pod/"*) ;;
+  "wait --for=delete "*" -n default "*) echo "${joined}" >>"${STUB_STATE}/default-waits" ;;
   uncordon*) ;;
   *) echo "unexpected kubectl ${joined}" >&2; exit 1 ;;
 esac
@@ -161,7 +191,8 @@ if [[ "${cmd}" == list ]]; then
   rows=()
   if on planted; then
     rows+=('{"name":"aks-managed-workload-identity","namespace":"kube-system"}')
-    for r in gpu-operator:gpu-operator nodewright-customizations:nodewright aws-efa:kube-system; do
+    for r in gpu-operator:gpu-operator nodewright-customizations:nodewright aws-efa:kube-system \
+      network-operator:nvidia-network-operator network-operator-post:nvidia-network-operator; do
       n="${r%%:*}"
       if ! on "uninstalled-${n}" || on release-sticks; then
         rows+=("{\"name\":\"${n}\",\"namespace\":\"${r#*:}\"}")
@@ -170,6 +201,10 @@ if [[ "${cmd}" == list ]]; then
   fi
   (IFS=,; echo "[${rows[*]}]")
   exit 0
+fi
+if on nohooks-fails && [[ "${name}" == gpu-operator ]]; then
+  echo "Error: uninstall failed" >&2
+  exit 1
 fi
 if on hook-fails && [[ "${name}" == gpu-operator && -z "${no_hooks}" ]]; then
   echo "Error: pre-delete hook failed" >&2
@@ -283,13 +318,31 @@ run_case "${CLUSTER}" "${CLUSTER}" xid patch-noop
 expect_rc 1 "fails when the XID condition survives"
 expect_out "nodes still carrying SysLogsXIDError=True: node1" "names the node still carrying the XID"
 
-run_case "${CLUSTER}" "${CLUSTER}" workload pod-read-fails
-expect_rc 1 "fails when the pods in default cannot be listed"
-expect_no_call " uncordon " "stops before the nodes when the pods in default cannot be listed"
+run_case "${CLUSTER}" "${CLUSTER}" workload workload-read-fails
+expect_rc 1 "fails when the workloads in default cannot be re-listed"
+expect_no_call " uncordon " "stops before the nodes when the workloads in default cannot be re-listed"
 
 run_case "${CLUSTER}" "${CLUSTER}" workload pod-sticks
 expect_rc 1 "fails when a pod survives in default"
-expect_out "pods left in default: web-1" "names the pod left in default"
+expect_out "workloads left in default: pod/web-1" "names the pod left in default"
+
+run_case "${CLUSTER}" "${CLUSTER}" workload pvc-sticks
+expect_rc 1 "fails when a PVC survives in default"
+expect_out "workloads left in default: persistentvolumeclaim/data" "names the PVC left in default"
+if grep -q "wait --for=delete persistentvolumeclaim/data -n default" "${STUB_STATE}/default-waits" 2>/dev/null; then
+  pass "waits for every workload kind in default, not only pods"
+else
+  flunk "no wait for the PVC in default"
+fi
+
+run_case "${CLUSTER}" "${CLUSTER}" service
+expect_rc 0 "removes a Service left in default"
+expect_call "delete service web-svc -n default --ignore-not-found" "deletes the Service in default"
+expect_no_call "delete service kubernetes " "keeps the kubernetes Service"
+
+run_case "${CLUSTER}" "${CLUSTER}" service service-sticks
+expect_rc 1 "fails when a Service survives in default"
+expect_out "services left in default: web-svc" "names the Service left in default"
 
 run_case "${CLUSTER}" "${CLUSTER}" planted hook-fails
 expect_rc 0 "removes a previous run's stack"
@@ -300,7 +353,25 @@ if [[ -n "${first_custom}" && -n "${first_operator}" && "${first_custom}" -lt "$
 else
   flunk "release order: customizations line ${first_custom:-none}, operator line ${first_operator:-none}"
 fi
+first_post=$(grep -n 'uninstall network-operator-post ' <<<"${calls}" | head -1 | cut -d: -f1)
+first_netop=$(grep -n 'uninstall network-operator ' <<<"${calls}" | head -1 | cut -d: -f1)
+if [[ -n "${first_post}" && -n "${first_netop}" && "${first_post}" -lt "${first_netop}" ]]; then
+  pass "uninstalls -post releases before the operators they depend on"
+else
+  flunk "release order: -post line ${first_post:-none}, operator line ${first_netop:-none}"
+fi
+first_webhook=$(grep -n 'delete validatingwebhookconfigurations gpu-operator-validator ' <<<"${calls}" | head -1 | cut -d: -f1)
+first_uninstall=$(grep -n ' uninstall ' <<<"${calls}" | head -1 | cut -d: -f1)
+if [[ -n "${first_webhook}" && -n "${first_uninstall}" && "${first_webhook}" -lt "${first_uninstall}" ]]; then
+  pass "deletes webhooks before the Helm uninstalls"
+else
+  flunk "webhook delete line ${first_webhook:-none}, first uninstall line ${first_uninstall:-none}"
+fi
 expect_call "uninstall gpu-operator -n gpu-operator --no-hooks --ignore-not-found" "retries a failed uninstall without hooks"
+expect_call "delete clusterrole/aicr-node-reader clusterrolebinding/aicr-validator-1a2b --ignore-not-found" \
+  "deletes AICR's cluster RBAC, by label and by legacy name"
+expect_no_call "delete .*(system:node|aks-service-rolebinding|agent-reader)" \
+  "keeps baseline cluster RBAC and an operator's agent-rbac objects"
 expect_no_call "uninstall aks-managed-" "keeps AKS's own add-on releases"
 expect_call "uninstall aws-efa -n kube-system " "uninstalls other releases in kube-system"
 expect_call "delete validatingwebhookconfigurations gpu-operator-validator " "deletes the planted webhook"
@@ -322,9 +393,36 @@ expect_rc 0 "unblocks a CRD whose instances keep their finalizers"
 expect_call "patch clusterpolicies.nvidia.com cluster-policy -n gpu-operator --type=merge -p .*finalizers\":null" \
   "clears the stuck instance's finalizers"
 
+run_case "${CLUSTER}" "${CLUSTER}" planted crd-sticks cluster-crd
+expect_rc 0 "unblocks a cluster-scoped CRD whose instances keep their finalizers"
+expect_call "patch clusterpolicies.nvidia.com cluster-policy --type=merge -p .*finalizers\":null" \
+  "clears the stuck cluster-scoped instance's finalizers"
+
+run_case "${CLUSTER}" "${CLUSTER}" planted nohooks-fails
+expect_rc 1 "fails when an uninstall fails even without hooks"
+expect_no_call "delete crd " "stops before the CRDs when a release cannot be uninstalled"
+
+run_case "${CLUSTER}" "${CLUSTER}" planted crd-reappears
+expect_rc 1 "fails when a CRD is listed after the reset"
+expect_out "CRDs left: clusterpolicies.nvidia.com" "names the CRD left"
+
+run_case "${CLUSTER}" "${CLUSTER}" planted ns-reappears
+expect_rc 1 "fails when a namespace is listed after the reset"
+expect_out "namespaces left: gpu-operator" "names the namespace left"
+
+run_case "${CLUSTER}" "${CLUSTER}" planted webhook-sticks
+expect_rc 1 "fails when a webhook survives"
+expect_out "webhooks left: validatingwebhookconfigurations gpu-operator-validator" "names the webhook left"
+
+run_case "${CLUSTER}" "${CLUSTER}" planted rbac-sticks
+expect_rc 1 "fails when AICR cluster RBAC survives"
+expect_out "AICR cluster RBAC left: clusterrole/aicr-node-reader clusterrolebinding/aicr-validator-1a2b" \
+  "names the cluster RBAC left"
+
 run_case "${CLUSTER}" "${CLUSTER}" planted release-sticks
 expect_rc 1 "fails when a release survives"
-expect_out "releases left: gpu-operator nodewright-customizations aws-efa" "names the releases left"
+expect_out "releases left: gpu-operator nodewright-customizations aws-efa network-operator network-operator-post" \
+  "names the releases left"
 
 run_case "${CLUSTER}" "${CLUSTER}" planted label-sticks
 expect_rc 1 "fails when stack node labels survive"

@@ -39,7 +39,8 @@ on:
         default: training
       lifecycle:
         description: >-
-          nightly (provision→CUJ→teardown; azure-h100 resets and reuses the standing cluster instead) |
+          nightly (provision→CUJ→teardown; azure-h100 from main resets and reuses the standing cluster instead,
+          other refs provision per run) |
           daytime-up (provision+deploy+HOLD) | daytime-down (tear down the held daytime cluster).
         type: string
         default: nightly
@@ -156,9 +157,13 @@ jobs:
       # its nodes back to a pool we cannot reacquire from. The standing cluster
       # is never provisioned or destroyed by this workflow: Bringup and every
       # teardown step are skipped for it, and the janitor's id patterns do not
-      # match its name. Only main's code may touch it, the same rule the janitor
-      # applies to its delete authority: an azure-h100 nightly dispatched from
-      # any other ref provisions per run like every other cell.
+      # match its name. Only main's runs are routed to it, the same rule the
+      # janitor applies to its delete authority: an azure-h100 nightly
+      # dispatched from any other ref provisions per run like every other cell.
+      # This is a workflow convention, not an access boundary: the Azure
+      # identity is also federated for refs/heads/test/uat and holds
+      # Contributor and cluster admin on the standing cluster, so a test/uat
+      # branch that edits these steps can reset or delete it.
       STANDING_CLUSTER: >-
         ${{ github.ref == 'refs/heads/main' && inputs.reservation == 'azure-h100' && inputs.lifecycle == 'nightly'
         && 'aicr-h100-standing' || '' }}
@@ -171,7 +176,9 @@ jobs:
       CLUSTER_CONFIG: ${{ inputs.cluster_config_path }}
       # DC2 selects the AICRConfig by intent; both intents drive the same
       # cluster-config (GPU pool from the reservation, system/CPU pools dynamic),
-      # except on the standing cluster, which reads no cluster-config.
+      # except on the standing cluster, where Bringup reads no cluster-config;
+      # the readiness census still takes its GPU node count from the
+      # cluster-config's gpu-worker pool (tests/uat/azure/run).
       TEST_CONFIG: ${{ inputs.test_config_dir }}/h100-${{ inputs.intent }}-config.yaml
       # v0.1.9 — still carries the 60m worker-pool create/update timeouts
       # (mchmarny/cluster#31); the pin before those killed H100 pool
@@ -601,6 +608,11 @@ jobs:
           RG="${STANDING_CLUSTER}-rg"
           STATE=$(az aks show -n "${STANDING_CLUSTER}" -g "${RG}" \
             --query '[provisioningState, powerState.code]' -o tsv --only-show-errors | tr '\n' ' ')
+          if [[ "${STATE}" =~ ^(Updating|Upgrading)\  ]]; then
+            echo "::error::standing cluster ${STANDING_CLUSTER} is not ready (provisioningState powerState: ${STATE}):" \
+              "an AKS operation, such as an automatic node-image upgrade, is in progress and clears on its own; rerun once it finishes"
+            exit 1
+          fi
           if [[ "${STATE}" != "Succeeded Running " ]]; then
             echo "::error::standing cluster ${STANDING_CLUSTER} is not ready (provisioningState powerState: ${STATE}); fix it by hand, this workflow never re-provisions it"
             exit 1
@@ -794,7 +806,7 @@ jobs:
       # evidence reflects a fully successful run.
       - name: UAT - prep (snapshot + recipe + validate + bundle)
         id: prep
-        if: steps.client.outcome == 'success' && inputs.skip_tests != true
+        if: steps.client.outcome == 'success' && inputs.skip_tests != true && (env.STANDING_CLUSTER == '' || steps.reset.outcome == 'success')
         timeout-minutes: 15
         shell: bash
         env:
@@ -1195,7 +1207,10 @@ jobs:
           for attempt in 1 2 3; do
             # A canceled Attach leaves its update running server-side; reading
             # before it lands would rewrite the list it is about to replace.
-            if az aks wait -n "${STANDING_CLUSTER}" -g "${RG}" --updated --timeout 900 --only-show-errors \
+            # Waits for any terminal state, not only Succeeded: after a Failed
+            # update the runner may still be listed and must still be removed.
+            if az aks wait -n "${STANDING_CLUSTER}" -g "${RG}" --timeout 900 --only-show-errors \
+              --custom "provisioningState=='Succeeded' || provisioningState=='Failed' || provisioningState=='Canceled'" \
               && RANGES=$(az aks show -n "${STANDING_CLUSTER}" -g "${RG}" \
               --query 'apiServerAccessProfile.authorizedIpRanges' -o tsv --only-show-errors); then
               KEEP=$(grep -vxF "${RUNNER_CIDR}" <<<"${RANGES}" | paste -sd, - || true)

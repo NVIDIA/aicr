@@ -98,7 +98,7 @@ on:
         default: ''
       lifecycle:
         description: >-
-          Cluster lifecycle. nightly: provision→CUJ→teardown (azure-h100: reset→CUJ on the standing cluster aicr-h100-standing).
+          Cluster lifecycle. nightly: provision→CUJ→teardown (azure-h100 from main only: reset→CUJ on the standing cluster aicr-h100-standing; other refs provision per run).
           daytime-up: stable-named cluster, holds on success, tears down on failure or cancellation. daytime-down: tear down cluster.
         type: choice
         options: [nightly, daytime-up, daytime-down]
