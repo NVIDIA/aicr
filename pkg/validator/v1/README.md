@@ -61,7 +61,9 @@ in `v1.CatalogInputVersion` take their expectations from
 never read the catalog built into the validator image. Pass the
 `recipe.DataProvider` the recipe was resolved from, or `nil` for the embedded
 catalog, and the validator catalog, which says which checks the declared
-entries run. Load it here and plan from the same catalog in step 3.
+entries run. Load the validator catalog from the same provider, so an entry
+a `--data` overlay adds is planned and gets its inputs, and plan from it in
+step 3.
 
 ```go
 import (
@@ -70,7 +72,7 @@ import (
     "aicr.run/pkg/validator/catalog"
 )
 
-cat, err := catalog.LoadWithDataProvider(ctx, nil, version, commit)
+cat, err := catalog.LoadWithDataProvider(ctx, dataProvider, version, commit)
 if err != nil {
     return err
 }
@@ -122,8 +124,8 @@ plans, err := v1.Plan(
 
 Notes:
 
-- `LoadWithDataProvider(ctx, nil, …)` in step 2 uses the embedded catalog.
-  Pass a layered `recipe.DataProvider` to honor a `--data` overlay.
+- A `nil` `dataProvider` in step 2 reads the embedded catalog for both
+  calls. Pass a layered `recipe.DataProvider` to honor a `--data` overlay.
 - `serviceAccount` is yours to name. AICR's own CLI uses
   `aicr-validator-<runID>`; external controllers should pick a strategy
   consistent with their RBAC.
