@@ -36,7 +36,9 @@
 # A quarantine-only run leaves the node cordoned with SysLogsXIDError set,
 # because a syslog fault clears only on a reboot. That is why the dispatch
 # accepts the knob on the nightly lifecycle only, whose cluster is destroyed
-# right after this phase.
+# right after this phase. The one nightly cluster that survives, the standing
+# azure-h100 cluster, has the node rebooted and the condition cleared by
+# tests/uat/azure/reset-standing before the next run installs.
 #
 # Sourced by tests/uat/lib/phases.sh, which calls phase_fault_inject()
 # from its phase dispatcher (uat_main) and runs it as the `faultinject` phase,
