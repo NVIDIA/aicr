@@ -34,7 +34,7 @@ linting:
   # followed immediately by `key: 'value'`, so any comment between them silently
   # drops this pin from Renovate's scan (#2657).
   # renovate: datasource=github-releases depName=oasdiff/oasdiff depType=linting
-  oasdiff: 'v1.41.0'
+  oasdiff: 'v1.42.0'
   # Refreshed automatically by tools/update-oasdiff-checksums via Renovate
   # postUpgradeTasks whenever the version above is bumped. Same reasoning as the
   # oras pin in security_tools: the checksums.txt served beside the tarball
@@ -52,7 +52,7 @@ linting:
   #
   # linux/amd64 only: this feeds the setup-build-tools action, which runs on
   # ubuntu runners. tools/setup-tools handles local dev on other platforms.
-  oasdiff_sha256_linux_amd64: '96365453163118e6503eb71742643d9ee67f91aedbaadd1a1ce9c6213e3b71c7'
+  oasdiff_sha256_linux_amd64: '38e86350eac8a1cb6e0dfe2e87b0fee04ebb44f552e2db693ce7284cbaed9462'
   # renovate: datasource=github-releases depName=golangci/golangci-lint depType=linting
   golangci_lint: 'v2.15.0'
   # renovate: datasource=pypi depName=yamllint depType=linting
@@ -164,7 +164,7 @@ testing_tools:
   # renovate: datasource=github-releases depName=tilt-dev/ctlptl depType=testing_tools
   ctlptl: '0.9.6'
   # renovate: datasource=github-releases depName=tilt-dev/tilt depType=testing_tools
-  tilt: '0.37.9'
+  tilt: '0.38.0'
   # Keep in step with sigs.k8s.io/controller-runtime in go.mod: setup-envtest is
   # released from that repo under the tools/setup-envtest/vX.Y.Z tag series, and
   # the envtest control-plane binaries it fetches are matched to the
@@ -192,16 +192,16 @@ testing_tools:
   # renovate: datasource=github-releases depName=helm/helm depType=testing_tools
   helm: 'v4.3.2'
   # renovate: datasource=github-releases depName=databus23/helm-diff depType=testing_tools
-  helm_diff: 'v3.15.15'
+  helm_diff: 'v3.15.16'
   # helm_diff_checksums are refreshed automatically by tools/update-helm-diff-checksums
   # via Renovate postUpgradeTasks whenever the helm-diff version above is bumped.
   # The darwin_* keys name GOOS (matching the sibling blocks); upstream labels
   # those release assets "macos".
   helm_diff_checksums:
-    linux_amd64: '504e99410611daa70702362e1b10dc74929df8a912cb3f6b5d21d1ee9d0cb7d9'
-    linux_arm64: 'fc046bf3c3f63a435741fe8c37a9d740dfa17ea7f5f0c2a9da2c0222bb4384e6'
-    darwin_amd64: '214d890745b45679400442552ad4554fb4df622b92d031931536eff85bdb46c2'
-    darwin_arm64: 'af2834052ba32fe8006a44a31db16cad30baf1c46f6b59160b092974578d7798'
+    linux_amd64: '41396f43a9cbd78831d72cd28f30e828a2d8f158d0c9c1acacfe1bafbaeb703f'
+    linux_arm64: '2459d44b46d628e70de79cc3cbf70788f1e97aef6924398628f44452b1245e9b'
+    darwin_amd64: '6711ea5ed9c0b205301c55df45be9ab760d2a30f5ca55ebf9c6df00cb66cff76'
+    darwin_arm64: '60a0f6db457daa44858f7b84596878f0643f423fce6b5a4e5a7deb4971997875'
   # renovate: datasource=github-releases depName=helmfile/helmfile depType=testing_tools
   helmfile: 'v1.8.6'
   # helmfile_checksums are refreshed automatically by tools/update-helmfile-checksums
@@ -251,7 +251,7 @@ testing_tools:
     linux_amd64: '6d31c65b03972c6dc4a14ab429f2928300518b26503f58723e532d1b0a3bbb52'
     linux_arm64: 'b98f2cc69fd9147fe4d405d859c57504571adec0d3611c3eefd04107c7ac00d0'
   # renovate: datasource=github-releases depName=kubernetes-sigs/karpenter depType=testing_tools
-  karpenter: 'v1.15.1'
+  karpenter: 'v1.15.2'
   # OCI registry for KWOK deployer-matrix CI (issue #843) and the ctlptl
   # registry `make cluster-create` starts.
   # Pulled from ECR Public (AWS's first-party mirror of Docker official
