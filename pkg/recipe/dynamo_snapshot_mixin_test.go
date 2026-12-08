@@ -80,10 +80,10 @@ func checkpointEnabled(ref ComponentRef) (enabled, present bool) {
 // resolved by default, cannot admit the Snapshot agent. The catalog's
 // "Enabling Snapshot with Dynamo" section lists the same leaves.
 var snapshotUnsupportedDynamoLeaves = map[string]string{
-	"b300-mk8s-ubuntu-inference-dynamo":  "GPU Operator in NRI mode",
-	"gb200-oke-ubuntu-inference-dynamo":  "oci-managed GPU stack runs runc on CRI-O",
-	"h100-aks-ubuntu-inference-dynamo":   "azure-managed GPU stack names its RuntimeClass nvidia-container-runtime",
-	"vr200-rke2-ubuntu-inference-dynamo": "GPU Operator in NRI mode",
+	"b300-mk8s-ubuntu-inference-dynamo":             "GPU Operator in NRI mode",
+	"gb200-oke-ubuntu-inference-dynamo":             "oci-managed GPU stack runs runc on CRI-O",
+	"h100-aks-ubuntu-inference-dynamo":              "azure-managed GPU stack names its RuntimeClass nvidia-container-runtime",
+	"vera-rubin-nvl72-rke2-ubuntu-inference-dynamo": "GPU Operator in NRI mode",
 }
 
 // snapshotRuntimeMismatch says why a leaf's GPU stack cannot run the Snapshot
