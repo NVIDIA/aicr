@@ -30,6 +30,7 @@ AICR discovers a cluster's capabilities, selects a recipe that fits them, genera
 | Value query | ✅ profile- and Slurm-accounting-aware GET/POST `/v1/query` | ✅ `aicr query` |
 | Bundle creation | ✅ profile- and Slurm-accounting-aware POST `/v1/bundle` | ✅ `aicr bundle` |
 | Bundle attestation | ✅ POST `/v1/bundle?attest=true` (server signs as itself) | ✅ `aicr bundle --attest` (interactive or ambient OIDC) |
+| Bundles with Kustomize components | ❌ Use CLI | ✅ `aicr bundle` |
 | Snapshot capture | ❌ Use CLI | ✅ `aicr snapshot` |
 | ConfigMap I/O | ❌ Use CLI | ✅ `cm://` URIs |
 | Agent deployment | ❌ Use CLI | ✅ `aicr snapshot` |
@@ -123,8 +124,8 @@ Generate an optimized configuration recipe based on environment parameters.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `service` | string | any | K8s service: `eks`, `gke`, `aks`, `oke`, `ocp`, `kind`, `lke`, `bcm`, `metal3`, `rke2`, `generic`, `k0s`, `mk8s`, `nvke`, `cks`, `any`. `mk8s` is Nebius Managed Service for Kubernetes; `nvke` is NVIDIA Kubernetes Engine (Forge/NICo bare metal). `generic` is a concrete value (self-managed Kubernetes with no distinguishing distro or provisioner; aliases: `self-managed`, `self`, `vanilla`); `any` is the wildcard and does not select `generic` recipes. `generic` is never inferred from a snapshot (the fingerprint reports the detected provisioner, such as `metal3` or `rke2`), so `generic` recipes require `service=generic` explicitly, also when a snapshot is supplied; recipe evidence records that dimension as `not-inferable` with the observed provider, which does not disqualify the evidence |
-| `accelerator` | string | any | GPU type: `h100`, `h200`, `gb10`, `gb200`, `gb300`, `b200`, `b300`, `a100`, `l40`, `l40s`, `rtx-pro-6000`, `vr200`, `any`. `b300` is B300 SXM, distinct from Grace Blackwell `gb300` |
-| `gpu` | string | any | Alias for `accelerator` |
+| `accelerator` | string | any | GPU type: `h100`, `h200`, `gb10`, `gb200`, `gb300`, `b200`, `b300`, `a100`, `l4`, `l40`, `l40s`, `rtx-pro-6000`, `vera-rubin-nvl72`, `any`. `b300` is B300 SXM, distinct from Grace Blackwell `gb300`. The earlier Vera Rubin accelerator value is deprecated in favor of `vera-rubin-nvl72`: it is still accepted, and the response then carries a `Link` header with `rel="deprecation"` |
+| `gpu` | string | any | Alias for `accelerator`, including its deprecated earlier Vera Rubin value |
 | `intent` | string | any | Workload: `training`, `inference`, `any` |
 | `os` | string | any | Node OS: `ubuntu`, `rhel`, `cos`, `amazonlinux`, `ol`, `talos`, `sles`, `rocky`, `any` |
 | `platform` | string | any | Platform/framework: `dynamo`, `kubeflow`, `kueue`, `nim`, `runai`, `slurm`, `any` |
@@ -134,7 +135,7 @@ Generate an optimized configuration recipe based on environment parameters.
 | `gkeTcpxoInterfaces` | string | | Ordered `eth1=<network>,...,eth8=<network>` GPU-NIC Network mapping for the `torch-distributed-tcpxo` runtime. Required when the resolved recipe ships that runtime (`service=gke`, `accelerator=h100`, `platform=kubeflow`). |
 | `requireEvidence` | string | | When `1`, `true`, `yes`, or `on`, reject the resolved recipe unless a committed evidence pointer exists for its id, including the selected profile value. The check is offline presence only. A pointer on a base id does not cover a profiled resolve, and a leaf that is not the embedded catalog recipe fails. `0`, `false`, `no`, and `off` leave the request unchanged. Any other value is `400`. `AICR_REQUIRE_EVIDENCE` enables the same check for the process when this parameter is absent or false. Send it as a query parameter on `GET` and `POST`. It is not a body field. |
 
-> **`service=rke2` and `accelerator=vr200` are Preview.** They publish an early-adopter recipe path without the full production support and lifecycle qualification required for Supported status. See the published validation evidence at [validation.aicr.run](https://validation.aicr.run/) for current coverage.
+> **`service=rke2` and `accelerator=vera-rubin-nvl72` are Preview.** They publish an early-adopter recipe path without the full production support and lifecycle qualification required for Supported status. See the published validation evidence at [validation.aicr.run](https://validation.aicr.run/) for current coverage.
 
 > **`service=k0s` is Preview**, covering the single `k0s / h200 / ubuntu / training` coordinate. See [k0s H200 Setup](../integrator/k0s-h200-setup.md) for its prerequisites and known gaps.
 
@@ -142,7 +143,7 @@ Generate an optimized configuration recipe based on environment parameters.
 
 > **`service=nvke` is Preview**, covering the `nvke / gb200 / ubuntu / training` and `nvke / gb200 / ubuntu / training / kubeflow` coordinates. See [NVKE GB200 Setup](../integrator/nvke-gb200-setup.md) for its prerequisites and known gaps.
 
-> **`platform=runai` is Preview**, covering the `eks / h100 / ubuntu / training / runai` and `gke / h100 / cos / training / runai` coordinates. See [Run:ai cluster](component-catalog.md#runai-cluster) for its per-cluster inputs and known gaps.
+> **`platform=runai` is Preview**, covering the `eks / h100 / ubuntu / training / runai`, `gke / h100 / cos / training / runai`, `eks / h100 / ubuntu / inference / runai` and `gke / h100 / cos / inference / runai` coordinates. See [Run:ai cluster](component-catalog.md#runai-cluster) for its per-cluster inputs and known gaps.
 
 **Examples:**
 
@@ -266,6 +267,10 @@ curl -s -X POST "http://localhost:8080/v1/recipe" \
   "kind": "RecipeResult",
   "metadata": {
     "version": "vX.Y.Z",
+    "catalog": {
+      "mode": "embedded",
+      "digest": "sha256:..."
+    },
     "appliedOverlays": [
       "base",
       "monitoring-hpa",
@@ -546,7 +551,7 @@ Generate deployment bundles from a recipe.
 |-----------|------|---------|-------------|
 | `bundlers` | string | (all) | Comma-delimited list of recipe component names to bundle (e.g. `gpu-operator,network-operator`). Whitespace around names is trimmed. Components not listed are skipped as if disabled (their dependency edges are treated as satisfied externally). A name the recipe does not declare, or one that is disabled (by the recipe or a `set` `enabled=false` override), is rejected with HTTP 400. |
 | `set` | string[] | | Value overrides (format: `bundler:path.to.field=value`). Repeat for multiple. The reserved prefix `deployer:` (`namePrefix`, `destinationServer`, `project`, `cascadeDelete`), e.g. `set=deployer:namePrefix=tenant-a-`, is **deprecated** in favor of the `argocd-*` parameters below. It still works, and a request that uses it gets a `Link: <…/deprecations.md#argo-cd-options-as-deployer-value-overrides>; rel="deprecation"` response header; no `Sunset` header is sent until a removal date is set. Supplying the same setting both ways, unknown `deployer:` keys, and the prefix with any deployer other than `argocd` or `argocd-helm` are rejected with HTTP 400. An override whose component is absent from the generated bundle is rejected with HTTP 400 (`INVALID_REQUEST`, "cannot take effect") rather than silently discarded; the scalar `enabled=false` spelling is exempt on a declared component. See [Overrides that cannot take effect are rejected](bundling.md#overrides-that-cannot-take-effect-are-rejected) and the CLI reference's [Argo CD Deployer Options](cli-reference.md#argo-cd-deployer-options) for full semantics. |
-| `dynamic` | string[] | | Declare value paths as install-time parameters (format: `component:path.to.field`). Repeat for multiple. Supported with `deployer=helm`, `deployer=argocd-helm`, `deployer=flux`, `deployer=helmfile`, `deployer=terraform`, and `deployer=fleet`. `helm`, `helmfile`, `terraform` and Fleet's default GitRepo mode write the values to per-folder `cluster-values.yaml`; `flux` writes per-component `configmap-values.yaml`; `argocd-helm` writes the bundle's root `values.yaml`; Fleet's HelmOp mode inlines them into `helmops.yaml`. A declaration whose component is absent from the generated bundle is rejected with HTTP 400 (`INVALID_REQUEST`, "cannot take effect"); no path is exempt. A declaration on a manifest-only or Kustomize component is also rejected with HTTP 400, because its templates are rendered when the bundle is built. The exception is a manifest-only component with `deployer=flux`, which Flux renders at reconcile time; `deployer=flux` does not support Kustomize components at all. Certain gate- or contract-owned paths on **present** components are also rejected — driver-ownership paths, GPU allocation-policy keys, the DRA eviction paths `kubeletPlugin.nodeSelector` and `driver.manager.env` when both contract components are enabled **and** `dra-eviction-node-label` is supplied, and, where the corresponding NVSentinel gate applies on the recipe's platform and configuration, the NVSentinel remedy/consumer/runtime-class paths; see [NVSentinel on provider-installed-driver platforms](component-catalog.md#nvsentinel-on-provider-installed-driver-platforms). See [Overrides that cannot take effect are rejected](bundling.md#overrides-that-cannot-take-effect-are-rejected). |
+| `dynamic` | string[] | | Declare value paths as install-time parameters (format: `component:path.to.field`). Repeat for multiple. Supported with `deployer=helm`, `deployer=argocd-helm`, `deployer=flux`, `deployer=helmfile`, `deployer=terraform`, and `deployer=fleet`. `helm`, `helmfile`, `terraform` and Fleet's default GitRepo mode write the values to per-folder `cluster-values.yaml`; `flux` writes per-component `configmap-values.yaml`; `argocd-helm` writes the bundle's root `values.yaml`; Fleet's HelmOp mode inlines them into `helmops.yaml`. A declaration whose component is absent from the generated bundle is rejected with HTTP 400 (`INVALID_REQUEST`, "cannot take effect"); no path is exempt. A declaration on a manifest-only component is also rejected with HTTP 400, because its templates are rendered when the bundle is built. The exception is `deployer=flux`, which renders a manifest-only component at reconcile time. This endpoint rejects a recipe that carries a Kustomize component whatever the parameters (see below). Certain gate- or contract-owned paths on **present** components are also rejected — driver-ownership paths, GPU allocation-policy keys, the DRA eviction paths `kubeletPlugin.nodeSelector` and `driver.manager.env` when both contract components are enabled **and** `dra-eviction-node-label` is supplied, and, where the corresponding NVSentinel gate applies on the recipe's platform and configuration, the NVSentinel remedy/consumer/runtime-class paths; see [NVSentinel on provider-installed-driver platforms](component-catalog.md#nvsentinel-on-provider-installed-driver-platforms). See [Overrides that cannot take effect are rejected](bundling.md#overrides-that-cannot-take-effect-are-rejected). |
 | `system-node-selector` | string[] | | Node selectors for system components (format: `key=value`). Repeat for multiple. A key or value the Kubernetes API server would reject returns HTTP 400. |
 | `system-node-toleration` | string[] | | Tolerations for system components (format: `key=value:effect`). Repeat for multiple. A toleration the Kubernetes API server would reject returns HTTP 400. |
 | `accelerated-node-selector` | string[] | | Node selectors for GPU nodes (format: `key=value`). Repeat for multiple. A key or value the Kubernetes API server would reject returns HTTP 400. |
@@ -615,6 +620,43 @@ instead. See
 [Catalog and binary compatibility](../integrator/data-extension.md#catalog-and-binary-compatibility)
 for the release-by-release table.
 
+**Kustomize components are not built by the API server.** A Kustomize
+component is built when the bundle is made, from a git clone of its `source` or
+from a local directory, on the machine that makes the bundle. The `aicrd` image
+contains no `git`, and a local `path` names a directory on the server, where
+the client's kustomization is not present. A recipe that carries one (a
+`componentRef` with `type: Kustomize`, or one that sets `tag` or `path`) is
+rejected with HTTP 400 (`INVALID_REQUEST`) before any bundle work, and
+`details.components` names the components. The check reads the recipe as
+posted, so it also applies to a component that is disabled, or that the
+`bundlers` or `set` parameters would leave out of the bundle. Bundle such a
+recipe with `aicr bundle`, which builds on the machine that runs it. No
+component in the embedded catalog is a Kustomize component, so a recipe
+resolved from it is unaffected.
+
+**The recipe's recorded catalog is compared with the server's.** A recipe
+records the catalog it was resolved from in `metadata.catalog`, and the server
+reads values files and manifests from its own catalog. A recipe resolved from
+the embedded catalog of another `aicr` release is accepted when the server
+also uses the embedded catalog. A recipe that records any other catalog, such as one resolved by the CLI with `--data`, is
+**deprecated**: through v1.x it still gets its bundle, with a
+`Link: <…/deprecations.md#recipes-loaded-against-a-different-catalog>; rel="deprecation"`
+response header, and from v2.0.0 it is rejected with HTTP 400
+(`INVALID_REQUEST`). A recipe without `metadata.catalog` is accepted. A
+recipe resolved with an artifact inventory is still rejected first when its
+recorded inputs differ from the server's. See
+[Recipes loaded against a different catalog](deprecations.md#recipes-loaded-against-a-different-catalog).
+
+**The earlier Vera Rubin names are deprecated here too.** A posted recipe
+written by a release that used the earlier accelerator value, or the overlay
+and manifest names built from it, still gets its bundle through v1, and the
+bundle uses the current names. So does a `set` override that gives the earlier
+value as the node tuning accelerator
+(`nodewright-customizations:accelerator`). Either response carries a
+`Link: <…/deprecations.md#earlier-vera-rubin-accelerator-value>; rel="deprecation"`
+header. Use `vera-rubin-nvl72`. See
+[Earlier Vera Rubin accelerator value](deprecations.md#earlier-vera-rubin-accelerator-value).
+
 #### Components
 
 These are the recipe **components** in [`recipes/registry.yaml`](https://github.com/NVIDIA/aicr/blob/main/recipes/registry.yaml) — the names the `bundlers` query parameter accepts (a request may only name components the recipe declares). The registry is the authoritative source — see the [component catalog](component-catalog.md) for detailed descriptions, pinned versions, and per-component caveats.
@@ -629,7 +671,7 @@ These are the recipe **components** in [`recipes/registry.yaml`](https://github.
 | `cert-manager-ocp` | cert-manager variant for OpenShift (OCP) |
 | `cert-manager-ocp-olm` | cert-manager for OpenShift via Operator Lifecycle Manager (OLM) |
 | `dra-node-labeler` | Applies the DRA eviction node label to GPU nodes; bundled only when `dra-eviction-node-label` is set |
-| `dranet` | DRA network driver for the ConnectX-9 RDMA fabric (VR200 RKE2) |
+| `dranet` | DRA network driver for the ConnectX-9 RDMA fabric (Vera Rubin NVL72 RKE2) |
 | `dynamo-platform` | NVIDIA Dynamo inference serving platform |
 | `gatekeeper` | OPA Gatekeeper policy controller |
 | `gcp-driver-installer` | Google cos-gpu-installer DaemonSet; renders only under `gpuStack=bundle-installer` and `gpuStack=dra` (GKE) |
@@ -648,12 +690,12 @@ These are the recipe **components** in [`recipes/registry.yaml`](https://github.
 | `knative-serving` | Knative Serving with the Kourier ingress — request-driven model serving with scale to zero (not installed by default) |
 | `kube-prometheus-stack` | Prometheus operator and the Prometheus that serves runtime PromQL queries |
 | `kubeflow-trainer` | Kubeflow Trainer v2 for distributed training |
-| `kubeflow-training-operator` | Kubeflow Training Operator v1 (`kubeflow.org/v1` jobs) for the Run:ai leaves |
+| `kubeflow-training-operator` | Kubeflow Training Operator v1 (`kubeflow.org/v1` jobs) for the Run:ai training leaves |
 | `kueue` | Kubernetes-native job queuing for batch and AI workloads |
 | `lws` | LeaderWorkerSet — leader/worker pod groups for multi-node inference serving (not installed by default) |
 | `mariadb-operator` | Official MariaDB Operator; installed only for AICR-provided Slurm accounting |
 | `mariadb-operator-crds` | Official MariaDB Operator CRDs; installed only for AICR-provided Slurm accounting |
-| `mpi-operator` | Kubeflow MPI Operator v2 (`kubeflow.org/v2beta1` MPIJob) for the Run:ai leaves |
+| `mpi-operator` | Kubeflow MPI Operator v2 (`kubeflow.org/v2beta1` MPIJob) for the Run:ai training leaves |
 | `network-operator` | NVIDIA Network Operator — RDMA, SR-IOV, host networking |
 | `network-operator-ocp` | Network Operator variant for OpenShift (OCP) |
 | `network-operator-ocp-olm` | Network Operator for OpenShift via Operator Lifecycle Manager (OLM) |
@@ -682,7 +724,7 @@ These are the recipe **components** in [`recipes/registry.yaml`](https://github.
 | `slinky-slurm-operator-crds` | CRDs for the SchedMD Slinky Slurm operator (`slinky.slurm.net`) |
 | `slinky-topograph` | Generates Slurm `topology.conf` from cloud topology APIs for topology-aware Slinky placement |
 | `slurm-accounting-mariadb` | Installation-managed MariaDB instance and Secret generation contract for Slurm accounting; installed only for AICR-provided Slurm accounting |
-| `sriov-ib-networks` | Per-rail SR-IOV networks for the Network Operator: InfiniBand on GB200, RoCE on VR200 (NVKE GB200 and VR200 training overlays and their Kubeflow variants) |
+| `sriov-ib-networks` | Per-rail SR-IOV networks for the Network Operator: InfiniBand on GB200, RoCE on Vera Rubin NVL72 (NVKE GB200 and Vera Rubin NVL72 training overlays and their Kubeflow variants) |
 | `topograph` | Kubernetes-scoped Topograph; writes network-topology node labels for topology-aware Kueue scheduling (`platform=kueue` leaves) |
 
 **Examples:**
@@ -1268,7 +1310,7 @@ openapi-generator-cli generate -i openapi.yaml -g typescript-fetch -o ./ts-clien
 
 **"Invalid accelerator type" error:**
 ```shell
-# Use valid values: h100, h200, gb10, gb200, gb300, b200, b300, a100, l40, l40s, rtx-pro-6000, vr200, any
+# Use valid values: h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any
 curl "http://localhost:8080/v1/recipe?accelerator=h100"
 ```
 

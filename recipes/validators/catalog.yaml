@@ -392,15 +392,20 @@ validators:
     timeout: 30m
     args: ["nccl-all-reduce-bw-nvls"]
     env: []
-  # CRE-driven NCCL check. Only gb300-eks-ubuntu-training-kubeflow declares it,
-  # in place of the TrainJob nccl-all-reduce-bw-nvls it inherits (that check
-  # skips as superseded-by-cre); every other shipped recipe keeps TrainJob.
+  # CRE-driven NCCL check. gb300-eks-ubuntu-training-kubeflow declares it in
+  # place of the TrainJob nccl-all-reduce-bw-nvls it inherits, and
+  # h100-eks-ubuntu-training-kubeflow and h100-aks-ubuntu-training-kubeflow in
+  # place of nccl-all-reduce-bw (those checks skip as superseded-by-cre);
+  # every other shipped recipe keeps TrainJob.
   # The check itself is provider-independent; creQualifiedEntries records the
-  # qualified combinations. Qualified on EKS H100 — re-measured on CRE
-  # v0.8.2 (the pin at the time), live UAT 2026-10-23 (2× p5.48xlarge):
-  # 489.70 GB/s vs >= 300, against 489.80 GB/s at the original 2026-09-02 run
-  # on v0.1.0 — and on EKS GB300, measured on CRE v0.12.0 on 2026-11-18
-  # (2× p6e-gb300.36xlarge, spec.fabric efa): 840.83 GB/s vs >= 700.
+  # qualified combinations. Qualified on EKS H100 — measured on CRE
+  # v0.12.0, live UAT 2026-12-02 (2× p5.48xlarge): 490.00 GB/s vs >= 300,
+  # against 489.70 GB/s on v0.8.2 and 489.80 GB/s at the original 2026-09-02
+  # run on v0.1.0 — and on EKS GB300, measured on CRE v0.12.0 on 2026-11-18
+  # (2× p6e-gb300.36xlarge, spec.fabric efa): 840.83 GB/s vs >= 700 — and on
+  # AKS H100, measured on CRE v0.12.0 on 2026-12-02 (2×
+  # Standard_ND96isr_H100_v5, spec.nicResourceName rdma/hca_shared_devices_a):
+  # 461.86 GB/s vs >= 300.
   #
   # The timeout covers the Certification wait, the measurement-finalize wait,
   # and the teardown in series, because the check's own context expires at this
@@ -424,7 +429,7 @@ validators:
   # the TrainJob check uses, because 2.31.2's tuner picks Ring over Tree. The
   # qualified entry sets NCCL_ALGO=Tree until NVIDIA/nccl#2630 is fixed, so the
   # recipe floor is 40. Tree measured about 46 GB/s in the #3911 diagnostic
-  # run; a run through this check with the override is pending.
+  # run, and 46.90 GB/s through this check on 2026-12-01 (2× p6e-gb300r.36xlarge).
   - name: nccl-cre-all-reduce-bw-net
     phase: performance
     description: "Verify NCCL All Reduce Bus Bandwidth on the EFA/NET path via a Cluster Readiness Engine Certification with NVLS disabled"
@@ -432,9 +437,11 @@ validators:
     timeout: 50m
     args: ["nccl-cre-all-reduce-bw-net"]
     env: []
-  # Qualified on EKS H100 — measured on CRE v0.8.2 (the pin at the time), live
-  # UAT 2026-10-23 (2× p5.48xlarge): goodput 0.5723 vs >= 0.5; not re-measured
-  # on v0.12.0. The entry is per
+  # Qualified on eks x h100, eks x gb300, gke x h100 and aks x h100, all on
+  # CRE v0.12.0 (validators/performance/cre_qualification.go has the figures).
+  # h100-eks-ubuntu-training-kubeflow and h100-aks-ubuntu-training-kubeflow
+  # declare it with >= 0.4; it is opt-in elsewhere.
+  # The entry is per
   # combination because training/nemotron5-56b needs minGPUs=32 and fails on
   # this SKU.
   - name: cre-training-goodput

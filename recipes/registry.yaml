@@ -255,7 +255,7 @@ components:
       defaultNamespace: kube-system
 
   # DraNet DRA network driver (kubernetes-sigs/dranet) for the ConnectX-9 RDMA
-  # fabric on VR200 (Vera Rubin NVL72) RKE2 clusters. Manifest-only (vendored
+  # fabric on Vera Rubin NVL72 RKE2 clusters. Manifest-only (vendored
   # dranet.yaml) — evaluated as a lean alternative to the NVIDIA Network
   # Operator. Publishes the mlx5 NICs as ResourceSlices (driver dra.net) and
   # injects them into pods via NRI; DeviceClass mlnx-cx9.
@@ -610,7 +610,7 @@ components:
       defaultRepository: oci://ghcr.io/nvidia
       defaultChart: nvsentinel
       # renovate: datasource=docker depName=ghcr.io/nvidia/nvsentinel
-      defaultVersion: v1.32.0
+      defaultVersion: v1.34.0
       defaultNamespace: nvsentinel
     nodeScheduling:
       system:
@@ -999,7 +999,7 @@ components:
 
   # NVSentinel's slinky-drainer plugin, added only by the
   # nvsentinel-slinky-drainer mixin. Manifest-only: upstream ships it as
-  # Kustomize, and vendoring the v1.32.0 manifests keeps its image pinned,
+  # Kustomize, and vendoring its manifests keeps its image pinned,
   # inventoried and mirrored under every deployer. Its DrainRequest CRD is
   # the separate slinky-drainer-crds component, which the plugin and
   # nvsentinel declare as a dependencyRef, so the CRD is installed and
@@ -1162,11 +1162,13 @@ components:
       - prometheusadapter
     healthCheck:
       assertFile: checks/prometheus-adapter/health-check.yaml
+    upgrades:
+      file: components/prometheus-adapter/upgrades.yaml
     helm:
       defaultRepository: https://prometheus-community.github.io/helm-charts
       defaultChart: prometheus-community/prometheus-adapter
       # renovate: datasource=helm depName=prometheus-adapter registryUrl=https://prometheus-community.github.io/helm-charts
-      defaultVersion: 5.3.0
+      defaultVersion: 5.4.2
       defaultNamespace: monitoring
     nodeScheduling:
       system:
@@ -1300,11 +1302,13 @@ components:
       - k8sephemeralstoragemetrics
     healthCheck:
       assertFile: checks/k8s-ephemeral-storage-metrics/health-check.yaml
+    upgrades:
+      file: components/k8s-ephemeral-storage-metrics/upgrades.yaml
     helm:
       defaultRepository: https://jmcgrath207.github.io/k8s-ephemeral-storage-metrics/chart
       defaultChart: k8s-ephemeral-storage-metrics/k8s-ephemeral-storage-metrics
       # renovate: datasource=helm depName=k8s-ephemeral-storage-metrics registryUrl=https://jmcgrath207.github.io/k8s-ephemeral-storage-metrics/chart
-      defaultVersion: "1.19.2"
+      defaultVersion: "1.21.3"
       defaultNamespace: monitoring
     nodeScheduling:
       system:
@@ -1391,7 +1395,7 @@ components:
       defaultRepository: oci://ghcr.io/ai-dynamo/grove
       defaultChart: grove-charts
       # renovate: datasource=docker depName=ghcr.io/ai-dynamo/grove/grove-charts
-      defaultVersion: "v0.1.0-alpha.14"
+      defaultVersion: "v0.1.0-alpha.17"
       defaultNamespace: dynamo-system
     nodeScheduling:
       system:
@@ -1539,9 +1543,10 @@ components:
 
   # Knative Serving is two components because it spans two namespaces: the
   # operator chart, and the KnativeServing resource the operator turns into
-  # Serving and Kourier. Both are opt-in: no stock overlay or mixin references
-  # them (TestKnativeRegisteredWithoutOverlay). An adopting overlay adds both,
-  # with knative-serving depending on knative-operator.
+  # Serving and Kourier. Only the Run:ai inference leaves reference them
+  # (TestKnativeRegisteredAdoptedOnlyByRunaiInferenceOverlays); everywhere
+  # else both are opt-in. An adopting overlay adds both, with knative-serving
+  # depending on knative-operator.
   - name: knative-operator
     displayName: Knative Operator
     class: ops
@@ -1625,9 +1630,10 @@ components:
         tolerationPaths:
           - controllerManager.tolerations
 
-  # LeaderWorkerSet (ADR-024): registered so a custom overlay can opt in, but
-  # referenced by no stock overlay or mixin. TestLWSRegisteredWithoutOverlay
-  # keeps it that way until an adopting recipe amends the ADR.
+  # LeaderWorkerSet (ADR-024): registered so a custom overlay can opt in, and
+  # referenced only by the Run:ai inference leaves the ADR's adoption
+  # amendment names. TestLWSRegisteredAdoptedOnlyByRunaiInferenceOverlays
+  # keeps it that way until a further amendment adds a recipe.
   #
   # No ownsCRDs: the LeaderWorkerSet CRD uses spec.conversion.strategy:
   # Webhook, which the ownsCRDs audit excludes. A pin bump therefore needs the
@@ -1735,8 +1741,8 @@ components:
   # components/kubeflow-training-operator/manifests/training-operator.yaml for
   # provenance and the deliberate differences). The CRDs are in the vendored
   # manifests, so the health check's CRD assertions anchor there and the
-  # component has no crds.yaml. Added by the Run:ai leaves, which also map the
-  # image tag to its version for the Run:ai operator in
+  # component has no crds.yaml. Added by the Run:ai training leaves, which
+  # also map the image tag to its version for the Run:ai operator in
   # components/runai-cluster/values.yaml. See #3302 (Phase 1.3).
   - name: kubeflow-training-operator
     displayName: Kubeflow Training Operator
@@ -1776,8 +1782,8 @@ components:
   # the health check's CRD assertion anchors there and the component has no
   # crds.yaml. Run:ai needs no value in components/runai-cluster/values.yaml
   # for it: unlike the training operator, it reads this operator's version
-  # straight from the image reference. Added by the Run:ai leaves. See #3302
-  # (Phase 3).
+  # straight from the image reference. Added by the Run:ai training leaves.
+  # See #3302 (Phase 3).
   - name: mpi-operator
     displayName: Kubeflow MPI Operator
     class: ops
@@ -1871,9 +1877,9 @@ components:
   # TrainingRuntime); the chart does not install Trainer. A referencing
   # recipe therefore needs two things this registry entry cannot supply:
   #
-  #   1. kubeflow-trainer in componentRefs, declared in the overlay at the
-  #      version NVCRE supports (below); the platform-kubeflow mixin brings
-  #      the registry default instead. dependencyRefs only
+  #   1. kubeflow-trainer in componentRefs, either from the platform-kubeflow
+  #      mixin at the registry default or declared in the overlay at the
+  #      version NVCRE supports (below). dependencyRefs only
   #      orders components that are already present; it does not add one,
   #      and naming an absent component fails resolution outright
   #      (ValidateDependencies: "references unknown dependency").
@@ -1897,8 +1903,9 @@ components:
   #
   # NVCRE pins kubeflowTrainerVersion = "v2.2.1", and its `setup status`
   # reports any other Trainer as unsupported. The registry's kubeflow-trainer
-  # default is newer, so an NVCRE overlay declares Trainer at 2.2.1 rather
-  # than taking it from platform-kubeflow (#3949).
+  # default is newer. The H100 overlays take that default from
+  # platform-kubeflow, on which the CRE checks have passed on aks x h100 only;
+  # the GB300 overlay declares Trainer at 2.2.1 instead (#3949).
   #
   # Only the overlays in nvcreAdoptingOverlays reference this component
   # (TestNVCRERegisteredAdoptedOnlyByQualifiedOverlays); ADR-025 admits them.
@@ -2151,7 +2158,7 @@ components:
       defaultRepository: https://helm.ngc.nvidia.com/nvidia/topograph
       defaultChart: topograph/topograph
       # renovate: datasource=helm depName=topograph registryUrl=https://helm.ngc.nvidia.com/nvidia/topograph
-      defaultVersion: "1.1.0"
+      defaultVersion: "1.2.0"
       defaultNamespace: topograph
     nodeScheduling:
       system:
@@ -2188,7 +2195,7 @@ components:
       defaultRepository: https://helm.ngc.nvidia.com/nvidia/topograph
       defaultChart: topograph/topograph
       # renovate: datasource=helm depName=topograph registryUrl=https://helm.ngc.nvidia.com/nvidia/topograph
-      defaultVersion: "1.1.0"
+      defaultVersion: "1.2.0"
       defaultNamespace: topograph
     nodeScheduling:
       system:
@@ -2361,11 +2368,13 @@ components:
       - prometheusadapterocp
     healthCheck:
       assertFile: checks/prometheus-adapter-ocp/health-check.yaml
+    upgrades:
+      file: components/prometheus-adapter-ocp/upgrades.yaml
     helm:
       defaultRepository: https://prometheus-community.github.io/helm-charts
       defaultChart: prometheus-community/prometheus-adapter
       # renovate: datasource=helm depName=prometheus-adapter registryUrl=https://prometheus-community.github.io/helm-charts
-      defaultVersion: 5.3.0
+      defaultVersion: 5.4.2
       defaultNamespace: monitoring
     nodeScheduling:
       system:

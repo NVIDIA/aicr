@@ -211,10 +211,11 @@
             "gb300",
             "h100",
             "h200",
+            "l4",
             "l40",
             "l40s",
             "rtx-pro-6000",
-            "vr200"
+            "vera-rubin-nvl72"
           ]
         },
         "intent": {
@@ -573,6 +574,21 @@
             "ignored",
             "inventoryDigest",
             "verification"
+          ]
+        },
+        "catalog": {
+          "type": "object",
+          "properties": {
+            "digest": {
+              "type": "string"
+            },
+            "mode": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "digest",
+            "mode"
           ]
         },
         "constraintWarnings": {

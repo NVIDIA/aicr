@@ -51,7 +51,7 @@ with epic [#827](https://github.com/NVIDIA/aicr/issues/827) and initiative
   ([#3076](https://github.com/NVIDIA/aicr/issues/3076)).
 - **Per-accelerator driver configuration.** Let GPU driver versions and driver
   floors vary by accelerator instead of following one global pin.
-- **VR200 tuning and validation.** Continue tuning and validating the VR200
+- **Vera Rubin NVL72 tuning and validation.** Continue tuning and validating the Vera Rubin NVL72
   recipes on RKE2 beyond their Preview baseline.
 - **Portable integrations.** [ADR-032](docs/design/032-portable-integrations.md)
   (Proposed) sets the direction: vendor-neutral contracts for the

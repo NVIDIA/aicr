@@ -1129,6 +1129,11 @@ const (
 	PreflightCleanupTimeout = 30 * time.Second
 )
 
+// ConfigMapMaxBytes is the most the values of one ConfigMap may total (the
+// API server's limit of 1 MiB; keys are not counted). The validation input is checked against
+// it before validator Jobs launch.
+const ConfigMapMaxBytes = 1 << 20
+
 // HTTP response limits for conformance checks.
 const (
 	// HTTPResponseBodyLimit is the maximum size in bytes for HTTP response bodies
@@ -1191,6 +1196,12 @@ const (
 	// path (e.g., /proc symlink, NFS mount) before os.ReadFile would
 	// allocate the whole file into memory.
 	MaxBOMBytes int64 = 8 * 1024 * 1024 // 8 MiB
+
+	// MaxClusterExportBytes caps each file tools/mirror-coverage reads, an
+	// `aicr mirror list` document or a `kubectl get pods -o json` export. A
+	// pod export runs about 14 KiB per pod, so 1 GiB holds roughly 75,000
+	// pods while bounding a path such as /dev/zero before it exhausts memory.
+	MaxClusterExportBytes int64 = 1024 * 1024 * 1024 // 1 GiB
 
 	// MaxOpenVEXBytes caps the size of an OpenVEX document read from disk
 	// (the `.openvex.json` source that tools/openvex-bind projects onto a

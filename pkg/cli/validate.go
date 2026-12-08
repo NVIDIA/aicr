@@ -1099,7 +1099,7 @@ func validateEvidenceFlags() []cli.Flag {
 		},
 		&cli.StringFlag{
 			Name: "emit-attestation",
-			Usage: `Directory to write a recipe-evidence attestation bundle (predicate v3; signed when --push is set, unless --no-sign).
+			Usage: `Directory to write a recipe-evidence attestation bundle (predicate v4; signed when --push is set, unless --no-sign).
 	Produces summary-bundle/ and pointer.yaml suitable for copying to recipes/evidence/<recipe>/<source>/<digest>.yaml (see the emit 'copyTo' hint).
 	The bundle is minimized by default (sensitive snapshot fields and CTRF logs removed); use --full to ship raw payloads.
 	See ADR-007 (docs/design/007-recipe-evidence.md).`,
@@ -1556,6 +1556,10 @@ func validateClient(ctx context.Context, cmd *cli.Command, cfg *aicr.Config, evi
 	client, err := recipeClientFromCmd(ctx, cmd, cfg)
 	if err != nil {
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to initialize data provider")
+	}
+	if err = checkOutputPaths(client, serializerOutputPath(cmd.String("output")), lexicalOutputPath(cmd.String(flagImageRefs))); err != nil {
+		_ = client.Close()
+		return nil, err
 	}
 	if evidenceDir == "" {
 		return client, nil

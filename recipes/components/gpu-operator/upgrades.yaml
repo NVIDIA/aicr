@@ -66,26 +66,56 @@ transitions:
       - https://github.com/NVIDIA/gpu-operator/compare/v26.7.1...v26.7.2
   - from: ">=26.7.2 <26.7.3"
     to: "=26.7.3"
-    verdict: safe
+    verdict: manual
     verifiedBy: >-
       Upstream v26.7.3 release notes and the v26.7.2 to v26.7.3 chart and
       source diff: driver and k8s-driver-manager (v0.12.1) defaults are
-      unchanged, the only CRD change is descriptions in the bundled NFD
-      subchart's CRDs, which AICR disables, and every DCGM field name in
-      AICR's dcgm-exporter metrics CSV still resolves in DCGM 4.7, the renamed
-      ones as deprecated aliases.
+      unchanged, and the only CRD change is descriptions in the bundled NFD
+      subchart's CRDs, which AICR disables. Exporter 4.9.0 observed
+      crashlooping on a p5.48xlarge EKS H100 cluster (#4135). The pinned
+      operand pair verified on that same lane: both exporters healthy,
+      ClusterPolicy ready, and two consecutive deployment-phase readiness
+      passes.
     summary: >-
-      Patch release. As in v26.7.2, the chart version label changes the driver
-      DaemonSet while its install config digest does not, so with
-      driver.upgradePolicy.autoUpgrade each node is cordoned and its driver pod
-      restarted in place without evicting GPU workloads; a node missing the
-      digest or waiting for safe driver load takes the full, evicting flow.
-      DCGM Exporter 4.9.0 renames its default metrics and changes some units,
-      but AICR's own metrics CSV keeps the names it exports; a cluster that
-      replaces it with the chart default gets the new names. k8s-driver-manager
-      stays at v0.12.1, as in v26.7.2; upstream's DRA fixes need v0.13.0, an
-      opt-in override that restarts the driver on every node.
+      Patch release, but it moves dcgm-exporter from 4.8.4 to 4.9.0 and that
+      bump is not safe. 4.9.0 treats a refused NVLink field watch as fatal: on
+      EKS H100 (p5.48xlarge) DCGM refuses the watch, the exporter exits about a
+      second after start, ClusterPolicy stays notReady on state-dcgm-exporter,
+      and every metric that exporter serves disappears from the node (#4135).
+      AICR pins the DCGM operands to the pair v26.7.2 shipped -- dcgm 4.6.1-1
+      and dcgm-exporter 4.6.1-4.8.4 -- for every recipe that uses the
+      gpu-operator Helm component, so a bundle rendered from the current
+      catalog carries both operands across this hop unchanged.
+      The chart still stamps its version (helm.sh/chart) on every operand pod
+      template, so the driver DaemonSet changes. Its install config digest does
+      not, so with driver.upgradePolicy.autoUpgrade the operator cordons each
+      node in turn and restarts the driver pod in place without draining or
+      evicting GPU workloads; a node missing the digest or waiting for safe
+      driver load takes the full, evicting flow.
+    stepsByDeployer:
+      - steps:
+          - id: check-dcgm-operand-pins
+            description: >-
+              Confirm the bundle you are applying pins the DCGM operands. Check the
+              rendered GPU Operator Helm values, not the recipe: dcgmExporter.version
+              should be 4.6.1-4.8.4-distroless and dcgm.version should be
+              4.6.1-1-ubuntu24.04. The pins live in AICR's component values, so a
+              generated recipe does not list them under componentRefs overrides. If
+              either is absent or different, regenerate the bundle from the current
+              catalog.
+            reason: >-
+              A bundle rendered before this pin landed carries the chart default
+              exporter 4.9.0, which crashloops wherever DCGM refuses the NVLink
+              watch and takes all dcgm-exporter metrics on the node down with it.
+              A saved recipe picks the pins up on re-render, so the artifact to
+              check is the bundle. The upgrade verdict cannot tell the two apart:
+              both are the same chart-version transition.
+          - id: apply
+            description: Apply the regenerated bundle with your deployer.
     references:
       - https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/latest/release-notes.html#v26-7-3
       - https://github.com/NVIDIA/gpu-operator/compare/v26.7.2...v26.7.3
       - https://github.com/NVIDIA/dcgm-exporter/releases/tag/4.9.0
+      - https://github.com/NVIDIA/dcgm-exporter/issues/777
+      - https://github.com/NVIDIA/gpu-operator/issues/3304
+      - https://github.com/NVIDIA/aicr/issues/4135

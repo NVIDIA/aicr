@@ -446,50 +446,50 @@ jobs:
           # TestCSPHealthMonitorImagesPinnedEverywhere fail if these drift
           # apart.
           - image: ghcr.io/nvidia/nvsentinel/kubernetes-object-monitor
-            tag: v1.32.0
+            tag: v1.34.0
           - image: ghcr.io/nvidia/nvsentinel/preflight
-            tag: v1.32.0
+            tag: v1.34.0
           - image: ghcr.io/nvidia/nvsentinel/preflight-dcgm-diag
-            tag: v1.32.0
+            tag: v1.34.0
           - image: ghcr.io/nvidia/nvsentinel/preflight-nccl-loopback
-            tag: v1.32.0
+            tag: v1.34.0
             large: true
           - image: ghcr.io/nvidia/nvsentinel/preflight-nccl-allreduce
-            tag: v1.32.0
+            tag: v1.34.0
             large: true
           - image: ghcr.io/nvidia/nvsentinel/nic-health-monitor
-            tag: v1.32.0
+            tag: v1.34.0
           - image: ghcr.io/nvidia/nvsentinel/slurm-drain-monitor
-            tag: v1.32.0
+            tag: v1.34.0
           - image: ghcr.io/nvidia/nvsentinel/fault-quarantine
-            tag: v1.32.0
+            tag: v1.34.0
           - image: ghcr.io/nvidia/nvsentinel/node-drainer
-            tag: v1.32.0
+            tag: v1.34.0
           - image: ghcr.io/nvidia/nvsentinel/fault-remediation
-            tag: v1.32.0
+            tag: v1.34.0
           - image: ghcr.io/nvidia/nvsentinel/janitor
-            tag: v1.32.0
+            tag: v1.34.0
           - image: ghcr.io/nvidia/nvsentinel/janitor-provider
-            tag: v1.32.0
+            tag: v1.34.0
           - image: ghcr.io/nvidia/nvsentinel/gpu-reset
-            tag: v1.32.0
+            tag: v1.34.0
           # Pinned by digest in recipes/components/slinky-drainer/manifests.
           - image: ghcr.io/nvidia/nvsentinel/slinky-drainer
-            tag: v1.32.0@sha256:57c2402ebb13c6aaec0aeb48b4f67c310066a15d2239d4c679599572f705eee0
+            tag: v1.34.0@sha256:e0d153237d1e68d77d5f75ab56c988a11ad4189af19610567693c6368fa99dd5
           - image: ghcr.io/nvidia/nvsentinel/health-events-analyzer
-            tag: v1.32.0
+            tag: v1.34.0
           - image: ghcr.io/nvidia/nvsentinel/event-exporter
-            tag: v1.32.0
+            tag: v1.34.0
           - image: ghcr.io/nvidia/nvsentinel/log-collector
-            tag: v1.32.0
+            tag: v1.34.0
           - image: ghcr.io/nvidia/nvsentinel/file-server-cleanup
-            tag: v1.32.0
+            tag: v1.34.0
           - image: ghcr.io/nvidia/nvsentinel/lifecycle-manager
-            tag: v1.32.0
+            tag: v1.34.0
           - image: ghcr.io/nvidia/nvsentinel/csp-health-monitor
-            tag: v1.32.0
+            tag: v1.34.0
           - image: ghcr.io/nvidia/nvsentinel/maintenance-notifier
-            tag: v1.32.0
+            tag: v1.34.0
           # The nvsentinel chart's own pins for the file server's third-party
           # images. The weekly TestNVSentinelLogCollectorChartRender fails if a
           # chart bump moves them; TestLogCollectorImagesPinnedEverywhere then
@@ -505,13 +505,13 @@ jobs:
           - image: docker.io/percona/percona-server-mongodb
             tag: 8.0.38-16@sha256:60ec65283ad2108622762910fc964ed4a2617efd05301c691dcb203a04566d97
           - image: docker.io/percona/mongodb_exporter
-            tag: 0.54.0@sha256:934e9db87e85e0fa63654e73c3504845993a254e898783ca905e65a68848b5a4
+            tag: 0.55.0@sha256:97036738a551ced8134e4fb5e742df9dcac1a94a654b3a4cd9027c20ce59bb2a
           - image: docker.io/percona/percona-backup-mongodb
             tag: 2.17.0@sha256:d3b1f82393991542ca1222c8c80a83830383a2fd51f064f6da939af776b9c01d
           - image: docker.io/percona/fluentbit
             tag: 5.1.4-1@sha256:037b5ea087dffd844f619c61f4d211a32bec73dae0971143795579db1a3a6992
           - image: docker.io/percona/pmm-client
-            tag: 3.10.0@sha256:b407188b183bc61ab202914f2128f171dd2d0cd411396a05bb92f3e73348a416
+            tag: 3.11.0@sha256:e38678bc3b16eba0b0a823ddb26d31f0e85bc960b579deaba00fdd74cabd5587
           # Versioned independently of the nvsentinel chart -- this comes from
           # AICR's values override, not the chart's appVersion, so it does
           # not move with defaultVersion. Digest-pinned, so the tag is only

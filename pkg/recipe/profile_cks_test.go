@@ -72,7 +72,7 @@ func TestCKSGPUStackProfile(t *testing.T) {
 					if err != nil {
 						t.Fatalf("hydrate NodeWright values: %v", err)
 					}
-					if got, _ := profileValueAtPath(nodewright, "controllerManager.manager.env.reapplyOnReboot"); got != "true" {
+					if got, _ := ValueAtPath(nodewright, "controllerManager.manager.env.reapplyOnReboot"); got != "true" {
 						t.Errorf("NodeWright reapplyOnReboot = %#v, want string true", got)
 					}
 					values, err := result.GetValuesForComponentWithContext(t.Context(), "kube-prometheus-stack")

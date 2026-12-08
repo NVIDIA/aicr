@@ -161,6 +161,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"aicr.run/pkg/artifact"
@@ -171,6 +172,7 @@ import (
 	"aicr.run/pkg/bundler/validations"
 	"aicr.run/pkg/constraints"
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/fingerprint"
 	"aicr.run/pkg/inventory"
@@ -185,6 +187,27 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/yaml"
+)
+
+// catalogRemovalRelease is the release that removes the catalog behaviors the
+// notices in this package announce.
+const catalogRemovalRelease = "v2.0.0"
+
+// uncapturedCatalogNotice announces that a --data directory the startup
+// capture refuses (over the artifact catalog limits, or holding a file that is
+// not a regular file or is not permitted to be read) still loads uncaptured.
+var uncapturedCatalogNotice = deprecation.Notice{
+	Subject:     "loading a --data directory the startup catalog capture refuses",
+	Replacement: "a --data directory holding only readable catalog files within the capture limits",
+	RemovedIn:   catalogRemovalRelease,
+	Anchor:      "--data-directories-the-startup-capture-refuses",
+}
+
+// Indirections that tests replace: one to force a capture error, and one to
+// observe deprecation notices without the process-wide per-subject dedup.
+var (
+	newCatalogSnapshot = recipe.NewCatalogSnapshot
+	warnDeprecation    = deprecation.Warn
 )
 
 // Compile-time assertion that *Client satisfies io.Closer. Anchoring the
@@ -211,6 +234,12 @@ type Client struct {
 	dp              recipe.DataProvider
 	source          recipeSource
 	artifactOptions *ArtifactOptions
+
+	// catalogDir identifies a filesystem source's directory, read at
+	// construction so CheckOutputPath compares against the directory the
+	// provider opened, whatever the working directory is later. Nil for any
+	// other source.
+	catalogDir os.FileInfo
 
 	// version is threaded into the Builder via recipe.WithVersion so
 	// resolved recipes carry it in Metadata.Version. Set by WithVersion;
@@ -251,6 +280,10 @@ type Client struct {
 	// the increment) and Done()s on return; Close marks the Client
 	// closed under write-lock, releases, then Wait()s.
 	inflight sync.WaitGroup
+
+	// unrecordedIdentityWarned limits the warning about a recipe that
+	// records no catalog identity to one per Client.
+	unrecordedIdentityWarned atomic.Bool
 
 	// closeOnce serializes teardown and publishes closeErr to every concurrent
 	// or repeated caller only after teardown has completed. Reading closeErr
@@ -378,6 +411,12 @@ func newClientWithContextAndDependencies(
 		return nil, err
 	}
 
+	if c.source.kind == sourceKindFilesystem {
+		// A directory that cannot be read is reported by the provider.
+		if info, statErr := os.Stat(c.source.path); statErr == nil {
+			c.catalogDir = info
+		}
+	}
 	dp, err := buildDataProvider(ctx, c.source, c.ociSource, deps)
 	if err != nil {
 		return nil, err
@@ -400,6 +439,28 @@ func newClientWithContextAndDependencies(
 		return nil, joinDataProviderCleanup(composeErr, dp)
 	}
 	dp = composed
+	// Serve a --data catalog from bytes captured once, so the identity
+	// recorded in a recipe describes every file this Client reads. A
+	// directory the capture refuses for its contents was accepted before the
+	// capture existed, so it keeps loading uncaptured, without an identity,
+	// until uncapturedCatalogNotice's removal release. A case-insensitive
+	// refusal is not deprecated and keeps loading after that release.
+	if layered, ok := dp.(*recipe.LayeredDataProvider); ok {
+		snapshot, snapshotErr := newCatalogSnapshot(ctx, layered)
+		switch {
+		case snapshotErr == nil:
+			dp = snapshot
+		case recipe.IsCatalogCaseInsensitive(snapshotErr):
+			slog.Warn("--data catalog not captured on a case-insensitive filesystem; "+
+				"recipes resolved from it record no metadata.catalog", "dataDir", layered.ExternalDir(), "reason", snapshotErr)
+		case recipe.IsCatalogNotCaptured(snapshotErr):
+			slog.Warn("--data catalog not captured; recipes resolved from it record no metadata.catalog",
+				"dataDir", layered.ExternalDir(), "error", snapshotErr)
+			warnDeprecation(uncapturedCatalogNotice)
+		default:
+			return nil, joinDataProviderCleanup(errors.PropagateOrWrap(snapshotErr, errors.ErrCodeInvalidRequest, "capture recipe catalog"), dp)
+		}
+	}
 	if err = clientConstructionContextError(ctx); err != nil {
 		return nil, joinDataProviderCleanup(err, dp)
 	}
@@ -1826,13 +1887,47 @@ func facadeResultFromInternal(r *recipe.RecipeResult, name string) *RecipeResult
 // passes ValidateState / BundleComponents' assertOwns check — same as a
 // RecipeResult produced by ResolveRecipe.
 //
+// # Catalog identity
+//
+// A saved recipe records the catalog it was resolved from (metadata.catalog).
+// LoadRecipe compares that record with this Client's catalog:
+//
+//   - Both embedded, with different digests: the recipe came from another
+//     aicr release. It loads, with an info log. This stays so after v2.0.0.
+//   - Any other difference: through v1.x the recipe loads with a warning and
+//     a deprecation notice, and RecipeResult.CatalogNotice reports it. From
+//     v2.0.0 LoadRecipe returns ErrCodeInvalidRequest, with one exception
+//     and two cases still undecided (NVIDIA/aicr#4216): a layered recipe
+//     whose --data directory is unchanged keeps loading after an aicr
+//     upgrade, and a directory supplied only for validation or differing
+//     only in VCS metadata may. A recipe resolved with an artifact
+//     inventory is rejected first, as before, when its recorded inputs
+//     differ from the Client's.
+//   - No record: the recipe loads, and the Client warns once that it
+//     cannot be compared.
+//
+// A Client whose source records no identity (an OCI source, or a --data
+// directory read without capture) makes no comparison. For a saved recipe, a
+// catalog whose identity cannot be computed is logged as a warning and does
+// not fail the load. An overlay input records the Client's catalog when it
+// is hydrated, so there the same failure is a loader error.
+//
 // Errors:
 //   - ErrCodeInvalidRequest when the Client is nil, ctx is nil, path is
 //     empty, or the Client has been Closed.
 //   - All loader errors propagate with their structured codes (e.g.,
 //     ErrCodeInvalidRequest for an overlay without criteria,
 //     ErrCodeInternal for a read or parse failure).
+//   - ErrCodeCanceled or ErrCodeTimeout when ctx ends during the catalog
+//     identity comparison.
 func (c *Client) LoadRecipe(ctx context.Context, path, kubeconfig string) (*RecipeResult, error) {
+	return c.loadRecipe(ctx, path, kubeconfig, true)
+}
+
+// loadRecipe is LoadRecipe with the catalog identity check optional. An
+// upgrade check compares two saved recipes with each other, so it loads both
+// without the check.
+func (c *Client) loadRecipe(ctx context.Context, path, kubeconfig string, checkIdentity bool) (*RecipeResult, error) {
 	if c == nil {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "aicr client not initialized")
 	}
@@ -1871,6 +1966,13 @@ func (c *Client) LoadRecipe(ctx context.Context, path, kubeconfig string) (*Reci
 		return nil, err
 	}
 
+	mismatch := false
+	if checkIdentity {
+		if mismatch, err = c.checkCatalogIdentity(ctx, loaded, dp); err != nil {
+			return nil, err
+		}
+	}
+
 	// Use the load-path constructor (tolerant of a nil Criteria) rather than
 	// the resolve-path one: recipe.LoadFromFile accepts already-hydrated and
 	// bare RecipeResult files that carry no Criteria, and rejecting them here
@@ -1882,6 +1984,7 @@ func (c *Client) LoadRecipe(ctx context.Context, path, kubeconfig string) (*Reci
 	// Stamp the owning Client so ValidateState / BundleComponents accept
 	// this result — same owner-token contract as ResolveRecipe.
 	result.owner = c
+	result.catalogMismatch = mismatch
 	return result, nil
 }
 
@@ -1924,8 +2027,9 @@ func (c *Client) LoadRecipe(ctx context.Context, path, kubeconfig string) (*Reci
 // call, and that same snapshot feeds the accounting check, the
 // registry-declared component validations (including the gpu-operator
 // driver-ownership coherence gate), and the returned ComponentBundle. A
-// DataProvider need not be stable — LayeredDataProvider re-reads external
-// --data files on every call — so a gate that resolved values
+// DataProvider need not be stable — a LayeredDataProvider, built outside a
+// Client or serving a --data catalog whose capture was refused, re-reads
+// external files on every call — so a gate that resolved values
 // independently could validate one set of values while a different set was
 // returned. Pinning the snapshot removes that window: what the gates
 // examined is what you get back (issue #1873 item A).
@@ -1953,6 +2057,9 @@ func (c *Client) BundleComponents(ctx context.Context, r *RecipeResult) ([]Compo
 			"RecipeResult has no internal recipe state — call Client.ResolveRecipe to obtain a bundle-able RecipeResult")
 	}
 	if err := c.assertOwns(r); err != nil {
+		return nil, err
+	}
+	if err := r.internal.RenamedManifestNamedTwice(); err != nil {
 		return nil, err
 	}
 
@@ -2008,8 +2115,9 @@ func (c *Client) BundleComponents(ctx context.Context, r *RecipeResult) ([]Compo
 	//  1. Accounting ownership spans multiple charts, so validating one chart
 	//     at a time could return a partial SDK bundle that
 	//     DefaultBundler.Make rejects.
-	//  2. Read-once coherence (#1873 item A). A LayeredDataProvider re-reads
-	//     external --data files on every call, so a gate that resolves values
+	//  2. Read-once coherence (#1873 item A). A --data catalog the Client
+	//     could not capture is served by a LayeredDataProvider, which re-reads
+	//     external files on every call, so a gate that resolves values
 	//     independently can validate one set and let a different set be
 	//     emitted. Pinning the resolved maps onto the recipe result the gates
 	//     see makes the values they examine, by construction, the values
@@ -2192,6 +2300,9 @@ func resolveHelmComponentValues(
 			helmValues[component.name] = component.values
 		}
 	}
+	// The values a caller deploys carry what the tuning package expects,
+	// as the bundle does; the recipe keeps the AICR accelerator value.
+	bundler.ResolveNodewrightTunedAccelerator(helmValues)
 	return helmValues, nil
 }
 

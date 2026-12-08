@@ -180,7 +180,7 @@ The case to watch for is copying an embedded overlay and adding a mixin to your 
 
 A mixin that some other applied overlay in the chain already contributes is not reported, since its content did reach the recipe.
 
-Some platforms declare their full component stack inline per leaf overlay rather than via a platform mixin. This is the case for `--platform slurm` and `--platform dynamo`, where each leaf carries hardware-specific tuning (GPU GRES strings, accelerator resource limits) that the mixin merge path cannot represent cleanly, and for `--platform runai`, whose leaves must also turn off the base chain's `kai-scheduler` (`overrides.enabled: false`), which a mixin may not do because it only adds to a component that is already present (those leaves also declare `kubeflow-training-operator`, `mpi-operator` and `runai-cluster` inline). Other shapes like `--platform kubeflow` and `--intent inference` still use the `platform-kubeflow` / `platform-inference` mixins shown above, since their leaf-specific tuning is minimal.
+Some platforms declare their full component stack inline per leaf overlay rather than via a platform mixin. This is the case for `--platform slurm` and `--platform dynamo`, where each leaf carries hardware-specific tuning (GPU GRES strings, accelerator resource limits) that the mixin merge path cannot represent cleanly, and for `--platform runai`, whose leaves must also turn off the base chain's `kai-scheduler` (`overrides.enabled: false`), which a mixin may not do because it only adds to a component that is already present (those leaves also declare `runai-cluster` inline, with `kubeflow-training-operator` and `mpi-operator` on the training leaves and `lws`, `knative-operator`, `knative-serving` and `k8s-nim-operator` on the inference leaves; `runai-cluster` is ordered after `kubeflow-training-operator` and `mpi-operator` on the training leaves, and after `lws` and `knative-serving` on the inference leaves). Other shapes like `--platform kubeflow` and `--intent inference` still use the `platform-kubeflow` / `platform-inference` mixins shown above, since their leaf-specific tuning is minimal.
 
 For example, `--platform slurm` leaves inline three `componentRefs`:
 
@@ -218,7 +218,7 @@ When authoring a recipe targeting Talos (`criteria.os: talos`), append the `os-t
 
 **`nvsentinel-datastore-eks`** declares the storage edge of NVSentinel's datastore on EKS. An EKS leaf that composes a remediation step lists it after the step (`spec.mixins: [nvsentinel-observe, nvsentinel-datastore-eks]`); it adds `aws-ebs-csi-driver` to `nvsentinel-mongodb`'s `dependencyRefs`, so the driver that provisions the datastore's volumes deploys first. It contributes only `dependencyRefs` to an already-chained component, which `mixinComponentRefSafeForMerge` allows; listed before the step it would introduce `nvsentinel-mongodb` itself, and the step's `type` for that component then fails resolution as an identity conflict. On a cluster that uses the EKS-managed EBS addon, `aws-ebs-csi-driver` stays declared with `enabled: false` and the edge counts as satisfied outside the recipe. See [component catalog](../user/component-catalog.md#graded-remediation).
 
-**`nvsentinel-log-collector`** captures a faulty node's diagnostics before NVSentinel repairs it, composed beside the remediation step and the health events analyzer and node validation that live remediation requires (`spec.mixins: [nvsentinel-remediation, nvsentinel-health-events-analyzer, nvsentinel-node-validation, nvsentinel-log-collector]`), because only live `fault-remediation` runs the collector. It turns on `fault-remediation.logCollector` and `global.inclusterFileServer` together, pins the file server's name and the upload URL that names it, sets must-gather explicitly off and the volume size and cleanup cycle deliberately, all through `nvsentinel`'s `mixinSafeOverridePaths`; it sets no path a step sets. The file server's claim is in `nvsentinel`'s `storageClassPaths`, so `--storage-class` reaches it. `CheckNVSentinelLogCollectorCoherent` fails the bundle without live remediation, with only one of the two settings on, and on a platform where the collector cannot reach the driver (AKS and OKE at their default `gpuStack`, Kind, the EKS `os=amazonlinux` leaves, and the VR200 RKE2 and H200 k0s leaves). See [component catalog](../user/component-catalog.md#diagnostics-capture) for where bundles land, how to retrieve them, and the privileges involved.
+**`nvsentinel-log-collector`** captures a faulty node's diagnostics before NVSentinel repairs it, composed beside the remediation step and the health events analyzer and node validation that live remediation requires (`spec.mixins: [nvsentinel-remediation, nvsentinel-health-events-analyzer, nvsentinel-node-validation, nvsentinel-log-collector]`), because only live `fault-remediation` runs the collector. It turns on `fault-remediation.logCollector` and `global.inclusterFileServer` together, pins the file server's name and the upload URL that names it, sets must-gather explicitly off and the volume size and cleanup cycle deliberately, all through `nvsentinel`'s `mixinSafeOverridePaths`; it sets no path a step sets. The file server's claim is in `nvsentinel`'s `storageClassPaths`, so `--storage-class` reaches it. `CheckNVSentinelLogCollectorCoherent` fails the bundle without live remediation, with only one of the two settings on, and on a platform where the collector cannot reach the driver (AKS and OKE at their default `gpuStack`, Kind, the EKS `os=amazonlinux` leaves, and the Vera Rubin NVL72 RKE2 and H200 k0s leaves). See [component catalog](../user/component-catalog.md#diagnostics-capture) for where bundles land, how to retrieve them, and the privileges involved.
 
 **`nvsentinel-node-validation`** turns on NVSentinel's lifecycle-manager, which runs a DCGM diagnostic on a new GPU node that is cordoned within 10 minutes of its creation, behind a scheduling barrier from registration, and keeps it cordoned until the test passes. It sets `global.lifecycleManager.enabled` and the `lifecycle-manager.*` paths it owns through the same `mixinSafeOverridePaths` allowlist, sets no path a remediation step sets, and needs no datastore, so it composes alone or beside any step. `nvsentinel-remediation` turns on only fault-quarantine's side of post-reboot validation (`fault-quarantine.validation.*`), so a rebooted node is validated through the lifecycle-manager this mixin runs, and `CheckNVSentinelPostRemediationValidationCoherent` fails a remediation bundle without it. `CheckNVSentinelNodeValidationCoherent` fails the bundle when, among other rules, the new-node criteria lose the cordoned criterion, a test is undefined, or the diagnostic's DCGM hostengine is not deployed where the test looks for it. See [component catalog](../user/component-catalog.md#node-validation) for how new GPU nodes must be cordoned and how to retry or release a node that fails.
 
@@ -446,6 +446,18 @@ componentRefs:
     path: deploy/production
 ```
 
+The three fields are joined into one Kustomize build target
+(`SOURCE//PATH?ref=TAG`), so each is checked when the recipe is resolved
+and again when the bundle is built. A value that breaks a rule is rejected
+with `INVALID_REQUEST` before the build starts. The one check that waits for
+the bundle is whether a `path` without a `source` is an existing directory.
+
+| Field | Rule |
+|---|---|
+| `source` | A git repository URL in a form Kustomize clones: an `https`, `http`, `ssh` or `file` URL, `user@host:org/repo.git`, or `github.com/org/repo`, each naming the repository after the host. It cannot begin with `-`, or contain whitespace, a control character, `?`, or `//` after the scheme; set the git ref in `tag`. In an Azure DevOps URL, nothing follows the repository name after `_git/`. A local directory is not a `source`: put it in `path` and leave `source` out. |
+| `path` | With a `source`, a path inside the repository: no `..` that leaves the repository, no `?`, and no `_git/` unless the `source` has one. Without a `source`, an existing local directory, resolved against the working directory. A control character is not accepted in either case. A Kustomize URL or a `?ref=` query in `path` is not accepted; split it into `source`, `path` and `tag`. |
+| `tag` | A git tag, branch or commit ID. It reaches git exactly as written, so a tag such as `v1.0.0+build.5` or `release/1.4` works. It must be a valid git ref name (see `git check-ref-format`): for example, it cannot contain whitespace, a control character, `..`, `@{` or any of `~ ^ : ? * [ \`, or end with `.lock`. It also cannot begin with `-` or `+`. When omitted, the repository's default branch is built. |
+
 A component must have either `helm` OR `kustomize` configuration, not both.
 
 > **`patches` is not supported.** The `componentRefs[].patches` field is not
@@ -506,7 +518,7 @@ A Preview coordinate promises that:
 - Evidence has been published at [validation.aicr.run](https://validation.aicr.run/), or the coordinate's row in the table below marks it pending and says where it will land. Freshness may lag recipe iteration, so consult the row for its evidence status.
 
 A Preview coordinate deliberately does **not** promise broader coverage.
-Per the [VR200 Preview epic (#2326)](https://github.com/NVIDIA/aicr/issues/2326),
+Per the [Vera Rubin NVL72 Preview epic (#2326)](https://github.com/NVIDIA/aicr/issues/2326),
 Preview status carries no commitment to full multi-cloud, DPF / BlueField,
 observability, upgrade, or operational-lifecycle support. Any of those may
 land later; none is implied by Preview alone.
@@ -517,19 +529,19 @@ land later; none is implied by Preview alone.
 |---|---|---|
 | `cks / h100 / ubuntu / training` | [CoreWeave H100 Setup](cks-h100-setup.md) | pending: live cluster qualification and signed publication to [validation.aicr.run](https://validation.aicr.run/) tracked in [#2342](https://github.com/NVIDIA/aicr/issues/2342) |
 | `cks / rtx-pro-6000 / ubuntu / training` | [CoreWeave RTX PRO 6000 Setup](cks-rtx-pro-6000-setup.md) | pending: live cluster qualification and signed publication to [validation.aicr.run](https://validation.aicr.run/) tracked in [#2342](https://github.com/NVIDIA/aicr/issues/2342) |
-| `rke2 / vr200 / ubuntu / training` | [RKE2 VR200 Setup](rke2-vr200-setup.md) | [validation.aicr.run/#/rke2/vr200-ubuntu/training](https://validation.aicr.run/#/rke2/vr200-ubuntu/training) |
-| `rke2 / vr200 / ubuntu / training / kubeflow` | [RKE2 VR200 Setup](rke2-vr200-setup.md) | [validation.aicr.run/#/rke2/vr200-ubuntu/training-kubeflow](https://validation.aicr.run/#/rke2/vr200-ubuntu/training-kubeflow) |
-| `rke2 / vr200 / ubuntu / inference` | [RKE2 VR200 Setup](rke2-vr200-setup.md) | [validation.aicr.run/#/rke2/vr200-ubuntu/inference](https://validation.aicr.run/#/rke2/vr200-ubuntu/inference) |
-| `rke2 / vr200 / ubuntu / inference / dynamo` | [RKE2 VR200 Setup](rke2-vr200-setup.md) | [validation.aicr.run/#/rke2/vr200-ubuntu/inference-dynamo](https://validation.aicr.run/#/rke2/vr200-ubuntu/inference-dynamo) |
+| `rke2 / vera-rubin-nvl72 / ubuntu / training` | [RKE2 Vera Rubin NVL72 Setup](rke2-vera-rubin-nvl72-setup.md) | [validation dashboard](https://validation.aicr.run/#/rke2/vera-rubin-nvl72-ubuntu/training) |
+| `rke2 / vera-rubin-nvl72 / ubuntu / training / kubeflow` | [RKE2 Vera Rubin NVL72 Setup](rke2-vera-rubin-nvl72-setup.md) | [validation dashboard](https://validation.aicr.run/#/rke2/vera-rubin-nvl72-ubuntu/training-kubeflow) |
+| `rke2 / vera-rubin-nvl72 / ubuntu / inference` | [RKE2 Vera Rubin NVL72 Setup](rke2-vera-rubin-nvl72-setup.md) | [validation dashboard](https://validation.aicr.run/#/rke2/vera-rubin-nvl72-ubuntu/inference) |
+| `rke2 / vera-rubin-nvl72 / ubuntu / inference / dynamo` | [RKE2 Vera Rubin NVL72 Setup](rke2-vera-rubin-nvl72-setup.md) | [validation dashboard](https://validation.aicr.run/#/rke2/vera-rubin-nvl72-ubuntu/inference-dynamo) |
 | `k0s / h200 / ubuntu / training` | [k0s H200 Setup](k0s-h200-setup.md) | [validation.aicr.run/#/k0s/h200-ubuntu/training](https://validation.aicr.run/#/k0s/h200-ubuntu/training) |
 | `nvke / gb200 / ubuntu / training` | [NVKE GB200 Setup](nvke-gb200-setup.md) | pending: published after merge from the `main` validator images ([#3295](https://github.com/NVIDIA/aicr/pull/3295)) |
 | `nvke / gb200 / ubuntu / training / kubeflow` | [NVKE GB200 Setup](nvke-gb200-setup.md) | pending: published after merge from the `main` validator images ([#3295](https://github.com/NVIDIA/aicr/pull/3295)) |
 | `nvke / gb200 / ubuntu / inference` | [NVKE GB200 Setup](nvke-gb200-setup.md) | pending: the Dynamo leaf's run covers its components; no external LoadBalancer, so the gateway is in-cluster only |
 | `nvke / gb200 / ubuntu / inference / dynamo` | [NVKE GB200 Setup](nvke-gb200-setup.md) | pending: validated on hardware; no evidence collected yet |
-| `nvke / vr200 / ubuntu / training` | [NVKE VR200 Setup](nvke-vr200-setup.md) | pending: MNNVL measured within one NVLink domain; NIC RDMA east-west unqualified |
-| `nvke / vr200 / ubuntu / training / kubeflow` | [NVKE VR200 Setup](nvke-vr200-setup.md) | [validation.aicr.run/#/nvke/vr200-ubuntu/training-kubeflow](https://validation.aicr.run/#/nvke/vr200-ubuntu/training-kubeflow) (historical: the recipe has changed since publication) |
-| `nvke / vr200 / ubuntu / inference` | [NVKE VR200 Setup](nvke-vr200-setup.md) | pending: the Dynamo leaf's run covers its components; CNCF conformance evidence in [#3695](https://github.com/NVIDIA/aicr/pull/3695); no external LoadBalancer, so the gateway is reachable only in-cluster or through its NodePort |
-| `nvke / vr200 / ubuntu / inference / dynamo` | [NVKE VR200 Setup](nvke-vr200-setup.md) | [validation.aicr.run/#/nvke/vr200-ubuntu/inference-dynamo](https://validation.aicr.run/#/nvke/vr200-ubuntu/inference-dynamo) (historical: the recipe has changed since publication) |
+| `nvke / vera-rubin-nvl72 / ubuntu / training` | [NVKE Vera Rubin NVL72 Setup](nvke-vera-rubin-nvl72-setup.md) | pending: MNNVL measured within one NVLink domain; NIC RDMA east-west unqualified |
+| `nvke / vera-rubin-nvl72 / ubuntu / training / kubeflow` | [NVKE Vera Rubin NVL72 Setup](nvke-vera-rubin-nvl72-setup.md) | [validation dashboard](https://validation.aicr.run/#/nvke/vera-rubin-nvl72-ubuntu/training-kubeflow) (historical: the recipe has changed since publication) |
+| `nvke / vera-rubin-nvl72 / ubuntu / inference` | [NVKE Vera Rubin NVL72 Setup](nvke-vera-rubin-nvl72-setup.md) | pending: the Dynamo leaf's run covers its components; CNCF conformance evidence in [#3695](https://github.com/NVIDIA/aicr/pull/3695); no external LoadBalancer, so the gateway is reachable only in-cluster or through its NodePort |
+| `nvke / vera-rubin-nvl72 / ubuntu / inference / dynamo` | [NVKE Vera Rubin NVL72 Setup](nvke-vera-rubin-nvl72-setup.md) | [validation dashboard](https://validation.aicr.run/#/nvke/vera-rubin-nvl72-ubuntu/inference-dynamo) (historical: the recipe has changed since publication) |
 | `nvke / gb300 / ubuntu / training` | [NVKE GB300 Setup](nvke-gb300-setup.md) | pending: MNNVL measured across two trays with this pairing's runtime; no east-west NIC path |
 | `nvke / gb300 / ubuntu / training / kubeflow` | [NVKE GB300 Setup](nvke-gb300-setup.md) | pending: adds Kubeflow Trainer to the training leaf; no evidence collected yet |
 | `nvke / gb300 / ubuntu / inference` | [NVKE GB300 Setup](nvke-gb300-setup.md) | pending: the Dynamo leaf's run covers its components; no external LoadBalancer, so the gateway is in-cluster only |
@@ -539,11 +551,13 @@ land later; none is implied by Preview alone.
 | `nvke / gb10 / ubuntu / inference` | [NVKE GB10 Setup](nvke-gb10-setup.md) | pending: dashboard publication to `validation.aicr.run/#/nvke/gb10-ubuntu/inference`. [Signed evidence](https://github.com/NVIDIA/aicr/blob/main/recipes/evidence/gb10-nvke-ubuntu-inference/40e71d0acb503921edf04eb40233699c/sha256-6e8d7e449d85b321bd898d94c14a78b694ba4665d2173f18d574be7b732a0e74.yaml): deployment 4/4 and conformance 7/7 on two DGX Sparks. The gateway uses ClusterIP and is tested from inside the cluster; the recipe declares no performance checks |
 | `nvke / gb10 / ubuntu / inference / dynamo` | [NVKE GB10 Setup](nvke-gb10-setup.md#inference-validation-environment) | pending: dashboard publication to `validation.aicr.run/#/nvke/gb10-ubuntu/inference-dynamo`. [Signed evidence](https://github.com/NVIDIA/aicr/blob/main/recipes/evidence/gb10-nvke-ubuntu-inference-dynamo/40e71d0acb503921edf04eb40233699c/sha256-00bbc64bd9cd149c165b86b5f613a9f327da364dd8c4af0161585be117e03097.yaml): deployment 4/4 and conformance 8/8 from this leaf's own bundle on two DGX Sparks. |
 | `eks / h100 / ubuntu / training / runai` | [Run:ai cluster](../user/component-catalog.md#runai-cluster) | pending: live qualification against a Run:ai control plane tracked in [#3302](https://github.com/NVIDIA/aicr/issues/3302) |
-| `gke / h100 / cos / training / runai` | [Run:ai cluster](../user/component-catalog.md#runai-cluster) | pending: live qualification against a Run:ai control plane tracked in [#3302](https://github.com/NVIDIA/aicr/issues/3302) |
+| `gke / h100 / cos / training / runai` | [Run:ai cluster](../user/component-catalog.md#runai-cluster) | pending: dashboard publication to [validation.aicr.run](https://validation.aicr.run/). [Signed evidence](https://github.com/NVIDIA/aicr/blob/main/recipes/evidence/h100-gke-cos-training-runai-gpustack-gke-default/dbb56e2a4e1e31849b47b0b98968fae7/sha256-8b8186dbe375aae1354fae62397da317ff73733a8bc73bd991e3de9c15b2d2db.yaml) for `gpuStack=gke-default`: deployment 6/6, conformance 10/10 and performance 1/1 (`nccl-all-reduce-bw` 337.6 GB/s on two `a3-megagpu-8g` nodes) from this leaf's own bundle, run by hand under a Run:ai 3.0.26 control plane on the same cluster. No UAT lane yet, tracked in [#3302](https://github.com/NVIDIA/aicr/issues/3302) |
+| `eks / h100 / ubuntu / inference / runai` | [Run:ai cluster](../user/component-catalog.md#runai-cluster) | pending: no cluster run yet; live qualification against a Run:ai control plane tracked in [#3302](https://github.com/NVIDIA/aicr/issues/3302) |
+| `gke / h100 / cos / inference / runai` | [Run:ai cluster](../user/component-catalog.md#runai-cluster) | pending: dashboard publication to [validation.aicr.run](https://validation.aicr.run/). [Signed evidence](https://github.com/NVIDIA/aicr/blob/main/recipes/evidence/h100-gke-cos-inference-runai-gpustack-gke-default/dbb56e2a4e1e31849b47b0b98968fae7/sha256-33013a99750408ad27b719f5575ec24c59f2de5aaf27504dad11f48f1fdb5d02.yaml) for `gpuStack=gke-default`: deployment 4/4 and conformance 11 passed, 1 skipped (`robust-controller`, which needs `kubeflow-trainer` or `dynamo-platform` and the leaf has neither) from this leaf's own bundle, run by hand under a Run:ai 3.0.26 control plane on the same cluster; the `runai-serve` step passed on that cluster. No UAT lane yet, tracked in [#3302](https://github.com/NVIDIA/aicr/issues/3302) |
 
-Each platform-neutral `inference` row is the base its Dynamo leaf inherits from; they exist so that resolving `rke2/vr200/ubuntu/inference` or `nvke/vr200/ubuntu/inference` **without** `--platform` resolves to the VR200-safe overlay rather than falling through to the generic `rke2-inference` base.
+Each platform-neutral `inference` row is the base its Dynamo leaf inherits from; they exist so that resolving `rke2/vera-rubin-nvl72/ubuntu/inference` or `nvke/vera-rubin-nvl72/ubuntu/inference` **without** `--platform` resolves to the Vera Rubin NVL72-safe overlay rather than falling through to the generic `rke2-inference` base.
 
-> **Evidence status (evidence-linked VR200 rows).** The recipes have changed since evidence publication (`aicr evidence digest` reports a mismatch against each pointer's `predicate.recipe.digest`); treat the linked evidence as historical precedent for the recipe content at publication time, not as validating the current recipe. The `rke2 / vr200 / ubuntu / training / kubeflow` row's evidence is current — it was published from a three-phase run against the recipe as it ships today. The RKE2 VR200 rows share the same node-level prerequisites, including the mandatory host `nvidia-imex` masking described in [RKE2 VR200 Setup](rke2-vr200-setup.md); requirements that follow from the inference chain are inference-only. The NVKE VR200 rows do not share them; see [NVKE VR200 Setup](nvke-vr200-setup.md).
+> **Evidence status (evidence-linked Vera Rubin NVL72 rows).** The recipes have changed since evidence publication (`aicr evidence digest` reports a mismatch against each pointer's `predicate.recipe.digest`); treat the linked evidence as historical precedent for the recipe content at publication time, not as validating the current recipe. The RKE2 Vera Rubin NVL72 rows share the same node-level prerequisites, including the mandatory host `nvidia-imex` masking described in [RKE2 Vera Rubin NVL72 Setup](rke2-vera-rubin-nvl72-setup.md); requirements that follow from the inference chain are inference-only. The NVKE Vera Rubin NVL72 rows do not share them; see [NVKE Vera Rubin NVL72 Setup](nvke-vera-rubin-nvl72-setup.md).
 
 Promotion from Preview to Supported is tracked as its own separately-scoped
 work with fresh evidence; a Preview coordinate does not auto-promote by
@@ -558,7 +572,9 @@ installs the component's registry default. Resolution falls back to the
 registry entry's `helm.defaultVersion` / `kustomize.defaultTag` in
 `recipes/registry.yaml`, which is the single source of truth for component
 versions — bumping a component means bumping the registry default, in one
-place.
+place. A `Deployment.<component>.version` constraint the new pin no longer
+satisfies must move with it
+([details](../contributor/recipe.md#version-pinning-is-single-source)).
 
 Pin a version only when the overlay must intentionally diverge from the
 registry default. For recipes contributed to this repo (the embedded
@@ -1238,7 +1254,7 @@ spec:
 ### Updating Recipes
 
 **Updating versions:** bump the component's registry default in
-`recipes/registry.yaml` — overlays inherit it, so no overlay edit is needed
+`recipes/registry.yaml`. Overlays inherit it, so no overlay pin needs editing
 (see [Chart Version Pinning](#chart-version-pinning)):
 ```yaml
 # recipes/registry.yaml
@@ -1246,6 +1262,9 @@ spec:
   helm:
     defaultVersion: v26.7.3  # Changed from v26.7.2
 ```
+
+Then update any `Deployment.<component>.version` constraint the new pin no
+longer satisfies, such as an exact-match constraint on the old version.
 
 **Adding components:**
 ```yaml

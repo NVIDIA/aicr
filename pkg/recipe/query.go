@@ -24,7 +24,10 @@ import (
 	"aicr.run/pkg/errors"
 )
 
-const hydratedNameKey = "name"
+const (
+	hydratedNameKey = "name"
+	hydratedModeKey = "mode"
+)
 
 // HydrateResult builds a fully hydrated map from a RecipeResult.
 // Component values are merged via GetValuesForComponent so the output
@@ -64,6 +67,9 @@ func HydrateResultWithContext(ctx context.Context, result *RecipeResult) (map[st
 	if result == nil {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "recipe result is nil")
 	}
+	// A recipe saved by an earlier release answers a query as a recipe
+	// resolved now would.
+	result = result.InCurrentSpellings()
 
 	metadata := map[string]any{
 		"version":            result.Metadata.Version,
@@ -72,6 +78,12 @@ func HydrateResultWithContext(ctx context.Context, result *RecipeResult) (map[st
 		"constraintWarnings": result.Metadata.ConstraintWarnings,
 	}
 	projectObservedStates(metadata, &result.Metadata)
+	if result.Metadata.Catalog != nil {
+		metadata["catalog"] = map[string]any{
+			hydratedModeKey: result.Metadata.Catalog.Mode,
+			"digest":        result.Metadata.Catalog.Digest,
+		}
+	}
 	if result.Metadata.SelectedProfile != nil {
 		metadata["selectedProfile"] = map[string]any{
 			hydratedNameKey: result.Metadata.SelectedProfile.Name,
@@ -107,7 +119,7 @@ func HydrateResultWithContext(ctx context.Context, result *RecipeResult) (map[st
 			slurm := make(map[string]any)
 			if result.Configuration.Slurm.Accounting != nil {
 				slurm["accounting"] = map[string]any{
-					"mode": string(result.Configuration.Slurm.Accounting.Mode),
+					hydratedModeKey: string(result.Configuration.Slurm.Accounting.Mode),
 				}
 			}
 			configuration["slurm"] = slurm
@@ -117,7 +129,7 @@ func HydrateResultWithContext(ctx context.Context, result *RecipeResult) (map[st
 		// hydrated output, even though the recipe records it.
 		if result.Configuration.RuntimeInventory != nil {
 			configuration["runtimeInventory"] = map[string]any{
-				"mode": string(result.Configuration.RuntimeInventory.Mode),
+				hydratedModeKey: string(result.Configuration.RuntimeInventory.Mode),
 			}
 		}
 		if result.Configuration.GKE != nil {
@@ -193,6 +205,8 @@ func HydrateResultWithContext(ctx context.Context, result *RecipeResult) (map[st
 			return nil, errors.Wrap(errors.ErrCodeInternal,
 				fmt.Sprintf("failed to hydrate values for component %q", ref.Name), err)
 		}
+		// The values a query returns are the ones a caller deploys.
+		ResolveTunedAccelerator(ref.Name, values)
 		if len(values) > 0 {
 			comp["values"] = values
 		}

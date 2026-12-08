@@ -28,7 +28,10 @@ import (
 // match exactly, entry order is not significant for correctness, and
 // no per-collision ordering or exclusion workarounds are needed.
 //
-// SKUs we do not model — e.g. GH200, A800, H800, L4, RTX A1000 — match
+// L4 (a single-token entry) is distinct silicon from L40/L40S: "L4" never
+// matches the "L40" or "L40S" tokens, and the reverse holds too.
+//
+// SKUs we do not model — e.g. GH200, A800, H800, L20, RTX A1000 — match
 // no entry and resolve to "" (treated by callers as "SKU not
 // recognized"), which keeps the underlying unknown-sku signal intact.
 var gpuSKURegistry = []struct {
@@ -44,6 +47,7 @@ var gpuSKURegistry = []struct {
 	{[]string{"H200"}, "h200"},
 	{[]string{"A100"}, "a100"},
 	{[]string{"RTX", "PRO", "6000"}, "rtx-pro-6000"},
+	{[]string{"L4"}, "l4"},
 	{[]string{"L40S"}, "l40s"},
 	{[]string{"L40"}, "l40"},
 }

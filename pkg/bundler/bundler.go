@@ -323,6 +323,14 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	// a provider-preserving defensive copy — a struct copy keeps the bound
 	// provider, and a fresh ComponentRefs slice keeps type back-fill/
 	// canonicalization from mutating the caller's RecipeResult. See #1584.
+	//
+	// A recipe saved by an earlier release is bundled in the current
+	// spellings, on a copy: the bundle then names nothing by an earlier
+	// name, and the caller's recipe keeps the digest of its file.
+	if err := recipeResult.RenamedManifestNamedTwice(); err != nil {
+		return nil, err
+	}
+	recipeResult = recipeResult.InCurrentSpellings()
 	validated := *recipeResult
 	validated.ComponentRefs = append([]recipe.ComponentRef(nil), recipeResult.ComponentRefs...)
 	if err := validated.PrepareAndValidateWithContext(ctx); err != nil {
@@ -406,6 +414,13 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	if exposureErr := r.resolveAgentgatewayExposure(componentValues); exposureErr != nil {
 		return nil, exposureErr
 	}
+	// A value override can still spell the tuning accelerator the earlier
+	// way. Bring it to the current value before the locks compare it.
+	for component, values := range componentValues {
+		if notice, earlier := recipe.CanonicalTunedAccelerator(component, values); earlier {
+			warnDeprecated(notice)
+		}
+	}
 
 	if artifactErr := profileBaseline.ValidateArtifactLock(ctx, recipeResult.ComponentRefs, componentValues, dynamicValues); artifactErr != nil {
 		return nil, artifactErr
@@ -415,6 +430,9 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	); lockErr != nil {
 		return nil, lockErr
 	}
+	// After the locks: they compare against what the recipe and its profile
+	// declare, which is the AICR value, not the one deployed.
+	ResolveNodewrightTunedAccelerator(componentValues)
 
 	// Run component-specific validations against the SAME resolved values
 	// this bundle emits. componentValues (extractComponentValues plus the
@@ -3613,6 +3631,10 @@ func (r *bundleRun) copyDataFiles(ctx context.Context, dir string, provider reci
 		return copied, nil
 	}
 
+	if snapshot, ok := provider.(*recipe.CatalogSnapshot); ok {
+		return copySnapshotDataFiles(ctx, dir, snapshot)
+	}
+
 	// Check if the bound provider is a LayeredDataProvider with external
 	// files. A nil-interface receiver returns (nil, false) from the type
 	// assertion without panicking — equivalent to no external data.
@@ -3654,6 +3676,40 @@ func (r *bundleRun) copyDataFiles(ctx context.Context, dir string, provider reci
 		copiedFiles = append(copiedFiles, filepath.Join("data", relPath))
 	}
 
+	slog.Info("external data files copied into bundle", "count", len(copiedFiles))
+	return copiedFiles, nil
+}
+
+// copySnapshotDataFiles writes a snapshot's captured external files under
+// dir/data, keeping each file's execute bits as copyDataFiles does for a
+// LayeredDataProvider.
+func copySnapshotDataFiles(ctx context.Context, dir string, snapshot *recipe.CatalogSnapshot) ([]string, error) {
+	externalFiles := snapshot.ExternalFiles()
+	if len(externalFiles) == 0 {
+		return nil, nil
+	}
+	dataDir, joinErr := deployer.SafeJoin(dir, "data")
+	if joinErr != nil {
+		return nil, errors.Wrap(errors.ErrCodeInternal, "unsafe data directory path", joinErr)
+	}
+	copiedFiles := make([]string, 0, len(externalFiles))
+	for _, relPath := range externalFiles {
+		dst, pathErr := deployer.SafeJoin(dataDir, relPath)
+		if pathErr != nil {
+			return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "unsafe external data path", pathErr)
+		}
+		data, readErr := snapshot.ReadExternalFile(ctx, relPath)
+		if readErr != nil {
+			return nil, errors.PropagateOrWrap(readErr, errors.ErrCodeInternal, "failed to read captured external data file")
+		}
+		if mkErr := os.MkdirAll(filepath.Dir(dst), 0755); mkErr != nil {
+			return nil, errors.Wrap(errors.ErrCodeInternal, "failed to create data directory", mkErr)
+		}
+		if writeErr := os.WriteFile(dst, data, 0666|snapshot.ExternalFileExecBits(relPath)); writeErr != nil {
+			return nil, errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to copy external data file %s", relPath), writeErr)
+		}
+		copiedFiles = append(copiedFiles, filepath.Join("data", relPath))
+	}
 	slog.Info("external data files copied into bundle", "count", len(copiedFiles))
 	return copiedFiles, nil
 }
@@ -4204,7 +4260,9 @@ func (b *DefaultBundler) collectComponentManifestsByPhase(
 					// interface returns (nil, false) without panicking, so
 					// callers without a layered provider correctly report
 					// "no external data" in the error message.
-					_, hasExternalData := provider.(*recipe.LayeredDataProvider)
+					_, hasLayeredData := provider.(*recipe.LayeredDataProvider)
+					_, hasSnapshotData := provider.(*recipe.CatalogSnapshot)
+					hasExternalData := hasLayeredData || hasSnapshotData
 					return nil, errors.New(errors.ErrCodeInvalidRequest,
 						missingManifestMessage(manifestPath, ref.Name, hasExternalData))
 				}
@@ -5044,5 +5102,13 @@ func (b *DefaultBundler) injectDRAChartVersionAnnotation(
 			section["podAnnotations"] = annotations
 		}
 		annotations[draChartVersionAnnotation] = gpuOperatorVersion
+	}
+}
+
+// ResolveNodewrightTunedAccelerator applies recipe.ResolveTunedAccelerator to
+// every component's resolved values.
+func ResolveNodewrightTunedAccelerator(componentValues map[string]map[string]any) {
+	for component, values := range componentValues {
+		recipe.ResolveTunedAccelerator(component, values)
 	}
 }

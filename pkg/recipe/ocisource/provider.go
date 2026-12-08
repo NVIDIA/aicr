@@ -294,6 +294,21 @@ func (p *Provider) Source(path string) string {
 	return p.delegate.Source(path)
 }
 
+// ExternalFiles returns the paths the artifact supplied, as the layered
+// provider lists them, so checks that depend on what the site ships see an
+// OCI catalog as they see a directory. It is empty once closed.
+func (p *Provider) ExternalFiles() []string {
+	delegate, err := p.beginIO()
+	if err != nil {
+		return nil
+	}
+	defer p.inflight.Done()
+	if lister, ok := delegate.(interface{ ExternalFiles() []string }); ok {
+		return lister.ExternalFiles()
+	}
+	return nil
+}
+
 // Close drains in-flight recipe reads and walks, evicts every cache keyed by
 // this Provider, and releases only the private artifact child it owns. The
 // checked result is cached for safe concurrent, idempotent use.

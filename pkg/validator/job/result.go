@@ -99,7 +99,7 @@ func (d *Deployer) ExtractResult(ctx context.Context) *ctrf.ValidatorResult {
 	}
 	switch {
 	case cs.State.Terminated != nil:
-		result.ExitCode = cs.State.Terminated.ExitCode
+		result.ExitCode, result.FromContainer = cs.State.Terminated.ExitCode, true
 		result.TerminationMsg = boundTerminationMsg(cs.State.Terminated.Message, defaults.ValidatorMaxTerminationMsgBytes)
 		if cs.State.Terminated.Reason == "OOMKilled" {
 			result.TerminationMsg = "Container OOMKilled"
@@ -135,9 +135,10 @@ func (d *Deployer) ExtractResult(ctx context.Context) *ctrf.ValidatorResult {
 // termination message, since the verdict does not depend on the output. The
 // read error is logged. Image and platform lines are recorded only when the
 // first Extra line that parses carries the Job's result nonce and a
-// resultSchema stamp that passes ctrf.TrustsReportedImages. In a validator
-// built on validators.Run, relayed output cannot supply that stamp, and
-// processes the check starts do not inherit the nonce.
+// resultSchema stamp that passes ctrf.TrustsReportedImages, and the same
+// rule decides whether the stamp's ValidationInput version is recorded. In a
+// validator built on validators.Run, relayed output cannot supply that stamp,
+// and processes the check starts do not inherit the nonce.
 func (d *Deployer) captureValidatorOutput(ctx context.Context, podName string, result *ctrf.ValidatorResult) {
 	logs, attempts, logErr := d.readValidatorLogs(ctx, podName)
 	switch {
@@ -160,8 +161,9 @@ func (d *Deployer) captureValidatorOutput(ctx context.Context, podName string, r
 					"pod", podName, "resultSchema", strconv.Quote(s.schema[:min(len(s.schema), defaults.ValidatorMaxStdoutLineLength)]),
 					"nonceMatches", d.resultNonce != "" && s.nonce == d.resultNonce)
 			}
-			s.images, s.platform = nil, ""
+			s.images, s.platform, s.inputVersion = nil, "", ""
 		}
+		result.InputVersion = parseInputVersion(s.inputVersion)
 		if len(result.Images) == 1 {
 			result.Images[0].Platform = s.platform
 		}
@@ -173,6 +175,16 @@ func (d *Deployer) captureValidatorOutput(ctx context.Context, podName string, r
 		}
 		result.Images = append(result.Images, reported...)
 	}
+}
+
+// parseInputVersion returns the ValidationInput version a stamp reports, and
+// zero for a value that is not a canonical positive decimal.
+func parseInputVersion(stamp string) int {
+	version, err := strconv.Atoi(stamp)
+	if err != nil || version < 1 || strconv.Itoa(version) != stamp {
+		return 0
+	}
+	return version
 }
 
 // newResult returns an empty result for d's check that records the Job's
@@ -413,6 +425,9 @@ type sentinels struct {
 	// nonce is the ctrf.ExtraKeyResultNonce value of that same line, or
 	// empty. It is never merged into extra.
 	nonce string
+	// inputVersion is the ctrf.ExtraKeyInputVersion value of that same line,
+	// or empty. It is never merged into extra.
+	inputVersion string
 	// prov is the last provenance record carrying both digests, or nil.
 	prov *ctrf.RuntimeProvenance
 	// images holds, in order, every record that passes ctrf.PodImage.Valid.
@@ -438,9 +453,10 @@ func processValidatorLogs(logs string) (s sentinels, stdout []string) {
 // parseSentinels returns logs as cleaned, with every ctrf.ExtraLinePrefix,
 // ctrf.ProvenanceLinePrefix, ctrf.ImageLinePrefix and ctrf.PlatformLinePrefix
 // line removed, and the payloads of those lines. A malformed line is logged
-// and skipped without discarding earlier payloads. ctrf.ExtraKeyResultSchema
-// and ctrf.ExtraKeyResultNonce are read only from the first Extra line that
-// parses, and ctrf.ExtraKeyResultNonce is dropped from every line.
+// and skipped without discarding earlier payloads. ctrf.ExtraKeyResultSchema,
+// ctrf.ExtraKeyResultNonce and ctrf.ExtraKeyInputVersion are read only from
+// the first Extra line that parses, and the last two are dropped from every
+// line.
 func parseSentinels(logs string) (cleaned string, s sentinels) {
 	if !slices.ContainsFunc(sentinelPrefixes, func(p string) bool { return strings.Contains(logs, p) }) {
 		return logs, sentinels{}
@@ -459,9 +475,11 @@ func parseSentinels(logs string) (cleaned string, s sentinels) {
 			}
 			if !sawExtra {
 				sawExtra, s.schema, s.nonce = true, parsed[ctrf.ExtraKeyResultSchema], parsed[ctrf.ExtraKeyResultNonce]
+				s.inputVersion = parsed[ctrf.ExtraKeyInputVersion]
 			}
 			delete(parsed, ctrf.ExtraKeyResultSchema)
 			delete(parsed, ctrf.ExtraKeyResultNonce)
+			delete(parsed, ctrf.ExtraKeyInputVersion)
 			if len(parsed) > 0 {
 				if s.extra == nil {
 					s.extra = make(map[string]string, len(parsed))
@@ -567,7 +585,7 @@ func (d *Deployer) HandleTimeout(ctx context.Context, waitCause error) *ctrf.Val
 	}
 
 	if cs.State.Terminated != nil {
-		result.ExitCode = cs.State.Terminated.ExitCode
+		result.ExitCode, result.FromContainer = cs.State.Terminated.ExitCode, true
 		result.TerminationMsg = boundTerminationMsg(cs.State.Terminated.Message, defaults.ValidatorMaxTerminationMsgBytes)
 		result.StartTime = cs.State.Terminated.StartedAt.Time
 		result.CompletionTime = cs.State.Terminated.FinishedAt.Time

@@ -27,6 +27,7 @@ import (
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/bundler/result"
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/recipe"
 )
@@ -246,7 +247,9 @@ type BundleOptions struct {
 	BinaryAttestation []byte
 
 	// OutputDir is the directory bundle files are written to. Empty
-	// means the current directory ("."), matching Make's default.
+	// means the current directory ("."), matching Make's default. A
+	// directory inside the directory of the Client's FilesystemSource or
+	// ExternalFilesystemSource is deprecated; see Client.CheckOutputPath.
 	OutputDir string
 
 	// Timeout optionally caps the bundle run. When > 0, MakeBundle wraps
@@ -387,6 +390,11 @@ func (c *Client) adoptRecipe(ctx context.Context, rec *recipe.RecipeResult) (*Re
 		return nil, err
 	}
 
+	mismatch, identityErr := c.checkCatalogIdentity(ctx, rec, dp)
+	if identityErr != nil {
+		return nil, identityErr
+	}
+
 	// Deep-copy the caller-supplied recipe BEFORE binding the provider.
 	// BindDataProvider mutates the receiver's unexported provider field, and
 	// the input is caller-owned: a caller reusing one recipe.RecipeResult
@@ -396,6 +404,12 @@ func (c *Client) adoptRecipe(ctx context.Context, rec *recipe.RecipeResult) (*Re
 	// is untouched.
 	cp := rec.DeepCopy()
 	cp.BindDataProvider(dp)
+
+	// Announced, not rewritten, as LoadRecipe does: the recipe is used as
+	// the caller wrote it.
+	if notice, deprecated := cp.DeprecatedNotice(); deprecated {
+		warnDeprecation(notice)
+	}
 
 	// Canonicalize the artifact kind before anything serializes the copy. The
 	// decoded body may carry an absent, empty, or legacy "Recipe" kind (all
@@ -426,6 +440,7 @@ func (c *Client) adoptRecipe(ctx context.Context, rec *recipe.RecipeResult) (*Re
 		return nil, err
 	}
 	result.owner = c
+	result.catalogMismatch = mismatch
 	return result, nil
 }
 
@@ -439,8 +454,37 @@ func (c *Client) adoptRecipe(ctx context.Context, rec *recipe.RecipeResult) (*Re
 // criteria request or a file path) and needs to bundle it through the facade.
 // In-process consumers that resolve via ResolveRecipe / LoadRecipe should use
 // those results directly; AdoptRecipe is for the decode-then-bundle boundary.
+//
+// AdoptRecipe compares the recipe's recorded catalog identity with this
+// Client's catalog as LoadRecipe does; see LoadRecipe.
 func (c *Client) AdoptRecipe(ctx context.Context, rec *recipe.RecipeResult) (*RecipeResult, error) {
 	return c.adoptRecipe(ctx, rec)
+}
+
+// DeprecatedOverrideNotice returns the deprecation notice owed for value
+// overrides, keyed by component name or override alias as --set and the REST
+// set parameter give them, when one of them uses a deprecated spelling. The
+// bundler still accepts such an override; a caller with a response to
+// annotate, such as the REST handler, uses this to announce it. The aliases
+// are resolved against this Client's recipe source.
+func (c *Client) DeprecatedOverrideNotice(overrides map[string]map[string]string) (deprecation.Notice, bool) {
+	if c == nil {
+		return deprecation.Notice{}, false
+	}
+	// Join the in-flight operations before releasing the lock, as the other
+	// provider-backed lookups do. The lookup reads the component registry;
+	// without this, a Close that ran in between would evict the registry and
+	// this call would put it back for a Client that is closed.
+	c.mu.RLock()
+	if c.builder == nil {
+		c.mu.RUnlock()
+		return deprecation.Notice{}, false
+	}
+	dp := c.dp
+	c.inflight.Add(1)
+	c.mu.RUnlock()
+	defer c.inflight.Done()
+	return recipe.DeprecatedTunedOverride(overrides, dp)
 }
 
 // MakeBundle generates the full deployer-mode bundle for a previously
@@ -619,6 +663,9 @@ func (c *Client) MakeBundle(ctx context.Context, recipe *RecipeResult, opts Bund
 		return nil, err
 	}
 
+	if err = c.checkOutputDir(opts.OutputDir); err != nil {
+		return nil, err
+	}
 	out, err := b.Make(ctx, recipe.internal, opts.OutputDir)
 	if err != nil {
 		// Propagate as-is: Make returns structured errors (validation,

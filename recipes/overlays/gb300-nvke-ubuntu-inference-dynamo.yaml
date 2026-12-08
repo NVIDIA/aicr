@@ -16,7 +16,7 @@
 # serves a model, and the one that declares robust-controller.
 # robust_controller_check.go takes its subject from the recipe
 # (kubeflow-trainer, else dynamo-platform, else skip), so the plain inference
-# leaf cannot establish that MUST. Follows vr200-nvke-ubuntu-inference-dynamo.
+# leaf cannot establish that MUST. Follows vera-rubin-nvl72-nvke-ubuntu-inference-dynamo.
 #
 # No performance block. gb300-eks-ubuntu-inference-dynamo gates inference-perf
 # on floors measured on EKS; nothing has measured Dynamo serving on NVKE, and a

@@ -56,7 +56,7 @@ Order is **outermost first**:
 |---|-------|---------|
 | 1 | `metricsMiddleware` | Start timer, increment in-flight gauge, record duration and status histogram. Outermost so total latency is captured. |
 | 2 | `versionMiddleware` | Parse `Accept` for `application/vnd.nvidia.aicr.v<N>+json`; stash version in context; set `X-API-Version` response header |
-| 3 | `deprecationMiddleware` | Attaches `Deprecation`, `Sunset` and `Link` headers on routes registered via `WithDeprecatedRoutes`. No route is deprecated today. A deprecation scoped to one parameter value is handled in the route's handler instead: `/v1/bundle` attaches the headers itself when a request uses `set=deployer:<key>`. |
+| 3 | `deprecationMiddleware` | Attaches `Deprecation`, `Sunset` and `Link` headers on routes registered via `WithDeprecatedRoutes`. No route is deprecated today. A deprecation scoped to one parameter value is handled in the route's handler instead: `/v1/bundle` attaches the headers itself when a request uses `set=deployer:<key>`. It does the same for a condition of the request body: a posted recipe whose `metadata.catalog` records a catalog other than the server's. |
 | 4 | `requestIDMiddleware` | Honor `X-Request-Id` if a valid UUID, else mint one; stash in context; echo to response header |
 | 5 | `timeoutMiddleware` | `context.WithTimeout(r.Context(), defaults.ServerHandlerTimeout)` (90s). Bounds every inner layer, including body reads inside the handler. |
 | 6 | `loggingMiddleware` | Captures status via `responseWriter`; logs request start (Debug) and completion (Debug/Warn/Error keyed on status class) |
@@ -156,6 +156,16 @@ field is wired in one place.
 | `/v1/recipe` | GET, POST | Resolve recipe from criteria → `RecipeResult` JSON |
 | `/v1/query` | GET, POST | Resolve recipe, hydrate values, return value at `?selector=path` |
 | `/v1/bundle` | POST | Adopt `RecipeResult` body, generate bundle, stream zip |
+
+`/v1/bundle` does not build Kustomize components. Building one clones its git
+source or reads a local directory on the machine that makes the bundle, and the
+`aicrd` image has no `git` and none of the caller's files. The handler rejects a
+recipe that carries one with 400 before `Client.AdoptRecipe`
+(`kustomizeComponentsRejected` in `bundle_handler.go`). It matches a ref by
+`tag` or `path` as well as by `type`, because that is how the deployers classify
+one. It reads the recipe as posted, before the bundler selects components, so
+it also matches a ref that is disabled or that `bundlers` or `set` would leave
+out. `TestBundleHandler_KustomizeComponents` pins it.
 
 Schemas, query parameters, and example payloads live in
 [docs/user/api-reference.md](../user/api-reference.md) and

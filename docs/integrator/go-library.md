@@ -511,6 +511,18 @@ if err != nil {
 }
 ```
 
+`LoadRecipe` and `AdoptRecipe` compare the catalog the recipe records
+(`metadata.catalog`) with the Client's catalog. A recipe from the embedded
+catalog of another `aicr` release loads against the embedded catalog. Any
+other difference is deprecated: through v1.x the recipe loads, once any
+artifact provenance checks have passed, a warning is
+logged, and `RecipeResult.CatalogNotice()` returns the deprecation notice.
+Read its fields and methods, such as `RemovedIn` and `URL()`, from the
+returned value; do not import `pkg/deprecation`. From v2.0.0 both methods
+return `ErrCodeInvalidRequest`, except for one case the entry lists as still
+loading and two it lists as not settled. See
+[Recipes loaded against a different catalog](../user/deprecations.md#recipes-loaded-against-a-different-catalog).
+
 `LoadRecipe` hydrates overlay inputs (`kind: RecipeMetadata`) against the
 Client's own data provider and returns a Client-owned `*RecipeResult`
 ready for `ValidateState` / `BundleComponents` — it passes the same
@@ -809,7 +821,20 @@ AICR exposes three production recipe sources; pick one via
 AICR binary — no filesystem path required. Use it when you want AICR's
 bundled recipe data and no local overrides. `FilesystemSource`
 layers an external directory over that same embedded data, so files in
-the directory override their embedded equivalents.
+the directory override their embedded equivalents. The Client reads the
+directory once, at construction, and serves every later read from those
+bytes, so edits after construction are not seen. The capture takes at most
+20,000 files and 128 MiB, VCS metadata included, and only regular files it
+is permitted to read. Without an artifact inventory, a directory it refuses still loads
+until v2.0.0: the Client reads its files as they are needed, so later edits
+can reach it, recipes carry no `metadata.catalog`, and a warning is logged.
+`ExternalFilesystemSource` behaves the same way, except on a
+case-insensitive filesystem such as the macOS default, where, without an
+active artifact inventory, it is read as files are needed and records no
+`metadata.catalog`. This case-insensitive fallback
+(`recipe.IsCatalogCaseInsensitive`) is not deprecated and stays after
+v2.0.0. See
+[Catalog identity in recipes](data-extension.md#catalog-identity-in-recipes).
 
 ### Digest-pinned OCI recipe sources
 
@@ -2379,7 +2404,7 @@ the notice period in
 [`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
 — two minor releases before v1.0, and after v1.0 the next major.
 
-The marker is a standard Go `// Deprecated:` godoc paragraph on the identifier:
+A deprecated identifier carries a standard Go `// Deprecated:` godoc paragraph:
 
 ```go
 // OldName is a hypothetical method, shown only to illustrate the marker.
@@ -2388,12 +2413,36 @@ The marker is a standard Go `// Deprecated:` godoc paragraph on the identifier:
 func (c *Client) OldName(...) { ... }
 ```
 
-This is deliberately not a runtime warning. `staticcheck` reports `SA1019` for
-every use of a deprecated identifier, so the notice arrives in your build — at
-the point you can act on it — rather than in a log line from a production run.
+For an identifier this is deliberately not a runtime warning. `staticcheck`
+reports `SA1019` for every use of a deprecated identifier, so the notice arrives
+in your build — at the point you can act on it — rather than in a log line from
+a production run.
 `go doc`, `gopls`, and every major Go IDE surface the same paragraph. If you run
 `staticcheck` (or `golangci-lint` with the `staticcheck` linter enabled) in CI,
 you get the deprecation channel for free with no AICR-specific tooling.
+
+A deprecated behavior has no identifier to mark, so it warns through `slog` at
+run time instead. `staticcheck` reports nothing for it, so keep `slog` warnings
+from the SDK visible. Three are active. The first two fail from v2.0.0, and
+the third does with the exceptions its bullet names:
+
+- `NewClient` and `NewClientContext` still load a `--data` directory the
+  startup capture refuses. See
+  [`--data` directories the startup capture refuses](../user/deprecations.md#--data-directories-the-startup-capture-refuses).
+- `MakeBundle`, `SignCatalog` and the evidence writers still write to an
+  output path inside the directory of a `FilesystemSource` or
+  `ExternalFilesystemSource`.
+  Call `Client.CheckOutputPath` with the path of any other output you write,
+  such as a serialized recipe. See
+  [Outputs written inside the `--data` directory](../user/deprecations.md#outputs-written-inside-the---data-directory).
+- `LoadRecipe` and `AdoptRecipe` still accept a recipe that records a catalog
+  other than the Client's. A recipe from the embedded catalog of another
+  `aicr` release, loaded against the embedded catalog, is not deprecated and
+  logs at info level only. From v2.0.0 the two methods return
+  `ErrCodeInvalidRequest`, except for one case the entry lists as still
+  loading and two it lists as not settled. `RecipeResult.CatalogNotice`
+  reports the deprecated case as well. See
+  [Recipes loaded against a different catalog](../user/deprecations.md#recipes-loaded-against-a-different-catalog).
 
 Each marker names the replacement and the removal release. The complete list of
 active deprecations across all surfaces is in

@@ -1,0 +1,157 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# EKS L4 UAT cluster for the aws-l4 slot in infra/uat/reservations.yaml.
+#
+# Same account as cluster-config.yaml (aws-h100), so it inherits that lane's
+# GitHub OIDC provider, github-actions-role-aicr and Terraform state bucket.
+# Differences from that config, and why:
+#
+#   1. REGION. The reservation is in us-east-2 while the account's
+#      cluster-state-615299774277 bucket is in us-east-1, so stateLocation
+#      pins the backend region (#3162), as in cluster-config-gb300.yaml.
+#   2. NO NODEWRIGHT TAINT. The L4 recipe ships no nodewright-customizations,
+#      so nothing would ever remove skyhook.nvidia.com=runtime-required and
+#      GPU pods would stay Pending.
+#   3. accelerator IS SET. The actuator's family map (v0.5.4-eks,
+#      provider/eks/terraform/compute.tf) has no "g6" entry, so without it
+#      the GPU pool resolves to gpu_family "na" and gets no
+#      dedicated=worker-workload taint, unlike every other lane. The EFA
+#      layout does not depend on it: any value but gb200/gb300 falls to the
+#      branch keyed on the instance type having GPUs, which emits one EFA
+#      interface per network card, a single one on g6.48xlarge.
+#   4. NO NVSENTINEL E2E ACCESS, 3 SYSTEM NODES. NVSentinel's e2e pipeline
+#      targets the aws-h100 lane only, so its admin role, its control-plane
+#      CIDR and the MongoDB 27017 rule are left out. The system pool runs 3
+#      nodes, not 4; the L4 stack fit on 3 in the pre-merge run
+#      (actions run 48033282224).
+
+apiVersion: github.com/mchmarny/cluster/v1alpha1
+kind: Cluster
+
+deployment:
+  id: aicr-uat-l4               # workflow overrides with a run-scoped id
+  provider: eks
+  tenancy: "615299774277"
+  location: us-east-2
+  state: tenancy                # remote TF state in this account's S3
+  stateLocation: us-east-1
+  destroy: false
+  tags:
+    env: dev
+
+cluster:
+  eks:
+    version: "1.35"
+    # The CI OIDC role is deliberately NOT listed: it is the cluster creator
+    # and receives cluster-admin via bootstrap_cluster_creator_admin_permissions,
+    # so an explicit entry collides with the bootstrap one and 409s.
+    adminRoles:
+      - AWSReservedSSO_CS-Admin_55d42b5a9a2a8c35
+    controlPlane:
+      allowedCidrs:
+        - 216.228.127.128/30
+        - 52.41.222.58/32
+        - 54.68.11.139/32
+        - 128.77.49.32/30
+    addOns:
+      coreDns: ""
+      kubeProxy: ""
+      vpcCni: ""
+
+network:
+  eks:
+    # nktp's node collector runs on the GPU nodes and reaches the system nodes
+    # for OTLP to its gateways and watchdog (4317, 4320) and for its Target
+    # Allocator, which serves over mTLS (8443). A rule's source can only be
+    # CIDR blocks: 10.0.128.0/17 is the worker subnet, 100.65.0.0/16 the pod
+    # CIDR.
+    securityGroups:
+      additionalRules:
+        - target: system
+          direction: ingress
+          fromPort: 4317
+          toPort: 4320
+          protocol: tcp
+          cidrBlocks: ["10.0.128.0/17", "100.65.0.0/16"]  # worker subnet + pod CIDR
+          description: "Allow NKTP OTLP from GPU worker pods"
+        - target: system
+          direction: ingress
+          fromPort: 8443
+          toPort: 8443
+          protocol: tcp
+          cidrBlocks: ["10.0.128.0/17", "100.65.0.0/16"]  # worker subnet + pod CIDR
+          description: "Allow NKTP Target Allocator from GPU worker pods"
+    cidrs:
+      host: 10.0.0.0/16
+      pod: 100.65.0.0/16
+    subnets:
+      # Workers are pinned to us-east-2b because the reservation is AZ-scoped
+      # there; a worker subnet in any other AZ cannot draw from it under
+      # capacity-reservations-only.
+      public:
+        - cidr: 10.0.1.0/27
+          zone: us-east-2a
+        - cidr: 10.0.2.0/27
+          zone: us-east-2b
+      system:
+        - cidr: 10.0.4.0/22
+          zone: us-east-2a
+        - cidr: 10.0.8.0/22
+          zone: us-east-2b
+      worker:
+        - cidr: 10.0.128.0/17
+          zone: us-east-2b
+          disableEndpoints: true
+      pod:
+        - cidr: 100.65.0.0/16
+          zone: us-east-2b
+          disableEndpoints: true
+
+compute:
+  eks:
+    nodeGroups:
+      system:
+        instanceType: m7i.xlarge
+        capacity:
+          desired: 3
+        labels:
+          nodeGroup: system-worker
+          dedicated: system-workload
+      workers:
+        - name: gpu-worker
+          instanceType: g6.48xlarge
+          # Pinned for the same drift as the other lanes: unpinned resolution
+          # moved to Ubuntu 26.04, which the pinned driver does not support.
+          # ubuntu-noble-24.04-amd64-server-20260714, k8s 1.35, resolved for
+          # us-east-2 (AMI IDs are region-specific). Re-resolve when
+          # eks.version bumps.
+          imageId: ami-05fc5044d202981a8
+          gpuType: l4
+          accelerator: l4
+          capacity:
+            # Two nodes leave half the reservation free. No multi-node check
+            # depends on it: the L4 recipe carries no performance phase.
+            desired: 2
+            reservation:
+              preference: capacity-reservations-only
+              # Verified against EC2 from this tenancy: g6.48xlarge in
+              # us-east-2b, state active, TotalInstanceCount 4, no end date.
+              # InstanceMatchCriteria is open, not targeted, so any matching
+              # g6.48xlarge launched in this account and AZ also draws from it.
+              # An ordinary ODCR (ReservationType null), so no marketType.
+              target: cr-07c0f334c1f036cc6
+          labels:
+            nodeGroup: gpu-worker
+            dedicated: user-workload

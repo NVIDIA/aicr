@@ -118,11 +118,15 @@ var catalog = map[Type]typeSpec{
 		subtypes: map[string]subtypeSpec{
 			// pkg/collector/k8s/k8s.go
 			"server": {scalar: closedKeys(KeyVersion, "platform", "goVersion")},
-			// pkg/collector/k8s/node.go
+			// pkg/collector/k8s/node.go and topologymanager.go. The policy and
+			// scope are absent when no source answers; that is a runtime
+			// NotFound, not an unaddressable path.
 			"node": {scalar: closedKeys(
 				"source-node", "provider", "provider-id",
 				"container-runtime-id", "container-runtime-name", "container-runtime-version",
 				"kubelet-version", "kernel-version", "operating-system", "os-image",
+				"topology-manager-policy", "topology-manager-scope",
+				"topology-manager-source", "topology-manager-unavailable",
 			)},
 			// pkg/collector/k8s/aksgpupools.go. gpu-driver is absent from a
 			// cluster with no GPU pools; that is a runtime NotFound, not an

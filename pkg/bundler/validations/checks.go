@@ -31,6 +31,7 @@ import (
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/bundler/drainscope"
 	"aicr.run/pkg/component"
+	"aicr.run/pkg/deprecation"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/recipe"
 )
@@ -189,7 +190,11 @@ func checkConditions(recipeResult *recipe.RecipeResult, conditions map[string][]
 		case "service":
 			actualValue = string(recipeResult.Criteria.Service)
 		case "accelerator":
-			actualValue = string(recipeResult.Criteria.Accelerator)
+			// A saved recipe can carry the earlier value; it was announced
+			// when the recipe loaded.
+			actual := recipe.Criteria{Accelerator: recipeResult.Criteria.Accelerator}
+			actual.NormalizeDeprecated()
+			actualValue = string(actual.Accelerator)
 		case "os":
 			actualValue = string(recipeResult.Criteria.OS)
 		case "platform":
@@ -202,6 +207,9 @@ func checkConditions(recipeResult *recipe.RecipeResult, conditions map[string][]
 		// Check if actualValue matches any of the expected values (OR matching)
 		found := false
 		for _, expectedStr := range expectedValues {
+			if key == "accelerator" {
+				expectedStr = currentAccelerator(expectedStr)
+			}
 			// Use recipe.MatchesCriteriaField for consistent matching logic
 			if recipe.MatchesCriteriaField(actualValue, expectedStr) {
 				found = true
@@ -1911,7 +1919,7 @@ func CheckNVSentinelDriverLabelDetectable(ctx context.Context, componentName str
 	// and listing them would misstate the blast radius.
 	var affected []string
 	if !nvsentinelDriverLabelConsumerDisabled(sentinelValues, "metadataCollector") {
-		affected = append(affected, "metadata-collector")
+		affected = append(affected, "nvidia-metadata-collector")
 	}
 	if !nvsentinelDriverLabelConsumerDisabled(sentinelValues, "syslogHealthMonitor") {
 		affected = append(affected, "syslog-health-monitor-regular", "syslog-health-monitor-kata")
@@ -1951,9 +1959,9 @@ func CheckNVSentinelDriverLabelDetectable(ctx context.Context, componentName str
 // defaultRuntimeClassName is the shared chart default: the gpu-operator
 // chart ships operator.runtimeClass: nvidia (v26.7.0, verified against
 // the pinned chart values), and nvsentinel's metadata-collector subchart
-// ships runtimeClassName: "nvidia" (v1.28.0, charts/metadata-collector/
-// values.yaml:40). Either side left unset therefore resolves to this
-// name.
+// ships runtimeClassName: "nvidia" on its nvidia-metadata-collector
+// DaemonSet (v1.34.0, charts/metadata-collector/values.yaml:49). Either side
+// left unset therefore resolves to this name.
 const defaultRuntimeClassName = "nvidia"
 
 // nvsentinelMetadataCollectorRuntimeClassPath is the nvsentinel values
@@ -2218,7 +2226,7 @@ func CheckNVSentinelRuntimeClassCoherence(ctx context.Context, componentName str
 	msg := fmt.Sprintf(
 		"%s: metadata-collector sets runtimeClassName=%q but the GPU Operator creates "+
 			"its primary RuntimeClass as %q (%s operator.runtimeClass), so no RuntimeClass "+
-			"with that name will exist and the API server rejects every metadata-collector "+
+			"with that name will exist and the API server rejects every nvidia-metadata-collector "+
 			"pod at admission (`pod rejected: RuntimeClass %q not found`). The DaemonSet "+
 			"then shows desired pods but zero created — no pod object ever exists, so there "+
 			"is nothing to kubectl describe; the only signal is a FailedCreate event on the "+
@@ -4160,4 +4168,17 @@ func CheckNVSentinelPreflightGangSchedulerRequired(ctx context.Context, componen
 			"resolution and the webhook (failurePolicy: Ignore) admits every GPU pod unchecked. Re-enable %s or drop the "+
 			"nvsentinel-preflight mixin", componentName, strings.Join(declared, " and "), verb, strings.Join(kaiPodGroupCRDProviders, ", "),
 			strings.Join(declared, " or ")))}
+}
+
+// currentAccelerator returns the current spelling of the accelerator value a
+// registry condition names, and warns when the condition was written against
+// an earlier release and names it by a deprecated value.
+func currentAccelerator(value string) string {
+	criteria := recipe.Criteria{Accelerator: recipe.CriteriaAcceleratorType(value)}
+	if notice, deprecated := criteria.NormalizeDeprecated(); deprecated {
+		notice.Subject += " in a registry condition"
+		deprecation.Warn(notice)
+		return string(criteria.Accelerator)
+	}
+	return value
 }

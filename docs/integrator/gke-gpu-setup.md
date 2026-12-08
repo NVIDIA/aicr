@@ -184,13 +184,13 @@ Under `gke-default` **no device-plugin DaemonSet is rendered at all**
 label `gke-no-default-nvidia-gpu-device-plugin`. A labeled node fails the
 pre-flight closed (exit 2) before any check Job deploys.
 
-**NVSentinel's driver label is configured by the profile.** The NVSentinel
-labeler decides the node label `nvsentinel.dgxc.nvidia.com/driver.installed` by
+**NVSentinel's driver label is configured by the profile.** NVSentinel's
+`nvidia-labeler` decides the node label `nvsentinel.dgxc.nvidia.com/driver.installed` by
 watching for a GPU driver pod. Under `gke-default` the driver is provisioned at
 pool creation and finalized by an init container of GKE's kube-system
 DaemonSet, so there is **no driver pod the labeler can observe**. Left unset the
 label is never applied, and the three DaemonSets that select on it —
-`metadata-collector`, `syslog-health-monitor-regular`, and
+`nvidia-metadata-collector`, `syslog-health-monitor-regular`, and
 `syslog-health-monitor-kata` — come up with **0 desired pods**
 ([#2175](https://github.com/NVIDIA/aicr/issues/2175)).
 

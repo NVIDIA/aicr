@@ -1959,20 +1959,24 @@ which and why.
 
 ### Monitoring the public-good Rekor v2
 
-**The upstream [`sigstore/rekor-monitor`](https://github.com/sigstore/rekor-monitor)
-reusable workflow cannot monitor this log today.** It resolves which Rekor to
-read from Sigstore's *default* signing config, which lists only Rekor v1;
-Sigstore's [Rekor evolution post](https://blog.sigstore.dev/rekor-evolution/)
-states that the public-good instance will continue using Rekor v1 as the default
-log for the foreseeable future. The workflow's inputs are `file_issue`,
-`artifact_retention_days`, `once`, `config`, and `url`; none of them selects a
-different signing config, and pointing `url` at a v2 shard falls through to its
-v1 client and fails.
+Sigstore's *default* signing config lists only Rekor v1, and Sigstore's
+[Rekor evolution post](https://blog.sigstore.dev/rekor-evolution/) states that
+the public-good instance will continue using Rekor v1 as the default log for the
+foreseeable future. Before
+[sigstore/rekor-monitor#1118](https://github.com/sigstore/rekor-monitor/pull/1118)
+(merged 2026-12-01), the upstream
+[`sigstore/rekor-monitor`](https://github.com/sigstore/rekor-monitor) read only
+that default config, so pointing its `url` at a v2 shard fell through to its v1
+client and failed. From that commit on, it reads the v2 signing config first.
+AICR has not run the upstream reusable workflow against v2, and that workflow
+has no allowlist of released tags, so every legitimate release under the
+watched identity would be reported as a match.
 
-AICR hit that same wall and wrote `tools/rekor-monitor` for it. The tool resolves
-the v2 shard from the same signing config AICR signs against, then delegates the
-security-critical verification to upstream's library packages. It takes the
-watched identity as flags, so it monitors your identity as readily as AICR's:
+AICR monitors this log with `tools/rekor-monitor`. The tool resolves the v2
+shard from the same signing config AICR signs against, delegates the
+security-critical verification to upstream's library packages, and suppresses
+matches for tags your releases actually signed. It takes the watched identity as
+flags, so it monitors your identity as readily as AICR's:
 
 ```shell
 # Pin the tool you audit by commit SHA. Cloning the default branch means the
@@ -1980,14 +1984,19 @@ watched identity as flags, so it monitors your identity as readily as AICR's:
 # review. `git clone --branch` resolves only branch and tag names, so the
 # checkout is a separate step.
 git clone https://github.com/NVIDIA/aicr && cd aicr
-git checkout --detach d4f7bef460dc8d1ef7ea0334a6935c0038de88e4
+git checkout --detach 9f5c7b4da9ca5a1c5714267ca172b8cf64350360
 
 # Allowlist the tags a real release actually signed, so a legitimate release
-# does not alert. Derive it from your release workflow's completed run history,
-# never from `git tag --list`: an attacker-pushed or never-signed tag present in
-# the repository would be pre-suppressed. The workflow example below shows the
+# does not alert. Derive it from your release workflow's run history, never from
+# `git tag --list`: an attacker-pushed or never-signed tag present in the
+# repository would be pre-suppressed. The workflow example below shows the
 # query; run it once ahead of the monitor.
-go run ./tools/rekor-monitor \
+#
+# Build with the Go release AICR's CI uses at this commit (.go-version), not
+# the go line in go.mod, which is only the minimum: the monitor parses
+# certificates anyone can submit to the log. This runs exactly that release,
+# even over a newer local Go, and moves when you bump the commit above.
+GOTOOLCHAIN="go$(cat .go-version)" go run ./tools/rekor-monitor \
   --file checkpoint_v2.txt \
   --cert-subject '^https://github\.com/myorg/myrepo/\.github/workflows/release\.yaml@refs/tags/.*$' \
   --cert-issuer '^https://token\.actions\.githubusercontent\.com$' \
@@ -2035,11 +2044,14 @@ not have yet.
 Both examples here watch a tag-bearing release identity, so both pass
 `--known-tags-file`. Two residual gaps come with that suppression. An attacker
 who re-signs an *existing* release tag is suppressed, because that tag is
-legitimately on the allowlist. And the allowlist keys on a completed release run
-rather than on proof that the run's signing step succeeded, since signing happens
-mid-run and a release that flaked afterwards still produced a real entry. Closing
-both tightly needs a per-tag entry-count or provenance check, tracked in
-[#1887](https://github.com/NVIDIA/aicr/issues/1887).
+legitimately on the allowlist. And the allowlist keys on the existence of a
+release run, in any state and with any conclusion, rather than on proof that the
+run's signing step ran. That is deliberate: signing happens mid-run, so a release
+still in progress may already have produced a real entry, and one that flaked
+after signing has. The cost is that a run that never reached its signing step
+(queued, waiting for approval, cancelled, or failed early) still allowlists its
+tag. Closing both tightly needs a per-tag entry-count or provenance check,
+tracked in [#1887](https://github.com/NVIDIA/aicr/issues/1887).
 
 On a schedule, in your own repository:
 
@@ -2064,6 +2076,9 @@ env:
   # Must name the same workflow as CERT_SUBJECT: the SAN is
   # <this-workflow>@refs/tags/<tag>, so this workflow's run history is the
   # authoritative record of which tags a real release signed. Change both together.
+  # It must also run only on tag pushes: a branch-push run's head_branch is a
+  # branch name the runs API does not tell apart from a tag, so a branch named
+  # like a tag would allowlist that tag.
   RELEASE_WORKFLOW_FILE: release.yaml
 jobs:
   monitor:
@@ -2073,16 +2088,18 @@ jobs:
       contents: read
       actions: read   # prior checkpoint artifact + release workflow run history
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: NVIDIA/aicr
           # Pin the tool you audit by commit SHA. A scheduled security job should
           # not float on another project's default branch, and a tag is mutable;
           # bump this deliberately after review.
-          ref: d4f7bef460dc8d1ef7ea0334a6935c0038de88e4
-      - uses: actions/setup-go@v7
+          ref: 9f5c7b4da9ca5a1c5714267ca172b8cf64350360
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
-          go-version-file: go.mod
+          # The patched Go release, not go.mod's minimum: the monitor parses
+          # certificates anyone can submit to the log.
+          go-version-file: .go-version
 
       - name: Fetch previous checkpoint
         env:
@@ -2134,11 +2151,15 @@ jobs:
           # RELEASE_WORKFLOW_FILE is the proof that a real release signed <tag>.
           # Run history also persists after a tag or release is deleted, so an
           # ephemeral release candidate stays recognised. head_branch is the tag
-          # for a tag-push run. Require status=completed but accept any
-          # conclusion: signing happens mid-run, so a release that flaked in a
-          # later step still produced a legitimate entry.
+          # for a tag-push run. Accept runs in any state and with any conclusion:
+          # GitHub mints the SAN only while a run of this workflow is executing at
+          # refs/tags/<tag>, so the run's existence is the proof. Signing happens
+          # mid-run, so filtering on status=completed would alert on every
+          # release still in progress when the hourly scan reaches its entries,
+          # and a release that flaked in a later step still produced a
+          # legitimate entry.
           gh api --paginate \
-            "repos/${GITHUB_REPOSITORY}/actions/workflows/${RELEASE_WORKFLOW_FILE}/runs?event=push&status=completed&per_page=100" \
+            "repos/${GITHUB_REPOSITORY}/actions/workflows/${RELEASE_WORKFLOW_FILE}/runs?event=push&per_page=100" \
             > runs.json
           jq -rs '[.[].workflow_runs[] | select(.head_branch != null) | .head_branch] | unique | .[]' \
             runs.json > known-tags.txt
@@ -2156,7 +2177,7 @@ jobs:
             --cert-issuer "${CERT_ISSUER}" \
             --known-tags-file known-tags.txt
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: ${{ !cancelled() }}
         with:
           name: rekor-v2-checkpoint
@@ -2174,18 +2195,25 @@ jobs:
           if-no-files-found: ignore
 ```
 
-The `ref:` above and the `git checkout --detach` in the shell example are
-already full-length commit SHAs, because the source they pull in *is* the
-monitor you are trusting and a tag is mutable. The `uses:` action references are
-left as readable version tags so the example stays legible; pin those by SHA too
-in production, the same argument the digest-pinning advice earlier in this guide
-makes for images.
+Every reference above is a full-length commit SHA, because a tag is mutable: the
+`ref:` and the `git checkout --detach` in the shell example because the source
+they pull in *is* the monitor you are trusting, and the `uses:` actions because
+they run with the job's token. This is the same argument the digest-pinning
+advice earlier in this guide makes for images. The trailing comment on each
+`uses:` names the release its SHA was taken from, which is the form Dependabot
+and Renovate update.
 
-Two further hardening steps from AICR's own workflow are worth copying before
+Three further hardening steps from AICR's own workflow are worth copying before
 you rely on this. It branches notifications on the `CLASSIFICATION=` value, so
-that Sigstore or GitHub-API flakiness produces a quiet, self-healing failure
-rather than paging like a security event. And it wraps every checkpoint API call
-in a retry helper
+that a Sigstore or GitHub-API flake produces a quiet failure rather than paging
+like a security event. Quiet is not the same as ignored, because not every
+`operational` failure heals by itself: on 2026-11-06 the public v2 shard moved
+its checkpoint and tiles under `/api/v2`, and every `tools/rekor-monitor` pinned
+before [#4172](https://github.com/NVIDIA/aicr/pull/4172) failed `operational` on
+every run until its pin moved. So the workflow also opens a low-urgency issue
+after three consecutive non-security failures. If yours persists, check this
+section for a newer pin before waiting for upstream to recover. And it wraps
+every checkpoint API call in a retry helper
 ([`.github/scripts/gh-api-retry.sh`](https://github.com/NVIDIA/aicr/blob/main/.github/scripts/gh-api-retry.sh)),
 which recovers 5xx and 429 responses and publishes each response through
 `OUTFILE.part` so a failed attempt's error body can never be mistaken for a
