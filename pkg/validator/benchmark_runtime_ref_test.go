@@ -98,6 +98,7 @@ func TestResolveBenchmarkRuntimeRef(t *testing.T) {
 		wantCarrier string // expected injected nccl-benchmark-runtime value; "" = none injected
 		wantErr     bool
 		wantTimeout bool // expect a transient (ErrCodeTimeout) error rather than ErrCodeInvalidRequest
+		wantCancel  bool // expect ErrCodeCanceled rather than ErrCodeInvalidRequest
 		wantErrSub  string
 	}{
 		{
@@ -157,6 +158,13 @@ func TestResolveBenchmarkRuntimeRef(t *testing.T) {
 			dp:          &fakeDataProvider{readErr: errors.New(errors.ErrCodeTimeout, "context deadline exceeded")},
 			wantErr:     true,
 			wantTimeout: true,
+		},
+		{
+			name:       "canceled provider read preserves canceled code",
+			input:      perfInput(refC("gb200/mycloud")),
+			dp:         &fakeDataProvider{readErr: errors.WrapCtxErr(context.Canceled, errors.ErrCodeTimeout, "context ended")},
+			wantErr:    true,
+			wantCancel: true,
 		},
 		{
 			name:       "duplicate refs fail closed (blank must not hide non-blank)",
@@ -235,6 +243,9 @@ func TestResolveBenchmarkRuntimeRef(t *testing.T) {
 				wantCode := errors.ErrCodeInvalidRequest
 				if tt.wantTimeout {
 					wantCode = errors.ErrCodeTimeout
+				}
+				if tt.wantCancel {
+					wantCode = errors.ErrCodeCanceled
 				}
 				if errorstest.ReportedCode(err) != wantCode {
 					t.Errorf("error code = %v, want %v", err, wantCode)

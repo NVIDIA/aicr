@@ -1667,8 +1667,7 @@ func buildDataProvider(
 			ExternalOnly: s.externalOnly,
 		})
 		if err != nil {
-			return nil, errors.Wrap(errors.ErrCodeInvalidRequest,
-				"construct layered data provider", err)
+			return nil, layeredProviderError(err)
 		}
 		return layered, nil
 	case sourceKindEmbedded:
@@ -1678,6 +1677,16 @@ func buildDataProvider(
 	default:
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "unknown recipe source kind")
 	}
+}
+
+// layeredProviderError returns the error for a failure to open a
+// filesystem recipe source. A timeout keeps its code. A directory that
+// could not be read in time is not an invalid source.
+func layeredProviderError(err error) error {
+	if errors.IsTransient(err) {
+		return err
+	}
+	return errors.Wrap(errors.ErrCodeInvalidRequest, "construct layered data provider", err)
 }
 
 func buildOCIDataProvider(
