@@ -271,10 +271,13 @@ verification mode from each bundle's signature material. It verifies a keyless
 certificate against the Sigstore roots even when `--key` is supplied, and uses
 that key only for key-signed bundles. With no key, it reports “not verified: no
 key supplied” for a key-signed bundle and continues without crediting it.
-Malformed signature material or a bad signature fails the claim without retrying
-in the other mode. A broken pointer, a failed integrity check, the wrong predicate
-kind, or a bundle for another recipe also fails the claim. Admission never changes the signed environment or independently
-establishes that the declared hardware was present.
+Verify each pointer independently. If its bundle is unavailable, corrupt,
+wrong-kind, for another recipe, or fails signature verification, identify
+that pointer and reason without crediting it. Do not retry a bad signature
+in another mode. Keep verified results from other pointers, mark the report
+incomplete in text and JSON, and exit nonzero after emitting both results
+and diagnostics. A pointer path is not a verified signer identity.
+Admission never changes or independently verifies the declared environment.
 
 List each admitted, current, passing scenario result in the environment
 where it was reported, with its verified source, observed load and a reference
@@ -282,8 +285,8 @@ to its signed evidence. Compare currency against the resolved recipe revision an
 the effective inputs for that scenario, including pass conditions,
 referenced values, runner identity and result-interpretation version.
 First verify the recipe digest, slug, profile presence, selection and advertiser
-against the manifest-verified bundle recipe. An inconsistent binding fails the
-claim. For profiled scale evidence, compare the selection and well-formed
+against the manifest-verified bundle recipe. An inconsistent binding rejects
+the pointer and makes the report incomplete. For profiled scale evidence, compare the selection and well-formed
 signed policy-descriptor identity with the current selection and recipe-scoped
 policy when checking currency: lock rules can change without changing the
 recipe digest. Descriptor drift alone makes the result historical; it does not
@@ -348,7 +351,8 @@ coverage and freshness they require.
    without changing either verification result. At a fixed recipe digest, process
    old and current descriptor pointers together: only the current pass earns
    credit. Corrupt either manifest or sign a profile selection that contradicts
-   the bundled recipe: each must fail the claim. Test isolated runner and snapshot
+   the bundled recipe: neither earns credit, but a valid sibling still appears
+   in the incomplete report and the command exits nonzero. Test isolated runner and snapshot
    selectors, snapshot-free execution, and cleanup of an abandoned check without
    deleting tester resources. Cancel during deletion: the unsigned partial CTRF
    must identify the run and check and report cleanup as pending, not final.
@@ -359,7 +363,8 @@ coverage and freshness they require.
    independent observation must earn an entry labelled signer-declared.
    Test one pointer directory with passing keyless and key-signed bundles from
    admitted signers. The correct key credits both; no key credits only the
-   keyless pass and reports the missing key; a wrong key fails the claim.
+   keyless pass and reports the missing key. A signature that fails under its
+   matching key makes the report incomplete without erasing the keyless pass.
    Embed the scale allowlist separately. Test a listed, main-pinned scale
    workflow alongside a non-main `uat-kind.yaml` run listed only for recipe
    tests: both signatures verify, but only the scale workflow earns a scale
