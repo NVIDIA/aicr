@@ -16,9 +16,7 @@ package recipe
 
 import (
 	"context"
-	stderrors "errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"regexp"
 	"sort"
@@ -29,9 +27,9 @@ import (
 )
 
 // Manifest files are Go templates rendered by pkg/manifest, so they are matched
-// line by line rather than decoded whole: only documents whose top-level kind
-// is CustomResourceDefinition are decoded, and a document that still does not
-// parse because of template actions has its name read from its metadata lines.
+// line by line rather than decoded whole: only a document whose top-level kind
+// is CustomResourceDefinition is read, decoded as YAML when it has no template
+// action and from its metadata lines when it has one.
 var (
 	crdKindLine           = regexp.MustCompile(`(?m)^["']?kind["']?:[ \t]*["']?CustomResourceDefinition["']?[ \t]*(?:#.*)?\r?$`)
 	yamlDocumentSeparator = regexp.MustCompile(`(?m)^---[ \t]*(?:#.*)?\r?$`)
@@ -121,7 +119,7 @@ func validateCRDOwnership(ctx context.Context, provider DataProvider, refs []Com
 func manifestCRDNames(ctx context.Context, provider DataProvider, file string) ([]string, error) {
 	data, err := provider.ReadFile(ctx, file)
 	if err != nil {
-		if stderrors.Is(err, fs.ErrNotExist) {
+		if isNotFoundReadError(err) {
 			// Bundling reports a missing manifest against the data directory
 			// it was expected in; resolution has never required the file.
 			return nil, nil
@@ -179,8 +177,9 @@ func manifestCRDNames(ctx context.Context, provider DataProvider, file string) (
 
 // templatedCRDName reads metadata.name from the lines of a CRD document that
 // contains template actions. It reports false when the name is not a plain
-// static CRD name: a template action, a block scalar, or a name that a
-// template block still open at its line selects.
+// static CRD name on its own `name:` line under an unquoted `metadata:` key:
+// a template action, a block scalar, a flow mapping, an anchor or tag, or a
+// name that a template block still open at its line selects.
 func templatedCRDName(doc string) (string, bool) {
 	lines := strings.Split(doc, "\n")
 	depth := 0

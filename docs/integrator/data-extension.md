@@ -421,8 +421,9 @@ enabled components list manifest files that carry the same
 CustomResourceDefinition, `aicr recipe` fails with an error that names the CRD
 and both components. The check reads `manifestFiles` and `preManifestFiles`
 only, without rendering them, so it does not see CRDs an upstream chart
-installs from its own `crds/` directory, CRDs inside a template block, or CRDs
-whose name is a template action.
+installs from its own `crds/` directory, CRDs inside a template block, or, in
+a document that uses template actions, CRDs whose name is not a plain `name:`
+line.
 
 To keep both components in a recipe, disable one of them in the overlay with
 `overrides.enabled: false`. While `agentgateway` stays enabled, disable

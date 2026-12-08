@@ -16,6 +16,8 @@ package recipe
 
 import (
 	"context"
+	stderrors "errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -346,6 +348,20 @@ func TestValidateCRDOwnershipNamesBothOwners(t *testing.T) {
 	if !strings.Contains(err.Error(), want) {
 		t.Errorf("error %q does not contain %q", err, want)
 	}
+
+	var structured *errors.StructuredError
+	if !stderrors.As(err, &structured) {
+		t.Fatalf("error %T is not a StructuredError", err)
+	}
+	wantContext := map[string]any{
+		"reason":     "crd-ownership-conflict",
+		"crd":        "gateways.gateway.networking.k8s.io",
+		"components": []string{"agentgateway-crds", "gateway-api-crds"},
+		"files":      []string{"a.yaml", "b.yaml"},
+	}
+	if !reflect.DeepEqual(structured.Context, wantContext) {
+		t.Errorf("context = %v, want %v", structured.Context, wantContext)
+	}
 }
 
 func TestValidateCRDOwnershipHonorsCanceledContext(t *testing.T) {
@@ -468,5 +484,21 @@ func TestBuilderChecksCRDOwnershipThroughExternalOnlyCatalog(t *testing.T) {
 	errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
 	if !strings.Contains(err.Error(), "widgets.external.example.io is installed by both first-crds and second-crds") {
 		t.Errorf("error %q does not name the CRD and both owners", err)
+	}
+}
+
+// notFoundProvider reports every file as absent with a structured error, as a
+// DataProvider that is not backed by a filesystem may.
+type notFoundProvider struct{ *providertest.Provider }
+
+func (notFoundProvider) ReadFile(context.Context, string) ([]byte, error) {
+	return nil, errors.New(errors.ErrCodeNotFound, "no such manifest")
+}
+
+func TestValidateCRDOwnershipSkipsStructuredNotFound(t *testing.T) {
+	refs := []ComponentRef{{Name: "a", ManifestFiles: []string{"components/a/missing.yaml"}}}
+	provider := notFoundProvider{providertest.NewMap(nil)}
+	if err := validateCRDOwnership(context.Background(), provider, refs); err != nil {
+		t.Errorf("a manifest the provider reports as not found failed the check: %v", err)
 	}
 }
