@@ -214,6 +214,11 @@ func TestDerivationsReadTheGivenProvider(t *testing.T) {
 		}{
 			{"embedded", embedded, true},
 			{"replaced", replace(installerManifest, object), false},
+			// A list renders as one document but carries no objects.
+			{"empty List", replace(installerManifest, "apiVersion: v1\nkind: List\nitems: []\n"), true},
+			{"empty typed list", replace(installerManifest, "apiVersion: v1\nkind: ConfigMapList\nitems: []\n"), true},
+			{"List with an object", replace(installerManifest,
+				"apiVersion: v1\nkind: List\nitems:\n- apiVersion: v1\n  kind: ConfigMap\n  metadata:\n    name: listed\n"), false},
 		} {
 			got, err := RendersNoObjects(t.Context(), tt.dp, ref)
 			if err != nil || got != tt.want {

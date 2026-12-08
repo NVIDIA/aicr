@@ -79,13 +79,15 @@ func otherCatalog(t *testing.T) recipe.DataProvider {
 	}}
 }
 
-// deploymentCatalog is a validator catalog with expected-resources, an entry
-// that runs it under another name, and another deployment check.
+// deploymentCatalog is a validator catalog with expected-resources, entries
+// that run it under another name in the deployment and conformance phases,
+// and another deployment check.
 func deploymentCatalog() *catalog.ValidatorCatalog {
 	return &catalog.ValidatorCatalog{Validators: []catalog.ValidatorEntry{
 		{Name: v1.ExpectedResourcesCheckName, Phase: "deployment", Args: []string{v1.ExpectedResourcesCheckName}},
 		{Name: "site-resources", Phase: "deployment", Args: []string{v1.ExpectedResourcesCheckName}},
 		{Name: "operator-health", Phase: "deployment", Args: []string{"operator-health"}},
+		{Name: "site-conformance-resources", Phase: "conformance", Args: []string{v1.ExpectedResourcesCheckName}},
 	}}
 }
 
@@ -155,6 +157,12 @@ func TestDeriveCatalogInputsOnlyForChecksThatRun(t *testing.T) {
 		vi.Config.Deployment.Checks = []string{"site-resources"}
 		return vi
 	}
+	inConformance := func() *v1.ValidationInput {
+		vi := unreadable()
+		vi.Config.Deployment.Checks = []string{"operator-health"}
+		vi.Config.Conformance = &v1.ValidationPhase{Checks: []string{"site-conformance-resources"}}
+		return vi
+	}
 
 	tests := []struct {
 		name    string
@@ -171,6 +179,8 @@ func TestDeriveCatalogInputsOnlyForChecksThatRun(t *testing.T) {
 			skip: []string{v1.ExpectedResourcesCheckName}},
 		{name: "entry that runs the check under another name", input: aliased(), phases: []Phase{PhaseDeployment}, derives: true},
 		{name: "that entry skipped by the caller", input: aliased(), phases: []Phase{PhaseDeployment}, skip: []string{"site-resources"}},
+		{name: "entry that runs the check in another phase", input: inConformance(), phases: []Phase{PhaseConformance}, derives: true},
+		{name: "that entry outside the phases run", input: inConformance(), phases: []Phase{PhaseDeployment}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -17,7 +17,6 @@ package derive
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/manifest"
@@ -62,24 +61,14 @@ func RendersNoObjects(goCtx context.Context, dp recipe.DataProvider, ref recipe.
 			return false, errors.Wrap(errors.ErrCodeInternal,
 				fmt.Sprintf("failed to render manifest %s for component %s with effective values", path, ref.Name), rerr)
 		}
-		if renderedYAMLHasObjects(string(rendered)) {
+		objects, oerr := renderedObjects(rendered)
+		if oerr != nil {
+			return false, errors.Wrap(errors.ErrCodeInternal,
+				fmt.Sprintf("failed to read objects from manifest %s for component %s", path, ref.Name), oerr)
+		}
+		if len(objects) > 0 {
 			return false, nil
 		}
 	}
 	return true, nil
-}
-
-// renderedYAMLHasObjects reports whether rendered YAML contains at least one
-// non-empty document (comment-only and whitespace-only documents count as
-// empty), mirroring the bundler's empty-release detection.
-func renderedYAMLHasObjects(rendered string) bool {
-	for _, doc := range strings.Split(rendered, "\n---") {
-		for _, line := range strings.Split(doc, "\n") {
-			trimmed := strings.TrimSpace(line)
-			if trimmed != "" && !strings.HasPrefix(trimmed, "#") && trimmed != "---" {
-				return true
-			}
-		}
-	}
-	return false
 }

@@ -60,20 +60,26 @@ in `v1.CatalogInputVersion` take their expectations from
 `validationInput.Catalog` and fail with `INVALID_REQUEST` without it; they
 never read the catalog built into the validator image. Pass the
 `recipe.DataProvider` the recipe was resolved from, or `nil` for the embedded
-catalog, and the validator catalog you plan from (step 3), which says which
-checks the declared entries run.
+catalog, and the validator catalog, which says which checks the declared
+entries run. Load it here and plan from the same catalog in step 3.
 
 ```go
 import (
     v1 "aicr.run/pkg/validator/v1"
     "aicr.run/pkg/validator"
+    "aicr.run/pkg/validator/catalog"
 )
+
+cat, err := catalog.LoadWithDataProvider(ctx, nil, version, commit)
+if err != nil {
+    return err
+}
 
 if err := validator.DeriveCatalogInputs(ctx, dataProvider, cat, validationInput); err != nil {
     return err
 }
 
-err := validator.EnsureDataConfigMaps(
+err = validator.EnsureDataConfigMaps(
     ctx,
     clientset,
     namespace,
@@ -86,18 +92,14 @@ err := validator.EnsureDataConfigMaps(
 `EnsureDataConfigMaps` stays in `pkg/validator` because it touches
 Kubernetes API objects and is not part of the v1 wire contract.
 
-### 3. Load the catalog and plan
+### 3. Plan
+
+Plan from the catalog loaded in step 2.
 
 ```go
 import (
     v1 "aicr.run/pkg/validator/v1"
-    "aicr.run/pkg/validator/catalog"
 )
-
-cat, err := catalog.LoadWithDataProvider(ctx, nil, version, commit)
-if err != nil {
-    return err
-}
 
 serviceAccount := "my-validator-sa-" + runID
 
@@ -120,8 +122,8 @@ plans, err := v1.Plan(
 
 Notes:
 
-- `LoadWithDataProvider(ctx, nil, …)` uses the embedded catalog. Pass a
-  layered `recipe.DataProvider` to honor a `--data` overlay.
+- `LoadWithDataProvider(ctx, nil, …)` in step 2 uses the embedded catalog.
+  Pass a layered `recipe.DataProvider` to honor a `--data` overlay.
 - `serviceAccount` is yours to name. AICR's own CLI uses
   `aicr-validator-<runID>`; external controllers should pick a strategy
   consistent with their RBAC.

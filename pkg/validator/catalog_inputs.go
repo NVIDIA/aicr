@@ -16,7 +16,6 @@ package validator
 
 import (
 	"context"
-	"slices"
 
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/recipe"
@@ -36,8 +35,8 @@ const kubeflowTrainerComponent = "kubeflow-trainer"
 // themselves; a controller that calls EnsureDataConfigMaps and plans the Jobs
 // itself must call it first, with the provider it resolved the recipe from
 // and the validator catalog it plans from. What only the expected-resources
-// check reads is derived when vi declares a deployment entry of cat that runs
-// that check, under any name.
+// check reads is derived when vi declares an entry of cat that runs that
+// check, under any name and in any phase.
 //
 // Errors:
 //   - ErrCodeInvalidRequest when cat is nil.
@@ -48,7 +47,7 @@ func DeriveCatalogInputs(ctx context.Context, dp recipe.DataProvider, cat *catal
 	if cat == nil {
 		return errors.New(errors.ErrCodeInvalidRequest, "a validator catalog is required to derive check inputs")
 	}
-	return deriveCatalogInputs(ctx, dp, vi, runsCheck(cat, vi, v1.ExpectedResourcesCheckName, nil))
+	return deriveCatalogInputs(ctx, dp, vi, runsCheck(cat, PhaseOrder, vi, v1.ExpectedResourcesCheckName, nil))
 }
 
 // deriveCatalogInputs is DeriveCatalogInputs for this Validator's catalog
@@ -56,20 +55,21 @@ func DeriveCatalogInputs(ctx context.Context, dp recipe.DataProvider, cat *catal
 // phases will run that check, so a manifest it alone renders cannot fail a
 // run that leaves it out. Nothing has been written to the cluster yet.
 func (v *Validator) deriveCatalogInputs(ctx context.Context, cat *catalog.ValidatorCatalog, phases []Phase, vi *v1.ValidationInput) error {
-	runsExpectedResources := slices.Contains(phases, PhaseDeployment) &&
-		runsCheck(cat, vi, v1.ExpectedResourcesCheckName, v.skipsCheck)
-	return deriveCatalogInputs(ctx, v.dataProvider, vi, runsExpectedResources)
+	return deriveCatalogInputs(ctx, v.dataProvider, vi, runsCheck(cat, phases, vi, v1.ExpectedResourcesCheckName, v.skipsCheck))
 }
 
-// runsCheck reports whether vi declares a deployment entry of cat that runs
-// check and that skipped, when given, does not withhold.
-func runsCheck(cat *catalog.ValidatorCatalog, vi *v1.ValidationInput, check string, skipped func(string) bool) bool {
+// runsCheck reports whether vi declares, in one of phases, an entry of cat
+// that runs check and that skipped, when given, does not withhold. An entry
+// can run a check in a phase other than the stock one, under any name.
+func runsCheck(cat *catalog.ValidatorCatalog, phases []Phase, vi *v1.ValidationInput, check string, skipped func(string) bool) bool {
 	if cat == nil {
 		return false
 	}
-	for _, entry := range v1.FilterEntriesByValidation(cat.ForPhase(PhaseDeployment), PhaseDeployment, vi) {
-		if entry.Check() == check && (skipped == nil || !skipped(entry.Name)) {
-			return true
+	for _, phase := range phases {
+		for _, entry := range v1.FilterEntriesByValidation(cat.ForPhase(phase), phase, vi) {
+			if entry.Check() == check && (skipped == nil || !skipped(entry.Name)) {
+				return true
+			}
 		}
 	}
 	return false
