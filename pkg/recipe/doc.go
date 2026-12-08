@@ -26,7 +26,7 @@
 //
 //	type Criteria struct {
 //	    Service     CriteriaServiceType     // eks, gke, aks, oke, kind, lke, bcm, ocp, metal3, rke2, generic, k0s, mk8s, nvke, cks, any
-//	    Accelerator CriteriaAcceleratorType // h100, h200, gb10, gb200, gb300, b200, b300, a100, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any
+//	    Accelerator CriteriaAcceleratorType // h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any
 //	    Intent      CriteriaIntentType      // training, inference, any
 //	    OS          CriteriaOSType          // ubuntu, rhel, cos, amazonlinux, ol, talos, sles, rocky, any
 //	    Platform    CriteriaPlatformType    // dynamo, kubeflow, kueue, nim, runai, slurm, any
@@ -81,11 +81,13 @@
 // Accelerator types for GPU selection:
 //   - CriteriaAcceleratorH100: NVIDIA H100
 //   - CriteriaAcceleratorH200: NVIDIA H200
+//   - CriteriaAcceleratorGB10: NVIDIA GB10 (DGX Spark)
 //   - CriteriaAcceleratorGB200: NVIDIA GB200
 //   - CriteriaAcceleratorGB300: NVIDIA GB300
 //   - CriteriaAcceleratorB200: NVIDIA B200
 //   - CriteriaAcceleratorB300: NVIDIA B300 SXM (distinct from Grace Blackwell GB300)
 //   - CriteriaAcceleratorA100: NVIDIA A100
+//   - CriteriaAcceleratorL4: NVIDIA L4
 //   - CriteriaAcceleratorL40: NVIDIA L40
 //   - CriteriaAcceleratorL40S: NVIDIA L40S
 //   - CriteriaAcceleratorRTXPro6000: NVIDIA RTX PRO 6000
@@ -196,7 +198,7 @@
 //
 // The HTTP handler accepts these query parameters for GET requests:
 //   - service: eks, gke, aks, oke, kind, lke, bcm, ocp, metal3, rke2, generic, k0s, mk8s, nvke, cks, any (default: any)
-//   - accelerator: h100, h200, gb10, gb200, gb300, b200, b300, a100, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any (default: any)
+//   - accelerator: h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any (default: any)
 //   - gpu: alias for accelerator (backwards compatibility)
 //   - intent: training, inference, any (default: any)
 //   - os: ubuntu, rhel, cos, amazonlinux, ol, talos, sles, rocky, any (default: any)

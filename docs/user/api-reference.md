@@ -124,7 +124,7 @@ Generate an optimized configuration recipe based on environment parameters.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `service` | string | any | K8s service: `eks`, `gke`, `aks`, `oke`, `ocp`, `kind`, `lke`, `bcm`, `metal3`, `rke2`, `generic`, `k0s`, `mk8s`, `nvke`, `cks`, `any`. `mk8s` is Nebius Managed Service for Kubernetes; `nvke` is NVIDIA Kubernetes Engine (Forge/NICo bare metal). `generic` is a concrete value (self-managed Kubernetes with no distinguishing distro or provisioner; aliases: `self-managed`, `self`, `vanilla`); `any` is the wildcard and does not select `generic` recipes. `generic` is never inferred from a snapshot (the fingerprint reports the detected provisioner, such as `metal3` or `rke2`), so `generic` recipes require `service=generic` explicitly, also when a snapshot is supplied; recipe evidence records that dimension as `not-inferable` with the observed provider, which does not disqualify the evidence |
-| `accelerator` | string | any | GPU type: `h100`, `h200`, `gb10`, `gb200`, `gb300`, `b200`, `b300`, `a100`, `l40`, `l40s`, `rtx-pro-6000`, `vera-rubin-nvl72`, `any`. `b300` is B300 SXM, distinct from Grace Blackwell `gb300`. The earlier Vera Rubin accelerator value is deprecated in favor of `vera-rubin-nvl72`: it is still accepted, and the response then carries a `Link` header with `rel="deprecation"` |
+| `accelerator` | string | any | GPU type: `h100`, `h200`, `gb10`, `gb200`, `gb300`, `b200`, `b300`, `a100`, `l4`, `l40`, `l40s`, `rtx-pro-6000`, `vera-rubin-nvl72`, `any`. `b300` is B300 SXM, distinct from Grace Blackwell `gb300`. The earlier Vera Rubin accelerator value is deprecated in favor of `vera-rubin-nvl72`: it is still accepted, and the response then carries a `Link` header with `rel="deprecation"` |
 | `gpu` | string | any | Alias for `accelerator`, including its deprecated earlier Vera Rubin value |
 | `intent` | string | any | Workload: `training`, `inference`, `any` |
 | `os` | string | any | Node OS: `ubuntu`, `rhel`, `cos`, `amazonlinux`, `ol`, `talos`, `sles`, `rocky`, `any` |
@@ -1310,7 +1310,7 @@ openapi-generator-cli generate -i openapi.yaml -g typescript-fetch -o ./ts-clien
 
 **"Invalid accelerator type" error:**
 ```shell
-# Use valid values: h100, h200, gb10, gb200, gb300, b200, b300, a100, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any
+# Use valid values: h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any
 curl "http://localhost:8080/v1/recipe?accelerator=h100"
 ```
 

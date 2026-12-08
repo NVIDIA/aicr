@@ -68,6 +68,25 @@ func TestFromMeasurements_PCIBackfill(t *testing.T) {
 		}
 	})
 
+	t.Run("l4 PCI SKU backfills Accelerator as l4 (distinct from l40/l40s)", func(t *testing.T) {
+		got := FromMeasurements([]*measurement.Measurement{gpuHardwareMeasurement("l4")})
+		if got.Accelerator.Value != "l4" || got.Accelerator.Source != sourceAcceleratorPCI {
+			t.Errorf("Accelerator = %+v, want value l4 from PCI", got.Accelerator)
+		}
+		if got.GPUModel.Value != "l4" {
+			t.Errorf("GPUModel.Value = %q, want l4", got.GPUModel.Value)
+		}
+	})
+
+	t.Run("L4 GFD label resolves to l4, not l40", func(t *testing.T) {
+		got := FromMeasurements([]*measurement.Measurement{
+			topologyMeasurement(1, map[string]string{"nvidia.com/gpu.product": "NVIDIA-L4"}),
+		})
+		if got.Accelerator.Value != "l4" || got.Accelerator.Source != sourceTopologyGPU {
+			t.Errorf("Accelerator = %+v, want l4 from label", got.Accelerator)
+		}
+	})
+
 	t.Run("unsupported SKU populates GPUModel + unknown-sku note, never the matching Accelerator value", func(t *testing.T) {
 		// a10 is a known PCI SKU (device_ids.go) but is not a recipe-supported
 		// accelerator enum, so it exercises the unsupported-SKU path.

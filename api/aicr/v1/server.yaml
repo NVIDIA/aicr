@@ -1003,7 +1003,7 @@ components:
         rel="deprecation".
       schema:
         type: string
-        enum: [h100, h200, gb10, gb200, gb300, b200, b300, a100, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any]
+        enum: [h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any]
         default: any
     GPUAlias:
       name: gpu
@@ -1016,7 +1016,7 @@ components:
         rel="deprecation".
       schema:
         type: string
-        enum: [h100, h200, gb10, gb200, gb300, b200, b300, a100, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any]
+        enum: [h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any]
         default: any
     Intent:
       name: intent
@@ -1489,7 +1489,7 @@ components:
             deprecated in favor of `vera-rubin-nvl72`: it is still accepted
             through v1, and the response then carries a Link header with
             rel="deprecation".
-          enum: [h100, h200, gb10, gb200, gb300, b200, b300, a100, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any]
+          enum: [h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any]
           example: h100
         intent:
           type: string
