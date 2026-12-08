@@ -17,11 +17,17 @@
 
 namespace: nvidia-network-operator
 subscription:
-  name: nvidia-network-operator-certified
-  channel: v24.7
+  # The certified-operators catalog publishes the operator as package
+  # nvidia-network-operator (#4155). v26.7 matches the network-operator Helm
+  # chart pin (26.7.x).
+  name: nvidia-network-operator
+  channel: v26.7
   source: certified-operators
   sourceNamespace: openshift-marketplace
   installPlanApproval: Automatic
 operatorGroup:
   name: network-operator-group
+  # targetNamespaces defaults to the namespace above. The operator supports
+  # only the OwnNamespace and SingleNamespace install modes; AllNamespaces
+  # fails the CSV with UnsupportedOperatorGroup.
   targetNamespaces: []
