@@ -18,9 +18,9 @@
 namespace: gpu-operator
 subscription:
   name: gpu-operator-certified
-  # v26.7 carries gpu-operator v26.7.1, certified for OCP 4.18-4.22. A minor
-  # channel rather than stable, so a cluster never crosses a release line on
-  # its own under Automatic approval.
+  # v26.7 is certified for OCP 4.18-4.22. A minor channel rather than stable,
+  # so even with the pin dropped and Automatic approval a cluster never
+  # crosses a release line on its own.
   channel: v26.7
   # The exact version to install (#3660); OpenShift 4.19-4.22 all offer it.
   # It applies while name, channel, source and sourceNamespace are the ones

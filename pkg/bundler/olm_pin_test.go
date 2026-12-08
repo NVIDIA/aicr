@@ -71,24 +71,28 @@ func TestOLMPinnedStockValues(t *testing.T) {
 // it asks Argo CD to skip its health, which a held upgrade keeps Progressing.
 func TestOLMPinnedManifests(t *testing.T) {
 	const pin = "operator.v1.2.3"
+	const stockNamespace = "openshift-marketplace"
 	tests := []struct {
-		name         string
-		pkg          string
-		channel      string
-		source       string
-		startingCSV  string
-		approval     string
-		wantCSV      string
-		wantApproval string
+		name            string
+		pkg             string
+		channel         string
+		source          string
+		sourceNamespace string
+		startingCSV     string
+		approval        string
+		wantCSV         string
+		wantApproval    string
 	}{
-		{"stock pin", "operator", "stable", "catalog", "", "", pin, "Manual"},
-		{"channel override", "operator", "v25.10", "catalog", "", "", "", "Automatic"},
-		{"package override", "custom-operator", "stable", "catalog", "", "", "", "Automatic"},
-		{"catalog override", "operator", "stable", "my-mirror", "", "", "", "Automatic"},
-		{"explicit pin", "operator", "v25.10", "catalog", "operator.v25.10.1", "", "operator.v25.10.1", "Manual"},
-		{"numeric-looking pin", "operator", "v25.10", "catalog", "123", "", "123", "Manual"},
-		{"explicit Manual without a pin", "operator", "v25.10", "catalog", "", "Manual", "", "Manual"},
-		{"explicit Automatic with the pin", "operator", "stable", "catalog", "", "Automatic", pin, "Automatic"},
+		{"stock pin", "operator", "stable", "catalog", stockNamespace, "", "", pin, "Manual"},
+		{"channel override", "operator", "v25.10", "catalog", stockNamespace, "", "", "", "Automatic"},
+		{"package override", "custom-operator", "stable", "catalog", stockNamespace, "", "", "", "Automatic"},
+		{"catalog override", "operator", "stable", "my-mirror", stockNamespace, "", "", "", "Automatic"},
+		{"catalog namespace override", "operator", "stable", "catalog", "my-catalogs", "", "", "", "Automatic"},
+		{"explicit pin", "operator", "v25.10", "catalog", stockNamespace, "operator.v25.10.1", "", "operator.v25.10.1", "Manual"},
+		{"explicit pin on the stock channel", "operator", "stable", "catalog", stockNamespace, "operator.v1.2.4", "", "operator.v1.2.4", "Manual"},
+		{"numeric-looking pin", "operator", "v25.10", "catalog", stockNamespace, "123", "", "123", "Manual"},
+		{"explicit Manual without a pin", "operator", "v25.10", "catalog", stockNamespace, "", "Manual", "", "Manual"},
+		{"explicit Automatic with the pin", "operator", "stable", "catalog", stockNamespace, "", "Automatic", pin, "Automatic"},
 	}
 	for _, component := range pinnedOLMComponents {
 		for _, file := range []string{"subscription.yaml", "operatorgroup.yaml"} {
@@ -101,10 +105,10 @@ func TestOLMPinnedManifests(t *testing.T) {
 				t.Run(component+"/"+file+"/"+tt.name, func(t *testing.T) {
 					sub := map[string]any{
 						"name": tt.pkg, "channel": tt.channel, "source": tt.source,
-						"sourceNamespace": "openshift-marketplace",
+						"sourceNamespace": tt.sourceNamespace,
 						"pin": map[string]any{
 							"package": "operator", "channel": "stable", "source": "catalog",
-							"sourceNamespace": "openshift-marketplace", "csv": pin,
+							"sourceNamespace": stockNamespace, "csv": pin,
 						},
 					}
 					if tt.startingCSV != "" {
