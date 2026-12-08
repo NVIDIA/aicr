@@ -264,6 +264,22 @@ func TestValidateCRDOwnership(t *testing.T) {
 			"  name: backends.example.io\n" +
 			"spec:\n" +
 			"  group: {{ .Values.group }}\n"),
+		"components/a/block-configmap.yaml": []byte("apiVersion: v1\n" +
+			"kind: ConfigMap\n" +
+			"metadata:\n" +
+			"  name: backends.example.io\n" +
+			"data: {\n" +
+			"kind: CustomResourceDefinition\n" +
+			"}\n"),
+		"components/a/templated-block-configmap.yaml": []byte("apiVersion: v1\n" +
+			"kind: ConfigMap\n" +
+			"metadata:\n" +
+			"  name: backends.example.io\n" +
+			"  namespace: {{ .Release.Namespace }}\n" +
+			"data:\n" +
+			"  x: \"\n" +
+			"kind: CustomResourceDefinition\n" +
+			"  \"\n"),
 		"components/a/templated-name.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
 			"kind: CustomResourceDefinition\n" +
 			"metadata:\n" +
@@ -645,6 +661,29 @@ func TestValidateCRDOwnership(t *testing.T) {
 			code:    errors.ErrCodeInvalidRequest,
 		},
 		{
+			name: "a second kind line inside a value does not make another object a CRD owner",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/block-configmap.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+		},
+		{
+			name: "a templated document with two kind lines is skipped",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/templated-block-configmap.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+		},
+		{
+			name: "a missing manifest does not stop the check",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/absent.yaml", "components/b/backends.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+			wantErr: "backends.example.io",
+			code:    errors.ErrCodeInvalidRequest,
+		},
+		{
 			name: "a CRD document that does not parse fails closed",
 			refs: []ComponentRef{
 				{Name: "a", ManifestFiles: []string{"components/a/broken-crd.yaml"}},
@@ -890,6 +929,14 @@ func TestCheckCRDOwnership(t *testing.T) {
 				{Name: "d", ManifestFiles: []string{"d.yaml"}},
 			}},
 			wantWarning: "is not valid YAML",
+		},
+		{
+			name: "a manifest that cannot be read is warned about as an incomplete check",
+			ctx:  context.Background(),
+			result: &RecipeResult{provider: &pathErrorProvider{delegate: providertest.NewMap(files), failPath: "a.yaml", failErr: stderrors.New("disk fault")}, ComponentRefs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"a.yaml"}},
+			}},
+			wantWarning: "could not be completed",
 		},
 		{
 			name:     "a canceled context is still an error",

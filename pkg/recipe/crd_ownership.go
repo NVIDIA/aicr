@@ -62,14 +62,19 @@ var crdOwnershipNotice = deprecation.Notice{
 // CheckCRDOwnership runs ValidateCRDOwnership the way resolution does through
 // v1.x: a result that fails it is accepted with a warning, and with a
 // deprecation notice when two components do own one CRD, because such
-// recipes resolved before the check existed. From v2.0.0
-// resolution returns the error instead. The Builder runs it on every resolved
-// recipe unless WithDeferredCRDOwnershipCheck leaves it to the caller. A
-// failure of the check on a context that is done is still returned.
+// recipes resolved before the check existed. From v2.0.0 resolution returns
+// the error instead. A manifest that cannot be read is warned about as an
+// incomplete check. The Builder runs the check on every resolved recipe
+// unless WithDeferredCRDOwnershipCheck leaves it to the caller. A failure of
+// the check on a context that is done is still returned.
 func (r *RecipeResult) CheckCRDOwnership(ctx context.Context) error {
 	err := r.ValidateCRDOwnership(ctx)
 	if err == nil || ctx.Err() != nil {
 		return err
+	}
+	if !stderrors.Is(err, errors.New(errors.ErrCodeInvalidRequest, "")) {
+		slog.Warn("the CRD ownership check could not be completed", "error", err)
+		return nil
 	}
 	slog.Warn("recipe fails the CRD ownership check; resolution rejects it from "+crdOwnershipNotice.RemovedIn,
 		"error", err)
@@ -201,7 +206,12 @@ func manifestCRDNames(ctx context.Context, provider DataProvider, file string) (
 		if kind == nil && !isFlowStyleCRD(doc) {
 			continue
 		}
-		name, ok := crdName(doc)
+		// A top-level key appears once, so a second kind line sits inside a
+		// value and either one may be the object's kind.
+		name, ok := "", false
+		if kindLines(doc) < 2 {
+			name, ok = crdName(doc)
+		}
 		switch {
 		case ok:
 		case strings.Contains(doc, "{{"):
@@ -218,6 +228,23 @@ func manifestCRDNames(ctx context.Context, provider DataProvider, file string) (
 		names = append(names, name)
 	}
 	return names, nil
+}
+
+// kindLines counts the lines of doc that start with a kind key. It walks
+// line starts instead of running a multi-line regexp, which has to reach the
+// end of each document and costs milliseconds on the vendored CRD files.
+func kindLines(doc string) int {
+	count := 0
+	for line := doc; ; {
+		if strings.HasPrefix(line, "kind:") || strings.HasPrefix(line, `"kind":`) || strings.HasPrefix(line, "'kind':") {
+			count++
+		}
+		next := strings.IndexByte(line, '\n')
+		if next < 0 {
+			return count
+		}
+		line = line[next+1:]
+	}
 }
 
 // yamlDocuments splits text at its document markers: three dashes that start

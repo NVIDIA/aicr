@@ -3575,7 +3575,36 @@ func TestResolveRecipe_InheritFromWarnsOnCRDOwnersOnce(t *testing.T) {
 		"overlays/eks-inference.yaml": []byte(conflicting),
 	})
 
-	tests := []struct {
+	criteria := func(t *testing.T) *aicr.Criteria {
+		t.Helper()
+		crit, critErr := recipe.BuildCriteriaWithRegistry(nil,
+			recipe.WithServiceRegistry("eks"), recipe.WithIntentRegistry("inference"))
+		if critErr != nil {
+			t.Fatalf("setup: BuildCriteriaWithRegistry: %v", critErr)
+		}
+		return aicr.WrapCriteria(crit)
+	}
+	// Each entry point reaches the build and the inherit step on its own path.
+	resolvers := []struct {
+		name    string
+		resolve func(*testing.T, *aicr.Client, string) error
+	}{
+		{"from request", func(t *testing.T, c *aicr.Client, prior string) error {
+			_, resolveErr := c.ResolveRecipe(t.Context(),
+				aicr.RecipeRequest{Service: "eks", Intent: "inference", InheritFrom: prior})
+			return resolveErr
+		}},
+		{"from criteria", func(t *testing.T, c *aicr.Client, prior string) error {
+			_, resolveErr := c.ResolveRecipeFromCriteriaWithOptions(t.Context(), criteria(t), aicr.WithInheritFrom(prior))
+			return resolveErr
+		}},
+		{"from snapshot", func(t *testing.T, c *aicr.Client, prior string) error {
+			_, resolveErr := c.ResolveRecipeFromSnapshotWithOptions(
+				t.Context(), criteria(t), k8sVersionSnapshot(), aicr.WithInheritFrom(prior))
+			return resolveErr
+		}},
+	}
+	manifests := []struct {
 		name string
 		// priorManifest is what the prior artifact lists for gateway-api-crds.
 		priorManifest string
@@ -3583,6 +3612,18 @@ func TestResolveRecipe_InheritFromWarnsOnCRDOwnersOnce(t *testing.T) {
 	}{
 		{"a duplicate that inheritance keeps", crds, 1},
 		{"a duplicate that inheritance removes", "components/agentgateway/manifests/inference-gateway.yaml", 0},
+	}
+	type testCase struct {
+		name          string
+		resolve       func(*testing.T, *aicr.Client, string) error
+		priorManifest string
+		wantWarnings  int
+	}
+	tests := make([]testCase, 0, len(resolvers)*len(manifests))
+	for _, r := range resolvers {
+		for _, m := range manifests {
+			tests = append(tests, testCase{r.name + ", " + m.name, r.resolve, m.priorManifest, m.wantWarnings})
+		}
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -3604,9 +3645,8 @@ func TestResolveRecipe_InheritFromWarnsOnCRDOwnersOnce(t *testing.T) {
 				t.Fatalf("setup: write prior: %v", writeErr)
 			}
 
-			req := aicr.RecipeRequest{Service: "eks", Intent: "inference", InheritFrom: prior}
-			if _, err = client.ResolveRecipe(t.Context(), req); err != nil {
-				t.Fatalf("ResolveRecipe: %v", err)
+			if err = tt.resolve(t, client, prior); err != nil {
+				t.Fatalf("resolve: %v", err)
 			}
 			if got := strings.Count(logs.String(), "is installed by both"); got != tt.wantWarnings {
 				t.Errorf("CRD ownership warnings = %d, want %d: %s", got, tt.wantWarnings, &logs)
