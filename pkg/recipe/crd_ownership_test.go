@@ -206,6 +206,28 @@ func TestValidateCRDOwnership(t *testing.T) {
 		"components/a/flow-document.yaml": []byte("{apiVersion: apiextensions.k8s.io/v1, kind: CustomResourceDefinition, metadata: {name: backends.example.io}}\n"),
 		"components/a/mentions-crd.yaml": []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: backends.example.io\n" +
 			"data:\n  note: installs a CustomResourceDefinition\n"),
+		"components/a/templated-key-opens-value.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\n" +
+			"metadata:\n" +
+			"  {{ .Values.key }}: \"\n" +
+			"  name: backends.example.io\n" +
+			"  \"\n" +
+			"  name: widgets.example.io\n"),
+		"components/a/hash-glued-to-quote.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\n" +
+			"metadata:\n" +
+			"  a: \"x\"#\"\n" +
+			"  name: backends.example.io\n" +
+			"  \"\n" +
+			"  name: widgets.example.io\n"),
+		"components/a/open-value-before-metadata.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
+			"kind: CustomResourceDefinition\n" +
+			"x: \"\n" +
+			"metadata:\n" +
+			"  name: backends.example.io\n" +
+			"\"\n" +
+			"metadata:\n" +
+			"  name: widgets.example.io\n"),
 		"components/a/templated-name.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
 			"kind: CustomResourceDefinition\n" +
 			"metadata:\n" +
@@ -517,6 +539,29 @@ func TestValidateCRDOwnership(t *testing.T) {
 			name: "an object that only mentions the CRD kind is not a CRD",
 			refs: []ComponentRef{
 				{Name: "a", ManifestFiles: []string{"components/a/mentions-crd.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+		},
+		{
+			name: "a templated key that opens a value hides the name lines after it",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/templated-key-opens-value.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+		},
+		{
+			name: "a hash glued to a closing quote is not a comment",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/hash-glued-to-quote.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
+			wantErr: "is not valid YAML",
+			code:    errors.ErrCodeInvalidRequest,
+		},
+		{
+			name: "a metadata line inside a value opened before it is not the metadata",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/open-value-before-metadata.yaml"}},
 				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
 			},
 		},

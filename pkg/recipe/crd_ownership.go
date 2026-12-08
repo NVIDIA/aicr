@@ -40,7 +40,7 @@ var (
 	staticCRDName     = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+$`)
 	templateBlockOpen = regexp.MustCompile(`\{\{-?\s*(?:if|with|range|define|block)\b`)
 	templateBlockEnd  = regexp.MustCompile(`\{\{-?\s*end\b`)
-	closedQuotedValue = regexp.MustCompile(`^[^"'\[{]*:[ \t]+(?:"[^"\\]*"|'[^']*')[ \t]*(?:#.*)?$`)
+	closedQuotedValue = regexp.MustCompile(`^[^"'\[{]*:[ \t]+(?:"[^"\\]*"|'[^']*')(?:[ \t]+#.*)?[ \t]*$`)
 	templateAction    = regexp.MustCompile(`\{\{.*?\}\}`)
 	templateComment   = regexp.MustCompile(`(?s)\{\{-?\s*/\*.*?\*/\s*-?\}\}`)
 )
@@ -203,25 +203,29 @@ func yamlDocuments(text string) []string {
 // a plain static CRD name on its own `name:` line under an unquoted
 // `metadata:` key: a template action, a block scalar, a flow-style metadata,
 // an anchor or tag, a name that a template block still open at its line
-// selects, or a name that follows a metadata line with a flow collection or
-// with a quote that is not a `key: "value"` closed on that line, since such a
-// value can stay open across lines that then look like keys.
+// selects, or a name that follows a line with a flow collection or with a
+// quote that is not a `key: "value"` closed on that line, since such a value
+// can stay open across lines that then look like keys.
 func crdName(doc string) (string, bool) {
 	depth := 0
 	inMetadata := false
 	childIndent := -1
 	for line := range strings.SplitSeq(doc, "\n") {
 		line = strings.TrimRight(line, "\r")
-		if !inMetadata {
-			if metadataLine.MatchString(line) {
-				inMetadata = true
-			} else {
-				depth = templateDepth(depth, line)
-			}
+		trimmed := strings.TrimLeft(line, " \t")
+		rest := strings.TrimSpace(templateAction.ReplaceAllString(trimmed, ""))
+		if rest == "" || strings.HasPrefix(trimmed, "#") {
+			depth = templateDepth(depth, trimmed)
 			continue
 		}
-		trimmed := strings.TrimLeft(line, " \t")
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "{{") {
+		if !inMetadata && metadataLine.MatchString(line) {
+			inMetadata = true
+			continue
+		}
+		if strings.ContainsAny(rest, "\"'[{") && !closedQuotedValue.MatchString(rest) {
+			return "", false
+		}
+		if !inMetadata {
 			depth = templateDepth(depth, trimmed)
 			continue
 		}
@@ -243,11 +247,6 @@ func crdName(doc string) (string, bool) {
 				}
 				return name, true
 			}
-		}
-		if rest := templateAction.ReplaceAllString(trimmed, ""); strings.ContainsAny(rest, "\"'[{") &&
-			!closedQuotedValue.MatchString(rest) {
-
-			return "", false
 		}
 		depth = templateDepth(depth, trimmed)
 	}

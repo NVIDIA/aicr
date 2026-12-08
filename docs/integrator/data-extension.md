@@ -428,6 +428,7 @@ file that is already resolved. The check reads `manifestFiles` and `preManifestF
 only, without rendering them, so it does not see CRDs an upstream chart
 installs from its own `crds/` directory, CRDs inside a template block, or, in
 a document that uses template actions, CRDs whose name is not a plain `name:`
+line or follows a line with a flow collection or a quote not closed on that
 line.
 
 To keep both components in a recipe, disable one of them in the overlay with
