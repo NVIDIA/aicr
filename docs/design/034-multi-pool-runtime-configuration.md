@@ -47,6 +47,8 @@ remain shared through the ClusterPolicy.
   and any required auxiliary configuration.
 - Preserve legacy single-pool behavior and avoid changing another pool’s
   configuration when a pool is edited, reordered or removed.
+- Support one pool through the new path as well, so it can eventually become
+  the default for new clusters without requiring a second configuration model.
 - Reject invalid names, selection, types and references before deployment.
 - Bind validation and signed evidence to each pool’s effective configuration,
   actual nodes checked and coverage limits.
@@ -159,8 +161,9 @@ by the current stock catalog.
 
 The output contains one shared operator, two non-default driver policies and a
 GB200 ConfigMap. AICR’s post-manifest component owns the policies and ConfigMap
-separately from the operator chart release. This does not reproduce the GB200
-leaf’s network/fabric configuration, which needs separate targeting below.
+separately from the operator chart release. This driver-only example does not
+reproduce the GB200 leaf’s network/fabric configuration. The full bundle must
+also carry the applicable fabric settings and targeting described below.
 
 ### Required AICR changes
 
@@ -170,7 +173,7 @@ prepare, validate and report it:
 
 | Area / code | Existing support and gap | Required change |
 |---|---|---|
-| Central NVKE catalog: `recipes/overlays/`, `recipes/components/gpu-operator/` | Driver manifests already exist, but the catalog supplies one GPU configuration. | Add shared pool defaults and one named, non-default driver policy per pool (`spec.default: false`). Keep shared components installed once. |
+| Central NVKE catalog: `recipes/overlays/`, `recipes/components/` | Driver manifests already exist, but hardware-specific leaves supply one GPU configuration. | Add shared pool defaults and named, non-default driver policies (`spec.default: false`), retaining the applicable fabric, node-software and discovery settings described below. Keep shared components installed once. |
 | Bundle preparation: [bundler](../../pkg/bundler/bundler.go), [component helpers](../../pkg/component/overrides.go) | Structured overrides and deep merging already work; no integrated preparation/validation of a pool list exists. | Merge defaults independently into each pool. Apply existing input checks to pool entries; add cross-pool name/resource uniqueness, distinct values of one membership label, and auxiliary-reference ownership checks. For pool input, configure operator-managed driver-CR mode without an automatic default policy. |
 | Saved configuration: [recipe](../../pkg/recipe/metadata.go) and bundler | Bundle-time values do not automatically become persistent recipe configuration. | Save effective pool specifications, defaults and ownership settings in component `overrides`, so rebundling, validation and image tooling consume what was rendered. Preserve caller-owned inputs. |
 | Hardware and placement: catalog, [collectors](../../pkg/collector/), [snapshotter](../../pkg/snapshotter/), [validators](../../pkg/validator/), [checks](../../validators/) | Topology and node selection exist, but scalar GPU observations and homogeneous-node assumptions do not describe several pools. The common recipe also omits GPU-specific leaf constraints/resources. | Supply expected GPU/OS/architecture from NVKE pool/machine configuration; scope observations, constraints and every validator worker to the intended pool, including [NCCL](https://github.com/NVIDIA/aicr/issues/4063). Preserve shared checks and target required NFD/fabric/RDMA resources separately from driver policies. |
@@ -209,10 +212,30 @@ existing cluster-wide fingerprint comparison alone is insufficient.
 
 ### Compatibility with selected software
 
-Shared toolkit, device-plugin and exporter versions must support every selected
-pool. GB200/GB300 recipes already differ in OS, fabric and NFD requirements;
-changing driver policies alone does not preserve those differences. Include the
-required resources and constraints in the implementation and physical tests.
+Compare a mixed bundle with each hardware-specific single-pool bundle. Preserve
+the applicable settings for each pool, with shared controllers installed once:
+
+| Component | Catalog configuration to preserve or extend |
+|---|---|
+| GPU Operator | Named driver policies, module settings and selectors. Shared toolkit, device-plugin and exporter settings must support every selected pool. |
+| Network Operator | Shared networking infrastructure with correctly targeted NIC policies, SR-IOV configuration and IPAM/network attachments. Existing `NicNodePolicy` supports per-group NIC drivers/plugins when needed; the current NVKE GB200 path uses inbox drivers. |
+| NodeWright | Named, selected module/tuning resources with the appropriate package inputs and interruption budgets. Its existing `nodeSelectors` support pool targeting. |
+| Node Feature Discovery | The union of required hardware discovery rules and topology settings in the shared installation. Capability labels do not replace pool identity. |
+| NVSentinel | Applicable health monitors, node selection and expected-device-count grouping. Different settings for separate groups need verification; one monitor instance has one configured set of checks and thresholds. |
+| NVIDIA DRA driver | Compatible shared driver-root/IMEX settings, plugin coverage and correctly selected ComputeDomain participants. Different driver versions alone do not establish compatibility. |
+
+The GB200/GB300 generation comparison preserves the GB200 fabric resources while
+restricting them to its fabric group. A separate same-model example keeps two
+driver policies with independent rollout settings. Both use the existing catalog
+and manifest machinery without a binary change. Generation should remain catalog
+driven where possible; the preparation, saved-input and image-tooling gaps above
+still need implementation assessment.
+
+Optional workload platforms require their own comparison when selected:
+Kubeflow runtimes contain GPU counts and fabric settings; Slurm nodesets contain
+typed GPU resources; Kueue and Topograph describe resource admission and topology.
+For the shared NVKE telemetry and scheduler charts, check collection/query
+semantics and explicit workload selection before proposing changes.
 
 The initial proposal uses NVKE’s CLI/bundle deployment path. If NVKE selects the
 [AICR operator](027-aicr-operator.md), its homogeneous-group assumptions also need
@@ -271,7 +294,7 @@ wired into this PR’s CI.
 
 | Check | Result and limit |
 |---|---|
-| Single-GPU comparison | Pool driver specs match stock GB200/GB300 driver-CR references except intentional identity/selection differences. Operator Deployment and non-driver ClusterPolicy fields match; full hardware-specific bundles differ. |
+| Driver-only comparison | Pool driver specs match stock GB200/GB300 driver-CR references except intentional identity/selection differences. Operator Deployment and non-driver ClusterPolicy fields match; this earlier prototype omits fabric resources. |
 | Pool independence | Reordering, removing either pool, same-model pools and a three-pool case passed. |
 | Overrides/defaults | False/zero, empty tolerations, sidecars, registries and independent upgrades passed. The helper preserves nested manager/upgrade defaults; plain replacement had lost manager image settings. |
 | Invalid inputs | Guards rejected missing/duplicate names, absent versions, ambiguous selectors, unsupported fields, owned-reference failures and duplicate resources. Complete Go name/type/reference validation remains unimplemented. |
@@ -279,6 +302,31 @@ wired into this PR’s CI.
 | Deployment formats | Seven formats produced matching policies after wrapper rendering, including Flux’s deferred template. No controller applied them. |
 | Chart coupling | Renaming the upstream template broke the earlier adapter, not native generation. Native generation did not invoke Helm. |
 | Image handling | BOM extraction found both versions. The shared recipe could not determine per-pool image targets; that remains a tooling gap. |
+
+Follow-up comparisons used catalog
+[`500cec4`](https://github.com/NVIDIA/aicr/tree/500cec4553fb4f93eca37aadc4e595db726f0a1d)
+with local additions and the same released binary. The mixed GB200/GB300 output
+preserves both driver specifications and all 15 GB200 network/module resource
+specifications after declared naming and selection changes. Shared GPU Operator
+configuration matches both baselines; every shared component-values difference
+is accounted for. The six runtime charts above render, and selector checks pass
+against hypothetical nodes with overlapping NIC capabilities. Thirteen custom
+resources pass the available pinned-chart schemas; the four IPPool schemas were
+not available in those artifacts. These checks do not emulate admission or
+controller behavior.
+
+The follow-up catalog is explicitly selected through `--data`, not ready for
+unconditional central-catalog activation. Its generic NVKE overlay also affects
+single-GPU requests using that catalog, which fail without pool input. An
+integration must preserve the legacy selection path. The existing GB200 NCCL
+runtime also names the original rail attachments; pool-aware validation must
+use the attachments generated for its selected pool. The full-bundle prototype
+supplies fabric selectors separately from the driver list; integrating those
+inputs must keep pool and fabric selection consistent. These are follow-up
+integration tasks, not demonstrated deployment support.
+
+Deployment, runtime confirmation and questionable controller/software
+combinations remain future investigation after agreement on this ADR.
 
 The Go suite passed with the race detector: 13 test functions and 11 table
 subcases. No cluster was accessed, no Mokka integration was qualified and no GPU
