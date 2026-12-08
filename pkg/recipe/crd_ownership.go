@@ -211,6 +211,9 @@ func manifestCRDNames(ctx context.Context, provider DataProvider, file string) (
 			if name, err = decodedCRDName(doc, file); err != nil {
 				return nil, err
 			}
+			if name == "" {
+				continue
+			}
 		}
 		names = append(names, name)
 	}
@@ -316,9 +319,12 @@ func isFlowStyleCRD(doc string) bool {
 }
 
 // decodedCRDName decodes a CRD document that has no template action and
-// returns its metadata.name, failing when it does not parse or has none.
+// returns its metadata.name, failing when it does not parse or has none. It
+// returns no name for a document whose top-level kind is another one, which
+// a kind line inside a multi-line flow mapping can make look like a CRD.
 func decodedCRDName(doc, file string) (string, error) {
 	var crd struct {
+		Kind     string `yaml:"kind"`
 		Metadata struct {
 			Name string `yaml:"name"`
 		} `yaml:"metadata"`
@@ -326,6 +332,9 @@ func decodedCRDName(doc, file string) (string, error) {
 	if err := yaml.Unmarshal([]byte(doc), &crd); err != nil {
 		return "", errors.Wrap(errors.ErrCodeInvalidRequest,
 			"CustomResourceDefinition in manifest file "+file+" is not valid YAML", err)
+	}
+	if crd.Kind != crdKind {
+		return "", nil
 	}
 	if crd.Metadata.Name == "" {
 		return "", errors.New(errors.ErrCodeInvalidRequest,

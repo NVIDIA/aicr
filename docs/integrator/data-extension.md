@@ -473,8 +473,9 @@ spec:
 The replacement applies to every recipe that uses the mixin.
 
 The bundler drops a dependency edge that points at a disabled
-component, so a gateway that needs these CRDs should list both CRD components
-in its `dependencyRefs`; the enabled one keeps the ordering. A bundle-time
+component, so in a recipe that declares both CRD components, a gateway that
+needs these CRDs should list both in its `dependencyRefs`; the enabled one
+keeps the ordering. A bundle-time
 `--set <component>:enabled=false` does not clear the warning, because bundling
 starts from a recipe that resolution already produced.
 

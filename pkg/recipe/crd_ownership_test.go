@@ -252,6 +252,10 @@ func TestValidateCRDOwnership(t *testing.T) {
 			"  labels: # the owner's labels\n" +
 			"    app: {{ .Release.Name }}\n" +
 			"  name: backends.example.io # don't rename\n"),
+		"components/a/flow-configmap.yaml": []byte(
+			"{apiVersion: v1, kind: ConfigMap, metadata: {name: backends.example.io}, data: {\n" +
+				"kind: CustomResourceDefinition\n" +
+				"}}\n"),
 		"components/a/templated-name.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\n" +
 			"kind: CustomResourceDefinition\n" +
 			"metadata:\n" +
@@ -615,6 +619,13 @@ func TestValidateCRDOwnership(t *testing.T) {
 			},
 			wantErr: "backends.example.io",
 			code:    errors.ErrCodeInvalidRequest,
+		},
+		{
+			name: "a flow-style object of another kind is not a CRD owner",
+			refs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"components/a/flow-configmap.yaml"}},
+				{Name: "b", ManifestFiles: []string{"components/b/backends.yaml"}},
+			},
 		},
 		{
 			name: "a CRD document that does not parse fails closed",

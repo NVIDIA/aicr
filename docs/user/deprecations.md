@@ -725,9 +725,10 @@ by two of them. Under the `helm` deployer the second release fails Helm's
 ownership check on a CRD the first one installed. No recipe in the embedded
 catalog is affected. A `--data` catalog can be, and so can a recipe that takes
 manifest lists from a prior artifact with `--inherit-from`; there the check
-runs once, on the lists the recipe ends up with. A CRD document in
-a listed file that is not valid YAML, or has no `metadata.name`, gets the
-warning too.
+runs once, on the lists the recipe ends up with. The check reads CRD names; it
+does not validate the manifests. Where it has to decode a CRD document to find
+the name and the document is not valid YAML, or has no `metadata.name`, it
+logs a warning for that too.
 
 Through v1.x such a recipe still resolves. Every command that resolves it logs
 a warning that names the CRD and both components, and warns once per run that
