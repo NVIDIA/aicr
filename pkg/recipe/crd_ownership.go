@@ -65,8 +65,8 @@ var crdOwnershipNotice = deprecation.Notice{
 // recipes resolved before the check existed. From v2.0.0
 // resolution returns the error instead. The Builder runs it on every resolved
 // recipe; a caller that changes ComponentRefs afterwards, as inheriting a prior
-// artifact's manifest lists does, runs it again. A context that is done is
-// still an error.
+// artifact's manifest lists does, runs it again. A failure of the check on a
+// context that is done is still returned.
 func (r *RecipeResult) CheckCRDOwnership(ctx context.Context) error {
 	err := r.ValidateCRDOwnership(ctx)
 	if err == nil || ctx.Err() != nil {
