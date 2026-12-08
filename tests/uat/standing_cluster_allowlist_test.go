@@ -144,10 +144,14 @@ func TestStandingAttachAuthorizesRunner(t *testing.T) {
 		wantOut                 string
 		wantAdded               bool
 		wantUpdates             int
+		// wantCIDR is the RUNNER_CIDR the always() removal step reads; empty
+		// means attach must not export one.
+		wantCIDR string
 	}{
 		{
 			name: "appends the runner to the operator ranges", state: ready, ranges: operators, ip: "203.0.113.9",
 			wantRanges: "10.0.0.0/8\n198.51.100.7/32\n203.0.113.9/32", wantAdded: true, wantUpdates: 1,
+			wantCIDR: "203.0.113.9/32",
 		},
 		{
 			// The always() removal keys on RUNNER_CIDR_ADDED, so it must be
@@ -155,10 +159,11 @@ func TestStandingAttachAuthorizesRunner(t *testing.T) {
 			name: "records the runner before an update that fails", state: ready, ranges: operators, ip: "203.0.113.9",
 			flags:  []string{"update-fails"},
 			wantRC: 1, wantRanges: strings.TrimSpace(operators), wantAdded: true, wantUpdates: 1,
+			wantCIDR: "203.0.113.9/32",
 		},
 		{
 			name: "names an in-progress AKS operation as transient", state: "Upgrading\nRunning\n", ranges: operators, ip: "203.0.113.9",
-			wantRC: 1, wantRanges: strings.TrimSpace(operators), wantOut: "clears on its own",
+			wantRC: 1, wantRanges: strings.TrimSpace(operators), wantOut: "rerun once it finishes",
 		},
 		{
 			name: "refuses an unrestricted API server", state: ready, ranges: "", ip: "203.0.113.9",
@@ -179,6 +184,7 @@ func TestStandingAttachAuthorizesRunner(t *testing.T) {
 		{
 			name: "leaves an already authorized runner alone", state: ready, ranges: operators, ip: "198.51.100.7",
 			wantRanges: strings.TrimSpace(operators), wantOut: "already authorized",
+			wantCIDR: "198.51.100.7/32",
 		},
 	}
 	for _, tt := range tests {
@@ -199,6 +205,18 @@ func TestStandingAttachAuthorizesRunner(t *testing.T) {
 			added := strings.Contains(run.githubEnv, "RUNNER_CIDR_ADDED=true")
 			if added != tt.wantAdded {
 				t.Errorf("RUNNER_CIDR_ADDED recorded = %v, want %v; GITHUB_ENV:\n%s", added, tt.wantAdded, run.githubEnv)
+			}
+			var cidrs []string
+			for _, line := range strings.Split(run.githubEnv, "\n") {
+				if v, ok := strings.CutPrefix(line, "RUNNER_CIDR="); ok {
+					cidrs = append(cidrs, v)
+				}
+			}
+			switch {
+			case tt.wantCIDR == "" && len(cidrs) != 0:
+				t.Errorf("RUNNER_CIDR exported as %q, want none", cidrs)
+			case tt.wantCIDR != "" && (len(cidrs) != 1 || cidrs[0] != tt.wantCIDR):
+				t.Errorf("RUNNER_CIDR exported as %q, want exactly %q", cidrs, tt.wantCIDR)
 			}
 		})
 	}

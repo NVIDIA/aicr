@@ -610,7 +610,7 @@ jobs:
             --query '[provisioningState, powerState.code]' -o tsv --only-show-errors | tr '\n' ' ')
           if [[ "${STATE}" =~ ^(Updating|Upgrading)\  ]]; then
             echo "::error::standing cluster ${STANDING_CLUSTER} is not ready (provisioningState powerState: ${STATE}):" \
-              "an AKS operation, such as an automatic node-image upgrade, is in progress and clears on its own; rerun once it finishes"
+              "an AKS operation is in progress; rerun once it finishes, and fix the cluster by hand if it ends Failed"
             exit 1
           fi
           if [[ "${STATE}" != "Succeeded Running " ]]; then
@@ -779,7 +779,7 @@ jobs:
 
       # A standing cluster still carries the previous run's stack. Return it to
       # the fresh-AKS baseline so this run installs onto the same state a newly
-      # provisioned cluster would have (node labels excepted); prep and every
+      # provisioned cluster would have (node host state excepted); prep and every
       # later phase are skipped if the reset fails. The script refuses any
       # kubectl context other than the job-level STANDING_CLUSTER.
       - name: Reset standing cluster

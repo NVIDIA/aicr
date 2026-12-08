@@ -245,8 +245,9 @@ reservations:
     # No reservation-id: capacity is Azure subscription QUOTA (westus
     # NDSH100v5), not a capacity reservation. The name is still the lease
     # key, so contending runs queue exactly as on the reserved clouds; a
-    # quota-exhausted provision fails loudly at actuator apply time (the
-    # same posture as GCP — no pre-flight capacity assertion).
+    # failed provision fails loudly at actuator apply time (the same posture
+    # as GCP — no pre-flight capacity assertion). Here that failure means no
+    # westus capacity, not exhausted quota.
     # Nightly runs use the standing cluster aicr-h100-standing instead of
     # provisioning (STANDING_CLUSTER in uat-azure.yaml): westus has no
     # on-demand H100 capacity. See docs/contributor/uat.md.

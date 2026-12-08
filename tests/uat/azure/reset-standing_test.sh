@@ -41,6 +41,9 @@
 #   crd-reappears  the planted CRD is listed again after it deleted
 #   ns-reappears   the planted namespace is listed again after it deleted
 #   webhook-sticks the planted webhook survives deletion
+#   webhook-reappears
+#                  the planted webhook is recreated once, by the first Helm
+#                  uninstall after its deletion
 #   rbac-sticks    the AICR cluster RBAC survives deletion
 #   release-sticks uninstalled releases are still listed
 #   label-sticks   the stack node labels survive removal
@@ -48,6 +51,10 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SUBJECT="${SCRIPT_DIR}/reset-standing"
 CLUSTER=aicr-h100-standing
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "${WORK}"' EXIT
+case_n=0
 
 fail=0
 pass() { echo "ok: $1"; }
@@ -138,11 +145,12 @@ case "${joined}" in
       items+=',{"kind":"ClusterRole","metadata":{"name":"agent-reader","labels":{"app.kubernetes.io/managed-by":"aicr","app.kubernetes.io/component":"agent-rbac"}}}'
       if ! on rbac-gone; then
         items+=',{"kind":"ClusterRole","metadata":{"name":"aicr-node-reader","labels":{"app.kubernetes.io/managed-by":"aicr"}}}'
+        items+=',{"kind":"ClusterRole","metadata":{"name":"gpu-telemetry-reader","labels":{"app.kubernetes.io/managed-by":"aicr"}}}'
         items+=',{"kind":"ClusterRoleBinding","metadata":{"name":"aicr-validator-1a2b"}}'
       fi
     fi
     echo "{\"items\":[${items}]}" ;;
-  "delete clusterrole/aicr-node-reader clusterrolebinding/aicr-validator-1a2b --ignore-not-found") on rbac-sticks || mark rbac-gone ;;
+  "delete clusterrole/aicr-node-reader clusterrole/gpu-telemetry-reader clusterrolebinding/aicr-validator-1a2b --ignore-not-found") on rbac-sticks || mark rbac-gone ;;
   "get services -n default -o jsonpath="*)
     echo kubernetes
     on service && ! on service-gone && echo web-svc ;;
@@ -211,6 +219,10 @@ if on hook-fails && [[ "${name}" == gpu-operator && -z "${no_hooks}" ]]; then
   exit 1
 fi
 touch "${STUB_STATE}/uninstalled-${name}"
+if on webhook-reappears && on webhook-gone && ! on webhook-recreated; then
+  rm "${STUB_STATE}/webhook-gone"
+  touch "${STUB_STATE}/webhook-recreated"
+fi
 EOF
   cat >"${bin}/az" <<'EOF'
 #!/bin/bash
@@ -229,7 +241,9 @@ EOF
 run_case() {
   local context="$1" standing="$2"
   shift 2
-  STUB_STATE="$(mktemp -d)"
+  case_n=$((case_n + 1))
+  STUB_STATE="${WORK}/case-${case_n}"
+  mkdir -p "${STUB_STATE}"
   export STUB_STATE STUB_CLUSTER="${CLUSTER}"
   make_stubs "${STUB_STATE}/bin"
   echo "${context}" >"${STUB_STATE}/context"
@@ -368,8 +382,8 @@ else
   flunk "webhook delete line ${first_webhook:-none}, first uninstall line ${first_uninstall:-none}"
 fi
 expect_call "uninstall gpu-operator -n gpu-operator --no-hooks --ignore-not-found" "retries a failed uninstall without hooks"
-expect_call "delete clusterrole/aicr-node-reader clusterrolebinding/aicr-validator-1a2b --ignore-not-found" \
-  "deletes AICR's cluster RBAC, by label and by legacy name"
+expect_call "delete clusterrole/aicr-node-reader clusterrole/gpu-telemetry-reader clusterrolebinding/aicr-validator-1a2b --ignore-not-found" \
+  "deletes AICR's cluster RBAC, by label alone and by legacy name"
 expect_no_call "delete .*(system:node|aks-service-rolebinding|agent-reader)" \
   "keeps baseline cluster RBAC and an operator's agent-rbac objects"
 expect_no_call "uninstall aks-managed-" "keeps AKS's own add-on releases"
@@ -410,13 +424,23 @@ run_case "${CLUSTER}" "${CLUSTER}" planted ns-reappears
 expect_rc 1 "fails when a namespace is listed after the reset"
 expect_out "namespaces left: gpu-operator" "names the namespace left"
 
+run_case "${CLUSTER}" "${CLUSTER}" planted webhook-reappears
+expect_rc 0 "removes a webhook an operator recreates during the uninstalls"
+last_uninstall=$(grep -n ' uninstall ' <<<"${calls}" | tail -1 | cut -d: -f1)
+last_webhook=$(grep -n 'delete validatingwebhookconfigurations gpu-operator-validator ' <<<"${calls}" | tail -1 | cut -d: -f1)
+if [[ -n "${last_uninstall}" && -n "${last_webhook}" && "${last_webhook}" -gt "${last_uninstall}" ]]; then
+  pass "sweeps webhooks again after the last uninstall"
+else
+  flunk "last webhook delete line ${last_webhook:-none}, last uninstall line ${last_uninstall:-none}"
+fi
+
 run_case "${CLUSTER}" "${CLUSTER}" planted webhook-sticks
 expect_rc 1 "fails when a webhook survives"
 expect_out "webhooks left: validatingwebhookconfigurations gpu-operator-validator" "names the webhook left"
 
 run_case "${CLUSTER}" "${CLUSTER}" planted rbac-sticks
 expect_rc 1 "fails when AICR cluster RBAC survives"
-expect_out "AICR cluster RBAC left: clusterrole/aicr-node-reader clusterrolebinding/aicr-validator-1a2b" \
+expect_out "AICR cluster RBAC left: clusterrole/aicr-node-reader clusterrole/gpu-telemetry-reader clusterrolebinding/aicr-validator-1a2b" \
   "names the cluster RBAC left"
 
 run_case "${CLUSTER}" "${CLUSTER}" planted release-sticks
