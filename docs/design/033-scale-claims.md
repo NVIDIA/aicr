@@ -76,10 +76,13 @@ can stand in for the other or for a run on real GPU nodes.
 ## The recipe contract
 
 An overlay opts in with named checks using the existing inheritance rules.
-V1 has no recipe-level scale timeout. Each scenario uses its catalog Job
-deadline within the existing validator limits: the SDK operation cap stays
-75 minutes and the sweep age floor stays two hours. Multi-hour runs are
-out of scope. The effective phase is
+V1 has no recipe-level scale timeout. The SDK and controller share one
+75-minute operation budget across all scenarios in an invocation. The CLI
+sets no such overall deadline. Before creating any Job, validate every
+selected entry, including entries from `--data`, against the embedded
+catalog's timeout rules: the per-check wait and cleanup envelope must fit
+strictly below the operation budget and the two-hour sweep age floor.
+Multi-hour scenarios are out of scope. The effective phase is
 covered by the recipe digest, appears in the bundle's `recipe.yaml`, and is
 available through `aicr query --selector validation.scale`. It affects no
 other deployment output.
@@ -97,6 +100,8 @@ entry's scenario definition includes:
 
 - the runner configuration and the workload to exercise, including any
   workload and component references it depends on;
+- a declaration of disruptive actions: an empty list if none, otherwise
+  the operation and target for each (for example, restart the NFD controller);
 - prerequisites, how to apply the load, and the measurements and units
   that describe it (for example, nodes and pods per node, or the number
   and size of cached objects);
@@ -120,7 +125,8 @@ including `constraints`, `infrastructure`, `timeout` and `nodeSelection`.
 An empty effective list is not an opt-in: a leaf may clear inherited checks
 with `checks: []`. Fail with `ErrCodeInvalidRequest` on an unknown check,
 a check from another phase, or a scenario referencing a
-missing or disabled recipe component. Profile-bearing recipes decode
+missing or disabled recipe component. Reject a missing disruption declaration
+or an action without an operation or target. Profile-bearing recipes decode
 strictly: release a reader for the new field before adding it to those
 recipes ([ADR-022](022-artifact-maturity-and-deprecation.md) §3).
 
@@ -145,11 +151,12 @@ another runner or an orchestrator. Where not all nodes have real kubelets,
 the tester supplies `--scale-runner-node-selector` as a hard constraint
 on the validator Job only. It does not select targets for generated load.
 
-A scenario declares any disruptive action it performs and its target, so
-the tester can decide whether to run it on the supplied cluster. For example,
-a recovery scenario can restart a controller and measure its return to Ready.
-Kubernetes enforces the runner's permissions; AICR does not sandbox the
-runner or restrict its writes to the declared targets.
+Before choosing to run a scenario, the tester can inspect its declaration
+in the selected catalog entry. Before creating the first Job, `validate`
+prints each selected scenario's resolved operations and targets. Validator
+Jobs run with `cluster-admin`, including when the tester supplies the
+ServiceAccount. Run only trusted scenarios on the chosen cluster: the
+declaration describes intended writes but does not restrict them.
 
 Label scenario-created load and namespaces with run and check ownership.
 If a Job is abandoned or cancelled, validator cleanup removes resources
@@ -216,7 +223,8 @@ following in the evidence:
 - the tester's declared environment and relevant observed context, such as
   control-plane distribution and Kubernetes version, when known;
 - for each scenario, its name and digest of its effective definition
-  (including its pass conditions and referenced runner config), the
+  (including declared operations and targets, pass conditions and referenced
+  runner config), the
   runner identity and result-interpretation version, relevant resolved
   component versions and values, the observed load and measurements, and
   the final per-test status with bounded diagnostics.
@@ -242,9 +250,9 @@ qualify the requested target.
 
 Bind the deployment's sizing input to each result and print it per entry:
 `none` for defaults, otherwise the explicit GPU node count (`--nodes` or
-its install-time equivalent). Report component tiers only once implemented. Record whether the sizing was observed or declared by
-the signer; do not infer defaults from the recipe digest or observed node
-count. If sizing is unknown, say so rather than claiming default sizing. The
+its install-time equivalent). Report component tiers only once implemented.
+Record whether sizing was observed or signer-declared; do not infer
+defaults from the recipe digest or observed node count. If sizing is unknown, say so rather than claiming default sizing. The
 signature binds the signer's statement; it does not prove every live value
 was independently inspected. This rule is the same in simulated and real
 environments and does not change how ADR-030 selects sizing tiers.
@@ -351,8 +359,9 @@ coverage and freshness they require.
 - Claims depend on the input pointers. A publisher can omit failed runs;
   a claim is not a complete history of every attempt.
 - Any change to a leaf's canonical resolved recipe changes its digest,
-  including inherited chart-pin changes unrelated to a given scenario. Prior recipe-test evidence and all prior scale
-  entries for that leaf then become historical. Editing only a referenced
+  including inherited chart-pin changes unrelated to a given scenario.
+  Prior recipe-test evidence and all prior scale entries for that leaf
+  then become historical. Editing only a referenced
   catalog threshold leaves the recipe digest unchanged: the effective-input
   comparison retires only results for scenarios that use the changed threshold.
   Neither kind of edit changes Helm values or sizing.
@@ -369,6 +378,10 @@ coverage and freshness they require.
    selectors, snapshot-free execution, and a runner that never schedules.
    Test cancellation and killed-CLI sweep recovery without deleting a
    pre-existing resource. Partial output reports pending cleanup, not success.
+   Test that an oversized `--data` entry or an incomplete action declaration
+   is rejected before any Job is created. For a restart, check that the CLI
+   shows the operation and resolved target before Job creation and that
+   changing either changes the signed scenario-definition digest.
 3. **Sign and verify.** Bind each scenario and its observed load through
    the default redacted bundle. In the isolated CI lane sign with a test
    key, not a production identity. Reject scale evidence in recipe-test
