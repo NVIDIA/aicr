@@ -403,11 +403,11 @@ unit tests and by no CI lane.
 A gateway other than agentgateway gets the Gateway API and Inference Extension
 CRDs from the `gateway-api-crds` component: add a ref that lists the two
 manifests, and list it in the gateway's `dependencyRefs` so the CRDs are
-installed before it. Use it on a cluster where `agentgateway-crds` has not
-installed these CRDs. Where it has, the CRDs carry that Helm release's
-ownership annotations, AICR does not hand ownership over, and under the `helm`
-deployer the `gateway-api-crds` release fails Helm's ownership check on each
-of them.
+installed before it. Use it for a fresh install. On an existing Helm-managed
+install where `agentgateway-crds` installed these CRDs, they carry that Helm
+release's ownership annotations, AICR does not hand ownership over, and under
+the `helm` deployer the `gateway-api-crds` release fails Helm's ownership
+check on each of them.
 
 ```yaml
 componentRefs:
@@ -440,7 +440,39 @@ own CRDs. Disabling `agentgateway-crds` works only where the overlay chain
 itself declares that component. A recipe that takes it from the
 `platform-inference` mixin instead, such as `eks-inference`, can only disable
 `gateway-api-crds`: once an overlay names the component, resolution refuses
-the mixin's ref to it. The bundler drops a dependency edge that points at a disabled
+the mixin's ref to it.
+
+For a fresh install of such a recipe with a gateway other than agentgateway,
+replace the mixin instead. A file at `mixins/platform-inference.yaml` in the
+`--data` directory replaces the embedded one (see
+[Precedence rules](#precedence-rules)), so the replacement declares
+`gateway-api-crds` and the other gateway, and no overlay has to name a
+component the mixin carries. The gateway also needs its own entry in the
+directory's `registry.yaml`:
+
+```yaml
+kind: RecipeMixin
+apiVersion: aicr.run/v1beta1
+metadata:
+  name: platform-inference
+spec:
+  componentRefs:
+    - name: gateway-api-crds
+      type: Helm
+      manifestFiles:
+        - components/agentgateway-crds/manifests/gateway-api-crds.yaml
+        - components/agentgateway-crds/manifests/inference-extension-crds.yaml
+
+    - name: example-gateway
+      type: Helm
+      dependencyRefs:
+        - gateway-api-crds
+        - cert-manager
+```
+
+The replacement applies to every recipe that uses the mixin.
+
+The bundler drops a dependency edge that points at a disabled
 component, so a gateway that needs these CRDs should list both CRD components
 in its `dependencyRefs`; the enabled one keeps the ordering. A bundle-time
 `--set <component>:enabled=false` does not clear the warning, because bundling

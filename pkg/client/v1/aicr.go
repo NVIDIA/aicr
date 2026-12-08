@@ -1087,7 +1087,8 @@ func (c *Client) inheritIdentity(
 	if err := resolved.ValidateCoherence(); err != nil {
 		return err
 	}
-	// Inherited manifest lists can give two components the same CRD.
+	// The builder left this check for the manifest lists the prior artifact
+	// supplies, which can give two components the same CRD or take one away.
 	return resolved.CheckCRDOwnership(ctx)
 }
 
@@ -1289,6 +1290,10 @@ func recipeBuildOptions(opts ...RecipeResolveOption) (*recipeResolveConfig, []re
 	}
 	if cfg.tcpxoInterfaces != nil {
 		buildOpts = append(buildOpts, recipe.WithGKETCPXOInterfaces(*cfg.tcpxoInterfaces))
+	}
+	if cfg.inheritFrom != "" {
+		// inheritIdentity runs the check on the manifest lists it leaves.
+		buildOpts = append(buildOpts, recipe.WithDeferredCRDOwnershipCheck())
 	}
 	return cfg, buildOpts, nil
 }

@@ -20,6 +20,7 @@ import (
 	stderrors "errors"
 	"log/slog"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1019,5 +1020,100 @@ func BenchmarkValidateCRDOwnershipVendoredGatewayAPI(b *testing.B) {
 		if err := validateCRDOwnership(ctx, nil, refs); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+// On a recipe that takes agentgateway-crds from the platform-inference mixin,
+// an overlay cannot swap the CRD owner, but a --data directory can replace the
+// mixin file. The replacement declares gateway-api-crds and another gateway.
+func TestBuilderResolvesReplacedInferenceMixin(t *testing.T) {
+	const (
+		registry = `apiVersion: aicr.run/v1beta1
+kind: ComponentRegistry
+components:
+  - name: example-gateway
+    displayName: example-gateway
+    class: ops
+    helm:
+      defaultRepository: https://charts.example.com
+      defaultChart: example-gateway
+      defaultVersion: v1.0.0
+      defaultNamespace: example-gateway-system
+`
+		mixin = `kind: RecipeMixin
+apiVersion: aicr.run/v1beta1
+metadata:
+  name: platform-inference
+spec:
+  componentRefs:
+    - name: gateway-api-crds
+      type: Helm
+      manifestFiles:
+        - components/agentgateway-crds/manifests/gateway-api-crds.yaml
+        - components/agentgateway-crds/manifests/inference-extension-crds.yaml
+
+    - name: example-gateway
+      type: Helm
+      dependencyRefs:
+        - gateway-api-crds
+        - cert-manager
+`
+	)
+	provider, err := NewLayeredDataProvider(NewEmbeddedDataProvider(GetEmbeddedFS(), ""), LayeredProviderConfig{
+		ExternalDir: providertest.WriteDir(t, map[string][]byte{
+			RegistryFileName:                 []byte(registry),
+			"mixins/platform-inference.yaml": []byte(mixin),
+		}),
+	})
+	if err != nil {
+		t.Fatalf("NewLayeredDataProvider: %v", err)
+	}
+	t.Cleanup(func() { EvictCachedRegistry(provider) })
+
+	logs, notices := captureCRDOwnershipWarnings(t)
+	ctx := context.Background()
+	result, err := NewBuilder(WithDataProvider(provider)).BuildFromCriteria(ctx,
+		&Criteria{Service: CriteriaServiceEKS, Intent: CriteriaIntentInference})
+	if err != nil {
+		t.Fatalf("BuildFromCriteria() error = %v", err)
+	}
+	if err := result.ValidateCRDOwnership(ctx); err != nil {
+		t.Errorf("ValidateCRDOwnership() error = %v", err)
+	}
+	if logs.Len() != 0 || len(*notices) != 0 {
+		t.Errorf("warnings = %q, notices = %v, want none", logs, *notices)
+	}
+
+	owner := result.GetComponentRef("gateway-api-crds")
+	if owner == nil || !owner.IsEnabled() || len(owner.ManifestFiles) != 2 {
+		t.Fatalf("gateway-api-crds ref = %+v, want it enabled with both CRD manifests", owner)
+	}
+	if ref := result.GetComponentRef("agentgateway-crds"); ref != nil {
+		t.Errorf("agentgateway-crds ref = %+v, want the replaced mixin to leave it out", ref)
+	}
+	gateway := result.GetComponentRef("example-gateway")
+	if gateway == nil || !slices.Contains(gateway.DependencyRefs, "gateway-api-crds") {
+		t.Errorf("example-gateway ref = %+v, want it to depend on gateway-api-crds", gateway)
+	}
+}
+
+// A build with the check deferred says nothing; the caller's own call does.
+func TestBuilderDefersCRDOwnershipCheck(t *testing.T) {
+	provider := conflictingInferenceOverlay(t, NewEmbeddedDataProvider(GetEmbeddedFS(), ""), "")
+	logs, _ := captureCRDOwnershipWarnings(t)
+	ctx := context.Background()
+	result, err := NewBuilder(WithDataProvider(provider)).BuildFromCriteria(ctx,
+		&Criteria{Service: CriteriaServiceEKS, Intent: CriteriaIntentInference}, WithDeferredCRDOwnershipCheck())
+	if err != nil {
+		t.Fatalf("BuildFromCriteria() error = %v", err)
+	}
+	if logs.Len() != 0 {
+		t.Errorf("warnings during the build = %q, want none", logs)
+	}
+	if err := result.CheckCRDOwnership(ctx); err != nil {
+		t.Fatalf("CheckCRDOwnership() error = %v", err)
+	}
+	if !strings.Contains(logs.String(), "is installed by both") {
+		t.Errorf("warnings = %q, want one naming the duplicate CRD owners", logs)
 	}
 }

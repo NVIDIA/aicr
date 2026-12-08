@@ -724,7 +724,8 @@ every enabled component and checks that no CustomResourceDefinition is carried
 by two of them. Under the `helm` deployer the second release fails Helm's
 ownership check on a CRD the first one installed. No recipe in the embedded
 catalog is affected. A `--data` catalog can be, and so can a recipe that takes
-manifest lists from a prior artifact with `--inherit-from`. A CRD document in
+manifest lists from a prior artifact with `--inherit-from`; there the check
+runs once, on the lists the recipe ends up with. A CRD document in
 a listed file that is not valid YAML, or has no `metadata.name`, gets the
 warning too.
 

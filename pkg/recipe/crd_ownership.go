@@ -64,9 +64,8 @@ var crdOwnershipNotice = deprecation.Notice{
 // deprecation notice when two components do own one CRD, because such
 // recipes resolved before the check existed. From v2.0.0
 // resolution returns the error instead. The Builder runs it on every resolved
-// recipe; a caller that changes ComponentRefs afterwards, as inheriting a prior
-// artifact's manifest lists does, runs it again. A failure of the check on a
-// context that is done is still returned.
+// recipe unless WithDeferredCRDOwnershipCheck leaves it to the caller. A
+// failure of the check on a context that is done is still returned.
 func (r *RecipeResult) CheckCRDOwnership(ctx context.Context) error {
 	err := r.ValidateCRDOwnership(ctx)
 	if err == nil || ctx.Err() != nil {
@@ -79,6 +78,16 @@ func (r *RecipeResult) CheckCRDOwnership(ctx context.Context) error {
 		warnDeprecated(crdOwnershipNotice)
 	}
 	return nil
+}
+
+// WithDeferredCRDOwnershipCheck leaves CheckCRDOwnership to the caller, for a
+// build whose manifest lists the caller changes before the result is used, as
+// inheriting a prior artifact's lists does. The warning then describes the
+// recipe that is emitted, and is issued once.
+func WithDeferredCRDOwnershipCheck() BuildOption {
+	return func(cfg *buildConfig) {
+		cfg.deferCRDOwnership = true
+	}
 }
 
 // ValidateCRDOwnership rejects the result when two of its enabled components

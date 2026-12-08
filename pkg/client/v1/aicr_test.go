@@ -3546,8 +3546,72 @@ func TestResolveRecipe_InheritFromRechecksCRDOwnership(t *testing.T) {
 	if _, err = client.ResolveRecipe(t.Context(), inheritTestRequest(prior)); err != nil {
 		t.Fatalf("ResolveRecipe: %v, want the inherited duplicate CRD owner accepted with a warning", err)
 	}
-	if !strings.Contains(logs.String(), "is installed by both") {
-		t.Errorf("warnings = %q, want one naming the duplicate CRD owners", &logs)
+	if got := strings.Count(logs.String(), "is installed by both"); got != 1 {
+		t.Errorf("warnings = %q, want one naming the duplicate CRD owners, got %d", &logs, got)
+	}
+}
+
+// The CRD ownership warning describes the recipe that is emitted, so it is
+// issued once, after the prior artifact's manifest lists are applied.
+func TestResolveRecipe_InheritFromWarnsOnCRDOwnersOnce(t *testing.T) {
+	const crds = "components/agentgateway-crds/manifests/gateway-api-crds.yaml"
+	ctx := t.Context()
+	embedded := recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "")
+	overlay, err := embedded.ReadFile(ctx, "overlays/eks-inference.yaml")
+	if err != nil {
+		t.Fatalf("setup: read eks-inference overlay: %v", err)
+	}
+	conflicting := strings.Replace(string(overlay), "  componentRefs: []",
+		"  componentRefs:\n    - name: gateway-api-crds\n      type: Helm\n      manifestFiles:\n        - "+crds+"\n", 1)
+	if conflicting == string(overlay) {
+		t.Fatal("setup: eks-inference overlay no longer has an empty componentRefs list to extend")
+	}
+	registry, err := embedded.ReadFile(ctx, recipe.RegistryFileName)
+	if err != nil {
+		t.Fatalf("setup: read registry: %v", err)
+	}
+	dir := providertest.WriteDir(t, map[string][]byte{
+		recipe.RegistryFileName:       registry,
+		"overlays/eks-inference.yaml": []byte(conflicting),
+	})
+
+	tests := []struct {
+		name string
+		// priorManifest is what the prior artifact lists for gateway-api-crds.
+		priorManifest string
+		wantWarnings  int
+	}{
+		{"a duplicate that inheritance keeps", crds, 1},
+		{"a duplicate that inheritance removes", "components/agentgateway/manifests/inference-gateway.yaml", 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+			t.Cleanup(func() { slog.SetDefault(previous) })
+
+			client, err := aicr.NewClient(aicr.WithRecipeSource(aicr.FilesystemSource(dir)))
+			if err != nil {
+				t.Fatalf("NewClient: %v", err)
+			}
+			t.Cleanup(func() { _ = client.Close() })
+
+			prior := filepath.Join(t.TempDir(), "prior.yaml")
+			doc := "kind: RecipeResult\napiVersion: aicr.run/v1\nmetadata:\n  version: test\ncomponentRefs:\n" +
+				"  - name: gateway-api-crds\n    type: Helm\n    manifestFiles:\n      - " + tt.priorManifest + "\n"
+			if writeErr := os.WriteFile(prior, []byte(doc), 0o600); writeErr != nil {
+				t.Fatalf("setup: write prior: %v", writeErr)
+			}
+
+			req := aicr.RecipeRequest{Service: "eks", Intent: "inference", InheritFrom: prior}
+			if _, err = client.ResolveRecipe(t.Context(), req); err != nil {
+				t.Fatalf("ResolveRecipe: %v", err)
+			}
+			if got := strings.Count(logs.String(), "is installed by both"); got != tt.wantWarnings {
+				t.Errorf("CRD ownership warnings = %d, want %d: %s", got, tt.wantWarnings, &logs)
+			}
+		})
 	}
 }
 
