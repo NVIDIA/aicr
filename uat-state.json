@@ -25,11 +25,15 @@
   },
   {
     "id": "aws-h100-ct-2/inference",
-    "status": "pass"
+    "status": "fail",
+    "detail": "Assert EC2 capacity reservation (post-lease) failed",
+    "signal": "ambiguous"
   },
   {
     "id": "aws-h100-ct-2/training",
-    "status": "pass"
+    "status": "fail",
+    "detail": "Assert EC2 capacity reservation (post-lease) failed",
+    "signal": "ambiguous"
   },
   {
     "id": "azure-h100/inference",
@@ -53,9 +57,7 @@
   },
   {
     "id": "kind-h100/inference",
-    "status": "fail",
-    "detail": "readiness gate: expected-resources: deployment phase did not pass 2x consecutively within 3600s (last streak 0, 10…",
-    "signal": "product"
+    "status": "pass"
   },
   {
     "id": "kind-h100/training",
