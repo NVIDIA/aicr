@@ -129,8 +129,8 @@ func componentRenderInput(ref recipe.ComponentRef, values map[string]any) manife
 	}
 }
 
-// listKindSuffix ends the kind of a Kubernetes list, generic (List) or typed
-// (NodeWrightList), whose items Helm deploys as the resources they wrap.
+// listKindSuffix ends the kind of a typed list such as NodeWrightList. An
+// item that names no kind takes the list's kind without it.
 const listKindSuffix = "List"
 
 // renderedObjects decodes rendered manifest content as a YAML stream and
@@ -158,18 +158,19 @@ func renderedObjects(rendered []byte) ([]map[string]any, error) {
 	}
 }
 
-// flattenList returns doc, or the objects a list wraps: a List, or a typed
-// list such as NodeWrightList, whose kind ends in List. A document with no
-// content returns nothing.
+// flattenList returns doc, or the objects a list wraps. As in Kubernetes, a
+// document is a list when its items field is a sequence, whatever its kind:
+// a resource whose kind ends in List without items is an object. A document
+// with no content returns nothing.
 func flattenList(doc map[string]any) ([]map[string]any, error) {
 	if len(doc) == 0 {
 		return nil, nil
 	}
-	kind, _ := doc["kind"].(string)
-	if !strings.HasSuffix(kind, listKindSuffix) {
+	items, isList := doc["items"].([]any)
+	if !isList {
 		return []map[string]any{doc}, nil
 	}
-	items, _ := doc["items"].([]any)
+	kind, _ := doc["kind"].(string)
 	var out []map[string]any
 	for _, item := range items {
 		object, ok := item.(map[string]any)

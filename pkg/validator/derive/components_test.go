@@ -221,6 +221,9 @@ func TestDerivationsReadTheGivenProvider(t *testing.T) {
 			// A list renders as one document but carries no objects.
 			{"empty List", replace(installerManifest, "apiVersion: v1\nkind: List\nitems: []\n"), true},
 			{"empty typed list", replace(installerManifest, "apiVersion: v1\nkind: ConfigMapList\nitems: []\n"), true},
+			// Kubernetes decides list-ness by an items sequence, not the kind.
+			{"kind ending in List without items", replace(installerManifest,
+				"apiVersion: example.com/v1\nkind: IPAllowList\nmetadata:\n  name: allow\n"), false},
 			{"List with an object", replace(installerManifest,
 				"apiVersion: v1\nkind: List\nitems:\n- apiVersion: v1\n  kind: ConfigMap\n  metadata:\n    name: listed\n"), false},
 		} {
