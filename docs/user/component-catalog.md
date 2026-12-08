@@ -1721,9 +1721,9 @@ The mixin adds `snapshot` after `gpu-operator` and ahead of `dynamo-platform`, a
 **Storage.** The chart creates a ReadWriteMany claim for checkpoints, sized by `storage.pvc.size` (default `1Ti`), and AICR ships no shared storage. On a block-only default class, such as stock EKS, that claim cannot bind, so pass a class or an existing claim in the `snapshot` namespace. When you pass neither, `aicr bundle` warns but does not fail. It does not warn when `--dynamic` defers `storage.pvc.storageClass`, or a path above it, to install time; deferring only `storage.pvc.create` still warns, since the claim it can create has no class. An existing claim must itself be ReadWriteMany, because a restore can land on another node:
 
 ```shell
-aicr bundle -r recipe.yaml --shared-storage-class my-rwx-class -o ./bundles
+aicr bundle -r recipe.yaml --data ./my-data --shared-storage-class my-rwx-class -o ./bundles
 
-aicr bundle -r recipe.yaml \
+aicr bundle -r recipe.yaml --data ./my-data \
   --set snapshot:storage.pvc.create=false \
   --set snapshot:storage.pvc.name=my-checkpoint-claim \
   -o ./bundles

@@ -1270,9 +1270,9 @@ type RecipeMetadataSpec struct {
 	Criteria *Criteria `json:"criteria,omitempty" yaml:"criteria,omitempty"`
 
 	// Mixins is a list of mixin names to compose into this overlay.
-	// Mixins are loaded from recipes/mixins/ and carry only constraints
-	// and componentRefs. This field is loader metadata and is stripped
-	// from the materialized recipe result.
+	// Mixins are loaded from recipes/mixins/ and carry only constraints,
+	// componentRefs, and requiredComponents (see [RecipeMixin]). This field
+	// is loader metadata and is stripped from the materialized recipe result.
 	Mixins []string `json:"mixins,omitempty" yaml:"mixins,omitempty"`
 
 	// Constraints are deployment assumptions/requirements.
