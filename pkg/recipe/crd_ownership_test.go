@@ -15,12 +15,15 @@
 package recipe
 
 import (
+	"bytes"
 	"context"
 	stderrors "errors"
+	"log/slog"
 	"reflect"
 	"strings"
 	"testing"
 
+	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe/providertest"
@@ -724,22 +727,134 @@ func TestBuilderRejectsDisablingMixinCRDOwner(t *testing.T) {
 	}
 }
 
+// captureCRDOwnershipWarnings returns what CheckCRDOwnership logs and the
+// deprecation notices it issues for the rest of the test.
+func captureCRDOwnershipWarnings(t *testing.T) (*bytes.Buffer, *[]deprecation.Notice) {
+	t.Helper()
+	var logs bytes.Buffer
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+	var notices []deprecation.Notice
+	previousWarn := warnDeprecated
+	warnDeprecated = func(n deprecation.Notice) { notices = append(notices, n) }
+	t.Cleanup(func() { warnDeprecated = previousWarn })
+	return &logs, &notices
+}
+
 // An external overlay that adds gateway-api-crds beside the agentgateway-crds
 // ref the platform-inference mixin carries, both listing the same vendored
-// manifests, must fail resolution rather than produce a bundle whose second
-// release fails Helm's ownership check at install time.
-func TestBuilderRejectsDuplicateCRDOwners(t *testing.T) {
+// manifests, resolved before the check existed. Through v1.x it still
+// resolves, with a warning that names both owners and a deprecation notice.
+func TestBuilderWarnsOnDuplicateCRDOwners(t *testing.T) {
 	ctx := context.Background()
+	logs, notices := captureCRDOwnershipWarnings(t)
 	provider := conflictingInferenceOverlay(t, NewEmbeddedDataProvider(GetEmbeddedFS(), ""), "")
 
-	_, err := NewBuilder(WithDataProvider(provider)).BuildFromCriteria(ctx,
+	result, err := NewBuilder(WithDataProvider(provider)).BuildFromCriteria(ctx,
 		&Criteria{Service: CriteriaServiceEKS, Intent: CriteriaIntentInference})
-	if err == nil {
-		t.Fatal("BuildFromCriteria() succeeded, want a duplicate CRD owner error")
+	if err != nil {
+		t.Fatalf("BuildFromCriteria() error = %v, want the recipe accepted with a warning", err)
 	}
-	errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
-	if !strings.Contains(err.Error(), "installed by both agentgateway-crds and gateway-api-crds") {
-		t.Errorf("error %q does not name both owners", err)
+	if want := "installed by both agentgateway-crds and gateway-api-crds"; !strings.Contains(logs.String(), want) {
+		t.Errorf("warning %q does not contain %q", logs, want)
+	}
+	if len(*notices) != 1 || (*notices)[0] != crdOwnershipNotice {
+		t.Errorf("deprecation notices = %+v, want one crdOwnershipNotice", *notices)
+	}
+	errorstest.WantReportedCode(t, result.ValidateCRDOwnership(ctx), errors.ErrCodeInvalidRequest)
+}
+
+func TestCheckCRDOwnership(t *testing.T) {
+	files := map[string][]byte{
+		"a.yaml": []byte(crdDoc("backends.example.io")),
+		"b.yaml": []byte(crdDoc("backends.example.io")),
+		"c.yaml": []byte(crdDoc("widgets.example.io")),
+	}
+	duplicate := []ComponentRef{
+		{Name: "a", ManifestFiles: []string{"a.yaml"}},
+		{Name: "b", ManifestFiles: []string{"b.yaml"}},
+	}
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	tests := []struct {
+		name        string
+		ctx         context.Context
+		result      *RecipeResult
+		wantWarning string
+		wantNotices int
+		wantCode    errors.ErrorCode
+	}{
+		{name: "nil result", ctx: context.Background()},
+		{
+			name: "one owner per CRD",
+			ctx:  context.Background(),
+			result: &RecipeResult{provider: providertest.NewMap(files), ComponentRefs: []ComponentRef{
+				{Name: "a", ManifestFiles: []string{"a.yaml"}},
+				{Name: "c", ManifestFiles: []string{"c.yaml"}},
+			}},
+		},
+		{
+			name:        "duplicate owners are accepted with a warning",
+			ctx:         context.Background(),
+			result:      &RecipeResult{provider: providertest.NewMap(files), ComponentRefs: duplicate},
+			wantWarning: "backends.example.io is installed by both a and b",
+			wantNotices: 1,
+		},
+		{
+			name:     "a canceled context is still an error",
+			ctx:      canceled,
+			result:   &RecipeResult{provider: providertest.NewMap(files), ComponentRefs: duplicate},
+			wantCode: errors.ErrCodeCanceled,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logs, notices := captureCRDOwnershipWarnings(t)
+			err := tt.result.CheckCRDOwnership(tt.ctx)
+			if tt.wantCode == "" && err != nil {
+				t.Fatalf("CheckCRDOwnership() error = %v, want nil", err)
+			}
+			if tt.wantCode != "" {
+				errorstest.WantReportedCode(t, err, tt.wantCode)
+			}
+			if !strings.Contains(logs.String(), tt.wantWarning) || (tt.wantWarning == "" && logs.Len() > 0) {
+				t.Errorf("warnings = %q, want %q", logs, tt.wantWarning)
+			}
+			if len(*notices) != tt.wantNotices {
+				t.Errorf("deprecation notices = %+v, want %d", *notices, tt.wantNotices)
+			}
+		})
+	}
+}
+
+// Through v1.x the check only warns, so nothing else stops a shipped recipe
+// from giving one CRD two owners. Every embedded leaf must pass the check
+// resolution enforces from v2.0.0.
+func TestEmbeddedRecipesPassCRDOwnershipCheck(t *testing.T) {
+	ctx := context.Background()
+	store, err := buildMetadataStore(ctx, defaultEmbeddedProvider)
+	if err != nil {
+		t.Fatalf("buildMetadataStore: %v", err)
+	}
+	resolved := 0
+	for name, overlay := range store.Overlays {
+		if overlay.Spec.Criteria == nil {
+			continue
+		}
+		resolved++
+		t.Run(name, func(t *testing.T) {
+			result, err := store.BuildRecipeResult(ctx, overlay.Spec.Criteria)
+			if err != nil {
+				t.Fatalf("resolving %s: %v", name, err)
+			}
+			if err := result.ValidateCRDOwnership(ctx); err != nil {
+				t.Errorf("%s fails the CRD ownership check: %v", name, err)
+			}
+		})
+	}
+	if resolved == 0 {
+		t.Fatal("no overlay with criteria was found -- the overlay walker is broken")
 	}
 }
 
@@ -752,7 +867,7 @@ func TestRecipeResultValidateCRDOwnershipNilReceiver(t *testing.T) {
 
 // The check must read manifests through the provider the builder resolved
 // with. An external-only catalog's files do not exist in the embedded one, so
-// reading them there would treat both as missing and accept the conflict.
+// reading them there would treat both as missing and miss the conflict.
 func TestBuilderChecksCRDOwnershipThroughExternalOnlyCatalog(t *testing.T) {
 	ctx := context.Background()
 	registry := "apiVersion: aicr.run/v1beta1\nkind: ComponentRegistry\ncomponents:\n" +
@@ -778,13 +893,12 @@ func TestBuilderChecksCRDOwnershipThroughExternalOnlyCatalog(t *testing.T) {
 	}
 	t.Cleanup(func() { EvictCachedRegistry(provider) })
 
-	_, err = NewBuilder(WithDataProvider(provider)).BuildFromCriteria(ctx, &Criteria{Service: CriteriaServiceEKS})
-	if err == nil {
-		t.Fatal("BuildFromCriteria() succeeded, want the external-only duplicate CRD owner rejected")
+	logs, _ := captureCRDOwnershipWarnings(t)
+	if _, err = NewBuilder(WithDataProvider(provider)).BuildFromCriteria(ctx, &Criteria{Service: CriteriaServiceEKS}); err != nil {
+		t.Fatalf("BuildFromCriteria() error = %v, want the recipe accepted with a warning", err)
 	}
-	errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
-	if !strings.Contains(err.Error(), "widgets.external.example.io is installed by both first-crds and second-crds") {
-		t.Errorf("error %q does not name the CRD and both owners", err)
+	if want := "widgets.external.example.io is installed by both first-crds and second-crds"; !strings.Contains(logs.String(), want) {
+		t.Errorf("warning %q does not name the CRD and both owners (%q)", logs, want)
 	}
 }
 

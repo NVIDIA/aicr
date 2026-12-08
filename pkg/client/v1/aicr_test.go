@@ -15,10 +15,12 @@
 package aicr_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -3499,12 +3501,16 @@ func TestResolveRecipe_InheritFromRevalidatesCoherence(t *testing.T) {
 	}
 }
 
-// TestResolveRecipe_InheritFromRevalidatesCRDOwnership covers manifest lists
-// a prior artifact supplies after the builder checked CRD ownership: two
-// components that each inherit the same CRD manifest must be rejected rather
-// than reach a bundle whose second release fails Helm's ownership check.
-func TestResolveRecipe_InheritFromRevalidatesCRDOwnership(t *testing.T) {
-	t.Parallel()
+// TestResolveRecipe_InheritFromRechecksCRDOwnership covers manifest lists a
+// prior artifact supplies after the builder checked CRD ownership: two
+// components that each inherit the same CRD manifest are warned about, as a
+// recipe that resolves with that conflict is. Not parallel: it reads the
+// process-wide logger.
+func TestResolveRecipe_InheritFromRechecksCRDOwnership(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
 
 	client := inheritTestClient(t)
 	baseline, err := client.ResolveRecipe(t.Context(), inheritTestRequest(""))
@@ -3534,15 +3540,14 @@ func TestResolveRecipe_InheritFromRevalidatesCRDOwnership(t *testing.T) {
 		t.Fatalf("setup: write prior: %v", writeErr)
 	}
 
-	_, err = client.ResolveRecipe(t.Context(), inheritTestRequest(prior))
-	if err == nil {
-		t.Fatal("ResolveRecipe = nil error, want the inherited duplicate CRD owner rejected")
+	if strings.Contains(logs.String(), "is installed by both") {
+		t.Fatalf("setup: the baseline already warns about CRD owners: %s", &logs)
 	}
-	if errorstest.ReportedCode(err) != aicrerrors.ErrCodeInvalidRequest {
-		t.Errorf("error = %v, want ErrCodeInvalidRequest", err)
+	if _, err = client.ResolveRecipe(t.Context(), inheritTestRequest(prior)); err != nil {
+		t.Fatalf("ResolveRecipe: %v, want the inherited duplicate CRD owner accepted with a warning", err)
 	}
-	if !strings.Contains(err.Error(), "is installed by both") {
-		t.Errorf("error = %v, want it to name the duplicate CRD owners", err)
+	if !strings.Contains(logs.String(), "is installed by both") {
+		t.Errorf("warnings = %q, want one naming the duplicate CRD owners", &logs)
 	}
 }
 

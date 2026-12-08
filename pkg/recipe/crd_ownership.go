@@ -22,6 +22,7 @@ import (
 	"sort"
 	"strings"
 
+	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
 	"gopkg.in/yaml.v3"
 )
@@ -45,11 +46,36 @@ var (
 	templateComment   = regexp.MustCompile(`(?s)\{\{-?\s*/\*.*?\*/\s*-?\}\}`)
 )
 
+// crdOwnershipNotice announces that resolution stops accepting a recipe that
+// fails ValidateCRDOwnership.
+var crdOwnershipNotice = deprecation.Notice{
+	Subject:     "a recipe in which two components install the same CustomResourceDefinition",
+	Replacement: "a recipe that enables one of the two components, or lists the CRD's manifest file under one of them",
+	RemovedIn:   "v2.0.0",
+	Anchor:      "recipes-in-which-two-components-install-the-same-customresourcedefinition",
+}
+
+// CheckCRDOwnership runs ValidateCRDOwnership the way resolution does through
+// v1.x: a result that fails it is accepted with a warning and a deprecation
+// notice, because such recipes resolved before the check existed. From v2.0.0
+// resolution returns the error instead. The Builder runs it on every resolved
+// recipe; a caller that changes ComponentRefs afterwards, as inheriting a prior
+// artifact's manifest lists does, runs it again. A context that is done is
+// still an error.
+func (r *RecipeResult) CheckCRDOwnership(ctx context.Context) error {
+	err := r.ValidateCRDOwnership(ctx)
+	if err == nil || ctx.Err() != nil {
+		return err
+	}
+	slog.Warn("recipe fails the CRD ownership check; resolution rejects it from "+crdOwnershipNotice.RemovedIn,
+		"error", err)
+	warnDeprecated(crdOwnershipNotice)
+	return nil
+}
+
 // ValidateCRDOwnership rejects the result when two of its enabled components
 // install the same CustomResourceDefinition from their manifest files, reading
-// them through the result's DataProvider. The Builder runs it on every resolved
-// recipe; a caller that changes ComponentRefs afterwards, as inheriting a prior
-// artifact's manifest lists does, runs it again.
+// them through the result's DataProvider.
 func (r *RecipeResult) ValidateCRDOwnership(ctx context.Context) error {
 	if r == nil {
 		return nil

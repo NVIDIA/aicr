@@ -1088,7 +1088,7 @@ func (c *Client) inheritIdentity(
 		return err
 	}
 	// Inherited manifest lists can give two components the same CRD.
-	return resolved.ValidateCRDOwnership(ctx)
+	return resolved.CheckCRDOwnership(ctx)
 }
 
 // checkInheritCriteria rejects a prior artifact resolved for a different

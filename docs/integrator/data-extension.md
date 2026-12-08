@@ -419,12 +419,14 @@ componentRefs:
 ```
 
 The files are the ones `agentgateway-crds` installs, so a recipe enables one of
-the two components, never both. Recipe resolution enforces this: when two
+the two components, never both. Recipe resolution checks this: when two
 enabled components list manifest files that carry the same
-CustomResourceDefinition, resolution fails with an `INVALID_REQUEST` error,
-reason `crd-duplicate-owner`, that names the CRD and both components. It runs
-wherever a recipe is resolved; `aicr bundle` does not repeat it on a recipe
-file that is already resolved. The check reads `manifestFiles` and `preManifestFiles`
+CustomResourceDefinition, it logs a warning that names the CRD and both
+components. Through v1.x the recipe still resolves; from v2.0.0 resolution
+fails with an `INVALID_REQUEST` error, reason `crd-duplicate-owner`
+([deprecation entry](../user/deprecations.md#recipes-in-which-two-components-install-the-same-customresourcedefinition)).
+The check runs wherever a recipe is resolved; `aicr bundle` does not repeat it
+on a recipe file that is already resolved. It reads `manifestFiles` and `preManifestFiles`
 only, without rendering them, so it does not see CRDs an upstream chart
 installs from its own `crds/` directory, CRDs inside a template block, or, in
 a document that uses template actions, CRDs whose name is not a plain `name:`
@@ -441,7 +443,7 @@ itself declares that component. A recipe that takes it from the
 the mixin's ref to it. The bundler drops a dependency edge that points at a disabled
 component, so a gateway that needs these CRDs should list both CRD components
 in its `dependencyRefs`; the enabled one keeps the ordering. A bundle-time
-`--set <component>:enabled=false` cannot resolve the conflict, because bundling
+`--set <component>:enabled=false` does not clear the warning, because bundling
 starts from a recipe that resolution already produced.
 
 The performance validator's `gateway-epp` routing mode attaches its HTTPRoute
