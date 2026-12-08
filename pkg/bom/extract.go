@@ -16,8 +16,8 @@ package bom
 
 import (
 	"bytes"
-	// go-digest rejects a sha256 or sha512 digest unless its hash is linked,
-	// so linking both here keeps acceptance the same in every binary.
+	// go-digest rejects a sha256, sha384 or sha512 digest unless its hash is
+	// linked, so linking them here keeps acceptance the same in every binary.
 	_ "crypto/sha256"
 	_ "crypto/sha512"
 	stderrors "errors"
@@ -114,13 +114,15 @@ func stripHelmTemplates(data []byte) []byte {
 // A scalar that is itself a serialized YAML document is also recursed into,
 // e.g. a ConfigMap data value embedding a whole manifest.
 //
-// In a mapping with an `image` scalar, each `args` and `command` element, the
-// part after the first "=" in such an element that starts with "-", and each
-// `env` entry's `value` is also returned when it is a whole image reference
-// with a tag or a digest. Its first path segment must be a registry host that
-// contains a "." or is "localhost", with an optional port. A value tagged
-// with a taint effect, such as
-// nvidia.com/gpu:NoSchedule, is not returned.
+// In a mapping with an `image` scalar, set directly or through a YAML merge
+// key, each `args` and `command` element, the part after the first "=" in such
+// an element that starts with "-", and each `env` entry's `value` is also
+// returned when it is a whole image reference with a tag or a digest. Its
+// first path segment must be a registry host that contains a "." or is
+// "localhost", with an optional port. A value tagged with a taint effect, such
+// as nvidia.com/gpu:NoSchedule, is not returned. An extended resource and
+// quantity such as example.com/foo:1 cannot be told apart from an image and is
+// returned.
 //
 // Operator-built driver descriptors are returned as written in policy, which
 // is not a pullable tag; use ExtractImageSetFromYAML and DriverImage.Qualify to
@@ -764,8 +766,8 @@ func hasRegistryFirstSegment(v string) bool {
 // containerValueImages returns the image references that mapping n passes
 // to its process as an args or command element, the part after the first "="
 // in such an element that starts with "-", or an env entry's value, when n
-// also has an image scalar, set
-// directly or through a YAML merge key. Each value must pass isPassedImage.
+// also has an image scalar, set directly or through a YAML merge key. Each
+// value must pass isPassedImage.
 func containerValueImages(n *yaml.Node) []string {
 	if mappingValue(n, "image") == nil && mappingValue(n, "<<") == nil {
 		return nil

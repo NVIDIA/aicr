@@ -578,6 +578,7 @@ misses other images an operator launches or injects at run time, such as one
 whose tag the operator appends itself, one named without such a registry host
 (`nvidia/cuda:12.8.0`), one inside a shell command, or one tagged with a
 Kubernetes taint effect such as `NoSchedule`.
+
 `tools/mirror-coverage` prints each image a cluster's pods request that the
 list does not name in the requested form. It compares the image of every
 regular, init and ephemeral container in the pod specs, injected ones such as
