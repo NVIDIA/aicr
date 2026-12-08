@@ -76,7 +76,7 @@ Every component has a bundle class, `core` or `ops` ([ADR-018](https://github.co
 | **cert-manager-ocp-olm** | `core` | OLM installer for cert-manager on OpenShift. Creates the OperatorGroup and Subscription resources that install the certified cert-manager Operator via the Operator Lifecycle Manager. Paired with `cert-manager-ocp`. OCP-specific. | [cert-manager (Certified)](https://catalog.redhat.com/software/container-stacks/detail/5ec3f5a5eebc3d6acb0ee71c) |
 | **cert-manager-ocp** | `core` | cert-manager CertManager CR for OpenShift. The operand Deployments (controller, cainjector, webhook) land in a hardcoded `cert-manager` namespace regardless of the operator's own namespace. Deployed after `cert-manager-ocp-olm`. OCP-specific. | [cert-manager](https://github.com/cert-manager/cert-manager) |
 | **prometheus-adapter-ocp** | `ops` | Prometheus Adapter for OpenShift. Reuses the same upstream chart as `prometheus-adapter`, pointed at OCP's built-in Thanos Querier instead of kube-prometheus-stack (which stays disabled on OCP). No certified OCP operator exists for this component. OCP-specific. | [prometheus-adapter](https://github.com/kubernetes-sigs/prometheus-adapter) |
-| **nvidia-dra-driver-gpu-ocp** | `core` | NVIDIA DRA GPU driver for OpenShift. Reuses the same upstream chart as `nvidia-dra-driver-gpu`, with an added SCC RoleBinding granting the kubelet-plugin DaemonSet the host device access OCP's default restricted-v2 SCC forbids. No certified OCP operator exists for this component. OCP-specific. Known limitation: the driver-version annotation injected onto the DRA pod templates falls back to the `gpu-operator-ocp-olm` Subscription channel, which changes on a channel re-pin but not on every in-channel OLM auto-upgrade — so the stale-NVML rollout gate (#973) can still miss an in-channel driver bump on OCP; tracked in [#2135](https://github.com/NVIDIA/aicr/issues/2135). | [NVIDIA DRA Driver](https://github.com/kubernetes-sigs/dra-driver-nvidia-gpu) |
+| **nvidia-dra-driver-gpu-ocp** | `core` | NVIDIA DRA GPU driver for OpenShift. Reuses the same upstream chart as `nvidia-dra-driver-gpu`, with an added SCC RoleBinding granting the kubelet-plugin DaemonSet the host device access OCP's default restricted-v2 SCC forbids. No certified OCP operator exists for this component. OCP-specific. Known limitation: the driver-version annotation injected onto the DRA pod templates falls back to the `gpu-operator-ocp-olm` Subscription channel, which changes on a channel re-pin but not when OLM upgrades within the channel — an upgrade approved under the stock Manual pin, or an automatic one when the pin is dropped — so the stale-NVML rollout gate (#973) can still miss an in-channel driver bump on OCP; tracked in [#2135](https://github.com/NVIDIA/aicr/issues/2135). | [NVIDIA DRA Driver](https://github.com/kubernetes-sigs/dra-driver-nvidia-gpu) |
 | **k8s-nim-operator-ocp** | `ops` | NVIDIA NIM Operator for OpenShift. Reuses the same upstream chart as `k8s-nim-operator`, with OCP-specific RBAC. Requires `cert-manager-ocp` for admission-webhook TLS. OCP-specific. | [K8s NIM Operator](https://github.com/NVIDIA/k8s-nim-operator) |
 
 ## Vera Rubin NVL72 Preview coverage
@@ -3991,6 +3991,16 @@ kubectl get nicclusterpolicy nic-cluster-policy \
   -o jsonpath='{.spec.ofedDriver.version}{"\n"}'
 ```
 
+### `gpu-operator-ocp-olm` and `cert-manager-ocp-olm`: Subscriptions pinned to a CSV under Manual approval
+
+Earlier bundles subscribed both operators to their channel under Automatic approval. Newer bundles pin an exact CSV (`gpu-operator-certified.v26.7.3`, `cert-manager-operator.v1.20.1`) with Manual approval, and ship the OperatorGroup and Subscription as ordinary release resources instead of Helm hooks. Before upgrading a cluster deployed from an earlier bundle:
+
+- Check the installed CSV and any InstallPlan still running, then approve, re-pin or keep Automatic approval as [Existing installs](../integrator/openshift.md#existing-installs) describes. A cluster already newer than the pin cannot move back to it.
+- Under Manual approval, a pinned cluster no longer picks up in-channel upgrades on its own, including ones that carry security fixes for the operator or its operand images. Read each pending InstallPlan against the operator's security advisories before leaving it unapproved, as [Later versions](../integrator/openshift.md#later-versions) describes.
+- On Flux, set `spec.upgrade.serverSideApply: enabled` on the `gpu-operator-ocp-olm` and `cert-manager-ocp-olm` `HelmRelease` objects before the first upgrade if Flux first installed them client-side; otherwise the upgrade adopts the Subscription without its new spec and it stays unpinned. The field needs helm-controller v1.5.0, so on Flux older than v2.8.0 upgrade Flux first. Do not roll back past that upgrade: the rollback removes the OperatorGroup and Subscription, and the earlier hooks do not run to re-create them. See [Deployers](../integrator/openshift.md#deployers).
+
+This is not a component version boundary, so `aicr upgrade-check` does not report it.
+
 ### `grove`: `v0.1.0-alpha.8` (or earlier) to `v0.1.0-alpha.12`
 
 alpha.8's `clustertopologies.grove.io` CRD (kind `ClusterTopology`, shortname
@@ -4301,9 +4311,11 @@ therefore keeps that release's stricter copy after upgrading. Set `spec.numNodes
 explicitly on every `ComputeDomain`, as AICR's own manifests do; `0` is valid
 under both copies.
 
-**OpenShift (OLM).** The `gpu-operator-ocp-olm` Subscription tracks the
-certified `v26.7` channel, whose v26.7.1 bundle ships the same
-`computedomains` schema as the DRA driver chart. Its CSV declares ownership of
+**OpenShift (OLM).** The `gpu-operator-ocp-olm` Subscription pins
+`gpu-operator-certified.v26.7.3` on the certified `v26.7` channel. That
+bundle's `computedomains` CRD, read from the certified bundle image, has a
+schema identical to the DRA driver chart's (0.5.1), as does the `gpu-operator`
+v26.7.3 Helm chart's. Its CSV declares ownership of
 `computedomains` and `computedomaincliques`, while `nvidia-dra-driver-gpu-ocp`
 also installs `computedomains` from its chart. This pairing has not yet been
 verified on a live OpenShift cluster; see
