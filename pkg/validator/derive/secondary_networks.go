@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package main
+package derive
 
 import (
 	"bytes"
@@ -23,11 +23,9 @@ import (
 	"sort"
 	"strings"
 
-	"sigs.k8s.io/yaml"
-
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/recipe"
-	"aicr.run/pkg/validator/derive"
+	v1 "aicr.run/pkg/validator/v1"
 )
 
 // The manifest kinds secondary-network discovery reads, and the API group each
@@ -81,8 +79,8 @@ var templateActionOpen = []byte("{{")
 type attachmentKind string
 
 const (
-	attachmentKindSRIOV attachmentKind = "sriov"
-	attachmentKindNAD   attachmentKind = "nad"
+	attachmentKindSRIOV attachmentKind = v1.SecondaryNetworkKindSRIOV
+	attachmentKindNAD   attachmentKind = v1.SecondaryNetworkKindNAD
 )
 
 // secondaryNetwork is one NetworkAttachmentDefinition the recipe ships.
@@ -126,19 +124,60 @@ type declaredSecondaryNetworks struct {
 	poolSubnets map[string]netip.Prefix
 }
 
-// anyIPAM reports whether any declared network assigns an address.
-func (d declaredSecondaryNetworks) anyIPAM() bool {
-	for _, n := range d.networks {
-		if n.IPAMDeclared {
-			return true
+// SecondaryNetworks derives the secondary networks the enabled refs ship, for
+// the secondary-network-attachment check, reading values and manifests
+// through dp (nil reads the embedded catalog). It returns an empty value, not
+// nil, when they ship none.
+//
+// Errors:
+//   - ErrCodeCanceled or ErrCodeTimeout when ctx ends.
+//   - ErrCodeInternal when a manifest cannot be read, rendered or parsed, or
+//     one NAD or IPPool is declared twice with different content.
+func SecondaryNetworks(ctx context.Context, dp recipe.DataProvider, refs []recipe.ComponentRef) (*v1.SecondaryNetworks, error) {
+	enabled := make([]recipe.ComponentRef, 0, len(refs))
+	for _, ref := range refs {
+		if ref.IsEnabled() {
+			enabled = append(enabled, ref)
 		}
 	}
-	return false
+	declared, err := discoverSecondaryNetworks(ctx, dp, enabled)
+	if err != nil {
+		return nil, err
+	}
+	out := &v1.SecondaryNetworks{}
+	for _, n := range declared.networks {
+		subnets := make([]string, 0, len(n.IPAMSubnets))
+		for _, prefix := range n.IPAMSubnets {
+			subnets = append(subnets, prefix.String())
+		}
+		if len(subnets) == 0 {
+			subnets = nil
+		}
+		out.Networks = append(out.Networks, v1.SecondaryNetwork{
+			Namespace:      n.Namespace,
+			Name:           n.Name,
+			Resource:       n.Resource,
+			Kind:           string(n.Kind),
+			Source:         n.Source,
+			RequiresPCI:    n.RequiresPCI,
+			IPAMDeclared:   n.IPAMDeclared,
+			IPAMPools:      n.IPAMPools,
+			IPAMSubnets:    subnets,
+			IPAMUnverified: n.IPAMUnverified,
+		})
+	}
+	for name, subnet := range declared.poolSubnets {
+		if out.PoolSubnets == nil {
+			out.PoolSubnets = map[string]string{}
+		}
+		out.PoolSubnets[name] = subnet.String()
+	}
+	return out, nil
 }
 
 // discoverSecondaryNetworks derives the NADs the recipe ships by rendering its
-// manifests with each component's effective values, as
-// derive.RDMAFabricResources does for the fabric's device-plugin resources. Every ManifestFiles and
+// manifests with each component's effective values, as RDMAFabricResources
+// does for the fabric's device-plugin resources. Every ManifestFiles and
 // PreManifestFiles entry of every ref is a candidate (networkManifest), so
 // file names play no part, and a kind that only a template action produces,
 // from values or otherwise, is found in the rendered output.
@@ -154,6 +193,9 @@ func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, re
 	byKey := map[string]secondaryNetwork{}
 
 	for _, ref := range refs {
+		if err := goCtx.Err(); err != nil {
+			return declaredSecondaryNetworks{}, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "deriving secondary networks from the recipe catalog")
+		}
 		paths := append(append([]string(nil), ref.PreManifestFiles...), ref.ManifestFiles...)
 		for _, path := range paths {
 			rendered, candidate, err := networkManifest(goCtx, dp, ref, path)
@@ -192,13 +234,13 @@ func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, re
 func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, path string) ([]byte, bool, error) {
 	content, err := recipe.GetManifestContentWithContext(goCtx, dp, path)
 	if err != nil {
-		return nil, false, errors.Wrap(errors.ErrCodeInternal,
-			fmt.Sprintf("failed to load manifest %s for component %s", path, ref.Name), err)
+		return nil, false, catalogReadError(goCtx, err,
+			fmt.Sprintf("failed to load manifest %s for component %s", path, ref.Name))
 	}
 	if !bytes.Contains(content, templateActionOpen) && !namesSecondaryNetworkKind(content) {
 		return nil, false, nil
 	}
-	rendered, err := derive.RenderComponentManifest(goCtx, dp, ref, path, "secondary network")
+	rendered, err := RenderComponentManifest(goCtx, dp, ref, path, "secondary network")
 	if err != nil {
 		return nil, false, err
 	}
@@ -250,13 +292,6 @@ func mergePoolSubnets(dst, pools map[string]netip.Prefix) error {
 	return nil
 }
 
-// manifestTypeMeta is decoded first, so a document of another kind is never
-// decoded into networkManifestDoc, whose field types it need not share.
-type manifestTypeMeta struct {
-	APIVersion string `json:"apiVersion"`
-	Kind       string `json:"kind"`
-}
-
 // networkManifestDoc is the union of the fields discovery reads from the
 // secondary-network kinds; each kind fills only its own.
 type networkManifestDoc struct {
@@ -275,30 +310,31 @@ type networkManifestDoc struct {
 }
 
 // parseSecondaryNetworkManifest extracts the NADs and nv-ipam IPPool subnets
-// declared in rendered manifest content. releaseNamespace is the namespace an
-// object without metadata.namespace is applied to. Documents of other kinds,
-// or of a recognized kind in another API group, are skipped.
+// declared in rendered manifest content, following List items as the
+// deployment applies them. releaseNamespace is the namespace an object
+// without metadata.namespace is applied to. Objects of other kinds, or of a
+// recognized kind in another API group, are skipped; a document that does not
+// decode is an error.
 func parseSecondaryNetworkManifest(rendered []byte, releaseNamespace string) ([]secondaryNetwork, map[string]netip.Prefix, error) {
+	objects, err := renderedObjects(rendered)
+	if err != nil {
+		return nil, nil, err
+	}
 	var networks []secondaryNetwork
 	pools := map[string]netip.Prefix{}
-	for _, raw := range strings.Split(string(rendered), "\n---") {
-		if strings.TrimSpace(raw) == "" {
-			continue
-		}
-		var tm manifestTypeMeta
-		if err := yaml.Unmarshal([]byte(raw), &tm); err != nil {
-			return nil, nil, errors.Wrap(errors.ErrCodeInternal, "failed to decode manifest document", err)
-		}
-		group, _, _ := strings.Cut(tm.APIVersion, "/")
-		isSriov := (tm.Kind == kindSriovNetwork || tm.Kind == kindSriovIBNetwork) && group == sriovNetworkAPIGroup
-		isNAD := tm.Kind == kindNetworkAttachmentDef && group == networkAttachmentDefAPIGroup
-		isPool := tm.Kind == kindNVIPAMIPPool && group == nvIPAMAPIGroup
+	for _, object := range objects {
+		apiVersion, _ := object["apiVersion"].(string)
+		kind, _ := object["kind"].(string)
+		group, _, _ := strings.Cut(apiVersion, "/")
+		isSriov := (kind == kindSriovNetwork || kind == kindSriovIBNetwork) && group == sriovNetworkAPIGroup
+		isNAD := kind == kindNetworkAttachmentDef && group == networkAttachmentDefAPIGroup
+		isPool := kind == kindNVIPAMIPPool && group == nvIPAMAPIGroup
 		if !isSriov && !isNAD && !isPool {
 			continue
 		}
 		var doc networkManifestDoc
-		if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
-			return nil, nil, errors.Wrap(errors.ErrCodeInternal, "failed to decode "+tm.Kind+" document", err)
+		if err := decodeObject(object, &doc); err != nil {
+			return nil, nil, errors.Wrap(errors.ErrCodeInternal, "failed to decode "+kind+" document", err)
 		}
 		if isPool {
 			subnet, err := poolSubnet(doc)
@@ -312,11 +348,11 @@ func parseSecondaryNetworkManifest(rendered []byte, releaseNamespace string) ([]
 			pools[doc.Metadata.Name] = subnet
 			continue
 		}
-		n, err := networkFromDoc(tm.Kind, isSriov, doc, releaseNamespace)
+		n, err := networkFromDoc(kind, isSriov, doc, releaseNamespace)
 		if err != nil {
 			return nil, nil, err
 		}
-		if n.declaration, err = declarationOf(tm.Kind, n.Resource, []byte(raw)); err != nil {
+		if n.declaration, err = declarationOf(kind, n.Resource, object); err != nil {
 			return nil, nil, err
 		}
 		networks = append(networks, n)
@@ -335,11 +371,11 @@ func networkFromDoc(kind string, isSriov bool, doc networkManifestDoc, releaseNa
 // spec as canonical JSON. The JSON strings a spec embeds (a NAD's config, a
 // SriovNetwork's ipam) are decoded first, so formatting differences do not
 // make two equal declarations differ.
-func declarationOf(kind, resource string, raw []byte) (string, error) {
+func declarationOf(kind, resource string, object map[string]any) (string, error) {
 	var doc struct {
 		Spec map[string]any `json:"spec"`
 	}
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
+	if err := decodeObject(object, &doc); err != nil {
 		return "", errors.Wrap(errors.ErrCodeInternal, "failed to decode "+kind+" spec", err)
 	}
 	for _, field := range []string{"config", "ipam"} {
@@ -396,7 +432,7 @@ func sriovAttachment(kind string, doc networkManifestDoc, releaseNamespace strin
 	}
 	resource := doc.Spec.ResourceName
 	if !strings.Contains(resource, "/") {
-		resource = derive.SriovOperatorResourcePrefix + "/" + resource
+		resource = SriovOperatorResourcePrefix + "/" + resource
 	}
 	ipam, err := parseIPAMJSON(doc.Spec.IPAM)
 	if err != nil {

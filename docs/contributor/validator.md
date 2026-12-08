@@ -827,7 +827,7 @@ set on one, both bounded by `PodImage.Valid` and a record cap.
 ### Validation input version
 
 The validation input the Jobs mount carries `inputVersion`, the
-`v1.ValidationInputVersion` of the caller that wrote it (currently `2`).
+`v1.ValidationInputVersion` of the caller that wrote it (currently `3`).
 `validator.EnsureDataConfigMaps` sets it, so a value in a recipe is
 overwritten. An input that would not fit the ConfigMap's 1 MiB limit fails
 with `INVALID_REQUEST` before either data ConfigMap is written.
@@ -846,20 +846,25 @@ the catalog built into the image instead, which a layered or standalone
 catalog can differ from.
 
 `v1.CatalogInputVersion` lists each such check with the first input version
-that carries its inputs. Version 2 lists four:
+that carries its inputs:
 
-- `nccl-all-reduce-bw`, `nccl-all-reduce-bw-net` and `nccl-all-reduce-bw-nvls`
-  read the selected catalog's `kubeflow-trainer` pin
+- Version 2: `nccl-all-reduce-bw`, `nccl-all-reduce-bw-net` and
+  `nccl-all-reduce-bw-nvls` read the selected catalog's `kubeflow-trainer` pin
   (`catalog.kubeflowTrainerVersion`), the last source for the Trainer release
   they self-install.
-- `expected-resources` reads `catalog.components`: whether a value-gated
-  component renders no object, the Nodewright CR names a recipe's manifests
-  render, and the extended resources an RDMA fabric advertises.
+- Version 2: `expected-resources` reads `catalog.components`: whether a
+  value-gated component renders no object, the Nodewright CR names a recipe's
+  manifests render, and the extended resources an RDMA fabric advertises.
+- Version 3: `secondary-network-attachment` reads `catalog.secondaryNetworks`:
+  each NetworkAttachmentDefinition the enabled components render, directly or
+  as the NAD the SR-IOV Network Operator renders from a `SriovNetwork` or
+  `SriovIBNetwork`, and each nv-ipam IPPool's subnet. An empty value means the
+  recipe ships none; a missing one means the caller did not derive it.
 
 The caller derives these in `pkg/validator/derive`, reading values and
 manifests through its own `DataProvider`, and `pkg/validator` writes them
-before any validator Job runs. What only `expected-resources` reads is derived only
-when that check will run. A value that cannot be derived, such as a manifest
+before any validator Job runs. What only `expected-resources` or
+`secondary-network-attachment` reads is derived only when that check will run. A value that cannot be derived, such as a manifest
 that fails to render, stops the run before the validator prepares the cluster
 or launches a Job. Without `--snapshot`, `aicr validate` has already run its
 snapshot agent by then.
@@ -873,8 +878,9 @@ nor `AICR_NCCL_TRAINER_VERSION` gives a version.
 `Validator.ValidatePhases` and `ValidatePhase` derive these themselves. A
 controller that calls `validator.EnsureDataConfigMaps` and plans the Jobs
 itself must call `validator.DeriveCatalogInputs` first, or the listed checks
-fail. That function derives what `expected-resources` reads whenever the
-input declares an entry that runs the check, whichever Jobs the controller
+fail. That function derives what `expected-resources` or
+`secondary-network-attachment` reads whenever the input declares an entry
+that runs the check, whichever Jobs the controller
 goes on to plan, so a manifest that fails to render stops such a controller
 too. See `pkg/validator/v1/README.md`.
 
@@ -907,10 +913,10 @@ records no identity, or was composed with an artifact inventory:
   reports only through its exit code.
 
 With the embedded catalog and no inventory, no verdict is withheld. An image
-that reads input version 2 takes the caller's inputs, which then come from
-the embedded catalog; an image that predates version 2 reads the catalog
+that reads the version a check needs takes the caller's inputs, which then
+come from the embedded catalog; an image that predates it reads the catalog
 built into it, as before. A result that reports no version does not say
-which: its image may predate version 2, or its logs may not have been read. An artifact inventory counts as
+which: its image may predate the version, or its logs may not have been read. An artifact inventory counts as
 external although the recipe records `mode: embedded`, because it rewrites
 chart pins and image values the caller reads.
 
@@ -929,10 +935,10 @@ To move a check's catalog read to the caller:
 
 The CTRF report of each phase that ran its checks names the catalog the
 caller selected, in `results.environment.extra.catalog`, with the same `mode`
-and `digest` a recipe records as `metadata.catalog`. It does not show that
-every verdict was computed from that catalog: a check not listed in
-`v1.CatalogInputVersion` still reads the catalog built into its image; today
-that is `secondary-network-attachment`. It is absent when the
+and `digest` a recipe records as `metadata.catalog`. Every check that derives
+its expectations from the recipe catalog is listed in
+`v1.CatalogInputVersion`, so a listed check's verdict describes that catalog
+unless it is reported `other` as above. It is absent when the
 catalog records no identity, in `--no-cluster` mode, and in the report of a
 phase skipped because an earlier one failed. A catalog whose identity cannot
 be computed is logged as a warning and treated as recording none, so the run

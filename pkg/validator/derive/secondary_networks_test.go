@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package main
+package derive
 
 import (
 	"context"
@@ -23,14 +23,16 @@ import (
 	"strings"
 	"testing"
 
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/providertest"
+	v1 "aicr.run/pkg/validator/v1"
 )
 
 const (
 	sriovIBNetworksComponent     = "sriov-ib-networks"
 	testNetworkOperatorNamespace = "nvidia-network-operator"
-	secondaryNetworkCheck        = "secondary-network-attachment"
 )
 
 // railNetworks builds the n per-rail networks the NVKE manifests declare.
@@ -542,26 +544,26 @@ func TestShippedLeavesDeclareAttachmentCheck(t *testing.T) {
 			t.Errorf("leaf %s failed to resolve: %v", leaf.Entry.Name, leaf.Err)
 			continue
 		}
-		declared, derr := discoverSecondaryNetworks(context.Background(), nil, enabledComponentRefs(leaf.Result.ComponentRefs))
+		declared, derr := SecondaryNetworks(context.Background(), nil, leaf.Result.ComponentRefs)
 		if derr != nil {
-			t.Errorf("leaf %s: discoverSecondaryNetworks() error = %v", leaf.Entry.Name, derr)
+			t.Errorf("leaf %s: SecondaryNetworks() error = %v", leaf.Entry.Name, derr)
 			continue
 		}
 		var checks []string
 		if v := leaf.Result.Validation; v != nil && v.Deployment != nil {
 			checks = v.Deployment.Checks
 		}
-		ships, runs := len(declared.networks) > 0, slices.Contains(checks, secondaryNetworkCheck)
+		ships, runs := len(declared.Networks) > 0, slices.Contains(checks, v1.SecondaryNetworkAttachmentCheckName)
 		if ships {
 			shipping = append(shipping, leaf.Entry.Name)
 		}
 		switch {
 		case ships && !runs:
 			t.Errorf("leaf %s ships secondary network(s) %v but its deployment checks %v omit %s",
-				leaf.Entry.Name, networkKeys(declared.networks), checks, secondaryNetworkCheck)
+				leaf.Entry.Name, declared.Networks, checks, v1.SecondaryNetworkAttachmentCheckName)
 		case runs && !ships:
 			t.Errorf("leaf %s declares %s but ships no secondary network, so the check can only skip",
-				leaf.Entry.Name, secondaryNetworkCheck)
+				leaf.Entry.Name, v1.SecondaryNetworkAttachmentCheckName)
 		}
 	}
 	if len(shipping) == 0 {
@@ -815,5 +817,87 @@ spec:
 	if _, err := discoverSecondaryNetworks(context.Background(), dp,
 		[]recipe.ComponentRef{unresolvable("components/plain/manifests/templated.yaml")}); err == nil {
 		t.Error("a templated file whose values cannot be resolved passed discovery, want an error")
+	}
+}
+
+// SecondaryNetworks gives the caller's input the networks of the enabled refs
+// in wire form, and an empty value, not nil, when they ship none.
+func TestSecondaryNetworks(t *testing.T) {
+	t.Parallel()
+
+	dp := providertest.NewMap(map[string][]byte{
+		"components/custom-nets/manifests/nad.yaml": []byte(`apiVersion: k8s.cni.cncf.io/v1
+kind: NetworkAttachmentDefinition
+metadata:
+  name: shared
+  namespace: apps
+spec:
+  config: '{"type":"macvlan","ipam":{"type":"host-local","subnet":"10.1.0.7/24"}}'
+---
+apiVersion: nv-ipam.nvidia.com/v1alpha1
+kind: IPPool
+metadata:
+  name: pool-a
+spec:
+  subnet: 10.2.0.0/22
+`),
+	})
+	ref := recipe.ComponentRef{Name: "custom-nets", Namespace: "custom", ManifestFiles: []string{"components/custom-nets/manifests/nad.yaml"}}
+
+	got, err := SecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref})
+	if err != nil {
+		t.Fatalf("SecondaryNetworks() error = %v", err)
+	}
+	want := &v1.SecondaryNetworks{
+		Networks: []v1.SecondaryNetwork{{Namespace: "apps", Name: "shared", Kind: v1.SecondaryNetworkKindNAD,
+			Source: "NetworkAttachmentDefinition shared (component custom-nets)", IPAMDeclared: true,
+			IPAMSubnets: []string{"10.1.0.0/24"}}},
+		PoolSubnets: map[string]string{"pool-a": "10.2.0.0/22"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("SecondaryNetworks() = %+v, want %+v", got, want)
+	}
+
+	disabled := ref
+	disabled.Overrides = map[string]any{"enabled": false}
+	got, err = SecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{disabled})
+	if err != nil || got == nil || len(got.Networks) != 0 || len(got.PoolSubnets) != 0 {
+		t.Errorf("SecondaryNetworks(disabled ref) = %+v, %v; want an empty value", got, err)
+	}
+
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = SecondaryNetworks(canceled, dp, []recipe.ComponentRef{ref})
+	errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
+	// A ref with no manifest reads nothing, so only the loop's own check
+	// reports the canceled context.
+	_, err = SecondaryNetworks(canceled, dp, []recipe.ComponentRef{{Name: "gpu-operator"}})
+	errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
+}
+
+// A network wrapped in a List is discovered, as the deployment applies it.
+func TestDiscoverSecondaryNetworks_FollowsLists(t *testing.T) {
+	t.Parallel()
+
+	dp := providertest.NewMap(map[string][]byte{
+		"components/custom-nets/manifests/list.yaml": []byte(`apiVersion: v1
+kind: List
+items:
+- apiVersion: k8s.cni.cncf.io/v1
+  kind: NetworkAttachmentDefinition
+  metadata:
+    name: listed
+    namespace: apps
+  spec:
+    config: '{"type":"macvlan"}'
+`),
+	})
+	ref := recipe.ComponentRef{Name: "custom-nets", Namespace: "custom", ManifestFiles: []string{"components/custom-nets/manifests/list.yaml"}}
+	got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref})
+	if err != nil {
+		t.Fatalf("discoverSecondaryNetworks() error = %v", err)
+	}
+	if keys := networkKeys(got.networks); strings.Join(keys, ",") != "apps/listed" {
+		t.Errorf("networks = %v, want the NAD inside the List", keys)
 	}
 }
