@@ -649,6 +649,57 @@ reverts them.
 These overrides only change requests and limits. Free memory on the system
 nodes still decides whether the controllers fit.
 
+### Schedule and tune the generic GB300 NicClusterPolicy
+
+The generic GB300 recipe's `NicClusterPolicy` is a recipe manifest, not part
+of the Network Operator chart. It reads these `networkoperator` values:
+
+| Values path | Sets in the policy | Recipe value |
+|---|---|---|
+| `nicClusterPolicy.tolerations` | Tolerations of the fabric DaemonSets: the DOCA driver, the RDMA shared device plugin and the NIC configuration daemon | `nvidia.com/gpu` and `CriticalAddonsOnly` |
+| `nicClusterPolicy.deploymentTolerations` | Tolerations of the Deployments the operator creates from the policy | `CriticalAddonsOnly` |
+| `nicClusterPolicy.deploymentNodeAffinity` | Node affinity of those Deployments | none |
+| `ofedDriver.upgradePolicy.maxParallelUpgrades` | Nodes whose DOCA driver is upgraded at once; `0` is no limit | `1` |
+| `ofedDriver.upgradePolicy.drain.timeoutSeconds` | Drain timeout of a driver upgrade; `0` waits without a limit | `300` |
+| `ofedDriver.repoConfig.name` | ConfigMap of package repositories mounted into the DOCA build, for a kernel that comes from one | none; `repoConfig` is left out |
+
+The scheduling flags (`--system-node-selector`, `--system-node-toleration`,
+`--accelerated-node-toleration`) do not reach the policy. Set the affinity
+or a toleration list with `--set-json`. An affinity object is merged key by
+key into the recipe's, which is empty by default; lists inside it are
+replaced. A toleration list replaces the recipe's, so repeat the entries you
+want to keep. `[]` leaves the list out of the policy; a recipe whose values
+do not set a list gets the entries in the table:
+
+```bash
+aicr bundle --recipe recipe.yaml \
+  --set-json 'networkoperator:nicClusterPolicy.tolerations=[{"key":"nvidia.com/gpu","operator":"Exists"},{"key":"CriticalAddonsOnly","operator":"Exists"},{"key":"example.com/reserved","operator":"Exists"}]' \
+  --output ./bundles
+```
+
+Set the other values with `--set`:
+
+```bash
+aicr bundle --recipe recipe.yaml \
+  --set networkoperator:ofedDriver.upgradePolicy.maxParallelUpgrades=18 \
+  --set networkoperator:ofedDriver.repoConfig.name=kernel-ppa \
+  --output ./bundles
+```
+
+Each upgrade-policy number must be a whole number from `0` to `999999`. Any
+other value fails the bundle. The exception is a `flux` bundle with a
+`--dynamic` path on the Network Operator: `aicr bundle` skips the check
+there, and the release fails when Flux renders it. Set
+`ofedDriver.repoConfig.name` only when that ConfigMap exists in the Network
+Operator's namespace. `--set` reads a name
+made of digits as a number and drops leading zeros, so give such a name with
+`--set-json` and quotes:
+`--set-json 'networkoperator:ofedDriver.repoConfig.name="00123"'`.
+
+As with the daemon resources above, the policy is rendered when the bundle is
+generated under every deployer except `flux`, so a `--dynamic` path on these
+values takes an install-time value only there.
+
 ### Required and install-time secret inputs
 
 A few components need a value the recipe cannot carry, because it differs per

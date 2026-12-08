@@ -51,9 +51,28 @@ spec:
               operator: In
               values:
                 - "true"
+  {{- $v := index .Values "network-operator" }}
+  {{- /* Placement of the Deployments the operator creates from this policy. */}}
+  {{- /* For deploymentTolerations here and tolerations at the end, toString tells an unset list, which gets the literal entries, from an empty one, which is left out. */}}
+  {{- $deploymentTolerationsSet := false }}
+  {{- with $v.nicClusterPolicy }}
+  {{- with .deploymentNodeAffinity }}
+  deploymentNodeAffinity:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- if ne (toString (index . "deploymentTolerations")) "<nil>" }}
+  {{- $deploymentTolerationsSet = true }}
+  {{- with .deploymentTolerations }}
+  deploymentTolerations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- end }}
+  {{- end }}
+  {{- if not $deploymentTolerationsSet }}
   deploymentTolerations:
     - key: CriticalAddonsOnly
       operator: Exists
+  {{- end }}
   # DOCA host OFED driver (nothing pre-installed on the nodes).
   ofedDriver:
     image: doca-driver
@@ -67,15 +86,47 @@ spec:
     forcePrecompiled: false
     imagePullSecrets: []
     terminationGracePeriodSeconds: 300
+    {{- $maxParallelUpgrades := 1 }}
+    {{- $drainTimeoutSeconds := 300 }}
+    {{- with $v.ofedDriver }}
+    {{- /* A ConfigMap of package repositories for the DOCA build; left out unless named. toString keeps a name that --set reads as false or 0. */}}
+    {{- with .repoConfig }}
+    {{- $repoConfigName := toString (index . "name") }}
+    {{- if and (ne $repoConfigName "<nil>") (ne $repoConfigName "") }}
+    repoConfig:
+      name: {{ $repoConfigName | quote }}
+    {{- end }}
+    {{- end }}
+    {{- /* toString tells an unset key from an explicit 0: no limit on parallel upgrades, no limit on the drain wait. */}}
+    {{- with .upgradePolicy }}
+    {{- if ne (toString (index . "maxParallelUpgrades")) "<nil>" }}
+    {{- $maxParallelUpgrades = index . "maxParallelUpgrades" }}
+    {{- end }}
+    {{- with .drain }}
+    {{- if ne (toString (index . "timeoutSeconds")) "<nil>" }}
+    {{- $drainTimeoutSeconds = index . "timeoutSeconds" }}
+    {{- end }}
+    {{- end }}
+    {{- end }}
+    {{- end }}
+    {{- /* These two are written unquoted, so only plain digits may reach the policy. Helm prints a number of seven digits or more with an exponent, so six is the limit. */}}
+    {{- $maxParallelText := toString $maxParallelUpgrades }}
+    {{- if or (eq $maxParallelText "") (gt (len $maxParallelText) 6) (ne ($maxParallelText | replace "0" "" | replace "1" "" | replace "2" "" | replace "3" "" | replace "4" "" | replace "5" "" | replace "6" "" | replace "7" "" | replace "8" "" | replace "9" "") "") (and (gt (len $maxParallelText) 1) (eq (trunc 1 $maxParallelText) "0")) }}
+    {{- fail "ofedDriver.upgradePolicy.maxParallelUpgrades must be a whole number from 0 to 999999" }}
+    {{- end }}
+    {{- $drainTimeoutText := toString $drainTimeoutSeconds }}
+    {{- if or (eq $drainTimeoutText "") (gt (len $drainTimeoutText) 6) (ne ($drainTimeoutText | replace "0" "" | replace "1" "" | replace "2" "" | replace "3" "" | replace "4" "" | replace "5" "" | replace "6" "" | replace "7" "" | replace "8" "" | replace "9" "") "") (and (gt (len $drainTimeoutText) 1) (eq (trunc 1 $drainTimeoutText) "0")) }}
+    {{- fail "ofedDriver.upgradePolicy.drain.timeoutSeconds must be a whole number from 0 to 999999" }}
+    {{- end }}
     upgradePolicy:
       autoUpgrade: true
-      maxParallelUpgrades: 1
+      maxParallelUpgrades: {{ $maxParallelUpgrades }}
       safeLoad: false
       drain:
         enable: true
         force: true
         deleteEmptyDir: true
-        timeoutSeconds: 300
+        timeoutSeconds: {{ $drainTimeoutSeconds }}
   # Shared-HCA RDMA (not SR-IOV VFs). Advertises node resource rdma/ib.
   rdmaSharedDevicePlugin:
     image: k8s-rdma-shared-dev-plugin
@@ -116,7 +167,7 @@ spec:
       # Each daemon caches every NicDevice in the cluster; 2Gi is OOM-killed
       # at 2000 GPU nodes (#3698). The operator fills in no field of a partial
       # override, so one must set both memory values.
-      {{- with (index .Values "network-operator").nicConfigurationOperator }}
+      {{- with $v.nicConfigurationOperator }}
       {{- with .configurationDaemon }}
       {{- with .resources }}
       {{- if not (and .requests .requests.memory .limits .limits.memory) }}
@@ -128,9 +179,22 @@ spec:
       {{- end }}
       {{- end }}
       {{- end }}
+  {{- $tolerationsSet := false }}
+  {{- with $v.nicClusterPolicy }}
+  {{- if ne (toString (index . "tolerations")) "<nil>" }}
+  {{- $tolerationsSet = true }}
+  {{- with .tolerations }}
+  # Fabric DaemonSets must land on tainted GPU nodes.
+  tolerations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- end }}
+  {{- end }}
+  {{- if not $tolerationsSet }}
   # Fabric DaemonSets must land on tainted GPU nodes.
   tolerations:
     - key: nvidia.com/gpu
       operator: Exists
     - key: CriticalAddonsOnly
       operator: Exists
+  {{- end }}
