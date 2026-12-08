@@ -112,7 +112,7 @@ matter: `GB200` is never read as `B200`, nor `L40S` as `L4`):
 | `RTX PRO 6000` | rtx-pro-6000 |
 | `GH200` | unresolved: Grace Hopper Superchip, not the discrete H200 GPU |
 
-`vr200` is never detected from a snapshot; pass `--accelerator vr200` explicitly.
+`vera-rubin-nvl72` is never detected from a snapshot; pass `--accelerator vera-rubin-nvl72` explicitly.
 
 ### Step 4: Extract OS Info
 
@@ -344,7 +344,7 @@ aicr recipe \
 | Criteria | Extracted From | Valid Values |
 |----------|---------------|--------------|
 | service | K8s.node.provider / K8s.server.version | eks, gke, aks, oke, kind, lke |
-| accelerator | GPU.smi.gpu.model (see Step 3) | h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000; vr200 explicit only |
+| accelerator | GPU.smi.gpu.model (see Step 3) | h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000; vera-rubin-nvl72 explicit only |
 | os | OS.release.ID | ubuntu, rhel, cos, amazonlinux, talos, ol, sles, rocky |
 | intent | User-specified | training, inference |
 | platform | User-specified | dynamo, kubeflow, kueue, nim, runai, slurm |

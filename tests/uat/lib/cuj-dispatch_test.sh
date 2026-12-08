@@ -157,4 +157,28 @@ check "phases.sh defines the Run:ai serve phase" \
     "phase_runai_serve" \
     "$(cd "${REPO_ROOT}" && bash -c 'source tests/uat/lib/phases.sh; declare -F phase_runai_serve' 2>/dev/null)"
 
+# Drives the real uat_main AND the real cuj_phase_for for an inference recipe
+# with no platform, answering the recipe reads with <components>. The harness
+# above stubs cuj_phase_for, so it cannot see `all` dropping the component list
+# on the way in.
+components_run() {
+    (
+        cd "${REPO_ROOT}" || exit 9
+        COMPONENTS="$1" AICR_BIN=/bin/true RUN_ID=test bash -c '
+            source tests/uat/lib/phases.sh
+            phase_prep(){ :; }; phase_install(){ :; }; phase_readiness(){ :; }; phase_conformance(){ :; }
+            phase_train(){ echo "TRAIN RAN"; }; phase_serve(){ echo "SERVE RAN"; }
+            phase_runai_serve(){ echo "RUNAI SERVE RAN"; }
+            phase_verify(){ echo "VERIFY RAN"; }
+            yq(){ case "$*" in *componentRefs*) printf "%s\n" ${COMPONENTS} ;; *intent*) echo inference ;; *platform*) echo "" ;; esac; }
+            uat_main all "'"${DISPATCH_CONFIG}"'"
+        ' 2>/dev/null | grep -v "^intent=" | tr '\n' ';'
+    )
+}
+
+check "run all serves an inference recipe that ships dynamo-platform" \
+    "SERVE RAN;VERIFY RAN;" "$(components_run "gpu-operator dynamo-platform kai-scheduler")"
+check "run all runs no CUJ for an inference recipe without dynamo-platform" \
+    "VERIFY RAN;" "$(components_run "gpu-operator nfd aws-efa")"
+
 exit "${fail}"

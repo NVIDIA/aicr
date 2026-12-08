@@ -1040,6 +1040,9 @@ jobs:
       # `disabled`). Re-enable by uncommenting the step once the pull is addressed
       # (pre-pull/image cache, or pin the Frontend to the GPU node so it reuses
       # the cached image). Kept in lockstep with uat-gcp.yaml. Tracked by #1644.
+      # The intent-only `if` below is not enough on re-enable: it must also
+      # skip recipes without dynamo-platform (aws-l4), which `run all` gives no
+      # CUJ and where the DynamoGraphDeployment has no CRD to land on.
       #
       # - name: UAT - serve (DynamoGraphDeployment + endpoint)
       #   id: serve

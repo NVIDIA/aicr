@@ -31,6 +31,11 @@
 #      layout does not depend on it: any value but gb200/gb300 falls to the
 #      branch keyed on the instance type having GPUs, which emits one EFA
 #      interface per network card, a single one on g6.48xlarge.
+#   4. NO NVSENTINEL E2E ACCESS, 3 SYSTEM NODES. NVSentinel's e2e pipeline
+#      targets the aws-h100 lane only, so its admin role, its control-plane
+#      CIDR and the MongoDB 27017 rule are left out. The system pool runs 3
+#      nodes, not 4; the L4 stack fit on 3 in the pre-merge run
+#      (actions run 48033282224).
 
 apiVersion: github.com/mchmarny/cluster/v1alpha1
 kind: Cluster
