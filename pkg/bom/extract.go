@@ -42,6 +42,7 @@ import (
 // raw YAML parsing would fail on the bare directives.
 const (
 	helmTemplatePlaceholder = "_aicr_helm_template_"
+	imageKey                = "image"
 	imageRepositoryKey      = "repository"
 	imageTagKey             = "tag"
 	imageDigestKey          = "digest"
@@ -349,7 +350,7 @@ func walkForImages(n *yaml.Node, parentKey string, x *extraction) error {
 				continue
 			}
 			switch k.Value {
-			case "image":
+			case imageKey:
 				imgScalar = strings.TrimSpace(target.Value)
 			case imageRepositoryKey:
 				repoScalar = strings.TrimSpace(target.Value)
@@ -466,7 +467,7 @@ func newDriverImage(kind DriverKind, site, ref string, n *yaml.Node, driverOff b
 // to be consumed as container images. Matching every *Image key would risk
 // inventorying chart metadata or templates that never become workloads.
 func isStructuredImageKey(key string) bool {
-	return key == "image" || key == "scalingPodImage"
+	return key == imageKey || key == "scalingPodImage"
 }
 
 // imageReferenceFromMapping recognizes the image descriptor shape used by
@@ -769,7 +770,7 @@ func hasRegistryFirstSegment(v string) bool {
 // also has an image scalar, set directly or through a YAML merge key. Each
 // value must pass isPassedImage.
 func containerValueImages(n *yaml.Node) []string {
-	if mappingValue(n, "image") == nil && mappingValue(n, "<<") == nil {
+	if mappingValue(n, imageKey) == nil && mappingValue(n, "<<") == nil {
 		return nil
 	}
 	var c struct {
@@ -777,10 +778,19 @@ func containerValueImages(n *yaml.Node) []string {
 		Args, Command []string
 		Env           []struct{ Value string }
 	}
+	// Decoding a whole wide mapping, such as a ConfigMap's data, takes time
+	// quadratic in its key count, so only the members read below are decoded.
+	members := &yaml.Node{Kind: yaml.MappingNode}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		switch n.Content[i].Value {
+		case imageKey, "args", "command", "env", "<<":
+			members.Content = append(members.Content, n.Content[i], n.Content[i+1])
+		}
+	}
 	// Decode applies merge keys. A type error, such as a mapping-valued image
 	// or a non-scalar args element, leaves c holding every member that did
 	// decode.
-	_ = n.Decode(&c)
+	_ = members.Decode(&c)
 	if c.Image == "" {
 		return nil
 	}

@@ -567,17 +567,17 @@ PR. Still run `make bom-docs` locally on any chart-touching change.
 
 Apart from the driver images whose tags it completes from the recipe,
 `aicr mirror list` finds the images a rendered chart or manifest names. In a
-mapping with a scalar `image:` field, set directly or through a YAML merge
-key, it also checks each whole `args`, `command` and `env` value and the part
-after the first `=` in an `args` or `command` element that starts with `-`.
-It lists such a value when it is a tagged or digested reference whose
-registry host contains a `.` or is `localhost`, optionally with a port, and
-whose tag is not a Kubernetes taint effect. A mapping with no scalar `image:`
-field, such as a custom resource, is not checked this way. `aicr mirror list`
-misses other images an operator launches or injects at run time, such as one
-whose tag the operator appends itself, one named without such a registry host
-(`nvidia/cuda:12.8.0`), one inside a shell command, or one tagged with a
-Kubernetes taint effect such as `NoSchedule`.
+mapping with a nonempty scalar `image:` field, set directly or through a YAML
+merge key, it also checks each whole `args`, `command` and `env` value and
+the part after the first `=` in an `args` or `command` element that starts
+with `-`. It lists such a value when it is a tagged or digested reference
+whose registry host contains a `.` or is `localhost`, optionally with a port,
+and whose tag is not a Kubernetes taint effect. A mapping without such an
+`image:` field, such as a custom resource, is not checked this way.
+`aicr mirror list` misses other images an operator launches or injects at run
+time, such as one whose tag the operator appends itself, one named without
+such a registry host (`nvidia/cuda:12.8.0`), one inside a shell command, or
+one tagged with a Kubernetes taint effect such as `NoSchedule`.
 
 `tools/mirror-coverage` prints each image a cluster's pods request that the
 list does not name in the requested form. It compares the image of every
