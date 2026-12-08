@@ -94,7 +94,7 @@ The table lists the criteria values the built-in catalog recognizes. Not every v
 | Dimension | Values |
 |-----------|--------|
 | **Services** | AKS, BCM, CKS (Preview), EKS, generic, GKE, k0s, Kind, LKE, Metal3, MK8s, NVKE, OCP, OKE, RKE2 |
-| **Accelerators** | A100, B200, B300, GB10 (Preview), GB200, GB300, H100, H200, L40, L40S, RTX PRO 6000, Vera Rubin NVL72 (Preview) |
+| **Accelerators** | A100, B200, B300, GB10 (Preview), GB200, GB300, H100, H200, L4, L40, L40S, RTX PRO 6000, Vera Rubin NVL72 (Preview) |
 | **Operating systems** | Amazon Linux, COS, Oracle Linux, RHEL, Rocky Linux, SLES, Talos, Ubuntu |
 | **Workload intents** | Inference, Training |
 | **Platforms** | Dynamo, Kubeflow, Kueue, NIM, Run:ai, Slurm (Slinky) |
