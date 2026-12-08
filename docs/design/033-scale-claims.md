@@ -137,10 +137,11 @@ another runner or an orchestrator. Where not all nodes have real kubelets,
 the tester supplies `--scale-runner-node-selector` as a hard constraint
 on the validator Job only. It does not select targets for generated load.
 
-Confine scenario writes to load and namespaces created by that attempt.
-For a recovery check to modify an existing object, the tester must separately
-authorize the exact target and operation; the catalog's request is not
-authorization. Reject out-of-scope writes before they change the cluster.
+A scenario declares any disruptive action it performs and its target, so
+the tester can decide whether to run it on the supplied cluster. For example,
+a recovery scenario can restart a controller and measure its return to Ready.
+Kubernetes enforces the runner's permissions; AICR does not sandbox the
+runner or restrict its writes to the declared targets.
 
 Label scenario-created load and namespaces with run and check ownership.
 If a Job is abandoned or cancelled, validator cleanup removes resources
@@ -255,10 +256,11 @@ Sigstore trust roots. It does not consult the signer allowlist. Its existing
 identity pins and `--key` verification mode are unchanged.
 
 After verification, `aicr evidence claim` matches the verified signer against
-[`recipes/evidence/allowlist.yaml`](../../recipes/evidence/allowlist.yaml)
-shipped with the binary, using the same file, schema and signer classes as
-recipe-evidence corroboration. A match in any class admits the run, even if
-that signer was listed for UAT rather than scale testing. A verified
+a dedicated scale allowlist (`recipes/scale-evidence/allowlist.yaml`) shipped
+with the binary. It uses the same schema and signer classes as the
+[recipe-test allowlist](../../recipes/evidence/allowlist.yaml), but neither
+list inherits entries from the other. A signer must be listed separately
+for each kind of evidence it contributes. A verified
 but unlisted signer is **reported only**: show the source separately, without
 adding a claim entry or failing other signers' results. `--allowlist <file>`
 replaces the shipped list; it does not extend it. Neither `--pointers` nor
@@ -350,8 +352,7 @@ coverage and freshness they require.
    selectors, snapshot-free execution, and cleanup of an abandoned check without
    deleting tester resources. Cancel during deletion: the unsigned partial CTRF
    must identify the run and check and report cleanup as pending, not final.
-   Test that a name collision leaves the tester's
-   object unchanged and that an authorized restart restarts only its target.
+   Test that cleanup leaves a pre-existing object with a colliding name unchanged.
    At identical recipe digest and load, verify that running revision A cannot
    qualify requested B and that an 8 Gi or unknown NFD memory limit cannot
    qualify the 4 Gi default. A passing run with a matching declaration but no
@@ -359,10 +360,11 @@ coverage and freshness they require.
    Test one pointer directory with passing keyless and key-signed bundles from
    admitted signers. The correct key credits both; no key credits only the
    keyless pass and reports the missing key; a wrong key fails the claim.
-   After onboarding a main-pinned scale workflow, test its verified pass alongside
-   one from `uat-kind.yaml` on a non-main branch. The shipped list credits both;
-   NVIDIA's report credits only the scale workflow and reports the UAT source
-   without an entry.
+   Embed the scale allowlist separately. Test a listed, main-pinned scale
+   workflow alongside a non-main `uat-kind.yaml` run listed only for recipe
+   tests: both signatures verify, but only the scale workflow earns a scale
+   entry. Conversely, listing a scale-only signer must not give it any
+   weight in recipe-test corroboration.
    With two passing scenarios, change only one scenario's catalog threshold:
    the recipe digest must stay fixed and only the sibling pass must remain current.
    Then change the resolved phase timeout: neither prior pass is current.
@@ -380,10 +382,10 @@ loads available to it. Existing scale tests and simulator pipelines are
 not prerequisites and are not changed by this proposal.
 
 When onboarding an NVIDIA scale workflow, add its GitHub Actions issuer and
-exact workflow identity at `refs/heads/main` to the existing allowlist through
-normal review. For NVIDIA's own scale report, use `--allowlist <file>` with
-only the reviewed, exact-main scale workflow identities. Onboarding governs
-credit in that report; it is not an extra admission check in the default CLI. If
+exact workflow identity at `refs/heads/main` to the scale allowlist through
+normal review. Do not add it to the recipe-test allowlist for this purpose.
+For NVIDIA's own scale report, select only its reviewed, main-pinned scale
+workflow identities with `--allowlist <file>`. If
 using a released candidate binary, verify the exact bytes and authenticated
 source provenance against reviewed `main` before executing it in a signing
 job. Where a workflow uses reserved GPU capacity, use the reservation's
