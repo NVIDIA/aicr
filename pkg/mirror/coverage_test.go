@@ -74,6 +74,14 @@ func TestCompareImages(t *testing.T) {
 			want: []ImageCoverage{{Image: tagged, Coverage: CoverageCovered}},
 		},
 		{
+			name:   "an image listed in both forms covers a pull in either",
+			listed: []string{tagged, tagged + "@" + d1}, requested: []string{tagged, tagged + "@" + d1},
+			want: []ImageCoverage{
+				{Image: tagged, Coverage: CoverageCovered},
+				{Image: tagged + "@" + d1, Coverage: CoverageCovered},
+			},
+		},
+		{
 			name:   "tag pull, tag listed with a digest",
 			listed: []string{tagged + "@" + d1}, requested: []string{tagged},
 			want: []ImageCoverage{{Image: tagged, Coverage: CoverageMismatch, Reason: withDig}},

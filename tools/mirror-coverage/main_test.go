@@ -19,7 +19,7 @@ import (
 	"encoding/json"
 	stderrors "errors"
 	"flag"
-	"log"
+	"fmt"
 	"log/slog"
 	"path/filepath"
 	"slices"
@@ -33,6 +33,7 @@ import (
 
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/logging/loggingtest"
 	"aicr.run/pkg/mirror"
 	"aicr.run/pkg/recipe/providertest"
 )
@@ -77,10 +78,11 @@ func podList(pods ...corev1.Pod) string {
 }
 
 // renderedMirrorList returns an `aicr mirror list --format format` export
-// listing nats.
-func renderedMirrorList(format mirror.Format) string {
+// listing nats and charts.
+func renderedMirrorList(format mirror.Format, charts ...mirror.ChartRef) string {
 	var b strings.Builder
-	if err := mirror.Render(&b, &mirror.MirrorList{Images: []string{"nats:2.10.21-alpine"}}, format); err != nil {
+	list := &mirror.MirrorList{Images: []string{"nats:2.10.21-alpine"}, Charts: charts}
+	if err := mirror.Render(&b, list, format); err != nil {
 		panic(err)
 	}
 	return b.String()
@@ -186,6 +188,14 @@ func TestRun(t *testing.T) {
 			mirror: renderedMirrorList(mirror.FormatHauler), pods: []string{workloadPods},
 			wantCode: errors.ErrCodeInvalidRequest, exactMsg: true,
 			wantMsg: "mirror list is a content.hauler.cattle.io/v1 document. Export it with --format yaml or json",
+		},
+		{
+			name: "hauler mirror list with charts",
+			mirror: renderedMirrorList(mirror.FormatHauler, mirror.ChartRef{Name: "gpu-operator",
+				Repository: "https://helm.ngc.nvidia.com/nvidia", Chart: "gpu-operator", Version: "v25.3.0"}),
+			pods:     []string{workloadPods},
+			wantCode: errors.ErrCodeInvalidRequest, exactMsg: true,
+			wantMsg: "mirror list holds more than one document. Export it with --format yaml or json",
 		},
 		{
 			name:   "pods export passed as the mirror list",
@@ -294,6 +304,47 @@ func TestRunInputErrors(t *testing.T) {
 	}
 }
 
+func TestReadFileLimit(t *testing.T) {
+	dir := providertest.WriteDir(t, map[string][]byte{"in.json": []byte("12345")})
+	path := filepath.Join(dir, "in.json")
+	tests := []struct {
+		name    string
+		limit   int64
+		wantMsg string // empty when no error is expected
+	}{
+		{name: "input at the limit is read", limit: 5},
+		{name: "input over the limit", limit: 4, wantMsg: path + " exceeds 4 bytes"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := readFile(t.Context(), path, tt.limit)
+			if tt.wantMsg != "" {
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantMsg)
+				return
+			}
+			if err != nil || string(got) != "12345" {
+				t.Errorf("readFile() = %q, %v, want %q", got, err, "12345")
+			}
+		})
+	}
+}
+
+// Log messages realMain writes.
+const (
+	msgWarned   = "mirror list discovery warned, so the component's images may print as missing"
+	msgEmpty    = "input holds no container, so it adds nothing to the comparison"
+	msgMismatch = "mirror list names the image only in another form"
+	msgFailed   = "images not covered by the mirror list"
+	msgPassed   = "no image is missing from the mirror list"
+)
+
+// logRecord is a log record a test expects, by its message and some of its
+// attributes.
+type logRecord struct {
+	msg   string
+	attrs map[string]string
+}
+
 func TestRealMain(t *testing.T) {
 	dir := providertest.WriteDir(t, map[string][]byte{
 		"mirror.yaml": []byte(mirrorYAML),
@@ -309,46 +360,41 @@ func TestRealMain(t *testing.T) {
 	pods := func(name string) []string {
 		return []string{"-mirror-list", mirrorList, "-pods", filepath.Join(dir, name)}
 	}
-	var logs strings.Builder
-	// slog.SetDefault also redirects the log package, and restoring the
-	// previous slog default does not undo that.
-	prev, prevWriter, prevFlags := slog.Default(), log.Writer(), log.Flags()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	t.Cleanup(func() {
-		slog.SetDefault(prev)
-		log.SetOutput(prevWriter)
-		log.SetFlags(prevFlags)
-	})
 
 	mismatchLine := "mismatch\t" + locked + "\t" + mismatchReason + "\n"
-	mismatchLog := `names the image only in another form" image=` + locked + ` reason="` + mismatchReason + `"`
+	mismatchLog := logRecord{msgMismatch, map[string]string{"image": locked, "reason": mismatchReason}}
 	tests := []struct {
 		name       string
 		args       []string
 		wantCode   int
 		wantStdout string
-		wantLogs   []string
-		noLogs     []string
+		wantLogs   []logRecord
+		noLogs     []string // messages that must not be logged
 	}{
 		{
 			name: "every image covered", args: pods("covered.json"), wantCode: exitCovered,
-			wantLogs: []string{`no image is missing from the mirror list" mismatch=0`},
-			noLogs:   []string{"another form", "discovery warned", "adds nothing"},
+			wantLogs: []logRecord{{msgPassed, map[string]string{"mismatch": "0"}}},
+			noLogs:   []string{msgMismatch, msgWarned, msgEmpty},
+		},
+		{
+			name: "strict passes when every image is covered", args: append(pods("covered.json"), "-strict"),
+			wantCode: exitCovered,
 		},
 		{
 			name: "a mismatch is printed and logged without failing", args: pods("mismatch.json"),
 			wantCode: exitCovered, wantStdout: mismatchLine,
-			wantLogs: []string{mismatchLog, `no image is missing from the mirror list" mismatch=1`},
+			wantLogs: []logRecord{mismatchLog, {msgPassed, map[string]string{"mismatch": "1"}}},
 		},
 		{
 			name: "strict fails on a mismatch", args: append(pods("mismatch.json"), "-strict"),
 			wantCode: exitUncovered, wantStdout: mismatchLine,
-			wantLogs: []string{mismatchLog, `images not covered by the mirror list" missing=0 mismatch=1 strict=true`},
+			wantLogs: []logRecord{mismatchLog,
+				{msgFailed, map[string]string{"missing": "0", "mismatch": "1", "strict": "true"}}},
 		},
 		{
 			name: "a missing image fails, and lines sort by outcome", args: pods("workload.json"),
 			wantCode: exitUncovered, wantStdout: mismatchLine + "missing\t" + missingRef + "\n",
-			wantLogs: []string{`images not covered by the mirror list" missing=1 mismatch=1 strict=false`},
+			wantLogs: []logRecord{{msgFailed, map[string]string{"missing": "1", "mismatch": "1", "strict": "false"}}},
 		},
 		{
 			name: "mismatch lines sort before missing ones whatever the images", args: pods("sorted.json"),
@@ -358,13 +404,13 @@ func TestRealMain(t *testing.T) {
 			name:     "mirror list discovery warnings are logged",
 			args:     []string{"-mirror-list", filepath.Join(dir, "mirror-warned.yaml"), "-pods", filepath.Join(dir, "covered.json")},
 			wantCode: exitCovered,
-			wantLogs: []string{`discovery warned, so the component's images may print as missing" component=gpu-operator warning="helm template failed"`},
+			wantLogs: []logRecord{{msgWarned, map[string]string{"component": "gpu-operator", "warning": "helm template failed"}}},
 		},
 		{
 			name:     "an empty input among several is logged",
 			args:     append(pods("covered.json"), "-pods", filepath.Join(dir, "empty.json")),
 			wantCode: exitCovered,
-			wantLogs: []string{`adds nothing to the comparison" pods=` + filepath.Join(dir, "empty.json")},
+			wantLogs: []logRecord{{msgEmpty, map[string]string{"pods": filepath.Join(dir, "empty.json")}}},
 		},
 		{name: "help", args: []string{"-h"}, wantCode: exitCovered},
 		{name: "positional argument", args: append(pods("covered.json"), "b.json"), wantCode: exitError},
@@ -372,7 +418,7 @@ func TestRealMain(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			logs.Reset()
+			logs := loggingtest.CaptureJSON(t, slog.LevelInfo)
 			var stdout strings.Builder
 			if got := realMain(tt.args, &stdout); got != tt.wantCode {
 				t.Errorf("realMain() = %d, want %d", got, tt.wantCode)
@@ -380,28 +426,39 @@ func TestRealMain(t *testing.T) {
 			if stdout.String() != tt.wantStdout {
 				t.Errorf("realMain() stdout = %q, want %q", stdout.String(), tt.wantStdout)
 			}
-			for _, s := range tt.wantLogs {
-				if !strings.Contains(logs.String(), s) {
-					t.Errorf("realMain() logs = %q, want them to contain %q", logs.String(), s)
-				}
+			for _, want := range tt.wantLogs {
+				wantAttrs(t, loggingtest.FindRecord(t, logs.Bytes(), want.msg), want.attrs)
 			}
-			for _, s := range tt.noLogs {
-				if strings.Contains(logs.String(), s) {
-					t.Errorf("realMain() logs = %q, want them not to contain %q", logs.String(), s)
+			for _, msg := range tt.noLogs {
+				if strings.Contains(logs.String(), `"msg":`+strconv.Quote(msg)) {
+					t.Errorf("realMain() logged %q; logs:\n%s", msg, logs)
 				}
 			}
 		})
 	}
 	t.Run("failed write to stdout", func(t *testing.T) {
-		logs.Reset()
+		logs := loggingtest.CaptureJSON(t, slog.LevelInfo)
 		if got := realMain(pods("workload.json"), failingWriter{}); got != exitError {
 			t.Errorf("realMain() = %d, want %d", got, exitError)
 		}
 		// Exit 2 also covers input errors, so the log must show the failed write.
-		if want := `write images" error="write failed"`; !strings.Contains(logs.String(), want) {
-			t.Errorf("realMain() logs = %q, want them to contain %q", logs.String(), want)
-		}
+		wantAttrs(t, loggingtest.FindRecord(t, logs.Bytes(), "write images"), map[string]string{"error": "write failed"})
 	})
+}
+
+// wantAttrs fails t unless rec carries each of attrs with its value.
+func wantAttrs(t *testing.T, rec map[string]any, attrs map[string]string) {
+	t.Helper()
+	for k, want := range attrs {
+		got, ok := rec[k]
+		if !ok {
+			t.Errorf("%q record has no %q attribute; record = %v", rec["msg"], k, rec)
+			continue
+		}
+		if fmt.Sprint(got) != want {
+			t.Errorf("%q record %q = %v, want %q", rec["msg"], k, got, want)
+		}
+	}
 }
 
 // failingWriter fails every write.

@@ -16,16 +16,18 @@
 // `aicr mirror list` does not name in the requested form. It reads the image
 // of every regular, init and ephemeral container in one or more
 // `kubectl get pods -o json` exports, injected containers included, and
-// classifies each with mirror.CompareImages. It prints one tab-separated line
-// per image, sorted: "missing<TAB>ref" for an image the list does not name,
-// and "mismatch<TAB>ref<TAB>reason" for one it names only in a form a mirror
-// may not serve as requested. Each mismatch is also logged.
+// classifies each with mirror.CompareImages. It prints one sorted,
+// tab-separated line per image. An image the list does not name prints as
+// "missing<TAB>ref", and one it names only in a form a mirror may not serve as
+// requested prints as "mismatch<TAB>ref<TAB>reason". Each mismatch is also
+// logged.
 //
 // It runs offline on exported files. It exits 1 when an image is missing, or
 // is a mismatch and -strict is set. It exits 2 on invalid arguments, an input
-// it cannot read within defaults.FileReadTimeout, parse or compare, a mirror
-// list with no images, no container in any input, or a failed write to
-// stdout. `go run` exits 1 for both, so build the binary to tell them apart.
+// larger than defaults.MaxClusterExportBytes or that it cannot read within
+// defaults.FileReadTimeout, parse or compare, a mirror list with no images, or
+// no container in any input. `go run` exits 1 for both, so build the binary to
+// tell them apart.
 //
 // Usage:
 //
@@ -72,9 +74,10 @@ func main() {
 }
 
 // realMain runs the command with args, writes each missing or mismatched
-// image to stdout, and returns the exit code: exitUncovered when an image is
-// missing, or is a mismatch under -strict, exitError on invalid arguments, an
-// input error or a failed write, and exitCovered otherwise, including for -h.
+// image to stdout, and returns the exit code. It returns exitUncovered when an
+// image is missing, or is a mismatch under -strict, exitError on invalid
+// arguments, an input error or a failed write, and exitCovered otherwise,
+// including for -h.
 func realMain(args []string, stdout io.Writer) int {
 	opts, err := parseFlags(args)
 	if stderrors.Is(err, flag.ErrHelp) {
@@ -188,7 +191,7 @@ func run(ctx context.Context, opts options) (result, error) {
 	data := make([][]byte, len(paths))
 	for i, p := range paths {
 		var err error
-		if data[i], err = readFile(ctx, p); err != nil {
+		if data[i], err = readFile(ctx, p, defaults.MaxClusterExportBytes); err != nil {
 			return result{}, err
 		}
 	}
@@ -218,11 +221,11 @@ func run(ctx context.Context, opts options) (result, error) {
 	return result{images: images, emptyInputs: empty, listWarnings: warned}, nil
 }
 
-// readFile returns the contents of path. It returns an ErrCodeTimeout error
-// when the read takes longer than defaults.FileReadTimeout, such as on a
-// stalled network mount, and an ErrCodeCanceled error when ctx is canceled
-// first.
-func readFile(ctx context.Context, path string) ([]byte, error) {
+// readFile returns the contents of path. It returns an ErrCodeInvalidRequest
+// error when path holds more than limit bytes, an ErrCodeTimeout error when
+// the read takes longer than defaults.FileReadTimeout, such as on a stalled
+// network mount, and an ErrCodeCanceled error when ctx is canceled first.
+func readFile(ctx context.Context, path string, limit int64) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaults.FileReadTimeout)
 	defer cancel()
 	type read struct {
@@ -231,7 +234,13 @@ func readFile(ctx context.Context, path string) ([]byte, error) {
 	}
 	done := make(chan read, 1) // buffered so an abandoned read never blocks
 	go func() {
-		data, err := os.ReadFile(path) //nolint:gosec // operator-supplied path, read as given
+		f, err := os.Open(path) //nolint:gosec // operator-supplied path, read as given
+		if err != nil {
+			done <- read{nil, err}
+			return
+		}
+		defer f.Close() // read-only handle
+		data, err := io.ReadAll(io.LimitReader(f, limit+1))
 		done <- read{data, err}
 	}()
 	select {
@@ -241,6 +250,10 @@ func readFile(ctx context.Context, path string) ([]byte, error) {
 		if ctx.Err() == nil {
 			if r.err != nil {
 				return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "read "+path, r.err)
+			}
+			if int64(len(r.data)) > limit {
+				return nil, errors.New(errors.ErrCodeInvalidRequest,
+					fmt.Sprintf("%s exceeds %d bytes", path, limit))
 			}
 			return r.data, nil
 		}

@@ -555,8 +555,9 @@ PR. Still run `make bom-docs` locally on any chart-touching change.
 
 ### Checking a cluster's running images
 
-`aicr mirror list` finds only the images a rendered chart or manifest names,
-so it misses images an operator launches or injects at run time.
+Apart from the driver images whose tags it completes from the recipe,
+`aicr mirror list` finds the images a rendered chart or manifest names, so it
+misses other images an operator launches or injects at run time.
 `tools/mirror-coverage` prints each image a cluster's pods request that the
 list does not name in the requested form. It compares the image of every
 regular, init and ephemeral container in the pod specs, injected ones such as
@@ -596,8 +597,8 @@ mistyped namespace, is logged with "adds nothing to the comparison".
 
 The tool exits 1 when an image is missing, or when an image is a mismatch
 and `-strict` is set, and 0 otherwise. It exits 2 on an invalid argument, an
-input it cannot read within 30 seconds, parse or compare, a mirror list with
-no images, no container in any input, or a failed write to stdout. Build the
+input larger than 1 GiB or that it cannot read within 30 seconds, parse or
+compare, a mirror list with no images, or no container in any input. Build the
 binary, since `go run` exits 1 for both 1 and 2.
 
 #### How images match
@@ -622,9 +623,10 @@ digest gets the `latest` tag. Each image a pod requests is then:
 - **missing** otherwise.
 
 Pods must name the upstream references. If an admission webhook such as
-Zarf's agent rewrites them, every pull by tag prints as missing and every
-pull by digest as a mismatch, so compare a cluster that pulls through a
-registry mirror configured in the nodes' container runtime instead.
+Zarf's agent rewrites them, every pull by tag prints as missing. A pull by
+digest prints as a mismatch when the list names its digest, and as missing
+otherwise. Compare a cluster that pulls through a registry mirror configured
+in the nodes' container runtime instead.
 
 #### Reading the output
 
