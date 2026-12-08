@@ -30,7 +30,10 @@ An explicit `--external-only=false` overrides the config setting. Neither
 Your directory must provide `registry.yaml`, `overlays/base.yaml` for recipe
 resolution, and every referenced overlay, mixin, component values file,
 manifest, upgrade record and health-check assertion. Validator operations
-also require `validators/catalog.yaml`. Required files or entries that are
+also require `validators/catalog.yaml`. An NCCL check that self-installs
+Kubeflow Trainer also needs a `kubeflow-trainer` entry in `registry.yaml`,
+unless the recipe or `AICR_NCCL_TRAINER_VERSION` gives the version; without
+one it fails with `INVALID_REQUEST`. Required files or entries that are
 missing produce an error naming the missing input. Optional files remain
 optional; they never inherit embedded content. `aicr recipe validate --data
 ./catalog --external-only` reports every referenced file that is missing in
@@ -45,11 +48,24 @@ folder layout below describe the default mode without `--external-only`.
 The flag controls catalog data. Deployer and renderer templates, conformance
 schemas and trust roots remain embedded implementation resources. `aicrd`
 continues to use its embedded catalog; server catalog configuration is outside
-this mode. In-cluster validator images also retain their own embedded catalogs:
-deployment checks load component values and manifests from them, and performance
-checks fall back to the embedded registry's trainer version when neither the
-recipe nor an environment override supplies a pin. The external catalog is not
-passed to these images, in either layered or external-only mode.
+this mode. In-cluster validator images also carry their own embedded catalogs,
+and the external catalog is not passed to them, in either layered or
+external-only mode. `aicr validate` instead reads your catalog itself and
+sends the checks what they need from it:
+
+- the `kubeflow-trainer` pin the NCCL checks self-install when neither the
+  recipe nor an environment override supplies a version; and
+- what `expected-resources` derives from component values and manifests:
+  value-gated health checks, Nodewright CR names and RDMA fabric resources.
+
+One check still reads the image's own catalog: `secondary-network-attachment`.
+A validator image that does not read these inputs reports an older input
+version than your `aicr` writes, or none. With `--data` or an artifact
+inventory, its verdict for those checks is reported `other`. The reverse
+skew fails, whatever the catalog: a check in a newer image that needs a
+derived value fails with `INVALID_REQUEST` on the older input. Use a
+validator image that matches your `aicr`; a newer image, such as `edge`,
+needs an `aicr` built from the same or a later commit.
 Artifact-signing commands that specifically sign the shipped
 catalog do not accept `--data` or `--external-only`.
 
@@ -648,8 +664,8 @@ metadata:
   `aicr validate` runs records the catalog selected for the run, in
   `results.environment.extra.catalog`, with the same `mode` and `digest`. It
   can differ from the catalog the recipe records, and it does not show that
-  every check used it: some deployment checks still read the catalog built
-  into the validator image. A `--no-cluster` run, or a catalog that records
+  every check used it: the secondary network attachment check still reads
+  the catalog built into the validator image. A `--no-cluster` run, or a catalog that records
   no identity, records none. With an artifact
   inventory it is the catalog before bindings are applied, so it does not
   identify the inventory or the bindings; the recipe's `metadata.artifacts`
