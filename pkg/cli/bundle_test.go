@@ -2027,6 +2027,61 @@ func TestParseBundleCmdOptions_Split(t *testing.T) {
 	})
 }
 
+// TestBundleCommandPassesSizeMemoryToTheBundler fails when the parsed flag
+// stops reaching the bundler config, which would make --size-memory a no-op.
+func TestBundleCommandPassesSizeMemoryToTheBundler(t *testing.T) {
+	const bareRecipe = `kind: RecipeResult
+apiVersion: aicr.run/v1
+metadata:
+  version: test
+componentRefs: []
+`
+	tests := []struct {
+		name      string
+		args      []string
+		wantSized bool
+		wantCount int
+	}{
+		{name: "nodes alone", args: []string{"--nodes", "200"}},
+		{name: "nodes with size-memory", args: []string{"--nodes", "200", "--size-memory"}, wantSized: true, wantCount: 200},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmp := realTempDir(t)
+			recipePath := filepath.Join(tmp, "recipe.yaml")
+			if err := os.WriteFile(recipePath, []byte(bareRecipe), 0o600); err != nil {
+				t.Fatalf("write recipe: %v", err)
+			}
+			called := false
+			deps := defaultBundleCommandDependencies()
+			deps.makeBundle = func(_ context.Context, _ *aicr.Client, _ *aicr.RecipeResult,
+				opts aicr.BundleOptions) (aicr.BundleArtifact, error) {
+
+				called = true
+				if got := opts.Config.SizeMemory(); got != tt.wantSized {
+					t.Errorf("Config.SizeMemory() = %v, want %v", got, tt.wantSized)
+				}
+				if got := opts.Config.SizingNodeCount(); got != tt.wantCount {
+					t.Errorf("Config.SizingNodeCount() = %d, want %d", got, tt.wantCount)
+				}
+				writeVerifiedCLITestBundle(t, opts.OutputDir, map[string][]byte{"payload.txt": []byte("generated")})
+				return &result.Output{OutputDir: opts.OutputDir}, nil
+			}
+			cmd := bundleCmd()
+			cmd.Action = func(ctx context.Context, command *cli.Command) error {
+				return runBundleCmdWithDependencies(ctx, command, deps)
+			}
+			args := append([]string{"bundle", "--recipe", recipePath, "--output", filepath.Join(tmp, "out")}, tt.args...)
+			if err := cmd.Run(context.Background(), args); err != nil {
+				t.Fatalf("bundle command error = %v", err)
+			}
+			if !called {
+				t.Fatal("the bundle command did not reach makeBundle")
+			}
+		})
+	}
+}
+
 func TestParseBundleCmdOptions_SizeMemory(t *testing.T) {
 	tmp := t.TempDir()
 	recipePath := filepath.Join(tmp, "recipe.yaml")

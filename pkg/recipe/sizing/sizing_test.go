@@ -118,6 +118,7 @@ func TestParse(t *testing.T) {
 		{name: "version is optional", old: "            date: 2026-01-02\n", new: "            date: 2026-01-02\n            version: v1.2.3\n"},
 		{name: "bad date", old: "date: 2026-01-04", new: "date: Jan 4", wantErr: "YYYY-MM-DD"},
 		{name: "ref is optional", old: "            ref: https://example.com/3\n", new: ""},
+		{name: "request equal to its limit", old: "requests: {memory: 100Mi}\n        limits: {memory: 400Mi}", new: "requests: {memory: 400Mi}\n        limits: {memory: 400Mi}"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -246,8 +247,7 @@ func TestRegistrySizingFilesShareBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var first string
-	var want []int
+	var all []resourceBounds
 	for _, c := range registry.Components {
 		if c.Sizing.File == "" {
 			continue
@@ -256,25 +256,78 @@ func TestRegistrySizingFilesShareBounds(t *testing.T) {
 		if err != nil {
 			t.Fatalf("component %q: %v", c.Name, err)
 		}
-		for _, r := range sz.Resources {
-			got := make([]int, 0, len(r.Tiers))
-			for _, tier := range r.Tiers {
-				got = append(got, tier.MaxNodes)
-			}
-			if want == nil {
-				first, want = c.Name+" "+r.Path, got
-				continue
-			}
-			if !slices.Equal(got, want) {
-				t.Errorf("%s %s declares bounds %v, but %s declares %v", c.Name, r.Path, got, first, want)
-			}
-		}
+		all = append(all, boundsOf(c.Name, sz)...)
+	}
+	for _, msg := range differingBounds(all) {
+		t.Error(msg)
 	}
 }
 
-// TestRegistrySizingPathsAreSet fails when a sizing path is set by none of
-// its component's values files, so a typo or a key renamed by a chart bump
-// cannot turn sizing into a silent no-op.
+// The embedded registry may hold a single sizing file, which compares
+// nothing, so the comparison is exercised on fixtures.
+func TestDifferingBounds(t *testing.T) {
+	parsed := func(doc string) *File {
+		t.Helper()
+		sz, err := parse([]byte(doc), "sizing.yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sz
+	}
+	tests := []struct {
+		name   string
+		second string
+		want   int
+	}{
+		{name: "equal bounds", second: validSizing},
+		{name: "differing bounds", second: strings.Replace(validSizing, "maxNodes: 300", "maxNodes: 350", 1), want: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			all := append(boundsOf("first", parsed(validSizing)), boundsOf("second", parsed(tt.second))...)
+			got := differingBounds(all)
+			if len(got) != tt.want {
+				t.Fatalf("differingBounds() = %v, want %d message(s)", got, tt.want)
+			}
+			if tt.want > 0 && (!strings.Contains(got[0], "second") || !strings.Contains(got[0], "350")) {
+				t.Errorf("message %q does not name the differing resource and its bounds", got[0])
+			}
+		})
+	}
+}
+
+type resourceBounds struct {
+	name   string
+	bounds []int
+}
+
+func boundsOf(component string, sz *File) []resourceBounds {
+	out := make([]resourceBounds, 0, len(sz.Resources))
+	for _, r := range sz.Resources {
+		bounds := make([]int, 0, len(r.Tiers))
+		for _, tier := range r.Tiers {
+			bounds = append(bounds, tier.MaxNodes)
+		}
+		out = append(out, resourceBounds{name: component + " " + r.Path, bounds: bounds})
+	}
+	return out
+}
+
+// differingBounds names every entry whose bounds differ from the first's.
+func differingBounds(all []resourceBounds) []string {
+	var out []string
+	for _, rb := range all {
+		if !slices.Equal(rb.bounds, all[0].bounds) {
+			out = append(out, fmt.Sprintf("%s declares bounds %v, but %s declares %v",
+				rb.name, rb.bounds, all[0].name, all[0].bounds))
+		}
+	}
+	return out
+}
+
+// TestRegistrySizingPathsAreSet fails when a request or limit a tier sets is
+// set by none of its component's values files, so a typo, a key renamed by a
+// chart bump or a dropped default cannot turn sizing into a silent no-op.
 func TestRegistrySizingPathsAreSet(t *testing.T) {
 	registry, err := recipe.GetComponentRegistry()
 	if err != nil {
@@ -293,27 +346,77 @@ func TestRegistrySizingPathsAreSet(t *testing.T) {
 		if err != nil || len(files) == 0 {
 			t.Fatalf("component %q: no values files (%v)", c.Name, err)
 		}
-		for _, r := range sz.Resources {
-			found := false
-			for _, f := range files {
-				data, readErr := fs.ReadFile(fsys, f)
-				if readErr != nil {
-					t.Fatal(readErr)
-				}
-				var values map[string]any
-				if yamlErr := yaml.Unmarshal(data, &values); yamlErr != nil {
-					t.Fatalf("%s: %v", f, yamlErr)
-				}
-				if hasPath(values, r.Path+".requests.memory") || hasPath(values, r.Path+".limits.memory") {
-					found = true
-					break
+		all := make([]map[string]any, 0, len(files))
+		for _, f := range files {
+			data, readErr := fs.ReadFile(fsys, f)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			var values map[string]any
+			if yamlErr := yaml.Unmarshal(data, &values); yamlErr != nil {
+				t.Fatalf("%s: %v", f, yamlErr)
+			}
+			all = append(all, values)
+		}
+		for _, missing := range unsetSizedFields(sz, all) {
+			t.Errorf("component %q: no values file in %v sets %s", c.Name, files, missing)
+		}
+	}
+}
+
+// TestUnsetSizedFields pins the check on a limit the tiers set and no values
+// file does.
+func TestUnsetSizedFields(t *testing.T) {
+	sz, err := parse([]byte(validSizing), "sizing.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	memory := func(fields ...string) map[string]any {
+		resources := map[string]any{}
+		for _, f := range fields {
+			resources[f] = map[string]any{"memory": "1Gi"}
+		}
+		return map[string]any{"operator": map[string]any{"resources": resources}}
+	}
+	tests := []struct {
+		name   string
+		values []map[string]any
+		want   []string
+	}{
+		{name: "both set in one file", values: []map[string]any{memory(Requests, Limits)}},
+		{name: "set across files", values: []map[string]any{memory(Requests), memory(Limits)}},
+		{name: "limit set nowhere", values: []map[string]any{memory(Requests)}, want: []string{"operator.resources.limits.memory"}},
+		{name: "neither set", values: []map[string]any{{}},
+			want: []string{"operator.resources.requests.memory", "operator.resources.limits.memory"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := unsetSizedFields(sz, tt.values); !slices.Equal(got, tt.want) {
+				t.Errorf("unsetSizedFields() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// unsetSizedFields returns each <path>.<field>.memory a tier of sz sets that
+// none of values sets.
+func unsetSizedFields(sz *File, values []map[string]any) []string {
+	var out []string
+	for _, r := range sz.Resources {
+		for _, field := range []string{Requests, Limits} {
+			sized := false
+			for i := range r.Tiers {
+				if _, ok := r.Tiers[i].quantities()[field]; ok {
+					sized = true
 				}
 			}
-			if !found {
-				t.Errorf("component %q: sizing path %q sets no memory in any of %v", c.Name, r.Path, files)
+			dotted := r.Path + "." + field + ".memory"
+			if sized && !slices.ContainsFunc(values, func(v map[string]any) bool { return hasPath(v, dotted) }) {
+				out = append(out, dotted)
 			}
 		}
 	}
+	return out
 }
 
 func hasPath(m map[string]any, dotted string) bool {
