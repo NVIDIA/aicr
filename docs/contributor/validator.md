@@ -864,8 +864,9 @@ that carries its inputs:
 The caller derives these in `pkg/validator/derive`, reading values and
 manifests through its own `DataProvider`, and `pkg/validator` writes them
 before any validator Job runs. What only `expected-resources` or
-`secondary-network-attachment` reads is derived only when that check will run. A value that cannot be derived, such as a manifest
-that fails to render, stops the run before the validator prepares the cluster
+`secondary-network-attachment` reads is derived only when that check will
+run. A value that cannot be derived, such as a manifest that fails to render,
+stops the run before the validator prepares the cluster
 or launches a Job. Without `--snapshot`, `aicr validate` has already run its
 snapshot agent by then.
 

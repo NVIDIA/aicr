@@ -164,15 +164,15 @@ func (o attachmentOutcome) resultLine() string {
 // gets the VF and no interface, silently falling back to the pod network.
 //
 // For each NetworkAttachmentDefinition the recipe renders, which the caller
-// derives from the selected catalog (derive.SecondaryNetworks), it runs one short-lived pod, all networks in
-// parallel, placed by the scheduler on one Ready, uncordoned node whose taints
-// the run tolerates and that has a free unit of the network's resource,
-// annotated with the network and requesting one unit. The pod must finish, and
-// its Multus network-status must show the attachment with an interface the pod
-// can see; when the network declares IPAM, addresses configured on that
-// interface, inside the declared range and outside the pod network; and a PCI
-// address for an SR-IOV VF (evaluateAttachment). The Multus failure
-// modes surface as:
+// derives from the selected catalog (derive.SecondaryNetworks), it runs one
+// short-lived pod, all networks in parallel, placed by the scheduler on one
+// Ready, uncordoned node whose taints the run tolerates and that has a free
+// unit of the network's resource, annotated with the network and requesting one
+// unit. The pod must finish, and its Multus network-status must show the
+// attachment with an interface the pod can see; when the network declares IPAM,
+// addresses configured on that interface, inside the declared range and outside
+// the pod network; and a PCI address for an SR-IOV VF (evaluateAttachment). The
+// Multus failure modes surface as:
 //   - no Multus in the node's CNI chain (NVKE as the image ships): the pod runs
 //     on the primary network alone and fails on the missing network-status
 //     entry;
