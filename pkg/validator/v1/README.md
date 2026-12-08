@@ -60,7 +60,8 @@ in `v1.CatalogInputVersion` take their expectations from
 `validationInput.Catalog` and fail with `INVALID_REQUEST` without it; they
 never read the catalog built into the validator image. Pass the
 `recipe.DataProvider` the recipe was resolved from, or `nil` for the embedded
-catalog.
+catalog, and the validator catalog you plan from (step 3), which says which
+checks the declared entries run.
 
 ```go
 import (
@@ -68,7 +69,7 @@ import (
     "aicr.run/pkg/validator"
 )
 
-if err := validator.DeriveCatalogInputs(ctx, dataProvider, validationInput); err != nil {
+if err := validator.DeriveCatalogInputs(ctx, dataProvider, cat, validationInput); err != nil {
     return err
 }
 
@@ -287,19 +288,19 @@ func RunValidation(
 ) error {
     runID := v1.GenerateRunID()
 
-    // nil reads the embedded catalog, as LoadWithDataProvider does below.
-    if err := validator.DeriveCatalogInputs(ctx, nil, validationInput); err != nil {
+    cat, err := catalog.LoadWithDataProvider(ctx, nil, version, commit)
+    if err != nil {
+        return err
+    }
+
+    // nil reads the embedded catalog, as LoadWithDataProvider does above.
+    if err := validator.DeriveCatalogInputs(ctx, nil, cat, validationInput); err != nil {
         return err
     }
 
     if err := validator.EnsureDataConfigMaps(
         ctx, clientset, namespace, runID, snapshot, validationInput,
     ); err != nil {
-        return err
-    }
-
-    cat, err := catalog.LoadWithDataProvider(ctx, nil, version, commit)
-    if err != nil {
         return err
     }
 

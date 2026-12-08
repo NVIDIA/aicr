@@ -406,7 +406,7 @@ func (v *Validator) ValidatePhases(
 	}
 
 	selected := v.selectedCatalog()
-	if err = v.deriveCatalogInputs(ctx, phases, validationInput); err != nil {
+	if err = v.deriveCatalogInputs(ctx, cat, phases, validationInput); err != nil {
 		return nil, err
 	}
 
@@ -536,7 +536,7 @@ func (v *Validator) ValidatePhase(
 	}
 
 	selected := v.selectedCatalog()
-	if err = v.deriveCatalogInputs(ctx, []Phase{phase}, validationInput); err != nil {
+	if err = v.deriveCatalogInputs(ctx, cat, []Phase{phase}, validationInput); err != nil {
 		return nil, err
 	}
 
@@ -590,16 +590,17 @@ func (v *Validator) selectedCatalog() catalogSelection {
 	}
 }
 
-// requireCatalogInputVersion withholds the verdict of a check that derives
-// its expectations from the recipe catalog when its image did not report the
+// requireCatalogInputVersion withholds the verdict of check, the check the
+// result's Job ran (v1.ValidatorEntry.Check), when that check derives its
+// expectations from the recipe catalog and its image did not report the
 // ValidationInput version that carries them. Such an image read the catalog
-// built into it, which a layered or standalone catalog can differ from. A
+// built into it, which the selected catalog can differ from. A
 // failure or skip whose logs could not be read carries no version either, and
 // is withheld the same way. A result that is not the container's own verdict
 // is left as it is: a timeout, a crash, or an outcome the orchestrator
 // derived from Job state, such as a Job stopped at its deadline.
-func requireCatalogInputVersion(selected catalogSelection, result *ctrf.ValidatorResult) {
-	required, derives := v1.CatalogInputVersion(result.Name)
+func requireCatalogInputVersion(selected catalogSelection, check string, result *ctrf.ValidatorResult) {
+	required, derives := v1.CatalogInputVersion(check)
 	if !selected.external || !derives || !result.FromContainer || result.InputVersion >= required {
 		return
 	}
@@ -615,8 +616,9 @@ func requireCatalogInputVersion(selected catalogSelection, result *ctrf.Validato
 	}
 	result.ExitCode = -1
 	result.TerminationMsg = fmt.Sprintf(
-		"check %q is not credited with a layered or standalone recipe catalog: it needs validation input version %d and %s; "+
-			"its %s verdict is withheld",
+		"check %q is not credited with the selected recipe catalog, which can differ from the one built into the validator "+
+			"image (a layered or standalone catalog, one composed with an artifact inventory, or one with no identity): "+
+			"it needs validation input version %d and %s; its %s verdict is withheld",
 		result.Name, required, cause, verdict)
 }
 
@@ -846,7 +848,7 @@ func (v *Validator) runPhase(
 			captureCtx, captureCancel = detachedCleanupContext(ctx)
 			result = deployer.ExtractResult(captureCtx)
 		}
-		requireCatalogInputVersion(selected, result)
+		requireCatalogInputVersion(selected, entry.Check(), result)
 
 		builder.AddResult(result)
 		slog.Info("validator completed", "name", entry.Name, "status", result.CTRFStatus())

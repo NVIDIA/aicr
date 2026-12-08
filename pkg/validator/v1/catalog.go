@@ -211,6 +211,17 @@ func DeclaresCheck(validationInput *ValidationInput, phase Phase, name string) b
 	return slices.Contains(checksForPhase(phase, validationInput), name)
 }
 
+// Check returns the name of the check e's Job runs: its first argument, which
+// validators.Run dispatches on, or e's name when it has no arguments. A
+// catalog entry can run a check under another name, so code that decides by
+// check, such as the catalog-derived inputs, keys on this and not on Name.
+func (e ValidatorEntry) Check() string {
+	if len(e.Args) > 0 && e.Args[0] != "" {
+		return e.Args[0]
+	}
+	return e.Name
+}
+
 // UnmatchedCheck describes a declared check name that matched no catalog entry
 // in the phase it was declared under.
 type UnmatchedCheck struct {

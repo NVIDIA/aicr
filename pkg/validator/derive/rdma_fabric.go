@@ -21,8 +21,6 @@ import (
 	"sort"
 	"strings"
 
-	"sigs.k8s.io/yaml"
-
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/manifest"
 	"aicr.run/pkg/recipe"
@@ -36,9 +34,10 @@ import (
 //     "intel.com" (github.com/k8snetworkplumbingwg/sriov-network-device-plugin,
 //     resourcePrefix).
 //   - SriovNetworkNodePolicy resources are prefixed by the SR-IOV Network
-//     Operator, which the network-operator chart pins to "nvidia.com"
-//     (sriov-network-operator.operator.resourcePrefix); the policy itself
-//     carries only resourceName.
+//     Operator, which the network-operator chart sets to "nvidia.com" unless
+//     the component's values override
+//     sriov-network-operator.operator.resourcePrefix (sriovResourcePrefix);
+//     the policy itself carries only resourceName.
 //
 // sriovNodePolicyManifestMarker is the filename substring that marks a
 // manifest carrying SriovNetworkNodePolicy documents.
@@ -122,6 +121,9 @@ func RDMAFabricResources(goCtx context.Context, dp recipe.DataProvider, ncpRef r
 		}
 	}
 
+	// prefix is the SR-IOV operator's resource prefix, resolved once, when a
+	// policy manifest is first found.
+	var prefix string
 	for _, ref := range refs {
 		for _, path := range ref.ManifestFiles {
 			if !strings.Contains(path, sriovNodePolicyManifestMarker) {
@@ -131,7 +133,12 @@ func RDMAFabricResources(goCtx context.Context, dp recipe.DataProvider, ncpRef r
 			if err != nil {
 				return nil, err
 			}
-			found, perr := sriovNodePolicyResources(rendered)
+			if prefix == "" {
+				if prefix, err = sriovResourcePrefix(goCtx, dp, ncpRef); err != nil {
+					return nil, err
+				}
+			}
+			found, perr := sriovNodePolicyResources(rendered, prefix)
 			if perr != nil {
 				return nil, errors.Wrap(errors.ErrCodeInternal,
 					fmt.Sprintf("failed to parse SriovNetworkNodePolicy manifest %s for component %s", path, ref.Name), perr)
@@ -171,22 +178,12 @@ func RenderComponentManifest(goCtx context.Context, dp recipe.DataProvider, ref 
 		return nil, catalogReadError(goCtx, err,
 			fmt.Sprintf("failed to resolve effective values for component %s", ref.Name))
 	}
-	chartName := ref.Chart
-	if chartName == "" {
-		chartName = ref.Name
-	}
 	content, err := recipe.GetManifestContentWithContext(goCtx, dp, path)
 	if err != nil {
 		return nil, catalogReadError(goCtx, err,
 			fmt.Sprintf("failed to load %s manifest %s for component %s", kind, path, ref.Name))
 	}
-	rendered, err := manifest.Render(content, manifest.RenderInput{
-		ComponentName: ref.Name,
-		Namespace:     ref.Namespace,
-		ChartName:     chartName,
-		ChartVersion:  ref.Version,
-		Values:        values,
-	})
+	rendered, err := manifest.Render(content, componentRenderInput(ref, values))
 	if err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInternal,
 			fmt.Sprintf("failed to render %s manifest %s for component %s", kind, path, ref.Name), err)
@@ -199,14 +196,15 @@ func RenderComponentManifest(goCtx context.Context, dp recipe.DataProvider, ref 
 // Non-NicClusterPolicy documents are skipped; a document that fails to decode
 // is an error (fail closed — a malformed policy must not read as "no fabric").
 func nicClusterPolicyResources(rendered []byte) ([]string, error) {
+	objects, err := renderedObjects(rendered)
+	if err != nil {
+		return nil, err
+	}
 	var out []string
-	for _, doc := range strings.Split(string(rendered), "\n---") {
-		if strings.TrimSpace(doc) == "" {
-			continue
-		}
+	for _, object := range objects {
 		var ncp nicClusterPolicyDoc
-		if err := yaml.Unmarshal([]byte(doc), &ncp); err != nil {
-			return nil, errors.Wrap(errors.ErrCodeInternal, "failed to decode manifest document", err)
+		if err := decodeObject(object, &ncp); err != nil {
+			return nil, err
 		}
 		if ncp.Kind != "NicClusterPolicy" {
 			continue
@@ -251,15 +249,16 @@ func nicClusterPolicyResources(rendered []byte) ([]string, error) {
 // every SriovNetworkNodePolicy document in rendered manifest content. Other
 // documents (the IPPool and SriovIBNetwork that accompany a policy) are
 // skipped; a policy without resourceName is an error (fail closed).
-func sriovNodePolicyResources(rendered []byte) ([]string, error) {
+func sriovNodePolicyResources(rendered []byte, prefix string) ([]string, error) {
+	objects, err := renderedObjects(rendered)
+	if err != nil {
+		return nil, err
+	}
 	var out []string
-	for _, doc := range strings.Split(string(rendered), "\n---") {
-		if strings.TrimSpace(doc) == "" {
-			continue
-		}
+	for _, object := range objects {
 		var pol sriovNetworkNodePolicyDoc
-		if err := yaml.Unmarshal([]byte(doc), &pol); err != nil {
-			return nil, errors.Wrap(errors.ErrCodeInternal, "failed to decode manifest document", err)
+		if err := decodeObject(object, &pol); err != nil {
+			return nil, err
 		}
 		if pol.Kind != "SriovNetworkNodePolicy" {
 			continue
@@ -268,9 +267,21 @@ func sriovNodePolicyResources(rendered []byte) ([]string, error) {
 			return nil, errors.New(errors.ErrCodeInternal,
 				"SriovNetworkNodePolicy declares no resourceName")
 		}
-		out = append(out, SriovOperatorResourcePrefix+"/"+pol.Spec.ResourceName)
+		out = append(out, prefix+"/"+pol.Spec.ResourceName)
 	}
 	return out, nil
+}
+
+// decodeObject decodes a rendered object into the typed document into.
+func decodeObject(object map[string]any, into any) error {
+	data, err := json.Marshal(object)
+	if err != nil {
+		return errors.Wrap(errors.ErrCodeInternal, "failed to decode manifest document", err)
+	}
+	if err := json.Unmarshal(data, into); err != nil {
+		return errors.Wrap(errors.ErrCodeInternal, "failed to decode manifest document", err)
+	}
+	return nil
 }
 
 // qualifiedNICResource joins a config entry into the "<prefix>/<name>"
@@ -289,4 +300,23 @@ func qualifiedNICResource(e nicResourceEntry, defaultPrefix string) (string, err
 		prefix = defaultPrefix
 	}
 	return prefix + "/" + e.ResourceName, nil
+}
+
+// sriovResourcePrefix returns the prefix the SR-IOV Network Operator gives
+// the resources its policies create: network-operator's
+// sriov-network-operator.operator.resourcePrefix value, or
+// SriovOperatorResourcePrefix when the values leave it unset. The operator
+// registers the policy's resourceName under that prefix with the kubelet.
+func sriovResourcePrefix(goCtx context.Context, dp recipe.DataProvider, ncpRef recipe.ComponentRef) (string, error) {
+	values, err := recipe.GetComponentValuesWithContext(goCtx, dp, &ncpRef)
+	if err != nil {
+		return "", catalogReadError(goCtx, err,
+			fmt.Sprintf("failed to resolve effective values for component %s", ncpRef.Name))
+	}
+	operatorChart, _ := values["sriov-network-operator"].(map[string]any)
+	operator, _ := operatorChart["operator"].(map[string]any)
+	if prefix, _ := operator["resourcePrefix"].(string); strings.TrimSpace(prefix) != "" {
+		return strings.TrimSpace(prefix), nil
+	}
+	return SriovOperatorResourcePrefix, nil
 }

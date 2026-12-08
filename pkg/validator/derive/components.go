@@ -20,9 +20,17 @@
 package derive
 
 import (
+	"bytes"
 	"context"
+	stderrors "errors"
+	"io"
 
+	"gopkg.in/yaml.v3"
+
+	"aicr.run/pkg/bundler/deployer"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/helm"
+	"aicr.run/pkg/manifest"
 	"aicr.run/pkg/recipe"
 	v1 "aicr.run/pkg/validator/v1"
 )
@@ -102,4 +110,73 @@ func catalogReadError(ctx context.Context, err error, message string) error {
 		return errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout, message)
 	}
 	return errors.Wrap(errors.ErrCodeInternal, message, err)
+}
+
+// componentRenderInput is the context the bundler renders ref's manifests in
+// (renderInputFor in pkg/bundler/deployer/localformat): the chart the ref
+// resolves to, and its version as deployed, with the default the bundler
+// uses when the ref pins none. A manifest that names an object after
+// .Chart.Version then derives the name the deployed object carries.
+func componentRenderInput(ref recipe.ComponentRef, values map[string]any) manifest.RenderInput {
+	return manifest.RenderInput{
+		ComponentName: ref.Name,
+		Namespace:     ref.Namespace,
+		ChartName:     ref.EffectiveChart(),
+		ChartVersion:  deployer.NormalizeVersionWithDefault(helm.ChartVersion(ref.Source, ref.Version)),
+		Values:        values,
+	}
+}
+
+// listKind is the kind of a Kubernetes List, whose items are deployed as the
+// resources they wrap.
+const listKind = "List"
+
+// renderedObjects decodes rendered manifest content as a YAML stream and
+// returns its objects, with the items of a List, at any depth, in place of
+// the List. A directive stays with its document. A document that does not
+// decode, or a List item that is not an object, is an error, so an object
+// the deployment would carry is never silently left out.
+func renderedObjects(rendered []byte) ([]map[string]any, error) {
+	var out []map[string]any
+	decoder := yaml.NewDecoder(bytes.NewReader(rendered))
+	for {
+		var doc map[string]any
+		err := decoder.Decode(&doc)
+		if stderrors.Is(err, io.EOF) {
+			return out, nil
+		}
+		if err != nil {
+			return nil, errors.Wrap(errors.ErrCodeInternal, "failed to parse a rendered manifest document", err)
+		}
+		objects, err := flattenList(doc)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, objects...)
+	}
+}
+
+// flattenList returns doc, or the objects a List wraps. A document with no
+// content returns nothing.
+func flattenList(doc map[string]any) ([]map[string]any, error) {
+	if len(doc) == 0 {
+		return nil, nil
+	}
+	if kind, _ := doc["kind"].(string); kind != listKind {
+		return []map[string]any{doc}, nil
+	}
+	items, _ := doc["items"].([]any)
+	var out []map[string]any
+	for _, item := range items {
+		object, ok := item.(map[string]any)
+		if !ok {
+			return nil, errors.New(errors.ErrCodeInternal, "a rendered List document has an item that is not an object")
+		}
+		objects, err := flattenList(object)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, objects...)
+	}
+	return out, nil
 }

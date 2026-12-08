@@ -77,3 +77,23 @@ func TestDeclaresRDMAFabric(t *testing.T) {
 		})
 	}
 }
+
+func TestValidatorEntryCheck(t *testing.T) {
+	tests := []struct {
+		name  string
+		entry ValidatorEntry
+		want  string
+	}{
+		{"stock entry", ValidatorEntry{Name: "expected-resources", Args: []string{"expected-resources"}}, "expected-resources"},
+		{"entry named otherwise", ValidatorEntry{Name: "site-resources", Args: []string{"expected-resources"}}, "expected-resources"},
+		{"no arguments", ValidatorEntry{Name: "custom"}, "custom"},
+		{"empty first argument", ValidatorEntry{Name: "custom", Args: []string{""}}, "custom"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.entry.Check(); got != tt.want {
+				t.Errorf("Check() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

@@ -41,17 +41,7 @@ func RendersNoObjects(goCtx context.Context, dp recipe.DataProvider, ref recipe.
 		return false, catalogReadError(goCtx, err,
 			fmt.Sprintf("failed to resolve effective values for component %s", ref.Name))
 	}
-	chartName := ref.Chart
-	if chartName == "" {
-		chartName = ref.Name
-	}
-	renderInput := manifest.RenderInput{
-		ComponentName: ref.Name,
-		Namespace:     ref.Namespace,
-		ChartName:     chartName,
-		ChartVersion:  ref.Version,
-		Values:        values,
-	}
+	renderInput := componentRenderInput(ref, values)
 	for _, path := range ref.ManifestFiles {
 		// Preserve the validator cancellation contract: reads and renders in
 		// this loop must stop once the deployment phase is canceled.

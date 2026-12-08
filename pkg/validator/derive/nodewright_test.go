@@ -214,3 +214,32 @@ func TestNodewrightCRNamesFailsOnAnUnreadableCR(t *testing.T) {
 		})
 	}
 }
+
+// The bundler renders manifests with the chart version as deployed, defaulted
+// when the ref pins none, so a CR named after .Chart.Version derives the name
+// the deployed CR carries.
+func TestNodewrightCRNamesUsesTheDeployedChartVersion(t *testing.T) {
+	embedded := recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "")
+	content := "kind: Skyhook\nmetadata:\n  name: no-op-{{ .Chart.Version | default \"dev\" }}\n"
+	dp := &replacingProvider{DataProvider: embedded, path: tuningManifest, content: content}
+	tests := []struct {
+		name    string
+		version string
+		source  string
+		want    string
+	}{
+		{"no pinned version", "", "", "no-op-0.1.0"},
+		{"leading v", "v1.2.3", "", "no-op-1.2.3"},
+		{"OCI build metadata", "1.2.3_build.4", "oci://registry.test/charts", "no-op-1.2.3+build.4"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ref := recipe.ComponentRef{Name: nodewrightCustomizationsComponent, Namespace: "skyhook",
+				Version: tt.version, Source: tt.source, ManifestFiles: []string{tuningManifest}}
+			got, err := NodewrightCRNames(t.Context(), dp, ref)
+			if err != nil || !slices.Equal(got, []string{tt.want}) {
+				t.Errorf("NodewrightCRNames() = %v, %v; want [%s]", got, err, tt.want)
+			}
+		})
+	}
+}

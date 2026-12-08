@@ -874,9 +874,14 @@ nor `AICR_NCCL_TRAINER_VERSION` gives a version.
 controller that calls `validator.EnsureDataConfigMaps` and plans the Jobs
 itself must call `validator.DeriveCatalogInputs` first, or the listed checks
 fail. That function derives what `expected-resources` reads whenever the
-input declares the check, whichever Jobs the controller goes on to plan, so
-a manifest that fails to render stops such a controller too. See
-`pkg/validator/v1/README.md`.
+input declares an entry that runs the check, whichever Jobs the controller
+goes on to plan, so a manifest that fails to render stops such a controller
+too. See `pkg/validator/v1/README.md`.
+
+A catalog entry can run a check under another name: its first argument names
+the check `validators.Run` dispatches on (`v1.ValidatorEntry.Check`). The
+derivation and the input-version guard both key on that check, not on the
+entry's name.
 
 For a listed check, when the selected catalog is layered or standalone,
 records no identity, or was composed with an artifact inventory:

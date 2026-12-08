@@ -32,6 +32,7 @@ import (
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/snapshotter"
+	"aicr.run/pkg/validator/catalog"
 	v1 "aicr.run/pkg/validator/v1"
 )
 
@@ -78,6 +79,16 @@ func otherCatalog(t *testing.T) recipe.DataProvider {
 	}}
 }
 
+// deploymentCatalog is a validator catalog with expected-resources, an entry
+// that runs it under another name, and another deployment check.
+func deploymentCatalog() *catalog.ValidatorCatalog {
+	return &catalog.ValidatorCatalog{Validators: []catalog.ValidatorEntry{
+		{Name: v1.ExpectedResourcesCheckName, Phase: "deployment", Args: []string{v1.ExpectedResourcesCheckName}},
+		{Name: "site-resources", Phase: "deployment", Args: []string{v1.ExpectedResourcesCheckName}},
+		{Name: "operator-health", Phase: "deployment", Args: []string{"operator-health"}},
+	}}
+}
+
 func installerInput() *v1.ValidationInput {
 	vi := validationWithChecks(map[Phase][]string{PhaseDeployment: {v1.ExpectedResourcesCheckName}})
 	vi.ComponentRefs = []recipe.ComponentRef{{
@@ -115,7 +126,7 @@ func TestDeriveCatalogInputsReadsTheSelectedCatalog(t *testing.T) {
 			// A value the recipe or a hand-written input carried is replaced.
 			vi.Catalog = &v1.CatalogInputs{KubeflowTrainerVersion: "0.0.1"}
 
-			if err := New(WithDataProvider(tt.provider)).deriveCatalogInputs(t.Context(), []Phase{PhaseDeployment}, vi); err != nil {
+			if err := New(WithDataProvider(tt.provider)).deriveCatalogInputs(t.Context(), deploymentCatalog(), []Phase{PhaseDeployment}, vi); err != nil {
 				t.Fatalf("deriveCatalogInputs() error = %v", err)
 			}
 			if got := vi.Catalog.KubeflowTrainerVersion; got != tt.wantPin {
@@ -139,6 +150,11 @@ func TestDeriveCatalogInputsOnlyForChecksThatRun(t *testing.T) {
 	}
 	notDeclared := unreadable()
 	notDeclared.Config.Deployment.Checks = []string{"operator-health"}
+	aliased := func() *v1.ValidationInput {
+		vi := unreadable()
+		vi.Config.Deployment.Checks = []string{"site-resources"}
+		return vi
+	}
 
 	tests := []struct {
 		name    string
@@ -153,10 +169,12 @@ func TestDeriveCatalogInputsOnlyForChecksThatRun(t *testing.T) {
 		{name: "check not declared", input: notDeclared, phases: []Phase{PhaseDeployment}},
 		{name: "check skipped by the caller", input: unreadable(), phases: []Phase{PhaseDeployment},
 			skip: []string{v1.ExpectedResourcesCheckName}},
+		{name: "entry that runs the check under another name", input: aliased(), phases: []Phase{PhaseDeployment}, derives: true},
+		{name: "that entry skipped by the caller", input: aliased(), phases: []Phase{PhaseDeployment}, skip: []string{"site-resources"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := New(WithSkipChecks(tt.skip...)).deriveCatalogInputs(t.Context(), tt.phases, tt.input)
+			err := New(WithSkipChecks(tt.skip...)).deriveCatalogInputs(t.Context(), deploymentCatalog(), tt.phases, tt.input)
 			if tt.derives {
 				// The unreadable manifest is how the test sees the derivation ran.
 				errorstest.WantReportedCode(t, err, errors.ErrCodeInternal)
@@ -181,10 +199,10 @@ func TestDeriveCatalogInputsOnlyForChecksThatRun(t *testing.T) {
 func TestDeriveCatalogInputsHonorsContext(t *testing.T) {
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
-	err := New().deriveCatalogInputs(canceled, []Phase{PhaseDeployment}, installerInput())
+	err := New().deriveCatalogInputs(canceled, deploymentCatalog(), []Phase{PhaseDeployment}, installerInput())
 	errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
 
-	if err = New().deriveCatalogInputs(t.Context(), []Phase{PhaseDeployment}, nil); err != nil {
+	if err = New().deriveCatalogInputs(t.Context(), deploymentCatalog(), []Phase{PhaseDeployment}, nil); err != nil {
 		t.Errorf("deriveCatalogInputs(nil input) error = %v, want nil", err)
 	}
 }
@@ -263,7 +281,7 @@ func TestSelectedCatalogTreatsAnInventoryAsExternal(t *testing.T) {
 func TestDeriveCatalogInputsSurvivesTheConfigMap(t *testing.T) {
 	vi := installerInput()
 	vi.ComponentRefs = append(vi.ComponentRefs, recipe.ComponentRef{Name: "dra-node-labeler"})
-	if err := DeriveCatalogInputs(t.Context(), otherCatalog(t), vi); err != nil {
+	if err := DeriveCatalogInputs(t.Context(), otherCatalog(t), deploymentCatalog(), vi); err != nil {
 		t.Fatalf("DeriveCatalogInputs() error = %v", err)
 	}
 	if vi.Catalog == nil || vi.Catalog.KubeflowTrainerVersion != otherCatalogTrainerPin {
@@ -302,12 +320,17 @@ func TestDeriveCatalogInputsSurvivesTheConfigMap(t *testing.T) {
 // expected-resources, whatever phases a Validator would run.
 func TestDeriveCatalogInputsFollowsTheDeclaration(t *testing.T) {
 	declared := installerInput()
-	if err := DeriveCatalogInputs(t.Context(), nil, declared); err != nil || declared.Catalog.Components == nil {
+	if err := DeriveCatalogInputs(t.Context(), nil, deploymentCatalog(), declared); err != nil || declared.Catalog.Components == nil {
 		t.Errorf("declared: catalog = %+v, err = %v; want component inputs", declared.Catalog, err)
 	}
 	undeclared := installerInput()
 	undeclared.Config.Deployment.Checks = []string{"operator-health"}
-	if err := DeriveCatalogInputs(t.Context(), nil, undeclared); err != nil || undeclared.Catalog.Components != nil {
+	if err := DeriveCatalogInputs(t.Context(), nil, deploymentCatalog(), undeclared); err != nil || undeclared.Catalog.Components != nil {
 		t.Errorf("undeclared: catalog = %+v, err = %v; want no component inputs", undeclared.Catalog, err)
 	}
+}
+
+func TestDeriveCatalogInputsRequiresTheCatalog(t *testing.T) {
+	err := DeriveCatalogInputs(t.Context(), nil, nil, installerInput())
+	errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
 }
