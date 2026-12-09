@@ -8,7 +8,7 @@ lists what the operator needs from Argo CD and what to leave alone.
 ## Version
 
 The operator is tested against the Argo CD release AICR's own CI pins: Argo CD
-v3.4.2, installed by the Argo Helm chart 9.5.14. It needs native OCI Helm
+v3.4.4, installed by the Argo Helm chart 9.7.1. It needs native OCI Helm
 sources pinned by digest. The operator does not check the Argo CD version at
 run time; other releases are untested.
 
@@ -55,7 +55,7 @@ ignoreDifferences:
 The Secrets are the webhook certificates the Kubeflow Trainer and JobSet
 controllers fill at run time; without the exception Argo CD resets them and
 the trainer's webhooks fail TLS. Kubernetes reports the CSIDriver field before
-Argo CD v3.4.2's schema declares it. No Lua health check is needed: AICR's
+Argo CD v3.4.4's schema declares it. No Lua health check is needed: AICR's
 readiness gates are Jobs, which Argo CD assesses natively. Your own
 `argocd-cm` rules are left alone.
 
