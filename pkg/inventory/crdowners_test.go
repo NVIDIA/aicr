@@ -170,6 +170,44 @@ func TestScanCRDOwnersWithNoOwnersContactsNothing(t *testing.T) {
 	}
 }
 
+// The kubeconfig names nothing, so a request that reached a client would fail
+// on it: nothing to look for is answered without one, and a malformed owner
+// is reported as that and not as a broken kubeconfig.
+func TestScanCRDOwnersAnswersBeforeDialing(t *testing.T) {
+	t.Parallel()
+
+	complete := CRDOwner{Component: "widgets", Name: "widgets.example.io", Release: "r", Namespace: "n"}
+	tests := []struct {
+		name     string
+		owners   []CRDOwner
+		wantCode errors.ErrorCode
+		wantText string
+	}{
+		{name: "nothing to look for"},
+		{name: "an incomplete owner", owners: []CRDOwner{{Component: "widgets", Release: "r", Namespace: "n"}},
+			wantCode: errors.ErrCodeInvalidRequest, wantText: "component widgets"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := ScanCRDOwners(t.Context(), CRDOwnersOptions{Kubeconfig: "/nonexistent/kubeconfig", Owners: tt.owners})
+			if tt.wantText == "" {
+				if err != nil || got.Installed != 0 || got.Findings != nil {
+					t.Errorf("ScanCRDOwners() = %+v, %v, want an empty result", got, err)
+				}
+				return
+			}
+			errorstest.WantError(t, err, tt.wantCode, tt.wantText)
+		})
+	}
+
+	if _, err := ScanCRDOwners(t.Context(),
+		CRDOwnersOptions{Kubeconfig: "/nonexistent/kubeconfig", Owners: []CRDOwner{complete}}); err == nil {
+		t.Error("ScanCRDOwners() read a cluster through a kubeconfig that does not exist")
+	}
+}
+
 func TestScanCRDOwnersRejectsAnIncompleteOwner(t *testing.T) {
 	t.Parallel()
 
