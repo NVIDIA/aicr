@@ -66,6 +66,7 @@
 {{- if not $found }}{{ fail "kernel ConfigMap reference must be supplied by the owning pool" }}{{ end }}
 {{- end }}
 {{- range $objectIndex, $object := $pool.objects }}
+{{- if and (eq $object.kind "ConfigMap") (not $object.metadata.namespace) }}{{ fail "pool ConfigMaps require an explicit metadata.namespace" }}{{ end }}
 {{- range $j, $other := $configuration.pools }}
 {{- range $otherIndex, $candidate := $other.objects }}
 {{- if or (lt $j $i) (and (eq $j $i) (lt $otherIndex $objectIndex)) }}

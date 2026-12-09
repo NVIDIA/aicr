@@ -136,6 +136,8 @@ objects supplied by a pool replace the corresponding default. Manager and
 upgrade-policy overrides must include their complete defaulted objects to
 avoid silently losing required settings. Pool-owned ConfigMap references must
 resolve to the objects supplied by that pool.
+Auxiliary ConfigMaps require an explicit `metadata.namespace` so an omitted
+namespace cannot hide a collision in the Helm release's namespace.
 
 Driver rollout limits are per policy. This example does not enforce an
 aggregate GPU-driver upgrade budget across pools.

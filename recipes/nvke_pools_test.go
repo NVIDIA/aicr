@@ -379,6 +379,38 @@ func TestNVKEPoolDriversRequireExclusiveOwnership(t *testing.T) {
 	}
 }
 
+func TestNVKEPoolConfigMapNamespaceOwnership(t *testing.T) {
+	for _, namespace := range []string{"", "gpu-operator", "other-namespace"} {
+		t.Run("namespace="+namespace, func(t *testing.T) {
+			configuration := poolExample(t)
+			pools := configuration["pools"].([]any)
+			object := poolExample(t)["pools"].([]any)[0].(map[string]any)["objects"].([]any)[0].(map[string]any)
+			metadata := object["metadata"].(map[string]any)
+			if namespace == "" {
+				delete(metadata, "namespace")
+			} else {
+				metadata["namespace"] = namespace
+			}
+			pools[1].(map[string]any)["objects"] = []any{object}
+			_, err := poolRender("gpu-operator", configuration)
+			switch namespace {
+			case "":
+				if err == nil || !strings.Contains(err.Error(), "explicit metadata.namespace") {
+					t.Fatalf("implicit release namespace was not rejected: %v", err)
+				}
+			case "gpu-operator":
+				if err == nil || !strings.Contains(err.Error(), "duplicate auxiliary resource identity") {
+					t.Fatalf("duplicate ConfigMap was not rejected: %v", err)
+				}
+			default:
+				if err != nil {
+					t.Fatalf("distinct explicitly namespaced ConfigMap was rejected: %v", err)
+				}
+			}
+		})
+	}
+}
+
 func TestNVKEPoolConfigurationInvalidInputs(t *testing.T) {
 	tests := []struct {
 		name      string
