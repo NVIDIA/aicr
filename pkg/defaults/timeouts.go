@@ -85,6 +85,14 @@ const (
 	// a bootstrap watch early.
 	NICDaemonWatchRetryDelay = 2 * time.Second
 
+	// NICDaemonDiagnosisTimeout bounds the reads that explain a daemon
+	// rollout that timed out.
+	NICDaemonDiagnosisTimeout = 10 * time.Second
+
+	// NICDaemonFailureEventLimit caps the warning events quoted in a
+	// rollout failure.
+	NICDaemonFailureEventLimit = 5
+
 	// NICDaemonBootstrapBudget is what Client.CollectSnapshot adds to its
 	// deadline when the bootstrap is requested, so the bootstrap does not
 	// consume the agent Job's completion budget.

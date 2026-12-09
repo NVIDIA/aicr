@@ -2481,7 +2481,9 @@ func resolveHelmComponentValues(
 // so a caller passing context.Background() still gets a bounded run. The
 // grace exists because cfg.Timeout budgets Job completion only — deployment
 // and result retrieval sit outside it, and a bare cap would silently shrink
-// the completion budget. A tighter caller deadline always wins.
+// the completion budget. cfg.BootstrapNICDaemon adds
+// defaults.NICDaemonBootstrapBudget, for the same reason. A tighter caller
+// deadline always wins.
 //
 // Errors:
 //   - ErrCodeInvalidRequest when the Client is nil, cfg is nil, or
@@ -2501,7 +2503,7 @@ func resolveHelmComponentValues(
 // something another run owns. This replaces the earlier one-at-a-time
 // constraint (#2120).
 //
-// Two effects remain shared, both by design:
+// Three effects remain shared, the first two by design:
 //
 //   - Two calls that set cfg.Output to the SAME explicit cm://namespace/name
 //     URI write to that one caller-named ConfigMap and overwrite each other.
@@ -2509,6 +2511,9 @@ func resolveHelmComponentValues(
 //     RunID does not disambiguate it.
 //   - Two calls naming the same existing cfg.ServiceAccountName run under that
 //     one identity and share its grants, since neither creates RBAC.
+//   - Two calls that set cfg.BootstrapNICDaemon share the daemon, whose
+//     objects carry fixed names: the second uses the first's daemon and fails
+//     when the first removes it.
 func (c *Client) CollectSnapshot(ctx context.Context, cfg *AgentConfig) (*Snapshot, error) {
 	if c == nil {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "aicr client not initialized")

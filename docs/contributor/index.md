@@ -320,7 +320,9 @@ fights them tends to read as a re-architecture.
   parallel under an `errgroup`. Snapshot collection is best-effort:
   `collectSafe` logs an individual collector's failure and returns
   `nil`, so one collector erroring degrades the snapshot gracefully
-  rather than aborting the whole capture.
+  rather than aborting the whole capture. The network collector is the
+  exception: it runs only when `--cluster-config` or `--discover-network`
+  asked for it, so its error fails the snapshot.
 - **Pluggable collectors via factory.** Collectors implement a
   common interface and are constructed by `pkg/collector.Factory`,
   then wired into the snapshot run by `pkg/snapshotter`. Adding a

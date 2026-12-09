@@ -44,6 +44,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/client-go/rest"
 )
 
 // logWriter returns an io.Writer for streaming agent logs.
@@ -182,9 +183,12 @@ type AgentConfig struct {
 
 	// BootstrapNICDaemon installs k8s-launch-kit's discovery
 	// nic-configuration-daemon with the CALLER's credentials before the
-	// agent is deployed, and removes it afterwards, when no daemon is
-	// already installed. Requires DiscoverNetwork. It never reaches the
-	// pod: the agent's ServiceAccount stays read-only.
+	// agent is deployed, when no daemon is already installed, and removes
+	// it afterwards when Cleanup is set. The daemon runs on the nodes
+	// NodeSelector matches, or the nvidia.com/gpu.present=true nodes when
+	// it is unset. Requires
+	// DiscoverNetwork. It never reaches the pod: the agent's ServiceAccount
+	// stays read-only.
 	BootstrapNICDaemon bool
 
 	// Requests overrides the agent container's per-resource requests.
@@ -279,7 +283,7 @@ func buildAgentConfig(config *AgentConfig, runID, agentOutput string, ownsOutput
 // rewriteMergedSnapshotConfigMap for how each consumes it.
 //
 // runID is the resolved run ID for this invocation; see buildAgentConfig.
-func deployAndWaitForResult(ctx context.Context, clientset k8sclient.Interface, config *AgentConfig, runID, agentOutput string, ownsOutput bool) ([]byte, error) {
+func deployAndWaitForResult(ctx context.Context, clientset k8sclient.Interface, restConfig *rest.Config, config *AgentConfig, runID, agentOutput string, ownsOutput bool) ([]byte, error) {
 	// The pool projection is pure file processing on the caller's host —
 	// project it BEFORE deploying so a bad file fails in milliseconds,
 	// not after a Job round-trip, and merge it into the returned snapshot
@@ -319,6 +323,21 @@ func deployAndWaitForResult(ctx context.Context, clientset k8sclient.Interface, 
 	agentConfig := buildAgentConfig(config, runID, agentOutput, ownsOutput)
 
 	deployer := agent.NewDeployer(clientset, agentConfig)
+
+	// After the provider projections and the agent's own read-only gate, so
+	// nothing that can reject the run for free does so with the daemon
+	// already installed. Deferred ahead of the agent cleanup below, so the
+	// daemon outlives the agent Job and is removed last.
+	if config.BootstrapNICDaemon {
+		if err := deployer.Preflight(ctx); err != nil {
+			return nil, err
+		}
+		teardown, err := bootstrapNICDaemon(ctx, clientset, restConfig, config)
+		if err != nil {
+			return nil, err
+		}
+		defer teardown()
+	}
 
 	//nolint:contextcheck // intentional: need fresh context for cleanup when parent is canceled
 	defer func() {
@@ -396,7 +415,8 @@ func deployAndWaitForResult(ctx context.Context, clientset k8sclient.Interface, 
 	if waitErr != nil {
 		dumpAgentLogs(ctx, deployer)
 		isTransient := errors.IsTransient(waitErr)
-		msg := jobFailureMessage(autoInjectedGPUSelector, config.Privileged, isTransient)
+		msg := jobFailureMessage(autoInjectedGPUSelector, config.Privileged, isTransient,
+			stderrors.Is(waitErr, pod.ErrJobFailed))
 		// A wait that exceeded the deadline (pending pod, image pull, no schedulable
 		// node) is transient and retryable — classify it as ErrCodeTimeout rather
 		// than masking it as a deterministic ErrCodeInternal failure.
@@ -456,12 +476,14 @@ func deployAndWaitForResult(ctx context.Context, clientset k8sclient.Interface, 
 	return snapshotData, nil
 }
 
-// jobFailureMessage returns the error message for a failed agent Job. It
-// suggests --require-gpu only when privileged, the only mode in which that
-// flag requests a GPU.
-func jobFailureMessage(autoInjected, privileged, transient bool) string {
+// jobFailureMessage returns the error message for a failed agent Job.
+// Placement hints go only on a transient failure, the wait that timed out: a
+// Job that ran and failed was placed. It suggests --require-gpu only when
+// privileged, the only mode in which that flag requests a GPU, and points at
+// the agent logs only when the Job itself reported failure.
+func jobFailureMessage(autoInjected, privileged, transient, jobFailed bool) string {
 	switch {
-	case autoInjected:
+	case autoInjected && transient:
 		msg := "job failed (auto-injected node selector nvidia.com/gpu.present=true — " +
 			"verify matching GPU nodes are Ready and schedulable; if tolerations were " +
 			"explicitly cleared or replaced, pass a matching --toleration " +
@@ -475,8 +497,10 @@ func jobFailureMessage(autoInjected, privileged, transient bool) string {
 		return "job failed (verify target nodes are Ready and schedulable; if " +
 			"tolerations were explicitly cleared or replaced, pass a matching " +
 			"--toleration key=value:effect)"
+	case jobFailed:
+		return "job failed (the agent exited with an error; its logs above show the cause)"
 	default:
-		return "job failed"
+		return "job did not complete"
 	}
 }
 
@@ -659,20 +683,22 @@ func mergeProviderProjection(snapshotData []byte, subtype measurement.Subtype) (
 	return merged, nil
 }
 
-// getKubeClient returns a Kubernetes client, using the kubeconfig override if provided.
-func getKubeClient(kubeconfig string) (k8sclient.Interface, error) {
+// getKubeClient returns a Kubernetes client and the REST config it was built
+// from, using the kubeconfig override if provided.
+func getKubeClient(kubeconfig string) (k8sclient.Interface, *rest.Config, error) {
 	var clientset k8sclient.Interface
+	var restConfig *rest.Config
 	var err error
 
 	if kubeconfig != "" {
-		clientset, _, err = k8sclient.GetKubeClientWithConfig(kubeconfig)
+		clientset, restConfig, err = k8sclient.GetKubeClientWithConfig(kubeconfig)
 	} else {
-		clientset, _, err = k8sclient.GetKubeClient()
+		clientset, restConfig, err = k8sclient.GetKubeClient()
 	}
 	if err != nil {
-		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to create Kubernetes client")
+		return nil, nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to create Kubernetes client")
 	}
-	return clientset, nil
+	return clientset, restConfig, nil
 }
 
 // DeployAndCollect deploys the agent Job, waits for it, and returns both the
@@ -790,22 +816,12 @@ func DeployAndCollect(ctx context.Context, config *AgentConfig) (*Snapshot, []by
 
 	slog.Debug("starting agent deployment for snapshot capture")
 
-	clientset, err := getKubeClient(config.Kubeconfig)
+	clientset, restConfig, err := getKubeClient(config.Kubeconfig)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	// Deferred here, outside deployAndWaitForResult, so the daemon outlives
-	// the agent Job and is removed only after the agent's own cleanup.
-	if config.BootstrapNICDaemon {
-		teardown, bootstrapErr := bootstrapNICDaemon(ctx, clientset, config)
-		if bootstrapErr != nil {
-			return nil, nil, bootstrapErr
-		}
-		defer teardown()
-	}
-
-	snapshotData, err := deployAndWaitForResult(ctx, clientset, config, runID, agentOutput, ownsOutput)
+	snapshotData, err := deployAndWaitForResult(ctx, clientset, restConfig, config, runID, agentOutput, ownsOutput)
 	if err != nil {
 		return nil, nil, err
 	}

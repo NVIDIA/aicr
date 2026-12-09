@@ -39,3 +39,13 @@ const (
 	DynamoImageRepository = "nvcr.io/nvidia/ai-dynamo"
 	DynamoRuntimeImageTag = "1.6.2"
 )
+
+// NICDaemonImageVersion and NICDaemonImageDigest pin the image the NIC
+// configuration daemon bootstrap runs. NICDaemonImageVersion must equal
+// k8s-launch-kit's default Network Operator component version, which the
+// bootstrap checks, so a module bump cannot keep running the previous
+// release's digest.
+const (
+	NICDaemonImageVersion = "network-operator-v26.10.0"
+	NICDaemonImageDigest  = "sha256:77437fd7b9b6737b811d639266d77e46b50527fda192c6dd0d639fe0cb0468a4"
+)

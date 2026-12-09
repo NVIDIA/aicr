@@ -295,11 +295,12 @@ caller's credentials before the agent Job; the collector is unchanged.
 - Do not block on another collector's output. If a dimension depends
   on another, fold both into the same collector or compose them at
   validation time.
-- The snapshotter's `errgroup` is configured to cancel siblings on
-  hard error today only structurally (`collectSafe` swallows errors
-  and logs them). Returning a real error from `Collect` is reserved
-  for future fail-closed cases — flag a discussion before flipping a
-  collector to that mode.
+- The snapshotter's `errgroup` cancels siblings on a hard error.
+  `collectSafe` swallows a collector's error and logs it, so only a
+  collector registered with `collectRequired` can cause one. The network
+  collector is the only such collector, because it runs only on explicit
+  request. Flag a discussion before flipping another collector to that
+  mode.
 
 ## Error Wrapping
 

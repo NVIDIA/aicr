@@ -391,4 +391,9 @@ the Job's ClusterRole is the same read-only set with or without the flag, so
 the statement above still holds. The daemon's namespace, ClusterRole and
 ClusterRoleBinding carry fixed k8s-launch-kit names and are not run-scoped;
 two concurrent bootstrapping runs against one cluster are not isolated from
-each other, and the second finds the first's daemon and uses it.
+each other. The second either finds the first's DaemonSet and uses it, and
+then fails discovery if the first run removes it, or finds the first's
+namespace without the DaemonSet and stops with `CONFLICT`. Those checks
+precede the install and are not atomic with it: a run, or a Network Operator
+install, that creates the same-named objects between the two has them
+overwritten by the bootstrap and removed with it.

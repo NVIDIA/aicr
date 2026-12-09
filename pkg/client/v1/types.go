@@ -198,11 +198,14 @@ type AgentConfig struct {
 
 	// BootstrapNICDaemon installs k8s-launch-kit's discovery
 	// nic-configuration-daemon with the caller's credentials before the
-	// agent is deployed, and removes it afterwards, when no daemon is
-	// already installed. Requires DiscoverNetwork; CollectSnapshot rejects
-	// it otherwise with ErrCodeInvalidRequest. Unlike the agent's own
-	// access this is a cluster write: a privileged DaemonSet, a ClusterRole
-	// and binding, and the daemon's CRDs.
+	// agent is deployed, when no daemon is already installed, and removes
+	// it afterwards when Cleanup is set. The daemon runs on the nodes
+	// NodeSelector matches, or the nvidia.com/gpu.present=true nodes when
+	// it is unset; with neither, CollectSnapshot returns
+	// ErrCodeInvalidRequest, as it does without DiscoverNetwork. A cluster that already has NicDevice objects
+	// is refused with ErrCodeConflict. Unlike the agent's own access this is
+	// a cluster write: a privileged DaemonSet, a ClusterRole and binding,
+	// and the daemon's CRDs.
 	BootstrapNICDaemon bool
 
 	// AKSGPUPoolsPath points at an operator-supplied

@@ -666,7 +666,7 @@ func isValidationInterruption(err error) bool {
 }
 
 // newOutputWriter is a variable only so tests can expire the partial-output
-// budget after the writer has created (and truncated) a file output.
+// budget after the writer has created a file output.
 var newOutputWriter = serializer.NewFileWriterOrStdoutWithKubeconfig
 
 // logCleanupDisabled tells the operator which validator resources a
@@ -706,8 +706,8 @@ func finishValidation(
 	if validationErr != nil {
 		// Persist partial output, but never continue signing/pushing evidence
 		// after cancellation or replace the interruption with an output error.
-		// The budget is checked only before the writer exists: creating a file
-		// output truncates it, so abandoning it afterwards would leave it empty.
+		// The budget is checked only before the writer exists: a new file
+		// output is created empty, so abandoning it afterwards would leave it so.
 		outputCtx, cancel := cancellation.outputContext(ctx)
 		defer cancel()
 		ctx = outputCtx

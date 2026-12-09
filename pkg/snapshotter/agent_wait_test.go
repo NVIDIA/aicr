@@ -344,7 +344,7 @@ func TestDeployAndWaitForResult_AutoInjectedSelectorTimeout(t *testing.T) {
 				t.Fatalf("agentConfigMapTarget() error = %v", err)
 			}
 
-			_, err = deployAndWaitForResult(t.Context(), clientset, cfg, runID, agentOutput, ownsOutput)
+			_, err = deployAndWaitForResult(t.Context(), clientset, nil, cfg, runID, agentOutput, ownsOutput)
 			if err == nil {
 				t.Fatal("deployAndWaitForResult() = nil error, want a Job wait timeout")
 			}

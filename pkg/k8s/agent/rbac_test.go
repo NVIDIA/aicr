@@ -709,3 +709,20 @@ func TestEnsureNamespace(t *testing.T) {
 		})
 	}
 }
+
+// A caller with its own writes to make ahead of Deploy must learn of a
+// missing RuntimeClass from Preflight, before making them.
+func TestPreflight_RejectsMissingRuntimeClass(t *testing.T) {
+	clientset := fake.NewClientset()
+	allowAllPermissionChecks(clientset)
+
+	d := NewDeployer(clientset, Config{
+		Namespace:        testNamespace,
+		Image:            "aicr:test",
+		RunID:            testRunID,
+		RuntimeClassName: "nvidia",
+	})
+	err := d.Preflight(context.Background())
+	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeNotFound)
+	assertNoRBACObjects(context.Background(), t, clientset)
+}
