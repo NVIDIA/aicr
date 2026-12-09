@@ -116,7 +116,7 @@ end-to-end qualification prerequisites for agreeing on the generator's scope.
 
 ### User workflow
 
-1. Describe the pools in the recipe input, including identity, hardware,
+1. Describe the pools in one `pools.yaml` input file, including identity, hardware,
    selection and required software settings. Shared defaults come from the
    NVKE catalog; the input model must also account for workload intent.
 2. Generate a recipe that retains those inputs and effective settings, then
@@ -127,6 +127,27 @@ end-to-end qualification prerequisites for agreeing on the generator's scope.
 Existing single-GPU deployments keep their current workflow. Users opting into
 pool configuration do not maintain a separate catalog or edit GPU Operator’s
 shared chart values to configure each driver.
+
+Add a small recipe-input extension to the AICR binary, provisionally named
+`--pool-config`:
+
+```bash
+aicr recipe --service nvke --pool-config pools.yaml --output recipe.yaml
+aicr bundle --recipe recipe.yaml --deployer helm --output ./bundle
+```
+
+The new input handling reads and checks the file once, supplies its settings to
+the consuming components, and saves those settings in the generated recipe's
+existing component overrides. Bundling then uses that recipe without rereading
+the pool file or repeating component-specific `--set-file` flags. Reuse the
+existing structured values, merge and serialization paths; no new matcher or
+composition engine is needed just to carry this input. Keep input preparation
+in the shared library so CLI and SDK/API paths can use the same behavior.
+
+This is a proposed, bounded binary change, not a flag available today. The full
+pool schema, component mappings and conflict rules still need design. The
+catalog-based experiment below verifies that the existing overrides can carry
+and persist the values; it is not the intended cluster-author workflow.
 
 ### Generation example: drivers and networking
 
@@ -203,6 +224,7 @@ prepare and check the generated configuration:
 | Area / code | Existing support and gap | Required change |
 |---|---|---|
 | Catalog templates/defaults: `recipes/overlays/`, `recipes/components/` | Driver manifests already exist, but hardware-specific leaves supply one GPU configuration. | Add pool-capable generation templates and common defaults, including non-default driver policies (`spec.default: false`) and the fabric/node-software settings below. Generate shared components once. Production hardware/intent recipes are separate deliverables. |
+| Recipe input: [CLI](../../pkg/cli/recipe.go), [configuration](../../pkg/config/config.go), [shared client](../../pkg/client/v1/) | Structured component overrides already survive recipe serialization; no single recipe-time pool-file input exists. | Add the small `--pool-config` input path and shared preparation needed to read/check one file and populate the selected components' overrides. Preserve the existing path when the option is absent. |
 | Bundle preparation: [bundler](../../pkg/bundler/bundler.go), [component helpers](../../pkg/component/overrides.go) | Structured overrides and deep merging already work; no integrated preparation/validation of a pool list exists. | Merge defaults independently into each pool. Apply existing input checks to pool entries; add cross-pool name/resource uniqueness, distinct values of one membership label, and auxiliary-reference ownership checks. For pool input, configure operator-managed driver-CR mode without an automatic default policy. |
 | Saved configuration: [recipe](../../pkg/recipe/metadata.go) and bundler | Bundle-time values do not automatically become persistent recipe configuration. | Make the recipe input the source of pool definitions and retain effective defaults and ownership settings in the saved recipe. Rebundling must reproduce the configuration without an unsaved pool file. Preserve caller-owned inputs. |
 | Component configuration and placement: catalog and [component helpers](../../pkg/component/overrides.go) | Accelerated selectors and tolerations serve several components, not just drivers. The experimental shared recipe omits hardware-specific leaf settings. | Preserve supplied hardware/OS/kernel/fabric settings and component choices, and generate their selectors/tolerations without duplicating shared controllers. Provide the mechanism to apply intent configuration; authoring production intent recipes is separate work. |
@@ -318,6 +340,11 @@ scope: the prototype renders on AICR 1.4.0 but fails on 1.2.0 (missing `fail`).
   Render affected charts, check available schemas and verify references and
   known constraints. Include same-model pools and intent-specific components
   where supported. Shared sizing follows [ADR-030](030-node-count-sizing.md).
+- **Recipe-time pool input:** verify missing/malformed files and conflicting
+  settings are rejected, all consuming components receive the intended values,
+  and the saved recipe can be bundled without the original input file. Compare
+  output with equivalent explicit component overrides and retain legacy behavior
+  when no pool file is supplied.
 - **Interim validation guard:** the agreed pool configuration must survive
   recipe save/reload and trigger rejection at CLI and shared runtime-validation
   entry points, before cluster access. Phase selection, skipped checks and
