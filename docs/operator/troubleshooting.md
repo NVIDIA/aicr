@@ -383,7 +383,11 @@ kubectl describe runtimerollout "$ROLLOUT"   # StepStarted, StepWaiting, StepFin
   as a release the failed rollout had not reached does in a recovery that
   pins the previous plan, did not ask, and waited for Argo CD's periodic
   reconcile (`timeout.reconciliation`, three minutes by default) instead: a
-  minute or more for each such release.
+  minute or more for each such release. A step also waits with
+  `ReconcileStale` on a resource rejection Argo CD recorded in the second the
+  step started: Argo CD's timestamps have whole seconds, so that comparison
+  may predate the step. The step treats it as stale evidence, as above, and
+  fails with `ResourceRejected` once a later comparison reports it.
 - **`HealthProgressing`, `SyncRunning`.** The release's own workloads are
   still starting; the time is theirs, not the operator's.
 - **`SyncPending`.** A sync is waiting for Argo CD's application controller to

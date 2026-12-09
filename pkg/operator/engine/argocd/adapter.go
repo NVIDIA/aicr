@@ -70,12 +70,14 @@ const (
 	// ReasonReconcileStale: the Application is synced and healthy, but no
 	// sync of the chart's revision succeeded since the step began and, for a
 	// step that does not sync, Argo CD last compared it before then, so the
-	// evidence predates the step.
+	// evidence predates the step. It is also a resource rejection Argo CD
+	// recorded in the second the step began, which its whole-second
+	// timestamps cannot place after the step.
 	ReasonReconcileStale = "ReconcileStale"
-	// ReasonResourceRejected: since the step began, Argo CD compared the
-	// current spec and the API server rejected one of its resources in the
-	// server-side diff's dry run. Argo CD starts no sync until the spec
-	// changes.
+	// ReasonResourceRejected: in a second after the step began, Argo CD
+	// compared the current spec and the API server rejected one of its
+	// resources in the server-side diff's dry run. Argo CD starts no sync
+	// until the spec changes.
 	ReasonResourceRejected = "ResourceRejected"
 )
 
@@ -571,9 +573,14 @@ func observe(live, desired *unstructured.Unstructured, r *plan.Release, since ti
 		switch c["type"] {
 		case "ComparisonError", "SyncError", "InvalidSpecError":
 			msg, _ := c["message"].(string)
-			if c["type"] == "ComparisonError" && comparedCurrent(live) && !timeOf(status["reconciledAt"]).Before(since) {
+			if c["type"] == "ComparisonError" && comparedCurrent(live) && comparedFully(status) {
 				if rejection, ok := dryRunRejection(msg); ok {
-					return Observation{State: StateFailed, Reason: ReasonResourceRejected, Message: excerpt(rejection)}
+					switch reconciled := timeOf(status["reconciledAt"]); {
+					case reconciled.After(since):
+						return Observation{State: StateFailed, Reason: ReasonResourceRejected, Message: excerpt(rejection)}
+					case reconciled.Equal(since):
+						return Observation{State: StateProgressing, Reason: ReasonReconcileStale, Message: excerpt(msg)}
+					}
 				}
 			}
 			obs := progressing(fmt.Sprint(c["type"]))
@@ -624,6 +631,14 @@ func comparedCurrent(live *unstructured.Unstructured) bool {
 	dest, _, _ := unstructured.NestedMap(live.Object, "spec", "destination")
 	compared, _, _ := unstructured.NestedMap(live.Object, "status", "sync", "comparedTo")
 	return jsonEqual(withoutNulls(compared["source"]), withoutNulls(source)) && jsonEqual(compared["destination"], dest)
+}
+
+// comparedFully reports whether Argo CD's last comparison listed the
+// Application's resources. One that cannot load Argo CD's comparison settings
+// lists none and re-evaluates no condition, so a ComparisonError from an
+// earlier comparison outlives it.
+func comparedFully(status map[string]any) bool {
+	return len(sliceOf(status["resources"])) > 0
 }
 
 // dryRunMarker precedes the resource and the API server's error in the

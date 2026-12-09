@@ -593,6 +593,8 @@ func TestObserveResourceRejectedAtComparison(t *testing.T) {
 			want: StateFailed, reason: ReasonResourceRejected, detail: invalid},
 		{name: "compared before the step", message: prefix + invalid, at: before,
 			want: StateProgressing, reason: "ComparisonError"},
+		{name: "compared in the second the step began", message: prefix + invalid, at: step,
+			want: StateProgressing, reason: ReasonReconcileStale},
 		{name: "compared against old values", message: prefix + invalid, at: after, mutate: func(u *unstructured.Unstructured) {
 			_ = unstructured.SetNestedField(u.Object, int64(1), "status", "sync", "comparedTo", "source", "helm", "valuesObject", "replicas")
 		}, want: StateProgressing, reason: "ComparisonError"},
@@ -617,6 +619,13 @@ func TestObserveResourceRejectedAtComparison(t *testing.T) {
 			_ = unstructured.SetNestedField(u.Object, "Failed", "status", "operationState", "phase")
 			_ = unstructured.SetNestedField(u.Object, after.Format(time.RFC3339), "status", "reconciledAt")
 		}, want: StateProgressing, reason: ReasonPriorSyncFailed},
+		// Argo CD v3.6.4 controller/state.go: a comparison that cannot load
+		// its settings records comparedTo and reconciledAt for the current
+		// spec, lists no resources, and leaves an earlier ComparisonError.
+		{name: "earlier rejection kept by a comparison without settings", message: prefix + invalid, at: after,
+			mutate: func(u *unstructured.Unstructured) {
+				unstructured.RemoveNestedField(u.Object, "status", "resources")
+			}, want: StateProgressing, reason: "ComparisonError"},
 	}
 	p, r := testPlan()
 	desired, err := Application(target, p, r, values)
@@ -626,6 +635,9 @@ func TestObserveResourceRejectedAtComparison(t *testing.T) {
 	for _, tt := range tests {
 		app := readyApp(t, tt.at)
 		_ = unstructured.SetNestedField(app.Object, "Unknown", "status", "sync", "status")
+		_ = unstructured.SetNestedSlice(app.Object, []any{map[string]any{
+			"group": "apps", "version": "v1", "kind": "Deployment", "namespace": "cert-manager", "name": "cert-manager", "status": "Unknown",
+		}}, "status", "resources")
 		condition := tt.condition
 		if condition == "" {
 			condition = "ComparisonError"

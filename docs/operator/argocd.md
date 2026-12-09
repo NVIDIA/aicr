@@ -131,11 +131,13 @@ A change the API server refuses fails the release without waiting for
 Application that syncs with server-side apply through a server-side apply dry
 run, so the refusal arrives as a `ComparisonError` and Argo CD starts no sync.
 When that comparison is of the current spec, happened after the step began,
-and the API server refused the change on its content (it failed validation, or
-an admission webhook or a ValidatingAdmissionPolicy denied it), the step fails
-with `ResourceRejected`. Other comparison errors, such as an unreachable
-webhook or repo server, can clear on their own, so the step keeps waiting on
-them. A resource the release creates gets no dry run, so a refusal of it still
+listed the release's resources, and the API server refused the change on its
+content (it failed validation, or an admission webhook or a
+ValidatingAdmissionPolicy denied it), the step fails with `ResourceRejected`.
+A comparison that lists no resources, as when Argo CD cannot load its own
+comparison settings, keeps the error of an earlier one, so the step keeps
+waiting on it. Other comparison errors, such as an unreachable webhook or repo
+server, can clear on their own, so the step keeps waiting on them too. A resource the release creates gets no dry run, so a refusal of it still
 fails the sync.
 
 A failed sync counts against a release unless the source Argo CD recorded
