@@ -54,6 +54,7 @@ remain shared through the ClusterPolicy.
 |---|---|
 | Represent named pool inputs and preserve them in the generated recipe. | Choose production hardware, OS/kernel, NIC-driver and workload settings for a customer/provider. |
 | Apply supplied configuration and selectors/tolerations to each affected chart or resource; reject known unsupported combinations. | Develop and maintain production hardware/intent recipes and their operational procedures. |
+| Generate configuration using the charts' and controllers' existing APIs; identify unsupported capabilities. | Change upstream Helm charts or controllers to add those capabilities. |
 | Check generated names, references, schemas and independence of pool resources using illustrative fixtures. | Deploy the stack, verify NIC/device advertisement and workloads, and qualify upgrades and recovery. |
 | Reject unsupported pool recipes in runtime validation. | Implement pool-aware runtime checks and evidence in AICR-1290. |
 
