@@ -1156,9 +1156,10 @@ func TestDiscoverSecondaryNetworks_DeployerDependentNetwork(t *testing.T) {
 	}
 }
 
-// Deployment inputs validation cannot know: the Flux chart version, the
-// release namespace of a component that names none, and an empty Flux
-// rendering, which must still be compared.
+// Deployment inputs validation cannot know, the Flux chart version and the
+// release namespace of a component that names none, are probed by rendering;
+// an empty Flux rendering is still compared, and a use of those inputs that
+// does not reach a network leaves discovery alone.
 func TestDiscoverSecondaryNetworks_UnknownDeploymentInputs(t *testing.T) {
 	t.Parallel()
 	nad := func(name, namespace string) string {
@@ -1179,11 +1180,12 @@ func TestDiscoverSecondaryNetworks_UnknownDeploymentInputs(t *testing.T) {
 		{"network only the local formats emit", `{{- if not (default true (index .Values "custom-nets").rdmaCni.enabled) }}` + "\n" +
 			nad("rdma-net", "") + "{{- end }}\n", "apps", false, "", "declares different secondary networks"},
 		{"namespace defaulted from an unknown release namespace", nad("rdma-net", `{{ default "default" .Release.Namespace }}`), "",
-			false, "", ".Release.Namespace passed to default"},
+			false, "", "declares different secondary networks"},
 		{"namespace defaulted from a known release namespace", nad("rdma-net", `{{ default "default" .Release.Namespace }}`), "apps",
 			false, "apps/rdma-net", ""},
-		{"network on one chart major version", `{{- if eq (printf "%.1s" .Chart.Version) "1" }}` + "\n" + nad("rdma-net", "") +
-			"{{- end }}\n", "apps", false, "", ".Chart.Version in an if condition"},
+		{"chart version in a variable of another object", `{{- $chartVersion := .Chart.Version }}` + "\n" +
+			"apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: build-info\ndata:\n  version: {{ $chartVersion | quote }}\n---\n" +
+			nad("rdma-net", ""), "apps", false, "apps/rdma-net", ""},
 		{"chart version as printed text", strings.Replace(nad("rdma-net", ""), "metadata:\n",
 			"metadata:\n  labels:\n    helm.sh/chart: {{ printf \"%s-%s\" .Chart.Name .Chart.Version | replace \"+\" \"_\" | trunc 63 | trimSuffix \"-\" }}\n", 1),
 			"apps", false, "apps/rdma-net", ""},
@@ -1213,43 +1215,6 @@ func TestDiscoverSecondaryNetworks_UnknownDeploymentInputs(t *testing.T) {
 				t.Errorf("networks = %q, want %q", keys, tt.wantKeys)
 			}
 		})
-	}
-}
-
-// A use of an unknown input other than as printed text is found wherever the
-// template reaches it.
-func TestUnknownInputUse(t *testing.T) {
-	t.Parallel()
-	version := [][]string{{"Chart", "Version"}}
-	tests := []struct {
-		name, template, want string
-	}{
-		{"not used", `name: {{ .Values.x }}`, ""},
-		{"printed", `v: {{ .Chart.Version }}`, ""},
-		{"printed through text functions", `v: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | quote }}`, ""},
-		{"if condition", `{{ if eq .Chart.Version "1" }}x{{ end }}`, ".Chart.Version in an if condition"},
-		{"else if condition", `{{ if .Values.x }}a{{ else if eq .Chart.Version "1" }}b{{ end }}`, ".Chart.Version in an if condition"},
-		{"through $", `{{ range .Values.l }}{{ if eq $.Chart.Version "1" }}x{{ end }}{{ end }}`, ".Chart.Version in an if condition"},
-		{"with over the chart", `{{ with .Chart }}{{ .Version }}{{ end }}`, ".Chart.Version in a with"},
-		{"variable", `{{ $v := .Chart.Version }}{{ $v }}`, ".Chart.Version assigned to a variable"},
-		{"other function", `v: {{ default "x" .Chart.Version }}`, ".Chart.Version passed to default"},
-		{"nested in an argument", `v: {{ printf "%s" (default "x" .Chart.Version) }}`, ".Chart.Version passed to default"},
-		{"chained", `v: {{ (.Chart).Version | len }}`, ".Chart.Version passed to len"},
-		{"whole data", `v: {{ toYaml . }}`, ""},
-		{"whole data to a function", `{{ if index . "Chart" }}x{{ end }}`, "the whole render data (.) in an if condition"},
-		{"template given the data", `{{ define "t" }}{{ .Chart.Version }}{{ end }}{{ template "t" . }}`, "the whole render data (.) in a template call"},
-		{"template given values", `{{ define "t" }}{{ if .Chart.Version }}x{{ end }}{{ end }}{{ template "t" .Values }}`, ""},
-		{"dot inside a with", `{{ with .Values.x }}{{ if eq . "1" }}y{{ end }}{{ end }}`, ""},
-	}
-	for _, tt := range tests {
-		got, err := unknownInputUse([]byte(tt.template), version)
-		if err != nil {
-			t.Errorf("%s: unknownInputUse() error = %v", tt.name, err)
-			continue
-		}
-		if got != tt.want {
-			t.Errorf("%s: unknownInputUse() = %q, want %q", tt.name, got, tt.want)
-		}
 	}
 }
 

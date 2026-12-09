@@ -307,12 +307,13 @@ var templateActionOpen = []byte("{{")
 // (deployer.FluxManifestChartName), versioned with the AICR build that wrote
 // the bundle, and installs a component that names no namespace into its own
 // install namespace. Validation knows neither, so flux holds one rendering
-// per probe value (fluxProbes), and a template that uses an unknown input
-// other than as printed text (unknownInputUse) is an ErrCodeInvalidRequest
-// error, since no number of probes can tell what it deploys. pre reports
-// whether path is one of ref's pre-manifests. A file with no template action
-// is its own rendered output for every deployer and returns no flux; every
-// other file is rendered, and a render failure is an error.
+// per probe value (fluxProbes). The comparison catches a network that varies
+// with those values in common ways but cannot prove that every deployment
+// renders the same networks: network identity and presence must follow from
+// the recipe's values. pre reports whether path is one of ref's
+// pre-manifests. A file with no template action is its own rendered output
+// for every deployer and returns no flux; every other file is rendered, and a
+// render failure is an error.
 func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, path string, pre bool) (local []byte, flux [][]byte, err error) {
 	content, err := recipe.GetManifestContentWithContext(goCtx, dp, path)
 	if err != nil {
@@ -325,22 +326,6 @@ func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.C
 	if err = goCtx.Err(); err != nil {
 		return nil, nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout,
 			fmt.Sprintf("interrupted while rendering secondary network manifest %s", path))
-	}
-	unknown := [][]string{{"Chart", "Version"}}
-	if ref.Namespace == "" {
-		unknown = append(unknown, []string{"Release", "Namespace"})
-	}
-	use, err := unknownInputUse(content, unknown)
-	if err != nil {
-		return nil, nil, errors.Wrap(errors.ErrCodeInternal,
-			fmt.Sprintf("failed to parse secondary network manifest %s for component %s", path, ref.Name), err)
-	}
-	if use != "" {
-		return nil, nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-			"manifest %s for component %s uses %s, which validation cannot know: Flux stamps its chart with the "+
-				"AICR build's version and installs a component that names no namespace into its own namespace, so "+
-				"what the manifest deploys depends on the deployment; use such a value only as printed text "+
-				"(through %s)", path, ref.Name, use, strings.Join(textOnlyFuncs, ", ")))
 	}
 	values, err := recipe.GetComponentValuesWithContext(goCtx, dp, &ref)
 	if err != nil {

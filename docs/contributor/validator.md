@@ -898,10 +898,17 @@ versions and, for a component that names no namespace, two probe release
 namespaces, since it cannot know the AICR build's version or the Flux
 install namespace. It fails with `INVALID_REQUEST` naming the manifest when
 any Flux rendering, an empty one included, declares different networks than
-the Helm bundle's render, and when the template uses one of those unknown
-values other than as printed text: in a condition, a range, a variable, a
-template call, or a function other than `printf`, `replace`, `trunc`,
-`trimSuffix`, `quote`, `toString`, `toYaml` or `nindent`.
+the Helm bundle's render.
+
+That comparison catches common cases, but it is not exhaustive. Validation
+derives networks as the local bundle formats render them, so a network's
+name, namespace and presence must follow from the recipe's values. A
+template that makes them depend on deployment settings is not supported for
+a checked object, and some such templates go undetected: for example, one
+that strips a release-namespace suffix with `trimSuffix` keeps the name under
+both probes but not under a `--flux-namespace` that matches the suffix, and
+one that emits a network only on chart major version 1 renders the same
+under both probe versions.
 
 A catalog entry can run a check under another name: its first argument names
 the check `validators.Run` dispatches on (`v1.ValidatorEntry.Check`). The
