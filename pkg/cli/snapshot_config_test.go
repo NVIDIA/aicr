@@ -27,6 +27,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/serializer"
 )
 
@@ -507,6 +509,16 @@ func TestSnapshotCmd_BootstrapNICDaemonRequiresDiscoverNetwork(t *testing.T) {
 
 	if err = runSnapshotCmdExpectErr(t, []string{"--bootstrap-nic-daemon", "--discover-network"}); err != nil {
 		t.Errorf("--bootstrap-nic-daemon with --discover-network rejected: %v", err)
+	}
+}
+
+func TestSnapshotCmd_BootstrapNICDaemonRejectedInAgentMode(t *testing.T) {
+	t.Setenv("AICR_AGENT_MODE", "true")
+
+	err := snapshotCmd().Run(context.Background(), []string{"snapshot", "--bootstrap-nic-daemon", "--discover-network"})
+	errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+	if err != nil && !strings.Contains(err.Error(), "AICR_AGENT_MODE") {
+		t.Errorf("error %q must name AICR_AGENT_MODE", err.Error())
 	}
 }
 
