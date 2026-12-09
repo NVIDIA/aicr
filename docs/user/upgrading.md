@@ -137,7 +137,7 @@ else
         owner="$(jq -r '(.metadata.annotations // {}) as $a
             | if .metadata.labels["app.kubernetes.io/managed-by"] == "Helm"
                  and ($a["meta.helm.sh/release-name"] // "") != ""
-              then "\($a["meta.helm.sh/release-namespace"])/\($a["meta.helm.sh/release-name"])"
+              then "\($a["meta.helm.sh/release-namespace"] // "")/\($a["meta.helm.sh/release-name"])"
               else "none" end' <<<"${live}")"
         case " ${OLD_RELEASES} " in
           *" ${owner} "*) ;;

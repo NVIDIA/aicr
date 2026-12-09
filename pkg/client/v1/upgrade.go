@@ -1279,8 +1279,10 @@ func declaredComponents(r *RecipeResult) []string {
 // manifestRelease returns the release that renders the manifests a recipe
 // lists for component: the "-pre" release for those applied before the
 // chart, and for the others the "-post" release, or the component's own
-// release when it has no chart and so no "-post" one. It returns nil when
-// the bundle records no such release.
+// release when the bundle records no "-post" one: a component with no chart
+// gets none, and one with a chart gets none when the bundler left all its
+// manifest files out, so its own release then holds none of them. It returns
+// nil when the bundle records no such release.
 //
 // Releases are told apart by name and by the recipe, not by the component a
 // bundle records for them: some deployers record the release of a component

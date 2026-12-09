@@ -623,7 +623,7 @@ func TestBundledCRDNamesReadsTheDeployersPath(t *testing.T) {
 func TestUpgradeCheckCRDOwnersWithNoPostRelease(t *testing.T) {
 	t.Parallel()
 
-	for _, deployer := range []string{"helm", "flux"} {
+	for deployer, release := range map[string]string{"helm": "example-crds", "flux": "bundled-crds-example-crds"} {
 		t.Run(deployer, func(t *testing.T) {
 			t.Parallel()
 
@@ -642,8 +642,15 @@ func TestUpgradeCheckCRDOwnersWithNoPostRelease(t *testing.T) {
 			if err != nil {
 				t.Fatalf("UpgradeCheck: %v", err)
 			}
-			if !report.CRDOwners.Checked {
-				t.Errorf("CRDOwners = %+v, want checked", report.CRDOwners)
+			if !report.CRDOwners.Checked || report.CRDOwners.Expected != 1 {
+				t.Errorf("CRDOwners = %+v, want checked with 1 expected", report.CRDOwners)
+			}
+			// The chart component adds no owner; the other is still read under
+			// its own release.
+			want := []inventory.CRDOwner{{Name: "bundled.example-crds.example.io", Component: "example-crds",
+				Release: release, Namespace: "bundled-crds"}}
+			if len(f.crdOpts) != 1 || !reflect.DeepEqual(f.crdOpts[0].Owners, want) {
+				t.Errorf("CRD owner reads = %+v, want one with Owners %+v", f.crdOpts, want)
 			}
 		})
 	}
