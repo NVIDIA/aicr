@@ -694,7 +694,7 @@ AICR has to use the current value.
 
 ### Mixins that introduce `dynamo-platform` with a values file or other overrides
 
-**Surface:** CLI, REST, Go SDK ·
+**Surface:** CLI, Go SDK, aicrd serving an `AICR_DATA_DIR` catalog ·
 **Deprecated in:** v1.5 · **Removed in:** v2.0.0
 
 `dynamo-platform` now declares `mixinSafeOverridePaths`
@@ -712,12 +712,14 @@ resolution fails with `INVALID_REQUEST`. Go SDK callers see the warning through
 `slog`; no identifier is deprecated, so `staticcheck` reports nothing. The
 embedded catalog has no such mixin.
 
-An API server started with an `AICR_DATA_DIR` catalog resolves every overlay at
-startup, so it logs the warning then, and again on each request that resolves
-such an overlay. From v2.0.0 an overlay that uses such a mixin no longer
-resolves, and the server refuses to start. REST clients get no notice: the
-warning is in the server's log only, and responses carry no `Deprecation` or
-`Link` header for it.
+An API server started with an `AICR_DATA_DIR` catalog resolves the base recipe
+and every overlay that declares criteria at startup. It logs the warning then
+for such a mixin those recipes reach, and again on each request that resolves
+one. From v2.0.0 such a recipe no longer resolves, and the server refuses to
+start. A mixin reached only through an overlay without criteria is not checked
+at startup. This is a notice to the server's operator: the warning is in the
+server's log only, and responses carry no `Deprecation` or `Link` header for
+it.
 
 **What to do.** Declare `dynamo-platform` in your overlay's `componentRefs`,
 where its `valuesFile` and `overrides` are not restricted, and keep only the
@@ -725,7 +727,7 @@ listed paths in the mixin.
 
 ### Recipes in which two components install the same CustomResourceDefinition
 
-**Surface:** CLI, REST, Go SDK ·
+**Surface:** CLI, Go SDK, aicrd serving an `AICR_DATA_DIR` catalog ·
 **Deprecated in:** v1.5 · **Removed in:** v2.0.0
 
 Recipe resolution now reads the `manifestFiles` and `preManifestFiles` of
@@ -747,7 +749,7 @@ error, reason `crd-duplicate-owner`. Go SDK callers see both warnings through
 server started with an `AICR_DATA_DIR` catalog runs the check on each recipe a
 request resolves. It logs the warning, and from v2.0.0 such a request returns
 `INVALID_REQUEST`. The server's startup check does not run it, so the server
-still starts. REST clients get no notice before then: the warning is in the
+still starts. This is a notice to the server's operator: the warning is in the
 server's log only, and responses carry no `Deprecation` or `Link` header for
 it.
 

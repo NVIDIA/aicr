@@ -24,3 +24,9 @@ import (
 func RoutePaths() []string {
 	return slices.Sorted(maps.Keys(newRoutes(nil, nil)))
 }
+
+// OpenAPIOperationMethods returns, sorted, the operation keys OpenAPI allows
+// under a path item, as the route parity tests use them.
+func OpenAPIOperationMethods() []string {
+	return slices.Sorted(maps.Keys(httpMethods))
+}

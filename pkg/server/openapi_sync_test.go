@@ -745,7 +745,7 @@ func TestOpenAPICatalogHeadersOnHandlerResponses(t *testing.T) {
 	for _, path := range paths {
 		item := openAPIObjectAt(t, spec, "paths", path)
 		operations := 0
-		for _, method := range []string{"head", "get", "post", "put", "patch", "delete"} {
+		for _, method := range server.OpenAPIOperationMethods() {
 			if _, ok := item[method]; !ok {
 				continue
 			}

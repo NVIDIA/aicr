@@ -140,8 +140,11 @@ underlying violation is the
 selected catalog, so an allowlist can name a value only that catalog defines.
 `newCatalogClient` builds the `aicr.Client` with `aicr.WithAllowListsFromEnv()`,
 and `Serve` reads the parsed result back with `client.AllowLists()`. A value the
-catalog does not define refuses the start. The allowlists are enforced in two
-places:
+catalog does not define refuses the start. Startup checks only that each value
+is a criteria value, built in or defined by the catalog, not that the catalog
+has a recipe for it: a standalone catalog can start with a built-in value it
+has no overlay for, and a request for that value fails at resolution with
+`INVALID_REQUEST`. The allowlists are enforced in two places:
 
 - The `aicr.Client` itself. The facade enforces them on `ResolveRecipeFromCriteria` and `MakeBundle`. This is the **backstop**.
 - Each handler via `newRecipeHandler(client, allowLists)` / `newBundleHandler(client, allowLists, signing, allowVendorCharts)`. The handler runs an explicit pre-check (`validateAgainstAllowLists`) so the user-facing rejection message stays exact.
