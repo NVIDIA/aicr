@@ -357,8 +357,13 @@ func TestUpgradeCheckCRDOwnersUnreadableBundleTarget(t *testing.T) {
 		built string
 		files [2]string
 		// relisted replaces the gateway manifest's path in the bundle's recipe.
-		relisted   string
+		relisted string
+		// prelisted adds a pre-manifest file to example-crds in the bundle's
+		// recipe.
+		prelisted  string
 		unrecorded string
+		// deployer is the one the check is asked about; empty means helm.
+		deployer   string
 		wantReason string
 		// exact compares the whole reason, for one that carries guidance.
 		exact bool
@@ -373,6 +378,11 @@ func TestUpgradeCheckCRDOwnersUnreadableBundleTarget(t *testing.T) {
 		{name: "recording no release for a component's manifest files", built: "helm",
 			files: [2]string{"crds.yaml", "crds.yaml"}, unrecorded: "example-crds",
 			wantReason: "the bundle records no release for the manifest files of component example-crds"},
+		// Flux writes a "-pre" release whenever a component lists pre-manifest
+		// files, so its absence is a broken record, not an empty render.
+		{name: "a flux bundle recording no -pre release", built: "flux", deployer: "flux",
+			files: [2]string{crdsOnlyManifest, gatewayManifest}, prelisted: crdsOnlyManifest,
+			wantReason: "the bundle records no release for the manifest files of component example-crds"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -380,19 +390,31 @@ func TestUpgradeCheckCRDOwnersUnreadableBundleTarget(t *testing.T) {
 
 			f, recipePath := crdOwnerCluster(t)
 			bundle := crdOwnerBundle(t, recipePath, tt.built, tt.files, tt.unrecorded)
-			if tt.relisted != "" {
+			if tt.relisted != "" || tt.prelisted != "" {
 				bundled := filepath.Join(bundle, bundler.RecipeFileName)
 				doc, err := os.ReadFile(bundled)
 				if err != nil {
 					t.Fatalf("setup: %v", err)
 				}
-				doc = []byte(strings.Replace(string(doc), gatewayManifest, tt.relisted, 1))
-				if err = os.WriteFile(bundled, doc, 0o600); err != nil {
+				text := string(doc)
+				if tt.relisted != "" {
+					text = strings.Replace(text, gatewayManifest, tt.relisted, 1)
+				}
+				if tt.prelisted != "" {
+					listed := "      - " + crdsOnlyManifest + "\n"
+					text = strings.Replace(text, listed,
+						listed+"    preManifestFiles:\n      - "+tt.prelisted+"\n", 1)
+				}
+				if err = os.WriteFile(bundled, []byte(text), 0o600); err != nil {
 					t.Fatalf("setup: %v", err)
 				}
 			}
+			deployer := tt.deployer
+			if deployer == "" {
+				deployer = "helm"
+			}
 			report, err := f.client(t).UpgradeCheck(t.Context(),
-				UpgradeCheckRequest{From: FromCluster, To: bundle, Deployer: "helm"})
+				UpgradeCheckRequest{From: FromCluster, To: bundle, Deployer: deployer})
 			if err != nil {
 				t.Fatalf("UpgradeCheck: %v", err)
 			}

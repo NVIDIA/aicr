@@ -83,7 +83,8 @@ type UpgradeCheckRequest struct {
 	// at-risk scan, which reports the objects the crossed transition records
 	// name that carry no deployer ownership marker, and the CRD owner check,
 	// which lists every CRD the target installs from manifest files that
-	// another Helm release owns and reads every CRD on the cluster to do so.
+	// another Helm release, or no release, owns, and reads every CRD on the
+	// cluster to do so.
 	//
 	// It is an axis of its own rather than a consequence of From, per ADR-021
 	// Decision 5: the scan needs a cluster wherever the `from` table came
@@ -552,9 +553,10 @@ func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
 				continue
 			}
 			release := manifestRelease(info.Layout.Releases, declared, ref.Name, pre)
-			if release == nil && pre {
+			if release == nil && pre && d != inventory.DeployerFlux {
 				// The writer emits no "-pre" release when every pre-manifest
-				// renders empty, so its absence installs no CRD.
+				// renders empty, so its absence installs no CRD. Flux emits
+				// one whenever pre-manifest files are listed.
 				continue
 			}
 			if release == nil {
