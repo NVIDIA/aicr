@@ -277,7 +277,7 @@ func (g *Generator) trialRenderManifests(ctx context.Context, refs []recipe.Comp
 			name      string
 			manifests map[string][]byte
 		}{
-			{ref.Name + "-pre", g.ComponentPreManifests[ref.Name]},
+			{ManifestChartName(ref, true), g.ComponentPreManifests[ref.Name]},
 			{terminalReleaseNameFor(ref, g.ComponentManifests), g.ComponentManifests[ref.Name]},
 		} {
 			data := g.chartDataFor(chart.name, ref.Version)
