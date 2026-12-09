@@ -724,8 +724,16 @@ charts:
     source: INIT_REPOSITORY env of the operator, tagged with its own tag.
   ```
 
-  Only the parser reads the template today. A `make bom-docs` check that
-  it resolves to `image`, and `aicr mirror list` resolving it, follow in
+  Only the BOM generator behind `make bom-docs` resolves the template
+  today.
+  `make bom-docs` fails unless the template resolves to `image` in the
+  render of each chart version it surveys, the registry pin and every
+  overlay or mixin variant, with the base `values.yaml`. The component's
+  manifests count too, rendered with that `values.yaml` the way the
+  bundler renders manifests, and one that does not render fails the
+  check. The check needs a chart render, so `-skip-helm` and a chart that
+  fails to render skip it, and `make bom-docs` fails on a failed render
+  anyway. `aicr mirror list` resolving the template follows in
   [#3659](https://github.com/NVIDIA/aicr/issues/3659). A reference the
   operator compiles in, which no value changes, needs no template.
 - A second list in the same entry, `rendered`, for images the chart
@@ -756,6 +764,8 @@ repository are duplicates.
 entries from other repositories match, when the file is invalid, when a
 component that deploys no Helm chart has the file, or when a component in
 `declaredRequiredComponents` in `tools/bom/declared.go` has no file.
+`make bom-docs` also fails when a template does not resolve to its
+`image`.
 
 `TestDeclaredImagesAnchored` in `tools/bom` fails `make test` when the
 file no longer matches the chart pins AICR ships. It looks up each chart

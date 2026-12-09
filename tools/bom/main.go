@@ -355,7 +355,8 @@ func renderHelmComponent(ctx context.Context, repoRoot string, c component, r he
 // surveyComponent renders the component's chart (if any) and walks its
 // embedded manifests directory, returning the union of image refs and the
 // images its images.yaml declares. It fails when that file has no entry for
-// the surveyed version.
+// the surveyed version, or when the chart renders without a warning and a
+// declared template does not resolve to its image.
 func surveyComponent(
 	ctx context.Context,
 	repoRoot string,
@@ -386,9 +387,18 @@ func surveyComponent(
 
 	images := map[string]struct{}{}
 
+	// rendered reports whether the chart rendered with values.yaml alone and
+	// no warning, and defaultRender holds that render.
+	var (
+		rendered      bool
+		defaultRender []byte
+	)
 	if c.kind() == kindHelm && !skipHelm {
 		out, warnings := renderHelmComponent(ctx, repoRoot, c, r)
 		res.Warnings = append(res.Warnings, warnings...)
+		if len(warnings) == 0 {
+			rendered, defaultRender = true, out
+		}
 		if len(out) > 0 {
 			set, parseErr := bom.ExtractImageSetFromYAML(out)
 			if parseErr != nil {
@@ -416,6 +426,7 @@ func surveyComponent(
 		}
 	}
 
+	manifests := map[string][]byte{}
 	manifestsDir := filepath.Join(repoRoot, "recipes", "components", c.Name, "manifests")
 	if info, err := os.Stat(manifestsDir); err == nil && info.IsDir() {
 		walkErr := filepath.WalkDir(manifestsDir, func(path string, d fs.DirEntry, werr error) error {
@@ -432,6 +443,11 @@ func surveyComponent(
 			if rerr != nil {
 				return rerr
 			}
+			relPath, relErr := filepath.Rel(manifestsDir, path)
+			if relErr != nil {
+				return relErr
+			}
+			manifests[manifestRelPath(c.Name, relPath)] = data
 			set, perr := bom.ExtractImageSetFromYAML(data)
 			if perr != nil {
 				if bom.IsInvalidStructuredImageDescriptor(perr) {
@@ -439,10 +455,6 @@ func surveyComponent(
 				}
 				res.Warnings = append(res.Warnings, fmt.Sprintf("parse %s: %v", path, perr))
 				return nil
-			}
-			relPath, relErr := filepath.Rel(manifestsDir, path)
-			if relErr != nil {
-				return relErr
 			}
 			qualified, driverWarnings := driverTargets.qualify(c.Name, manifestRelPath(c.Name, relPath), set.Drivers)
 			res.Warnings = append(res.Warnings, driverWarnings...)
@@ -474,6 +486,11 @@ func surveyComponent(
 	declared, err := readDeclaredImages(repoRoot, c, version)
 	if err != nil {
 		return res, err
+	}
+	if rendered {
+		if tplErr := verifyTemplates(repoRoot, c, declared, defaultRender, manifests); tplErr != nil {
+			return res, tplErr
+		}
 	}
 	for _, d := range declared {
 		images[d.Image] = struct{}{}

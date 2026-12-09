@@ -21,6 +21,7 @@ charts:
     sourceVersion: v1.7.0
     launched:
       - image: cr.agentgateway.dev/agentgateway:v1.7.0
+        template: '{{env "AGW_PROXY_IMAGE_REGISTRY"}}/{{env "AGW_PROXY_IMAGE_REPOSITORY"}}:v1.7.0'
         source: >-
           Proxy the controller deploys for each Gateway. The reference is
           AGW_PROXY_IMAGE_REGISTRY/AGW_PROXY_IMAGE_REPOSITORY:tag. The chart

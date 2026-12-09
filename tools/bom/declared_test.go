@@ -16,6 +16,7 @@ package main
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -239,6 +240,158 @@ func TestSurveyComponentMergesDeclaredImages(t *testing.T) {
 			}
 			if !slices.Equal(res.Images, tt.want) {
 				t.Errorf("images = %v, want %v", res.Images, tt.want)
+			}
+		})
+	}
+}
+
+const (
+	templatedDeclared = `component: op
+charts:
+  - repository: https://charts.example.com
+    chart: example/op
+    sourceVersion: 1.0.0
+    launched:
+      - image: example.com/op/initc:1.0.0
+        template: '{{env "INIT_IMAGE"}}'
+        source: INIT_IMAGE env of the operator
+  - repository: https://charts.example.com
+    chart: example/op
+    sourceVersion: 2.0.0
+    launched:
+      - image: example.com/op/initc:2.0.0
+        template: '{{env "INIT_IMAGE"}}'
+        source: INIT_IMAGE env of the operator
+`
+	initEnv = "        env: [{name: INIT_IMAGE, value: example.com/op/initc:1.0.0}]\n"
+)
+
+func TestVerifyTemplates(t *testing.T) {
+	c := helmOp()
+	const (
+		render       = opDeployment + initEnv
+		manifestPath = "components/op/manifests/m.yaml"
+		// templatedEnv is a manifest whose INIT_IMAGE the component's values set.
+		templatedEnv = opDeployment + "        env: [{name: INIT_IMAGE, value: {{ .Values.op.initImage }}}]\n"
+		// gatedEnv is a manifest whose INIT_IMAGE renders only when extra is on.
+		gatedEnv = opDeployment + "        {{- if .Values.op.extra }}\n" + initEnv + "        {{- end }}\n"
+	)
+	initc := []bom.DeclaredImage{{Image: "example.com/op/initc:1.0.0", Template: `{{env "INIT_IMAGE"}}`}}
+	tests := []struct {
+		name     string
+		declared []bom.DeclaredImage
+		chart    string
+		manifest string // rendered from manifestPath when set
+		values   string // the component's values.yaml when set
+		wantMsg  string // empty when no error is expected
+	}{
+		{name: "no templates", declared: []bom.DeclaredImage{{Image: "a:1"}}, chart: "a: [b"},
+		{name: "template matches", declared: []bom.DeclaredImage{
+			{Image: "example.com/op/initc:1.0.0", Template: `{{env "INIT_IMAGE"}}`},
+			{Image: "example.com/op/x:1.0.0", Template: `example.com/op/x:{{imageTag "op"}}`},
+		}, chart: render},
+		{name: "template resolved from a manifest", declared: initc, manifest: render},
+		{name: "manifest rendered with the component's values", declared: initc, manifest: templatedEnv,
+			values: "initImage: example.com/op/initc:1.0.0\n"},
+		{name: "manifest value the base values leave off", declared: initc, manifest: gatedEnv,
+			wantMsg: "the render sets no env INIT_IMAGE"},
+		{name: "manifest value the base values turn on", declared: initc, manifest: gatedEnv, values: "extra: true\n"},
+		{name: "manifest that does not render", declared: initc, manifest: `{{ fail "boom" }}`,
+			wantMsg: "render " + manifestPath},
+		{name: "values that do not parse", declared: initc, manifest: render, values: "a: [b",
+			wantMsg: "parse components/op/values.yaml"},
+		{name: "template resolves elsewhere", declared: []bom.DeclaredImage{
+			{Image: "example.com/op/initc:1.0.1", Template: `{{env "INIT_IMAGE"}}`},
+		}, chart: render, wantMsg: `component "op": images.yaml template does not match the render of ` +
+			"chart version 1.0.0: template of example.com/op/initc:1.0.1 resolves to example.com/op/initc:1.0.0"},
+		{name: "template does not resolve", declared: []bom.DeclaredImage{
+			{Image: "example.com/op/initc:1.0.0", Template: `{{env "MISSING"}}`},
+		}, chart: render, wantMsg: "sets no env MISSING"},
+		{name: "every mismatch reported", declared: []bom.DeclaredImage{
+			{Image: "example.com/op/initc:1.0.0", Template: `{{env "MISSING"}}`},
+			{Image: "example.com/op/x:1.0.0", Template: `example.com/op/y:{{imageTag "op"}}`},
+		}, chart: render, wantMsg: "sets no env MISSING; template of example.com/op/x:1.0.0 resolves to " +
+			"example.com/op/y:1.0.0"},
+		{name: "unparseable render", declared: initc, chart: "a: [b", wantMsg: "decode yaml"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			files := map[string]string{}
+			if tt.values != "" {
+				files["components/op/values.yaml"] = tt.values
+			}
+			var manifests map[string][]byte
+			if tt.manifest != "" {
+				manifests = map[string][]byte{manifestPath: []byte(tt.manifest)}
+			}
+			err := verifyTemplates(writeRecipeTree(t, files), c, tt.declared, []byte(tt.chart), manifests)
+			if tt.wantMsg == "" {
+				if err != nil {
+					t.Fatalf("verifyTemplates() error = %v", err)
+				}
+				return
+			}
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantMsg)
+		})
+	}
+}
+
+func TestSurveyComponentVerifiesTemplates(t *testing.T) {
+	tests := []struct {
+		name        string
+		render      string
+		renderErr   error
+		manifest    string
+		skipHelm    bool
+		variant     string // version surveyed as a variant, empty for the registry pin
+		wantWarning bool
+		wantMsg     string // empty when no error is expected
+	}{
+		{name: "template resolves in the render", render: opDeployment + initEnv},
+		{name: "template resolves from a manifest", render: opDeployment, manifest: opDeployment + initEnv},
+		{name: "template resolves from a manifest when the chart renders nothing", manifest: opDeployment + initEnv},
+		{name: "checked when the chart renders nothing", wantMsg: "the render sets no env INIT_IMAGE"},
+		{name: "template does not resolve", render: opDeployment,
+			wantMsg: "the render sets no env INIT_IMAGE"},
+		{name: "variant resolves to the registry pin's image", render: opDeployment + initEnv, variant: "2.0.0",
+			wantMsg: "chart version 2.0.0: template of example.com/op/initc:2.0.0 resolves to example.com/op/initc:1.0.0"},
+		{name: "not checked without a render", render: opDeployment, skipHelm: true},
+		{name: "not checked when the render fails", renderErr: stderrors.New("pull failed"), wantWarning: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			files := map[string]string{"components/op/images.yaml": templatedDeclared}
+			if tt.manifest != "" {
+				files["components/op/manifests/op.yaml"] = tt.manifest
+			}
+			root := writeRecipeTree(t, files)
+			r := &helmtest.MockRenderer{Rendered: map[string][]byte{"op": []byte(tt.render)}}
+			if tt.renderErr != nil {
+				r.Errs = map[string]error{"op": tt.renderErr}
+			}
+			var (
+				warnings []string
+				err      error
+			)
+			if tt.variant != "" {
+				var v bom.VariantResult
+				v, err = surveyVariant(context.Background(), root, bom.VariantResult{Name: "op", Version: tt.variant},
+					helmOp(), r, tt.skipHelm, catalogDriverTargets{})
+				warnings = v.Warnings
+			} else {
+				var res bom.ComponentResult
+				res, err = surveyComponent(context.Background(), root, helmOp(), r, tt.skipHelm, catalogDriverTargets{})
+				warnings = res.Warnings
+			}
+			if tt.wantMsg != "" {
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantMsg)
+				return
+			}
+			if err != nil {
+				t.Fatalf("survey error = %v", err)
+			}
+			if got := len(warnings) > 0; got != tt.wantWarning {
+				t.Errorf("warnings = %q, want any: %v", warnings, tt.wantWarning)
 			}
 		})
 	}

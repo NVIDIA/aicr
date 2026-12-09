@@ -18,14 +18,22 @@ import (
 	stderrors "errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
+	"strings"
 
+	"gopkg.in/yaml.v3"
 	"k8s.io/apimachinery/pkg/util/sets"
 
 	"aicr.run/pkg/bom"
+	"aicr.run/pkg/bundler/deployer"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/helm"
+	"aicr.run/pkg/manifest"
+	"aicr.run/pkg/recipe"
 )
 
 // declaredRequiredComponents names the components whose operators launch
@@ -59,6 +67,97 @@ func readDeclaredImages(repoRoot string, c component, version string) ([]bom.Dec
 		return nil, err
 	}
 	return entry.Launched, nil
+}
+
+// verifyTemplates checks that each image in declared with a template resolves
+// to its image in chartRender plus manifests, the contents of c's manifests
+// keyed by path, each rendered with c's values.yaml as the bundler renders
+// it. It returns an ErrCodeInvalidRequest error naming every manifest that
+// does not render or, when they all render, every image that does not resolve
+// to its image, and the errors of loadBaseValues.
+func verifyTemplates(repoRoot string, c component, declared []bom.DeclaredImage, chartRender []byte,
+	manifests map[string][]byte) error {
+
+	var templated []bom.DeclaredImage
+	for _, d := range declared {
+		if d.Template != "" {
+			templated = append(templated, d)
+		}
+	}
+	if len(templated) == 0 {
+		return nil
+	}
+	renders := [][]byte{chartRender}
+	var problems []string
+	if len(manifests) > 0 {
+		values, err := loadBaseValues(repoRoot, c.Name)
+		if err != nil {
+			return err
+		}
+		input := manifest.RenderInput{
+			ComponentName: c.Name,
+			Namespace:     c.Helm.DefaultNamespace,
+			ChartName:     c.effectiveChart(),
+			ChartVersion:  deployer.NormalizeVersionWithDefault(helm.ChartVersion(c.Helm.DefaultRepository, c.Helm.DefaultVersion)),
+			Values:        values,
+		}
+		for _, p := range slices.Sorted(maps.Keys(manifests)) {
+			out, renderErr := manifest.Render(manifests[p], input)
+			if renderErr != nil {
+				problems = append(problems, fmt.Sprintf("render %s: %v", p, renderErr))
+				continue
+			}
+			renders = append(renders, out)
+		}
+	}
+	if len(problems) == 0 {
+		containers, err := bom.IndexRenderedContainers(renders...)
+		if err != nil {
+			problems = append(problems, err.Error())
+		} else {
+			for _, d := range templated {
+				got, resolveErr := d.Resolve(containers)
+				switch {
+				case resolveErr != nil:
+					problems = append(problems, resolveErr.Error())
+				case got != d.Image:
+					problems = append(problems, fmt.Sprintf("template of %s resolves to %s", d.Image, got))
+				}
+			}
+		}
+	}
+	if len(problems) == 0 {
+		return nil
+	}
+	return errors.NewWithContext(errors.ErrCodeInvalidRequest,
+		fmt.Sprintf("component %q: %s template does not match the render of chart version %s: %s",
+			c.Name, bom.DeclaredImagesFile, c.Helm.DefaultVersion, strings.Join(problems, "; ")),
+		map[string]any{componentContextKey: c.Name})
+}
+
+// loadBaseValues returns the named component's values.yaml under repoRoot, or
+// an empty map when it has none. It returns an ErrCodeInvalidRequest error
+// when the file does not parse, and an ErrCodeInternal error when the recipes
+// directory cannot be opened.
+func loadBaseValues(repoRoot, name string) (map[string]any, error) {
+	root, err := os.OpenRoot(filepath.Join(repoRoot, "recipes"))
+	if err != nil {
+		return nil, errors.Wrap(errors.ErrCodeInternal, "open recipes root", err)
+	}
+	defer root.Close() // read-only handle
+	rel := recipe.BaseValuesFile(name)
+	data, err := readBoundedFile(root, rel)
+	if stderrors.Is(err, fs.ErrNotExist) {
+		return map[string]any{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	values := map[string]any{}
+	if err := yaml.Unmarshal(data, &values); err != nil {
+		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "parse "+rel, err)
+	}
+	return values, nil
 }
 
 // loadDeclaredImages returns the parsed images.yaml of the named component
