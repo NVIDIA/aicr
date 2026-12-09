@@ -1,0 +1,201 @@
+// Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package v1
+
+import (
+	"encoding/json"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/recipe"
+)
+
+func validScaleEntry() ScaleEntry {
+	return ScaleEntry{
+		Name:              "alpha",
+		Timeout:           30 * time.Minute,
+		Runner:            ScaleRunner{Type: "kube-burner"},
+		DisruptiveActions: []DisruptiveAction{},
+	}
+}
+
+func TestScaleEntryValidate(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*ScaleEntry)
+		want   string
+	}{
+		{"valid", func(*ScaleEntry) {}, ""},
+		{"valid with an action", func(e *ScaleEntry) {
+			e.DisruptiveActions = []DisruptiveAction{{Operation: "cordon", Target: "node"}}
+		}, ""},
+		{"missing name", func(e *ScaleEntry) { e.Name = " " }, "name is required"},
+		{"missing timeout", func(e *ScaleEntry) { e.Timeout = 0 }, "timeout is required"},
+		{"missing runner type", func(e *ScaleEntry) { e.Runner.Type = "" }, "runner.type is required"},
+		{"missing disruption declaration", func(e *ScaleEntry) { e.DisruptiveActions = nil }, "disruptiveActions is required"},
+		{"action without operation", func(e *ScaleEntry) {
+			e.DisruptiveActions = []DisruptiveAction{{Target: "node"}}
+		}, "disruptiveActions[0]: operation is required"},
+		{"action without target", func(e *ScaleEntry) {
+			e.DisruptiveActions = []DisruptiveAction{{Operation: "cordon"}}
+		}, "disruptiveActions[0]: target is required"},
+		{"blank operation", func(e *ScaleEntry) {
+			e.DisruptiveActions = []DisruptiveAction{{Operation: "  ", Target: "node"}}
+		}, "operation is required"},
+		{"blank component", func(e *ScaleEntry) { e.Workload.Components = []string{""} }, "workload.components[0]"},
+		{"duplicate component", func(e *ScaleEntry) { e.Workload.Components = []string{"a", "a"} }, "more than once"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := validScaleEntry()
+			tt.mutate(&e)
+			err := e.Validate()
+			if tt.want == "" {
+				if err != nil {
+					t.Fatalf("Validate() = %v, want nil", err)
+				}
+				return
+			}
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.want)
+		})
+	}
+}
+
+func scaleInput(checks ...string) *ValidationInput {
+	in := NewValidationInput()
+	in.Config.Scale = &recipe.ScalePhase{Checks: checks}
+	return in
+}
+
+func TestChecksForPhaseScale(t *testing.T) {
+	if got := checksForPhase(PhaseScale, scaleInput("a", "b")); !reflect.DeepEqual(got, []string{"a", "b"}) {
+		t.Errorf("checksForPhase(scale) = %v, want [a b]", got)
+	}
+	if got := checksForPhase(PhaseScale, NewValidationInput()); got != nil {
+		t.Errorf("checksForPhase(scale) without opt-in = %v, want nil", got)
+	}
+}
+
+func TestUnmatchedScaleChecks(t *testing.T) {
+	cat := &ValidatorCatalog{
+		Validators: []ValidatorEntry{{Name: "dep-check", Phase: "deployment"}},
+		Scale:      []ScaleEntry{{Name: "alpha"}},
+	}
+	tests := []struct {
+		name   string
+		checks []string
+		want   []UnmatchedCheck
+	}{
+		{"all match", []string{"alpha"}, nil},
+		{"unknown", []string{"typo"}, []UnmatchedCheck{{Name: "typo", Phase: PhaseScale}}},
+		{"another phase", []string{"dep-check"}, []UnmatchedCheck{{Name: "dep-check", Phase: PhaseScale, OtherPhase: PhaseDeployment}}},
+		{"deduplicated", []string{"typo", "typo"}, []UnmatchedCheck{{Name: "typo", Phase: PhaseScale}}},
+		{"none declared", nil, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := cat.UnmatchedScaleChecks(scaleInput(tt.checks...)); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("UnmatchedScaleChecks() = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+	var nilCat *ValidatorCatalog
+	if got := nilCat.UnmatchedScaleChecks(scaleInput("x")); got != nil {
+		t.Errorf("nil catalog = %v, want nil", got)
+	}
+}
+
+func TestScaleChecksSelection(t *testing.T) {
+	cat := &ValidatorCatalog{Scale: []ScaleEntry{{Name: "alpha"}, {Name: "beta"}, {Name: "gamma"}}}
+	got := cat.ScaleChecks(scaleInput("gamma", "alpha", "gamma", "missing"))
+	names := make([]string, 0, len(got))
+	for _, e := range got {
+		names = append(names, e.Name)
+	}
+	if want := []string{"gamma", "alpha"}; !reflect.DeepEqual(names, want) {
+		t.Errorf("ScaleChecks() = %v, want %v (recipe order, deduplicated, unknown skipped)", names, want)
+	}
+	var nilCat *ValidatorCatalog
+	if nilCat.ScaleChecks(scaleInput("a")) != nil {
+		t.Error("nil catalog must select nothing")
+	}
+}
+
+func TestScaleCheckEnvelope(t *testing.T) {
+	const overhead = 9*time.Minute + 5*time.Second
+	tests := []struct {
+		name    string
+		timeout time.Duration
+		want    time.Duration
+		fits    bool
+	}{
+		{"default timeout", 0, defaults.ValidatorDefaultTimeout + overhead, true},
+		{"30m", 30 * time.Minute, 30*time.Minute + overhead, true},
+		{"65m53s", 65*time.Minute + 53*time.Second, 74*time.Minute + 58*time.Second, true},
+		{"65m54s is the largest that fits", 65*time.Minute + 54*time.Second, 74*time.Minute + 59*time.Second, true},
+		{"65m55s reaches the budget", 65*time.Minute + 55*time.Second, 75 * time.Minute, false},
+		{"65m56s", 65*time.Minute + 56*time.Second, 75*time.Minute + time.Second, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ScaleCheckEnvelope(tt.timeout)
+			if got != tt.want {
+				t.Errorf("ScaleCheckEnvelope(%v) = %v, want %v", tt.timeout, got, tt.want)
+			}
+			fits := got < defaults.ValidationOperationTimeout && got < defaults.ValidationSweepMinAge
+			if fits != tt.fits {
+				t.Errorf("envelope %v fits = %v, want %v", got, fits, tt.fits)
+			}
+		})
+	}
+
+	// The embedded-catalog tests bound every validator by this same sum.
+	d := 12 * time.Minute
+	formula := WaitEnvelopeFor(d) + defaults.K8sCleanupTimeout + defaults.K8sPodTerminationWaitTimeout +
+		defaults.ValidatorWorkloadNamespaceCleanupTimeout
+	if got := ScaleCheckEnvelope(d); got != formula {
+		t.Errorf("ScaleCheckEnvelope = %v, want the catalog-test formula %v", got, formula)
+	}
+}
+
+func TestToValidationInputCopiesScale(t *testing.T) {
+	rec := &recipe.RecipeResult{Validation: &recipe.ValidationConfig{Scale: &recipe.ScalePhase{Checks: []string{"alpha"}}}}
+	in := ToValidationInput(rec)
+	if in.Config.Scale == nil || !reflect.DeepEqual(in.Config.Scale.Checks, []string{"alpha"}) {
+		t.Fatalf("Config.Scale = %+v, want checks [alpha]", in.Config.Scale)
+	}
+	in.Config.Scale.Checks[0] = "mutated"
+	if rec.Validation.Scale.Checks[0] != "alpha" {
+		t.Error("ToValidationInput aliased the recipe's scale checks")
+	}
+}
+
+func TestValidationInputWithoutScaleSerializesNoScaleKey(t *testing.T) {
+	in := ToValidationInput(&recipe.RecipeResult{Validation: &recipe.ValidationConfig{
+		Deployment: &recipe.ValidationPhase{Checks: []string{"x"}},
+	}})
+	data, err := json.Marshal(in)
+	if err != nil {
+		t.Fatalf("json.Marshal: %v", err)
+	}
+	if strings.Contains(string(data), "scale") {
+		t.Errorf("a recipe without scale serialized a scale key into the validator Job input: %s", data)
+	}
+}

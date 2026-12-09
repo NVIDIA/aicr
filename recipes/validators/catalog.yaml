@@ -25,6 +25,8 @@ metadata:
 #      to pin a validator to a specific version independent of the CLI.
 #   3. AICR_VALIDATOR_IMAGE_REGISTRY overrides the registry prefix.
 #      Example: AICR_VALIDATOR_IMAGE_REGISTRY=localhost:5001 replaces ghcr.io/nvidia.
+# An optional top-level `scale:` list defines scale scenarios (ADR-033); see
+# README.md. This catalog ships none.
 validators:
   # Deployment phase
   - name: operator-health

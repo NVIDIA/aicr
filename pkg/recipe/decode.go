@@ -60,6 +60,10 @@ func DecodeRecipeResult(data []byte, format serializer.Format) (*RecipeResult, e
 		}
 	}
 
+	if scaleErr := rejectScaleExtraFields(data, false, "recipe artifact"); scaleErr != nil {
+		return nil, scaleErr
+	}
+
 	var opts []serializer.ReaderOption
 	if header.IsSupportedProfileAPIVersion(artifactHeader.APIVersion) {
 		opts = append(opts, serializer.WithStrict())

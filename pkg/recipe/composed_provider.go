@@ -674,8 +674,9 @@ func (p *ComposedDataProvider) mergeRegistries() error {
 	return nil
 }
 
-// mergeValidatorCatalogs unions the validators of the catalogs that ship a
-// validators/catalog.yaml. A composition where none does serves none.
+// mergeValidatorCatalogs unions the validators and scale entries of the
+// catalogs that ship a validators/catalog.yaml. A composition where none does
+// serves none.
 func (p *ComposedDataProvider) mergeValidatorCatalogs(ctx context.Context, indexes []int) error {
 	if len(indexes) == 0 {
 		return nil
@@ -683,6 +684,7 @@ func (p *ComposedDataProvider) mergeValidatorCatalogs(ctx context.Context, index
 	merged := &catalogForMerge{}
 	headerFrom := ""
 	validatorOwner := make(map[string]int)
+	scaleOwner := make(map[string]int)
 	for _, idx := range indexes {
 		c := p.catalogs[idx]
 		data, err := c.provider.ReadFile(ctx, catalogFileName)
@@ -720,6 +722,19 @@ func (p *ComposedDataProvider) mergeValidatorCatalogs(ctx context.Context, index
 				validatorOwner[name] = idx
 			}
 			merged.Validators = append(merged.Validators, v)
+		}
+		// A scale name that is also a validator name is rejected by the
+		// validator catalog loader, which sees the merged document.
+		for _, e := range cat.Scale {
+			if name := e.name; name != "" {
+				if prev, dup := scaleOwner[name]; dup {
+					return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+						fmt.Sprintf("catalog collision: scale entry %q is defined by both catalog %q and catalog %q",
+							name, p.catalogs[prev].name, c.name))
+				}
+				scaleOwner[name] = idx
+			}
+			merged.Scale = append(merged.Scale, e)
 		}
 	}
 	// The merged bytes feed the catalog digest, so the map-valued validators

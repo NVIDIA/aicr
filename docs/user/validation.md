@@ -1204,10 +1204,45 @@ aicr validate --recipe ./bundles/recipe.yaml --snapshot snapshot.yaml
 # equivalent to: --phase deployment --phase conformance --phase performance
 ```
 
+The scale phase is not part of this run. See
+[Scale checks](#scale-checks-preview).
+
 Phases run sequentially. By default all phases run and produce results
 regardless of earlier failures. Pass `--fail-fast` to stop after the first
 phase that fails (e.g., to skip a 65-minute inference-perf run when deployment
 already failed).
+
+## Scale checks (preview)
+
+The `scale` phase runs named scale scenarios from the validator catalog. A recipe opts in
+with `validation.scale.checks`; nothing in the default run, `all` included,
+executes it, and `--phase scale` must be the only phase requested
+(see [ADR-033](https://github.com/NVIDIA/aicr/blob/main/docs/design/033-scale-claims.md)).
+
+```yaml
+validation:
+  scale:
+    checks: [example-scenario]
+```
+
+A leaf recipe clears an inherited opt-in with `checks: []`. Only `checks` is
+accepted under `validation.scale`; `constraints`, `infrastructure`, `timeout`
+and `nodeSelection` are rejected.
+
+In this release the phase validates the contract and does not run scenarios.
+Before any cluster object is created it checks that the recipe opts in, that
+every check names a scale entry in the validator catalog (including entries
+from `--data`), that each entry declares its disruptive actions, that every
+component it references is present and enabled in the recipe, and that its
+timeout envelope stays strictly below the 75-minute operation budget. A failure
+is reported as `INVALID_REQUEST`. A recipe that passes then stops: a live run
+exits with `SERVICE_UNAVAILABLE`, and `--no-cluster` reports each selected
+scenario as skipped. The phase never reports a scenario as passed.
+
+```shell
+aicr validate --recipe recipe.yaml --snapshot snapshot.yaml --phase scale --no-cluster
+aicr query --recipe recipe.yaml --selector validation.scale
+```
 
 ## Skipping checks a run cannot satisfy
 

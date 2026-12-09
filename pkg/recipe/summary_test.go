@@ -248,12 +248,15 @@ func TestBuildSummaryValidation(t *testing.T) {
 			Performance: &ValidationPhase{Checks: []string{"perf1", "perf2"}},
 			Deployment:  &ValidationPhase{Checks: []string{"dep"}},
 			Readiness:   &ValidationPhase{Checks: []string{"ready"}},
+			Scale:       &ScalePhase{Checks: []string{"scale1"}},
 		}, want: []SummaryPhase{
 			{Name: SummaryPhaseReadiness, Checks: []string{"ready"}},
 			{Name: SummaryPhaseDeployment, Checks: []string{"dep"}},
 			{Name: SummaryPhaseConformance, Checks: []string{"conf"}},
 			{Name: SummaryPhasePerformance, Checks: []string{"perf1", "perf2"}},
+			{Name: SummaryPhaseScale, Checks: []string{"scale1"}},
 		}},
+		{name: "scale without checks is omitted", v: &ValidationConfig{Scale: &ScalePhase{}}, want: nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
