@@ -137,11 +137,8 @@ func standaloneFixtureDir(t *testing.T) string {
 // The server refuses to start on the standalone fixture without the manifest
 // its recipe reads, and names the file.
 func TestNewCatalogClientRefusesFixtureWithoutItsManifest(t *testing.T) {
+	clearAllowListEnv(t)
 	captureOnEveryHost(t)
-	// The host's allowlists would otherwise fence the fixture's criteria.
-	for _, name := range []string{recipe.EnvAllowedAccelerators, recipe.EnvAllowedServices, recipe.EnvAllowedIntents, recipe.EnvAllowedOSTypes} {
-		t.Setenv(name, "")
-	}
 	const manifest = "components/site-operator/manifests/fixture-rdma-net.yaml"
 	dir := t.TempDir()
 	if err := os.CopyFS(dir, os.DirFS(standaloneFixtureDir(t))); err != nil {
@@ -191,10 +188,6 @@ func cliRecipeJSON(t *testing.T, sel catalogSelection, intent string) []byte {
 func TestServerServesSelectedCatalog(t *testing.T) {
 	clearAllowListEnv(t)
 	captureOnEveryHost(t)
-	// The host's allowlists would otherwise fence the fixture's criteria.
-	for _, name := range []string{recipe.EnvAllowedAccelerators, recipe.EnvAllowedServices, recipe.EnvAllowedIntents, recipe.EnvAllowedOSTypes} {
-		t.Setenv(name, "")
-	}
 	dir := providertest.WriteDir(t, serverCatalog())
 	layer := providertest.WriteDir(t, map[string][]byte{"registry.yaml": serverCatalog()["registry.yaml"]})
 	fixture := standaloneFixtureDir(t)
