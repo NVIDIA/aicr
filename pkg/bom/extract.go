@@ -794,28 +794,24 @@ func containerValueImages(n *yaml.Node, x *extraction) []string {
 	}
 	// Decoding a whole wide mapping, such as a ConfigMap's data, takes time
 	// quadratic in its key count, so only the four resolved values are decoded.
-	members := &yaml.Node{Kind: yaml.MappingNode}
-	for _, m := range []struct {
-		key  string
-		node *yaml.Node
-	}{{imageKey, f.image}, {"args", f.args}, {"command", f.command}, {"env", f.env}} {
-		if m.node != nil {
-			members.Content = append(members.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: m.key}, m.node)
-		}
-	}
-	var c struct {
-		Image         string
-		Args, Command []string
-		Env           []struct{ Name, Value string }
-	}
-	// A type error, such as a mapping-valued image or a non-scalar args
-	// element, leaves c holding every member that did decode.
-	_ = members.Decode(&c)
-	if c.Image == "" {
+	var image string
+	if f.image.Decode(&image) != nil || image == "" {
 		return nil
 	}
+	var args, command []string
+	var env []struct{ Name, Value string }
+	for _, d := range []struct {
+		node *yaml.Node
+		out  any
+	}{{f.args, &args}, {f.command, &command}, {f.env, &env}} {
+		if d.node != nil {
+			// A type error, such as a non-scalar args element, leaves out
+			// holding every element that did decode.
+			_ = d.node.Decode(d.out)
+		}
+	}
 	var out []string
-	for _, v := range slices.Concat(c.Args, c.Command) {
+	for _, v := range slices.Concat(args, command) {
 		if strings.HasPrefix(v, "-") {
 			// A bare flag is skipped. The element after it is checked on its own.
 			_, flagValue, ok := strings.Cut(v, "=")
@@ -829,11 +825,11 @@ func containerValueImages(n *yaml.Node, x *extraction) []string {
 		}
 	}
 	// The kubelet gives a repeated env name its last value.
-	env := map[string]string{}
-	for _, e := range c.Env {
-		env[e.Name] = e.Value
+	envByName := map[string]string{}
+	for _, e := range env {
+		envByName[e.Name] = e.Value
 	}
-	for _, v := range env {
+	for _, v := range envByName {
 		if isPassedImage(v) {
 			out = append(out, v)
 		}
