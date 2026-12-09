@@ -23,7 +23,13 @@ The GPU Operator option is the `gpuStack` profile:
 
 Under `mistral-managed` the recipe records an external `nvidia.com/gpu`
 advertiser and also leaves out Prometheus Adapter, pending a qualified scrape
-of Mistral's DCGM exporter. Snapshot-based generation requires
+of Mistral's DCGM exporter. The bundle still installs `kube-prometheus-stack`,
+but with the GPU Operator and the adapter left out no enabled component
+declares a metric to keep, so that Prometheus keeps no series and the bundle
+logs a warning. It stays empty until the qualified DCGM scrape lands, or until
+you name the series to keep with `--runtime-metrics-series` (see
+[Autoscaling on a workload metric](../user/component-catalog.md#autoscaling-on-a-workload-metric)).
+Snapshot-based generation requires
 `GPU.hardware.driver-loaded` and `K8s.policy.devicePlugin.enabled` to be
 `true`, so a cluster created without Mistral's GPU Operator fails closed
 instead of resolving to a bundle with no GPU stack.
@@ -138,6 +144,15 @@ cluster:
 ```bash
 aicr recipe --service mistral --accelerator gb300 --os ubuntu \
   --intent training --output recipe.yaml
+```
+
+Add the profile to opt in from criteria, which is the form the
+[`foreign` workaround](#gpu-operator-installs-that-read-foreign) needs,
+because a snapshot of such a cluster fails closed:
+
+```bash
+aicr recipe --service mistral --accelerator gb300 --os ubuntu \
+  --intent training --profile gpuStack=operator-managed --output recipe.yaml
 ```
 
 ## Metrics server and kubelet certificates

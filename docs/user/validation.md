@@ -57,10 +57,14 @@ the same gaps as a warning and proceeds.
 ## Which recipe to validate
 
 Every bundle writes the recipe it was generated from to `recipe.yaml` at the
-bundle root, after dropping the components it did not render. Bundle-time
+bundle root, after dropping the components it did not render. A component the
+selected profile gates off is the exception: it stays in the file with
+`install: false` and is not deployed, as the GPU Operator does under Mistral's
+`gpuStack=mistral-managed`. Bundle-time
 `--set` values are not written back to it; the one bundle-time decision that is
 persisted is the `dra-node-labeler` enablement under `--dra-eviction-node-label`.
-That file is the effective component inventory of what was deployed, so
+Apart from those `install: false` entries, that file is the effective
+component inventory of what was deployed, so
 validation of a deployed cluster reads it. The examples below assume the bundle
 was written with `aicr bundle --output ./bundles`, as in
 [Generating Bundles](bundling.md):

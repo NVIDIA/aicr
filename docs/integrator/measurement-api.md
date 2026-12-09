@@ -685,6 +685,44 @@ reading unavailable and fails closed.
 
 The constraint path is `K8s.oke-gpu-plugin.device-list-strategy`.
 
+## K8s policy installedBy reading
+
+`K8s.policy.installedBy` reports who installed the NVIDIA GPU Operator's
+`ClusterPolicy`, for `gpuStack` profile qualification on Mistral, where the
+provider's GPU Operator and the one AICR installs use the same Helm release
+name and namespace. The cluster collector reads the `aicr.run/installed-by`
+label on the `ClusterPolicy` object.
+
+```yaml
+type: K8s
+subtypes:
+  - subtype: policy
+    data:
+      installedBy: foreign
+```
+
+`installedBy` (`string`) is one of:
+
+- `none`: the cluster has no NVIDIA `ClusterPolicy`.
+- `aicr`: the `ClusterPolicy` carries `aicr.run/installed-by: aicr`, which
+  the recipe sets on the one it installs.
+- `foreign`: the `ClusterPolicy` has no such label, or another value. This is
+  the provider's GPU Operator, or any other install that does not set it.
+- `unknown`: API discovery failed before the `ClusterPolicy` API was found, or
+  that API exists but could not be listed.
+
+The reading is always emitted. With no `ClusterPolicy` the `policy` subtype
+holds only `installedBy: none`, so a producer that omits the subtype in that
+case leaves the reading unavailable.
+
+Interpretation is fail-closed. On Mistral, `foreign` qualifies
+`gpuStack=mistral-managed`, and `none` or `aicr` qualifies
+`operator-managed`. `unknown` matches no constraint, and a snapshot without
+the reading, from an earlier AICR release or an external producer that does
+not emit it, reports it unavailable and fails both values.
+
+The constraint path is `K8s.policy.installedBy`.
+
 ## OS kmod-param shape
 
 `OS.kmod-param` holds allowlisted kernel module parameters, read from
