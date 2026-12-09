@@ -81,7 +81,9 @@ type NodeSnapshotter struct {
 // When AgentConfig is set, it deploys a Kubernetes Job to capture the snapshot
 // on a GPU node. Otherwise, it runs collectors locally in parallel.
 // Individual collector failures are logged and skipped — the snapshot
-// contains all measurements that could be successfully collected.
+// contains all measurements that could be successfully collected. The network
+// collector is the exception: it runs only on explicit operator input, so its
+// failure fails the snapshot.
 func (n *NodeSnapshotter) Measure(ctx context.Context) error {
 	if n.AgentConfig != nil {
 		return n.measureWithAgent(ctx)
@@ -211,53 +213,9 @@ func (n *NodeSnapshotter) measure(ctx context.Context) error {
 		snapshotCollectionDuration.Observe(time.Since(start).Seconds())
 	}()
 
-	var mu sync.Mutex
-
 	// Initialize snapshot structure
 	snap := NewSnapshot()
 	snap.Measurements = make([]*measurement.Measurement, 0, 6)
-
-	// collectSafe runs a named collector, appending its measurement on success
-	// and logging a warning on failure. Snapshot collection never fails due to
-	// an individual collector error — returns nil to maintain non-fatal semantics.
-	// Takes ctx as a parameter (rather than capturing the outer ctx) so that
-	// the errgroup-derived context is honored once errgroup.WithContext is in
-	// use; this makes per-collector cancellation responsive to sibling errors
-	// if and when collectSafe stops swallowing them.
-	collectSafe := func(ctx context.Context, name string, c collector.Collector) func() error {
-		return func() error {
-			collectorStart := time.Now()
-			defer func() {
-				snapshotCollectorDuration.WithLabelValues(name).Observe(time.Since(collectorStart).Seconds())
-			}()
-
-			m, err := c.Collect(ctx)
-			if err != nil {
-				slog.Warn("failed to collect "+name+" - skipping",
-					slog.String("collector", name),
-					slog.String("error", err.Error()))
-				return nil
-			}
-			slog.Info("collector completed",
-				slog.String("collector", name),
-				slog.Duration("duration", time.Since(collectorStart)))
-			if m == nil {
-				// Inactive collector (e.g. the network collector when
-				// neither --cluster-config nor --discover-network was
-				// supplied). Treat as a no-op — appending nil would
-				// pollute the Measurements slice and fail downstream
-				// nil-guards in fingerprint / validator code paths.
-				slog.Debug("collector returned nil measurement - inactive, skipping",
-					slog.String("collector", name))
-				return nil
-			}
-
-			mu.Lock()
-			defer mu.Unlock()
-			snap.Measurements = append(snap.Measurements, m)
-			return nil
-		}
-	}
 
 	// Collect metadata (synchronous — needed before parallel collectors)
 	metadataStart := time.Now()
@@ -267,21 +225,9 @@ func (n *NodeSnapshotter) measure(ctx context.Context) error {
 	snapshotCollectorDuration.WithLabelValues("metadata").Observe(time.Since(metadataStart).Seconds())
 	slog.Debug("obtained node metadata", slog.String("name", nodeName), slog.String("version", n.Version))
 
-	// Launch all collectors in parallel — each degrades gracefully on error.
-	// errgroup.WithContext is used so that a future collector returning a
-	// real error (e.g., a GPU-required pre-check) cancels siblings instead
-	// of letting them race to completion. Today collectSafe swallows all
-	// errors so cancellation never fires; switching to WithContext now
-	// makes the invariant fail-safe rather than convention-only.
-	g, gctx := errgroup.WithContext(ctx)
-	g.Go(collectSafe(gctx, "k8s", n.Factory.CreateKubernetesCollector()))
-	g.Go(collectSafe(gctx, "systemd", n.Factory.CreateSystemDCollector()))
-	g.Go(collectSafe(gctx, "os", n.Factory.CreateOSCollector()))
-	g.Go(collectSafe(gctx, "gpu", n.Factory.CreateGPUCollector()))
-	g.Go(collectSafe(gctx, "topology", n.Factory.CreateNodeTopologyCollector()))
-	g.Go(collectSafe(gctx, "network", n.Factory.CreateNetworkCollector()))
-
-	_ = g.Wait() // Individual collector errors are logged and swallowed today; reserved for future cancel-on-error.
+	if err := n.runCollectors(ctx, snap); err != nil {
+		return err
+	}
 
 	for _, projection := range projections {
 		attachProviderProjection(snap, projection)
@@ -315,6 +261,77 @@ func (n *NodeSnapshotter) measure(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// runCollectors runs every collector in parallel and appends their
+// measurements to snap.
+func (n *NodeSnapshotter) runCollectors(ctx context.Context, snap *Snapshot) error {
+	var mu sync.Mutex
+
+	// collect runs a named collector and appends its measurement. A nil
+	// measurement means the collector is inactive (e.g. the network collector
+	// when neither --cluster-config nor --discover-network was supplied) and
+	// is not appended: a nil entry would fail the nil-guards in fingerprint
+	// and validator code.
+	collect := func(ctx context.Context, name string, c collector.Collector) error {
+		collectorStart := time.Now()
+		defer func() {
+			snapshotCollectorDuration.WithLabelValues(name).Observe(time.Since(collectorStart).Seconds())
+		}()
+
+		m, err := c.Collect(ctx)
+		if err != nil {
+			return err
+		}
+		slog.Info("collector completed",
+			slog.String("collector", name),
+			slog.Duration("duration", time.Since(collectorStart)))
+		if m == nil {
+			slog.Debug("collector returned nil measurement - inactive, skipping",
+				slog.String("collector", name))
+			return nil
+		}
+
+		mu.Lock()
+		defer mu.Unlock()
+		snap.Measurements = append(snap.Measurements, m)
+		return nil
+	}
+
+	// collectSafe logs a collector failure and carries on without its
+	// measurement. It takes ctx as a parameter so the errgroup-derived
+	// context is honored when collectRequired cancels the group.
+	collectSafe := func(ctx context.Context, name string, c collector.Collector) func() error {
+		return func() error {
+			if err := collect(ctx, name, c); err != nil {
+				slog.Warn("failed to collect "+name+" - skipping",
+					slog.String("collector", name),
+					slog.String("error", err.Error()))
+			}
+			return nil
+		}
+	}
+
+	// collectRequired fails the snapshot when the collector fails.
+	collectRequired := func(ctx context.Context, name string, c collector.Collector) func() error {
+		return func() error {
+			return collect(ctx, name, c)
+		}
+	}
+
+	// Launch all collectors in parallel. All but the network collector
+	// degrade gracefully on error. The network collector is inactive unless
+	// --cluster-config or --discover-network asked for it, so an error from
+	// it is a failed explicit request and fails the snapshot.
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(collectSafe(gctx, "k8s", n.Factory.CreateKubernetesCollector()))
+	g.Go(collectSafe(gctx, "systemd", n.Factory.CreateSystemDCollector()))
+	g.Go(collectSafe(gctx, "os", n.Factory.CreateOSCollector()))
+	g.Go(collectSafe(gctx, "gpu", n.Factory.CreateGPUCollector()))
+	g.Go(collectSafe(gctx, "topology", n.Factory.CreateNodeTopologyCollector()))
+	g.Go(collectRequired(gctx, "network", n.Factory.CreateNetworkCollector()))
+
+	return g.Wait()
 }
 
 // hasGPUData returns true when snap contains a GPU measurement with gpu-count > 0.
