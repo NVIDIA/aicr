@@ -266,27 +266,9 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 				strings.Join(config.GetDeployerTypes(), ", "))
 	}
 
-	// After the match and not before it: the scan looks only for the kinds the
-	// crossed records name, and an upgrade that is not being made cannot put
-	// anything at risk. Scanning the whole record set instead would list
-	// objects no jump here goes near.
-	scanRequested := req.ScanAtRisk != nil && *req.ScanAtRisk
-	scanRefused := req.ScanAtRisk != nil && !*req.ScanAtRisk
-
-	var atRisk *upgrade.AtRiskReport
-	switch {
-	case scanRefused:
-		// Tested before the implication rather than after it: a refusal the
-		// caller stated is the one thing FromCluster must not talk over. The
-		// section is filled here instead of being left to NewReport's offline
-		// default, which would report access that existed as access nobody had.
-		atRisk = &upgrade.AtRiskReport{Reason: upgrade.NotScannedDeclined}
-	case fromCluster || scanRequested:
-		scanned, scanErr := c.upgradeCheckScan(ctx, req.Kubeconfig, upgrade.AffectedKinds(results))
-		if scanErr != nil {
-			return nil, scanErr
-		}
-		atRisk = scanned
+	atRisk, crdOwners, advisoryErr := c.upgradeCheckAdvisories(ctx, req, deployer, to, results)
+	if advisoryErr != nil {
+		return nil, advisoryErr
 	}
 
 	return upgrade.NewReport(results, upgrade.ReportOptions{
@@ -296,6 +278,7 @@ func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*Up
 		Source:              cluster.source,
 		Unproven:            cluster.unproven,
 		AtRisk:              atRisk,
+		CRDOwners:           crdOwners,
 		ObjectNamesCompared: skipped == "",
 		ObjectNamesSkipped:  skipped,
 	}), nil
@@ -457,6 +440,43 @@ func reportSourceFrom(info inventory.SourceInfo, kubeconfig string, matched int)
 	}
 }
 
+// upgradeCheckAdvisories fills the report's two advisory sections, which read
+// the cluster on the same terms: a cluster read implies them, ScanAtRisk asks
+// for or refuses them, and a nil section is one NewReport reports as offline.
+func (c *Client) upgradeCheckAdvisories(ctx context.Context, req UpgradeCheckRequest, deployer string,
+	to *RecipeResult, results []upgrade.ComponentResult) (*upgrade.AtRiskReport, *upgrade.CRDOwnersReport, error) {
+
+	// After the match and not before it: the scan looks only for the kinds the
+	// crossed records name, and an upgrade that is not being made cannot put
+	// anything at risk. Scanning the whole record set instead would list
+	// objects no jump here goes near.
+	scanRequested := req.ScanAtRisk != nil && *req.ScanAtRisk
+	scanRefused := req.ScanAtRisk != nil && !*req.ScanAtRisk
+
+	switch {
+	case scanRefused:
+		// Tested before the implication rather than after it: a refusal the
+		// caller stated is the one thing FromCluster must not talk over. The
+		// sections are filled here instead of being left to NewReport's offline
+		// default, which would report access that existed as access nobody had.
+		return &upgrade.AtRiskReport{Reason: upgrade.NotScannedDeclined},
+			&upgrade.CRDOwnersReport{Reason: upgrade.NotScannedDeclined}, nil
+	case req.From == FromCluster || scanRequested:
+		atRisk, err := c.upgradeCheckScan(ctx, req.Kubeconfig, upgrade.AffectedKinds(results))
+		if err != nil {
+			return nil, nil, err
+		}
+		crdOwners, err := c.upgradeCheckCRDOwners(ctx, req.Kubeconfig, deployer, to)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		return atRisk, crdOwners, nil
+	}
+
+	return nil, nil, nil
+}
+
 // upgradeCheckScan runs the advisory at-risk scan, and returns a report for
 // every failure the caller did not cause.
 //
@@ -492,6 +512,58 @@ func (c *Client) upgradeCheckScan(ctx context.Context, kubeconfig string,
 	}
 
 	return atRiskReportFrom(result), nil
+}
+
+// upgradeCheckCRDOwners compares the CRDs to installs from manifest files
+// with the Helm release that owns each one on the cluster. It is advisory as
+// upgradeCheckScan is: a failure fills the section's reason, and only the
+// caller's own dead context fails the run.
+func (c *Client) upgradeCheckCRDOwners(ctx context.Context, kubeconfig, deployer string,
+	to *RecipeResult) (*upgrade.CRDOwnersReport, error) {
+
+	if deployer == "" {
+		return &upgrade.CRDOwnersReport{Reason: upgrade.CRDOwnersNoDeployer}, nil
+	}
+	failed := func(err error) (*upgrade.CRDOwnersReport, error) {
+		if aborted := ctx.Err(); aborted != nil {
+			return nil, errors.WrapCtxErrWithContext(aborted, errors.ErrCodeTimeout,
+				"the upgrade check was aborted while checking who owns the CRDs the target installs",
+				map[string]any{"checkError": err.Error()})
+		}
+		slog.Warn("CRD owner check failed; the upgrade comparison is unaffected", "error", err)
+
+		return &upgrade.CRDOwnersReport{Reason: "the check failed: " + err.Error()}, nil
+	}
+
+	comps, err := to.internal.ManifestCRDs(ctx)
+	if err != nil {
+		return failed(err)
+	}
+	owners, ok := inventory.CRDOwners(inventory.Deployer(deployer), comps)
+	if !ok {
+		return &upgrade.CRDOwnersReport{Reason: upgrade.CRDOwnersNoHelmRelease}, nil
+	}
+	out := &upgrade.CRDOwnersReport{Checked: true, Expected: len(owners)}
+	if len(owners) == 0 {
+		return out, nil
+	}
+	result, err := c.deps.scanCRDOwners(ctx, inventory.CRDOwnersOptions{Kubeconfig: kubeconfig, Owners: owners})
+	if err != nil {
+		return failed(err)
+	}
+	out.Installed = result.Installed
+	for _, finding := range result.Findings {
+		out.Findings = append(out.Findings, upgrade.CRDOwnerFinding{
+			Name:          finding.Name,
+			Component:     finding.Component,
+			Release:       finding.Release,
+			Namespace:     finding.Namespace,
+			LiveRelease:   finding.LiveRelease,
+			LiveNamespace: finding.LiveNamespace,
+		})
+	}
+
+	return out, nil
 }
 
 // atRiskKinds hands the crossed records' kinds to the scanner.

@@ -263,6 +263,7 @@ func TestCRDOwners(t *testing.T) {
 	tests := []struct {
 		deployer Deployer
 		want     []CRDOwner
+		wantOK   bool
 	}{
 		// A component with no chart of its own carries its manifests in its
 		// one release; beside a chart they go to the injected -post release.
@@ -271,7 +272,7 @@ func TestCRDOwners(t *testing.T) {
 			owner("httproutes.gateway.networking.k8s.io", "gateway-api-crds", "gateway-api-crds", "gateway-api-system"),
 			owner("early.example.io", "agentgateway-crds", "agentgateway-crds-pre", "agentgateway-system"),
 			owner("late.example.io", "agentgateway-crds", "agentgateway-crds-post", "agentgateway-system"),
-		}},
+		}, true},
 		{DeployerFlux, []CRDOwner{
 			owner("gateways.gateway.networking.k8s.io", "gateway-api-crds",
 				"gateway-api-system-gateway-api-crds", "gateway-api-system"),
@@ -281,17 +282,22 @@ func TestCRDOwners(t *testing.T) {
 				"agentgateway-system-agentgateway-crds-pre", "agentgateway-system"),
 			owner("late.example.io", "agentgateway-crds",
 				"agentgateway-system-agentgateway-crds-post", "agentgateway-system"),
-		}},
+		}, true},
 		// Argo CD applies manifests without Helm's ownership check.
-		{DeployerArgoCD, nil},
-		{DeployerArgoCDHelm, nil},
+		{DeployerArgoCD, nil, false},
+		{DeployerArgoCDHelm, nil, false},
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.deployer), func(t *testing.T) {
 			t.Parallel()
 
-			if got := CRDOwners(tt.deployer, comps); !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("CRDOwners() = %+v, want %+v", got, tt.want)
+			got, ok := CRDOwners(tt.deployer, comps)
+			if !reflect.DeepEqual(got, tt.want) || ok != tt.wantOK {
+				t.Errorf("CRDOwners() = %+v, %v, want %+v, %v", got, ok, tt.want, tt.wantOK)
+			}
+			// A deployer that checks ownership says so with nothing to check.
+			if _, ok = CRDOwners(tt.deployer, nil); ok != tt.wantOK {
+				t.Errorf("CRDOwners() with no components ok = %v, want %v", ok, tt.wantOK)
 			}
 		})
 	}

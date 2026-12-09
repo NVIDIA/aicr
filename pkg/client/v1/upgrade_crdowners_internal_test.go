@@ -1,0 +1,269 @@
+// Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package aicr
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/inventory"
+	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/recipe/providertest"
+	"aicr.run/pkg/upgrade"
+)
+
+const (
+	crdsOnlyManifest = "components/example-crds/manifests/crds.yaml"
+	gatewayManifest  = "components/example-gateway/manifests/crds.yaml"
+)
+
+func crdManifest(name string) []byte {
+	return []byte("apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata:\n  name: " +
+		name + "\nspec:\n  group: example.io\n")
+}
+
+// manifestSource is a recipe source that adds files to the embedded catalog.
+// An external directory has to carry a registry, so it copies the embedded one.
+func manifestSource(t *testing.T, files map[string][]byte) *RecipeSourceOption {
+	t.Helper()
+	registry, err := recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "").
+		ReadFile(t.Context(), recipe.RegistryFileName)
+	if err != nil {
+		t.Fatalf("setup: read registry: %v", err)
+	}
+	files[recipe.RegistryFileName] = registry
+	source := FilesystemSource(providertest.WriteDir(t, files))
+
+	return &source
+}
+
+// crdOwnerCluster is a fake cluster whose client reads two manifest files of
+// its own, and a target recipe that installs one from a component with no
+// chart and the other beside a chart.
+func crdOwnerCluster(t *testing.T) (f *fakeCluster, to string) {
+	t.Helper()
+	source := manifestSource(t, map[string][]byte{
+		crdsOnlyManifest: crdManifest("widgets.example.io"),
+		gatewayManifest:  crdManifest("routes.example.io"),
+	})
+	to = filepath.Join(t.TempDir(), "to.yaml")
+	doc := "kind: RecipeResult\napiVersion: aicr.run/v1\nmetadata:\n  version: test\ncomponentRefs:\n" +
+		"  - name: example-crds\n    type: Helm\n    namespace: example-system\n" +
+		"    manifestFiles:\n      - " + crdsOnlyManifest + "\n" +
+		"  - name: example-gateway\n    type: Helm\n    source: https://charts.invalid/synthetic\n" +
+		"    version: 1.0.0\n    namespace: gateway-system\n    manifestFiles:\n      - " + gatewayManifest + "\n"
+	if err := os.WriteFile(to, []byte(doc), 0o600); err != nil {
+		t.Fatalf("setup: write %s: %v", to, err)
+	}
+
+	return &fakeCluster{source: source}, to
+}
+
+func TestUpgradeCheckFromClusterReportsCRDOwners(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		deployer string
+		// wantReleases are the releases the two CRDs are installed from.
+		wantReleases [2]string
+	}{
+		{"helm", [2]string{"example-crds", "example-gateway-post"}},
+		{"flux", [2]string{"example-system-example-crds", "gateway-system-example-gateway-post"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.deployer, func(t *testing.T) {
+			t.Parallel()
+
+			f, to := crdOwnerCluster(t)
+			widgets := inventory.CRDOwner{Name: "widgets.example.io", Component: "example-crds",
+				Release: tt.wantReleases[0], Namespace: "example-system"}
+			routes := inventory.CRDOwner{Name: "routes.example.io", Component: "example-gateway",
+				Release: tt.wantReleases[1], Namespace: "gateway-system"}
+			f.crdResult = inventory.CRDOwnersResult{Installed: 1, Findings: []inventory.CRDOwnerMismatch{
+				{CRDOwner: widgets, LiveRelease: "old-post", LiveNamespace: "old-system"},
+			}}
+			kubeconfig := filepath.Join(t.TempDir(), "kubeconfig")
+
+			report, err := f.client(t).UpgradeCheck(t.Context(), UpgradeCheckRequest{
+				From: FromCluster, To: to, Deployer: tt.deployer, Kubeconfig: kubeconfig,
+			})
+			if err != nil {
+				t.Fatalf("UpgradeCheck: %v", err)
+			}
+			if len(f.crdOpts) != 1 {
+				t.Fatalf("CRD owner read called %d times, want once", len(f.crdOpts))
+			}
+			if got := f.crdOpts[0].Kubeconfig; got != kubeconfig {
+				t.Errorf("read Kubeconfig = %q, want %q: the report must come from one cluster", got, kubeconfig)
+			}
+			if want := []inventory.CRDOwner{widgets, routes}; !reflect.DeepEqual(f.crdOpts[0].Owners, want) {
+				t.Errorf("read Owners = %+v, want %+v", f.crdOpts[0].Owners, want)
+			}
+
+			want := upgrade.CRDOwnersReport{Checked: true, Expected: 2, Installed: 1,
+				Findings: []upgrade.CRDOwnerFinding{{
+					Name: "widgets.example.io", Component: "example-crds",
+					Release: tt.wantReleases[0], Namespace: "example-system",
+					LiveRelease: "old-post", LiveNamespace: "old-system",
+				}}}
+			if !reflect.DeepEqual(report.CRDOwners, want) {
+				t.Errorf("CRDOwners = %+v, want %+v", report.CRDOwners, want)
+			}
+			if failing := rowsFailing(report); report.Summary.Failing != failing {
+				t.Errorf("Summary.Failing = %d, want %d: a CRD owner finding must not move the exit code",
+					report.Summary.Failing, failing)
+			}
+		})
+	}
+}
+
+func TestUpgradeCheckCRDOwnersNotChecked(t *testing.T) {
+	t.Parallel()
+
+	refuse, request := false, true
+	tests := []struct {
+		name       string
+		req        UpgradeCheckRequest
+		wantReason string
+	}{
+		{"argo cd runs no ownership check", UpgradeCheckRequest{From: FromCluster, Deployer: "argocd"},
+			upgrade.CRDOwnersNoHelmRelease},
+		{"the scan was turned off", UpgradeCheckRequest{From: FromCluster, Deployer: "helm", ScanAtRisk: &refuse},
+			upgrade.NotScannedDeclined},
+		{"an artifact comparison scans with no deployer named", UpgradeCheckRequest{ScanAtRisk: &request},
+			upgrade.CRDOwnersNoDeployer},
+		{"an artifact comparison asks for no cluster", UpgradeCheckRequest{}, upgrade.NotScannedOffline},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			f, to := crdOwnerCluster(t)
+			req := tt.req
+			req.To = to
+			if req.From == "" {
+				req.From = to
+			}
+			report, err := f.client(t).UpgradeCheck(t.Context(), req)
+			if err != nil {
+				t.Fatalf("UpgradeCheck: %v", err)
+			}
+			if len(f.crdOpts) != 0 {
+				t.Errorf("CRD owner read called %d times, want none", len(f.crdOpts))
+			}
+			if want := (upgrade.CRDOwnersReport{Reason: tt.wantReason}); !reflect.DeepEqual(report.CRDOwners, want) {
+				t.Errorf("CRDOwners = %+v, want %+v", report.CRDOwners, want)
+			}
+		})
+	}
+}
+
+// A target that installs no CRD from a manifest file has nothing to look for,
+// which is a check that ran and not one that was skipped.
+func TestUpgradeCheckCRDOwnersWithNothingToLookFor(t *testing.T) {
+	t.Parallel()
+
+	f := &fakeCluster{}
+	to := clusterRecipe(t, filepath.Join(t.TempDir(), "to.yaml"), map[string]string{"synthetic-beta": "0.19.0"})
+	report, err := f.client(t).UpgradeCheck(t.Context(), UpgradeCheckRequest{From: FromCluster, To: to, Deployer: "helm"})
+	if err != nil {
+		t.Fatalf("UpgradeCheck: %v", err)
+	}
+	if len(f.crdOpts) != 0 {
+		t.Errorf("CRD owner read called %d times, want none", len(f.crdOpts))
+	}
+	if want := (upgrade.CRDOwnersReport{Checked: true}); !reflect.DeepEqual(report.CRDOwners, want) {
+		t.Errorf("CRDOwners = %+v, want %+v", report.CRDOwners, want)
+	}
+}
+
+func TestUpgradeCheckCRDOwnersFailure(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		// abort is what the caller's context reports once the read returns.
+		abort    error
+		crdErr   error
+		wantCode errors.ErrorCode
+	}{
+		{name: "RBAC denies the read",
+			crdErr: errors.New(errors.ErrCodeUnavailable, "customresourcedefinitions is forbidden")},
+		{name: "the operator cancels during the read", abort: context.Canceled, crdErr: context.Canceled,
+			wantCode: errors.ErrCodeCanceled},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			f, to := crdOwnerCluster(t)
+			f.crdErr = tt.crdErr
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+			if tt.abort != nil {
+				f.onCRDs = func() { cancel(tt.abort) }
+			}
+
+			report, err := f.client(t).UpgradeCheck(ctx, UpgradeCheckRequest{From: FromCluster, To: to, Deployer: "helm"})
+			if tt.wantCode != "" {
+				errorstest.WantReportedCode(t, err, tt.wantCode)
+				return
+			}
+			if err != nil {
+				t.Fatalf("UpgradeCheck failed on an advisory check's error: %v", err)
+			}
+			if report.CRDOwners.Checked || !strings.Contains(report.CRDOwners.Reason, "forbidden") {
+				t.Errorf("CRDOwners = %+v, want it unchecked with the cause named", report.CRDOwners)
+			}
+			if failing := rowsFailing(report); report.Summary.Failing != failing {
+				t.Errorf("Summary.Failing = %d, want %d", report.Summary.Failing, failing)
+			}
+		})
+	}
+}
+
+// A manifest whose CRD name cannot be read fails the check, not the run.
+func TestUpgradeCheckCRDOwnersUnreadableManifest(t *testing.T) {
+	t.Parallel()
+
+	source := manifestSource(t, map[string][]byte{
+		crdsOnlyManifest: []byte("kind: CustomResourceDefinition\nmetadata: {name: [unclosed\n"),
+	})
+	to := filepath.Join(t.TempDir(), "to.yaml")
+	doc := "kind: RecipeResult\napiVersion: aicr.run/v1\nmetadata:\n  version: test\ncomponentRefs:\n" +
+		"  - name: example-crds\n    type: Helm\n    namespace: example-system\n" +
+		"    manifestFiles:\n      - " + crdsOnlyManifest + "\n"
+	if err := os.WriteFile(to, []byte(doc), 0o600); err != nil {
+		t.Fatalf("setup: write %s: %v", to, err)
+	}
+	f := &fakeCluster{source: source}
+
+	report, err := f.client(t).UpgradeCheck(t.Context(), UpgradeCheckRequest{From: FromCluster, To: to, Deployer: "helm"})
+	if err != nil {
+		t.Fatalf("UpgradeCheck: %v", err)
+	}
+	if report.CRDOwners.Checked || !strings.Contains(report.CRDOwners.Reason, crdsOnlyManifest) {
+		t.Errorf("CRDOwners = %+v, want it unchecked with the manifest named", report.CRDOwners)
+	}
+	if len(f.crdOpts) != 0 {
+		t.Errorf("CRD owner read called %d times, want none", len(f.crdOpts))
+	}
+}

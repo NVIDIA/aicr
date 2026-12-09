@@ -71,10 +71,12 @@ type ManifestCRDs struct {
 }
 
 // CRDOwners returns the Helm release d installs each CRD in comps from, in
-// the order given with Pre ahead of Post. It returns nothing when d writes no
-// Helm release, since nothing then checks a CRD's ownership metadata.
-func CRDOwners(d Deployer, comps []ManifestCRDs) []CRDOwner {
-	var out []CRDOwner
+// the order given with Pre ahead of Post. ok is false when d writes no Helm
+// release, since nothing then checks a CRD's ownership metadata.
+func CRDOwners(d Deployer, comps []ManifestCRDs) (owners []CRDOwner, ok bool) {
+	if _, ok = HelmReleaseName(d, "", ""); !ok {
+		return nil, false
+	}
 	for _, c := range comps {
 		post := c.Component
 		if c.WithChart {
@@ -84,17 +86,14 @@ func CRDOwners(d Deployer, comps []ManifestCRDs) []CRDOwner {
 			folder string
 			crds   []string
 		}{{c.Component + nameSeparator + folderPhasePre, c.Pre}, {post, c.Post}} {
-			release, ok := HelmReleaseName(d, phase.folder, c.Namespace)
-			if !ok {
-				return nil
-			}
+			release, _ := HelmReleaseName(d, phase.folder, c.Namespace)
 			for _, name := range phase.crds {
-				out = append(out, CRDOwner{Name: name, Component: c.Component, Release: release, Namespace: c.Namespace})
+				owners = append(owners, CRDOwner{Name: name, Component: c.Component, Release: release, Namespace: c.Namespace})
 			}
 		}
 	}
 
-	return out
+	return owners, true
 }
 
 // CRDOwnersOptions is one read of the cluster's CRD owners.
