@@ -315,15 +315,18 @@ so these residuals still need a network-layer control.
 > file in the directory is copied into each bundle the server returns, so
 > mount only what every bundle client may receive.
 >
-> Each bundle request also stages that copy in the server's temporary
-> directory until the response is written, and the server does not limit how
-> many requests stage at once. Size the pod's ephemeral storage, or an
-> `emptyDir` with a `sizeLimit` mounted at `TMPDIR`, for the catalog size
-> times the concurrent bundle requests you expect. These limits protect the
-> node's disk, not other requests: when staging exceeds a disk-backed
-> `emptyDir`'s `sizeLimit` or the pod's ephemeral-storage limit, the kubelet
-> evicts the whole `aicrd` pod, interrupting every request it is serving. Run
-> more than one replica so an eviction does not stop the service.
+> Each bundle request holds two uncompressed copies of the generated bundle,
+> catalog copy included, in the server's temporary directory until the
+> response is written: the bundle it generates, and the verified copy it
+> stages for the ZIP stream. The server does not limit how many requests do
+> this at once. Size the pod's ephemeral storage, or an `emptyDir` with a
+> `sizeLimit` mounted at `TMPDIR`, for twice the largest generated bundle
+> times the concurrent bundle requests you expect, plus headroom. These
+> limits protect the node's disk, not other requests: when staging exceeds a
+> disk-backed `emptyDir`'s `sizeLimit` or the pod's ephemeral-storage limit,
+> the kubelet evicts the whole `aicrd` pod, interrupting every request it is
+> serving. Run more than one replica so an eviction does not stop the
+> service.
 
 ## High Availability
 
