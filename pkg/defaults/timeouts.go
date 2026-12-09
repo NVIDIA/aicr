@@ -1407,6 +1407,19 @@ const (
 	EnvHelmRepositoryPassword = "HELM_REPOSITORY_PASSWORD"
 )
 
+// Recipe catalog the API server serves, selected at startup as the CLI's
+// --data and --external-only flags select it.
+const (
+	// EnvServerDataDir names an external catalog directory. Unset or empty
+	// serves the embedded catalog.
+	EnvServerDataDir = "AICR_DATA_DIR"
+
+	// EnvServerExternalOnly serves EnvServerDataDir without the embedded
+	// catalog. Parsed by strconv.ParseBool; any other value, or a true value
+	// without EnvServerDataDir, stops the server from starting.
+	EnvServerExternalOnly = "AICR_EXTERNAL_ONLY"
+)
+
 // Server-side bundle-signing configuration (see "Server-Side Signing" in docs/user/api-reference.md).
 const (
 	// EnvSigningKey selects KMS-backed (Mode A) signing. Value is a cosign

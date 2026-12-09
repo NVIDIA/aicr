@@ -441,6 +441,14 @@ func TestValidateStaticCatalogReportsMissingReferences(t *testing.T) {
 	}{
 		{name: "complete catalog"},
 		{
+			name: "values file only the base recipe reads",
+			edit: func(files map[string][]byte) {
+				delete(files, "overlays/eks.yaml")
+				delete(files, smallValues)
+			},
+			want: []StaticDiagnostic{wantReference("overlays/base.yaml", "spec.componentRefs[0].valuesFile", "error", CatalogReferenceValuesFile, smallValues)},
+		},
+		{
 			name: "values file the leaf inherits from the base",
 			edit: func(files map[string][]byte) { delete(files, smallValues) },
 			want: []StaticDiagnostic{wantReference("overlays/base.yaml", "spec.componentRefs[0].valuesFile", "error", CatalogReferenceValuesFile, smallValues)},
@@ -809,4 +817,208 @@ components:
 			t.Errorf("diagnostics %+v, want none: the embedded catalog serves both files", diagnostics)
 		}
 	})
+}
+
+// A missing file fails the startup check only when a recipe resolved for an
+// overlay's own criteria reads it, or when it is a required health check.
+func TestUnreadCatalogReferences(t *testing.T) {
+	// defaultProfile gives the selectable overlay a default profile that
+	// hydrates custom's values while the recipe builds.
+	defaultProfile := func(files map[string][]byte) {
+		files["overlays/eks.yaml"] = []byte(strings.Replace(smallOverlayHeader, "v1beta1", "v1beta2", 1) +
+			"small-eks\nspec:\n  base: base\n  criteria:\n    service: eks\n" +
+			"  profile:\n    name: tier\n    description: Tier\n    default: a\n    values:\n      a:\n" +
+			"        componentRefs:\n          - name: custom\n            overrides:\n              marker: p\n")
+	}
+	tests := []struct {
+		name         string
+		edit         func(files map[string][]byte)
+		wantFatal    []string
+		wantAdvisory []string
+		// wantErrNames, when set, expects the check to fail with an
+		// INVALID_REQUEST naming each of these.
+		wantErrNames []string
+	}{
+		{name: "complete catalog"},
+		{
+			// A query hydrates a disabled component's values, so a server
+			// reads the file although no bundle installs the component.
+			name: "values file of a disabled component",
+			edit: func(files map[string][]byte) {
+				files["overlays/base.yaml"] = []byte(smallOverlayHeader + "base\nspec:\n" +
+					"  componentRefs:\n    - name: custom\n      type: helm\n      valuesFile: " + smallValues + "\n      overrides:\n        install: false\n")
+				delete(files, smallValues)
+			},
+			wantFatal: []string{smallValues},
+		},
+		{
+			// A request without criteria resolves the base recipe, the only
+			// one a catalog of just a base serves.
+			name: "values file only the base recipe reads",
+			edit: func(files map[string][]byte) {
+				delete(files, "overlays/eks.yaml")
+				delete(files, smallValues)
+			},
+			wantFatal: []string{smallValues},
+		},
+		{
+			name:      "values file a recipe reads",
+			edit:      func(files map[string][]byte) { delete(files, smallValues) },
+			wantFatal: []string{smallValues},
+		},
+		{
+			name:      "manifest a recipe reads",
+			edit:      func(files map[string][]byte) { delete(files, smallManifest) },
+			wantFatal: []string{smallManifest},
+		},
+		{
+			// The build reads the health check, so it fails too.
+			name:         "health check",
+			edit:         func(files map[string][]byte) { delete(files, smallHealthCheck) },
+			wantErrNames: []string{smallHealthCheck, `overlay "small-eks"`},
+		},
+		{
+			name: "values file a default profile reads",
+			edit: func(files map[string][]byte) {
+				defaultProfile(files)
+				delete(files, smallValues)
+			},
+			wantErrNames: []string{smallValues, `overlay "small-eks"`},
+		},
+		{
+			// A failed build stops before it records what it reads, so a
+			// missing values file is named with the health check.
+			name: "health check and values file a default profile reads",
+			edit: func(files map[string][]byte) {
+				defaultProfile(files)
+				delete(files, smallHealthCheck)
+				delete(files, smallValues)
+			},
+			wantErrNames: []string{smallHealthCheck, smallValues + " (", `overlay "small-eks"`},
+		},
+		{
+			// Nothing is missing; the build fails on the values it parses.
+			name: "malformed values file a default profile reads",
+			edit: func(files map[string][]byte) {
+				defaultProfile(files)
+				files[smallValues] = []byte("marker: [unclosed\n")
+			},
+			wantErrNames: []string{`overlay "small-eks"`, smallValues},
+		},
+		{
+			// A failed build must not hide the references no recipe reads.
+			name: "upgrade record with a failed build",
+			edit: func(files map[string][]byte) {
+				defaultProfile(files)
+				files[smallValues] = []byte("marker: [unclosed\n")
+				delete(files, smallUpgrades)
+			},
+			wantErrNames: []string{`overlay "small-eks"`},
+			wantAdvisory: []string{smallUpgrades},
+		},
+		{
+			name:         "upgrade record",
+			edit:         func(files map[string][]byte) { delete(files, smallUpgrades) },
+			wantAdvisory: []string{smallUpgrades},
+		},
+		{
+			name: "values file of an overlay without criteria",
+			edit: func(files map[string][]byte) {
+				files["overlays/unselected.yaml"] = smallOverlay("unselected", "base", "", "      valuesFile: "+absentValues+"\n")
+			},
+			wantAdvisory: []string{absentValues},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dp := catalogProvider(t, smallCatalogDir(t, tt.edit), true)
+			fatal, advisory, err := UnreadCatalogReferences(t.Context(), dp)
+			if tt.wantErrNames != nil {
+				if err == nil {
+					t.Fatalf("UnreadCatalogReferences() = %v, %v, nil; want an error", referencePaths(fatal), referencePaths(advisory))
+				}
+				errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+				for _, name := range tt.wantErrNames {
+					if !strings.Contains(err.Error(), name) {
+						t.Errorf("error %q does not name %s", err, name)
+					}
+				}
+				if got := referencePaths(advisory); !slices.Equal(got, tt.wantAdvisory) {
+					t.Errorf("advisory with the error = %v, want %v", got, tt.wantAdvisory)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := referencePaths(fatal); !slices.Equal(got, tt.wantFatal) {
+				t.Errorf("fatal = %v, want %v", got, tt.wantFatal)
+			}
+			if got := referencePaths(advisory); !slices.Equal(got, tt.wantAdvisory) {
+				t.Errorf("advisory = %v, want %v", got, tt.wantAdvisory)
+			}
+		})
+	}
+
+	t.Run("embedded catalog", func(t *testing.T) {
+		fatal, advisory, err := UnreadCatalogReferences(t.Context(), nil)
+		if err != nil || len(fatal) != 0 || len(advisory) != 0 {
+			t.Fatalf("UnreadCatalogReferences(embedded) = %v, %v, %v; want nothing", fatal, advisory, err)
+		}
+	})
+
+	// A context that ends while recipes resolve must not pass a fatal
+	// reference as advisory.
+	t.Run("canceled", func(t *testing.T) {
+		dp := catalogProvider(t, smallCatalogDir(t, func(files map[string][]byte) { delete(files, smallValues) }), true)
+		if _, err := MissingCatalogReferences(t.Context(), dp); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		fatal, advisory, err := UnreadCatalogReferences(ctx, dp)
+		if err == nil {
+			t.Fatalf("UnreadCatalogReferences(canceled) = %v, %v, nil; want an error", fatal, advisory)
+		}
+		errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeCanceled)
+	})
+}
+
+// cancelingIdentity ends a context when a recipe build identifies its
+// catalog, and fails the build.
+type cancelingIdentity struct {
+	DataProvider
+	cancel context.CancelFunc
+}
+
+func (p *cancelingIdentity) CatalogIdentity() (*CatalogIdentity, error) { //nolint:unparam // the provider identity interface returns an identity
+	p.cancel()
+	return nil, aicrerrors.New(aicrerrors.ErrCodeInternal, "identity unavailable")
+}
+
+// A context that ends while recipes resolve fails the check, so a reference
+// no completed build recorded is never reported as advisory.
+func TestUnreadCatalogReferencesCanceledDuringBuild(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	inner := catalogProvider(t, smallCatalogDir(t, func(files map[string][]byte) { delete(files, smallValues) }), true)
+	dp := &cancelingIdentity{DataProvider: inner, cancel: cancel}
+	t.Cleanup(func() {
+		EvictCachedStore(dp)
+		EvictCachedRegistry(dp)
+		EvictCachedCriteriaRegistry(dp)
+	})
+	fatal, advisory, err := UnreadCatalogReferences(ctx, dp)
+	if err == nil {
+		t.Fatalf("UnreadCatalogReferences() = %v, %v, nil; want an error", referencePaths(fatal), referencePaths(advisory))
+	}
+	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeCanceled)
+}
+
+func referencePaths(refs []CatalogReference) []string {
+	out := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		out = append(out, ref.Path)
+	}
+	return out
 }

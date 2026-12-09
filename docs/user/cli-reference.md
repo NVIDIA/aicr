@@ -839,7 +839,9 @@ like a missing file.
 A missing file is an `error`, and fails the command, when a recipe that
 validation resolves reads it, because bundling that recipe fails. Catalog
 validation, with no file argument, resolves one recipe for each overlay that
-declares criteria, using those criteria. Validating one file resolves fewer;
+declares criteria, using those criteria, and the base recipe a request that
+names no overlay criteria resolves to, such as `aicr recipe --nodes 1`.
+Validating one file resolves fewer;
 see below. A missing health check is an `error` too.
 
 Validation does not apply bundle-time options, so a file a resolved recipe
@@ -854,8 +856,8 @@ recipe read:
 
 - a file named by a ref whose component the recipe disables, or whose path a
   later overlay replaces;
-- a file named only by an overlay without criteria that no selectable overlay
-  inherits from, or by a mixin no such overlay uses;
+- a file named only by an overlay without criteria, other than the base, that
+  no selectable overlay inherits from, or by a mixin no such overlay uses;
 - a registry entry's `manifestFiles` when every recipe's ref brings its own
   list;
 - a file that only a profile value's recipe reads; and

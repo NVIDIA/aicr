@@ -151,6 +151,22 @@ func (r *RecipeResult) CompareCatalogIdentity(provider DataProvider) (CatalogIde
 	return out, nil
 }
 
+// IdentifyCatalog returns the identity of the catalog dp serves, the one a
+// recipe resolved from it records in metadata.catalog. It is nil when dp
+// cannot identify its catalog, as for a --data directory that was not
+// captured.
+func IdentifyCatalog(dp DataProvider) (*CatalogIdentity, error) {
+	identified, ok := dp.(catalogIdentifier)
+	if !ok {
+		return nil, nil //nolint:nilnil // nil, nil is the documented "cannot identify" result
+	}
+	identity, err := identified.CatalogIdentity()
+	if err != nil {
+		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to identify recipe catalog")
+	}
+	return identity, nil
+}
+
 // catalogIdentifier is implemented by providers whose catalog bytes are fixed
 // for their lifetime, so an identity computed once describes every read.
 type catalogIdentifier interface {
