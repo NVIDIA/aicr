@@ -12,22 +12,28 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package main
+package derive
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
+	"maps"
 	"net/netip"
+	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
-	"sigs.k8s.io/yaml"
-
+	"aicr.run/pkg/bundler/config"
+	fluxdeployer "aicr.run/pkg/bundler/deployer/flux"
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/manifest"
 	"aicr.run/pkg/recipe"
-	"aicr.run/pkg/validator/derive"
+	v1 "aicr.run/pkg/validator/v1"
 )
 
 // The manifest kinds secondary-network discovery reads, and the API group each
@@ -62,16 +68,6 @@ const (
 	ibSRIOVCNIType      = "ib-sriov"
 )
 
-// secondaryNetworkKindNames are matched anywhere in a manifest's text, so
-// quoting, flow or JSON style, and comments cannot hide a declaration.
-var secondaryNetworkKindNames = [][]byte{
-	[]byte(kindSriovNetwork), []byte(kindSriovIBNetwork), []byte(kindNetworkAttachmentDef), []byte(kindNVIPAMIPPool),
-}
-
-// templateActionOpen starts every action of the manifest template language,
-// so a file without it renders to its own text.
-var templateActionOpen = []byte("{{")
-
 // attachmentKind says how a secondary network reaches the cluster: as a NAD
 // the SR-IOV Network Operator renders from a SriovNetwork or SriovIBNetwork
 // (attachmentKindSRIOV), or as a NetworkAttachmentDefinition the recipe ships
@@ -81,8 +77,8 @@ var templateActionOpen = []byte("{{")
 type attachmentKind string
 
 const (
-	attachmentKindSRIOV attachmentKind = "sriov"
-	attachmentKindNAD   attachmentKind = "nad"
+	attachmentKindSRIOV attachmentKind = v1.SecondaryNetworkKindSRIOV
+	attachmentKindNAD   attachmentKind = v1.SecondaryNetworkKindNAD
 )
 
 // secondaryNetwork is one NetworkAttachmentDefinition the recipe ships.
@@ -126,47 +122,161 @@ type declaredSecondaryNetworks struct {
 	poolSubnets map[string]netip.Prefix
 }
 
-// anyIPAM reports whether any declared network assigns an address.
-func (d declaredSecondaryNetworks) anyIPAM() bool {
-	for _, n := range d.networks {
-		if n.IPAMDeclared {
-			return true
+// SecondaryNetworks derives the secondary networks the enabled refs ship, for
+// the secondary-network-attachment check, reading values and manifests
+// through dp (nil reads the embedded catalog). It returns an empty value, not
+// nil, when they ship none.
+//
+// Errors:
+//   - ErrCodeCanceled or ErrCodeTimeout when ctx ends.
+//   - ErrCodeInvalidRequest when a manifest declares different networks or
+//     IPPool subnets as Flux renders it than as the local bundle formats do.
+//   - ErrCodeInternal when a manifest cannot be read, rendered or parsed, or
+//     one NAD or IPPool is declared twice with different content.
+func SecondaryNetworks(ctx context.Context, dp recipe.DataProvider, refs []recipe.ComponentRef) (*v1.SecondaryNetworks, error) {
+	// Checked before filtering: with every ref disabled, no derivation would
+	// observe the context.
+	if err := ctx.Err(); err != nil {
+		return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "deriving secondary networks from the recipe catalog")
+	}
+	enabled := make([]recipe.ComponentRef, 0, len(refs))
+	for _, ref := range refs {
+		if ref.IsEnabled() {
+			enabled = append(enabled, ref)
 		}
 	}
-	return false
+	declared, err := discoverSecondaryNetworks(ctx, dp, enabled)
+	if err != nil {
+		return nil, err
+	}
+	out := &v1.SecondaryNetworks{}
+	for _, n := range declared.networks {
+		subnets := make([]string, 0, len(n.IPAMSubnets))
+		for _, prefix := range n.IPAMSubnets {
+			subnets = append(subnets, prefix.String())
+		}
+		if len(subnets) == 0 {
+			subnets = nil
+		}
+		out.Networks = append(out.Networks, v1.SecondaryNetwork{
+			Namespace:      n.Namespace,
+			Name:           n.Name,
+			Resource:       n.Resource,
+			Kind:           string(n.Kind),
+			Source:         n.Source,
+			RequiresPCI:    n.RequiresPCI,
+			IPAMDeclared:   n.IPAMDeclared,
+			IPAMPools:      n.IPAMPools,
+			IPAMSubnets:    subnets,
+			IPAMUnverified: n.IPAMUnverified,
+		})
+	}
+	for name, subnet := range declared.poolSubnets {
+		if out.PoolSubnets == nil {
+			out.PoolSubnets = map[string]string{}
+		}
+		out.PoolSubnets[name] = subnet.String()
+	}
+	return out, nil
 }
 
 // discoverSecondaryNetworks derives the NADs the recipe ships by rendering its
-// manifests with each component's effective values, as
-// derive.RDMAFabricResources does for the fabric's device-plugin resources. Every ManifestFiles and
-// PreManifestFiles entry of every ref is a candidate (networkManifest), so
-// file names play no part, and a kind that only a template action produces,
-// from values or otherwise, is found in the rendered output.
+// manifests with each component's effective values, as RDMAFabricResources
+// does for the fabric's device-plugin resources. Every ManifestFiles and
+// PreManifestFiles entry of every ref that Helm deploys objects from
+// (v1.DeploysObjects) is rendered and decoded, and its objects are selected by
+// their decoded kind and API group
+// (secondaryNetworkObjectKind), so neither file names nor how the source
+// spells a kind play any part.
 //
 // dp is the data provider the manifests and values are read from; nil reads
 // the embedded catalog.
 //
 // Fail-closed contract: a read, render, or parse failure is an error, and so
-// is the same NAD or IPPool declared twice with different content. "Could not
-// derive the networks" must never read as "the recipe ships none".
+// is the same NAD or IPPool declared twice with different content, or a
+// manifest whose networks differ between Helm's rendering and the local
+// bundle formats' (networkManifest), since the networks deployed then depend
+// on the deployer. "Could not derive the networks" must never read as "the
+// recipe ships none".
 func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, refs []recipe.ComponentRef) (declaredSecondaryNetworks, error) {
 	out := declaredSecondaryNetworks{poolSubnets: map[string]netip.Prefix{}}
 	byKey := map[string]secondaryNetwork{}
+	// sriovPrefix is the SR-IOV operator's resource prefix, resolved once, when
+	// a network manifest is first found, from the recipe's network-operator
+	// values as the fabric check resolves it.
+	var sriovPrefix string
 
 	for _, ref := range refs {
+		if err := goCtx.Err(); err != nil {
+			return declaredSecondaryNetworks{}, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "deriving secondary networks from the recipe catalog")
+		}
 		paths := append(append([]string(nil), ref.PreManifestFiles...), ref.ManifestFiles...)
-		for _, path := range paths {
-			rendered, candidate, err := networkManifest(goCtx, dp, ref, path)
+		for i, path := range paths {
+			if !v1.DeploysObjects(path) {
+				continue
+			}
+			local, flux, err := networkManifest(goCtx, dp, ref, path, i < len(ref.PreManifestFiles))
 			if err != nil {
 				return declaredSecondaryNetworks{}, err
 			}
-			if !candidate {
+			parseFailed := func(err error) error {
+				return errors.Wrap(errors.ErrCodeInternal,
+					fmt.Sprintf("failed to parse secondary networks in manifest %s for component %s", path, ref.Name), err)
+			}
+			objects, err := renderedObjects(local)
+			if err != nil {
+				return declaredSecondaryNetworks{}, parseFailed(err)
+			}
+			// Every Flux rendering is compared, an empty one included: a
+			// network only the local formats emit is not one Flux deploys.
+			// A rendering that does not decode is left out, as one that does
+			// not render is (networkManifest): it comes from a probe value.
+			type fluxDecoded struct {
+				objects   []map[string]any
+				namespace string
+			}
+			fluxObjects := make([]fluxDecoded, 0, len(flux))
+			anyNetwork := slices.ContainsFunc(objects, isSecondaryNetworkObject)
+			for _, rendering := range flux {
+				decoded, derr := renderedObjects(rendering.rendered)
+				if derr != nil {
+					slog.Debug("secondary network manifest does not decode under a Flux probe value; skipping that comparison",
+						"manifest", path, "component", ref.Name, "namespace", rendering.namespace, "error", derr)
+					continue
+				}
+				fluxObjects = append(fluxObjects, fluxDecoded{objects: decoded, namespace: rendering.namespace})
+				anyNetwork = anyNetwork || slices.ContainsFunc(decoded, isSecondaryNetworkObject)
+			}
+			if !anyNetwork {
 				continue
 			}
-			networks, pools, err := parseSecondaryNetworkManifest(rendered, ref.Namespace)
+			if flux != nil && len(fluxObjects) == 0 {
+				slog.Warn("secondary network manifest renders under no Flux probe value; "+
+					"whether Flux deploys the same networks is not checked",
+					"manifest", path, "component", ref.Name)
+			}
+			if sriovPrefix == "" {
+				if sriovPrefix, err = operatorResourcePrefix(goCtx, dp, refs); err != nil {
+					return declaredSecondaryNetworks{}, err
+				}
+			}
+			networks, pools, err := secondaryNetworksFromObjects(objects, ref.Namespace, sriovPrefix)
 			if err != nil {
-				return declaredSecondaryNetworks{}, errors.Wrap(errors.ErrCodeInternal,
-					fmt.Sprintf("failed to parse secondary networks in manifest %s for component %s", path, ref.Name), err)
+				return declaredSecondaryNetworks{}, parseFailed(err)
+			}
+			for _, decoded := range fluxObjects {
+				fluxNetworks, fluxPools, ferr := secondaryNetworksFromObjects(decoded.objects, decoded.namespace, sriovPrefix)
+				if ferr != nil {
+					return declaredSecondaryNetworks{}, parseFailed(ferr)
+				}
+				if !sameSecondaryNetworks(networks, fluxNetworks) || !maps.Equal(pools, fluxPools) {
+					return declaredSecondaryNetworks{}, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+						"manifest %s for component %s declares different secondary networks as Flux renders it in the cluster, "+
+							"with Helm's default and its own chart and namespace, than as the local bundle formats render it, "+
+							"keeping an explicit false, zero or empty value and the component's chart: the networks deployed "+
+							"depend on the deployer, so write the template so both agree, for example with an explicit if, "+
+							"names that do not use .Chart.Name or .Chart.Version, and a namespace on the component", path, ref.Name))
+				}
 			}
 			if err := mergeSecondaryNetworks(byKey, networks, ref.Name); err != nil {
 				return declaredSecondaryNetworks{}, err
@@ -184,34 +294,125 @@ func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, re
 	return out, nil
 }
 
-// networkManifest returns path rendered, and whether the rendered text names a
-// secondary-network kind. A file is skipped without rendering only when it has
-// no template action, so its text is its rendered output, and that text names
-// no kind. Every templated file is rendered with its component's values, and
-// a render failure is an error.
-func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, path string) ([]byte, bool, error) {
-	content, err := recipe.GetManifestContentWithContext(goCtx, dp, path)
-	if err != nil {
-		return nil, false, errors.Wrap(errors.ErrCodeInternal,
-			fmt.Sprintf("failed to load manifest %s for component %s", path, ref.Name), err)
-	}
-	if !bytes.Contains(content, templateActionOpen) && !namesSecondaryNetworkKind(content) {
-		return nil, false, nil
-	}
-	rendered, err := derive.RenderComponentManifest(goCtx, dp, ref, path, "secondary network")
-	if err != nil {
-		return nil, false, err
-	}
-	return rendered, namesSecondaryNetworkKind(rendered), nil
-}
-
-func namesSecondaryNetworkKind(content []byte) bool {
-	for _, kind := range secondaryNetworkKindNames {
-		if bytes.Contains(content, kind) {
-			return true
+// operatorResourcePrefix returns the SR-IOV operator's resource prefix: the
+// network-operator ref's configured prefix (sriovResourcePrefix), or
+// SriovOperatorResourcePrefix when refs carry no network-operator.
+func operatorResourcePrefix(goCtx context.Context, dp recipe.DataProvider, refs []recipe.ComponentRef) (string, error) {
+	for _, ref := range refs {
+		if ref.Name == networkOperatorComponent {
+			return sriovResourcePrefix(goCtx, dp, ref)
 		}
 	}
-	return false
+	return SriovOperatorResourcePrefix, nil
+}
+
+// templateActionOpen starts every action of the manifest template language,
+// so a file without it renders to its own text.
+var templateActionOpen = []byte("{{")
+
+// networkManifest returns path rendered with its component's values as the
+// local bundle formats render it (local), and every rendering Helm may give it
+// for Flux (flux). The two differ in default, where Helm's returns its
+// fallback for an explicit false, zero, or empty value while the local formats
+// keep the value (manifest.RenderInput.SprigDefault), and in the release
+// context: Flux packages the manifests in a chart of its own
+// (fluxdeployer.ManifestChartName), versioned with the AICR build that wrote
+// the bundle, and installs a component that names no namespace into its own
+// install namespace. Validation knows neither, so flux holds one rendering
+// per probe value (fluxProbes). The comparison catches a network that varies
+// with those values in common ways but cannot prove that every deployment
+// renders the same networks: every field the attachment check reads, from a
+// network's identity and presence to its resource and IPAM ranges, must
+// follow from the recipe's values. pre reports whether path is one of ref's
+// pre-manifests. A file with no template action is its own rendered output
+// for every deployer and returns a nil flux; every other file is rendered and
+// returns a non-nil one. A local render failure is an error; a Flux rendering
+// that fails under a probe value is left out, since the probe is a guess.
+func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, path string, pre bool) (local []byte, flux []fluxRendering, err error) {
+	content, err := recipe.GetManifestContentWithContext(goCtx, dp, path)
+	if err != nil {
+		return nil, nil, catalogReadError(goCtx, err,
+			fmt.Sprintf("failed to load manifest %s for component %s", path, ref.Name))
+	}
+	if !bytes.Contains(content, templateActionOpen) {
+		return content, nil, nil
+	}
+	if err = goCtx.Err(); err != nil {
+		return nil, nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout,
+			fmt.Sprintf("interrupted while rendering secondary network manifest %s", path))
+	}
+	values, err := recipe.GetComponentValuesWithContext(goCtx, dp, &ref)
+	if err != nil {
+		return nil, nil, catalogReadError(goCtx, err,
+			fmt.Sprintf("failed to resolve effective values for component %s", ref.Name))
+	}
+	renderFailed := func(err error) error {
+		return errors.Wrap(errors.ErrCodeInternal,
+			fmt.Sprintf("failed to render secondary network manifest %s for component %s", path, ref.Name), err)
+	}
+	input := componentRenderInput(ref, values)
+	if local, err = manifest.Render(content, input); err != nil {
+		return nil, nil, renderFailed(err)
+	}
+	input.SprigDefault = true
+	input.ChartName = fluxdeployer.ManifestChartName(ref, pre)
+	flux = make([]fluxRendering, 0, len(fluxProbes))
+	for _, probe := range fluxProbes {
+		input.ChartVersion = probe.chartVersion
+		namespace := ref.Namespace
+		if namespace == "" {
+			namespace = probe.namespace
+		}
+		input.Namespace = namespace
+		rendered, rerr := manifest.Render(content, input)
+		if rerr != nil {
+			// A probe value is a guess, not what any deployment renders
+			// with, so a failure under it proves nothing: the comparison
+			// goes on with the renderings that succeeded.
+			slog.Debug("secondary network manifest does not render under a Flux probe value; skipping that comparison",
+				"manifest", path, "component", ref.Name, "chartVersion", probe.chartVersion, "error", rerr)
+			continue
+		}
+		flux = append(flux, fluxRendering{rendered: rendered, namespace: namespace})
+	}
+	return local, flux, nil
+}
+
+// fluxRendering is one Flux rendering of a manifest with the release
+// namespace it was rendered in, which is the namespace its objects default
+// to. A rendering stays paired with its namespace when another probe's fails
+// and is left out.
+type fluxRendering struct {
+	rendered  []byte
+	namespace string
+}
+
+// fluxProbes are the values the Flux renderings use for the inputs validation
+// cannot know: the chart version, and the release namespace of a component
+// that names none. The two differ in their first character and their length,
+// and neither namespace is empty as the local rendering's is, so a value
+// printed into a network renders differently from at least one of the others.
+var fluxProbes = []struct{ chartVersion, namespace string }{
+	{defaults.DevChartVersion, config.DefaultFluxNamespace},
+	{"9.9.9", "aicr-probe"},
+}
+
+// sameSecondaryNetworks reports whether a and b declare the same networks,
+// matched by namespace and name whatever their document order; two empty
+// lists are the same.
+func sameSecondaryNetworks(a, b []secondaryNetwork) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	if len(a) == 0 {
+		return true
+	}
+	byKey := func(networks []secondaryNetwork) []secondaryNetwork {
+		sorted := slices.Clone(networks)
+		slices.SortStableFunc(sorted, func(x, y secondaryNetwork) int { return strings.Compare(x.key(), y.key()) })
+		return sorted
+	}
+	return reflect.DeepEqual(byKey(a), byKey(b))
 }
 
 // mergeSecondaryNetworks adds networks to byKey, tagging each with component.
@@ -250,13 +451,6 @@ func mergePoolSubnets(dst, pools map[string]netip.Prefix) error {
 	return nil
 }
 
-// manifestTypeMeta is decoded first, so a document of another kind is never
-// decoded into networkManifestDoc, whose field types it need not share.
-type manifestTypeMeta struct {
-	APIVersion string `json:"apiVersion"`
-	Kind       string `json:"kind"`
-}
-
 // networkManifestDoc is the union of the fields discovery reads from the
 // secondary-network kinds; each kind fills only its own.
 type networkManifestDoc struct {
@@ -275,30 +469,53 @@ type networkManifestDoc struct {
 }
 
 // parseSecondaryNetworkManifest extracts the NADs and nv-ipam IPPool subnets
-// declared in rendered manifest content. releaseNamespace is the namespace an
-// object without metadata.namespace is applied to. Documents of other kinds,
-// or of a recognized kind in another API group, are skipped.
-func parseSecondaryNetworkManifest(rendered []byte, releaseNamespace string) ([]secondaryNetwork, map[string]netip.Prefix, error) {
+// declared in rendered manifest content, following List items as the
+// deployment applies them. releaseNamespace is the namespace an object
+// without metadata.namespace is applied to, and sriovPrefix the prefix the
+// SR-IOV operator gives an unprefixed resourceName. Objects of other kinds,
+// or of a recognized kind in another API group, are skipped; a document that
+// does not decode is an error.
+func parseSecondaryNetworkManifest(rendered []byte, releaseNamespace, sriovPrefix string) ([]secondaryNetwork, map[string]netip.Prefix, error) {
+	objects, err := renderedObjects(rendered)
+	if err != nil {
+		return nil, nil, err
+	}
+	return secondaryNetworksFromObjects(objects, releaseNamespace, sriovPrefix)
+}
+
+// secondaryNetworkObjectKind reports which secondary-network kind a decoded
+// object is, from its kind and API group: an SR-IOV network the operator
+// renders into a NAD, a NAD itself, or an nv-ipam IPPool.
+func secondaryNetworkObjectKind(object map[string]any) (kind string, isSriov, isNAD, isPool bool) {
+	apiVersion, _ := object["apiVersion"].(string)
+	kind, _ = object["kind"].(string)
+	group, _, _ := strings.Cut(apiVersion, "/")
+	isSriov = (kind == kindSriovNetwork || kind == kindSriovIBNetwork) && group == sriovNetworkAPIGroup
+	isNAD = kind == kindNetworkAttachmentDef && group == networkAttachmentDefAPIGroup
+	isPool = kind == kindNVIPAMIPPool && group == nvIPAMAPIGroup
+	return kind, isSriov, isNAD, isPool
+}
+
+// isSecondaryNetworkObject reports whether object is any secondary-network
+// kind discovery reads.
+func isSecondaryNetworkObject(object map[string]any) bool {
+	_, isSriov, isNAD, isPool := secondaryNetworkObjectKind(object)
+	return isSriov || isNAD || isPool
+}
+
+// secondaryNetworksFromObjects is parseSecondaryNetworkManifest over objects
+// already decoded.
+func secondaryNetworksFromObjects(objects []map[string]any, releaseNamespace, sriovPrefix string) ([]secondaryNetwork, map[string]netip.Prefix, error) {
 	var networks []secondaryNetwork
 	pools := map[string]netip.Prefix{}
-	for _, raw := range strings.Split(string(rendered), "\n---") {
-		if strings.TrimSpace(raw) == "" {
-			continue
-		}
-		var tm manifestTypeMeta
-		if err := yaml.Unmarshal([]byte(raw), &tm); err != nil {
-			return nil, nil, errors.Wrap(errors.ErrCodeInternal, "failed to decode manifest document", err)
-		}
-		group, _, _ := strings.Cut(tm.APIVersion, "/")
-		isSriov := (tm.Kind == kindSriovNetwork || tm.Kind == kindSriovIBNetwork) && group == sriovNetworkAPIGroup
-		isNAD := tm.Kind == kindNetworkAttachmentDef && group == networkAttachmentDefAPIGroup
-		isPool := tm.Kind == kindNVIPAMIPPool && group == nvIPAMAPIGroup
+	for _, object := range objects {
+		kind, isSriov, isNAD, isPool := secondaryNetworkObjectKind(object)
 		if !isSriov && !isNAD && !isPool {
 			continue
 		}
 		var doc networkManifestDoc
-		if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
-			return nil, nil, errors.Wrap(errors.ErrCodeInternal, "failed to decode "+tm.Kind+" document", err)
+		if err := decodeObject(object, &doc); err != nil {
+			return nil, nil, errors.Wrap(errors.ErrCodeInternal, "failed to decode "+kind+" document", err)
 		}
 		if isPool {
 			subnet, err := poolSubnet(doc)
@@ -312,11 +529,11 @@ func parseSecondaryNetworkManifest(rendered []byte, releaseNamespace string) ([]
 			pools[doc.Metadata.Name] = subnet
 			continue
 		}
-		n, err := networkFromDoc(tm.Kind, isSriov, doc, releaseNamespace)
+		n, err := networkFromDoc(kind, isSriov, doc, releaseNamespace, sriovPrefix)
 		if err != nil {
 			return nil, nil, err
 		}
-		if n.declaration, err = declarationOf(tm.Kind, n.Resource, []byte(raw)); err != nil {
+		if n.declaration, err = declarationOf(kind, n.Resource, object); err != nil {
 			return nil, nil, err
 		}
 		networks = append(networks, n)
@@ -324,9 +541,9 @@ func parseSecondaryNetworkManifest(rendered []byte, releaseNamespace string) ([]
 	return networks, pools, nil
 }
 
-func networkFromDoc(kind string, isSriov bool, doc networkManifestDoc, releaseNamespace string) (secondaryNetwork, error) {
+func networkFromDoc(kind string, isSriov bool, doc networkManifestDoc, releaseNamespace, sriovPrefix string) (secondaryNetwork, error) {
 	if isSriov {
-		return sriovAttachment(kind, doc, releaseNamespace)
+		return sriovAttachment(kind, doc, releaseNamespace, sriovPrefix)
 	}
 	return nadAttachment(doc, releaseNamespace)
 }
@@ -335,11 +552,11 @@ func networkFromDoc(kind string, isSriov bool, doc networkManifestDoc, releaseNa
 // spec as canonical JSON. The JSON strings a spec embeds (a NAD's config, a
 // SriovNetwork's ipam) are decoded first, so formatting differences do not
 // make two equal declarations differ.
-func declarationOf(kind, resource string, raw []byte) (string, error) {
+func declarationOf(kind, resource string, object map[string]any) (string, error) {
 	var doc struct {
 		Spec map[string]any `json:"spec"`
 	}
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
+	if err := decodeObject(object, &doc); err != nil {
 		return "", errors.Wrap(errors.ErrCodeInternal, "failed to decode "+kind+" spec", err)
 	}
 	for _, field := range []string{"config", "ipam"} {
@@ -379,8 +596,9 @@ func poolSubnet(doc networkManifestDoc) (netip.Prefix, error) {
 
 // sriovAttachment describes the NAD the SR-IOV Network Operator renders for a
 // SriovNetwork or SriovIBNetwork: same name, in spec.networkNamespace (else
-// the object's own namespace), with the operator-prefixed resource.
-func sriovAttachment(kind string, doc networkManifestDoc, releaseNamespace string) (secondaryNetwork, error) {
+// the object's own namespace), with the resource under sriovPrefix, the
+// operator's configured prefix.
+func sriovAttachment(kind string, doc networkManifestDoc, releaseNamespace, sriovPrefix string) (secondaryNetwork, error) {
 	name := doc.Metadata.Name
 	if name == "" {
 		return secondaryNetwork{}, errors.New(errors.ErrCodeInternal, kind+" declares no metadata.name")
@@ -396,7 +614,7 @@ func sriovAttachment(kind string, doc networkManifestDoc, releaseNamespace strin
 	}
 	resource := doc.Spec.ResourceName
 	if !strings.Contains(resource, "/") {
-		resource = derive.SriovOperatorResourcePrefix + "/" + resource
+		resource = sriovPrefix + "/" + resource
 	}
 	ipam, err := parseIPAMJSON(doc.Spec.IPAM)
 	if err != nil {

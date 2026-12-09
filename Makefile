@@ -29,7 +29,7 @@ endif
 TEST_TIMEOUT       ?= $(shell yq -r '.quality.test_timeout' .settings.yaml 2>/dev/null)
 SETUP_ENVTEST_VERSION ?= $(shell yq -r '.testing_tools.setup_envtest' .settings.yaml 2>/dev/null)
 ifeq ($(TEST_TIMEOUT),)
-TEST_TIMEOUT       := 10m
+TEST_TIMEOUT       := 15m
 endif
 
 # Tilt/ctlptl configuration

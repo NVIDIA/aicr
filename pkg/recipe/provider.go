@@ -45,7 +45,9 @@ import (
 //     refs (..), and (on Windows) reserved device names. It also acts
 //     as a path-injection sanitizer for static analysis, so callers can
 //     pass relPath values derived from external data without tripping
-//     go/path-injection.
+//     go/path-injection. The check sits in openExternalFile, beside the
+//     opens it guards: CodeQL does not carry a guard made here into the
+//     closure the read runs in.
 //   - When allowSymlinks is false (the default), os.OpenRoot confines
 //     all opens to baseDir at the syscall level. If a regular file gets
 //     swapped to a symlink between walk-time validation and the read,
@@ -67,10 +69,6 @@ import (
 // a hung mount keeps its goroutine until the syscall returns. Only the
 // caller is released.
 func readExternalFile(ctx context.Context, baseDir, relPath string, maxBytes int64, allowSymlinks bool) ([]byte, error) {
-	if !filepath.IsLocal(relPath) {
-		return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
-			fmt.Sprintf("external data path %q is not local to base directory", relPath))
-	}
 	return readExternalFileWith(ctx, relPath, maxBytes, func() (io.ReadCloser, error) {
 		return openExternalReader(baseDir, relPath, allowSymlinks)
 	})
@@ -148,8 +146,12 @@ func openExternalReader(baseDir, relPath string, allowSymlinks bool) (io.ReadClo
 // openExternalFile opens relPath under baseDir using the path-confinement
 // strategy appropriate to the provider's symlink policy. See readExternalFile
 // for the rationale. It returns an ErrCodeInvalidRequest error when relPath
-// is not a regular file.
+// is not local or not a regular file.
 func openExternalFile(baseDir, relPath string, allowSymlinks bool) (*os.File, error) {
+	if !filepath.IsLocal(relPath) {
+		return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+			fmt.Sprintf("external data path %q is not local to base directory", relPath))
+	}
 	if !allowSymlinks {
 		root, err := os.OpenRoot(baseDir)
 		if err != nil {
