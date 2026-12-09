@@ -1193,7 +1193,8 @@ dropped from DEPENDS ON. `--selector components` still lists every component, in
 disabled ones.
 Constraints and applied overlays keep recipe order. Validation phases always appear
 in run order: readiness, then deployment, conformance, performance as `aicr validate`
-runs them, omitting phases without checks. Empty sections and empty table cells use
+runs them, then the explicit-only scale phase when the recipe opts in, omitting phases
+without checks. Empty sections and empty table cells use
 `-`; a recipe with no components still shows the component table header. Unspecified
 criteria display as `any`.
 `--format yaml` and `--format json` emit the typed summary document rather than the
@@ -1217,6 +1218,7 @@ Uses dot-delimited paths consistent with Helm `--set` and `yq`:
 | `metadata.selectedProfile` | Selected profile identity and lock surface; present only on profiled recipes |
 | `deploymentOrder` | Component deployment order list |
 | `constraints` | Merged constraint list |
+| `validation.<phase>` | Effective validation phase (`readiness`, `deployment`, `performance`, `conformance`, `scale`); `validation.scale` is present only when the recipe opts in, see [Scale checks](validation.md#scale-checks-preview) |
 | `.` or empty | Entire hydrated recipe |
 
 Leading dots are optional (yq-style): `.components.gpu-operator.chart` and
@@ -1386,7 +1388,8 @@ Validation can be run in different phases to validate different aspects of the d
 | `deployment` | Validates component deployment completeness plus post-install GPU readiness signals (see below) | After deploying components |
 | `performance` | Validates system performance and network fabric health | After components are running |
 | `conformance` | Validates workload-specific requirements and conformance | Before running production workloads |
-| `all` | Runs all phases sequentially; results collected regardless of failures | Complete end-to-end validation |
+| `scale` | Validates the recipe's `validation.scale.checks` contract; explicit opt-in, must be the only phase, and does not run scenarios in this release (see [Scale checks](validation.md#scale-checks-preview)) | When the recipe declares `validation.scale` |
+| `all` | Runs every phase except `scale` sequentially; results collected regardless of failures | Complete end-to-end validation |
 
 > **Note:** Readiness constraints (K8s version, OS, kernel) are always evaluated implicitly before any phase runs. If readiness fails, validation stops before deploying any Jobs and exits 2 (`INVALID_REQUEST`). This gate always fails closed — `--fail-on-error=false` scopes to phase check results and does not downgrade a readiness failure.
 >
