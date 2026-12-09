@@ -12,6 +12,22 @@ Implemented by [#3643](https://github.com/NVIDIA/aicr/issues/3643)
 (generation time) and [#3644](https://github.com/NVIDIA/aicr/issues/3644)
 (deploy time).
 
+**Amended** — 2026-12-08, by the implementation in
+[#3712](https://github.com/NVIDIA/aicr/pull/3712). Where the text below
+differs, this holds:
+
+- Sizing is opt-in. `aicr bundle --nodes` alone lowers nothing; it does so
+  only with `--size-memory`, so a bundle built with an existing command line
+  keeps its values.
+- A `--dynamic` path that reaches a sized request or limit is left unsized,
+  not rejected, as is one a `--set`, `--set-json` or `--set-file` override
+  reaches.
+- The install-time value of an `argocd-helm` bundle is
+  `deployer.sizing.nodeCount`, under the root values key the deployer already
+  reserves, and the tier rows are written to `sizing/<name>.yaml`. It
+  defaults to `--nodes` when the bundle was built with `--size-memory`, and
+  to 0 otherwise.
+
 ## Decision Summary
 
 A cluster that states no node count gets today's defaults. A user who states a GPU node count, with `aicr
@@ -515,9 +531,11 @@ bundle's own `--nodes` selects, merged over the component's static
 values, which already carry the generation-time overrides. Every other
 row leaves out a limit that is below the static request, so a bundle
 generated with no count builds as it does today whatever its `--set`
-values. Only an install-time root-chart value can still produce a request
-above its limit, because the template never compares quantities; the API server then
-rejects the pod spec and Argo CD reports the sync error. The documentation
+values. Only a value that arrives at install can still produce a request
+above its limit: a root-chart value here, because the template never compares
+quantities, or under any deployer a `--dynamic` request, which generation
+never sees. The API server then rejects the pod spec, and on Argo CD the
+sync reports the error. The documentation
 states this limitation.
 
 ### Generation time

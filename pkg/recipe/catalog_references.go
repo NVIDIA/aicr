@@ -31,6 +31,7 @@ const (
 	CatalogReferenceManifestFile  = "manifest file"
 	CatalogReferenceHealthCheck   = "health check"
 	CatalogReferenceUpgradeRecord = "upgrade record"
+	CatalogReferenceSizingFile    = "sizing file"
 )
 
 // Kinds of catalog document that name other catalog files.
@@ -69,9 +70,10 @@ type CatalogReference struct {
 	// without one. It is false for every other reference, because the
 	// document alone does not settle whether a recipe reads it: a later
 	// layer can replace a ref's values file or disable the component, a
-	// ref's own manifest list replaces the registry's, and bundling only
-	// warns about an unreadable upgrade record. A caller that resolves
-	// recipes can tell which of those paths a recipe reads.
+	// ref's own manifest list replaces the registry's, bundling only warns
+	// about an unreadable upgrade record, and it reads a sizing file only
+	// for a component the recipe enables. A caller that resolves recipes
+	// can tell which of those paths a recipe reads.
 	Required bool
 
 	// Kind is what the path is expected to be, one of the CatalogReference
@@ -107,7 +109,7 @@ func (r CatalogReference) Problem() error {
 }
 
 // MissingCatalogReferences reads every values file, manifest file, health
-// check and upgrade record that the catalog of dp names by path, and returns
+// check, upgrade record and sizing file that the catalog of dp names by path, and returns
 // the references the catalog cannot serve. It covers the component registry
 // and the component refs of the base recipe, every overlay and every mixin,
 // whether or not a ref is enabled. A layered catalog serves a path from
@@ -145,8 +147,8 @@ func MissingCatalogReferences(ctx context.Context, dp DataProvider) ([]CatalogRe
 // the ones the catalog cannot serve. fatal holds the required references and
 // those a recipe reads when bundled or queried: the recipe each overlay
 // resolves to for its own criteria, and the base recipe a request that names
-// no overlay criteria resolves to. Bundling reads the values and manifests of
-// each enabled component; a query also hydrates the values file of each
+// no overlay criteria resolves to. Bundling reads the values, manifests and
+// sizing file of each enabled component; a query also hydrates the values file of each
 // component a recipe keeps disabled. That is stricter than catalog
 // validation, which counts only what bundling reads and reports a disabled
 // component's missing values file as info. advisory holds the rest, which no
@@ -175,6 +177,10 @@ func UnreadCatalogReferences(ctx context.Context, dp DataProvider) (fatal, advis
 	if err != nil {
 		return nil, nil, loadFailure(ctx, err, "failed to load recipe catalog")
 	}
+	registry, err := GetComponentRegistryFor(dp)
+	if err != nil {
+		return nil, nil, loadFailure(ctx, err, "failed to load component registry")
+	}
 	var resolved staticReferences
 	var unbuilt []string
 	for _, name := range sortedNames(store.Overlays) {
@@ -193,7 +199,7 @@ func UnreadCatalogReferences(ctx context.Context, dp DataProvider) (fatal, advis
 			unbuilt = append(unbuilt, fmt.Sprintf("overlay %q does not resolve for its own criteria: %v", name, buildErr))
 			continue
 		}
-		resolved.recordQueried(result)
+		resolved.recordQueried(result, registry)
 	}
 	// A request that names no criteria resolves the base recipe, which a
 	// catalog of only a base serves without any overlay.
@@ -201,7 +207,7 @@ func UnreadCatalogReferences(ctx context.Context, dp DataProvider) (fatal, advis
 		result, buildErr := store.BuildRecipeResult(ctx, NewCriteria())
 		switch {
 		case buildErr == nil:
-			resolved.recordQueried(result)
+			resolved.recordQueried(result, registry)
 		case ctx.Err() != nil:
 			return nil, nil, aicrerrors.WrapCtxErr(ctx.Err(), aicrerrors.ErrCodeTimeout, "catalog reference check interrupted")
 		default:
@@ -353,8 +359,8 @@ func (c *catalogReferenceCheck) store(store *MetadataStore) {
 	}
 }
 
-// registry checks the manifest files, health check and upgrade record of
-// every registry entry. Naming kinds limits the check to them.
+// registry checks the manifest files, health check, upgrade record and
+// sizing file of every registry entry. Naming kinds limits the check to them.
 func (c *catalogReferenceCheck) registry(registry *ComponentRegistry, kinds ...string) {
 	wanted := func(kind string) bool { return len(kinds) == 0 || slices.Contains(kinds, kind) }
 	for i := range registry.Components {
@@ -376,6 +382,11 @@ func (c *catalogReferenceCheck) registry(registry *ComponentRegistry, kinds ...s
 		if wanted(CatalogReferenceUpgradeRecord) {
 			ref.Kind, ref.Path, ref.Required = CatalogReferenceUpgradeRecord, comp.Upgrades.File, false
 			ref.Field = entry + ".upgrades.file"
+			c.add(ref)
+		}
+		if wanted(CatalogReferenceSizingFile) {
+			ref.Kind, ref.Path, ref.Required = CatalogReferenceSizingFile, comp.Sizing.File, false
+			ref.Field = entry + ".sizing.file"
 			c.add(ref)
 		}
 	}

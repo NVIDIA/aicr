@@ -55,6 +55,7 @@ type bundleCmdOptions struct {
 	workloadGateTaint          *corev1.Taint
 	workloadSelector           map[string]string
 	estimatedNodeCount         int
+	sizeMemory                 bool
 	storageClass               string
 	sharedStorageClass         string
 	runtimeMetrics             config.RuntimeMetrics
@@ -543,6 +544,10 @@ func parseBundleCmdOptions(cmd *cli.Command, cfg *aicr.Config) (*bundleCmdOption
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "--nodes must be >= 0")
 	}
 	opts.estimatedNodeCount = n
+	opts.sizeMemory = boolFlagOrConfig(cmd, "size-memory", bundleOpts.SizeMemory)
+	if opts.sizeMemory && n == 0 {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, "--size-memory needs a GPU node count: pass --nodes, or set scheduling.nodes in --config")
+	}
 
 	if cmd.IsSet("storage-class") {
 		sc := strings.TrimSpace(cmd.String("storage-class"))
@@ -940,6 +945,7 @@ Argo CD Helm chart (argocd-helm):
   - templates/aicr-stack.yaml: Parent Argo CD Application
   - templates/<component>.yaml: Argo CD Application template per component
   - static/<component>.yaml: Static values per component
+  - sizing/<component>.yaml: Install-time memory sizing rows, selected by deployer.sizing.nodeCount
   - NNN-<component>/: Per-component values and local chart content for path-based Applications
   - README.md: Deployment instructions
   - checksums.txt: SHA256 checksums of generated files
@@ -1160,7 +1166,12 @@ Write the same artifact as an OCI image layout without pushing, then publish it:
 			&cli.IntFlag{
 				Name:     "nodes",
 				Value:    0,
-				Usage:    "Estimated number of GPU nodes (written to nodeScheduling.nodeCountPaths in registry). 0 = unset.",
+				Usage:    "Estimated number of GPU nodes. Written to nodeScheduling.nodeCountPaths in registry. With --size-memory, also selects the memory tier of controllers with a sizing table. 0 = unset.",
+				Category: catScheduling,
+			},
+			&cli.BoolFlag{
+				Name:     "size-memory",
+				Usage:    "Lower the memory of controllers with a sizing table to the measured tier for the node count. Requires a node count, from --nodes or scheduling.nodes in --config.",
 				Category: catScheduling,
 			},
 			&cli.StringFlag{
@@ -1706,6 +1717,7 @@ func runBundleCmdWithDependencies(
 		config.WithWorkloadGateTaint(opts.workloadGateTaint),
 		config.WithWorkloadSelector(opts.workloadSelector),
 		config.WithEstimatedNodeCount(opts.estimatedNodeCount),
+		config.WithSizeMemory(opts.sizeMemory),
 		config.WithStorageClass(opts.storageClass),
 		config.WithSharedStorageClass(opts.sharedStorageClass),
 		config.WithRuntimeMetrics(opts.runtimeMetrics),
