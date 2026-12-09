@@ -206,7 +206,7 @@ func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, re
 			if !v1.DeploysObjects(path) {
 				continue
 			}
-			local, helm, err := networkManifest(goCtx, dp, ref, path, i < len(ref.PreManifestFiles))
+			local, helm, helmAlt, err := networkManifest(goCtx, dp, ref, path, i < len(ref.PreManifestFiles))
 			if err != nil {
 				return declaredSecondaryNetworks{}, err
 			}
@@ -215,14 +215,22 @@ func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, re
 				return declaredSecondaryNetworks{}, errors.Wrap(errors.ErrCodeInternal,
 					fmt.Sprintf("failed to parse secondary networks in manifest %s for component %s", path, ref.Name), err)
 			}
-			helmObjects := objects
+			helmObjects, altObjects := objects, []map[string]any(nil)
 			if helm != nil {
 				if helmObjects, err = renderedObjects(helm); err != nil {
 					return declaredSecondaryNetworks{}, errors.Wrap(errors.ErrCodeInternal,
 						fmt.Sprintf("failed to parse secondary networks in manifest %s for component %s", path, ref.Name), err)
 				}
 			}
-			if !slices.ContainsFunc(objects, isSecondaryNetworkObject) && !slices.ContainsFunc(helmObjects, isSecondaryNetworkObject) {
+			if helmAlt != nil {
+				if altObjects, err = renderedObjects(helmAlt); err != nil {
+					return declaredSecondaryNetworks{}, errors.Wrap(errors.ErrCodeInternal,
+						fmt.Sprintf("failed to parse secondary networks in manifest %s for component %s", path, ref.Name), err)
+				}
+			}
+			if !slices.ContainsFunc(objects, isSecondaryNetworkObject) && !slices.ContainsFunc(helmObjects, isSecondaryNetworkObject) &&
+				!slices.ContainsFunc(altObjects, isSecondaryNetworkObject) {
+
 				continue
 			}
 			if sriovPrefix == "" {
@@ -235,8 +243,11 @@ func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, re
 				return declaredSecondaryNetworks{}, errors.Wrap(errors.ErrCodeInternal,
 					fmt.Sprintf("failed to parse secondary networks in manifest %s for component %s", path, ref.Name), err)
 			}
-			if helm != nil {
-				helmNetworks, helmPools, herr := secondaryNetworksFromObjects(helmObjects, ref.Namespace, sriovPrefix)
+			for _, fluxObjects := range [][]map[string]any{helmObjects, altObjects} {
+				if fluxObjects == nil {
+					continue
+				}
+				helmNetworks, helmPools, herr := secondaryNetworksFromObjects(fluxObjects, ref.Namespace, sriovPrefix)
 				if herr != nil {
 					return declaredSecondaryNetworks{}, errors.Wrap(errors.ErrCodeInternal,
 						fmt.Sprintf("failed to parse secondary networks in manifest %s for component %s", path, ref.Name), herr)
@@ -289,48 +300,63 @@ var templateActionOpen = []byte("{{")
 // formats keep the value (manifest.RenderInput.SprigDefault), and in the
 // chart: Flux packages the manifests in a chart of its own
 // (deployer.FluxManifestChartName), versioned with the AICR build that wrote
-// the bundle. Validation cannot know that build, so the Flux pass uses the
-// development chart version, which no component version equals: a name that
-// depends on .Chart.Name or .Chart.Version renders differently and is
-// reported. pre reports whether path is one of ref's pre-manifests. A file
-// with no template action is its own rendered output and is returned as
-// read, without resolving values; every other file is rendered, and a
-// render failure is an error.
-func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, path string, pre bool) (local, helm []byte, err error) {
+// the bundle. Validation cannot know that build, so the Flux pass renders
+// under two chart versions, the development version and
+// fluxProbeChartVersion (helmAlt), and a name that depends on .Chart.Version
+// renders differently under one of them and is reported. pre reports whether
+// path is one of ref's pre-manifests. A file with no template action is its
+// own rendered output and is returned as read, without resolving values;
+// every other file is rendered, and a render failure is an error.
+func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, path string, pre bool) (local, helm, helmAlt []byte, err error) {
 	content, err := recipe.GetManifestContentWithContext(goCtx, dp, path)
 	if err != nil {
-		return nil, nil, catalogReadError(goCtx, err,
+		return nil, nil, nil, catalogReadError(goCtx, err,
 			fmt.Sprintf("failed to load manifest %s for component %s", path, ref.Name))
 	}
 	if !bytes.Contains(content, templateActionOpen) {
-		return content, nil, nil
+		return content, nil, nil, nil
 	}
 	if err = goCtx.Err(); err != nil {
-		return nil, nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout,
+		return nil, nil, nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout,
 			fmt.Sprintf("interrupted while rendering secondary network manifest %s", path))
 	}
 	values, err := recipe.GetComponentValuesWithContext(goCtx, dp, &ref)
 	if err != nil {
-		return nil, nil, catalogReadError(goCtx, err,
+		return nil, nil, nil, catalogReadError(goCtx, err,
 			fmt.Sprintf("failed to resolve effective values for component %s", ref.Name))
+	}
+	renderFailed := func(err error) error {
+		return errors.Wrap(errors.ErrCodeInternal,
+			fmt.Sprintf("failed to render secondary network manifest %s for component %s", path, ref.Name), err)
 	}
 	input := componentRenderInput(ref, values)
 	if local, err = manifest.Render(content, input); err != nil {
-		return nil, nil, errors.Wrap(errors.ErrCodeInternal,
-			fmt.Sprintf("failed to render secondary network manifest %s for component %s", path, ref.Name), err)
+		return nil, nil, nil, renderFailed(err)
 	}
 	input.SprigDefault = true
 	input.ChartName = deployer.FluxManifestChartName(ref, pre)
 	input.ChartVersion = defaults.DevChartVersion
 	if helm, err = manifest.Render(content, input); err != nil {
-		return nil, nil, errors.Wrap(errors.ErrCodeInternal,
-			fmt.Sprintf("failed to render secondary network manifest %s for component %s", path, ref.Name), err)
+		return nil, nil, nil, renderFailed(err)
 	}
-	if bytes.Equal(local, helm) {
-		return local, nil, nil
+	input.ChartVersion = fluxProbeChartVersion
+	if helmAlt, err = manifest.Render(content, input); err != nil {
+		return nil, nil, nil, renderFailed(err)
 	}
-	return local, helm, nil
+	if bytes.Equal(helm, helmAlt) {
+		helmAlt = nil
+	}
+	if helmAlt == nil && bytes.Equal(local, helm) {
+		return local, nil, nil, nil
+	}
+	return local, helm, helmAlt, nil
 }
+
+// fluxProbeChartVersion is the second chart version the Flux pass renders
+// under. It differs from defaults.DevChartVersion in its first character and
+// its length, so a name built from any part of .Chart.Version, such as its
+// first character, renders differently under one of the two.
+const fluxProbeChartVersion = "9.9.9"
 
 // sameSecondaryNetworks reports whether a and b declare the same networks,
 // matched by namespace and name whatever their document order; two empty

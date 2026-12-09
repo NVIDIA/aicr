@@ -1079,6 +1079,9 @@ func TestDiscoverSecondaryNetworks_DeployerDependentNetwork(t *testing.T) {
 			{"chart name with an upstream chart", "{{ .Chart.Name }}-net", withChart, "", true},
 			{"chart name of a manifest-only component", "{{ .Chart.Name }}-net", manifestOnly, "apps/custom-nets-net", false},
 			{"chart version", `net-{{ .Chart.Version | replace "." "-" }}`, manifestOnly, "", true},
+			// The local chart version (0.1.0) and the development version
+			// share their first character; the bundle's real one may not.
+			{"first character of the chart version", `net-v{{ printf "%.1s" .Chart.Version }}`, manifestOnly, "", true},
 		} {
 			path := "components/custom-nets/manifests/nad.yaml"
 			dp := providertest.NewMap(map[string][]byte{path: []byte(strings.Replace(nad, "name: rdma-net", "name: "+tc.nadName, 1))})
