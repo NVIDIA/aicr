@@ -322,10 +322,10 @@ generate the deployment-specific manifest for a specific deployment.
 > per-component failure to load values, render the chart (`helm template`), or
 > extract images from a manifest, a driver tag the recipe does not determine
 > (see above), or an `images.yaml` that cannot be read or has no entry for the
-> deployed chart version, is **non-fatal** — the component's images (for an undetermined
-> driver tag, only that driver image, and for an `images.yaml`, only the images
-> it declares) are omitted and the failure is recorded
-> as a warning, but the command still exits 0. The YAML and JSON outputs carry
+> deployed chart version, is **non-fatal**. Only the images that step would
+> have found are omitted (for an undetermined driver tag, that driver image),
+> the failure is recorded as a warning, and the command still exits 0. The YAML
+> and JSON outputs carry
 > these warnings in a `warnings` field; the Hauler and Zarf outputs **omit them entirely**. Treat a
 > tool-specific manifest as authoritative only after confirming the YAML/JSON
 > run reported no warnings — otherwise the mirrored set may be silently

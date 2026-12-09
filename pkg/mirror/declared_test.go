@@ -16,11 +16,13 @@ package mirror
 
 import (
 	"context"
+	"io/fs"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/helm/helmtest"
@@ -80,6 +82,13 @@ func TestDeclaredImages(t *testing.T) {
 	ctxRead := func(ctx context.Context, _ string) ([]byte, error) {
 		return nil, ctx.Err()
 	}
+	boundedRead := func(ctx context.Context, _ string) ([]byte, error) {
+		deadline, ok := ctx.Deadline()
+		if remaining := time.Until(deadline); !ok || remaining <= 0 || remaining > defaults.FileReadTimeout {
+			return nil, errors.New(errors.ErrCodeInternal, "read is not bounded by defaults.FileReadTimeout")
+		}
+		return nil, fs.ErrNotExist
+	}
 
 	tests := []struct {
 		name     string
@@ -95,6 +104,11 @@ func TestDeclaredImages(t *testing.T) {
 		{
 			name: "no images.yaml declares nothing",
 			ref:  declaredHelmRef("oci://example.com/charts", "1.0.0"),
+		},
+		{
+			name: "read is bounded by FileReadTimeout",
+			ref:  declaredHelmRef("oci://example.com/charts", "1.0.0"),
+			read: boundedRead,
 		},
 		{
 			name: "entry for the deployed chart version",

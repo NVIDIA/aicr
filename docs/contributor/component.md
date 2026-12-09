@@ -565,9 +565,10 @@ PR. Still run `make bom-docs` locally on any chart-touching change.
 
 ### Checking a cluster's running images
 
-Apart from the driver images whose tags it completes from the recipe,
-`aicr mirror list` finds the images a rendered chart or manifest names, so it
-misses other images an operator launches or injects at run time.
+Apart from the driver images whose tags it completes from the recipe and the
+images a component declares in its `images.yaml`, `aicr mirror list` finds
+the images a rendered chart or manifest names, so it misses other images an
+operator launches or injects at run time.
 `tools/mirror-coverage` prints each image a cluster's pods request that the
 list does not name in the requested form. It compares the image of every
 regular, init and ephemeral container in the pod specs, injected ones such as
@@ -575,10 +576,8 @@ regular, init and ephemeral container in the pod specs, injected ones such as
 those of a Deployment or GPU node pool scaled to zero, or a Helm hook Job
 deleted after it succeeds.
 
-Of the images an operator launches at run time, `mirror list` does name
-the ones a component declares in its `images.yaml`, at the reference the
-file names (see [Declared Images](#declared-images)). When a `--set`
-override changes the
+A declared image is listed at the reference its `images.yaml` names (see
+[Declared Images](#declared-images)). When a `--set` override changes the
 registry or tag the operator reads, the cluster pulls a reference the list
 does not name, so the tool prints it as missing.
 

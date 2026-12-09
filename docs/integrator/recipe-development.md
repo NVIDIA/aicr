@@ -593,17 +593,17 @@ explicit pin always wins over the registry default, so external trees may
 pin without declaring anything or rebuilding AICR — see
 [data extension](data-extension.md#registryyaml-is-required).
 
-A pin of a component with a `recipes/components/<name>/images.yaml` also
-needs an entry in that file for the pinned version, in the repository or in
-the `--data` tree's copy. Without one, `aicr mirror list` omits the images
-that component's operator launches, with a warning. See
-[Declared Images](../contributor/component.md#declared-images).
-
 This split keeps external data trees composable: an external `--data`
 registry that overrides a component's registry default (`defaultVersion` /
 `defaultTag`) takes effect for every overlay that does not pin, while an
 explicit pin still wins. See
 issue [#1616](https://github.com/NVIDIA/aicr/issues/1616).
+
+A pin of a component with a `recipes/components/<name>/images.yaml` also
+needs an entry in that file for the pinned version, in the repository or in
+the `--data` tree's copy. Without one, `aicr mirror list` omits the images
+that component's operator launches, with a warning. See
+[Declared Images](../contributor/component.md#declared-images).
 
 ### Configuration Patterns
 
