@@ -296,7 +296,8 @@ schema validation can be skipped, every child Application template also
 fails on a `sizing.nodeCount` that is not a whole number, zero or positive.
 That covers a negative or fractional count, which would otherwise truncate
 into a lower tier, and a boolean or string, which would otherwise convert to
-a number. A bundle with no sized component makes the same check.
+a number. A null count is the one exception: it is no count, the same as 0.
+A bundle with no sized component makes the same check.
 
 ### The sizing file
 
