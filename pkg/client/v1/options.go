@@ -439,6 +439,25 @@ func WithAllowLists(al *AllowLists) Option {
 	return func(c *Client) { c.allowLists = al }
 }
 
+// WithAllowListsFromEnv fences the Client's resolve path with the
+// AICR_ALLOWED_* environment variables, parsed against the Client's own
+// catalog, so an allowlist can name a value only that catalog defines.
+// Construction loads the catalog to learn its values; a value the catalog
+// does not define fails construction. It replaces any WithAllowLists;
+// AllowLists returns the result.
+func WithAllowListsFromEnv() Option {
+	return func(c *Client) { c.allowListsFromEnv = true }
+}
+
+// WithRequiredCatalogCapture makes construction fail when a WithRecipeSource
+// directory cannot be captured, rather than loading it uncaptured without an
+// identity. The error carries the capture's reason: a directory over the
+// catalog limits, a file that is not regular, a permission error, a timeout,
+// or a case-insensitive filesystem.
+func WithRequiredCatalogCapture() Option {
+	return func(c *Client) { c.requireCapture = true }
+}
+
 // ParseAllowListsFromEnv builds an AllowLists from the AICR_ALLOWED_*
 // environment variables (AICR_ALLOWED_ACCELERATORS, AICR_ALLOWED_SERVICES,
 // AICR_ALLOWED_INTENTS, AICR_ALLOWED_OS). Returns nil when none are set —

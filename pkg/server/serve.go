@@ -22,7 +22,6 @@ import (
 	"os/signal"
 	"syscall"
 
-	aicr "aicr.run/pkg/client/v1"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/logging"
 )
@@ -66,11 +65,28 @@ func Serve() error {
 		"date", date,
 	)
 
-	// Parse allowlists from environment variables
-	allowLists, err := aicr.ParseAllowListsFromEnv()
+	// Setup recipe/query handlers backed by the aicr.Client facade.
+	//
+	// This Client is long-lived: constructed once at server startup and
+	// reused across every request. It serves the one catalog selected at
+	// startup, checked before the server accepts a request.
+	selection, err := catalogSelectionFromEnv()
 	if err != nil {
-		return errors.Wrap(errors.ErrCodeInternal, "failed to parse allowlists from environment", err)
+		return err
 	}
+	client, identity, err := newCatalogClient(ctx, selection, version)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := client.Close(); closeErr != nil {
+			slog.Warn("aicr client close failed", "error", closeErr)
+		}
+	}()
+
+	// The allowlists are parsed against the selected catalog, so they can
+	// name a value only that catalog defines.
+	allowLists := client.AllowLists()
 
 	if allowLists != nil {
 		slog.Info("criteria allowlists configured",
@@ -86,25 +102,6 @@ func Serve() error {
 			"os_types", allowLists.OSTypes,
 		)
 	}
-
-	// Setup recipe/query handlers backed by the aicr.Client facade.
-	//
-	// This Client is long-lived: constructed once at server startup and
-	// reused across every request. It serves the one catalog selected at
-	// startup, checked before the server accepts a request.
-	selection, err := catalogSelectionFromEnv()
-	if err != nil {
-		return err
-	}
-	client, identity, err := newCatalogClient(ctx, selection, version, allowLists)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if closeErr := client.Close(); closeErr != nil {
-			slog.Warn("aicr client close failed", "error", closeErr)
-		}
-	}()
 
 	h := newRecipeHandler(client, allowLists)
 

@@ -299,17 +299,19 @@ network boundary, keep `AICR_ALLOW_VENDOR_CHARTS` off and front the server
 with authenticated ingress. The tarball fetch does not run in-process yet,
 so these residuals still need a network-layer control.
 
-### ConfigMap for Custom Recipe Data (Advanced)
+### Custom Recipe Data (Advanced)
 
 > **Note:** `aicrd` serves one catalog, selected at startup with the
 > `AICR_DATA_DIR` and `AICR_EXTERNAL_ONLY` environment variables, the server's
 > equivalents of the CLI's `--data` and `--external-only` flags (see
 > [Recipe catalog](../user/api-reference.md#recipe-catalog)). Mount the catalog
-> directory into the pod and point `AICR_DATA_DIR` at it. The catalog is a
-> directory tree, and ConfigMap data keys must match `[-._a-zA-Z0-9]+`, so they
-> cannot contain `/`: a flat ConfigMap cannot represent the `overlays/…` layout.
-> Use a volume that preserves the tree, or bake the directory into a custom
-> `aicrd` image.
+> directory into the pod and point `AICR_DATA_DIR` at it. The server serves
+> only a catalog it can capture at startup, so mount it as a directory of
+> regular files: an image layer, an `emptyDir` that an init container fills,
+> or a persistent volume. A ConfigMap or Secret volume does not work:
+> Kubernetes builds those from symbolic links, which the server rejects. Every
+> file in the directory is copied into each bundle the server returns, so
+> mount only what every bundle client may receive.
 
 ## High Availability
 

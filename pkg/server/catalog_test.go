@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -97,7 +98,7 @@ func TestNewCatalogClientRefusesMissingFile(t *testing.T) {
 	}
 	for externalOnly, files := range map[bool]map[string][]byte{false: layered, true: standalone} {
 		sel := catalogSelection{dataDir: providertest.WriteDir(t, files), externalOnly: externalOnly}
-		client, _, err := newCatalogClient(t.Context(), sel, version, nil)
+		client, _, err := newCatalogClient(t.Context(), sel, version)
 		if client != nil {
 			t.Errorf("externalOnly=%v: newCatalogClient() returned a client with the error", externalOnly)
 			_ = client.Close()
@@ -126,7 +127,7 @@ func TestServerServesSelectedCatalog(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.mode, func(t *testing.T) {
-			client, identity, err := newCatalogClient(t.Context(), tt.sel, version, nil)
+			client, identity, err := newCatalogClient(t.Context(), tt.sel, version)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -204,7 +205,7 @@ func TestWithCatalogHeadersWithoutIdentity(t *testing.T) {
 // The identity headers ride on every response a route handler writes,
 // errors included, not only on a served recipe.
 func TestWithCatalogHeadersOnEveryRouteAndStatus(t *testing.T) {
-	client, identity, err := newCatalogClient(t.Context(), catalogSelection{}, version, nil)
+	client, identity, err := newCatalogClient(t.Context(), catalogSelection{}, version)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,4 +229,60 @@ func TestWithCatalogHeadersOnEveryRouteAndStatus(t *testing.T) {
 			t.Errorf("GET %s sent headers = %v, want the catalog identity %+v", tt.target, sent, identity)
 		}
 	}
+}
+
+// A directory the capture refuses would be read live, so the server could
+// serve bytes the startup check never saw. It refuses to start instead.
+func TestNewCatalogClientRequiresCapture(t *testing.T) {
+	t.Cleanup(recipe.SetCaseInsensitiveDirectoryForTesting(func(string) bool { return true }))
+	sel := catalogSelection{dataDir: providertest.WriteDir(t, serverCatalog()), externalOnly: true}
+	client, identity, err := newCatalogClient(t.Context(), sel, version)
+	if client != nil {
+		t.Errorf("newCatalogClient() returned a client with identity %+v, want an error", identity)
+		_ = client.Close()
+	}
+	errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+	for _, want := range []string{"case-insensitive", "directory of regular files"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("newCatalogClient() = %v, want it to say %q", err, want)
+		}
+	}
+}
+
+// An allowlist names values of the served catalog, not only the built-in
+// criteria, so a server can be restricted to the service its catalog adds.
+func TestNewCatalogClientParsesAllowListsAgainstTheCatalog(t *testing.T) {
+	captureOnEveryHost(t)
+	files := serverCatalog()
+	files["overlays/sample.yaml"] = []byte("apiVersion: aicr.run/v1beta1\nkind: RecipeMetadata\nmetadata:\n  name: site-sample\n" +
+		"spec:\n  base: base\n  criteria:\n    service: sample-service\n")
+	sel := catalogSelection{dataDir: providertest.WriteDir(t, files), externalOnly: true}
+
+	t.Setenv(recipe.EnvAllowedServices, "sample-service")
+	client, _, err := newCatalogClient(t.Context(), sel, version)
+	if err != nil {
+		t.Fatalf("newCatalogClient() = %v, want the catalog's service accepted", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	if got := client.AllowLists(); got == nil || !slices.Equal(got.Services, []string{"sample-service"}) {
+		t.Errorf("AllowLists() = %+v, want services [sample-service]", got)
+	}
+	routes := newRoutes(newRecipeHandler(client, client.AllowLists()), nil)
+	for target, want := range map[string]int{
+		"/v1/recipe?service=sample-service": http.StatusOK,
+		"/v1/recipe?service=eks":            http.StatusBadRequest,
+	} {
+		w := httptest.NewRecorder()
+		routes["/v1/recipe"](w, httptest.NewRequest(http.MethodGet, target, nil))
+		if w.Code != want {
+			t.Errorf("GET %s = %d, want %d: %s", target, w.Code, want, w.Body.String())
+		}
+	}
+
+	t.Setenv(recipe.EnvAllowedServices, "not-in-the-catalog")
+	client, _, err = newCatalogClient(t.Context(), sel, version)
+	if client != nil {
+		_ = client.Close()
+	}
+	errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
 }

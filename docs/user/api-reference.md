@@ -639,7 +639,9 @@ resolved from it is unaffected.
 records the catalog it was resolved from in `metadata.catalog`, and the server
 reads values files and manifests from its own catalog. A recipe resolved from
 the embedded catalog of another `aicr` release is accepted when the server
-also uses the embedded catalog. A recipe that records any other catalog, such as one resolved by the CLI with `--data`, is
+also uses the embedded catalog. A recipe resolved by the CLI with `--data` is accepted when it records the
+catalog the server serves. A recipe that records a different catalog, such as
+one resolved with `--data` against a server that serves another catalog, is
 **deprecated**: through v1.x it still gets its bundle, with a
 `Link: <…/deprecations.md#recipes-loaded-against-a-different-catalog>; rel="deprecation"`
 response header, and from v2.0.0 it is rejected with HTTP 400
@@ -1108,19 +1110,37 @@ another one, as the CLI's `--data` and `--external-only` flags do:
 | `AICR_EXTERNAL_ONLY` | When true, serve `AICR_DATA_DIR` alone, without the embedded catalog. Parsed as a Go boolean (`true`, `1`, `false`, `0`, and so on). |
 
 The server reads the directory once, at startup, and serves those bytes for its
-lifetime. A recipe it resolves is the recipe `aicr recipe` resolves with the
-same `--data` and `--external-only`. A directory the server cannot capture, for
-example one over the catalog limits, is read live instead: edits made after
-startup are served without running the startup check again.
+lifetime: edits made to the directory afterwards are not served. A recipe it
+resolves is the recipe `aicr recipe` resolves with the same `--data` and
+`--external-only`. The criteria parameters accept the values the catalog's
+overlays define, as well as the built-in values listed for each endpoint.
+
+**Mount the catalog as a directory of regular files.** An image layer, an
+`emptyDir` that an init container fills, or a persistent volume all work. A
+ConfigMap or Secret volume does not: Kubernetes builds those from symbolic
+links, which the server rejects.
+
+**A bundle carries the whole catalog.** `/v1/bundle` copies every file of the
+external catalog into the bundle's `data/` directory, not only the files the
+requested recipe reads. A criteria allowlist limits which recipes a client can
+request, not what a bundle contains, so mount only a directory you are willing
+to distribute to every client that can request a bundle.
 
 **The server refuses to start on a catalog it cannot serve.** Startup fails
 when:
 
 - `AICR_EXTERNAL_ONLY` is not a boolean, or is true without `AICR_DATA_DIR`;
-- the catalog does not load, for example a malformed overlay; or
+- the directory cannot be captured: it holds more files or bytes than the
+  catalog limits allow, a file that is not a regular file, a file the server
+  may not read, or more than it can read in time, or it is an external-only
+  catalog on a case-insensitive filesystem. The error names the reason;
+- the catalog does not load, for example a malformed overlay;
+- a recipe an overlay resolves to for its own criteria does not build, for
+  example because its default profile reads a missing values file;
 - a file its recipes read is missing: a values file or manifest that the
   recipe an overlay resolves to for its own criteria reads, or a component's
-  health check.
+  health check; or
+- an `AICR_ALLOWED_*` allowlist names a value the catalog does not define.
 
 The error names each missing file. The check follows
 `aicr recipe validate --data <dir>`. Other missing references, such as an
@@ -1137,10 +1157,7 @@ rate-limited `429`, carries neither.
 | `X-Catalog-Mode` | `embedded`, `layered` (`AICR_DATA_DIR` on the embedded catalog), or `standalone` (`AICR_EXTERNAL_ONLY`) |
 | `X-Catalog-Digest` | The catalog's content digest, `sha256:<hex>` |
 
-They match the `metadata.catalog` a resolved recipe records. A server whose
-catalog directory could not be captured, for example one with more files than
-the catalog limits allow, cannot identify its catalog and omits both headers;
-it logs a warning at startup.
+They match the `metadata.catalog` a resolved recipe records.
 
 ## Criteria Allowlists
 
@@ -1162,6 +1179,9 @@ Allowlists are configured via environment variables when starting the server:
 - If an environment variable is **set**, only the specified values are permitted
 - The `any` value is always allowed regardless of allowlist configuration
 - Allowlists apply to `/v1/recipe`, `/v1/query`, and `/v1/bundle`
+- Values are checked against the catalog the server serves, so an allowlist
+  can name a value only that catalog defines; a value it does not define
+  stops the server from starting
 
 ### Example Configuration
 

@@ -159,6 +159,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -264,6 +265,16 @@ type Client struct {
 	// enforced in enforceAllowLists on the shared resolve path. Doesn't
 	// change after construction, so it doesn't need locking.
 	allowLists *AllowLists
+
+	// allowListsFromEnv makes construction parse allowLists from the
+	// environment against this Client's catalog. Set by
+	// WithAllowListsFromEnv.
+	allowListsFromEnv bool
+
+	// requireCapture makes construction fail when a --data catalog cannot
+	// be captured, instead of loading it uncaptured. Set by
+	// WithRequiredCatalogCapture.
+	requireCapture bool
 
 	// ociSource captures source-only workspace settings.
 	// Options are recorded independently of source so their order is
@@ -450,6 +461,9 @@ func newClientWithContextAndDependencies(
 		switch {
 		case snapshotErr == nil:
 			dp = snapshot
+		case c.requireCapture:
+			return nil, joinDataProviderCleanup(errors.PropagateOrWrap(snapshotErr, errors.ErrCodeInvalidRequest,
+				"capture recipe catalog "+layered.ExternalDir()), dp)
 		case recipe.IsCatalogCaseInsensitive(snapshotErr):
 			slog.Warn("--data catalog not captured on a case-insensitive filesystem; "+
 				"recipes resolved from it record no metadata.catalog", "dataDir", layered.ExternalDir(), "reason", snapshotErr)
@@ -463,6 +477,18 @@ func newClientWithContextAndDependencies(
 	}
 	if err = clientConstructionContextError(ctx); err != nil {
 		return nil, joinDataProviderCleanup(err, dp)
+	}
+	if c.allowListsFromEnv {
+		// Loading the catalog seeds its criteria registry with the values
+		// its overlays declare.
+		if _, loadErr := recipe.LoadMetadataStoreFor(ctx, dp); loadErr != nil {
+			return nil, joinDataProviderCleanup(errors.PropagateOrWrap(loadErr, errors.ErrCodeInvalidRequest, "load recipe catalog for allowlists"), dp)
+		}
+		parsed, parseErr := recipe.ParseAllowListsFromEnvFor(recipe.GetCriteriaRegistryFor(dp))
+		if parseErr != nil {
+			return nil, joinDataProviderCleanup(parseErr, dp)
+		}
+		c.allowLists = WrapAllowLists(parsed)
 	}
 
 	// Bind the Builder to this Client's own DataProvider via
@@ -755,6 +781,20 @@ func (c *Client) ListCatalog(ctx context.Context, filter *Criteria) ([]CatalogEn
 // nil-checking, matching the existing lenient accessor behavior.
 func (c *Client) CriteriaRegistry() *CriteriaRegistry {
 	return c.criteriaRegistry(recipe.GetCriteriaRegistryFor)
+}
+
+// AllowLists returns a copy of the allowlists that fence the Client's
+// resolve path, or nil when none do.
+func (c *Client) AllowLists() *AllowLists {
+	if c == nil || c.allowLists == nil {
+		return nil
+	}
+	return &AllowLists{
+		Accelerators: slices.Clone(c.allowLists.Accelerators),
+		Services:     slices.Clone(c.allowLists.Services),
+		Intents:      slices.Clone(c.allowLists.Intents),
+		OSTypes:      slices.Clone(c.allowLists.OSTypes),
+	}
 }
 
 // CriteriaFromSnapshot derives recipe criteria from a snapshot's measurements.

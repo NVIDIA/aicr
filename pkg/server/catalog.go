@@ -24,6 +24,7 @@ import (
 	aicr "aicr.run/pkg/client/v1"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/recipe"
 )
 
 // Response headers that name the catalog the server serves.
@@ -73,19 +74,27 @@ func (s catalogSelection) source() aicr.RecipeSourceOption {
 }
 
 // newCatalogClient builds the Client that serves sel, stamping resolved
-// recipes with serverVersion, and checks its catalog before the server
-// accepts a request: the catalog must load, and it must serve every values
-// file and manifest its recipes read. It returns the catalog's identity, nil
-// when the catalog cannot be identified. The caller closes the Client.
-func newCatalogClient(ctx context.Context, sel catalogSelection, serverVersion string, allowLists *aicr.AllowLists) (*aicr.Client, *aicr.CatalogIdentity, error) {
+// recipes with serverVersion and fencing it with the AICR_ALLOWED_*
+// allowlists parsed against the selected catalog, and checks its catalog
+// before the server accepts a request: the catalog must load, and it must
+// serve every values file and manifest its recipes read. It returns the
+// catalog's identity. The caller closes the Client.
+func newCatalogClient(ctx context.Context, sel catalogSelection, serverVersion string) (*aicr.Client, *aicr.CatalogIdentity, error) {
 	if sel.dataDir != "" {
 		slog.Info("initializing external data provider", "directory", sel.dataDir, "external_only", sel.externalOnly)
 	}
 	client, err := aicr.NewClientContext(ctx,
 		aicr.WithRecipeSource(sel.source()),
 		aicr.WithVersion(serverVersion),
-		aicr.WithAllowLists(allowLists),
+		aicr.WithAllowListsFromEnv(),
+		aicr.WithRequiredCatalogCapture(),
 	)
+	if recipe.IsCatalogNotCaptured(err) {
+		return nil, nil, errors.Wrap(errors.ErrCodeInvalidRequest,
+			defaults.EnvServerDataDir+" could not be captured, and the server serves only a captured catalog: "+
+				"mount it as a directory of regular files within the catalog limits, on a case-sensitive filesystem, "+
+				"such as an image layer, an emptyDir an init container fills, or a persistent volume", err)
+	}
 	if err != nil {
 		return nil, nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to construct aicr client")
 	}
@@ -99,26 +108,29 @@ func newCatalogClient(ctx context.Context, sel catalogSelection, serverVersion s
 	return client, identity, nil
 }
 
-// checkCatalog loads the Client's catalog, verifies its references, and
-// identifies it. Loading it eagerly makes a data defect, such as a malformed
-// overlay or a non-addressable constraint path (#1783), refuse the start
-// instead of failing an arbitrary later request.
+// checkCatalog identifies the Client's catalog, loads it, and verifies its
+// references. A catalog that cannot be identified was not captured, so the
+// server would read its files live and could serve bytes the check never
+// saw; it refuses the start. Loading eagerly makes a data defect, such as a
+// malformed overlay or a non-addressable constraint path (#1783), refuse the
+// start instead of failing an arbitrary later request.
 func checkCatalog(ctx context.Context, client *aicr.Client) (*aicr.CatalogIdentity, error) {
+	identity, err := client.CatalogIdentity()
+	if err != nil {
+		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to identify recipe catalog")
+	}
+	if identity == nil {
+		return nil, errors.New(errors.ErrCodeInvalidRequest,
+			"the catalog directory could not be captured, so the server cannot serve the bytes it checks; "+
+				"see the startup warning for the reason")
+	}
 	if err := client.LoadCatalog(ctx); err != nil {
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to load recipe catalog")
 	}
 	if err := client.VerifyCatalogReferences(ctx); err != nil {
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to verify recipe catalog references")
 	}
-	identity, err := client.CatalogIdentity()
-	if err != nil {
-		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to identify recipe catalog")
-	}
-	if identity == nil {
-		slog.Warn("serving a recipe catalog that cannot be identified; responses carry no catalog headers")
-	} else {
-		slog.Info("serving recipe catalog", "mode", identity.Mode, "digest", identity.Digest)
-	}
+	slog.Info("serving recipe catalog", "mode", identity.Mode, "digest", identity.Digest)
 	return identity, nil
 }
 
