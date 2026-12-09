@@ -102,23 +102,22 @@
 reservations:
   # AWS H100 SLOTS (dev account, reservation cr-0e16ad417f9a5bf69).
   #
-  # Three rows over ONE physical reservation (same reservation-id, same
-  # cluster-config). A row is a lease, not a pool: the concurrency group is
-  # uat-<name>, so one row admits exactly one run at a time. Since the GPU node
-  # group is a fixed `desired: 2` with no autoscaling, the ceiling AICR can reach
-  # on this reservation is 3 rows x 2 nodes = 6 instances (2 -> 6 in the
-  # 2026-12-02 CT -> dev transfer). Two of the 6 are held by DGXC K8s platform
-  # non-prod clusters (owner ladithyav@nvidia.com), so 4 are usable today: the
-  # nightly and the daytime slot fit together, and a third concurrent run fails
-  # the capacity assertion rather than queueing. A fourth dispatch queues behind
-  # a slot rather than adding nodes, so the cap holds without depending on
-  # anyone remembering it.
+  # Two rows over ONE physical reservation (same reservation-id, same
+  # cluster-config): aws-h100 for the nightly and aws-h100-dev-1 for the daytime
+  # cluster. A row is a lease, not a pool: the concurrency group is uat-<name>,
+  # so one row admits exactly one run at a time, and rows sharing a reservation
+  # do not serialize against each other. The GPU node group is a fixed
+  # `desired: 2` with no autoscaling, so the reservation has 6 instances and two
+  # of them are held by DGXC K8s platform non-prod EKS clusters. The 4 usable
+  # instances fit exactly these two rows; a third concurrent run (for example a
+  # manual dispatch while both are up) fails the capacity assertion instead of
+  # queueing.
   #
   # The CT reservation these rows replaced shrank 12 -> 8 on the same date and is
   # shared with other consumers (one of 8 free on 2026-12-08), so it can no
   # longer guarantee the 2 free instances a run needs.
   #
-  # Add a slot to raise the ceiling by 2; remove one to lower it. Do not raise
+  # Add a slot only when the reservation gains 2 usable instances. Do not raise
   # `desired` instead — that changes what a single run qualifies (the 2-node
   # floor is the NCCL fabric check plus the numNodes: 2 TrainJob) rather than
   # how many runs fit.
@@ -150,20 +149,9 @@ reservations:
     # of the nightly batch, so the batch never queues behind a daytime hold.
     nightly-intents: []
     daytime-intent: training
-  - name: aws-h100-dev-2
-    slug: dh2
-    cloud: aws
-    reservation-id: cr-0e16ad417f9a5bf69
-    accelerator: h100
-    gpu-count: 8
-    cluster-config-path: tests/uat/aws/cluster-config.yaml
-    test-config-dir: tests/uat/aws/tests
-    # A spare slot for manual dispatch (ad-hoc intents, debugging holds),
-    # opted out of the nightly batch.
-    nightly-intents: []
   # GB300 SLOTS (Grace-Blackwell, arm64).
   #
-  # Two rows over ONE physical reservation, the same shape the H100 lane uses.
+  # Two rows over ONE physical reservation, the same shape the AWS H100 lanes use.
   # A row is a lease, not a pool: the concurrency group is uat-<name>, so one
   # row admits one run at a time. Two rows admit two concurrent runs, which is
   # what lets a daytime cluster and a nightly cell coexist instead of excluding

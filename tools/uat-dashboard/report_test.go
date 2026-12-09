@@ -924,9 +924,9 @@ func TestBuildReportInProgressLinksTheActiveRun(t *testing.T) {
 	}
 }
 
-// The opt-out row states only what the registry knows. aws-h100-dev-2 is a manual
-// spare and aws-h100-dev-1 holds the daytime slot, so asserting "bring-up
-// mode" printed a falsehood on two rows every day.
+// The opt-out row states only what the registry knows. aws-h100-dev-1 holds the
+// daytime slot, so asserting "bring-up mode" printed a falsehood on that row
+// every day.
 func TestBuildReportOptOutDetailClaimsNoReason(t *testing.T) {
 	rep, _, err := BuildReport(mustRegistry(t), nil, &Notes{}, Options{WindowDays: 3})
 	if err != nil {

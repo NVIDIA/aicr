@@ -20,7 +20,7 @@ The phases are independently scheduled (cron edges), not chained: the per-reserv
 All UAT runs go through one entry point, `uat-run.yaml` — the shared dispatch surface that owns the reservation lease. To request a run, dispatch it with a reservation name from the registry:
 
 ```bash
-gh workflow run uat-run.yaml --repo NVIDIA/aicr --ref main -f reservation=aws-h100-dev-2
+gh workflow run uat-run.yaml --repo NVIDIA/aicr --ref main -f reservation=aws-h100
 ```
 
 `uat-run.yaml` resolves the reservation row, then invokes the cloud-appropriate reusable pipeline (`uat-aws.yaml`, `uat-gcp.yaml`, `uat-azure.yaml`, or — for the `service: kind` real-silicon lane — `uat-kind.yaml`). A typo'd reservation name fails fast in the resolve step (the `uat-broker` helper exits *not found*). For manual debugging, `skip_tests` and `skip_delete` inputs are available. `skip_delete` takes effect only on the kind lane: a `nightly` run on a cloud reservation refuses it and the daytime lifecycles ignore it, so hold a cloud cluster with `lifecycle=daytime-up` (see **Debugging holds** under [the orphan janitor](#the-orphan-janitor-backstop-teardown)).
@@ -32,7 +32,7 @@ Two further inputs shape the run (both default to the nightly-batch behavior, so
 ```bash
 # Inference intent, nightly provision→validate→teardown (serve CUJ wired, commented out on AWS; live only on GCP, #1644)
 gh workflow run uat-run.yaml --repo NVIDIA/aicr --ref main \
-  -f reservation=aws-h100-dev-2 -f intent=inference
+  -f reservation=aws-h100 -f intent=inference
 
 # On demand: stand up the daytime cluster and hold it (single reservation)
 gh workflow run uat-run.yaml --repo NVIDIA/aicr --ref main \
@@ -113,12 +113,12 @@ The single nightly cron (`uat-nightly-batch.yaml`, `0 4 * * *`) runs **both inte
 
 ## Selecting the deployer
 
-The `deployer` input picks which deployer variant of the intent's test config the pipeline consumes. Set to `helmfile` (the default), the pipeline resolves `tests/uat/<cloud>/tests/<accelerator>-<intent>-config.yaml` — the config every existing cell has always run against. Any other value (currently only `argocd`) resolves `<accelerator>-<intent>-<deployer>-config.yaml` — for example `deployer=argocd` on `aws-h100-dev-2` training loads `tests/uat/aws/tests/h100-training-argocd-config.yaml`.
+The `deployer` input picks which deployer variant of the intent's test config the pipeline consumes. Set to `helmfile` (the default), the pipeline resolves `tests/uat/<cloud>/tests/<accelerator>-<intent>-config.yaml` — the config every existing cell has always run against. Any other value (currently only `argocd`) resolves `<accelerator>-<intent>-<deployer>-config.yaml` — for example `deployer=argocd` on `aws-h100` training loads `tests/uat/aws/tests/h100-training-argocd-config.yaml`.
 
 ```bash
 # Argo CD variant of the AWS H100 training cell (issue #2194)
 gh workflow run uat-run.yaml --repo NVIDIA/aicr --ref main \
-  -f reservation=aws-h100-dev-2 -f intent=training -f deployer=argocd
+  -f reservation=aws-h100 -f intent=training -f deployer=argocd
 ```
 
 The AICRConfig field `spec.bundle.deployment.deployer` is the source of truth `phase_prep`/`phase_install` read; the workflow input is only how the correct config file is *selected*. `phases.sh:phase_install` dispatches to `install_helmfile` (helmfile lane, unchanged) or `install_argocd` (Argo CD install + repo-creds Secret from `GITHUB_TOKEN` + `kubectl apply` of the `nvidia-stack` app-of-apps + terminal-pass wait on every `Application`). The [readiness phase](#install-and-readiness-phases) that follows install is deployer-agnostic — it validates deployed cluster state (`aicr validate --phase deployment`), not the deployment mechanism — so a green Argo CD cell means the GitOps deploy path converges on the same operator-managed stack the helmfile lane validates.
@@ -156,7 +156,7 @@ A stage that does not apply is recorded as `skipped` in `faultinject-result.json
 ```bash
 # Stages 1-3 on AWS H100 training: cordon, janitor reboot, DCGM diagnostic, uncordon
 gh workflow run uat-run.yaml --repo NVIDIA/aicr --ref main \
-  -f reservation=aws-h100-dev-2 -f intent=training -f nvsentinel_remediation=remediation
+  -f reservation=aws-h100 -f intent=training -f nvsentinel_remediation=remediation
 ```
 
 **Where it is accepted.** `uat-run.yaml`'s `resolve` job refuses the input before anything is provisioned unless every bound below holds. `tests/uat/lib/platform-gate_test.sh` covers each one.
@@ -339,7 +339,7 @@ Only `lifecycle=nightly` on `main` is redirected; `daytime-up` still provisions 
 
 The lease is a GitHub Actions concurrency group keyed by reservation name — `uat-<reservation>` (for example `uat-aws-h100`) — declared on `uat-run.yaml` with `cancel-in-progress: false`. Two runs that target the *same* reservation serialize: the second waits until the first (including its teardown) finishes. Two runs that target *different* reservations share no group and run in parallel, because they are independent hardware.
 
-This replaces the previous behavior, where a second run hitting a busy AWS reservation hard-failed on the capacity check. Now it queues.
+Two rows that share one physical reservation (`aws-h100` and `aws-h100-dev-1` both draw on `cr-0e16ad417f9a5bf69`) are separate leases, so a run on each can proceed at once. That is the supported maximum: every run takes 2 of the reservation's usable instances, and a third concurrent run against the same reservation fails the capacity assertion in `uat-aws.yaml` rather than queueing.
 
 **The one-in-progress-plus-one-pending limit.** GitHub concurrency holds at most one in-progress run plus one pending run per group. If a *third* run is queued for a reservation that already has one in-progress and one pending, GitHub cancels the older pending run and the newest takes its place. This is acceptable: each reservation is contended by at most the nightly batch and the evening teardown, which takes every non-kind reservation's lease two hours before the batch, plus an occasional ad-hoc dispatch. A run cancelled this way is *superseded*, not failed. So that a dropped request is never silent, the `uat-superseded-notice.yaml` observer watches for it: triggered on `workflow_run: completed` for `UAT Run`, it classifies a cancelled run that never started a job as a supersede (versus a genuine mid-run cancel) and emits a job-summary entry plus a `::warning`. (The nightly controller reconciles the same signal synchronously for the cells it dispatches; a DC6 regression guard, #1279, will exercise the observer.) If deeper queuing is ever needed (many requesters per reservation), the escalation path is the *Deferred* standing broker service — a pull-based queue rather than GitHub concurrency — recorded in the epic (#1264).
 
@@ -357,7 +357,7 @@ The nightly batch runs a **cross-version regression** per reservation: `main` (b
 - `deadline_offset_hours` — hours after batch start to stop dispatching new cells (default `5`). This is a **secondary** cap: the controller also enforces a **budget-aware** cutoff derived from the drive job's own `timeout-minutes`, stopping dispatch once fewer than `max_cell_minutes` remain so the last cell always finishes before GitHub kills the job. The effective cutoff is the earlier of the two, so `deadline_offset_hours` no longer needs hand-tuning against the job timeout to keep the graceful drop-oldest reachable.
 - `max_cell_minutes` — wall-clock a single dispatched cell may need to complete (default `150`). Sets the drive job's dispatch reserve: a new cell is dispatched only if at least this many minutes remain before the job's `timeout-minutes` (a small setup slack is also held back), so an overrun sheds the oldest remaining cell gracefully instead of hard-failing the leg mid-cell. Keep it at or above the realistic worst-case cell duration.
 
-To test a single released version by hand: `gh workflow run uat-run.yaml --repo NVIDIA/aicr --ref main -f reservation=aws-h100-dev-2 -f aicr_version=v1.2.3`. (`--ref main` dispatches the nightly-path revision of the workflow, not your feature branch's.)
+To test a single released version by hand: `gh workflow run uat-run.yaml --repo NVIDIA/aicr --ref main -f reservation=aws-h100 -f aicr_version=v1.2.3`. (`--ref main` dispatches the nightly-path revision of the workflow, not your feature branch's.)
 
 ## Release cells and the harness-compat floor
 

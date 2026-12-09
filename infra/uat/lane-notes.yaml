@@ -48,8 +48,6 @@
 #       note: "bring-up; enrol once the lane has green runs"
 
 notes:
-  - lane: aws-h100-dev-2
-    note: "spare slot on the dev reservation; manual dispatch only, nightly runs on aws-h100"
   - lane: aws-h100-dev-1
     note: "daytime slot: hosts the held human-access cluster"
   - lane: aws-gb300-1

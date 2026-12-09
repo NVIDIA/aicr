@@ -808,7 +808,6 @@ func TestCommittedRegistryValid(t *testing.T) {
 	want := map[string]string{
 		"aws-h100":       CloudAWS,
 		"aws-h100-dev-1": CloudAWS,
-		"aws-h100-dev-2": CloudAWS,
 		"aws-gb300-1":    CloudAWS,
 		"aws-gb300-2":    CloudAWS,
 		"aws-l4":         CloudAWS,
@@ -834,44 +833,41 @@ func TestCommittedRegistryValid(t *testing.T) {
 	gotNames := append([]string(nil), reg.Names()...)
 	slices.Sort(gotNames)
 	wantNames := []string{
-		"aws-gb300-1", "aws-gb300-2", "aws-h100", "aws-h100-dev-1", "aws-h100-dev-2",
+		"aws-gb300-1", "aws-gb300-2", "aws-h100", "aws-h100-dev-1",
 		"aws-l4", "azure-h100", "gcp-h100", "kind-h100",
 	}
 	if !slices.Equal(gotNames, wantNames) {
 		t.Errorf("committed registry reservations = %v, want exactly %v", gotNames, wantNames)
 	}
 
-	// The three AWS H100 slots are leases over ONE physical reservation — the
+	// The two AWS H100 slots are leases over ONE physical reservation — the
 	// shape that lets a daytime cluster and a nightly cell run as independent
-	// 2-node clusters instead of contending for one lease. All three must stay
-	// on the same reservation-id and cluster-config: that is what bounds AICR to
-	// 3 slots x desired 2 = 6 instances there, and a slot pointed at different
-	// capacity would silently raise the ceiling.
+	// 2-node clusters instead of contending for one lease. Both must stay on the
+	// same reservation-id and cluster-config, and those must be the dev
+	// reservation: 2 slots x desired 2 = 4 instances is exactly what the
+	// reservation has free, so a third slot or a slot pointed at other capacity
+	// would silently break the ceiling.
 	//
 	// The slots also carry the day/night SPLIT that makes them concurrent:
 	// dev-1 holds the daytime cluster and runs no nightly cells, aws-h100 runs
-	// the nightly batch and holds no daytime intent, dev-2 is a manual spare.
-	// Collapsing that split would silently restore the contention this shape
-	// exists to remove, so lock it.
-	awsSlots := []string{"aws-h100", "aws-h100-dev-1", "aws-h100-dev-2"}
-	var awsReservationID, awsConfig string
+	// the nightly batch and holds no daytime intent. Collapsing that split would
+	// silently restore the contention this shape exists to remove, so lock it.
+	const (
+		wantAWSReservationID = "cr-0e16ad417f9a5bf69"
+		wantAWSConfig        = "tests/uat/aws/cluster-config.yaml"
+	)
+	awsSlots := []string{"aws-h100", "aws-h100-dev-1"}
 	for _, name := range awsSlots {
 		slot, slotErr := reg.Lookup(name)
 		if slotErr != nil {
 			t.Errorf("committed registry missing %q: %v", name, slotErr)
 			continue
 		}
-		if awsReservationID == "" {
-			awsReservationID, awsConfig = slot.ReservationID, slot.ClusterConfigPath
-			continue
+		if slot.ReservationID != wantAWSReservationID {
+			t.Errorf("%s reservation-id = %q, want %q", name, slot.ReservationID, wantAWSReservationID)
 		}
-		if slot.ReservationID != awsReservationID {
-			t.Errorf("%s reservation-id = %q, want %q (slots share one reservation)",
-				name, slot.ReservationID, awsReservationID)
-		}
-		if slot.ClusterConfigPath != awsConfig {
-			t.Errorf("%s cluster-config-path = %q, want %q (slots share one config)",
-				name, slot.ClusterConfigPath, awsConfig)
+		if slot.ClusterConfigPath != wantAWSConfig {
+			t.Errorf("%s cluster-config-path = %q, want %q", name, slot.ClusterConfigPath, wantAWSConfig)
 		}
 	}
 
@@ -884,17 +880,6 @@ func TestCommittedRegistryValid(t *testing.T) {
 		}
 		if slot1.DaytimeIntent != IntentTraining {
 			t.Errorf("aws-h100-dev-1 daytime-intent = %q, want %q", slot1.DaytimeIntent, IntentTraining)
-		}
-	}
-
-	// dev-2: a spare manual-dispatch slot; no nightly cells and never the
-	// daytime intent.
-	if slot2, slotErr := reg.Lookup("aws-h100-dev-2"); slotErr == nil {
-		if got := slot2.NightlyIntentsOrDefault(); len(got) != 0 {
-			t.Errorf("aws-h100-dev-2 nightly-intents = %v, want empty (nightly runs on aws-h100)", got)
-		}
-		if slot2.DaytimeIntent != "" {
-			t.Errorf("aws-h100-dev-2 daytime-intent = %q, want empty (aws-h100-dev-1 holds it)", slot2.DaytimeIntent)
 		}
 	}
 
@@ -916,7 +901,6 @@ func TestCommittedRegistryValid(t *testing.T) {
 	wantSlug := map[string]string{
 		"aws-h100":       "ah1",
 		"aws-h100-dev-1": "dh1",
-		"aws-h100-dev-2": "dh2",
 		"aws-gb300-1":    "ag3",
 		"aws-gb300-2":    "ag4",
 		"aws-l4":         "al4",
@@ -1005,7 +989,7 @@ func TestCommittedRegistryValid(t *testing.T) {
 	}
 
 	// Nightly intents per reservation. AWS nightly runs on aws-h100 (dev
-	// reservation); aws-h100-dev-2 is opted out (asserted above). A change to
+	// reservation); aws-h100-dev-1 is opted out (asserted above). A change to
 	// any reservation's intent set changes this deliberately.
 	wantNightly := map[string][]string{
 		"aws-h100": {IntentTraining, IntentInference},
