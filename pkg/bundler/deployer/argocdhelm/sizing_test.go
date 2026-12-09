@@ -290,6 +290,9 @@ func TestValidateSizing(t *testing.T) {
 			rows := g.SizingRows["gpu-operator"]
 			rows[1].MaxNodes = 100
 		}, wantCode: errors.ErrCodeInternal},
+		{name: "first row without a positive bound", mutate: func(g *Generator) {
+			g.SizingRows["gpu-operator"][0].MaxNodes = 0
+		}, wantCode: errors.ErrCodeInternal},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -304,6 +307,28 @@ func TestValidateSizing(t *testing.T) {
 			}
 			errorstest.WantReportedCode(t, err, tt.wantCode)
 		})
+	}
+}
+
+func TestTransformApplicationRejectsSizedPathBasedApplication(t *testing.T) {
+	srcDir, templatesDir := t.TempDir(), t.TempDir()
+	const folderName, componentName = "001-local", "local"
+	if err := os.MkdirAll(filepath.Join(srcDir, folderName), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	app := "apiVersion: argoproj.io/v1alpha1\nkind: Application\nmetadata:\n  name: local\nspec:\n" +
+		"  destination:\n    namespace: argocd\n    server: https://kubernetes.default.svc\n" +
+		"  source:\n    repoURL: https://example.test/repository\n    path: 001-local\n    targetRevision: main\n"
+	if err := os.WriteFile(filepath.Join(srcDir, folderName, "application.yaml"), []byte(app), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := transformApplication(srcDir, templatesDir, folderName, componentName, "local", nil, true)
+	errorstest.WantReportedCode(t, err, errors.ErrCodeInternal)
+	if !strings.Contains(err.Error(), "path-based Application") {
+		t.Errorf("error = %v, want the path-based rejection", err)
+	}
+	if _, _, err := transformApplication(srcDir, templatesDir, folderName, componentName, "local", nil, false); err != nil {
+		t.Errorf("unsized transformApplication() error = %v", err)
 	}
 }
 

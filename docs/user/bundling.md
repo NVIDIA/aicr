@@ -574,7 +574,10 @@ rendered values are unchanged; an `argocd-helm` bundle carries the sizing rows
 either way. Sizing never touches a path set by the recipe's inline overrides,
 a profile-locked path, a `--dynamic` path, or a `--set`, `--set-json` or
 `--set-file` override, and a bundle whose count and override leave a memory
-request above its limit at the selected tier fails. When `--size-memory`
+request above its limit at the selected tier fails. That check does not see
+a `--dynamic` request, whose value arrives at install: one above the sized
+limit is rejected by the API server then. Make `limits.memory` dynamic
+together with the request. When `--size-memory`
 changes nothing, the bundle logs a warning: the OpenShift GPU Operator
 components have no sizing table, and the Kind recipes set the operator's
 memory themselves.
@@ -609,8 +612,10 @@ helm install aicr-bundle . \
 ```
 
 With `--vendor-charts` the charts are sized when the bundle is generated,
-like local charts, so pass `--nodes` and `--size-memory` then:
-`deployer.sizing.nodeCount` does not lower them.
+like local charts, so pass `--nodes` and `--size-memory` then. Setting
+`deployer.sizing.nodeCount` at install changes nothing for them, neither
+lowering nor raising their memory. A cluster that outgrows the count the
+bundle was generated with needs a regenerated bundle.
 
 Each sized child Application carries `aicr.run/sizing-node-count`, and
 `aicr.run/sizing-tier` naming the selected tier when that tier lowers a

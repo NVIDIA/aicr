@@ -6,9 +6,10 @@ count a user states with `aicr bundle --nodes --size-memory` or, on an
 `argocd-helm` bundle, `deployer.sizing.nodeCount`. This page is how you write or refine one.
 
 The design is [ADR-030](https://github.com/NVIDIA/aicr/blob/main/docs/design/030-node-count-sizing.md).
-The schema and loader live in the `pkg/recipe/sizing` package; the generation-time pass
-in `pkg/bundler/sizing.go`; the install-time rows and template in
-`pkg/bundler/deployer/argocdhelm/sizing.go`. The ADR holds the derivation
+The schema and loader live in the `pkg/recipe/sizing` package. `pkg/bundler/sizing.go`
+holds the generation-time pass and builds the install-time rows;
+`pkg/bundler/deployer/argocdhelm/sizing.go` validates and writes those rows
+and holds the template. The ADR holds the derivation
 rules below, and its amendment records that sizing is opt-in
 (`--size-memory`), that a `--dynamic` path is left unsized, and the
 `deployer.sizing.nodeCount` key. The tier values and their readings live only in the sizing files, so tuning

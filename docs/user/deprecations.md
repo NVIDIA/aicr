@@ -245,8 +245,9 @@ check.
 
 `Client.MakeBundle` clamped a negative `BundleOptions.Nodes` to 0 and built the
 bundle, while the CLI already rejected a negative `--nodes` and the REST
-`nodes` parameter is declared with a minimum of 0. With `SizeMemory` the count selects controller
-memory tiers, so the SDK rejects it the same way, with `INVALID_REQUEST`. A `BundleOptions`
+`nodes` parameter is declared with a minimum of 0. [ADR-030](https://github.com/NVIDIA/aicr/blob/main/docs/design/030-node-count-sizing.md)
+has every count input reject a negative value, so the SDK rejects it the same
+way, with `INVALID_REQUEST`, whether or not `SizeMemory` is set. A `BundleOptions`
 that sets `Config` is unaffected: `Config` supersedes the flat fields. Under
 [`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
 this aligns a permissive path with the stricter ones, so it has no notice

@@ -531,9 +531,11 @@ bundle's own `--nodes` selects, merged over the component's static
 values, which already carry the generation-time overrides. Every other
 row leaves out a limit that is below the static request, so a bundle
 generated with no count builds as it does today whatever its `--set`
-values. Only an install-time root-chart value can still produce a request
-above its limit, because the template never compares quantities; the API server then
-rejects the pod spec and Argo CD reports the sync error. The documentation
+values. Only a value that arrives at install can still produce a request
+above its limit: a root-chart value here, because the template never compares
+quantities, or under any deployer a `--dynamic` request, which generation
+never sees. The API server then rejects the pod spec, and on Argo CD the
+sync reports the error. The documentation
 states this limitation.
 
 ### Generation time
