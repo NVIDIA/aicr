@@ -64,6 +64,7 @@ func toInternalAgentConfig(cfg *AgentConfig) *snapshotter.AgentConfig {
 		OS:                 cfg.OS,
 		ClusterConfigPath:  cfg.ClusterConfigPath,
 		DiscoverNetwork:    cfg.DiscoverNetwork,
+		BootstrapNICDaemon: cfg.BootstrapNICDaemon,
 		Requests:           cfg.Requests,
 		Limits:             cfg.Limits,
 		AKSGPUPoolsPath:    cfg.AKSGPUPoolsPath,
