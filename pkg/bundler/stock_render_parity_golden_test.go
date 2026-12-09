@@ -124,6 +124,12 @@ func runaiStockRenderInputs() []config.Option {
 
 var stockRenderOptIns = []stockRenderOptIn{
 	{
+		// The stock leaves pin a node count without memory sizing.
+		name: "h100-eks-ubuntu-training-kubeflow+size-memory",
+		leaf: "h100-eks-ubuntu-training-kubeflow",
+		opts: []config.Option{config.WithSizeMemory(true)},
+	},
+	{
 		name:   "h100-eks-ubuntu-training-kubeflow+dra-eviction-node-label",
 		leaf:   "h100-eks-ubuntu-training-kubeflow",
 		opts:   []config.Option{config.WithDRAEvictionNodeLabel(config.DefaultDRAEvictionNodeLabel())},

@@ -560,7 +560,8 @@ Generate deployment bundles from a recipe.
 | `dra-eviction-node-label` | string | _(none)_ | Opt in to DRA kubelet-plugin eviction coordination with GPU Operator driver upgrades (format: `key=value`). Unset means AICR injects nothing and the plugin needs no extra node label. When set, and both components are enabled, the bundle also carries `dra-node-labeler`, which applies the label to every node GFD reports as `nvidia.com/gpu.present=true`. The labeler is omitted when a positive `bundlers` filter leaves it out, or when `dra-node-labeler:enabled=false` is set; a `bundlers` selection that names `dra-node-labeler` without the flag or without both prerequisites is rejected with `400 INVALID_REQUEST`. Manual node labeling is required only when both prerequisites remain in the bundle and the labeler is omitted or disabled; without both, no eviction configuration is rendered at all. OpenShift recipes are not wired for the labeler (#2828). |
 | `workload-gate` | string | | Taint for nodewright-operator runtime-required workload gating (format: `key=value:effect` or `key:effect`). The key must have no DNS prefix (no `/`) and be at most 53 characters. Day 2 option; same as the CLI `--workload-gate`. |
 | `workload-selector` | string[] | | Label selector for nodewright-customizations to prevent eviction of running training jobs (format: `key=value`). Repeat for multiple. A key or value the Kubernetes API server would reject returns HTTP 400. |
-| `nodes` | int | 0 | Estimated number of GPU nodes (0 = unset). Written to Helm value paths declared in the registry under `nodeScheduling.nodeCountPaths`. |
+| `nodes` | int | 0 | Estimated number of GPU nodes (0 = unset). Written to Helm value paths declared in the registry under `nodeScheduling.nodeCountPaths`. With `size-memory=true` it also selects the memory tier of controllers with a sizing table, and a `set` override that leaves a sized memory request above the selected tier's limit returns HTTP 400 (`INVALID_REQUEST`). |
+| `size-memory` | bool | false | Lower the memory of controllers with a sizing table to the measured tier for the `nodes` count (with `deployer=argocd-helm`, the count becomes the default `deployer.sizing.nodeCount` instead, for upstream charts that are not vendored; vendored and local charts are sized at bundle time). Rejected without `nodes`. State the count the cluster will reach. See [Size controller memory to the cluster](bundling.md#size-controller-memory-to-the-cluster). |
 | `runtime-metrics-series` | string[] | | Metric name pattern the runtime Prometheus server keeps, on top of the series the recipe's components declare. RE2, matched against the whole name as scraped. Repeat for multiple. An invalid pattern, a recipe with no runtime Prometheus server, or a `bundlers` list that leaves that server out returns HTTP 400. |
 | `runtime-metrics-namespace` | string[] | | Namespace whose ServiceMonitors and PodMonitors the runtime Prometheus server loads, on top of its own namespace and the namespaces the recipe's own consumers read; a monitor in any other namespace, another component's included, needs it listed. Repeat for multiple. An invalid name, a recipe with no runtime Prometheus server, or a `bundlers` list that leaves that server out returns HTTP 400. |
 | `vendor-charts` | bool | false | Pull upstream Helm chart bytes into the bundle at bundle time so the artifact is fully self-contained and air-gap deployable. Each vendored chart is recorded in `provenance.yaml` with name, version, source URL, and SHA256. Trades the upstream CVE-yank fail-loud signal for offline deployability — see the CLI reference's "Vendoring Charts for Air-Gap" section for the full tradeoff. Requires the `helm` binary on the API server's `$PATH`. **The server-side vendor path is opt-in and off by default** — the operator must set `AICR_ALLOW_VENDOR_CHARTS=true`, otherwise `vendor-charts=true` returns `400 vendor-charts is not enabled on this server`. Even when enabled, repository hosts that resolve to loopback, link-local, private, or cloud-metadata IPs are rejected with `400 INVALID_REQUEST`, and vendored artifacts are capped at 64 MiB. **Private HTTP(S) repository credentials:** the aicrd pre-check sends `HELM_REPOSITORY_USERNAME`/`HELM_REPOSITORY_PASSWORD` (as HTTP Basic auth) ONLY when `AICR_HELM_REPOSITORY_HOST` is set to that repository's exact host, the request scheme is `https`, and the request host matches (case-insensitive). All three conditions must hold — an operator setting only the username/password env vars will get no credentials attached, preventing a caller-supplied `Repository` URL from harvesting the operator's helm credentials. (Note: the upstream `helm pull --repo` subprocess does not itself read these env vars — private HTTP repos require a prior `helm repo add --username --password` in the aicrd image or an SDK-based puller.) OCI credentials flow through the standard docker config (`~/.docker/config.json` or `$DOCKER_CONFIG`), exactly like `helm pull oci://...`. If prerequisites are missing the request fails with a structured error code (`SERVICE_UNAVAILABLE` / HTTP 503 for missing helm). The index pre-check surfaces upstream HTTP status by class: `404` → `NOT_FOUND` / HTTP 404, `401`/`403` → `UNAUTHORIZED` / HTTP 401, `408`/`429` → `SERVICE_UNAVAILABLE` / HTTP 503 (retryable), other `4xx` → `INVALID_REQUEST` / HTTP 400, `5xx` → `SERVICE_UNAVAILABLE` / HTTP 503. A chart that keeps its registry pin and whose pulled archive differs from the entry's `helm.defaultDigest` fails with `CONFLICT` / HTTP 409 (see the CLI reference's "Vendoring Charts for Air-Gap" section). |
@@ -1146,7 +1147,11 @@ when:
 - a file its recipes read is missing: a values file or manifest that one of
   those recipes reads, the values file of a component one of them keeps
   disabled (a query hydrates it), or a component's health check; or
-- an `AICR_ALLOWED_*` allowlist names a value the catalog does not define.
+- an `AICR_ALLOWED_*` allowlist names a value that is neither built in nor
+  defined by the catalog (with `AICR_CRITERIA_STRICT=1`, also one only the
+  catalog defines). Startup does not check that the catalog has a recipe for
+  an allowed value: a request for one it has none for fails with
+  `INVALID_REQUEST`.
 
 The error names each missing file and each recipe that does not build. The
 check follows `aicr recipe validate --data <dir>`, except that it also fails on
@@ -1196,8 +1201,11 @@ Allowlists are configured via environment variables when starting the server:
 - The `any` value is always allowed regardless of allowlist configuration
 - Allowlists apply to `/v1/recipe`, `/v1/query`, and `/v1/bundle`
 - Values are checked against the catalog the server serves, so an allowlist
-  can name a value only that catalog defines; a value it does not define
-  stops the server from starting
+  can name a value only that catalog defines. By default, a value that is
+  neither built in nor defined by the catalog stops the server from starting;
+  with `AICR_CRITERIA_STRICT=1`, so does a value only the catalog defines. A
+  built-in value the catalog has no recipe for still starts, and its requests
+  fail with `INVALID_REQUEST`
 
 ### Example Configuration
 

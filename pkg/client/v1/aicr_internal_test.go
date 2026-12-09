@@ -2277,3 +2277,25 @@ func TestLayeredProviderError(t *testing.T) {
 		})
 	}
 }
+
+// A capture refusal names the fix for its cause, found through every wrap.
+func TestCaptureRemedyByCause(t *testing.T) {
+	tests := []struct {
+		name  string
+		cause error
+		want  string
+	}{
+		{"unreadable file", &fs.PathError{Op: "openat", Path: "x.txt", Err: fs.ErrPermission}, "or remove a file that must stay private"},
+		{"capture budget expired", aicrerrors.WrapCtxErr(context.DeadlineExceeded, aicrerrors.ErrCodeTimeout, "walk"), "capture time limit"},
+		{"catalog contents", aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, "not a regular file"), "directory of regular files"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest, "external catalog cannot be captured",
+				aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest, "read", tt.cause))
+			if got := captureRemedy(err); !strings.Contains(got, tt.want) {
+				t.Errorf("captureRemedy(%v) = %q, want it to contain %q", err, got, tt.want)
+			}
+		})
+	}
+}

@@ -195,7 +195,8 @@ func (a *AllowLists) ValidateCriteria(c *Criteria) error {
 //   - AICR_ALLOWED_INTENTS: comma-separated list of intent types (e.g., "training,inference")
 //   - AICR_ALLOWED_OS: comma-separated list of OS types (e.g., "ubuntu,rhel")
 //
-// Invalid values in the environment variables are skipped with a warning logged.
+// A value outside the built-in criteria returns ErrCodeInvalidRequest naming
+// the variable.
 //
 // Values are parsed against the built-in criteria. Use
 // ParseAllowListsFromEnvFor to accept the values a catalog defines.

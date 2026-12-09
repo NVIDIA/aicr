@@ -446,6 +446,7 @@ func (c *Config) BundleOptions() (BundleOptions, error) {
 		WorkloadGate:         resolved.WorkloadGate,
 		WorkloadSelector:     resolved.WorkloadSelector,
 		Nodes:                resolved.Nodes,
+		SizeMemory:           resolved.SizeMemory,
 		StorageClass:         resolved.StorageClass,
 		SharedStorageClass:   resolved.SharedStorageClass,
 		RuntimeMetrics:       resolved.RuntimeMetrics,
