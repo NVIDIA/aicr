@@ -617,8 +617,10 @@ by the API server when Argo CD syncs, not by `helm install`.
 
 A memory request raised when the bundle is generated is handled differently: a
 tier whose limit is below that request leaves the limit unchanged at install,
-with no error and no `aicr.run/sizing-tier` annotation. Raise `limits.memory`
-together with the request to keep the tier's effect.
+with no error and no `aicr.run/sizing-tier` annotation. To keep that tier's
+limit, keep the request at or below it and leave `limits.memory` alone.
+Raising `limits.memory` with the request also builds, but a limit you set is
+no longer sized: it stays at your value at every node count.
 
 **Large clusters: raise the requests** so the scheduler reserves memory on
 the system nodes. A large cluster otherwise schedules these controllers with
