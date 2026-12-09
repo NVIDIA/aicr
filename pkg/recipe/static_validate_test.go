@@ -21,11 +21,68 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"golang.org/x/sys/unix"
 	"gopkg.in/yaml.v3"
 
+	aicrerrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe/providertest"
 )
+
+func TestExternalInputPathReadAsGiven(t *testing.T) {
+	tests := []struct {
+		name string
+		read func(context.Context, string) error
+	}{
+		{"validation input", func(ctx context.Context, path string) error {
+			_, err := ValidateStatic(ctx, path, "")
+			return err
+		}},
+		{"inventory override", func(ctx context.Context, path string) error {
+			_, err := readArtifactOverride(ctx, path)
+			return err
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "input")
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "input"), []byte("{}\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := tt.read(t.Context(), dir+string(filepath.Separator)); err == nil {
+				t.Fatalf("read %s/input instead of rejecting the directory %s/", dir, dir)
+			}
+		})
+	}
+}
+
+func TestValidateStaticStopsWaitingOnInputAtDeadline(t *testing.T) {
+	fifo := filepath.Join(t.TempDir(), "input.yaml")
+	if err := unix.Mkfifo(fifo, 0o600); err != nil {
+		t.Skipf("FIFO unsupported: %v", err)
+	}
+	// While this writer is open, a read of the empty FIFO blocks in the kernel.
+	// Closing it ends the read with EOF, and closing never blocks.
+	writer, err := os.OpenFile(fifo, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := func() { _ = writer.Close() }
+	guard := time.AfterFunc(10*time.Second, release)
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	_, err = ValidateStatic(ctx, fifo, "")
+	if !guard.Stop() {
+		t.Fatal("validation waited on its input past the deadline")
+	}
+	release()
+	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeTimeout)
+}
 
 func TestValidateStaticFile(t *testing.T) {
 	tests := []struct{ name, input, field string }{
