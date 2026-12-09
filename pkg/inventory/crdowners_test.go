@@ -1,0 +1,248 @@
+// Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package inventory
+
+import (
+	"context"
+	stderrors "errors"
+	"reflect"
+	"sync/atomic"
+	"testing"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	k8stesting "k8s.io/client-go/testing"
+
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/k8s/labels"
+)
+
+var crdGVK = schema.GroupVersionKind{Group: "apiextensions.k8s.io", Version: "v1", Kind: "CustomResourceDefinition"}
+
+// helmOwnedCRD is a CRD carrying the metadata Helm checks before it adopts an
+// object into release, installed in namespace.
+func helmOwnedCRD(name, release, namespace string) *metav1.PartialObjectMetadata {
+	return partialObject(crdGVK, "", name,
+		map[string]string{labels.ManagedBy: helmManagedByValue},
+		map[string]string{helmReleaseNameAnnotation: release, helmReleaseNamespaceAnnotation: namespace})
+}
+
+func gatewayOwner() CRDOwner {
+	return CRDOwner{
+		Name:      "gateways.gateway.networking.k8s.io",
+		Component: "gateway-api-crds",
+		Release:   "gateway-api-crds",
+		Namespace: "gateway-api-system",
+	}
+}
+
+func TestScanCRDOwners(t *testing.T) {
+	t.Parallel()
+
+	want := gatewayOwner()
+	tests := []struct {
+		name          string
+		crd           *metav1.PartialObjectMetadata
+		wantInstalled int
+		wantFindings  []CRDOwnerMismatch
+	}{
+		{name: "the CRD is not installed"},
+		{
+			name:          "the release that installs it already owns it",
+			crd:           helmOwnedCRD(want.Name, want.Release, want.Namespace),
+			wantInstalled: 1,
+		},
+		{
+			name:          "another release owns it",
+			crd:           helmOwnedCRD(want.Name, "agentgateway-crds-post", "agentgateway-system"),
+			wantInstalled: 1,
+			wantFindings: []CRDOwnerMismatch{{
+				CRDOwner: want, LiveRelease: "agentgateway-crds-post", LiveNamespace: "agentgateway-system",
+			}},
+		},
+		{
+			name:          "the same release name in another namespace owns it",
+			crd:           helmOwnedCRD(want.Name, want.Release, "default"),
+			wantInstalled: 1,
+			wantFindings:  []CRDOwnerMismatch{{CRDOwner: want, LiveRelease: want.Release, LiveNamespace: "default"}},
+		},
+		{
+			name:          "nothing Helm recognizes owns it",
+			crd:           partialObject(crdGVK, "", want.Name, nil, nil),
+			wantInstalled: 1,
+			wantFindings:  []CRDOwnerMismatch{{CRDOwner: want}},
+		},
+		{
+			name: "the release annotations are there without Helm's label",
+			crd: partialObject(crdGVK, "", want.Name, nil, map[string]string{
+				helmReleaseNameAnnotation: want.Release, helmReleaseNamespaceAnnotation: want.Namespace,
+			}),
+			wantInstalled: 1,
+			wantFindings:  []CRDOwnerMismatch{{CRDOwner: want}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// A CRD nobody asked about is never a finding.
+			objects := []runtime.Object{partialObject(crdGVK, "", "widgets.example.io", nil, nil)}
+			if tt.crd != nil {
+				objects = append(objects, tt.crd)
+			}
+			got, err := scanCRDOwners(t.Context(), scanClient(objects...), []CRDOwner{want})
+			if err != nil {
+				t.Fatalf("scanCRDOwners() error = %v", err)
+			}
+			if got.Installed != tt.wantInstalled {
+				t.Errorf("Installed = %d, want %d", got.Installed, tt.wantInstalled)
+			}
+			if !reflect.DeepEqual(got.Findings, tt.wantFindings) {
+				t.Errorf("Findings = %+v, want %+v", got.Findings, tt.wantFindings)
+			}
+		})
+	}
+}
+
+// Two components listing one CRD is the duplicate CRD owner case resolution
+// warns about, and each is still told what the cluster holds.
+func TestScanCRDOwnersFindingsFollowRequestOrder(t *testing.T) {
+	t.Parallel()
+
+	routes := CRDOwner{Name: "httproutes.gateway.networking.k8s.io", Component: "gateway-api-crds",
+		Release: "gateway-api-crds", Namespace: "gateway-api-system"}
+	second := gatewayOwner()
+	second.Component, second.Release = "example-crds", "example-crds"
+	owners := []CRDOwner{routes, gatewayOwner(), second}
+	client := scanClient(
+		helmOwnedCRD(gatewayOwner().Name, "old", "old-system"),
+		helmOwnedCRD(routes.Name, "old", "old-system"),
+	)
+
+	got, err := scanCRDOwners(t.Context(), client, owners)
+	if err != nil {
+		t.Fatalf("scanCRDOwners() error = %v", err)
+	}
+	want := make([]CRDOwnerMismatch, 0, len(owners))
+	for _, owner := range owners {
+		want = append(want, CRDOwnerMismatch{CRDOwner: owner, LiveRelease: "old", LiveNamespace: "old-system"})
+	}
+	if !reflect.DeepEqual(got.Findings, want) {
+		t.Errorf("Findings = %+v, want %+v", got.Findings, want)
+	}
+	if got.Installed != 2 {
+		t.Errorf("Installed = %d, want the two distinct CRDs", got.Installed)
+	}
+}
+
+func TestScanCRDOwnersWithNoOwnersContactsNothing(t *testing.T) {
+	t.Parallel()
+
+	client := scanClient()
+	got, err := scanCRDOwners(t.Context(), client, nil)
+	if err != nil {
+		t.Fatalf("scanCRDOwners() error = %v", err)
+	}
+	if got.Installed != 0 || got.Findings != nil {
+		t.Errorf("result = %+v, want it empty", got)
+	}
+	if actions := client.Actions(); len(actions) != 0 {
+		t.Errorf("actions = %v, want none", actions)
+	}
+	// Before any client is built, as ScanAtRisk does.
+	if _, err = ScanCRDOwners(t.Context(), CRDOwnersOptions{Kubeconfig: "/does/not/exist"}); err != nil {
+		t.Errorf("ScanCRDOwners() with no owners error = %v, want no cluster contacted", err)
+	}
+}
+
+func TestScanCRDOwnersRejectsAnIncompleteOwner(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		owner CRDOwner
+	}{
+		{"no CRD name", CRDOwner{Release: "r", Namespace: "n"}},
+		{"no release", CRDOwner{Name: "widgets.example.io", Namespace: "n"}},
+		{"no namespace", CRDOwner{Name: "widgets.example.io", Release: "r"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			client := scanClient()
+			_, err := scanCRDOwners(t.Context(), client, []CRDOwner{tt.owner})
+			errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+			if actions := client.Actions(); len(actions) != 0 {
+				t.Errorf("actions = %v, want the request refused before any read", actions)
+			}
+		})
+	}
+}
+
+func TestScanCRDOwnersFailsOnAListDenial(t *testing.T) {
+	t.Parallel()
+
+	client := scanClient()
+	client.PrependReactor("list", "customresourcedefinitions",
+		func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, apierrors.NewForbidden(
+				schema.GroupResource{Group: crdGVK.Group, Resource: "customresourcedefinitions"}, "",
+				stderrors.New("User cannot list resource at the cluster scope"))
+		})
+
+	_, err := scanCRDOwners(t.Context(), client, []CRDOwner{gatewayOwner()})
+	errorstest.WantReportedCode(t, err, errors.ErrCodeUnavailable)
+}
+
+func TestScanCRDOwnersPages(t *testing.T) {
+	t.Parallel()
+
+	want := gatewayOwner()
+	pages := []*metav1.List{
+		metadataPage("page-2", partialObject(crdGVK, "", "widgets.example.io", nil, nil)),
+		metadataPage("", helmOwnedCRD(want.Name, "old", "old-system")),
+	}
+	var calls atomic.Int32
+	client := scanClient()
+	client.PrependReactor("list", "customresourcedefinitions",
+		func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, pages[min(int(calls.Add(1)), len(pages))-1], nil
+		})
+
+	got, err := scanCRDOwners(t.Context(), client, []CRDOwner{want})
+	if err != nil {
+		t.Fatalf("scanCRDOwners() error = %v", err)
+	}
+	if len(got.Findings) != 1 || got.Findings[0].LiveRelease != "old" {
+		t.Errorf("Findings = %+v, want the CRD on the second page", got.Findings)
+	}
+}
+
+func TestScanCRDOwnersHonorsCancellation(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	client := scanClient()
+	_, err := scanCRDOwners(ctx, client, []CRDOwner{gatewayOwner()})
+	errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
+	if actions := client.Actions(); len(actions) != 0 {
+		t.Errorf("actions = %v, want none after cancellation", actions)
+	}
+}
