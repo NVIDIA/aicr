@@ -4002,6 +4002,17 @@ Earlier bundles subscribed both operators to their channel under Automatic appro
 
 This is not a component version boundary, so `aicr upgrade-check` does not report it.
 
+### `network-operator-ocp-olm`: Subscription pinned to a CSV under Manual approval
+
+Earlier bundles subscribed the Network Operator to channel `v26.7` under Automatic approval. Newer bundles pin `nvidia-network-operator.v26.7.1` with Manual approval, the same way as the [GPU Operator and cert-manager](#gpu-operator-ocp-olm-and-cert-manager-ocp-olm-subscriptions-pinned-to-a-csv-under-manual-approval), and ship the OperatorGroup and Subscription as ordinary release resources instead of Helm hooks. Before upgrading a cluster deployed from an earlier bundle:
+
+- Check the installed CSV and any InstallPlan still running, then approve, re-pin or keep Automatic approval as [Existing installs](../integrator/openshift.md#existing-installs) describes.
+- Under Manual approval, a pinned cluster no longer picks up in-channel upgrades on its own, including ones that carry security fixes for the operator or its operand images. Read each pending InstallPlan against the operator's security advisories before leaving it unapproved, as [Later versions](../integrator/openshift.md#later-versions) describes.
+- On Flux, set `spec.upgrade.serverSideApply: enabled` on the `network-operator-ocp-olm` `HelmRelease` before the first upgrade if Flux first installed it client-side; otherwise the upgrade adopts the Subscription without its new spec and it stays unpinned. The field needs helm-controller v1.5.0, so on Flux older than v2.8.0 upgrade Flux first. Do not roll back past that upgrade: the rollback removes the OperatorGroup and Subscription, and the earlier hooks do not run to re-create them. See [Deployers](../integrator/openshift.md#deployers).
+- A fresh install now stops at `network-operator-ocp` until the Network Operator's InstallPlan is approved; see [Approving the install](../integrator/openshift.md#approving-the-install).
+
+This is not a component version boundary, so `aicr upgrade-check` does not report it.
+
 ### `grove`: `v0.1.0-alpha.8` (or earlier) to `v0.1.0-alpha.12`
 
 alpha.8's `clustertopologies.grove.io` CRD (kind `ClusterTopology`, shortname
