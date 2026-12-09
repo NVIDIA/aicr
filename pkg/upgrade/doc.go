@@ -174,6 +174,11 @@
 // neither Summary nor FailsRun; a relocation contributes nothing to it, having
 // crossed no boundary at all.
 //
+// The CRD owners section rides on the same switch. It lists each CRD the
+// target installs from manifest files that another Helm release owns on the
+// cluster, reading every CRD there to find them, and like the at-risk section
+// it states why it is empty, is advisory, and never fails the run.
+//
 // The deployer is not inferred. ADR-021 Decision 5 would take it from a `to`
 // bundle, which does record it in bundle-info.yaml, but the check reads that
 // file only to locate release values and does not take the deployer from it

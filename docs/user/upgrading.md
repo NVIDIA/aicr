@@ -85,7 +85,7 @@ Two cases follow from that test. Any Helm release or Argo CD `Application` count
 
 ## CRDs another release owns
 
-The same scan answers one more question: does any CRD the target installs already belong to a different Helm release? That is the state a cluster is in when a CRD moves from one component to another between two AICR releases.
+The same scan answers one more question: does any CRD the target installs already belong to a different Helm release? That is usually because a CRD moved from one component to another between two AICR releases, but the owner can also be another product's release, or no release at all.
 
 The `CRD OWNERS` section reports it before you apply. For every CRD the target installs from a manifest file, it reads the live CRD and lists the ones whose `app.kubernetes.io/managed-by` label and `meta.helm.sh/release-name` and `meta.helm.sh/release-namespace` annotations do not name the release the target installs them from:
 
@@ -119,12 +119,22 @@ Most CRDs AICR ships carry the keep policy in their manifests, but not all of th
 
 ### Hand the CRDs over
 
-Do both steps for every listed CRD before you apply the target or remove anything. The keep policy protects the CRD when the old release is upgraded. The ownership change lets the new release install. This loop reads the findings from the JSON report and does both:
+Check `OWNED BY` first. A CRD moving between AICR components is owned by a release of the AICR bundle you applied before. One owned by another product's release, or by no release at all, is a different situation, and the loop below must not touch it: handing it over removes Helm's refusal, after which each release overwrites the CRD's ownership on its next upgrade and whichever owns it last decides when it is deleted. Resolve that owner first.
+
+Then do both steps, under every deployer, for each CRD an earlier AICR release owns, before you apply the target or remove anything. The keep policy protects the CRD when the old release is upgraded. The ownership change lets the new release install. Set `OLD_RELEASES` to the `OWNED BY` entries you confirmed are AICR's, written as that column shows them, `<namespace>/<release>`, so a release of the same name in another namespace does not count. This loop reads the findings from the JSON report, does both steps for those, and names every other CRD it skips:
 
 ```bash
+OLD_RELEASES="agentgateway-system/agentgateway-crds-post"   # space-separated
 aicr upgrade-check --from cluster --to new-recipe.yaml --deployer helm --format json \
-  | jq -r '.crdOwners.findings[] | [.name, .release, .namespace] | @tsv' \
-  | while IFS=$'\t' read -r crd release namespace; do
+  | jq -r '.crdOwners.findings[]?
+      | [.name, .release, .namespace,
+         (if .liveRelease then "\(.liveNamespace)/\(.liveRelease)" else "none" end)]
+      | @tsv' \
+  | while IFS=$'\t' read -r crd release namespace owner; do
+      case " ${OLD_RELEASES} " in
+        *" ${owner} "*) ;;
+        *) echo "skipped ${crd}: owned by ${owner}, not by an earlier AICR release" >&2; continue ;;
+      esac
       kubectl annotate crd "${crd}" helm.sh/resource-policy=keep --overwrite \
         && kubectl label crd "${crd}" app.kubernetes.io/managed-by=Helm --overwrite \
         && kubectl annotate crd "${crd}" --overwrite \
@@ -136,7 +146,7 @@ aicr upgrade-check --from cluster --to new-recipe.yaml --deployer helm --format 
 
 The loop stops at the first CRD it cannot update. Run `upgrade-check` again, and apply the target only once the section reads `Nothing changes hands`.
 
-Under `flux` the ownership change is optional, because helm-controller makes it. The keep policy is still worth setting.
+Do the ownership change under `flux` too, even though helm-controller would make it. Flux prunes the old HelmRelease without waiting for the new one, and helm-controller takes a CRD over only when the new release installs. If the old release is uninstalled first, it deletes a `NOT KEPT` CRD that still names it, with every object of its kind.
 
 ### The release that is left behind
 
@@ -148,7 +158,7 @@ A release the new bundle no longer contains is handled differently by each deplo
 | `flux`, `fleet` | It is uninstalled once its HelmRelease or bundle is gone. |
 | `terraform` | `terraform apply` of the new bundle destroys it in the same run, before the new release installs and whether or not the CRDs were handed over. |
 
-Before it is uninstalled, by you or by the deployer, confirm its manifest marks every CRD it carries with the keep policy. Under `terraform` that means before you apply the target. This prints each CRD in the release's manifest with its policy, and needs `yq` v4:
+Before it is uninstalled, by you or by the deployer, confirm its manifest marks every CRD it carries with the keep policy. Under `terraform` that means before you apply the target. This prints each CRD in the release's manifest with its policy, and needs `yq` v4. Under `flux`, pass the bundle's Flux namespace as `--namespace` (`--flux-namespace` when the bundle was built, `flux-system` by default), not the namespace `OWNED BY` shows: helm-controller stores the release in its HelmRelease's namespace, and the command otherwise reports `release: not found`.
 
 ```bash
 helm get manifest agentgateway-crds-post --namespace agentgateway-system \
@@ -170,7 +180,7 @@ A CRD that reads `NOT KEPT` is deleted by the uninstall unless it names another 
 
 These behaviours were observed on Helm 3.22.2, 4.0.0, 4.2.0, 4.2.1, 4.3.0 and 4.3.2, Flux 2.10.1 (helm-controller 1.7.2), Fleet 0.17.0, helmfile 1.4.5 and Terraform 1.16.1 with the Helm provider 3.3.0.
 
-Like the at-risk findings, these never fail the run. The section reads only the CRDs written out in a component's `manifestFiles` and `preManifestFiles`. It does not see a CRD an upstream chart ships, a CRD a Kustomize build produces, or a CRD inside a template block or with a templated name. For a recipe target, or none, the manifest files are this `aicr`'s. For a bundle directory they are the bundle's own copies, and each release is the one the bundle's `bundle-info.yaml` records, so the answer is for exactly what that bundle installs. A manifest file the bundle does not hold installs no CRD, which is the case for one whose render was empty when the bundle was built. Four targets are reported as `not checked`: a recipe that names a manifest file this `aicr` does not have, a bundle built before `bundle-info.yaml` existed, a bundle built for a deployer other than the `--deployer` given, and a bundle missing the folder of a release it records.
+Like the at-risk findings, these never fail the run. The section reads only the CRDs written out in a component's `manifestFiles` and `preManifestFiles`. It does not see a CRD an upstream chart ships, a CRD a Kustomize build produces, or a CRD inside a template block or with a templated name. For a recipe target, or none, the manifest files are this `aicr`'s. For a bundle directory they are the bundle's own copies, and each release is the one the bundle's `bundle-info.yaml` records, so the answer is for exactly what that bundle installs. A manifest file the bundle does not hold installs no CRD, which is the case for one whose render was empty when the bundle was built. A component whose `preManifestFiles` all rendered empty gets no `-pre` release, and that installs no CRD either. Four targets are reported as `not checked`: a recipe that names a manifest file this `aicr` does not have, a bundle built before `bundle-info.yaml` existed, a bundle built for a deployer other than the `--deployer` given, and a bundle missing the folder of a release it records. `--scan-cluster=false` turns this check off along with the at-risk scan, and the section says so.
 
 ## Acting on the report
 
