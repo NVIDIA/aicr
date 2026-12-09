@@ -931,12 +931,36 @@ client, err := aicr.NewClient(
   `AICR_ALLOWED_INTENTS`, and `AICR_ALLOWED_OS` environment variables.
   It returns `nil` when none are set — `WithAllowLists` treats a `nil`
   `AllowLists` as allow-all, so the result is always safe to pass straight
-  to `WithAllowLists`.
+  to `WithAllowLists`. It accepts only the built-in criteria values, so it
+  rejects a value that only a `FilesystemSource` catalog defines.
+- **`WithAllowListsFromEnv()`** reads the same variables, but parses them
+  against the Client's own catalog. Use it instead of the two options above
+  for a non-embedded source. Construction loads the catalog to learn its
+  values, and a value the catalog does not define fails construction. It
+  replaces any `WithAllowLists`.
+- **`WithRequiredCatalogCapture()`** makes construction fail with
+  `INVALID_REQUEST` when a filesystem source cannot be captured, instead of
+  loading it uncaptured with no catalog identity. The error names the reason
+  and the fix.
 - **`WithOCISourceTempDir(parent string)`** selects an existing writable
   parent for an OCI-backed Client's private workspace. It is rejected for
   embedded and filesystem sources. Budget capacity for up to a 64 MiB staged
   compressed layer plus a 128 MiB extracted tree, along with filesystem and
   manifest overhead.
+
+A constructed Client reports what it serves:
+
+- **`Client.AllowLists()`** returns a copy of the allowlists that fence its
+  resolve path, or `nil` when none do. With `WithAllowListsFromEnv` this is
+  the parsed result.
+- **`Client.CatalogIdentity()`** returns the catalog's mode and content
+  digest, as each recipe it resolves records them in `metadata.catalog`. It is
+  `nil` for a directory that was not captured.
+- **`Client.VerifyCatalogReferences(ctx)`** checks that the catalog serves
+  every values file and manifest its recipes read: each overlay's own recipe
+  and the base recipe. It returns `INVALID_REQUEST` naming every missing file
+  such a recipe reads, and logs other missing references as warnings. It is
+  stricter than `aicr recipe validate`.
 
 `AllowLists` is a facade-owned struct whose `Accelerators`, `Services`,
 `Intents`, and `OSTypes` fields are plain `[]string` slices, so callers
