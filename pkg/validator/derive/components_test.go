@@ -23,6 +23,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/recipe/providertest"
 	v1 "aicr.run/pkg/validator/v1"
 )
 
@@ -200,6 +201,19 @@ func (p *replacingProvider) ReadFile(ctx context.Context, path string) ([]byte, 
 	return p.DataProvider.ReadFile(ctx, path)
 }
 
+// addingProvider serves files on top of another provider.
+type addingProvider struct {
+	recipe.DataProvider
+	files map[string]string
+}
+
+func (p *addingProvider) ReadFile(ctx context.Context, path string) ([]byte, error) {
+	if content, ok := p.files[path]; ok {
+		return []byte(content), nil
+	}
+	return p.DataProvider.ReadFile(ctx, path)
+}
+
 // Each derivation reads the provider it is given: a manifest the provider
 // replaces changes the result the embedded catalog would give.
 func TestDerivationsReadTheGivenProvider(t *testing.T) {
@@ -305,4 +319,18 @@ func keys(m map[string]v1.ComponentInputs) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// A component whose only manifest is a chart's notes deploys no object, so
+// its gated assert is suppressed rather than failing on plain text.
+func TestRendersNoObjectsIgnoresHelmNotes(t *testing.T) {
+	dp := providertest.NewMap(map[string][]byte{
+		"components/custom/manifests/NOTES.txt": []byte("Thank you for installing.\n"),
+	})
+	ref := recipe.ComponentRef{Name: "custom", Namespace: "apps",
+		ManifestFiles: []string{"components/custom/manifests/NOTES.txt"}}
+	got, err := RendersNoObjects(t.Context(), dp, ref)
+	if err != nil || !got {
+		t.Errorf("RendersNoObjects() = %v, %v; want true, nil", got, err)
+	}
 }

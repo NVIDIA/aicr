@@ -46,6 +46,13 @@ func TestDeclaresRDMAFabric(t *testing.T) {
 			want: true,
 		},
 		{
+			// Helm deploys nothing from a partial, so a partial named like a
+			// policy declares no fabric.
+			name:          "partial named like a nic-cluster-policy does not match",
+			manifestFiles: []string{"components/network-operator/manifests/_nic-cluster-policy.yaml"},
+			want:          false,
+		},
+		{
 			name:          "OCP nicclusterpolicy (no hyphens) does not match",
 			manifestFiles: []string{"components/network-operator-ocp/manifests/nicclusterpolicy.yaml"},
 			want:          false,
@@ -95,5 +102,22 @@ func TestValidatorEntryCheck(t *testing.T) {
 				t.Errorf("Check() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestDeploysObjects(t *testing.T) {
+	t.Parallel()
+	for path, want := range map[string]bool{
+		"components/x/manifests/nad.yaml":       true,
+		"components/x/manifests/NOTES.txt":      false,
+		"components/x/manifests/_helpers.tpl":   false,
+		"components/x/manifests/_fragment.yaml": false,
+		"components/x/_dir/nad.yaml":            true,
+		"nad.yaml":                              true,
+		"_nad.yaml":                             false,
+	} {
+		if got := DeploysObjects(path); got != want {
+			t.Errorf("DeploysObjects(%q) = %v, want %v", path, got, want)
+		}
 	}
 }

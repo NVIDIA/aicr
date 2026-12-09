@@ -55,14 +55,20 @@ external-only mode. `aicr validate` instead reads your catalog itself and
 sends the checks what they need from it:
 
 - the `kubeflow-trainer` pin the NCCL checks self-install when neither the
-  recipe nor an environment override supplies a version; and
+  recipe nor an environment override supplies a version;
 - what `expected-resources` derives from component values and manifests:
-  value-gated health checks, Nodewright CR names and RDMA fabric resources.
+  value-gated health checks, Nodewright CR names and RDMA fabric resources;
+  and
+- the secondary networks `secondary-network-attachment` probes: each
+  NetworkAttachmentDefinition the recipe renders, directly or from a
+  `SriovNetwork` or `SriovIBNetwork`, and each nv-ipam IPPool's subnet.
 
-One check still reads the image's own catalog: `secondary-network-attachment`.
-A validator image that does not read these inputs reports an older input
-version than your `aicr` writes, or none. With `--data` or an artifact
-inventory, its verdict for those checks is reported `other`. The reverse
+Each validator image reports the input version it reads. With `--data` or
+an artifact inventory, a check's verdict is reported `other` when its image
+reports a version below the one that check needs, or none. The cutoff is per
+check: an image that reads version 2 keeps its NCCL and `expected-resources`
+verdicts, and only its `secondary-network-attachment` verdict is reported
+`other`. The reverse
 skew fails, whatever the catalog: a check in a newer image that needs a
 derived value fails with `INVALID_REQUEST` on the older input. Use a
 validator image that matches your `aicr`; a newer image, such as `edge`,
@@ -773,10 +779,8 @@ metadata:
 - **Validation reports carry it.** The CTRF report of each phase that
   `aicr validate` runs records the catalog selected for the run, in
   `results.environment.extra.catalog`, with the same `mode` and `digest`. It
-  can differ from the catalog the recipe records, and it does not show that
-  every check used it: the secondary network attachment check still reads
-  the catalog built into the validator image. A `--no-cluster` run, or a catalog that records
-  no identity, records none. With an artifact
+  can differ from the catalog the recipe records. A `--no-cluster` run, or a
+  catalog that records no identity, records none. With an artifact
   inventory it is the catalog before bindings are applied, so it does not
   identify the inventory or the bindings; the recipe's `metadata.artifacts`
   does.

@@ -22,6 +22,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/manifest"
 	"aicr.run/pkg/recipe"
+	v1 "aicr.run/pkg/validator/v1"
 )
 
 // NodewrightCRNames derives the set of Nodewright CR names the component is
@@ -51,6 +52,9 @@ func NodewrightCRNames(goCtx context.Context, dp recipe.DataProvider, ref recipe
 	seen := make(map[string]bool)
 	var names []string
 	for _, path := range ref.ManifestFiles {
+		if !v1.DeploysObjects(path) {
+			continue
+		}
 		select {
 		case <-goCtx.Done():
 			return nil, errors.WrapCtxErr(goCtx.Err(), errors.ErrCodeTimeout,
