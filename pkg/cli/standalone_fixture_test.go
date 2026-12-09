@@ -21,19 +21,14 @@ import (
 	"slices"
 	"testing"
 
-	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/validator/ctrf"
 )
 
 // aicr validate over the standalone fixture kept outside the repository, given
-// with --data and --external-only, plans the deployment checks of that
-// catalog's validator catalog and overlay: only secondary-network-attachment.
-// A lost --external-only would plan the embedded catalog's checks instead.
+// with --data and --external-only, reports the deployment checks of the
+// fixture's validator catalog: only secondary-network-attachment. A lost
+// --external-only would report the embedded catalog's checks instead.
 func TestValidateCmdPlansTheStandaloneFixtureChecks(t *testing.T) {
-	// The host's allowlists would otherwise fence the fixture's criteria.
-	for _, name := range []string{recipe.EnvAllowedAccelerators, recipe.EnvAllowedServices, recipe.EnvAllowedIntents, recipe.EnvAllowedOSTypes} {
-		t.Setenv(name, "")
-	}
 	fixture, err := filepath.Abs(filepath.Join("..", "..", "tests", "fixtures", "standalone-catalog"))
 	if err != nil {
 		t.Fatal(err)

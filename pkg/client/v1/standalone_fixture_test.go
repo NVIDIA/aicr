@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	bundleconfig "aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/recipe"
@@ -128,7 +129,12 @@ func TestStandaloneFixtureBundlesAreReproducible(t *testing.T) {
 	// Each run is what `aicr bundle -r` does: a new Client loads the saved
 	// recipe against the same catalog and bundles it.
 	runs := make([]map[string]string, 0, 2)
-	for range 2 {
+	for run := range 2 {
+		if run > 0 {
+			// The second run starts in a later second, so output stamped
+			// with the time it is written differs between runs.
+			time.Sleep(time.Until(time.Now().Truncate(time.Second).Add(time.Second)))
+		}
 		client := fixtureClient(t, fixture)
 		loaded, loadErr := client.LoadRecipe(t.Context(), saved, "")
 		if loadErr != nil {
@@ -214,8 +220,8 @@ func TestStandaloneFixtureBundleReloadsAgainstItsData(t *testing.T) {
 }
 
 // ValidateState hands the Client's catalog to the validator, so a no-cluster
-// run plans the deployment checks the fixture's validator catalog and
-// overlay declare, not the embedded catalog's.
+// run reports the deployment checks of the fixture's validator catalog, not
+// the embedded catalog's.
 func TestStandaloneFixtureValidateStateUsesTheFixtureCatalog(t *testing.T) {
 	client := fixtureClient(t, standaloneFixtureDir(t))
 	result, err := client.ResolveRecipe(t.Context(), RecipeRequest{Service: "eks", Intent: "training"})
