@@ -129,6 +129,8 @@ type declaredSecondaryNetworks struct {
 //
 // Errors:
 //   - ErrCodeCanceled or ErrCodeTimeout when ctx ends.
+//   - ErrCodeInvalidRequest when a manifest declares different networks or
+//     IPPool subnets as Flux renders it than as the local bundle formats do.
 //   - ErrCodeInternal when a manifest cannot be read, rendered or parsed, or
 //     one NAD or IPPool is declared twice with different content.
 func SecondaryNetworks(ctx context.Context, dp recipe.DataProvider, refs []recipe.ComponentRef) (*v1.SecondaryNetworks, error) {
@@ -227,18 +229,31 @@ func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, re
 			}
 			// Every Flux rendering is compared, an empty one included: a
 			// network only the local formats emit is not one Flux deploys.
-			fluxObjects := make([][]map[string]any, 0, len(flux))
+			// A rendering that does not decode is left out, as one that does
+			// not render is (networkManifest): it comes from a probe value.
+			type fluxDecoded struct {
+				objects   []map[string]any
+				namespace string
+			}
+			fluxObjects := make([]fluxDecoded, 0, len(flux))
 			anyNetwork := slices.ContainsFunc(objects, isSecondaryNetworkObject)
 			for _, rendering := range flux {
 				decoded, derr := renderedObjects(rendering.rendered)
 				if derr != nil {
-					return declaredSecondaryNetworks{}, parseFailed(derr)
+					slog.Debug("secondary network manifest does not decode under a Flux probe value; skipping that comparison",
+						"manifest", path, "component", ref.Name, "namespace", rendering.namespace, "error", derr)
+					continue
 				}
-				fluxObjects = append(fluxObjects, decoded)
+				fluxObjects = append(fluxObjects, fluxDecoded{objects: decoded, namespace: rendering.namespace})
 				anyNetwork = anyNetwork || slices.ContainsFunc(decoded, isSecondaryNetworkObject)
 			}
 			if !anyNetwork {
 				continue
+			}
+			if flux != nil && len(fluxObjects) == 0 {
+				slog.Warn("secondary network manifest renders under no Flux probe value; "+
+					"whether Flux deploys the same networks is not checked",
+					"manifest", path, "component", ref.Name)
 			}
 			if sriovPrefix == "" {
 				if sriovPrefix, err = operatorResourcePrefix(goCtx, dp, refs); err != nil {
@@ -249,8 +264,8 @@ func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, re
 			if err != nil {
 				return declaredSecondaryNetworks{}, parseFailed(err)
 			}
-			for i, decoded := range fluxObjects {
-				fluxNetworks, fluxPools, ferr := secondaryNetworksFromObjects(decoded, flux[i].namespace, sriovPrefix)
+			for _, decoded := range fluxObjects {
+				fluxNetworks, fluxPools, ferr := secondaryNetworksFromObjects(decoded.objects, decoded.namespace, sriovPrefix)
 				if ferr != nil {
 					return declaredSecondaryNetworks{}, parseFailed(ferr)
 				}
@@ -310,9 +325,9 @@ var templateActionOpen = []byte("{{")
 // network's identity and presence to its resource and IPAM ranges, must
 // follow from the recipe's values. pre reports whether path is one of ref's
 // pre-manifests. A file with no template action is its own rendered output
-// for every deployer and returns no flux; every other file is rendered. A
-// local render failure is an error; a Flux rendering that fails under a probe
-// value is left out, since the probe is a guess.
+// for every deployer and returns a nil flux; every other file is rendered and
+// returns a non-nil one. A local render failure is an error; a Flux rendering
+// that fails under a probe value is left out, since the probe is a guess.
 func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, path string, pre bool) (local []byte, flux []fluxRendering, err error) {
 	content, err := recipe.GetManifestContentWithContext(goCtx, dp, path)
 	if err != nil {
@@ -341,6 +356,7 @@ func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.C
 	}
 	input.SprigDefault = true
 	input.ChartName = deployer.FluxManifestChartName(ref, pre)
+	flux = make([]fluxRendering, 0, len(fluxProbes))
 	for _, probe := range fluxProbes {
 		input.ChartVersion = probe.chartVersion
 		namespace := ref.Namespace

@@ -831,8 +831,10 @@ kind: NetworkAttachmentDefinition
 metadata:
   name: shared
   namespace: apps
+  annotations:
+    k8s.v1.cni.cncf.io/resourceName: example.com/vf
 spec:
-  config: '{"type":"macvlan","ipam":{"type":"host-local","subnet":"10.1.0.7/24"}}'
+  config: '{"cniVersion":"1.0.0","plugins":[{"type":"sriov","ipam":{"type":"nv-ipam","poolName":"pool-a"}},{"type":"tuning","ipam":{"type":"host-local","subnet":"10.1.0.7/24"}},{"type":"tuning","ipam":{"type":"static"}}]}'
 ---
 apiVersion: nv-ipam.nvidia.com/v1alpha1
 kind: IPPool
@@ -849,9 +851,10 @@ spec:
 		t.Fatalf("SecondaryNetworks() error = %v", err)
 	}
 	want := &v1.SecondaryNetworks{
-		Networks: []v1.SecondaryNetwork{{Namespace: "apps", Name: "shared", Kind: v1.SecondaryNetworkKindNAD,
-			Source: "NetworkAttachmentDefinition shared (component custom-nets)", IPAMDeclared: true,
-			IPAMSubnets: []string{"10.1.0.0/24"}}},
+		Networks: []v1.SecondaryNetwork{{Namespace: "apps", Name: "shared", Resource: "example.com/vf",
+			Kind: v1.SecondaryNetworkKindNAD, Source: "NetworkAttachmentDefinition shared (component custom-nets)",
+			RequiresPCI: true, IPAMDeclared: true, IPAMPools: []string{"pool-a"},
+			IPAMSubnets: []string{"10.1.0.0/24"}, IPAMUnverified: []string{"static"}}},
 		PoolSubnets: map[string]string{"pool-a": "10.2.0.0/22"},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -870,8 +873,9 @@ spec:
 	_, err = SecondaryNetworks(canceled, dp, []recipe.ComponentRef{ref})
 	errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
 	// A ref with no manifest reads nothing, so only the loop's own check
-	// reports the canceled context.
-	_, err = SecondaryNetworks(canceled, dp, []recipe.ComponentRef{{Name: "gpu-operator"}})
+	// reports the canceled context; SecondaryNetworks would report it on
+	// entry, so the loop is called directly.
+	_, err = discoverSecondaryNetworks(canceled, dp, []recipe.ComponentRef{{Name: "gpu-operator"}})
 	errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
 }
 
@@ -1106,6 +1110,39 @@ func TestDiscoverSecondaryNetworks_DeployerDependentNetwork(t *testing.T) {
 		}
 	})
 
+	// Flux deploying an IPPool the local formats leave out, beside a network
+	// both render, also makes the networks deployed depend on the deployer.
+	t.Run("pool only Flux deploys", func(t *testing.T) {
+		t.Parallel()
+		path := "components/custom-nets/manifests/nad.yaml"
+		template := strings.Replace(nad, "name: rdma-net", "name: rdma-net\n  namespace: apps", 1) +
+			"{{- if default true (index .Values \"custom-nets\").rdmaCni.enabled }}\n---\n" +
+			"apiVersion: nv-ipam.nvidia.com/v1alpha1\nkind: IPPool\nmetadata:\n  name: pool-a\nspec:\n  subnet: 10.2.0.0/22\n{{- end }}\n"
+		dp := providertest.NewMap(map[string][]byte{path: []byte(template)})
+		ref := recipe.ComponentRef{Name: "custom-nets", Namespace: "apps", ManifestFiles: []string{path},
+			Overrides: map[string]any{"rdmaCni": map[string]any{"enabled": false}}}
+		got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref})
+		if err == nil {
+			t.Fatalf("discoverSecondaryNetworks() = %v, %v, want an error", networkKeys(got.networks), got.poolSubnets)
+		}
+		errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+	})
+
+	// Flux packages pre-manifests in a chart named <component>-pre, so a
+	// pre-manifest network named from .Chart.Name depends on the deployer
+	// even for a manifest-only component.
+	t.Run("pre-manifest named from the chart", func(t *testing.T) {
+		t.Parallel()
+		path := "components/custom-nets/manifests/nad.yaml"
+		dp := providertest.NewMap(map[string][]byte{path: []byte(strings.Replace(nad, "name: rdma-net", "name: {{ .Chart.Name }}-net", 1))})
+		ref := recipe.ComponentRef{Name: "custom-nets", Namespace: "apps", PreManifestFiles: []string{path}}
+		got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref})
+		if err == nil {
+			t.Fatalf("discoverSecondaryNetworks() = %v, want an error", networkKeys(got.networks))
+		}
+		errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+	})
+
 	// The same networks in a different document order are the same
 	// declaration: both renders deploy them.
 	t.Run("same networks in another order", func(t *testing.T) {
@@ -1257,6 +1294,77 @@ func TestDiscoverSecondaryNetworks_ProbeRenderFailure(t *testing.T) {
 				t.Errorf("networks = %q, want apps/rdma-net", keys)
 			}
 		})
+	}
+}
+
+// A Flux rendering that renders but does not decode is a probe artifact too
+// and is left out, whether or not the manifest declares a network; a local
+// rendering that does not decode is still an error.
+func TestDiscoverSecondaryNetworks_ProbeDecodeFailure(t *testing.T) {
+	t.Parallel()
+	nad := "apiVersion: k8s.cni.cncf.io/v1\nkind: NetworkAttachmentDefinition\nmetadata:\n  name: rdma-net\n" +
+		"  annotations:\n    k8s.v1.cni.cncf.io/resourceName: example.com/vf\nspec:\n  config: '{\"type\":\"macvlan\"}'\n"
+	configMap := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: build-info\n"
+	garbled := func(prefix string) string {
+		return `{{- if eq (printf "%.1s" .Chart.Version) "` + prefix + `" }}` + "\ndata: [unclosed\n{{- end }}\n"
+	}
+	for _, tt := range []struct {
+		name, template string
+		wantKeys       string
+		wantErr        bool
+	}{
+		{"network manifest garbled only under a probe version", configMap + garbled("0") + "---\n" + nad, "apps/rdma-net", false},
+		{"manifest without a network garbled only under a probe version", configMap + garbled("0"), "", false},
+		{"garbled under the local version", configMap + garbled("1") + "---\n" + nad, "", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			path := "components/custom-nets/manifests/nad.yaml"
+			dp := providertest.NewMap(map[string][]byte{path: []byte(tt.template)})
+			ref := recipe.ComponentRef{Name: "custom-nets", Namespace: "apps", Chart: "upstream",
+				Source: "https://example.invalid/charts", Version: "1.2.3", ManifestFiles: []string{path}}
+			got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref})
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("discoverSecondaryNetworks() = %v, want an error", networkKeys(got.networks))
+				}
+				errorstest.WantReportedCode(t, err, errors.ErrCodeInternal)
+				return
+			}
+			if err != nil {
+				t.Fatalf("discoverSecondaryNetworks() error = %v", err)
+			}
+			if keys := strings.Join(networkKeys(got.networks), ","); keys != tt.wantKeys {
+				t.Errorf("networks = %q, want %q", keys, tt.wantKeys)
+			}
+		})
+	}
+}
+
+// A templated network manifest that fails under every Flux probe keeps the
+// local rendering's networks; the comparison does not run, which is logged.
+func TestDiscoverSecondaryNetworks_EveryProbeFails(t *testing.T) {
+	t.Parallel()
+	// The local render has no release namespace; every probe sets one.
+	template := `{{- if .Release.Namespace }}{{ fail "a release namespace is not supported" }}{{- end }}` + "\n" +
+		"apiVersion: k8s.cni.cncf.io/v1\nkind: NetworkAttachmentDefinition\nmetadata:\n  name: rdma-net\n  namespace: apps\n" +
+		"  annotations:\n    k8s.v1.cni.cncf.io/resourceName: example.com/vf\nspec:\n  config: '{\"type\":\"macvlan\"}'\n"
+	path := "components/custom-nets/manifests/nad.yaml"
+	dp := providertest.NewMap(map[string][]byte{path: []byte(template)})
+	ref := recipe.ComponentRef{Name: "custom-nets", ManifestFiles: []string{path}}
+	local, flux, err := networkManifest(context.Background(), dp, ref, path, false)
+	if err != nil {
+		t.Fatalf("networkManifest() error = %v", err)
+	}
+	if len(local) == 0 || flux == nil || len(flux) != 0 {
+		t.Fatalf("networkManifest() = %d local bytes, flux %v; want a local rendering and an empty, non-nil flux", len(local), flux)
+	}
+	got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref})
+	if err != nil {
+		t.Fatalf("discoverSecondaryNetworks() error = %v", err)
+	}
+	if keys := strings.Join(networkKeys(got.networks), ","); keys != "apps/rdma-net" {
+		t.Errorf("networks = %q, want apps/rdma-net", keys)
 	}
 }
 

@@ -39,7 +39,9 @@ const kubeflowTrainerComponent = "kubeflow-trainer"
 // entry of cat that runs that check, under any name and in any phase.
 //
 // Errors:
-//   - ErrCodeInvalidRequest when cat is nil.
+//   - ErrCodeInvalidRequest when cat is nil, or when a network manifest
+//     declares different networks or IPPool subnets as Flux renders it than
+//     as the local bundle formats do.
 //   - the provider's error, or ErrCodeInternal, when the catalog cannot be
 //     read or a manifest cannot be rendered.
 //   - ErrCodeCanceled or ErrCodeTimeout when ctx ends.
