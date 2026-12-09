@@ -17,7 +17,9 @@ package recipe
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"slices"
@@ -318,5 +320,50 @@ func TestSlinkyDrainerWatchesSlinkySlurmNamespace(t *testing.T) {
 	if values.SlinkyNamespace != slinky.Helm.DefaultNamespace {
 		t.Errorf("%s slinkyNamespace = %q, slinky-slurm defaultNamespace = %q", path, values.SlinkyNamespace,
 			slinky.Helm.DefaultNamespace)
+	}
+}
+
+// TestSlinkyDrainerCRDCarriesRetentionGuards pins the guards on the vendored
+// DrainRequest CRD. Upstream ships neither, so a re-vendor drops them, and
+// uninstalling the slinky-drainer-crds release would then delete the CRD and
+// every DrainRequest in the cluster.
+func TestSlinkyDrainerCRDCarriesRetentionGuards(t *testing.T) {
+	t.Parallel()
+
+	const name = "drainrequests.nvsentinel.nvidia.com"
+	file := "../../recipes/components/" + slinkyDrainerCRDsComponent + "/manifests/drainrequest-crd.yaml"
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatalf("reading %s: %v", file, err)
+	}
+	type crdDoc struct {
+		Kind     string `yaml:"kind"`
+		Metadata struct {
+			Name        string            `yaml:"name"`
+			Annotations map[string]string `yaml:"annotations"`
+		} `yaml:"metadata"`
+	}
+	var crds []crdDoc
+	dec := yaml.NewDecoder(strings.NewReader(string(data)))
+	for {
+		var doc crdDoc
+		decodeErr := dec.Decode(&doc)
+		if errors.Is(decodeErr, io.EOF) {
+			break
+		}
+		if decodeErr != nil {
+			t.Fatalf("parsing %s: %v", file, decodeErr)
+		}
+		if doc.Kind == "CustomResourceDefinition" {
+			crds = append(crds, doc)
+		}
+	}
+	if len(crds) != 1 || crds[0].Metadata.Name != name {
+		t.Fatalf("%s defines %d CRDs, want exactly %s", file, len(crds), name)
+	}
+	for key, want := range crdRetentionGuards {
+		if got := crds[0].Metadata.Annotations[key]; got != want {
+			t.Errorf("%s: CRD %s has %s=%q, want %q", file, name, key, got, want)
+		}
 	}
 }
