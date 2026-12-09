@@ -1,4 +1,4 @@
-# ADR-034: Configure multiple GPU pools in one cluster
+# ADR-034: Generate configuration for multiple GPU pools
 
 ## Status
 
@@ -19,13 +19,14 @@ its own identity and configuration, alongside settings shared by the cluster.
 
 This ADR proposes that AICR accept explicit settings for named pools and generate
 Helm values and Kubernetes resources for the affected components, including
-networking. Shared controllers remain installed once. The catalog experiment
-in [#4246](https://github.com/NVIDIA/aicr/pull/4246) explores one implementation;
+networking. Generated configuration gives shared controllers one owner. The
+catalog experiment in [#4246](https://github.com/NVIDIA/aicr/pull/4246) explores one implementation;
 it is not a production recipe or an accepted composition model.
 
-Developing production recipes for particular GPU/network combinations and
-proving those recipes on clusters are separate work. Pool-aware runtime
-validation and signed evidence are tracked in
+Upstream chart/controller changes, production recipes, compatibility matrices
+and final end-to-end validation belong to the
+[broader multi-GPU roadmap](https://docs.google.com/document/d/1r87bL6gmDFSfDdMij_bAB7dsczzzbU0DAhpkXYkAXdc/edit).
+Pool-aware runtime validation and signed evidence are tracked in
 [AICR-1290](https://linear.app/nvidia/issue/AICR-1290). Until supported, runtime
 validation must reject pool-configured recipes rather than report a pass.
 
@@ -55,26 +56,28 @@ remain shared through the ClusterPolicy.
 | Represent named pool inputs and preserve them in the generated recipe. | Choose production hardware, OS/kernel, NIC-driver and workload settings for a customer/provider. |
 | Apply supplied configuration and selectors/tolerations to each affected chart or resource; reject known unsupported combinations. | Develop and maintain production hardware/intent recipes and their operational procedures. |
 | Generate configuration using the charts' and controllers' existing APIs; identify unsupported capabilities. | Change upstream Helm charts or controllers to add those capabilities. |
+| Check supplied configuration against known API constraints and conflicts. | Establish and maintain hardware/software compatibility matrices. |
 | Check generated names, references, schemas and independence of pool resources using illustrative fixtures. | Deploy the stack, verify NIC/device advertisement and workloads, and qualify upgrades and recovery. |
 | Reject unsupported pool recipes in runtime validation. | Implement pool-aware runtime checks and evidence in AICR-1290. |
 
 - Configure named pools independently, including pools using the same GPU model.
-- Install shared components once and reject known configuration conflicts
+- Generate shared components once and reject known configuration conflicts
   between pools; generation alone cannot establish runtime compatibility.
 - Give each pool stable driver resources, explicit node selection, tolerations
   and any required auxiliary configuration.
-- Preserve legacy single-pool behavior and avoid changing another pool’s
-  configuration when a pool is edited, reordered or removed.
+- Preserve legacy single-pool generation and avoid changing another pool’s
+  generated configuration when a pool is edited, reordered or removed.
 - Support one pool through the new path as well, so it can eventually become
   the default for new clusters without requiring a second configuration model.
 - Reject invalid names, selection, types and references before deployment.
 - Keep pool definitions and their effective settings in the recipe input and
   saved recipe, rather than requiring a separate bundle-time source of truth.
-- Account for hardware-specific catalog settings and pool selection in every
+- Preserve supplied hardware-specific settings and pool selection in every
   affected component. Driver configuration alone is insufficient.
 
-The initial scope is fresh pools with whole GPUs, one GPU model per node, and
-GPU Operator-managed drivers. Workloads explicitly select a GPU type or pool:
+The initial generation fixtures describe fresh pools with whole GPUs, one GPU
+model per node and GPU Operator-managed drivers. Workloads explicitly select a
+GPU type or pool:
 job templates must carry GPU resource requests and worker selectors or affinity
 separately from driver-policy selection. Selecting and targeting intent-specific
 services requires the generator to preserve and apply supplied intent settings.
@@ -90,10 +93,10 @@ error with a nonzero exit status. Do not produce a successful validation claim
 or pass attestation. Legacy single-pool validation remains unchanged; static
 configuration checks and bundle generation remain available.
 
-Mixed preinstalled/operator-managed ownership, existing-cluster ownership
-migration, dynamic scheduling, MIG/sharing and broader lifecycle guarantees are
-follow-on work unless an initial case requires them. Preserve existing guarantees
-and fix regressions introduced by this change.
+Mixed preinstalled/operator-managed ownership, existing-cluster migration,
+dynamic scheduling, MIG/sharing and deployment lifecycle guarantees are separate
+work. This change must preserve existing generation behavior and fix regressions
+it introduces.
 
 ## Proposed Decision
 
@@ -199,10 +202,10 @@ prepare and check the generated configuration:
 
 | Area / code | Existing support and gap | Required change |
 |---|---|---|
-| Central NVKE catalog: `recipes/overlays/`, `recipes/components/` | Driver manifests already exist, but hardware-specific leaves supply one GPU configuration. | Add shared pool defaults and named, non-default driver policies (`spec.default: false`), retaining the applicable fabric, node-software and discovery settings described below. Keep shared components installed once. |
+| Catalog templates/defaults: `recipes/overlays/`, `recipes/components/` | Driver manifests already exist, but hardware-specific leaves supply one GPU configuration. | Add pool-capable generation templates and common defaults, including non-default driver policies (`spec.default: false`) and the fabric/node-software settings below. Generate shared components once. Production hardware/intent recipes are separate deliverables. |
 | Bundle preparation: [bundler](../../pkg/bundler/bundler.go), [component helpers](../../pkg/component/overrides.go) | Structured overrides and deep merging already work; no integrated preparation/validation of a pool list exists. | Merge defaults independently into each pool. Apply existing input checks to pool entries; add cross-pool name/resource uniqueness, distinct values of one membership label, and auxiliary-reference ownership checks. For pool input, configure operator-managed driver-CR mode without an automatic default policy. |
 | Saved configuration: [recipe](../../pkg/recipe/metadata.go) and bundler | Bundle-time values do not automatically become persistent recipe configuration. | Make the recipe input the source of pool definitions and retain effective defaults and ownership settings in the saved recipe. Rebundling must reproduce the configuration without an unsaved pool file. Preserve caller-owned inputs. |
-| Component selection and placement: catalog and [component helpers](../../pkg/component/overrides.go) | The common recipe omits hardware-specific leaf settings. Accelerated selectors and tolerations currently serve several components, not just drivers. | Preserve applicable hardware/OS/kernel/fabric settings and generate the intended selectors/tolerations for each affected component. Define how pool intent selects and targets optional services without duplicating shared controllers. |
+| Component configuration and placement: catalog and [component helpers](../../pkg/component/overrides.go) | Accelerated selectors and tolerations serve several components, not just drivers. The experimental shared recipe omits hardware-specific leaf settings. | Preserve supplied hardware/OS/kernel/fabric settings and component choices, and generate their selectors/tolerations without duplicating shared controllers. Provide the mechanism to apply intent configuration; authoring production intent recipes is separate work. |
 | Images: [mirror](../../pkg/mirror/driver.go), [BOM](../../pkg/bom/) | BOM extraction already recognizes driver resources; mirror target derivation is scalar and lacks typed bundle inputs. | Enumerate each pool’s driver/sidecar images with its OS/architecture target and saved effective settings; support those inputs in mirroring. |
 | Interim runtime guard: [CLI](../../pkg/cli/validate.go), [shared client](../../pkg/client/v1/aicr.go), [validator](../../pkg/validator/validator.go) | Existing scalar checks can pass without establishing support for all pools. | Reject unsupported pool configuration before snapshot capture, cluster side effects or success output. Enforce the same restriction at shared validation entry points so other callers cannot bypass it. |
 
@@ -223,9 +226,10 @@ this ADR:
 - Map accelerated selectors and tolerations to every affected component,
   including optional intent services. Do not use unchecked free-form objects
   as a substitute for supported component configuration.
-- Preserve the applicable hardware-specific leaf settings when selecting the
-  shared runtime. Omitting `--accelerator` and `--intent` must not silently drop
-  required kernel, OS, fabric or workload configuration.
+- Preserve supplied settings from hardware-specific leaves or caller input.
+  Omitting a scalar `--accelerator` or `--intent` must not silently discard
+  supplied kernel, OS, fabric or workload configuration; it does not require
+  this ADR to author replacement production recipes.
 
 The draft catalog demonstrates parts of this generation path; it does not close
 these design gaps or ratify an input schema. NVKE's cluster/machine configuration
@@ -244,12 +248,12 @@ qualification matrix. The affected software includes:
 
 | Component | Catalog configuration to preserve or extend |
 |---|---|
-| GPU Operator | Named driver policies, module settings and selectors. Shared toolkit, device-plugin and exporter settings must support every selected pool. |
+| GPU Operator | Named driver policies, module settings and selectors. Represent toolkit, device-plugin and exporter settings as shared values and reject conflicting pool requests for them. |
 | Network Operator | Shared networking infrastructure with targeted NIC policies, SR-IOV configuration and IPAM/network attachments. The pinned 26.10 CRD also exposes node-selected `NicNodePolicy` driver/device-plugin settings; the experiment uses inbox drivers and does not exercise that API. |
-| NodeWright | Named, selected module/tuning resources with the appropriate package inputs and interruption budgets. Its existing `nodeSelectors` support pool targeting. |
-| Node Feature Discovery | The union of required hardware discovery rules and topology settings in the shared installation. Capability labels do not replace pool identity. |
-| NVSentinel | Applicable health monitors, node selection and expected-device-count grouping. Different settings for separate groups need verification; one monitor instance has one configured set of checks and thresholds. |
-| NVIDIA DRA driver | Compatible shared driver-root/IMEX settings, plugin coverage and correctly selected ComputeDomain participants. Different driver versions alone do not establish compatibility. |
+| NodeWright | Preserve supplied package inputs, interruption settings and pool selectors in named module/tuning resources. Its existing `nodeSelectors` support pool targeting. |
+| Node Feature Discovery | Combine supplied discovery rules and topology settings in the shared configuration without dropping a pool's requirements. Capability labels do not replace pool identity. |
+| NVSentinel | Preserve supplied monitors, selectors and device-count grouping where the chart supports them. Reject unsupported per-group differences rather than imply that one shared set of thresholds represents both. |
+| NVIDIA DRA driver | Preserve supplied driver-root/IMEX settings and ComputeDomain participant selection. Reject conflicting shared settings; live driver/plugin compatibility is separate qualification work. |
 
 The current network experiment is narrower than arbitrary mixed networking:
 
@@ -260,12 +264,12 @@ The current network experiment is narrower than arbitrary mixed networking:
   component capability review and separate recipe/integration testing.
 - For a required setting the chart/CRD cannot express independently, AICR must
   report a conflict or unsupported configuration rather than silently emit a
-  cluster-wide substitute. Network Operator expertise is needed to review such
-  generation limits; rendering alone cannot settle them.
+  cluster-wide substitute. Record a missing upstream capability as a separate
+  dependency; extending that chart or controller is not part of this ADR.
 
 The GB200/GB300 generation comparison preserves the GB200 fabric resources while
 restricting them to its fabric group. A separate same-model example keeps two
-driver policies with independent rollout settings. Both use the existing catalog
+driver policies with separately specified upgrade settings. Both use the existing catalog
 and manifest machinery without runtime Go changes. Generation should remain catalog
 driven where possible; the preparation, saved-input and image-tooling gaps above
 still need implementation assessment.
@@ -274,13 +278,10 @@ Generation must preserve supplied settings for optional workload platforms;
 production recipes for those platforms are separate work. For example,
 Kubeflow runtimes contain GPU counts and fabric settings; Slurm nodesets contain
 typed GPU resources; Kueue and Topograph describe resource admission and topology.
-For the shared NVKE telemetry and scheduler charts, check collection/query
-semantics and explicit workload selection before proposing changes.
-
-The initial proposal uses NVKE’s CLI/bundle deployment path. If NVKE selects the
-[AICR operator](027-aicr-operator.md), its homogeneous-group assumptions also need
-changes. The prototype renders on AICR 1.4.0 but fails on 1.2.0 (missing `fail`);
-the production changes and full NVKE integration still need version testing.
+The example uses CLI recipe/bundle generation. Reconciliation and rollout changes
+in the [AICR operator](027-aicr-operator.md), or another deployment controller,
+belong to separate integration work. Generator version compatibility remains in
+scope: the prototype renders on AICR 1.4.0 but fails on 1.2.0 (missing `fail`).
 
 ## Consequences
 
@@ -390,9 +391,9 @@ inputs must keep pool and fabric selection consistent. These are follow-up
 integration tasks, not demonstrated deployment support.
 
 Deployment, runtime confirmation and questionable controller/software
-combinations remain future investigation after agreement on this ADR.
+combinations remain separate investigation and qualification work.
 
-The Go suite passed with the race detector: 13 test functions and 11 table
+The earlier local prototype suite passed with the race detector: 13 test functions and 11 table
 subcases. No cluster was accessed, no Mokka integration was qualified and no GPU
 workload ran. Image-name formatting is not proof that a particular image exists
 or works on the intended hardware.
@@ -412,18 +413,13 @@ The alternative adds named pools with criteria to `AICRConfig.spec.recipe` and
 resolves each against the same catalog/version. Composition would reconcile shared
 settings and dependencies, preserve pool resource names/references and reject
 conflicts. A new `ClusterRecipeResult` would record the combined result, requiring
-CLI, SDK, API, bundler and validation changes under
+CLI, SDK, API, bundler and artifact-reader/guard changes under
 [ADR-022](022-artifact-maturity-and-deprecation.md) and
 [ADR-018](018-class-partitioned-bundles.md). Retain it for independently selected
 fabric, NodeWright or workload stacks if component configuration proves insufficient.
 
-## Planning Decisions
-
-- Which configurations customers need most, and which to support first.
-- Whether existing-cluster driver-ownership migration is required initially.
-- Who provides hardware, runs qualification and repeats it after changes.
-
 Maintainer review is requested on the configuration model, resource ownership
-and required tooling changes.
+and required generation changes. Production recipe priorities, migration plans
+and qualification resources are decisions for the broader NVKE effort.
 
 Created with AI assistance
