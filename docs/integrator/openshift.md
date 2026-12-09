@@ -548,7 +548,7 @@ Then uninstall in stages:
      fi
    ```
 
-2. First check that no other operator uses the namespace. Removing the release deletes the OperatorGroup, and without one OLM marks every CSV in the namespace `Failed` with `NoOperatorGroup`, not only the Network Operator's, and cannot install a Subscription still waiting there. The block identifies the Network Operator's CSVs by the package label OLM sets on its Subscription, `operators.coreos.com/<package>.<namespace>` (OLM shortens a long one to 63 characters, so the block reads it rather than building it), and stops if the Subscription is missing or carries no such label. It stops on any CSV of the namespace's own without that label, and on any Subscription other than the two Network Operator names, including one that has no CSV yet. It cannot see one created after it runs, so keep other installations out of the namespace until step 3 is done. The stock layout gives the Network Operator its own namespace. If the block lists another operator, do not remove this release while that operator uses the namespace: re-creating the OperatorGroup afterwards leaves a window in which OLM fails its CSV, and creating a second one beforehand fails every CSV there. Move the other operator to a namespace of its own, or remove it, first:
+2. First check that no other operator uses the namespace. Removing the release deletes the OperatorGroup, and without one OLM marks every CSV in the namespace `Failed` with `NoOperatorGroup`, not only the Network Operator's, and cannot install a Subscription still waiting there. The block identifies the Network Operator's CSVs by the package label OLM sets on its Subscription, `operators.coreos.com/<package>.<namespace>` (OLM shortens a long one to 63 characters, so the block reads it rather than building it), and stops if the Subscription is missing or carries no such label. It stops on any CSV of the namespace's own without that label, and on any Subscription other than the two Network Operator ones, including one that has no CSV yet. Those two are matched by name and package together: the current Subscription, whose name is also its package, and the `nvidia-network-operator-certified` Subscription of earlier bundles, which subscribed to the package of the same name. It cannot see one created after it runs, so keep other installations out of the namespace until step 3 is done. The stock layout gives the Network Operator its own namespace. If the block lists another operator, do not remove this release while that operator uses the namespace: re-creating the OperatorGroup afterwards leaves a window in which OLM fails its CSV, and creating a second one beforehand fails every CSV there. Move the other operator to a namespace of its own, or remove it, first:
 
    ```bash
    NAMESPACE="nvidia-network-operator"      # replace with the component's namespace
@@ -562,11 +562,12 @@ Then uninstall in stages:
        false
      } &&
      CSVS="$(oc get csv -n "${NAMESPACE}" -l "!olm.copiedFrom,!${PACKAGE_LABEL}" -o name)" &&
-     SUBS="$(oc get subscription -n "${NAMESPACE}" -o name)" &&
+     SUBS="$(oc get subscription -n "${NAMESPACE}" \
+       -o jsonpath='{range .items[*]}{"subscription/"}{.metadata.name}{" package: "}{.spec.name}{"\n"}{end}')" &&
      OTHERS="$( { printf '%s\n' "${CSVS}" | grep -v -e '^$'
        printf '%s\n' "${SUBS}" |
-         grep -v -x -F -e '' -e "subscription.operators.coreos.com/${SUBSCRIPTION}" \
-           -e 'subscription.operators.coreos.com/nvidia-network-operator-certified'
+         grep -v -x -F -e '' -e "subscription/${SUBSCRIPTION} package: ${SUBSCRIPTION}" \
+           -e 'subscription/nvidia-network-operator-certified package: nvidia-network-operator-certified'
      } || true)" &&
      if [ -z "${OTHERS}" ]; then
        echo "No other operator in ${NAMESPACE}; remove the release"
@@ -576,7 +577,7 @@ Then uninstall in stages:
      fi
    ```
 
-   Then remove the `network-operator-ocp-olm/helmrelease.yaml` entry from the root `kustomization.yaml` and commit. Removing that release removes the current Subscription, named by the component's `subscription.name` value (`nvidia-network-operator` unless overridden), and the OperatorGroup. After an interrupted upgrade from an earlier bundle, the old `nvidia-network-operator-certified` Subscription, a Helm hook that no release owns, can remain, so the block deletes any Subscription left under either name, so OLM cannot install the operator again. It deletes them only after the release is gone, the namespace is confirmed to exist, and the lookup succeeds; a name that does not exist is skipped, and a Subscription is deleted even when the operator never installed and it records no CSV. The release normally deletes the current Subscription before this block runs, so it usually prints that none remain; step 3 lists the namespace's CSVs instead:
+   Then remove the `network-operator-ocp-olm/helmrelease.yaml` entry from the root `kustomization.yaml` and commit. Removing that release removes the current Subscription, named by the component's `subscription.name` value (`nvidia-network-operator` unless overridden), and the OperatorGroup. After an interrupted upgrade from an earlier bundle, the old `nvidia-network-operator-certified` Subscription, a Helm hook that no release owns, can remain, so the block deletes any Subscription left under either name, so OLM cannot install the operator again. It deletes them only after the release is gone, the namespace is confirmed to exist, the lookup succeeds, and each Subscription it found still subscribes to the package of its own name, as both Network Operator Subscriptions do; if either name now belongs to a Subscription for another package, it deletes nothing and lists it. It deletes only the Subscriptions that lookup found and checked: a name that does not exist is skipped, even if it is created after the lookup, and a Subscription is deleted even when the operator never installed and it records no CSV. The release normally deletes the current Subscription before this block runs, so it usually prints that none remain; step 3 lists the namespace's CSVs instead:
 
    ```bash
    NAMESPACE="nvidia-network-operator"      # replace with the component's namespace
@@ -586,10 +587,17 @@ Then uninstall in stages:
      oc get namespace "${NAMESPACE}" -o name &&
      SUBS="$(oc get subscription "${SUBSCRIPTION}" nvidia-network-operator-certified \
        -n "${NAMESPACE}" --ignore-not-found \
-       -o jsonpath='{range .items[*]}{.metadata.name}{" CSV: "}{.status.installedCSV}{"\n"}{end}')" &&
+       -o jsonpath='{range .items[*]}{.metadata.name}{" package: "}{.spec.name}{" CSV: "}{.status.installedCSV}{"\n"}{end}')" &&
      echo "${SUBS:-No Subscriptions remain}" &&
-     oc delete subscription "${SUBSCRIPTION}" nvidia-network-operator-certified \
-       -n "${NAMESPACE}" --ignore-not-found
+     OTHER_PACKAGE="$(printf '%s\n' "${SUBS}" | awk 'NF && $1 != $3')" &&
+     if [ -n "${OTHER_PACKAGE}" ]; then
+       echo "Do not delete; these Subscriptions are for another package: ${OTHER_PACKAGE}"
+       false
+     fi &&
+     FOUND="$(printf '%s\n' "${SUBS}" | awk 'NF {print $1}')" &&
+     if [ -n "${FOUND}" ]; then
+       printf '%s\n' "${FOUND}" | xargs oc delete subscription -n "${NAMESPACE}" --ignore-not-found
+     fi
    ```
 
 3. Delete the operator's CSV to remove the operator. Step 2 removed the OperatorGroup, so OLM shows the CSV as `Failed` with `NoOperatorGroup` until then. Set `CSV` to a name step 2 printed, or to the Network Operator CSV the listing shows; leave it empty when step 2 printed no CSV and the listing shows no Network Operator CSV. The block then deletes an OperatorGroup an earlier bundle left as a Helm hook, but only when no CSV of the namespace's own remains, so it can be rerun if it stopped after the CSV was deleted; it prints the remaining CSVs instead when one, such as an unedited or wrong `CSV`, is still installed:
