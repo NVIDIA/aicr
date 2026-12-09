@@ -472,14 +472,14 @@ fi
 # Check for orphaned CRDs from previous deployments.
 # Scoped to the CRD groups the releases in this bundle install, matched
 # exactly: a subgroup of a scanned group is scanned only when the bundle
-# installs the release that owns it, so CRDs a provider installed are never
-# offered for deletion.
+# installs the release that owns it. A scanned group's CRDs are listed
+# whoever installed them, a provider's included.
 ORPHANED_CRD_GROUPS="" ORPHANED_CRD_GROUPS="${ORPHANED_CRD_GROUPS} nvidia.com resource.nvidia.com nfd.k8s-sigs.io"
 for group in ${ORPHANED_CRD_GROUPS}; do
   orphaned=$(kubectl ${KUBECTL_CONN[@]+"${KUBECTL_CONN[@]}"} get crd -o name 2>/dev/null | grep "/[^.]*\.${group}$" || true)
   if [[ -n "${orphaned}" ]]; then
     echo "WARNING: orphaned CRDs from previous deployment: ${orphaned}"
-    echo "  These may cause conflicts. Delete with: ${KUBECTL_HINT} delete ${orphaned}"
+    echo "  These may cause conflicts. If no other installer owns them, delete with: ${KUBECTL_HINT} delete ${orphaned}"
   fi
 done
 

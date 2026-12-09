@@ -35,6 +35,11 @@ Snapshot-based generation requires
 `true`, so a cluster created without Mistral's GPU Operator fails closed
 instead of resolving to a bundle with no GPU stack.
 
+The `mistral-managed` bundle still installs the NVIDIA DRA driver, so the
+pre-flight of its `deploy.sh` lists the CRDs in `resource.nvidia.com` as
+possibly orphaned. Mistral's GPU Operator installs `computedomains` and
+`computedomaincliques` in that group from v26.7.0: do not delete them.
+
 Mistral's GPU Operator installs as Helm release `gpu-operator` in namespace
 `gpu-operator`, the coordinates the recipe also uses. To tell the two apart,
 the recipe labels the `ClusterPolicy` it installs `aicr.run/installed-by: aicr`,
