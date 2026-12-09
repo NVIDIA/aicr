@@ -82,7 +82,7 @@ The Network Operator pin fixes the operator and the images its CSV lists, but no
 
 OLM creates an InstallPlan for the pinned CSV and waits. Nothing that needs the operator's CRDs can succeed until the plan is approved and the CSV is installed, so deploy in stages:
 
-1. Deploy the bundle. With `deploy.sh`, the first component whose resources need a pinned operator's CRDs fails, and the script stops there. In the stock bundle that is `cert-manager-ocp`, before the other pinned Subscriptions exist: approve cert-manager with the steps below and run `deploy.sh` again. That run creates the GPU Operator's and the Network Operator's Subscriptions and stops at `network-operator-ocp`, which deploys before `gpu-operator-ocp`; approve both operators and run it once more. `./deploy.sh --best-effort` instead continues past those failures, so one run creates all three Subscriptions; approve all three, then run `deploy.sh` again. With `--readiness-hooks`, each readiness gate waits for a `Succeeded` CSV, so approve the plan before the gate times out. The GPU Operator's and the Network Operator's gates can pass before approval: each accepts any `Succeeded` CSV in its namespace, and cert-manager installs for all namespaces, so unless CSV copying is disabled, OLM's copy of the cert-manager CSV there satisfies the gate, and the component that needs the operator's CRDs fails until you approve that operator's plan.
+1. Deploy the bundle. With `deploy.sh`, the first component whose resources need a pinned operator's CRDs fails, and the script stops there. In the stock bundle that is `cert-manager-ocp`, before the other pinned Subscriptions exist: approve cert-manager with the steps below and run `deploy.sh` again. That run creates the GPU Operator's and the Network Operator's Subscriptions and stops at `network-operator-ocp`, which deploys before `gpu-operator-ocp`; approve both operators and run it once more. `./deploy.sh --best-effort` instead continues past those failures, so one run creates all three Subscriptions; approve all three, then run `deploy.sh` again. With `--readiness-hooks`, each readiness gate waits for a `Succeeded` CSV, so approve the plan before the gate times out. The GPU Operator's gate can pass before approval: it accepts any `Succeeded` CSV in `gpu-operator`, and cert-manager installs for all namespaces, so unless CSV copying is disabled, OLM's copy of the cert-manager CSV there satisfies the gate, and `gpu-operator-ocp` fails on its missing CRD until you approve the GPU Operator plan. The Network Operator's gate accepts only the CSV OLM installed for the `nvidia-network-operator` package, so it waits for that operator's own plan.
 2. Inspect the InstallPlan the Subscription references. Approve it only if it installs the pinned CSV, plus any dependency you expect:
 
    ```bash
@@ -101,7 +101,7 @@ OLM creates an InstallPlan for the pinned CSV and waits. Nothing that needs the 
    oc wait csv "${PIN}" -n "${NAMESPACE}" --for=jsonpath='{.status.phase}'=Succeeded --timeout=10m
    ```
 
-   Wait for the pinned CSV by name: the readiness gate accepts any `Succeeded` CSV in the namespace, so it can pass on an older version or, in `gpu-operator` and `nvidia-network-operator`, on cert-manager's copied CSV.
+   Wait for the pinned CSV by name: the readiness gate accepts any `Succeeded` CSV in the namespace, so it can pass on an older version or, in `gpu-operator`, on cert-manager's copied CSV.
 
 4. Continue the deployment: run `deploy.sh` again, or sync the failed Argo CD Applications as [Deployers](#deployers) describes. On Flux, `cert-manager-ocp`, `network-operator-ocp` and `gpu-operator-ocp` fail their first install until the plan is approved, and helm-controller retries a failed install only by uninstalling it, so they can stay failed after approval. Once the pinned CSV has `Succeeded`, run each failed `HelmRelease` again, for example `flux reconcile helmrelease gpu-operator-ocp -n flux-system --force` (substitute the bundle's `--flux-namespace`). Reconcile `network-operator-ocp` before `gpu-operator-ocp`: `gpu-operator-ocp` depends on it, and `--force` does not bypass that dependency.
 
@@ -147,14 +147,15 @@ The check above and the switch to Manual approval are not atomic: OLM can still 
 
 Each OLM component carries a `readiness.yaml` with Chainsaw assertions:
 
-1. **CSV Succeeded** — a ClusterServiceVersion in the operator's namespace has reached `phase: Succeeded`. Every gate checks this.
+1. **CSV Succeeded** — a ClusterServiceVersion in the operator's namespace has reached `phase: Succeeded`. Every gate checks this; the Network Operator's gate counts only the CSV OLM installed for the `nvidia-network-operator` package, which OLM labels `operators.coreos.com/nvidia-network-operator.<namespace>`. Its namespace and package are fixed in the gate. A bundle that overrides `subscription.name` times out at this gate unless you supply a matching one, where earlier releases' gate passed on any `Succeeded` CSV in the namespace; a `namespace` override needed a matching gate before as well.
 2. **Subscription installed** — the Subscription's `status.installedCSV` is not empty. Only the cert-manager gate checks this.
 
 OLM advances the CSV to `Succeeded` only once the operator's install strategy
 (its Deployment) reports available. The CSV check matches any `Succeeded` CSV in
-the namespace, not the operator's own: in `gpu-operator` and
-`nvidia-network-operator`, OLM's copy of the cert-manager CSV (cert-manager
-installs for all namespaces) can satisfy it unless CSV copying is disabled.
+the namespace, not the operator's own: in `gpu-operator`, OLM's copy of the
+cert-manager CSV (cert-manager installs for all namespaces) can satisfy it
+unless CSV copying is disabled. Any gate can also pass on an older version of
+the operator's own CSV.
 To confirm the operator itself installed, check its CSV by name as
 [Approving the install](#approving-the-install) describes.
 
@@ -474,7 +475,7 @@ Without `--readiness-hooks`, OLM and CR charts still deploy but there is no gate
 
 Bundles from earlier releases subscribed `network-operator-ocp-olm` to package `nvidia-network-operator-certified` on channel `v24.7`, which the certified-operators catalog does not offer, so OLM never installed the Network Operator. The component now subscribes to package `nvidia-network-operator` on channel `v26.7`, and its OperatorGroup targets the component's namespace unless `operatorGroup.targetNamespaces` lists others, since the operator supports only the OwnNamespace and SingleNamespace install modes. The package name is also the Subscription's name, so upgrading replaces one Subscription with another.
 
-Every deployer except Flux applied the old Subscription as a release resource and removes it on upgrade. Under Flux, those bundles made it a Helm hook, which no release owns, so the upgrade creates the new Subscription and leaves the old one in place. OLM resolves the Subscriptions in a namespace together, so the old, unresolvable one keeps the new one in `ResolutionFailed`. After the first Flux upgrade, remove it:
+Every deployer except Flux applied the old Subscription as a release resource and removes it on upgrade. Under Flux, those bundles made it a Helm hook, which no release owns, so the upgrade creates the new Subscription and leaves the old one in place. OLM resolves the Subscriptions in a namespace together, so the old, unresolvable one keeps the new one in `ResolutionFailed`. Those bundles also made the all-namespaces OperatorGroup a hook. If Flux first installed the release client-side (helm-controller older than v1.5.0, or `install.serverSideApply: false`), set `spec.upgrade.serverSideApply: enabled` on the `network-operator-ocp-olm` HelmRelease before upgrading, as [Deployers](#deployers) describes: otherwise the upgrade adopts that OperatorGroup without its new target namespace, and the approved CSV fails with `UnsupportedOperatorGroup`. After the first Flux upgrade, remove the old Subscription:
 
 ```bash
 NAMESPACE="nvidia-network-operator"   # replace with the component's namespace
@@ -489,7 +490,7 @@ FLUX_NS="flux-system"   # replace with the bundle's --flux-namespace, if set
 flux reconcile helmrelease network-operator-ocp -n "${FLUX_NS}" --reset
 ```
 
-**Rolling back.** Bundles from earlier releases bring back the all-namespaces OperatorGroup, which the operator does not support: the installed CSV moves to `Failed` with `UnsupportedOperatorGroup`. They also replace the corrected Subscription with the old `nvidia-network-operator-certified` one, which does not resolve. When rolling back other changes, keep this component's package, channel and OperatorGroup scope from this release. If a rollback already restored them, deploy this layout again. Under Flux, the old Subscription is a Helm hook that the redeploy leaves in place, so then delete it; do not approve anything yet, because the CSV recovery below may be needed first:
+**Rolling back.** Deploying a bundle from an earlier release is an upgrade to the older chart, and it brings back the all-namespaces OperatorGroup, which the operator does not support: the installed CSV moves to `Failed` with `UnsupportedOperatorGroup`. It also replaces the corrected Subscription with the old `nvidia-network-operator-certified` one, which does not resolve. When rolling back other changes, keep this component's package, channel and OperatorGroup scope from this release. A native rollback (`helm rollback`, or a Flux rollback remediation) differs: it does not run the earlier chart's hooks, so under Flux it removes the current OperatorGroup and Subscription without re-creating the old ones, as [Deployers](#deployers) describes, and the CSV fails with `NoOperatorGroup` instead. Either way, deploy this layout again. If an earlier bundle already restored the old objects, under Flux, the old Subscription is a Helm hook that the redeploy leaves in place, so then delete it; do not approve anything yet, because the CSV recovery below may be needed first:
 
 ```bash
 NAMESPACE="nvidia-network-operator"   # replace with the component's namespace
@@ -504,7 +505,7 @@ oc get subscription nvidia-network-operator -n "${NAMESPACE}" \
   -o jsonpath='{.status.conditions[?(@.type=="ResolutionFailed")].message}{"\n"}'
 ```
 
-If the message names an unreferenced Network Operator CSV, set `CSV` to that exact name and run the block. OLM then creates an InstallPlan for the pinned CSV: approve it as [Approving the install](#approving-the-install) describes. The operator is stopped from the delete until that plan installs it again; its CRDs and the `NicClusterPolicy` stay in place.
+If the message names an unreferenced Network Operator CSV, compare it with the pin first. If it is newer, approving the pinned plan would move the operator back under the CRDs the newer version installed: pin that version instead (`--set networkoperatorocpolm:subscription.startingCSV=<CSV>`) and redeploy before going on. Then set `CSV` to that exact name and run the block. OLM then creates an InstallPlan for the pinned CSV: approve it as [Approving the install](#approving-the-install) describes. The operator is stopped from the delete until that plan installs it again; its CRDs and the `NicClusterPolicy` stay in place.
 
 ```bash
 CSV="<csv-name>"   # replace with the CSV named in the message
@@ -545,22 +546,29 @@ Then uninstall in stages:
      fi
    ```
 
-2. First check that no other operator is installed in the namespace. Removing the release deletes the OperatorGroup, and without one OLM marks every CSV in the namespace `Failed` with `NoOperatorGroup`, not only the Network Operator's. The stock layout gives the Network Operator its own namespace. If the block lists another operator, do not remove this release while that operator uses the namespace: re-creating the OperatorGroup afterwards leaves a window in which OLM fails its CSV, and creating a second one beforehand fails every CSV there. Move the other operator to a namespace of its own, or remove it, first:
+2. First check that no other operator uses the namespace. Removing the release deletes the OperatorGroup, and without one OLM marks every CSV in the namespace `Failed` with `NoOperatorGroup`, not only the Network Operator's, and cannot install a Subscription still waiting there. The block stops on any CSV of the namespace's own that is not the Network Operator's, and on any Subscription other than the two Network Operator names, including one that has no CSV yet. It cannot see one created after it runs, so keep other installations out of the namespace until step 3 is done. The stock layout gives the Network Operator its own namespace. If the block lists another operator, do not remove this release while that operator uses the namespace: re-creating the OperatorGroup afterwards leaves a window in which OLM fails its CSV, and creating a second one beforehand fails every CSV there. Move the other operator to a namespace of its own, or remove it, first:
 
    ```bash
-   NAMESPACE="nvidia-network-operator"   # replace with the component's namespace
+   NAMESPACE="nvidia-network-operator"      # replace with the component's namespace
+   SUBSCRIPTION="nvidia-network-operator"   # replace with the component's subscription.name, if set
    oc get namespace "${NAMESPACE}" -o name &&
      CSVS="$(oc get csv -n "${NAMESPACE}" -l '!olm.copiedFrom' -o name)" &&
-     OTHERS="$(printf '%s\n' "${CSVS}" | grep -v '/nvidia-network-operator\.' || true)" &&
+     SUBS="$(oc get subscription -n "${NAMESPACE}" -o name)" &&
+     OTHERS="$( { printf '%s\n' "${CSVS}" |
+         grep -v -e '^$' -e '^clusterserviceversion.operators.coreos.com/nvidia-network-operator\.'
+       printf '%s\n' "${SUBS}" |
+         grep -v -x -F -e '' -e "subscription.operators.coreos.com/${SUBSCRIPTION}" \
+           -e 'subscription.operators.coreos.com/nvidia-network-operator-certified'
+     } || true)" &&
      if [ -z "${OTHERS}" ]; then
-       echo "No other operator in ${NAMESPACE}; continue with step 2"
+       echo "No other operator in ${NAMESPACE}; remove the release"
      else
-       echo "Do not continue; these operators need the OperatorGroup: ${OTHERS}"
+       echo "Do not remove the release; these need the OperatorGroup: ${OTHERS}"
        false
      fi
    ```
 
-   Then remove the `network-operator-ocp-olm/helmrelease.yaml` entry from the root `kustomization.yaml` and commit. Removing that release removes the current Subscription, named by the component's `subscription.name` value (`nvidia-network-operator` unless overridden), and the OperatorGroup. After an interrupted upgrade from an earlier bundle, the old `nvidia-network-operator-certified` Subscription, a Helm hook that no release owns, can remain, so the block deletes any Subscription left under either name, so OLM cannot install the operator again. It deletes them only after the release is gone, the namespace is confirmed to exist, and the lookup succeeds; a name that does not exist is skipped, and a Subscription is deleted even when the operator never installed and it records no CSV. Note any CSV it prints, because step 3 needs it:
+   Then remove the `network-operator-ocp-olm/helmrelease.yaml` entry from the root `kustomization.yaml` and commit. Removing that release removes the current Subscription, named by the component's `subscription.name` value (`nvidia-network-operator` unless overridden), and the OperatorGroup. After an interrupted upgrade from an earlier bundle, the old `nvidia-network-operator-certified` Subscription, a Helm hook that no release owns, can remain, so the block deletes any Subscription left under either name, so OLM cannot install the operator again. It deletes them only after the release is gone, the namespace is confirmed to exist, and the lookup succeeds; a name that does not exist is skipped, and a Subscription is deleted even when the operator never installed and it records no CSV. The release normally deletes the current Subscription before this block runs, so it usually prints that none remain; step 3 lists the namespace's CSVs instead:
 
    ```bash
    NAMESPACE="nvidia-network-operator"      # replace with the component's namespace
