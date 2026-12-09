@@ -8,6 +8,8 @@ Documentation only. [Draft catalog implementation #4246](https://github.com/NVID
 provides generation examples, not shipped or mixed-hardware-qualified support.
 The design remains under review, including the pool input model and propagation
 of pool settings beyond the GPU driver.
+The single-file recipe input and interim validation guard are proposed changes;
+neither is implemented by #4246.
 
 ## Introduction
 
@@ -148,6 +150,28 @@ This is a proposed, bounded binary change, not a flag available today. The full
 pool schema, component mappings and conflict rules still need design. The
 catalog-based experiment below verifies that the existing overrides can carry
 and persist the values; it is not the intended cluster-author workflow.
+The small-change claim applies to file loading and routing, not to completing
+all per-component support, conflict checks or lifecycle integration.
+
+### Pool selection, defaults and ownership
+
+- A pool has a stable name and explicit node selection. Initially, require a
+  common membership label with a different value per pool, making selections
+  disjoint. Reject empty or ambiguous definitions before generating output.
+- Apply common defaults independently to each pool, with explicit pool settings
+  taking precedence on supported pool-specific fields. Conflicting requests for
+  shared settings are errors, not a reason to silently pick one pool's value.
+- The saved recipe is the source of generated settings and resource identities.
+  AICR emits shared GPU Operator/NFD configuration once and separate pool
+  resources. NVKE's selected deployment executor applies those artifacts; this
+  ADR does not add another installer or choose a controller integration.
+- Pool driver policies are non-default. A GPU node matching no configured pool
+  receives no pool-specific driver policy from this bundle; there is no implicit
+  catch-all. Generation cannot discover actual unmatched nodes. Live inventory
+  coverage and reconciliation are separate NVKE/validation work.
+- Auxiliary objects belong to one pool and must not bypass component input
+  checks. ConfigMap references and identities use explicit namespaces; a missing
+  namespace must not hide a collision in the release namespace.
 
 ### Generation example: drivers and networking
 
@@ -196,30 +220,20 @@ The complete fixture generates:
 | One `NodeWright` resource | Loads RDMA modules only on the selected GB200 pool. |
 | Four each of `SriovNetworkNodePolicy`, `IPPool` and `SriovIBNetwork` | Per-rail PCI devices, VF counts, MTU, addressing, node selection and attachment/resource names. |
 
-Use a candidate binary containing #4246 and run from its checkout:
-
-```bash
-aicr recipe --data examples/nvke-multi-pool/catalog --service nvke --output recipe.yaml
-aicr bundle --data examples/nvke-multi-pool/catalog --recipe recipe.yaml \
-  --deployer helm \
-  --set-file gpuoperator:poolConfiguration=examples/nvke-multi-pool/pools.yaml \
-  --set-file networkoperator:poolConfiguration=examples/nvke-multi-pool/pools.yaml \
-  --set-file rdmamodules:poolConfiguration=examples/nvke-multi-pool/pools.yaml \
-  --set-file sriovibnetworks:poolConfiguration=examples/nvke-multi-pool/pools.yaml \
-  --output ./multi-pool-bundle
-```
-
-These generate files for inspection; they do not deploy a cluster. The catalog,
-versions and hardware settings are experimental fixtures. This bundle-time input
-is not the final recipe-owned pool model: it neither selects production intent
-recipes nor persists all effective pool settings in the recipe. Ordinary scalar
-requests without the opt-in catalog retain their current behavior.
+The [experiment's README](https://github.com/marklee77/aicr/blob/feat/nvke-multi-pool-catalog/examples/nvke-multi-pool/README.md)
+contains runnable commands for a candidate binary with its embedded templates.
+That temporary workflow uses `--data` and component-specific `--set-file`
+arguments. It does not provide the proposed `--pool-config` flag, choose
+production intent recipes or persist those bundle-time inputs automatically.
+The fixture values and catalog are generation examples, not qualified recipes;
+ordinary scalar requests without that catalog retain their current behavior.
 
 ### Required AICR changes
 
-The existing matcher, merge helpers, manifest renderer and deployment formats
-remain in use. The changes are to catalog configuration and the Go paths that
-prepare and check the generated configuration:
+Reuse existing structured values, merge helpers, manifest rendering and
+serialization for the input extension. The generation work must address the
+areas below; any further resolution/composition changes depend on the agreed
+pool-to-component mappings.
 
 | Area / code | Existing support and gap | Required change |
 |---|---|---|
@@ -268,7 +282,7 @@ Use existing single-pool output as a reference for checking that generation
 preserves supplied settings. This is a configuration comparison, not a hardware
 qualification matrix. The affected software includes:
 
-| Component | Catalog configuration to preserve or extend |
+| Component | Required generation behavior; not all implemented by #4246 |
 |---|---|
 | GPU Operator | Named driver policies, module settings and selectors. Represent toolkit, device-plugin and exporter settings as shared values and reject conflicting pool requests for them. |
 | Network Operator | Shared networking infrastructure with targeted NIC policies, SR-IOV configuration and IPAM/network attachments. The pinned 26.10 CRD also exposes node-selected `NicNodePolicy` driver/device-plugin settings; the experiment uses inbox drivers and does not exercise that API. |
@@ -302,7 +316,9 @@ Kubeflow runtimes contain GPU counts and fabric settings; Slurm nodesets contain
 typed GPU resources; Kueue and Topograph describe resource admission and topology.
 The example uses CLI recipe/bundle generation. Reconciliation and rollout changes
 in the [AICR operator](027-aicr-operator.md), or another deployment controller,
-belong to separate integration work. Generator version compatibility remains in
+belong to separate integration work. Such support is required by the broader
+NVKE effort if that is its selected deployment path; it is not optional merely
+because it is outside this ADR. Generator version compatibility remains in
 scope: the prototype renders on AICR 1.4.0 but fails on 1.2.0 (missing `fail`).
 
 ## Consequences
@@ -328,10 +344,15 @@ scope: the prototype renders on AICR 1.4.0 but fails on 1.2.0 (missing `fail`).
   ownership, validation and evidence semantics. Reject invalid/empty pool lists
   rather than falling back to a global policy. A pool must specify its driver
   version even if the catalog has a global pin. No implicit migration.
-- **Artifacts:** retain existing input forms and artifact kinds. Follow
-  [ADR-022](022-artifact-maturity-and-deprecation.md) for wire changes and strict
-  readers for saved recipe changes. Preserve legacy snapshot, result and
-  evidence formats; this ADR introduces no pool-scoped result schema.
+- **Artifacts:** preserve existing legacy input forms and artifact kinds, and
+  follow [ADR-022](022-artifact-maturity-and-deprecation.md) for saved recipe
+  changes. Use a pool-bearing `RecipeResult` schema version accepted only by
+  readers supporting the new pool semantics and guard. Stamping the producer
+  version or adding an override key is not enough: older binaries may ignore
+  those fields. Test rejection by unsupported readers and preserve the legacy
+  version when no pool input is supplied.
+  Legacy snapshot, result and evidence formats remain unchanged; this ADR adds
+  no pool-scoped result schema.
 - **Generation acceptance:** compare mixed output with each selected single-pool
   configuration. Cover legacy outputs for seven deployers, scalar/typed
   overrides, independent defaults, invalid inputs, save/reload, resource
@@ -352,7 +373,8 @@ scope: the prototype renders on AICR 1.4.0 but fails on 1.2.0 (missing `fail`).
   report or pass attestation is emitted and that ordinary legacy validation is
   unchanged. Detect declared pool configuration, not GPU names or a node-count
   heuristic. Remove this restriction only when the follow-on support is
-  implemented and qualified.
+  implemented and qualified. The guard detects declared pool configuration; it
+  does not discover mixed hardware from an ordinary legacy recipe.
 
 ### Follow-on runtime qualification
 
@@ -375,55 +397,32 @@ they do not gate acceptance of this configuration-generation design.
 Generation checks do not qualify a configuration for deployment. Existing
 constraints and known incompatibilities still apply.
 
-### Completed local checks
+### Completed local generation checks
 
-Tests used unmodified AICR source at
-[`0e1cdf1`](https://github.com/NVIDIA/aicr/tree/0e1cdf152be892d3a1f1aa546bded7d209f13b0e),
-a released 1.4.0 binary and pinned GPU Operator schemas. Tests loaded the proposed
-catalog additions through a local `--data` directory. The prototype catalog,
-preparation helper and test harness are local exploration artifacts, not tests
-wired into this PR’s CI.
+The experiments establish generation behavior, not a supported deployment.
+Earlier native-manifest tests used released AICR 1.4.0 and source
+[`0e1cdf1`](https://github.com/NVIDIA/aicr/tree/0e1cdf152be892d3a1f1aa546bded7d209f13b0e).
+The newer catalog experiment in [#4246](https://github.com/NVIDIA/aicr/pull/4246)
+builds on
+[`500cec4`](https://github.com/NVIDIA/aicr/tree/500cec4553fb4f93eca37aadc4e595db726f0a1d)
+and embeds the additional templates. Its Go tests are separate from this
+Markdown-only ADR PR.
 
 | Check | Result and limit |
 |---|---|
-| Driver-only comparison | Pool driver specs match stock GB200/GB300 driver-CR references except intentional identity/selection differences. Operator Deployment and non-driver ClusterPolicy fields match; this earlier prototype omits fabric resources. |
-| Pool independence | Reordering, removing either pool, same-model pools and a three-pool case passed. |
-| Overrides/defaults | False/zero, empty tolerations, sidecars, registries and independent upgrades passed. The helper preserves nested manager/upgrade defaults; plain replacement had lost manager image settings. |
-| Invalid inputs | Guards rejected missing/duplicate names, absent versions, ambiguous selectors, unsupported fields, owned-reference failures and duplicate resources. Complete Go name/type/reference validation remains unimplemented. |
-| Public API shape | Positive policies passed the v26.7.2 and v26.7.3 CRD OpenAPI schemas. These checks do not emulate all admission, CEL or controller behavior. |
-| Deployment formats | Seven formats produced matching policies after wrapper rendering, including Flux’s deferred template. No controller applied them. |
-| Chart coupling | Renaming the upstream template broke the earlier adapter, not native generation. Native generation did not invoke Helm. |
-| Image handling | BOM extraction found both versions. The shared recipe could not determine per-pool image targets; that remains a tooling gap. |
+| Driver and fabric output | Mixed output matches both single-pool driver references and 14 fabric/module specifications after intended identity/targeting changes. Shared GPU Operator settings match. |
+| Pool isolation | Reorder/removal, same-model driver settings and distinct RDMA selectors/NIC addresses generate independently. This does not prove restart or host-state isolation. |
+| Input checks | Focused tests cover selected invalid inputs, composed rail collisions, ConfigMap namespace/ownership and injected driver-manager settings. Complete pool-schema and cross-component validation remain implementation work. |
+| Existing deployment formats | Earlier driver-only experiments produced matching post-manifest resources for all seven formats, including Flux wrapper rendering. No deployment controller applied them. |
+| Schema checks | Driver policies passed pinned GPU Operator schemas. Twelve current custom resources passed available pinned-chart schemas; four IPPool schemas were unavailable in those artifacts. Schema checks do not emulate admission/CEL or reconciliation. |
+| Recipe persistence | A local catalog fixture supplied the shared pool map once through YAML aliases. Generation saved its component overrides, and bundling the saved recipe without the original catalog/flags produced identical component values. This tests existing storage, not the proposed single-file CLI or the full pool model. |
+| Chart coupling and images | Native manifests avoid the upstream chart's private driver-template name; BOM extraction finds both driver versions. Per-pool image-target/mirroring support remains a tooling gap, and an image reference does not prove image availability or compatibility. |
+| Runtime validation | Neither the interim rejection guard nor pool-aware runtime validation is implemented by #4246. Its opt-in overlay suppresses the inherited assertion for the old scalar RDMA resource name without claiming a replacement pool pass. |
 
-Follow-up comparisons used catalog
-[`500cec4`](https://github.com/NVIDIA/aicr/tree/500cec4553fb4f93eca37aadc4e595db726f0a1d)
-with local additions and the same released binary. The mixed GB200/GB300 output
-preserves both driver specifications and all 15 GB200 network/module resource
-specifications after declared naming and selection changes. Shared GPU Operator
-configuration matches both baselines; every shared component-values difference
-is accounted for. The six runtime charts above render, and selector checks pass
-against hypothetical nodes with overlapping NIC capabilities. Thirteen custom
-resources pass the available pinned-chart schemas; the four IPPool schemas were
-not available in those artifacts. These checks do not emulate admission or
-controller behavior.
-
-The follow-up catalog is explicitly selected through `--data`, not ready for
-unconditional central-catalog activation. Its generic NVKE overlay also affects
-single-GPU requests using that catalog, which fail without pool input. An
-integration must preserve the legacy selection path. The existing GB200 NCCL
-runtime also names the original rail attachments; pool-aware validation must
-use the attachments generated for its selected pool. The full-bundle prototype
-supplies fabric selectors separately from the driver list; integrating those
-inputs must keep pool and fabric selection consistent. These are follow-up
-integration tasks, not demonstrated deployment support.
-
-Deployment, runtime confirmation and questionable controller/software
-combinations remain separate investigation and qualification work.
-
-The earlier local prototype suite passed with the race detector: 13 test functions and 11 table
-subcases. No cluster was accessed, no Mokka integration was qualified and no GPU
-workload ran. Image-name formatting is not proof that a particular image exists
-or works on the intended hardware.
+No cluster was accessed, no Mokka integration was qualified and no GPU workload
+ran. The experiment does not establish mixed-network coexistence, live NIC
+advertisement, controller behavior, migration or upgrade safety. Those results
+remain with the broader recipe/integration and qualification effort.
 
 ## Alternatives Considered
 
