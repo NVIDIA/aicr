@@ -16,10 +16,14 @@ package upgrade
 
 import (
 	"encoding/json"
+	"io"
 	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 )
 
 // crdOwnersFindingsReport is a check that found two CRDs the target's release
@@ -147,5 +151,55 @@ func TestNewReportCopiesCRDOwners(t *testing.T) {
 	given.Findings[0].Name = "changed"
 	if got := report.CRDOwners.Findings[0].Name; got != "widgets.example.io" {
 		t.Errorf("report finding = %q, want the report to own its findings", got)
+	}
+}
+
+// TestWriteCRDOwnersEscapesControlCharacters pins that no field of a finding
+// can emit a control byte into the table. LiveRelease and LiveNamespace come
+// from CRD annotations anyone with CRD write access sets, and a newline or an
+// ANSI sequence there could forge a row or hide one.
+func TestWriteCRDOwnersEscapesControlCharacters(t *testing.T) {
+	t.Parallel()
+
+	const hostile = "a\nb\x1b[31m"
+	report := NewReport(nil, ReportOptions{
+		From: "cluster", To: "./bundle", Deployer: "helm",
+		AtRisk: &AtRiskReport{Scanned: true},
+		CRDOwners: &CRDOwnersReport{Checked: true, Expected: 1, Installed: 1, Findings: []CRDOwnerFinding{{
+			Name: hostile, Component: hostile, Release: hostile, Namespace: hostile,
+			LiveRelease: hostile, LiveNamespace: hostile,
+		}}},
+	})
+
+	var sb strings.Builder
+	if err := WriteTable(&sb, report); err != nil {
+		t.Fatalf("WriteTable() error = %v", err)
+	}
+	got := sb.String()
+	if strings.ContainsRune(got, 0x1b) {
+		t.Errorf("ESC survived into the table:\n%s", got)
+	}
+	if strings.Contains(got, "\nb") {
+		t.Errorf("an injected newline started a line:\n%s", got)
+	}
+	// Six cells carry the field: component, CRD, and both halves of two releases.
+	if n := strings.Count(got, `a\nb\x1b[31m`); n != 6 {
+		t.Errorf("escaped field rendered %d times, want 6:\n%s", n, got)
+	}
+}
+
+// TestWriteCRDOwnersPropagatesWriteFailure is the at-risk table's test for this
+// one: the rows go through their own tabwriter, so a failed Flush loses them
+// while the section's other writes may still succeed.
+func TestWriteCRDOwnersPropagatesWriteFailure(t *testing.T) {
+	t.Parallel()
+
+	report := crdOwnersFindingsReport(t)
+	err := writeCRDOwners(failingWriter{}, &errWriter{w: io.Discard}, &report.CRDOwners)
+	if err == nil {
+		t.Fatal("writeCRDOwners on a failing writer returned nil")
+	}
+	if errorstest.ReportedCode(err) != errors.ErrCodeInternal {
+		t.Errorf("error = %v, want ErrCodeInternal", err)
 	}
 }

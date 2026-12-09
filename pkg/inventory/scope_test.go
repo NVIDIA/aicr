@@ -167,6 +167,7 @@ func TestDeployerScopeCoversShortenedFluxNames(t *testing.T) {
 		"a-long-target-namespace-a-component-with-6278757063b2",
 		"a-long-target-namespace-a-component-with-7d167a3d14da",
 		"a-long-target-namespace-a-component-with-f0e9613fb3ce",
+		"a-long-target-namespace-a-component-with-fbf3df0172d8",
 	} {
 		if got := within.covers(name); got != confident {
 			t.Errorf("covers(%q) = %v, want confident", name, got)

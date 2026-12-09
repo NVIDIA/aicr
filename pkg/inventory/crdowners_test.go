@@ -76,6 +76,14 @@ func TestScanCRDOwners(t *testing.T) {
 			}},
 		},
 		{
+			name:          "another release in the same namespace owns it",
+			crd:           helmOwnedCRD(want.Name, "gateway-api-crds-old", want.Namespace),
+			wantInstalled: 1,
+			wantFindings: []CRDOwnerMismatch{{
+				CRDOwner: want, LiveRelease: "gateway-api-crds-old", LiveNamespace: want.Namespace,
+			}},
+		},
+		{
 			name:          "the same release name in another namespace owns it",
 			crd:           helmOwnedCRD(want.Name, want.Release, "default"),
 			wantInstalled: 1,
@@ -326,6 +334,21 @@ func TestScanCRDOwnersHonorsCancellation(t *testing.T) {
 	if actions := client.Actions(); len(actions) != 0 {
 		t.Errorf("actions = %v, want none after cancellation", actions)
 	}
+}
+
+// TestScanCRDOwnersNamesItsReadOnAnAbortMidList covers the abort that lands
+// while the List is in flight: the message has to name this read, not the
+// at-risk scan that shares the list helper.
+func TestScanCRDOwnersNamesItsReadOnAnAbortMidList(t *testing.T) {
+	t.Parallel()
+
+	client := scanClient()
+	client.PrependReactor("list", "customresourcedefinitions",
+		func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, stderrors.Join(stderrors.New("get customresourcedefinitions"), context.Canceled)
+		})
+	_, err := scanCRDOwners(t.Context(), client, []CRDOwner{gatewayOwner()})
+	errorstest.WantError(t, err, errors.ErrCodeCanceled, crdOwnersSubject)
 }
 
 func TestCRDOwners(t *testing.T) {

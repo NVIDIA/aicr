@@ -215,6 +215,20 @@ func TestAttributeRecord(t *testing.T) {
 			want: longNamed.Name, wantKind: matchInjected,
 		},
 		{
+			name:     "flux reads a shortened pre folder",
+			deployer: DeployerFlux, comps: []Component{longNamed},
+			record: helmRec("a-long-target-namespace-a-component-with-f0e9613fb3ce", "a-long-target-namespace",
+				"deployed", "0.1.0", nil),
+			want: longNamed.Name, wantKind: matchInjected,
+		},
+		{
+			name:     "flux reads a shortened readiness folder",
+			deployer: DeployerFlux, comps: []Component{longNamed},
+			record: helmRec("a-long-target-namespace-a-component-with-fbf3df0172d8", "a-long-target-namespace",
+				"deployed", "0.1.0", nil),
+			want: longNamed.Name, wantKind: matchInjected,
+		},
+		{
 			name:     "flux reads an injected folder that only the phase pushes over the limit",
 			deployer: DeployerFlux, comps: []Component{edgeNamed},
 			record: helmRec("agentgateway-system-a-component-thirty-o-0a391db4fe81", "agentgateway-system",

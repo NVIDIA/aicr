@@ -251,6 +251,11 @@ func TestUpgradeCheckCRDOwnersReadsABundleTarget(t *testing.T) {
 			t.Parallel()
 
 			f, recipePath := crdOwnerCluster(t)
+			// A disabled component installs nothing, so its manifest files
+			// have no release in the record and must not refuse the check.
+			disabled := "  - name: example-disabled\n    type: Helm\n    namespace: disabled-system\n" +
+				"    overrides:\n      enabled: false\n    manifestFiles:\n      - " + crdsOnlyManifest + "\n"
+			appendFile(t, recipePath, disabled)
 			bundle := crdOwnerBundle(t, recipePath, tt.deployer, tt.files)
 			if _, err := f.client(t).UpgradeCheck(t.Context(),
 				UpgradeCheckRequest{From: FromCluster, To: bundle, Deployer: tt.deployer}); err != nil {
@@ -653,5 +658,19 @@ func TestUpgradeCheckCRDOwnersWithNoPostRelease(t *testing.T) {
 				t.Errorf("CRD owner reads = %+v, want one with Owners %+v", f.crdOpts, want)
 			}
 		})
+	}
+}
+
+func appendFile(t *testing.T, name, text string) {
+	t.Helper()
+	f, err := os.OpenFile(name, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatalf("setup: open %s: %v", name, err)
+	}
+	if _, err = f.WriteString(text); err != nil {
+		t.Fatalf("setup: append to %s: %v", name, err)
+	}
+	if err = f.Close(); err != nil {
+		t.Fatalf("setup: close %s: %v", name, err)
 	}
 }
