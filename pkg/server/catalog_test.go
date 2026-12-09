@@ -123,6 +123,40 @@ func TestNewCatalogClientRefusesMissingFile(t *testing.T) {
 	}
 }
 
+// standaloneFixtureDir is the standalone catalog the #3921 acceptance tests
+// share, maintained outside recipes/.
+func standaloneFixtureDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.Abs(filepath.Join("..", "..", "tests", "fixtures", "standalone-catalog"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// The server refuses to start on the standalone fixture without the manifest
+// its recipe reads, and names the file.
+func TestNewCatalogClientRefusesFixtureWithoutItsManifest(t *testing.T) {
+	captureOnEveryHost(t)
+	const manifest = "components/site-operator/manifests/fixture-rdma-net.yaml"
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(standaloneFixtureDir(t))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, filepath.FromSlash(manifest))); err != nil {
+		t.Fatal(err)
+	}
+	client, _, err := newCatalogClient(t.Context(), catalogSelection{dataDir: dir, externalOnly: true}, version)
+	if client != nil {
+		t.Error("newCatalogClient() returned a client with the error")
+		_ = client.Close()
+	}
+	errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+	if err == nil || !strings.Contains(err.Error(), manifest) {
+		t.Errorf("newCatalogClient() = %v, want it to name %s", err, manifest)
+	}
+}
+
 // A server over an external catalog returns the recipe the CLI resolves from
 // the same --data and --external-only, and every response names the catalog.
 func TestServerServesSelectedCatalog(t *testing.T) {
@@ -130,17 +164,22 @@ func TestServerServesSelectedCatalog(t *testing.T) {
 	captureOnEveryHost(t)
 	dir := providertest.WriteDir(t, serverCatalog())
 	layer := providertest.WriteDir(t, map[string][]byte{"registry.yaml": serverCatalog()["registry.yaml"]})
+	fixture := standaloneFixtureDir(t)
 	tests := []struct {
-		sel  catalogSelection
-		cli  aicr.RecipeSourceOption
-		mode string
+		name   string
+		sel    catalogSelection
+		cli    aicr.RecipeSourceOption
+		mode   string
+		intent string
 	}{
-		{catalogSelection{}, aicr.EmbeddedSource(), recipe.CatalogModeEmbedded},
-		{catalogSelection{dataDir: layer}, aicr.FilesystemSource(layer), recipe.CatalogModeLayered},
-		{catalogSelection{dataDir: dir, externalOnly: true}, aicr.ExternalFilesystemSource(dir), recipe.CatalogModeStandalone},
+		{"embedded", catalogSelection{}, aicr.EmbeddedSource(), recipe.CatalogModeEmbedded, ""},
+		{"layered", catalogSelection{dataDir: layer}, aicr.FilesystemSource(layer), recipe.CatalogModeLayered, ""},
+		{"standalone", catalogSelection{dataDir: dir, externalOnly: true}, aicr.ExternalFilesystemSource(dir), recipe.CatalogModeStandalone, ""},
+		{"standalone fixture", catalogSelection{dataDir: fixture, externalOnly: true}, aicr.ExternalFilesystemSource(fixture),
+			recipe.CatalogModeStandalone, "training"},
 	}
 	for _, tt := range tests {
-		t.Run(tt.mode, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			client, identity, err := newCatalogClient(t.Context(), tt.sel, version)
 			if err != nil {
 				t.Fatal(err)
@@ -155,14 +194,18 @@ func TestServerServesSelectedCatalog(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = cli.Close() })
-			want, err := cli.ResolveRecipe(t.Context(), aicr.RecipeRequest{Service: "eks"})
+			want, err := cli.ResolveRecipe(t.Context(), aicr.RecipeRequest{Service: "eks", Intent: tt.intent})
 			if err != nil {
 				t.Fatal(err)
 			}
 
 			routes := withCatalogHeaders(newRoutes(newRecipeHandler(client, nil), nil), identity)
 			w := httptest.NewRecorder()
-			routes["/v1/recipe"](w, httptest.NewRequest(http.MethodGet, "/v1/recipe?service=eks", nil))
+			target := "/v1/recipe?service=eks"
+			if tt.intent != "" {
+				target += "&intent=" + tt.intent
+			}
+			routes["/v1/recipe"](w, httptest.NewRequest(http.MethodGet, target, nil))
 			if w.Code != http.StatusOK {
 				t.Fatalf("GET /v1/recipe = %d: %s", w.Code, w.Body.String())
 			}
