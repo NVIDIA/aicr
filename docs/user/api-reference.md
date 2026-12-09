@@ -1133,7 +1133,9 @@ when:
 - the directory cannot be captured: it holds more files or bytes than the
   catalog limits allow, a file that is not a regular file, a file the server
   may not read, or more than it can read in time, or it is an external-only
-  catalog on a case-insensitive filesystem. The error names the reason;
+  catalog on a case-insensitive filesystem without an active artifact
+  inventory (see [Data extension](../integrator/data-extension.md)). The
+  error names the reason;
 - the catalog does not load, for example a malformed overlay;
 - the recipe an overlay resolves to for its own criteria, or the base recipe a
   request that names no overlay criteria resolves to (`GET /v1/recipe?nodes=1`;

@@ -87,6 +87,27 @@ func TestOpenAPIEnumsMatchGoTypes(t *testing.T) {
 	}
 }
 
+// Every Criteria schema property lists its field's built-in values, checked
+// per property so that losing one is not hidden by the field's parameter.
+func TestOpenAPICriteriaPropertiesListBuiltinValues(t *testing.T) {
+	specPath := filepath.Join("..", "..", "api", "aicr", "v1", "server.yaml")
+	data, err := os.ReadFile(specPath)
+	if err != nil {
+		t.Fatalf("read spec %q: %v", specPath, err)
+	}
+	var spec map[string]any
+	if err := yaml.Unmarshal(data, &spec); err != nil {
+		t.Fatalf("parse spec: %v", err)
+	}
+	properties := openAPIObjectAt(t, spec, "components", "schemas", "Criteria", "properties")
+	for _, field := range []string{"service", "accelerator", "intent", "os", "platform"} {
+		property := openAPIObject(t, properties[field], "Criteria."+field)
+		if _, ok := property[builtinValuesKey].([]any); !ok {
+			t.Errorf("Criteria.%s: %s = %v, want a list of built-in values", field, builtinValuesKey, property[builtinValuesKey])
+		}
+	}
+}
+
 func TestOpenAPIDRAEvictionNodeLabelContract(t *testing.T) {
 	specPath := filepath.Join("..", "..", "api", "aicr", "v1", "server.yaml")
 	data, err := os.ReadFile(specPath)
@@ -577,17 +598,26 @@ func collectCriteriaEnumSites(root *yaml.Node, names map[string][]string) map[st
 				key, val := n.Content[i], n.Content[i+1]
 
 				// Pattern 1: parameter object — current mapping has "name: <field>"
+				// A criteria parameter without a values list records
+				// missingBuiltinValues, so losing one parameter's list fails the
+				// comparison even while another site of the field still lists it.
 				if key.Value == "name" {
 					if _, want := names[val.Value]; want {
-						if enum := findEnumInSchemaSibling(n); enum != nil {
-							out[val.Value] = append(out[val.Value], enum)
+						enum := findEnumInSchemaSibling(n)
+						if enum == nil {
+							enum = []string{missingBuiltinValues}
 						}
+						out[val.Value] = append(out[val.Value], enum)
 					}
 				}
 
 				// Pattern 2: schema property — key is a known field name and value
-				// is a mapping with an "enum" child. Avoid matching the parameter
-				// "name: <field>" form (where val is a scalar string).
+				// is a mapping with a values list. Avoid matching the parameter
+				// "name: <field>" form (where val is a scalar string). A property
+				// that shares a field's name without being a criterion, such as
+				// the root response's service, lists nothing; the Criteria
+				// schema's properties are checked one by one in
+				// TestOpenAPICriteriaPropertiesListBuiltinValues.
 				if _, want := names[key.Value]; want && val.Kind == yaml.MappingNode {
 					if enum := findDirectEnum(val); enum != nil {
 						out[key.Value] = append(out[key.Value], enum)
@@ -612,6 +642,9 @@ func findEnumInSchemaSibling(paramObj *yaml.Node) []string {
 	}
 	return nil
 }
+
+// missingBuiltinValues marks a criteria site that lists no built-in values.
+const missingBuiltinValues = "<missing x-aicr-builtin-values>"
 
 // builtinValuesKey lists a criteria field's built-in values without closing
 // the field to a catalog's own.
