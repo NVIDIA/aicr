@@ -371,6 +371,9 @@ func recipeAttachesNicClusterPolicy(ctx context.Context, provider recipe.DataPro
 			if ctx.Err() != nil {
 				return false, wrapCtxErr(ctx, "probing NicClusterPolicy manifests")
 			}
+			if !helmDeploysManifest(path) {
+				continue
+			}
 			content, err := recipe.GetManifestContentWithContext(ctx, provider, path)
 			if err != nil {
 				return false, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
@@ -392,6 +395,16 @@ func recipeAttachesNicClusterPolicy(ctx context.Context, provider recipe.DataPro
 		}
 	}
 	return false, nil
+}
+
+// helmDeploysManifest reports whether Helm deploys the objects in the
+// manifest at path. Helm renders every template but deploys neither its notes
+// (a file ending in NOTES.txt) nor its partials (a base name starting with
+// "_"), so an NCP in either is never created (#4256). The validator's
+// sibling predicate applies the same rule (#4254); change both together.
+func helmDeploysManifest(path string) bool {
+	base := path[strings.LastIndex(path, "/")+1:]
+	return !strings.HasPrefix(base, "_") && !strings.HasSuffix(base, "NOTES.txt")
 }
 
 // validateReadinessTestYAML fails fast when readiness.yaml is not a chainsaw Test.

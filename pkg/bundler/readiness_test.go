@@ -454,6 +454,70 @@ func TestRecipeAttachesNicClusterPolicy(t *testing.T) {
 	}
 }
 
+// TestRecipeAttachesNicClusterPolicy_HelmUndeployedFiles pins that an NCP in
+// a file Helm renders but never deploys (a partial or NOTES.txt) does not
+// count as attached, so the network-operator gate is not emitted for a CR
+// that is never created (#4256).
+func TestRecipeAttachesNicClusterPolicy_HelmUndeployedFiles(t *testing.T) {
+	const ncp = "apiVersion: mellanox.com/v1alpha1\nkind: NicClusterPolicy\nmetadata:\n  name: nic-cluster-policy\n"
+	provider := providertest.NewMap(map[string][]byte{
+		"manifests/_nic-cluster-policy.yaml": []byte(ncp),
+		"manifests/NOTES.txt":                []byte(ncp),
+		"manifests/nic-cluster-policy.yaml":  []byte(ncp),
+	})
+	tests := []struct {
+		name string
+		path string
+		want bool
+	}{
+		{"partial", "manifests/_nic-cluster-policy.yaml", false},
+		{"notes", "manifests/NOTES.txt", false},
+		{"deployed manifest", "manifests/nic-cluster-policy.yaml", true},
+	}
+	for _, tt := range tests {
+		for _, attach := range []string{"ManifestFiles", "PreManifestFiles"} {
+			t.Run(tt.name+"/"+attach, func(t *testing.T) {
+				ref := recipe.ComponentRef{Name: "network-operator"}
+				if attach == "ManifestFiles" {
+					ref.ManifestFiles = []string{tt.path}
+				} else {
+					ref.PreManifestFiles = []string{tt.path}
+				}
+				got, err := recipeAttachesNicClusterPolicy(context.Background(), provider, []recipe.ComponentRef{ref})
+				if err != nil {
+					t.Fatalf("recipeAttachesNicClusterPolicy: %v", err)
+				}
+				if got != tt.want {
+					t.Errorf("got %v, want %v", got, tt.want)
+				}
+			})
+		}
+	}
+}
+
+func TestHelmDeploysManifest(t *testing.T) {
+	tests := []struct {
+		path string
+		want bool
+	}{
+		{"nic-cluster-policy.yaml", true},
+		{"components/network-operator/manifests/nic-cluster-policy-aks.yaml", true},
+		{"_helpers.tpl", false},
+		{"components/x/manifests/_nic-cluster-policy.yaml", false},
+		{"components/x/_dir/nic-cluster-policy.yaml", true},
+		{"components/x/manifests/NOTES.txt", false},
+		{"components/x/manifests/custom-NOTES.txt", false},
+		{"components/x/manifests/notes.txt", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.path, func(t *testing.T) {
+			if got := helmDeploysManifest(tt.path); got != tt.want {
+				t.Errorf("helmDeploysManifest(%q) = %v, want %v", tt.path, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestWarnPeermemReadinessDisabled(t *testing.T) {
 	tests := []struct {
 		name            string
