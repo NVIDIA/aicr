@@ -152,7 +152,9 @@ func MissingCatalogReferences(ctx context.Context, dp DataProvider) ([]CatalogRe
 // that fails, for example on a values file a default profile hydrates that
 // is missing or malformed, fails the check. A failed build stops before it
 // records what it reads, so every missing values file and manifest is then
-// fatal too, and the error names each of them and each failed build.
+// fatal too, and the error names each of them and each failed build. The
+// advisory references are still returned with that error, so a caller can
+// report them.
 //
 // Errors are those of MissingCatalogReferences, and ErrCodeInvalidRequest
 // naming every failed build and fatal reference when a build fails.
@@ -206,7 +208,7 @@ func UnreadCatalogReferences(ctx context.Context, dp DataProvider) (fatal, advis
 		causes = append(causes, fmt.Sprintf("%s (%s): %v", ref.Path, ref.Field, ref.Problem()))
 	}
 	causes = append(causes, unbuilt...)
-	return nil, nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+	return nil, advisory, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
 		"catalog cannot serve its recipes: "+strings.Join(causes, "; "))
 }
 

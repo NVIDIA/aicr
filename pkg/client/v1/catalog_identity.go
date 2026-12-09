@@ -165,12 +165,14 @@ func (c *Client) VerifyCatalogReferences(ctx context.Context) error {
 	defer cancel()
 
 	fatal, advisory, err := recipe.UnreadCatalogReferences(ctx, dp)
-	if err != nil {
-		return err
-	}
+	// Advisory references are reported even when the check fails, so a
+	// refusal does not hide them.
 	for _, ref := range advisory {
 		slog.Warn("catalog references a file it does not serve; no recipe resolved for an overlay's criteria reads it",
 			"reference", catalogReferenceLocation(ref), "error", ref.Problem())
+	}
+	if err != nil {
+		return err
 	}
 	if len(fatal) == 0 {
 		return nil

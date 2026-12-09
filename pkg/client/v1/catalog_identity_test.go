@@ -577,6 +577,24 @@ func TestVerifyCatalogReferences(t *testing.T) {
 		}
 	})
 
+	// A refusal still reports the references no recipe reads.
+	t.Run("values file no recipe reads with a failed build", func(t *testing.T) {
+		client := open(t, func(files map[string][]byte) {
+			files["overlays/eks.yaml"] = []byte("apiVersion: aicr.run/v1beta2\nkind: RecipeMetadata\nmetadata:\n  name: external-eks\n" +
+				"spec:\n  base: base\n  criteria:\n    service: eks\n" +
+				"  profile:\n    name: tier\n    description: Tier\n    default: a\n    values:\n      a:\n" +
+				"        componentRefs:\n          - name: custom\n            overrides:\n              externalMarker: p\n")
+			files["components/custom/values.yaml"] = []byte("externalMarker: [unclosed\n")
+			files["registry.yaml"] = append(files["registry.yaml"], []byte("    upgrades:\n      file: components/custom/upgrades.yaml\n")...)
+		})
+		logs := loggingtest.CaptureJSON(t, slog.LevelInfo)
+		err := client.VerifyCatalogReferences(t.Context())
+		errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+		if !strings.Contains(logs.String(), "components/custom/upgrades.yaml") {
+			t.Errorf("logs = %q, want a warning naming the missing file", logs.String())
+		}
+	})
+
 	t.Run("canceled", func(t *testing.T) {
 		client := open(t, nil)
 		ctx, cancel := context.WithCancel(t.Context())

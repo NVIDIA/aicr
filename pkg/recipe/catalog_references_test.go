@@ -877,6 +877,17 @@ func TestUnreadCatalogReferences(t *testing.T) {
 			wantErrNames: []string{`overlay "small-eks"`, smallValues},
 		},
 		{
+			// A failed build must not hide the references no recipe reads.
+			name: "upgrade record with a failed build",
+			edit: func(files map[string][]byte) {
+				defaultProfile(files)
+				files[smallValues] = []byte("marker: [unclosed\n")
+				delete(files, smallUpgrades)
+			},
+			wantErrNames: []string{`overlay "small-eks"`},
+			wantAdvisory: []string{smallUpgrades},
+		},
+		{
 			name:         "upgrade record",
 			edit:         func(files map[string][]byte) { delete(files, smallUpgrades) },
 			wantAdvisory: []string{smallUpgrades},
@@ -902,6 +913,9 @@ func TestUnreadCatalogReferences(t *testing.T) {
 					if !strings.Contains(err.Error(), name) {
 						t.Errorf("error %q does not name %s", err, name)
 					}
+				}
+				if got := referencePaths(advisory); !slices.Equal(got, tt.wantAdvisory) {
+					t.Errorf("advisory with the error = %v, want %v", got, tt.wantAdvisory)
 				}
 				return
 			}
