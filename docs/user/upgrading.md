@@ -128,7 +128,7 @@ DEPLOYER="helm"   # the deployer you deploy with: the report's release names dep
 KCFG="${HOME}/.kube/config"   # one file: aicr and kubectl must read the same cluster
 OLD_RELEASES="agentgateway-system/agentgateway-crds-post"   # space-separated
 aicr upgrade-check --from cluster --to new-recipe.yaml --deployer "${DEPLOYER}" \
-  --kubeconfig "${KCFG}" --format json > crd-owners.json
+  --kubeconfig "${KCFG}" --format json --fail-on-error=false > crd-owners.json
 if ! jq -e '.crdOwners.checked' crd-owners.json >/dev/null; then
   echo "CRD owners not checked: $(jq -rs '.[0].crdOwners.reason // "aicr wrote no report"' crd-owners.json)" >&2
 else
@@ -157,7 +157,14 @@ else
 fi
 ```
 
-The loop stops at the first CRD it cannot read or update, including one that changed between the read and the write. Run `upgrade-check` again against the same kubeconfig, and apply the target only once the section reads `Nothing changes hands` and its installed count matches the one the loop read, which you note before rerunning: `jq '.crdOwners.installed' crd-owners.json`. A CRD that disappeared during the handover is not a finding, so a lower count is the only sign of it.
+The loop stops at the first CRD it cannot read or update, including one that changed between the read and the write. Run `upgrade-check` again against the same kubeconfig, and apply the target only once the section reads `Nothing changes hands`. A CRD that disappeared during the handover is not a finding there, so before you rerun, while `crd-owners.json` still holds the first report, check each CRD it named still exists with its new owner and the keep policy:
+
+```bash
+jq -r '.crdOwners.findings[]?.name' crd-owners.json | xargs -r kubectl --kubeconfig "${KCFG}" get crd \
+  -o custom-columns='NAME:.metadata.name,NAMESPACE:.metadata.annotations.meta\.helm\.sh/release-namespace,RELEASE:.metadata.annotations.meta\.helm\.sh/release-name,POLICY:.metadata.annotations.helm\.sh/resource-policy'
+```
+
+It fails on a CRD that is gone. Every other row should show the release `OWNED BY` will name and `keep`, except a CRD the loop skipped.
 
 Do the ownership change under `flux` too, even though helm-controller would make it. Flux prunes the old HelmRelease without waiting for the new one, and helm-controller takes a CRD over only when the new release installs. If the old release is uninstalled first, it deletes a `NOT KEPT` CRD that still names it, with every object of its kind.
 
