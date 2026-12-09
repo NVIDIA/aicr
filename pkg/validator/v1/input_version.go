@@ -172,9 +172,10 @@ const (
 const NICClusterPolicyManifestMarker = "nic-cluster-policy"
 
 // DeclaresRDMAFabric reports whether a network-operator ComponentRef stands
-// up an RDMA fabric: it declares a NicClusterPolicy manifest, which creates
-// an RDMA device plugin. A GPU node that does not yet advertise the fabric
-// resource is then still converging, not without a fabric.
+// up an RDMA fabric: it declares a NicClusterPolicy manifest that Helm
+// deploys (DeploysObjects), which creates an RDMA device plugin. A GPU node
+// that does not yet advertise the fabric resource is then still converging,
+// not without a fabric.
 //
 // pkg/bundler/readiness.go's recipeAttachesNicClusterPolicy asks the same
 // question for the bundler's readiness gate, by scanning manifest content
@@ -182,11 +183,25 @@ const NICClusterPolicyManifestMarker = "nic-cluster-policy"
 // how a NicClusterPolicy is attached.
 func DeclaresRDMAFabric(ref recipe.ComponentRef) bool {
 	for _, f := range ref.ManifestFiles {
-		if strings.Contains(f, NICClusterPolicyManifestMarker) {
+		if DeploysObjects(f) && strings.Contains(f, NICClusterPolicyManifestMarker) {
 			return true
 		}
 	}
 	return false
+}
+
+// helmNotesSuffix ends a chart's notes file, which Helm prints after an
+// install and never deploys.
+const helmNotesSuffix = "NOTES.txt"
+
+// DeploysObjects reports whether Helm deploys objects from the manifest at
+// manifestPath. A bundle places each manifest in a chart's templates/, and
+// Helm renders every template but deploys neither its notes (a file ending in
+// NOTES.txt) nor its partials (a base name starting with "_"). A manifest it
+// does not deploy declares nothing a check should expect.
+func DeploysObjects(manifestPath string) bool {
+	base := manifestPath[strings.LastIndex(manifestPath, "/")+1:]
+	return !strings.HasPrefix(base, "_") && !strings.HasSuffix(base, helmNotesSuffix)
 }
 
 // RequireCatalogInputs returns vi's catalog-derived inputs for a check that

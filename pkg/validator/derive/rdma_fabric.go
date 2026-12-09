@@ -103,7 +103,7 @@ func RDMAFabricResources(goCtx context.Context, dp recipe.DataProvider, ncpRef r
 	resources := map[string]struct{}{}
 
 	for _, path := range ncpRef.ManifestFiles {
-		if !deploysObjects(path) || !strings.Contains(path, v1.NICClusterPolicyManifestMarker) {
+		if !v1.DeploysObjects(path) || !strings.Contains(path, v1.NICClusterPolicyManifestMarker) {
 			continue
 		}
 		rendered, err := RenderComponentManifest(goCtx, dp, ncpRef, path, "NicClusterPolicy")
@@ -125,7 +125,7 @@ func RDMAFabricResources(goCtx context.Context, dp recipe.DataProvider, ncpRef r
 	var prefix string
 	for _, ref := range refs {
 		for _, path := range ref.ManifestFiles {
-			if !deploysObjects(path) || !strings.Contains(path, sriovNodePolicyManifestMarker) {
+			if !v1.DeploysObjects(path) || !strings.Contains(path, sriovNodePolicyManifestMarker) {
 				continue
 			}
 			rendered, err := RenderComponentManifest(goCtx, dp, ref, path, "SriovNetworkNodePolicy")

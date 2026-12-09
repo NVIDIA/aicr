@@ -1017,23 +1017,6 @@ func TestDiscoverSecondaryNetworks_SkipsHelmNotesAndPartials(t *testing.T) {
 	}
 }
 
-func TestDeploysObjects(t *testing.T) {
-	t.Parallel()
-	for path, want := range map[string]bool{
-		"components/x/manifests/nad.yaml":       true,
-		"components/x/manifests/NOTES.txt":      false,
-		"components/x/manifests/_helpers.tpl":   false,
-		"components/x/manifests/_fragment.yaml": false,
-		"components/x/_dir/nad.yaml":            true,
-		"nad.yaml":                              true,
-		"_nad.yaml":                             false,
-	} {
-		if got := deploysObjects(path); got != want {
-			t.Errorf("deploysObjects(%q) = %v, want %v", path, got, want)
-		}
-	}
-}
-
 // As the Kubernetes decoder does, an item of a typed list takes the list's
 // kind and apiVersion when both are empty, whether absent or "".
 func TestDiscoverSecondaryNetworks_TypedListItemWithoutKind(t *testing.T) {
@@ -1055,5 +1038,53 @@ func TestDiscoverSecondaryNetworks_TypedListItemWithoutKind(t *testing.T) {
 		if keys := networkKeys(got.networks); strings.Join(keys, ",") != "apps/site-net" {
 			t.Errorf("%s: networks = %v, want the listed NAD", name, keys)
 		}
+	}
+}
+
+// Helm's default, which Flux uses when it renders a manifest chart in the
+// cluster, returns its fallback for an explicit false; the local bundle
+// formats keep the false. A network one rendering deploys and the other
+// omits makes the deployed networks depend on the deployer, so discovery
+// fails rather than read either rendering as the recipe's networks.
+func TestDiscoverSecondaryNetworks_DeployerDependentNetwork(t *testing.T) {
+	t.Parallel()
+	nad := "apiVersion: k8s.cni.cncf.io/v1\nkind: NetworkAttachmentDefinition\nmetadata:\n  name: rdma-net\n" +
+		"  annotations:\n    k8s.v1.cni.cncf.io/resourceName: example.com/vf\nspec:\n  config: '{\"type\":\"macvlan\"}'\n"
+	tests := []struct {
+		name     string
+		gate     string
+		enabled  bool
+		wantKeys string
+		wantErr  bool
+	}{
+		{"default true over an explicit false", `{{- if default true (index .Values "custom-nets").rdmaCni.enabled }}`, false, "", true},
+		{"default true over true", `{{- if default true (index .Values "custom-nets").rdmaCni.enabled }}`, true, "apps/rdma-net", false},
+		{"explicit if over false", `{{- if (index .Values "custom-nets").rdmaCni.enabled }}`, false, "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			path := "components/custom-nets/manifests/nad.yaml"
+			dp := providertest.NewMap(map[string][]byte{path: []byte(tt.gate + "\n" + nad + "{{- end }}\n")})
+			ref := recipe.ComponentRef{Name: "custom-nets", Namespace: "apps", ManifestFiles: []string{path},
+				Overrides: map[string]any{"rdmaCni": map[string]any{"enabled": tt.enabled}}}
+			got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref})
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("discoverSecondaryNetworks() = %v, want an error", networkKeys(got.networks))
+				}
+				errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+				if !strings.Contains(err.Error(), path) {
+					t.Errorf("error %q does not name %s", err, path)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("discoverSecondaryNetworks() error = %v", err)
+			}
+			if keys := strings.Join(networkKeys(got.networks), ","); keys != tt.wantKeys {
+				t.Errorf("networks = %q, want %q", keys, tt.wantKeys)
+			}
+		})
 	}
 }

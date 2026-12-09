@@ -138,19 +138,6 @@ const renderedDecodeBufferSize = 4096
 // item that names neither kind nor apiVersion takes the list's kind without it.
 const listKindSuffix = "List"
 
-// helmNotesSuffix ends a chart's notes file, which Helm prints after an
-// install and never deploys.
-const helmNotesSuffix = "NOTES.txt"
-
-// deploysObjects reports whether Helm deploys objects from the manifest at
-// manifestPath. A bundle places each manifest in a chart's templates/, and
-// Helm renders every template but deploys neither its notes (a file ending in
-// NOTES.txt) nor its partials (a base name starting with "_").
-func deploysObjects(manifestPath string) bool {
-	base := manifestPath[strings.LastIndex(manifestPath, "/")+1:]
-	return !strings.HasPrefix(base, "_") && !strings.HasSuffix(base, helmNotesSuffix)
-}
-
 // renderedObjects decodes rendered manifest content as a YAML stream and
 // returns its objects, with the items of a list, at any depth, in place of
 // the list. It reads each document as the local bundle formats deliver it:
@@ -159,9 +146,9 @@ func deploysObjects(manifestPath string) bool {
 // template bytes as authored, and Helm renders them in the cluster. Either
 // way the cluster decodes the result as Kubernetes clients do (utilyaml), so
 // a scalar means what it means to the cluster: an unquoted 2026-12-08 is the
-// string a name carries, not a timestamp. A document that does not decode, or a List item that is not
-// an object, is an error, so an object the deployment would carry is never
-// silently left out.
+// string a name carries, not a timestamp. A document that does not decode, or
+// a List item that is not an object, is an error, so an object the deployment
+// would carry is never silently left out.
 func renderedObjects(rendered []byte) ([]map[string]any, error) {
 	var out []map[string]any
 	stream := yaml.NewDecoder(bytes.NewReader(rendered))

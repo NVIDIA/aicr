@@ -19,12 +19,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/netip"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/manifest"
 	"aicr.run/pkg/recipe"
 	v1 "aicr.run/pkg/validator/v1"
 )
@@ -170,7 +173,7 @@ func SecondaryNetworks(ctx context.Context, dp recipe.DataProvider, refs []recip
 // manifests with each component's effective values, as RDMAFabricResources
 // does for the fabric's device-plugin resources. Every ManifestFiles and
 // PreManifestFiles entry of every ref that Helm deploys objects from
-// (deploysObjects) is rendered and decoded, and its objects are selected by
+// (v1.DeploysObjects) is rendered and decoded, and its objects are selected by
 // their decoded kind and API group
 // (secondaryNetworkObjectKind), so neither file names nor how the source
 // spells a kind play any part.
@@ -179,8 +182,11 @@ func SecondaryNetworks(ctx context.Context, dp recipe.DataProvider, refs []recip
 // the embedded catalog.
 //
 // Fail-closed contract: a read, render, or parse failure is an error, and so
-// is the same NAD or IPPool declared twice with different content. "Could not
-// derive the networks" must never read as "the recipe ships none".
+// is the same NAD or IPPool declared twice with different content, or a
+// manifest whose networks differ between Helm's rendering and the local
+// bundle formats' (networkManifest), since the networks deployed then depend
+// on the deployer. "Could not derive the networks" must never read as "the
+// recipe ships none".
 func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, refs []recipe.ComponentRef) (declaredSecondaryNetworks, error) {
 	out := declaredSecondaryNetworks{poolSubnets: map[string]netip.Prefix{}}
 	byKey := map[string]secondaryNetwork{}
@@ -195,19 +201,26 @@ func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, re
 		}
 		paths := append(append([]string(nil), ref.PreManifestFiles...), ref.ManifestFiles...)
 		for _, path := range paths {
-			if !deploysObjects(path) {
+			if !v1.DeploysObjects(path) {
 				continue
 			}
-			rendered, err := networkManifest(goCtx, dp, ref, path)
+			local, helm, err := networkManifest(goCtx, dp, ref, path)
 			if err != nil {
 				return declaredSecondaryNetworks{}, err
 			}
-			objects, err := renderedObjects(rendered)
+			objects, err := renderedObjects(local)
 			if err != nil {
 				return declaredSecondaryNetworks{}, errors.Wrap(errors.ErrCodeInternal,
 					fmt.Sprintf("failed to parse secondary networks in manifest %s for component %s", path, ref.Name), err)
 			}
-			if !slices.ContainsFunc(objects, isSecondaryNetworkObject) {
+			helmObjects := objects
+			if helm != nil {
+				if helmObjects, err = renderedObjects(helm); err != nil {
+					return declaredSecondaryNetworks{}, errors.Wrap(errors.ErrCodeInternal,
+						fmt.Sprintf("failed to parse secondary networks in manifest %s for component %s", path, ref.Name), err)
+				}
+			}
+			if !slices.ContainsFunc(objects, isSecondaryNetworkObject) && !slices.ContainsFunc(helmObjects, isSecondaryNetworkObject) {
 				continue
 			}
 			if sriovPrefix == "" {
@@ -219,6 +232,20 @@ func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, re
 			if err != nil {
 				return declaredSecondaryNetworks{}, errors.Wrap(errors.ErrCodeInternal,
 					fmt.Sprintf("failed to parse secondary networks in manifest %s for component %s", path, ref.Name), err)
+			}
+			if helm != nil {
+				helmNetworks, helmPools, herr := secondaryNetworksFromObjects(helmObjects, ref.Namespace, sriovPrefix)
+				if herr != nil {
+					return declaredSecondaryNetworks{}, errors.Wrap(errors.ErrCodeInternal,
+						fmt.Sprintf("failed to parse secondary networks in manifest %s for component %s", path, ref.Name), herr)
+				}
+				if !sameSecondaryNetworks(networks, helmNetworks) || !maps.Equal(pools, helmPools) {
+					return declaredSecondaryNetworks{}, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+						"manifest %s for component %s declares different secondary networks under Helm's default, "+
+							"as Flux renders it in the cluster, than under the local bundle formats, which keep an explicit "+
+							"false, zero or empty value: the networks deployed depend on the deployer, so write the template "+
+							"so both agree, for example with hasKey or an explicit if", path, ref.Name))
+				}
 			}
 			if err := mergeSecondaryNetworks(byKey, networks, ref.Name); err != nil {
 				return declaredSecondaryNetworks{}, err
@@ -252,20 +279,52 @@ func operatorResourcePrefix(goCtx context.Context, dp recipe.DataProvider, refs 
 // so a file without it renders to its own text.
 var templateActionOpen = []byte("{{")
 
-// networkManifest returns path rendered with its component's values. A file
-// with no template action is its own rendered output and is returned as
-// read, without resolving values; every other file is rendered, and a render
+// networkManifest returns path rendered with its component's values, as the
+// local bundle formats render it (local) and, when that differs, as Helm
+// renders it for Flux (helm). The two differ only in default: Helm's returns
+// its fallback for an explicit false, zero, or empty value, while the local
+// formats keep the value (manifest.RenderInput.SprigDefault). A file with no
+// template action is its own rendered output and is returned as read,
+// without resolving values; every other file is rendered, and a render
 // failure is an error.
-func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, path string) ([]byte, error) {
+func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, path string) (local, helm []byte, err error) {
 	content, err := recipe.GetManifestContentWithContext(goCtx, dp, path)
 	if err != nil {
-		return nil, catalogReadError(goCtx, err,
+		return nil, nil, catalogReadError(goCtx, err,
 			fmt.Sprintf("failed to load manifest %s for component %s", path, ref.Name))
 	}
 	if !bytes.Contains(content, templateActionOpen) {
-		return content, nil
+		return content, nil, nil
 	}
-	return RenderComponentManifest(goCtx, dp, ref, path, "secondary network")
+	if err = goCtx.Err(); err != nil {
+		return nil, nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout,
+			fmt.Sprintf("interrupted while rendering secondary network manifest %s", path))
+	}
+	values, err := recipe.GetComponentValuesWithContext(goCtx, dp, &ref)
+	if err != nil {
+		return nil, nil, catalogReadError(goCtx, err,
+			fmt.Sprintf("failed to resolve effective values for component %s", ref.Name))
+	}
+	input := componentRenderInput(ref, values)
+	if local, err = manifest.Render(content, input); err != nil {
+		return nil, nil, errors.Wrap(errors.ErrCodeInternal,
+			fmt.Sprintf("failed to render secondary network manifest %s for component %s", path, ref.Name), err)
+	}
+	input.SprigDefault = true
+	if helm, err = manifest.Render(content, input); err != nil {
+		return nil, nil, errors.Wrap(errors.ErrCodeInternal,
+			fmt.Sprintf("failed to render secondary network manifest %s for component %s", path, ref.Name), err)
+	}
+	if bytes.Equal(local, helm) {
+		return local, nil, nil
+	}
+	return local, helm, nil
+}
+
+// sameSecondaryNetworks reports whether a and b declare the same networks in
+// the same order; two empty lists are the same.
+func sameSecondaryNetworks(a, b []secondaryNetwork) bool {
+	return len(a) == len(b) && (len(a) == 0 || reflect.DeepEqual(a, b))
 }
 
 // mergeSecondaryNetworks adds networks to byKey, tagging each with component.
@@ -325,9 +384,9 @@ type networkManifestDoc struct {
 // declared in rendered manifest content, following List items as the
 // deployment applies them. releaseNamespace is the namespace an object
 // without metadata.namespace is applied to, and sriovPrefix the prefix the
-// SR-IOV operator gives an unprefixed resourceName. Objects of other kinds, or of a
-// recognized kind in another API group, are skipped; a document that does not
-// decode is an error.
+// SR-IOV operator gives an unprefixed resourceName. Objects of other kinds,
+// or of a recognized kind in another API group, are skipped; a document that
+// does not decode is an error.
 func parseSecondaryNetworkManifest(rendered []byte, releaseNamespace, sriovPrefix string) ([]secondaryNetwork, map[string]netip.Prefix, error) {
 	objects, err := renderedObjects(rendered)
 	if err != nil {
