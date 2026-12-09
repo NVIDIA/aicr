@@ -1,0 +1,317 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# SR-IOV InfiniBand rails for L40S NVKE (ThinkSystem SR675 V3 OVX): per rail
+# one nv-ipam IPPool, one SriovNetworkNodePolicy and one SriovIBNetwork. Same
+# shape as nvke-gb200.yaml in this directory, which documents the pool subnets,
+# the namespaces and why this is its own component; only what differs is here.
+#
+# Rail rootDevices are from the reference host's NetworkTopology snapshot: four
+# single-port ConnectX-7 NDR400 PFs on one PCI segment, two per NUMA node
+# (rails 0-3 are mlx5_1 to mlx5_4).
+# numVfs 16 is ASSUMED from the GB200 trays, not read from these adapters'
+# firmware. It cannot exceed NUM_OF_VFS: the network-operator values disable
+# the config daemon's mellanox plugin, so nothing in the cluster changes
+# firmware.
+# The IPPool subnets stay in 10.255.0.0/16; the reference cluster's
+# OVN-Kubernetes pod network is 10.233.64.0/18.
+#
+# Node selection is rdma.available, as on GB200. Unlike a GB200 tray cluster,
+# an L40S NVKE control plane can run on the same SR675 hardware and then
+# carries the four rails too, so its nodes are selected.
+#
+# Spelled out per rail: the manifest renderer has no range/list functions.
+{{- $sriov := index .Values "sriov-ib-networks" }}
+{{- if ne (toString (index $sriov "enabled")) "false" }}
+---
+apiVersion: nv-ipam.nvidia.com/v1alpha1
+kind: IPPool
+metadata:
+  name: nv-ipam-pool-rail-0
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    aicr/skip-hook-validation: "true"
+    aicr/disable-wait: "true"
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
+spec:
+  subnet: 10.255.0.0/22
+  perNodeBlockSize: 10
+  gateway: 10.255.0.1
+  nodeSelector:
+    nodeSelectorTerms:
+      - matchExpressions:
+          - key: feature.node.kubernetes.io/rdma.available
+            operator: In
+            values:
+              - "true"
+---
+apiVersion: sriovnetwork.openshift.io/v1
+kind: SriovNetworkNodePolicy
+metadata:
+  name: infiniband-sriov-rail-0
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    aicr/skip-hook-validation: "true"
+    aicr/disable-wait: "true"
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
+spec:
+  deviceType: netdevice
+  mtu: 4000
+  nodeSelector:
+    feature.node.kubernetes.io/rdma.available: "true"
+  nicSelector:
+    vendor: "15b3"
+    rootDevices:
+      - "0000:07:00.0"
+  linkType: IB
+  isRdma: true
+  numVfs: 16
+  priority: 90
+  resourceName: sriov_resource_rail_0
+---
+apiVersion: sriovnetwork.openshift.io/v1
+kind: SriovIBNetwork
+metadata:
+  name: sriov-network-rail-0
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    aicr/skip-hook-validation: "true"
+    aicr/disable-wait: "true"
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
+spec:
+  ipam: |
+    {
+      "type": "nv-ipam",
+      "poolName": "nv-ipam-pool-rail-0"
+    }
+  resourceName: sriov_resource_rail_0
+  linkState: enable
+  networkNamespace: default
+---
+apiVersion: nv-ipam.nvidia.com/v1alpha1
+kind: IPPool
+metadata:
+  name: nv-ipam-pool-rail-1
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    aicr/skip-hook-validation: "true"
+    aicr/disable-wait: "true"
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
+spec:
+  subnet: 10.255.4.0/22
+  perNodeBlockSize: 10
+  gateway: 10.255.4.1
+  nodeSelector:
+    nodeSelectorTerms:
+      - matchExpressions:
+          - key: feature.node.kubernetes.io/rdma.available
+            operator: In
+            values:
+              - "true"
+---
+apiVersion: sriovnetwork.openshift.io/v1
+kind: SriovNetworkNodePolicy
+metadata:
+  name: infiniband-sriov-rail-1
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    aicr/skip-hook-validation: "true"
+    aicr/disable-wait: "true"
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
+spec:
+  deviceType: netdevice
+  mtu: 4000
+  nodeSelector:
+    feature.node.kubernetes.io/rdma.available: "true"
+  nicSelector:
+    vendor: "15b3"
+    rootDevices:
+      - "0000:08:00.0"
+  linkType: IB
+  isRdma: true
+  numVfs: 16
+  priority: 90
+  resourceName: sriov_resource_rail_1
+---
+apiVersion: sriovnetwork.openshift.io/v1
+kind: SriovIBNetwork
+metadata:
+  name: sriov-network-rail-1
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    aicr/skip-hook-validation: "true"
+    aicr/disable-wait: "true"
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
+spec:
+  ipam: |
+    {
+      "type": "nv-ipam",
+      "poolName": "nv-ipam-pool-rail-1"
+    }
+  resourceName: sriov_resource_rail_1
+  linkState: enable
+  networkNamespace: default
+---
+apiVersion: nv-ipam.nvidia.com/v1alpha1
+kind: IPPool
+metadata:
+  name: nv-ipam-pool-rail-2
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    aicr/skip-hook-validation: "true"
+    aicr/disable-wait: "true"
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
+spec:
+  subnet: 10.255.8.0/22
+  perNodeBlockSize: 10
+  gateway: 10.255.8.1
+  nodeSelector:
+    nodeSelectorTerms:
+      - matchExpressions:
+          - key: feature.node.kubernetes.io/rdma.available
+            operator: In
+            values:
+              - "true"
+---
+apiVersion: sriovnetwork.openshift.io/v1
+kind: SriovNetworkNodePolicy
+metadata:
+  name: infiniband-sriov-rail-2
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    aicr/skip-hook-validation: "true"
+    aicr/disable-wait: "true"
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
+spec:
+  deviceType: netdevice
+  mtu: 4000
+  nodeSelector:
+    feature.node.kubernetes.io/rdma.available: "true"
+  nicSelector:
+    vendor: "15b3"
+    rootDevices:
+      - "0000:87:00.0"
+  linkType: IB
+  isRdma: true
+  numVfs: 16
+  priority: 90
+  resourceName: sriov_resource_rail_2
+---
+apiVersion: sriovnetwork.openshift.io/v1
+kind: SriovIBNetwork
+metadata:
+  name: sriov-network-rail-2
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    aicr/skip-hook-validation: "true"
+    aicr/disable-wait: "true"
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
+spec:
+  ipam: |
+    {
+      "type": "nv-ipam",
+      "poolName": "nv-ipam-pool-rail-2"
+    }
+  resourceName: sriov_resource_rail_2
+  linkState: enable
+  networkNamespace: default
+---
+apiVersion: nv-ipam.nvidia.com/v1alpha1
+kind: IPPool
+metadata:
+  name: nv-ipam-pool-rail-3
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    aicr/skip-hook-validation: "true"
+    aicr/disable-wait: "true"
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
+spec:
+  subnet: 10.255.12.0/22
+  perNodeBlockSize: 10
+  gateway: 10.255.12.1
+  nodeSelector:
+    nodeSelectorTerms:
+      - matchExpressions:
+          - key: feature.node.kubernetes.io/rdma.available
+            operator: In
+            values:
+              - "true"
+---
+apiVersion: sriovnetwork.openshift.io/v1
+kind: SriovNetworkNodePolicy
+metadata:
+  name: infiniband-sriov-rail-3
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    aicr/skip-hook-validation: "true"
+    aicr/disable-wait: "true"
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
+spec:
+  deviceType: netdevice
+  mtu: 4000
+  nodeSelector:
+    feature.node.kubernetes.io/rdma.available: "true"
+  nicSelector:
+    vendor: "15b3"
+    rootDevices:
+      - "0000:88:00.0"
+  linkType: IB
+  isRdma: true
+  numVfs: 16
+  priority: 90
+  resourceName: sriov_resource_rail_3
+---
+apiVersion: sriovnetwork.openshift.io/v1
+kind: SriovIBNetwork
+metadata:
+  name: sriov-network-rail-3
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    aicr/skip-hook-validation: "true"
+    aicr/disable-wait: "true"
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
+spec:
+  ipam: |
+    {
+      "type": "nv-ipam",
+      "poolName": "nv-ipam-pool-rail-3"
+    }
+  resourceName: sriov_resource_rail_3
+  linkState: enable
+  networkNamespace: default
+{{- end }}
