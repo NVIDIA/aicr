@@ -406,10 +406,11 @@ NS="agentgateway-system"
 RELEASE="agentgateway-crds-post"  # flux: "${NS}-agentgateway-crds-post"
 STORE_NS="${NS}"                  # flux: flux-system
 helm get manifest "${RELEASE}" --namespace "${STORE_NS}" \
-  | grep -c 'helm.sh/resource-policy: "keep"'
+  | yq -r 'select(.kind == "CustomResourceDefinition")
+      | [.metadata.name, .metadata.annotations["helm.sh/resource-policy"] // "NOT KEPT"] | @tsv'
 ```
 
-The count must be 10, or 11 on RKE2 recipes. A lower count means the cluster never applied v1.3.0 or a later guarded release: apply a v1.3.0 bundle of the same recipe first, then continue. Argo CD reads its guard off the live object, and that bundle puts it there too. Under Argo CD, count the guard on the live CRDs instead; the same 10, or 11 on RKE2, applies:
+This needs [yq](https://github.com/mikefarah/yq) v4. It prints one line per CRD in the release: 10 of them, or 11 on RKE2 recipes, and each must end in `keep`. A line ending in `NOT KEPT` means the cluster never applied v1.3.0 or a later guarded release: apply a v1.3.0 bundle of the same recipe first, then continue. Read the lines, not a count of the annotation: a count depends on how the stored manifest quotes the value, and it cannot say which CRD is missing it. Argo CD reads its guard off the live object, and that bundle puts it there too. Under Argo CD, count the guard on the live CRDs instead; the same 10, or 11 on RKE2, applies:
 
 ```bash
 kubectl get crd -o json | jq '[.items[]
@@ -437,12 +438,15 @@ inferencepools.inference.networking.x-k8s.io"
 RELEASE="gateway-api-crds"        # from the table
 NAMESPACE="gateway-api-system"
 for crd in ${CRDS}; do
-  kubectl label crd "${crd}" app.kubernetes.io/managed-by=Helm --overwrite
-  kubectl annotate crd "${crd}" --overwrite \
-    meta.helm.sh/release-name="${RELEASE}" \
-    meta.helm.sh/release-namespace="${NAMESPACE}"
+  kubectl label crd "${crd}" app.kubernetes.io/managed-by=Helm --overwrite &&
+    kubectl annotate crd "${crd}" --overwrite \
+      meta.helm.sh/release-name="${RELEASE}" \
+      meta.helm.sh/release-namespace="${NAMESPACE}" ||
+    { echo "handover stopped at ${crd}" >&2; break; }
 done
 ```
+
+The loop stops at the first CRD it cannot change. Fix what it names and run it again; it is safe to repeat.
 
 `meta.helm.sh/release-namespace` is the namespace the release installs into, which for Flux is the HelmRelease's `targetNamespace`, not the `flux-system` namespace Flux stores the release in. If the bundle still stops on `invalid ownership metadata`, the error names the value Helm expects (`must equal "<value>"`); annotate with that value and re-run.
 
