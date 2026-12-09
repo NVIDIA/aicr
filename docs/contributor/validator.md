@@ -939,7 +939,12 @@ caller selected, in `results.environment.extra.catalog`, with the same `mode`
 and `digest` a recipe records as `metadata.catalog`. Every check that derives
 its expectations from the recipe catalog is listed in
 `v1.CatalogInputVersion`, so a listed check's verdict describes that catalog
-unless it is reported `other` as above. It is absent when the
+unless it is reported `other` as above. The exception is the embedded catalog
+with no inventory, where no verdict is withheld: an image that predates the
+check's version computes its verdict from the catalog built into the image,
+which matches the reported digest only when the image comes from the same
+release as `aicr`. An image tag override (`AICR_VALIDATOR_IMAGE_TAG`) can
+break that match. It is absent when the
 catalog records no identity, in `--no-cluster` mode, and in the report of a
 phase skipped because an earlier one failed. A catalog whose identity cannot
 be computed is logged as a warning and treated as recording none, so the run

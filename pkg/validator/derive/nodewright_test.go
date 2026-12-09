@@ -79,11 +79,6 @@ func TestNodewrightNamesFromRendered(t *testing.T) {
 			want:    []string{"tuning"},
 		},
 		{
-			name:    "leading YAML directive",
-			content: "%YAML 1.1\n---\nkind: Skyhook\nmetadata:\n  name: tuning\n",
-			want:    []string{"tuning"},
-		},
-		{
 			name: "CRs wrapped in a List",
 			content: "apiVersion: v1\nkind: List\nitems:\n" +
 				"- kind: ConfigMap\n  metadata:\n    name: my-cm\n" +
@@ -112,6 +107,9 @@ func TestNodewrightNamesFromRendered(t *testing.T) {
 		{name: "empty content", content: ""},
 		{name: "comment-only document", content: "---\n# gated off\n"},
 		{name: "invalid YAML", content: "kind: Skyhook\nmetadata:\n  name: [unclosed\n", wantErr: true},
+		// Kubernetes clients reject a YAML directive, so the deployment cannot
+		// apply the file either.
+		{name: "leading YAML directive", content: "%YAML 1.1\n---\nkind: Skyhook\nmetadata:\n  name: tuning\n", wantErr: true},
 		{name: "unrendered template", content: "kind: Skyhook\nmetadata:\n  name: {{ .Chart.Name }}\n", wantErr: true},
 		{name: "CR without a name", content: "kind: Skyhook\nmetadata:\n  namespace: skyhook\n", wantErr: true},
 	}

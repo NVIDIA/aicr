@@ -27,7 +27,7 @@ import (
 	"maps"
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 
 	"aicr.run/pkg/bundler/deployer"
 	"aicr.run/pkg/errors"
@@ -129,18 +129,24 @@ func componentRenderInput(ref recipe.ComponentRef, values map[string]any) manife
 	}
 }
 
+// renderedDecodeBufferSize is how far utilyaml looks ahead to tell JSON from
+// YAML; the value kubectl uses.
+const renderedDecodeBufferSize = 4096
+
 // listKindSuffix ends the kind of a typed list such as NodeWrightList. An
 // item that names neither kind nor apiVersion takes the list's kind without it.
 const listKindSuffix = "List"
 
 // renderedObjects decodes rendered manifest content as a YAML stream and
 // returns its objects, with the items of a list, at any depth, in place of
-// the list. A directive stays with its document. A document that does not
-// decode, or a List item that is not an object, is an error, so an object
-// the deployment would carry is never silently left out.
+// the list. It decodes as Kubernetes clients do (utilyaml), so a scalar
+// means what it means to the cluster: an unquoted 2026-12-08 is the string
+// a name carries, not a timestamp. A document that does not decode, or a
+// List item that is not an object, is an error, so an object the deployment
+// would carry is never silently left out.
 func renderedObjects(rendered []byte) ([]map[string]any, error) {
 	var out []map[string]any
-	decoder := yaml.NewDecoder(bytes.NewReader(rendered))
+	decoder := utilyaml.NewYAMLOrJSONDecoder(bytes.NewReader(rendered), renderedDecodeBufferSize)
 	for {
 		var doc map[string]any
 		err := decoder.Decode(&doc)

@@ -415,7 +415,7 @@ spec:
 			if tt.releaseNS == "-" {
 				releaseNS = ""
 			}
-			networks, pools, err := parseSecondaryNetworkManifest([]byte(tt.rendered), releaseNS)
+			networks, pools, err := parseSecondaryNetworkManifest([]byte(tt.rendered), releaseNS, SriovOperatorResourcePrefix)
 			if tt.wantErrSub != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErrSub) {
 					t.Fatalf("parseSecondaryNetworkManifest() error = %v, want substring %q", err, tt.wantErrSub)
@@ -899,5 +899,55 @@ items:
 	}
 	if keys := networkKeys(got.networks); strings.Join(keys, ",") != "apps/listed" {
 		t.Errorf("networks = %v, want the NAD inside the List", keys)
+	}
+}
+
+// The SR-IOV operator registers an unprefixed resourceName under its
+// configured prefix, so the attachment check must probe the resource the
+// fabric check waits for, not the default prefix.
+func TestDiscoverSecondaryNetworks_ConfiguredSriovPrefix(t *testing.T) {
+	t.Parallel()
+	ncp := recipe.ComponentRef{
+		Name:          networkOperatorComponent,
+		Namespace:     testNetworkOperatorNamespace,
+		ValuesFile:    "components/network-operator/values-nvke-gb200.yaml",
+		ManifestFiles: []string{"components/network-operator/manifests/nic-cluster-policy-nvke-gb200.yaml"},
+		Overrides:     map[string]any{"sriov-network-operator": map[string]any{"operator": map[string]any{"resourcePrefix": "example.com"}}},
+	}
+	refs := []recipe.ComponentRef{ncp, {
+		Name:          sriovIBNetworksComponent,
+		Namespace:     testNetworkOperatorNamespace,
+		ManifestFiles: []string{"components/sriov-ib-networks/manifests/nvke-gb200.yaml"},
+	}}
+	got, err := discoverSecondaryNetworks(t.Context(), nil, refs)
+	if err != nil {
+		t.Fatalf("discoverSecondaryNetworks() error = %v", err)
+	}
+	fabric, err := RDMAFabricResources(t.Context(), nil, ncp, refs)
+	if err != nil {
+		t.Fatalf("RDMAFabricResources() error = %v", err)
+	}
+	if len(got.networks) == 0 {
+		t.Fatal("no networks derived")
+	}
+	for _, n := range got.networks {
+		if !strings.HasPrefix(n.Resource, "example.com/") || !slices.Contains(fabric, n.Resource) {
+			t.Errorf("network %s probes %s; want an example.com/ resource the fabric check waits for (%v)", n.Name, n.Resource, fabric)
+		}
+	}
+}
+
+// Scalars decode as Kubernetes decodes them: an unquoted date is the NAD's
+// name, not a timestamp the probe would turn into another name.
+func TestParseSecondaryNetworkManifest_KubernetesScalars(t *testing.T) {
+	t.Parallel()
+	rendered := "apiVersion: k8s.cni.cncf.io/v1\nkind: NetworkAttachmentDefinition\nmetadata:\n  name: 2026-12-08\n" +
+		"  namespace: apps\n  annotations:\n    k8s.v1.cni.cncf.io/resourceName: example.com/vf\nspec:\n  config: ''\n"
+	networks, _, err := parseSecondaryNetworkManifest([]byte(rendered), "apps", SriovOperatorResourcePrefix)
+	if err != nil {
+		t.Fatalf("parseSecondaryNetworkManifest() error = %v", err)
+	}
+	if len(networks) != 1 || networks[0].Name != "2026-12-08" {
+		t.Fatalf("networks = %+v, want one named 2026-12-08", networks)
 	}
 }

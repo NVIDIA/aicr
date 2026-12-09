@@ -191,6 +191,10 @@ func SecondaryNetworks(ctx context.Context, dp recipe.DataProvider, refs []recip
 func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, refs []recipe.ComponentRef) (declaredSecondaryNetworks, error) {
 	out := declaredSecondaryNetworks{poolSubnets: map[string]netip.Prefix{}}
 	byKey := map[string]secondaryNetwork{}
+	// sriovPrefix is the SR-IOV operator's resource prefix, resolved once, when
+	// a network manifest is first found, from the recipe's network-operator
+	// values as the fabric check resolves it.
+	var sriovPrefix string
 
 	for _, ref := range refs {
 		if err := goCtx.Err(); err != nil {
@@ -205,7 +209,12 @@ func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, re
 			if !candidate {
 				continue
 			}
-			networks, pools, err := parseSecondaryNetworkManifest(rendered, ref.Namespace)
+			if sriovPrefix == "" {
+				if sriovPrefix, err = operatorResourcePrefix(goCtx, dp, refs); err != nil {
+					return declaredSecondaryNetworks{}, err
+				}
+			}
+			networks, pools, err := parseSecondaryNetworkManifest(rendered, ref.Namespace, sriovPrefix)
 			if err != nil {
 				return declaredSecondaryNetworks{}, errors.Wrap(errors.ErrCodeInternal,
 					fmt.Sprintf("failed to parse secondary networks in manifest %s for component %s", path, ref.Name), err)
@@ -224,6 +233,18 @@ func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, re
 	}
 	sort.Slice(out.networks, func(i, j int) bool { return out.networks[i].key() < out.networks[j].key() })
 	return out, nil
+}
+
+// operatorResourcePrefix returns the SR-IOV operator's resource prefix: the
+// network-operator ref's configured prefix (sriovResourcePrefix), or
+// SriovOperatorResourcePrefix when refs carry no network-operator.
+func operatorResourcePrefix(goCtx context.Context, dp recipe.DataProvider, refs []recipe.ComponentRef) (string, error) {
+	for _, ref := range refs {
+		if ref.Name == networkOperatorComponent {
+			return sriovResourcePrefix(goCtx, dp, ref)
+		}
+	}
+	return SriovOperatorResourcePrefix, nil
 }
 
 // networkManifest returns path rendered, and whether the rendered text names a
@@ -312,10 +333,11 @@ type networkManifestDoc struct {
 // parseSecondaryNetworkManifest extracts the NADs and nv-ipam IPPool subnets
 // declared in rendered manifest content, following List items as the
 // deployment applies them. releaseNamespace is the namespace an object
-// without metadata.namespace is applied to. Objects of other kinds, or of a
+// without metadata.namespace is applied to, and sriovPrefix the prefix the
+// SR-IOV operator gives an unprefixed resourceName. Objects of other kinds, or of a
 // recognized kind in another API group, are skipped; a document that does not
 // decode is an error.
-func parseSecondaryNetworkManifest(rendered []byte, releaseNamespace string) ([]secondaryNetwork, map[string]netip.Prefix, error) {
+func parseSecondaryNetworkManifest(rendered []byte, releaseNamespace, sriovPrefix string) ([]secondaryNetwork, map[string]netip.Prefix, error) {
 	objects, err := renderedObjects(rendered)
 	if err != nil {
 		return nil, nil, err
@@ -348,7 +370,7 @@ func parseSecondaryNetworkManifest(rendered []byte, releaseNamespace string) ([]
 			pools[doc.Metadata.Name] = subnet
 			continue
 		}
-		n, err := networkFromDoc(kind, isSriov, doc, releaseNamespace)
+		n, err := networkFromDoc(kind, isSriov, doc, releaseNamespace, sriovPrefix)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -360,9 +382,9 @@ func parseSecondaryNetworkManifest(rendered []byte, releaseNamespace string) ([]
 	return networks, pools, nil
 }
 
-func networkFromDoc(kind string, isSriov bool, doc networkManifestDoc, releaseNamespace string) (secondaryNetwork, error) {
+func networkFromDoc(kind string, isSriov bool, doc networkManifestDoc, releaseNamespace, sriovPrefix string) (secondaryNetwork, error) {
 	if isSriov {
-		return sriovAttachment(kind, doc, releaseNamespace)
+		return sriovAttachment(kind, doc, releaseNamespace, sriovPrefix)
 	}
 	return nadAttachment(doc, releaseNamespace)
 }
@@ -415,8 +437,9 @@ func poolSubnet(doc networkManifestDoc) (netip.Prefix, error) {
 
 // sriovAttachment describes the NAD the SR-IOV Network Operator renders for a
 // SriovNetwork or SriovIBNetwork: same name, in spec.networkNamespace (else
-// the object's own namespace), with the operator-prefixed resource.
-func sriovAttachment(kind string, doc networkManifestDoc, releaseNamespace string) (secondaryNetwork, error) {
+// the object's own namespace), with the resource under sriovPrefix, the
+// operator's configured prefix.
+func sriovAttachment(kind string, doc networkManifestDoc, releaseNamespace, sriovPrefix string) (secondaryNetwork, error) {
 	name := doc.Metadata.Name
 	if name == "" {
 		return secondaryNetwork{}, errors.New(errors.ErrCodeInternal, kind+" declares no metadata.name")
@@ -432,7 +455,7 @@ func sriovAttachment(kind string, doc networkManifestDoc, releaseNamespace strin
 	}
 	resource := doc.Spec.ResourceName
 	if !strings.Contains(resource, "/") {
-		resource = SriovOperatorResourcePrefix + "/" + resource
+		resource = sriovPrefix + "/" + resource
 	}
 	ipam, err := parseIPAMJSON(doc.Spec.IPAM)
 	if err != nil {
