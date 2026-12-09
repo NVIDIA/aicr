@@ -988,3 +988,72 @@ func TestDiscoverSecondaryNetworks_KindSpelledWithAnEscape(t *testing.T) {
 		t.Errorf("networks = %v, want the NAD whose kind is spelled with an escape", keys)
 	}
 }
+
+// Helm deploys neither a chart's notes nor its partials, so neither names a
+// network: plain-text notes must not fail discovery, and a NAD in a partial
+// must not be probed.
+func TestDiscoverSecondaryNetworks_SkipsHelmNotesAndPartials(t *testing.T) {
+	t.Parallel()
+	nad := func(name string) []byte {
+		return []byte("apiVersion: k8s.cni.cncf.io/v1\nkind: NetworkAttachmentDefinition\nmetadata:\n  name: " + name +
+			"\n  annotations:\n    k8s.v1.cni.cncf.io/resourceName: example.com/vf\nspec:\n  config: '{\"type\":\"macvlan\"}'\n")
+	}
+	dp := providertest.NewMap(map[string][]byte{
+		"components/custom-nets/manifests/NOTES.txt":      []byte("Thank you for installing the networks.\n"),
+		"components/custom-nets/manifests/_fragment.yaml": nad("unused-net"),
+		"components/custom-nets/manifests/nad.yaml":       nad("site-net"),
+	})
+	ref := recipe.ComponentRef{Name: "custom-nets", Namespace: "apps", ManifestFiles: []string{
+		"components/custom-nets/manifests/NOTES.txt",
+		"components/custom-nets/manifests/_fragment.yaml",
+		"components/custom-nets/manifests/nad.yaml",
+	}}
+	got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref})
+	if err != nil {
+		t.Fatalf("discoverSecondaryNetworks() error = %v", err)
+	}
+	if keys := networkKeys(got.networks); strings.Join(keys, ",") != "apps/site-net" {
+		t.Errorf("networks = %v, want only the NAD Helm deploys", keys)
+	}
+}
+
+func TestDeploysObjects(t *testing.T) {
+	t.Parallel()
+	for path, want := range map[string]bool{
+		"components/x/manifests/nad.yaml":       true,
+		"components/x/manifests/NOTES.txt":      false,
+		"components/x/manifests/_helpers.tpl":   false,
+		"components/x/manifests/_fragment.yaml": false,
+		"components/x/_dir/nad.yaml":            true,
+		"nad.yaml":                              true,
+		"_nad.yaml":                             false,
+	} {
+		if got := deploysObjects(path); got != want {
+			t.Errorf("deploysObjects(%q) = %v, want %v", path, got, want)
+		}
+	}
+}
+
+// As the Kubernetes decoder does, an item of a typed list takes the list's
+// kind and apiVersion when both are empty, whether absent or "".
+func TestDiscoverSecondaryNetworks_TypedListItemWithoutKind(t *testing.T) {
+	t.Parallel()
+	item := "  metadata:\n    name: site-net\n    annotations:\n      k8s.v1.cni.cncf.io/resourceName: example.com/vf\n" +
+		"  spec:\n    config: '{\"type\":\"macvlan\"}'\n"
+	for name, header := range map[string]string{
+		"keys omitted":  "- ",
+		"empty strings": "- kind: \"\"\n  apiVersion: \"\"\n  ",
+	} {
+		manifest := "apiVersion: k8s.cni.cncf.io/v1\nkind: NetworkAttachmentDefinitionList\nitems:\n" + header + strings.TrimPrefix(item, "  ")
+		dp := providertest.NewMap(map[string][]byte{"components/custom-nets/manifests/nads.yaml": []byte(manifest)})
+		ref := recipe.ComponentRef{Name: "custom-nets", Namespace: "apps",
+			ManifestFiles: []string{"components/custom-nets/manifests/nads.yaml"}}
+		got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref})
+		if err != nil {
+			t.Fatalf("%s: discoverSecondaryNetworks() error = %v", name, err)
+		}
+		if keys := networkKeys(got.networks); strings.Join(keys, ",") != "apps/site-net" {
+			t.Errorf("%s: networks = %v, want the listed NAD", name, keys)
+		}
+	}
+}

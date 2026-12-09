@@ -169,8 +169,9 @@ func SecondaryNetworks(ctx context.Context, dp recipe.DataProvider, refs []recip
 // discoverSecondaryNetworks derives the NADs the recipe ships by rendering its
 // manifests with each component's effective values, as RDMAFabricResources
 // does for the fabric's device-plugin resources. Every ManifestFiles and
-// PreManifestFiles entry of every ref is rendered and decoded, and its
-// objects are selected by their decoded kind and API group
+// PreManifestFiles entry of every ref that Helm deploys objects from
+// (deploysObjects) is rendered and decoded, and its objects are selected by
+// their decoded kind and API group
 // (secondaryNetworkObjectKind), so neither file names nor how the source
 // spells a kind play any part.
 //
@@ -194,6 +195,9 @@ func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, re
 		}
 		paths := append(append([]string(nil), ref.PreManifestFiles...), ref.ManifestFiles...)
 		for _, path := range paths {
+			if !deploysObjects(path) {
+				continue
+			}
 			rendered, err := networkManifest(goCtx, dp, ref, path)
 			if err != nil {
 				return declaredSecondaryNetworks{}, err

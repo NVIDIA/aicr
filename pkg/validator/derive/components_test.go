@@ -23,6 +23,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/recipe/providertest"
 	v1 "aicr.run/pkg/validator/v1"
 )
 
@@ -305,4 +306,18 @@ func keys(m map[string]v1.ComponentInputs) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// A component whose only manifest is a chart's notes deploys no object, so
+// its gated assert is suppressed rather than failing on plain text.
+func TestRendersNoObjectsIgnoresHelmNotes(t *testing.T) {
+	dp := providertest.NewMap(map[string][]byte{
+		"components/custom/manifests/NOTES.txt": []byte("Thank you for installing.\n"),
+	})
+	ref := recipe.ComponentRef{Name: "custom", Namespace: "apps",
+		ManifestFiles: []string{"components/custom/manifests/NOTES.txt"}}
+	got, err := RendersNoObjects(t.Context(), dp, ref)
+	if err != nil || !got {
+		t.Errorf("RendersNoObjects() = %v, %v; want true, nil", got, err)
+	}
 }

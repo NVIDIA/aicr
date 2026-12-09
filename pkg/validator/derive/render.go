@@ -42,6 +42,9 @@ func RendersNoObjects(goCtx context.Context, dp recipe.DataProvider, ref recipe.
 	}
 	renderInput := componentRenderInput(ref, values)
 	for _, path := range ref.ManifestFiles {
+		if !deploysObjects(path) {
+			continue
+		}
 		// Preserve the validator cancellation contract: reads and renders in
 		// this loop must stop once the deployment phase is canceled.
 		select {

@@ -138,14 +138,28 @@ const renderedDecodeBufferSize = 4096
 // item that names neither kind nor apiVersion takes the list's kind without it.
 const listKindSuffix = "List"
 
+// helmNotesSuffix ends a chart's notes file, which Helm prints after an
+// install and never deploys.
+const helmNotesSuffix = "NOTES.txt"
+
+// deploysObjects reports whether Helm deploys objects from the manifest at
+// manifestPath. A bundle places each manifest in a chart's templates/, and
+// Helm renders every template but deploys neither its notes (a file ending in
+// NOTES.txt) nor its partials (a base name starting with "_").
+func deploysObjects(manifestPath string) bool {
+	base := manifestPath[strings.LastIndex(manifestPath, "/")+1:]
+	return !strings.HasPrefix(base, "_") && !strings.HasSuffix(base, helmNotesSuffix)
+}
+
 // renderedObjects decodes rendered manifest content as a YAML stream and
 // returns its objects, with the items of a list, at any depth, in place of
-// the list. It reads each document as a bundle delivers it: the bundle
-// re-emits every rendered document through a YAML node round-trip, which
-// drops a leading %YAML directive, and the cluster then decodes the result
-// as Kubernetes clients do (utilyaml), so a scalar means what it means to
-// the cluster: an unquoted 2026-12-08 is the string a name carries, not a
-// timestamp. A document that does not decode, or a List item that is not
+// the list. It reads each document as the local bundle formats deliver it:
+// they re-emit every rendered document through a YAML node round-trip, which
+// drops a leading %YAML directive. The Flux format instead writes the
+// template bytes as authored, and Helm renders them in the cluster. Either
+// way the cluster decodes the result as Kubernetes clients do (utilyaml), so
+// a scalar means what it means to the cluster: an unquoted 2026-12-08 is the
+// string a name carries, not a timestamp. A document that does not decode, or a List item that is not
 // an object, is an error, so an object the deployment would carry is never
 // silently left out.
 func renderedObjects(rendered []byte) ([]map[string]any, error) {
@@ -209,12 +223,13 @@ func flattenList(doc map[string]any) ([]map[string]any, error) {
 		if !ok {
 			return nil, errors.New(errors.ErrCodeInternal, "a rendered List document has an item that is not an object")
 		}
-		// Helm gives an item of a typed list that names neither kind nor
-		// apiVersion the list's apiVersion and its kind without the suffix. A
-		// generic List's item gets an empty kind, as before.
-		_, hasKind := object["kind"]
-		_, hasAPIVersion := object["apiVersion"]
-		if !hasKind && !hasAPIVersion {
+		// As the Kubernetes decoder does, an item of a typed list whose kind
+		// and apiVersion are both empty (absent, "", or not a string) takes
+		// the list's apiVersion and its kind without the suffix. A generic
+		// List's item gets an empty kind, as before.
+		itemKind, _ := object["kind"].(string)
+		itemAPIVersion, _ := object["apiVersion"].(string)
+		if itemKind == "" && itemAPIVersion == "" {
 			object = maps.Clone(object)
 			object["kind"] = strings.TrimSuffix(kind, listKindSuffix)
 			object["apiVersion"] = doc["apiVersion"]

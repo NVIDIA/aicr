@@ -51,6 +51,9 @@ func NodewrightCRNames(goCtx context.Context, dp recipe.DataProvider, ref recipe
 	seen := make(map[string]bool)
 	var names []string
 	for _, path := range ref.ManifestFiles {
+		if !deploysObjects(path) {
+			continue
+		}
 		select {
 		case <-goCtx.Done():
 			return nil, errors.WrapCtxErr(goCtx.Err(), errors.ErrCodeTimeout,
