@@ -57,8 +57,8 @@ Today every committed pointer is `community`, published from a contributor fork 
 {/* BEGIN AICR-HEALTH */}
 ## Summary
 
-- Recipes: **87**
-- Pass: **87** · Warn: **0** · Fail: **0** · Unknown: **0**
+- Recipes: **91**
+- Pass: **91** · Warn: **0** · Fail: **0** · Unknown: **0**
 
 ## Recipes
 
@@ -139,6 +139,8 @@ Today every committed pointer is `community`, published from a contributor fork 
 | gb200-nvke-ubuntu-training-kubeflow | nvke | gb200 | ubuntu | training | kubeflow | pass | R:0 D:5 P:2 C:6 | pending | community |
 | gb300-nvke-ubuntu-inference-dynamo | nvke | gb300 | ubuntu | inference | dynamo | pass | R:0 D:4 P:0 C:11 | pending | community |
 | gb300-nvke-ubuntu-training-kubeflow | nvke | gb300 | ubuntu | training | kubeflow | pass | R:0 D:4 P:1 C:6 | pending | community |
+| l40s-nvke-ubuntu-inference | nvke | l40s | ubuntu | inference | — | pass | R:0 D:5 P:0 C:10 | pending | — |
+| l40s-nvke-ubuntu-training | nvke | l40s | ubuntu | training | — | pass | R:0 D:5 P:0 C:5 | pending | — |
 | vera-rubin-nvl72-nvke-ubuntu-inference-dynamo | nvke | vera-rubin-nvl72 | ubuntu | inference | dynamo | pass | R:0 D:4 P:0 C:10 | [nvke/vera-rubin-nvl72-ubuntu/inference-dynamo](https://validation.aicr.run/#/nvke/vera-rubin-nvl72-ubuntu/inference-dynamo) | community |
 | vera-rubin-nvl72-nvke-ubuntu-training-kubeflow | nvke | vera-rubin-nvl72 | ubuntu | training | kubeflow | pass | R:0 D:5 P:2 C:5 | [nvke/vera-rubin-nvl72-ubuntu/training-kubeflow](https://validation.aicr.run/#/nvke/vera-rubin-nvl72-ubuntu/training-kubeflow) | community |
 | ocp-inference-nim | ocp | — | — | inference | nim | pass | R:0 D:3 P:0 C:12 | pending | — |

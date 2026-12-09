@@ -235,6 +235,8 @@ criteria(service=, accelerator=, intent=, os=ubuntu, platform=):
             - service=nvke, accelerator=gb200, intent=training
             - service=nvke, accelerator=gb300, intent=inference
             - service=nvke, accelerator=gb300, intent=training
+            - service=nvke, accelerator=l40s, intent=inference
+            - service=nvke, accelerator=l40s, intent=training
             - service=nvke, accelerator=vera-rubin-nvl72, intent=inference
             - service=nvke, accelerator=vera-rubin-nvl72, intent=training
             - service=oke, accelerator=a100, intent=training
@@ -267,6 +269,8 @@ criteria(service=, accelerator=, intent=, os=ubuntu, platform=dynamo):
             - service=nvke, accelerator=gb200, intent=training
             - service=nvke, accelerator=gb300, intent=inference
             - service=nvke, accelerator=gb300, intent=training
+            - service=nvke, accelerator=l40s, intent=inference
+            - service=nvke, accelerator=l40s, intent=training
             - service=nvke, accelerator=vera-rubin-nvl72, intent=inference
             - service=nvke, accelerator=vera-rubin-nvl72, intent=training
             - service=oke, accelerator=a100, intent=training
@@ -311,6 +315,8 @@ criteria(service=, accelerator=, intent=, os=ubuntu, platform=kubeflow):
             - service=nvke, accelerator=gb200, intent=training
             - service=nvke, accelerator=gb300, intent=inference
             - service=nvke, accelerator=gb300, intent=training
+            - service=nvke, accelerator=l40s, intent=inference
+            - service=nvke, accelerator=l40s, intent=training
             - service=nvke, accelerator=vera-rubin-nvl72, intent=inference
             - service=nvke, accelerator=vera-rubin-nvl72, intent=training
             - service=oke, accelerator=a100, intent=training
@@ -360,6 +366,8 @@ criteria(service=, accelerator=, intent=, os=ubuntu, platform=kueue):
             - service=nvke, accelerator=gb200, intent=training
             - service=nvke, accelerator=gb300, intent=inference
             - service=nvke, accelerator=gb300, intent=training
+            - service=nvke, accelerator=l40s, intent=inference
+            - service=nvke, accelerator=l40s, intent=training
             - service=nvke, accelerator=vera-rubin-nvl72, intent=inference
             - service=nvke, accelerator=vera-rubin-nvl72, intent=training
             - service=oke, accelerator=a100, intent=training
@@ -393,6 +401,8 @@ criteria(service=, accelerator=, intent=, os=ubuntu, platform=nim):
             - service=nvke, accelerator=gb200, intent=training
             - service=nvke, accelerator=gb300, intent=inference
             - service=nvke, accelerator=gb300, intent=training
+            - service=nvke, accelerator=l40s, intent=inference
+            - service=nvke, accelerator=l40s, intent=training
             - service=nvke, accelerator=vera-rubin-nvl72, intent=inference
             - service=nvke, accelerator=vera-rubin-nvl72, intent=training
             - service=oke, accelerator=a100, intent=training
@@ -427,6 +437,8 @@ criteria(service=, accelerator=, intent=, os=ubuntu, platform=runai):
             - service=nvke, accelerator=gb200, intent=training
             - service=nvke, accelerator=gb300, intent=inference
             - service=nvke, accelerator=gb300, intent=training
+            - service=nvke, accelerator=l40s, intent=inference
+            - service=nvke, accelerator=l40s, intent=training
             - service=nvke, accelerator=vera-rubin-nvl72, intent=inference
             - service=nvke, accelerator=vera-rubin-nvl72, intent=training
             - service=oke, accelerator=a100, intent=training
@@ -460,6 +472,8 @@ criteria(service=, accelerator=, intent=, os=ubuntu, platform=slurm):
             - service=nvke, accelerator=gb200, intent=training
             - service=nvke, accelerator=gb300, intent=inference
             - service=nvke, accelerator=gb300, intent=training
+            - service=nvke, accelerator=l40s, intent=inference
+            - service=nvke, accelerator=l40s, intent=training
             - service=nvke, accelerator=vera-rubin-nvl72, intent=inference
             - service=nvke, accelerator=vera-rubin-nvl72, intent=training
             - service=oke, accelerator=a100, intent=training
@@ -493,6 +507,7 @@ criteria(service=, accelerator=, intent=inference, os=, platform=):
             - service=nvke, accelerator=gb10, os=ubuntu
             - service=nvke, accelerator=gb200, os=ubuntu
             - service=nvke, accelerator=gb300, os=ubuntu
+            - service=nvke, accelerator=l40s, os=ubuntu
             - service=nvke, accelerator=vera-rubin-nvl72, os=ubuntu
             - service=oke, accelerator=gb200, os=ubuntu
 criteria(service=, accelerator=, intent=inference, os=, platform=dynamo):
@@ -515,6 +530,7 @@ criteria(service=, accelerator=, intent=inference, os=, platform=dynamo):
             - service=nvke, accelerator=gb10, os=ubuntu
             - service=nvke, accelerator=gb200, os=ubuntu
             - service=nvke, accelerator=gb300, os=ubuntu
+            - service=nvke, accelerator=l40s, os=ubuntu
             - service=nvke, accelerator=vera-rubin-nvl72, os=ubuntu
             - service=oke, accelerator=gb200, os=ubuntu
         platform:
@@ -556,6 +572,7 @@ criteria(service=, accelerator=, intent=inference, os=, platform=nim):
             - service=nvke, accelerator=gb10, os=ubuntu
             - service=nvke, accelerator=gb200, os=ubuntu
             - service=nvke, accelerator=gb300, os=ubuntu
+            - service=nvke, accelerator=l40s, os=ubuntu
             - service=nvke, accelerator=vera-rubin-nvl72, os=ubuntu
             - service=oke, accelerator=gb200, os=ubuntu
         platform:
@@ -582,6 +599,7 @@ criteria(service=, accelerator=, intent=inference, os=, platform=runai):
             - service=nvke, accelerator=gb10, os=ubuntu
             - service=nvke, accelerator=gb200, os=ubuntu
             - service=nvke, accelerator=gb300, os=ubuntu
+            - service=nvke, accelerator=l40s, os=ubuntu
             - service=nvke, accelerator=vera-rubin-nvl72, os=ubuntu
             - service=oke, accelerator=gb200, os=ubuntu
         platform:
@@ -731,6 +749,7 @@ criteria(service=, accelerator=, intent=inference, os=ubuntu, platform=):
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
+            - service=nvke, accelerator=l40s
             - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=gb200
         os:
@@ -740,6 +759,7 @@ criteria(service=, accelerator=, intent=inference, os=ubuntu, platform=):
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
+            - service=nvke, accelerator=l40s
             - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=gb200
             - service=rke2, accelerator=vera-rubin-nvl72
@@ -763,6 +783,7 @@ criteria(service=, accelerator=, intent=inference, os=ubuntu, platform=dynamo):
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
+            - service=nvke, accelerator=l40s
             - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=gb200
         os:
@@ -773,6 +794,7 @@ criteria(service=, accelerator=, intent=inference, os=ubuntu, platform=dynamo):
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
+            - service=nvke, accelerator=l40s
             - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=gb200
             - service=rke2, accelerator=vera-rubin-nvl72
@@ -809,6 +831,7 @@ criteria(service=, accelerator=, intent=inference, os=ubuntu, platform=nim):
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
+            - service=nvke, accelerator=l40s
             - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=gb200
         os:
@@ -818,6 +841,7 @@ criteria(service=, accelerator=, intent=inference, os=ubuntu, platform=nim):
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
+            - service=nvke, accelerator=l40s
             - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=gb200
             - service=rke2, accelerator=vera-rubin-nvl72
@@ -844,6 +868,7 @@ criteria(service=, accelerator=, intent=inference, os=ubuntu, platform=runai):
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
+            - service=nvke, accelerator=l40s
             - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=gb200
         os:
@@ -853,6 +878,7 @@ criteria(service=, accelerator=, intent=inference, os=ubuntu, platform=runai):
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
+            - service=nvke, accelerator=l40s
             - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=gb200
             - service=rke2, accelerator=vera-rubin-nvl72
@@ -880,6 +906,7 @@ criteria(service=, accelerator=, intent=training, os=, platform=):
             - service=nvke, accelerator=gb10, os=ubuntu
             - service=nvke, accelerator=gb200, os=ubuntu
             - service=nvke, accelerator=gb300, os=ubuntu
+            - service=nvke, accelerator=l40s, os=ubuntu
             - service=nvke, accelerator=vera-rubin-nvl72, os=ubuntu
             - service=oke, accelerator=a100, os=ubuntu
             - service=oke, accelerator=gb200, os=ubuntu
@@ -907,6 +934,7 @@ criteria(service=, accelerator=, intent=training, os=, platform=kubeflow):
             - service=nvke, accelerator=gb10, os=ubuntu
             - service=nvke, accelerator=gb200, os=ubuntu
             - service=nvke, accelerator=gb300, os=ubuntu
+            - service=nvke, accelerator=l40s, os=ubuntu
             - service=nvke, accelerator=vera-rubin-nvl72, os=ubuntu
             - service=oke, accelerator=a100, os=ubuntu
             - service=oke, accelerator=gb200, os=ubuntu
@@ -959,6 +987,7 @@ criteria(service=, accelerator=, intent=training, os=, platform=kueue):
             - service=nvke, accelerator=gb10, os=ubuntu
             - service=nvke, accelerator=gb200, os=ubuntu
             - service=nvke, accelerator=gb300, os=ubuntu
+            - service=nvke, accelerator=l40s, os=ubuntu
             - service=nvke, accelerator=vera-rubin-nvl72, os=ubuntu
             - service=oke, accelerator=a100, os=ubuntu
             - service=oke, accelerator=gb200, os=ubuntu
@@ -990,6 +1019,7 @@ criteria(service=, accelerator=, intent=training, os=, platform=runai):
             - service=nvke, accelerator=gb10, os=ubuntu
             - service=nvke, accelerator=gb200, os=ubuntu
             - service=nvke, accelerator=gb300, os=ubuntu
+            - service=nvke, accelerator=l40s, os=ubuntu
             - service=nvke, accelerator=vera-rubin-nvl72, os=ubuntu
             - service=oke, accelerator=a100, os=ubuntu
             - service=oke, accelerator=gb200, os=ubuntu
@@ -1020,6 +1050,7 @@ criteria(service=, accelerator=, intent=training, os=, platform=slurm):
             - service=nvke, accelerator=gb10, os=ubuntu
             - service=nvke, accelerator=gb200, os=ubuntu
             - service=nvke, accelerator=gb300, os=ubuntu
+            - service=nvke, accelerator=l40s, os=ubuntu
             - service=nvke, accelerator=vera-rubin-nvl72, os=ubuntu
             - service=oke, accelerator=a100, os=ubuntu
             - service=oke, accelerator=gb200, os=ubuntu
@@ -1205,6 +1236,7 @@ criteria(service=, accelerator=, intent=training, os=ubuntu, platform=):
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
+            - service=nvke, accelerator=l40s
             - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=a100
             - service=oke, accelerator=gb200
@@ -1221,6 +1253,7 @@ criteria(service=, accelerator=, intent=training, os=ubuntu, platform=):
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
+            - service=nvke, accelerator=l40s
             - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=a100
             - service=oke, accelerator=gb200
@@ -1248,6 +1281,7 @@ criteria(service=, accelerator=, intent=training, os=ubuntu, platform=kubeflow):
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
+            - service=nvke, accelerator=l40s
             - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=a100
             - service=oke, accelerator=gb200
@@ -1264,6 +1298,7 @@ criteria(service=, accelerator=, intent=training, os=ubuntu, platform=kubeflow):
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
+            - service=nvke, accelerator=l40s
             - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=a100
             - service=oke, accelerator=gb200
@@ -1310,6 +1345,7 @@ criteria(service=, accelerator=, intent=training, os=ubuntu, platform=kueue):
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
+            - service=nvke, accelerator=l40s
             - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=a100
             - service=oke, accelerator=gb200
@@ -1326,6 +1362,7 @@ criteria(service=, accelerator=, intent=training, os=ubuntu, platform=kueue):
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
+            - service=nvke, accelerator=l40s
             - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=a100
             - service=oke, accelerator=gb200
@@ -1356,6 +1393,7 @@ criteria(service=, accelerator=, intent=training, os=ubuntu, platform=runai):
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
+            - service=nvke, accelerator=l40s
             - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=a100
             - service=oke, accelerator=gb200
@@ -1372,6 +1410,7 @@ criteria(service=, accelerator=, intent=training, os=ubuntu, platform=runai):
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
+            - service=nvke, accelerator=l40s
             - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=a100
             - service=oke, accelerator=gb200
@@ -1401,6 +1440,7 @@ criteria(service=, accelerator=, intent=training, os=ubuntu, platform=slurm):
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
+            - service=nvke, accelerator=l40s
             - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=a100
             - service=oke, accelerator=gb200
@@ -1417,6 +1457,7 @@ criteria(service=, accelerator=, intent=training, os=ubuntu, platform=slurm):
             - service=nvke, accelerator=gb10
             - service=nvke, accelerator=gb200
             - service=nvke, accelerator=gb300
+            - service=nvke, accelerator=l40s
             - service=nvke, accelerator=vera-rubin-nvl72
             - service=oke, accelerator=a100
             - service=oke, accelerator=gb200
@@ -4111,6 +4152,16 @@ criteria(service=, accelerator=l40s, intent=, os=ol, platform=kubeflow):
             - service=oke
         platform:
             - service=oke, intent=training
+criteria(service=, accelerator=l40s, intent=, os=ubuntu, platform=):
+    outcome: error
+    uncovered:
+        - os
+    validCompletions:
+        os:
+            - service=aks
+            - service=eks
+            - service=nvke, intent=inference
+            - service=nvke, intent=training
 criteria(service=, accelerator=l40s, intent=inference, os=, platform=):
     outcome: error
     uncovered:
@@ -4126,6 +4177,7 @@ criteria(service=, accelerator=l40s, intent=inference, os=, platform=):
             - service=ocp
             - service=rke2
             - service=gke, os=cos
+            - service=nvke, os=ubuntu
             - service=oke, os=ol
 criteria(service=, accelerator=l40s, intent=inference, os=ol, platform=):
     outcome: error
@@ -4145,6 +4197,26 @@ criteria(service=, accelerator=l40s, intent=inference, os=ol, platform=):
             - service=rke2
         os:
             - service=oke
+criteria(service=, accelerator=l40s, intent=inference, os=ubuntu, platform=):
+    outcome: error
+    uncovered:
+        - intent
+        - os
+    validCompletions:
+        intent:
+            - service=aks
+            - service=bcm
+            - service=eks
+            - service=kind
+            - service=lke
+            - service=mk8s
+            - service=nvke
+            - service=ocp
+            - service=rke2
+        os:
+            - service=aks
+            - service=eks
+            - service=nvke
 criteria(service=, accelerator=l40s, intent=training, os=, platform=):
     outcome: error
     uncovered:
@@ -4159,6 +4231,7 @@ criteria(service=, accelerator=l40s, intent=training, os=, platform=):
             - service=ocp
             - service=rke2
             - service=gke, os=cos
+            - service=nvke, os=ubuntu
             - service=oke, os=ol
 criteria(service=, accelerator=l40s, intent=training, os=, platform=kubeflow):
     outcome: error
@@ -4175,6 +4248,7 @@ criteria(service=, accelerator=l40s, intent=training, os=, platform=kubeflow):
             - service=ocp
             - service=rke2
             - service=gke, os=cos
+            - service=nvke, os=ubuntu
             - service=oke, os=ol
         platform:
             - service=oke, os=ol
@@ -4215,6 +4289,25 @@ criteria(service=, accelerator=l40s, intent=training, os=ol, platform=kubeflow):
             - service=oke
         platform:
             - service=oke
+criteria(service=, accelerator=l40s, intent=training, os=ubuntu, platform=):
+    outcome: error
+    uncovered:
+        - intent
+        - os
+    validCompletions:
+        intent:
+            - service=aks
+            - service=bcm
+            - service=eks
+            - service=k0s
+            - service=lke
+            - service=nvke
+            - service=ocp
+            - service=rke2
+        os:
+            - service=aks
+            - service=eks
+            - service=nvke
 criteria(service=, accelerator=l40, intent=, os=, platform=):
     outcome: success
 criteria(service=, accelerator=rtx-pro-6000, intent=, os=, platform=):
@@ -7299,6 +7392,8 @@ criteria(service=nvke, accelerator=, intent=, os=ubuntu, platform=):
             - accelerator=gb200, intent=training
             - accelerator=gb300, intent=inference
             - accelerator=gb300, intent=training
+            - accelerator=l40s, intent=inference
+            - accelerator=l40s, intent=training
             - accelerator=vera-rubin-nvl72, intent=inference
             - accelerator=vera-rubin-nvl72, intent=training
 criteria(service=nvke, accelerator=, intent=, os=ubuntu, platform=dynamo):
@@ -7314,6 +7409,8 @@ criteria(service=nvke, accelerator=, intent=, os=ubuntu, platform=dynamo):
             - accelerator=gb200, intent=training
             - accelerator=gb300, intent=inference
             - accelerator=gb300, intent=training
+            - accelerator=l40s, intent=inference
+            - accelerator=l40s, intent=training
             - accelerator=vera-rubin-nvl72, intent=inference
             - accelerator=vera-rubin-nvl72, intent=training
         platform:
@@ -7334,6 +7431,8 @@ criteria(service=nvke, accelerator=, intent=, os=ubuntu, platform=kubeflow):
             - accelerator=gb200, intent=training
             - accelerator=gb300, intent=inference
             - accelerator=gb300, intent=training
+            - accelerator=l40s, intent=inference
+            - accelerator=l40s, intent=training
             - accelerator=vera-rubin-nvl72, intent=inference
             - accelerator=vera-rubin-nvl72, intent=training
         platform:
@@ -7350,6 +7449,7 @@ criteria(service=nvke, accelerator=, intent=inference, os=, platform=):
             - accelerator=gb10, os=ubuntu
             - accelerator=gb200, os=ubuntu
             - accelerator=gb300, os=ubuntu
+            - accelerator=l40s, os=ubuntu
             - accelerator=vera-rubin-nvl72, os=ubuntu
 criteria(service=nvke, accelerator=, intent=inference, os=, platform=dynamo):
     outcome: error
@@ -7361,6 +7461,7 @@ criteria(service=nvke, accelerator=, intent=inference, os=, platform=dynamo):
             - accelerator=gb10, os=ubuntu
             - accelerator=gb200, os=ubuntu
             - accelerator=gb300, os=ubuntu
+            - accelerator=l40s, os=ubuntu
             - accelerator=vera-rubin-nvl72, os=ubuntu
         platform:
             - accelerator=gb10, os=ubuntu
@@ -7377,11 +7478,13 @@ criteria(service=nvke, accelerator=, intent=inference, os=ubuntu, platform=):
             - accelerator=gb10
             - accelerator=gb200
             - accelerator=gb300
+            - accelerator=l40s
             - accelerator=vera-rubin-nvl72
         os:
             - accelerator=gb10
             - accelerator=gb200
             - accelerator=gb300
+            - accelerator=l40s
             - accelerator=vera-rubin-nvl72
 criteria(service=nvke, accelerator=, intent=inference, os=ubuntu, platform=dynamo):
     outcome: error
@@ -7394,11 +7497,13 @@ criteria(service=nvke, accelerator=, intent=inference, os=ubuntu, platform=dynam
             - accelerator=gb10
             - accelerator=gb200
             - accelerator=gb300
+            - accelerator=l40s
             - accelerator=vera-rubin-nvl72
         os:
             - accelerator=gb10
             - accelerator=gb200
             - accelerator=gb300
+            - accelerator=l40s
             - accelerator=vera-rubin-nvl72
         platform:
             - accelerator=gb10
@@ -7414,6 +7519,7 @@ criteria(service=nvke, accelerator=, intent=training, os=, platform=):
             - accelerator=gb10, os=ubuntu
             - accelerator=gb200, os=ubuntu
             - accelerator=gb300, os=ubuntu
+            - accelerator=l40s, os=ubuntu
             - accelerator=vera-rubin-nvl72, os=ubuntu
 criteria(service=nvke, accelerator=, intent=training, os=, platform=kubeflow):
     outcome: error
@@ -7425,6 +7531,7 @@ criteria(service=nvke, accelerator=, intent=training, os=, platform=kubeflow):
             - accelerator=gb10, os=ubuntu
             - accelerator=gb200, os=ubuntu
             - accelerator=gb300, os=ubuntu
+            - accelerator=l40s, os=ubuntu
             - accelerator=vera-rubin-nvl72, os=ubuntu
         platform:
             - accelerator=gb10, os=ubuntu
@@ -7441,11 +7548,13 @@ criteria(service=nvke, accelerator=, intent=training, os=ubuntu, platform=):
             - accelerator=gb10
             - accelerator=gb200
             - accelerator=gb300
+            - accelerator=l40s
             - accelerator=vera-rubin-nvl72
         os:
             - accelerator=gb10
             - accelerator=gb200
             - accelerator=gb300
+            - accelerator=l40s
             - accelerator=vera-rubin-nvl72
 criteria(service=nvke, accelerator=, intent=training, os=ubuntu, platform=kubeflow):
     outcome: error
@@ -7458,11 +7567,13 @@ criteria(service=nvke, accelerator=, intent=training, os=ubuntu, platform=kubefl
             - accelerator=gb10
             - accelerator=gb200
             - accelerator=gb300
+            - accelerator=l40s
             - accelerator=vera-rubin-nvl72
         os:
             - accelerator=gb10
             - accelerator=gb200
             - accelerator=gb300
+            - accelerator=l40s
             - accelerator=vera-rubin-nvl72
         platform:
             - accelerator=gb10
@@ -7770,6 +7881,34 @@ criteria(service=nvke, accelerator=gb300, intent=training, os=, platform=kubeflo
 criteria(service=nvke, accelerator=gb300, intent=training, os=ubuntu, platform=):
     outcome: success
 criteria(service=nvke, accelerator=gb300, intent=training, os=ubuntu, platform=kubeflow):
+    outcome: success
+criteria(service=nvke, accelerator=l40s, intent=, os=, platform=):
+    outcome: success
+criteria(service=nvke, accelerator=l40s, intent=, os=ubuntu, platform=):
+    outcome: error
+    uncovered:
+        - os
+    validCompletions:
+        os:
+            - intent=inference
+            - intent=training
+criteria(service=nvke, accelerator=l40s, intent=inference, os=, platform=):
+    outcome: error
+    uncovered:
+        - intent
+    validCompletions:
+        intent:
+            - os=ubuntu
+criteria(service=nvke, accelerator=l40s, intent=inference, os=ubuntu, platform=):
+    outcome: success
+criteria(service=nvke, accelerator=l40s, intent=training, os=, platform=):
+    outcome: error
+    uncovered:
+        - intent
+    validCompletions:
+        intent:
+            - os=ubuntu
+criteria(service=nvke, accelerator=l40s, intent=training, os=ubuntu, platform=):
     outcome: success
 criteria(service=nvke, accelerator=vera-rubin-nvl72, intent=, os=, platform=):
     outcome: error

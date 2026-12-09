@@ -447,9 +447,10 @@ func extractRegion(m *measurement.Measurement) (region string, multi bool) {
 // normalizes this to "lke" via parseProvider, but hand-crafted snapshots may
 // carry the raw "linode://..." URL or the bare "linode" string.
 //
-// NVIDIA Kubernetes Engine nodes carry "nico://<uuid>" on Forge/NICo bare metal
-// and "vxnip://<machine-uid>" on hosts the VXNIP Cluster API provider
-// provisions; both normalize to "nvke" the same way.
+// NVIDIA Kubernetes Engine nodes carry "nico://<uuid>" on Forge/NICo bare metal,
+// "vxnip://<machine-uid>" on hosts the VXNIP Cluster API provider provisions,
+// and "launchlayer://<vpc-id>/instance/<instance-id>" on hosts the LaunchLayer
+// Cluster API provider provisions; all three normalize to "nvke" the same way.
 func normalizeProviderID(v string) string {
 	if strings.HasPrefix(v, "ocid1.") {
 		return serviceOKE
@@ -476,6 +477,12 @@ func normalizeProviderID(v string) string {
 		return serviceNVKE
 	}
 	if v == "vxnip" {
+		return serviceNVKE
+	}
+	if strings.HasPrefix(v, "launchlayer://") {
+		return serviceNVKE
+	}
+	if v == "launchlayer" {
 		return serviceNVKE
 	}
 	return v
