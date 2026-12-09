@@ -109,9 +109,10 @@ reservations:
   # do not serialize against each other. The GPU node group is a fixed
   # `desired: 2` with no autoscaling, so the reservation has 6 instances and two
   # of them are held by DGXC K8s platform non-prod EKS clusters. The 4 usable
-  # instances fit exactly these two rows; a third concurrent run (for example a
-  # manual dispatch while both are up) fails the capacity assertion instead of
-  # queueing.
+  # instances fit exactly these two rows, and a second dispatch for a row that
+  # is already running queues on its lease. Capacity is checked once per run, so
+  # if another consumer takes instances from the reservation, a run that
+  # acquires its lease afterward fails the capacity assertion.
   #
   # The CT reservation these rows replaced shrank 12 -> 8 on the same date and is
   # shared with other consumers (one of 8 free on 2026-12-08), so it can no
