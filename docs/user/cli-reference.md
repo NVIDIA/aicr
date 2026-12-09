@@ -1888,7 +1888,7 @@ aicr diff --baseline ./golden.yaml --target cm://default/aicr-snapshot
 
 Compare two recipes or bundles component by component and report, for each component whose version or identity (namespace, chart, source, path, deployment type, manifest files, pre-manifest files or object names) changed, whether moving between them is safe to apply. Verdicts come from the [transition records](../contributor/upgrade-records.md) the running `aicr` release ships.
 
-An artifact comparison inspects no cluster state, which makes it the CI and GitOps path: it reads two artifacts and nothing else. A `cm://` path is an artifact location like a file path, so reading or writing one does contact that cluster's API for the ConfigMap itself. Two opt-in flags do read a cluster: `--from cluster` takes the source side from what the deployers recorded they installed, and `--scan-cluster` adds two advisory passes: one over live objects the upgrade might disturb, and one over the CRDs the target installs that another Helm release owns.
+An artifact comparison inspects no cluster state, which makes it the CI and GitOps path: it reads two artifacts and nothing else. A `cm://` path is an artifact location like a file path, so reading or writing one does contact that cluster's API for the ConfigMap itself. Two opt-in flags do read a cluster: `--from cluster` takes the source side from what the deployers recorded they installed, and `--scan-cluster` adds two advisory passes: one over live objects the upgrade might disturb, and one over the CRDs the target's manifest files install that another Helm release, or no release, owns.
 
 **Synopsis:**
 ```text
@@ -1901,7 +1901,7 @@ aicr upgrade-check --from <recipe|bundle|cluster> [--to <recipe|bundle>] [--depl
 | `--from` | `-f` | string | | Source: recipe file, bundle directory, ConfigMap URI, or the literal `cluster` to read the installed inventory instead of an artifact. **Required.** |
 | `--to` | | string | re-resolve | Target artifact. When omitted, `--from`'s own criteria are re-resolved against this binary's registry. **Required with `--from cluster`**, which carries no criteria to re-resolve. |
 | `--deployer` | `-d` | string | | Deployer the reported steps are scoped to: `argocd`, `argocd-helm`, `fleet`, `flux`, `helm`, `helmfile`, `terraform`. **Always required with `--from cluster`**; otherwise required whenever any component needs steps. |
-| `--scan-cluster` | | bool | off (on with `--from cluster`) | Also report live objects the upgrade could disturb that carry no deployer ownership marker, and CRDs the target installs that another Helm release, or no release, owns. Implied by `--from cluster`; pass `--scan-cluster=false` there to skip both checks. Advisory: findings never change the exit code. |
+| `--scan-cluster` | | bool | off (on with `--from cluster`) | Also report live objects the upgrade could disturb that carry no deployer ownership marker, and CRDs the target's manifest files install that another Helm release, or no release, owns (not CRDs from an upstream chart, a Kustomize build or a template block). Implied by `--from cluster`; pass `--scan-cluster=false` there to skip both checks. Advisory: findings never change the exit code. |
 | `--fail-on-error` | | bool | **true** | Exit non-zero when any component needs attention. |
 | `--output` | `-o` | string | stdout | Output destination: file path, ConfigMap URI (`cm://namespace/name`, JSON/YAML only), or stdout. |
 | `--format` | `-t` | string | **table** | Output format: `json`, `yaml`, or `table`. |

@@ -59,9 +59,10 @@ digest, so its version is read from the operator's plans in
 --operator-namespace.
 
 --scan-cluster is an advisory pass for objects an upgrade could disturb that
-carry no deployer ownership marker, and for CRDs the target installs that
-another Helm release, or no release, owns. It warns and never changes the
-exit code. --from cluster implies it; pass --scan-cluster=false there to skip
+carry no deployer ownership marker, and for CRDs the target's manifest files
+install that another Helm release, or no release, owns; CRDs from an upstream
+chart, a Kustomize build or a template block are not checked. It warns and
+never changes the exit code. --from cluster implies it; pass --scan-cluster=false there to skip
 both.
 
 Pass the deployed bundle as --from where you have it. Object names
@@ -132,8 +133,8 @@ func upgradeCheckCmdFlags() []cli.Flag {
 		&cli.BoolFlag{
 			Name: "scan-cluster",
 			Usage: fmt.Sprintf("Also report objects an upgrade could disturb that carry no deployer "+
-				"ownership marker, and CRDs the target installs that another Helm release, or no release, "+
-				"owns. Implied by --from %s; pass --scan-cluster=false there to skip both checks",
+				"ownership marker, and CRDs the target's manifest files install that another Helm release, "+
+				"or no release, owns. Implied by --from %s; pass --scan-cluster=false there to skip both checks",
 				aicr.FromCluster),
 			Category: catInput,
 		},

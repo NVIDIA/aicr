@@ -121,31 +121,36 @@ Most CRDs AICR ships carry the keep policy in their manifests, but not all of th
 
 Check `OWNED BY` first. A CRD moving between AICR components is owned by a release of the AICR bundle you applied before. One owned by another product's release, or by no release at all, is a different situation, and the loop below must not touch it: handing it over removes Helm's refusal, after which each release overwrites the CRD's ownership on its next upgrade and whichever owns it last decides when it is deleted. Resolve that owner first.
 
-Then do both steps, under every deployer, for each CRD an earlier AICR release owns, before you apply the target or remove anything. The keep policy protects the CRD when the old release is upgraded. The ownership change lets the new release install. Set `OLD_RELEASES` to the `OWNED BY` entries you confirmed are AICR's, written as that column shows them, `<namespace>/<release>`, so a release of the same name in another namespace does not count. This loop reads the findings from the JSON report, does both steps for those, and names every other CRD it skips:
+Then do both steps, under every deployer, for each CRD an earlier AICR release owns, before you apply the target or remove anything. The keep policy protects the CRD when the old release is upgraded. The ownership change lets the new release install. Set `OLD_RELEASES` to the `OWNED BY` entries you confirmed are AICR's, written as that column shows them, `<namespace>/<release>`, so a release of the same name in another namespace does not count. This loop reads the findings from the JSON report and names every CRD it skips. For each one it reads the owner from the cluster, not from the report, and makes both changes in one write that carries the CRD's `resourceVersion`, so the API server refuses the write if anything changed the CRD after it was read. It needs `jq`:
 
 ```bash
 DEPLOYER="helm"   # the deployer you deploy with: the report's release names depend on it
 OLD_RELEASES="agentgateway-system/agentgateway-crds-post"   # space-separated
 aicr upgrade-check --from cluster --to new-recipe.yaml --deployer "${DEPLOYER}" --format json \
-  | jq -r '.crdOwners.findings[]?
-      | [.name, .release, .namespace,
-         (if .liveRelease then "\(.liveNamespace)/\(.liveRelease)" else "none" end)]
-      | @tsv' \
-  | while IFS=$'\t' read -r crd release namespace owner; do
+  | jq -r '.crdOwners.findings[]? | [.name, .release, .namespace] | @tsv' \
+  | while IFS=$'\t' read -r crd release namespace; do
+      live="$(kubectl get crd "${crd}" -o json)" \
+        || { echo "handover stopped at ${crd}" >&2; break; }
+      owner="$(jq -r '.metadata.annotations // {}
+          | if .["meta.helm.sh/release-name"]
+            then "\(.["meta.helm.sh/release-namespace"])/\(.["meta.helm.sh/release-name"])"
+            else "none" end' <<<"${live}")"
       case " ${OLD_RELEASES} " in
         *" ${owner} "*) ;;
         *) echo "skipped ${crd}: owned by ${owner}, not by an earlier AICR release" >&2; continue ;;
       esac
-      kubectl annotate crd "${crd}" helm.sh/resource-policy=keep --overwrite \
-        && kubectl label crd "${crd}" app.kubernetes.io/managed-by=Helm --overwrite \
-        && kubectl annotate crd "${crd}" --overwrite \
-          meta.helm.sh/release-name="${release}" \
-          meta.helm.sh/release-namespace="${namespace}" \
+      patch="$(jq -c --arg release "${release}" --arg namespace "${namespace}" '{metadata: {
+          resourceVersion: .metadata.resourceVersion,
+          labels: {"app.kubernetes.io/managed-by": "Helm"},
+          annotations: {"helm.sh/resource-policy": "keep",
+            "meta.helm.sh/release-name": $release, "meta.helm.sh/release-namespace": $namespace}}}' \
+          <<<"${live}")"
+      kubectl patch crd "${crd}" --type merge --patch "${patch}" \
         || { echo "handover stopped at ${crd}" >&2; break; }
     done
 ```
 
-The loop stops at the first CRD it cannot update. Run `upgrade-check` again, and apply the target only once the section reads `Nothing changes hands`.
+The loop stops at the first CRD it cannot read or update, including one that changed between the read and the write. Run `upgrade-check` again, and apply the target only once the section reads `Nothing changes hands`.
 
 Do the ownership change under `flux` too, even though helm-controller would make it. Flux prunes the old HelmRelease without waiting for the new one, and helm-controller takes a CRD over only when the new release installs. If the old release is uninstalled first, it deletes a `NOT KEPT` CRD that still names it, with every object of its kind.
 
@@ -159,7 +164,7 @@ A release the new bundle no longer contains is handled differently by each deplo
 | `flux`, `fleet` | It is uninstalled once its HelmRelease or bundle is gone. |
 | `terraform` | `terraform apply` of the new bundle destroys it in the same run, before the new release installs and whether or not the CRDs were handed over. |
 
-Before it is uninstalled, by you or by the deployer, confirm its manifest marks every CRD it carries with the keep policy. Under `terraform` that means before you apply the target. This prints each CRD in the release's manifest with its policy, and needs `yq` v4. Under `flux`, pass the bundle's Flux namespace as `--namespace` (`--flux-namespace` when the bundle was built, `flux-system` by default), not the namespace `OWNED BY` shows: helm-controller stores the release in its HelmRelease's namespace, and the command otherwise reports `release: not found`.
+Before it is uninstalled, by you or by the deployer, confirm its manifest marks every CRD it carries with the keep policy. Under `terraform` that means before you apply the target. This prints each CRD in the release's manifest with its policy, and needs `yq` v4. The commands below use the `helm` deployer's names. Under `flux` change both: use the release name `OWNED BY` shows after the `/`, which helm-controller composes as `<targetNamespace>-<name>` and shortens with a hash when it is too long for Helm (here `agentgateway-system-agentgateway-crds-post`), and pass the bundle's Flux namespace as `--namespace` (`--flux-namespace` when the bundle was built, `flux-system` by default), not the namespace `OWNED BY` shows. helm-controller stores the release in its HelmRelease's namespace, and the command otherwise reports `release: not found`.
 
 ```bash
 helm get manifest agentgateway-crds-post --namespace agentgateway-system \
