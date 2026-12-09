@@ -548,7 +548,7 @@ func (g *Generator) generateComponentResources(ctx context.Context, ref recipe.C
 		// Manifest-only Helm component: no chart or source, only manifests.
 		// Package as a local Helm chart so Flux renders the templates natively.
 		if ref.Chart == "" && ref.Source == "" && hasManifests {
-			wroteCM, extra, genErr := g.generateManifestHelmChart(ref.Name, ref.Name, ref.Namespace, compDir, ref.Version,
+			wroteCM, extra, genErr := g.generateManifestHelmChart(ref.Name, deployer.FluxManifestChartName(ref, false), ref.Namespace, compDir, ref.Version,
 				g.ComponentManifests[ref.Name], gitSources, primaryDependsOn, output)
 			if genErr != nil {
 				return nil, genErr
@@ -599,7 +599,7 @@ func (g *Generator) generateComponentResources(ctx context.Context, ref recipe.C
 		// referencing the primary HelmRelease — same for both vendored and
 		// non-vendored paths.
 		if hasManifests {
-			postName := ref.Name + "-post"
+			postName := deployer.FluxManifestChartName(ref, false)
 			postDir, postErr := deployer.SafeJoin(outputDir, postName)
 			if postErr != nil {
 				return nil, postErr
@@ -806,7 +806,7 @@ func (g *Generator) detectInjectedReleaseCollisions(sortedRefs []recipe.Componen
 	}
 	for _, ref := range sortedRefs {
 		if len(g.ComponentPreManifests[ref.Name]) > 0 {
-			if _, clash := declared[ref.Name+"-pre"]; clash {
+			if _, clash := declared[deployer.FluxManifestChartName(ref, true)]; clash {
 				return errors.New(errors.ErrCodeInvalidRequest,
 					fmt.Sprintf("component %q has preManifestFiles and would inject %q-pre, but a component named %q-pre is already declared in the recipe — rename one to avoid collision",
 						ref.Name, ref.Name, ref.Name))
@@ -817,7 +817,7 @@ func (g *Generator) detectInjectedReleaseCollisions(sortedRefs []recipe.Componen
 		// into the primary release and never emit a -post folder.
 		hasChartOrSource := ref.Chart != "" || ref.Source != ""
 		if hasChartOrSource && len(g.ComponentManifests[ref.Name]) > 0 {
-			if _, clash := declared[ref.Name+"-post"]; clash {
+			if _, clash := declared[deployer.FluxManifestChartName(ref, false)]; clash {
 				return errors.New(errors.ErrCodeInvalidRequest,
 					fmt.Sprintf("component %q is mixed (helm + manifests) and would inject %q-post, but a component named %q-post is already declared in the recipe — rename one to avoid collision",
 						ref.Name, ref.Name, ref.Name))
@@ -1036,7 +1036,7 @@ func buildComponentSummaries(sortedRefs []recipe.ComponentRef, preManifests, man
 		isMixed := (ref.Chart != "" || ref.Source != "") && len(manifests[ref.Name]) > 0
 		if isMixed {
 			summaries = append(summaries, ComponentSummary{
-				Name:         ref.Name + "-post",
+				Name:         deployer.FluxManifestChartName(ref, false),
 				Type:         summaryTypeHelmRelease,
 				Namespace:    ref.Namespace,
 				DependsOnStr: ref.Name,
