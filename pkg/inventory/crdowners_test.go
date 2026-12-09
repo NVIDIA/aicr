@@ -145,8 +145,8 @@ func TestScanCRDOwnersFindingsFollowRequestOrder(t *testing.T) {
 	if !reflect.DeepEqual(got.Findings, want) {
 		t.Errorf("Findings = %+v, want %+v", got.Findings, want)
 	}
-	if got.Installed != 2 {
-		t.Errorf("Installed = %d, want the two distinct CRDs", got.Installed)
+	if got.Installed != len(owners) {
+		t.Errorf("Installed = %d, want one per owner, %d", got.Installed, len(owners))
 	}
 }
 
@@ -177,9 +177,9 @@ func TestScanCRDOwnersRejectsAnIncompleteOwner(t *testing.T) {
 		name  string
 		owner CRDOwner
 	}{
-		{"no CRD name", CRDOwner{Release: "r", Namespace: "n"}},
-		{"no release", CRDOwner{Name: "widgets.example.io", Namespace: "n"}},
-		{"no namespace", CRDOwner{Name: "widgets.example.io", Release: "r"}},
+		{"no CRD name", CRDOwner{Component: "widgets", Release: "r", Namespace: "n"}},
+		{"no release", CRDOwner{Component: "widgets", Name: "widgets.example.io", Namespace: "n"}},
+		{"no namespace", CRDOwner{Component: "widgets", Name: "widgets.example.io", Release: "r"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -187,7 +187,8 @@ func TestScanCRDOwnersRejectsAnIncompleteOwner(t *testing.T) {
 
 			client := scanClient()
 			_, err := scanCRDOwners(t.Context(), client, []CRDOwner{tt.owner})
-			errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+			// The message is all the report shows, so it names the component.
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "component widgets")
 			if actions := client.Actions(); len(actions) != 0 {
 				t.Errorf("actions = %v, want the request refused before any read", actions)
 			}
@@ -207,7 +208,44 @@ func TestScanCRDOwnersFailsOnAListDenial(t *testing.T) {
 		})
 
 	_, err := scanCRDOwners(t.Context(), client, []CRDOwner{gatewayOwner()})
-	errorstest.WantReportedCode(t, err, errors.ErrCodeUnavailable)
+	errorstest.WantError(t, err, errors.ErrCodeUnavailable, crdOwnersSubject)
+}
+
+// Every apiserver serves CRDs, so a 404 on the list is a broken endpoint and
+// not a cluster that holds none of them.
+func TestScanCRDOwnersFailsWhenCRDsAreNotServed(t *testing.T) {
+	t.Parallel()
+
+	client := scanClient()
+	client.PrependReactor("list", "customresourcedefinitions",
+		func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, apierrors.NewNotFound(
+				schema.GroupResource{Group: crdGVK.Group, Resource: "customresourcedefinitions"}, "")
+		})
+
+	_, err := scanCRDOwners(t.Context(), client, []CRDOwner{gatewayOwner()})
+	errorstest.WantError(t, err, errors.ErrCodeUnavailable, "does not serve")
+}
+
+// Installed counts what Expected counts, so the two agree when nothing is
+// missing even if one CRD was asked about twice.
+func TestScanCRDOwnersCountsInstalledPerOwner(t *testing.T) {
+	t.Parallel()
+
+	first, second := gatewayOwner(), gatewayOwner()
+	second.Component, second.Release = "other-crds", "other-crds"
+	absent := gatewayOwner()
+	absent.Name = "absent.example.io"
+
+	got, err := scanCRDOwners(t.Context(),
+		scanClient(helmOwnedCRD(first.Name, first.Release, first.Namespace)),
+		[]CRDOwner{first, second, absent})
+	if err != nil {
+		t.Fatalf("scanCRDOwners() error = %v", err)
+	}
+	if got.Installed != 2 {
+		t.Errorf("Installed = %d, want 2 of the 3 owners", got.Installed)
+	}
 }
 
 func TestScanCRDOwnersPages(t *testing.T) {
@@ -231,6 +269,11 @@ func TestScanCRDOwnersPages(t *testing.T) {
 	}
 	if len(got.Findings) != 1 || got.Findings[0].LiveRelease != "old" {
 		t.Errorf("Findings = %+v, want the CRD on the second page", got.Findings)
+	}
+	// The fake client drops the continue token from the recorded action, so
+	// the count is what shows the list stopping on the page without one.
+	if calls.Load() != 2 {
+		t.Errorf("list calls = %d, want 2", calls.Load())
 	}
 }
 
@@ -256,6 +299,7 @@ func TestCRDOwners(t *testing.T) {
 		{Component: "agentgateway-crds", Namespace: "agentgateway-system", WithChart: true,
 			Pre: []string{"early.example.io"}, Post: []string{"late.example.io"}},
 		{Component: "no-crds", Namespace: "default", WithChart: true},
+		{Component: "chart-only", Namespace: "default", ChartOnly: true, Post: []string{"only.example.io"}},
 	}
 	owner := func(name, component, release, namespace string) CRDOwner {
 		return CRDOwner{Name: name, Component: component, Release: release, Namespace: namespace}
@@ -272,6 +316,7 @@ func TestCRDOwners(t *testing.T) {
 			owner("httproutes.gateway.networking.k8s.io", "gateway-api-crds", "gateway-api-crds", "gateway-api-system"),
 			owner("early.example.io", "agentgateway-crds", "agentgateway-crds-pre", "agentgateway-system"),
 			owner("late.example.io", "agentgateway-crds", "agentgateway-crds-post", "agentgateway-system"),
+			owner("only.example.io", "chart-only", "chart-only", "default"),
 		}, true},
 		{DeployerFlux, []CRDOwner{
 			owner("gateways.gateway.networking.k8s.io", "gateway-api-crds",
@@ -282,6 +327,9 @@ func TestCRDOwners(t *testing.T) {
 				"agentgateway-system-agentgateway-crds-pre", "agentgateway-system"),
 			owner("late.example.io", "agentgateway-crds",
 				"agentgateway-system-agentgateway-crds-post", "agentgateway-system"),
+			// Flux alone gives a chart named without a repository a release
+			// of its own, and the manifests a -post release beside it.
+			owner("only.example.io", "chart-only", "default-chart-only-post", "default"),
 		}, true},
 		// Argo CD applies manifests without Helm's ownership check.
 		{DeployerArgoCD, nil, false},

@@ -240,30 +240,73 @@ func TestUpgradeCheckCRDOwnersFailure(t *testing.T) {
 	}
 }
 
-// A manifest whose CRD name cannot be read fails the check, not the run.
-func TestUpgradeCheckCRDOwnersUnreadableManifest(t *testing.T) {
+// A target the check cannot read in full is reported unchecked with the cause
+// named, and never as a clean check of the part it could read.
+func TestUpgradeCheckCRDOwnersUnreadableTarget(t *testing.T) {
 	t.Parallel()
 
-	source := manifestSource(t, map[string][]byte{
-		crdsOnlyManifest: []byte("kind: CustomResourceDefinition\nmetadata: {name: [unclosed\n"),
-	})
-	to := filepath.Join(t.TempDir(), "to.yaml")
-	doc := "kind: RecipeResult\napiVersion: aicr.run/v1\nmetadata:\n  version: test\ncomponentRefs:\n" +
-		"  - name: example-crds\n    type: Helm\n    namespace: example-system\n" +
-		"    manifestFiles:\n      - " + crdsOnlyManifest + "\n"
-	if err := os.WriteFile(to, []byte(doc), 0o600); err != nil {
-		t.Fatalf("setup: write %s: %v", to, err)
+	const ref = "  - name: example-crds\n    type: Helm\n"
+	tests := []struct {
+		name       string
+		files      map[string][]byte
+		ref        string
+		wantReads  int
+		wantReason string
+	}{
+		{
+			name: "a CRD whose name cannot be read",
+			files: map[string][]byte{
+				crdsOnlyManifest: []byte("kind: CustomResourceDefinition\nmetadata: {name: [unclosed\n"),
+			},
+			ref:        ref + "    namespace: example-system\n",
+			wantReason: crdsOnlyManifest,
+		},
+		{
+			// A bundle built from other data names files this client lacks.
+			name:       "a manifest file this client's data does not hold",
+			files:      map[string][]byte{},
+			ref:        ref + "    namespace: example-system\n",
+			wantReason: crdsOnlyManifest + " of component example-crds is not in the data",
+		},
+		{
+			name:       "a component with no namespace",
+			files:      map[string][]byte{crdsOnlyManifest: crdManifest("widgets.example.io")},
+			ref:        ref,
+			wantReads:  1,
+			wantReason: "component example-crds",
+		},
 	}
-	f := &fakeCluster{source: source}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	report, err := f.client(t).UpgradeCheck(t.Context(), UpgradeCheckRequest{From: FromCluster, To: to, Deployer: "helm"})
-	if err != nil {
-		t.Fatalf("UpgradeCheck: %v", err)
-	}
-	if report.CRDOwners.Checked || !strings.Contains(report.CRDOwners.Reason, crdsOnlyManifest) {
-		t.Errorf("CRDOwners = %+v, want it unchecked with the manifest named", report.CRDOwners)
-	}
-	if len(f.crdOpts) != 0 {
-		t.Errorf("CRD owner read called %d times, want none", len(f.crdOpts))
+			to := filepath.Join(t.TempDir(), "to.yaml")
+			doc := "kind: RecipeResult\napiVersion: aicr.run/v1\nmetadata:\n  version: test\ncomponentRefs:\n" +
+				tt.ref + "    manifestFiles:\n      - " + crdsOnlyManifest + "\n"
+			if err := os.WriteFile(to, []byte(doc), 0o600); err != nil {
+				t.Fatalf("setup: write %s: %v", to, err)
+			}
+			f := &fakeCluster{source: manifestSource(t, tt.files)}
+			// The real read, for the validation it runs ahead of any cluster
+			// call, pointed at a kubeconfig that reaches none.
+			absent := filepath.Join(t.TempDir(), "absent")
+			f.crdRead = func(ctx context.Context, opts inventory.CRDOwnersOptions) (inventory.CRDOwnersResult, error) {
+				opts.Kubeconfig = absent
+				return inventory.ScanCRDOwners(ctx, opts)
+			}
+
+			report, err := f.client(t).UpgradeCheck(t.Context(),
+				UpgradeCheckRequest{From: FromCluster, To: to, Deployer: "helm"})
+			if err != nil {
+				t.Fatalf("UpgradeCheck: %v", err)
+			}
+			if report.CRDOwners.Checked || !strings.Contains(report.CRDOwners.Reason, tt.wantReason) {
+				t.Errorf("CRDOwners = %+v, want it unchecked with a reason containing %q",
+					report.CRDOwners, tt.wantReason)
+			}
+			if len(f.crdOpts) != tt.wantReads {
+				t.Errorf("CRD owner read called %d times, want %d", len(f.crdOpts), tt.wantReads)
+			}
+		})
 	}
 }

@@ -15,9 +15,9 @@ AT RISK (advisory)
 
 CRD OWNERS (advisory)
   CustomResourceDefinitions the target installs from manifest files, compared
-  with the Helm release that owns each one on the cluster. Helm refuses to
-  install a release over a CRD another release owns. Advisory only: this never
-  changes the exit code.
+  with the Helm release each one names as its owner on the cluster. A CRD that
+  names another release, or none, changes hands when the target is applied.
+  Advisory only: this never changes the exit code.
 
   10 CRDs in the target's manifest files, 2 installed on the cluster.
 
@@ -26,9 +26,16 @@ CRD OWNERS (advisory)
   gateway-api-crds  gateways.gateway.networking.k8s.io    agentgateway-system/agentgateway-crds-post  gateway-api-system/gateway-api-crds
   gateway-api-crds  httproutes.gateway.networking.k8s.io  (no Helm release)                           gateway-api-system/gateway-api-crds
 
-  2 CRDs owned by something else. Before applying, set
-  app.kubernetes.io/managed-by=Helm and the meta.helm.sh/release-name and
-  meta.helm.sh/release-namespace annotations on each CRD to the release under
-  INSTALLED FROM, shown as namespace/name. First confirm that the release
-  under OWNED BY keeps the CRD when it is uninstalled.
+  2 CRDs owned by something else. Before applying:
+
+  Keep it: make sure each one carries helm.sh/resource-policy=keep. When the
+  release under OWNED BY is upgraded to a version without the CRD, Helm
+  deletes it with every object of its kind, whichever release owns it by then.
+
+  Hand it over: under helm, helmfile and terraform, and for a release Fleet
+  has not installed yet, the install fails on Helm's ownership check until the
+  CRD's app.kubernetes.io/managed-by=Helm label and its
+  meta.helm.sh/release-name and meta.helm.sh/release-namespace annotations
+  name the release under INSTALLED FROM, shown as namespace/name. Flux takes
+  the CRD over on its own unless take-ownership is disabled.
 

@@ -1360,46 +1360,96 @@ func TestRecipeResultManifestCRDs(t *testing.T) {
 		"b.yaml":      []byte(crdDoc("backends.example.io")),
 		"c.yaml":      []byte(crdDoc("kustomized.example.io")),
 		"d.yaml":      []byte(crdDoc("disabled.example.io")),
+		"e.yaml":      []byte(crdDoc("chartonly.example.io")),
 		"plain.yaml":  []byte("kind: ConfigMap\nmetadata:\n  name: plain\n"),
 		"broken.yaml": []byte("kind: CustomResourceDefinition\nmetadata: {name: [unclosed\n"),
 	}
-	result := &RecipeResult{ComponentRefs: []ComponentRef{
-		{Name: "crds-only", Type: ComponentTypeHelm, Namespace: "crds-system",
-			PreManifestFiles: []string{"pre.yaml"}, ManifestFiles: []string{"a.yaml", "plain.yaml"}},
-		{Name: "with-chart", Type: ComponentTypeHelm, Source: "oci://example", Namespace: "chart-system",
-			ManifestFiles: []string{"b.yaml"}},
-		{Name: "kustomized", Type: ComponentTypeKustomize, Source: "https://example.com/repo", Tag: "v1.0.0",
-			Namespace: "kustomized-system", ManifestFiles: []string{"c.yaml"}},
-		{Name: "disabled", Type: ComponentTypeHelm, Namespace: "disabled-system",
-			ManifestFiles: []string{"d.yaml"}, Overrides: map[string]any{"enabled": false}},
-		{Name: "no-crds", Type: ComponentTypeHelm, Source: "oci://example", Namespace: "plain-system",
-			ManifestFiles: []string{"plain.yaml", "missing.yaml"}},
-	}}
-	result.BindDataProvider(providertest.NewMap(files))
-
-	got, err := result.ManifestCRDs(context.Background())
-	if err != nil {
-		t.Fatalf("ManifestCRDs() error = %v", err)
-	}
-	want := []inventory.ManifestCRDs{
-		{Component: "crds-only", Namespace: "crds-system",
-			Pre: []string{"early.example.io"}, Post: []string{"gateways.example.io", "routes.example.io"}},
-		{Component: "with-chart", Namespace: "chart-system", WithChart: true, Post: []string{"backends.example.io"}},
-		// A Kustomize component's source is a git repository, not a chart.
-		{Component: "kustomized", Namespace: "kustomized-system", Post: []string{"kustomized.example.io"}},
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("ManifestCRDs() = %+v, want %+v", got, want)
-	}
-
-	result.ComponentRefs = []ComponentRef{{Name: "broken", ManifestFiles: []string{"broken.yaml"}}}
-	if _, err = result.ManifestCRDs(context.Background()); err == nil {
-		t.Error("ManifestCRDs() succeeded on a CRD whose name cannot be read")
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
+	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
-	result.ComponentRefs = []ComponentRef{{Name: "a", ManifestFiles: []string{"a.yaml"}}}
-	_, err = result.ManifestCRDs(ctx)
-	errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
+
+	tests := []struct {
+		name     string
+		ctx      context.Context
+		refs     []ComponentRef
+		want     []inventory.ManifestCRDs
+		wantCode errors.ErrorCode
+		wantText string
+	}{
+		{
+			name: "each enabled component that installs a CRD",
+			ctx:  context.Background(),
+			refs: []ComponentRef{
+				{Name: "crds-only", Type: ComponentTypeHelm, Namespace: "crds-system",
+					PreManifestFiles: []string{"pre.yaml"}, ManifestFiles: []string{"a.yaml", "plain.yaml"}},
+				{Name: "with-chart", Type: ComponentTypeHelm, Source: "oci://example", Namespace: "chart-system",
+					ManifestFiles: []string{"b.yaml"}},
+				{Name: "kustomized", Type: ComponentTypeKustomize, Source: "https://example.com/repo",
+					Tag: "v1.0.0", Namespace: "kustomized-system", PreManifestFiles: []string{"c.yaml"}},
+				{Name: "disabled", Type: ComponentTypeHelm, Namespace: "disabled-system",
+					ManifestFiles: []string{"d.yaml"}, Overrides: map[string]any{"enabled": false}},
+				{Name: "chart-only", Type: ComponentTypeHelm, Chart: "example", Namespace: "only-system",
+					ManifestFiles: []string{"e.yaml"}},
+				{Name: "no-crds", Type: ComponentTypeHelm, Source: "oci://example", Namespace: "plain-system",
+					ManifestFiles: []string{"plain.yaml"}},
+			},
+			want: []inventory.ManifestCRDs{
+				{Component: "crds-only", Namespace: "crds-system",
+					Pre: []string{"early.example.io"}, Post: []string{"gateways.example.io", "routes.example.io"}},
+				{Component: "with-chart", Namespace: "chart-system", WithChart: true,
+					Post: []string{"backends.example.io"}},
+				// A Kustomize component's source is a git repository, not a chart.
+				{Component: "kustomized", Namespace: "kustomized-system", Pre: []string{"kustomized.example.io"}},
+				{Component: "chart-only", Namespace: "only-system", ChartOnly: true,
+					Post: []string{"chartonly.example.io"}},
+			},
+		},
+		{
+			// Resolution tolerates the gap; a listing that left the file's
+			// CRDs out would let a caller report them as checked.
+			name: "a manifest file the data does not hold",
+			ctx:  context.Background(),
+			refs: []ComponentRef{{Name: "gone", Namespace: "gone-system",
+				ManifestFiles: []string{"a.yaml", "missing.yaml"}}},
+			wantCode: errors.ErrCodeNotFound,
+			wantText: "missing.yaml",
+		},
+		{
+			name:     "a pre-manifest file the data does not hold",
+			ctx:      context.Background(),
+			refs:     []ComponentRef{{Name: "gone", Namespace: "gone-system", PreManifestFiles: []string{"missing.yaml"}}},
+			wantCode: errors.ErrCodeNotFound,
+			wantText: "component gone",
+		},
+		{
+			name:     "a CRD whose name cannot be read",
+			ctx:      context.Background(),
+			refs:     []ComponentRef{{Name: "broken", ManifestFiles: []string{"broken.yaml"}}},
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantText: "broken.yaml",
+		},
+		{
+			name:     "a canceled context",
+			ctx:      canceled,
+			refs:     []ComponentRef{{Name: "a", ManifestFiles: []string{"a.yaml"}}},
+			wantCode: errors.ErrCodeCanceled,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := &RecipeResult{ComponentRefs: tt.refs}
+			result.BindDataProvider(providertest.NewMap(files))
+
+			got, err := result.ManifestCRDs(tt.ctx)
+			if tt.wantCode != "" {
+				errorstest.WantError(t, err, tt.wantCode, tt.wantText)
+				return
+			}
+			if err != nil {
+				t.Fatalf("ManifestCRDs() error = %v", err)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("ManifestCRDs() = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
 }

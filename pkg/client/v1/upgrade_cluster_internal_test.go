@@ -79,6 +79,8 @@ type fakeCluster struct {
 	crdErr    error
 	// onCRDs runs inside the CRD owner read, as onScan does inside the scan.
 	onCRDs func()
+	// crdRead answers the CRD owner read in place of crdResult and crdErr.
+	crdRead func(context.Context, inventory.CRDOwnersOptions) (inventory.CRDOwnersResult, error)
 
 	// source is where the client reads recipe data; the zero value is the
 	// embedded catalog.
@@ -107,11 +109,14 @@ func (f *fakeCluster) client(t *testing.T) *Client {
 
 		return f.scanResult, f.scanErr
 	}
-	deps.scanCRDOwners = func(_ context.Context, opts inventory.CRDOwnersOptions) (inventory.CRDOwnersResult, error) {
+	deps.scanCRDOwners = func(ctx context.Context, opts inventory.CRDOwnersOptions) (inventory.CRDOwnersResult, error) {
 		f.calls = append(f.calls, "crds")
 		f.crdOpts = append(f.crdOpts, opts)
 		if f.onCRDs != nil {
 			f.onCRDs()
+		}
+		if f.crdRead != nil {
+			return f.crdRead(ctx, opts)
 		}
 
 		return f.crdResult, f.crdErr

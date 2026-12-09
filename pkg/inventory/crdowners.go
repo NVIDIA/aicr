@@ -16,6 +16,7 @@ package inventory
 
 import (
 	"context"
+	"fmt"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -27,7 +28,12 @@ import (
 	"aicr.run/pkg/k8s/labels"
 )
 
-const helmReleaseNamespaceAnnotation = "meta.helm.sh/release-namespace"
+const (
+	helmReleaseNamespaceAnnotation = "meta.helm.sh/release-namespace"
+
+	// crdOwnersSubject is what a failed or canceled read was reading.
+	crdOwnersSubject = "the Helm release that owns each CRD"
+)
 
 var (
 	crdResource = schema.GroupVersionResource{
@@ -59,10 +65,14 @@ type ManifestCRDs struct {
 	// Namespace is the namespace the component's releases install into.
 	Namespace string
 
-	// WithChart reports the component also installing an upstream chart.
-	// A bundle then carries Post in an injected release of its own, and in
-	// the component's one release otherwise.
+	// WithChart reports the component also installing an upstream chart
+	// from a repository. A bundle then carries Post in an injected release of
+	// its own, and in the component's one release otherwise.
 	WithChart bool
+
+	// ChartOnly reports a component that names a chart and no repository.
+	// The Flux deployer alone treats it as WithChart.
+	ChartOnly bool
 
 	// Pre and Post are the CRD names in the component's preManifestFiles
 	// and manifestFiles.
@@ -72,14 +82,14 @@ type ManifestCRDs struct {
 
 // CRDOwners returns the Helm release d installs each CRD in comps from, in
 // the order given with Pre ahead of Post. ok is false when d writes no Helm
-// release, since nothing then checks a CRD's ownership metadata.
+// release, since nothing then reads a CRD's ownership metadata.
 func CRDOwners(d Deployer, comps []ManifestCRDs) (owners []CRDOwner, ok bool) {
 	if _, ok = HelmReleaseName(d, "", ""); !ok {
 		return nil, false
 	}
 	for _, c := range comps {
 		post := c.Component
-		if c.WithChart {
+		if c.WithChart || (c.ChartOnly && d == DeployerFlux) {
 			post += nameSeparator + folderPhasePost
 		}
 		for _, phase := range []struct {
@@ -108,8 +118,9 @@ type CRDOwnersOptions struct {
 
 // CRDOwnersResult is what the read looked at and what it found.
 type CRDOwnersResult struct {
-	// Installed is how many of the requested CRDs the cluster holds, which
-	// separates "checked and clean" from "none of them is installed here".
+	// Installed is how many of the requested owners name a CRD the cluster
+	// holds, which separates "checked and clean" from "none of them is
+	// installed here".
 	Installed int
 
 	// Findings is one entry per requested owner whose CRD something else
@@ -117,8 +128,8 @@ type CRDOwnersResult struct {
 	Findings []CRDOwnerMismatch
 }
 
-// CRDOwnerMismatch is an installed CRD that Helm will refuse to adopt into
-// the release the bundle installs it from.
+// CRDOwnerMismatch is an installed CRD whose ownership metadata does not
+// name the release the bundle installs it from.
 type CRDOwnerMismatch struct {
 	CRDOwner
 
@@ -131,8 +142,8 @@ type CRDOwnerMismatch struct {
 
 // ScanCRDOwners reports the installed CRDs that carry other ownership
 // metadata than the release opts names for them. Installing such a release
-// fails Helm's ownership check on each one. A CRD the cluster does not hold
-// is not a finding.
+// fails Helm's ownership check on each one unless the deployer has Helm take
+// ownership. A CRD the cluster does not hold is not a finding.
 func ScanCRDOwners(ctx context.Context, opts CRDOwnersOptions) (CRDOwnersResult, error) {
 	if len(opts.Owners) == 0 {
 		return CRDOwnersResult{}, nil
@@ -171,15 +182,22 @@ func scanCRDOwners(ctx context.Context, client metadata.Interface, owners []CRDO
 	live := make(map[string]*metav1.PartialObjectMetadata, len(wanted))
 	opts := metav1.ListOptions{Limit: defaults.AtRiskListPageSize}
 	for {
-		if err := ctxErr(ctx, atRiskSubject); err != nil {
+		if err := ctxErr(ctx, crdOwnersSubject); err != nil {
 			return CRDOwnersResult{}, err
 		}
-		page, served, err := listPage(ctx, client, crdKind, crdResource, &opts, defaults.AtRiskStepTimeout)
+		page, served, err := listPage(ctx, client, crdOwnersSubject, crdKind, crdResource, &opts,
+			defaults.AtRiskStepTimeout)
 		if err != nil {
 			return CRDOwnersResult{}, err
 		}
 		if !served {
-			return CRDOwnersResult{}, nil
+			// Every apiserver serves CRDs, so this is an endpoint that is not
+			// one, and reading it as "none installed" would report a clean
+			// check that never happened.
+			return CRDOwnersResult{}, errors.NewWithContext(errors.ErrCodeUnavailable,
+				"the cluster does not serve "+kindDescription(crdKind)+", so nothing could be read about "+
+					crdOwnersSubject,
+				map[string]any{ctxKeyResource: crdResource.Resource})
 		}
 		for i := range page.Items {
 			if _, ok := wanted[page.Items[i].GetName()]; ok {
@@ -194,12 +212,13 @@ func scanCRDOwners(ctx context.Context, client metadata.Interface, owners []CRDO
 		}
 	}
 
-	out := CRDOwnersResult{Installed: len(live)}
+	var out CRDOwnersResult
 	for _, owner := range owners {
 		crd, installed := live[owner.Name]
 		if !installed {
 			continue
 		}
+		out.Installed++
 		release, namespace := helmOwner(crd)
 		if release == owner.Release && namespace == owner.Namespace {
 			continue
@@ -229,7 +248,9 @@ func validateCRDOwners(owners []CRDOwner) error {
 	for _, owner := range owners {
 		if owner.Name == "" || owner.Release == "" || owner.Namespace == "" {
 			return errors.NewWithContext(errors.ErrCodeInvalidRequest,
-				"a CRD owner needs a CRD name, a release name and a release namespace",
+				fmt.Sprintf("component %s installs CRD %q from release %q in namespace %q, and all three "+
+					"are needed to compare it with the cluster", owner.Component, owner.Name, owner.Release,
+					owner.Namespace),
 				map[string]any{"crd": owner.Name, "component": owner.Component})
 		}
 	}

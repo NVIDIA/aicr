@@ -15,9 +15,9 @@ AT RISK (advisory)
 
 CRD OWNERS (advisory)
   CustomResourceDefinitions the target installs from manifest files, compared
-  with the Helm release that owns each one on the cluster. Helm refuses to
-  install a release over a CRD another release owns. Advisory only: this never
-  changes the exit code.
+  with the Helm release each one names as its owner on the cluster. A CRD that
+  names another release, or none, changes hands when the target is applied.
+  Advisory only: this never changes the exit code.
 
   not checked: this deployer installs no Helm release, so nothing checks who
   owns a CRD

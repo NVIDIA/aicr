@@ -30,13 +30,15 @@ const (
 
 // CRDOwnersReport is the advisory check of the CustomResourceDefinitions the
 // target installs from manifest files against the Helm release each one
-// belongs to on the cluster. Helm refuses to install a release over an object
-// whose ownership metadata names another release or none, so each finding is
-// a release that would fail to install.
+// names as its owner on the cluster. A finding is a CRD that changes hands
+// when the target is applied. What follows depends on the deployer: Helm
+// refuses to install a release over an object another release owns unless
+// told to take ownership, which Flux does by default and Fleet does for a
+// release that already exists.
 //
-// Like AtRisk it is always present and never reaches FailsRun. CRDs an
-// upstream chart installs from its own crds/ directory are not covered: Helm
-// applies those without an ownership check.
+// Like AtRisk it is always present and never reaches FailsRun. Only static
+// CRDs in a component's manifest files are covered: not those an upstream
+// chart or a Kustomize build carries, nor one inside a template block.
 type CRDOwnersReport struct {
 	// Checked reports the cluster's CRDs having been read.
 	Checked bool `json:"checked" yaml:"checked"`
@@ -53,8 +55,8 @@ type CRDOwnersReport struct {
 	Findings []CRDOwnerFinding `json:"findings,omitempty" yaml:"findings,omitempty"`
 }
 
-// CRDOwnerFinding is an installed CRD that the release installing it in the
-// target cannot adopt.
+// CRDOwnerFinding is an installed CRD whose ownership metadata does not name
+// the release the target installs it from.
 type CRDOwnerFinding struct {
 	// Name is the CRD's metadata.name.
 	Name string `json:"name" yaml:"name"`
@@ -82,19 +84,24 @@ func (c *CRDOwnersReport) clone() CRDOwnersReport {
 
 const (
 	crdOwnersIntro = "CustomResourceDefinitions the target installs from manifest files, compared with the " +
-		"Helm release that owns each one on the cluster. Helm refuses to install a release over a CRD " +
-		"another release owns. Advisory only: this never changes the exit code."
+		"Helm release each one names as its owner on the cluster. A CRD that names another release, or " +
+		"none, changes hands when the target is applied. Advisory only: this never changes the exit code."
 
-	crdOwnersClean = "Nothing to hand over: every one of them that is installed belongs to the release " +
+	crdOwnersClean = "Nothing changes hands: every one of them that is installed belongs to the release " +
 		"the target installs it from."
 
-	crdOwnersAdvice = "Before applying, set app.kubernetes.io/managed-by=Helm and the " +
-		"meta.helm.sh/release-name and meta.helm.sh/release-namespace annotations on each CRD to the " +
-		"release under INSTALLED FROM, shown as namespace/name. First confirm that the release under " +
-		"OWNED BY keeps the CRD when it is uninstalled."
+	crdOwnersKeep = "Keep it: make sure each one carries helm.sh/resource-policy=keep. When the release " +
+		"under OWNED BY is upgraded to a version without the CRD, Helm deletes it with every object of " +
+		"its kind, whichever release owns it by then."
+
+	crdOwnersHandOver = "Hand it over: under helm, helmfile and terraform, and for a release Fleet has " +
+		"not installed yet, the install fails on Helm's ownership check until the CRD's " +
+		"app.kubernetes.io/managed-by=Helm label and its meta.helm.sh/release-name and " +
+		"meta.helm.sh/release-namespace annotations name the release under INSTALLED FROM, shown as " +
+		"namespace/name. Flux takes the CRD over on its own unless take-ownership is disabled."
 
 	// crdOwnersNoOwner is the OWNED BY cell of a CRD carrying no Helm
-	// ownership, which Helm refuses as it does another release's.
+	// ownership, which Helm treats as it does another release's.
 	crdOwnersNoOwner = "(no Helm release)"
 )
 
@@ -139,8 +146,12 @@ func writeCRDOwners(w io.Writer, ew *errWriter, c *CRDOwnersReport) error {
 		return wrapTableErr(err)
 	}
 	ew.println("")
-	writeParagraph(ew, "  ", fmt.Sprintf("%s owned by something else. %s",
-		plural(len(c.Findings), "CRD", "CRDs"), crdOwnersAdvice))
+	writeParagraph(ew, "  ", fmt.Sprintf("%s owned by something else. Before applying:",
+		plural(len(c.Findings), "CRD", "CRDs")))
+	ew.println("")
+	writeParagraph(ew, "  ", crdOwnersKeep)
+	ew.println("")
+	writeParagraph(ew, "  ", crdOwnersHandOver)
 	ew.println("")
 
 	return nil
