@@ -157,7 +157,7 @@ aicr snapshot \
 - `--oke-addons`: Path to an `oci ce cluster list-addons --cluster-id <cluster-ocid> --all --output json` dump, projected into the `K8s.oke-addons.nvidia-gpu-plugin` and `K8s.oke-addons.nvidia-network-operator` readings. It runs controller-side, so it works in agent Job mode too. The file never enters the pod, and the CLI merges the projection into the returned snapshot.
 - `--aks-gpu-pools`: Path to an `az aks nodepool list -o json` dump, projected into the `K8s.aks-gpu-pools.gpu-driver` reading. Controller-side: works in agent Job mode too — the file never enters the pod; the CLI merges the projection into the returned snapshot.
 - `--gke-gpu-pools`: Path to a `gcloud container node-pools list --cluster <cluster> --format=json` dump, projected into the `K8s.gke-gpu-pools.gpu-driver-installation` reading (required only to resolve the GKE `bundle-installer` and `dra` gpuStack values from a snapshot). Controller-side: works in agent Job mode too. The file never enters the pod. The CLI merges the projection into the returned snapshot.
-- `--discover-network`: Enable read-only live l8k discovery to populate the NetworkTopology measurement. Reads the NicDevices an already-running Network Operator `nic-configuration-daemon` publishes; no writes, no pod exec. Skipped with a warning when the daemon is not installed. If any daemon pod is not Ready, discovery waits up to 5 minutes before proceeding with the Ready nodes, which exceeds the default `--timeout` of `5m`; set `--timeout` to at least `8m` on such clusters.
+- `--discover-network`: Enable read-only live l8k discovery to populate the NetworkTopology measurement. Reads the NicDevices an already-running Network Operator `nic-configuration-daemon` publishes; no writes, no pod exec. The snapshot fails when no daemon is running or discovery fails; on a cluster without the Network Operator add `--bootstrap-nic-daemon`. If any daemon pod is not Ready, discovery waits up to 5 minutes before proceeding with the Ready nodes, which exceeds the default `--timeout` of `5m`; set `--timeout` to at least `8m` on such clusters.
 - `--bootstrap-nic-daemon`: **Writes to the cluster.** With `--discover-network` on a cluster that has no `nic-configuration-daemon`, install k8s-launch-kit's discovery daemon before the agent Job and remove it afterwards. For an empty cluster with no Network Operator, when a full snapshot including the fabric is wanted. Runs with your credentials, not the agent's; installs nothing when a daemon already exists. See [Bootstrapping the NIC configuration daemon](#bootstrapping-the-nic-configuration-daemon).
 
 ### 4. Check Agent Logs (Debugging)
@@ -725,8 +725,9 @@ nicdevices: `get`, `list`. k8s-launch-kit's read-only discovery lists nodes
 and pods (already granted) and the `NicDevice` objects an existing
 `nic-configuration-daemon` publishes; it never creates, patches, deletes, or
 execs. A daemon node without a `NicDevice` fails the collector rather than
-being probed, and a cluster without the Network Operator's daemon gets the
-`NetworkTopology` measurement skipped with a warning.
+being probed. A failed discovery, including one on a cluster that has no
+`nic-configuration-daemon`, fails the snapshot: the flag is an explicit
+request, so a snapshot without the fabric data is not written.
 
 ### Bootstrapping the NIC configuration daemon
 
@@ -768,7 +769,7 @@ resources. The flag is not supported on OpenShift.
 
 A node that publishes no `NicDevice`, because it has no NVIDIA NIC or only a
 host-restricted BlueField, still fails the read-only discovery, so on a
-cluster with such nodes the `NetworkTopology` measurement is skipped.
+cluster with such nodes the snapshot fails.
 
 ### Pre-flight permission gate
 
