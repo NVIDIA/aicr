@@ -505,8 +505,9 @@ func mentionsNicClusterPolicy(content []byte) bool {
 	return bytes.Contains(content, []byte("NicClusterPolicy")) || templatedKindRE.Match(content)
 }
 
-// templatedKindRE matches a kind field whose value is a template action.
-var templatedKindRE = regexp.MustCompile(`(?m)^[\s-]*["']?kind["']?\s*:[^\n]*\{\{`)
+// templatedKindRE matches a kind field whose value holds a template action,
+// in block or flow style and wherever the field starts on its line.
+var templatedKindRE = regexp.MustCompile(`\bkind["']?\s*:[^\n,}]*\{\{`)
 
 // renderedChartDeclaresNicClusterPolicy renders files once per chart version
 // and reports whether any render deploys a NicClusterPolicy.
