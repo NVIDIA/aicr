@@ -244,7 +244,7 @@ func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, re
 						"manifest %s for component %s declares different secondary networks under Helm's default, "+
 							"as Flux renders it in the cluster, than under the local bundle formats, which keep an explicit "+
 							"false, zero or empty value: the networks deployed depend on the deployer, so write the template "+
-							"so both agree, for example with hasKey or an explicit if", path, ref.Name))
+							"so both agree, for example with an explicit if", path, ref.Name))
 				}
 			}
 			if err := mergeSecondaryNetworks(byKey, networks, ref.Name); err != nil {
@@ -321,10 +321,22 @@ func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.C
 	return local, helm, nil
 }
 
-// sameSecondaryNetworks reports whether a and b declare the same networks in
-// the same order; two empty lists are the same.
+// sameSecondaryNetworks reports whether a and b declare the same networks,
+// matched by namespace and name whatever their document order; two empty
+// lists are the same.
 func sameSecondaryNetworks(a, b []secondaryNetwork) bool {
-	return len(a) == len(b) && (len(a) == 0 || reflect.DeepEqual(a, b))
+	if len(a) != len(b) {
+		return false
+	}
+	if len(a) == 0 {
+		return true
+	}
+	byKey := func(networks []secondaryNetwork) []secondaryNetwork {
+		sorted := slices.Clone(networks)
+		slices.SortStableFunc(sorted, func(x, y secondaryNetwork) int { return strings.Compare(x.key(), y.key()) })
+		return sorted
+	}
+	return reflect.DeepEqual(byKey(a), byKey(b))
 }
 
 // mergeSecondaryNetworks adds networks to byKey, tagging each with component.

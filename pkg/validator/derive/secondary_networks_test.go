@@ -1061,6 +1061,25 @@ func TestDiscoverSecondaryNetworks_DeployerDependentNetwork(t *testing.T) {
 		{"default true over true", `{{- if default true (index .Values "custom-nets").rdmaCni.enabled }}`, true, "apps/rdma-net", false},
 		{"explicit if over false", `{{- if (index .Values "custom-nets").rdmaCni.enabled }}`, false, "", false},
 	}
+	// The same networks in a different document order are the same
+	// declaration: both renders deploy them.
+	t.Run("same networks in another order", func(t *testing.T) {
+		t.Parallel()
+		named := func(name string) string { return strings.Replace(nad, "name: rdma-net", "name: "+name, 1) }
+		path := "components/custom-nets/manifests/rails.yaml"
+		template := `{{- if default true (index .Values "custom-nets").rdmaCni.enabled }}` + "\n" +
+			named("rail-0") + "---\n" + named("rail-1") + "{{- else }}\n" + named("rail-1") + "---\n" + named("rail-0") + "{{- end }}\n"
+		dp := providertest.NewMap(map[string][]byte{path: []byte(template)})
+		ref := recipe.ComponentRef{Name: "custom-nets", Namespace: "apps", ManifestFiles: []string{path},
+			Overrides: map[string]any{"rdmaCni": map[string]any{"enabled": false}}}
+		got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref})
+		if err != nil {
+			t.Fatalf("discoverSecondaryNetworks() error = %v", err)
+		}
+		if keys := strings.Join(networkKeys(got.networks), ","); keys != "apps/rail-0,apps/rail-1" {
+			t.Errorf("networks = %q, want apps/rail-0,apps/rail-1", keys)
+		}
+	})
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -1076,6 +1095,9 @@ func TestDiscoverSecondaryNetworks_DeployerDependentNetwork(t *testing.T) {
 				errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
 				if !strings.Contains(err.Error(), path) {
 					t.Errorf("error %q does not name %s", err, path)
+				}
+				if strings.Contains(err.Error(), "hasKey") {
+					t.Errorf("error %q suggests hasKey, which the renderer does not define", err)
 				}
 				return
 			}
