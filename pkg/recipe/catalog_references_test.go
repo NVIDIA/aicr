@@ -814,11 +814,22 @@ components:
 // A missing file fails the startup check only when a recipe resolved for an
 // overlay's own criteria reads it, or when it is a required health check.
 func TestUnreadCatalogReferences(t *testing.T) {
+	// defaultProfile gives the selectable overlay a default profile that
+	// hydrates custom's values while the recipe builds.
+	defaultProfile := func(files map[string][]byte) {
+		files["overlays/eks.yaml"] = []byte(strings.Replace(smallOverlayHeader, "v1beta1", "v1beta2", 1) +
+			"small-eks\nspec:\n  base: base\n  criteria:\n    service: eks\n" +
+			"  profile:\n    name: tier\n    description: Tier\n    default: a\n    values:\n      a:\n" +
+			"        componentRefs:\n          - name: custom\n            overrides:\n              marker: p\n")
+	}
 	tests := []struct {
 		name         string
 		edit         func(files map[string][]byte)
 		wantFatal    []string
 		wantAdvisory []string
+		// wantErrNames, when set, expects the check to fail with an
+		// INVALID_REQUEST naming each of these.
+		wantErrNames []string
 	}{
 		{name: "complete catalog"},
 		{
@@ -832,9 +843,38 @@ func TestUnreadCatalogReferences(t *testing.T) {
 			wantFatal: []string{smallManifest},
 		},
 		{
-			name:      "health check",
-			edit:      func(files map[string][]byte) { delete(files, smallHealthCheck) },
-			wantFatal: []string{smallHealthCheck},
+			// The build reads the health check, so it fails too.
+			name:         "health check",
+			edit:         func(files map[string][]byte) { delete(files, smallHealthCheck) },
+			wantErrNames: []string{smallHealthCheck, `overlay "small-eks"`},
+		},
+		{
+			name: "values file a default profile reads",
+			edit: func(files map[string][]byte) {
+				defaultProfile(files)
+				delete(files, smallValues)
+			},
+			wantErrNames: []string{smallValues, `overlay "small-eks"`},
+		},
+		{
+			// A failed build stops before it records what it reads, so a
+			// missing values file is named with the health check.
+			name: "health check and values file a default profile reads",
+			edit: func(files map[string][]byte) {
+				defaultProfile(files)
+				delete(files, smallHealthCheck)
+				delete(files, smallValues)
+			},
+			wantErrNames: []string{smallHealthCheck, smallValues + " (", `overlay "small-eks"`},
+		},
+		{
+			// Nothing is missing; the build fails on the values it parses.
+			name: "malformed values file a default profile reads",
+			edit: func(files map[string][]byte) {
+				defaultProfile(files)
+				files[smallValues] = []byte("marker: [unclosed\n")
+			},
+			wantErrNames: []string{`overlay "small-eks"`, smallValues},
 		},
 		{
 			name:         "upgrade record",
@@ -853,6 +893,18 @@ func TestUnreadCatalogReferences(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			dp := catalogProvider(t, smallCatalogDir(t, tt.edit), true)
 			fatal, advisory, err := UnreadCatalogReferences(t.Context(), dp)
+			if tt.wantErrNames != nil {
+				if err == nil {
+					t.Fatalf("UnreadCatalogReferences() = %v, %v, nil; want an error", referencePaths(fatal), referencePaths(advisory))
+				}
+				errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+				for _, name := range tt.wantErrNames {
+					if !strings.Contains(err.Error(), name) {
+						t.Errorf("error %q does not name %s", err, name)
+					}
+				}
+				return
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -864,27 +916,6 @@ func TestUnreadCatalogReferences(t *testing.T) {
 			}
 		})
 	}
-
-	// A default profile hydrates the component's values while the recipe
-	// builds, so a missing values file fails the build before the recipe
-	// records it. That must fail the check, not pass as advisory.
-	t.Run("values file a default profile reads", func(t *testing.T) {
-		dp := catalogProvider(t, smallCatalogDir(t, func(files map[string][]byte) {
-			files["overlays/eks.yaml"] = []byte(strings.Replace(smallOverlayHeader, "v1beta1", "v1beta2", 1) +
-				"small-eks\nspec:\n  base: base\n  criteria:\n    service: eks\n" +
-				"  profile:\n    name: tier\n    description: Tier\n    default: a\n    values:\n      a:\n" +
-				"        componentRefs:\n          - name: custom\n            overrides:\n              marker: p\n")
-			delete(files, smallValues)
-		}), true)
-		fatal, advisory, err := UnreadCatalogReferences(t.Context(), dp)
-		if err == nil {
-			t.Fatalf("UnreadCatalogReferences() = %v, %v, nil; want an error", referencePaths(fatal), referencePaths(advisory))
-		}
-		errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
-		if !strings.Contains(err.Error(), smallValues) {
-			t.Errorf("error %q does not name %s", err, smallValues)
-		}
-	})
 
 	t.Run("embedded catalog", func(t *testing.T) {
 		fatal, advisory, err := UnreadCatalogReferences(t.Context(), nil)
