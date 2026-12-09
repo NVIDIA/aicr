@@ -319,8 +319,11 @@ so these residuals still need a network-layer control.
 > directory until the response is written, and the server does not limit how
 > many requests stage at once. Size the pod's ephemeral storage, or an
 > `emptyDir` with a `sizeLimit` mounted at `TMPDIR`, for the catalog size
-> times the concurrent bundle requests you expect, so a burst fails those
-> requests instead of filling the node's disk.
+> times the concurrent bundle requests you expect. These limits protect the
+> node's disk, not other requests: when staging exceeds a disk-backed
+> `emptyDir`'s `sizeLimit` or the pod's ephemeral-storage limit, the kubelet
+> evicts the whole `aicrd` pod, interrupting every request it is serving. Run
+> more than one replica so an eviction does not stop the service.
 
 ## High Availability
 
