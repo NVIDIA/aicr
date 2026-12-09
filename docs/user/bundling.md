@@ -697,8 +697,8 @@ Network Operator's namespace. `--set` converts any name it can read as a
 number, and the policy then carries the converted text, not the name:
 `00123` becomes `123`, `6.10` becomes `6.1`, `1e3` becomes `1000`, and `inf`
 becomes `+Inf`. That covers a name made of digits, with or without a decimal
-point or an exponent, and the words `inf`, `infinity` and `nan`. Give such a
-name with `--set-json` and quotes:
+point or an exponent, a hexadecimal float such as `0x1p4`, and the words
+`inf`, `infinity` and `nan`. Give such a name with `--set-json` and quotes:
 `--set-json 'networkoperator:ofedDriver.repoConfig.name="6.10"'`.
 
 As with the daemon resources above, the policy is rendered when the bundle is
