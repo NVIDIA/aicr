@@ -437,9 +437,10 @@ one may be enabled. No shipped recipe uses `gateway-address`; it is covered by
 unit tests and by no CI lane.
 
 The Gateway API and Inference Extension CRDs come from the `gateway-api-crds`
-component. Every shipped inference recipe declares it; a recipe that is not built
-on those overlays must declare it itself, because naming it in `dependencyRefs`
-does not add it. A gateway other than agentgateway lists it in its own
+component. Every shipped recipe that deploys an inference gateway declares it.
+Any other recipe must declare it itself, shipped ones without a gateway such as
+`b300-mk8s-ubuntu-inference-dynamo` included, because naming it in
+`dependencyRefs` does not add it. A gateway other than agentgateway lists it in its own
 `dependencyRefs` so the CRDs are installed before it. `dependencyRefs` orders
 installation only; no deployer waits for the CRDs to report `Established`
 before the next component starts. A cluster where an older bundle installed
