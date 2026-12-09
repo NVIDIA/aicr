@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -28,10 +29,21 @@ import (
 	v1 "aicr.run/pkg/validator/v1"
 )
 
+// standaloneFixtureDir is the standalone catalog the #3921 acceptance tests
+// use, kept outside recipes/.
+func standaloneFixtureDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.Abs(filepath.Join("..", "..", "tests", "fixtures", "standalone-catalog"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 // fixtureValidationInput builds the fixture's EKS training recipe from dir
 // as a standalone catalog and returns the provider, the fixture's validator
 // catalog, and the recipe's validation input with the
-// secondary-network-attachment check declared.
+// secondary-network-attachment check the fixture's overlay declares.
 func fixtureValidationInput(t *testing.T, dir string) (recipe.DataProvider, *catalog.ValidatorCatalog, *v1.ValidationInput) {
 	t.Helper()
 	dp, err := recipe.NewLayeredDataProvider(recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""),
@@ -42,6 +54,9 @@ func fixtureValidationInput(t *testing.T, dir string) (recipe.DataProvider, *cat
 	cat, err := catalog.LoadWithDataProvider(t.Context(), dp, "dev", "")
 	if err != nil {
 		t.Fatalf("load the fixture's validator catalog: %v", err)
+	}
+	if cat.Metadata == nil || cat.Metadata.Name != "fixture-validators" {
+		t.Fatalf("validator catalog metadata = %+v, want the fixture's fixture-validators", cat.Metadata)
 	}
 	criteria := recipe.NewCriteria()
 	criteria.Service = recipe.CriteriaServiceEKS
@@ -54,7 +69,6 @@ func fixtureValidationInput(t *testing.T, dir string) (recipe.DataProvider, *cat
 	if err != nil {
 		t.Fatal(err)
 	}
-	vi.Config.Deployment = &v1.ValidationPhase{Checks: []string{v1.SecondaryNetworkAttachmentCheckName}}
 	return dp, cat, vi
 }
 
@@ -62,12 +76,12 @@ func fixtureValidationInput(t *testing.T, dir string) (recipe.DataProvider, *cat
 // repository derives the check's input from that catalog's own manifest, a
 // network the embedded catalog does not ship.
 func TestDeriveCatalogInputsFromStandaloneFixture(t *testing.T) {
-	fixture, err := filepath.Abs(filepath.Join("..", "..", "tests", "fixtures", "standalone-catalog"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	fixture := standaloneFixtureDir(t)
 	dp, cat, vi := fixtureValidationInput(t, fixture)
-	if err = DeriveCatalogInputs(t.Context(), dp, cat, vi); err != nil {
+	if deployment := vi.Config.Deployment; deployment == nil || !slices.Equal(deployment.Checks, []string{v1.SecondaryNetworkAttachmentCheckName}) {
+		t.Fatalf("deployment checks = %+v, want the fixture overlay's secondary-network-attachment", deployment)
+	}
+	if err := DeriveCatalogInputs(t.Context(), dp, cat, vi); err != nil {
 		t.Fatalf("DeriveCatalogInputs() error = %v", err)
 	}
 	want := []v1.SecondaryNetwork{{
@@ -82,15 +96,15 @@ func TestDeriveCatalogInputsFromStandaloneFixture(t *testing.T) {
 	// The same recipe over a copy without the manifest fails before any
 	// cluster work, naming the file.
 	missing := t.TempDir()
-	if err = os.CopyFS(missing, os.DirFS(fixture)); err != nil {
+	if err := os.CopyFS(missing, os.DirFS(fixture)); err != nil {
 		t.Fatal(err)
 	}
 	const manifest = "components/site-operator/manifests/fixture-rdma-net.yaml"
 	dp, cat, vi = fixtureValidationInput(t, missing)
-	if err = os.Remove(filepath.Join(missing, filepath.FromSlash(manifest))); err != nil {
+	if err := os.Remove(filepath.Join(missing, filepath.FromSlash(manifest))); err != nil {
 		t.Fatal(err)
 	}
-	err = DeriveCatalogInputs(t.Context(), dp, cat, vi)
+	err := DeriveCatalogInputs(t.Context(), dp, cat, vi)
 	errorstest.WantReportedCode(t, err, errors.ErrCodeInternal)
 	if err == nil || !strings.Contains(err.Error(), manifest) {
 		t.Errorf("DeriveCatalogInputs() without the manifest = %v, want it to name %s", err, manifest)

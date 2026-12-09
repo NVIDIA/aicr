@@ -134,6 +134,9 @@ func TestStandaloneFixtureBundlesAreReproducible(t *testing.T) {
 		if loadErr != nil {
 			t.Fatalf("LoadRecipe() error = %v", loadErr)
 		}
+		if notice, mismatch := loaded.CatalogNotice(); mismatch {
+			t.Fatalf("reloading against the same catalog reported a mismatch: %+v", notice)
+		}
 		runs = append(runs, bundleFiles(t, makeFixtureBundle(t, client, loaded)))
 	}
 	// The chart's values and the bundle's data/ copy both carry the fixture's
@@ -207,5 +210,33 @@ func TestStandaloneFixtureBundleReloadsAgainstItsData(t *testing.T) {
 	}
 	if notice, mismatched := changed.CatalogNotice(); !mismatched || notice != catalogMismatchNotice {
 		t.Errorf("CatalogNotice() after an edit = %+v, %v; want the catalog-mismatch notice", notice, mismatched)
+	}
+}
+
+// ValidateState hands the Client's catalog to the validator, so a no-cluster
+// run plans the deployment checks the fixture's validator catalog and
+// overlay declare, not the embedded catalog's.
+func TestStandaloneFixtureValidateStateUsesTheFixtureCatalog(t *testing.T) {
+	client := fixtureClient(t, standaloneFixtureDir(t))
+	result, err := client.ResolveRecipe(t.Context(), RecipeRequest{Service: "eks", Intent: "training"})
+	if err != nil {
+		t.Fatalf("ResolveRecipe() error = %v", err)
+	}
+	phases, err := client.ValidateState(t.Context(), result, &Snapshot{},
+		WithValidationNoCluster(true), WithValidationPhases(PhaseDeployment))
+	if err != nil {
+		t.Fatalf("ValidateState() error = %v", err)
+	}
+	var checks []string
+	for _, phase := range phases {
+		if phase == nil || phase.Phase != PhaseDeployment || phase.Report == nil {
+			continue
+		}
+		for _, test := range phase.Report.Results.Tests {
+			checks = append(checks, test.Name)
+		}
+	}
+	if !slices.Equal(checks, []string{"secondary-network-attachment"}) {
+		t.Errorf("deployment checks = %v, want only the fixture's secondary-network-attachment", checks)
 	}
 }

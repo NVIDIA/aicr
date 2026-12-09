@@ -24,7 +24,7 @@ import (
 	"strings"
 	"testing"
 
-	aicr "aicr.run/pkg/client/v1"
+	"aicr.run/pkg/cli"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
@@ -138,6 +138,10 @@ func standaloneFixtureDir(t *testing.T) string {
 // its recipe reads, and names the file.
 func TestNewCatalogClientRefusesFixtureWithoutItsManifest(t *testing.T) {
 	captureOnEveryHost(t)
+	// The host's allowlists would otherwise fence the fixture's criteria.
+	for _, name := range []string{recipe.EnvAllowedAccelerators, recipe.EnvAllowedServices, recipe.EnvAllowedIntents, recipe.EnvAllowedOSTypes} {
+		t.Setenv(name, "")
+	}
 	const manifest = "components/site-operator/manifests/fixture-rdma-net.yaml"
 	dir := t.TempDir()
 	if err := os.CopyFS(dir, os.DirFS(standaloneFixtureDir(t))); err != nil {
@@ -157,25 +161,53 @@ func TestNewCatalogClientRefusesFixtureWithoutItsManifest(t *testing.T) {
 	}
 }
 
+// cliRecipeJSON runs `aicr recipe` with the catalog flags sel stands for and
+// returns the recipe it writes as JSON.
+func cliRecipeJSON(t *testing.T, sel catalogSelection, intent string) []byte {
+	t.Helper()
+	out := filepath.Join(t.TempDir(), "recipe.json")
+	args := []string{"aicr", "recipe", "--service", "eks", "--format", "json", "--output", out}
+	if sel.dataDir != "" {
+		args = append(args, "--data", sel.dataDir)
+	}
+	if sel.externalOnly {
+		args = append(args, "--external-only")
+	}
+	if intent != "" {
+		args = append(args, "--intent", intent)
+	}
+	if err := cli.RootCommand().Run(t.Context(), args); err != nil {
+		t.Fatalf("aicr %s: %v", strings.Join(args[1:], " "), err)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
 // A server over an external catalog returns the recipe the CLI resolves from
 // the same --data and --external-only, and every response names the catalog.
 func TestServerServesSelectedCatalog(t *testing.T) {
 	clearAllowListEnv(t)
 	captureOnEveryHost(t)
+	// The host's allowlists would otherwise fence the fixture's criteria.
+	for _, name := range []string{recipe.EnvAllowedAccelerators, recipe.EnvAllowedServices, recipe.EnvAllowedIntents, recipe.EnvAllowedOSTypes} {
+		t.Setenv(name, "")
+	}
 	dir := providertest.WriteDir(t, serverCatalog())
 	layer := providertest.WriteDir(t, map[string][]byte{"registry.yaml": serverCatalog()["registry.yaml"]})
 	fixture := standaloneFixtureDir(t)
 	tests := []struct {
 		name   string
 		sel    catalogSelection
-		cli    aicr.RecipeSourceOption
 		mode   string
 		intent string
 	}{
-		{"embedded", catalogSelection{}, aicr.EmbeddedSource(), recipe.CatalogModeEmbedded, ""},
-		{"layered", catalogSelection{dataDir: layer}, aicr.FilesystemSource(layer), recipe.CatalogModeLayered, ""},
-		{"standalone", catalogSelection{dataDir: dir, externalOnly: true}, aicr.ExternalFilesystemSource(dir), recipe.CatalogModeStandalone, ""},
-		{"standalone fixture", catalogSelection{dataDir: fixture, externalOnly: true}, aicr.ExternalFilesystemSource(fixture),
+		{"embedded", catalogSelection{}, recipe.CatalogModeEmbedded, ""},
+		{"layered", catalogSelection{dataDir: layer}, recipe.CatalogModeLayered, ""},
+		{"standalone", catalogSelection{dataDir: dir, externalOnly: true}, recipe.CatalogModeStandalone, ""},
+		{"standalone fixture", catalogSelection{dataDir: fixture, externalOnly: true},
 			recipe.CatalogModeStandalone, "training"},
 	}
 	for _, tt := range tests {
@@ -187,16 +219,6 @@ func TestServerServesSelectedCatalog(t *testing.T) {
 			t.Cleanup(func() { _ = client.Close() })
 			if identity == nil || identity.Mode != tt.mode {
 				t.Fatalf("identity = %+v, want mode %s", identity, tt.mode)
-			}
-
-			cli, err := aicr.NewClientContext(t.Context(), aicr.WithRecipeSource(tt.cli), aicr.WithVersion(version))
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = cli.Close() })
-			want, err := cli.ResolveRecipe(t.Context(), aicr.RecipeRequest{Service: "eks", Intent: tt.intent})
-			if err != nil {
-				t.Fatal(err)
 			}
 
 			routes := withCatalogHeaders(newRoutes(newRecipeHandler(client, nil), nil), identity)
@@ -220,11 +242,7 @@ func TestServerServesSelectedCatalog(t *testing.T) {
 			if err = json.Unmarshal(w.Body.Bytes(), &served); err != nil {
 				t.Fatal(err)
 			}
-			body, err := json.Marshal(want.Resolved())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err = json.Unmarshal(body, &resolved); err != nil {
+			if err = json.Unmarshal(cliRecipeJSON(t, tt.sel, tt.intent), &resolved); err != nil {
 				t.Fatal(err)
 			}
 			servedMeta, _ := served["metadata"].(map[string]any)

@@ -22,3 +22,7 @@ spec:
   criteria:
     service: eks
     intent: training
+  validation:
+    deployment:
+      checks:
+        - secondary-network-attachment
