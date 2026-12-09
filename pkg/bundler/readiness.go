@@ -22,6 +22,7 @@ import (
 	"log/slog"
 	"regexp"
 	"strings"
+	"text/template/parse"
 
 	"aicr.run/pkg/bundler/gatemanifest"
 	"aicr.run/pkg/component"
@@ -353,58 +354,137 @@ func componentBoolValue(values map[string]any, valuePath string) bool {
 // overlay-owned ref (e.g., aks.yaml attaches
 // components/network-operator/manifests/nic-cluster-policy-aks.yaml
 // under the network-operator ref), not by a base component definition.
-// Splits on the canonical "\n---\n" separator that loadManifestFiles
-// emits; each doc is regex-scanned, so unrelated manifest content is
-// cheap. Same-doc match is best-effort: the split does not normalize
-// CRLF, a leading `---` at byte 0, or a separator with trailing
-// whitespace, in which case the two (?m) patterns fall back to
-// whole-file matching. That is safe today because every embedded NCP
-// manifest is LF-terminated and no other embedded manifest ships an
-// `apiVersion: mellanox.com/` line, but the split alone is not a
-// same-doc guarantee — the (?m)^ anchors carry that load.
 func recipeAttachesNicClusterPolicy(ctx context.Context, provider recipe.DataProvider, refs []recipe.ComponentRef) (bool, error) {
 	for _, ref := range refs {
-		paths := make([]string, 0, len(ref.PreManifestFiles)+len(ref.ManifestFiles))
-		paths = append(paths, ref.PreManifestFiles...)
-		paths = append(paths, ref.ManifestFiles...)
-		for _, path := range paths {
-			if ctx.Err() != nil {
-				return false, wrapCtxErr(ctx, "probing NicClusterPolicy manifests")
-			}
-			if !helmDeploysManifest(path) {
-				continue
-			}
-			content, err := recipe.GetManifestContentWithContext(ctx, provider, path)
-			if err != nil {
-				return false, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
-					fmt.Sprintf("failed to read manifest %s while probing NicClusterPolicy", path))
-			}
-			// Per-doc ctx check so a large multi-doc manifest cannot
-			// outlive a mid-scan cancellation before the next path
-			// iteration observes it. The strings.Split is O(bytes),
-			// the regex matches are O(bytes-per-doc), so this branch
-			// is dominated by memory access rather than CPU.
-			for _, doc := range strings.Split(string(content), "\n---\n") {
-				if ctx.Err() != nil {
-					return false, wrapCtxErr(ctx, fmt.Sprintf("scanning docs in manifest %s", path))
-				}
-				if ncpKindRE.MatchString(doc) && ncpAPIVersionRE.MatchString(doc) {
-					return true, nil
-				}
+		// Each list is packaged as its own chart, so a template includes
+		// only partials from its own list.
+		for _, paths := range [][]string{ref.PreManifestFiles, ref.ManifestFiles} {
+			present, err := chartAttachesNicClusterPolicy(ctx, provider, paths)
+			if err != nil || present {
+				return present, err
 			}
 		}
 	}
 	return false, nil
 }
 
-// helmDeploysManifest reports whether Helm deploys the objects in the
-// manifest at path. Helm renders every template but deploys neither its notes
-// (a file ending in NOTES.txt) nor its partials (a base name starting with
-// "_"), so an NCP in either is never created (#4256). The validator's
-// sibling predicate applies the same rule (#4254); change both together.
-func helmDeploysManifest(path string) bool {
-	base := path[strings.LastIndex(path, "/")+1:]
-	return !strings.HasPrefix(base, "_") && !strings.HasSuffix(base, "NOTES.txt")
+// chartAttachesNicClusterPolicy reports whether the chart built from paths
+// deploys a NicClusterPolicy. Helm deploys neither NOTES.txt nor a partial
+// (#4256), but a deployed template can include a template a partial defines,
+// as Flux's chart does when helm-controller renders it. A partial's NCP
+// therefore counts only when a deployed template reaches its define through
+// include or template, directly or through other partials.
+func chartAttachesNicClusterPolicy(ctx context.Context, provider recipe.DataProvider, paths []string) (bool, error) {
+	defines := make(map[string]string)
+	var included []string
+	for _, path := range paths {
+		if ctx.Err() != nil {
+			return false, wrapCtxErr(ctx, "probing NicClusterPolicy manifests")
+		}
+		if helmNotesFile(path) {
+			continue
+		}
+		content, err := recipe.GetManifestContentWithContext(ctx, provider, path)
+		if err != nil {
+			return false, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
+				fmt.Sprintf("failed to read manifest %s while probing NicClusterPolicy", path))
+		}
+		if helmPartial(path) {
+			for name, body := range partialDefines(path, string(content)) {
+				defines[name] = body
+			}
+			continue
+		}
+		present, err := declaresNicClusterPolicy(ctx, path, string(content))
+		if err != nil || present {
+			return present, err
+		}
+		included = append(included, includedTemplateNames(string(content))...)
+	}
+
+	seen := make(map[string]bool, len(defines))
+	for len(included) > 0 {
+		name := included[len(included)-1]
+		included = included[:len(included)-1]
+		body, ok := defines[name]
+		if !ok || seen[name] {
+			continue
+		}
+		seen[name] = true
+		present, err := declaresNicClusterPolicy(ctx, name, body)
+		if err != nil || present {
+			return present, err
+		}
+		included = append(included, includedTemplateNames(body)...)
+	}
+	return false, nil
+}
+
+// declaresNicClusterPolicy reports whether a document in content is a
+// NicClusterPolicy. Same-doc match is best-effort: the split on the canonical
+// "\n---\n" separator that loadManifestFiles emits does not normalize CRLF,
+// a leading `---` at byte 0, or a separator with trailing whitespace, in which
+// case the two (?m) patterns fall back to whole-file matching. That is safe
+// because every embedded NCP manifest is LF-terminated and no other embedded
+// manifest ships an `apiVersion: mellanox.com/` line.
+func declaresNicClusterPolicy(ctx context.Context, source, content string) (bool, error) {
+	// Per-doc ctx check so a large multi-doc manifest cannot outlive a
+	// mid-scan cancellation.
+	for _, doc := range strings.Split(content, "\n---\n") {
+		if ctx.Err() != nil {
+			return false, wrapCtxErr(ctx, fmt.Sprintf("scanning docs in manifest %s", source))
+		}
+		if ncpKindRE.MatchString(doc) && ncpAPIVersionRE.MatchString(doc) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// includedTemplateRE matches the name an include or template action renders.
+var includedTemplateRE = regexp.MustCompile(`\b(?:include|template)\s+"([^"]+)"`)
+
+func includedTemplateNames(content string) []string {
+	matches := includedTemplateRE.FindAllStringSubmatch(content, -1)
+	names := make([]string, 0, len(matches))
+	for _, m := range matches {
+		names = append(names, m[1])
+	}
+	return names
+}
+
+// partialDefines returns the body of each template a partial defines, keyed
+// by name. A partial that does not parse yields none: Helm cannot render its
+// chart either.
+func partialDefines(path, content string) map[string]string {
+	tree := parse.New(path)
+	tree.Mode = parse.SkipFuncCheck
+	treeSet := make(map[string]*parse.Tree)
+	if _, err := tree.Parse(content, "", "", treeSet); err != nil {
+		slog.Debug("partial does not parse; its templates are not probed for a NicClusterPolicy",
+			"manifest", path, "error", err)
+		return nil
+	}
+	defines := make(map[string]string, len(treeSet))
+	for name, t := range treeSet {
+		if name == path || t.Root == nil {
+			continue
+		}
+		defines[name] = t.Root.String()
+	}
+	return defines
+}
+
+// helmPartial and helmNotesFile report the files Helm renders but never
+// deploys: a partial (a base name starting with "_") and notes (a file ending
+// in NOTES.txt). The validator's sibling predicate applies the same rule
+// (#4254); change both together.
+func helmPartial(path string) bool {
+	return strings.HasPrefix(path[strings.LastIndex(path, "/")+1:], "_")
+}
+
+func helmNotesFile(path string) bool {
+	return strings.HasSuffix(path, "NOTES.txt")
 }
 
 // validateReadinessTestYAML fails fast when readiness.yaml is not a chainsaw Test.

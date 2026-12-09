@@ -455,64 +455,84 @@ func TestRecipeAttachesNicClusterPolicy(t *testing.T) {
 }
 
 // TestRecipeAttachesNicClusterPolicy_HelmUndeployedFiles pins that an NCP in
-// a file Helm renders but never deploys (a partial or NOTES.txt) does not
-// count as attached, so the network-operator gate is not emitted for a CR
-// that is never created (#4256).
+// a file Helm renders but never deploys (a partial or NOTES.txt) counts only
+// when a deployed template of the same chart includes it (#4256).
 func TestRecipeAttachesNicClusterPolicy_HelmUndeployedFiles(t *testing.T) {
-	const ncp = "apiVersion: mellanox.com/v1alpha1\nkind: NicClusterPolicy\nmetadata:\n  name: nic-cluster-policy\n"
+	const (
+		ncp       = "apiVersion: mellanox.com/v1alpha1\nkind: NicClusterPolicy\nmetadata:\n  name: nic-cluster-policy\n"
+		ncpDefine = "{{- define \"review.ncp\" }}\n" + ncp + "{{- end }}\n"
+		configMap = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cm\n"
+	)
 	provider := providertest.NewMap(map[string][]byte{
-		"manifests/_nic-cluster-policy.yaml": []byte(ncp),
-		"manifests/NOTES.txt":                []byte(ncp),
-		"manifests/nic-cluster-policy.yaml":  []byte(ncp),
+		"m/_ncp.yaml":       []byte(ncpDefine),
+		"m/_raw-ncp.yaml":   []byte(ncp),
+		"m/_two.yaml":       []byte(ncpDefine + "{{- define \"review.cm\" }}\n" + configMap + "{{- end }}\n"),
+		"m/_wrapper.yaml":   []byte("{{- define \"review.wrapper\" }}\n{{ include \"review.ncp\" . }}\n{{- end }}\n"),
+		"m/_broken.yaml":    []byte("{{ define \"review.ncp\" }}\n" + ncp),
+		"m/NOTES.txt":       []byte(ncp),
+		"m/ncp.yaml":        []byte(ncp),
+		"m/cm.yaml":         []byte(configMap),
+		"m/include.yaml":    []byte("{{ include \"review.ncp\" . }}\n"),
+		"m/template.yaml":   []byte("{{- template \"review.ncp\" . }}\n"),
+		"m/wrapper.yaml":    []byte("{{ include \"review.wrapper\" . | nindent 0 }}\n"),
+		"m/include-cm.yaml": []byte("{{ include \"review.cm\" . }}\n"),
 	})
 	tests := []struct {
 		name string
-		path string
+		pre  []string
+		main []string
 		want bool
 	}{
-		{"partial", "manifests/_nic-cluster-policy.yaml", false},
-		{"notes", "manifests/NOTES.txt", false},
-		{"deployed manifest", "manifests/nic-cluster-policy.yaml", true},
+		{name: "deployed manifest", main: []string{"m/ncp.yaml"}, want: true},
+		{name: "NOTES.txt", main: []string{"m/NOTES.txt"}, want: false},
+		{name: "NOTES.txt in pre chart", pre: []string{"m/NOTES.txt"}, want: false},
+		{name: "unused partial", main: []string{"m/_ncp.yaml", "m/cm.yaml"}, want: false},
+		{name: "unused partial in pre chart", pre: []string{"m/_ncp.yaml"}, want: false},
+		{name: "partial outside a define", main: []string{"m/_raw-ncp.yaml", "m/cm.yaml"}, want: false},
+		{name: "partial included", main: []string{"m/_ncp.yaml", "m/include.yaml"}, want: true},
+		{name: "partial included in pre chart", pre: []string{"m/include.yaml", "m/_ncp.yaml"}, want: true},
+		{name: "partial rendered by template", main: []string{"m/_ncp.yaml", "m/template.yaml"}, want: true},
+		{name: "partial included through another partial", main: []string{"m/_wrapper.yaml", "m/_ncp.yaml", "m/wrapper.yaml"}, want: true},
+		{name: "sibling define included", main: []string{"m/_two.yaml", "m/include-cm.yaml"}, want: false},
+		{name: "include of a partial in the other chart", pre: []string{"m/_ncp.yaml"}, main: []string{"m/include.yaml"}, want: false},
+		{name: "partial that does not parse", main: []string{"m/_broken.yaml", "m/include.yaml"}, want: false},
 	}
 	for _, tt := range tests {
-		for _, attach := range []string{"ManifestFiles", "PreManifestFiles"} {
-			t.Run(tt.name+"/"+attach, func(t *testing.T) {
-				ref := recipe.ComponentRef{Name: "network-operator"}
-				if attach == "ManifestFiles" {
-					ref.ManifestFiles = []string{tt.path}
-				} else {
-					ref.PreManifestFiles = []string{tt.path}
-				}
-				got, err := recipeAttachesNicClusterPolicy(context.Background(), provider, []recipe.ComponentRef{ref})
-				if err != nil {
-					t.Fatalf("recipeAttachesNicClusterPolicy: %v", err)
-				}
-				if got != tt.want {
-					t.Errorf("got %v, want %v", got, tt.want)
-				}
-			})
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			refs := []recipe.ComponentRef{{Name: "network-operator", PreManifestFiles: tt.pre, ManifestFiles: tt.main}}
+			got, err := recipeAttachesNicClusterPolicy(context.Background(), provider, refs)
+			if err != nil {
+				t.Fatalf("recipeAttachesNicClusterPolicy: %v", err)
+			}
+			if got != tt.want {
+				t.Errorf("got %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 
-func TestHelmDeploysManifest(t *testing.T) {
+func TestHelmUndeployedFiles(t *testing.T) {
 	tests := []struct {
-		path string
-		want bool
+		path    string
+		partial bool
+		notes   bool
 	}{
-		{"nic-cluster-policy.yaml", true},
-		{"components/network-operator/manifests/nic-cluster-policy-aks.yaml", true},
-		{"_helpers.tpl", false},
-		{"components/x/manifests/_nic-cluster-policy.yaml", false},
-		{"components/x/_dir/nic-cluster-policy.yaml", true},
-		{"components/x/manifests/NOTES.txt", false},
-		{"components/x/manifests/custom-NOTES.txt", false},
-		{"components/x/manifests/notes.txt", true},
+		{"nic-cluster-policy.yaml", false, false},
+		{"components/network-operator/manifests/nic-cluster-policy-aks.yaml", false, false},
+		{"_helpers.tpl", true, false},
+		{"components/x/manifests/_nic-cluster-policy.yaml", true, false},
+		{"components/x/_dir/nic-cluster-policy.yaml", false, false},
+		{"components/x/manifests/NOTES.txt", false, true},
+		{"components/x/manifests/custom-NOTES.txt", false, true},
+		{"components/x/manifests/notes.txt", false, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.path, func(t *testing.T) {
-			if got := helmDeploysManifest(tt.path); got != tt.want {
-				t.Errorf("helmDeploysManifest(%q) = %v, want %v", tt.path, got, tt.want)
+			if got := helmPartial(tt.path); got != tt.partial {
+				t.Errorf("helmPartial(%q) = %v, want %v", tt.path, got, tt.partial)
+			}
+			if got := helmNotesFile(tt.path); got != tt.notes {
+				t.Errorf("helmNotesFile(%q) = %v, want %v", tt.path, got, tt.notes)
 			}
 		})
 	}
