@@ -60,8 +60,9 @@ digest, so its version is read from the operator's plans in
 
 --scan-cluster is an advisory pass for objects an upgrade could disturb that
 carry no deployer ownership marker, and for CRDs the target installs that
-another Helm release owns. It warns and never changes the exit code.
---from cluster implies it; pass --scan-cluster=false there to skip it.
+another Helm release, or no release, owns. It warns and never changes the
+exit code. --from cluster implies it; pass --scan-cluster=false there to skip
+both.
 
 Pass the deployed bundle as --from where you have it. Object names
 (fullnameOverride, nameOverride) are compared only from a bundle, because a
@@ -131,8 +132,8 @@ func upgradeCheckCmdFlags() []cli.Flag {
 		&cli.BoolFlag{
 			Name: "scan-cluster",
 			Usage: fmt.Sprintf("Also report objects an upgrade could disturb that carry no deployer "+
-				"ownership marker, and CRDs the target installs that another Helm release owns. "+
-				"Implied by --from %s; pass --scan-cluster=false there to skip the scan",
+				"ownership marker, and CRDs the target installs that another Helm release, or no release, "+
+				"owns. Implied by --from %s; pass --scan-cluster=false there to skip both checks",
 				aicr.FromCluster),
 			Category: catInput,
 		},

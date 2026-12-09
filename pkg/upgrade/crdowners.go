@@ -101,11 +101,14 @@ const (
 		"under OWNED BY is upgraded to a version without the CRD, Helm deletes it with every object of " +
 		"its kind, whichever release owns it by then."
 
-	crdOwnersHandOver = "Hand it over: set the CRD's app.kubernetes.io/managed-by=Helm label and its " +
+	crdOwnersHandOver = "Hand it over if the release under OWNED BY belongs to the AICR bundle you " +
+		"applied before: set the CRD's app.kubernetes.io/managed-by=Helm label and its " +
 		"meta.helm.sh/release-name and meta.helm.sh/release-namespace annotations to the release under " +
-		"INSTALLED FROM, shown as namespace/name. Until then helm, helmfile and terraform fail the " +
-		"install on Helm's ownership check, as Fleet does for a release it has not installed yet. Flux " +
-		"takes the CRD over on its own unless take-ownership is disabled."
+		"INSTALLED FROM, shown as namespace/name. Resolve any other owner, another product's release or " +
+		"none, before you apply the target. Until a CRD is handed over helm, helmfile and terraform fail " +
+		"the install on Helm's ownership check, as Fleet does for a release it has not installed yet. " +
+		"Flux takes the CRD over on its own unless take-ownership is disabled, but hand it over there " +
+		"too: Flux can remove the old release before the new one takes the CRD."
 
 	crdOwnersUninstall = "Check the manifest of the release under OWNED BY before it is uninstalled, which " +
 		"terraform does when it applies a target without it: Helm older than 4.3 and Terraform's Helm " +
