@@ -580,7 +580,7 @@ type SplitContext struct {
 // orphanedCRDScan).
 var crdGroupsByComponent = map[string][]string{
 	"kai-scheduler":            {"kai.scheduler", "scheduling.run.ai"},
-	"gpu-operator":             {"nvidia.com"},
+	"gpu-operator":             {"nvidia.com", "resource.nvidia.com"},
 	"network-operator":         {"nv-ipam.nvidia.com", "maintenance.nvidia.com"},
 	"nodewright-operator":      {"nodewright.nvidia.com", "skyhook.nvidia.com"},
 	"nvidia-dra-driver-gpu":    {"resource.nvidia.com"},
@@ -625,13 +625,15 @@ func nfdSubchartEnabled(values map[string]any) bool {
 }
 
 // orphanedCRDScan returns, for each component that installs CRD groups, the
-// space-separated groups deploy.sh scans. An ordinary bundle attributes
+// space-separated groups deploy.sh scans; a group two components install is
+// listed for the first only. An ordinary bundle attributes
 // monitoring.coreos.com to kube-prometheus-stack, its historical keying; a
 // class directory keys it by prometheus-operator-crds, the component that
 // installs it, so an earlier class's CRDs are not reported as orphans when a
 // later class deploys.
 func (g *Generator) orphanedCRDScan(components []ComponentData) []string {
 	var scan []string
+	seen := map[string]struct{}{}
 	for _, c := range components {
 		groups := CRDGroupsInstalledBy(c.Name, g.ComponentValues[c.Name])
 		if g.Split == nil {
@@ -642,6 +644,11 @@ func (g *Generator) orphanedCRDScan(components []ComponentData) []string {
 				groups = append(groups, monitoringCRDGroup)
 			}
 		}
+		groups = slices.DeleteFunc(groups, func(group string) bool {
+			_, dup := seen[group]
+			seen[group] = struct{}{}
+			return dup
+		})
 		if len(groups) > 0 {
 			scan = append(scan, strings.Join(groups, " "))
 		}

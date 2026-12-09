@@ -474,7 +474,7 @@ fi
 # exactly: a subgroup of a scanned group is scanned only when the bundle
 # installs the release that owns it, so CRDs a provider installed are never
 # offered for deletion.
-ORPHANED_CRD_GROUPS="" ORPHANED_CRD_GROUPS="${ORPHANED_CRD_GROUPS} nvidia.com nfd.k8s-sigs.io"
+ORPHANED_CRD_GROUPS="" ORPHANED_CRD_GROUPS="${ORPHANED_CRD_GROUPS} nvidia.com resource.nvidia.com nfd.k8s-sigs.io"
 for group in ${ORPHANED_CRD_GROUPS}; do
   orphaned=$(kubectl ${KUBECTL_CONN[@]+"${KUBECTL_CONN[@]}"} get crd -o name 2>/dev/null | grep "/[^.]*\.${group}$" || true)
   if [[ -n "${orphaned}" ]]; then
