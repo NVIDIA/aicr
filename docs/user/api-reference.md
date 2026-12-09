@@ -1146,7 +1146,11 @@ when:
 - a file its recipes read is missing: a values file or manifest that one of
   those recipes reads, the values file of a component one of them keeps
   disabled (a query hydrates it), or a component's health check; or
-- an `AICR_ALLOWED_*` allowlist names a value the catalog does not define.
+- an `AICR_ALLOWED_*` allowlist names a value that is neither built in nor
+  defined by the catalog (with `AICR_CRITERIA_STRICT=1`, also one only the
+  catalog defines). Startup does not check that the catalog has a recipe for
+  an allowed value: a request for one it has none for fails with
+  `INVALID_REQUEST`.
 
 The error names each missing file and each recipe that does not build. The
 check follows `aicr recipe validate --data <dir>`, except that it also fails on
@@ -1196,8 +1200,11 @@ Allowlists are configured via environment variables when starting the server:
 - The `any` value is always allowed regardless of allowlist configuration
 - Allowlists apply to `/v1/recipe`, `/v1/query`, and `/v1/bundle`
 - Values are checked against the catalog the server serves, so an allowlist
-  can name a value only that catalog defines; a value it does not define
-  stops the server from starting
+  can name a value only that catalog defines. By default, a value that is
+  neither built in nor defined by the catalog stops the server from starting;
+  with `AICR_CRITERIA_STRICT=1`, so does a value only the catalog defines. A
+  built-in value the catalog has no recipe for still starts, and its requests
+  fail with `INVALID_REQUEST`
 
 ### Example Configuration
 

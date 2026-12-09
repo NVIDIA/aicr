@@ -931,12 +931,54 @@ client, err := aicr.NewClient(
   `AICR_ALLOWED_INTENTS`, and `AICR_ALLOWED_OS` environment variables.
   It returns `nil` when none are set — `WithAllowLists` treats a `nil`
   `AllowLists` as allow-all, so the result is always safe to pass straight
-  to `WithAllowLists`.
+  to `WithAllowLists`. It accepts only the built-in criteria values, so it
+  rejects a value that only a `FilesystemSource` catalog defines.
+- **`WithAllowListsFromEnv()`** reads the same variables, but parses them
+  against the Client's own catalog. When the policy comes from those
+  variables and the source is not embedded, use it instead of the two options
+  above. Construction loads the catalog to learn its values. By default, a
+  value that is neither built in nor defined by the catalog fails
+  construction; with `AICR_CRITERIA_STRICT=1`, a value only the catalog
+  defines fails it too ([strict mode](data-extension.md#strict-mode--gating-the-oss-catalog)).
+  Construction does not check that the catalog has a recipe for a value; a
+  request for one it has none for fails at resolution. It replaces any
+  `WithAllowLists`, so with the variables unset the Client accepts every
+  value: a caller whose policy comes from its own configuration keeps
+  `WithAllowLists` and does not add this option.
+- **`WithRequiredCatalogCapture()`** makes construction fail with
+  `INVALID_REQUEST` when a filesystem source cannot be captured, instead of
+  loading it uncaptured with no catalog identity. When the capture refuses the
+  directory, the error names the reason and the fix. With an artifact
+  inventory (`artifacts/inventory.yaml`), composing the inventory captures the
+  catalog instead, so a refusal there fails construction with its own error
+  and no remedy. A catalog directory the process cannot read or search fails
+  earlier, when the directory is first opened, also without a remedy.
 - **`WithOCISourceTempDir(parent string)`** selects an existing writable
   parent for an OCI-backed Client's private workspace. It is rejected for
   embedded and filesystem sources. Budget capacity for up to a 64 MiB staged
   compressed layer plus a 128 MiB extracted tree, along with filesystem and
   manifest overhead.
+
+A constructed Client reports what it serves:
+
+- **`Client.AllowLists()`** returns a copy of the allowlists that fence its
+  resolve path, or `nil` when none were set. With `WithAllowListsFromEnv` this
+  is the parsed result. An empty `AllowLists`, as from
+  `WithAllowLists(&aicr.AllowLists{})`, restricts nothing but is returned as a
+  non-nil empty copy, so check its lists, not only `nil`, to tell whether a
+  value is restricted.
+- **`Client.CatalogIdentity()`** returns the catalog's mode and content
+  digest, as each recipe it resolves records them in `metadata.catalog`. The
+  identity is `nil` for a directory that was not captured, and the error is
+  set for a nil or closed Client.
+- **`Client.VerifyCatalogReferences(ctx)`** checks that the catalog serves
+  every values file and manifest its recipes read: each overlay's own recipe
+  and the base recipe. It returns `INVALID_REQUEST` naming every missing file
+  such a recipe reads, or when an overlay's own recipe does not resolve. A
+  registry entry's health check (`healthCheck.assertFile`) is required too,
+  whether or not any recipe uses the component. It logs other missing
+  references as warnings. It is
+  stricter than `aicr recipe validate`.
 
 `AllowLists` is a facade-owned struct whose `Accelerators`, `Services`,
 `Intents`, and `OSTypes` fields are plain `[]string` slices, so callers
