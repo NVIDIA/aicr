@@ -83,10 +83,13 @@ var peermemManagedOFEDPairs = []struct {
 // a code change. TestNCPRegexNearMiss pins these invariants so a future
 // edit that drops (?m), the ^ anchor, or the AND between the two patterns
 // fails a test rather than silently re-introducing the #2337 false-emit
-// regression.
+// regression. The quoted pair also accepts a quoted value, as Helm does; only
+// the Flux chart's source fallback uses it.
 var (
-	ncpKindRE       = regexp.MustCompile(`(?m)^kind:\s*NicClusterPolicy\s*$`)
-	ncpAPIVersionRE = regexp.MustCompile(`(?m)^apiVersion:\s*mellanox\.com/`)
+	ncpKindRE             = regexp.MustCompile(`(?m)^kind:\s*NicClusterPolicy\s*$`)
+	ncpAPIVersionRE       = regexp.MustCompile(`(?m)^apiVersion:\s*mellanox\.com/`)
+	ncpQuotedKindRE       = regexp.MustCompile(`(?m)^kind:\s*["']?NicClusterPolicy["']?\s*$`)
+	ncpQuotedAPIVersionRE = regexp.MustCompile(`(?m)^apiVersion:\s*["']?mellanox\.com/`)
 )
 
 // defaultGateImageRepo is the image (without tag) that runs the readiness
@@ -305,6 +308,7 @@ func (r *bundleRun) warnPeermemReadinessDisabled(
 			dynamic:      dynamicValues,
 			namespace:    namespace,
 			chartVersion: deployer.NormalizeChartVersion(r.Config.Version()),
+			oci:          r.Config.OCISourceName() != "",
 		}
 	}
 	for _, pair := range peermemManagedOFEDPairs {
@@ -405,15 +409,21 @@ func recipeAttachesNicClusterPolicy(ctx context.Context, provider recipe.DataPro
 // ncpChartRender is what Flux renders a component's manifest chart with: the
 // component values, the value paths completed only at install time, the
 // namespace a ref without one is released into, and the chart version. With
-// an OCI source helm-controller appends the artifact digest to that version
-// at reconcile time; a template keyed on .Chart.Version sees it here without
-// the digest.
+// an OCI source (oci) helm-controller appends the artifact digest to that
+// version at reconcile time, so the chart is also rendered with a stand-in
+// digest and counts if either render deploys an NCP.
 type ncpChartRender struct {
 	values       map[string]map[string]any
 	dynamic      map[string][]string
 	namespace    string
 	chartVersion string
+	oci          bool
 }
+
+// ociDigestStandIn stands in for the 12 digest characters helm-controller
+// appends to an OCI chart's version; the digest itself is unknown until the
+// artifact is built.
+const ociDigestStandIn = "+000000000000"
 
 // chartAttachesNicClusterPolicy reports whether the chart built from paths
 // deploys a NicClusterPolicy (#4256). Without a render, partials and
@@ -443,28 +453,38 @@ func chartAttachesNicClusterPolicy(ctx context.Context, provider recipe.DataProv
 		if namespace == "" {
 			namespace = render.namespace
 		}
-		rendered, err := manifest.RenderChart(files, manifest.RenderInput{
+		input := manifest.RenderInput{
 			ComponentName: ref.Name,
 			Namespace:     namespace,
 			ChartName:     flux.ManifestChartName(ref, pre),
 			ChartVersion:  render.chartVersion,
 			Values:        render.values[ref.Name],
 			SprigDefault:  true,
-		})
+		}
+		versions := []string{render.chartVersion}
+		if render.oci {
+			versions = append(versions, render.chartVersion+ociDigestStandIn)
+		}
+		present, err := renderedChartDeclaresNicClusterPolicy(ctx, files, input, versions)
 		if err == nil {
-			for _, path := range slices.Sorted(maps.Keys(rendered)) {
-				present, scanErr := renderedDeclaresNicClusterPolicy(ctx, path, rendered[path])
-				if scanErr != nil || present {
-					return present, scanErr
-				}
-			}
-			return false, nil
+			return present, nil
+		}
+		if ctx.Err() != nil {
+			return false, err
 		}
 		slog.Debug("manifest chart not rendered at bundle time; probing its source for a NicClusterPolicy",
 			"component", ref.Name, "error", err)
+		// Helm accepts either quoting of these fields, so the fallback does too.
+		for _, path := range slices.Sorted(maps.Keys(files)) {
+			present, err := sourceDeclaresNicClusterPolicy(ctx, path, string(files[path]), true)
+			if err != nil || present {
+				return present, err
+			}
+		}
+		return false, nil
 	}
 	for _, path := range slices.Sorted(maps.Keys(files)) {
-		present, err := declaresNicClusterPolicy(ctx, path, string(files[path]))
+		present, err := sourceDeclaresNicClusterPolicy(ctx, path, string(files[path]), false)
 		if err != nil || present {
 			return present, err
 		}
@@ -472,9 +492,31 @@ func chartAttachesNicClusterPolicy(ctx context.Context, provider recipe.DataProv
 	return false, nil
 }
 
+// renderedChartDeclaresNicClusterPolicy renders files once per chart version
+// and reports whether any render deploys a NicClusterPolicy.
+func renderedChartDeclaresNicClusterPolicy(ctx context.Context, files map[string][]byte,
+	input manifest.RenderInput, versions []string) (bool, error) {
+
+	for _, version := range versions {
+		input.ChartVersion = version
+		rendered, err := manifest.RenderChart(files, input)
+		if err != nil {
+			return false, err
+		}
+		for _, path := range slices.Sorted(maps.Keys(rendered)) {
+			present, scanErr := renderedDeclaresNicClusterPolicy(ctx, path, rendered[path])
+			if scanErr != nil || present {
+				return present, scanErr
+			}
+		}
+	}
+	return false, nil
+}
+
 // renderedDeclaresNicClusterPolicy reports whether a document of rendered
 // YAML is a NicClusterPolicy, decoding apiVersion and kind so that quoting
-// and layout do not matter. Output that is not YAML, which Helm cannot apply
+// and layout do not matter. A list's items count, because Helm flattens a
+// List before applying it. Output that is not YAML, which Helm cannot apply
 // either, falls back to the source scan.
 func renderedDeclaresNicClusterPolicy(ctx context.Context, source string, content []byte) (bool, error) {
 	decoder := yamlv3.NewDecoder(bytes.NewReader(content))
@@ -482,38 +524,56 @@ func renderedDeclaresNicClusterPolicy(ctx context.Context, source string, conten
 		if ctx.Err() != nil {
 			return false, wrapCtxErr(ctx, fmt.Sprintf("scanning docs in manifest %s", source))
 		}
-		var head struct {
-			APIVersion string `yaml:"apiVersion"`
-			Kind       string `yaml:"kind"`
-		}
-		err := decoder.Decode(&head)
+		var obj renderedObject
+		err := decoder.Decode(&obj)
 		if stderrors.Is(err, io.EOF) {
 			return false, nil
 		}
 		if err != nil {
-			return declaresNicClusterPolicy(ctx, source, string(content))
+			return sourceDeclaresNicClusterPolicy(ctx, source, string(content), true)
 		}
-		if head.Kind == "NicClusterPolicy" && strings.HasPrefix(head.APIVersion, "mellanox.com/") {
+		if obj.isNicClusterPolicy() {
 			return true, nil
 		}
 	}
 }
 
-// declaresNicClusterPolicy reports whether a document in content is a
+// renderedObject is the part of a rendered Kubernetes object the probe reads.
+type renderedObject struct {
+	APIVersion string           `yaml:"apiVersion"`
+	Kind       string           `yaml:"kind"`
+	Items      []renderedObject `yaml:"items"`
+}
+
+func (o renderedObject) isNicClusterPolicy() bool {
+	if o.Kind == "NicClusterPolicy" && strings.HasPrefix(o.APIVersion, "mellanox.com/") {
+		return true
+	}
+	if !strings.HasSuffix(o.Kind, "List") {
+		return false
+	}
+	return slices.ContainsFunc(o.Items, renderedObject.isNicClusterPolicy)
+}
+
+// sourceDeclaresNicClusterPolicy reports whether a document in content is a
 // NicClusterPolicy. Same-doc match is best-effort: the split on the canonical
 // "\n---\n" separator that loadManifestFiles emits does not normalize CRLF,
 // a leading `---` at byte 0, or a separator with trailing whitespace, in which
 // case the two (?m) patterns fall back to whole-file matching. That is safe
 // because every embedded NCP manifest is LF-terminated and no other embedded
 // manifest ships an `apiVersion: mellanox.com/` line.
-func declaresNicClusterPolicy(ctx context.Context, source, content string) (bool, error) {
+func sourceDeclaresNicClusterPolicy(ctx context.Context, source, content string, quoted bool) (bool, error) {
+	kindRE, apiVersionRE := ncpKindRE, ncpAPIVersionRE
+	if quoted {
+		kindRE, apiVersionRE = ncpQuotedKindRE, ncpQuotedAPIVersionRE
+	}
 	// Per-doc ctx check so a large multi-doc manifest cannot outlive a
 	// mid-scan cancellation.
 	for _, doc := range strings.Split(content, "\n---\n") {
 		if ctx.Err() != nil {
 			return false, wrapCtxErr(ctx, fmt.Sprintf("scanning docs in manifest %s", source))
 		}
-		if ncpKindRE.MatchString(doc) && ncpAPIVersionRE.MatchString(doc) {
+		if kindRE.MatchString(doc) && apiVersionRE.MatchString(doc) {
 			return true, nil
 		}
 	}
