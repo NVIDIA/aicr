@@ -1147,6 +1147,9 @@ func (r *RecipeResult) PrepareAndValidate() error {
 	if err := r.ValidateProfileContract(); err != nil {
 		return err
 	}
+	if err := r.validateScaleStructure(); err != nil {
+		return err
+	}
 	// Fail closed on the reserved deployer key before registry back-fill and
 	// for ALL refs including disabled ones: registry loads are guarded
 	// (see loadComponentRegistryFor), but a hand-authored recipe passed
@@ -1896,6 +1899,7 @@ func (s *RecipeMetadataSpec) Merge(other *RecipeMetadataSpec) {
 			s.Validation.Deployment = mergeValidationPhase(s.Validation.Deployment, other.Validation.Deployment)
 			s.Validation.Performance = mergeValidationPhase(s.Validation.Performance, other.Validation.Performance)
 			s.Validation.Conformance = mergeValidationPhase(s.Validation.Conformance, other.Validation.Conformance)
+			s.Validation.Scale = mergeScalePhase(s.Validation.Scale, other.Validation.Scale)
 		}
 	}
 

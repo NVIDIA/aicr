@@ -113,7 +113,7 @@ Reference for the terms used across the docs site.
 | **Component** | A deployable software package (e.g., GPU Operator, Network Operator). Lives in `recipes/registry.yaml`. |
 | **ComponentRef** | A reference to a component inside a recipe — version, source, values file, dependencies. |
 | **Constraint** | A declarative validation rule on a recipe (e.g., `K8s.server.version >= 1.32.4`). |
-| **Validation Phase** | A stage of `aicr validate`, run in order: readiness (always implicit), deployment, conformance, performance. |
+| **Validation Phase** | A stage of `aicr validate`, run in order: readiness (always implicit), deployment, conformance, performance. The `scale` phase is explicit-only and never part of the default run. |
 | **Measurement** | A snapshot data point keyed by type (K8s, OS, GPU, SystemD, NodeTopology, NetworkTopology), subtype, and reading. |
 | **Specificity** | A score counting non-`any` criteria fields. More-specific overlays merge later. |
 | **Asymmetric matching** | Criteria-matching rule: recipe `any` is a wildcard; query `any` does not match a specific recipe. |

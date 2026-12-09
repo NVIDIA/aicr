@@ -257,6 +257,7 @@ Only use this pattern when the content is truly uniform across the wildcard dime
 - Constraints: same-named overridden, new added
 - ComponentRefs: same-named merged field-by-field, new added
 - `validation.<phase>` blocks merge per-field: `checks` and `constraints` union and deduplicate when non-empty (`constraints` by name, overlay wins on same-name); an explicit empty list (`checks: []` / `constraints: []`) **clears** the inherited list, while an omitted/null field **inherits** it; `nodeSelection` replaced wholesale when set; `timeout`/`infrastructure` overlay-wins-if-non-empty
+- `validation.scale` takes only `checks`, with the same inherit/clear/union rule; any other key is rejected. A leaf opts out of an inherited scale opt-in with `checks: []`
 - Criteria: not inherited (each recipe defines its own)
 - Mixin constraints/components must not conflict with the inheritance chain or other mixins
 
@@ -1207,7 +1208,9 @@ validation:
     checks: [nccl-all-reduce-bw]
 ```
 
-**Phases:** `deployment`, `performance`, `conformance` (readiness constraints are evaluated implicitly)
+**Phases:** `deployment`, `performance`, `conformance` (readiness constraints are evaluated implicitly), and the explicit-only `scale`, which carries `checks` only and never runs as part of the default validation.
+
+Profile-bearing recipes (`aicr.run/v1beta2`) decode strictly, so an older `aicr` rejects `validation.scale` in them with an unknown-field error. Do not add `validation.scale` to a profile-bearing overlay until a release that reads it has shipped. An older `aicr` reading a default-track recipe ignores the field and validates without it.
 
 ### Testing
 

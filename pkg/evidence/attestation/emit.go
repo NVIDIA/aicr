@@ -17,6 +17,7 @@ package attestation
 import (
 	"context"
 	stderrors "errors"
+	"fmt"
 	"log/slog"
 	"sort"
 	"strings"
@@ -173,6 +174,15 @@ func checkValidatorTagProvenance(images []ValidatorImage, allow bool) error {
 //	Push set, no OIDC     → error: keyless signing requires an OIDC token.
 //	Push set, OIDC        → sign with cosign keyless, push summary to OCI, populate pointer.
 func Emit(ctx context.Context, opts EmitOptions) (*EmitResult, error) {
+	// Scale results are not recipe evidence: a ctrf/scale.json written here
+	// would reach the bundle without an entry in the predicate.
+	for _, pr := range opts.PhaseResults {
+		if pr != nil && pr.Phase == validator.PhaseScale {
+			return nil, errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("phase %q results cannot be emitted as recipe evidence", pr.Phase))
+		}
+	}
+
 	// Validate --push up front so a malformed ref doesn't waste a Fulcio
 	// cert + Rekor inclusion proof on a sign the push would reject anyway.
 	if opts.Push != "" {

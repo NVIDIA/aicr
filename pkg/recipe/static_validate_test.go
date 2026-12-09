@@ -895,3 +895,37 @@ func TestValidateStaticMixinRequiredComponents(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateStaticReportsScaleContract(t *testing.T) {
+	tests := []struct {
+		name       string
+		validation string
+		want       string
+	}{
+		{"duplicate check", "    scale:\n      checks: [a, a]\n", "more than once"},
+		{"extra field", "    scale:\n      checks: [a]\n      timeout: 5m\n", "field timeout not found"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.CopyFS(dir, GetEmbeddedFS()); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, "overlays", "scale-typo.yaml")
+			content := "apiVersion: aicr.run/v1beta1\nkind: RecipeMetadata\nmetadata:\n  name: scale-typo\nspec:\n  componentRefs: []\n  validation:\n" + tt.validation
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			diagnostics, err := ValidateStatic(t.Context(), path, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, d := range diagnostics {
+				if strings.Contains(d.Message, tt.want) {
+					return
+				}
+			}
+			t.Fatalf("no diagnostic containing %q: %+v", tt.want, diagnostics)
+		})
+	}
+}

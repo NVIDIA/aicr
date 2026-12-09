@@ -15,8 +15,12 @@
 package validator
 
 import (
+	"slices"
 	"strings"
 	"testing"
+
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 )
 
 func TestParsePhaseSelection(t *testing.T) {
@@ -86,6 +90,34 @@ func TestParsePhaseSelection(t *testing.T) {
 			errContain: "invalid phase",
 		},
 		{
+			name:       "scale alone is accepted",
+			phaseStrs:  []string{"scale"},
+			wantPhases: []Phase{PhaseScale},
+		},
+		{
+			name:       "scale repeated collapses",
+			phaseStrs:  []string{"scale", "scale"},
+			wantPhases: []Phase{PhaseScale},
+		},
+		{
+			name:       "scale then deployment is rejected",
+			phaseStrs:  []string{"scale", "deployment"},
+			wantErr:    true,
+			errContain: "cannot be combined",
+		},
+		{
+			name:       "deployment then scale is rejected",
+			phaseStrs:  []string{"deployment", "scale"},
+			wantErr:    true,
+			errContain: "cannot be combined",
+		},
+		{
+			name:       "scale with all is rejected",
+			phaseStrs:  []string{"scale", "all"},
+			wantErr:    true,
+			errContain: "cannot be combined",
+		},
+		{
 			name:       "readiness is invalid (not supported in v2)",
 			phaseStrs:  []string{"readiness"},
 			wantErr:    true,
@@ -124,4 +156,21 @@ func TestParsePhaseSelection(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestScaleIsExplicitOnly(t *testing.T) {
+	if slices.Contains(PhaseOrder, PhaseScale) {
+		t.Errorf("PhaseOrder %v must not contain %q: the default run never includes scale", PhaseOrder, PhaseScale)
+	}
+	if !slices.Contains(PhaseNames, string(PhaseScale)) || !slices.Contains(PhaseNames, PhaseAll) {
+		t.Errorf("PhaseNames %v must list %q and %q", PhaseNames, PhaseScale, PhaseAll)
+	}
+	if p, ok := ParsePhase("scale"); !ok || p != PhaseScale {
+		t.Errorf("ParsePhase(scale) = %v, %v", p, ok)
+	}
+	if got, err := ParsePhaseSelection([]string{"all"}); err != nil || got != nil {
+		t.Errorf("ParsePhaseSelection(all) = %v, %v; want nil selection", got, err)
+	}
+	_, err := ParsePhaseSelection([]string{"bogus"})
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "scale")
 }

@@ -943,6 +943,17 @@
               "type": "string"
             }
           }
+        },
+        "scale": {
+          "type": "object",
+          "properties": {
+            "checks": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
         }
       }
     }

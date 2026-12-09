@@ -175,6 +175,7 @@ func Plan(
 	}
 
 	// Iterate through all phases
+	// PhaseScale is absent: it is explicit-only and has no Job in this release.
 	phases := []Phase{PhaseDeployment, PhaseConformance, PhasePerformance}
 	for _, phase := range phases {
 		// Get all entries for this phase
@@ -215,6 +216,21 @@ func WaitEnvelopeFor(checkTimeout time.Duration) time.Duration {
 	return JobDeadlineFor(checkTimeout) +
 		defaults.ValidatorTerminationGracePeriod +
 		defaults.ValidatorTerminationWaitMargin
+}
+
+// ScaleCheckEnvelope returns the longest one scale check occupies the run: the
+// orchestrator wait, result capture, the pod termination wait and the
+// abandoned-workload namespace cleanup. It is the sum the embedded-catalog
+// tests bound by defaults.ValidationOperationTimeout. A zero timeout uses
+// defaults.ValidatorDefaultTimeout.
+func ScaleCheckEnvelope(checkTimeout time.Duration) time.Duration {
+	if checkTimeout == 0 {
+		checkTimeout = defaults.ValidatorDefaultTimeout
+	}
+	return WaitEnvelopeFor(checkTimeout) +
+		defaults.K8sCleanupTimeout +
+		defaults.K8sPodTerminationWaitTimeout +
+		defaults.ValidatorWorkloadNamespaceCleanupTimeout
 }
 
 // OrchestratorWaitFor returns how much longer a caller should wait for a

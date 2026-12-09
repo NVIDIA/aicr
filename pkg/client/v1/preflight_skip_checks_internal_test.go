@@ -152,3 +152,47 @@ func TestPreflightSkipChecks_EmptyListIsANoOp(t *testing.T) {
 		t.Errorf("an explicitly empty skip list must be a no-op, got %v", err)
 	}
 }
+
+func TestPreflightScale_RejectsBadInput(t *testing.T) {
+	t.Parallel()
+
+	validClient := newClientForBundleTest(t)
+	validRecipe := newRecipeResultForBundleTest(validClient,
+		[]recipe.ComponentRef{{Name: "c1", Type: recipe.ComponentTypeHelm}},
+		[]ComponentRef{{Name: "c1", Kind: "Helm"}},
+	)
+	closed := newClientForBundleTest(t)
+	closedRecipe := newRecipeResultForBundleTest(closed,
+		[]recipe.ComponentRef{{Name: "c1", Type: recipe.ComponentTypeHelm}},
+		[]ComponentRef{{Name: "c1", Kind: "Helm"}},
+	)
+	if err := closed.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	tests := []struct {
+		name   string
+		client *Client
+		recipe *RecipeResult
+	}{
+		{"nil client", nil, validRecipe},
+		{"nil recipe", validClient, nil},
+		{"recipe missing internal", validClient, &RecipeResult{Name: "no-internal"}},
+		{"closed client", closed, closedRecipe},
+		{"recipe without a scale opt-in", validClient, validRecipe},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := tt.client.PreflightScale(context.Background(), tt.recipe)
+			errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+		})
+	}
+
+	t.Run("nil context", func(t *testing.T) {
+		t.Parallel()
+		//nolint:staticcheck // SA1012: a nil context is the case under test.
+		err := validClient.PreflightScale(nil, validRecipe)
+		errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+	})
+}

@@ -36,6 +36,10 @@ const (
 	PhaseDeployment  Phase = "deployment"
 	PhasePerformance Phase = "performance"
 	PhaseConformance Phase = "conformance"
+
+	// PhaseScale is explicit-only: the default run never includes it, and it
+	// must be requested alone.
+	PhaseScale Phase = "scale"
 )
 
 // ReportSummary is the high-level pass/fail count breakdown of a

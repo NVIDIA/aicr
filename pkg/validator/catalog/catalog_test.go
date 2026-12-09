@@ -19,11 +19,14 @@ import (
 	"encoding/json"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	operatordefaults "aicr.run/pkg/operator/defaults"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/recipe/providertest"
@@ -1824,4 +1827,145 @@ func TestEmbeddedCatalog_ClusterAutoscalingEntryExists(t *testing.T) {
 		}
 	}
 	t.Errorf("no embedded catalog entry named %q: the observation-only set in pkg/validator/v1 names a check that does not exist", v1.ClusterAutoscalingCheckName)
+}
+
+const scaleCatalogHeader = `apiVersion: validator.nvidia.com/v1alpha1
+kind: ValidatorCatalog
+metadata:
+  name: scale-test
+  version: "1.0.0"
+validators:
+  - name: dep-check
+    phase: deployment
+    description: d
+    image: example.com/v:latest
+    timeout: 1m
+`
+
+func TestParseScale(t *testing.T) {
+	const validEntry = `  - name: alpha
+    timeout: 30m
+    runner:
+      type: kube-burner
+      config:
+        iterations: 5
+    workload:
+      components: [node-feature-discovery]
+    disruptiveActions: []
+    measurements:
+      - name: latency
+        unit: ms
+`
+	tests := []struct {
+		name  string
+		scale string
+		want  string
+	}{
+		{"valid entry", "scale:\n" + validEntry, ""},
+		{"valid entry with actions", "scale:\n" + strings.Replace(validEntry, "disruptiveActions: []", "disruptiveActions:\n      - operation: cordon\n        target: node", 1), ""},
+		{"missing disruption declaration", "scale:\n" + strings.Replace(validEntry, "    disruptiveActions: []\n", "", 1), "disruptiveActions is required"},
+		{"action without target", "scale:\n" + strings.Replace(validEntry, "disruptiveActions: []", "disruptiveActions:\n      - operation: cordon", 1), "target is required"},
+		{"action without operation", "scale:\n" + strings.Replace(validEntry, "disruptiveActions: []", "disruptiveActions:\n      - target: node", 1), "operation is required"},
+		{"blank operation", "scale:\n" + strings.Replace(validEntry, "disruptiveActions: []", "disruptiveActions:\n      - operation: ' '\n        target: node", 1), "operation is required"},
+		{"unknown field", "scale:\n" + validEntry + "    bogus: true\n", "unknown fields are not allowed"},
+		{"missing timeout", "scale:\n" + strings.Replace(validEntry, "    timeout: 30m\n", "", 1), "timeout is required"},
+		{"missing runner type", "scale:\n" + strings.Replace(validEntry, "      type: kube-burner\n", "", 1), "runner.type is required"},
+		{"duplicate scale names", "scale:\n" + validEntry + validEntry, "duplicate name"},
+		{"collides with a validator", "scale:\n" + strings.Replace(validEntry, "name: alpha", "name: dep-check", 1), "duplicate name"},
+		{"empty name", "scale:\n" + strings.Replace(validEntry, "name: alpha", "name: ''", 1), "name is required"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cat, err := Parse([]byte(scaleCatalogHeader + tt.scale))
+			if tt.want == "" {
+				if err != nil {
+					t.Fatalf("Parse() = %v, want nil", err)
+				}
+				if len(cat.Scale) != 1 || cat.Scale[0].Name != "alpha" {
+					t.Errorf("Scale = %+v, want one entry named alpha", cat.Scale)
+				}
+				return
+			}
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.want)
+		})
+	}
+}
+
+func TestParseScaleDisruptiveDeclarationNilVsEmpty(t *testing.T) {
+	entry := func(actions string) string {
+		return scaleCatalogHeader + "scale:\n  - name: alpha\n    timeout: 5m\n    runner: {type: kube-burner}\n" + actions
+	}
+	cat, err := Parse([]byte(entry("    disruptiveActions: []\n")))
+	if err != nil {
+		t.Fatalf("Parse() = %v", err)
+	}
+	if got := cat.Scale[0].DisruptiveActions; got == nil || len(got) != 0 {
+		t.Errorf("disruptiveActions: [] = %#v, want a non-nil empty list", got)
+	}
+	_, err = Parse([]byte(entry("")))
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "disruptiveActions is required")
+}
+
+func TestParseRejectsScalePhaseValidator(t *testing.T) {
+	_, err := Parse([]byte(`validators:
+  - name: sneaky
+    phase: scale
+    description: d
+    image: example.com/v:latest
+`))
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, `invalid phase "scale"`)
+}
+
+func TestEmbeddedCatalogHasNoScaleEntriesYet(t *testing.T) {
+	cat, err := LoadWithDataProvider(t.Context(), nil, "", "")
+	if err != nil {
+		t.Fatalf("Load() failed: %v", err)
+	}
+	if len(cat.Scale) != 0 {
+		t.Errorf("embedded catalog ships %d scale entries; the first one lands with ADR-033 adoption step 5", len(cat.Scale))
+	}
+}
+
+func TestLoadWithExternalCatalogScaleMerge(t *testing.T) {
+	t.Setenv("AICR_VALIDATOR_IMAGE_REGISTRY", "")
+	t.Setenv("AICR_VALIDATOR_IMAGE_TAG", "")
+
+	// The external catalog carries scale entries and no validators.
+	external := `scale:
+  - name: alpha
+    timeout: 10m
+    runner: {type: kube-burner}
+    disruptiveActions: []
+  - name: beta
+    timeout: 90m
+    runner: {type: kube-burner}
+    disruptiveActions: []
+`
+	tmpDir := providertest.WriteDir(t, map[string][]byte{
+		"registry.yaml":           []byte(providertest.EmptyRegistryYAML),
+		"validators/catalog.yaml": []byte(external),
+	})
+	embedded := recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "")
+	layered, err := recipe.NewLayeredDataProvider(embedded, recipe.LayeredProviderConfig{ExternalDir: tmpDir})
+	if err != nil {
+		t.Fatalf("NewLayeredDataProvider: %v", err)
+	}
+	cat, err := LoadWithDataProvider(t.Context(), layered, "", "")
+	if err != nil {
+		t.Fatalf("Load() failed: %v", err)
+	}
+	names := make([]string, 0, len(cat.Scale))
+	for _, e := range cat.Scale {
+		names = append(names, e.Name)
+	}
+	if want := []string{"alpha", "beta"}; !slices.Equal(names, want) {
+		t.Errorf("scale entries = %v, want %v from the --data catalog", names, want)
+	}
+	if len(cat.Validators) == 0 {
+		t.Error("embedded validators were lost in the merge")
+	}
+	// An oversized entry still loads; the preflight rejects it only when selected.
+	if got := v1.ScaleCheckEnvelope(cat.Scale[1].Timeout); got < defaults.ValidationOperationTimeout {
+		t.Errorf("fixture beta envelope %v should exceed the operation budget", got)
+	}
 }

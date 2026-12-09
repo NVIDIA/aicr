@@ -16,6 +16,8 @@ package v1
 
 import (
 	"testing"
+
+	"aicr.run/pkg/recipe"
 )
 
 func TestFilterEntriesByValidation_NilValidation(t *testing.T) {
@@ -271,6 +273,8 @@ func TestUnmatchedChecks(t *testing.T) {
 				vi.Config.Performance = &ValidationPhase{Checks: tt.checks}
 			case PhaseConformance:
 				vi.Config.Conformance = &ValidationPhase{Checks: tt.checks}
+			case PhaseScale:
+				vi.Config.Scale = &recipe.ScalePhase{Checks: tt.checks}
 			}
 
 			got := catalog.UnmatchedChecks(tt.phase, vi)
@@ -342,6 +346,8 @@ func TestDuplicateChecks(t *testing.T) {
 				vi.Config.Performance = &ValidationPhase{Checks: tt.checks}
 			case PhaseConformance:
 				vi.Config.Conformance = &ValidationPhase{Checks: tt.checks}
+			case PhaseScale:
+				vi.Config.Scale = &recipe.ScalePhase{Checks: tt.checks}
 			}
 
 			got := DuplicateChecks(tt.phase, vi)

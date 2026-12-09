@@ -17,6 +17,7 @@ package recipe
 import (
 	"context"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 
@@ -59,6 +60,96 @@ func projectObservedStates(metadata map[string]any, m *RecipeResultMetadata) {
 			metadata[key] = value
 		}
 	}
+}
+
+// constraintEntries projects constraints for query output.
+func constraintEntries(constraints []Constraint) []map[string]any {
+	list := make([]map[string]any, 0, len(constraints))
+	for _, c := range constraints {
+		entry := map[string]any{
+			hydratedNameKey: c.Name,
+			keyValue:        c.Value,
+		}
+		if c.Severity != "" {
+			entry["severity"] = c.Severity
+		}
+		if c.Remediation != "" {
+			entry["remediation"] = c.Remediation
+		}
+		if c.Unit != "" {
+			entry["unit"] = c.Unit
+		}
+		list = append(list, entry)
+	}
+	return list
+}
+
+// hydrateValidationPhase projects one validation phase; empty fields are omitted.
+func hydrateValidationPhase(p *ValidationPhase) map[string]any {
+	phase := map[string]any{}
+	if p.Timeout != "" {
+		phase["timeout"] = p.Timeout
+	}
+	if len(p.Constraints) > 0 {
+		phase["constraints"] = constraintEntries(p.Constraints)
+	}
+	if len(p.Checks) > 0 {
+		phase["checks"] = stringsToAny(p.Checks)
+	}
+	if ns := p.NodeSelection; ns != nil {
+		nodeSelection := map[string]any{}
+		if len(ns.Selector) > 0 {
+			nodeSelection["selector"] = maps.Clone(ns.Selector)
+		}
+		if ns.MaxNodes > 0 {
+			nodeSelection["maxNodes"] = ns.MaxNodes
+		}
+		if len(ns.ExcludeNodes) > 0 {
+			nodeSelection["excludeNodes"] = stringsToAny(ns.ExcludeNodes)
+		}
+		if len(nodeSelection) > 0 {
+			phase["nodeSelection"] = nodeSelection
+		}
+	}
+	if p.Infrastructure != "" {
+		phase["infrastructure"] = p.Infrastructure
+	}
+	return phase
+}
+
+// hydrateValidation projects the effective validation phases so
+// `aicr query --selector validation.<phase>` resolves. A phase with nothing to
+// project is omitted, so scale appears only when the recipe opts in.
+func hydrateValidation(v *ValidationConfig) map[string]any {
+	if v == nil {
+		return nil
+	}
+	out := map[string]any{}
+	for name, p := range map[string]*ValidationPhase{
+		"readiness":   v.Readiness,
+		"deployment":  v.Deployment,
+		"performance": v.Performance,
+		"conformance": v.Conformance,
+	} {
+		if p == nil {
+			continue
+		}
+		if phase := hydrateValidationPhase(p); len(phase) > 0 {
+			out[name] = phase
+		}
+	}
+	if v.Scale != nil && len(v.Scale.Checks) > 0 {
+		out["scale"] = map[string]any{"checks": stringsToAny(v.Scale.Checks)}
+	}
+	return out
+}
+
+func stringsToAny(in []string) []any {
+	out := make([]any, len(in))
+	for i, s := range in {
+		out[i] = s
+	}
+	return out
 }
 
 // HydrateResultWithContext builds a fully hydrated map from a RecipeResult,
@@ -143,24 +234,11 @@ func HydrateResultWithContext(ctx context.Context, result *RecipeResult) (map[st
 	}
 
 	if len(result.Constraints) > 0 {
-		constraintList := make([]map[string]any, 0, len(result.Constraints))
-		for _, c := range result.Constraints {
-			entry := map[string]any{
-				hydratedNameKey: c.Name,
-				keyValue:        c.Value,
-			}
-			if c.Severity != "" {
-				entry["severity"] = c.Severity
-			}
-			if c.Remediation != "" {
-				entry["remediation"] = c.Remediation
-			}
-			if c.Unit != "" {
-				entry["unit"] = c.Unit
-			}
-			constraintList = append(constraintList, entry)
-		}
-		hydrated["constraints"] = constraintList
+		hydrated["constraints"] = constraintEntries(result.Constraints)
+	}
+
+	if validation := hydrateValidation(result.Validation); len(validation) > 0 {
+		hydrated["validation"] = validation
 	}
 
 	components := make(map[string]any, len(result.ComponentRefs))

@@ -509,6 +509,9 @@ func validateStaticAuthoringFile(ctx context.Context, dp DataProvider, path stri
 	if err := validateSpecConstraintPaths(&overlay.Spec, path); err != nil {
 		add(path, "spec.constraints", err)
 	}
+	if err := (&RecipeResult{Validation: overlay.Spec.Validation}).validateScaleStructure(); err != nil {
+		add(path, "spec.validation.scale", err)
+	}
 	if overlay.Metadata.Name == "" {
 		add(path, "metadata.name", aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, "metadata.name is required"))
 		return
