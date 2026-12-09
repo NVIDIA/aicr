@@ -598,11 +598,14 @@ func collectCriteriaEnumSites(root *yaml.Node, names map[string][]string) map[st
 				key, val := n.Content[i], n.Content[i+1]
 
 				// Pattern 1: parameter object — current mapping has "name: <field>"
-				// A criteria parameter without a values list records
+				// A criteria query parameter without a values list records
 				// missingBuiltinValues, so losing one parameter's list fails the
 				// comparison even while another site of the field still lists it.
+				// Only a parameter definition counts: a response example can
+				// carry an object named like a field, such as a device class
+				// named gpu.
 				if key.Value == "name" {
-					if _, want := names[val.Value]; want {
+					if _, want := names[val.Value]; want && isQueryParameter(n) {
 						enum := findEnumInSchemaSibling(n)
 						if enum == nil {
 							enum = []string{missingBuiltinValues}
@@ -630,6 +633,17 @@ func collectCriteriaEnumSites(root *yaml.Node, names map[string][]string) map[st
 	}
 	walk(root)
 	return out
+}
+
+// isQueryParameter reports whether mapping is an OpenAPI query parameter
+// definition: one with "in: query".
+func isQueryParameter(mapping *yaml.Node) bool {
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == "in" && mapping.Content[i+1].Value == "query" {
+			return true
+		}
+	}
+	return false
 }
 
 // findEnumInSchemaSibling searches a parameter mapping for a "schema" child
