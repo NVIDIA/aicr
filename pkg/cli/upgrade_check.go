@@ -134,7 +134,8 @@ func upgradeCheckCmdFlags() []cli.Flag {
 			Name: "scan-cluster",
 			Usage: fmt.Sprintf("Also report objects an upgrade could disturb that carry no deployer "+
 				"ownership marker, and CRDs the target's manifest files install that another Helm release, "+
-				"or no release, owns. Implied by --from %s; pass --scan-cluster=false there to skip both checks",
+				"or no release, owns (static CRDs only, not those from an upstream chart, a Kustomize build "+
+				"or a template block). Implied by --from %s; pass --scan-cluster=false there to skip both checks",
 				aicr.FromCluster),
 			Category: catInput,
 		},
