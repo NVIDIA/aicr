@@ -31,13 +31,16 @@ import (
 
 // DeclaredImagesFile is the name of the file, beside a component's values in
 // recipes/components/<name>/, that declares the images it deploys that no
-// default render shows.
+// default render shows, and the values paths that pin the images its chart
+// renders.
 const DeclaredImagesFile = "images.yaml"
 
-const declaredRereadHint = "Read the images its operator launches at that version and add an entry"
+const declaredRereadHint = "Add an entry for that version. Re-read any images its operator launches, " +
+	"and update any rendered list for that version"
 
 // DeclaredImages lists the images a component's operator launches at run
-// time, which rendering its chart does not show.
+// time, which rendering its chart does not show, and how to pin the images
+// its chart renders.
 //
 // Each entry is recorded against the chart version it was read for, so a pin
 // bump has no entry until someone re-reads the operator's images.
@@ -47,12 +50,15 @@ type DeclaredImages struct {
 }
 
 // DeclaredChart lists the declared images of one chart version. Launched
-// holds the images the chart's operator launches at run time.
+// holds the images the chart's operator launches at run time. Rendered holds
+// the images the chart renders by tag, each with how to pin it. An empty
+// Rendered means they are not recorded.
 type DeclaredChart struct {
 	Repository    string          `yaml:"repository"`
 	Chart         string          `yaml:"chart"`
 	SourceVersion string          `yaml:"sourceVersion"`
 	Launched      []DeclaredImage `yaml:"launched"`
+	Rendered      []RenderedImage `yaml:"rendered"`
 }
 
 // DeclaredImage is one declared image reference. Source says where the
@@ -65,8 +71,13 @@ type DeclaredImage struct {
 // ParseDeclaredImages decodes and validates the images.yaml document of the
 // named component. It returns an ErrCodeInvalidRequest error for an empty
 // document, an unknown field, a missing required field, a second YAML
-// document, a component other than component, a duplicate entry or image, or
-// an image that is not a valid reference with a tag or digest.
+// document, a component other than component, a duplicate entry or image, an
+// entry with no launched or rendered image, or a launched image that is not a
+// valid reference with a tag or digest. A rendered image is also rejected
+// when it has no tag or has a digest, has both or neither of a pin and a
+// blockedBy, has a pin with no form or several, sets clearTag without digest,
+// names an empty, malformed or overlapping path, or has a blockedBy that is
+// not an https URL with a hostname and no credentials.
 func ParseDeclaredImages(component string, data []byte) (*DeclaredImages, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
@@ -108,6 +119,12 @@ func (d *DeclaredImages) validate() error {
 		if err := d.checkEntry(seen, key, c.Launched); err != nil {
 			return err
 		}
+		if len(c.Launched) == 0 && len(c.Rendered) == 0 {
+			return d.invalid(key + " lists no launched or rendered images")
+		}
+		if err := d.checkRendered(key, c.Rendered); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -117,9 +134,6 @@ func (d *DeclaredImages) checkEntry(seen map[string]struct{}, key string, images
 		return d.invalid("duplicate entry for " + key)
 	}
 	seen[key] = struct{}{}
-	if len(images) == 0 {
-		return d.invalid(key + " lists no launched images")
-	}
 	refs := map[string]struct{}{}
 	for _, i := range images {
 		if err := validImageRef(i.Image); err != nil {

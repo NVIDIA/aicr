@@ -1,0 +1,236 @@
+// Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package bom
+
+import (
+	"maps"
+	"reflect"
+	"testing"
+
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
+)
+
+// renderedDoc returns an images.yaml whose one entry has rendered as its
+// rendered list, written as a YAML flow sequence.
+func renderedDoc(rendered string) string {
+	return "component: c\ncharts:\n  - {repository: r, chart: c, sourceVersion: \"1\", rendered: " + rendered + "}\n"
+}
+
+func TestParseDeclaredImagesRendered(t *testing.T) {
+	tests := []struct {
+		name    string
+		data    string
+		wantErr string // substring, empty when valid
+	}{
+		{"entry with rendered only", renderedDoc(`[
+      {image: "example.com/a:1", pin: {reference: a.image}},
+      {image: "example.com/b:1", pin: {digest: b.digest, clearTag: b.tag}},
+      {image: "example.com/c:1", pin: {digest: c.digest}},
+      {image: "example.com/d:1", pin: {tag: d.tag}},
+      {image: "example.com/e:1", blockedBy: "https://github.com/example/e/issues/1"}]`), ""},
+		{"entry with launched and rendered", `component: c
+charts:
+  - repository: r
+    chart: c
+    sourceVersion: "1"
+    launched: [{image: "example.com/l:1", source: s}]
+    rendered: [{image: "example.com/a:1", pin: {tag: a.tag}}]
+`, ""},
+		{"entry with launched and an empty rendered list", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "example.com/l:1", source: s}], rendered: []}
+`, ""},
+		{"sibling paths that share a prefix",
+			renderedDoc(`[{image: "a:1", pin: {tag: app.tag}}, {image: "b:1", pin: {tag: app.tagOverride}}]`), ""},
+		{"one path in entries of two chart versions", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", rendered: [{image: "a:1", pin: {tag: a.tag}}]}
+  - {repository: r, chart: c, sourceVersion: "2", rendered: [{image: "a:2", pin: {tag: a.tag}}]}
+`, ""},
+		{"both pin and blockedBy",
+			renderedDoc(`[{image: "a:1", pin: {tag: a.tag}, blockedBy: "https://example.com/1"}]`),
+			"has both pin and blockedBy"},
+		{"pin and an empty blockedBy", renderedDoc(`[{image: "a:1", pin: {tag: a.tag}, blockedBy: ""}]`),
+			"has both pin and blockedBy"},
+		{"empty blockedBy", renderedDoc(`[{image: "a:1", blockedBy: ""}]`), `blockedBy "" is not an https URL`},
+		{"neither pin nor blockedBy", renderedDoc(`[{image: "a:1"}]`), "needs a pin, or a blockedBy URL"},
+		{"null pin", renderedDoc(`[{image: "a:1", pin: null}]`), "needs a pin, or a blockedBy URL"},
+		{"pin with no form", renderedDoc(`[{image: "a:1", pin: {}}]`), "pin names no form"},
+		{"pin with only clearTag", renderedDoc(`[{image: "a:1", pin: {clearTag: a.tag}}]`), "pin names no form"},
+		{"pin with two forms", renderedDoc(`[{image: "a:1", pin: {reference: a.image, tag: a.tag}}]`),
+			"pin names several forms"},
+		{"pin with three forms", renderedDoc(`[{image: "a:1", pin: {reference: a.image, digest: a.digest, tag: a.tag}}]`),
+			"pin names several forms"},
+		{"clearTag with tag", renderedDoc(`[{image: "a:1", pin: {tag: a.tag, clearTag: a.other}}]`),
+			"pin sets clearTag without digest"},
+		{"clearTag with reference", renderedDoc(`[{image: "a:1", pin: {reference: a.image, clearTag: a.tag}}]`),
+			"pin sets clearTag without digest"},
+		{"unknown pin key", renderedDoc(`[{image: "a:1", pin: {path: a.tag}}]`), "field path not found"},
+		{"unknown item key", renderedDoc(`[{image: "a:1", pin: {tag: a.tag}, source: s}]`), "field source not found"},
+		{"empty path", renderedDoc(`[{image: "a:1", pin: {reference: ""}}]`), `path "" is not a well-formed dotted path`},
+		{"empty clearTag path", renderedDoc(`[{image: "a:1", pin: {digest: a.digest, clearTag: ""}}]`),
+			`path "" is not a well-formed dotted path`},
+		{"leading dot", renderedDoc(`[{image: "a:1", pin: {tag: .a.tag}}]`), `path ".a.tag" is not a well-formed`},
+		{"trailing dot", renderedDoc(`[{image: "a:1", pin: {tag: a.tag.}}]`), `path "a.tag." is not a well-formed`},
+		{"empty segment", renderedDoc(`[{image: "a:1", pin: {tag: a..tag}}]`), `path "a..tag" is not a well-formed`},
+		{"whitespace in a path", renderedDoc(`[{image: "a:1", pin: {tag: "a. .tag"}}]`), `path "a. .tag" is not a well-formed`},
+		{"duplicate image", renderedDoc(`[{image: "a:1", pin: {tag: a.tag}}, {image: "a:1", pin: {tag: b.tag}}]`),
+			`lists rendered image "a:1" twice`},
+		{"duplicate image in another spelling",
+			renderedDoc(`[{image: "nginx:1", pin: {tag: a.tag}}, {image: "docker.io/library/nginx:1", pin: {tag: b.tag}}]`),
+			`lists rendered image "docker.io/library/nginx:1" twice`},
+		{"same path in two items", renderedDoc(`[{image: "a:1", pin: {tag: x.tag}}, {image: "b:1", pin: {digest: x.tag}}]`),
+			`path "x.tag" overlaps path "x.tag"`},
+		{"nested paths in two items",
+			renderedDoc(`[{image: "a:1", pin: {reference: x.image}}, {image: "b:1", pin: {tag: x.image.tag}}]`),
+			`path "x.image.tag" overlaps path "x.image"`},
+		{"nested paths in two items, child first",
+			renderedDoc(`[{image: "a:1", pin: {tag: x.image.tag}}, {image: "b:1", pin: {reference: x.image}}]`),
+			`path "x.image" overlaps path "x.image.tag"`},
+		{"clearTag on its own digest path", renderedDoc(`[{image: "a:1", pin: {digest: a.d, clearTag: a.d}}]`),
+			`path "a.d" overlaps path "a.d"`},
+		{"clearTag under its own digest path", renderedDoc(`[{image: "a:1", pin: {digest: a.d, clearTag: a.d.tag}}]`),
+			`path "a.d.tag" overlaps path "a.d"`},
+		{"clearTag on another item's path",
+			renderedDoc(`[{image: "a:1", pin: {tag: x.tag}}, {image: "b:1", pin: {digest: b.digest, clearTag: x.tag}}]`),
+			`path "x.tag" overlaps path "x.tag"`},
+		{"image with no tag", renderedDoc(`[{image: "example.com/a", pin: {tag: a.tag}}]`), "needs the tag the chart renders"},
+		{"image with only a digest",
+			renderedDoc(`[{image: "example.com/a@sha256:0000000000000000000000000000000000000000000000000000000000000000", pin: {tag: a.tag}}]`),
+			"is already pinned by digest"},
+		{"image with a tag and a digest",
+			renderedDoc(`[{image: "example.com/a:1@sha256:0000000000000000000000000000000000000000000000000000000000000000", pin: {tag: a.tag}}]`),
+			"is already pinned by digest"},
+		{"invalid image", renderedDoc(`[{image: "Bad:Ref:1", pin: {tag: a.tag}}]`), `rendered image "Bad:Ref:1"`},
+		{"http blockedBy", renderedDoc(`[{image: "a:1", blockedBy: "http://github.com/example/a/issues/1"}]`),
+			`blockedBy "http://github.com/example/a/issues/1" is not an https URL`},
+		{"blockedBy with no host", renderedDoc(`[{image: "a:1", blockedBy: "https:///issues/1"}]`),
+			"is not an https URL"},
+		{"blockedBy with only a port", renderedDoc(`[{image: "a:1", blockedBy: "https://:443/issues/1"}]`),
+			"is not an https URL"},
+		{"blockedBy with credentials", renderedDoc(`[{image: "a:1", blockedBy: "https://user:pass@github.com/example/a/issues/1"}]`),
+			"is not an https URL with a hostname and no credentials"},
+		{"blockedBy with whitespace", renderedDoc(`[{image: "a:1", blockedBy: "https://github.com/example/a/issues/1 extra"}]`),
+			"is not an https URL"},
+		{"blockedBy that is not a URL", renderedDoc(`[{image: "a:1", blockedBy: "example/a#1"}]`),
+			"is not an https URL"},
+		{"blockedBy that does not parse", renderedDoc(`[{image: "a:1", blockedBy: "https://exa mple.com/%zz"}]`),
+			"is not an https URL"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := ParseDeclaredImages("c", []byte(tt.data))
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("ParseDeclaredImages() error = %v", err)
+				}
+				return
+			}
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantErr)
+		})
+	}
+}
+
+func TestParseDeclaredImagesDecodesRendered(t *testing.T) {
+	got, err := ParseDeclaredImages("c", []byte(renderedDoc(`[
+      {image: "example.com/a:1", pin: {digest: a.digest, clearTag: a.tag}},
+      {image: "example.com/b:1", blockedBy: "https://example.com/b/1"}]`)))
+	if err != nil {
+		t.Fatalf("ParseDeclaredImages() error = %v", err)
+	}
+	digestPath, tagPath, issue := "a.digest", "a.tag", "https://example.com/b/1"
+	want := []RenderedImage{
+		{Image: "example.com/a:1", Pin: &ImagePin{Digest: &digestPath, ClearTag: &tagPath}},
+		{Image: "example.com/b:1", BlockedBy: &issue},
+	}
+	if !reflect.DeepEqual(got.Charts[0].Rendered, want) {
+		t.Errorf("Rendered = %+v, want %+v", got.Charts[0].Rendered, want)
+	}
+}
+
+func TestRenderedImagePinValues(t *testing.T) {
+	const dgst = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+	ptr := func(s string) *string { return &s }
+	tests := []struct {
+		name     string
+		item     RenderedImage
+		want     map[string]string
+		wantForm string
+		wantPath string
+	}{
+		{
+			name:     "reference keeps the repository as written",
+			item:     RenderedImage{Image: "nginx:1.27", Pin: &ImagePin{Reference: ptr("image")}},
+			want:     map[string]string{"image": "nginx@" + dgst},
+			wantForm: "reference", wantPath: "image",
+		},
+		{
+			name:     "reference with a registry port",
+			item:     RenderedImage{Image: "localhost:5000/op/app:v1", Pin: &ImagePin{Reference: ptr("app.image")}},
+			want:     map[string]string{"app.image": "localhost:5000/op/app@" + dgst},
+			wantForm: "reference", wantPath: "app.image",
+		},
+		{
+			name:     "digest alone",
+			item:     RenderedImage{Image: "example.com/a:1", Pin: &ImagePin{Digest: ptr("a.digest")}},
+			want:     map[string]string{"a.digest": dgst},
+			wantForm: "digest", wantPath: "a.digest",
+		},
+		{
+			name:     "digest with clearTag",
+			item:     RenderedImage{Image: "example.com/a:1", Pin: &ImagePin{Digest: ptr("a.digest"), ClearTag: ptr("a.tag")}},
+			want:     map[string]string{"a.digest": dgst, "a.tag": ""},
+			wantForm: "digest", wantPath: "a.digest",
+		},
+		{
+			name:     "tag",
+			item:     RenderedImage{Image: "example.com/a:v1.7.0", Pin: &ImagePin{Tag: ptr("a.tag")}},
+			want:     map[string]string{"a.tag": "v1.7.0@" + dgst},
+			wantForm: "tag", wantPath: "a.tag",
+		},
+		{
+			name: "blocked",
+			item: RenderedImage{Image: "example.com/a:1", BlockedBy: ptr("https://example.com/1")},
+		},
+		{
+			name: "pin with no form",
+			item: RenderedImage{Image: "example.com/a:1", Pin: &ImagePin{}},
+		},
+		{
+			name:     "untagged image keeps the whole reference as the repository",
+			item:     RenderedImage{Image: "example.com/a", Pin: &ImagePin{Reference: ptr("image")}},
+			want:     map[string]string{"image": "example.com/a@" + dgst},
+			wantForm: "reference", wantPath: "image",
+		},
+		{
+			name:     "image that does not parse keeps the whole reference as the repository",
+			item:     RenderedImage{Image: "Bad:Ref:1", Pin: &ImagePin{Reference: ptr("image")}},
+			want:     map[string]string{"image": "Bad:Ref:1@" + dgst},
+			wantForm: "reference", wantPath: "image",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.item.PinValues(dgst); !maps.Equal(got, tt.want) {
+				t.Errorf("PinValues() = %v, want %v", got, tt.want)
+			}
+			form, path := tt.item.Pin.Form()
+			if form != tt.wantForm || path != tt.wantPath {
+				t.Errorf("Form() = %q, %q, want %q, %q", form, path, tt.wantForm, tt.wantPath)
+			}
+		})
+	}
+}

@@ -38,8 +38,9 @@ var declaredRequiredComponents = sets.New("agentgateway", "grove", "runai-cluste
 // repository, chart and version, or nil when c has no images.yaml. It returns
 // an ErrCodeNotFound error when c is in declaredRequiredComponents and has no
 // images.yaml, an ErrCodeInvalidRequest error when the file is invalid, when
-// no entry or several entries apply, or when c deploys no Helm chart, and an
-// ErrCodeInternal error when the recipes directory cannot be opened.
+// no entry or several entries apply, when c deploys no Helm chart, or when c
+// is in declaredRequiredComponents and the entry lists no launched images,
+// and an ErrCodeInternal error when the recipes directory cannot be opened.
 func readDeclaredImages(repoRoot string, c component, version string) ([]bom.DeclaredImage, error) {
 	d, found, err := loadDeclaredImages(repoRoot, c.Name)
 	if err != nil {
@@ -57,6 +58,9 @@ func readDeclaredImages(repoRoot string, c component, version string) ([]bom.Dec
 	entry, err := d.ChartFor(c.Helm.DefaultRepository, c.effectiveChart(), version)
 	if err != nil {
 		return nil, err
+	}
+	if len(entry.Launched) == 0 && declaredRequiredComponents.Has(c.Name) {
+		return nil, missingLaunchedImages(c.Name, version)
 	}
 	return entry.Launched, nil
 }
@@ -93,6 +97,18 @@ func loadDeclaredImages(repoRoot, name string) (d *bom.DeclaredImages, found boo
 func declaredWithoutChart(name string) error {
 	return errors.NewWithContext(errors.ErrCodeInvalidRequest,
 		fmt.Sprintf("component %q declares images in %s but deploys no Helm chart", name, bom.DeclaredImagesFile),
+		map[string]any{componentContextKey: name})
+}
+
+// missingLaunchedImages returns the ErrCodeInvalidRequest error for a
+// component in declaredRequiredComponents whose entry for version lists no
+// launched images.
+func missingLaunchedImages(name, version string) error {
+	return errors.NewWithContext(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+		"component %q lists no launched images for chart version %s in recipes/components/%s/%s, which "+
+			"declaredRequiredComponents requires. Restore them, or, if its operator no longer launches images its "+
+			"chart does not render, remove the component from declaredRequiredComponents in tools/bom/declared.go",
+		name, version, name, bom.DeclaredImagesFile),
 		map[string]any{componentContextKey: name})
 }
 

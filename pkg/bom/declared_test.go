@@ -57,10 +57,6 @@ manifests:
 values:
   - {path: version, value: "1.0", launched: [{image: "a:1", source: s}]}
 `, "field values not found"},
-		{"rendered list", `component: c
-charts:
-  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", source: s}], rendered: []}
-`, "field rendered not found"},
 		{"images list", `component: c
 charts:
   - {repository: r, chart: c, sourceVersion: "1", images: [{image: "a:1", source: s}]}
@@ -126,11 +122,15 @@ charts:
 		{"chart lists no images", `component: c
 charts:
   - {repository: r, chart: c, sourceVersion: "1", launched: []}
-`, "lists no launched images"},
+`, "lists no launched or rendered images"},
 		{"chart without a launched list", `component: c
 charts:
   - {repository: r, chart: c, sourceVersion: "1"}
-`, "lists no launched images"},
+`, "lists no launched or rendered images"},
+		{"chart with empty launched and rendered lists", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [], rendered: []}
+`, "lists no launched or rendered images"},
 		{"untagged image", `component: c
 charts:
   - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "example.com/a", source: s}]}

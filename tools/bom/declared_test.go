@@ -136,6 +136,37 @@ func TestReadDeclaredImages(t *testing.T) {
 			wantCode: errors.ErrCodeNotFound, wantMsg: `component "grove" has no recipes/components/grove/images.yaml`,
 		},
 		{
+			name: "entry with rendered images only",
+			root: func(t *testing.T) string {
+				return declaredTree(t, `component: op
+charts:
+  - repository: https://charts.example.com
+    chart: example/op
+    sourceVersion: 1.0.0
+    rendered: [{image: "example.com/op/operator:1.0.0", pin: {tag: image.tag}}]
+`)
+			},
+			comp:    helmOp(),
+			version: "1.0.0",
+		},
+		{
+			name: "required component entry with no launched images",
+			root: func(t *testing.T) string {
+				return writeRecipeTree(t, map[string]string{"components/grove/images.yaml": `component: grove
+charts:
+  - repository: oci://ghcr.io/ai-dynamo/grove
+    chart: grove-charts
+    sourceVersion: v0.1.0-alpha.17
+    rendered: [{image: "ghcr.io/ai-dynamo/grove/grove-operator:v0.1.0-alpha.17", pin: {tag: image.tag}}]
+`})
+			},
+			comp: component{Name: "grove", Helm: helmCfg{DefaultRepository: "oci://ghcr.io/ai-dynamo/grove",
+				DefaultChart: "grove-charts", DefaultVersion: "v0.1.0-alpha.17"}},
+			version:  "v0.1.0-alpha.17",
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantMsg:  `component "grove" lists no launched images for chart version v0.1.0-alpha.17`,
+		},
+		{
 			name:    "absent recipes root",
 			root:    func(t *testing.T) string { return t.TempDir() },
 			comp:    helmOp(),
