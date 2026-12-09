@@ -19,6 +19,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/netip"
 	"reflect"
@@ -309,11 +310,13 @@ var templateActionOpen = []byte("{{")
 // install namespace. Validation knows neither, so flux holds one rendering
 // per probe value (fluxProbes). The comparison catches a network that varies
 // with those values in common ways but cannot prove that every deployment
-// renders the same networks: network identity and presence must follow from
-// the recipe's values. pre reports whether path is one of ref's
+// renders the same networks: every field the attachment check reads, from a
+// network's identity and presence to its resource and IPAM ranges, must
+// follow from the recipe's values. pre reports whether path is one of ref's
 // pre-manifests. A file with no template action is its own rendered output
-// for every deployer and returns no flux; every other file is rendered, and a
-// render failure is an error.
+// for every deployer and returns no flux; every other file is rendered. A
+// local render failure is an error; a Flux rendering that fails under a probe
+// value is left out, since the probe is a guess.
 func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, path string, pre bool) (local []byte, flux [][]byte, err error) {
 	content, err := recipe.GetManifestContentWithContext(goCtx, dp, path)
 	if err != nil {
@@ -349,7 +352,12 @@ func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.C
 		}
 		rendered, rerr := manifest.Render(content, input)
 		if rerr != nil {
-			return nil, nil, renderFailed(rerr)
+			// A probe value is a guess, not what any deployment renders
+			// with, so a failure under it proves nothing: the comparison
+			// goes on with the renderings that succeeded.
+			slog.Debug("secondary network manifest does not render under a Flux probe value; skipping that comparison",
+				"manifest", path, "component", ref.Name, "chartVersion", probe.chartVersion, "error", rerr)
+			continue
 		}
 		flux = append(flux, rendered)
 	}

@@ -898,13 +898,17 @@ versions and, for a component that names no namespace, two probe release
 namespaces, since it cannot know the AICR build's version or the Flux
 install namespace. It fails with `INVALID_REQUEST` naming the manifest when
 any Flux rendering, an empty one included, declares different networks than
-the Helm bundle's render.
+the Helm bundle's render. A rendering that fails under a probe value is left
+out of the comparison, since the probe is a guess; a failed local render is
+an error.
 
 That comparison catches common cases, but it is not exhaustive. Validation
-derives networks as the local bundle formats render them, so a network's
-name, namespace and presence must follow from the recipe's values. A
-template that makes them depend on deployment settings is not supported for
-a checked object, and some such templates go undetected: for example, one
+derives networks as the local bundle formats render them, so every field the
+attachment check reads must follow from the recipe's values: a network's
+name, namespace and presence, its kind, the resource it requests, whether it
+declares IPAM, and its IPAM ranges or pool subnets. A template that makes
+any of them depend on deployment settings is not supported for a checked
+object, and some such templates go undetected: for example, one
 that strips a release-namespace suffix with `trimSuffix` keeps the name under
 both probes but not under a `--flux-namespace` that matches the suffix, and
 one that emits a network only on chart major version 1 renders the same

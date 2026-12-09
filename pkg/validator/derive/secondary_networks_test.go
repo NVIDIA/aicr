@@ -1218,6 +1218,48 @@ func TestDiscoverSecondaryNetworks_UnknownDeploymentInputs(t *testing.T) {
 	}
 }
 
+// A Flux probe value is a guess, so a manifest that fails to render under one
+// is left out of the comparison; a failure under the local render is still an
+// error.
+func TestDiscoverSecondaryNetworks_ProbeRenderFailure(t *testing.T) {
+	t.Parallel()
+	nad := "apiVersion: k8s.cni.cncf.io/v1\nkind: NetworkAttachmentDefinition\nmetadata:\n  name: rdma-net\n" +
+		"  annotations:\n    k8s.v1.cni.cncf.io/resourceName: example.com/vf\nspec:\n  config: '{\"type\":\"macvlan\"}'\n"
+	guard := func(prefix string) string {
+		return `{{- if eq (printf "%.1s" .Chart.Version) "` + prefix + `" }}{{ fail "unsupported chart version" }}{{- end }}` + "\n" +
+			"apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: build-info\n---\n" + nad
+	}
+	for _, tt := range []struct {
+		name, template string
+		wantErr        bool
+	}{
+		{"fails only under a probe version", guard("0"), false},
+		{"fails under the local version", guard("1"), true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			path := "components/custom-nets/manifests/nad.yaml"
+			dp := providertest.NewMap(map[string][]byte{path: []byte(tt.template)})
+			ref := recipe.ComponentRef{Name: "custom-nets", Namespace: "apps", Chart: "upstream",
+				Source: "https://example.invalid/charts", Version: "1.2.3", ManifestFiles: []string{path}}
+			got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref})
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("discoverSecondaryNetworks() = %v, want an error", networkKeys(got.networks))
+				}
+				errorstest.WantReportedCode(t, err, errors.ErrCodeInternal)
+				return
+			}
+			if err != nil {
+				t.Fatalf("discoverSecondaryNetworks() error = %v", err)
+			}
+			if keys := strings.Join(networkKeys(got.networks), ","); keys != "apps/rdma-net" {
+				t.Errorf("networks = %q, want apps/rdma-net", keys)
+			}
+		})
+	}
+}
+
 // SecondaryNetworks reports a context that has already ended even when every
 // ref is disabled and no derivation runs.
 func TestSecondaryNetworksCanceledWithEveryRefDisabled(t *testing.T) {
