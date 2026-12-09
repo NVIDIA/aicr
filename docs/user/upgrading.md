@@ -410,14 +410,19 @@ helm get manifest "${RELEASE}" --namespace "${STORE_NS}" \
       | [.metadata.name, .metadata.annotations["helm.sh/resource-policy"] // "NOT KEPT"] | @tsv'
 ```
 
-This needs [yq](https://github.com/mikefarah/yq) v4. It prints one line per CRD in the release: 10 of them, or 11 on RKE2 recipes, and each must end in `keep`. A line ending in `NOT KEPT` means the cluster never applied v1.3.0 or a later guarded release: apply a v1.3.0 bundle of the same recipe first, then continue. Read the lines, not a count of the annotation: a count depends on how the stored manifest quotes the value, and it cannot say which CRD is missing it. Argo CD reads its guard off the live object, and that bundle puts it there too. Under Argo CD, count the guard on the live CRDs instead; the same 10, or 11 on RKE2, applies:
+This needs [yq](https://github.com/mikefarah/yq) v4. It prints one line per CRD in the release: 10 of them, or 11 on RKE2 recipes, and each must end in `keep`. A line ending in `NOT KEPT` means the cluster never applied v1.3.0 or a later guarded release: apply a v1.3.0 bundle of the same recipe first, then continue. Read the lines, not a count of the annotation: a count depends on how the stored manifest quotes the value, and it cannot say which CRD is missing it. Argo CD reads its guard off the live object, and that bundle puts it there too. Under Argo CD, list the guard on the live CRDs instead:
 
 ```bash
-kubectl get crd -o json | jq '[.items[]
+kubectl get crd -o json | jq -r '.items[]
   | select(.spec.group | test("^(gateway|inference)\\.networking\\.(x-)?k8s\\.io$"))
-  | select((.metadata.annotations["argocd.argoproj.io/sync-options"] // "") | contains("Prune=false"))]
-  | length'
+  | (.metadata.annotations["argocd.argoproj.io/sync-options"] // "") as $opts
+  | [.metadata.name,
+     (if ($opts | contains("Delete=false")) and ($opts | contains("Prune=false"))
+      then "guarded" else "NOT GUARDED" end)]
+  | @tsv'
 ```
+
+Each of the ten CRDs named in step 2, and `tlsroutes.gateway.networking.k8s.io` on RKE2 recipes, must read `guarded`. Both options are needed: `Prune=false` stops a sync from pruning the CRD, and `Delete=false` stops it from being deleted with its Application, which is what `--argocd-cascade-delete` does. Stop if any of them reads `NOT GUARDED`. A CRD in these groups that this bundle does not install may be listed too and can be ignored.
 
 If `helm get manifest` reports `release: not found`, check the bundle the cluster was installed from. A `--vendor-charts` bundle from before v0.20.0 injected the CRDs into the `agentgateway-crds` chart as `post-install` hooks, which Helm leaves in place on uninstall, so nothing deletes them: skip to step 2, which adopts them into the new release. See [Produce an offline (vendored) bundle](bundling.md#produce-an-offline-vendored-bundle) for that older layout.
 
