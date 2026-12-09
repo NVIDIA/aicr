@@ -53,14 +53,14 @@ spec:
                 - "true"
   {{- $v := index .Values "network-operator" }}
   {{- /* Placement of the Deployments the operator creates from this policy. */}}
-  {{- /* For deploymentTolerations here and tolerations at the end, toString tells an unset list, which gets the literal entries, from an empty one, which is left out. */}}
+  {{- /* For deploymentTolerations here and tolerations at the end, toString tells an unset list, which gets the literal entries, from an empty one, which is left out. The empty string a --dynamic path with no value holds counts as unset. */}}
   {{- $deploymentTolerationsSet := false }}
   {{- with $v.nicClusterPolicy }}
   {{- with .deploymentNodeAffinity }}
   deploymentNodeAffinity:
     {{- toYaml . | nindent 4 }}
   {{- end }}
-  {{- if ne (toString (index . "deploymentTolerations")) "<nil>" }}
+  {{- if and (ne (toString (index . "deploymentTolerations")) "<nil>") (ne (toString (index . "deploymentTolerations")) "") }}
   {{- $deploymentTolerationsSet = true }}
   {{- with .deploymentTolerations }}
   deploymentTolerations:
@@ -97,13 +97,13 @@ spec:
       name: {{ $repoConfigName | quote }}
     {{- end }}
     {{- end }}
-    {{- /* toString tells an unset key from an explicit 0: no limit on parallel upgrades, no limit on the drain wait. */}}
+    {{- /* toString tells an unset key from an explicit 0: no limit on parallel upgrades, no limit on the drain wait. The empty string a --dynamic path with no value holds counts as unset. */}}
     {{- with .upgradePolicy }}
-    {{- if ne (toString (index . "maxParallelUpgrades")) "<nil>" }}
+    {{- if and (ne (toString (index . "maxParallelUpgrades")) "<nil>") (ne (toString (index . "maxParallelUpgrades")) "") }}
     {{- $maxParallelUpgrades = index . "maxParallelUpgrades" }}
     {{- end }}
     {{- with .drain }}
-    {{- if ne (toString (index . "timeoutSeconds")) "<nil>" }}
+    {{- if and (ne (toString (index . "timeoutSeconds")) "<nil>") (ne (toString (index . "timeoutSeconds")) "") }}
     {{- $drainTimeoutSeconds = index . "timeoutSeconds" }}
     {{- end }}
     {{- end }}
@@ -111,11 +111,11 @@ spec:
     {{- end }}
     {{- /* These two are written unquoted, so only plain digits may reach the policy. Helm prints a number of seven digits or more with an exponent, so six is the limit. */}}
     {{- $maxParallelText := toString $maxParallelUpgrades }}
-    {{- if or (eq $maxParallelText "") (gt (len $maxParallelText) 6) (ne ($maxParallelText | replace "0" "" | replace "1" "" | replace "2" "" | replace "3" "" | replace "4" "" | replace "5" "" | replace "6" "" | replace "7" "" | replace "8" "" | replace "9" "") "") (and (gt (len $maxParallelText) 1) (eq (trunc 1 $maxParallelText) "0")) }}
+    {{- if or (gt (len $maxParallelText) 6) (ne ($maxParallelText | replace "0" "" | replace "1" "" | replace "2" "" | replace "3" "" | replace "4" "" | replace "5" "" | replace "6" "" | replace "7" "" | replace "8" "" | replace "9" "") "") (and (gt (len $maxParallelText) 1) (eq (trunc 1 $maxParallelText) "0")) }}
     {{- fail "ofedDriver.upgradePolicy.maxParallelUpgrades must be a whole number from 0 to 999999" }}
     {{- end }}
     {{- $drainTimeoutText := toString $drainTimeoutSeconds }}
-    {{- if or (eq $drainTimeoutText "") (gt (len $drainTimeoutText) 6) (ne ($drainTimeoutText | replace "0" "" | replace "1" "" | replace "2" "" | replace "3" "" | replace "4" "" | replace "5" "" | replace "6" "" | replace "7" "" | replace "8" "" | replace "9" "") "") (and (gt (len $drainTimeoutText) 1) (eq (trunc 1 $drainTimeoutText) "0")) }}
+    {{- if or (gt (len $drainTimeoutText) 6) (ne ($drainTimeoutText | replace "0" "" | replace "1" "" | replace "2" "" | replace "3" "" | replace "4" "" | replace "5" "" | replace "6" "" | replace "7" "" | replace "8" "" | replace "9" "") "") (and (gt (len $drainTimeoutText) 1) (eq (trunc 1 $drainTimeoutText) "0")) }}
     {{- fail "ofedDriver.upgradePolicy.drain.timeoutSeconds must be a whole number from 0 to 999999" }}
     {{- end }}
     upgradePolicy:
@@ -181,7 +181,7 @@ spec:
       {{- end }}
   {{- $tolerationsSet := false }}
   {{- with $v.nicClusterPolicy }}
-  {{- if ne (toString (index . "tolerations")) "<nil>" }}
+  {{- if and (ne (toString (index . "tolerations")) "<nil>") (ne (toString (index . "tolerations")) "") }}
   {{- $tolerationsSet = true }}
   {{- with .tolerations }}
   # Fabric DaemonSets must land on tainted GPU nodes.

@@ -364,7 +364,6 @@ func TestGenericGB300NicClusterPolicyRejectsInvalidUpgradeNumbers(t *testing.T) 
 		{"text for the parallel limit", maxParallel, "abc"},
 		{"negative parallel limit", maxParallel, -1},
 		{"fractional parallel limit", maxParallel, 1.5},
-		{"empty parallel limit", maxParallel, ""},
 		{"a second key after the parallel limit", maxParallel, "1\n      safeLoad: true"},
 		{"parallel limit of seven digits", maxParallel, 1000000},
 		{"parallel limit with a leading zero", maxParallel, "010"},
@@ -372,7 +371,6 @@ func TestGenericGB300NicClusterPolicyRejectsInvalidUpgradeNumbers(t *testing.T) 
 		{"text for the drain timeout", drainTimeout, "abc"},
 		{"negative drain timeout", drainTimeout, -1},
 		{"fractional drain timeout", drainTimeout, 1.5},
-		{"empty drain timeout", drainTimeout, ""},
 		{"drain timeout of seven digits", drainTimeout, 1000000},
 		{"drain timeout with a leading zero", drainTimeout, "010"},
 		{"drain timeout of seven digits as text", drainTimeout, "1000000"},
@@ -414,9 +412,10 @@ func TestGenericGB300NicClusterPolicyRejectsInvalidUpgradeNumbers(t *testing.T) 
 
 // TestGenericGB300NicClusterPolicyValues covers the NicClusterPolicy settings
 // the generic GB300 recipe reads from network-operator values: each value
-// reaches the policy, an unset upgrade-policy number or toleration list falls
-// back to the manifest's, an empty toleration list is left out, and repoConfig
-// is left out unless a name is set. Each case is rendered as the bundle-time
+// reaches the policy, an upgrade-policy number or toleration list that is
+// unset or holds the empty placeholder of a --dynamic path falls back to the
+// manifest's, an empty toleration list is left out, and repoConfig is left
+// out unless a name is set. Each case is rendered as the bundle-time
 // deployers do and as Helm does for flux.
 func TestGenericGB300NicClusterPolicyValues(t *testing.T) {
 	t.Parallel()
@@ -615,6 +614,19 @@ func TestGenericGB300NicClusterPolicyValues(t *testing.T) {
 		{
 			name:                      "values without the policy keys",
 			remove:                    []string{"nicClusterPolicy", "ofedDriver"},
+			wantDeploymentTolerations: []any{critical},
+			wantTolerations:           []any{gpu, critical},
+			wantMaxParallel:           1,
+			wantDrainTimeout:          300,
+		},
+		{
+			name: "lists and numbers holding the placeholder of a dynamic path",
+			set: map[string]any{
+				"nicClusterPolicy.deploymentTolerations":        "",
+				"nicClusterPolicy.tolerations":                  "",
+				"ofedDriver.upgradePolicy.maxParallelUpgrades":  "",
+				"ofedDriver.upgradePolicy.drain.timeoutSeconds": "",
+			},
 			wantDeploymentTolerations: []any{critical},
 			wantTolerations:           []any{gpu, critical},
 			wantMaxParallel:           1,
