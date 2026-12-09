@@ -4953,7 +4953,7 @@ h100-eks-ubuntu-training-slurm+nvsentinel-slinky-drainer:
   018-slinky-drainer-crds/Chart.yaml: 69af9ba1e9687c19a73ad71a0ac1bce5fb07ba922e8ef835208d56ec8d3b8057
   018-slinky-drainer-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   018-slinky-drainer-crds/install.sh: ad754dece702e4bfca1dd40e4a100e8c945728e2350e8445f8dca041d5023c0a
-  018-slinky-drainer-crds/templates/drainrequest-crd.yaml: 3f94dce48e04fa8ae3820844be9ad0e24b163d58144441d5872e578536d5ee01
+  018-slinky-drainer-crds/templates/drainrequest-crd.yaml: 4113dbb895ca78ede67b45445f8be68363cd315e372a583c1217571cd71109b4
   018-slinky-drainer-crds/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   019-slinky-drainer/Chart.yaml: ca1b06f7fb040e015a568efc29322adf7da4daa2548cf6005b70ff04e4723322
   019-slinky-drainer/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -4986,7 +4986,7 @@ h100-eks-ubuntu-training-slurm+nvsentinel-slinky-drainer:
   README.md: a5d9a8437cf6d888b9ebbd5caba4666c63a2053ad3ffca2626895bd4aca0ade3
   UPGRADING.md: 92689d29f845f8293ea92ada597258efe3bf966a47bfe9cea521aa60ece5f978
   bundle-info.yaml: cf44d0600b2be4b42af6fe48cd77cdd532ad577b0399cb44b74a901a40f007e8
-  checksums.txt: 639e54bd197f20d39bce2347910e9f761bc6998dc6c8b414a2c1fd73c4fdbef7
+  checksums.txt: 67bec2516b4ee96cc69e6fbc1fb69201bbd3ad7a2f2a14f75c1300a6ee484bb7
   data/overlays/stock-render-opt-in.yaml: 328e7217055d4c00c950d690a1579830a95456e9953214a1ec0803416edaaaf3
   data/registry.yaml: f9dbb0c0e12b4f7932d93c44aded6be227bdb838c5be22e9ef0df93b3386ae1c
   deploy.sh: 02352012f161b6f88f35548c7b68e842c9dc603839aa95e22bae37f8bc7aa0ff
