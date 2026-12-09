@@ -8,7 +8,7 @@ lists what the operator needs from Argo CD and what to leave alone.
 ## Version
 
 The operator is tested against the Argo CD release AICR's own CI pins: Argo CD
-v3.4.4, installed by the Argo Helm chart 9.7.1. It needs native OCI Helm
+v3.6.4, installed by the Argo Helm chart 10.20.6. It needs native OCI Helm
 sources pinned by digest. The operator does not check the Argo CD version at
 run time; other releases are untested.
 
@@ -54,8 +54,9 @@ ignoreDifferences:
 
 The Secrets are the webhook certificates the Kubeflow Trainer and JobSet
 controllers fill at run time; without the exception Argo CD resets them and
-the trainer's webhooks fail TLS. Kubernetes reports the CSIDriver field before
-Argo CD v3.4.4's schema declares it. No Lua health check is needed: AICR's
+the trainer's webhooks fail TLS. Kubernetes 1.37 reports the CSIDriver field,
+which Argo CD releases built on older Kubernetes libraries, v3.5 and earlier,
+do not declare. No Lua health check is needed: AICR's
 readiness gates are Jobs, which Argo CD assesses natively. Your own
 `argocd-cm` rules are left alone.
 
@@ -124,6 +125,18 @@ is `Healthy`, a sync or reconcile happened after the step began, and no
 Application that still reports `Synced` and `Healthy` from before the step
 never counts. Argo CD has no `observedGeneration`, so this is how the operator
 avoids reading stale health.
+
+A change the API server refuses fails the release without waiting for
+`actionTimeout`. Argo CD v3.6 compares each existing resource of an
+Application that syncs with server-side apply through a server-side apply dry
+run, so the refusal arrives as a `ComparisonError` and Argo CD starts no sync.
+When that comparison is of the current spec, happened after the step began,
+and the API server refused the change on its content (it failed validation, or
+an admission webhook or a ValidatingAdmissionPolicy denied it), the step fails
+with `ResourceRejected`. Other comparison errors, such as an unreachable
+webhook or repo server, can clear on their own, so the step keeps waiting on
+them. A resource the release creates gets no dry run, so a refusal of it still
+fails the sync.
 
 A failed sync counts against a release unless the source Argo CD recorded
 for it shows it applied other values than the Application now carries. So a

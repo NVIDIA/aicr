@@ -1038,7 +1038,7 @@ install_argocd() {
   : "${GITHUB_TOKEN:?GITHUB_TOKEN required for ghcr.io pull creds}"
   : "${GITHUB_ACTOR:?GITHUB_ACTOR required for ghcr.io pull creds}"
   # Field shape mirrors kwok/scripts/install-infra.sh:apply_repo_secret
-  # for chart 9.5.x / Argo CD v3.x — type: oci is the direct OCI credential
+  # for chart 9.5.x and later / Argo CD v3.x — type: oci is the direct OCI credential
   # kind (chart 7.x needed type: helm + enableOCI=true; superfluous here
   # and dropped to avoid confusion). username/password are the only fields
   # KWOK omits, because its in-cluster registry is unauthenticated HTTP;

@@ -72,6 +72,11 @@ const (
 	// step that does not sync, Argo CD last compared it before then, so the
 	// evidence predates the step.
 	ReasonReconcileStale = "ReconcileStale"
+	// ReasonResourceRejected: since the step began, Argo CD compared the
+	// current spec and the API server rejected one of its resources in the
+	// server-side diff's dry run. Argo CD starts no sync until the spec
+	// changes.
+	ReasonResourceRejected = "ResourceRejected"
 )
 
 // RefreshAnnotation asks Argo CD to reconcile an Application now.
@@ -496,7 +501,9 @@ func excerpt(s string) string {
 // Ready only when it is the operator's object for this plan, Argo CD
 // compared and synced exactly the current spec at the chart digest, it is
 // Healthy, no error condition is present, and that evidence is from after
-// since (the step start). Missing or stale evidence is never Ready.
+// since (the step start). Missing or stale evidence is never Ready. A failed
+// sync, or a resource the API server rejected when Argo CD compared the
+// current spec, fails the step only when that evidence is from after since.
 //
 // With verify, for a Verify step, only a sync operation started since the
 // step began counts: a fresh reconcile without a sync never re-ran the gate.
@@ -563,8 +570,13 @@ func observe(live, desired *unstructured.Unstructured, r *plan.Release, since ti
 	for _, c := range sliceOf(status["conditions"]) {
 		switch c["type"] {
 		case "ComparisonError", "SyncError", "InvalidSpecError":
-			obs := progressing(fmt.Sprint(c["type"]))
 			msg, _ := c["message"].(string)
+			if c["type"] == "ComparisonError" && comparedCurrent(live) && !timeOf(status["reconciledAt"]).Before(since) {
+				if rejection, ok := dryRunRejection(msg); ok {
+					return Observation{State: StateFailed, Reason: ReasonResourceRejected, Message: excerpt(rejection)}
+				}
+			}
+			obs := progressing(fmt.Sprint(c["type"]))
 			obs.Message = excerpt(msg)
 			return obs
 		}
@@ -592,9 +604,7 @@ func observe(live, desired *unstructured.Unstructured, r *plan.Release, since ti
 	if sync["status"] != "Synced" || sync["revision"] != r.Chart.Digest {
 		return progressing("NotSynced")
 	}
-	compared, _, _ := unstructured.NestedMap(sync, "comparedTo")
-	liveDest, _, _ := unstructured.NestedMap(live.Object, "spec", "destination")
-	if !jsonEqual(withoutNulls(compared["source"]), withoutNulls(spec)) || !jsonEqual(compared["destination"], liveDest) {
+	if !comparedCurrent(live) {
 		return progressing("ComparisonStale")
 	}
 	if health, _, _ := unstructured.NestedString(status, "health", "status"); health != "Healthy" {
@@ -605,6 +615,42 @@ func observe(live, desired *unstructured.Unstructured, r *plan.Release, since ti
 		return progressing(ReasonReconcileStale)
 	}
 	return Observation{State: StateReady, Reason: "CurrentRevisionReady"}
+}
+
+// comparedCurrent reports whether Argo CD last compared the Application's
+// current source and destination.
+func comparedCurrent(live *unstructured.Unstructured) bool {
+	source, _, _ := unstructured.NestedMap(live.Object, "spec", "source")
+	dest, _, _ := unstructured.NestedMap(live.Object, "spec", "destination")
+	compared, _, _ := unstructured.NestedMap(live.Object, "status", "sync", "comparedTo")
+	return jsonEqual(withoutNulls(compared["source"]), withoutNulls(source)) && jsonEqual(compared["destination"], dest)
+}
+
+// dryRunMarker precedes the resource and the API server's error in the
+// ComparisonError Argo CD v3.6 reports when a server-side diff's dry run
+// fails (gitops-engine pkg/diff).
+const dryRunMarker = "error running server side apply in dryrun mode for resource "
+
+// rejectionMarkers are the API server's wording for refusing a resource on
+// its content: validation (StatusReasonInvalid), an admission webhook's
+// denial, and a ValidatingAdmissionPolicy's. Other dry-run errors, such as an
+// unreachable webhook or a terminating namespace, can clear on their own.
+var rejectionMarkers = []string{" is invalid: ", " denied the request", " denied request: "}
+
+// dryRunRejection returns the resource and the API server's error when msg
+// reports a server-side diff dry run the API server refused on the
+// resource's content.
+func dryRunRejection(msg string) (string, bool) {
+	_, detail, found := strings.Cut(msg, dryRunMarker)
+	if !found {
+		return "", false
+	}
+	for _, m := range rejectionMarkers {
+		if strings.Contains(detail, m) {
+			return detail, true
+		}
+	}
+	return "", false
 }
 
 // otherSource reports whether an operation provably applied a source other
