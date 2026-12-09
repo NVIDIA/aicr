@@ -936,8 +936,10 @@ client, err := aicr.NewClient(
 - **`WithAllowListsFromEnv()`** reads the same variables, but parses them
   against the Client's own catalog. When the policy comes from those
   variables and the source is not embedded, use it instead of the two options
-  above. Construction loads the catalog to learn its values, and a value that
-  is neither built in nor defined by the catalog fails construction.
+  above. Construction loads the catalog to learn its values. By default, a
+  value that is neither built in nor defined by the catalog fails
+  construction; with `AICR_CRITERIA_STRICT=1`, a value only the catalog
+  defines fails it too ([strict mode](data-extension.md#strict-mode--gating-the-oss-catalog)).
   Construction does not check that the catalog has a recipe for a value; a
   request for one it has none for fails at resolution. It replaces any
   `WithAllowLists`, so with the variables unset the Client accepts every
