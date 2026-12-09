@@ -568,8 +568,8 @@ that has a sizing table (`recipes/components/<name>/sizing.yaml`) to the
 measured tier covering N GPU nodes. Today that is the GPU Operator, whose
 tiers lower its memory limit. Sizing only lowers a value: each request and
 limit a tier names becomes the smaller of the recipe's value and the tier's.
-`--nodes` alone sizes nothing, and `--size-memory` without `--nodes` is
-rejected. Without `--size-memory`, or with a count above the highest tier, the
+`--nodes` alone sizes nothing, and `--size-memory` without a node count
+(`--nodes`, or `scheduling.nodes` in `--config`) is rejected. Without `--size-memory`, or with a count above the highest tier, the
 rendered values are unchanged; an `argocd-helm` bundle carries the sizing rows
 either way. Sizing never touches a path set by the recipe's inline overrides,
 a profile-locked path, a `--dynamic` path, or a `--set`, `--set-json` or
@@ -588,6 +588,11 @@ bundle: a count too high leaves the memory higher than the cluster needs,
 up to the recipe's own values, while one too low risks OOM kills. A cluster with a large CPU pool or far more pods per node
 than usual should state a higher count or override; a tier's readings record
 the cluster's total nodes, and its pods where known.
+
+Turning sizing on, or changing the count across a tier bound, changes the pod
+template of each sized controller, so the controller restarts. This applies
+to a regenerated bundle and to `deployer.sizing.nodeCount` set at install or
+upgrade. A count that stays within a tier restarts nothing.
 
 An `argocd-helm` bundle sizes its upstream charts at install time instead,
 from the root value `deployer.sizing.nodeCount`, which defaults to the bundle's

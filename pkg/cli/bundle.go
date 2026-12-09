@@ -546,7 +546,7 @@ func parseBundleCmdOptions(cmd *cli.Command, cfg *aicr.Config) (*bundleCmdOption
 	opts.estimatedNodeCount = n
 	opts.sizeMemory = boolFlagOrConfig(cmd, "size-memory", bundleOpts.SizeMemory)
 	if opts.sizeMemory && n == 0 {
-		return nil, errors.New(errors.ErrCodeInvalidRequest, "--size-memory needs a GPU node count: pass --nodes")
+		return nil, errors.New(errors.ErrCodeInvalidRequest, "--size-memory needs a GPU node count: pass --nodes, or set scheduling.nodes in --config")
 	}
 
 	if cmd.IsSet("storage-class") {

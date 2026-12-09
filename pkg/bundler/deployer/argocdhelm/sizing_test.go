@@ -381,15 +381,22 @@ func TestReadmeDocumentsSizingOnlyWhenSized(t *testing.T) {
 }
 
 // TestGenerateRejectsNonDirectorySizingPath fails when a stale rows file is
-// removed before the sizing path is checked: cert-manager has no rows.
+// removed before the sizing path is checked: cert-manager has no rows, and
+// comes first so no component with rows checks the path ahead of it.
 func TestGenerateRejectsNonDirectorySizingPath(t *testing.T) {
+	unsizedFirst := func() *Generator {
+		g := sizingFixtureGenerator(300)
+		refs := g.RecipeResult.ComponentRefs
+		refs[0], refs[1] = refs[1], refs[0]
+		return g
+	}
 	t.Run("regular file", func(t *testing.T) {
 		outputDir := t.TempDir()
 		sizingPath := filepath.Join(outputDir, "sizing")
 		if err := os.WriteFile(sizingPath, []byte("keep"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		_, err := sizingFixtureGenerator(300).Generate(context.Background(), outputDir)
+		_, err := unsizedFirst().Generate(context.Background(), outputDir)
 		errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
 		if got, readErr := os.ReadFile(sizingPath); readErr != nil || string(got) != "keep" {
 			t.Errorf("file at the sizing path = %q, %v; want it untouched", got, readErr)
@@ -405,7 +412,7 @@ func TestGenerateRejectsNonDirectorySizingPath(t *testing.T) {
 		if err := os.Symlink(target, filepath.Join(outputDir, "sizing")); err != nil {
 			t.Skipf("symlinks unsupported here: %v", err)
 		}
-		_, err := sizingFixtureGenerator(300).Generate(context.Background(), outputDir)
+		_, err := unsizedFirst().Generate(context.Background(), outputDir)
 		errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
 		if got, readErr := os.ReadFile(outside); readErr != nil || string(got) != "keep" {
 			t.Errorf("file behind the symlink = %q, %v; want it untouched", got, readErr)

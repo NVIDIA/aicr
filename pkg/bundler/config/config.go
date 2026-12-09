@@ -863,7 +863,7 @@ func (c *Config) Validate() error {
 	}
 	if c.sizeMemory && c.estimatedNodeCount <= 0 {
 		return errors.New(errors.ErrCodeInvalidRequest,
-			"memory sizing needs a GPU node count: set the node count (--nodes) with --size-memory")
+			"memory sizing needs a GPU node count, and none is set")
 	}
 
 	// The zero label means the DRA eviction contract was not requested, which
