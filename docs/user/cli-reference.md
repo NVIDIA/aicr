@@ -839,8 +839,9 @@ like a missing file.
 A missing file is an `error`, and fails the command, when a recipe that
 validation resolves reads it, because bundling that recipe fails. Catalog
 validation, with no file argument, resolves one recipe for each overlay that
-declares criteria, using those criteria, and the base recipe a request
-without criteria resolves to. Validating one file resolves fewer;
+declares criteria, using those criteria, and the base recipe a request that
+names no overlay criteria resolves to, such as `aicr recipe --nodes 1`.
+Validating one file resolves fewer;
 see below. A missing health check is an `error` too.
 
 Validation does not apply bundle-time options, so a file a resolved recipe

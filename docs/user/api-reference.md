@@ -1136,8 +1136,10 @@ when:
   catalog on a case-insensitive filesystem. The error names the reason;
 - the catalog does not load, for example a malformed overlay;
 - the recipe an overlay resolves to for its own criteria, or the base recipe a
-  request without criteria resolves to, does not build, for example because
-  its default profile reads a values file that is missing or does not parse. Every missing values file and manifest is then reported as
+  request that names no overlay criteria resolves to (`GET /v1/recipe?nodes=1`;
+  a request with no parameters at all is rejected), does not build, for
+  example because its default profile reads a values file that is missing or
+  does not parse. Every missing values file and manifest is then reported as
   well, since a failed build does not show which of them it would read;
 - a file its recipes read is missing: a values file or manifest that one of
   those recipes reads, or a component's health check; or
