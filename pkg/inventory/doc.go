@@ -39,7 +39,9 @@
 // records themselves, such as one removing what AICR installed.
 //
 // ScanAtRisk is the other half, and it answers a different question about the
-// same cluster. See "The at-risk scan" below.
+// same cluster. See "The at-risk scan" below. ScanCRDOwners answers a third:
+// which of the CRDs a bundle installs from manifest files a different Helm
+// release already owns, and so which release would fail to install.
 //
 // # What it answers for
 //

@@ -332,8 +332,9 @@ Compared: the component name, the kind of change, the `from` and `to`
 versions, and the verdict with the reason that produced it, plus the summary
 counts. Excluded, because they differ by construction: the top-level `from`
 (the literal `cluster` on one side, a path on the other), the `source` block
-(a cluster read has one, an artifact comparison does not), and `atRisk` (the
-cluster read implies the scan, the artifact comparison does not perform it).
+(a cluster read has one, an artifact comparison does not), and `atRisk` and
+`crdOwners` (the cluster read implies the scan, the artifact comparison does
+not perform it).
 The `source` block is asserted on separately, since a read that matched
 nothing produces the same table a broken artifact read would and two
 degenerate reads must not agree their way to a pass.

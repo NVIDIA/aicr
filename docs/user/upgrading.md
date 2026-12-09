@@ -83,6 +83,34 @@ Two cases follow from that test. Any Helm release or Argo CD `Application` count
 
 **An empty section is not an all-clear.** The `AT RISK` section prints on every run, including runs that touched no cluster, and states which case it is: no cluster access was requested, the scan was explicitly turned off, no crossed record names a resource kind, or the scan read objects and found every one of them owned. Check which one you are looking at before reading it as a clean bill of health.
 
+## CRDs another release owns
+
+The same scan answers one more question: will Helm let the target install its CRDs? Helm refuses to install a release over an object whose ownership metadata names a different release, or none. That is what a cluster hits when a CRD moves from one component to another between two AICR releases, and the install stops on `invalid ownership metadata`.
+
+The `CRD OWNERS` section reports it before you apply. For every CRD the target installs from a manifest file, it reads the live CRD and lists the ones whose `meta.helm.sh/release-name` and `meta.helm.sh/release-namespace` differ from the release the target installs them from:
+
+```text
+CRD OWNERS (advisory)
+  10 CRDs in the target's manifest files, 10 installed on the cluster.
+
+  COMPONENT         CRD                                 OWNED BY                                    INSTALLED FROM
+  gateway-api-crds  gateways.gateway.networking.k8s.io  agentgateway-system/agentgateway-crds-post  gateway-api-system/gateway-api-crds
+```
+
+Each finding needs two things before you apply the target:
+
+1. Confirm the release under `OWNED BY` keeps the CRD when it is uninstalled. Helm decides that from the manifest stored with the release, so check it with `helm get manifest` and look for `helm.sh/resource-policy: keep` on the CRD. Terraform, Flux and Fleet uninstall a release the new bundle no longer renders, and a CRD that is not kept goes with it, along with every object of its kind.
+2. Point the CRD at the release under `INSTALLED FROM`, which is shown as `namespace/name`:
+
+```bash
+kubectl label crd <crd> app.kubernetes.io/managed-by=Helm --overwrite
+kubectl annotate crd <crd> --overwrite \
+  meta.helm.sh/release-name=<name> \
+  meta.helm.sh/release-namespace=<namespace>
+```
+
+Like the at-risk findings, these never fail the run. The section is not checked under `argocd` and `argocd-helm`, because Argo CD applies manifests without Helm's ownership check. It covers CRDs AICR installs from manifest files only: a CRD an upstream chart ships in its own `crds/` directory is applied without an ownership check and is not listed.
+
 ## Acting on the report
 
 Full flag and verdict reference lives in the [CLI reference](cli-reference.md#aicr-upgrade-check). What to *do*:
