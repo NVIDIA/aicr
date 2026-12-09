@@ -465,8 +465,7 @@ func newClientWithContextAndDependencies(
 			message := "capture recipe catalog " + layered.ExternalDir()
 			if recipe.IsCatalogNotCaptured(snapshotErr) {
 				return nil, joinDataProviderCleanup(errors.Wrap(errors.ErrCodeInvalidRequest,
-					message+": a captured catalog is required; use a directory of regular files "+
-						"within the catalog limits, on a case-sensitive filesystem", snapshotErr), dp)
+					message+": a captured catalog is required; "+captureRemedy(snapshotErr), snapshotErr), dp)
 			}
 			return nil, joinDataProviderCleanup(errors.PropagateOrWrap(snapshotErr, errors.ErrCodeInvalidRequest, message), dp)
 		case recipe.IsCatalogCaseInsensitive(snapshotErr):
@@ -1791,6 +1790,20 @@ func evictProviderCaches(provider recipe.DataProvider) {
 	recipe.EvictCachedStore(provider)
 	recipe.EvictCachedRegistry(provider)
 	recipe.EvictCachedCriteriaRegistry(provider)
+}
+
+// captureRemedy names the fix for a catalog NewCatalogSnapshot declined, by the
+// cause in err: a file the server may not read, a capture that ran out of
+// time, or the directory's contents.
+func captureRemedy(err error) string {
+	switch {
+	case stderrors.Is(err, fs.ErrPermission):
+		return "make every file and directory in the catalog readable by the server's user"
+	case stderrors.Is(err, context.DeadlineExceeded):
+		return "the catalog could not be read within the capture time limit; serve it from faster storage or make it smaller"
+	default:
+		return "use a directory of regular files within the catalog limits, on a case-sensitive filesystem"
+	}
 }
 
 // joinDataProviderCleanup releases what a failed construction acquired for
