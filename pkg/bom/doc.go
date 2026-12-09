@@ -27,9 +27,9 @@
 //     node OS (and architecture) the operator appends.
 //   - ParseImageRef splits a container image string into registry, repository,
 //     tag, and digest components.
-//   - ParseDeclaredImages reads a component's images.yaml, the images its
-//     operator launches that no render shows, recorded against the chart
-//     version they were read for.
+//   - ParseDeclaredImages reads a component's images.yaml, the images it
+//     deploys that no default render shows, recorded against the chart
+//     version, vendored operator image, or component value they were read for.
 //   - BuildBOM assembles a CycloneDX 1.6 document from per-component image
 //     surveys, modeling AICR as the root component, each AICR component
 //     (gpu-operator, network-operator, ...) as an `application`, and each
