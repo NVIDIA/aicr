@@ -865,6 +865,27 @@ func TestUnreadCatalogReferences(t *testing.T) {
 		})
 	}
 
+	// A default profile hydrates the component's values while the recipe
+	// builds, so a missing values file fails the build before the recipe
+	// records it. That must fail the check, not pass as advisory.
+	t.Run("values file a default profile reads", func(t *testing.T) {
+		dp := catalogProvider(t, smallCatalogDir(t, func(files map[string][]byte) {
+			files["overlays/eks.yaml"] = []byte(strings.Replace(smallOverlayHeader, "v1beta1", "v1beta2", 1) +
+				"small-eks\nspec:\n  base: base\n  criteria:\n    service: eks\n" +
+				"  profile:\n    name: tier\n    description: Tier\n    default: a\n    values:\n      a:\n" +
+				"        componentRefs:\n          - name: custom\n            overrides:\n              marker: p\n")
+			delete(files, smallValues)
+		}), true)
+		fatal, advisory, err := UnreadCatalogReferences(t.Context(), dp)
+		if err == nil {
+			t.Fatalf("UnreadCatalogReferences() = %v, %v, nil; want an error", referencePaths(fatal), referencePaths(advisory))
+		}
+		errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+		if !strings.Contains(err.Error(), smallValues) {
+			t.Errorf("error %q does not name %s", err, smallValues)
+		}
+	})
+
 	t.Run("embedded catalog", func(t *testing.T) {
 		fatal, advisory, err := UnreadCatalogReferences(t.Context(), nil)
 		if err != nil || len(fatal) != 0 || len(advisory) != 0 {

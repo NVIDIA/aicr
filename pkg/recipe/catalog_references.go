@@ -144,10 +144,16 @@ func MissingCatalogReferences(ctx context.Context, dp DataProvider) ([]CatalogRe
 // validation does, and splits the ones the catalog cannot serve. fatal holds
 // the required references and those a recipe reads: the recipe each overlay
 // resolves to for its own criteria, as bundling it would read them. advisory
-// holds the rest, which no recipe resolved this way reads. An overlay whose
-// criteria do not resolve adds no recipe; serving it fails on its own.
+// holds the rest, which no recipe resolved this way reads.
 //
-// Errors are those of MissingCatalogReferences.
+// An overlay whose recipe does not build for its own criteria fails the
+// check, as it fails catalog validation: a missing values file that a
+// default profile hydrates, for one, fails the build before the recipe
+// records the file, and would otherwise pass as advisory. When fatal
+// references already explain the refusal, they are returned instead.
+//
+// Errors are those of MissingCatalogReferences, and ErrCodeInvalidRequest
+// naming the first overlay whose recipe does not build.
 func UnreadCatalogReferences(ctx context.Context, dp DataProvider) (fatal, advisory []CatalogReference, err error) {
 	if dp == nil {
 		dp = defaultEmbeddedProvider
@@ -161,6 +167,7 @@ func UnreadCatalogReferences(ctx context.Context, dp DataProvider) (fatal, advis
 		return nil, nil, loadFailure(ctx, err, "failed to load recipe catalog")
 	}
 	var resolved staticReferences
+	var unbuilt error
 	for _, name := range sortedNames(store.Overlays) {
 		criteria := store.Overlays[name].Spec.Criteria
 		if criteria == nil {
@@ -168,6 +175,13 @@ func UnreadCatalogReferences(ctx context.Context, dp DataProvider) (fatal, advis
 		}
 		result, buildErr := store.BuildRecipeResult(ctx, criteria.FillUnsetWithAny())
 		if buildErr != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, nil, aicrerrors.WrapCtxErr(ctxErr, aicrerrors.ErrCodeTimeout, "catalog reference check interrupted")
+			}
+			if unbuilt == nil {
+				unbuilt = aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest,
+					fmt.Sprintf("overlay %q does not resolve for its own criteria", name), buildErr)
+			}
 			continue
 		}
 		resolved.record(result)
@@ -183,6 +197,9 @@ func UnreadCatalogReferences(ctx context.Context, dp DataProvider) (fatal, advis
 		} else {
 			advisory = append(advisory, ref)
 		}
+	}
+	if len(fatal) == 0 && unbuilt != nil {
+		return nil, nil, unbuilt
 	}
 	return fatal, advisory, nil
 }
