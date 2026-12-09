@@ -239,10 +239,10 @@ func TestCollect_Discover_Success(t *testing.T) {
 	}
 }
 
-// TestCollect_Discover_NotInstalled pins the skip contract: without a
+// TestCollect_Discover_NotInstalled pins the fail-closed contract: without a
 // running nic-configuration-daemon the collector returns ErrCodeNotFound
-// with l8k's sentinel preserved in the chain, and the snapshotter's
-// collectSafe treats it as a skipped measurement.
+// with l8k's sentinel preserved in the chain, and the message names the
+// remedy.
 func TestCollect_Discover_NotInstalled(t *testing.T) {
 	stubDiscovery(t, nil, fmt.Errorf("wrapped: %w", l8kdisc.ErrNotInstalled))
 
@@ -253,8 +253,8 @@ func TestCollect_Discover_NotInstalled(t *testing.T) {
 	if !stderrors.Is(err, l8kdisc.ErrNotInstalled) {
 		t.Errorf("ErrNotInstalled not preserved in chain: %v", err)
 	}
-	if !strings.Contains(err.Error(), "NetworkTopology skipped") {
-		t.Errorf("message does not say the measurement is skipped: %v", err)
+	if !strings.Contains(err.Error(), "--bootstrap-nic-daemon") {
+		t.Errorf("message does not name --bootstrap-nic-daemon: %v", err)
 	}
 }
 

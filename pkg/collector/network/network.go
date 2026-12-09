@@ -105,8 +105,7 @@ type Collector struct {
 	// DiscoverNetwork enables read-only live discovery via l8k's
 	// DiscoverReadOnly. It requires the Network Operator's
 	// nic-configuration-daemon to already be running; when it is not,
-	// Collect returns ErrCodeNotFound and the snapshotter skips the
-	// NetworkTopology measurement.
+	// Collect returns ErrCodeNotFound, which fails the snapshot.
 	DiscoverNetwork bool
 
 	// KubeconfigPath overrides the kubeconfig used by the live-discovery
@@ -264,7 +263,7 @@ func (c *Collector) collectViaDiscovery(ctx context.Context) (*measurement.Measu
 		switch {
 		case stderrors.Is(err, l8kdisc.ErrNotInstalled):
 			return nil, errors.Wrap(errors.ErrCodeNotFound,
-				"network operator NIC configuration daemon not found; NetworkTopology skipped", err)
+				"no nic-configuration-daemon is running, so --discover-network has nothing to read; install the Network Operator or add --bootstrap-nic-daemon", err)
 		case apierrors.IsForbidden(err):
 			return nil, errors.Wrap(errors.ErrCodeUnauthorized,
 				"l8k read-only discovery denied by RBAC", err)

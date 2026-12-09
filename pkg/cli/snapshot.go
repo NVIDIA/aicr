@@ -642,7 +642,7 @@ func snapshotCmdFlags() []cli.Flag {
 		},
 		&cli.BoolFlag{
 			Name:     "discover-network",
-			Usage:    "Enable read-only live l8k discovery to populate the NetworkTopology Measurement. Reads nodes, Network Operator pods, and the NicDevice objects an already-running nic-configuration-daemon publishes; creates, patches, and deletes nothing, and never execs into pods. Skipped with a warning when the daemon is not installed. If some daemon pods are not Ready (for example on NotReady nodes) discovery waits up to 5 minutes before proceeding with the Ready ones, so raise --timeout to at least 8m in Job mode on such clusters. If you need the node labels or NicClusterPolicy tuning that `l8k discover` applies, run l8k yourself first.",
+			Usage:    "Enable read-only live l8k discovery to populate the NetworkTopology Measurement. Reads nodes, Network Operator pods, and the NicDevice objects an already-running nic-configuration-daemon publishes; creates, patches, and deletes nothing, and never execs into pods. The snapshot fails when no daemon is running or discovery fails; on a cluster without the Network Operator add --bootstrap-nic-daemon. If some daemon pods are not Ready (for example on NotReady nodes) discovery waits up to 5 minutes before proceeding with the Ready ones, so raise --timeout to at least 8m in Job mode on such clusters. If you need the node labels or NicClusterPolicy tuning that `l8k discover` applies, run l8k yourself first.",
 			Sources:  cli.EnvVars("AICR_DISCOVER_NETWORK"),
 			Category: catAgentDeployment,
 		},

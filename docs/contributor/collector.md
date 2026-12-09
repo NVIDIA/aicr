@@ -28,7 +28,9 @@ collector.
 > daemon publishes; it creates, patches, and deletes nothing. The collector
 > never passes a REST config, so l8k's `pods/exec` fallback is unreachable and
 > a daemon node without a `NicDevice` fails the collector instead. Without a
-> running daemon it returns `NOT_FOUND` and the measurement is skipped. The
+> running daemon it returns `NOT_FOUND`. The network collector is the one
+> collector whose error fails the snapshot, because it only runs when
+> `--cluster-config` or `--discover-network` asked for it. The
 > two l8k entry points are package-level seams (`newL8kClient`,
 > `discoverReadOnly`) so the error mapping is unit-tested without a cluster.
 

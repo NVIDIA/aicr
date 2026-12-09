@@ -537,7 +537,7 @@ func waitNICDevices(ctx context.Context, nicDevices dynamic.Interface, nodes []s
 			unpublished = append(unpublished, node)
 		}
 	}
-	slog.Warn("not every node published a NicDevice - network discovery may be incomplete or skipped",
+	slog.Warn("not every node published a NicDevice - network discovery will fail if one is still missing",
 		slog.String("error", err.Error()),
 		slog.Any("nodesWithoutNicDevice", unpublished))
 }

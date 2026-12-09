@@ -24,6 +24,8 @@ import (
 	"testing"
 
 	"aicr.run/pkg/collector"
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/header"
 	"aicr.run/pkg/measurement"
 )
@@ -132,6 +134,22 @@ func TestNodeSnapshotter_Measure(t *testing.T) {
 		// set, so the network collector contributes a measurement here.
 		if len(snap.Measurements) != 4 {
 			t.Errorf("expected 4 measurements (from working collectors), got %d", len(snap.Measurements))
+		}
+	})
+
+	t.Run("fails when the network collector fails", func(t *testing.T) {
+		ser := &mockSerializer{}
+		networkErr := errors.New(errors.ErrCodeNotFound, "no nic-configuration-daemon")
+		snapshotter := &NodeSnapshotter{
+			Version:    "1.0.0",
+			Factory:    &mockFactory{networkError: networkErr},
+			Serializer: ser,
+		}
+
+		err := snapshotter.Measure(context.Background())
+		errorstest.WantReportedCode(t, err, errors.ErrCodeNotFound)
+		if ser.data != nil {
+			t.Error("a snapshot was serialized although the network collector failed")
 		}
 	})
 }
