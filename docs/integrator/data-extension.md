@@ -31,7 +31,7 @@ see [Recipe catalog](../user/api-reference.md#recipe-catalog).
 
 Your directory must provide `registry.yaml`, `overlays/base.yaml` for recipe
 resolution, and every referenced overlay, mixin, component values file,
-manifest, upgrade record and health-check assertion. Validator operations
+manifest, upgrade record, sizing file and health-check assertion. Validator operations
 also require `validators/catalog.yaml`. An NCCL check that self-installs
 Kubeflow Trainer also needs a `kubeflow-trainer` entry in `registry.yaml`,
 unless the recipe or `AICR_NCCL_TRAINER_VERSION` gives the version; without

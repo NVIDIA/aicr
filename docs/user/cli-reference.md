@@ -830,8 +830,8 @@ names by path and cannot serve:
 
 - a component ref's `valuesFile`, `manifestFiles` and `preManifestFiles`, in
   the base recipe, overlays and mixins; and
-- a registry entry's `manifestFiles`, `healthCheck.assertFile` and
-  `upgrades.file`.
+- a registry entry's `manifestFiles`, `healthCheck.assertFile`,
+  `upgrades.file` and `sizing.file`.
 
 An empty entry in a `manifestFiles` or `preManifestFiles` list is reported
 like a missing file.
@@ -842,7 +842,10 @@ validation, with no file argument, resolves one recipe for each overlay that
 declares criteria, using those criteria, and the base recipe a request that
 names no overlay criteria resolves to, such as `aicr recipe --nodes 1`.
 Validating one file resolves fewer;
-see below. A missing health check is an `error` too.
+see below. A missing health check is an `error` too. So is the missing
+`sizing.file` of a component such a recipe enables: a bundle built with
+`--size-memory` reads it, and an `argocd-helm` bundle of an upstream chart
+that is not vendored reads it on every build.
 
 Validation does not apply bundle-time options, so a file a resolved recipe
 lists is required even when an option would make a bundle leave it out. Two
@@ -860,7 +863,9 @@ recipe read:
   no selectable overlay inherits from, or by a mixin no such overlay uses;
 - a registry entry's `manifestFiles` when every recipe's ref brings its own
   list;
-- a file that only a profile value's recipe reads; and
+- a file that only a profile value's recipe reads;
+- a registry entry's `sizing.file` when no resolved recipe enables the
+  component; and
 - a registry entry's `upgrades.file`, which bundling does not need. A bundle
   warns when it cannot read one, and `aicr upgrade-check` fails.
 

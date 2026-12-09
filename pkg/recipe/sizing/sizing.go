@@ -341,9 +341,13 @@ func (m *Measurement) validate(path, where string) error {
 		if f[1] == "" {
 			continue
 		}
-		if _, err := resource.ParseQuantity(f[1]); err != nil {
+		q, err := resource.ParseQuantity(f[1])
+		if err != nil {
 			return errors.Wrap(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("%s %s: %s %q is not a quantity", path, where, f[0], f[1]), err)
+		}
+		if q.Sign() <= 0 {
+			return fileErr(path, "%s: %s %s must be positive", where, f[0], f[1])
 		}
 	}
 	if _, err := time.Parse(dateLayout, m.Date); err != nil {

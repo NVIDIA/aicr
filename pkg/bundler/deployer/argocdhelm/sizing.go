@@ -67,31 +67,43 @@ func sizingRowsDocument(rows []SizingRow) map[string]any {
 	return map[string]any{"tiers": tiers}
 }
 
-// sizingSelector returns the template block that picks componentName's row
-// from deployer.sizing.nodeCount, prepended to its child Application template. It
-// sets $aicrSizingNodeCount, $aicrSizingRow and $aicrSizingTier (0 when the
-// selected row changes nothing). Both operands of the comparison go through
-// int64: --set delivers the count as int64 and a values file as float64, and
-// Helm's comparison functions fail on that mix. A fractional count fails
-// here because int64 would truncate it into a lower row, and the schema
-// that rejects it can be skipped. A count of 0, or above every
-// row, selects nothing.
-func sizingSelector(componentName string) string {
-	return fmt.Sprintf(`{{- $aicrSizingRawCount := ((.Values.%[1]s | default dict).%[2]s | default dict).nodeCount | default 0 -}}
+// sizingCountGuard returns the template block prepended to every child
+// Application template, sized or not: the chart always carries
+// deployer.sizing.nodeCount, and the schema that constrains it can be
+// skipped. It fails on a count that is not a whole number, zero or positive,
+// and sets $aicrSizingNodeCount. The kind is checked before int64 converts
+// the count, because int64 turns true into 1 and a numeric string into its
+// number. The comparisons convert both operands to one type: --set
+// delivers the count as int64 and a values file as float64, and Helm's
+// comparison functions fail on that mix. A fractional count fails because
+// int64 would truncate it into a lower row. An absent count is 0.
+func sizingCountGuard() string {
+	return fmt.Sprintf(`{{- $aicrSizingRawCount := ((.Values.%[1]s | default dict).%[2]s | default dict).nodeCount -}}
+{{- if kindIs "invalid" $aicrSizingRawCount }}{{ $aicrSizingRawCount = 0 }}{{ end -}}
+{{- if not (or (kindIs "int64" $aicrSizingRawCount) (kindIs "float64" $aicrSizingRawCount) (kindIs "int" $aicrSizingRawCount)) }}{{ fail (printf "%[1]s.%[2]s.nodeCount must be a whole number, zero or positive, got %%v (%%s)" $aicrSizingRawCount (kindOf $aicrSizingRawCount)) }}{{ end -}}
 {{- $aicrSizingNodeCount := int64 $aicrSizingRawCount -}}
 {{- if or (lt $aicrSizingNodeCount 0) (ne (float64 $aicrSizingRawCount) (float64 $aicrSizingNodeCount)) }}{{ fail (printf "%[1]s.%[2]s.nodeCount must be a whole number, zero or positive, got %%v" $aicrSizingRawCount) }}{{ end -}}
-{{- $aicrSizingRow := dict -}}
+`, rootValuesDeployerKey, deployerSizingKey)
+}
+
+// sizingSelector returns the template block that picks componentName's row
+// from the $aicrSizingNodeCount that sizingCountGuard sets, prepended to its
+// child Application template after that guard. It sets $aicrSizingRow and
+// $aicrSizingTier (0 when the selected row changes nothing). A count of 0,
+// or above every row, selects nothing.
+func sizingSelector(componentName string) string {
+	return fmt.Sprintf(`{{- $aicrSizingRow := dict -}}
 {{- $aicrSizingTier := 0 -}}
 {{- $aicrSizingFound := false -}}
 {{- if gt $aicrSizingNodeCount 0 -}}
-{{- range $row := ((.Files.Get "%[3]s/%[4]s.yaml") | fromYaml | default dict).tiers -}}
+{{- range $row := ((.Files.Get "%[1]s/%[2]s.yaml") | fromYaml | default dict).tiers -}}
 {{- if and (not $aicrSizingFound) (le $aicrSizingNodeCount (int64 $row.maxNodes)) -}}
 {{- $aicrSizingFound = true -}}
 {{- if $row.values }}{{ $aicrSizingRow = $row.values }}{{ $aicrSizingTier = int64 $row.maxNodes }}{{ end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
-`, rootValuesDeployerKey, deployerSizingKey, sizingDir, componentName)
+`, sizingDir, componentName)
 }
 
 // addSizingAnnotations stamps the selected count on a sized child

@@ -35,12 +35,14 @@ const (
 	smallManifest    = "components/custom/manifests/extra.yaml"
 	smallHealthCheck = "checks/custom/health-check.yaml"
 	smallUpgrades    = "components/custom/upgrades.yaml"
+	smallSizing      = "components/custom/sizing.yaml"
 )
 
 const smallOverlayHeader = "apiVersion: aicr.run/v1beta1\nkind: RecipeMetadata\nmetadata:\n  name: "
 
 // smallCatalog returns a complete standalone catalog of one component whose
-// registry entry names a manifest file, a health check and an upgrade record,
+// registry entry names a manifest file, a health check, an upgrade record and
+// a sizing file,
 // a base recipe that names its values file, and one selectable leaf. "custom"
 // is deliberately not the first registry entry.
 func smallCatalog() map[string][]byte {
@@ -52,6 +54,7 @@ func smallCatalog() map[string][]byte {
 			"      defaultChart: custom\n      defaultVersion: 1.2.3\n" +
 			"    healthCheck:\n      assertFile: " + smallHealthCheck + "\n" +
 			"    upgrades:\n      file: " + smallUpgrades + "\n" +
+			"    sizing:\n      file: " + smallSizing + "\n" +
 			"    manifestFiles:\n      - " + smallManifest + "\n"),
 		"overlays/base.yaml": []byte(smallOverlayHeader + "base\nspec:\n" +
 			"  componentRefs:\n    - name: custom\n      type: helm\n      valuesFile: " + smallValues + "\n"),
@@ -60,6 +63,7 @@ func smallCatalog() map[string][]byte {
 		smallManifest:       []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: extra\n"),
 		smallHealthCheck:    []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: health\n"),
 		smallUpgrades:       []byte("{}\n"),
+		smallSizing:         []byte("{}\n"),
 	}
 }
 
@@ -125,6 +129,8 @@ func TestMissingCatalogReferencesByKind(t *testing.T) {
 			Field: "components[custom].healthCheck.assertFile", Kind: CatalogReferenceHealthCheck, Required: true}},
 		{smallUpgrades, CatalogReference{OwnerKind: CatalogOwnerRegistry, Component: "custom",
 			Field: "components[custom].upgrades.file", Kind: CatalogReferenceUpgradeRecord}},
+		{smallSizing, CatalogReference{OwnerKind: CatalogOwnerRegistry, Component: "custom",
+			Field: "components[custom].sizing.file", Kind: CatalogReferenceSizingFile}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.want.Kind, func(t *testing.T) {
@@ -476,6 +482,21 @@ func TestValidateStaticCatalogReportsMissingReferences(t *testing.T) {
 			want: []StaticDiagnostic{wantReference("registry.yaml", "components[custom].upgrades.file", "info", CatalogReferenceUpgradeRecord, smallUpgrades)},
 		},
 		{
+			// An argocd-helm bundle of the leaf loads the sizing file.
+			name: "sizing file of a component the leaf enables",
+			edit: func(files map[string][]byte) { delete(files, smallSizing) },
+			want: []StaticDiagnostic{wantReference("registry.yaml", "components[custom].sizing.file", "error", CatalogReferenceSizingFile, smallSizing)},
+		},
+		{
+			name: "sizing file of a component the leaf disables",
+			edit: func(files map[string][]byte) {
+				delete(files, smallSizing)
+				files["overlays/eks.yaml"] = []byte(smallOverlayHeader + "small-eks\nspec:\n  base: base\n  criteria:\n    service: eks\n" +
+					"  componentRefs:\n    - name: custom\n      overrides:\n        enabled: false\n")
+			},
+			want: []StaticDiagnostic{wantReference("registry.yaml", "components[custom].sizing.file", "info", CatalogReferenceSizingFile, smallSizing)},
+		},
+		{
 			// A parent no query selects names a missing file, and its only
 			// selectable child replaces it: the catalog resolves and bundles.
 			name: "parent reference every child replaces",
@@ -754,6 +775,8 @@ components:
     class: ops
     upgrades:
       file: ` + smallUpgrades + `
+    sizing:
+      file: ` + smallSizing + `
     manifestFiles:
       - ` + smallManifest + `
 `
@@ -768,13 +791,14 @@ components:
 		want := []StaticDiagnostic{
 			wantReference(path, "components[custom].manifestFiles[0]", "info", CatalogReferenceManifestFile, smallManifest),
 			wantReference(path, "components[custom].upgrades.file", "info", CatalogReferenceUpgradeRecord, smallUpgrades),
+			wantReference(path, "components[custom].sizing.file", "info", CatalogReferenceSizingFile, smallSizing),
 		}
 		if !slices.Equal(diagnostics, want) {
 			t.Errorf("diagnostics:\n got %+v\nwant %+v", diagnostics, want)
 		}
 
 		// A registry validated on its own finds the files next to it.
-		for _, name := range []string{smallUpgrades, smallManifest} {
+		for _, name := range []string{smallUpgrades, smallSizing, smallManifest} {
 			target := filepath.Join(dir, filepath.FromSlash(name))
 			if err = os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
 				t.Fatal(err)

@@ -148,6 +148,7 @@ func TestHelmTemplate_Sizing(t *testing.T) {
 	tests := []struct {
 		name         string
 		bundleNodes  int
+		unsized      bool
 		args         []string
 		valuesFile   string
 		wantReq      string
@@ -182,11 +183,32 @@ func TestHelmTemplate_Sizing(t *testing.T) {
 			wantErrMatch: "must be a whole number"},
 		{name: "fractional count fails with the schema skipped", args: []string{"--skip-schema-validation"},
 			valuesFile: "deployer:\n  sizing:\n    nodeCount: 250.5\n", wantErrMatch: "must be a whole number"},
+		// int64 would turn each of these into a number the guard accepts.
+		{name: "boolean count fails with the schema skipped", args: []string{"--skip-schema-validation", "--set", "deployer.sizing.nodeCount=true"},
+			wantErrMatch: "got true (bool)"},
+		{name: "false count fails with the schema skipped", args: []string{"--skip-schema-validation", "--set", "deployer.sizing.nodeCount=false"},
+			wantErrMatch: "got false (bool)"},
+		{name: "string count fails with the schema skipped", args: []string{"--skip-schema-validation", "--set-string", "deployer.sizing.nodeCount=200"},
+			wantErrMatch: "got 200 (string)"},
+		{name: "null count is no count", bundleNodes: 500, args: []string{"--set", "deployer.sizing.nodeCount=null"},
+			wantReq: "300Mi", wantLim: "8Gi", wantCount: "0"},
+		// A bundle with no sized component still carries the count.
+		{name: "unsized bundle: valid count renders", unsized: true, args: []string{"--set", "deployer.sizing.nodeCount=200"}},
+		{name: "unsized bundle: negative count fails with the schema skipped", unsized: true,
+			args: []string{"--skip-schema-validation", "--set", "deployer.sizing.nodeCount=-1"}, wantErrMatch: "must be a whole number"},
+		{name: "unsized bundle: fractional count fails with the schema skipped", unsized: true, args: []string{"--skip-schema-validation"},
+			valuesFile: "deployer:\n  sizing:\n    nodeCount: 250.5\n", wantErrMatch: "must be a whole number"},
+		{name: "unsized bundle: boolean count fails with the schema skipped", unsized: true,
+			args: []string{"--skip-schema-validation", "--set", "deployer.sizing.nodeCount=true"}, wantErrMatch: "got true (bool)"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			outputDir := t.TempDir()
-			if _, err := sizingFixtureGenerator(tt.bundleNodes).Generate(context.Background(), outputDir); err != nil {
+			g := sizingFixtureGenerator(tt.bundleNodes)
+			if tt.unsized {
+				g.SizingRows = nil
+			}
+			if _, err := g.Generate(context.Background(), outputDir); err != nil {
 				t.Fatalf("Generate() error = %v", err)
 			}
 			args := append([]string{"template", "test-release", outputDir, "--set", "repoURL=oci://example.test/org"}, tt.args...)
@@ -208,6 +230,15 @@ func TestHelmTemplate_Sizing(t *testing.T) {
 			}
 			if err != nil {
 				t.Fatalf("helm template failed: %v\n%s", err, out)
+			}
+			if tt.unsized {
+				for _, name := range []string{"gpu-operator", "cert-manager"} {
+					annotations := mapAt(t, renderedApplication(t, out, name), "metadata", "annotations")
+					if _, ok := annotations[annotationSizingNodeCount]; ok {
+						t.Errorf("unsized %s child carries a sizing annotation", name)
+					}
+				}
+				return
 			}
 
 			app := renderedApplication(t, out, "gpu-operator")

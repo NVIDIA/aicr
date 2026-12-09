@@ -1886,7 +1886,7 @@ func transformApplication(
 		}
 		out = append([]byte(sizingSelector(componentName)), out...)
 	}
-	out = append([]byte(childNameGuard(componentName)), out...)
+	out = append([]byte(childNameGuard(componentName)+sizingCountGuard()), out...)
 
 	destPath, pathErr := deployer.SafeJoin(templatesDir, componentName+".yaml")
 	if pathErr != nil {
