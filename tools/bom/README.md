@@ -80,8 +80,9 @@ supply-chain dashboards without conversion.
 - A component's `images.yaml` adds the `launched` images of its `charts`
   entry for each surveyed chart version, default and variant, with or
   without `-skip-helm`. A file with no entry for a surveyed version, an
-  invalid file, or a file on a component that deploys no Helm chart fails
-  the run in every mode. See
+  invalid file, a file on a component that deploys no Helm chart, or a
+  missing file for a component in `declaredRequiredComponents` fails the
+  run in every mode. See
   [Declared Images](../../docs/contributor/component.md#declared-images).
 - A Helm chart that legitimately renders no images (CRD-only charts) must be
   listed in `expectedNoImages` in `main.go`, with a reason. Under `-strict`,
