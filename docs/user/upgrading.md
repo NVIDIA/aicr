@@ -164,7 +164,7 @@ jq -r '.crdOwners.findings[]?.name' crd-owners.json | xargs -r kubectl --kubecon
   -o custom-columns='NAME:.metadata.name,NAMESPACE:.metadata.annotations.meta\.helm\.sh/release-namespace,RELEASE:.metadata.annotations.meta\.helm\.sh/release-name,POLICY:.metadata.annotations.helm\.sh/resource-policy'
 ```
 
-It fails on a CRD that is gone. Every other row should show the release `OWNED BY` will name and `keep`, except a CRD the loop skipped.
+It fails on a CRD that is gone. Every other row should show the release under `INSTALLED FROM` and `keep`, except a CRD the loop skipped.
 
 Do the ownership change under `flux` too, even though helm-controller would make it. Flux prunes the old HelmRelease without waiting for the new one, and helm-controller takes a CRD over only when the new release installs. If the old release is uninstalled first, it deletes a `NOT KEPT` CRD that still names it, with every object of its kind.
 
@@ -178,10 +178,10 @@ A release the new bundle no longer contains is handled differently by each deplo
 | `flux`, `fleet` | It is uninstalled once its HelmRelease or bundle is gone. Fleet 0.10 and later mark every CRD they deploy `keep` unless the bundle sets `deleteCRDResources`, which AICR's does not, so a CRD Fleet installed reads `keep`. |
 | `terraform` | `terraform apply` of the new bundle destroys it in the same run, possibly before the new release installs, and whether or not the CRDs were handed over. |
 
-Before it is uninstalled, by you or by the deployer, confirm its manifest marks every CRD it carries with the keep policy. Under `terraform` that means before you apply the target. This prints each CRD in the release's manifest with its policy, and needs `yq` v4. The commands below use the `helm` deployer's names. Under `flux` change both: use the release name `OWNED BY` shows after the `/`, which helm-controller composes as `<targetNamespace>-<name>` and shortens with a hash when it is too long for Helm (here `agentgateway-system-agentgateway-crds-post`), and pass the bundle's Flux namespace as `--namespace` (`--flux-namespace` when the bundle was built, `flux-system` by default), not the namespace `OWNED BY` shows. helm-controller stores the release in its HelmRelease's namespace, and the command otherwise reports `release: not found`.
+Before it is uninstalled, by you or by the deployer, confirm its manifest marks every CRD it carries with the keep policy. Under `terraform` that means before you apply the target. This prints each CRD in the release's manifest with its policy, and needs `yq` v4. The commands below use the `helm` deployer's names and read the cluster in `KCFG`, as the loop above does. Under `flux` change both: use the release name `OWNED BY` shows after the `/`, which helm-controller composes as `<targetNamespace>-<name>` and shortens with a hash when it is too long for Helm (here `agentgateway-system-agentgateway-crds-post`), and pass the bundle's Flux namespace as `--namespace` (`--flux-namespace` when the bundle was built, `flux-system` by default), not the namespace `OWNED BY` shows. helm-controller stores the release in its HelmRelease's namespace, and the command otherwise reports `release: not found`.
 
 ```bash
-helm get manifest agentgateway-crds-post --namespace agentgateway-system \
+helm get manifest agentgateway-crds-post --namespace agentgateway-system --kubeconfig "${KCFG}" \
   | yq -r 'select(.kind == "CustomResourceDefinition")
       | [.metadata.name, .metadata.annotations["helm.sh/resource-policy"] // "NOT KEPT"]
       | @tsv'
@@ -190,7 +190,7 @@ helm get manifest agentgateway-crds-post --namespace agentgateway-system \
 If every CRD reads `keep`, the uninstall leaves the CRDs in place on every Helm version:
 
 ```bash
-helm uninstall agentgateway-crds-post --namespace agentgateway-system
+helm uninstall agentgateway-crds-post --namespace agentgateway-system --kubeconfig "${KCFG}"
 ```
 
 A CRD that reads `NOT KEPT` is deleted by the uninstall unless it names another release by then, and then only Helm 4.3 or later leaves it, including the Helm that helm-controller 1.7 and later and Fleet 0.17 and later embed. So before the release goes:
