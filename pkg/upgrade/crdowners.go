@@ -100,9 +100,13 @@ const (
 	crdOwnersHandOver = "Hand it over: set the CRD's app.kubernetes.io/managed-by=Helm label and its " +
 		"meta.helm.sh/release-name and meta.helm.sh/release-namespace annotations to the release under " +
 		"INSTALLED FROM, shown as namespace/name. Until then helm, helmfile and terraform fail the " +
-		"install on Helm's ownership check, as Fleet does for a release it has not installed yet, and " +
-		"uninstalling the release under OWNED BY can delete the CRD. Flux takes the CRD over on its own " +
-		"unless take-ownership is disabled."
+		"install on Helm's ownership check, as Fleet does for a release it has not installed yet. Flux " +
+		"takes the CRD over on its own unless take-ownership is disabled."
+
+	crdOwnersUninstall = "Check the manifest of the release under OWNED BY before it is uninstalled, which " +
+		"terraform does when it applies a target without it: Helm older than 4.3 and Terraform's Helm " +
+		"provider delete on uninstall every CRD that manifest does not mark helm.sh/resource-policy=keep, " +
+		"handed over or not."
 
 	// crdOwnersNoOwner is the OWNED BY cell of a CRD carrying no Helm
 	// ownership, which Helm treats as it does another release's.
@@ -156,6 +160,8 @@ func writeCRDOwners(w io.Writer, ew *errWriter, c *CRDOwnersReport) error {
 	writeParagraph(ew, "  ", crdOwnersKeep)
 	ew.println("")
 	writeParagraph(ew, "  ", crdOwnersHandOver)
+	ew.println("")
+	writeParagraph(ew, "  ", crdOwnersUninstall)
 	ew.println("")
 
 	return nil
