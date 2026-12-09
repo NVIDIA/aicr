@@ -25,27 +25,24 @@
   },
   {
     "id": "aws-h100-ct-2/inference",
-    "status": "fail",
-    "detail": "Assert EC2 capacity reservation (post-lease) failed",
-    "signal": "ambiguous"
+    "status": "pass"
   },
   {
     "id": "aws-h100-ct-2/training",
-    "status": "fail",
-    "detail": "Assert EC2 capacity reservation (post-lease) failed",
-    "signal": "ambiguous"
+    "status": "pass"
+  },
+  {
+    "id": "aws-l4",
+    "status": "opted-out",
+    "detail": "not in the nightly batch (nightly-intents: [])"
   },
   {
     "id": "azure-h100/inference",
-    "status": "fail",
-    "detail": "bringup infra failed",
-    "signal": "infra"
+    "status": "pass"
   },
   {
     "id": "azure-h100/training",
-    "status": "fail",
-    "detail": "bringup infra failed",
-    "signal": "infra"
+    "status": "pass"
   },
   {
     "id": "gcp-h100/inference",
