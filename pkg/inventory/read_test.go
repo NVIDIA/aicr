@@ -102,6 +102,12 @@ func TestAttributeRecord(t *testing.T) {
 	// A component whose name is a suffix of another's, for the Argo rule.
 	shortNamed := Component{Name: "operator", Namespace: "nvidia-gpu-operator", HasUpstreamChart: true}
 	noNamespace := Component{Name: "bare", HasUpstreamChart: true}
+	// Names helm-controller shortens: longNamed on its own, edgeNamed only
+	// once an injected folder is composed on.
+	longNamed := Component{Name: "a-component-with-a-really-long-name-for-testing",
+		Namespace: "a-long-target-namespace", HasUpstreamChart: true}
+	edgeNamed := Component{Name: "a-component-thirty-one-chars-xx", Namespace: "agentgateway-system",
+		HasUpstreamChart: true}
 
 	comps := []Component{fixtureGPUOperator, fixtureCertManager, fixtureDRALabeler}
 
@@ -193,6 +199,34 @@ func TestAttributeRecord(t *testing.T) {
 			name: "flux composes onto an injected folder too", deployer: DeployerFlux, comps: comps,
 			record: helmRec("nvidia-gpu-operator-gpu-operator-post", "nvidia-gpu-operator", "deployed", "0.1.0", nil),
 			want:   "gpu-operator", wantKind: matchInjected,
+		},
+		{
+			name:     "flux reads a shortened name",
+			deployer: DeployerFlux, comps: []Component{longNamed},
+			record: helmRec("a-long-target-namespace-a-component-with-6278757063b2", "a-long-target-namespace",
+				"deployed", "1.0.0", nil),
+			want: longNamed.Name, wantKind: matchPrimary,
+		},
+		{
+			name:     "flux reads a shortened injected folder, hashed with its phase",
+			deployer: DeployerFlux, comps: []Component{longNamed},
+			record: helmRec("a-long-target-namespace-a-component-with-7d167a3d14da", "a-long-target-namespace",
+				"deployed", "0.1.0", nil),
+			want: longNamed.Name, wantKind: matchInjected,
+		},
+		{
+			name:     "flux reads an injected folder that only the phase pushes over the limit",
+			deployer: DeployerFlux, comps: []Component{edgeNamed},
+			record: helmRec("agentgateway-system-a-component-thirty-o-0a391db4fe81", "agentgateway-system",
+				"deployed", "0.1.0", nil),
+			want: edgeNamed.Name, wantKind: matchInjected,
+		},
+		{
+			name:     "flux does not read a phase appended to a shortened name",
+			deployer: DeployerFlux, comps: []Component{longNamed},
+			record: helmRec("a-long-target-namespace-a-component-with-6278757063b2-post", "a-long-target-namespace",
+				"deployed", "0.1.0", nil),
+			wantKind: matchNone,
 		},
 		{
 			name:     "flux falls back to the bare name with no target namespace",

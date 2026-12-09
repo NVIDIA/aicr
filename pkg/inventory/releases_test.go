@@ -353,6 +353,7 @@ func TestHelmReleaseNameFollowsFluxShortening(t *testing.T) {
 		{"over the limit", "a-component-with-a-really-long-name-for-testing-post", "a-long-target-namespace",
 			"a-long-target-namespace-a-component-with-7d167a3d14da"},
 		{"at the limit", strings.Repeat("r", 42), "namespace1", "namespace1-" + strings.Repeat("r", 42)},
+		{"one over the limit", strings.Repeat("r", 52), "n", "n-" + strings.Repeat("r", 38) + "-59925d4b1852"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

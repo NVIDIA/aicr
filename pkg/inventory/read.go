@@ -733,8 +733,8 @@ func matchFlux(c *Component, record installedRelease) (matchKind, string) {
 	}
 	best, matched := matchNone, ""
 	for _, namespace := range namespaces {
-		if kind, want := matchName(record.Name, fluxReleaseName(c.Name, namespace), false); kind > best {
-			best, matched = kind, want
+		if kind := matchFluxName(record.Name, c.Name, namespace); kind > best {
+			best, matched = kind, fluxReleaseName(c.Name, namespace)
 		}
 	}
 	// A record that could not be read has no target namespace to compose
@@ -798,6 +798,21 @@ func fluxReleaseName(name, namespace string) string {
 	sum := sha256.Sum256([]byte(composed))
 
 	return composed[:fluxShortenedPrefix] + nameSeparator + hex.EncodeToString(sum[:])[:fluxShortenedHash]
+}
+
+// matchFluxName is matchName for a name helm-controller composed. A phase is
+// composed on before the name is, because the shortening hashes the whole.
+func matchFluxName(recordName, component, namespace string) matchKind {
+	if recordName == fluxReleaseName(component, namespace) {
+		return matchPrimary
+	}
+	for _, phase := range injectedFolderPhases {
+		if recordName == fluxReleaseName(component+nameSeparator+phase, namespace) {
+			return matchInjected
+		}
+	}
+
+	return matchNone
 }
 
 // matchName reads a record name as want, or as one of want's injected folders.

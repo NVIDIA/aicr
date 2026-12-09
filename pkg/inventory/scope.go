@@ -131,7 +131,10 @@ func deployerScope(d Deployer, comps []Component) scope {
 			continue
 		}
 		for _, namespace := range c.namespaces() {
-			within.addConfident(fluxReleaseName(c.Name, namespace))
+			within.confident[fluxReleaseName(c.Name, namespace)] = struct{}{}
+			for _, phase := range injectedFolderPhases {
+				within.confident[fluxReleaseName(c.Name+nameSeparator+phase, namespace)] = struct{}{}
+			}
 		}
 	}
 
