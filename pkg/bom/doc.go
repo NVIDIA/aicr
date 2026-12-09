@@ -29,7 +29,7 @@
 //     tag, and digest components.
 //   - ParseDeclaredImages reads a component's images.yaml, the images its
 //     operator launches that no render shows, recorded against the chart
-//     version they were read for.
+//     version or the vendored operator image they were read for.
 //   - IndexRenderedContainers indexes the containers of rendered YAML, and
 //     DeclaredImage.Resolve rebuilds a declared image's reference from them
 //     with its template.

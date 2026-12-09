@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/distribution/reference"
@@ -37,13 +38,17 @@ const DeclaredImagesFile = "images.yaml"
 const declaredRereadHint = "Read the images its operator launches at that version and add an entry"
 
 // DeclaredImages lists the images a component's operator launches at run
-// time, which rendering its chart does not show.
+// time, which rendering its chart or manifests does not show.
 //
-// Each entry is recorded against the chart version it was read for, so a pin
-// bump has no entry until someone re-reads the operator's images.
+// Each entry is recorded against the chart version or the vendored operator
+// image it was read for, so a pin bump or a new operator image has no entry
+// until someone re-reads the operator's images. Charts applies to a component
+// that deploys a Helm chart, and Manifests to one that deploys neither a Helm
+// chart nor a Kustomize source.
 type DeclaredImages struct {
-	Component string          `yaml:"component"`
-	Charts    []DeclaredChart `yaml:"charts"`
+	Component string             `yaml:"component"`
+	Charts    []DeclaredChart    `yaml:"charts"`
+	Manifests []DeclaredManifest `yaml:"manifests"`
 }
 
 // DeclaredChart lists the declared images of one chart version. Launched
@@ -52,6 +57,14 @@ type DeclaredChart struct {
 	Repository    string          `yaml:"repository"`
 	Chart         string          `yaml:"chart"`
 	SourceVersion string          `yaml:"sourceVersion"`
+	Launched      []DeclaredImage `yaml:"launched"`
+}
+
+// DeclaredManifest lists the images an operator launches at run time, keyed on
+// OperatorImage, the operator's image reference as the component's vendored
+// manifests name it.
+type DeclaredManifest struct {
+	OperatorImage string          `yaml:"operatorImage"`
 	Launched      []DeclaredImage `yaml:"launched"`
 }
 
@@ -101,8 +114,8 @@ func ParseDeclaredImages(component string, data []byte) (*DeclaredImages, error)
 }
 
 func (d *DeclaredImages) validate() error {
-	if len(d.Charts) == 0 {
-		return d.invalid("declares no charts")
+	if len(d.Charts) == 0 && len(d.Manifests) == 0 {
+		return d.invalid("declares no charts or manifests")
 	}
 	seen := map[string]struct{}{}
 	for _, c := range d.Charts {
@@ -112,6 +125,17 @@ func (d *DeclaredImages) validate() error {
 		}
 		key := fmt.Sprintf("chart %s %s@%s", repository, path.Base(c.Chart), version)
 		if err := d.checkEntry(seen, key, c.Launched); err != nil {
+			return err
+		}
+	}
+	for _, m := range d.Manifests {
+		if m.OperatorImage == "" {
+			return d.invalid("manifest entry needs operatorImage")
+		}
+		if err := validImageRef(m.OperatorImage); err != nil {
+			return d.invalid(fmt.Sprintf("manifest entry operatorImage %q: %v", m.OperatorImage, err))
+		}
+		if err := d.checkEntry(seen, "operator image "+m.OperatorImage, m.Launched); err != nil {
 			return err
 		}
 	}
@@ -241,4 +265,101 @@ func (d *DeclaredImages) ChartFor(repository, chart, version string) (*DeclaredC
 	}
 	return nil, d.invalid(fmt.Sprintf("%s matches %d entries from other repositories. Add an entry for %s",
 		deployed, len(matches), repository))
+}
+
+// ManifestsFor returns, in file order, the manifest entries whose OperatorImage
+// is in images, the references a component's manifests deploy as
+// ExtractImageSetFromYAML returns them. References compare literally. It
+// returns an ErrCodeInvalidRequest error when no entry matches, or when images
+// holds a reference no entry names to the repository an entry's OperatorImage
+// names, such as another tag, digest, letter case or Docker Hub spelling.
+func (d *DeclaredImages) ManifestsFor(images []string) ([]*DeclaredManifest, error) {
+	declared := map[string]bool{}
+	repositories := map[string]bool{}
+	for _, m := range d.Manifests {
+		declared[m.OperatorImage] = true
+		repositories[imageRepository(m.OperatorImage)] = true
+	}
+	for _, image := range images {
+		if !declared[image] && repositories[imageRepository(image)] {
+			return nil, d.invalid(fmt.Sprintf("no entry for operator image %s, which its manifests deploy. %s",
+				image, declaredRereadHint))
+		}
+	}
+	var out []*DeclaredManifest
+	for i := range d.Manifests {
+		if slices.Contains(images, d.Manifests[i].OperatorImage) {
+			out = append(out, &d.Manifests[i])
+		}
+	}
+	if len(out) == 0 {
+		return nil, d.invalid(fmt.Sprintf("no entry for an operator image among the images its manifests deploy, %q. %s",
+			slices.Compact(slices.Sorted(slices.Values(images))), declaredRereadHint))
+	}
+	return out, nil
+}
+
+// DeployedComponent describes how a component deploys, for
+// DeclaredImages.LaunchedFor. Type is TypeHelm, TypeKustomize or TypeManifest.
+// Repository, Chart and Version name the chart of a TypeHelm component.
+// ManifestImages holds the images the manifests of a TypeManifest component
+// deploy.
+type DeployedComponent struct {
+	Type           string
+	Repository     string
+	Chart          string
+	Version        string
+	ManifestImages []string
+}
+
+// LaunchedFor returns the launched images d declares for c. For a TypeHelm
+// component they are those of the charts entry ChartFor selects, and for a
+// TypeManifest component those of every manifests entry ManifestsFor selects,
+// in file order. It returns the ErrCodeInvalidRequest error ChartFor or
+// ManifestsFor returns, and an ErrCodeInvalidRequest error for a
+// TypeKustomize component or any other Type.
+func (d *DeclaredImages) LaunchedFor(c DeployedComponent) ([]DeclaredImage, error) {
+	switch c.Type {
+	case TypeHelm:
+		entry, err := d.ChartFor(c.Repository, c.Chart, c.Version)
+		if err != nil {
+			return nil, err
+		}
+		return entry.Launched, nil
+	case TypeManifest:
+		entries, err := d.ManifestsFor(c.ManifestImages)
+		if err != nil {
+			return nil, err
+		}
+		var launched []DeclaredImage
+		for _, e := range entries {
+			launched = append(launched, e.Launched...)
+		}
+		return launched, nil
+	case TypeKustomize:
+		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"component %q declares images in %s but deploys no Helm chart", d.Component, DeclaredImagesFile))
+	}
+	return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+		"component %q has unknown deployment type %q, want %q, %q or %q",
+		d.Component, c.Type, TypeHelm, TypeKustomize, TypeManifest))
+}
+
+// imageRepository returns the normalized repository of ref, so references that
+// differ only in tag, digest, letter case or Docker Hub spelling compare equal.
+// A reference that does not parse, such as one with a malformed digest or an
+// extra colon, is split by ParseImageRef and its repository cut at the first
+// colon, since a repository path holds none, before it is normalized.
+func imageRepository(ref string) string {
+	ref = strings.ToLower(ref)
+	if named, err := reference.ParseNormalizedNamed(ref); err == nil {
+		return named.Name()
+	}
+	r := ParseImageRef(ref)
+	repository, _, _ := strings.Cut(r.Repository, ":")
+	name := r.Registry + "/" + repository
+	if named, err := reference.ParseNormalizedNamed(name); err == nil {
+		return named.Name()
+	}
+	return name
 }
