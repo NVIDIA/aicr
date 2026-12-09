@@ -128,6 +128,14 @@ func TestReadDeclaredImages(t *testing.T) {
 			version: "1.0.0",
 		},
 		{
+			name: "absent file of a required component",
+			root: func(t *testing.T) string { return declaredTree(t, "") },
+			comp: component{Name: "grove", Helm: helmCfg{DefaultRepository: "oci://ghcr.io/ai-dynamo/grove",
+				DefaultChart: "grove-charts", DefaultVersion: "v0.1.0-alpha.17"}},
+			version:  "v0.1.0-alpha.17",
+			wantCode: errors.ErrCodeNotFound, wantMsg: `component "grove" has no recipes/components/grove/images.yaml`,
+		},
+		{
 			name:    "absent recipes root",
 			root:    func(t *testing.T) string { return t.TempDir() },
 			comp:    helmOp(),

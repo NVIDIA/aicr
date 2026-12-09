@@ -117,7 +117,7 @@ func validateStatic(ctx context.Context, path, dataDir string, externalOnly bool
 		hdr  RecipeMetadataHeader
 	)
 	if path != "" {
-		input, err := readStaticInput(path)
+		input, err := readStaticInput(ctx, path)
 		if err != nil {
 			return nil, err
 		}
@@ -161,7 +161,7 @@ func validateStatic(ctx context.Context, path, dataDir string, externalOnly bool
 			return diagnostics, nil
 		}
 	}
-	if path == "" && dataDir != "" && !validateStaticExternalRegistry(dataDir, add) {
+	if path == "" && dataDir != "" && !validateStaticExternalRegistry(ctx, dataDir, add) {
 		return diagnostics, nil
 	}
 	if path == "" {
@@ -257,20 +257,24 @@ func validateStaticCatalogInput(ctx context.Context, dp DataProvider, path, data
 	return nil
 }
 
-func readStaticInput(path string) ([]byte, error) {
+func readStaticInput(ctx context.Context, path string) ([]byte, error) {
+	data, err := readExternalFileWith(ctx, path, defaults.MaxExternalDataFileBytes, func() (io.ReadCloser, error) {
+		return openStaticInput(path)
+	})
+	if err != nil {
+		return nil, aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInternal, "failed to read validation input")
+	}
+	return data, nil
+}
+
+// openStaticInput opens a validation input as given, following symlinks and
+// accepting pipes such as /dev/stdin.
+func openStaticInput(path string) (io.ReadCloser, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest, "failed to open validation input", err)
 	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, defaults.MaxExternalDataFileBytes+1))
-	if err != nil {
-		return nil, aicrerrors.Wrap(aicrerrors.ErrCodeInternal, "failed to read validation input", err)
-	}
-	if int64(len(data)) > defaults.MaxExternalDataFileBytes {
-		return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, "validation input exceeds size limit")
-	}
-	return data, nil
+	return f, nil
 }
 
 func mergeStaticProfilePatch(ctx context.Context, path, dataDir string, data []byte, externalOnly bool) ([]byte, error) {
@@ -320,8 +324,8 @@ func staticDiagnostic(file, field string, err error) StaticDiagnostic {
 	return StaticDiagnostic{File: file, Field: field, Severity: severity, Message: err.Error()}
 }
 
-func validateStaticExternalRegistry(dataDir string, add func(string, string, error)) bool {
-	raw, err := readExternalFile(dataDir, RegistryFileName, defaults.MaxExternalDataFileBytes, false)
+func validateStaticExternalRegistry(ctx context.Context, dataDir string, add func(string, string, error)) bool {
+	raw, err := readExternalFile(ctx, dataDir, RegistryFileName, defaults.MaxExternalDataFileBytes, false)
 	if err != nil {
 		add(filepath.Join(dataDir, RegistryFileName), "components", err)
 		return false
@@ -771,7 +775,7 @@ func validateStaticRegistry(ctx context.Context, registry *ComponentRegistry, dp
 	read := dp.ReadFile
 	if local {
 		read = func(ctx context.Context, name string) ([]byte, error) {
-			content, err := readExternalFile(filepath.Dir(file), name, defaults.MaxExternalDataFileBytes, false)
+			content, err := readExternalFile(ctx, filepath.Dir(file), name, defaults.MaxExternalDataFileBytes, false)
 			if stderrors.Is(err, os.ErrNotExist) {
 				return dp.ReadFile(ctx, name)
 			}
@@ -803,7 +807,7 @@ func validateStaticRegistry(ctx context.Context, registry *ComponentRegistry, dp
 		var content []byte
 		var err error
 		if local {
-			content, err = readExternalFile(filepath.Dir(file), comp.HealthCheck.AssertFile, defaults.MaxExternalDataFileBytes, false)
+			content, err = readExternalFile(ctx, filepath.Dir(file), comp.HealthCheck.AssertFile, defaults.MaxExternalDataFileBytes, false)
 		}
 		if !local || stderrors.Is(err, os.ErrNotExist) {
 			content, err = dp.ReadFile(ctx, comp.HealthCheck.AssertFile)

@@ -693,6 +693,32 @@ Tab-completion for `--service` / `--accelerator` / `--os` / `--intent` /
 rendered. Run with `--data` early in the command line to populate it before
 shell completion kicks in.
 
+## Reading from a stalled mount
+
+A `--data` directory on NFS, SMB or FUSE can stall. When a file read stalls,
+AICR stops waiting once the command's deadline passes or the operator cancels.
+It then fails with a timeout (exit 5) or a cancellation (exit 9), as listed in
+[Exit Codes](../user/cli-reference.md#exit-codes). The same applies to the
+file passed to `aicr recipe validate` and to an artifact inventory override.
+Opening the directory reads any overlay pair named for both spellings of a
+renamed accelerator. That read has its own 30-second limit and does not stop
+when the operator cancels. If it times out, `aicr` and the Go SDK's
+`NewClient` report a timeout rather than an invalid source.
+
+Two limits remain:
+
+- **The stalled read keeps running.** Go cannot interrupt a file read the
+  kernel is blocked on, so it stays on a background goroutine until the mount
+  returns. A CLI command exits and ends it. A long-lived Go SDK process keeps
+  one such goroutine per stalled read, so each retry against a mount that is
+  still stalled adds another. Fix the mount before retrying. A validation
+  input read from a pipe, such as `/dev/stdin`, keeps reading from the pipe
+  after a timeout, so do not retry on the same stream.
+- **Directory scans still block.** The scan that runs when the directory is
+  opened takes no context, so it neither stops on cancellation nor has a
+  deadline. The walk while the catalog loads checks for cancellation only
+  between entries. Either one, stuck on an entry, waits for the mount.
+
 ## Catalog identity in recipes
 
 A recipe records which catalog it was resolved from, in `metadata.catalog`.

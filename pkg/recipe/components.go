@@ -614,10 +614,10 @@ func ResetComponentRegistryForTesting() {
 //
 // First-load I/O is bounded with defaults.FileReadTimeout so a hung
 // backing store (e.g., a stalled --data NFS mount) cannot park the
-// sync.Once first-load goroutine indefinitely; cancellation only takes
-// effect at the open-file boundary (see DataProvider interface doc), not
-// mid-syscall on an in-flight read. Each call gets its own context so
-// concurrent callers do not share a deadline.
+// sync.Once first-load goroutine indefinitely. The read returns at the
+// deadline, though a syscall stuck on the mount keeps its own goroutine.
+// Each call gets its own context so concurrent callers do not share a
+// deadline.
 //
 // Threading a caller-supplied ctx would require a public-API parameter
 // change to GetComponentRegistryFor and every transitive caller in the

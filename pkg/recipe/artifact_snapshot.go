@@ -21,6 +21,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	stderrors "errors"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -397,9 +398,14 @@ func artifactFileList(files map[string][]byte, excluded map[string]bool) [][3]an
 }
 
 func readArtifactOverride(ctx context.Context, name string) ([]byte, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "read inventory override")
-	}
+	return readExternalFileWith(ctx, name, defaults.ArtifactDocumentBytes, func() (io.ReadCloser, error) {
+		return openArtifactOverride(name)
+	})
+}
+
+// openArtifactOverride opens the inventory override name, which must be a
+// regular file and not a symlink.
+func openArtifactOverride(name string) (io.ReadCloser, error) {
 	info, err := os.Lstat(name)
 	if err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "open artifact inventory", err)
@@ -407,5 +413,5 @@ func readArtifactOverride(ctx context.Context, name string) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, artifact.Invalid("artifact-invalid", "inventory must be a regular file")
 	}
-	return readExternalFile(filepath.Dir(name), filepath.Base(name), defaults.ArtifactDocumentBytes, false)
+	return openExternalReader(filepath.Dir(name), filepath.Base(name), false)
 }

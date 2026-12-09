@@ -2256,3 +2256,24 @@ func TestInheritIdentityRejectsFixedNamespace(t *testing.T) {
 		})
 	}
 }
+
+func TestLayeredProviderError(t *testing.T) {
+	_, missing := recipe.NewLayeredDataProvider(recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "."),
+		recipe.LayeredProviderConfig{ExternalDir: filepath.Join(t.TempDir(), "missing")})
+	if missing == nil {
+		t.Fatal("NewLayeredDataProvider accepted a missing directory")
+	}
+	tests := []struct {
+		name string
+		err  error
+		want aicrerrors.ErrorCode
+	}{
+		{"a read past its deadline keeps its timeout", aicrerrors.WrapCtxErr(context.DeadlineExceeded, aicrerrors.ErrCodeTimeout, "read ended"), aicrerrors.ErrCodeTimeout},
+		{"a missing directory is an invalid source", missing, aicrerrors.ErrCodeInvalidRequest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			errorstest.WantReportedCode(t, layeredProviderError(tt.err), tt.want)
+		})
+	}
+}
