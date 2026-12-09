@@ -716,10 +716,10 @@ An API server started with an `AICR_DATA_DIR` catalog resolves the base recipe
 and every overlay that declares criteria at startup. It logs the warning then
 for such a mixin those recipes reach, and again on each request that resolves
 one. From v2.0.0 such a recipe no longer resolves, and the server refuses to
-start. A mixin reached only through an overlay without criteria is not checked
-at startup. This is a notice to the server's operator: the warning is in the
-server's log only, and responses carry no `Deprecation` or `Link` header for
-it.
+start. Startup skips the mixin only if neither the base recipe nor any
+selectable recipe reaches it, including through inheritance. This is a notice
+to the server's operator: the warning is in the server's log only, and
+responses carry no `Deprecation` or `Link` header for it.
 
 **What to do.** Declare `dynamo-platform` in your overlay's `componentRefs`,
 where its `valuesFile` and `overrides` are not restricted, and keep only the
