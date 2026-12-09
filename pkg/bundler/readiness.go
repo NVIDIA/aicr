@@ -23,6 +23,8 @@ import (
 	"io/fs"
 	"log/slog"
 	"maps"
+	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -279,9 +281,10 @@ func componentGatePlacement(provider recipe.DataProvider, componentName string, 
 // so it stays silent for DMA-BUF recipes, AKS azure-managed mode
 // (driver.enabled=false), readiness-enabled bundles, and subset bundles that
 // intentionally leave either operator to an external deployment. The NCP
-// manifest probe is the same one readiness-gate emission uses, avoiding a
-// warning for kind/Talos recipes where Network Operator installs no OFED/DOCA
-// policy.
+// manifest probe is the one readiness-gate emission uses, avoiding a warning
+// for kind/Talos recipes where Network Operator installs no OFED/DOCA policy;
+// under Flux it also renders each manifest chart, so an NCP a deployed
+// template includes from a partial counts.
 func (r *bundleRun) warnPeermemReadinessDisabled(
 	ctx context.Context,
 	recipeResult *recipe.RecipeResult,
@@ -432,26 +435,28 @@ const ociDigestStandIn = "+000000000000"
 // mentions a NicClusterPolicy: losing the warning is the costlier mistake.
 func chartAttachesNicClusterPolicy(ctx context.Context, provider recipe.DataProvider, ref recipe.ComponentRef, pre bool, paths []string, render *ncpChartRender) (bool, error) {
 	files := make(map[string][]byte, len(paths))
-	for _, path := range paths {
+	for _, name := range paths {
 		if ctx.Err() != nil {
 			return false, wrapCtxErr(ctx, "probing NicClusterPolicy manifests")
 		}
-		if render == nil && (manifest.IsHelmNotes(path) || manifest.IsHelmPartial(path)) {
+		if render == nil && (manifest.IsHelmNotes(name) || manifest.IsHelmPartial(name)) {
 			continue
 		}
-		content, err := recipe.GetManifestContentWithContext(ctx, provider, path)
+		content, err := recipe.GetManifestContentWithContext(ctx, provider, name)
 		if err != nil {
 			return false, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
-				fmt.Sprintf("failed to read manifest %s while probing NicClusterPolicy", path))
+				fmt.Sprintf("failed to read manifest %s while probing NicClusterPolicy", name))
 		}
 		if render == nil {
-			present, scanErr := declaresNicClusterPolicy(ctx, path, string(content))
+			present, scanErr := declaresNicClusterPolicy(ctx, name, string(content))
 			if scanErr != nil || present {
 				return present, scanErr
 			}
 			continue
 		}
-		files[path] = content
+		// Keyed by the cleaned path Flux writes under templates/, which sets
+		// the file's place in Helm's parse order.
+		files[path.Clean(filepath.ToSlash(name))] = content
 	}
 	// A chart with no manifest Helm deploys, only partials and notes or
 	// nothing at all, deploys nothing, whatever its values say.

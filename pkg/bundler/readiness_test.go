@@ -519,6 +519,11 @@ func TestRecipeAttachesNicClusterPolicy_HelmUndeployedFiles(t *testing.T) {
 		"v/after-action-kind.yaml":  "{{ include \"review.actionkind\" . }}\n",
 		"v/_subkind.yaml":           "{{- define \"review.subkind\" }}\napiVersion: v1\nkind: ConfigMap\ndata:\n  subkind: {{ (index .Values \"network-operator\").x }}\n{{- end }}\n",
 		"v/subkind.yaml":            "{{ include \"review.subkind\" . }}\n",
+		"i/by-namespace.yaml":       "{{ if eq .Release.Namespace \"ref-ns\" }}{{ include \"review.ncp\" . }}{{ end }}\n",
+		"i/by-pre-chart.yaml":       "{{ if eq .Chart.Name \"network-operator-pre\" }}{{ include \"review.ncp\" . }}{{ end }}\n",
+		"i/default-true.yaml":       "{{ if default true (index .Values \"network-operator\").ncp }}{{ include \"review.ncp\" . }}{{ end }}\n",
+		"i/_other-group.yaml":       "{{- define \"review.other\" }}\napiVersion: example.com/v1\nkind: NicClusterPolicy\nmetadata:\n  name: ncp\n{{- end }}\n",
+		"i/other-group.yaml":        "{{ include \"review.other\" . }}\n",
 	}
 	data := make(map[string][]byte, len(files))
 	for name, content := range files {
@@ -526,14 +531,15 @@ func TestRecipeAttachesNicClusterPolicy_HelmUndeployedFiles(t *testing.T) {
 	}
 	provider := providertest.NewMap(data)
 	tests := []struct {
-		name    string
-		pre     []string
-		main    []string
-		values  map[string]any
-		dynamic bool
-		oci     bool
-		version string
-		want    bool
+		name      string
+		pre       []string
+		main      []string
+		namespace string
+		values    map[string]any
+		dynamic   bool
+		oci       bool
+		version   string
+		want      bool
 	}{
 		{name: "deployed manifest", main: []string{"m/ncp.yaml"}, want: true},
 		{name: "NOTES.txt", main: []string{"m/NOTES.txt"}, want: false},
@@ -593,9 +599,19 @@ func TestRecipeAttachesNicClusterPolicy_HelmUndeployedFiles(t *testing.T) {
 		{name: "chart that does not parse counts its source", main: []string{"m/_broken.yaml", "m/include.yaml"}, want: true},
 		{name: "chart with a function the render lacks counts its source", main: []string{"m/_ncp.yaml", "m/required.yaml"}, want: true},
 		{name: "chart with install-time values counts its source", main: []string{"m/_ncp.yaml", "m/disabled.yaml"}, dynamic: true, want: true},
+		// Inputs the render copies from Flux's generator.
+		{name: "component namespace over the Flux namespace", main: []string{"m/_ncp.yaml", "i/by-namespace.yaml"}, namespace: "ref-ns", want: true},
+		{name: "Flux namespace for a component without one", main: []string{"m/_ncp.yaml", "i/by-namespace.yaml"}, want: false},
+		{name: "pre chart named as Flux names it", pre: []string{"m/_ncp.yaml", "i/by-pre-chart.yaml"}, want: true},
+		{name: "main chart named as Flux names it", main: []string{"m/_ncp.yaml", "i/by-pre-chart.yaml"}, want: false},
+		{name: "Sprig default treats false as empty", main: []string{"m/_ncp.yaml", "i/default-true.yaml"}, values: map[string]any{"ncp": false}, want: true},
+		{name: "NicClusterPolicy kind in another API group", main: []string{"i/_other-group.yaml", "i/other-group.yaml"}, want: false},
+		// Flux writes ./d/_a.yaml as d/_a.yaml, which Helm parses before
+		// d/_b.yaml: the define in d/_a.yaml wins, as it does unprefixed.
+		{name: "repeated define in a ./-prefixed path", main: []string{"./d/_a.yaml", "d/_b.yaml", "d/include-dup.yaml"}, want: true},
 	}
 	for _, tt := range tests {
-		refs := []recipe.ComponentRef{{Name: networkOperatorComponentName, PreManifestFiles: tt.pre, ManifestFiles: tt.main}}
+		refs := []recipe.ComponentRef{{Name: networkOperatorComponentName, Namespace: tt.namespace, PreManifestFiles: tt.pre, ManifestFiles: tt.main}}
 		render := &ncpChartRender{
 			values:       map[string]map[string]any{networkOperatorComponentName: tt.values},
 			namespace:    "flux-ns",
@@ -1031,7 +1047,8 @@ func TestIncludedPartialNicClusterPolicyByDeployer(t *testing.T) {
 
 // TestFluxPeermemWarningRenderInputs pins the inputs the Flux peermem warning
 // derives from the bundle config: the release namespace for a ref without
-// one, and the digest-shaped chart version an OCI source reconciles with.
+// one, the normalized chart version, and the digest-shaped chart version an
+// OCI source reconciles with.
 func TestFluxPeermemWarningRenderInputs(t *testing.T) {
 	const ncpDefine = "{{- define \"review.ncp\" }}\napiVersion: mellanox.com/v1alpha1\nkind: NicClusterPolicy\nmetadata:\n  name: nic-cluster-policy\n{{- end }}\n"
 	provider := dataDirProvider(t, providertest.WriteDir(t, map[string][]byte{
@@ -1039,6 +1056,7 @@ func TestFluxPeermemWarningRenderInputs(t *testing.T) {
 		"components/review/_ncp.yaml":         []byte(ncpDefine),
 		"components/review/by-namespace.yaml": []byte("{{ if eq .Release.Namespace \"flux-ns\" }}{{ include \"review.ncp\" . }}{{ end }}\n"),
 		"components/review/by-digest.yaml":    []byte("{{ if eq .Chart.Version \"1.2.3+000000000000\" }}{{ include \"review.ncp\" . }}{{ end }}\n"),
+		"components/review/by-version.yaml":   []byte("{{ if eq .Chart.Version \"1.2.3\" }}{{ include \"review.ncp\" . }}{{ end }}\n"),
 	}))
 	values := map[string]map[string]any{
 		gpuOperatorComponentName:     {"driver": map[string]any{"enabled": true, "rdma": map[string]any{"enabled": true}}},
@@ -1054,6 +1072,7 @@ func TestFluxPeermemWarningRenderInputs(t *testing.T) {
 		{"other Flux namespace", "by-namespace.yaml", []config.Option{config.WithFluxNamespace("other")}, false},
 		{"OCI source digest", "by-digest.yaml", []config.Option{config.WithVersion("1.2.3+build.5"), config.WithOCISourceName("aicr")}, true},
 		{"Git source has no digest", "by-digest.yaml", []config.Option{config.WithVersion("1.2.3+build.5")}, false},
+		{"v-prefixed version normalized", "by-version.yaml", []config.Option{config.WithVersion("v1.2.3")}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1074,6 +1093,65 @@ func TestFluxPeermemWarningRenderInputs(t *testing.T) {
 			}
 			if got := len(r.warnings) == 1; got != tt.want {
 				t.Errorf("warnings = %v, want warning=%v", r.warnings, tt.want)
+			}
+		})
+	}
+}
+
+// TestMakeFluxPeermemWarningWithDynamicValues pins that Make hands the
+// bundle's dynamic values to the Flux peermem warning: a value set at install
+// time leaves the include undecided, so the warning counts the NCP its
+// partial defines.
+func TestMakeFluxPeermemWarningWithDynamicValues(t *testing.T) {
+	const ncpDefine = "{{- define \"review.ncp\" }}\napiVersion: mellanox.com/v1alpha1\nkind: NicClusterPolicy\nmetadata:\n  name: nic-cluster-policy\n{{- end }}\n"
+	provider := dataDirProvider(t, providertest.WriteDir(t, map[string][]byte{
+		recipe.RegistryFileName:           []byte(providertest.EmptyRegistryYAML),
+		"components/review/_ncp.yaml":     []byte(ncpDefine),
+		"components/review/disabled.yaml": []byte("{{ if false }}{{ include \"review.ncp\" . }}{{ end }}\n"),
+	}))
+	for _, tt := range []struct {
+		name    string
+		dynamic map[string][]string
+		want    bool
+	}{
+		{"without dynamic values", nil, false},
+		{"with a dynamic value", map[string][]string{"network-operator-ocp": {"review.flag"}}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			resolved, err := recipe.NewBuilder().BuildFromCriteria(t.Context(), &recipe.Criteria{
+				Service: recipe.CriteriaServiceOCP,
+				Intent:  recipe.CriteriaIntentInference,
+			})
+			if err != nil {
+				t.Fatalf("BuildFromCriteria: %v", err)
+			}
+			found := false
+			for i := range resolved.ComponentRefs {
+				if resolved.ComponentRefs[i].Name == "network-operator-ocp" {
+					resolved.ComponentRefs[i].PreManifestFiles = nil
+					resolved.ComponentRefs[i].ManifestFiles = []string{"components/review/_ncp.yaml", "components/review/disabled.yaml"}
+					found = true
+				}
+			}
+			if !found {
+				t.Fatal("recipe has no network-operator-ocp")
+			}
+			resolved.BindDataProvider(provider)
+			opts := []config.Option{config.WithVersion("v1.2.3"), config.WithDeployer(config.DeployerFlux)}
+			if tt.dynamic != nil {
+				opts = append(opts, config.WithDynamicValues(tt.dynamic))
+			}
+			b, err := New(WithConfig(config.NewConfig(opts...)))
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			output, err := b.Make(t.Context(), resolved, t.TempDir())
+			if err != nil {
+				t.Fatalf("Make: %v", err)
+			}
+			notes := strings.Join(output.Deployment.Notes, "\n")
+			if got := strings.Contains(notes, "NicClusterPolicy.status.state=ready"); got != tt.want {
+				t.Errorf("peermem warning = %v, want %v; notes: %s", got, tt.want, notes)
 			}
 		})
 	}

@@ -97,8 +97,10 @@ func Render(content []byte, input RenderInput) ([]byte, error) {
 }
 
 // maxIncludeDepth bounds how often one template may be included within
-// itself, as Helm's engine does (recursionMaxNums), so that a cycle of
-// helpers fails the render instead of exhausting the stack.
+// itself, as Helm's engine does (recursionMaxNums), so a cycle of includes
+// fails the render as it fails in Helm. It does not bound the stack: each
+// include starts a fresh execution, so a chart that recurses through
+// template between includes can still exhaust it, as it does in Helm.
 const maxIncludeDepth = 1000
 
 // RenderChart renders a chart's manifests together, as Helm's engine renders a
