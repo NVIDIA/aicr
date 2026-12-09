@@ -42,6 +42,21 @@ const (
 // dimensions are the criteria a snapshot derives, in report order.
 var dimensions = []string{DimensionService, DimensionAccelerator, DimensionOS}
 
+// refinedServices maps a service a snapshot derives to the value earlier
+// AICR releases derived for the same cluster. Mistral is detected only on
+// Metal3 nodes, which those releases reported as metal3.
+var refinedServices = map[string]string{"mistral": "metal3"}
+
+// confirmsActive reports whether the value a snapshot derived for a dimension
+// confirms the one the active plan was resolved with.
+func confirmsActive(dimension, derived, active string) bool {
+	active = strings.ToLower(active)
+	if active == "" || active == "any" || derived == active {
+		return true
+	}
+	return dimension == DimensionService && refinedServices[derived] == active
+}
+
 // CheckSnapshot compares AICR's fingerprint of a snapshot with the declared
 // criteria and with the criteria the active plan was resolved with, and
 // returns the snapshot-derived criteria. It blocks with a specific reason on:
@@ -51,7 +66,8 @@ var dimensions = []string{DimensionService, DimensionAccelerator, DimensionOS}
 //     (SnapshotIncomplete): a partial snapshot never selects a generic recipe;
 //   - a derived value that differs from a declared one, or from the active
 //     plan's (CriteriaConflict): after the GPU stack is installed, the new
-//     snapshot must confirm the criteria the stack was resolved with.
+//     snapshot must confirm the criteria the stack was resolved with. A
+//     service of refinedServices confirms the plan value it replaced.
 func CheckSnapshot(snap *aicrjob.Snapshot, declared *v1alpha1.DeclaredCriteria, active map[string]string) (Criteria, error) {
 	if snap.Fingerprint == nil {
 		return nil, operrors.New(operrors.ErrCodeInvalidRequest, "the snapshot carries no fingerprint").
@@ -83,7 +99,7 @@ func CheckSnapshot(snap *aicrjob.Snapshot, declared *v1alpha1.DeclaredCriteria, 
 			missing = append(missing, d)
 		case got != "" && decl != "" && got != decl:
 			conflicts = append(conflicts, fmt.Sprintf("%s is %s in the snapshot but declared %s", d, got, decl))
-		case got != "" && active[d] != "" && active[d] != "any" && got != strings.ToLower(active[d]):
+		case got != "" && !confirmsActive(d, got, active[d]):
 			conflicts = append(conflicts, fmt.Sprintf("%s is %s in the snapshot but the active plan was resolved for %s", d, got, active[d]))
 		}
 	}
