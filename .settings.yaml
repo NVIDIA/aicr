@@ -303,7 +303,10 @@ testing_tools:
 quality:
   coverage_threshold: '85'
   lint_timeout: '10m'
-  test_timeout: '10m'
+  # pkg/recipe alone runs 5-10 minutes under -race on hosted runners, depending
+  # on the runner. Keep this under the Race + coverage job's timeout-minutes (30)
+  # and merge-gate operator-generated's (20), less their few minutes of setup.
+  test_timeout: '15m'
 
 # Build Configuration
 build:
