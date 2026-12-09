@@ -125,15 +125,16 @@ Do both steps for every listed CRD before you apply the target or remove anythin
 aicr upgrade-check --from cluster --to new-recipe.yaml --deployer helm --format json \
   | jq -r '.crdOwners.findings[] | [.name, .release, .namespace] | @tsv' \
   | while IFS=$'\t' read -r crd release namespace; do
-      kubectl annotate crd "${crd}" helm.sh/resource-policy=keep --overwrite
-      kubectl label crd "${crd}" app.kubernetes.io/managed-by=Helm --overwrite
-      kubectl annotate crd "${crd}" --overwrite \
-        meta.helm.sh/release-name="${release}" \
-        meta.helm.sh/release-namespace="${namespace}"
+      kubectl annotate crd "${crd}" helm.sh/resource-policy=keep --overwrite \
+        && kubectl label crd "${crd}" app.kubernetes.io/managed-by=Helm --overwrite \
+        && kubectl annotate crd "${crd}" --overwrite \
+          meta.helm.sh/release-name="${release}" \
+          meta.helm.sh/release-namespace="${namespace}" \
+        || { echo "handover stopped at ${crd}" >&2; break; }
     done
 ```
 
-Run `upgrade-check` again. The section now reads `Nothing changes hands`, and the target installs.
+The loop stops at the first CRD it cannot update. Run `upgrade-check` again, and apply the target only once the section reads `Nothing changes hands`.
 
 Under `flux` the ownership change is optional, because helm-controller makes it. The keep policy is still worth setting.
 
@@ -166,7 +167,7 @@ If one reads `NOT KEPT`, uninstall the release only with Helm 4.3 or later, Flux
 
 These behaviours were observed on Helm 3.22.2, 4.0.0, 4.2.0, 4.2.1, 4.3.0 and 4.3.2, Flux 2.10.1 (helm-controller 1.7.2), Fleet 0.17.0, helmfile 1.4.5 and Terraform 1.16.1 with the Helm provider 3.3.0.
 
-Like the at-risk findings, these never fail the run. The section reads only the CRDs written out in a component's `manifestFiles` and `preManifestFiles`. It does not see a CRD an upstream chart ships, a CRD a Kustomize build produces, or a CRD inside a template block or with a templated name. For a recipe target, or none, the manifest files are this `aicr`'s. For a bundle directory they are the bundle's own copies, and each release is the one the bundle's `bundle-info.yaml` records, so the answer is for exactly what that bundle installs. Three targets are reported as `not checked`: a recipe that names a manifest file this `aicr` does not have, a bundle built before `bundle-info.yaml` existed, and a bundle built for a deployer other than the `--deployer` given.
+Like the at-risk findings, these never fail the run. The section reads only the CRDs written out in a component's `manifestFiles` and `preManifestFiles`. It does not see a CRD an upstream chart ships, a CRD a Kustomize build produces, or a CRD inside a template block or with a templated name. For a recipe target, or none, the manifest files are this `aicr`'s. For a bundle directory they are the bundle's own copies, and each release is the one the bundle's `bundle-info.yaml` records, so the answer is for exactly what that bundle installs. A manifest file the bundle does not hold installs no CRD, which is the case for one whose render was empty when the bundle was built. Four targets are reported as `not checked`: a recipe that names a manifest file this `aicr` does not have, a bundle built before `bundle-info.yaml` existed, a bundle built for a deployer other than the `--deployer` given, and a bundle missing the folder of a release it records.
 
 ## Acting on the report
 

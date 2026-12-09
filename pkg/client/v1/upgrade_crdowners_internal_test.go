@@ -24,6 +24,7 @@ import (
 
 	"aicr.run/pkg/bundler"
 	"aicr.run/pkg/bundler/bundleinfo"
+	bundleconfig "aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/inventory"
@@ -267,22 +268,93 @@ func TestUpgradeCheckCRDOwnersReadsABundleTarget(t *testing.T) {
 	}
 }
 
+// The lookup finds each manifest file where the bundler puts it. A file whose
+// render is empty is never written, and that installs no CRD: it is not a
+// bundle the check could not read.
+func TestUpgradeCheckCRDOwnersReadsWhatTheBundlerWrites(t *testing.T) {
+	t.Parallel()
+
+	const conditionalManifest = "components/example-crds/manifests/conditional.yaml"
+	tests := []struct {
+		deployer bundleconfig.DeployerType
+		want     [2]string
+	}{
+		{bundleconfig.DeployerHelm, [2]string{"example-crds", "example-gateway-post"}},
+		{bundleconfig.DeployerFlux, [2]string{"example-system-example-crds", "gateway-system-example-gateway-post"}},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.deployer), func(t *testing.T) {
+			t.Parallel()
+
+			conditional := append(append([]byte("{{- if .Values.neverSet }}\n"),
+				crdManifest("conditional.example.io")...), []byte("{{- end }}\n")...)
+			f := &fakeCluster{source: manifestSource(t, map[string][]byte{
+				crdsOnlyManifest:    crdManifest("widgets.example.io"),
+				conditionalManifest: conditional,
+				gatewayManifest:     crdManifest("routes.example.io"),
+			})}
+			recipePath := filepath.Join(t.TempDir(), "to.yaml")
+			doc := "kind: RecipeResult\napiVersion: aicr.run/v1\nmetadata:\n  version: test\ncomponentRefs:\n" +
+				"  - name: example-crds\n    type: Helm\n    namespace: example-system\n" +
+				"    manifestFiles:\n      - " + crdsOnlyManifest + "\n      - " + conditionalManifest + "\n" +
+				"  - name: example-gateway\n    type: Helm\n    source: https://charts.invalid/synthetic\n" +
+				"    chart: synthetic\n    version: 1.0.0\n    namespace: gateway-system\n" +
+				"    manifestFiles:\n      - " + gatewayManifest + "\n"
+			if err := os.WriteFile(recipePath, []byte(doc), 0o600); err != nil {
+				t.Fatalf("setup: write %s: %v", recipePath, err)
+			}
+			client := f.client(t)
+			loaded, err := client.LoadRecipe(t.Context(), recipePath, "")
+			if err != nil {
+				t.Fatalf("setup: LoadRecipe: %v", err)
+			}
+			bundle := t.TempDir()
+			artifact, err := client.MakeBundle(t.Context(), loaded, BundleOptions{
+				Config: bundleconfig.NewConfig(bundleconfig.WithDeployer(tt.deployer)), OutputDir: bundle,
+			})
+			if err != nil || artifact.HasErrors() {
+				t.Fatalf("setup: MakeBundle() = %+v, %v", artifact, err)
+			}
+
+			report, err := client.UpgradeCheck(t.Context(),
+				UpgradeCheckRequest{From: FromCluster, To: bundle, Deployer: string(tt.deployer)})
+			if err != nil {
+				t.Fatalf("UpgradeCheck: %v", err)
+			}
+			if !report.CRDOwners.Checked {
+				t.Fatalf("CRDOwners = %+v, want checked", report.CRDOwners)
+			}
+			want := []inventory.CRDOwner{
+				{Name: "widgets.example.io", Component: "example-crds", Release: tt.want[0], Namespace: "example-system"},
+				{Name: "routes.example.io", Component: "example-gateway", Release: tt.want[1], Namespace: "gateway-system"},
+			}
+			if len(f.crdOpts) != 1 || !reflect.DeepEqual(f.crdOpts[0].Owners, want) {
+				t.Errorf("CRD owner reads = %+v, want one for %+v", f.crdOpts, want)
+			}
+		})
+	}
+}
+
 // A bundle the check cannot read the CRDs of is never reported clean, and
 // never read as this client's data instead.
 func TestUpgradeCheckCRDOwnersUnreadableBundleTarget(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name       string
-		built      string
-		files      [2]string
+		name  string
+		built string
+		files [2]string
+		// relisted replaces the gateway manifest's path in the bundle's recipe.
+		relisted   string
 		wantReason string
 	}{
-		{"built before the record existed", "", [2]string{}, "has no " + bundleinfo.FileName},
-		{"built for another deployer", "flux", [2]string{crdsOnlyManifest, gatewayManifest},
+		{"built before the record existed", "", [2]string{}, "", "has no " + bundleinfo.FileName},
+		{"built for another deployer", "flux", [2]string{crdsOnlyManifest, gatewayManifest}, "",
 			`built for the "flux" deployer`},
-		{"missing a manifest file the recipe lists", "helm", [2]string{"crds.yaml", ""},
-			gatewayManifest + " of component example-gateway is not in release example-gateway-post"},
+		{"recording a release whose folder is not there", "helm", [2]string{"crds.yaml", ""}, "",
+			"holds no folder for release example-gateway-post"},
+		{"listing a manifest file outside its release", "helm", [2]string{"crds.yaml", "crds.yaml"},
+			"../../001-example-crds/templates/crds.yaml", "is not a path inside a release"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -290,6 +362,17 @@ func TestUpgradeCheckCRDOwnersUnreadableBundleTarget(t *testing.T) {
 
 			f, recipePath := crdOwnerCluster(t)
 			bundle := crdOwnerBundle(t, recipePath, tt.built, tt.files)
+			if tt.relisted != "" {
+				bundled := filepath.Join(bundle, bundler.RecipeFileName)
+				doc, err := os.ReadFile(bundled)
+				if err != nil {
+					t.Fatalf("setup: %v", err)
+				}
+				doc = []byte(strings.Replace(string(doc), gatewayManifest, tt.relisted, 1))
+				if err = os.WriteFile(bundled, doc, 0o600); err != nil {
+					t.Fatalf("setup: %v", err)
+				}
+			}
 			report, err := f.client(t).UpgradeCheck(t.Context(),
 				UpgradeCheckRequest{From: FromCluster, To: bundle, Deployer: "helm"})
 			if err != nil {

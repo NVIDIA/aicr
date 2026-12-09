@@ -572,12 +572,18 @@ func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
 // bundledCRDNames returns the CRD names in the bundle's copy of a manifest
 // file that the recipe lists under component and release renders. A deployer
 // writes the file into the release's templates directory under its file name
-// or under its whole catalog path.
+// or under its whole catalog path, and writes none for a manifest whose
+// render is empty, so a file missing from a release that is there installs
+// no CRD.
 func bundledCRDNames(ctx context.Context, dir string, release *bundleinfo.Release,
 	component, file string) ([]string, error) {
 
 	if err := ctx.Err(); err != nil {
 		return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "CRD owner check canceled")
+	}
+	if !filepath.IsLocal(filepath.FromSlash(file)) {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"manifest file %s of component %s is not a path inside a release", file, component))
 	}
 	for _, name := range []string{path.Base(file), file} {
 		data, exists, err := bundleinfo.ReadFile(dir, path.Join(release.Path, "templates", name))
@@ -589,9 +595,14 @@ func bundledCRDNames(ctx context.Context, dir string, release *bundleinfo.Releas
 		}
 	}
 
-	return nil, errors.New(errors.ErrCodeNotFound, fmt.Sprintf(
-		"manifest file %s of component %s is not in release %s of the bundle, so the CRDs it installs are unknown",
-		file, component, release.Name))
+	folder, err := os.Stat(filepath.Join(dir, filepath.FromSlash(release.Path)))
+	if err != nil || !folder.IsDir() {
+		return nil, errors.New(errors.ErrCodeNotFound, fmt.Sprintf(
+			"the bundle holds no folder for release %s, so the CRDs component %s installs from %s are unknown",
+			release.Name, component, file))
+	}
+
+	return nil, nil
 }
 
 // upgradeCheckCRDOwners compares the CRDs to installs from manifest files
