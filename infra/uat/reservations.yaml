@@ -110,10 +110,13 @@ reservations:
   # `desired: 2` with no autoscaling. Separately, the reservation holds 6
   # instances (raised from 2 in the 2026-12-02 CT -> dev transfer), and two of
   # them are held by DGXC K8s platform non-prod EKS clusters. The 4 usable
-  # instances fit exactly these two rows. A further dispatch queues on its row's
-  # lease, or, for a nightly or daytime-up dispatch to aws-h100-dev-1 while its
-  # daytime cluster is held, is refused by the pre-batch guard. The capacity
-  # assertion therefore only catches capacity taken outside the two leases.
+  # instances fit exactly these two rows. A held cluster on either row consumes
+  # two of them after its lease is released. The capacity assertion reads live
+  # availability once per run (point in time), so it is the only check that sees
+  # held clusters across both rows. A third contender for one row's lease
+  # supersedes (cancels) the older pending run rather than queueing, and a
+  # nightly or daytime-up dispatch to aws-h100-dev-1 while its daytime cluster
+  # is held is refused by the pre-batch guard.
   #
   # The CT reservation these rows replaced shrank 12 -> 8 on 2026-12-02 and is
   # shared with other consumers (one of 8 free on 2026-12-08), so it can no
