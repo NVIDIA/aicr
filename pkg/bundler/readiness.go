@@ -499,10 +499,14 @@ func helmDeploys(name string) bool {
 // mentionsNicClusterPolicy is the check for a Flux chart the bundle cannot
 // render: whether a template could deploy a policy is then unknown, and any
 // mention in its files or its component values keeps the warning, whatever
-// its layout.
+// its layout. So does a kind the template computes, which a value completed
+// only at install time may set to NicClusterPolicy.
 func mentionsNicClusterPolicy(content []byte) bool {
-	return bytes.Contains(content, []byte("NicClusterPolicy"))
+	return bytes.Contains(content, []byte("NicClusterPolicy")) || templatedKindRE.Match(content)
 }
+
+// templatedKindRE matches a kind field whose value is a template action.
+var templatedKindRE = regexp.MustCompile(`(?m)^[\s-]*["']?kind["']?\s*:[^\n]*\{\{`)
 
 // renderedChartDeclaresNicClusterPolicy renders files once per chart version
 // and reports whether any render deploys a NicClusterPolicy.
