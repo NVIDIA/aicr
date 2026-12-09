@@ -15,4 +15,12 @@ AT RISK (advisory)
 
   No crossed transition record names a resource kind, so nothing was examined.
 
+CRD OWNERS (advisory)
+  CustomResourceDefinitions the target installs from manifest files, compared
+  with the Helm release that owns each one on the cluster. Helm refuses to
+  install a release over a CRD another release owns. Advisory only: this never
+  changes the exit code.
+
+  not checked: no cluster access requested
+
 1 component change, 0 need attention

@@ -1,0 +1,24 @@
+UPGRADE CHECK
+  from      cluster
+  to        ./bundles-v0.18.0
+  deployer  argocd
+
+NO COMPONENT CHANGES
+
+AT RISK (advisory)
+  Objects of the kinds the crossed transition records name that carry neither
+  Helm nor Argo CD ownership. AICR does not manage them and cannot restore
+  them; removing a CRD takes its objects with it. Advisory only: this never
+  changes the exit code.
+
+  No crossed transition record names a resource kind, so nothing was examined.
+
+CRD OWNERS (advisory)
+  CustomResourceDefinitions the target installs from manifest files, compared
+  with the Helm release that owns each one on the cluster. Helm refuses to
+  install a release over a CRD another release owns. Advisory only: this never
+  changes the exit code.
+
+  not checked: this deployer installs no Helm release, so nothing checks who
+  owns a CRD
+

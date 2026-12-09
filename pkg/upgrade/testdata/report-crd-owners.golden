@@ -1,0 +1,34 @@
+UPGRADE CHECK
+  from      cluster
+  to        ./bundles-v0.18.0
+  deployer  helm
+
+NO COMPONENT CHANGES
+
+AT RISK (advisory)
+  Objects of the kinds the crossed transition records name that carry neither
+  Helm nor Argo CD ownership. AICR does not manage them and cannot restore
+  them; removing a CRD takes its objects with it. Advisory only: this never
+  changes the exit code.
+
+  No crossed transition record names a resource kind, so nothing was examined.
+
+CRD OWNERS (advisory)
+  CustomResourceDefinitions the target installs from manifest files, compared
+  with the Helm release that owns each one on the cluster. Helm refuses to
+  install a release over a CRD another release owns. Advisory only: this never
+  changes the exit code.
+
+  10 CRDs in the target's manifest files, 2 installed on the cluster.
+
+  COMPONENT         CRD                                   OWNED BY                                    INSTALLED FROM
+  ---------         ---                                   --------                                    --------------
+  gateway-api-crds  gateways.gateway.networking.k8s.io    agentgateway-system/agentgateway-crds-post  gateway-api-system/gateway-api-crds
+  gateway-api-crds  httproutes.gateway.networking.k8s.io  (no Helm release)                           gateway-api-system/gateway-api-crds
+
+  2 CRDs owned by something else. Before applying, set
+  app.kubernetes.io/managed-by=Helm and the meta.helm.sh/release-name and
+  meta.helm.sh/release-namespace annotations on each CRD to the release under
+  INSTALLED FROM, shown as namespace/name. First confirm that the release
+  under OWNED BY keeps the CRD when it is uninstalled.
+

@@ -80,5 +80,11 @@
         "name": "beta-store-pv"
       }
     ]
+  },
+  "crdOwners": {
+    "checked": false,
+    "reason": "no cluster access requested",
+    "expected": 0,
+    "installed": 0
   }
 }

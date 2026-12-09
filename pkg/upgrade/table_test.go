@@ -589,6 +589,9 @@ func TestWriteTableGolden(t *testing.T) {
 		{"at risk nothing declared", "report-at-risk-nothing-declared.golden", atRiskNothingDeclaredReport},
 		{"at risk unattributed kind", "report-at-risk-unattributed.golden", atRiskUnattributedKindReport},
 		{"at risk not scanned", "report-at-risk-not-scanned.golden", atRiskNotScannedReport},
+		{"crd owners findings", "report-crd-owners.golden", crdOwnersFindingsReport},
+		{"crd owners clean", "report-crd-owners-clean.golden", crdOwnersCleanReport},
+		{"crd owners not checked", "report-crd-owners-not-checked.golden", crdOwnersNotCheckedReport},
 		// The note has to survive the no-changes early return: "NO COMPONENT
 		// CHANGES" with nothing beside it is exactly where a reader would
 		// conclude that object names held.
@@ -628,6 +631,7 @@ func TestReportJSONGolden(t *testing.T) {
 		{"mixed", "report-mixed.json.golden", mixedReport},
 		{"identity", "report-identity.json.golden", identityReport},
 		{"object names", "report-objectnames.json.golden", objectNameReport},
+		{"crd owners", "report-crd-owners.json.golden", crdOwnersFindingsReport},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
