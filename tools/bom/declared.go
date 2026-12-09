@@ -22,44 +22,87 @@ import (
 	"path"
 	"path/filepath"
 
+	"k8s.io/apimachinery/pkg/util/sets"
+
 	"aicr.run/pkg/bom"
 	"aicr.run/pkg/errors"
 )
 
+// declaredRequiredComponents names the components whose operators launch
+// images that no render of their chart shows. Each must keep an images.yaml,
+// so deleting one fails the survey instead of narrowing the BOM.
+var declaredRequiredComponents = sets.New("agentgateway", "grove", "runai-cluster")
+
 // readDeclaredImages returns the launched images of the entry that
 // bom.DeclaredImages.ChartFor selects in c's images.yaml for c's registry
 // repository, chart and version, or nil when c has no images.yaml. It returns
-// an ErrCodeInvalidRequest error when the file is invalid, when no entry or
-// several entries apply, or when c deploys no Helm chart, and an
+// an ErrCodeNotFound error when c is in declaredRequiredComponents and has no
+// images.yaml, an ErrCodeInvalidRequest error when the file is invalid, when
+// no entry or several entries apply, or when c deploys no Helm chart, and an
 // ErrCodeInternal error when the recipes directory cannot be opened.
 func readDeclaredImages(repoRoot string, c component, version string) ([]bom.DeclaredImage, error) {
-	root, err := os.OpenRoot(filepath.Join(repoRoot, "recipes"))
-	if stderrors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, errors.Wrap(errors.ErrCodeInternal, "open recipes root", err)
-	}
-	defer root.Close() // read-only handle
-	data, err := readBoundedFile(root, path.Join("components", c.Name, bom.DeclaredImagesFile))
-	if stderrors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
+	d, found, err := loadDeclaredImages(repoRoot, c.Name)
 	if err != nil {
 		return nil, err
 	}
-	d, err := bom.ParseDeclaredImages(c.Name, data)
-	if err != nil {
-		return nil, err
+	if !found {
+		if declaredRequiredComponents.Has(c.Name) {
+			return nil, missingDeclaredImages(c.Name)
+		}
+		return nil, nil
 	}
 	if c.kind() != kindHelm {
-		return nil, errors.NewWithContext(errors.ErrCodeInvalidRequest,
-			fmt.Sprintf("component %q declares images in %s but deploys no Helm chart", c.Name, bom.DeclaredImagesFile),
-			map[string]any{componentContextKey: c.Name})
+		return nil, declaredWithoutChart(c.Name)
 	}
 	entry, err := d.ChartFor(c.Helm.DefaultRepository, c.effectiveChart(), version)
 	if err != nil {
 		return nil, err
 	}
 	return entry.Launched, nil
+}
+
+// loadDeclaredImages returns the parsed images.yaml of the named component
+// under repoRoot. found is false when the component has none. It returns an
+// ErrCodeInvalidRequest error when the file is invalid, and an
+// ErrCodeInternal error when the recipes directory cannot be opened.
+func loadDeclaredImages(repoRoot, name string) (d *bom.DeclaredImages, found bool, err error) {
+	root, err := os.OpenRoot(filepath.Join(repoRoot, "recipes"))
+	if stderrors.Is(err, fs.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, errors.Wrap(errors.ErrCodeInternal, "open recipes root", err)
+	}
+	defer root.Close() // read-only handle
+	data, err := readBoundedFile(root, path.Join("components", name, bom.DeclaredImagesFile))
+	if stderrors.Is(err, fs.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	d, err = bom.ParseDeclaredImages(name, data)
+	if err != nil {
+		return nil, false, err
+	}
+	return d, true, nil
+}
+
+// declaredWithoutChart returns the ErrCodeInvalidRequest error for an
+// images.yaml on a component whose registry entry deploys no Helm chart.
+func declaredWithoutChart(name string) error {
+	return errors.NewWithContext(errors.ErrCodeInvalidRequest,
+		fmt.Sprintf("component %q declares images in %s but deploys no Helm chart", name, bom.DeclaredImagesFile),
+		map[string]any{componentContextKey: name})
+}
+
+// missingDeclaredImages returns the ErrCodeNotFound error for a component in
+// declaredRequiredComponents that has no images.yaml.
+func missingDeclaredImages(name string) error {
+	return errors.NewWithContext(errors.ErrCodeNotFound, fmt.Sprintf(
+		"component %q has no recipes/components/%s/%s, which declaredRequiredComponents requires. Restore it, or, "+
+			"if its operator no longer launches images its chart does not render, remove the component from "+
+			"declaredRequiredComponents in tools/bom/declared.go",
+		name, name, bom.DeclaredImagesFile),
+		map[string]any{componentContextKey: name})
 }
