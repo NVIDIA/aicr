@@ -633,7 +633,9 @@ func findDirectEnum(schema *yaml.Node) []string {
 		case builtinValuesKey:
 			seq := schema.Content[i+1]
 			if seq.Kind != yaml.SequenceNode {
-				continue
+				// A present extension that is not a list: reported so the
+				// comparison fails rather than the site being dropped.
+				return []string{"<" + builtinValuesKey + " is not a list>"}
 			}
 			out = make([]string, 0, len(seq.Content))
 			for _, c := range seq.Content {
