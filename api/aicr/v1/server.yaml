@@ -50,8 +50,11 @@ info:
     - **Snapshot-based recipe generation** (`aicr recipe --snapshot`) — evaluates constraints
       against snapshot data to produce a cluster-aware recipe.
 
-    - **External data overlays** (`aicr recipe --data`, `aicr bundle --data`) — overlays
-      custom components and overlays from a local directory onto embedded recipe data.
+    - **Choosing a catalog per request** (`aicr recipe --data`, `aicr bundle --data`) —
+      the CLI selects a catalog for each command. The API server serves one catalog,
+      selected when it starts with `AICR_DATA_DIR` and `AICR_EXTERNAL_ONLY` (an
+      operator-mounted directory, layered on the embedded catalog or standalone); a
+      request cannot select another.
 
     - **Identity inheritance** (`aicr recipe --inherit-from`) reads a prior recipe file or
       bundle directory from the local filesystem, so the resolved recipe keeps the namespace,
@@ -1007,8 +1010,9 @@ components:
         enum: [embedded, layered, standalone]
       description: >-
         Mode of the one catalog this server serves, as resolved recipes record
-        it in metadata.catalog.mode. Absent when the server cannot identify its
-        catalog.
+        it in metadata.catalog.mode. Set on every response the handler writes,
+        errors included; the server starts only with a catalog it captured and
+        identified.
       example: embedded
     CatalogDigest:
       schema:
@@ -1016,8 +1020,9 @@ components:
         pattern: '^sha256:[0-9a-f]{64}$'
       description: >-
         Content digest of the catalog this server serves, as resolved recipes
-        record it in metadata.catalog.digest. Absent when the server cannot
-        identify its catalog.
+        record it in metadata.catalog.digest. Set on every response the handler
+        writes, errors included; the server starts only with a catalog it
+        captured and identified.
       example: "sha256:85e1b96d09a6cd0d998aac581a85b9672f74139bee347e950c698dc700c6d88b"
 
   parameters:

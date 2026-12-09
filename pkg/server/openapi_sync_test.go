@@ -613,34 +613,35 @@ func findEnumInSchemaSibling(paramObj *yaml.Node) []string {
 	return nil
 }
 
-// findDirectEnum returns the "enum" array of a schema mapping, or nil.
 // builtinValuesKey lists a criteria field's built-in values without closing
 // the field to a catalog's own.
 const builtinValuesKey = "x-aicr-builtin-values"
 
+// findDirectEnum returns the built-in values a schema mapping lists, or nil.
+// A schema with an "enum" key anywhere, before or after the built-in values,
+// is closed to a catalog's own values and is reported as such.
 func findDirectEnum(schema *yaml.Node) []string {
 	if schema == nil || schema.Kind != yaml.MappingNode {
 		return nil
 	}
+	var out []string
 	for i := 0; i+1 < len(schema.Content); i += 2 {
-		if schema.Content[i].Value == "enum" {
+		switch schema.Content[i].Value {
+		case "enum":
 			// A closed enum: reported so the comparison fails.
 			return []string{"<closed enum>"}
+		case builtinValuesKey:
+			seq := schema.Content[i+1]
+			if seq.Kind != yaml.SequenceNode {
+				continue
+			}
+			out = make([]string, 0, len(seq.Content))
+			for _, c := range seq.Content {
+				out = append(out, c.Value)
+			}
 		}
-		if schema.Content[i].Value != builtinValuesKey {
-			continue
-		}
-		seq := schema.Content[i+1]
-		if seq.Kind != yaml.SequenceNode {
-			return nil
-		}
-		out := make([]string, 0, len(seq.Content))
-		for _, c := range seq.Content {
-			out = append(out, c.Value)
-		}
-		return out
 	}
-	return nil
+	return out
 }
 
 func stripAny(s []string) []string {
