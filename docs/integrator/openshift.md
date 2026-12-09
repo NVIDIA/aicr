@@ -64,7 +64,7 @@ The Operator Lifecycle Manager provides a declarative approach to managing opera
 
 ### Operator Version Pinning
 
-Three OLM Subscriptions install an exact operator version (CSV) instead of whichever version heads their channel, so a fresh install approved as this guide describes gets the same operator, and the operand images its CSV lists, on every cluster (#3660). No AICR check verifies the installed CSV: the readiness gate accepts any `Succeeded` CSV, and a cluster already on another version, for example after an earlier Automatic install, keeps it while every deployer reports success. Confirm the installed CSV as [Existing installs](#existing-installs) describes.
+Three OLM Subscriptions install an exact operator version (CSV) instead of whichever version heads their channel, so a fresh install approved as this guide describes gets the same operator, and the operand images its CSV lists, on every cluster (#3660). No AICR check verifies the installed CSV's version: the GPU Operator and cert-manager readiness gates accept any `Succeeded` CSV in their namespace, the Network Operator's accepts any `Succeeded` CSV of its own package, and a cluster already on another version, for example after an earlier Automatic install, keeps it while every deployer reports success. Confirm the installed CSV as [Existing installs](#existing-installs) describes.
 
 | Component | Pinned CSV | Channel |
 |---|---|---|
@@ -101,7 +101,7 @@ OLM creates an InstallPlan for the pinned CSV and waits. Nothing that needs the 
    oc wait csv "${PIN}" -n "${NAMESPACE}" --for=jsonpath='{.status.phase}'=Succeeded --timeout=10m
    ```
 
-   Wait for the pinned CSV by name: the readiness gate accepts any `Succeeded` CSV in the namespace, so it can pass on an older version or, in `gpu-operator`, on cert-manager's copied CSV.
+   Wait for the pinned CSV by name: no readiness gate checks the version, so a gate can pass on an older version of the operator, and the GPU Operator's gate, which accepts any `Succeeded` CSV in `gpu-operator`, can pass on cert-manager's copied CSV.
 
 4. Continue the deployment: run `deploy.sh` again, or sync the failed Argo CD Applications as [Deployers](#deployers) describes. On Flux, `cert-manager-ocp`, `network-operator-ocp` and `gpu-operator-ocp` fail their first install until the plan is approved, and helm-controller retries a failed install only by uninstalling it, so they can stay failed after approval. Once the pinned CSV has `Succeeded`, run each failed `HelmRelease` again, for example `flux reconcile helmrelease gpu-operator-ocp -n flux-system --force` (substitute the bundle's `--flux-namespace`). Reconcile `network-operator-ocp` before `gpu-operator-ocp`: `gpu-operator-ocp` depends on it, and `--force` does not bypass that dependency.
 
@@ -151,11 +151,13 @@ Each OLM component carries a `readiness.yaml` with Chainsaw assertions:
 2. **Subscription installed** — the Subscription's `status.installedCSV` is not empty. Only the cert-manager gate checks this.
 
 OLM advances the CSV to `Succeeded` only once the operator's install strategy
-(its Deployment) reports available. The CSV check matches any `Succeeded` CSV in
-the namespace, not the operator's own: in `gpu-operator`, OLM's copy of the
-cert-manager CSV (cert-manager installs for all namespaces) can satisfy it
-unless CSV copying is disabled. Any gate can also pass on an older version of
-the operator's own CSV.
+(its Deployment) reports available. The GPU Operator and cert-manager CSV
+checks match any `Succeeded` CSV in the namespace, not the operator's own: in
+`gpu-operator`, OLM's copy of the cert-manager CSV (cert-manager installs for
+all namespaces) can satisfy it unless CSV copying is disabled. cert-manager's
+gate also checks that its Subscription reports an `installedCSV`. The Network
+Operator's check matches only its own package's CSV. No gate checks the pinned
+version, so an older CSV of the operator's own package still passes.
 To confirm the operator itself installed, check its CSV by name as
 [Approving the install](#approving-the-install) describes.
 
@@ -334,7 +336,7 @@ NAMESPACE="gpu-operator"  # replace with the operator's namespace
 oc get deployment -n "${NAMESPACE}"
 ```
 
-The readiness gate asserts only the first of these, the CSV phase — OLM advances a CSV to `Succeeded` only once the operator's Deployment reports available, so that one signal covers both. If you used `--readiness-hooks`, Helm waited for the gate's assertions to pass before applying CRs, but the gate accepts any `Succeeded` CSV in the namespace (see [Readiness Gates](#readiness-gates)), so check the operator's CSV by name as [Approving the install](#approving-the-install) describes.
+The readiness gate asserts only the first of these, the CSV phase — OLM advances a CSV to `Succeeded` only once the operator's Deployment reports available, so that one signal covers both. If you used `--readiness-hooks`, Helm waited for the gate's assertions to pass before applying CRs, but no gate checks the version, and the GPU Operator and cert-manager gates accept any `Succeeded` CSV in the namespace (see [Readiness Gates](#readiness-gates)), so check the operator's CSV by name as [Approving the install](#approving-the-install) describes.
 
 ### 5. Monitor Component Rollout
 
@@ -546,16 +548,22 @@ Then uninstall in stages:
      fi
    ```
 
-2. First check that no other operator uses the namespace. Removing the release deletes the OperatorGroup, and without one OLM marks every CSV in the namespace `Failed` with `NoOperatorGroup`, not only the Network Operator's, and cannot install a Subscription still waiting there. The block stops on any CSV of the namespace's own that is not the Network Operator's, and on any Subscription other than the two Network Operator names, including one that has no CSV yet. It cannot see one created after it runs, so keep other installations out of the namespace until step 3 is done. The stock layout gives the Network Operator its own namespace. If the block lists another operator, do not remove this release while that operator uses the namespace: re-creating the OperatorGroup afterwards leaves a window in which OLM fails its CSV, and creating a second one beforehand fails every CSV there. Move the other operator to a namespace of its own, or remove it, first:
+2. First check that no other operator uses the namespace. Removing the release deletes the OperatorGroup, and without one OLM marks every CSV in the namespace `Failed` with `NoOperatorGroup`, not only the Network Operator's, and cannot install a Subscription still waiting there. The block identifies the Network Operator's CSVs by the package label OLM sets on its Subscription, `operators.coreos.com/<package>.<namespace>` (OLM shortens a long one to 63 characters, so the block reads it rather than building it), and stops if the Subscription is missing or carries no such label. It stops on any CSV of the namespace's own without that label, and on any Subscription other than the two Network Operator names, including one that has no CSV yet. It cannot see one created after it runs, so keep other installations out of the namespace until step 3 is done. The stock layout gives the Network Operator its own namespace. If the block lists another operator, do not remove this release while that operator uses the namespace: re-creating the OperatorGroup afterwards leaves a window in which OLM fails its CSV, and creating a second one beforehand fails every CSV there. Move the other operator to a namespace of its own, or remove it, first:
 
    ```bash
    NAMESPACE="nvidia-network-operator"      # replace with the component's namespace
    SUBSCRIPTION="nvidia-network-operator"   # replace with the component's subscription.name, if set
    oc get namespace "${NAMESPACE}" -o name &&
-     CSVS="$(oc get csv -n "${NAMESPACE}" -l '!olm.copiedFrom' -o name)" &&
+     PACKAGE_LABEL="$(oc get subscription "${SUBSCRIPTION}" -n "${NAMESPACE}" \
+       -o go-template='{{range $k, $v := .metadata.labels}}{{$k}}{{"\n"}}{{end}}' |
+       grep '^operators\.coreos\.com/')" &&
+     [ "$(printf '%s\n' "${PACKAGE_LABEL}" | wc -l)" -eq 1 ] || {
+       echo "Stop: cannot read one OLM package label from Subscription ${SUBSCRIPTION} in ${NAMESPACE}"
+       false
+     } &&
+     CSVS="$(oc get csv -n "${NAMESPACE}" -l "!olm.copiedFrom,!${PACKAGE_LABEL}" -o name)" &&
      SUBS="$(oc get subscription -n "${NAMESPACE}" -o name)" &&
-     OTHERS="$( { printf '%s\n' "${CSVS}" |
-         grep -v -e '^$' -e '^clusterserviceversion.operators.coreos.com/nvidia-network-operator\.'
+     OTHERS="$( { printf '%s\n' "${CSVS}" | grep -v -e '^$'
        printf '%s\n' "${SUBS}" |
          grep -v -x -F -e '' -e "subscription.operators.coreos.com/${SUBSCRIPTION}" \
            -e 'subscription.operators.coreos.com/nvidia-network-operator-certified'
