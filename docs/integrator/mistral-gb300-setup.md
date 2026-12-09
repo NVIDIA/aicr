@@ -27,8 +27,9 @@ of Mistral's DCGM exporter. The bundle still installs `kube-prometheus-stack`,
 but with the GPU Operator and the adapter left out no enabled component
 declares a metric to keep, so that Prometheus keeps no series and the bundle
 logs a warning. It stays empty until the qualified DCGM scrape lands, or until
-you name the series to keep with `--runtime-metrics-series` (see
-[Autoscaling on a workload metric](../user/component-catalog.md#autoscaling-on-a-workload-metric)).
+you name the series to keep with `--runtime-metrics-series`. That flag keeps
+series only for a consumer you deploy yourself: nothing in this bundle reads
+them, because Prometheus Adapter is left out.
 Snapshot-based generation requires
 `GPU.hardware.driver-loaded` and `K8s.policy.devicePlugin.enabled` to be
 `true`, so a cluster created without Mistral's GPU Operator fails closed
@@ -57,9 +58,11 @@ AICR release installed, one another AICR recipe installed (for example
 `--service generic`), and one installed by hand. A snapshot of any of them
 resolves as `mistral-managed`, and that bundle contains no GPU Operator.
 
-Do not sync a `mistral-managed` bundle with Argo CD or Flux over a GPU
-Operator that AICR installed. A sync that prunes removes the GPU Operator the
-bundle no longer contains, and the cluster is left without a GPU stack.
+Do not apply a `mistral-managed` bundle over a GPU Operator that AICR
+installed, with any deployer whose apply removes a release the new bundle no
+longer contains. An Argo CD or Flux sync that prunes removes it, and the
+Terraform upgrade flow destroys the `gpu-operator` module. The cluster is left
+without a GPU stack.
 
 To keep an AICR-installed GPU Operator and label it, first confirm the release
 is AICR's and not Mistral's. Both use Helm release `gpu-operator` in namespace
@@ -67,8 +70,8 @@ is AICR's and not Mistral's. Both use Helm release `gpu-operator` in namespace
 if both hold:
 
 - the cluster was created without Mistral's GPU Operator option, and
-- you installed the release from an AICR bundle: its `deploy.sh`, or the
-  Argo CD or Flux objects the bundle generated.
+- you installed the release from an AICR bundle, generated with any
+  `--deployer`.
 
 Then generate the recipe from criteria with
 `--profile gpuStack=operator-managed` (see

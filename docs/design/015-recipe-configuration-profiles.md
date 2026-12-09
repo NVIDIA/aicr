@@ -739,7 +739,8 @@ change**:
   components keep #1531's satisfied-externally semantics unchanged.
   Restoring owned-component subset redeploys requires a contract for
   validating externally satisfied components — explicit follow-up work
-  if demand appears.
+  if demand appears. A component the selected value gated off is exempt:
+  it is absent from every output and passes (see [install-gated components](#amendment-install-gated-components-2026-11)).
 - The synthetic `enabled` path does not block unrelated value paths on
   those components; value locking is governed by the explicit owned
   paths.
@@ -770,7 +771,9 @@ that lands exactly on the qualified value passes instead of
 false-rejecting. Presence verdicts are symmetric across writers: at
 unrelated components, subset omission and explicit disables both pass;
 at locked components, omission rejects (evaluability) and a divergent
-disable rejects (state).
+disable rejects (state). A locked component the selected value gated off
+is the exception: its omission passes and enabling it rejects (see
+[install-gated components](#amendment-install-gated-components-2026-11)).
 
 Per-surface checks (the override matcher above) remain as **early
 diagnostics only**: they attribute a divergence to the flag that
@@ -1503,7 +1506,8 @@ recurrence — the shape the Problem section expects.
     the base configuration.
   - **Narrowed `bundlers` subsets**: subsets omitting any component
     contributing to the effective lock set are rejected on profiled
-    recipes (see Override locking); restoring them requires an
+    recipes (see Override locking), except a component the selected
+    value gated off; restoring them requires an
     externally-satisfied validation contract — explicit follow-up
     work.
   - **Client migration**: new servers reject the family on `/v1` (see

@@ -711,15 +711,16 @@ subtypes:
 - `unknown`: API discovery failed before the `ClusterPolicy` API was found, or
   that API exists but could not be listed.
 
-The reading is always emitted. With no `ClusterPolicy` the `policy` subtype
+The reading is emitted whenever policy collection succeeds. With no `ClusterPolicy` the `policy` subtype
 holds only `installedBy: none`, so a producer that omits the subtype in that
 case leaves the reading unavailable.
 
 Interpretation is fail-closed. On Mistral, `foreign` qualifies
 `gpuStack=mistral-managed`, and `none` or `aicr` qualifies
-`operator-managed`. `unknown` matches no constraint, and a snapshot without
-the reading, from an earlier AICR release or an external producer that does
-not emit it, reports it unavailable and fails both values.
+`operator-managed`. `unknown` matches no constraint. A snapshot without the
+reading reports it unavailable and fails both values: one from an earlier AICR
+release, one from an external producer that does not emit it, or one whose
+policy collection failed and was skipped.
 
 The constraint path is `K8s.policy.installedBy`.
 
