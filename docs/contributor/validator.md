@@ -892,7 +892,10 @@ a manifest-only component in a generated chart stamped with the AICR version.
 Flux also renders a component's post-manifests in a separate `-post` chart.
 So a manifest should not make the name or presence of an object a check
 derives, such as a Nodewright CR, depend on `.Chart.Version` or
-`.Chart.Name`.
+`.Chart.Name`. Secondary-network discovery also renders each network
+manifest with the Flux chart's name and a development chart version, and
+fails with `INVALID_REQUEST` naming the manifest when that declares
+different networks than the Helm bundle's render.
 
 A catalog entry can run a check under another name: its first argument names
 the check `validators.Run` dispatches on (`v1.ValidatorEntry.Check`). The

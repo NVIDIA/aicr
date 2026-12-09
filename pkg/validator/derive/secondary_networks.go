@@ -26,6 +26,8 @@ import (
 	"sort"
 	"strings"
 
+	"aicr.run/pkg/bundler/deployer"
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/manifest"
 	"aicr.run/pkg/recipe"
@@ -200,11 +202,11 @@ func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, re
 			return declaredSecondaryNetworks{}, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "deriving secondary networks from the recipe catalog")
 		}
 		paths := append(append([]string(nil), ref.PreManifestFiles...), ref.ManifestFiles...)
-		for _, path := range paths {
+		for i, path := range paths {
 			if !v1.DeploysObjects(path) {
 				continue
 			}
-			local, helm, err := networkManifest(goCtx, dp, ref, path)
+			local, helm, err := networkManifest(goCtx, dp, ref, path, i < len(ref.PreManifestFiles))
 			if err != nil {
 				return declaredSecondaryNetworks{}, err
 			}
@@ -241,10 +243,11 @@ func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, re
 				}
 				if !sameSecondaryNetworks(networks, helmNetworks) || !maps.Equal(pools, helmPools) {
 					return declaredSecondaryNetworks{}, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-						"manifest %s for component %s declares different secondary networks under Helm's default, "+
-							"as Flux renders it in the cluster, than under the local bundle formats, which keep an explicit "+
-							"false, zero or empty value: the networks deployed depend on the deployer, so write the template "+
-							"so both agree, for example with an explicit if", path, ref.Name))
+						"manifest %s for component %s declares different secondary networks as Flux renders it in the cluster, "+
+							"with Helm's default and its own chart name and version, than as the local bundle formats render it, "+
+							"keeping an explicit false, zero or empty value and the component's chart: the networks deployed "+
+							"depend on the deployer, so write the template so both agree, for example with an explicit if and "+
+							"names that do not use .Chart.Name or .Chart.Version", path, ref.Name))
 				}
 			}
 			if err := mergeSecondaryNetworks(byKey, networks, ref.Name); err != nil {
@@ -281,13 +284,19 @@ var templateActionOpen = []byte("{{")
 
 // networkManifest returns path rendered with its component's values, as the
 // local bundle formats render it (local) and, when that differs, as Helm
-// renders it for Flux (helm). The two differ only in default: Helm's returns
-// its fallback for an explicit false, zero, or empty value, while the local
-// formats keep the value (manifest.RenderInput.SprigDefault). A file with no
-// template action is its own rendered output and is returned as read,
-// without resolving values; every other file is rendered, and a render
-// failure is an error.
-func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, path string) (local, helm []byte, err error) {
+// renders it for Flux (helm). The two differ in default, where Helm's returns
+// its fallback for an explicit false, zero, or empty value while the local
+// formats keep the value (manifest.RenderInput.SprigDefault), and in the
+// chart: Flux packages the manifests in a chart of its own
+// (deployer.FluxManifestChartName), versioned with the AICR build that wrote
+// the bundle. Validation cannot know that build, so the Flux pass uses the
+// development chart version, which no component version equals: a name that
+// depends on .Chart.Name or .Chart.Version renders differently and is
+// reported. pre reports whether path is one of ref's pre-manifests. A file
+// with no template action is its own rendered output and is returned as
+// read, without resolving values; every other file is rendered, and a
+// render failure is an error.
+func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, path string, pre bool) (local, helm []byte, err error) {
 	content, err := recipe.GetManifestContentWithContext(goCtx, dp, path)
 	if err != nil {
 		return nil, nil, catalogReadError(goCtx, err,
@@ -311,6 +320,8 @@ func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.C
 			fmt.Sprintf("failed to render secondary network manifest %s for component %s", path, ref.Name), err)
 	}
 	input.SprigDefault = true
+	input.ChartName = deployer.FluxManifestChartName(ref, pre)
+	input.ChartVersion = defaults.DevChartVersion
 	if helm, err = manifest.Render(content, input); err != nil {
 		return nil, nil, errors.Wrap(errors.ErrCodeInternal,
 			fmt.Sprintf("failed to render secondary network manifest %s for component %s", path, ref.Name), err)

@@ -1061,6 +1061,48 @@ func TestDiscoverSecondaryNetworks_DeployerDependentNetwork(t *testing.T) {
 		{"default true over true", `{{- if default true (index .Values "custom-nets").rdmaCni.enabled }}`, true, "apps/rdma-net", false},
 		{"explicit if over false", `{{- if (index .Values "custom-nets").rdmaCni.enabled }}`, false, "", false},
 	}
+	// Flux renders the manifests in a chart of its own, so a name built
+	// from .Chart.Name or .Chart.Version depends on the deployer, except
+	// where the chart names agree: a manifest-only component's Flux chart
+	// carries its name.
+	t.Run("names from the chart", func(t *testing.T) {
+		t.Parallel()
+		withChart := recipe.ComponentRef{Name: "custom-nets", Namespace: "apps", Chart: "upstream",
+			Source: "https://example.invalid/charts", Version: "1.2.3"}
+		manifestOnly := recipe.ComponentRef{Name: "custom-nets", Namespace: "apps"}
+		for _, tc := range []struct {
+			name, nadName string
+			ref           recipe.ComponentRef
+			wantKeys      string
+			wantErr       bool
+		}{
+			{"chart name with an upstream chart", "{{ .Chart.Name }}-net", withChart, "", true},
+			{"chart name of a manifest-only component", "{{ .Chart.Name }}-net", manifestOnly, "apps/custom-nets-net", false},
+			{"chart version", `net-{{ .Chart.Version | replace "." "-" }}`, manifestOnly, "", true},
+		} {
+			path := "components/custom-nets/manifests/nad.yaml"
+			dp := providertest.NewMap(map[string][]byte{path: []byte(strings.Replace(nad, "name: rdma-net", "name: "+tc.nadName, 1))})
+			ref := tc.ref
+			ref.ManifestFiles = []string{path}
+			got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref})
+			if tc.wantErr {
+				if err == nil {
+					t.Errorf("%s: discoverSecondaryNetworks() = %v, want an error", tc.name, networkKeys(got.networks))
+					continue
+				}
+				errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+				continue
+			}
+			if err != nil {
+				t.Errorf("%s: discoverSecondaryNetworks() error = %v", tc.name, err)
+				continue
+			}
+			if keys := strings.Join(networkKeys(got.networks), ","); keys != tc.wantKeys {
+				t.Errorf("%s: networks = %q, want %q", tc.name, keys, tc.wantKeys)
+			}
+		}
+	})
+
 	// The same networks in a different document order are the same
 	// declaration: both renders deploy them.
 	t.Run("same networks in another order", func(t *testing.T) {

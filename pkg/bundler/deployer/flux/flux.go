@@ -519,7 +519,7 @@ func (g *Generator) generateComponentResources(ctx context.Context, ref recipe.C
 	// exist, and rewire the primary's dependsOn to point at the pre release.
 	// Chain becomes: previous → <name>-pre → <name> → <name>-post → next.
 	if hasPreManifests {
-		preName := ref.Name + "-pre"
+		preName := deployer.FluxManifestChartName(ref, true)
 		preDir, preDirErr := deployer.SafeJoin(outputDir, preName)
 		if preDirErr != nil {
 			return nil, preDirErr
@@ -1011,7 +1011,7 @@ func buildComponentSummaries(sortedRefs []recipe.ComponentRef, preManifests, man
 		// Reflect that in the README so the table matches the generated CRs.
 		primaryDependsOn := headDependsOn
 		if len(preManifests[ref.Name]) > 0 {
-			preName := ref.Name + "-pre"
+			preName := deployer.FluxManifestChartName(ref, true)
 			summaries = append(summaries, ComponentSummary{
 				Name:         preName,
 				Type:         summaryTypeHelmRelease,
