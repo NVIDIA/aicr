@@ -6,8 +6,8 @@
 [#2516](https://github.com/NVIDIA/aicr/issues/2516).
 Documentation only. [Draft catalog implementation #4246](https://github.com/NVIDIA/aicr/pull/4246)
 provides generation examples, not shipped or mixed-hardware-qualified support.
-The design remains under review, including the pool input model and propagation
-of pool settings beyond the GPU driver.
+The proposed input contract and propagation of pool settings beyond the GPU
+driver remain under review.
 The single-file recipe input and interim validation guard are proposed changes;
 neither is implemented by #4246.
 
@@ -38,8 +38,8 @@ AICR combines [overlays](../contributor/recipe.md) selected by criteria into a
 recipe. Bundling turns it into deployment artifacts;
 [structured overrides](../user/bundling.md#override-values) supply values
 without selecting more overlays. The experimental pool fields use a component
-convention, not top-level AICRConfig fields. The recipe-owned pool input still
-needs design work.
+convention, not top-level AICRConfig fields. The recipe-owned pool input is
+proposed below; its component mappings remain to be implemented.
 
 The existing [driver manifest](../../recipes/components/gpu-operator/manifests/nvidia-driver.yaml)
 and [post-manifest mechanism](../user/component-catalog.md#opt-in-nvidiadriver-cr-ownership)
@@ -109,10 +109,10 @@ matcher, structured overrides and native manifests; GPU Operator receives one
 non-default driver policy per pool, with networking and node-module settings
 generated separately from the same input.
 
-This is a proposed direction. The final recipe-owned input, rules for shared
-settings and composition boundaries remain design work. The example is evidence
-about generation mechanics, not a requirement to adopt one blanket recipe or
-a catalog of qualified hardware combinations. A narrow deployment experiment
+The contract below is proposed; complete component mappings and composition
+boundaries remain design work. The example demonstrates generation mechanics;
+it does not require one blanket recipe or a catalog of qualified hardware
+combinations. A narrow deployment experiment
 can inform those choices without making production recipe development or
 end-to-end qualification prerequisites for agreeing on the generator's scope.
 
@@ -120,7 +120,7 @@ end-to-end qualification prerequisites for agreeing on the generator's scope.
 
 1. Describe the pools in one `pools.yaml` input file, including identity, hardware,
    selection and required software settings. Shared defaults come from the
-   NVKE catalog; the input model must also account for workload intent.
+   NVKE catalog; each pool records its hardware and workload intent.
 2. Generate a recipe that retains those inputs and effective settings, then
    generate the bundle from that recipe.
 3. Review the generated shared and pool-specific configuration. Deployment
@@ -146,8 +146,8 @@ existing structured values, merge and serialization paths; no new matcher or
 composition engine is needed just to carry this input. Keep input preparation
 in the shared library so CLI and SDK/API paths can use the same behavior.
 
-This is a proposed, bounded binary change, not a flag available today. The full
-pool schema, component mappings and conflict rules still need design. The
+This is a proposed, bounded binary change, not a flag available today. The core
+contract below still needs review and complete component mappings. The
 catalog-based experiment below verifies that the existing overrides can carry
 and persist the values; it is not the intended cluster-author workflow.
 The small-change claim applies to file loading and routing, not to completing
@@ -172,6 +172,74 @@ all per-component support, conflict checks or lifecycle integration.
 - Auxiliary objects belong to one pool and must not bypass component input
   checks. ConfigMap references and identities use explicit namespaces; a missing
   namespace must not hide a collision in the release namespace.
+
+### Proposed pool input contract
+
+The following is a proposed contract for `--pool-config`, not the schema
+accepted by the catalog experiment. Keep cluster-level service selection on the
+recipe request (`--service nvke`); hardware and workload choices belong to each
+pool. Reuse AICR's existing criteria names and component names.
+
+| Field | Required/default | Meaning and consumer |
+|---|---|---|
+| `poolLabelKey` | Required. | Common membership label; each pool's selector must give it a distinct value. All pool-targeted resources use that selection. |
+| `shared` | Optional map keyed by catalog component name; catalog defaults otherwise. | Supported shared settings, such as GPU Operator toolkit settings or Network Operator Multus settings. Each field needs a defined mapping and type check; conflicting pool requests are errors. |
+| `pools` | Nonempty list. | One or more independently configured pools; list order has no meaning. |
+| `pools[].name` | Required, unique DNS label. | Stable identity for generated driver, tuning and network resources; GPU model is not identity. |
+| `pools[].criteria` | Concrete `accelerator` and `os`, explicit `intent`; optional `platform` and `nodes` use existing criteria semantics. | Requested hardware/software context for catalog mappings, component selection and image targets. Retain supplied choices in the recipe; reject requests the mappings cannot express. |
+| `pools[].nodeSelector` | Required string map containing `poolLabelKey`. | Membership/placement for driver policies, tuning, network policies and supported workload templates. Additional labels narrow selection. |
+| `pools[].tolerations` | Optional; mapped catalog defaults otherwise. An explicit empty list stays empty. | Placement for the pool's driver and supported tuning/workload resources. Shared controller placement stays separate. |
+| `pools[].driver` | Explicit string `version`; other supported fields use independent catalog defaults. | Public `NVIDIADriver.spec` settings. AICR owns `default: false` and `nodeSelector`; callers cannot override them here. |
+| `pools[].rdma` | Optional; no pool-specific RDMA resources when absent. | Supported fabric settings. The experiment accepts `rdma.rails[]` entries with `name`, `rootDevices`, `subnet` and `gateway`; optional rail fields are `numVfs`, `mtu` and `perNodeBlockSize`. `rdma.networkNamespace` selects the attachment namespace. Other network modes require an explicit mapping, not inference from GPU model. |
+| `pools[].components` | Optional map keyed by catalog component name; only supported pool-specific fields. | Additional tuning, health, DRA or workload settings with defined mappings and type checks. Do not override shared release settings, generated identity/placement, or fields owned by `driver`/`rdma`. |
+| `pools[].objects` | Optional pool-owned auxiliary ConfigMaps. | Supply referenced driver kernel/configuration data with explicit names and namespaces. This is not a general escape hatch for unsupported component settings. |
+
+For example, the proposed input for two pools can identify hardware and intent
+without encoding either in their names:
+
+```yaml
+poolLabelKey: example.com/gpu-pool
+pools:
+  - name: training-a
+    criteria: {accelerator: gb200, os: ubuntu, intent: training}
+    nodeSelector: {example.com/gpu-pool: training-a}
+    driver: {version: "580.173.02"}
+  - name: training-b
+    criteria: {accelerator: gb300, os: ubuntu, intent: training}
+    nodeSelector: {example.com/gpu-pool: training-b}
+    driver: {version: "595.91.07"}
+```
+
+This illustrates the core fields, not a complete hardware configuration; the
+fabric and kernel settings in the generation example remain necessary. NVKE
+supplies pool identity, expected hardware and requested intent. AICR applies
+explicit catalog mappings and checks supplied settings; it does not provision
+nodes, install their OS or treat criteria as proof of compatibility.
+
+Apply defaults to each pool separately, then its explicit values. Nested pool
+objects/lists replace their default counterparts; do not inherit values from
+another pool. Retain explicit false/empty values, require complete structured
+manager/upgrade overrides where the template requires them, and reject unknown
+or unsupported fields. A pool-level toleration list and `driver.tolerations`
+must agree if both are supplied. Conflicting scalar hardware/intent/placement
+CLI options are errors in pool mode, rather than hidden defaults for one pool.
+Neither component map accepts arbitrary Helm values: reject fields without a
+supported mapping, including an unknown component or misplaced shared setting.
+
+The experiment already consumes identity, selectors, driver settings, auxiliary
+objects and IB rails. It rejects `criteria`, pool-level `tolerations` and
+`components`, and has no `shared` input section. Some network/module settings remain hard-coded or
+component-wide. In the experiment, omitted rail values default to 16 VFs, MTU
+4000 and an IPAM block size of 10; the network namespace defaults to `default`.
+These are this catalog's values, not defaults for every fabric. Implementing
+the missing mappings, preserving hardware-leaf settings and selecting/targeting
+intent components are still required generation work. Preparation must also
+derive component presence from the requested capabilities. For example, omit
+this experiment's IB-only resources when no pool requests them, without
+disabling a separately requested network stack.
+Criteria in the input do not by themselves select and compose a recipe per pool;
+that remains a separate alternative below. All requested fields must either be
+consumed and saved or rejected, never silently dropped.
 
 ### Generation example: drivers and networking
 
@@ -249,32 +317,6 @@ Configuration preparation belongs in the shared recipe/bundler libraries used
 by the CLI, SDK and API. CI checks generation behavior and the interim rejection
 path. This proposal does not extend snapshot capture or execute pool-aware
 runtime checks.
-
-### Generation gaps under review
-
-Review feedback identifies three gaps beyond the catalog experiment. They are part
-of configuration generation, not reasons to bring runtime qualification into
-this ADR:
-
-- Define a recipe-owned pool model covering hardware, intent, selectors,
-  tolerations and component settings. A GPU Operator override list is only one
-  generated view of that model.
-- Map accelerated selectors and tolerations to every affected component,
-  including optional intent services. Do not use unchecked free-form objects
-  as a substitute for supported component configuration.
-- Preserve supplied settings from hardware-specific leaves or caller input.
-  Omitting a scalar `--accelerator` or `--intent` must not silently discard
-  supplied kernel, OS, fabric or workload configuration; it does not require
-  this ADR to author replacement production recipes.
-
-The draft catalog demonstrates parts of this generation path; it does not close
-these design gaps or ratify an input schema. NVKE's cluster/machine configuration
-supplies pool identity, membership labels, expected hardware and requested intent.
-AICR consumes that input and applies catalog defaults and supplied component
-settings; it does not choose or provision the provider's hardware. The exact
-field mapping and override rules still need design. The model must keep
-provider/service selection distinct from GPU, fabric and workload intent;
-`service: nvke` alone must not imply a universal hardware or network stack.
 
 ### Configuration generation for affected software
 
@@ -411,7 +453,7 @@ Markdown-only ADR PR.
 | Check | Result and limit |
 |---|---|
 | Driver and fabric output | Mixed output matches both single-pool driver references and 14 fabric/module specifications after intended identity/targeting changes. Shared GPU Operator settings match. |
-| Pool isolation | Reorder/removal, same-model driver settings and distinct RDMA selectors/NIC addresses generate independently. This does not prove restart or host-state isolation. |
+| Pool isolation | Reorder/removal, driver edits and same-model pools with two explicit driver versions generate independently. The two-RDMA-pool case produces two NodeWright resources and eight rail policies/IPAM pools/attachments under one shared NIC policy. This does not prove restart or host-state isolation. |
 | Input checks | Focused tests cover selected invalid inputs, composed rail collisions, ConfigMap namespace/ownership and injected driver-manager settings. Complete pool-schema and cross-component validation remain implementation work. |
 | Existing deployment formats | Earlier driver-only experiments produced matching post-manifest resources for all seven formats, including Flux wrapper rendering. No deployment controller applied them. |
 | Schema checks | Driver policies passed pinned GPU Operator schemas. Twelve current custom resources passed available pinned-chart schemas; four IPPool schemas were unavailable in those artifacts. Schema checks do not emulate admission/CEL or reconciliation. |
