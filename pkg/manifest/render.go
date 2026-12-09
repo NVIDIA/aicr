@@ -133,7 +133,7 @@ func RenderChart(files map[string][]byte, input RenderInput) (map[string][]byte,
 	root := template.New("")
 	included := make(map[string]int)
 	funcs["include"] = func(name string, data any) (string, error) {
-		if included[name] >= maxIncludeDepth {
+		if included[name] > maxIncludeDepth {
 			return "", errors.New(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("template %s includes itself more than %d deep", name, maxIncludeDepth))
 		}

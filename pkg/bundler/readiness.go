@@ -444,9 +444,21 @@ func chartAttachesNicClusterPolicy(ctx context.Context, provider recipe.DataProv
 			return false, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 				fmt.Sprintf("failed to read manifest %s while probing NicClusterPolicy", path))
 		}
+		if render == nil {
+			present, scanErr := declaresNicClusterPolicy(ctx, path, string(content))
+			if scanErr != nil || present {
+				return present, scanErr
+			}
+			continue
+		}
 		files[path] = content
 	}
-	if render != nil && len(render.dynamic[ref.Name]) == 0 && len(files) > 0 {
+	// A chart with no manifest Helm deploys, only partials and notes or
+	// nothing at all, deploys nothing, whatever its values say.
+	if render == nil || !slices.ContainsFunc(slices.Collect(maps.Keys(files)), helmDeploys) {
+		return false, nil
+	}
+	if len(render.dynamic[ref.Name]) == 0 {
 		namespace := ref.Namespace
 		if namespace == "" {
 			namespace = render.namespace
@@ -475,18 +487,13 @@ func chartAttachesNicClusterPolicy(ctx context.Context, provider recipe.DataProv
 		slog.Debug("manifest chart not rendered at bundle time; counting any NicClusterPolicy it mentions",
 			"component", ref.Name, "error", err)
 	}
-	if render != nil {
-		// A template can take the kind from a value, so the values count too.
-		return slices.ContainsFunc(slices.Collect(maps.Values(files)), mentionsNicClusterPolicy) ||
-			mentionsNicClusterPolicy([]byte(fmt.Sprint(render.values[ref.Name]))), nil
-	}
-	for _, path := range slices.Sorted(maps.Keys(files)) {
-		present, err := declaresNicClusterPolicy(ctx, path, string(files[path]))
-		if err != nil || present {
-			return present, err
-		}
-	}
-	return false, nil
+	// A template can take the kind from a value, so the values count too.
+	return slices.ContainsFunc(slices.Collect(maps.Values(files)), mentionsNicClusterPolicy) ||
+		mentionsNicClusterPolicy([]byte(fmt.Sprint(render.values[ref.Name]))), nil
+}
+
+func helmDeploys(name string) bool {
+	return !manifest.IsHelmPartial(name) && !manifest.IsHelmNotes(name)
 }
 
 // mentionsNicClusterPolicy is the check for a Flux chart the bundle cannot
@@ -503,6 +510,9 @@ func renderedChartDeclaresNicClusterPolicy(ctx context.Context, files map[string
 	input manifest.RenderInput, versions []string) (bool, error) {
 
 	for _, version := range versions {
+		if ctx.Err() != nil {
+			return false, wrapCtxErr(ctx, "rendering manifest chart")
+		}
 		input.ChartVersion = version
 		rendered, err := manifest.RenderChart(files, input)
 		if err != nil {

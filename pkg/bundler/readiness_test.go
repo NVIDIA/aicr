@@ -569,6 +569,11 @@ func TestRecipeAttachesNicClusterPolicy_HelmUndeployedFiles(t *testing.T) {
 		{name: "kind from a value", main: []string{"v/_kind.yaml", "v/kind.yaml"}, values: map[string]any{"policyKind": "NicClusterPolicy"}, want: true},
 		{name: "fallback counts a kind from a value", main: []string{"v/_kind.yaml", "m/required.yaml"}, values: map[string]any{"policyKind": "NicClusterPolicy"}, want: true},
 		{name: "fallback for install-time values counts a kind from a value", main: []string{"v/_kind.yaml", "v/kind.yaml"}, values: map[string]any{"policyKind": "NicClusterPolicy"}, dynamic: true, want: true},
+		{name: "kind in values but the include does not execute", main: []string{"m/_ncp.yaml", "m/disabled.yaml"}, values: map[string]any{"policyKind": "NicClusterPolicy"}, want: false},
+		{name: "kind in values but the partial is unused", main: []string{"m/_ncp.yaml", "m/cm.yaml"}, values: map[string]any{"policyKind": "NicClusterPolicy"}, want: false},
+		{name: "chart of only a partial with install-time values", main: []string{"m/_ncp.yaml"}, dynamic: true, want: false},
+		{name: "chart of only partials that do not render", main: []string{"m/_ncp.yaml", "m/_broken.yaml"}, want: false},
+		{name: "chart of a partial and notes", main: []string{"m/_ncp.yaml", "m/NOTES.txt"}, dynamic: true, want: false},
 		{name: "fallback without an NCP stays silent", main: []string{"m/cm.yaml", "m/required.yaml"}, want: false},
 		{name: "include cycle counts its source", main: []string{"c/_loop.yaml", "c/include.yaml"}, want: true},
 		// The main chart cannot render an include of a define it lacks.
@@ -1009,5 +1014,70 @@ func TestIncludedPartialNicClusterPolicyByDeployer(t *testing.T) {
 				t.Errorf("warnings = %v, want warning=%v", r.warnings, tt.want)
 			}
 		})
+	}
+}
+
+// TestFluxPeermemWarningRenderInputs pins the inputs the Flux peermem warning
+// derives from the bundle config: the release namespace for a ref without
+// one, and the digest-shaped chart version an OCI source reconciles with.
+func TestFluxPeermemWarningRenderInputs(t *testing.T) {
+	const ncpDefine = "{{- define \"review.ncp\" }}\napiVersion: mellanox.com/v1alpha1\nkind: NicClusterPolicy\nmetadata:\n  name: nic-cluster-policy\n{{- end }}\n"
+	provider := dataDirProvider(t, providertest.WriteDir(t, map[string][]byte{
+		recipe.RegistryFileName:               []byte(providertest.EmptyRegistryYAML),
+		"components/review/_ncp.yaml":         []byte(ncpDefine),
+		"components/review/by-namespace.yaml": []byte("{{ if eq .Release.Namespace \"flux-ns\" }}{{ include \"review.ncp\" . }}{{ end }}\n"),
+		"components/review/by-digest.yaml":    []byte("{{ if eq .Chart.Version \"1.2.3+000000000000\" }}{{ include \"review.ncp\" . }}{{ end }}\n"),
+	}))
+	values := map[string]map[string]any{
+		gpuOperatorComponentName:     {"driver": map[string]any{"enabled": true, "rdma": map[string]any{"enabled": true}}},
+		networkOperatorComponentName: {},
+	}
+	tests := []struct {
+		name     string
+		manifest string
+		opts     []config.Option
+		want     bool
+	}{
+		{"Flux namespace for a ref without one", "by-namespace.yaml", []config.Option{config.WithFluxNamespace("flux-ns")}, true},
+		{"other Flux namespace", "by-namespace.yaml", []config.Option{config.WithFluxNamespace("other")}, false},
+		{"OCI source digest", "by-digest.yaml", []config.Option{config.WithVersion("1.2.3+build.5"), config.WithOCISourceName("aicr")}, true},
+		{"Git source has no digest", "by-digest.yaml", []config.Option{config.WithVersion("1.2.3+build.5")}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rr := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{
+				{Name: gpuOperatorComponentName},
+				{Name: networkOperatorComponentName, ManifestFiles: []string{
+					"components/review/_ncp.yaml", "components/review/" + tt.manifest,
+				}},
+			}}
+			rr.BindDataProvider(provider)
+			b, err := New(WithConfig(config.NewConfig(append(tt.opts, config.WithDeployer(config.DeployerFlux))...)))
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			r := &bundleRun{DefaultBundler: b}
+			if err := r.warnPeermemReadinessDisabled(t.Context(), rr, values, nil); err != nil {
+				t.Fatalf("warnPeermemReadinessDisabled: %v", err)
+			}
+			if got := len(r.warnings) == 1; got != tt.want {
+				t.Errorf("warnings = %v, want warning=%v", r.warnings, tt.want)
+			}
+		})
+	}
+}
+
+// TestRecipeAttachesNicClusterPolicy_StopsAtFirstMatch pins that without a
+// chart render the probe stops at the first manifest that declares an NCP,
+// so a later unreadable path does not fail it.
+func TestRecipeAttachesNicClusterPolicy_StopsAtFirstMatch(t *testing.T) {
+	provider := recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "")
+	refs := []recipe.ComponentRef{{Name: networkOperatorComponentName, ManifestFiles: []string{
+		"components/network-operator/manifests/nic-cluster-policy-aks.yaml",
+		"components/network-operator/manifests/does-not-exist.yaml",
+	}}}
+	got, err := recipeAttachesNicClusterPolicy(context.Background(), provider, refs, nil)
+	if err != nil || !got {
+		t.Fatalf("recipeAttachesNicClusterPolicy = %v, %v; want true, nil", got, err)
 	}
 }
