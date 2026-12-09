@@ -442,9 +442,11 @@ func WithAllowLists(al *AllowLists) Option {
 // WithAllowListsFromEnv fences the Client's resolve path with the
 // AICR_ALLOWED_* environment variables, parsed against the Client's own
 // catalog, so an allowlist can name a value only that catalog defines.
-// Construction loads the catalog to learn its values; a value the catalog
-// does not define fails construction. It replaces any WithAllowLists;
-// AllowLists returns the result.
+// Construction loads the catalog to learn its values. By default, a value
+// that is neither built in nor defined by the catalog fails construction;
+// with AICR_CRITERIA_STRICT=1, so does a value only the catalog defines.
+// Construction does not check that the catalog has a recipe for a value. It
+// replaces any WithAllowLists; AllowLists returns the result.
 func WithAllowListsFromEnv() Option {
 	return func(c *Client) { c.allowListsFromEnv = true }
 }

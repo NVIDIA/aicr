@@ -22,6 +22,7 @@ import (
 
 	"aicr.run/pkg/header"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/server"
 	"gopkg.in/yaml.v3"
 )
 
@@ -717,9 +718,10 @@ func equalStrings(a, b []string) bool {
 }
 
 // TestOpenAPICatalogHeadersOnHandlerResponses asserts that every response the
-// /v1/recipe, /v1/query and /v1/bundle handlers write declares both catalog
-// identity headers through the shared components, errors included. The
-// server sets them on every response the route handlers write
+// route handlers write declares both catalog identity headers through the
+// shared components, errors included. The paths come from newRoutes, which
+// withCatalogHeaders wraps, so a new route is checked without editing this
+// test. The server sets them on every response the route handlers write
 // (TestWithCatalogHeadersOnEveryRouteAndStatus); a 429 comes from the rate
 // limiter, before the handler, and carries neither.
 func TestOpenAPICatalogHeadersOnHandlerResponses(t *testing.T) {
@@ -736,10 +738,14 @@ func TestOpenAPICatalogHeadersOnHandlerResponses(t *testing.T) {
 		"X-Catalog-Mode":   "#/components/headers/CatalogMode",
 		"X-Catalog-Digest": "#/components/headers/CatalogDigest",
 	}
-	operations := 0
-	for _, path := range []string{"/v1/recipe", "/v1/query", "/v1/bundle"} {
+	paths := server.RoutePaths()
+	if len(paths) == 0 {
+		t.Fatal("newRoutes registers no routes")
+	}
+	for _, path := range paths {
 		item := openAPIObjectAt(t, spec, "paths", path)
-		for _, method := range []string{"head", "get", "post"} {
+		operations := 0
+		for _, method := range server.OpenAPIOperationMethods() {
 			if _, ok := item[method]; !ok {
 				continue
 			}
@@ -759,8 +765,8 @@ func TestOpenAPICatalogHeadersOnHandlerResponses(t *testing.T) {
 				}
 			}
 		}
-	}
-	if operations != 7 {
-		t.Errorf("checked %d operations, want 7", operations)
+		if operations == 0 {
+			t.Errorf("%s: the spec declares no operation to check", path)
+		}
 	}
 }
