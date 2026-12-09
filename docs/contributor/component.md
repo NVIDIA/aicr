@@ -715,10 +715,23 @@ repository are duplicates.
 
 `make bom-docs`, `make lint` (through `bom-pinning-check`) and so
 `make qualify` fail when a surveyed version has no entry, when several
-entries from other repositories match, when the file is invalid, or when
-a component that deploys no Helm chart has the file. The CI merge gate
-does not read `images.yaml`, so run `make lint` after changing the file
-or bumping the pin of a component that has one.
+entries from other repositories match, when the file is invalid, when a
+component that deploys no Helm chart has the file, or when a component in
+`declaredRequiredComponents` in `tools/bom/declared.go` has no file.
+
+`TestDeclaredImagesAnchored` in `tools/bom` fails `make test` when the
+file no longer matches the chart pins AICR ships. It looks up each chart
+pin the registry or a leaf recipe deploys, and each version the BOM
+surveys, the way the BOM does. It fails when one of them resolves to no
+entry, when an entry matches none of them, or when a component in
+`declaredRequiredComponents` has no file. A pin bump therefore cannot
+merge until someone re-reads the images the operator launches at the new
+pin and adds its entry, and the entry for the old pin goes in the same
+change once nothing pins it. The test reads the recipes and the registry
+only, and renders no chart. In CI it runs in the `Race + coverage` job of
+the merge gate's `tests` job, which runs for every change outside
+`docs/`, Markdown and `LICENSE`, so a pin bump that touches only
+`recipes/` runs it.
 
 **`aicr mirror list`.** For each component a recipe deploys, `mirror list`
 adds the `launched` images of the entry for the chart repository, chart
