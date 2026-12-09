@@ -22,7 +22,6 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
-	"slices"
 	"strings"
 	"text/template"
 
@@ -89,83 +88,7 @@ func Render(content []byte, input RenderInput) ([]byte, error) {
 		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "failed to parse manifest template", err)
 	}
 
-	var buf strings.Builder
-	if err := tmpl.Execute(&buf, newTemplateData(input)); err != nil {
-		return nil, errors.Wrap(executeErrorCode(err), "failed to execute manifest template", err)
-	}
-	return []byte(buf.String()), nil
-}
-
-// RenderChart renders a chart's manifests together, as Helm renders a
-// chart's templates: every file joins one template set, so a template can
-// include or template a define from another file. Only the files Helm
-// deploys are executed (see IsHelmPartial and IsHelmNotes); the result maps
-// each of them to its output. Functions beyond Render's, such as tpl or
-// required, are not provided and fail the render.
-func RenderChart(files map[string][]byte, input RenderInput) (map[string][]byte, error) {
-	names := make([]string, 0, len(files))
-	for name, content := range files {
-		if int64(len(content)) > defaults.MaxSpecFileBytes {
-			return nil, errors.New(errors.ErrCodeInvalidRequest,
-				fmt.Sprintf("manifest %s exceeds limit of %d bytes", name, defaults.MaxSpecFileBytes))
-		}
-		if !IsHelmNotes(name) {
-			names = append(names, name)
-		}
-	}
-	slices.Sort(names)
-
-	funcs := helmFuncMap()
-	if input.SprigDefault {
-		funcs["default"] = sprigDefault
-	}
-	root := template.New("")
-	funcs["include"] = func(name string, data any) (string, error) {
-		var buf strings.Builder
-		if err := root.ExecuteTemplate(&buf, name, data); err != nil {
-			return "", err
-		}
-		return buf.String(), nil
-	}
-	root.Funcs(funcs)
-	for _, name := range names {
-		if _, err := root.New(name).Parse(string(files[name])); err != nil {
-			return nil, errors.Wrap(errors.ErrCodeInvalidRequest,
-				fmt.Sprintf("failed to parse manifest template %s", name), err)
-		}
-	}
-
-	data := newTemplateData(input)
-	rendered := make(map[string][]byte, len(names))
-	for _, name := range names {
-		if IsHelmPartial(name) {
-			continue
-		}
-		var buf strings.Builder
-		if err := root.ExecuteTemplate(&buf, name, data); err != nil {
-			return nil, errors.Wrap(executeErrorCode(err),
-				fmt.Sprintf("failed to execute manifest template %s", name), err)
-		}
-		rendered[name] = []byte(buf.String())
-	}
-	return rendered, nil
-}
-
-// IsHelmPartial reports whether Helm treats the file as a partial (a base name
-// starting with "_"), which it renders but never deploys. With IsHelmNotes it
-// is the rule pkg/validator/v1 applies (#4254); change both together.
-func IsHelmPartial(name string) bool {
-	return strings.HasPrefix(name[strings.LastIndex(name, "/")+1:], "_")
-}
-
-// IsHelmNotes reports whether Helm treats the file as notes (a name ending in
-// NOTES.txt), which it never deploys.
-func IsHelmNotes(name string) bool {
-	return strings.HasSuffix(name, "NOTES.txt")
-}
-
-func newTemplateData(input RenderInput) templateData {
-	return templateData{
+	data := templateData{
 		Values: map[string]any{input.ComponentName: input.Values},
 		Release: releaseData{
 			Namespace: input.Namespace,
@@ -176,13 +99,16 @@ func newTemplateData(input RenderInput) templateData {
 			Version: input.ChartVersion,
 		},
 	}
-}
 
-func executeErrorCode(err error) errors.ErrorCode {
-	if stderrors.Is(err, errors.New(errors.ErrCodeInvalidRequest, "")) {
-		return errors.ErrCodeInvalidRequest
+	var buf strings.Builder
+	if err := tmpl.Execute(&buf, data); err != nil {
+		code := errors.ErrCodeInternal
+		if stderrors.Is(err, errors.New(errors.ErrCodeInvalidRequest, "")) {
+			code = errors.ErrCodeInvalidRequest
+		}
+		return nil, errors.Wrap(code, "failed to execute manifest template", err)
 	}
-	return errors.ErrCodeInternal
+	return []byte(buf.String()), nil
 }
 
 // failError is what a template's call to fail returns.

@@ -20,16 +20,12 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"maps"
 	"regexp"
-	"slices"
 	"strings"
 
-	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/bundler/gatemanifest"
 	"aicr.run/pkg/component"
 	"aicr.run/pkg/errors"
-	"aicr.run/pkg/manifest"
 	"aicr.run/pkg/recipe"
 	"sigs.k8s.io/yaml"
 )
@@ -193,7 +189,7 @@ func (b *DefaultBundler) collectComponentReadiness(
 		// recipes that include network-operator without an NCP (#2337).
 		if ref.Name == networkOperatorComponentName {
 			if !fabricProbed {
-				present, err := recipeAttachesNicClusterPolicy(ctx, provider, recipeResult.ComponentRefs, nil)
+				present, err := recipeAttachesNicClusterPolicy(ctx, provider, recipeResult.ComponentRefs)
 				if err != nil {
 					return nil, err
 				}
@@ -281,17 +277,12 @@ func (r *bundleRun) warnPeermemReadinessDisabled(
 	ctx context.Context,
 	recipeResult *recipe.RecipeResult,
 	componentValues map[string]map[string]any,
-	dynamicValues map[string][]string,
 ) error {
 
 	if r.Config == nil || r.Config.ReadinessHooks() || recipeResult == nil {
 		return nil
 	}
 
-	var render *ncpChartRender
-	if r.Config.Deployer() == config.DeployerFlux {
-		render = &ncpChartRender{values: componentValues, dynamic: dynamicValues}
-	}
 	for _, pair := range peermemManagedOFEDPairs {
 		gpuValues, gpuPresent := componentValues[pair.gpuOperator]
 		_, networkPresent := componentValues[pair.networkOperator]
@@ -302,8 +293,8 @@ func (r *bundleRun) warnPeermemReadinessDisabled(
 			continue
 		}
 
-		ncpPresent, err := recipeAttachesNicClusterPolicy(ctx, recipeResult.DataProvider(),
-			recipeResult.ComponentRefs, render)
+		ncpPresent, err := recipeAttachesNicClusterPolicy(
+			ctx, recipeResult.DataProvider(), recipeResult.ComponentRefs)
 		if err != nil {
 			return err
 		}
@@ -362,100 +353,60 @@ func componentBoolValue(values map[string]any, valuePath string) bool {
 // overlay-owned ref (e.g., aks.yaml attaches
 // components/network-operator/manifests/nic-cluster-policy-aks.yaml
 // under the network-operator ref), not by a base component definition.
-//
-// A Helm partial deploys nothing by itself. Every deployer but Flux renders
-// each manifest on its own at bundle time, so a partial's templates never
-// reach the cluster; those callers pass a nil chart render, and the readiness
-// gate, which Flux cannot request, always does. Flux packages the raw
-// templates for helm-controller, so its caller passes the values Flux renders
-// the chart with, and the chart is rendered the same way here.
-func recipeAttachesNicClusterPolicy(ctx context.Context, provider recipe.DataProvider, refs []recipe.ComponentRef, render *ncpChartRender) (bool, error) {
+// Splits on the canonical "\n---\n" separator that loadManifestFiles
+// emits; each doc is regex-scanned, so unrelated manifest content is
+// cheap. Same-doc match is best-effort: the split does not normalize
+// CRLF, a leading `---` at byte 0, or a separator with trailing
+// whitespace, in which case the two (?m) patterns fall back to
+// whole-file matching. That is safe today because every embedded NCP
+// manifest is LF-terminated and no other embedded manifest ships an
+// `apiVersion: mellanox.com/` line, but the split alone is not a
+// same-doc guarantee — the (?m)^ anchors carry that load.
+func recipeAttachesNicClusterPolicy(ctx context.Context, provider recipe.DataProvider, refs []recipe.ComponentRef) (bool, error) {
 	for _, ref := range refs {
-		// Each list is packaged as its own chart, so a template includes
-		// only partials from its own list.
-		for _, paths := range [][]string{ref.PreManifestFiles, ref.ManifestFiles} {
-			present, err := chartAttachesNicClusterPolicy(ctx, provider, ref, paths, render)
-			if err != nil || present {
-				return present, err
+		paths := make([]string, 0, len(ref.PreManifestFiles)+len(ref.ManifestFiles))
+		paths = append(paths, ref.PreManifestFiles...)
+		paths = append(paths, ref.ManifestFiles...)
+		for _, path := range paths {
+			if ctx.Err() != nil {
+				return false, wrapCtxErr(ctx, "probing NicClusterPolicy manifests")
+			}
+			if !helmDeploysManifest(path) {
+				continue
+			}
+			content, err := recipe.GetManifestContentWithContext(ctx, provider, path)
+			if err != nil {
+				return false, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
+					fmt.Sprintf("failed to read manifest %s while probing NicClusterPolicy", path))
+			}
+			// Per-doc ctx check so a large multi-doc manifest cannot
+			// outlive a mid-scan cancellation before the next path
+			// iteration observes it. The strings.Split is O(bytes),
+			// the regex matches are O(bytes-per-doc), so this branch
+			// is dominated by memory access rather than CPU.
+			for _, doc := range strings.Split(string(content), "\n---\n") {
+				if ctx.Err() != nil {
+					return false, wrapCtxErr(ctx, fmt.Sprintf("scanning docs in manifest %s", path))
+				}
+				if ncpKindRE.MatchString(doc) && ncpAPIVersionRE.MatchString(doc) {
+					return true, nil
+				}
 			}
 		}
 	}
 	return false, nil
 }
 
-// ncpChartRender is what Flux renders a component's manifest chart with:
-// the component values and the value paths completed only at install time.
-type ncpChartRender struct {
-	values  map[string]map[string]any
-	dynamic map[string][]string
-}
-
-// chartAttachesNicClusterPolicy reports whether the chart built from paths
-// deploys a NicClusterPolicy. NOTES.txt is never read (#4256). Without a
-// render, partials are skipped and each deployed manifest's source is
-// scanned. With one, the chart is rendered as helm-controller renders it, so
-// a partial's NCP counts only when a deployed template that executes includes
-// it. A chart that cannot be rendered at bundle time, because it uses a
-// function the render lacks or values completed at install, counts any NCP in
-// its source: losing the warning is the costlier mistake.
-func chartAttachesNicClusterPolicy(ctx context.Context, provider recipe.DataProvider, ref recipe.ComponentRef, paths []string, render *ncpChartRender) (bool, error) {
-	files := make(map[string][]byte, len(paths))
-	for _, path := range paths {
-		if ctx.Err() != nil {
-			return false, wrapCtxErr(ctx, "probing NicClusterPolicy manifests")
-		}
-		if manifest.IsHelmNotes(path) || (render == nil && manifest.IsHelmPartial(path)) {
-			continue
-		}
-		content, err := recipe.GetManifestContentWithContext(ctx, provider, path)
-		if err != nil {
-			return false, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
-				fmt.Sprintf("failed to read manifest %s while probing NicClusterPolicy", path))
-		}
-		files[path] = content
-	}
-	if render != nil && len(render.dynamic[ref.Name]) == 0 && len(files) > 0 {
-		rendered, err := manifest.RenderChart(files, manifest.RenderInput{
-			ComponentName: ref.Name,
-			Namespace:     ref.Namespace,
-			Values:        render.values[ref.Name],
-			SprigDefault:  true,
-		})
-		if err == nil {
-			files = rendered
-		} else {
-			slog.Debug("manifest chart not rendered at bundle time; probing its source for a NicClusterPolicy",
-				"component", ref.Name, "error", err)
-		}
-	}
-	for _, path := range slices.Sorted(maps.Keys(files)) {
-		present, err := declaresNicClusterPolicy(ctx, path, string(files[path]))
-		if err != nil || present {
-			return present, err
-		}
-	}
-	return false, nil
-}
-
-// declaresNicClusterPolicy reports whether a document in content is a
-// NicClusterPolicy. Same-doc match is best-effort: the split on the canonical
-// "\n---\n" separator that loadManifestFiles emits does not normalize CRLF,
-// a leading `---` at byte 0, or a separator with trailing whitespace, in which
-// case the two (?m) patterns fall back to whole-file matching. That is safe
-// because every embedded NCP manifest is LF-terminated and no other embedded
-// manifest ships an `apiVersion: mellanox.com/` line.
-func declaresNicClusterPolicy(ctx context.Context, source, content string) (bool, error) {
-	// Per-doc ctx check so a large multi-doc manifest cannot outlive a
-	// mid-scan cancellation.
-	for _, doc := range strings.Split(content, "\n---\n") {
-		if ctx.Err() != nil {
-			return false, wrapCtxErr(ctx, fmt.Sprintf("scanning docs in manifest %s", source))
-		}
-		if ncpKindRE.MatchString(doc) && ncpAPIVersionRE.MatchString(doc) {
-			return true, nil
-		}
-	}
-	return false, nil
+// helmDeploysManifest reports whether Helm deploys the objects in the
+// manifest at path. Helm renders every template but deploys neither its notes
+// (a file ending in NOTES.txt) nor its partials (a base name starting with
+// "_"), so an NCP in either is never created (#4256). Under Flux a deployed
+// template can still include a partial's define; that NCP is not counted
+// (#4258). The validator's sibling predicate applies the same rule (#4254);
+// change both together.
+func helmDeploysManifest(path string) bool {
+	base := path[strings.LastIndex(path, "/")+1:]
+	return !strings.HasPrefix(base, "_") && !strings.HasSuffix(base, "NOTES.txt")
 }
 
 // validateReadinessTestYAML fails fast when readiness.yaml is not a chainsaw Test.

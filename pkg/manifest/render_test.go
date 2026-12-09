@@ -19,7 +19,6 @@ import (
 	"strings"
 	"testing"
 
-	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 )
@@ -402,115 +401,5 @@ func TestRenderFail(t *testing.T) {
 	}
 	if IsFail(nil) {
 		t.Error("IsFail(nil) = true, want false")
-	}
-}
-
-func TestRenderChart(t *testing.T) {
-	const define = `{{- define "x.cm" }}kind: ConfigMap
-namespace: {{ .Release.Namespace }}{{ end }}`
-	input := RenderInput{ComponentName: "c", Namespace: "ns", Values: map[string]any{"on": true}}
-	tests := []struct {
-		name     string
-		files    map[string]string
-		want     map[string]string
-		wantCode errors.ErrorCode
-	}{
-		{
-			name: "include and template reach another file's define",
-			files: map[string]string{
-				"t/_helpers.tpl": define,
-				"t/a.yaml":       `{{ include "x.cm" . }}`,
-				"t/b.yaml":       `{{ template "x.cm" . }}`,
-			},
-			want: map[string]string{
-				"t/a.yaml": "kind: ConfigMap\nnamespace: ns",
-				"t/b.yaml": "kind: ConfigMap\nnamespace: ns",
-			},
-		},
-		{
-			name: "values steer a branch; partials and notes are not output",
-			files: map[string]string{
-				"t/_helpers.tpl": define,
-				"t/NOTES.txt":    `{{ fail "notes are not rendered" }}`,
-				"t/on.yaml":      `{{ if .Values.c.on }}{{ include "x.cm" . }}{{ end }}`,
-				"t/off.yaml":     `{{ if not .Values.c.on }}{{ include "x.cm" . }}{{ end }}`,
-			},
-			want: map[string]string{
-				"t/on.yaml":  "kind: ConfigMap\nnamespace: ns",
-				"t/off.yaml": "",
-			},
-		},
-		{
-			name:     "missing define fails",
-			files:    map[string]string{"t/a.yaml": `{{ include "x.missing" . }}`},
-			wantCode: errors.ErrCodeInternal,
-		},
-		{
-			name:     "function Render lacks fails to parse",
-			files:    map[string]string{"t/a.yaml": `{{ required "x" .Values }}`},
-			wantCode: errors.ErrCodeInvalidRequest,
-		},
-		{
-			name:     "fail is reported as invalid request",
-			files:    map[string]string{"t/a.yaml": `{{ fail "no" }}`},
-			wantCode: errors.ErrCodeInvalidRequest,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			files := make(map[string][]byte, len(tt.files))
-			for name, content := range tt.files {
-				files[name] = []byte(content)
-			}
-			got, err := RenderChart(files, input)
-			if tt.wantCode != "" {
-				errorstest.WantReportedCode(t, err, tt.wantCode)
-				return
-			}
-			if err != nil {
-				t.Fatalf("RenderChart: %v", err)
-			}
-			if len(got) != len(tt.want) {
-				t.Fatalf("rendered %d files, want %d: %v", len(got), len(tt.want), got)
-			}
-			for name, want := range tt.want {
-				if string(got[name]) != want {
-					t.Errorf("%s = %q, want %q", name, got[name], want)
-				}
-			}
-		})
-	}
-}
-
-func TestRenderChartRejectsOversizedFile(t *testing.T) {
-	big := []byte(strings.Repeat("a", int(defaults.MaxSpecFileBytes)+1))
-	_, err := RenderChart(map[string][]byte{"t/a.yaml": big}, RenderInput{})
-	errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
-}
-
-func TestHelmUndeployedFiles(t *testing.T) {
-	tests := []struct {
-		name    string
-		partial bool
-		notes   bool
-	}{
-		{"nic-cluster-policy.yaml", false, false},
-		{"components/network-operator/manifests/nic-cluster-policy-aks.yaml", false, false},
-		{"_helpers.tpl", true, false},
-		{"components/x/manifests/_nic-cluster-policy.yaml", true, false},
-		{"components/x/_dir/nic-cluster-policy.yaml", false, false},
-		{"components/x/manifests/NOTES.txt", false, true},
-		{"components/x/manifests/custom-NOTES.txt", false, true},
-		{"components/x/manifests/notes.txt", false, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := IsHelmPartial(tt.name); got != tt.partial {
-				t.Errorf("IsHelmPartial(%q) = %v, want %v", tt.name, got, tt.partial)
-			}
-			if got := IsHelmNotes(tt.name); got != tt.notes {
-				t.Errorf("IsHelmNotes(%q) = %v, want %v", tt.name, got, tt.notes)
-			}
-		})
 	}
 }
