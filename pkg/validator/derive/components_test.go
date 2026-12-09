@@ -201,6 +201,19 @@ func (p *replacingProvider) ReadFile(ctx context.Context, path string) ([]byte, 
 	return p.DataProvider.ReadFile(ctx, path)
 }
 
+// addingProvider serves files on top of another provider.
+type addingProvider struct {
+	recipe.DataProvider
+	files map[string]string
+}
+
+func (p *addingProvider) ReadFile(ctx context.Context, path string) ([]byte, error) {
+	if content, ok := p.files[path]; ok {
+		return []byte(content), nil
+	}
+	return p.DataProvider.ReadFile(ctx, path)
+}
+
 // Each derivation reads the provider it is given: a manifest the provider
 // replaces changes the result the embedded catalog would give.
 func TestDerivationsReadTheGivenProvider(t *testing.T) {

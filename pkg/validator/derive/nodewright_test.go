@@ -259,3 +259,26 @@ func TestNodewrightCRNamesUsesTheDeployedChartVersion(t *testing.T) {
 		})
 	}
 }
+
+// Helm deploys neither a chart's notes nor its partials, so a plain-text
+// NOTES.txt does not fail derivation and a CR in a partial is not expected.
+func TestNodewrightCRNamesSkipsHelmNotesAndPartials(t *testing.T) {
+	const tuning = "components/nodewright-customizations/manifests/tuning-gke.yaml"
+	embedded := recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "")
+	for name, tt := range map[string]struct{ path, content string }{
+		"notes": {"components/nodewright-customizations/manifests/NOTES.txt",
+			"Thank you for installing {{ .Chart.Name }}.\nRun kubectl get skyhooks to see the tuning.\n"},
+		"partial": {"components/nodewright-customizations/manifests/_partial.yaml",
+			"apiVersion: skyhook.nvidia.com/v1alpha1\nkind: Skyhook\nmetadata:\n  name: partial\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dp := &addingProvider{DataProvider: embedded, files: map[string]string{tt.path: tt.content}}
+			ref := recipe.ComponentRef{Name: nodewrightCustomizationsComponent, Namespace: "skyhook",
+				ManifestFiles: []string{tuning, tt.path}}
+			got, err := NodewrightCRNames(t.Context(), dp, ref)
+			if want := []string{"tuning"}; err != nil || !slices.Equal(got, want) {
+				t.Errorf("NodewrightCRNames() = %v, %v; want %v", got, err, want)
+			}
+		})
+	}
+}

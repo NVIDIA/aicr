@@ -69,8 +69,9 @@ func TestSecondaryNetworkAttachmentSkipsWhenNoneDerived(t *testing.T) {
 func TestSecondaryNetworkAttachmentFailsClosedOnItsInputs(t *testing.T) {
 	derived := func() *v1.SecondaryNetworks {
 		return &v1.SecondaryNetworks{
-			Networks: []v1.SecondaryNetwork{{Namespace: "apps", Name: "net", Kind: v1.SecondaryNetworkKindNAD,
-				IPAMDeclared: true, IPAMSubnets: []string{"10.0.0.0/24"}}},
+			Networks: []v1.SecondaryNetwork{{Namespace: "apps", Name: "net", Resource: "example.com/vf",
+				Kind: v1.SecondaryNetworkKindSRIOV, Source: "SriovNetwork net", RequiresPCI: true, IPAMDeclared: true,
+				IPAMPools: []string{"pool"}, IPAMSubnets: []string{"10.0.0.0/24"}, IPAMUnverified: []string{"static"}}},
 			PoolSubnets: map[string]string{"pool": "10.1.0.0/22"},
 		}
 	}
@@ -89,6 +90,8 @@ func TestSecondaryNetworkAttachmentFailsClosedOnItsInputs(t *testing.T) {
 		"input without secondary networks":     {v1.ValidationInputVersion, &v1.CatalogInputs{}, "carries no secondary networks"},
 		"unknown kind": {v1.ValidationInputVersion,
 			with(func(n *v1.SecondaryNetworks) { n.Networks[0].Kind = "macvtap" }), "unknown kind"},
+		"network without a namespace": {v1.ValidationInputVersion,
+			with(func(n *v1.SecondaryNetworks) { n.Networks[0].Namespace = "" }), "without a namespace and name"},
 		"network without a name": {v1.ValidationInputVersion,
 			with(func(n *v1.SecondaryNetworks) { n.Networks[0].Name = "" }), "without a namespace and name"},
 		"unparseable range": {v1.ValidationInputVersion,
@@ -115,8 +118,10 @@ func TestSecondaryNetworkAttachmentFailsClosedOnItsInputs(t *testing.T) {
 			t.Fatalf("declaredNetworks() error = %v", err)
 		}
 		want := declaredSecondaryNetworks{
-			networks: []secondaryNetwork{{Namespace: "apps", Name: "net", Kind: attachmentKindNAD,
-				IPAMDeclared: true, IPAMSubnets: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/24")}}},
+			networks: []secondaryNetwork{{Namespace: "apps", Name: "net", Resource: "example.com/vf",
+				Kind: attachmentKindSRIOV, Source: "SriovNetwork net", RequiresPCI: true, IPAMDeclared: true,
+				IPAMPools: []string{"pool"}, IPAMSubnets: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/24")},
+				IPAMUnverified: []string{"static"}}},
 			poolSubnets: map[string]netip.Prefix{"pool": netip.MustParsePrefix("10.1.0.0/22")},
 		}
 		if !reflect.DeepEqual(got, want) {
