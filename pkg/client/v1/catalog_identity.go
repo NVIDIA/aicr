@@ -136,10 +136,14 @@ func (c *Client) CatalogIdentity() (*CatalogIdentity, error) {
 }
 
 // VerifyCatalogReferences checks that the Client's catalog serves every
-// values file and manifest its recipes read, as `aicr recipe validate` does
-// for a whole catalog: a missing file that a recipe resolved for an
-// overlay's own criteria reads, or a missing health check, fails the check.
-// Other missing references are logged as warnings.
+// values file and manifest its recipes read when bundled or queried: the
+// recipe each overlay resolves to for its own criteria, and the base recipe.
+// A missing file that bundling one of them reads, a missing values file of a
+// component one of them keeps disabled (a query hydrates it), or a missing
+// health check fails the check. That is stricter than `aicr recipe validate`,
+// which reports a disabled component's missing values file as info, so a
+// catalog the command passes can fail this check. Other missing references
+// are logged as warnings.
 //
 // It returns ErrCodeInvalidRequest naming every failing reference, the
 // catalog load error when the catalog does not load, or ErrCodeTimeout or

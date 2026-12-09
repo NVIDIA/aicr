@@ -1142,11 +1142,14 @@ when:
   does not parse. Every missing values file and manifest is then reported as
   well, since a failed build does not show which of them it would read;
 - a file its recipes read is missing: a values file or manifest that one of
-  those recipes reads, or a component's health check; or
+  those recipes reads, the values file of a component one of them keeps
+  disabled (a query hydrates it), or a component's health check; or
 - an `AICR_ALLOWED_*` allowlist names a value the catalog does not define.
 
 The error names each missing file and each recipe that does not build. The
-check follows `aicr recipe validate --data <dir>`. Other missing references,
+check follows `aicr recipe validate --data <dir>`, except that it also fails on
+a disabled component's missing values file, which catalog validation reports
+as `info` because bundling does not read it. Other missing references,
 such as an upgrade record or a file that only an overlay without criteria
 names, are logged as warnings.
 

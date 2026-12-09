@@ -841,6 +841,17 @@ func TestUnreadCatalogReferences(t *testing.T) {
 	}{
 		{name: "complete catalog"},
 		{
+			// A query hydrates a disabled component's values, so a server
+			// reads the file although no bundle installs the component.
+			name: "values file of a disabled component",
+			edit: func(files map[string][]byte) {
+				files["overlays/base.yaml"] = []byte(smallOverlayHeader + "base\nspec:\n" +
+					"  componentRefs:\n    - name: custom\n      type: helm\n      valuesFile: " + smallValues + "\n      overrides:\n        install: false\n")
+				delete(files, smallValues)
+			},
+			wantFatal: []string{smallValues},
+		},
+		{
 			// A request without criteria resolves the base recipe, the only
 			// one a catalog of just a base serves.
 			name: "values file only the base recipe reads",
