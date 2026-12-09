@@ -612,12 +612,36 @@ func TestExtractImagesFromYAML_ContainerValues(t *testing.T) {
 			container: "args:\n  - --env=IMAGE=quay.io/team/worker:v1",
 		},
 		{
-			name: "repeated env name keeps the last value",
+			name: "repeated env name referenced by a later entry",
 			container: `env:
   - name: RELOADER_IMAGE
-    value: quay.io/team/stale:v1
+    value: quay.io/team/first:v1
+  - name: RELOADER_ARG
+    value: $(RELOADER_IMAGE)
   - name: RELOADER_IMAGE
     value: ` + reloader,
+			want: []string{"quay.io/team/first:v1", reloader},
+		},
+		{
+			name: "repeated env name expanded into itself",
+			container: `env:
+  - name: RELOADER_IMAGE
+    value: ` + reloader + `
+  - name: RELOADER_IMAGE
+    value: $(RELOADER_IMAGE)`,
+			want: []string{reloader},
+		},
+		{
+			name: "repeated env name before an optional valueFrom",
+			container: `env:
+  - name: RELOADER_IMAGE
+    value: ` + reloader + `
+  - name: RELOADER_IMAGE
+    valueFrom:
+      configMapKeyRef:
+        name: images
+        key: reloader
+        optional: true`,
 			want: []string{reloader},
 		},
 		{
@@ -680,6 +704,17 @@ func TestExtractImagesFromYAML_ContainerValues(t *testing.T) {
   - {mode: fast}
   - --prometheus-config-reloader=` + reloader,
 			want: []string{reloader},
+		},
+		{
+			name: "command and env decode after a non-scalar arg",
+			container: `args:
+  - {mode: fast}
+command:
+  - --agent-image=ghcr.io/nvidia/nodewright/agent:v0.15.0
+env:
+  - name: RELOADER_IMAGE
+    value: ` + reloader,
+			want: []string{"ghcr.io/nvidia/nodewright/agent:v0.15.0", reloader},
 		},
 		{
 			name: "host and port",

@@ -799,7 +799,7 @@ func containerValueImages(n *yaml.Node, x *extraction) []string {
 		return nil
 	}
 	var args, command []string
-	var env []struct{ Name, Value string }
+	var env []struct{ Value string }
 	for _, d := range []struct {
 		node *yaml.Node
 		out  any
@@ -824,14 +824,12 @@ func containerValueImages(n *yaml.Node, x *extraction) []string {
 			out = append(out, v)
 		}
 	}
-	// The kubelet gives a repeated env name its last value.
-	envByName := map[string]string{}
+	// Every value of a repeated env name is checked. A later $(NAME) reference
+	// expands against the earlier value, and a later valueFrom that resolves
+	// to nothing leaves it in place, so the process can still receive it.
 	for _, e := range env {
-		envByName[e.Name] = e.Value
-	}
-	for _, v := range envByName {
-		if isPassedImage(v) {
-			out = append(out, v)
+		if isPassedImage(e.Value) {
+			out = append(out, e.Value)
 		}
 	}
 	return out
