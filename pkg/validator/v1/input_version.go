@@ -32,7 +32,9 @@ import (
 //   - 2: the input carries CatalogInputs: the selected catalog's
 //     kubeflow-trainer pin, and what expected-resources derives from
 //     component values and manifests.
-const ValidationInputVersion = 2
+//   - 3: CatalogInputs also carries the secondary networks the recipe
+//     ships, for secondary-network-attachment.
+const ValidationInputVersion = 3
 
 // catalogInputVersions maps a check to the first ValidationInputVersion whose
 // input carries everything the check derives from the recipe catalog. A check
@@ -49,6 +51,8 @@ var catalogInputVersions = map[string]int{
 	// CatalogInputs.Components: value-gated health checks, Nodewright CR
 	// names, and RDMA fabric resources.
 	ExpectedResourcesCheckName: 2,
+	// CatalogInputs.SecondaryNetworks.
+	SecondaryNetworkAttachmentCheckName: 3,
 }
 
 // CatalogInputs holds what the caller derives from the selected recipe
@@ -66,6 +70,69 @@ type CatalogInputs struct {
 	// has an entry for each enabled component the check derives from, and
 	// is empty when that check is not going to run.
 	Components map[string]ComponentInputs `json:"components,omitempty" yaml:"components,omitempty"`
+
+	// SecondaryNetworks is what the recipe ships for secondary networks,
+	// for the secondary-network-attachment check. Nil when that check is
+	// not going to run; empty when the recipe ships none.
+	SecondaryNetworks *SecondaryNetworks `json:"secondaryNetworks,omitempty" yaml:"secondaryNetworks,omitempty"`
+}
+
+// SecondaryNetworks is what the caller derived about the recipe's secondary
+// networks by rendering every enabled component's manifests with its
+// effective values.
+type SecondaryNetworks struct {
+	// Networks lists every NetworkAttachmentDefinition the recipe ships,
+	// directly or as the NAD the SR-IOV Network Operator renders from a
+	// SriovNetwork or SriovIBNetwork, sorted by namespace and name.
+	Networks []SecondaryNetwork `json:"networks,omitempty" yaml:"networks,omitempty"`
+
+	// PoolSubnets maps each nv-ipam IPPool the recipe ships to its subnet in
+	// CIDR form.
+	PoolSubnets map[string]string `json:"poolSubnets,omitempty" yaml:"poolSubnets,omitempty"`
+}
+
+// The ways a secondary network reaches the cluster, for SecondaryNetwork.Kind:
+// as the NAD the SR-IOV Network Operator renders from a SriovNetwork or
+// SriovIBNetwork, or as a NetworkAttachmentDefinition the recipe ships as-is.
+const (
+	SecondaryNetworkKindSRIOV = "sriov"
+	SecondaryNetworkKindNAD   = "nad"
+)
+
+// SecondaryNetwork is one NetworkAttachmentDefinition the recipe ships.
+type SecondaryNetwork struct {
+	// Namespace and Name locate the NAD a pod annotation references.
+	Namespace string `json:"namespace" yaml:"namespace"`
+	Name      string `json:"name" yaml:"name"`
+
+	// Resource is the extended resource a pod requests to get the
+	// network's device, or empty when the NAD names none.
+	Resource string `json:"resource,omitempty" yaml:"resource,omitempty"`
+
+	// Kind is SecondaryNetworkKindSRIOV or SecondaryNetworkKindNAD.
+	Kind string `json:"kind" yaml:"kind"`
+
+	// Source names the manifest object and component that declared it.
+	Source string `json:"source,omitempty" yaml:"source,omitempty"`
+
+	// RequiresPCI reports that the network attaches an SR-IOV VF, so its
+	// network-status entry must carry the VF's PCI address.
+	RequiresPCI bool `json:"requiresPCI,omitempty" yaml:"requiresPCI,omitempty"`
+
+	// IPAMDeclared reports that the network's CNI config assigns an
+	// address.
+	IPAMDeclared bool `json:"ipamDeclared,omitempty" yaml:"ipamDeclared,omitempty"`
+
+	// IPAMPools are the nv-ipam pool names the IPAM block allocates from.
+	IPAMPools []string `json:"ipamPools,omitempty" yaml:"ipamPools,omitempty"`
+
+	// IPAMSubnets are the address ranges, in CIDR form, the IPAM block
+	// declares inline.
+	IPAMSubnets []string `json:"ipamSubnets,omitempty" yaml:"ipamSubnets,omitempty"`
+
+	// IPAMUnverified names the IPAM types whose address range is not read,
+	// so the addresses they assign are not bounded.
+	IPAMUnverified []string `json:"ipamUnverified,omitempty" yaml:"ipamUnverified,omitempty"`
 }
 
 // ComponentInputs is what the caller derived for one component by rendering
@@ -89,9 +156,12 @@ type ComponentInputs struct {
 	RDMAFabricResources []string `json:"rdmaFabricResources,omitempty" yaml:"rdmaFabricResources,omitempty"`
 }
 
-// ExpectedResourcesCheckName is the catalog name of the deployment check that
-// reads CatalogInputs.Components.
-const ExpectedResourcesCheckName = "expected-resources"
+// The catalog names of the deployment checks that read
+// CatalogInputs.Components and CatalogInputs.SecondaryNetworks.
+const (
+	ExpectedResourcesCheckName          = "expected-resources"
+	SecondaryNetworkAttachmentCheckName = "secondary-network-attachment"
+)
 
 // NICClusterPolicyManifestMarker identifies a NicClusterPolicy manifest
 // (nic-cluster-policy-aks.yaml, nic-cluster-policy-oke-{gb200,l40s}.yaml
@@ -102,9 +172,10 @@ const ExpectedResourcesCheckName = "expected-resources"
 const NICClusterPolicyManifestMarker = "nic-cluster-policy"
 
 // DeclaresRDMAFabric reports whether a network-operator ComponentRef stands
-// up an RDMA fabric: it declares a NicClusterPolicy manifest, which creates
-// an RDMA device plugin. A GPU node that does not yet advertise the fabric
-// resource is then still converging, not without a fabric.
+// up an RDMA fabric: it declares a NicClusterPolicy manifest that Helm
+// deploys (DeploysObjects), which creates an RDMA device plugin. A GPU node
+// that does not yet advertise the fabric resource is then still converging,
+// not without a fabric.
 //
 // pkg/bundler/readiness.go's recipeAttachesNicClusterPolicy asks the same
 // question for the bundler's readiness gate, by scanning manifest content
@@ -112,11 +183,25 @@ const NICClusterPolicyManifestMarker = "nic-cluster-policy"
 // how a NicClusterPolicy is attached.
 func DeclaresRDMAFabric(ref recipe.ComponentRef) bool {
 	for _, f := range ref.ManifestFiles {
-		if strings.Contains(f, NICClusterPolicyManifestMarker) {
+		if DeploysObjects(f) && strings.Contains(f, NICClusterPolicyManifestMarker) {
 			return true
 		}
 	}
 	return false
+}
+
+// helmNotesSuffix ends a chart's notes file, which Helm prints after an
+// install and never deploys.
+const helmNotesSuffix = "NOTES.txt"
+
+// DeploysObjects reports whether Helm deploys objects from the manifest at
+// manifestPath. A bundle places each manifest in a chart's templates/, and
+// Helm renders every template but deploys neither its notes (a file ending in
+// NOTES.txt) nor its partials (a base name starting with "_"). A manifest it
+// does not deploy declares nothing a check should expect.
+func DeploysObjects(manifestPath string) bool {
+	base := manifestPath[strings.LastIndex(manifestPath, "/")+1:]
+	return !strings.HasPrefix(base, "_") && !strings.HasSuffix(base, helmNotesSuffix)
 }
 
 // RequireCatalogInputs returns vi's catalog-derived inputs for a check that

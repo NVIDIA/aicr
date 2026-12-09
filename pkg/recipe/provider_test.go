@@ -507,6 +507,30 @@ func TestReadExternalFile(t *testing.T) {
 	})
 }
 
+// TestOpenExternalReaderRejectsNonLocalPath pins the IsLocal guard on the
+// opener itself, which artifact snapshot reads reach without going through
+// readExternalFile. The target exists beside baseDir, so only the guard can
+// produce the "not local" error.
+func TestOpenExternalReaderRejectsNonLocalPath(t *testing.T) {
+	for _, allowSymlinks := range []bool{false, true} {
+		t.Run(fmt.Sprintf("allowSymlinks=%t", allowSymlinks), func(t *testing.T) {
+			parent := t.TempDir()
+			base := filepath.Join(parent, "base")
+			if err := os.Mkdir(base, 0o700); err != nil {
+				t.Fatalf("mkdir: %v", err)
+			}
+			if err := os.WriteFile(filepath.Join(parent, "outside.yaml"), []byte("secret"), 0o600); err != nil {
+				t.Fatalf("write outside file: %v", err)
+			}
+			r, err := openExternalReader(base, "../outside.yaml", allowSymlinks)
+			if err == nil {
+				_ = r.Close()
+			}
+			errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest, "not local to base directory")
+		})
+	}
+}
+
 // stalledExternalFile is an external file whose open or first read can
 // wait on release, as a read on a hung mount does.
 type stalledExternalFile struct {
