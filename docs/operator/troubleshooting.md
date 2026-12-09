@@ -383,7 +383,11 @@ kubectl describe runtimerollout "$ROLLOUT"   # StepStarted, StepWaiting, StepFin
   as a release the failed rollout had not reached does in a recovery that
   pins the previous plan, did not ask, and waited for Argo CD's periodic
   reconcile (`timeout.reconciliation`, three minutes by default) instead: a
-  minute or more for each such release.
+  minute or more for each such release. A step also waits with
+  `ReconcileStale` on a resource rejection Argo CD recorded in the second the
+  step started: Argo CD's timestamps have whole seconds, so that comparison
+  may predate the step. The step treats it as stale evidence, as above, and
+  fails with `ResourceRejected` once a later comparison reports it.
 - **`HealthProgressing`, `SyncRunning`.** The release's own workloads are
   still starting; the time is theirs, not the operator's.
 - **`SyncPending`.** A sync is waiting for Argo CD's application controller to
@@ -403,6 +407,7 @@ even when an Application's last operation still shows the failed sync
 | Message | Cause | Next |
 | --- | --- | --- |
 | `release <id>: SyncFailed` or `SyncError` | Argo CD's sync failed. The message continues with Argo CD's own error, folded to one line and cut to 240 characters (`release <id>: SyncFailed: <error>`) | Read the error in the message; `kubectl -n argocd get application <id> -o yaml` (`status.operationState`, `status.conditions`) has the full text. Fix, then retry. For a failed hook, see the note below this table |
+| `release <id>: ResourceRejected` | The API server refused a change to one of the release's existing resources when Argo CD compared the plan against the cluster: the change failed validation or changed an immutable field, or an admission webhook or policy denied it. Argo CD v3.6 checks this before it syncs, so no sync ran ([why](argocd.md#readiness-at-the-current-revision)). The message continues with the resource and the API server's error (`release <id>: ResourceRejected: <kind>/<name>: <error>`) | Read the error in the message; the Application's `status.conditions` has the full text. Fix the values or overrides that produce an invalid resource, or the webhook or policy that denies it. For an immutable field, delete the resource so the next sync creates it. Then retry |
 | `[CONFLICT] Application argocd/<name> exists without this runtime's ownership` | An Application took the release's name after the rollout was created, without the operator's labels and this runtime's UID annotation (`ForeignObject`); the operator never writes or deletes it. One that exists earlier [stalls the runtime](#application-name-taken) before a rollout is created | Remove or rename it, then retry. If an earlier runtime left it, [adopt](#orphaned-objects-and-re-adoption) instead. On an active-plan release it shows as `Ready=False` with `ForeignObject` |
 | `release <id> not ready within 30m0s (<reason>)` | The release did not become ready at its current revision within `actionTimeout`; the reason is the last observation, such as `HealthProgressing`, `HealthDegraded`, or `SpecDrifted` when its Application was edited while the step ran | Inspect the component's workloads in its namespace; fix, then retry. Raise `spec.rollout.actionTimeout` if the component is slow but healthy |
 | `release <id> not removed within …` | Argo CD did not finish deleting the release's resources | See [Argo CD Application](#argo-cd-application) |

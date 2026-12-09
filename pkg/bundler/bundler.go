@@ -527,7 +527,7 @@ var staleOutputFiles = []string{localformat.ProvenanceFileName, "undeploy.sh"}
 
 // staleOutputDirs are top-level directories of an earlier bundle that
 // publishing removes when they are empty.
-var staleOutputDirs = []string{"static", "sources"}
+var staleOutputDirs = []string{"static", "sizing", "sources"}
 
 // bundleStage is the private directory a single bundle is built in. When dir
 // is absent the stage sits beside it and one rename publishes it. When dir
@@ -1375,6 +1375,10 @@ func (b *DefaultBundler) buildDeployer(ctx context.Context, recipeResult *recipe
 			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 				"failed to collect component readiness gates")
 		}
+		sizingRows, err := b.installSizing(ctx, recipeResult, componentValues)
+		if err != nil {
+			return nil, err
+		}
 		return &argocdhelm.Generator{
 			RecipeResult:           recipeResult,
 			ComponentValues:        componentValues,
@@ -1387,6 +1391,8 @@ func (b *DefaultBundler) buildDeployer(ctx context.Context, recipeResult *recipe
 			ComponentPreManifests:  componentPreManifests,
 			ComponentPostManifests: componentPostManifests,
 			ComponentReadiness:     componentReadiness,
+			SizingRows:             sizingRows,
+			SizingNodeCount:        b.Config.SizingNodeCount(),
 			VendorCharts:           b.Config.VendorCharts(),
 			UpgradeNotice:          upgradeNotice,
 			Serial:                 b.Config.Serial(),
@@ -1885,6 +1891,7 @@ func deployerResultNames(dt config.DeployerType, terraformChildModule bool) (typ
 func (b *DefaultBundler) extractComponentValues(ctx context.Context, recipeResult *recipe.RecipeResult) (map[string]map[string]any, error) {
 	componentValues := make(map[string]map[string]any)
 	provider := recipeResult.DataProvider()
+	sizedAny := false
 
 	for _, ref := range recipeResult.ComponentRefs {
 		if err := ctx.Err(); err != nil {
@@ -1896,6 +1903,11 @@ func (b *DefaultBundler) extractComponentValues(ctx context.Context, recipeResul
 		if err != nil {
 			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 				fmt.Sprintf("failed to resolve values for component %q", ref.Name))
+		}
+
+		plan, err := b.planSizing(ctx, recipeResult, &ref, values)
+		if err != nil {
+			return nil, err
 		}
 
 		// Apply user value overrides from --set flags.
@@ -2019,6 +2031,12 @@ func (b *DefaultBundler) extractComponentValues(ctx context.Context, recipeResul
 			}
 		}
 
+		sized, sizeErr := b.finishSizing(plan, &ref, values, provider)
+		if sizeErr != nil {
+			return nil, sizeErr
+		}
+		sizedAny = sizedAny || sized
+
 		// Requires every override, including --set-json/--set-file, to have
 		// already been applied; see validateRequiredNodeSelectors.
 		if err := b.validateRequiredNodeSelectors(ref.Name, values, provider, policy); err != nil {
@@ -2044,6 +2062,11 @@ func (b *DefaultBundler) extractComponentValues(ctx context.Context, recipeResul
 		}
 
 		componentValues[ref.Name] = values
+	}
+
+	if n := b.Config.SizingNodeCount(); n > 0 && !sizedAny {
+		slog.Warn("memory sizing was requested but changed nothing: no component in this bundle has a sizing table "+
+			"that lowers a value at this count, or overrides cover every value it names", "gpuNodes", n)
 	}
 
 	return componentValues, nil

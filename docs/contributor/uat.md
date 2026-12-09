@@ -9,7 +9,7 @@ Each reserved GPU pool follows a daily cycle, with every phase acquiring the *sa
 - **Night — the nightly batch.** On a cron, `uat-nightly-batch.yaml` runs the [version matrix](#the-version-matrix) per reservation — `main` plus the previous N stable releases — each cell a full provision → CUJ → evidence → publish → teardown (for `intent=inference` the CUJ serve step runs only on GCP (#1644); it stays commented out in `uat-aws.yaml` and `uat-azure.yaml`, so those cells run provision → install → validate/conformance → verify → teardown). This is the `lifecycle=nightly` mode: provision-and-destroy under a run-scoped cluster name, except `azure-h100`, which resets and reuses the [standing cluster](#capacity-assertions-and-the-gcp-posture) instead.
 - **On demand — handoff.** The [daytime human-access deployment](#daytime-human-access-deployment) is stood up with `lifecycle=daytime-up`: provision, deploy the stack, and **hold on success** (tearing down on failure or cancellation) under an ephemeral, `(slug, slot)`-scoped cluster name (`aicr-uat-day-<slug>-<slot>-<run-id>`, [ADR-017](https://github.com/NVIDIA/aicr/blob/main/docs/design/017-uat-cluster-name-convention.md)) — unique per provision, so a re-provision never reuses the name the previous teardown just deleted (which collides with cloud deletion tombstones and stale terraform-state locks). This is **on demand — there is no morning cron**: an operator dispatches it when they want a cluster (see [Requesting a daytime cluster](#requesting-a-daytime-cluster)). DC2 owns the provision-and-hold mechanic; DC8 (`uat-daytime.yaml`) owns *which* flavor lands on *which* cloud and how access is shared.
 - **Day — human use.** The daytime cluster is used outside CI — humans reach it [out-of-band](#daytime-human-access-deployment), never through the CI path.
-- **Evening — teardown.** `uat-daytime.yaml` fires `lifecycle=daytime-down` on an evening cron — the **only** scheduled daytime edge — against **every non-kind reservation**, to tear down any daytime cluster and release the reservation **before** the next night batch. It covers every reservation, not just the ones carrying a `daytime-intent`, because `daytime-up` can be dispatched against any of them. It is an unconditional safety net: it runs whether or not anyone stood a cluster up, so a manually-provisioned daytime cluster left running is reclaimed without anyone remembering to ask. It is a teardown *attempt*, not a guarantee — if the destroy itself fails, the [pre-batch guard](#pre-batch-guard) blocks the nightly batch rather than letting it race the still-held cluster.
+- **Evening — teardown.** `uat-daytime.yaml` fires `lifecycle=daytime-down` on an evening cron — the **only** scheduled daytime edge — against **every non-kind reservation in the registry**, to tear down any daytime cluster and release the reservation **before** the next night batch. It covers every reservation, not just the ones carrying a `daytime-intent`, because `daytime-up` can be dispatched against any of them. It is an unconditional safety net: it runs whether or not anyone stood a cluster up, so a manually-provisioned daytime cluster left running is reclaimed without anyone remembering to ask. It is a teardown *attempt*, not a guarantee — if the destroy itself fails, the [pre-batch guard](#pre-batch-guard) blocks the nightly batch rather than letting it race the still-held cluster.
 
 The phases are independently scheduled (cron edges), not chained: the per-reservation lease — plus a [pre-batch guard](#pre-batch-guard) — keeps them from overlapping, so a crashed or overrunning phase never orphans the reservation. A hosted GitHub Actions job is capped at the runner's timeout (hours, not a whole working day), so a single lease-holding run cannot span the day; the lease only needs to cover the brief transition windows, and the steady-state daytime cluster's existence is tracked by its `(slug, slot)`-scoped name **prefix** (`aicr-uat-day-<slug>-<slot>-*`, discovered by a list-and-match scan) rather than a continuously held run.
 
@@ -20,7 +20,7 @@ The phases are independently scheduled (cron edges), not chained: the per-reserv
 All UAT runs go through one entry point, `uat-run.yaml` — the shared dispatch surface that owns the reservation lease. To request a run, dispatch it with a reservation name from the registry:
 
 ```bash
-gh workflow run uat-run.yaml --repo NVIDIA/aicr --ref main -f reservation=aws-h100-ct-2
+gh workflow run uat-run.yaml --repo NVIDIA/aicr --ref main -f reservation=aws-h100
 ```
 
 `uat-run.yaml` resolves the reservation row, then invokes the cloud-appropriate reusable pipeline (`uat-aws.yaml`, `uat-gcp.yaml`, `uat-azure.yaml`, or — for the `service: kind` real-silicon lane — `uat-kind.yaml`). A typo'd reservation name fails fast in the resolve step (the `uat-broker` helper exits *not found*). For manual debugging, `skip_tests` and `skip_delete` inputs are available. `skip_delete` takes effect only on the kind lane: a `nightly` run on a cloud reservation refuses it and the daytime lifecycles ignore it, so hold a cloud cluster with `lifecycle=daytime-up` (see **Debugging holds** under [the orphan janitor](#the-orphan-janitor-backstop-teardown)).
@@ -32,15 +32,15 @@ Two further inputs shape the run (both default to the nightly-batch behavior, so
 ```bash
 # Inference intent, nightly provision→validate→teardown (serve CUJ wired, commented out on AWS; live only on GCP, #1644)
 gh workflow run uat-run.yaml --repo NVIDIA/aicr --ref main \
-  -f reservation=aws-h100-ct-2 -f intent=inference
+  -f reservation=aws-h100 -f intent=inference
 
 # On demand: stand up the daytime cluster and hold it (single reservation)
 gh workflow run uat-run.yaml --repo NVIDIA/aicr --ref main \
-  -f reservation=aws-h100-ct-1 -f lifecycle=daytime-up
+  -f reservation=aws-h100-dev-1 -f lifecycle=daytime-up
 
 # Evening teardown of the held daytime cluster
 gh workflow run uat-run.yaml --repo NVIDIA/aicr --ref main \
-  -f reservation=aws-h100-ct-1 -f lifecycle=daytime-down
+  -f reservation=aws-h100-dev-1 -f lifecycle=daytime-down
 ```
 
 The nightly batch and the daytime handoff/teardown call this *same* surface, so every run for a reservation contends on one lease.
@@ -100,7 +100,7 @@ The single nightly cron (`uat-nightly-batch.yaml`, `0 4 * * *`) runs **both inte
 
 | Reservation | Cloud | `nightly-intents` | Nightly CUJs |
 |-------------|-------|-------------------|--------------|
-| `aws-h100-ct-2` | AWS | `[training, inference]` | `phase_train` + `phase_serve` (serve step commented out) |
+| `aws-h100` | AWS | `[training, inference]` | `phase_train` + `phase_serve` (serve step commented out) |
 | `gcp-h100` | GCP | `[training, inference]` | `phase_train` + `phase_serve` (serve step live, #1644); training release cells gated to `>= v0.22.0` by the [harness-compat floor](#release-cells-and-the-harness-compat-floor) |
 | `azure-h100` | Azure | `[training, inference]` | `phase_train` + `phase_serve` (serve step commented out); release cells gated to `>= v0.18.0` by the [harness-compat floor](#release-cells-and-the-harness-compat-floor) |
 | `kind-h100` | kind (nvkind) | `[training, inference]` | training → `phase_train`; inference runs **no `phase_serve`** — its evidence comes from the `--phase all` conformance step (the kind lane runs no serve CUJ; among the cloud lanes only GCP does, #1644). Single-GPU; release cells gated to `>= v0.18.0` by the [harness-compat floor](#release-cells-and-the-harness-compat-floor) (the lane + os-agnostic coordinate fix #1851 postdate v0.17.0) |
@@ -113,12 +113,12 @@ The single nightly cron (`uat-nightly-batch.yaml`, `0 4 * * *`) runs **both inte
 
 ## Selecting the deployer
 
-The `deployer` input picks which deployer variant of the intent's test config the pipeline consumes. Set to `helmfile` (the default), the pipeline resolves `tests/uat/<cloud>/tests/<accelerator>-<intent>-config.yaml` — the config every existing cell has always run against. Any other value (currently only `argocd`) resolves `<accelerator>-<intent>-<deployer>-config.yaml` — for example `deployer=argocd` on `aws-h100-ct-2` training loads `tests/uat/aws/tests/h100-training-argocd-config.yaml`.
+The `deployer` input picks which deployer variant of the intent's test config the pipeline consumes. Set to `helmfile` (the default), the pipeline resolves `tests/uat/<cloud>/tests/<accelerator>-<intent>-config.yaml` — the config every existing cell has always run against. Any other value (currently only `argocd`) resolves `<accelerator>-<intent>-<deployer>-config.yaml` — for example `deployer=argocd` on `aws-h100` training loads `tests/uat/aws/tests/h100-training-argocd-config.yaml`.
 
 ```bash
 # Argo CD variant of the AWS H100 training cell (issue #2194)
 gh workflow run uat-run.yaml --repo NVIDIA/aicr --ref main \
-  -f reservation=aws-h100-ct-2 -f intent=training -f deployer=argocd
+  -f reservation=aws-h100 -f intent=training -f deployer=argocd
 ```
 
 The AICRConfig field `spec.bundle.deployment.deployer` is the source of truth `phase_prep`/`phase_install` read; the workflow input is only how the correct config file is *selected*. `phases.sh:phase_install` dispatches to `install_helmfile` (helmfile lane, unchanged) or `install_argocd` (Argo CD install + repo-creds Secret from `GITHUB_TOKEN` + `kubectl apply` of the `nvidia-stack` app-of-apps + terminal-pass wait on every `Application`). The [readiness phase](#install-and-readiness-phases) that follows install is deployer-agnostic — it validates deployed cluster state (`aicr validate --phase deployment`), not the deployment mechanism — so a green Argo CD cell means the GitOps deploy path converges on the same operator-managed stack the helmfile lane validates.
@@ -156,7 +156,7 @@ A stage that does not apply is recorded as `skipped` in `faultinject-result.json
 ```bash
 # Stages 1-3 on AWS H100 training: cordon, janitor reboot, DCGM diagnostic, uncordon
 gh workflow run uat-run.yaml --repo NVIDIA/aicr --ref main \
-  -f reservation=aws-h100-ct-2 -f intent=training -f nvsentinel_remediation=remediation
+  -f reservation=aws-h100 -f intent=training -f nvsentinel_remediation=remediation
 ```
 
 **Where it is accepted.** `uat-run.yaml`'s `resolve` job refuses the input before anything is provisioned unless every bound below holds. `tests/uat/lib/platform-gate_test.sh` covers each one.
@@ -210,7 +210,7 @@ Which cloud hosts which flavor is **data, not code**: the `daytime-intent` colum
 
 | Reservation | Cloud | `daytime-intent` | Daytime deployment |
 |-------------|-------|------------------|--------------------|
-| `aws-h100-ct-1` | AWS | `training` | training stack (Kubeflow `TrainJob`s) |
+| `aws-h100-dev-1` | AWS | `training` | training stack (Kubeflow `TrainJob`s) |
 | `gcp-h100` | GCP | `inference` | inference stack (Dynamo, OpenAI-compatible endpoint) |
 
 Re-splitting (or adding a daytime reservation) is a registry edit — no workflow change. Only **one** reservation per cloud may carry a `daytime-intent` today: a single reservation cannot host both a held daytime cluster and the nightly batch at once, so *both* flavors on one cloud during the day is out of scope until more capacity lands. The `uatbroker` committed-registry test enforces the one-per-cloud invariant and the launch split.
@@ -233,6 +233,8 @@ Because it goes through `uat-run.yaml`, each daytime run takes the **same per-re
 
 The evening teardown runs ~2h before the nightly batch opens (`0 4 * * *`), leaving margin for a ~10–15 min destroy, and fires **whether or not** a cluster was stood up — so a manually-held cluster is reclaimed without anyone remembering to ask. If the destroy fails, the [pre-batch guard](#pre-batch-guard) blocks the batch.
 
+The reclaim reaches only the accounts the registry's rows point at. The AWS H100 rows moved from the CT account (`036338176747`) to the dev account (`615299774277`), so the evening teardown, the janitor's AWS legs and the pre-batch guard no longer cover CT. A daytime or nightly cluster left in the CT account (for example one held under the retired `aws-h100-ct-1`) is not reclaimed on a schedule and must be deleted by hand. On 2026-12-09 no `aicr-uat*` cluster existed there.
+
 #### Requesting a daytime cluster
 
 Stand up the **whole daytime rotation** (every reservation carrying a `daytime-intent`), or tear down **every non-kind reservation**, by dispatching the scheduler:
@@ -246,7 +248,7 @@ To stand up (or tear down) a **single reservation** without touching the rest, d
 
 ```bash
 gh workflow run uat-run.yaml --repo NVIDIA/aicr --ref main \
-  -f reservation=aws-h100-ct-1 -f lifecycle=daytime-up      # or -f lifecycle=daytime-down
+  -f reservation=aws-h100-dev-1 -f lifecycle=daytime-up      # or -f lifecycle=daytime-down
 ```
 
 You never *have* to tear a cluster down by hand — the evening safety-net cron will — but doing so frees the reservation (and its GPU capacity) sooner. Different reservations run in parallel (independent hardware); a daytime run that finds its reservation still busy (an overrunning batch) *queues* on the lease rather than racing.
@@ -265,16 +267,19 @@ The teardown is not the only safety net. If a `daytime-down` is skipped or fails
 
 Access is **out-of-band by design**: nothing here routes a kubeconfig or endpoint URL through the CI path, the evidence bundle, or the dashboard. Access is gated by **cloud IAM** on the daytime cluster — so an authorized operator mints their own kubeconfig directly and no credential ever transits CI. Because the daytime cluster is now ephemerally named, first **discover** it by its `(slug, slot)`-scoped prefix (with the legacy `aicr-uat-day-<reservation>-` prefix as a fallback during the ADR-017 migration window, matching the dual-prefix scan the workflows carry), then bind to the discovered name:
 
+The AWS commands below must run with credentials for the dev account (`615299774277`), where the AWS H100 rows now provision. Credentials for the former CT account (`036338176747`) list no matching cluster, which reads as "none held" even when a dev cluster is up. Check with `aws sts get-caller-identity --query Account --output text` first.
+
 ```bash
 # Expect exactly one match — zero means no cluster is held (nothing to reach),
 # and more than one means a leak the pre-batch guard should have caught.
 one() { [ "$(printf '%s' "$1" | grep -c .)" -eq 1 ] || { echo "expected exactly one daytime cluster, got: ${1:-<none>}" >&2; return 1; }; }
 
-# AWS — training cluster: new (slug, slot) prefix aicr-uat-day-ch1-0-, plus the
-# legacy aicr-uat-day-aws-h100- for the life of the ADR-017 migration shim (drop
-# the legacy alternative once no old-named daytime clusters remain).
+# AWS — training cluster: new (slug, slot) prefix aicr-uat-day-dh1-0-, plus the
+# legacy aicr-uat-day-aws-h100-dev-1- for the life of the ADR-017 migration shim
+# (drop the legacy alternative once no old-named daytime clusters remain). The
+# run-ID suffix is numeric, so aws-h100 nightly clusters do not match.
 name=$(aws eks list-clusters --region us-east-1 --query "clusters[]" --output text \
-  | tr '\t' '\n' | grep -E '^aicr-uat-day-(ch1-0|aws-h100)-')
+  | tr '\t' '\n' | grep -E '^aicr-uat-day-(dh1-0|aws-h100-dev-1)-[0-9]+$')
 one "$name" && aws eks update-kubeconfig --region us-east-1 --name "$name"
 
 # GCP — inference cluster: new prefix aicr-uat-day-gh1-0-, plus legacy
@@ -300,7 +305,7 @@ On the held daytime cluster this served workload is a one-command manual apply (
 
 ## Pre-batch guard
 
-A missed evening teardown must surface as a **blocked run, never as silent contention** with the still-running daytime deployment. Before it provisions, every `nightly` **and** `daytime-up` run asserts that no daytime cluster is still up on the target reservation — `daytime-up` guards too, because with ephemeral names a leaked prior cluster would otherwise let a second daytime cluster stack on a reservation that can host only one. Detection is a **prefix scan** (`aicr-uat-day-<slug>-<slot>-*`, the same scheme on every platform, plus a transitional legacy `aicr-uat-day-<reservation>-*` leg during the ADR-017 rename): the held cluster's exact name is no longer reconstructable, so the guard lists clusters and matches the `(slug, slot)`-scoped prefix. The check runs *after* the run has acquired the reservation lease and authenticated to the cloud, and *before* Bringup — so it fails fast rather than racing. It fails **closed**: a `list-clusters` throttle or auth error blocks the run rather than being read as "no daytime cluster, clear to proceed." If it trips, the error names the held cluster(s) and the exact `lifecycle=daytime-down` reclaim command.
+A missed evening teardown must surface as a **blocked run, never as silent contention** with the still-running daytime deployment. Before it provisions, every `nightly` **and** `daytime-up` run asserts that no daytime cluster is still up on the target reservation — `daytime-up` guards too, because with ephemeral names a leaked prior cluster would otherwise let a second daytime cluster stack on a reservation that can host only one. The guard checks the target row's own prefix, not every row that shares the physical reservation: a held `aws-h100-dev-1` daytime cluster does not block an `aws-h100` nightly, because the two are meant to run side by side on the reservation's 4 usable instances. Detection is a **prefix scan** (`aicr-uat-day-<slug>-<slot>-*`, the same scheme on every platform, plus a transitional legacy `aicr-uat-day-<reservation>-*` leg during the ADR-017 rename): the held cluster's exact name is no longer reconstructable, so the guard lists clusters and matches the `(slug, slot)`-scoped prefix. The check runs *after* the run has acquired the reservation lease and authenticated to the cloud, and *before* Bringup — so it fails fast rather than racing. It fails **closed**: a `list-clusters` throttle or auth error blocks the run rather than being read as "no daytime cluster, clear to proceed." If it trips, the error names the held cluster(s) and the exact `lifecycle=daytime-down` reclaim command.
 
 If the guard trips, tear the daytime cluster down with `lifecycle=daytime-down` (which releases the reservation), then re-run the batch.
 
@@ -339,7 +344,7 @@ Only `lifecycle=nightly` on `main` is redirected; `daytime-up` still provisions 
 
 The lease is a GitHub Actions concurrency group keyed by reservation name — `uat-<reservation>` (for example `uat-aws-h100`) — declared on `uat-run.yaml` with `cancel-in-progress: false`. Two runs that target the *same* reservation serialize: the second waits until the first (including its teardown) finishes. Two runs that target *different* reservations share no group and run in parallel, because they are independent hardware.
 
-This replaces the previous behavior, where a second run hitting a busy AWS reservation hard-failed on the capacity check. Now it queues.
+Two rows that share one physical reservation (`aws-h100` and `aws-h100-dev-1` both draw on `cr-0e16ad417f9a5bf69`) are separate leases, so a run on each can proceed at once. That is the supported maximum: every run takes 2 of the reservation's usable instances. A held cluster on either row consumes two of the reservation's usable instances after its lease is released, so a later run on the other row can find fewer than the 2 it needs. The capacity assertion in `uat-aws.yaml` reads live availability, so it fails that run, but it is a point-in-time check: a launch that starts afterward can still take the capacity. A third contender for one row's lease supersedes the older pending run (see below) rather than queueing, and a `nightly` or `daytime-up` dispatch to `aws-h100-dev-1` while its daytime cluster is held is refused by the [pre-batch guard](#pre-batch-guard).
 
 **The one-in-progress-plus-one-pending limit.** GitHub concurrency holds at most one in-progress run plus one pending run per group. If a *third* run is queued for a reservation that already has one in-progress and one pending, GitHub cancels the older pending run and the newest takes its place. This is acceptable: each reservation is contended by at most the nightly batch and the evening teardown, which takes every non-kind reservation's lease two hours before the batch, plus an occasional ad-hoc dispatch. A run cancelled this way is *superseded*, not failed. So that a dropped request is never silent, the `uat-superseded-notice.yaml` observer watches for it: triggered on `workflow_run: completed` for `UAT Run`, it classifies a cancelled run that never started a job as a supersede (versus a genuine mid-run cancel) and emits a job-summary entry plus a `::warning`. (The nightly controller reconciles the same signal synchronously for the cells it dispatches; a DC6 regression guard, #1279, will exercise the observer.) If deeper queuing is ever needed (many requesters per reservation), the escalation path is the *Deferred* standing broker service — a pull-based queue rather than GitHub concurrency — recorded in the epic (#1264).
 
@@ -357,7 +362,7 @@ The nightly batch runs a **cross-version regression** per reservation: `main` (b
 - `deadline_offset_hours` — hours after batch start to stop dispatching new cells (default `5`). This is a **secondary** cap: the controller also enforces a **budget-aware** cutoff derived from the drive job's own `timeout-minutes`, stopping dispatch once fewer than `max_cell_minutes` remain so the last cell always finishes before GitHub kills the job. The effective cutoff is the earlier of the two, so `deadline_offset_hours` no longer needs hand-tuning against the job timeout to keep the graceful drop-oldest reachable.
 - `max_cell_minutes` — wall-clock a single dispatched cell may need to complete (default `150`). Sets the drive job's dispatch reserve: a new cell is dispatched only if at least this many minutes remain before the job's `timeout-minutes` (a small setup slack is also held back), so an overrun sheds the oldest remaining cell gracefully instead of hard-failing the leg mid-cell. Keep it at or above the realistic worst-case cell duration.
 
-To test a single released version by hand: `gh workflow run uat-run.yaml --repo NVIDIA/aicr --ref main -f reservation=aws-h100-ct-2 -f aicr_version=v1.2.3`. (`--ref main` dispatches the nightly-path revision of the workflow, not your feature branch's.)
+To test a single released version by hand: `gh workflow run uat-run.yaml --repo NVIDIA/aicr --ref main -f reservation=aws-h100 -f aicr_version=v1.2.3`. (`--ref main` dispatches the nightly-path revision of the workflow, not your feature branch's.)
 
 ## Release cells and the harness-compat floor
 

@@ -295,6 +295,7 @@ type SchedulingSpec struct {
 	WorkloadGate               string            `yaml:"workloadGate,omitempty" json:"workloadGate,omitempty"`
 	WorkloadSelector           map[string]string `yaml:"workloadSelector,omitempty" json:"workloadSelector,omitempty"`
 	Nodes                      int               `yaml:"nodes,omitempty" json:"nodes,omitempty"`
+	SizeMemory                 bool              `yaml:"sizeMemory,omitempty" json:"sizeMemory,omitempty"`
 	StorageClass               string            `yaml:"storageClass,omitempty" json:"storageClass,omitempty"`
 	SharedStorageClass         string            `yaml:"sharedStorageClass,omitempty" json:"sharedStorageClass,omitempty"`
 }

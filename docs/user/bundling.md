@@ -49,7 +49,7 @@ top-level folder named like a component folder, three digits and a hyphen such
 as `001-gpu-operator/`, is replaced or removed whatever it holds, even one you
 created. So is a top-level file the new bundle also writes, such as
 `README.md`, along with
-`provenance.yaml`, `undeploy.sh` and an empty `static/` or `sources/`. Any
+`provenance.yaml`, `undeploy.sh` and an empty `static/`, `sizing/` or `sources/`. Any
 other file, including one under a directory such as `data/`, is replaced or
 removed only when the new bundle writes a file at the same path, or the
 earlier bundle's `checksums.txt` lists it and its content still matches, such
@@ -555,14 +555,86 @@ LoadBalancer provider, `--set agentgateway:serviceType=ClusterIP` gives the
 gateway a ClusterIP Service instead, to which source ranges do not apply. See
 [Inference Gateway Network Exposure](component-catalog.md#inference-gateway-network-exposure).
 
-### Size controllers for large clusters
+### Size controller memory to the cluster
 
 Some controllers' memory grows with node count. The controllers below ship
 default memory **limits** that cover clusters of about 2500 nodes, in the
 recipes each row names; a row with no recipe applies to all of them. Their
-**requests** are sized for small clusters, so a large cluster schedules them
-with far less reserved than they use. On large clusters, raise the requests so
-the scheduler reserves memory on the system nodes:
+**requests** are sized for small clusters.
+
+**Smaller clusters: state a GPU node count and ask for sizing.**
+`aicr bundle --nodes N --size-memory` lowers the memory of each controller
+that has a sizing table (`recipes/components/<name>/sizing.yaml`) to the
+measured tier covering N GPU nodes. Today that is the GPU Operator, whose
+tiers lower its memory limit. Sizing only lowers a value: each request and
+limit a tier names becomes the smaller of the recipe's value and the tier's.
+`--nodes` alone sizes nothing, and `--size-memory` without a node count
+(`--nodes`, or `scheduling.nodes` in `--config`) is rejected. Without `--size-memory`, or with a count above the highest tier, the
+rendered values are unchanged; an `argocd-helm` bundle carries the sizing rows
+either way. Sizing never touches a path set by the recipe's inline overrides,
+a profile-locked path, a `--dynamic` path, or a `--set`, `--set-json` or
+`--set-file` override, and a bundle whose count and override leave a memory
+request above its limit at the selected tier fails. That check does not see
+a `--dynamic` request, whose value arrives at install: one above the sized
+limit is rejected by the API server then. Make `limits.memory` dynamic
+together with the request. When `--size-memory`
+changes nothing, the bundle logs a warning: the OpenShift GPU Operator
+components have no sizing table, and the Kind recipes set the operator's
+memory themselves.
+
+```bash
+aicr bundle --recipe recipe.yaml --nodes 200 --size-memory --output ./bundles
+```
+
+Count the GPU nodes the cluster will reach before you next regenerate the
+bundle: a count too high leaves the memory higher than the cluster needs,
+up to the recipe's own values, while one too low risks OOM kills. A cluster with a large CPU pool or far more pods per node
+than usual should state a higher count or override; a tier's readings record
+the cluster's total nodes, and its pods where known.
+
+Turning sizing on, or changing the count across a tier bound, changes the pod
+template of each sized controller, so the controller restarts. This applies
+to a regenerated bundle and to `deployer.sizing.nodeCount` set at install or
+upgrade. A count that stays within a tier restarts nothing.
+
+An `argocd-helm` bundle sizes its upstream charts at install time instead,
+from the root value `deployer.sizing.nodeCount`, which defaults to the bundle's
+`--nodes` when it was generated with `--size-memory`, and to 0 otherwise.
+Generate a bundle meant for clusters of different sizes without
+`--size-memory`, and set the count when installing. `repoURL` is the registry
+namespace the bundle was published to; a bundle pushed with
+`--output oci://` already carries it:
+
+```bash
+helm install aicr-bundle . \
+  --set repoURL=oci://ghcr.io/myorg \
+  --set deployer.sizing.nodeCount=200
+```
+
+With `--vendor-charts` the charts are sized when the bundle is generated,
+like local charts, so pass `--nodes` and `--size-memory` then. Setting
+`deployer.sizing.nodeCount` at install changes nothing for them, neither
+lowering nor raising their memory. A cluster that outgrows the count the
+bundle was generated with needs a regenerated bundle.
+
+Each sized child Application carries `aicr.run/sizing-node-count`, and
+`aicr.run/sizing-tier` naming the selected tier when that tier lowers a
+value. A component's own root-chart values still win over the tier the
+annotation names, and so does a `--dynamic`
+path: a request or limit made dynamic is not sized. The chart does not compare
+quantities, so an install-time request above the selected limit is rejected
+by the API server when Argo CD syncs, not by `helm install`.
+
+A memory request raised when the bundle is generated is handled differently: a
+tier whose limit is below that request leaves the limit unchanged at install,
+with no error and no `aicr.run/sizing-tier` annotation. To keep that tier's
+limit, keep the request at or below it and leave `limits.memory` alone.
+Raising `limits.memory` with the request also builds, but a limit you set is
+no longer sized: it stays at your value at every node count.
+
+**Large clusters: raise the requests** so the scheduler reserves memory on
+the system nodes. A large cluster otherwise schedules these controllers with
+far less reserved than they use:
 
 | Controller | Override key | Resources path |
 |---|---|---|
@@ -574,7 +646,9 @@ the scheduler reserves memory on the system nodes:
 The Network Operator limit is sized for large clusters only in the generic
 GB300 recipe. Other recipes keep a lower limit (2Gi on OKE, the chart default
 elsewhere), so raise `limits.memory` together with the request there: a
-request above its limit is rejected.
+request above its limit is rejected. The same holds for the GPU Operator when
+you request memory sizing (`--size-memory`): every tier up to 2000 GPU nodes lowers its limit
+below 4Gi, so a raised request needs `limits.memory` with it.
 
 The NIC configuration daemon, a per-node DaemonSet whose pods each cache every
 `NicDevice` in the cluster, is not sized by AICR. The generic GB300 and NVKE
@@ -618,6 +692,7 @@ At bundle time, scope each resources path in the table with its override key:
 ```bash
 aicr bundle --recipe recipe.yaml \
   --set gpuoperator:operator.resources.requests.memory=4Gi \
+  --set gpuoperator:operator.resources.limits.memory=8Gi \
   --set networkoperator:operator.resources.requests.memory=8Gi \
   --set networkoperator:maintenance-operator-chart.operator.resources.requests.memory=8Gi \
   --set nodewright:controllerManager.manager.resources.requests.memory=8Gi \
