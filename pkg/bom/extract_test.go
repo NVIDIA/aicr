@@ -608,6 +608,19 @@ func TestExtractImagesFromYAML_ContainerValues(t *testing.T) {
 			want:      []string{reloader},
 		},
 		{
+			name:      "flag value split at the first equals sign",
+			container: "args:\n  - --env=IMAGE=quay.io/team/worker:v1",
+		},
+		{
+			name: "repeated env name keeps the last value",
+			container: `env:
+  - name: RELOADER_IMAGE
+    value: quay.io/team/stale:v1
+  - name: RELOADER_IMAGE
+    value: ` + reloader,
+			want: []string{reloader},
+		},
+		{
 			name:      "single-dash flag=value arg",
 			container: "args:\n  - -reloader-image=" + reloader,
 			want:      []string{reloader},
@@ -912,6 +925,47 @@ spec:
 			}
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("ExtractImagesFromYAML() = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestContainerValueImagesScansEachMappingOnce(t *testing.T) {
+	var doc yaml.Node
+	in := "image: quay.io/team/operator:v1\nargs:\n  - --worker-image=quay.io/team/worker:v1\n"
+	if err := yaml.Unmarshal([]byte(in), &doc); err != nil {
+		t.Fatalf("yaml.Unmarshal() error = %v", err)
+	}
+	n := doc.Content[0]
+	x := &extraction{containers: map[*yaml.Node]*containerFields{}, scanned: map[*yaml.Node]bool{}}
+	if got, want := containerValueImages(n, x), []string{"quay.io/team/worker:v1"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("first containerValueImages() = %v, want %v", got, want)
+	}
+	if got := containerValueImages(n, x); got != nil {
+		t.Errorf("second containerValueImages() = %v, want nil", got)
+	}
+}
+
+func TestContainerFieldsOfUsesMemo(t *testing.T) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte("image: quay.io/team/operator:v1\n"), &doc); err != nil {
+		t.Fatalf("yaml.Unmarshal() error = %v", err)
+	}
+	n := doc.Content[0]
+	cached := &yaml.Node{Kind: yaml.ScalarNode, Value: "quay.io/team/cached:v1"}
+	tests := []struct {
+		name  string
+		entry *containerFields
+		want  containerFields
+	}{
+		{"resolved entry is reused", &containerFields{image: cached}, containerFields{image: cached}},
+		{"entry still being resolved ends a cycle", nil, containerFields{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			memo := map[*yaml.Node]*containerFields{n: tt.entry}
+			if got := containerFieldsOf(n, memo); got != tt.want {
+				t.Errorf("containerFieldsOf() = %+v, want %+v", got, tt.want)
 			}
 		})
 	}

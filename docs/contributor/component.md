@@ -572,12 +572,14 @@ merge key, it also checks each whole `args`, `command` and `env` value and
 the part after the first `=` in an `args` or `command` element that starts
 with `-`. It lists such a value when it is a tagged or digested reference
 whose registry host contains a `.` or is `localhost`, optionally with a port,
-and whose tag is not a Kubernetes taint effect. A mapping without such an
-`image:` field, such as a custom resource, is not checked this way.
-`aicr mirror list` misses other images an operator launches or injects at run
-time, such as one whose tag the operator appends itself, one named without
-such a registry host (`nvidia/cuda:12.8.0`), one inside a shell command, or
-one tagged with a Kubernetes taint effect such as `NoSchedule`.
+and whose tag is not a Kubernetes taint effect. The check applies to any such
+mapping, including a custom resource's component spec, such as a
+NicClusterPolicy `ofedDriver` with `image:` and `env`. A mapping without such
+an `image:` field is not checked this way. `aicr mirror list` misses other
+images an operator launches or injects at run time, such as one whose tag the
+operator appends itself, one named without such a registry host
+(`nvidia/cuda:12.8.0`), one inside a shell command, or one tagged with a
+Kubernetes taint effect such as `NoSchedule`.
 
 `tools/mirror-coverage` prints each image a cluster's pods request that the
 list does not name in the requested form. It compares the image of every

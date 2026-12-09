@@ -25,8 +25,9 @@ image reference. In `args` and `command`, the part after the first `=` in an
 element that starts with `-` is also checked, such as kube-prometheus-stack's
 `--prometheus-config-reloader=<image>`. An `env` value is checked only as a
 whole. The reference must carry a tag or digest, and its registry host must
-contain a `.` or be `localhost`, optionally with a port. This is how a chart
-hands an operator an image it launches at run time.
+contain a `.` or be `localhost`, optionally with a port. A chart passes an
+operator an image it launches at run time as such an argument or environment
+value.
 
 An `args`, `command` or `env` value with neither a tag nor a digest is not
 listed, nor is one such as `registry:5000/team/app:v1` or

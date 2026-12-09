@@ -806,7 +806,7 @@ func containerValueImages(n *yaml.Node, x *extraction) []string {
 	var c struct {
 		Image         string
 		Args, Command []string
-		Env           []struct{ Value string }
+		Env           []struct{ Name, Value string }
 	}
 	// A type error, such as a mapping-valued image or a non-scalar args
 	// element, leaves c holding every member that did decode.
@@ -828,9 +828,14 @@ func containerValueImages(n *yaml.Node, x *extraction) []string {
 			out = append(out, v)
 		}
 	}
+	// The kubelet gives a repeated env name its last value.
+	env := map[string]string{}
 	for _, e := range c.Env {
-		if isPassedImage(e.Value) {
-			out = append(out, e.Value)
+		env[e.Name] = e.Value
+	}
+	for _, v := range env {
+		if isPassedImage(v) {
+			out = append(out, v)
 		}
 	}
 	return out
