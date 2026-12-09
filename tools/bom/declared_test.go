@@ -150,6 +150,22 @@ charts:
 			version: "1.0.0",
 		},
 		{
+			name: "required component entry with launched images",
+			root: func(t *testing.T) string {
+				return writeRecipeTree(t, map[string]string{"components/grove/images.yaml": `component: grove
+charts:
+  - repository: oci://ghcr.io/ai-dynamo/grove
+    chart: grove-charts
+    sourceVersion: v0.1.0-alpha.17
+    launched: [{image: "ghcr.io/ai-dynamo/grove/grove-initc:v0.1.0-alpha.17", source: env}]
+`})
+			},
+			comp: component{Name: "grove", Helm: helmCfg{DefaultRepository: "oci://ghcr.io/ai-dynamo/grove",
+				DefaultChart: "grove-charts", DefaultVersion: "v0.1.0-alpha.17"}},
+			version: "v0.1.0-alpha.17",
+			want:    []string{"ghcr.io/ai-dynamo/grove/grove-initc:v0.1.0-alpha.17"},
+		},
+		{
 			name: "required component entry with no launched images",
 			root: func(t *testing.T) string {
 				return writeRecipeTree(t, map[string]string{"components/grove/images.yaml": `component: grove
@@ -164,7 +180,8 @@ charts:
 				DefaultChart: "grove-charts", DefaultVersion: "v0.1.0-alpha.17"}},
 			version:  "v0.1.0-alpha.17",
 			wantCode: errors.ErrCodeInvalidRequest,
-			wantMsg:  `component "grove" lists no launched images for chart version v0.1.0-alpha.17`,
+			wantMsg: `chart oci://ghcr.io/ai-dynamo/grove grove-charts@v0.1.0-alpha.17 lists no launched images, ` +
+				`which every entry of a component in LaunchingComponents needs`,
 		},
 		{
 			name:    "absent recipes root",

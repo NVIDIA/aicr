@@ -693,10 +693,9 @@ charts:
   that it pulls, for example with `crane digest`.
 - `rendered` lists the images the chart renders by tag at the component's
   values, each with how to pin it by digest. An entry needs `launched`,
-  `rendered`, or both, and an entry of a component in
-  `declaredRequiredComponents` needs `launched`. Each item's `image` is the
-  reference the chart renders, with its tag, and the item has exactly one
-  of `pin` and `blockedBy`. `blockedBy` is the https URL of the upstream
+  `rendered`, or both. Each item's `image` is the reference the chart
+  renders, with its tag, and the item has exactly one of `pin` and
+  `blockedBy`. `blockedBy` is the https URL of the upstream
   issue, for an image no chart value can pin. `pin` names the value that
   pins the image, as a dot-separated path into the chart's values, in
   exactly one form:
@@ -733,6 +732,13 @@ charts:
   sets `clearTag` without `digest`, whose path is empty, malformed or
   overlaps a path of the same or another item, or whose `blockedBy` is not
   an https URL with a hostname and no credentials.
+- `launchingComponents` in `pkg/bom/declared.go` names the components
+  whose operators launch images. Every entry of such a component must list
+  `launched` images, so an entry of one that lists only `rendered` images
+  makes the file invalid. The parser enforces this, so every reader fails
+  on it: `make bom-docs`, `make lint` (through `bom-pinning-check`),
+  `TestDeclaredImagesAnchored` and `aicr mirror list`. Add a component
+  there only if every entry must list launched images.
 
 **Lookup.** The BOM lists each entry's `launched` images under the chart
 version it surveys, both the registry pin and every overlay or mixin
@@ -753,21 +759,22 @@ repository are duplicates.
 `make qualify` fail when a surveyed version has no entry, when several
 entries from other repositories match, when the file is invalid, when a
 component that deploys no Helm chart has the file, or when a component in
-`declaredRequiredComponents` in `tools/bom/declared.go` has no file.
+`launchingComponents` in `pkg/bom/declared.go` has no file. An entry of
+such a component that lists no `launched` images makes the file invalid.
 
 `TestDeclaredImagesAnchored` in `tools/bom` fails `make test` when the
 file no longer matches the chart pins AICR ships. It looks up each chart
 pin the registry or a leaf recipe deploys, and each version the BOM
 surveys, the way the BOM does. It fails when one of them resolves to no
-entry, when an entry matches none of them, or when a component in
-`declaredRequiredComponents` has no file. A pin bump therefore cannot
-merge until someone re-reads the images the operator launches at the new
-pin and adds its entry, and the entry for the old pin goes in the same
-change once nothing pins it. The test reads the recipes and the registry
-only, and renders no chart. In CI it runs in the `Race + coverage` job of
-the merge gate's `tests` job, which runs for every change outside
-`docs/`, Markdown and `LICENSE`, so a pin bump that touches only
-`recipes/` runs it.
+entry, when an entry matches none of them, when the file is invalid, or
+when a component in `launchingComponents` has no file. A pin bump
+therefore cannot merge until someone re-reads the images the operator
+launches at the new pin and adds its entry, and the entry for the old pin
+goes in the same change once nothing pins it. The test reads the recipes
+and the registry only, and renders no chart. In CI it runs in the
+`Race + coverage` job of the merge gate's `tests` job, which runs for
+every change outside `docs/`, Markdown and `LICENSE`, so a pin bump that
+touches only `recipes/` runs it.
 
 **`aicr mirror list`.** For each component a recipe deploys, `mirror list`
 adds the `launched` images of the entry for the chart repository, chart

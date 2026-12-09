@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/distribution/reference"
@@ -37,6 +38,19 @@ const DeclaredImagesFile = "images.yaml"
 
 const declaredRereadHint = "Add an entry for that version. Re-read any images its operator launches, " +
 	"and update any rendered list for that version"
+
+// launchingComponents names the components whose operators launch images
+// that no render of their chart shows. A component belongs here only if every
+// entry of its images.yaml must list launched images. A component whose
+// entries hold only rendered images must not be added.
+var launchingComponents = []string{"agentgateway", "grove", "runai-cluster"}
+
+// LaunchingComponents returns the components whose operators launch images
+// that no render of their chart shows. ParseDeclaredImages rejects an entry of
+// one of them that lists no launched images.
+func LaunchingComponents() []string {
+	return slices.Clone(launchingComponents)
+}
 
 // DeclaredImages lists the images a component's operator launches at run
 // time, which rendering its chart does not show, and how to pin the images
@@ -72,7 +86,8 @@ type DeclaredImage struct {
 // named component. It returns an ErrCodeInvalidRequest error for an empty
 // document, an unknown field, a missing required field, a second YAML
 // document, a component other than component, a duplicate entry or image, an
-// entry with no launched or rendered image, or a launched image that is not a
+// entry with no launched or rendered image, an entry with no launched image
+// when component is in LaunchingComponents, or a launched image that is not a
 // valid reference with a tag or digest. A rendered image is also rejected
 // when it has no tag or has a digest, has both or neither of a pin and a
 // blockedBy, has a pin with no form or several, sets clearTag without digest,
@@ -118,6 +133,11 @@ func (d *DeclaredImages) validate() error {
 		key := fmt.Sprintf("chart %s %s@%s", repository, path.Base(c.Chart), version)
 		if err := d.checkEntry(seen, key, c.Launched); err != nil {
 			return err
+		}
+		if len(c.Launched) == 0 && slices.Contains(launchingComponents, d.Component) {
+			return d.invalid(fmt.Sprintf("%s lists no launched images, which every entry of a component in "+
+				"LaunchingComponents needs. Restore them, or, if its operator no longer launches images its chart "+
+				"does not render, remove %q from launchingComponents in pkg/bom/declared.go", key, d.Component))
 		}
 		if len(c.Launched) == 0 && len(c.Rendered) == 0 {
 			return d.invalid(key + " lists no launched or rendered images")

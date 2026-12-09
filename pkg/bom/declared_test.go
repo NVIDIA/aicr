@@ -16,6 +16,7 @@ package bom
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 
 	"aicr.run/pkg/errors"
@@ -164,6 +165,51 @@ charts:
 			}
 			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantErr)
 		})
+	}
+}
+
+func TestParseDeclaredImagesLaunchingComponents(t *testing.T) {
+	entry := func(component, lists string) string {
+		return "component: " + component + "\ncharts:\n  - {repository: r, chart: c, sourceVersion: \"1\", " + lists + "}\n"
+	}
+	const (
+		launched = `launched: [{image: "example.com/initc:1", source: env}]`
+		rendered = `rendered: [{image: "example.com/operator:1", pin: {tag: image.tag}}]`
+	)
+	tests := []struct {
+		name      string
+		component string
+		data      string
+		wantErr   string // substring, empty when valid
+	}{
+		{"listed component with launched images", "grove", entry("grove", launched), ""},
+		{"listed component with launched and rendered images", "grove", entry("grove", launched+", "+rendered), ""},
+		{"listed component with rendered images only", "grove", entry("grove", rendered),
+			`chart r c@1 lists no launched images, which every entry of a component in LaunchingComponents needs`},
+		{"unlisted component with rendered images only", "op", entry("op", rendered), ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := ParseDeclaredImages(tt.component, []byte(tt.data))
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("ParseDeclaredImages() error = %v", err)
+				}
+				return
+			}
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantErr)
+		})
+	}
+}
+
+func TestLaunchingComponents(t *testing.T) {
+	got := LaunchingComponents()
+	if want := []string{"agentgateway", "grove", "runai-cluster"}; !slices.Equal(got, want) {
+		t.Fatalf("LaunchingComponents() = %v, want %v", got, want)
+	}
+	got[0] = "changed"
+	if LaunchingComponents()[0] != "agentgateway" {
+		t.Error("LaunchingComponents() returned the package's own slice")
 	}
 }
 

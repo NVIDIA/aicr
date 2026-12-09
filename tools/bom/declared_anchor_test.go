@@ -67,8 +67,9 @@ type componentPins struct {
 //   - Each version the BOM surveys must resolve to an entry, so this test and
 //     make bom-docs agree.
 //   - Each entry must match one of those pins, so a stale entry fails.
-//   - Each component in declaredRequiredComponents must keep its file, with
-//     launched images in each entry.
+//   - Each component in declaredRequiredComponents must keep its file.
+//   - Each file must parse, so an entry with no launched images fails for a
+//     component in bom.LaunchingComponents.
 //   - A component whose registry entry deploys no Helm chart must have no
 //     file, as make bom-docs requires.
 func TestDeclaredImagesAnchored(t *testing.T) {
@@ -157,10 +158,8 @@ func chartPins(name string, c *component, variants []bom.VariantResult, leaves [
 }
 
 // declaredProblems returns the pins in pins that d, the images.yaml of the
-// named component, has no entry for, the entries of d that match none of
-// them, and, for a component in declaredRequiredComponents, the matched
-// entries that list no launched images. Each pin is looked up with
-// bom.DeclaredImages.ChartFor, as make
+// named component, has no entry for, and the entries of d that match none of
+// them. Each pin is looked up with bom.DeclaredImages.ChartFor, as make
 // bom-docs looks it up. A surveyed pin that is also deployed is reported once,
 // as deployed. A nil d is a missing file, which is a problem, since only a
 // component in declaredRequiredComponents is checked without one. A file on a
@@ -197,13 +196,10 @@ func declaredProblems(name string, d *bom.DeclaredImages, pins componentPins) []
 		used.Insert(entry)
 	}
 	for i := range d.Charts {
-		switch c := &d.Charts[i]; {
-		case !used.Has(c):
+		if c := &d.Charts[i]; !used.Has(c) {
 			problems = append(problems, fmt.Sprintf("the recipes/components/%s/%s entry for chart %s, which "+
 				"neither the registry nor a leaf recipe deploys and the BOM does not survey, is stale. Delete it",
 				name, bom.DeclaredImagesFile, newChartPin(c.Repository, c.Chart, c.SourceVersion)))
-		case len(c.Launched) == 0 && declaredRequiredComponents.Has(name):
-			problems = append(problems, missingLaunchedImages(name, c.SourceVersion).Error())
 		}
 	}
 	return problems
@@ -214,42 +210,6 @@ func sortedPins(m map[chartPin]sets.Set[string]) []chartPin {
 		return cmp.Or(cmp.Compare(a.Repository, b.Repository), cmp.Compare(a.Chart, b.Chart),
 			cmp.Compare(a.Version, b.Version))
 	})
-}
-
-func TestDeclaredProblemsRequiresLaunchedImages(t *testing.T) {
-	tests := []struct {
-		name string
-		want string // substring of the one problem, empty when none is expected
-	}{
-		{"grove", `component "grove" lists no launched images for chart version v0.1.0-alpha.17`},
-		{"op", ""},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			d, err := bom.ParseDeclaredImages(tt.name, []byte(`component: `+tt.name+`
-charts:
-  - repository: oci://ghcr.io/ai-dynamo/grove
-    chart: grove-charts
-    sourceVersion: v0.1.0-alpha.17
-    rendered: [{image: "ghcr.io/ai-dynamo/grove/grove-operator:v0.1.0-alpha.17", pin: {tag: image.tag}}]
-`))
-			if err != nil {
-				t.Fatalf("ParseDeclaredImages() error = %v", err)
-			}
-			pin := chartPin{Repository: "oci://ghcr.io/ai-dynamo/grove", Chart: "grove-charts", Version: "v0.1.0-alpha.17"}
-			got := declaredProblems(tt.name, d,
-				componentPins{deployed: map[chartPin]sets.Set[string]{pin: sets.New("the registry")}})
-			if tt.want == "" {
-				if len(got) != 0 {
-					t.Errorf("declaredProblems() = %q, want none", got)
-				}
-				return
-			}
-			if len(got) != 1 || !strings.Contains(got[0], tt.want) {
-				t.Errorf("declaredProblems() = %q, want one problem containing %q", got, tt.want)
-			}
-		})
-	}
 }
 
 func TestDeclaredProblems(t *testing.T) {

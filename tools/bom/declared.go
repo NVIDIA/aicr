@@ -28,19 +28,17 @@ import (
 	"aicr.run/pkg/errors"
 )
 
-// declaredRequiredComponents names the components whose operators launch
-// images that no render of their chart shows. Each must keep an images.yaml,
-// so deleting one fails the survey instead of narrowing the BOM.
-var declaredRequiredComponents = sets.New("agentgateway", "grove", "runai-cluster")
+// declaredRequiredComponents holds bom.LaunchingComponents. Each must keep an
+// images.yaml, so deleting one fails the survey instead of narrowing the BOM.
+var declaredRequiredComponents = sets.New(bom.LaunchingComponents()...)
 
 // readDeclaredImages returns the launched images of the entry that
 // bom.DeclaredImages.ChartFor selects in c's images.yaml for c's registry
 // repository, chart and version, or nil when c has no images.yaml. It returns
 // an ErrCodeNotFound error when c is in declaredRequiredComponents and has no
 // images.yaml, an ErrCodeInvalidRequest error when the file is invalid, when
-// no entry or several entries apply, when c deploys no Helm chart, or when c
-// is in declaredRequiredComponents and the entry lists no launched images,
-// and an ErrCodeInternal error when the recipes directory cannot be opened.
+// no entry or several entries apply, or when c deploys no Helm chart, and an
+// ErrCodeInternal error when the recipes directory cannot be opened.
 func readDeclaredImages(repoRoot string, c component, version string) ([]bom.DeclaredImage, error) {
 	d, found, err := loadDeclaredImages(repoRoot, c.Name)
 	if err != nil {
@@ -58,9 +56,6 @@ func readDeclaredImages(repoRoot string, c component, version string) ([]bom.Dec
 	entry, err := d.ChartFor(c.Helm.DefaultRepository, c.effectiveChart(), version)
 	if err != nil {
 		return nil, err
-	}
-	if len(entry.Launched) == 0 && declaredRequiredComponents.Has(c.Name) {
-		return nil, missingLaunchedImages(c.Name, version)
 	}
 	return entry.Launched, nil
 }
@@ -100,25 +95,13 @@ func declaredWithoutChart(name string) error {
 		map[string]any{componentContextKey: name})
 }
 
-// missingLaunchedImages returns the ErrCodeInvalidRequest error for a
-// component in declaredRequiredComponents whose entry for version lists no
-// launched images.
-func missingLaunchedImages(name, version string) error {
-	return errors.NewWithContext(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-		"component %q lists no launched images for chart version %s in recipes/components/%s/%s, which "+
-			"declaredRequiredComponents requires. Restore them, or, if its operator no longer launches images its "+
-			"chart does not render, remove the component from declaredRequiredComponents in tools/bom/declared.go",
-		name, version, name, bom.DeclaredImagesFile),
-		map[string]any{componentContextKey: name})
-}
-
 // missingDeclaredImages returns the ErrCodeNotFound error for a component in
 // declaredRequiredComponents that has no images.yaml.
 func missingDeclaredImages(name string) error {
 	return errors.NewWithContext(errors.ErrCodeNotFound, fmt.Sprintf(
-		"component %q has no recipes/components/%s/%s, which declaredRequiredComponents requires. Restore it, or, "+
+		"component %q has no recipes/components/%s/%s, which bom.LaunchingComponents requires. Restore it, or, "+
 			"if its operator no longer launches images its chart does not render, remove the component from "+
-			"declaredRequiredComponents in tools/bom/declared.go",
+			"launchingComponents in pkg/bom/declared.go",
 		name, name, bom.DeclaredImagesFile),
 		map[string]any{componentContextKey: name})
 }
