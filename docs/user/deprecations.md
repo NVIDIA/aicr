@@ -714,6 +714,34 @@ embedded catalog has no such mixin.
 where its `valuesFile` and `overrides` are not restricted, and keep only the
 listed paths in the mixin.
 
+### Recipes in which two components install the same CustomResourceDefinition
+
+**Surface:** CLI, Go SDK ·
+**Deprecated in:** v1.5 · **Removed in:** v2.0.0
+
+Recipe resolution now reads the `manifestFiles` and `preManifestFiles` of
+every enabled component and checks that no CustomResourceDefinition is carried
+by two of them. Under the `helm` deployer the second release fails Helm's
+ownership check on a CRD the first one installed. No recipe in the embedded
+catalog is affected. A `--data` catalog can be, and so can a recipe that takes
+manifest lists from a prior artifact with `--inherit-from`; there the check
+runs once, on the lists the recipe ends up with. The check reads CRD names; it
+does not validate the manifests. Where it has to decode a CRD document to find
+the name and the document is not valid YAML, or has no `metadata.name`, it
+logs a warning for that too.
+
+Through v1.x such a recipe still resolves. Every command that resolves it logs
+a warning that names the CRD and both components, and warns once per run that
+v2.0.0 rejects it. From v2.0.0 resolution fails with an `INVALID_REQUEST`
+error, reason `crd-duplicate-owner`. Go SDK callers see both warnings through
+`slog`; no identifier is deprecated, so `staticcheck` reports nothing. The API
+server resolves only the embedded catalog, so its responses do not change.
+
+**What to do.** Enable one of the two components, or list the file that
+carries the CRD under one of them. See
+[Declaring the inference gateway](../integrator/data-extension.md#declaring-the-inference-gateway)
+for what the check reads and what it cannot see.
+
 ## Removed
 
 ### Alpha artifact `apiVersion` values

@@ -1084,7 +1084,12 @@ func (c *Client) inheritIdentity(
 	// and a prior artifact can carry a combination the current registry's
 	// shape rejects, so check again before anything is emitted or bundled.
 	// Object-name pins are written into Overrides above, so this sees them too.
-	return resolved.ValidateCoherence()
+	if err := resolved.ValidateCoherence(); err != nil {
+		return err
+	}
+	// The builder left this check for the manifest lists the prior artifact
+	// supplies, which can give two components the same CRD or take one away.
+	return resolved.CheckCRDOwnership(ctx)
 }
 
 // checkInheritCriteria rejects a prior artifact resolved for a different
@@ -1285,6 +1290,10 @@ func recipeBuildOptions(opts ...RecipeResolveOption) (*recipeResolveConfig, []re
 	}
 	if cfg.tcpxoInterfaces != nil {
 		buildOpts = append(buildOpts, recipe.WithGKETCPXOInterfaces(*cfg.tcpxoInterfaces))
+	}
+	if cfg.inheritFrom != "" {
+		// inheritIdentity runs the check on the manifest lists it leaves.
+		buildOpts = append(buildOpts, recipe.WithDeferredCRDOwnershipCheck())
 	}
 	return cfg, buildOpts, nil
 }
