@@ -52,6 +52,51 @@ type CRDOwner struct {
 	Namespace string
 }
 
+// ManifestCRDs is the CRDs one component's manifest files install.
+type ManifestCRDs struct {
+	Component string
+
+	// Namespace is the namespace the component's releases install into.
+	Namespace string
+
+	// WithChart reports the component also installing an upstream chart.
+	// A bundle then carries Post in an injected release of its own, and in
+	// the component's one release otherwise.
+	WithChart bool
+
+	// Pre and Post are the CRD names in the component's preManifestFiles
+	// and manifestFiles.
+	Pre  []string
+	Post []string
+}
+
+// CRDOwners returns the Helm release d installs each CRD in comps from, in
+// the order given with Pre ahead of Post. It returns nothing when d writes no
+// Helm release, since nothing then checks a CRD's ownership metadata.
+func CRDOwners(d Deployer, comps []ManifestCRDs) []CRDOwner {
+	var out []CRDOwner
+	for _, c := range comps {
+		post := c.Component
+		if c.WithChart {
+			post += nameSeparator + folderPhasePost
+		}
+		for _, phase := range []struct {
+			folder string
+			crds   []string
+		}{{c.Component + nameSeparator + folderPhasePre, c.Pre}, {post, c.Post}} {
+			release, ok := HelmReleaseName(d, phase.folder, c.Namespace)
+			if !ok {
+				return nil
+			}
+			for _, name := range phase.crds {
+				out = append(out, CRDOwner{Name: name, Component: c.Component, Release: release, Namespace: c.Namespace})
+			}
+		}
+	}
+
+	return out
+}
+
 // CRDOwnersOptions is one read of the cluster's CRD owners.
 type CRDOwnersOptions struct {
 	// Kubeconfig is the path to read the cluster from. Empty uses the ambient

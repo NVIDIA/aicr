@@ -27,6 +27,7 @@ import (
 	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/inventory"
 	"aicr.run/pkg/recipe/providertest"
 )
 
@@ -1350,4 +1351,55 @@ func TestBuilderDefersCRDOwnershipCheck(t *testing.T) {
 	if !strings.Contains(logs.String(), "is installed by both") {
 		t.Errorf("warnings = %q, want one naming the duplicate CRD owners", logs)
 	}
+}
+
+func TestRecipeResultManifestCRDs(t *testing.T) {
+	files := map[string][]byte{
+		"pre.yaml":    []byte(crdDoc("early.example.io")),
+		"a.yaml":      []byte(crdDoc("gateways.example.io") + "---\n" + crdDoc("routes.example.io")),
+		"b.yaml":      []byte(crdDoc("backends.example.io")),
+		"c.yaml":      []byte(crdDoc("kustomized.example.io")),
+		"d.yaml":      []byte(crdDoc("disabled.example.io")),
+		"plain.yaml":  []byte("kind: ConfigMap\nmetadata:\n  name: plain\n"),
+		"broken.yaml": []byte("kind: CustomResourceDefinition\nmetadata: {name: [unclosed\n"),
+	}
+	result := &RecipeResult{ComponentRefs: []ComponentRef{
+		{Name: "crds-only", Type: ComponentTypeHelm, Namespace: "crds-system",
+			PreManifestFiles: []string{"pre.yaml"}, ManifestFiles: []string{"a.yaml", "plain.yaml"}},
+		{Name: "with-chart", Type: ComponentTypeHelm, Source: "oci://example", Namespace: "chart-system",
+			ManifestFiles: []string{"b.yaml"}},
+		{Name: "kustomized", Type: ComponentTypeKustomize, Source: "https://example.com/repo", Tag: "v1.0.0",
+			Namespace: "kustomized-system", ManifestFiles: []string{"c.yaml"}},
+		{Name: "disabled", Type: ComponentTypeHelm, Namespace: "disabled-system",
+			ManifestFiles: []string{"d.yaml"}, Overrides: map[string]any{"enabled": false}},
+		{Name: "no-crds", Type: ComponentTypeHelm, Source: "oci://example", Namespace: "plain-system",
+			ManifestFiles: []string{"plain.yaml", "missing.yaml"}},
+	}}
+	result.BindDataProvider(providertest.NewMap(files))
+
+	got, err := result.ManifestCRDs(context.Background())
+	if err != nil {
+		t.Fatalf("ManifestCRDs() error = %v", err)
+	}
+	want := []inventory.ManifestCRDs{
+		{Component: "crds-only", Namespace: "crds-system",
+			Pre: []string{"early.example.io"}, Post: []string{"gateways.example.io", "routes.example.io"}},
+		{Component: "with-chart", Namespace: "chart-system", WithChart: true, Post: []string{"backends.example.io"}},
+		// A Kustomize component's source is a git repository, not a chart.
+		{Component: "kustomized", Namespace: "kustomized-system", Post: []string{"kustomized.example.io"}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("ManifestCRDs() = %+v, want %+v", got, want)
+	}
+
+	result.ComponentRefs = []ComponentRef{{Name: "broken", ManifestFiles: []string{"broken.yaml"}}}
+	if _, err = result.ManifestCRDs(context.Background()); err == nil {
+		t.Error("ManifestCRDs() succeeded on a CRD whose name cannot be read")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	result.ComponentRefs = []ComponentRef{{Name: "a", ManifestFiles: []string{"a.yaml"}}}
+	_, err = result.ManifestCRDs(ctx)
+	errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
 }

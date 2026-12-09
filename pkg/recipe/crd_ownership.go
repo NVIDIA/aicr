@@ -25,6 +25,7 @@ import (
 
 	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/inventory"
 	"gopkg.in/yaml.v3"
 )
 
@@ -172,6 +173,62 @@ func validateCRDOwnership(ctx context.Context, provider DataProvider, refs []Com
 		}
 	}
 	return nil
+}
+
+// ManifestCRDs returns the CustomResourceDefinitions each enabled component
+// installs from its manifest files, in component order, leaving out the
+// components that install none. It reads what ValidateCRDOwnership reads.
+func (r *RecipeResult) ManifestCRDs(ctx context.Context) ([]inventory.ManifestCRDs, error) {
+	if r == nil {
+		return nil, nil
+	}
+	provider := r.DataProvider()
+	if provider == nil {
+		provider = defaultEmbeddedProvider
+	}
+	var out []inventory.ManifestCRDs
+	for i := range r.ComponentRefs {
+		ref := &r.ComponentRefs[i]
+		if !ref.IsEnabled() {
+			continue
+		}
+		pre, err := crdNamesIn(ctx, provider, ref.PreManifestFiles)
+		if err != nil {
+			return nil, err
+		}
+		post, err := crdNamesIn(ctx, provider, ref.ManifestFiles)
+		if err != nil {
+			return nil, err
+		}
+		if len(pre)+len(post) == 0 {
+			continue
+		}
+		out = append(out, inventory.ManifestCRDs{
+			Component: ref.Name,
+			Namespace: ref.Namespace,
+			// The rule the bundle writer splits a component's folders on.
+			WithChart: ref.Source != "" && ref.Tag == "" && ref.Path == "",
+			Pre:       pre,
+			Post:      post,
+		})
+	}
+	return out, nil
+}
+
+// crdNamesIn returns the CRD names in files, in file order.
+func crdNamesIn(ctx context.Context, provider DataProvider, files []string) ([]string, error) {
+	var out []string
+	for _, file := range files {
+		if err := ctx.Err(); err != nil {
+			return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "CRD ownership check canceled")
+		}
+		names, err := manifestCRDNames(ctx, provider, file)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, names...)
+	}
+	return out, nil
 }
 
 // manifestCRDNames returns the metadata.name of every CustomResourceDefinition

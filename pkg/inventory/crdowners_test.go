@@ -246,3 +246,53 @@ func TestScanCRDOwnersHonorsCancellation(t *testing.T) {
 		t.Errorf("actions = %v, want none after cancellation", actions)
 	}
 }
+
+func TestCRDOwners(t *testing.T) {
+	t.Parallel()
+
+	comps := []ManifestCRDs{
+		{Component: "gateway-api-crds", Namespace: "gateway-api-system",
+			Post: []string{"gateways.gateway.networking.k8s.io", "httproutes.gateway.networking.k8s.io"}},
+		{Component: "agentgateway-crds", Namespace: "agentgateway-system", WithChart: true,
+			Pre: []string{"early.example.io"}, Post: []string{"late.example.io"}},
+		{Component: "no-crds", Namespace: "default", WithChart: true},
+	}
+	owner := func(name, component, release, namespace string) CRDOwner {
+		return CRDOwner{Name: name, Component: component, Release: release, Namespace: namespace}
+	}
+	tests := []struct {
+		deployer Deployer
+		want     []CRDOwner
+	}{
+		// A component with no chart of its own carries its manifests in its
+		// one release; beside a chart they go to the injected -post release.
+		{DeployerHelm, []CRDOwner{
+			owner("gateways.gateway.networking.k8s.io", "gateway-api-crds", "gateway-api-crds", "gateway-api-system"),
+			owner("httproutes.gateway.networking.k8s.io", "gateway-api-crds", "gateway-api-crds", "gateway-api-system"),
+			owner("early.example.io", "agentgateway-crds", "agentgateway-crds-pre", "agentgateway-system"),
+			owner("late.example.io", "agentgateway-crds", "agentgateway-crds-post", "agentgateway-system"),
+		}},
+		{DeployerFlux, []CRDOwner{
+			owner("gateways.gateway.networking.k8s.io", "gateway-api-crds",
+				"gateway-api-system-gateway-api-crds", "gateway-api-system"),
+			owner("httproutes.gateway.networking.k8s.io", "gateway-api-crds",
+				"gateway-api-system-gateway-api-crds", "gateway-api-system"),
+			owner("early.example.io", "agentgateway-crds",
+				"agentgateway-system-agentgateway-crds-pre", "agentgateway-system"),
+			owner("late.example.io", "agentgateway-crds",
+				"agentgateway-system-agentgateway-crds-post", "agentgateway-system"),
+		}},
+		// Argo CD applies manifests without Helm's ownership check.
+		{DeployerArgoCD, nil},
+		{DeployerArgoCDHelm, nil},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.deployer), func(t *testing.T) {
+			t.Parallel()
+
+			if got := CRDOwners(tt.deployer, comps); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("CRDOwners() = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
