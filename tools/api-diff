@@ -59,6 +59,7 @@ readonly ALIAS_TARGETS=(
     'OIDCResolveOptions|aicr.run/pkg/bundler/attestation|ResolveOptions'
     'BundleArtifact|aicr.run/pkg/bundler/result|Output'
     'CriteriaRegistry|aicr.run/pkg/recipe|CriteriaRegistry'
+    'CatalogIdentity|aicr.run/pkg/recipe|CatalogIdentity'
     'BundleVerifyReport|aicr.run/pkg/bundler/verifier|VerifyResult'
     'EvidenceVerification|aicr.run/pkg/evidence/verifier|VerifyResult'
     'UpgradeReport|aicr.run/pkg/upgrade|Report'

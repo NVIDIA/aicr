@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 
 	aicrerrors "aicr.run/pkg/errors"
 )
@@ -138,6 +139,98 @@ func MissingCatalogReferences(ctx context.Context, dp DataProvider) ([]CatalogRe
 		return nil, loadFailure(ctx, err, "failed to load recipe catalog")
 	}
 	return missingCatalogReferences(ctx, dp, registry, store)
+}
+
+// UnreadCatalogReferences checks the references of dp's catalog and splits
+// the ones the catalog cannot serve. fatal holds the required references and
+// those a recipe reads when bundled or queried: the recipe each overlay
+// resolves to for its own criteria, and the base recipe a request that names
+// no overlay criteria resolves to. Bundling reads the values and manifests of
+// each enabled component; a query also hydrates the values file of each
+// component a recipe keeps disabled. That is stricter than catalog
+// validation, which counts only what bundling reads and reports a disabled
+// component's missing values file as info. advisory holds the rest, which no
+// recipe resolved this way reads.
+//
+// It builds those recipes, as catalog validation does, whether or not a
+// reference is missing. A build
+// that fails, for example on a values file a default profile hydrates that
+// is missing or malformed, fails the check. A failed build stops before it
+// records what it reads, so every missing values file and manifest is then
+// fatal too, and the error names each of them and each failed build. The
+// advisory references are still returned with that error, so a caller can
+// report them.
+//
+// Errors are those of MissingCatalogReferences, and ErrCodeInvalidRequest
+// naming every failed build and fatal reference when a build fails.
+func UnreadCatalogReferences(ctx context.Context, dp DataProvider) (fatal, advisory []CatalogReference, err error) {
+	if dp == nil {
+		dp = defaultEmbeddedProvider
+	}
+	missing, err := MissingCatalogReferences(ctx, dp)
+	if err != nil {
+		return nil, nil, err
+	}
+	store, err := LoadMetadataStoreFor(ctx, dp)
+	if err != nil {
+		return nil, nil, loadFailure(ctx, err, "failed to load recipe catalog")
+	}
+	var resolved staticReferences
+	var unbuilt []string
+	for _, name := range sortedNames(store.Overlays) {
+		criteria := store.Overlays[name].Spec.Criteria
+		if criteria == nil {
+			continue
+		}
+		// Normalize a copy: the store and its overlays are shared with
+		// concurrent recipe resolution.
+		own := *criteria
+		result, buildErr := store.BuildRecipeResult(ctx, own.FillUnsetWithAny())
+		if buildErr != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, nil, aicrerrors.WrapCtxErr(ctxErr, aicrerrors.ErrCodeTimeout, "catalog reference check interrupted")
+			}
+			unbuilt = append(unbuilt, fmt.Sprintf("overlay %q does not resolve for its own criteria: %v", name, buildErr))
+			continue
+		}
+		resolved.recordQueried(result)
+	}
+	// A request that names no criteria resolves the base recipe, which a
+	// catalog of only a base serves without any overlay.
+	if store.Base != nil {
+		result, buildErr := store.BuildRecipeResult(ctx, NewCriteria())
+		switch {
+		case buildErr == nil:
+			resolved.recordQueried(result)
+		case ctx.Err() != nil:
+			return nil, nil, aicrerrors.WrapCtxErr(ctx.Err(), aicrerrors.ErrCodeTimeout, "catalog reference check interrupted")
+		default:
+			unbuilt = append(unbuilt, fmt.Sprintf("the recipe for unspecified criteria does not resolve: %v", buildErr))
+		}
+	}
+	// A build the context ended reads nothing, which would pass a fatal
+	// reference as advisory.
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, nil, aicrerrors.WrapCtxErr(ctxErr, aicrerrors.ErrCodeTimeout, "catalog reference check interrupted")
+	}
+	for _, ref := range missing {
+		readable := ref.Kind == CatalogReferenceValuesFile || ref.Kind == CatalogReferenceManifestFile
+		if ref.Required || resolved.read[readKey(ref.Path)] || (len(unbuilt) > 0 && readable) {
+			fatal = append(fatal, ref)
+		} else {
+			advisory = append(advisory, ref)
+		}
+	}
+	if len(unbuilt) == 0 {
+		return fatal, advisory, nil
+	}
+	causes := make([]string, 0, len(fatal)+len(unbuilt))
+	for _, ref := range fatal {
+		causes = append(causes, fmt.Sprintf("%s (%s): %v", ref.Path, ref.Field, ref.Problem()))
+	}
+	causes = append(causes, unbuilt...)
+	return nil, advisory, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+		"catalog cannot serve its recipes: "+strings.Join(causes, "; "))
 }
 
 // loadFailure classifies a catalog load error. A load the context ended

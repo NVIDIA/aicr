@@ -1817,6 +1817,31 @@ func TestClient_NoCacheGrowthAcrossManyCloseCycles(t *testing.T) {
 	}
 }
 
+// A construction that fails after loading its catalog releases what Close
+// would: the store and registry cached for its provider. Not t.Parallel, for
+// the reason on TestClient_NoCacheGrowthAcrossManyCloseCycles.
+func TestClient_NoCacheGrowthAcrossFailedConstructions(t *testing.T) {
+	tmp := providertest.WriteDir(t, map[string][]byte{"registry.yaml": []byte(providertest.EmptyRegistryYAML)})
+	t.Setenv(recipe.EnvAllowedServices, "not-a-service")
+
+	baselineStore := recipe.CachedStoreCountForTesting()
+	baselineRegistry := recipe.CachedRegistryCountForTesting()
+	for i := range 3 {
+		c, err := aicr.NewClientContext(t.Context(),
+			aicr.WithRecipeSource(aicr.FilesystemSource(tmp)), aicr.WithAllowListsFromEnv())
+		if err == nil {
+			_ = c.Close()
+			t.Fatalf("iteration %d: NewClientContext succeeded, want the invalid allowlist rejected", i)
+		}
+	}
+	if delta := recipe.CachedStoreCountForTesting() - baselineStore; delta != 0 {
+		t.Errorf("storeCache grew by %d after 3 failed constructions; want 0", delta)
+	}
+	if delta := recipe.CachedRegistryCountForTesting() - baselineRegistry; delta != 0 {
+		t.Errorf("registryCache grew by %d after 3 failed constructions; want 0", delta)
+	}
+}
+
 // leafOverlayYAML is a minimal leaf RecipeMetadata overlay (carries
 // spec.criteria) that LoadRecipe can auto-hydrate against the embedded
 // recipe data. It targets the h100-eks-training chain (no OS pin) so the

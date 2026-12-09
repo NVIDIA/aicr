@@ -1045,3 +1045,28 @@ func TestCompareCatalogIdentity(t *testing.T) {
 		}
 	})
 }
+
+func TestIdentifyCatalog(t *testing.T) {
+	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), "")
+	want, err := embedded.CatalogIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := IdentifyCatalog(embedded)
+	if err != nil || got == nil || *got != *want || got.Mode != CatalogModeEmbedded {
+		t.Errorf("IdentifyCatalog(embedded) = %+v, %v; want %+v", got, err, want)
+	}
+
+	// A provider that cannot identify its catalog has no identity.
+	layered := catalogProvider(t, smallCatalogDir(t, nil), true)
+	if unidentified, idErr := IdentifyCatalog(layered); unidentified != nil || idErr != nil {
+		t.Errorf("IdentifyCatalog(uncaptured) = %+v, %v; want nil, nil", unidentified, idErr)
+	}
+
+	failing := &cancelingIdentity{DataProvider: layered, cancel: func() {}}
+	got, err = IdentifyCatalog(failing)
+	if got != nil {
+		t.Errorf("IdentifyCatalog(failing) = %+v, want nil with the error", got)
+	}
+	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInternal)
+}
