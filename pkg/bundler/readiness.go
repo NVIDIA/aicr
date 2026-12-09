@@ -482,7 +482,8 @@ func chartAttachesNicClusterPolicy(ctx context.Context, provider recipe.DataProv
 			return present, nil
 		}
 		if ctx.Err() != nil {
-			return false, err
+			// A cancellation error, not the render's, which may quote values.
+			return false, wrapCtxErr(ctx, "rendering manifest chart")
 		}
 		slog.Debug("manifest chart not rendered at bundle time; counting any NicClusterPolicy it mentions",
 			"component", ref.Name, "error", err)
