@@ -915,11 +915,25 @@ func serialDependsOn(sortedRefs []recipe.ComponentRef, postManifests map[string]
 // Free function so the README renderer (buildComponentSummaries) can reuse it
 // without a Generator handle.
 func terminalReleaseNameFor(ref recipe.ComponentRef, postManifests map[string]map[string][]byte) string {
-	hasChart := ref.Chart != "" || ref.Source != ""
-	if hasChart && len(postManifests[ref.Name]) > 0 {
-		return ref.Name + "-post"
+	if len(postManifests[ref.Name]) > 0 {
+		return ManifestChartName(ref, false)
 	}
 	return ref.Name
+}
+
+// ManifestChartName returns the name of the local chart Flux builds from
+// ref's pre-manifests (pre) or manifests, which templates read as
+// .Chart.Name: <name>-pre, <name>-post beside an upstream chart or source,
+// and <name> for a manifest-only component.
+func ManifestChartName(ref recipe.ComponentRef, pre bool) string {
+	switch {
+	case pre:
+		return ref.Name + "-pre"
+	case ref.Chart != "" || ref.Source != "":
+		return ref.Name + "-post"
+	default:
+		return ref.Name
+	}
 }
 
 // dependsOnStr renders a dependsOn target list for the README "Depends On"

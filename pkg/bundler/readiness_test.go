@@ -443,7 +443,7 @@ func TestRecipeAttachesNicClusterPolicy(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := recipeAttachesNicClusterPolicy(context.Background(), provider, tt.refs)
+			got, err := recipeAttachesNicClusterPolicy(context.Background(), provider, tt.refs, nil)
 			if err != nil {
 				t.Fatalf("recipeAttachesNicClusterPolicy: %v", err)
 			}
@@ -454,65 +454,127 @@ func TestRecipeAttachesNicClusterPolicy(t *testing.T) {
 	}
 }
 
-// TestRecipeAttachesNicClusterPolicy_HelmUndeployedFiles pins that an NCP in
-// a file Helm renders but never deploys (a partial or NOTES.txt) does not
-// count as attached, so the network-operator gate is not emitted for a CR
-// that is never created (#4256).
+// TestRecipeAttachesNicClusterPolicy_HelmUndeployedFiles pins how an NCP in
+// a file Helm renders but never deploys (a partial or NOTES.txt) counts
+// (#4256). Without a chart render only a deployed manifest counts. With
+// Flux's render a partial's NCP counts when a template that executes includes
+// it, and a chart the bundle cannot render counts any NCP in its source.
 func TestRecipeAttachesNicClusterPolicy_HelmUndeployedFiles(t *testing.T) {
-	const ncp = "apiVersion: mellanox.com/v1alpha1\nkind: NicClusterPolicy\nmetadata:\n  name: nic-cluster-policy\n"
-	provider := providertest.NewMap(map[string][]byte{
-		"manifests/_nic-cluster-policy.yaml": []byte(ncp),
-		"manifests/NOTES.txt":                []byte(ncp),
-		"manifests/nic-cluster-policy.yaml":  []byte(ncp),
-	})
+	const (
+		ncp       = "apiVersion: mellanox.com/v1alpha1\nkind: NicClusterPolicy\nmetadata:\n  name: nic-cluster-policy\n"
+		ncpDefine = "{{- define \"review.ncp\" }}\n" + ncp + "{{- end }}\n"
+		configMap = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cm\n"
+	)
+	files := map[string]string{
+		"m/_ncp.yaml":       ncpDefine,
+		"m/_raw-ncp.yaml":   ncp,
+		"m/_two.yaml":       ncpDefine + "{{- define \"review.cm\" }}\n" + configMap + "{{- end }}\n",
+		"m/_wrapper.yaml":   "{{- define \"review.wrapper\" }}\n{{ include \"review.ncp\" . }}\n{{- end }}\n",
+		"m/_broken.yaml":    "{{ define \"review.ncp\" }}\n" + ncp,
+		"m/NOTES.txt":       ncp,
+		"m/ncp.yaml":        ncp,
+		"m/cm.yaml":         configMap,
+		"m/include.yaml":    "{{ include \"review.ncp\" . }}\n",
+		"m/template.yaml":   "{{- template \"review.ncp\" . }}\n",
+		"m/backtick.yaml":   "{{ include `review.ncp` . }}\n",
+		"m/variable.yaml":   "{{ $policy := \"review.ncp\" }}{{ include $policy . }}\n",
+		"m/disabled.yaml":   configMap + "{{ if false }}{{ template \"review.ncp\" . }}{{ end }}\n",
+		"m/comment.yaml":    configMap + "{{/* {{ include \"review.ncp\" . }} */}}\n",
+		"m/by-value.yaml":   "{{ if (index .Values \"network-operator\").ncp }}{{ include \"review.ncp\" . }}{{ end }}\n",
+		"m/wrapper.yaml":    "{{ include \"review.wrapper\" . | nindent 0 }}\n",
+		"m/include-cm.yaml": "{{ include \"review.cm\" . }}\n",
+		"m/required.yaml":   "{{ required \"x\" .Values }}\n",
+		"m/metadata.yaml": "{{ if and (eq .Chart.Name \"network-operator\") (eq .Chart.Version \"1.2.3\")" +
+			" (eq .Release.Namespace \"flux-ns\") }}{{ include \"review.ncp\" . }}{{ end }}\n",
+		"n/NOTES.txt":         ncpDefine,
+		"n/include.yaml":      "{{ include \"review.ncp\" . }}\n",
+		"d/_a.yaml":           "{{- define \"review.dup\" }}\n" + ncp + "{{- end }}\n",
+		"d/_b.yaml":           "{{- define \"review.dup\" }}\n" + configMap + "{{- end }}\n",
+		"d/deep/_dup.yaml":    "{{- define \"review.deep\" }}\n" + ncp + "{{- end }}\n",
+		"d/_shallow.yaml":     "{{- define \"review.deep\" }}\n" + configMap + "{{- end }}\n",
+		"d/include-dup.yaml":  "{{ include \"review.dup\" . }}\n",
+		"d/include-deep.yaml": "{{ include \"review.deep\" . }}\n",
+		"c/_loop.yaml":        "{{- define \"review.loop\" }}{{ include \"review.loop\" . }}{{ end }}\n" + ncpDefine,
+		"c/include.yaml":      "{{ include \"review.loop\" . }}\n",
+		"q/_quoted.yaml":      "{{- define \"review.quoted\" }}\napiVersion: \"mellanox.com/v1alpha1\"\nkind: \"NicClusterPolicy\"\n{{- end }}\n",
+		"q/_flow.yaml":        "{{- define \"review.flow\" }}\n{apiVersion: mellanox.com/v1alpha1, kind: NicClusterPolicy}\n{{- end }}\n",
+		"q/quoted.yaml":       "{{ include \"review.quoted\" . }}\n",
+		"q/flow.yaml":         "{{ include \"review.flow\" . }}\n",
+		"q/not-yaml.yaml":     "{{ include \"review.ncp\" . }}\n  bad: [\n",
+	}
+	data := make(map[string][]byte, len(files))
+	for name, content := range files {
+		data[name] = []byte(content)
+	}
+	provider := providertest.NewMap(data)
 	tests := []struct {
-		name string
-		path string
-		want bool
+		name    string
+		pre     []string
+		main    []string
+		values  map[string]any
+		dynamic bool
+		want    bool
 	}{
-		{"partial", "manifests/_nic-cluster-policy.yaml", false},
-		{"notes", "manifests/NOTES.txt", false},
-		{"deployed manifest", "manifests/nic-cluster-policy.yaml", true},
+		{name: "deployed manifest", main: []string{"m/ncp.yaml"}, want: true},
+		{name: "NOTES.txt", main: []string{"m/NOTES.txt"}, want: false},
+		{name: "NOTES.txt in pre chart", pre: []string{"m/NOTES.txt"}, want: false},
+		{name: "unused partial", main: []string{"m/_ncp.yaml", "m/cm.yaml"}, want: false},
+		{name: "unused partial in pre chart", pre: []string{"m/_ncp.yaml"}, want: false},
+		{name: "partial outside a define", main: []string{"m/_raw-ncp.yaml", "m/cm.yaml"}, want: false},
+		{name: "partial included", main: []string{"m/_ncp.yaml", "m/include.yaml"}, want: true},
+		{name: "partial included in pre chart", pre: []string{"m/include.yaml", "m/_ncp.yaml"}, want: true},
+		{name: "partial rendered by template", main: []string{"m/_ncp.yaml", "m/template.yaml"}, want: true},
+		{name: "partial included by a raw-string name", main: []string{"m/_ncp.yaml", "m/backtick.yaml"}, want: true},
+		{name: "partial included by a variable name", main: []string{"m/_ncp.yaml", "m/variable.yaml"}, want: true},
+		{name: "partial included in a branch that does not execute", main: []string{"m/_ncp.yaml", "m/disabled.yaml"}, want: false},
+		{name: "partial included in a comment", main: []string{"m/_ncp.yaml", "m/comment.yaml"}, want: false},
+		{name: "partial included when a value enables it", main: []string{"m/_ncp.yaml", "m/by-value.yaml"}, values: map[string]any{"ncp": true}, want: true},
+		{name: "partial not included when a value disables it", main: []string{"m/_ncp.yaml", "m/by-value.yaml"}, values: map[string]any{"ncp": false}, want: false},
+		{name: "partial included through another partial", main: []string{"m/_wrapper.yaml", "m/_ncp.yaml", "m/wrapper.yaml"}, want: true},
+		{name: "sibling define included", main: []string{"m/_two.yaml", "m/include-cm.yaml"}, want: false},
+		{name: "partial included by chart metadata", main: []string{"m/_ncp.yaml", "m/metadata.yaml"}, want: true},
+		{name: "define in NOTES.txt included", main: []string{"n/NOTES.txt", "n/include.yaml"}, want: true},
+		// Helm parses a directory's files in descending name order and deeper
+		// paths first; the define parsed last wins.
+		{name: "repeated define resolves by name order", main: []string{"d/_a.yaml", "d/_b.yaml", "d/include-dup.yaml"}, want: true},
+		{name: "repeated define resolves by depth", main: []string{"d/deep/_dup.yaml", "d/_shallow.yaml", "d/include-deep.yaml"}, want: false},
+		{name: "rendered NCP with quoted fields", main: []string{"q/_quoted.yaml", "q/quoted.yaml"}, want: true},
+		{name: "rendered NCP in flow style", main: []string{"q/_flow.yaml", "q/flow.yaml"}, want: true},
+		{name: "rendered output that is not YAML is scanned as text", main: []string{"m/_ncp.yaml", "q/not-yaml.yaml"}, want: true},
+		{name: "include cycle counts its source", main: []string{"c/_loop.yaml", "c/include.yaml"}, want: true},
+		// The main chart cannot render an include of a define it lacks.
+		{name: "include of a partial in the other chart", pre: []string{"m/_ncp.yaml"}, main: []string{"m/include.yaml"}, want: false},
+		{name: "chart that does not parse counts its source", main: []string{"m/_broken.yaml", "m/include.yaml"}, want: true},
+		{name: "chart with a function the render lacks counts its source", main: []string{"m/_ncp.yaml", "m/required.yaml"}, want: true},
+		{name: "chart with install-time values counts its source", main: []string{"m/_ncp.yaml", "m/disabled.yaml"}, dynamic: true, want: true},
 	}
 	for _, tt := range tests {
-		for _, attach := range []string{"ManifestFiles", "PreManifestFiles"} {
-			t.Run(tt.name+"/"+attach, func(t *testing.T) {
-				ref := recipe.ComponentRef{Name: "network-operator"}
-				if attach == "ManifestFiles" {
-					ref.ManifestFiles = []string{tt.path}
-				} else {
-					ref.PreManifestFiles = []string{tt.path}
-				}
-				got, err := recipeAttachesNicClusterPolicy(context.Background(), provider, []recipe.ComponentRef{ref})
-				if err != nil {
-					t.Fatalf("recipeAttachesNicClusterPolicy: %v", err)
-				}
-				if got != tt.want {
-					t.Errorf("got %v, want %v", got, tt.want)
-				}
-			})
+		refs := []recipe.ComponentRef{{Name: networkOperatorComponentName, PreManifestFiles: tt.pre, ManifestFiles: tt.main}}
+		render := &ncpChartRender{
+			values:       map[string]map[string]any{networkOperatorComponentName: tt.values},
+			namespace:    "flux-ns",
+			chartVersion: "1.2.3",
 		}
-	}
-}
-
-func TestHelmDeploysManifest(t *testing.T) {
-	tests := []struct {
-		path string
-		want bool
-	}{
-		{"nic-cluster-policy.yaml", true},
-		{"components/network-operator/manifests/nic-cluster-policy-aks.yaml", true},
-		{"_helpers.tpl", false},
-		{"components/x/manifests/_nic-cluster-policy.yaml", false},
-		{"components/x/_dir/nic-cluster-policy.yaml", true},
-		{"components/x/manifests/NOTES.txt", false},
-		{"components/x/manifests/custom-NOTES.txt", false},
-		{"components/x/manifests/notes.txt", true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.path, func(t *testing.T) {
-			if got := helmDeploysManifest(tt.path); got != tt.want {
-				t.Errorf("helmDeploysManifest(%q) = %v, want %v", tt.path, got, tt.want)
+		if tt.dynamic {
+			render.dynamic = map[string][]string{networkOperatorComponentName: {"ncp"}}
+		}
+		t.Run(tt.name+"/flux render", func(t *testing.T) {
+			got, err := recipeAttachesNicClusterPolicy(context.Background(), provider, refs, render)
+			if err != nil {
+				t.Fatalf("recipeAttachesNicClusterPolicy: %v", err)
+			}
+			if got != tt.want {
+				t.Errorf("got %v, want %v", got, tt.want)
+			}
+		})
+		// Without a render no partial counts: only a deployed NCP does.
+		t.Run(tt.name+"/no render", func(t *testing.T) {
+			got, err := recipeAttachesNicClusterPolicy(context.Background(), provider, refs, nil)
+			if err != nil {
+				t.Fatalf("recipeAttachesNicClusterPolicy: %v", err)
+			}
+			if want := tt.name == "deployed manifest"; got != want {
+				t.Errorf("got %v, want %v", got, want)
 			}
 		})
 	}
@@ -613,7 +675,7 @@ func TestWarnPeermemReadinessDisabled(t *testing.T) {
 			delete(values, tt.removeComponent)
 
 			r := &bundleRun{DefaultBundler: b}
-			if err := r.warnPeermemReadinessDisabled(t.Context(), result, values); err != nil {
+			if err := r.warnPeermemReadinessDisabled(t.Context(), result, values, nil); err != nil {
 				t.Fatalf("warnPeermemReadinessDisabled() error = %v", err)
 			}
 
@@ -693,7 +755,7 @@ func TestRecipeAttachesNicClusterPolicy_CanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	got, err := recipeAttachesNicClusterPolicy(ctx, provider, refs)
+	got, err := recipeAttachesNicClusterPolicy(ctx, provider, refs, nil)
 	if err == nil {
 		t.Fatalf("want cancellation error; got present=%v err=nil", got)
 	}
@@ -721,7 +783,7 @@ func TestRecipeAttachesNicClusterPolicy_ReadError(t *testing.T) {
 		ManifestFiles: []string{"components/network-operator/manifests/does-not-exist.yaml"},
 	}}
 
-	got, err := recipeAttachesNicClusterPolicy(context.Background(), provider, refs)
+	got, err := recipeAttachesNicClusterPolicy(context.Background(), provider, refs, nil)
 	if err == nil {
 		t.Fatalf("want read error; got present=%v err=nil", got)
 	}
@@ -854,5 +916,68 @@ func TestBuildDeployer_ReadinessHooksUnsupportedDeployer(t *testing.T) {
 	var se *aicrerrors.StructuredError
 	if !stderrors.As(err, &se) || se.Code != aicrerrors.ErrCodeInvalidRequest {
 		t.Fatalf("want ErrCodeInvalidRequest, got %v", err)
+	}
+}
+
+// TestIncludedPartialNicClusterPolicyByDeployer pins which decisions follow
+// an include into a partial (#4256). Only Flux hands the partial to Helm, so
+// only its peermem warning counts the NCP; the readiness gate, which Flux
+// cannot request, never does.
+func TestIncludedPartialNicClusterPolicyByDeployer(t *testing.T) {
+	const ncpDefine = "{{- define \"review.ncp\" }}\napiVersion: mellanox.com/v1alpha1\nkind: NicClusterPolicy\nmetadata:\n  name: nic-cluster-policy\n{{- end }}\n"
+	provider := dataDirProvider(t, providertest.WriteDir(t, map[string][]byte{
+		recipe.RegistryFileName:              []byte(providertest.EmptyRegistryYAML),
+		"components/review/_ncp.yaml":        []byte(ncpDefine),
+		"components/review/include-ncp.yaml": []byte("{{ include \"review.ncp\" . }}\n"),
+	}))
+	rr := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{
+		{Name: gpuOperatorComponentName},
+		{Name: networkOperatorComponentName, Namespace: "nvidia-network-operator", ManifestFiles: []string{
+			"components/review/_ncp.yaml", "components/review/include-ncp.yaml",
+		}},
+	}}
+	rr.BindDataProvider(provider)
+
+	t.Run("readiness gate", func(t *testing.T) {
+		b, err := New(WithConfig(config.NewConfig(
+			config.WithReadinessHooks(true),
+			config.WithDeployer(config.DeployerArgoCD),
+		)))
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		got, err := b.collectComponentReadiness(t.Context(), rr)
+		if err != nil {
+			t.Fatalf("collectComponentReadiness: %v", err)
+		}
+		if _, present := got[networkOperatorComponentName]; present {
+			t.Error("network-operator gate emitted for an NCP only a partial defines")
+		}
+	})
+
+	values := map[string]map[string]any{
+		gpuOperatorComponentName:     {"driver": map[string]any{"enabled": true, "rdma": map[string]any{"enabled": true}}},
+		networkOperatorComponentName: {},
+	}
+	for _, tt := range []struct {
+		deployer config.DeployerType
+		want     bool
+	}{
+		{config.DeployerFlux, true},
+		{config.DeployerHelm, false},
+	} {
+		t.Run("peermem warning/"+string(tt.deployer), func(t *testing.T) {
+			b, err := New(WithConfig(config.NewConfig(config.WithDeployer(tt.deployer))))
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			r := &bundleRun{DefaultBundler: b}
+			if err := r.warnPeermemReadinessDisabled(t.Context(), rr, values, nil); err != nil {
+				t.Fatalf("warnPeermemReadinessDisabled: %v", err)
+			}
+			if got := len(r.warnings) == 1; got != tt.want {
+				t.Errorf("warnings = %v, want warning=%v", r.warnings, tt.want)
+			}
+		})
 	}
 }
