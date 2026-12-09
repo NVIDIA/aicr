@@ -67,6 +67,10 @@ scale:
     timeout: 65m55s
     runner: {type: kube-burner}
     disruptiveActions: []
+  - name: overflow-2562047h40m
+    timeout: 2562047h40m
+    runner: {type: kube-burner}
+    disruptiveActions: []
   - name: default-timeout
     timeout: 5m
     runner: {type: kube-burner}
@@ -108,6 +112,7 @@ func TestPreflightScale(t *testing.T) {
 		{"component missing from the recipe", scaleRecipeInput("needs-missing"), nil, `component "absent" which is not in the recipe`},
 		{"component disabled", scaleRecipeInput("needs-disabled"), nil, `component "off" which is disabled`},
 		{"envelope reaches the operation budget", scaleRecipeInput("over-65m55s"), nil, "strictly below the operation budget"},
+		{"timeout that overflows the envelope sum", scaleRecipeInput("overflow-2562047h40m"), nil, "strictly below the operation budget"},
 		{"skip list", scaleRecipeInput("ok"), []Option{WithSkipChecks("ok")}, "skipChecks is not supported"},
 	}
 	for _, tt := range tests {
