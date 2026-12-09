@@ -355,7 +355,8 @@ func renderHelmComponent(ctx context.Context, repoRoot string, c component, r he
 // surveyComponent renders the component's chart (if any) and walks its
 // embedded manifests directory, returning the union of image refs and the
 // images its images.yaml declares. It fails when that file has no entry for
-// the surveyed version.
+// the surveyed version, or when the entry's rendered list does not match a
+// chart that rendered.
 func surveyComponent(
 	ctx context.Context,
 	repoRoot string,
@@ -386,9 +387,14 @@ func surveyComponent(
 
 	images := map[string]struct{}{}
 
+	// defaultRender is the chart rendered with values.yaml alone, and
+	// defaultRendered reports whether that render succeeded.
+	var defaultRender []byte
+	defaultRendered := false
 	if c.kind() == kindHelm && !skipHelm {
 		out, warnings := renderHelmComponent(ctx, repoRoot, c, r)
 		res.Warnings = append(res.Warnings, warnings...)
+		defaultRender, defaultRendered = out, len(warnings) == 0
 		if len(out) > 0 {
 			set, parseErr := bom.ExtractImageSetFromYAML(out)
 			if parseErr != nil {
@@ -436,6 +442,11 @@ func surveyComponent(
 	declared, err := readDeclaredImages(repoRoot, c, version)
 	if err != nil {
 		return res, err
+	}
+	if defaultRendered {
+		if err := verifyRenderedPins(repoRoot, c, defaultRender); err != nil {
+			return res, err
+		}
 	}
 	for _, d := range declared {
 		images[d.Image] = struct{}{}
