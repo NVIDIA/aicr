@@ -163,7 +163,10 @@ If every CRD reads `keep`, the uninstall leaves the CRDs in place on every Helm 
 helm uninstall agentgateway-crds-post --namespace agentgateway-system
 ```
 
-If one reads `NOT KEPT`, uninstall the release only with Helm 4.3 or later, Flux or Fleet, and only after the handover above. An older Helm and Terraform delete the unmarked CRDs.
+A CRD that reads `NOT KEPT` is deleted by the uninstall unless it names another release by then, and then only Helm 4.3 or later, Flux and Fleet leave it. So before the release goes:
+
+- A `NOT KEPT` CRD the handover covered survives on Helm 4.3 or later, Flux and Fleet. An older Helm and Terraform delete it.
+- A `NOT KEPT` CRD the handover did not cover, because the target does not install it, is deleted on every version, with every object of its kind. Uninstall only if that is what you want.
 
 These behaviours were observed on Helm 3.22.2, 4.0.0, 4.2.0, 4.2.1, 4.3.0 and 4.3.2, Flux 2.10.1 (helm-controller 1.7.2), Fleet 0.17.0, helmfile 1.4.5 and Terraform 1.16.1 with the Helm provider 3.3.0.
 
