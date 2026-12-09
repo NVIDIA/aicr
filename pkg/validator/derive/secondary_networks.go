@@ -229,8 +229,8 @@ func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, re
 			// network only the local formats emit is not one Flux deploys.
 			fluxObjects := make([][]map[string]any, 0, len(flux))
 			anyNetwork := slices.ContainsFunc(objects, isSecondaryNetworkObject)
-			for _, rendered := range flux {
-				decoded, derr := renderedObjects(rendered)
+			for _, rendering := range flux {
+				decoded, derr := renderedObjects(rendering.rendered)
 				if derr != nil {
 					return declaredSecondaryNetworks{}, parseFailed(derr)
 				}
@@ -250,11 +250,7 @@ func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, re
 				return declaredSecondaryNetworks{}, parseFailed(err)
 			}
 			for i, decoded := range fluxObjects {
-				fluxNamespace := ref.Namespace
-				if fluxNamespace == "" {
-					fluxNamespace = fluxProbes[i].namespace
-				}
-				fluxNetworks, fluxPools, ferr := secondaryNetworksFromObjects(decoded, fluxNamespace, sriovPrefix)
+				fluxNetworks, fluxPools, ferr := secondaryNetworksFromObjects(decoded, flux[i].namespace, sriovPrefix)
 				if ferr != nil {
 					return declaredSecondaryNetworks{}, parseFailed(ferr)
 				}
@@ -317,7 +313,7 @@ var templateActionOpen = []byte("{{")
 // for every deployer and returns no flux; every other file is rendered. A
 // local render failure is an error; a Flux rendering that fails under a probe
 // value is left out, since the probe is a guess.
-func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, path string, pre bool) (local []byte, flux [][]byte, err error) {
+func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, path string, pre bool) (local []byte, flux []fluxRendering, err error) {
 	content, err := recipe.GetManifestContentWithContext(goCtx, dp, path)
 	if err != nil {
 		return nil, nil, catalogReadError(goCtx, err,
@@ -347,9 +343,11 @@ func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.C
 	input.ChartName = deployer.FluxManifestChartName(ref, pre)
 	for _, probe := range fluxProbes {
 		input.ChartVersion = probe.chartVersion
-		if ref.Namespace == "" {
-			input.Namespace = probe.namespace
+		namespace := ref.Namespace
+		if namespace == "" {
+			namespace = probe.namespace
 		}
+		input.Namespace = namespace
 		rendered, rerr := manifest.Render(content, input)
 		if rerr != nil {
 			// A probe value is a guess, not what any deployment renders
@@ -359,9 +357,18 @@ func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.C
 				"manifest", path, "component", ref.Name, "chartVersion", probe.chartVersion, "error", rerr)
 			continue
 		}
-		flux = append(flux, rendered)
+		flux = append(flux, fluxRendering{rendered: rendered, namespace: namespace})
 	}
 	return local, flux, nil
+}
+
+// fluxRendering is one Flux rendering of a manifest with the release
+// namespace it was rendered in, which is the namespace its objects default
+// to. A rendering stays paired with its namespace when another probe's fails
+// and is left out.
+type fluxRendering struct {
+	rendered  []byte
+	namespace string
 }
 
 // fluxProbes are the values the Flux renderings use for the inputs validation

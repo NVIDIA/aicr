@@ -1260,6 +1260,52 @@ func TestDiscoverSecondaryNetworks_ProbeRenderFailure(t *testing.T) {
 	}
 }
 
+// A Flux rendering keeps the namespace it was rendered in when an earlier
+// probe fails and is left out, for a component that names no namespace.
+func TestDiscoverSecondaryNetworks_ProbeNamespaceAfterSkippedProbe(t *testing.T) {
+	t.Parallel()
+	nad := func(namespaceLine string) string {
+		return "apiVersion: k8s.cni.cncf.io/v1\nkind: NetworkAttachmentDefinition\nmetadata:\n  name: rdma-net\n" + namespaceLine +
+			"  annotations:\n    k8s.v1.cni.cncf.io/resourceName: example.com/vf\nspec:\n  config: '{\"type\":\"macvlan\"}'\n"
+	}
+	// The first probe's chart version starts with 0; the local one is 1.2.3.
+	guard := `{{- if eq (printf "%.1s" .Chart.Version) "0" }}{{ fail "unsupported chart version" }}{{- end }}` + "\n"
+	for _, tt := range []struct {
+		name, namespaceLine string
+		wantKeys            string
+		wantErr             bool
+	}{
+		// The local render, with no release namespace, names flux-system;
+		// Flux leaves the namespace to the release, which the second probe
+		// sets to aicr-probe. The first probe, whose namespace is
+		// flux-system, fails and is left out.
+		{"namespace from the release", "{{- if not .Release.Namespace }}\n  namespace: flux-system\n{{- end }}\n", "", true},
+		{"namespace fixed in the manifest", "  namespace: apps\n", "apps/rdma-net", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			path := "components/custom-nets/manifests/nad.yaml"
+			dp := providertest.NewMap(map[string][]byte{path: []byte(guard + nad(tt.namespaceLine))})
+			ref := recipe.ComponentRef{Name: "custom-nets", Chart: "upstream", Source: "https://example.invalid/charts",
+				Version: "1.2.3", ManifestFiles: []string{path}}
+			got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref})
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("discoverSecondaryNetworks() = %v, want an error", networkKeys(got.networks))
+				}
+				errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+				return
+			}
+			if err != nil {
+				t.Fatalf("discoverSecondaryNetworks() error = %v", err)
+			}
+			if keys := strings.Join(networkKeys(got.networks), ","); keys != tt.wantKeys {
+				t.Errorf("networks = %q, want %q", keys, tt.wantKeys)
+			}
+		})
+	}
+}
+
 // SecondaryNetworks reports a context that has already ended even when every
 // ref is disabled and no derivation runs.
 func TestSecondaryNetworksCanceledWithEveryRefDisabled(t *testing.T) {
