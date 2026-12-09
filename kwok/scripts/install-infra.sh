@@ -469,7 +469,8 @@ install_argocd() {
     # which would leave the API server without `--insecure`.
     #
     # controller.diff.server.side=true offloads the merge to the live API
-    # server. Chart 9.5.x predates Kubernetes 1.37 and doesn't declare
+    # server. Argo CD releases built on k8s.io libraries older than v0.37
+    # (v3.4 and earlier) don't declare
     # CSIDriver.spec.preventPodSchedulingIfMissing, so without it every lane
     # fails comparison on aws-ebs-csi-driver. This doesn't clear the field on
     # every lane by itself, so an ignoreDifferences patch is also required.
@@ -501,19 +502,20 @@ install_argocd() {
 # configure_argocd_diff_customizations patches argocd-cm so Argo CD ignores
 # CSIDriver.spec.preventPodSchedulingIfMissing during comparisons.
 #
-# Kind's pre-release node image reports this field before the pinned Argo CD
-# chart's bundled schema declares it, so structured-merge-diff rejects it as
-# undeclared and the affected Application's sync.status wedges at Unknown
-# forever. The chainsaw sync gate treats that as a timeout unrelated to the
-# recipe under test. Enabling server-side diff for the controller doesn't
-# clear the field on every lane by itself, so this patch is still required.
-# Drop it once the chart's schema declares the field. Applied system-level so
-# it covers every Application this instance manages, not just the one under
-# test.
+# Kubernetes 1.37 reports this field, and Argo CD releases built on k8s.io
+# libraries older than v0.37 (v3.4 and earlier) don't declare it, so
+# structured-merge-diff rejects it as undeclared and the affected
+# Application's sync.status wedges at Unknown forever. The chainsaw sync gate
+# treats that as a timeout unrelated to the recipe under test. Enabling
+# server-side diff for the controller doesn't clear the field on every lane
+# by itself, so this patch was required. The pinned v3.6 is built on v0.37;
+# drop the patch and the server-side diff setting once a KWOK run on the pin
+# passes without them. Applied system-level so it covers every Application
+# this instance manages, not just the one under test.
 configure_argocd_diff_customizations() {
     log_info "Patching argocd-cm: ignore CSIDriver.spec.preventPodSchedulingIfMissing (Argo CD schema-lag workaround)..."
     # jqPathExpressions strips the field before comparison runs, unlike
-    # managedFieldsManagers. This empirically clears the error on chart 9.5.x.
+    # managedFieldsManagers. This empirically cleared the error on Argo CD v3.4.
     if ! kc patch configmap argocd-cm -n "${ARGOCD_NAMESPACE}" --type merge -p \
             '{"data":{"resource.customizations.ignoreDifferences.storage.k8s.io_CSIDriver":"jqPathExpressions:\n- .spec.preventPodSchedulingIfMissing\n"}}'; then
         log_error "Failed to patch argocd-cm with CSIDriver diff customization"
