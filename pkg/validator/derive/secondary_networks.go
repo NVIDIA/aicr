@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 
@@ -59,16 +60,6 @@ const (
 	sriovCNIType        = "sriov"
 	ibSRIOVCNIType      = "ib-sriov"
 )
-
-// secondaryNetworkKindNames are matched anywhere in a manifest's text, so
-// quoting, flow or JSON style, and comments cannot hide a declaration.
-var secondaryNetworkKindNames = [][]byte{
-	[]byte(kindSriovNetwork), []byte(kindSriovIBNetwork), []byte(kindNetworkAttachmentDef), []byte(kindNVIPAMIPPool),
-}
-
-// templateActionOpen starts every action of the manifest template language,
-// so a file without it renders to its own text.
-var templateActionOpen = []byte("{{")
 
 // attachmentKind says how a secondary network reaches the cluster: as a NAD
 // the SR-IOV Network Operator renders from a SriovNetwork or SriovIBNetwork
@@ -178,9 +169,10 @@ func SecondaryNetworks(ctx context.Context, dp recipe.DataProvider, refs []recip
 // discoverSecondaryNetworks derives the NADs the recipe ships by rendering its
 // manifests with each component's effective values, as RDMAFabricResources
 // does for the fabric's device-plugin resources. Every ManifestFiles and
-// PreManifestFiles entry of every ref is a candidate (networkManifest), so
-// file names play no part, and a kind that only a template action produces,
-// from values or otherwise, is found in the rendered output.
+// PreManifestFiles entry of every ref is rendered and decoded, and its
+// objects are selected by their decoded kind and API group
+// (secondaryNetworkObjectKind), so neither file names nor how the source
+// spells a kind play any part.
 //
 // dp is the data provider the manifests and values are read from; nil reads
 // the embedded catalog.
@@ -202,11 +194,16 @@ func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, re
 		}
 		paths := append(append([]string(nil), ref.PreManifestFiles...), ref.ManifestFiles...)
 		for _, path := range paths {
-			rendered, candidate, err := networkManifest(goCtx, dp, ref, path)
+			rendered, err := networkManifest(goCtx, dp, ref, path)
 			if err != nil {
 				return declaredSecondaryNetworks{}, err
 			}
-			if !candidate {
+			objects, err := renderedObjects(rendered)
+			if err != nil {
+				return declaredSecondaryNetworks{}, errors.Wrap(errors.ErrCodeInternal,
+					fmt.Sprintf("failed to parse secondary networks in manifest %s for component %s", path, ref.Name), err)
+			}
+			if !slices.ContainsFunc(objects, isSecondaryNetworkObject) {
 				continue
 			}
 			if sriovPrefix == "" {
@@ -214,7 +211,7 @@ func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, re
 					return declaredSecondaryNetworks{}, err
 				}
 			}
-			networks, pools, err := parseSecondaryNetworkManifest(rendered, ref.Namespace, sriovPrefix)
+			networks, pools, err := secondaryNetworksFromObjects(objects, ref.Namespace, sriovPrefix)
 			if err != nil {
 				return declaredSecondaryNetworks{}, errors.Wrap(errors.ErrCodeInternal,
 					fmt.Sprintf("failed to parse secondary networks in manifest %s for component %s", path, ref.Name), err)
@@ -247,34 +244,24 @@ func operatorResourcePrefix(goCtx context.Context, dp recipe.DataProvider, refs 
 	return SriovOperatorResourcePrefix, nil
 }
 
-// networkManifest returns path rendered, and whether the rendered text names a
-// secondary-network kind. A file is skipped without rendering only when it has
-// no template action, so its text is its rendered output, and that text names
-// no kind. Every templated file is rendered with its component's values, and
-// a render failure is an error.
-func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, path string) ([]byte, bool, error) {
+// templateActionOpen starts every action of the manifest template language,
+// so a file without it renders to its own text.
+var templateActionOpen = []byte("{{")
+
+// networkManifest returns path rendered with its component's values. A file
+// with no template action is its own rendered output and is returned as
+// read, without resolving values; every other file is rendered, and a render
+// failure is an error.
+func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, path string) ([]byte, error) {
 	content, err := recipe.GetManifestContentWithContext(goCtx, dp, path)
 	if err != nil {
-		return nil, false, catalogReadError(goCtx, err,
+		return nil, catalogReadError(goCtx, err,
 			fmt.Sprintf("failed to load manifest %s for component %s", path, ref.Name))
 	}
-	if !bytes.Contains(content, templateActionOpen) && !namesSecondaryNetworkKind(content) {
-		return nil, false, nil
+	if !bytes.Contains(content, templateActionOpen) {
+		return content, nil
 	}
-	rendered, err := RenderComponentManifest(goCtx, dp, ref, path, "secondary network")
-	if err != nil {
-		return nil, false, err
-	}
-	return rendered, namesSecondaryNetworkKind(rendered), nil
-}
-
-func namesSecondaryNetworkKind(content []byte) bool {
-	for _, kind := range secondaryNetworkKindNames {
-		if bytes.Contains(content, kind) {
-			return true
-		}
-	}
-	return false
+	return RenderComponentManifest(goCtx, dp, ref, path, "secondary network")
 }
 
 // mergeSecondaryNetworks adds networks to byKey, tagging each with component.
@@ -342,15 +329,36 @@ func parseSecondaryNetworkManifest(rendered []byte, releaseNamespace, sriovPrefi
 	if err != nil {
 		return nil, nil, err
 	}
+	return secondaryNetworksFromObjects(objects, releaseNamespace, sriovPrefix)
+}
+
+// secondaryNetworkObjectKind reports which secondary-network kind a decoded
+// object is, from its kind and API group: an SR-IOV network the operator
+// renders into a NAD, a NAD itself, or an nv-ipam IPPool.
+func secondaryNetworkObjectKind(object map[string]any) (kind string, isSriov, isNAD, isPool bool) {
+	apiVersion, _ := object["apiVersion"].(string)
+	kind, _ = object["kind"].(string)
+	group, _, _ := strings.Cut(apiVersion, "/")
+	isSriov = (kind == kindSriovNetwork || kind == kindSriovIBNetwork) && group == sriovNetworkAPIGroup
+	isNAD = kind == kindNetworkAttachmentDef && group == networkAttachmentDefAPIGroup
+	isPool = kind == kindNVIPAMIPPool && group == nvIPAMAPIGroup
+	return kind, isSriov, isNAD, isPool
+}
+
+// isSecondaryNetworkObject reports whether object is any secondary-network
+// kind discovery reads.
+func isSecondaryNetworkObject(object map[string]any) bool {
+	_, isSriov, isNAD, isPool := secondaryNetworkObjectKind(object)
+	return isSriov || isNAD || isPool
+}
+
+// secondaryNetworksFromObjects is parseSecondaryNetworkManifest over objects
+// already decoded.
+func secondaryNetworksFromObjects(objects []map[string]any, releaseNamespace, sriovPrefix string) ([]secondaryNetwork, map[string]netip.Prefix, error) {
 	var networks []secondaryNetwork
 	pools := map[string]netip.Prefix{}
 	for _, object := range objects {
-		apiVersion, _ := object["apiVersion"].(string)
-		kind, _ := object["kind"].(string)
-		group, _, _ := strings.Cut(apiVersion, "/")
-		isSriov := (kind == kindSriovNetwork || kind == kindSriovIBNetwork) && group == sriovNetworkAPIGroup
-		isNAD := kind == kindNetworkAttachmentDef && group == networkAttachmentDefAPIGroup
-		isPool := kind == kindNVIPAMIPPool && group == nvIPAMAPIGroup
+		kind, isSriov, isNAD, isPool := secondaryNetworkObjectKind(object)
 		if !isSriov && !isNAD && !isPool {
 			continue
 		}

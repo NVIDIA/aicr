@@ -940,11 +940,15 @@ and `digest` a recipe records as `metadata.catalog`. Every check that derives
 its expectations from the recipe catalog is listed in
 `v1.CatalogInputVersion`, so a listed check's verdict describes that catalog
 unless it is reported `other` as above. The exception is the embedded catalog
-with no inventory, where no verdict is withheld: an image that predates the
-check's version computes its verdict from the catalog built into the image,
-which matches the reported digest only when the image comes from the same
-release as `aicr`. An image tag override (`AICR_VALIDATOR_IMAGE_TAG`) can
-break that match. It is absent when the
+with no inventory, where no verdict is withheld. The cutoff is per check: an
+image that reports a version below a check's minimum computes that check's
+verdict from the catalog built into the image, while checks at or below the
+image's version use the caller's inputs. A version-2 image with a version-3
+`aicr`, for example, reads the caller's inputs for `expected-resources` and
+its own catalog for `secondary-network-attachment`. Such a verdict matches the
+reported digest when the image's built-in catalog has the same contents,
+whichever builds the two come from, and not otherwise, as after an image tag
+override (`AICR_VALIDATOR_IMAGE_TAG`). It is absent when the
 catalog records no identity, in `--no-cluster` mode, and in the report of a
 phase skipped because an earlier one failed. A catalog whose identity cannot
 be computed is logged as a warning and treated as recording none, so the run

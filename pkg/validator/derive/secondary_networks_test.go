@@ -951,3 +951,40 @@ func TestParseSecondaryNetworkManifest_KubernetesScalars(t *testing.T) {
 		t.Fatalf("networks = %+v, want one named 2026-12-08", networks)
 	}
 }
+
+// A leading YAML directive is dropped by the bundle's re-emit, so Helm
+// deploys the NAD; discovery must derive it, and the date-shaped name still
+// stays the string the cluster stores.
+func TestParseSecondaryNetworkManifest_LeadingDirective(t *testing.T) {
+	t.Parallel()
+	rendered := "%YAML 1.1\n---\napiVersion: k8s.cni.cncf.io/v1\nkind: NetworkAttachmentDefinition\nmetadata:\n  name: 2026-12-08\n" +
+		"  namespace: apps\n  annotations:\n    k8s.v1.cni.cncf.io/resourceName: example.com/vf\nspec:\n  config: ''\n"
+	networks, _, err := parseSecondaryNetworkManifest([]byte(rendered), "apps", SriovOperatorResourcePrefix)
+	if err != nil {
+		t.Fatalf("parseSecondaryNetworkManifest() error = %v", err)
+	}
+	if len(networks) != 1 || networks[0].Name != "2026-12-08" {
+		t.Fatalf("networks = %+v, want one named 2026-12-08", networks)
+	}
+}
+
+// Discovery selects objects by their decoded kind, not by how the source
+// spells it: an escaped kind in an untemplated file, which Helm deploys as a
+// NetworkAttachmentDefinition, is a network to probe.
+func TestDiscoverSecondaryNetworks_KindSpelledWithAnEscape(t *testing.T) {
+	t.Parallel()
+	dp := providertest.NewMap(map[string][]byte{
+		"components/custom-nets/manifests/nad.yaml": []byte("apiVersion: k8s.cni.cncf.io/v1\n" +
+			"kind: \"NetworkAttachment\\u0044efinition\"\nmetadata:\n  name: rdma-net\n" +
+			"  annotations:\n    k8s.v1.cni.cncf.io/resourceName: example.com/vf\nspec:\n  config: '{\"type\":\"macvlan\"}'\n"),
+	})
+	ref := recipe.ComponentRef{Name: "custom-nets", Namespace: "apps",
+		ManifestFiles: []string{"components/custom-nets/manifests/nad.yaml"}}
+	got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref})
+	if err != nil {
+		t.Fatalf("discoverSecondaryNetworks() error = %v", err)
+	}
+	if keys := networkKeys(got.networks); strings.Join(keys, ",") != "apps/rdma-net" {
+		t.Errorf("networks = %v, want the NAD whose kind is spelled with an escape", keys)
+	}
+}

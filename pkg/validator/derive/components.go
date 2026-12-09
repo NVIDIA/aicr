@@ -27,6 +27,7 @@ import (
 	"maps"
 	"strings"
 
+	"gopkg.in/yaml.v3"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 
 	"aicr.run/pkg/bundler/deployer"
@@ -139,21 +140,38 @@ const listKindSuffix = "List"
 
 // renderedObjects decodes rendered manifest content as a YAML stream and
 // returns its objects, with the items of a list, at any depth, in place of
-// the list. It decodes as Kubernetes clients do (utilyaml), so a scalar
-// means what it means to the cluster: an unquoted 2026-12-08 is the string
-// a name carries, not a timestamp. A document that does not decode, or a
-// List item that is not an object, is an error, so an object the deployment
-// would carry is never silently left out.
+// the list. It reads each document as a bundle delivers it: the bundle
+// re-emits every rendered document through a YAML node round-trip, which
+// drops a leading %YAML directive, and the cluster then decodes the result
+// as Kubernetes clients do (utilyaml), so a scalar means what it means to
+// the cluster: an unquoted 2026-12-08 is the string a name carries, not a
+// timestamp. A document that does not decode, or a List item that is not
+// an object, is an error, so an object the deployment would carry is never
+// silently left out.
 func renderedObjects(rendered []byte) ([]map[string]any, error) {
 	var out []map[string]any
-	decoder := utilyaml.NewYAMLOrJSONDecoder(bytes.NewReader(rendered), renderedDecodeBufferSize)
+	stream := yaml.NewDecoder(bytes.NewReader(rendered))
 	for {
-		var doc map[string]any
-		err := decoder.Decode(&doc)
+		var node yaml.Node
+		err := stream.Decode(&node)
 		if stderrors.Is(err, io.EOF) {
 			return out, nil
 		}
 		if err != nil {
+			return nil, errors.Wrap(errors.ErrCodeInternal, "failed to parse a rendered manifest document", err)
+		}
+		if node.Kind != yaml.DocumentNode || len(node.Content) == 0 ||
+			(node.Content[0].Kind == yaml.ScalarNode && node.Content[0].Tag == "!!null") {
+
+			continue
+		}
+		emitted, err := yaml.Marshal(&node)
+		if err != nil {
+			return nil, errors.Wrap(errors.ErrCodeInternal, "failed to re-emit a rendered manifest document", err)
+		}
+		var doc map[string]any
+		decoder := utilyaml.NewYAMLOrJSONDecoder(bytes.NewReader(emitted), renderedDecodeBufferSize)
+		if err = decoder.Decode(&doc); err != nil {
 			return nil, errors.Wrap(errors.ErrCodeInternal, "failed to parse a rendered manifest document", err)
 		}
 		objects, err := flattenList(doc)
