@@ -63,9 +63,12 @@ sends the checks what they need from it:
   NetworkAttachmentDefinition the recipe renders, directly or from a
   `SriovNetwork` or `SriovIBNetwork`, and each nv-ipam IPPool's subnet.
 
-A validator image that does not read these inputs reports an older input
-version than your `aicr` writes, or none. With `--data` or an artifact
-inventory, its verdict for those checks is reported `other`. The reverse
+Each validator image reports the input version it reads. With `--data` or
+an artifact inventory, a check's verdict is reported `other` when its image
+reports a version below the one that check needs, or none. The cutoff is per
+check: an image that reads version 2 keeps its NCCL and `expected-resources`
+verdicts, and only its `secondary-network-attachment` verdict is reported
+`other`. The reverse
 skew fails, whatever the catalog: a check in a newer image that needs a
 derived value fails with `INVALID_REQUEST` on the older input. Use a
 validator image that matches your `aicr`; a newer image, such as `edge`,

@@ -897,10 +897,12 @@ manifest as Flux would, with the Flux chart's name, under two probe chart
 versions and, for a component that names no namespace, two probe release
 namespaces, since it cannot know the AICR build's version or the Flux
 install namespace. It fails with `INVALID_REQUEST` naming the manifest when
-any Flux rendering, an empty one included, declares different networks than
-the Helm bundle's render. A rendering that fails under a probe value is left
-out of the comparison, since the probe is a guess; a failed local render is
-an error.
+any Flux rendering, an empty one included, declares different networks or
+IPPool subnets than the Helm bundle's render. A rendering that fails to render
+or decode under a probe value is left out of the comparison, since the probe
+is a guess; a local render that fails either way is an error. When every
+probe rendering of a templated network manifest is left out, the comparison
+does not run for it and discovery logs a warning naming the manifest.
 
 That comparison catches common cases, but it is not exhaustive. Validation
 derives networks as the local bundle formats render them, so every field the
@@ -922,8 +924,11 @@ entry's name.
 For a listed check, when the selected catalog is layered or standalone,
 records no identity, or was composed with an artifact inventory:
 
-- a pass, failure or skip whose result reports an older version, or none, is
-  reported `other`, with a message naming the version the check needs. A
+- a pass, failure or skip whose result reports a version below the one that
+  check needs (`v1.CatalogInputVersion`), or none, is reported `other`, with
+  a message naming the version the check needs. The cutoff is per check: an
+  image at version 2 keeps its NCCL and `expected-resources` verdicts, and
+  only its `secondary-network-attachment` verdict is reported `other`. A
   result reports none when the image predates the version, and also when a
   failure's or skip's logs could not be read;
 - a result that is not the container's own verdict is reported as before: a
