@@ -431,8 +431,10 @@ If `helm get manifest` reports `release: not found`, check the bundle the cluste
 
 | Deployer | `meta.helm.sh/release-name` | `meta.helm.sh/release-namespace` |
 |---|---|---|
-| `helm`, `helmfile`, `terraform`, `fleet` | `gateway-api-crds` | `gateway-api-system` |
-| `flux` | `gateway-api-system-gateway-api-crds` | `gateway-api-system` |
+| `helm`, `helmfile`, `terraform`, `fleet` | `gateway-api-crds` | `<namespace>` |
+| `flux` | `<namespace>-gateway-api-crds` | `<namespace>` |
+
+`<namespace>` is the namespace the new recipe records for `gateway-api-crds`: `gateway-api-system` unless an overlay changed it. Read it from the new bundle's `recipe.yaml`, not from the old one, which has no such component.
 
 ```bash
 CRDS="gatewayclasses.gateway.networking.k8s.io gateways.gateway.networking.k8s.io
@@ -441,8 +443,8 @@ referencegrants.gateway.networking.k8s.io
 inferencemodelrewrites.inference.networking.x-k8s.io inferenceobjectives.inference.networking.x-k8s.io
 inferencepoolimports.inference.networking.x-k8s.io inferencepools.inference.networking.k8s.io
 inferencepools.inference.networking.x-k8s.io"
-RELEASE="gateway-api-crds"        # from the table
-NAMESPACE="gateway-api-system"
+NAMESPACE="gateway-api-system"    # the namespace of gateway-api-crds in the new recipe.yaml
+RELEASE="gateway-api-crds"        # flux: "${NAMESPACE}-gateway-api-crds"
 for crd in ${CRDS}; do
   kubectl label crd "${crd}" app.kubernetes.io/managed-by=Helm --overwrite &&
     kubectl annotate crd "${crd}" --overwrite \
