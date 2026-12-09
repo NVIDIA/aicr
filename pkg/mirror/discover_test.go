@@ -147,6 +147,45 @@ spec:
 			wantComps:  1,
 		},
 		{
+			name: "helm component passing images as container args and env",
+			rec: &recipe.RecipeResult{
+				APIVersion: recipe.RecipeResultAPIVersion,
+				ComponentRefs: []recipe.ComponentRef{
+					{
+						Name:    "kube-prometheus-stack",
+						Type:    recipe.ComponentTypeHelm,
+						Source:  "https://prometheus-community.github.io/helm-charts",
+						Chart:   "kube-prometheus-stack",
+						Version: "88.6.5",
+					},
+				},
+			},
+			helmRenderer: &helmtest.MockRenderer{
+				Rendered: map[string][]byte{
+					"kube-prometheus-stack": []byte(`
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus-operator
+spec:
+  template:
+    spec:
+      containers:
+      - name: operator
+        image: quay.io/prometheus-operator/prometheus-operator:v0.93.1
+        args:
+        - --prometheus-config-reloader=quay.io/prometheus-operator/prometheus-config-reloader:v0.93.1
+        env:
+        - name: THANOS_IMAGE
+          value: quay.io/thanos/thanos:v0.42.4
+`),
+				},
+			},
+			wantImages: 3,
+			wantCharts: 1,
+			wantComps:  1,
+		},
+		{
 			// A source-only ref (no explicit chart) is a deployable shape
 			// whose chart name falls back to the component name in the
 			// deployers; the mirror inventory must apply the same fallback

@@ -192,7 +192,11 @@ type ImageSet struct {
 // Disabled.
 func ExtractImageSetFromYAML(data []byte) (ImageSet, error) {
 	data = stripHelmTemplates(data)
-	x := &extraction{seen: map[string]struct{}{}}
+	x := &extraction{
+		seen:       map[string]struct{}{},
+		containers: map[*yaml.Node]*containerFields{},
+		scanned:    map[*yaml.Node]bool{},
+	}
 	err := EachYAMLDocument(data, func(node *yaml.Node) error {
 		x.kind = documentKind(node)
 		x.driverOff = x.kind == kindClusterPolicy && clusterPolicyDriverOff(node)
@@ -231,12 +235,16 @@ func EachYAMLDocument(data []byte, fn func(*yaml.Node) error) error {
 
 // extraction accumulates the results of one walk. kind is the `kind` of the
 // document being walked and driverOff reports that it is a ClusterPolicy with
-// spec.driver.enabled=false.
+// spec.driver.enabled=false. containers caches containerFieldsOf for every
+// mapping resolved so far, and scanned holds the mappings containerValueImages
+// has already read, since the walk reaches a mapping again through each alias.
 type extraction struct {
-	seen      map[string]struct{}
-	drivers   []DriverImage
-	kind      string
-	driverOff bool
+	seen       map[string]struct{}
+	drivers    []DriverImage
+	kind       string
+	driverOff  bool
+	containers map[*yaml.Node]*containerFields
+	scanned    map[*yaml.Node]bool
 }
 
 func (x *extraction) addDriver(d DriverImage) {
@@ -395,7 +403,7 @@ func walkForImages(n *yaml.Node, parentKey string, x *extraction) error {
 				}
 			}
 		}
-		for _, img := range containerValueImages(n) {
+		for _, img := range containerValueImages(n, x) {
 			x.seen[img] = struct{}{}
 		}
 
@@ -773,10 +781,15 @@ func hasRegistryFirstSegment(v string) bool {
 // to its process as an args or command element, the part after the first "="
 // in such an element that starts with "-", or an env entry's value, when n
 // also has an image scalar, set directly or through a YAML merge key. Each
-// value must pass isPassedImage.
-func containerValueImages(n *yaml.Node) []string {
-	f := containerFieldsOf(n, map[*yaml.Node]*containerFields{})
-	if f.image == nil {
+// value must pass isPassedImage. It returns nil for a mapping x has already
+// scanned.
+func containerValueImages(n *yaml.Node, x *extraction) []string {
+	if x.scanned[n] {
+		return nil
+	}
+	x.scanned[n] = true
+	f := containerFieldsOf(n, x.containers)
+	if f.image == nil || (f.args == nil && f.command == nil && f.env == nil) {
 		return nil
 	}
 	// Decoding a whole wide mapping, such as a ConfigMap's data, takes time
@@ -908,10 +921,10 @@ func isPassedImage(v string) bool {
 		return false
 	}
 	if tagged, ok := ref.(reference.Tagged); ok {
-		switch corev1.TaintEffect(tagged.Tag()) {
+		switch corev1.TaintEffect(strings.TrimSuffix(tagged.Tag(), "-")) {
 		case corev1.TaintEffectNoSchedule, corev1.TaintEffectPreferNoSchedule, corev1.TaintEffectNoExecute:
 			// A taint written key:effect, such as nvidia.com/gpu:NoSchedule,
-			// parses as a tagged reference.
+			// or key:effect- to remove it, parses as a tagged reference.
 			return false
 		}
 		return true

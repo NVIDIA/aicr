@@ -584,6 +584,7 @@ func TestExtractImagesFromYAML_ContainerValues(t *testing.T) {
 		reloader = "quay.io/prometheus-operator/prometheus-config-reloader:v0.90.1"
 		digest   = "sha256:9b5a29b1a2ab4dd15e6bb1b9e0ad6d8ad2d4e1c2c8d1a5d3e3b8f6e2a1c0d9f8"
 	)
+	sha384Digest := "sha384:" + strings.Repeat("ab", 48)
 	sha512Digest := "sha512:" + strings.Repeat("ab", 64)
 	tests := []struct {
 		name string
@@ -637,9 +638,19 @@ func TestExtractImagesFromYAML_ContainerValues(t *testing.T) {
 			want:      []string{"ghcr.io/nvidia/nodewright/agent@" + sha512Digest},
 		},
 		{
+			name:      "sha384 digest",
+			container: "args:\n  - --agent-image=ghcr.io/nvidia/nodewright/agent@" + sha384Digest,
+			want:      []string{"ghcr.io/nvidia/nodewright/agent@" + sha384Digest},
+		},
+		{
 			name:      "registry with port",
 			container: "args:\n  - --image=registry.example.com:5000/team/app:v2\n  - --mirror=localhost:5000/app:v2",
 			want:      []string{"localhost:5000/app:v2", "registry.example.com:5000/team/app:v2"},
+		},
+		{
+			name:      "localhost without a port",
+			container: "args:\n  - --mirror=localhost/app:v2",
+			want:      []string{"localhost/app:v2"},
 		},
 		{
 			name: "env alias",
@@ -696,7 +707,8 @@ env:
 			container: `args:
   - --taint=nvidia.com/gpu:NoSchedule
   - --soft-taint=nvidia.com/gpu:PreferNoSchedule
-  - --evict-taint=nvidia.com/gpu:NoExecute`,
+  - --evict-taint=nvidia.com/gpu:NoExecute
+  - --remove-taint=nvidia.com/gpu:NoSchedule-`,
 		},
 		{
 			name:      "helm template placeholder",
@@ -811,6 +823,48 @@ spec:
       "<<":
         args:
           - --worker-image=quay.io/team/worker:v1
+`,
+			want: []string{"quay.io/team/operator:v1"},
+		},
+		{
+			name: "earlier merge target wins",
+			doc: `first: &first
+  args:
+    - --worker-image=quay.io/team/first:v1
+second: &second
+  args:
+    - --worker-image=quay.io/team/second:v1
+spec:
+  containers:
+    - <<: [*first, *second]
+      image: quay.io/team/operator:v1
+`,
+			want: []string{"quay.io/team/first:v1", "quay.io/team/operator:v1"},
+		},
+		{
+			name: "explicit args before the merge key win",
+			doc: `defaults: &base
+  args:
+    - --worker-image=quay.io/team/default:v1
+spec:
+  containers:
+    - image: quay.io/team/operator:v1
+      args:
+        - --worker-image=quay.io/team/override:v1
+      <<: *base
+`,
+			want: []string{"quay.io/team/operator:v1", "quay.io/team/override:v1"},
+		},
+		{
+			name: "explicit empty image overrides a merged image",
+			doc: `defaults: &base
+  image: quay.io/team/operator:v1
+spec:
+  containers:
+    - <<: *base
+      image: ""
+      args:
+        - --worker-image=quay.io/team/worker:v1
 `,
 			want: []string{"quay.io/team/operator:v1"},
 		},

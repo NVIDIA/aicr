@@ -31,9 +31,10 @@ hands an operator an image it launches at run time.
 An `args`, `command` or `env` value with neither a tag nor a digest is not
 listed, nor is one such as `registry:5000/team/app:v1` or
 `nvidia/cuda:12.8.0`, or a reference inside a shell command. A value tagged
-`NoSchedule`, `PreferNoSchedule` or `NoExecute` is not listed either, because
-a Kubernetes taint such as `nvidia.com/gpu:NoSchedule` has the same shape as
-an image reference. Mirror any real image these rules miss yourself, along
+`NoSchedule`, `PreferNoSchedule` or `NoExecute`, with or without the trailing
+`-` kubectl uses to remove a taint, is not listed either, because a
+Kubernetes taint such as `nvidia.com/gpu:NoSchedule` has the same shape as an
+image reference. Mirror any real image these rules miss yourself, along
 with any image an operator builds from parts or has compiled in. `aicr mirror
 list` does not read the images a component declares in its `images.yaml`, so
 mirror those from the

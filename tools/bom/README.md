@@ -107,9 +107,9 @@ supply-chain dashboards without conversion.
   and a flag with no `=` is skipped. An `env` value is checked only as a
   whole. A value with neither a tag nor a digest, such as a repository prefix
   an operator completes, is not listed. A value tagged with a taint effect
-  (`nvidia.com/gpu:NoSchedule`) is taken to be a taint and is not listed. An
-  extended resource and quantity such as `example.com/foo:1` cannot be told
-  apart from an image and is listed.
+  (`nvidia.com/gpu:NoSchedule`, or `nvidia.com/gpu:NoSchedule-` to remove it)
+  is taken to be a taint and is not listed. An extended resource and quantity
+  such as `example.com/foo:1` cannot be told apart from an image and is listed.
 - False positives are possible but rare in valid Kubernetes manifests. CRDs
   that use `image` as an unrelated scalar field may be flagged.
 - Unrendered Go template directives (`{{ .Values.image }}`) are skipped — they
