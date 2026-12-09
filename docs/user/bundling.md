@@ -664,12 +664,13 @@ of the Network Operator chart. It reads these `networkoperator` values:
 | `ofedDriver.repoConfig.name` | ConfigMap of package repositories mounted into the DOCA build, for a kernel that comes from one | none; `repoConfig` is left out |
 
 The scheduling flags (`--system-node-selector`, `--system-node-toleration`,
-`--accelerated-node-toleration`) do not reach the policy. Set the affinity
-or a toleration list with `--set-json`. An affinity object is merged key by
-key into the recipe's, which is empty by default; lists inside it are
-replaced. A toleration list replaces the recipe's, so repeat the entries you
-want to keep. `[]` leaves the list out of the policy; a recipe whose values
-do not set a list gets the entries in the table:
+`--accelerated-node-selector`, `--accelerated-node-toleration`) do not reach
+the policy. Set the affinity or a toleration list with `--set-json`. An
+affinity object is merged key by key into the recipe's, which is empty by
+default; lists inside it are replaced. A toleration list replaces the
+recipe's, so repeat the entries you want to keep. `[]` leaves the list out
+of the policy; a recipe whose values do not set a list gets the entries in
+the table:
 
 ```bash
 aicr bundle --recipe recipe.yaml \
@@ -689,12 +690,16 @@ aicr bundle --recipe recipe.yaml \
 Each upgrade-policy number must be a whole number from `0` to `999999`. Any
 other value fails the bundle. The exception is a `flux` bundle with a
 `--dynamic` path on the Network Operator: `aicr bundle` skips the check
-there, and the release fails when Flux renders it. Set
-`ofedDriver.repoConfig.name` only when that ConfigMap exists in the Network
-Operator's namespace. `--set` reads a name
-made of digits as a number and drops leading zeros, so give such a name with
-`--set-json` and quotes:
-`--set-json 'networkoperator:ofedDriver.repoConfig.name="00123"'`.
+there, and the release fails when Flux renders it.
+
+Set `ofedDriver.repoConfig.name` only when that ConfigMap exists in the
+Network Operator's namespace. `--set` converts any name it can read as a
+number, and the policy then carries the converted text, not the name:
+`00123` becomes `123`, `6.10` becomes `6.1`, `1e3` becomes `1000`, and `inf`
+becomes `+Inf`. That covers a name made of digits, with or without a decimal
+point or an exponent, and the words `inf`, `infinity` and `nan`. Give such a
+name with `--set-json` and quotes:
+`--set-json 'networkoperator:ofedDriver.repoConfig.name="6.10"'`.
 
 As with the daemon resources above, the policy is rendered when the bundle is
 generated under every deployer except `flux`, so a `--dynamic` path on these
