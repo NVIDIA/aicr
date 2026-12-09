@@ -30,6 +30,7 @@ AICR discovers a cluster's capabilities, selects a recipe that fits them, genera
 | Value query | ✅ profile- and Slurm-accounting-aware GET/POST `/v1/query` | ✅ `aicr query` |
 | Bundle creation | ✅ profile- and Slurm-accounting-aware POST `/v1/bundle` | ✅ `aicr bundle` |
 | Bundle attestation | ✅ POST `/v1/bundle?attest=true` (server signs as itself) | ✅ `aicr bundle --attest` (interactive or ambient OIDC) |
+| External catalog | ✅ one per server, selected at startup ([Recipe catalog](#recipe-catalog)) | ✅ `--data`, `--external-only` |
 | Bundles with Kustomize components | ❌ Use CLI | ✅ `aicr bundle` |
 | Snapshot capture | ❌ Use CLI | ✅ `aicr snapshot` |
 | ConfigMap I/O | ❌ Use CLI | ✅ `cm://` URIs |
@@ -638,7 +639,9 @@ resolved from it is unaffected.
 records the catalog it was resolved from in `metadata.catalog`, and the server
 reads values files and manifests from its own catalog. A recipe resolved from
 the embedded catalog of another `aicr` release is accepted when the server
-also uses the embedded catalog. A recipe that records any other catalog, such as one resolved by the CLI with `--data`, is
+also uses the embedded catalog. A recipe resolved by the CLI with `--data` is accepted when it records the
+catalog the server serves. A recipe that records a different catalog, such as
+one resolved with `--data` against a server that serves another catalog, is
 **deprecated**: through v1.x it still gets its bundle, with a
 `Link: <…/deprecations.md#recipes-loaded-against-a-different-catalog>; rel="deprecation"`
 response header, and from v2.0.0 it is rejected with HTTP 400
@@ -1095,6 +1098,83 @@ fi
 - **Headers**: `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`
 - **429 Response**: Includes `Retry-After` header
 
+## Recipe Catalog
+
+Each server serves one catalog, selected when it starts. By default it is the
+catalog embedded in the `aicrd` binary. Two environment variables select
+another one, as the CLI's `--data` and `--external-only` flags do:
+
+| Variable | Effect |
+|----------|--------|
+| `AICR_DATA_DIR` | Layer this catalog directory on the embedded catalog. Unset or empty serves the embedded catalog. |
+| `AICR_EXTERNAL_ONLY` | When true, serve `AICR_DATA_DIR` alone, without the embedded catalog. Parsed as a Go boolean (`true`, `1`, `false`, `0`, and so on). |
+
+The server reads the directory once, at startup, and serves those bytes for its
+lifetime: edits made to the directory afterwards are not served. A recipe it
+resolves is the recipe `aicr recipe` resolves with the same `--data` and
+`--external-only`. The criteria parameters accept the values the catalog's
+overlays define, as well as the built-in values listed for each endpoint.
+
+**Mount the catalog as a directory of regular files.** An image layer, an
+`emptyDir` that an init container fills, or a persistent volume all work. A
+ConfigMap or Secret volume does not: Kubernetes builds those from symbolic
+links, which the server rejects.
+
+**A bundle carries the whole catalog.** `/v1/bundle` copies every file of the
+external catalog into the bundle's `data/` directory, not only the files the
+requested recipe reads. A criteria allowlist limits which recipes a client can
+request, not what a bundle contains, so mount only a directory you are willing
+to distribute to every client that can request a bundle.
+
+**The server refuses to start on a catalog it cannot serve.** Startup fails
+when:
+
+- `AICR_EXTERNAL_ONLY` is not a boolean, or is true without `AICR_DATA_DIR`;
+- the directory cannot be captured: it holds more files or bytes than the
+  catalog limits allow, a file that is not a regular file, a file the server
+  may not read, or more than it can read in time, or it is an external-only
+  catalog on a case-insensitive filesystem without an active artifact
+  inventory (see [Data extension](../integrator/data-extension.md)). The
+  error names the reason;
+- the catalog does not load, for example a malformed overlay;
+- the recipe an overlay resolves to for its own criteria, or the base recipe a
+  request that names no overlay criteria resolves to (`GET /v1/recipe?nodes=1`;
+  a request with no parameters at all is rejected), does not build, for
+  example because its default profile reads a values file that is missing or
+  does not parse. Every missing values file and manifest is then reported as
+  well, since a failed build does not show which of them it would read;
+- a file its recipes read is missing: a values file or manifest that one of
+  those recipes reads, the values file of a component one of them keeps
+  disabled (a query hydrates it), or a component's health check; or
+- an `AICR_ALLOWED_*` allowlist names a value the catalog does not define.
+
+The error names each missing file and each recipe that does not build. The
+check follows `aicr recipe validate --data <dir>`, except that it also fails on
+a disabled component's missing values file, which catalog validation reports
+as `info` because bundling does not read it. Other missing references,
+such as an upgrade record or a file that only an overlay without criteria
+names, are logged as warnings.
+
+**What startup does not check.** It verifies that the files recipes read
+exist and that each overlay's own recipe, and the base recipe, builds. It does not render
+components or parse every values file: a values file is parsed at startup
+only when a default profile reads it. A values file or manifest that is
+present but malformed, or a recipe resolved for other criteria or another
+profile value, fails on the request that reads it, as it would fail
+`aicr bundle`.
+
+**Responses name the catalog.** Every response the `/v1/recipe`,
+`/v1/query`, and `/v1/bundle` handlers write, errors included, carries two
+headers. A request rejected before it reaches the handler, such as a
+rate-limited `429`, carries neither.
+
+| Header | Value |
+|--------|-------|
+| `X-Catalog-Mode` | `embedded`, `layered` (`AICR_DATA_DIR` on the embedded catalog), or `standalone` (`AICR_EXTERNAL_ONLY`) |
+| `X-Catalog-Digest` | The catalog's content digest, `sha256:<hex>` |
+
+They match the `metadata.catalog` a resolved recipe records.
+
 ## Criteria Allowlists
 
 The API server can be configured to restrict which criteria values are allowed. This enables operators to limit the API to specific accelerators, services, intents, or OS types.
@@ -1115,6 +1195,9 @@ Allowlists are configured via environment variables when starting the server:
 - If an environment variable is **set**, only the specified values are permitted
 - The `any` value is always allowed regardless of allowlist configuration
 - Allowlists apply to `/v1/recipe`, `/v1/query`, and `/v1/bundle`
+- Values are checked against the catalog the server serves, so an allowlist
+  can name a value only that catalog defines; a value it does not define
+  stops the server from starting
 
 ### Example Configuration
 

@@ -24,8 +24,10 @@ aicr recipe validate --data ./catalog --external-only ./catalog/overlays/base.ya
 The mode is available on every `--data` command: `recipe`, `recipe list`,
 `recipe validate`, `query`, `bundle`, `validate`, and `mirror list`. In an
 `AICRConfig`, set `spec.recipe.data` and `spec.recipe.externalOnly: true`.
-An explicit `--external-only=false` overrides the config setting. Neither
-`--data` nor `--external-only` has an environment-variable equivalent.
+An explicit `--external-only=false` overrides the config setting. The CLI
+reads neither `--data` nor `--external-only` from the environment. The API
+server takes the same selection from `AICR_DATA_DIR` and `AICR_EXTERNAL_ONLY`;
+see [Recipe catalog](../user/api-reference.md#recipe-catalog).
 
 Your directory must provide `registry.yaml`, `overlays/base.yaml` for recipe
 resolution, and every referenced overlay, mixin, component values file,
@@ -47,8 +49,7 @@ folder layout below describe the default mode without `--external-only`.
 
 The flag controls catalog data. Deployer and renderer templates, conformance
 schemas and trust roots remain embedded implementation resources. `aicrd`
-continues to use its embedded catalog; server catalog configuration is outside
-this mode. In-cluster validator images also carry their own embedded catalogs,
+serves one catalog, selected when it starts. In-cluster validator images also carry their own embedded catalogs,
 and the external catalog is not passed to them, in either layered or
 external-only mode. `aicr validate` instead reads your catalog itself and
 sends the checks what they need from it:

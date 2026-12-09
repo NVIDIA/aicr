@@ -555,6 +555,20 @@ func (s *staticReferences) record(result *RecipeResult) {
 	}
 }
 
+// recordQueried adds the values files a query of result reads on top of what
+// bundling it reads: a query hydrates the values of every component the
+// recipe keeps, a disabled one included. Catalog validation does not use it,
+// since it checks what bundling reads; a server, which also answers queries,
+// does.
+func (s *staticReferences) recordQueried(result *RecipeResult) {
+	s.record(result)
+	for i := range result.ComponentRefs {
+		if file := result.ComponentRefs[i].ValuesFile; file != "" {
+			s.read[readKey(file)] = true
+		}
+	}
+}
+
 // readKey is the form in which record and report compare a path. A resolved
 // recipe names a renamed manifest by its current path, whichever path the
 // document wrote, and either path can carry a leading "./".
@@ -618,6 +632,17 @@ func validateStaticCatalog(ctx context.Context, store *MetadataStore, registry *
 	}
 	if store.Base != nil {
 		validateStaticRefs("overlays/base.yaml", store.Base.Spec.ComponentRefs, registry, add)
+		// A request that names no criteria resolves the base recipe, which a
+		// catalog of only a base serves without any overlay.
+		result, err := store.BuildRecipeResult(ctx, NewCriteria())
+		switch {
+		case err == nil:
+			resolved.record(result)
+		case ctx.Err() != nil:
+			return aicrerrors.WrapCtxErr(ctx.Err(), aicrerrors.ErrCodeTimeout, "static validation canceled")
+		default:
+			add("overlays/base.yaml", "spec", err)
+		}
 	}
 	return nil
 }
