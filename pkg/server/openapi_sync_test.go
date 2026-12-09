@@ -721,8 +721,7 @@ func equalStrings(a, b []string) bool {
 // route handlers write declares both catalog identity headers through the
 // shared components, errors included. The paths come from newRoutes, which
 // withCatalogHeaders wraps, so a new route is checked without editing this
-// test. The
-// server sets them on every response the route handlers write
+// test. The server sets them on every response the route handlers write
 // (TestWithCatalogHeadersOnEveryRouteAndStatus); a 429 comes from the rate
 // limiter, before the handler, and carries neither.
 func TestOpenAPICatalogHeadersOnHandlerResponses(t *testing.T) {

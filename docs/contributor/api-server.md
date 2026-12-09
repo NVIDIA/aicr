@@ -303,7 +303,7 @@ digest, which a `go test` executable cannot satisfy.
 ## OpenAPI Parity Test
 
 [`pkg/server/openapi_sync_test.go`](https://github.com/NVIDIA/aicr/blob/main/pkg/server/openapi_sync_test.go)
-contains these contract gates:
+contains contract gates, among them:
 
 - `TestOpenAPIEnumsMatchGoTypes` asserts that every criteria query parameter and
   `components.schemas.Criteria` property in `api/aicr/v1/server.yaml` lists the

@@ -1798,7 +1798,7 @@ func evictProviderCaches(provider recipe.DataProvider) {
 func captureRemedy(err error) string {
 	switch {
 	case stderrors.Is(err, fs.ErrPermission):
-		return "make every file and directory in the catalog readable by the server's user"
+		return "give the server's user read access to every file in the catalog, and read and execute (search) access to every directory"
 	case stderrors.Is(err, context.DeadlineExceeded):
 		return "the catalog could not be read within the capture time limit; serve it from faster storage or make it smaller"
 	default:

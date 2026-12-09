@@ -713,8 +713,11 @@ resolution fails with `INVALID_REQUEST`. Go SDK callers see the warning through
 embedded catalog has no such mixin.
 
 An API server started with an `AICR_DATA_DIR` catalog resolves every overlay at
-startup, so it logs the warning then. From v2.0.0 an overlay that uses such a
-mixin no longer resolves, and the server refuses to start.
+startup, so it logs the warning then, and again on each request that resolves
+such an overlay. From v2.0.0 an overlay that uses such a mixin no longer
+resolves, and the server refuses to start. REST clients get no notice: the
+warning is in the server's log only, and responses carry no `Deprecation` or
+`Link` header for it.
 
 **What to do.** Declare `dynamo-platform` in your overlay's `componentRefs`,
 where its `valuesFile` and `overrides` are not restricted, and keep only the
@@ -744,7 +747,9 @@ error, reason `crd-duplicate-owner`. Go SDK callers see both warnings through
 server started with an `AICR_DATA_DIR` catalog runs the check on each recipe a
 request resolves. It logs the warning, and from v2.0.0 such a request returns
 `INVALID_REQUEST`. The server's startup check does not run it, so the server
-still starts.
+still starts. REST clients get no notice before then: the warning is in the
+server's log only, and responses carry no `Deprecation` or `Link` header for
+it.
 
 **What to do.** Enable one of the two components, or list the file that
 carries the CRD under one of them. See

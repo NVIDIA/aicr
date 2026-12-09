@@ -195,7 +195,7 @@ func (a *AllowLists) ValidateCriteria(c *Criteria) error {
 //   - AICR_ALLOWED_INTENTS: comma-separated list of intent types (e.g., "training,inference")
 //   - AICR_ALLOWED_OS: comma-separated list of OS types (e.g., "ubuntu,rhel")
 //
-// A value the registry does not define returns ErrCodeInvalidRequest naming
+// A value outside the built-in criteria returns ErrCodeInvalidRequest naming
 // the variable.
 //
 // Values are parsed against the built-in criteria. Use
