@@ -67,6 +67,10 @@ spec:
               value: example.com/side
             - name: TAG
               value: 1.10
+        - image: example.com/nameless:v1
+          env:
+            - name: AGENT_IMAGE
+              value: example.com/nameless-agent:v1
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -87,6 +91,9 @@ spec:
                 - name: NO_VALUE
                 - name: NULL_VALUE
                   value: null
+                - name: NULL_FROM
+                  value: example.com/null-from:v1
+                  valueFrom: null
                 - name: OVERRIDDEN
                   value: example.com/first:v1
                 - name: OVERRIDDEN
@@ -128,6 +135,8 @@ spec:
     - name: nulls
       image: null
       args: ["--null-arg", null]
+    - name: trailing
+      args: ["--trailing"]
 `
 
 func TestDeclaredImageResolve(t *testing.T) {
@@ -142,7 +151,8 @@ func TestDeclaredImageResolve(t *testing.T) {
 		wantErr  string // substring, empty when valid
 	}{
 		{"no template", "", "lit:1", ""},
-		{"env", `{{env "AGENT_IMAGE"}}`, "example.com/agent:v7", ""},
+		{"env skips a container with no name", `{{env "AGENT_IMAGE"}}`, "example.com/agent:v7", ""},
+		{"env with a null valueFrom", `{{env "NULL_FROM"}}`, "example.com/null-from:v1", ""},
 		{"env equal on every container", `example.com/x:{{env "TAG"}}`, "example.com/x:1.10", ""},
 		{"env differing across containers", `{{env "REPO"}}/x:1`, "", "2 values"},
 		{"containerEnv", `{{containerEnv "operator" "REPO"}}/x:{{containerEnv "operator" "TAG"}}`, "example.com/ops/x:1.10", ""},
@@ -173,6 +183,7 @@ func TestDeclaredImageResolve(t *testing.T) {
 		{"arg with equals, matching command", `{{arg "--reloader"}}`, "example.com/reloader:v1", ""},
 		{"arg as next element", `{{arg "--base"}}`, "example.com/base:v3", ""},
 		{"arg unset", `{{arg "--nope"}}`, "", "sets no flag --nope"},
+		{"arg as the last element with no value", `{{arg "--trailing"}}`, "", "sets no flag --trailing"},
 		{"arg differing across containers", `example.com/x:{{arg "--level"}}`, "", `flag --level to 2 values ["1" "2"]`},
 		{"imageTag", `example.com/initc:{{imageTag "operator"}}`, "example.com/initc:v2.1.0", ""},
 		{"imageTag of an init container", `example.com/x:{{imageTag "init"}}`, "example.com/x:1.0", ""},
