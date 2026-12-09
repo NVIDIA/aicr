@@ -54,6 +54,13 @@ func scaleCLIRecipe(validation string) string {
 // scenario, a recipe with the given validation block, and extra arguments.
 func runScaleValidate(t *testing.T, validation string, extra ...string) (string, error) {
 	t.Helper()
+	return runScaleValidateWithSnapshot(t, validation, true, extra...)
+}
+
+// runScaleValidateWithSnapshot is runScaleValidate with the --snapshot
+// argument optional; without it a live run captures its own snapshot.
+func runScaleValidateWithSnapshot(t *testing.T, validation string, withSnapshot bool, extra ...string) (string, error) {
+	t.Helper()
 	dir := providertest.WriteDir(t, map[string][]byte{
 		"registry.yaml":           []byte(providertest.EmptyRegistryYAML),
 		"validators/catalog.yaml": []byte(scaleCLICatalog),
@@ -68,7 +75,11 @@ func runScaleValidate(t *testing.T, validation string, extra ...string) (string,
 	if err := os.WriteFile(snapshotPath, []byte(scaleCLISnapshot), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	args := append([]string{"aicr", "validate", "--data", dir, "--recipe", recipePath, "--snapshot", snapshotPath, "--output", output}, extra...)
+	args := []string{"aicr", "validate", "--data", dir, "--recipe", recipePath, "--output", output}
+	if withSnapshot {
+		args = append(args, "--snapshot", snapshotPath)
+	}
+	args = append(args, extra...)
 	cmd := &cli.Command{Name: "aicr", Commands: []*cli.Command{validateCmd()}}
 	err := cmd.Run(t.Context(), args)
 	report, _ := os.ReadFile(output)
@@ -98,6 +109,52 @@ func TestValidateScaleLiveFailsClosedBeforeAnyCapture(t *testing.T) {
 	errorstest.WantReportedCode(t, err, errors.ErrCodeUnavailable)
 	if got := errors.ExitCodeFromError(err); got != errors.ExitUnavailable {
 		t.Errorf("exit code = %d, want %d", got, errors.ExitUnavailable)
+	}
+}
+
+// TestValidateScaleLiveWithoutSnapshotNeverContactsCluster pins the CLI-side
+// preflight: without --snapshot, the only thing between a live scale run and
+// the cluster (ServiceAccount, RBAC and snapshot Job creation) is
+// scalePreflight. The kubeconfig points at a refused endpoint, so a run that
+// got past the preflight would fail with an unreachable API server instead.
+func TestValidateScaleLiveWithoutSnapshotNeverContactsCluster(t *testing.T) {
+	kubeconfig := filepath.Join(t.TempDir(), "kubeconfig")
+	const unreachable = `apiVersion: v1
+kind: Config
+clusters:
+  - name: unreachable
+    cluster:
+      server: https://127.0.0.1:1
+contexts:
+  - name: unreachable
+    context:
+      cluster: unreachable
+      user: unreachable
+current-context: unreachable
+users:
+  - name: unreachable
+    user:
+      token: fake-token
+`
+	if err := os.WriteFile(kubeconfig, []byte(unreachable), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KUBECONFIG", kubeconfig)
+
+	tests := []struct {
+		name       string
+		validation string
+		code       errors.ErrorCode
+		want       string
+	}{
+		{"opt-in is unavailable", scaleOptIn, errors.ErrCodeUnavailable, "scale phase runner is not available"},
+		{"contract error is invalid request", "validation:\n  scale:\n    checks: [typo]\n", errors.ErrCodeInvalidRequest, "matches no scale entry"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := runScaleValidateWithSnapshot(t, tt.validation, false, "--phase", "scale")
+			errorstest.WantError(t, err, tt.code, tt.want)
+		})
 	}
 }
 
