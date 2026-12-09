@@ -3900,6 +3900,17 @@ operator pulls on a node; a driver whose tag the recipe does not determine is
 named in the component's `warnings` instead (see
 [Air-Gapped Mirroring](air-gap-mirror.md#overriding-component-values)).
 
+The list also includes images that operators launch at run time, declared in
+`recipes/components/<name>/images.yaml` for the chart version, operator image
+or component value each component deploys. A chart's `rendered` image is left out when the
+`enabledBy` value that gates it is unset or `false` in the recipe. An image the operator reads from a value, such as
+an env var naming a registry or tag, is listed as the recipe renders it, so a `--set`
+override of that value changes the listed image. If that reference cannot be read from
+the render, the default reference is listed with a warning. A component with no matching
+entry, such as one a `--data` overlay or `--set` flag moves to another version, gets a
+warning and none of its declared images. A component with no `images.yaml` declares no
+images and gets no warning.
+
 For an end-to-end walkthrough covering Hauler and Zarf workflows, see
 [Air-Gapped Mirroring](air-gap-mirror.md).
 

@@ -149,6 +149,12 @@ func (c *mirrorCandidate) componentValues(ctx context.Context, rec *recipe.Recip
 // recipe carries no bound provider, reads fall back to the package-global
 // embedded provider inside recipe.GetManifestContentWithContext.
 //
+// Each component also contributes the images its images.yaml declares for the
+// chart version, vendored operator image or values it deploys, such as images its
+// operator launches at run time. An images.yaml that is unreadable or has no
+// matching entry is a warning on the component. A malformed one is a fatal
+// error.
+//
 // A component whose values cannot be hydrated is a fatal error, not a warning.
 // The returned MirrorList is a completeness claim — the full set of images an
 // operator relocates into a disconnected registry — and a component that fails
@@ -196,7 +202,11 @@ func (l *Lister) Discover(ctx context.Context, rec *recipe.RecipeResult) (*Mirro
 				Type:      strings.ToLower(string(compRef.Type)),
 			}
 
-			var allImages []string
+			var (
+				allImages []string
+				renders   [][]byte
+				values    map[string]any
+			)
 
 			// Helm components with an external chart: render it and extract
 			// images. Manifest-only refs (neither chart nor source) have no
@@ -204,8 +214,8 @@ func (l *Lister) Discover(ctx context.Context, rec *recipe.RecipeResult) (*Mirro
 			// below, so invoking Helm with a fabricated chart name would only
 			// produce a spurious warning.
 			if compRef.Type == recipe.ComponentTypeHelm && compRef.HasExternalChart() {
-				values, valErr := candidate.componentValues(gctx, rec, compRef.Name)
-				if valErr != nil {
+				var valErr error
+				if values, valErr = candidate.componentValues(gctx, rec, compRef.Name); valErr != nil {
 					return valErr
 				}
 
@@ -232,6 +242,7 @@ func (l *Lister) Discover(ctx context.Context, rec *recipe.RecipeResult) (*Mirro
 					ci.Warnings = append(ci.Warnings,
 						fmt.Sprintf("helm template failed: %v", renderErr))
 				} else {
+					renders = append(renders, rendered)
 					set, extractErr := bom.ExtractImageSetFromYAML(rendered)
 					if extractErr != nil {
 						if bom.IsInvalidStructuredImageDescriptor(extractErr) {
@@ -277,13 +288,25 @@ func (l *Lister) Discover(ctx context.Context, rec *recipe.RecipeResult) (*Mirro
 					}
 					var manifestErr error
 					allImages, manifestErr = extractManifestImages(
-						gctx, dp, allImages, &ci, compRef.Name, mPath, driverTarget, driverNotes,
+						gctx, dp, allImages, &renders, &ci, compRef.Name, mPath, driverTarget, driverNotes,
 					)
 					if manifestErr != nil {
 						return manifestErr
 					}
 				}
 			}
+
+			loadValues := func() (map[string]any, error) {
+				if values != nil {
+					return values, nil
+				}
+				return candidate.componentValues(gctx, rec, compRef.Name)
+			}
+			declared, declaredErr := declaredImages(gctx, dp, compRef, loadValues, allImages, renders, &ci)
+			if declaredErr != nil {
+				return declaredErr
+			}
+			allImages = append(allImages, declared...)
 
 			slices.Sort(allImages)
 			ci.Images = slices.Compact(allImages)
@@ -350,16 +373,17 @@ func (l *Lister) Discover(ctx context.Context, rec *recipe.RecipeResult) (*Mirro
 }
 
 // extractManifestImages reads a manifest file from the supplied DataProvider
-// and appends extracted images to the accumulator. Read and general parse
-// failures are recorded as warnings, as are driver images whose tag cannot be
-// resolved for the recipe's node OS; invalid structured image descriptors are
-// returned as errors so discovery cannot succeed with a known-incomplete image
-// set. A nil provider falls back to the package-global embedded provider inside
-// recipe.GetManifestContentWithContext.
+// and appends extracted images to the accumulator and its content to renders.
+// Read and general parse failures are recorded as warnings, as are driver
+// images whose tag cannot be resolved for the recipe's node OS; invalid
+// structured image descriptors are returned as errors so discovery cannot
+// succeed with a known-incomplete image set. A nil provider falls back to the
+// package-global embedded provider inside recipe.GetManifestContentWithContext.
 func extractManifestImages(
 	ctx context.Context,
 	dp recipe.DataProvider,
 	acc []string,
+	renders *[][]byte,
 	ci *ComponentImages,
 	compName, mPath string,
 	driverTarget bom.DriverTarget,
@@ -377,6 +401,7 @@ func extractManifestImages(
 			fmt.Sprintf("manifest read failed %s: %v", mPath, readErr))
 		return acc, nil
 	}
+	*renders = append(*renders, content)
 	set, extractErr := bom.ExtractImageSetFromYAML(content)
 	if extractErr != nil {
 		if bom.IsInvalidStructuredImageDescriptor(extractErr) {
