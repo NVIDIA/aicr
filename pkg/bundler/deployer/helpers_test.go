@@ -498,27 +498,3 @@ func TestSortComponentNamesByDeploymentOrder(t *testing.T) {
 		})
 	}
 }
-
-func TestFluxManifestChartName(t *testing.T) {
-	withChart := recipe.ComponentRef{Name: "nets", Chart: "upstream"}
-	withSource := recipe.ComponentRef{Name: "nets", Source: "https://example.invalid/charts"}
-	manifestOnly := recipe.ComponentRef{Name: "nets"}
-	tests := []struct {
-		name string
-		ref  recipe.ComponentRef
-		pre  bool
-		want string
-	}{
-		{"pre-manifests", withChart, true, "nets-pre"},
-		{"manifests of a chart component", withChart, false, "nets-post"},
-		{"manifests of a source component", withSource, false, "nets-post"},
-		{"manifest-only component", manifestOnly, false, "nets"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := FluxManifestChartName(tt.ref, tt.pre); got != tt.want {
-				t.Errorf("FluxManifestChartName() = %q, want %q", got, tt.want)
-			}
-		})
-	}
-}

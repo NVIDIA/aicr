@@ -237,18 +237,3 @@ func SortComponentRefsByDeploymentOrder(refs []recipe.ComponentRef, order []stri
 func SortComponentNamesByDeploymentOrder(components []string, deploymentOrder []string) []string {
 	return SortByDeploymentOrder(components, deploymentOrder, func(s string) string { return s })
 }
-
-// FluxManifestChartName names the chart the Flux format packages a ref's
-// recipe manifests in, which Helm renders them in on the cluster as
-// .Chart.Name: "<name>-pre" for its pre-manifests and, for its manifests,
-// "<name>-post" when the ref also installs a chart or source and "<name>"
-// when it does not.
-func FluxManifestChartName(ref recipe.ComponentRef, pre bool) string {
-	if pre {
-		return ref.Name + "-pre"
-	}
-	if ref.Chart != "" || ref.Source != "" {
-		return ref.Name + "-post"
-	}
-	return ref.Name
-}

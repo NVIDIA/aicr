@@ -28,7 +28,7 @@ import (
 	"strings"
 
 	"aicr.run/pkg/bundler/config"
-	"aicr.run/pkg/bundler/deployer"
+	fluxdeployer "aicr.run/pkg/bundler/deployer/flux"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/manifest"
@@ -316,7 +316,7 @@ var templateActionOpen = []byte("{{")
 // fallback for an explicit false, zero, or empty value while the local formats
 // keep the value (manifest.RenderInput.SprigDefault), and in the release
 // context: Flux packages the manifests in a chart of its own
-// (deployer.FluxManifestChartName), versioned with the AICR build that wrote
+// (fluxdeployer.ManifestChartName), versioned with the AICR build that wrote
 // the bundle, and installs a component that names no namespace into its own
 // install namespace. Validation knows neither, so flux holds one rendering
 // per probe value (fluxProbes). The comparison catches a network that varies
@@ -355,7 +355,7 @@ func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.C
 		return nil, nil, renderFailed(err)
 	}
 	input.SprigDefault = true
-	input.ChartName = deployer.FluxManifestChartName(ref, pre)
+	input.ChartName = fluxdeployer.ManifestChartName(ref, pre)
 	flux = make([]fluxRendering, 0, len(fluxProbes))
 	for _, probe := range fluxProbes {
 		input.ChartVersion = probe.chartVersion
