@@ -415,9 +415,10 @@ This needs [yq](https://github.com/mikefarah/yq) v4. It prints one line per CRD 
 ```bash
 kubectl get crd -o json | jq -r '.items[]
   | select(.spec.group | test("^(gateway|inference)\\.networking\\.(x-)?k8s\\.io$"))
-  | (.metadata.annotations["argocd.argoproj.io/sync-options"] // "") as $opts
+  | ((.metadata.annotations["argocd.argoproj.io/sync-options"] // "")
+      | split(",") | map(gsub("^\\s+|\\s+$"; ""))) as $opts
   | [.metadata.name,
-     (if ($opts | contains("Delete=false")) and ($opts | contains("Prune=false"))
+     (if ($opts | index("Delete=false")) != null and ($opts | index("Prune=false")) != null
       then "guarded" else "NOT GUARDED" end)]
   | @tsv'
 ```
