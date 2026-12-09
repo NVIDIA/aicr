@@ -280,6 +280,9 @@ func TestUpgradeCheckCRDOwnersReadsWhatTheBundlerWrites(t *testing.T) {
 		want     [2]string
 	}{
 		{bundleconfig.DeployerHelm, [2]string{"example-crds", "example-gateway-post"}},
+		{bundleconfig.DeployerHelmfile, [2]string{"example-crds", "example-gateway-post"}},
+		{bundleconfig.DeployerTerraform, [2]string{"example-crds", "example-gateway-post"}},
+		{bundleconfig.DeployerFleet, [2]string{"example-crds", "example-gateway-post"}},
 		{bundleconfig.DeployerFlux, [2]string{"example-system-example-crds", "gateway-system-example-gateway-post"}},
 	}
 	for _, tt := range tests {
