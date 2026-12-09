@@ -694,7 +694,7 @@ AICR has to use the current value.
 
 ### Mixins that introduce `dynamo-platform` with a values file or other overrides
 
-**Surface:** CLI, Go SDK ·
+**Surface:** CLI, Go SDK, aicrd serving an `AICR_DATA_DIR` catalog ·
 **Deprecated in:** v1.5 · **Removed in:** v2.0.0
 
 `dynamo-platform` now declares `mixinSafeOverridePaths`
@@ -712,13 +712,22 @@ resolution fails with `INVALID_REQUEST`. Go SDK callers see the warning through
 `slog`; no identifier is deprecated, so `staticcheck` reports nothing. The
 embedded catalog has no such mixin.
 
+An API server started with an `AICR_DATA_DIR` catalog resolves the base recipe
+and every overlay that declares criteria at startup. It logs the warning then
+for such a mixin those recipes reach, and again on each request that resolves
+one. From v2.0.0 such a recipe no longer resolves, and the server refuses to
+start. Startup skips the mixin only if neither the base recipe nor any
+selectable recipe reaches it, including through inheritance. This is a notice
+to the server's operator: the warning is in the server's log only, and
+responses carry no `Deprecation` or `Link` header for it.
+
 **What to do.** Declare `dynamo-platform` in your overlay's `componentRefs`,
 where its `valuesFile` and `overrides` are not restricted, and keep only the
 listed paths in the mixin.
 
 ### Recipes in which two components install the same CustomResourceDefinition
 
-**Surface:** CLI, Go SDK ·
+**Surface:** CLI, Go SDK, aicrd serving an `AICR_DATA_DIR` catalog ·
 **Deprecated in:** v1.5 · **Removed in:** v2.0.0
 
 Recipe resolution now reads the `manifestFiles` and `preManifestFiles` of
@@ -736,8 +745,13 @@ Through v1.x such a recipe still resolves. Every command that resolves it logs
 a warning that names the CRD and both components, and warns once per run that
 v2.0.0 rejects it. From v2.0.0 resolution fails with an `INVALID_REQUEST`
 error, reason `crd-duplicate-owner`. Go SDK callers see both warnings through
-`slog`; no identifier is deprecated, so `staticcheck` reports nothing. The API
-server resolves only the embedded catalog, so its responses do not change.
+`slog`; no identifier is deprecated, so `staticcheck` reports nothing. An API
+server started with an `AICR_DATA_DIR` catalog runs the check on each recipe a
+request resolves. It logs the warning, and from v2.0.0 such a request returns
+`INVALID_REQUEST`. The server's startup check does not run it, so the server
+still starts. This is a notice to the server's operator: the warning is in the
+server's log only, and responses carry no `Deprecation` or `Link` header for
+it.
 
 **What to do.** Enable one of the two components, or list the file that
 carries the CRD under one of them. See

@@ -313,7 +313,11 @@ so these residuals still need a network-layer control.
 > or a persistent volume. A ConfigMap or Secret volume does not work:
 > Kubernetes builds those from symbolic links, which the server rejects. Every
 > file in the directory is copied into each bundle the server returns, so
-> mount only what every bundle client may receive.
+> mount only what every bundle client may receive. That includes hidden files:
+> an init container that runs `git clone` into the volume leaves `.git/`
+> there, whose `config` can hold a clone token. Write a tree without VCS
+> metadata or secrets instead, for example with `git archive`, or by copying
+> only the catalog directory.
 >
 > Each bundle request holds two uncompressed copies of the generated bundle,
 > catalog copy included, in the server's temporary directory until the
