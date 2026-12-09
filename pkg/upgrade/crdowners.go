@@ -26,12 +26,14 @@ import (
 const (
 	CRDOwnersNoHelmRelease = "this deployer installs no Helm release, so nothing checks who owns a CRD"
 	CRDOwnersNoDeployer    = "no deployer was named, and the release a CRD is installed from depends on it"
+	CRDOwnersBundleTarget  = "the target is a bundle, and the manifest files inside it are not read. " +
+		"Name the recipe it was built from as the target, or none, to check what this aicr installs"
 )
 
 // CRDOwnersReport is the advisory check of the CustomResourceDefinitions the
 // target installs from manifest files against the Helm release each one
-// names as its owner on the cluster. A finding is a CRD that changes hands
-// when the target is applied. What follows depends on the deployer: Helm
+// names as its owner on the cluster. A finding is a CRD that has to change
+// hands before the target owns it. What follows depends on the deployer: Helm
 // refuses to install a release over an object another release owns unless
 // told to take ownership, which Flux does by default and Fleet does for a
 // release that already exists.
@@ -85,7 +87,8 @@ func (c *CRDOwnersReport) clone() CRDOwnersReport {
 const (
 	crdOwnersIntro = "CustomResourceDefinitions the target installs from manifest files, compared with the " +
 		"Helm release each one names as its owner on the cluster. A CRD that names another release, or " +
-		"none, changes hands when the target is applied. Advisory only: this never changes the exit code."
+		"none, has to change hands before the target owns it. Advisory only: this never changes the " +
+		"exit code."
 
 	crdOwnersClean = "Nothing changes hands: every one of them that is installed belongs to the release " +
 		"the target installs it from."
@@ -94,11 +97,12 @@ const (
 		"under OWNED BY is upgraded to a version without the CRD, Helm deletes it with every object of " +
 		"its kind, whichever release owns it by then."
 
-	crdOwnersHandOver = "Hand it over: under helm, helmfile and terraform, and for a release Fleet has " +
-		"not installed yet, the install fails on Helm's ownership check until the CRD's " +
-		"app.kubernetes.io/managed-by=Helm label and its meta.helm.sh/release-name and " +
-		"meta.helm.sh/release-namespace annotations name the release under INSTALLED FROM, shown as " +
-		"namespace/name. Flux takes the CRD over on its own unless take-ownership is disabled."
+	crdOwnersHandOver = "Hand it over: set the CRD's app.kubernetes.io/managed-by=Helm label and its " +
+		"meta.helm.sh/release-name and meta.helm.sh/release-namespace annotations to the release under " +
+		"INSTALLED FROM, shown as namespace/name. Until then helm, helmfile and terraform fail the " +
+		"install on Helm's ownership check, as Fleet does for a release it has not installed yet, and " +
+		"uninstalling the release under OWNED BY can delete the CRD. Flux takes the CRD over on its own " +
+		"unless take-ownership is disabled."
 
 	// crdOwnersNoOwner is the OWNED BY cell of a CRD carrying no Helm
 	// ownership, which Helm treats as it does another release's.

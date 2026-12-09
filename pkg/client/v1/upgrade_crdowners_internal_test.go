@@ -22,6 +22,7 @@ import (
 	"strings"
 	"testing"
 
+	"aicr.run/pkg/bundler"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/inventory"
@@ -173,6 +174,34 @@ func TestUpgradeCheckCRDOwnersNotChecked(t *testing.T) {
 				t.Errorf("CRDOwners = %+v, want %+v", report.CRDOwners, want)
 			}
 		})
+	}
+}
+
+// A bundle carries its own copy of every manifest file, which this client's
+// copy at the same path need not match, so the client's is not read for it.
+func TestUpgradeCheckCRDOwnersBundleTarget(t *testing.T) {
+	t.Parallel()
+
+	f, recipePath := crdOwnerCluster(t)
+	doc, err := os.ReadFile(recipePath)
+	if err != nil {
+		t.Fatalf("setup: read %s: %v", recipePath, err)
+	}
+	bundle := t.TempDir()
+	if err = os.WriteFile(filepath.Join(bundle, bundler.RecipeFileName), doc, 0o600); err != nil {
+		t.Fatalf("setup: write bundle recipe: %v", err)
+	}
+
+	report, err := f.client(t).UpgradeCheck(t.Context(),
+		UpgradeCheckRequest{From: FromCluster, To: bundle, Deployer: "helm"})
+	if err != nil {
+		t.Fatalf("UpgradeCheck: %v", err)
+	}
+	if len(f.crdOpts) != 0 {
+		t.Errorf("CRD owner read called %d times, want none", len(f.crdOpts))
+	}
+	if want := (upgrade.CRDOwnersReport{Reason: upgrade.CRDOwnersBundleTarget}); !reflect.DeepEqual(report.CRDOwners, want) {
+		t.Errorf("CRDOwners = %+v, want %+v", report.CRDOwners, want)
 	}
 }
 

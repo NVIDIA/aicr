@@ -466,7 +466,7 @@ func (c *Client) upgradeCheckAdvisories(ctx context.Context, req UpgradeCheckReq
 		if err != nil {
 			return nil, nil, err
 		}
-		crdOwners, err := c.upgradeCheckCRDOwners(ctx, req.Kubeconfig, deployer, to)
+		crdOwners, err := c.upgradeCheckCRDOwners(ctx, req, deployer, to)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -518,11 +518,19 @@ func (c *Client) upgradeCheckScan(ctx context.Context, kubeconfig string,
 // with the Helm release that owns each one on the cluster. It is advisory as
 // upgradeCheckScan is: a failure fills the section's reason, and only the
 // caller's own dead context fails the run.
-func (c *Client) upgradeCheckCRDOwners(ctx context.Context, kubeconfig, deployer string,
+//
+// The manifest files are read from this client's data, which answers for a
+// recipe and for no target at all: both ask what would deploy now. A bundle
+// holds its own copies, and reading this client's file at the same path for
+// it would check CRDs the bundle may not install.
+func (c *Client) upgradeCheckCRDOwners(ctx context.Context, req UpgradeCheckRequest, deployer string,
 	to *RecipeResult) (*upgrade.CRDOwnersReport, error) {
 
 	if deployer == "" {
 		return &upgrade.CRDOwnersReport{Reason: upgrade.CRDOwnersNoDeployer}, nil
+	}
+	if _, targetIsBundle := bundleDirectory(req.To); targetIsBundle {
+		return &upgrade.CRDOwnersReport{Reason: upgrade.CRDOwnersBundleTarget}, nil
 	}
 	failed := func(err error) (*upgrade.CRDOwnersReport, error) {
 		if aborted := ctx.Err(); aborted != nil {
@@ -547,7 +555,7 @@ func (c *Client) upgradeCheckCRDOwners(ctx context.Context, kubeconfig, deployer
 	if len(owners) == 0 {
 		return out, nil
 	}
-	result, err := c.deps.scanCRDOwners(ctx, inventory.CRDOwnersOptions{Kubeconfig: kubeconfig, Owners: owners})
+	result, err := c.deps.scanCRDOwners(ctx, inventory.CRDOwnersOptions{Kubeconfig: req.Kubeconfig, Owners: owners})
 	if err != nil {
 		return failed(err)
 	}

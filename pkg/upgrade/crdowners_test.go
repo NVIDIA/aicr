@@ -110,7 +110,11 @@ func TestCRDOwnersSectionIsAlwaysSerialized(t *testing.T) {
 			if err != nil {
 				t.Fatalf("marshal JSON: %v", err)
 			}
-			section := string(gotJSON[strings.Index(string(gotJSON), `"crdOwners"`):])
+			at := strings.Index(string(gotJSON), `"crdOwners"`)
+			if at < 0 {
+				t.Fatalf("JSON has no crdOwners section:\n%s", gotJSON)
+			}
+			section := string(gotJSON[at:])
 			for _, want := range tt.wantJSON {
 				if !strings.Contains(section, want) {
 					t.Errorf("JSON crdOwners section does not contain %s:\n%s", want, section)

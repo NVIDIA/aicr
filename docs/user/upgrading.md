@@ -97,16 +97,9 @@ CRD OWNERS (advisory)
   gateway-api-crds  gateways.gateway.networking.k8s.io  agentgateway-system/agentgateway-crds-post  gateway-api-system/gateway-api-crds
 ```
 
-Two things can go wrong with a listed CRD, and they are separate.
+A listed CRD is exposed to two separate failures.
 
-**The old release can delete it.** When the release under `OWNED BY` is upgraded to a version that no longer carries the CRD, Helm deletes the CRD, and every object of its kind with it. It does so even if the CRD's annotations name another release by then. Helm skips the delete only when the live CRD carries `helm.sh/resource-policy: keep`, so check that first and add it where it is missing:
-
-```bash
-kubectl get crd <crd> -o jsonpath='{.metadata.annotations.helm\.sh/resource-policy}'
-kubectl annotate crd <crd> helm.sh/resource-policy=keep
-```
-
-**The new release can fail to install.** Helm refuses to install a release over an object another release owns, and stops on `invalid ownership metadata`. Whether you hit that depends on the deployer:
+**The new release fails to install.** Helm refuses to install a release over an object another release owns, and stops on `invalid ownership metadata`. Whether you hit that depends on the deployer:
 
 | Deployer | What happens to a listed CRD |
 |---|---|
@@ -115,16 +108,40 @@ kubectl annotate crd <crd> helm.sh/resource-policy=keep
 | `flux` | helm-controller takes the CRD over when it installs or upgrades the release, unless `disableTakeOwnership` is set on the HelmRelease. |
 | `argocd`, `argocd-helm` | Not checked. Argo CD applies manifests without Helm's ownership check. |
 
-Where the install fails, point the CRD at the release under `INSTALLED FROM`, which is shown as `namespace/name`:
+**The old release deletes the CRD**, and every object of its kind with it. Helm 4 does that in two cases:
+
+| What happens to the release under `OWNED BY` | Helm deletes the CRD unless |
+|---|---|
+| It is upgraded to a version without the CRD | the live CRD carries `helm.sh/resource-policy: keep`. Who owns the CRD by then makes no difference. |
+| It is uninstalled | the CRD no longer names that release, or the release was installed from a manifest that carried `helm.sh/resource-policy: keep`. Adding the annotation to the live CRD afterwards does not count. |
+
+The CRDs AICR ships carry the keep policy in their manifests. A CRD from your own `manifestFiles` may not.
+
+### Hand the CRDs over
+
+Do both steps for every listed CRD before you apply the target or remove anything. The first protects the CRD from an upgrade of the old release, the second from its uninstall, and the second is also what lets the new release install. This loop reads the findings from the JSON report and does both:
 
 ```bash
-kubectl label crd <crd> app.kubernetes.io/managed-by=Helm --overwrite
-kubectl annotate crd <crd> --overwrite \
-  meta.helm.sh/release-name=<name> \
-  meta.helm.sh/release-namespace=<namespace>
+aicr upgrade-check --from cluster --to new-recipe.yaml --deployer helm --format json \
+  | jq -r '.crdOwners.findings[] | [.name, .release, .namespace] | @tsv' \
+  | while IFS=$'\t' read -r crd release namespace; do
+      kubectl annotate crd "${crd}" helm.sh/resource-policy=keep --overwrite
+      kubectl label crd "${crd}" app.kubernetes.io/managed-by=Helm --overwrite
+      kubectl annotate crd "${crd}" --overwrite \
+        meta.helm.sh/release-name="${release}" \
+        meta.helm.sh/release-namespace="${namespace}"
+    done
 ```
 
-Like the at-risk findings, these never fail the run. The section reads only the CRDs written out in a component's `manifestFiles` and `preManifestFiles`. It does not see a CRD an upstream chart ships, a CRD a Kustomize build produces, or a CRD inside a template block or with a templated name. If the target names a manifest file this `aicr` does not have, which happens with a bundle built from other recipe data, the section says `not checked` and names the file.
+Run `upgrade-check` again. The section now reads `Nothing changes hands`, and the target installs.
+
+With the `helm` deployer, a release the new bundle no longer contains stays on the cluster: `deploy.sh` installs and upgrades the releases in the bundle and uninstalls none. In the example above that is `agentgateway-crds-post`. After the handover it owns none of the CRDs, so removing it leaves them in place:
+
+```bash
+helm uninstall agentgateway-crds-post --namespace agentgateway-system
+```
+
+Like the at-risk findings, these never fail the run. The section reads only the CRDs written out in a component's `manifestFiles` and `preManifestFiles`. It does not see a CRD an upstream chart ships, a CRD a Kustomize build produces, or a CRD inside a template block or with a templated name. Two targets are reported as `not checked`: a bundle directory, because the manifest files inside it are not read and this `aicr`'s copies may differ, and a recipe that names a manifest file this `aicr` does not have. Pass the recipe the bundle was built from, or no `--to`, to check what this `aicr` installs.
 
 ## Acting on the report
 
