@@ -451,9 +451,10 @@ func WithAllowListsFromEnv() Option {
 
 // WithRequiredCatalogCapture makes construction fail when a WithRecipeSource
 // directory cannot be captured, rather than loading it uncaptured without an
-// identity. The error carries the capture's reason: a directory over the
-// catalog limits, a file that is not regular, a permission error, a timeout,
-// or a case-insensitive filesystem.
+// identity. The error is INVALID_REQUEST and carries the capture's reason (a
+// directory over the catalog limits, a file that is not regular, a permission
+// error, a timeout, or a case-insensitive filesystem) and what the directory
+// must be instead.
 func WithRequiredCatalogCapture() Option {
 	return func(c *Client) { c.requireCapture = true }
 }

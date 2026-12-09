@@ -24,7 +24,6 @@ import (
 	aicr "aicr.run/pkg/client/v1"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
-	"aicr.run/pkg/recipe"
 )
 
 // Response headers that name the catalog the server serves.
@@ -89,12 +88,6 @@ func newCatalogClient(ctx context.Context, sel catalogSelection, serverVersion s
 		aicr.WithAllowListsFromEnv(),
 		aicr.WithRequiredCatalogCapture(),
 	)
-	if recipe.IsCatalogNotCaptured(err) {
-		return nil, nil, errors.Wrap(errors.ErrCodeInvalidRequest,
-			defaults.EnvServerDataDir+" could not be captured, and the server serves only a captured catalog: "+
-				"mount it as a directory of regular files within the catalog limits, on a case-sensitive filesystem, "+
-				"such as an image layer, an emptyDir an init container fills, or a persistent volume", err)
-	}
 	if err != nil {
 		return nil, nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to construct aicr client")
 	}

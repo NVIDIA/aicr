@@ -257,13 +257,17 @@ func TestNewCatalogClientParsesAllowListsAgainstTheCatalog(t *testing.T) {
 	files["overlays/sample.yaml"] = []byte("apiVersion: aicr.run/v1beta1\nkind: RecipeMetadata\nmetadata:\n  name: site-sample\n" +
 		"spec:\n  base: base\n  criteria:\n    service: sample-service\n")
 	sel := catalogSelection{dataDir: providertest.WriteDir(t, files), externalOnly: true}
+	// make test sets AICR_CRITERIA_STRICT=1, which admits only the built-in
+	// criteria values; this catalog defines its own service.
+	t.Setenv("AICR_CRITERIA_STRICT", "")
 
 	t.Setenv(recipe.EnvAllowedServices, "sample-service")
 	client, _, err := newCatalogClient(t.Context(), sel, version)
 	if err != nil {
 		t.Fatalf("newCatalogClient() = %v, want the catalog's service accepted", err)
 	}
-	t.Cleanup(func() { _ = client.Close() })
+	accepted := client
+	t.Cleanup(func() { _ = accepted.Close() })
 	if got := client.AllowLists(); got == nil || !slices.Equal(got.Services, []string{"sample-service"}) {
 		t.Errorf("AllowLists() = %+v, want services [sample-service]", got)
 	}

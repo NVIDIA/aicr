@@ -462,8 +462,13 @@ func newClientWithContextAndDependencies(
 		case snapshotErr == nil:
 			dp = snapshot
 		case c.requireCapture:
-			return nil, joinDataProviderCleanup(errors.PropagateOrWrap(snapshotErr, errors.ErrCodeInvalidRequest,
-				"capture recipe catalog "+layered.ExternalDir()), dp)
+			message := "capture recipe catalog " + layered.ExternalDir()
+			if recipe.IsCatalogNotCaptured(snapshotErr) {
+				return nil, joinDataProviderCleanup(errors.Wrap(errors.ErrCodeInvalidRequest,
+					message+": a captured catalog is required; use a directory of regular files "+
+						"within the catalog limits, on a case-sensitive filesystem", snapshotErr), dp)
+			}
+			return nil, joinDataProviderCleanup(errors.PropagateOrWrap(snapshotErr, errors.ErrCodeInvalidRequest, message), dp)
 		case recipe.IsCatalogCaseInsensitive(snapshotErr):
 			slog.Warn("--data catalog not captured on a case-insensitive filesystem; "+
 				"recipes resolved from it record no metadata.catalog", "dataDir", layered.ExternalDir(), "reason", snapshotErr)
@@ -628,11 +633,7 @@ func (c *Client) close() error {
 	// Evict every cache before closing the provider: an OCI provider removes
 	// its private workspace during Close, so no cache may retain materialized
 	// catalog state past that ownership boundary.
-	if dp != nil {
-		recipe.EvictCachedStore(dp)
-		recipe.EvictCachedRegistry(dp)
-		recipe.EvictCachedCriteriaRegistry(dp)
-	}
+	evictProviderCaches(dp)
 	closer, ok := dp.(io.Closer)
 	if !ok {
 		return nil
@@ -1772,7 +1773,21 @@ func clientConstructionContextError(ctx context.Context) error {
 	return nil
 }
 
+// evictProviderCaches drops the metadata store, registry and criteria
+// registry cached for provider, as Close does.
+func evictProviderCaches(provider recipe.DataProvider) {
+	if provider == nil {
+		return
+	}
+	recipe.EvictCachedStore(provider)
+	recipe.EvictCachedRegistry(provider)
+	recipe.EvictCachedCriteriaRegistry(provider)
+}
+
+// joinDataProviderCleanup releases what a failed construction acquired for
+// provider, as Close would have: its caches, then the provider itself.
 func joinDataProviderCleanup(primary error, provider recipe.DataProvider) error {
+	evictProviderCaches(provider)
 	closer, ok := provider.(io.Closer)
 	if !ok {
 		return primary

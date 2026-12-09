@@ -246,8 +246,10 @@ duplicated here.
 | `AICR_ALLOWED_SERVICES` | (unset = all) | Comma-separated allowlist of service types (e.g. `eks,gke`) |
 | `AICR_ALLOWED_INTENTS` | (unset = all) | Comma-separated allowlist of intent types (e.g. `training,inference`) |
 | `AICR_ALLOWED_OS` | (unset = all) | Comma-separated allowlist of OS types (e.g. `ubuntu,rhel`) |
+| `AICR_DATA_DIR` | (unset = embedded catalog) | Catalog directory the server serves, layered on the embedded catalog. Read once at startup; see [Custom Recipe Data](#custom-recipe-data-advanced). |
+| `AICR_EXTERNAL_ONLY` | `false` | When true, serve `AICR_DATA_DIR` alone, without the embedded catalog. Startup fails when it is not a boolean or is true without `AICR_DATA_DIR`. |
 
-**Note:** These are the only environment variables the API server reads for criteria filtering and transport; server-side bundle signing (`POST /v1/bundle?attest=true`) reads an additional set documented in [API Reference › Server-Side Signing](../user/api-reference.md#server-side-signing). The four `AICR_ALLOWED_*` allowlists are parsed once at startup to restrict which criteria values the server will accept. Rate-limit, request-timeout, and body-size settings are compiled-in constants from `pkg/defaults`, not environment-tunable. The server uses structured JSON logging to stderr. The CLI supports three logging modes (CLI/Text/JSON), but the API server always uses JSON for consistent log aggregation.
+**Note:** These are the only environment variables the API server reads for catalog selection, criteria filtering and transport; server-side bundle signing (`POST /v1/bundle?attest=true`) reads an additional set documented in [API Reference › Server-Side Signing](../user/api-reference.md#server-side-signing). The four `AICR_ALLOWED_*` allowlists are parsed once at startup to restrict which criteria values the server will accept. Rate-limit, request-timeout, and body-size settings are compiled-in constants from `pkg/defaults`, not environment-tunable. The server uses structured JSON logging to stderr. The CLI supports three logging modes (CLI/Text/JSON), but the API server always uses JSON for consistent log aggregation.
 
 ### Network Egress from the Vendor-Charts Path
 
@@ -312,6 +314,13 @@ so these residuals still need a network-layer control.
 > Kubernetes builds those from symbolic links, which the server rejects. Every
 > file in the directory is copied into each bundle the server returns, so
 > mount only what every bundle client may receive.
+>
+> Each bundle request also stages that copy in the server's temporary
+> directory until the response is written, and the server does not limit how
+> many requests stage at once. Size the pod's ephemeral storage, or an
+> `emptyDir` with a `sizeLimit` mounted at `TMPDIR`, for the catalog size
+> times the concurrent bundle requests you expect, so a burst fails those
+> requests instead of filling the node's disk.
 
 ## High Availability
 
