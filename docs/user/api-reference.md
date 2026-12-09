@@ -1135,13 +1135,12 @@ when:
   may not read, or more than it can read in time, or it is an external-only
   catalog on a case-insensitive filesystem. The error names the reason;
 - the catalog does not load, for example a malformed overlay;
-- the recipe an overlay resolves to for its own criteria does not build, for
-  example because its default profile reads a values file that is missing or
-  does not parse. Every missing values file and manifest is then reported as
+- the recipe an overlay resolves to for its own criteria, or the base recipe a
+  request without criteria resolves to, does not build, for example because
+  its default profile reads a values file that is missing or does not parse. Every missing values file and manifest is then reported as
   well, since a failed build does not show which of them it would read;
-- a file its recipes read is missing: a values file or manifest that the
-  recipe an overlay resolves to for its own criteria reads, or a component's
-  health check; or
+- a file its recipes read is missing: a values file or manifest that one of
+  those recipes reads, or a component's health check; or
 - an `AICR_ALLOWED_*` allowlist names a value the catalog does not define.
 
 The error names each missing file and each recipe that does not build. The
@@ -1150,7 +1149,7 @@ such as an upgrade record or a file that only an overlay without criteria
 names, are logged as warnings.
 
 **What startup does not check.** It verifies that the files recipes read
-exist and that each overlay's own recipe builds. It does not render
+exist and that each overlay's own recipe, and the base recipe, builds. It does not render
 components or parse every values file: a values file is parsed at startup
 only when a default profile reads it. A values file or manifest that is
 present but malformed, or a recipe resolved for other criteria or another

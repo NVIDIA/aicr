@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -542,6 +543,45 @@ func TestVerifyCatalogReferences(t *testing.T) {
 	t.Run("complete", func(t *testing.T) {
 		if err := open(t, nil).VerifyCatalogReferences(t.Context()); err != nil {
 			t.Fatalf("VerifyCatalogReferences() = %v, want nil", err)
+		}
+	})
+
+	// The check builds recipes from the store requests resolve from, so it
+	// must not write to shared overlays while a request reads them.
+	t.Run("concurrent with recipe resolution", func(t *testing.T) {
+		client := open(t, nil)
+		var wg sync.WaitGroup
+		errs := make(chan error, 8)
+		for range 4 {
+			wg.Go(func() {
+				if err := client.VerifyCatalogReferences(t.Context()); err != nil {
+					errs <- err
+				}
+			})
+			wg.Go(func() {
+				if _, err := client.ResolveRecipe(t.Context(), RecipeRequest{Service: "eks"}); err != nil {
+					errs <- err
+				}
+			})
+		}
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			t.Error(err)
+		}
+	})
+
+	// A catalog of only a base serves its recipe to a request without
+	// criteria, so the base recipe's files must be there.
+	t.Run("values file only the base recipe reads", func(t *testing.T) {
+		client := open(t, func(files map[string][]byte) {
+			delete(files, "overlays/eks.yaml")
+			delete(files, "components/custom/values.yaml")
+		})
+		err := client.VerifyCatalogReferences(t.Context())
+		errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+		if err == nil || !strings.Contains(err.Error(), `"components/custom/values.yaml"`) {
+			t.Errorf("VerifyCatalogReferences() = %v, want an error naming the base values file", err)
 		}
 	})
 

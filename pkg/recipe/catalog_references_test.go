@@ -441,6 +441,14 @@ func TestValidateStaticCatalogReportsMissingReferences(t *testing.T) {
 	}{
 		{name: "complete catalog"},
 		{
+			name: "values file only the base recipe reads",
+			edit: func(files map[string][]byte) {
+				delete(files, "overlays/eks.yaml")
+				delete(files, smallValues)
+			},
+			want: []StaticDiagnostic{wantReference("overlays/base.yaml", "spec.componentRefs[0].valuesFile", "error", CatalogReferenceValuesFile, smallValues)},
+		},
+		{
 			name: "values file the leaf inherits from the base",
 			edit: func(files map[string][]byte) { delete(files, smallValues) },
 			want: []StaticDiagnostic{wantReference("overlays/base.yaml", "spec.componentRefs[0].valuesFile", "error", CatalogReferenceValuesFile, smallValues)},
@@ -832,6 +840,16 @@ func TestUnreadCatalogReferences(t *testing.T) {
 		wantErrNames []string
 	}{
 		{name: "complete catalog"},
+		{
+			// A request without criteria resolves the base recipe, the only
+			// one a catalog of just a base serves.
+			name: "values file only the base recipe reads",
+			edit: func(files map[string][]byte) {
+				delete(files, "overlays/eks.yaml")
+				delete(files, smallValues)
+			},
+			wantFatal: []string{smallValues},
+		},
 		{
 			name:      "values file a recipe reads",
 			edit:      func(files map[string][]byte) { delete(files, smallValues) },

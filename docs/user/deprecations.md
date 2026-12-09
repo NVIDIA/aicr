@@ -467,7 +467,8 @@ set `--node-selector`, `spec.snapshot.agent.nodeSelector`, or
 
 `aicr recipe validate` now fails when a recipe it resolves reads a values
 file or manifest file that the catalog does not have. Validating the catalog
-resolves one recipe for each overlay that declares criteria; validating one
+resolves one recipe for each overlay that declares criteria, and the base
+recipe a request without criteria resolves to; validating one
 file resolves at most that file's own overlay. It used to pass such a
 catalog, which then failed when a bundle was built from that recipe. The Go
 SDK's `ValidateRecipeCatalog` functions return the same `error` diagnostic.

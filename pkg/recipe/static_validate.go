@@ -614,6 +614,17 @@ func validateStaticCatalog(ctx context.Context, store *MetadataStore, registry *
 	}
 	if store.Base != nil {
 		validateStaticRefs("overlays/base.yaml", store.Base.Spec.ComponentRefs, registry, add)
+		// A request that names no criteria resolves the base recipe, which a
+		// catalog of only a base serves without any overlay.
+		result, err := store.BuildRecipeResult(ctx, NewCriteria())
+		switch {
+		case err == nil:
+			resolved.record(result)
+		case ctx.Err() != nil:
+			return aicrerrors.WrapCtxErr(ctx.Err(), aicrerrors.ErrCodeTimeout, "static validation canceled")
+		default:
+			add("overlays/base.yaml", "spec", err)
+		}
 	}
 	return nil
 }

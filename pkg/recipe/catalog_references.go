@@ -144,11 +144,12 @@ func MissingCatalogReferences(ctx context.Context, dp DataProvider) ([]CatalogRe
 // UnreadCatalogReferences checks the references of dp's catalog as catalog
 // validation does, and splits the ones the catalog cannot serve. fatal holds
 // the required references and those a recipe reads: the recipe each overlay
-// resolves to for its own criteria, as bundling it would read them. advisory
-// holds the rest, which no recipe resolved this way reads.
+// resolves to for its own criteria, and the base recipe a request without
+// criteria resolves to, as bundling them would read them. advisory holds the
+// rest, which no recipe resolved this way reads.
 //
-// It builds the recipe each overlay resolves to for its own criteria, as
-// catalog validation does, whether or not a reference is missing. A build
+// It builds those recipes, as catalog validation does, whether or not a
+// reference is missing. A build
 // that fails, for example on a values file a default profile hydrates that
 // is missing or malformed, fails the check. A failed build stops before it
 // records what it reads, so every missing values file and manifest is then
@@ -177,7 +178,10 @@ func UnreadCatalogReferences(ctx context.Context, dp DataProvider) (fatal, advis
 		if criteria == nil {
 			continue
 		}
-		result, buildErr := store.BuildRecipeResult(ctx, criteria.FillUnsetWithAny())
+		// Normalize a copy: the store and its overlays are shared with
+		// concurrent recipe resolution.
+		own := *criteria
+		result, buildErr := store.BuildRecipeResult(ctx, own.FillUnsetWithAny())
 		if buildErr != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return nil, nil, aicrerrors.WrapCtxErr(ctxErr, aicrerrors.ErrCodeTimeout, "catalog reference check interrupted")
@@ -186,6 +190,19 @@ func UnreadCatalogReferences(ctx context.Context, dp DataProvider) (fatal, advis
 			continue
 		}
 		resolved.record(result)
+	}
+	// A request that names no criteria resolves the base recipe, which a
+	// catalog of only a base serves without any overlay.
+	if store.Base != nil {
+		result, buildErr := store.BuildRecipeResult(ctx, NewCriteria())
+		switch {
+		case buildErr == nil:
+			resolved.record(result)
+		case ctx.Err() != nil:
+			return nil, nil, aicrerrors.WrapCtxErr(ctx.Err(), aicrerrors.ErrCodeTimeout, "catalog reference check interrupted")
+		default:
+			unbuilt = append(unbuilt, fmt.Sprintf("the recipe for unspecified criteria does not resolve: %v", buildErr))
+		}
 	}
 	// A build the context ended reads nothing, which would pass a fatal
 	// reference as advisory.
