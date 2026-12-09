@@ -83,12 +83,12 @@ var peermemManagedOFEDPairs = []struct {
 // a code change. TestNCPRegexNearMiss pins these invariants so a future
 // edit that drops (?m), the ^ anchor, or the AND between the two patterns
 // fails a test rather than silently re-introducing the #2337 false-emit
-// regression. The quoted pair also accepts a quoted value, as Helm does; only
-// the Flux chart's source fallback uses it.
+// regression. The quoted pair also accepts a quoted value and a trailing
+// comment, as Helm does; only the Flux chart's source fallback uses it.
 var (
 	ncpKindRE             = regexp.MustCompile(`(?m)^kind:\s*NicClusterPolicy\s*$`)
 	ncpAPIVersionRE       = regexp.MustCompile(`(?m)^apiVersion:\s*mellanox\.com/`)
-	ncpQuotedKindRE       = regexp.MustCompile(`(?m)^kind:\s*["']?NicClusterPolicy["']?\s*$`)
+	ncpQuotedKindRE       = regexp.MustCompile(`(?m)^kind:\s*["']?NicClusterPolicy["']?\s*(#.*)?$`)
 	ncpQuotedAPIVersionRE = regexp.MustCompile(`(?m)^apiVersion:\s*["']?mellanox\.com/`)
 )
 
@@ -463,7 +463,9 @@ func chartAttachesNicClusterPolicy(ctx context.Context, provider recipe.DataProv
 		}
 		versions := []string{render.chartVersion}
 		if render.oci {
-			versions = append(versions, render.chartVersion+ociDigestStandIn)
+			// helm-controller replaces any build metadata with the digest.
+			base, _, _ := strings.Cut(render.chartVersion, "+")
+			versions = append(versions, base+ociDigestStandIn)
 		}
 		present, err := renderedChartDeclaresNicClusterPolicy(ctx, files, input, versions)
 		if err == nil {
@@ -484,7 +486,7 @@ func chartAttachesNicClusterPolicy(ctx context.Context, provider recipe.DataProv
 		return false, nil
 	}
 	for _, path := range slices.Sorted(maps.Keys(files)) {
-		present, err := sourceDeclaresNicClusterPolicy(ctx, path, string(files[path]), false)
+		present, err := sourceDeclaresNicClusterPolicy(ctx, path, string(files[path]), render != nil)
 		if err != nil || present {
 			return present, err
 		}
@@ -552,7 +554,24 @@ func (o renderedObject) isNicClusterPolicy() bool {
 	if !strings.HasSuffix(o.Kind, "List") {
 		return false
 	}
-	return slices.ContainsFunc(o.Items, renderedObject.isNicClusterPolicy)
+	// An item of a typed list (a FooList) may omit its apiVersion and kind
+	// and take them from the list, as kubectl and Helm do when flattening.
+	itemKind := ""
+	if o.Kind != "List" {
+		itemKind = strings.TrimSuffix(o.Kind, "List")
+	}
+	for _, item := range o.Items {
+		if item.Kind == "" {
+			item.Kind = itemKind
+		}
+		if item.APIVersion == "" && itemKind != "" {
+			item.APIVersion = o.APIVersion
+		}
+		if item.isNicClusterPolicy() {
+			return true
+		}
+	}
+	return false
 }
 
 // sourceDeclaresNicClusterPolicy reports whether a document in content is a

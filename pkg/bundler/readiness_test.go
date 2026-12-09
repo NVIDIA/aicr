@@ -15,6 +15,7 @@
 package bundler
 
 import (
+	"cmp"
 	"context"
 	"regexp"
 	"strings"
@@ -504,6 +505,10 @@ func TestRecipeAttachesNicClusterPolicy_HelmUndeployedFiles(t *testing.T) {
 		"o/version.yaml":      "{{ if ne .Chart.Version \"1.2.3\" }}{{ include \"review.ncp\" . }}{{ end }}\n",
 		"l/_list.yaml":        "{{- define \"review.list\" }}\napiVersion: v1\nkind: List\nitems:\n- apiVersion: mellanox.com/v1alpha1\n  kind: NicClusterPolicy\n  metadata:\n    name: nic-cluster-policy\n{{- end }}\n",
 		"l/list.yaml":         "{{ include \"review.list\" . }}\n",
+		"l/_typed.yaml":       "{{- define \"review.typed\" }}\napiVersion: mellanox.com/v1alpha1\nkind: NicClusterPolicyList\nitems:\n- metadata:\n    name: nic-cluster-policy\n{{- end }}\n",
+		"l/typed.yaml":        "{{ include \"review.typed\" . }}\n",
+		"k/_comment.yaml":     "{{- define \"review.comment\" }}\napiVersion: mellanox.com/v1alpha1\nkind: NicClusterPolicy # network operator\n{{- end }}\n",
+		"o/digest.yaml":       "{{ if eq .Chart.Version \"1.2.3+000000000000\" }}{{ include \"review.ncp\" . }}{{ end }}\n",
 	}
 	data := make(map[string][]byte, len(files))
 	for name, content := range files {
@@ -517,6 +522,7 @@ func TestRecipeAttachesNicClusterPolicy_HelmUndeployedFiles(t *testing.T) {
 		values  map[string]any
 		dynamic bool
 		oci     bool
+		version string
 		want    bool
 	}{
 		{name: "deployed manifest", main: []string{"m/ncp.yaml"}, want: true},
@@ -551,6 +557,10 @@ func TestRecipeAttachesNicClusterPolicy_HelmUndeployedFiles(t *testing.T) {
 		{name: "NCP keyed on a Git chart version", main: []string{"m/_ncp.yaml", "o/version.yaml"}, want: false},
 		{name: "NCP keyed on an OCI chart version", main: []string{"m/_ncp.yaml", "o/version.yaml"}, oci: true, want: true},
 		{name: "NCP keyed on chart metadata with an OCI source", main: []string{"m/_ncp.yaml", "m/metadata.yaml"}, oci: true, want: true},
+		{name: "rendered typed list of NCPs", main: []string{"l/_typed.yaml", "l/typed.yaml"}, want: true},
+		{name: "fallback accepts a trailing comment", main: []string{"k/_comment.yaml", "m/required.yaml"}, want: true},
+		{name: "fallback for install-time values accepts quoted fields", main: []string{"q/_quoted.yaml", "q/quoted.yaml"}, dynamic: true, want: true},
+		{name: "OCI digest replaces build metadata", main: []string{"m/_ncp.yaml", "o/digest.yaml"}, oci: true, version: "1.2.3+build.5", want: true},
 		{name: "include cycle counts its source", main: []string{"c/_loop.yaml", "c/include.yaml"}, want: true},
 		// The main chart cannot render an include of a define it lacks.
 		{name: "include of a partial in the other chart", pre: []string{"m/_ncp.yaml"}, main: []string{"m/include.yaml"}, want: false},
@@ -563,7 +573,7 @@ func TestRecipeAttachesNicClusterPolicy_HelmUndeployedFiles(t *testing.T) {
 		render := &ncpChartRender{
 			values:       map[string]map[string]any{networkOperatorComponentName: tt.values},
 			namespace:    "flux-ns",
-			chartVersion: "1.2.3",
+			chartVersion: cmp.Or(tt.version, "1.2.3"),
 			oci:          tt.oci,
 		}
 		if tt.dynamic {
