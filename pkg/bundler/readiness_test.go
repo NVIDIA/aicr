@@ -443,7 +443,7 @@ func TestRecipeAttachesNicClusterPolicy(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := recipeAttachesNicClusterPolicy(context.Background(), provider, tt.refs)
+			got, err := recipeAttachesNicClusterPolicy(context.Background(), provider, tt.refs, true)
 			if err != nil {
 				t.Fatalf("recipeAttachesNicClusterPolicy: %v", err)
 			}
@@ -498,14 +498,24 @@ func TestRecipeAttachesNicClusterPolicy_HelmUndeployedFiles(t *testing.T) {
 		{name: "partial that does not parse", main: []string{"m/_broken.yaml", "m/include.yaml"}, want: false},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			refs := []recipe.ComponentRef{{Name: "network-operator", PreManifestFiles: tt.pre, ManifestFiles: tt.main}}
-			got, err := recipeAttachesNicClusterPolicy(context.Background(), provider, refs)
+		refs := []recipe.ComponentRef{{Name: "network-operator", PreManifestFiles: tt.pre, ManifestFiles: tt.main}}
+		t.Run(tt.name+"/includes", func(t *testing.T) {
+			got, err := recipeAttachesNicClusterPolicy(context.Background(), provider, refs, true)
 			if err != nil {
 				t.Fatalf("recipeAttachesNicClusterPolicy: %v", err)
 			}
 			if got != tt.want {
 				t.Errorf("got %v, want %v", got, tt.want)
+			}
+		})
+		// Without includes no partial counts: only a deployed manifest does.
+		t.Run(tt.name+"/no includes", func(t *testing.T) {
+			got, err := recipeAttachesNicClusterPolicy(context.Background(), provider, refs, false)
+			if err != nil {
+				t.Fatalf("recipeAttachesNicClusterPolicy: %v", err)
+			}
+			if want := tt.name == "deployed manifest"; got != want {
+				t.Errorf("got %v, want %v", got, want)
 			}
 		})
 	}
@@ -713,7 +723,7 @@ func TestRecipeAttachesNicClusterPolicy_CanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	got, err := recipeAttachesNicClusterPolicy(ctx, provider, refs)
+	got, err := recipeAttachesNicClusterPolicy(ctx, provider, refs, true)
 	if err == nil {
 		t.Fatalf("want cancellation error; got present=%v err=nil", got)
 	}
@@ -741,7 +751,7 @@ func TestRecipeAttachesNicClusterPolicy_ReadError(t *testing.T) {
 		ManifestFiles: []string{"components/network-operator/manifests/does-not-exist.yaml"},
 	}}
 
-	got, err := recipeAttachesNicClusterPolicy(context.Background(), provider, refs)
+	got, err := recipeAttachesNicClusterPolicy(context.Background(), provider, refs, true)
 	if err == nil {
 		t.Fatalf("want read error; got present=%v err=nil", got)
 	}
@@ -874,5 +884,68 @@ func TestBuildDeployer_ReadinessHooksUnsupportedDeployer(t *testing.T) {
 	var se *aicrerrors.StructuredError
 	if !stderrors.As(err, &se) || se.Code != aicrerrors.ErrCodeInvalidRequest {
 		t.Fatalf("want ErrCodeInvalidRequest, got %v", err)
+	}
+}
+
+// TestIncludedPartialNicClusterPolicyByDeployer pins which decisions follow
+// an include into a partial (#4256). Only Flux hands the partial to Helm, so
+// only its peermem warning counts the NCP; the readiness gate, which Flux
+// cannot request, never does.
+func TestIncludedPartialNicClusterPolicyByDeployer(t *testing.T) {
+	const ncpDefine = "{{- define \"review.ncp\" }}\napiVersion: mellanox.com/v1alpha1\nkind: NicClusterPolicy\nmetadata:\n  name: nic-cluster-policy\n{{- end }}\n"
+	provider := dataDirProvider(t, providertest.WriteDir(t, map[string][]byte{
+		recipe.RegistryFileName:              []byte(providertest.EmptyRegistryYAML),
+		"components/review/_ncp.yaml":        []byte(ncpDefine),
+		"components/review/include-ncp.yaml": []byte("{{ include \"review.ncp\" . }}\n"),
+	}))
+	rr := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{
+		{Name: gpuOperatorComponentName},
+		{Name: networkOperatorComponentName, Namespace: "nvidia-network-operator", ManifestFiles: []string{
+			"components/review/_ncp.yaml", "components/review/include-ncp.yaml",
+		}},
+	}}
+	rr.BindDataProvider(provider)
+
+	t.Run("readiness gate", func(t *testing.T) {
+		b, err := New(WithConfig(config.NewConfig(
+			config.WithReadinessHooks(true),
+			config.WithDeployer(config.DeployerArgoCD),
+		)))
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		got, err := b.collectComponentReadiness(t.Context(), rr)
+		if err != nil {
+			t.Fatalf("collectComponentReadiness: %v", err)
+		}
+		if _, present := got[networkOperatorComponentName]; present {
+			t.Error("network-operator gate emitted for an NCP only a partial defines")
+		}
+	})
+
+	values := map[string]map[string]any{
+		gpuOperatorComponentName:     {"driver": map[string]any{"enabled": true, "rdma": map[string]any{"enabled": true}}},
+		networkOperatorComponentName: {},
+	}
+	for _, tt := range []struct {
+		deployer config.DeployerType
+		want     bool
+	}{
+		{config.DeployerFlux, true},
+		{config.DeployerHelm, false},
+	} {
+		t.Run("peermem warning/"+string(tt.deployer), func(t *testing.T) {
+			b, err := New(WithConfig(config.NewConfig(config.WithDeployer(tt.deployer))))
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			r := &bundleRun{DefaultBundler: b}
+			if err := r.warnPeermemReadinessDisabled(t.Context(), rr, values); err != nil {
+				t.Fatalf("warnPeermemReadinessDisabled: %v", err)
+			}
+			if got := len(r.warnings) == 1; got != tt.want {
+				t.Errorf("warnings = %v, want warning=%v", r.warnings, tt.want)
+			}
+		})
 	}
 }

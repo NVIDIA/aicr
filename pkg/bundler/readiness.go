@@ -24,6 +24,7 @@ import (
 	"strings"
 	"text/template/parse"
 
+	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/bundler/gatemanifest"
 	"aicr.run/pkg/component"
 	"aicr.run/pkg/errors"
@@ -190,7 +191,7 @@ func (b *DefaultBundler) collectComponentReadiness(
 		// recipes that include network-operator without an NCP (#2337).
 		if ref.Name == networkOperatorComponentName {
 			if !fabricProbed {
-				present, err := recipeAttachesNicClusterPolicy(ctx, provider, recipeResult.ComponentRefs)
+				present, err := recipeAttachesNicClusterPolicy(ctx, provider, recipeResult.ComponentRefs, false)
 				if err != nil {
 					return nil, err
 				}
@@ -294,8 +295,8 @@ func (r *bundleRun) warnPeermemReadinessDisabled(
 			continue
 		}
 
-		ncpPresent, err := recipeAttachesNicClusterPolicy(
-			ctx, recipeResult.DataProvider(), recipeResult.ComponentRefs)
+		ncpPresent, err := recipeAttachesNicClusterPolicy(ctx, recipeResult.DataProvider(),
+			recipeResult.ComponentRefs, r.Config.Deployer() == config.DeployerFlux)
 		if err != nil {
 			return err
 		}
@@ -354,12 +355,21 @@ func componentBoolValue(values map[string]any, valuePath string) bool {
 // overlay-owned ref (e.g., aks.yaml attaches
 // components/network-operator/manifests/nic-cluster-policy-aks.yaml
 // under the network-operator ref), not by a base component definition.
-func recipeAttachesNicClusterPolicy(ctx context.Context, provider recipe.DataProvider, refs []recipe.ComponentRef) (bool, error) {
+//
+// A Helm partial deploys nothing by itself. Every deployer but Flux renders
+// each manifest on its own at bundle time, so a partial's templates never
+// reach the cluster; the readiness gate, which Flux cannot request, always
+// passes includes=false. Flux packages the raw templates for helm-controller,
+// so with includes a partial's NCP counts when a deployed template includes
+// it. That is a scan of template source, not a render: a reference in a
+// branch that does not execute still counts, and a helper named by a variable
+// is missed.
+func recipeAttachesNicClusterPolicy(ctx context.Context, provider recipe.DataProvider, refs []recipe.ComponentRef, includes bool) (bool, error) {
 	for _, ref := range refs {
 		// Each list is packaged as its own chart, so a template includes
 		// only partials from its own list.
 		for _, paths := range [][]string{ref.PreManifestFiles, ref.ManifestFiles} {
-			present, err := chartAttachesNicClusterPolicy(ctx, provider, paths)
+			present, err := chartAttachesNicClusterPolicy(ctx, provider, paths, includes)
 			if err != nil || present {
 				return present, err
 			}
@@ -369,19 +379,17 @@ func recipeAttachesNicClusterPolicy(ctx context.Context, provider recipe.DataPro
 }
 
 // chartAttachesNicClusterPolicy reports whether the chart built from paths
-// deploys a NicClusterPolicy. Helm deploys neither NOTES.txt nor a partial
-// (#4256), but a deployed template can include a template a partial defines,
-// as Flux's chart does when helm-controller renders it. A partial's NCP
-// therefore counts only when a deployed template reaches its define through
-// include or template, directly or through other partials.
-func chartAttachesNicClusterPolicy(ctx context.Context, provider recipe.DataProvider, paths []string) (bool, error) {
+// deploys a NicClusterPolicy. NOTES.txt and partials are skipped (#4256);
+// with includes, a partial's NCP counts when a deployed template reaches its
+// define through include or template, directly or through other partials.
+func chartAttachesNicClusterPolicy(ctx context.Context, provider recipe.DataProvider, paths []string, includes bool) (bool, error) {
 	defines := make(map[string]string)
 	var included []string
 	for _, path := range paths {
 		if ctx.Err() != nil {
 			return false, wrapCtxErr(ctx, "probing NicClusterPolicy manifests")
 		}
-		if helmNotesFile(path) {
+		if helmNotesFile(path) || (!includes && helmPartial(path)) {
 			continue
 		}
 		content, err := recipe.GetManifestContentWithContext(ctx, provider, path)
