@@ -318,7 +318,9 @@ with `--from cluster` and once with `--from <bundle-dir>`, and diffs the
 per-component rows of the two JSON reports.
 
 The bundle is the oracle. The `recipe.yaml` at its root lists exactly the
-releases the bundler emitted, at exactly the versions it pinned, so there is
+releases the bundler emitted, at exactly the versions it pinned (a component
+the selected profile gated off stays listed with `install: false` and has no
+release), so there is
 no golden to maintain and nothing to drift against: a per-component
 divergence is by construction a defect in the cluster read. That matters
 most for the deployers whose release naming is not the component's own name

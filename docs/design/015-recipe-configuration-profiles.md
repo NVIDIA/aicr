@@ -740,7 +740,7 @@ change**:
   Restoring owned-component subset redeploys requires a contract for
   validating externally satisfied components — explicit follow-up work
   if demand appears. A component the selected value gated off is exempt:
-  it is absent from every output and passes (see [install-gated components](#amendment-install-gated-components-2026-11)).
+  it is absent from every deployer's output and passes (see [install-gated components](#amendment-install-gated-components-2026-11)).
 - The synthetic `enabled` path does not block unrelated value paths on
   those components; value locking is governed by the explicit owned
   paths.

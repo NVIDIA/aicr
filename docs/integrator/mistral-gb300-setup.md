@@ -104,11 +104,11 @@ Earlier AICR releases resolved these clusters as `service: metal3`. A
 matches a snapshot of it: rekey that overlay to `service: mistral`.
 
 ```bash
-GPU_NODES="feature.node.kubernetes.io/pci-10de.present=true"
-aicr snapshot --node-selector "${GPU_NODES}" --output snapshot.yaml
+GB300_NODES="mistralcompute.ai/node-pool=<gb300-pool>"
+aicr snapshot --node-selector "${GB300_NODES}" --output snapshot.yaml
 aicr recipe --snapshot snapshot.yaml --intent training --output recipe.yaml
 aicr bundle --recipe recipe.yaml --deployer argocd \
-  --accelerated-node-selector "${GPU_NODES}" \
+  --accelerated-node-selector "${GB300_NODES}" \
   --output ./bundle
 ```
 
@@ -126,7 +126,9 @@ Two labels select the GB300 nodes before any GPU Operator runs:
 | `mistralcompute.ai/node-pool=<pool>` | Mistral, when it provisions the node | one named node pool |
 
 The pool name is specific to your cluster; list the pools with
-`kubectl get nodes -L mistralcompute.ai/node-pool`.
+`kubectl get nodes -L mistralcompute.ai/node-pool`. Use the PCI label only
+when every NVIDIA GPU node in the cluster is GB300: with another GPU pool it
+selects that pool too, and the GB300 tuning would retune and reboot it.
 
 Do not select on `nvidia.com/gpu.present`: under `operator-managed` only the
 recipe's own GPU Operator sets it, after the node tuning is installed, so the

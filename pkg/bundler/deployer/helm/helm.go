@@ -571,10 +571,11 @@ type SplitContext struct {
 	SharedCRDGroups  []string
 }
 
-// crdGroupsByComponent maps a component to the CRD groups its release
-// installs, which deploy.sh's orphaned-CRD scan matches exactly: a group
-// listed for one component does not cover a subgroup such as
-// nv-ipam.nvidia.com that another release installs. The NFD and maintenance
+// crdGroupsByComponent maps a component to the CRD groups of its release that
+// deploy.sh's orphaned-CRD scan covers, not every group the chart installs.
+// The scan matches a group exactly: a group listed for one component does not
+// cover a subgroup such as nv-ipam.nvidia.com that another release installs.
+// The NFD and maintenance
 // groups are absent because CRDGroupsInstalledBy attributes them by values.
 // An ordinary bundle attributes monitoring.coreos.com to
 // kube-prometheus-stack instead (see orphanedCRDScan).
