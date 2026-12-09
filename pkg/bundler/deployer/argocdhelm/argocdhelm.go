@@ -32,8 +32,9 @@
 //     - Transform application.yaml into a Helm chart template under
 //     templates/<name>.yaml. Branches on the Application's input shape:
 //     - spec.sources (multi-source upstream-helm): flip to single-source +
-//     helm.values that merges static .Files.Get values with dynamic
-//     .Values.<key> overrides.
+//     helm.values that merges static .Files.Get values, the sizing row
+//     deployer.sizing.nodeCount selects, and dynamic .Values.<key>
+//     overrides, in that order.
 //     - spec.source (single-source path-based, e.g. manifest-only or
 //     kustomize-wrapped): inject helm.values exposing just dynamic
 //     .Values.<key>; the wrapped chart's own values.yaml is the static
@@ -41,7 +42,8 @@
 //  3. Build a root values.yaml with ONLY dynamic paths (recipe defaults when
 //     available, empty strings otherwise). Static values stay in chart files.
 //  4. Write Chart.yaml + templates/ + values.yaml as a valid Helm chart,
-//     plus static/ when any component contributes a values file to it, and
+//     plus static/ when any component contributes a values file to it,
+//     sizing/ when a component is sized at install, and
 //     templates/aicr-profile-lock.yaml when the recipe carries a selected
 //     profile. That template fails the install if a value is supplied for a
 //     profile-owned path, so the lock survives helm install/upgrade rather
@@ -108,6 +110,7 @@ import (
 	"aicr.run/pkg/bundler/deployer/localformat"
 	"aicr.run/pkg/component"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/header"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/serializer"
 )
@@ -195,10 +198,27 @@ const (
 
 // rootValuesDeployerKey is the .Values map that carries deployer-level
 // Argo Application options (namePrefix, destinationServer, project,
-// includeRootApp).
+// includeRootApp) and deployer.sizing.nodeCount, the GPU node count install-time
+// sizing selects a row with.
 // Reserved: the component registry must not use "deployer" as a
 // component name or override key (guard test in pkg/recipe). See #1625.
 const rootValuesDeployerKey = "deployer"
+
+const (
+	deployerSizingKey         = "sizing"
+	sizingDir                 = "sizing"
+	annotationSizingNodeCount = header.Domain + "/sizing-node-count"
+	annotationSizingTier      = header.Domain + "/sizing-tier"
+	tierSentinel              = "__aicr_sizing_tier__"
+)
+
+// SizingRow is one tier of a component's install-time sizing: the values
+// merged over its static values when deployer.sizing.nodeCount is at most MaxNodes
+// and above the previous row's MaxNodes. Empty Values change nothing.
+type SizingRow struct {
+	MaxNodes int
+	Values   map[string]any
+}
 
 // compile-time interface check
 var _ deployer.Deployer = (*Generator)(nil)
@@ -313,6 +333,16 @@ type Generator struct {
 	// See #904.
 	ComponentReadiness map[string]map[string][]byte
 
+	// SizingRows maps a component sized at install time to its rows,
+	// ordered by MaxNodes. Each is written to sizing/<name>.yaml, and
+	// the child template merges the row deployer.sizing.nodeCount selects
+	// between the static and root-chart values (ADR-030).
+	SizingRows map[string][]SizingRow
+
+	// SizingNodeCount is the default deployer.sizing.nodeCount in the root
+	// values.yaml: the bundle's --nodes with --size-memory, otherwise 0.
+	SizingNodeCount int
+
 	// VendorCharts pulls upstream Helm chart bytes into the bundle at
 	// bundle time so the resulting artifact is air-gap deployable.
 	// Forwarded to the delegated argocd.Generator. Off by default.
@@ -352,25 +382,7 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 		}
 	}
 
-	// Defense-in-depth: validate AppName at the deployer boundary so a
-	// direct library caller (bypassing CLI/API validation) cannot ship a
-	// chart whose rendered Application would be rejected by apiserver
-	// admission. Empty resolves to DefaultAppName via the template's
-	// `.Values.appName | default` fallback at render time.
-	if err := bundlercfg.ValidateAppName(g.AppName); err != nil {
-		return nil, err
-	}
-	if err := bundlercfg.ValidateNamePrefix(g.NamePrefix); err != nil {
-		return nil, err
-	}
-	if err := bundlercfg.ValidateDestinationServer(g.DestinationServer); err != nil {
-		return nil, err
-	}
-	// ValidateProject (not ValidateAppName) is load-bearing: it mirrors
-	// IsDNS1123Subdomain exactly, matching the install-time
-	// values.schema.json pattern, so a baked Project default can never
-	// make the generated bundle fail its own schema at install time.
-	if err := bundlercfg.ValidateProject(g.Project); err != nil {
+	if err := g.validateOptions(); err != nil {
 		return nil, err
 	}
 
@@ -666,6 +678,33 @@ func (g *Generator) writeLockTemplates(
 		}
 	}
 	return nil
+}
+
+// validateOptions rejects deployer options and install-time sizing the
+// chart could not render, before anything is written.
+func (g *Generator) validateOptions() error {
+	// Defense-in-depth: validate AppName at the deployer boundary so a
+	// direct library caller (bypassing CLI/API validation) cannot ship a
+	// chart whose rendered Application would be rejected by apiserver
+	// admission. Empty resolves to DefaultAppName via the template's
+	// `.Values.appName | default` fallback at render time.
+	if err := bundlercfg.ValidateAppName(g.AppName); err != nil {
+		return err
+	}
+	if err := bundlercfg.ValidateNamePrefix(g.NamePrefix); err != nil {
+		return err
+	}
+	if err := bundlercfg.ValidateDestinationServer(g.DestinationServer); err != nil {
+		return err
+	}
+	// ValidateProject (not ValidateAppName) is load-bearing: it mirrors
+	// IsDNS1123Subdomain exactly, matching the install-time
+	// values.schema.json pattern, so a baked Project default can never
+	// make the generated bundle fail its own schema at install time.
+	if err := bundlercfg.ValidateProject(g.Project); err != nil {
+		return err
+	}
+	return g.validateSizing()
 }
 
 // writeProfileLockTemplate emits a Helm-render-time guard for profiled
@@ -991,7 +1030,7 @@ func (g *Generator) writeValuesFiles(outputDir string, output *deployer.Output) 
 
 	dynamicOnlyValues[rootValuesDeployerKey] = g.deployerValues()
 
-	valuesPath, valuesSize, err := writeRootValuesFile(dynamicOnlyValues, outputDir)
+	valuesPath, valuesSize, err := writeRootValuesFile(dynamicOnlyValues, outputDir, len(g.SizingRows) > 0)
 	if err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to write root values.yaml", err)
 	}
@@ -1031,7 +1070,8 @@ func (g *Generator) deployerValues() map[string]any {
 		// Application at the published chart) set it to false to render
 		// children-only and avoid two parents fighting over the same child
 		// Applications. See #1723.
-		"includeRootApp": true,
+		"includeRootApp":  true,
+		deployerSizingKey: map[string]any{"nodeCount": g.SizingNodeCount},
 	}
 }
 
@@ -1059,6 +1099,17 @@ func (g *Generator) writeStaticValuesAndBuildStubs(outputDir string) ([]string, 
 	if err != nil {
 		return nil, 0, nil, err
 	}
+
+	sizingRowsDir, err := deployer.SafeJoin(outputDir, sizingDir)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	// Checked before the loop: a component without rows removes its stale
+	// rows file, and that must not reach through a symlink at sizing/.
+	if err := checkStaticPath(sizingRowsDir); err != nil {
+		return nil, 0, nil, err
+	}
+	sizingDirReady := false
 
 	var files []string
 	var totalSize int64
@@ -1146,12 +1197,36 @@ func (g *Generator) writeStaticValuesAndBuildStubs(outputDir string) ([]string, 
 		}
 		files = append(files, staticPath)
 		totalSize += staticSize
+
+		if rows := g.SizingRows[ref.Name]; len(rows) > 0 {
+			if !sizingDirReady {
+				if mkdirErr := os.MkdirAll(sizingRowsDir, 0755); mkdirErr != nil {
+					return nil, 0, nil, errors.Wrap(errors.ErrCodeInternal, "failed to create sizing directory", mkdirErr)
+				}
+				sizingDirReady = true
+			}
+			sizingPath, sizingSize, sizingErr := deployer.WriteValuesFile(sizingRowsDocument(rows), sizingRowsDir, ref.Name+".yaml")
+			if sizingErr != nil {
+				return nil, 0, nil, errors.Wrap(errors.ErrCodeInternal,
+					fmt.Sprintf("failed to write sizing rows for %s", ref.Name), sizingErr)
+			}
+			files = append(files, sizingPath)
+			totalSize += sizingSize
+		} else if rmErr := os.Remove(filepath.Join(sizingRowsDir, ref.Name+".yaml")); rmErr != nil && !os.IsNotExist(rmErr) {
+			return nil, 0, nil, errors.Wrap(errors.ErrCodeInternal,
+				fmt.Sprintf("failed to remove stale sizing rows for %s", ref.Name), rmErr)
+		}
 	}
 
 	// A Generator called directly can write into a reused output directory,
 	// where an empty static/ from an earlier run fails validateExactTree.
 	if !staticDirReady {
 		if err := removeStaleStaticDir(staticDir); err != nil {
+			return nil, 0, nil, err
+		}
+	}
+	if !sizingDirReady {
+		if err := removeStaleStaticDir(sizingRowsDir); err != nil {
 			return nil, 0, nil, err
 		}
 	}
@@ -1247,6 +1322,17 @@ type valuesSchemaProperty struct {
 	Type      string `json:"type"`
 	Pattern   string `json:"pattern,omitempty"`
 	MaxLength int    `json:"maxLength,omitempty"`
+	Minimum   *int   `json:"minimum,omitempty"`
+}
+
+type valuesSchemaSizingProps struct {
+	NodeCount valuesSchemaProperty `json:"nodeCount"`
+}
+
+type valuesSchemaSizing struct {
+	Type                 string                  `json:"type"`
+	AdditionalProperties bool                    `json:"additionalProperties"`
+	Properties           valuesSchemaSizingProps `json:"properties"`
 }
 
 type valuesSchemaDeployerProps struct {
@@ -1254,6 +1340,7 @@ type valuesSchemaDeployerProps struct {
 	DestinationServer valuesSchemaProperty `json:"destinationServer"`
 	Project           valuesSchemaProperty `json:"project"`
 	IncludeRootApp    valuesSchemaProperty `json:"includeRootApp"`
+	Sizing            valuesSchemaSizing   `json:"sizing"`
 }
 
 type valuesSchemaDeployer struct {
@@ -1283,17 +1370,20 @@ type valuesSchema struct {
 // is deliberately omitted — it is bundle-time only, so an install-time
 // `--set deployer.cascadeDelete=...` fails this schema by design.
 func writeValuesSchema(outputDir string) (string, int64, error) {
-	const schemaTypeString = "string"
+	const (
+		schemaTypeString = "string"
+		schemaTypeObject = "object"
+	)
 	schemaPath, err := deployer.SafeJoin(outputDir, "values.schema.json")
 	if err != nil {
 		return "", 0, err
 	}
 	schema := valuesSchema{
 		Schema: "http://json-schema.org/draft-07/schema#",
-		Type:   "object",
+		Type:   schemaTypeObject,
 		Properties: valuesSchemaRootProps{
 			Deployer: valuesSchemaDeployer{
-				Type:                 "object",
+				Type:                 schemaTypeObject,
 				AdditionalProperties: false,
 				Properties: valuesSchemaDeployerProps{
 					NamePrefix: valuesSchemaProperty{
@@ -1333,6 +1423,16 @@ func writeValuesSchema(outputDir string) (string, int64, error) {
 					// the parent template's dig lookup.
 					IncludeRootApp: valuesSchemaProperty{
 						Type: "boolean",
+					},
+					// An integer type makes Helm reject a fractional or
+					// string count before the child templates' int64
+					// conversion could truncate it.
+					Sizing: valuesSchemaSizing{
+						Type:                 schemaTypeObject,
+						AdditionalProperties: false,
+						Properties: valuesSchemaSizingProps{
+							NodeCount: valuesSchemaProperty{Type: "integer", Minimum: new(0)},
+						},
 					},
 				},
 			},
@@ -1380,7 +1480,27 @@ const rootValuesInstallHeader = `# Generated by AICR
 #                                chart, so only children render and the two
 #                                roots do not fight over the same apps.
 #
-#   deployer.cascadeDelete is intentionally NOT an install-time value —
+`
+
+// rootValuesSizingHeader documents deployer.sizing.nodeCount; it is written
+// only when a component in the bundle is sized at install.
+const rootValuesSizingHeader = `#   deployer.sizing.nodeCount    GPU nodes the target cluster will reach
+#                                before its next upgrade; a count too low
+#                                risks OOM kills. Lowers the memory of
+#                                controllers that publish a sizing table to
+#                                the tier for that count (ADR-030); 0, or a
+#                                count above every tier, keeps the bundle's
+#                                values. Defaults to 0, or to the bundle's
+#                                --nodes when it was built with
+#                                --size-memory. Root-chart values for a
+#                                component still win, and a request set here
+#                                above the selected limit fails at sync, not
+#                                at install.
+#
+`
+
+// rootValuesInstallFooter closes the root values.yaml header.
+const rootValuesInstallFooter = `#   deployer.cascadeDelete is intentionally NOT an install-time value —
 #   it is bundle-time only (aicr bundle --argocd-cascade-delete);
 #   helm --set deployer.cascadeDelete=... fails the values schema. Child
 #   sync retry is bundle-time only too (aicr bundle --argocd-sync-retry-*).
@@ -1392,7 +1512,7 @@ const rootValuesInstallHeader = `# Generated by AICR
 // documentation header that explains the required install-time inputs.
 // Parallels deployer.WriteValuesFile, with a richer header tailored to
 // the argocd-helm contract.
-func writeRootValuesFile(values map[string]any, outputDir string) (string, int64, error) {
+func writeRootValuesFile(values map[string]any, outputDir string, sized bool) (string, int64, error) {
 	outputPath, err := deployer.SafeJoin(outputDir, "values.yaml")
 	if err != nil {
 		return "", 0, err
@@ -1400,6 +1520,10 @@ func writeRootValuesFile(values map[string]any, outputDir string) (string, int64
 
 	var buf strings.Builder
 	buf.WriteString(rootValuesInstallHeader)
+	if sized {
+		buf.WriteString(rootValuesSizingHeader)
+	}
+	buf.WriteString(rootValuesInstallFooter)
 
 	if len(values) > 0 {
 		// Deterministic marshal so values.yaml feeding checksums.txt
@@ -1649,8 +1773,9 @@ func (g *Generator) processFolders(ctx context.Context, tmpDir, outputDir, templ
 		if keyErr != nil {
 			return keyErr
 		}
+		sized := folderComponent == parentComponent && len(g.SizingRows[parentComponent]) > 0
 		tmplPath, tmplSize, transformErr := transformApplication(
-			tmpDir, templatesDir, folderName, folderComponent, overrideKey, reservedTemplates,
+			tmpDir, templatesDir, folderName, folderComponent, overrideKey, reservedTemplates, sized,
 		)
 		if transformErr != nil {
 			return transformErr
@@ -1675,6 +1800,7 @@ func (g *Generator) processFolders(ctx context.Context, tmpDir, outputDir, templ
 func transformApplication(
 	srcDir, templatesDir, folderName, componentName, overrideKey string,
 	reservedTemplates []string,
+	sized bool,
 ) (string, int64, error) {
 
 	if !deployer.IsSafePathComponent(componentName) {
@@ -1719,11 +1845,15 @@ func transformApplication(
 	// Detect input shape and apply the matching transformation.
 	switch {
 	case spec["sources"] != nil:
-		if transformErr := convertToSingleSourceWithValues(app, componentName, overrideKey); transformErr != nil {
+		if transformErr := convertToSingleSourceWithValues(app, componentName, overrideKey, sized); transformErr != nil {
 			return "", 0, errors.Wrap(errors.ErrCodeInternal,
 				fmt.Sprintf("failed to transform multi-source application for %s", componentName), transformErr)
 		}
 	case spec["source"] != nil:
+		if sized {
+			return "", 0, errors.New(errors.ErrCodeInternal,
+				fmt.Sprintf("component %s has install-time sizing rows but renders as a path-based Application", componentName))
+		}
 		if transformErr := injectValuesIntoSingleSource(app, overrideKey); transformErr != nil {
 			return "", 0, errors.Wrap(errors.ErrCodeInternal,
 				fmt.Sprintf("failed to inject values into single-source application for %s", componentName), transformErr)
@@ -1736,6 +1866,11 @@ func transformApplication(
 	if deployerErr := applyDeployerTemplates(app, componentName); deployerErr != nil {
 		return "", 0, deployerErr
 	}
+	if sized {
+		if annotateErr := addSizingAnnotations(app); annotateErr != nil {
+			return "", 0, annotateErr
+		}
+	}
 
 	// helm.values is a *yaml.Node with LiteralStyle, so yaml.Marshal emits
 	// the raw Helm template as a block scalar that Helm evaluates at render
@@ -1745,7 +1880,13 @@ func transformApplication(
 		return "", 0, errors.Wrap(errors.ErrCodeInternal,
 			fmt.Sprintf("failed to marshal transformed application for %s", componentName), marshalErr)
 	}
-	out = append([]byte(childNameGuard(componentName)), out...)
+	if sized {
+		if out, err = renderSizingTierAnnotation(out); err != nil {
+			return "", 0, err
+		}
+		out = append([]byte(sizingSelector(componentName)), out...)
+	}
+	out = append([]byte(childNameGuard(componentName)+sizingCountGuard()), out...)
 
 	destPath, pathErr := deployer.SafeJoin(templatesDir, componentName+".yaml")
 	if pathErr != nil {
@@ -2093,7 +2234,7 @@ func copyFolderContent(srcDir, outputDir, folderName string, skip ...string) ([]
 // All Helm components use the merge pattern — every value is overridable at
 // install time via --set, not just paths declared with --dynamic. Profile-owned
 // and driver-ownership paths are rejected by the lock templates, not here.
-func convertToSingleSourceWithValues(app map[string]any, componentName, overrideKey string) error {
+func convertToSingleSourceWithValues(app map[string]any, componentName, overrideKey string, sized bool) error {
 	spec, ok := app["spec"].(map[string]any)
 	if !ok {
 		return errors.New(errors.ErrCodeInternal, "application manifest missing 'spec'")
@@ -2140,11 +2281,16 @@ func convertToSingleSourceWithValues(app map[string]any, componentName, override
 	// helm=8, values=12). nindent 16 indents content to column 16 — safely
 	// inside the block. Smaller values (e.g. 8) cause toYaml output to land as
 	// siblings of `helm:` and break Application schema validation.
+	merge := "$static $dynamic"
+	if sized {
+		// $aicrSizingRow is set by sizingSelector at the top of the file.
+		merge = "$static $aicrSizingRow $dynamic"
+	}
 	valuesTmpl := fmt.Sprintf(
 		`{{- $static := (.Files.Get "static/%s.yaml") | fromYaml | default dict -}}`+"\n"+
 			`{{- $dynamic := index .Values %q | default dict -}}`+"\n"+
-			`{{- mustMergeOverwrite $static $dynamic | toYaml | nindent 16 }}`,
-		componentName, overrideKey)
+			`{{- mustMergeOverwrite %s | toYaml | nindent 16 }}`,
+		componentName, overrideKey, merge)
 
 	// Replace multi-source with single source + values. The values template is
 	// wrapped in a yaml.Node with LiteralStyle so yaml.Marshal emits it as a
@@ -2310,6 +2456,8 @@ func (g *Generator) writeReadme(outputDir string) (string, int64, error) {
 	buf.WriteString("`cascadeDelete` is bundle-time only (finalizers cannot round-trip as\n" +
 		"a template expression): `aicr bundle --argocd-cascade-delete`. Child\n" +
 		"sync retry is bundle-time only too: `aicr bundle --argocd-sync-retry-limit`.\n")
+
+	g.writeSizingReadme(&buf)
 
 	if len(g.DynamicValues) > 0 {
 		buf.WriteString("\n## Dynamic Values\n\n")

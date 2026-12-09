@@ -62,7 +62,7 @@ type BundleArtifact = *result.Output
 //
 // # Two ways to supply the bundler configuration
 //
-// The 20 flat fields below (Deployer through ArgoCD) are what
+// The 21 flat fields below (Deployer through ArgoCD) are what
 // Config.BundleOptions derives from spec.bundle, field by field, so a
 // config-driven caller (the CLI in particular) can read and override
 // individual settings with its own flag precedence instead of reaching into
@@ -76,14 +76,14 @@ type BundleArtifact = *result.Output
 // spec.bundle counterpart) and the aicrd /v1/bundle handler (built from HTTP
 // query parameters via bundler.ParseBundleConfig, then mutated in place with
 // bundlercfg.WithAttest once the request's signing decision is known). When
-// Config is non-nil, it WINS outright over the 20 flat fields it supersedes
+// Config is non-nil, it WINS outright over the 21 flat fields it supersedes
 // (Deployer through ArgoCD — bundlerConfig's own inputs) — the same
 // derive-don't-apply precedence Attester already documents against
 // OIDCResolve. Config.BundleOptions never sets Config, so a config-driven
 // derivation always routes through the flat fields.
 //
 // Config does NOT reach Attester, OIDCResolve, BinaryAttestation, OutputDir
-// or Timeout: bundlerConfig() only ever reads Config in place of the 20
+// or Timeout: bundlerConfig() only ever reads Config in place of the 21
 // bundler-config fields, so these five stay caller-supplied regardless of
 // Config. The REST /v1/bundle handler depends on this split — it sets Config
 // and OutputDir/Timeout in the same BundleOptions literal and requires both
@@ -105,7 +105,7 @@ type BundleArtifact = *result.Output
 // Attest and Attester together.
 type BundleOptions struct {
 	// Config carries an already-built bundler configuration and, when
-	// non-nil, wins over the 20 flat fields below (Deployer through ArgoCD)
+	// non-nil, wins over the 21 flat fields below (Deployer through ArgoCD)
 	// and over Split: a split set then needs config.WithSplit on the Config,
 	// and MakeBundle rejects Split=true with a Config that lacks it rather
 	// than silently producing an ordinary bundle.
@@ -162,9 +162,14 @@ type BundleOptions struct {
 	// WorkloadSelector labels the workloads WorkloadGate protects.
 	WorkloadSelector map[string]string
 
-	// Nodes is the estimated node count used for capacity-aware rendering.
-	// 0 means unset.
+	// Nodes is the estimated GPU node count. It is written to the registry's
+	// nodeCountPaths and, with SizeMemory, selects the memory tier of each
+	// component with a sizing file (ADR-030). 0 means unset.
 	Nodes int
+
+	// SizeMemory lowers the memory of each component with a sizing file to
+	// the tier covering Nodes (ADR-030). MakeBundle rejects it without Nodes.
+	SizeMemory bool
 
 	// StorageClass / SharedStorageClass name the Kubernetes StorageClasses
 	// components request for local and RWX-shared volumes respectively.
@@ -295,6 +300,7 @@ func (o BundleOptions) bundlerConfig() *BundleConfig {
 		config.WithWorkloadGateTaint(o.WorkloadGate),
 		config.WithWorkloadSelector(o.WorkloadSelector),
 		config.WithEstimatedNodeCount(o.Nodes),
+		config.WithSizeMemory(o.SizeMemory),
 		config.WithStorageClass(o.StorageClass),
 		config.WithSharedStorageClass(o.SharedStorageClass),
 		config.WithRuntimeMetrics(o.RuntimeMetrics),
@@ -530,8 +536,8 @@ func (c *Client) DeprecatedOverrideNotice(overrides map[string]map[string]string
 // Errors:
 //   - ErrCodeInvalidRequest when the Client, ctx, or recipe is nil, when
 //     recipe lacks internal state (constructed outside Resolve/Load), when
-//     the recipe was produced by a different Client, or when the Client
-//     has been Closed.
+//     the recipe was produced by a different Client, when opts.Nodes is
+//     negative and opts.Config is nil, or when the Client has been Closed.
 //   - Allowlist and bundler errors propagate with their structured codes.
 func (c *Client) MakeBundle(ctx context.Context, recipe *RecipeResult, opts BundleOptions) (BundleArtifact, error) {
 	if c == nil {
@@ -549,6 +555,10 @@ func (c *Client) MakeBundle(ctx context.Context, recipe *RecipeResult, opts Bund
 	}
 	if err := c.assertOwns(recipe); err != nil {
 		return nil, err
+	}
+	if opts.Config == nil && opts.Nodes < 0 {
+		return nil, errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("BundleOptions.Nodes must be zero or positive, got %d", opts.Nodes))
 	}
 
 	// Snapshot Client state under the read lock — same pattern as

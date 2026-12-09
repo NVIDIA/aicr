@@ -621,6 +621,12 @@ func TestMake_ReusesOutputDir(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
+		{name: "empty sizing directory", setup: func(t *testing.T, dir string) {
+			t.Helper()
+			if err := os.Mkdir(filepath.Join(dir, "sizing"), 0755); err != nil {
+				t.Fatal(err)
+			}
+		}},
 		{name: "earlier bundle with data files the new one drops", setup: earlierBundle(false, "")},
 		{name: "attested earlier bundle", setup: earlierBundle(true, "")},
 		{name: "edited file of an earlier bundle", setup: earlierBundle(false, filepath.Join("data", "extra", "a.yaml")), wantErr: true},
