@@ -100,29 +100,23 @@
 #                       reservation cannot hold both a long-lived daytime
 #                       cluster and the nightly batch at once.
 reservations:
-  - name: aws-h100
-    slug: ah1
-    cloud: aws
-    reservation-id: cr-0e16ad417f9a5bf69
-    accelerator: h100
-    gpu-count: 8
-    cluster-config-path: tests/uat/aws/cluster-config.yaml
-    test-config-dir: tests/uat/aws/tests
-    # The AWS NIGHTLY lane. The CT reservation shrank 12 -> 8 on 2026-12-02 and
-    # is shared with other consumers (aws-h100-ct-2 saw 1 of 8 free), while this
-    # dev reservation grew 2 -> 6 in the same transfer. No daytime-intent; that
-    # stays on aws-h100-ct-1.
-    nightly-intents: [training, inference]
-  # CT-account H100 SLOTS.
+  # AWS H100 SLOTS (dev account, reservation cr-0e16ad417f9a5bf69).
   #
-  # Two rows over ONE physical reservation (same reservation-id, same
+  # Three rows over ONE physical reservation (same reservation-id, same
   # cluster-config). A row is a lease, not a pool: the concurrency group is
-  # uat-<name>, so one row admits exactly one run at a time. Two rows therefore
-  # admit two concurrent runs, and since the GPU node group is a fixed
-  # `desired: 2` with no autoscaling, the account-wide ceiling AICR can reach on
-  # this reservation is 2 rows x 2 nodes = 4 instances. A third dispatch queues
-  # behind a slot rather than adding a fifth and sixth node, so the cap holds
-  # without depending on anyone remembering it.
+  # uat-<name>, so one row admits exactly one run at a time. Since the GPU node
+  # group is a fixed `desired: 2` with no autoscaling, the ceiling AICR can reach
+  # on this reservation is 3 rows x 2 nodes = 6 instances (2 -> 6 in the
+  # 2026-12-02 CT -> dev transfer). Two of the 6 are held by DGXC K8s platform
+  # non-prod clusters (owner ladithyav@nvidia.com), so 4 are usable today: the
+  # nightly and the daytime slot fit together, and a third concurrent run fails
+  # the capacity assertion rather than queueing. A fourth dispatch queues behind
+  # a slot rather than adding nodes, so the cap holds without depending on
+  # anyone remembering it.
+  #
+  # The CT reservation these rows replaced shrank 12 -> 8 on the same date and is
+  # shared with other consumers (one of 8 free on 2026-12-08), so it can no
+  # longer guarantee the 2 free instances a run needs.
   #
   # Add a slot to raise the ceiling by 2; remove one to lower it. Do not raise
   # `desired` instead — that changes what a single run qualifies (the 2-node
@@ -132,33 +126,40 @@ reservations:
   # Concurrent runs sharing one cluster-config is safe: the workflow overrides
   # `deployment.id` with a run-scoped name (aicr-uat-<run_id>), so cluster names
   # and Terraform state keys (deployments/<region>/aicr-uat-<run_id>/) never
-  # collide. The two clusters' VPCs carry identical CIDRs, which is fine because
+  # collide. The clusters' VPCs carry identical CIDRs, which is fine because
   # they never peer.
-  - name: aws-h100-ct-1
-    slug: ch1
+  - name: aws-h100
+    slug: ah1
     cloud: aws
-    reservation-id: cr-0fbe17cfb8701249e
+    reservation-id: cr-0e16ad417f9a5bf69
     accelerator: h100
     gpu-count: 8
-    cluster-config-path: tests/uat/aws/cluster-config-ct.yaml
+    cluster-config-path: tests/uat/aws/cluster-config.yaml
     test-config-dir: tests/uat/aws/tests
-    # Slot 1 is the DAYTIME slot: it hosts the held human-access cluster and is
-    # kept out of the nightly batch, so the batch never queues behind a daytime
-    # hold. Moved here from aws-h100 below, because only one reservation per
-    # cloud may carry a daytime-intent.
+    # The NIGHTLY slot. No daytime-intent; that is aws-h100-dev-1.
+    nightly-intents: [training, inference]
+  - name: aws-h100-dev-1
+    slug: dh1
+    cloud: aws
+    reservation-id: cr-0e16ad417f9a5bf69
+    accelerator: h100
+    gpu-count: 8
+    cluster-config-path: tests/uat/aws/cluster-config.yaml
+    test-config-dir: tests/uat/aws/tests
+    # The DAYTIME slot: it hosts the held human-access cluster and is kept out
+    # of the nightly batch, so the batch never queues behind a daytime hold.
     nightly-intents: []
     daytime-intent: training
-  - name: aws-h100-ct-2
-    slug: ch2
+  - name: aws-h100-dev-2
+    slug: dh2
     cloud: aws
-    reservation-id: cr-0fbe17cfb8701249e
+    reservation-id: cr-0e16ad417f9a5bf69
     accelerator: h100
     gpu-count: 8
-    cluster-config-path: tests/uat/aws/cluster-config-ct.yaml
+    cluster-config-path: tests/uat/aws/cluster-config.yaml
     test-config-dir: tests/uat/aws/tests
-    # Slot 2 is a spare slot, opted out of the nightly batch: the CT reservation
-    # is shared and fell below the 2 free instances a run needs. The nightly
-    # batch runs on aws-h100 (dev). Manual dispatch only.
+    # A spare slot for manual dispatch (ad-hoc intents, debugging holds),
+    # opted out of the nightly batch.
     nightly-intents: []
   # GB300 SLOTS (Grace-Blackwell, arm64).
   #
@@ -175,7 +176,7 @@ reservations:
   #     ever run on real hardware and nothing about it is proven. Landing the
   #     rows opted out adds the lane without adding a nightly cell.
   #   - daytime, because only ONE reservation per cloud may carry a
-  #     daytime-intent and aws-h100-ct-1 holds it for AWS. Assigning one here
+  #     daytime-intent and aws-h100-dev-1 holds it for AWS. Assigning one here
   #     means deciding which reservation hosts the AWS daytime cluster, which
   #     is a separate decision from bringing GB300 up.
   #
