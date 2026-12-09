@@ -362,6 +362,8 @@ func TestUpgradeCheckCRDOwnersUnreadableBundleTarget(t *testing.T) {
 		// recipe.
 		prelisted  string
 		unrecorded string
+		// folders are release folders to create beyond those holding files.
+		folders []string
 		// deployer is the one the check is asked about; empty means helm.
 		deployer   string
 		wantReason string
@@ -383,6 +385,13 @@ func TestUpgradeCheckCRDOwnersUnreadableBundleTarget(t *testing.T) {
 		{name: "a flux bundle recording no -pre release", built: "flux", deployer: "flux",
 			files: [2]string{crdsOnlyManifest, gatewayManifest}, prelisted: crdsOnlyManifest,
 			wantReason: "the bundle records no release for the manifest files of component example-crds"},
+		// Flux writes a "-post" release for every component pairing a chart
+		// with manifest files, so the primary release's folder, which holds
+		// the chart, must not stand in for it.
+		{name: "a flux bundle recording no -post release", built: "flux", deployer: "flux",
+			files: [2]string{crdsOnlyManifest, gatewayManifest}, unrecorded: "example-gateway-post",
+			folders:    []string{"002-example-gateway/templates"},
+			wantReason: "the bundle records no release for the manifest files of component example-gateway"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -390,6 +399,11 @@ func TestUpgradeCheckCRDOwnersUnreadableBundleTarget(t *testing.T) {
 
 			f, recipePath := crdOwnerCluster(t)
 			bundle := crdOwnerBundle(t, recipePath, tt.built, tt.files, tt.unrecorded)
+			for _, folder := range tt.folders {
+				if err := os.MkdirAll(filepath.Join(bundle, filepath.FromSlash(folder)), 0o750); err != nil {
+					t.Fatalf("setup: %v", err)
+				}
+			}
 			if tt.relisted != "" || tt.prelisted != "" {
 				bundled := filepath.Join(bundle, bundler.RecipeFileName)
 				doc, err := os.ReadFile(bundled)
@@ -563,6 +577,53 @@ func TestUpgradeCheckCRDOwnersUnreadableTarget(t *testing.T) {
 			}
 			if len(f.crdOpts) != tt.wantReads {
 				t.Errorf("CRD owner read called %d times, want %d", len(f.crdOpts), tt.wantReads)
+			}
+		})
+	}
+}
+
+// A Flux release keeps each manifest file under its whole catalog path and a
+// localformat release under its file name, so a file named like another
+// listed file's path must not be read for it.
+func TestBundledCRDNamesReadsTheDeployersPath(t *testing.T) {
+	t.Parallel()
+
+	const nested = "components/example-gateway/manifests/crds.yaml"
+	tests := []struct {
+		name     string
+		deployer inventory.Deployer
+		file     string
+		want     string
+	}{
+		{name: "flux reads the nested file by its catalog path", deployer: inventory.DeployerFlux,
+			file: nested, want: "nested.example.io"},
+		{name: "flux reads the top-level file by its catalog path", deployer: inventory.DeployerFlux,
+			file: "crds.yaml", want: "top.example.io"},
+		{name: "helm reads the file by its name", deployer: inventory.DeployerHelm,
+			file: nested, want: "top.example.io"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			release := &bundleinfo.Release{Name: "example-gateway-post", Path: "003-example-gateway-post"}
+			for file, crd := range map[string]string{"crds.yaml": "top.example.io", nested: "nested.example.io"} {
+				path := filepath.Join(dir, release.Path, "templates", filepath.FromSlash(file))
+				if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+					t.Fatalf("setup: %v", err)
+				}
+				if err := os.WriteFile(path, crdManifest(crd), 0o600); err != nil {
+					t.Fatalf("setup: %v", err)
+				}
+			}
+
+			got, err := bundledCRDNames(t.Context(), dir, tt.deployer, release, "example-gateway", tt.file)
+			if err != nil {
+				t.Fatalf("bundledCRDNames: %v", err)
+			}
+			if len(got) != 1 || got[0] != tt.want {
+				t.Errorf("bundledCRDNames = %v, want [%s]", got, tt.want)
 			}
 		})
 	}

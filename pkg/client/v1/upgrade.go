@@ -553,6 +553,12 @@ func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
 				continue
 			}
 			release := manifestRelease(info.Layout.Releases, declared, ref.Name, pre)
+			if !pre && d == inventory.DeployerFlux && release != nil && release.Name == ref.Name &&
+				ref.Type == recipe.ComponentTypeHelm && (ref.Chart != "" || ref.Source != "") {
+				// Flux puts the manifest files of a component with a chart in
+				// a "-post" release of their own, never in the primary one.
+				release = nil
+			}
 			if release == nil && pre && d != inventory.DeployerFlux {
 				// The writer emits no "-pre" release when every pre-manifest
 				// renders empty, so its absence installs no CRD. Flux emits
@@ -565,7 +571,7 @@ func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
 			}
 			installedAs, _ := inventory.HelmReleaseName(d, release.Name, release.Namespace)
 			for _, file := range files {
-				names, err := bundledCRDNames(ctx, dir, release, ref.Name, file)
+				names, err := bundledCRDNames(ctx, dir, d, release, ref.Name, file)
 				if err != nil {
 					return nil, "", err
 				}
@@ -581,12 +587,12 @@ func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
 }
 
 // bundledCRDNames returns the CRD names in the bundle's copy of a manifest
-// file that the recipe lists under component and release renders. A deployer
-// writes the file into the release's templates directory under its file name
-// or under its whole catalog path, and writes none for a manifest whose
-// render is empty, so a file missing from a release that is there installs
-// no CRD.
-func bundledCRDNames(ctx context.Context, dir string, release *bundleinfo.Release,
+// file that the recipe lists under component and release renders. Flux writes
+// the file into the release's templates directory under its whole catalog
+// path and the other deployers under its file name, and none writes a file
+// whose render is empty, so a file missing from a release that is there
+// installs no CRD.
+func bundledCRDNames(ctx context.Context, dir string, d inventory.Deployer, release *bundleinfo.Release,
 	component, file string) ([]string, error) {
 
 	if err := ctx.Err(); err != nil {
@@ -596,14 +602,16 @@ func bundledCRDNames(ctx context.Context, dir string, release *bundleinfo.Releas
 		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 			"manifest file %s of component %s is not a path inside a release", file, component))
 	}
-	for _, name := range []string{path.Base(file), file} {
-		data, exists, err := bundleinfo.ReadFile(dir, path.Join(release.Path, "templates", name))
-		if err != nil {
-			return nil, err
-		}
-		if exists {
-			return recipe.ManifestCRDNames(data, file)
-		}
+	name := path.Base(file)
+	if d == inventory.DeployerFlux {
+		name = file
+	}
+	data, exists, err := bundleinfo.ReadFile(dir, path.Join(release.Path, "templates", name))
+	if err != nil {
+		return nil, err
+	}
+	if exists {
+		return recipe.ManifestCRDNames(data, file)
 	}
 
 	folder, err := os.Stat(filepath.Join(dir, filepath.FromSlash(release.Path)))
