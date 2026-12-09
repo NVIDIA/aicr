@@ -23,6 +23,7 @@ import (
 	"testing"
 
 	"aicr.run/pkg/bundler"
+	"aicr.run/pkg/bundler/bundleinfo"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/inventory"
@@ -177,31 +178,131 @@ func TestUpgradeCheckCRDOwnersNotChecked(t *testing.T) {
 	}
 }
 
-// A bundle carries its own copy of every manifest file, which this client's
-// copy at the same path need not match, so the client's is not read for it.
-func TestUpgradeCheckCRDOwnersBundleTarget(t *testing.T) {
-	t.Parallel()
-
-	f, recipePath := crdOwnerCluster(t)
+// crdOwnerBundle writes the target of crdOwnerCluster out as a bundle built
+// for deployer: the recipe, a record of two releases, and the two manifest
+// files under the names given, each holding one CRD named for its release.
+func crdOwnerBundle(t *testing.T, recipePath, deployer string, files [2]string) string {
+	t.Helper()
 	doc, err := os.ReadFile(recipePath)
 	if err != nil {
 		t.Fatalf("setup: read %s: %v", recipePath, err)
 	}
-	bundle := t.TempDir()
-	if err = os.WriteFile(filepath.Join(bundle, bundler.RecipeFileName), doc, 0o600); err != nil {
+	dir := t.TempDir()
+	if err = os.WriteFile(filepath.Join(dir, bundler.RecipeFileName), doc, 0o600); err != nil {
 		t.Fatalf("setup: write bundle recipe: %v", err)
 	}
+	if deployer == "" {
+		return dir
+	}
+	releases := []bundleinfo.Release{
+		{Name: "example-crds", Component: "example-crds", Namespace: "bundled-crds", Path: "001-example-crds"},
+		{Name: "example-gateway", Component: "example-gateway", Namespace: "bundled-gateway", Path: "002-example-gateway"},
+		{Name: "example-gateway-post", Component: "example-gateway", Namespace: "bundled-gateway",
+			Path: "003-example-gateway-post"},
+	}
+	for i, release := range []bundleinfo.Release{releases[0], releases[2]} {
+		if files[i] == "" {
+			continue
+		}
+		file := filepath.Join(dir, release.Path, "templates", filepath.FromSlash(files[i]))
+		if err = os.MkdirAll(filepath.Dir(file), 0o750); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+		if err = os.WriteFile(file, crdManifest("bundled."+release.Name+".example.io"), 0o600); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+	}
+	info := &bundleinfo.BundleInfo{
+		Build: bundleinfo.Build{Deployer: deployer, Recipe: bundleinfo.Recipe{
+			Path: bundler.RecipeFileName, Digest: "sha256:" + strings.Repeat("0", 64)}},
+		Layout: bundleinfo.Layout{Entrypoint: "deploy.sh", Releases: releases},
+	}
+	if _, err = bundleinfo.Write(t.Context(), dir, info); err != nil {
+		t.Fatalf("setup: write bundle record: %v", err)
+	}
 
-	report, err := f.client(t).UpgradeCheck(t.Context(),
-		UpgradeCheckRequest{From: FromCluster, To: bundle, Deployer: "helm"})
-	if err != nil {
-		t.Fatalf("UpgradeCheck: %v", err)
+	return dir
+}
+
+// A bundle carries its own copy of every manifest file and its own record of
+// the release each one installs from, and the check reads those: this
+// client's file at the same path may hold other CRDs.
+func TestUpgradeCheckCRDOwnersReadsABundleTarget(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		deployer string
+		files    [2]string
+		want     [2]string
+	}{
+		{"files under their base name", "helm", [2]string{"crds.yaml", "crds.yaml"},
+			[2]string{"example-crds", "example-gateway-post"}},
+		{"files under their catalog path", "flux", [2]string{crdsOnlyManifest, gatewayManifest},
+			[2]string{"bundled-crds-example-crds", "bundled-gateway-example-gateway-post"}},
 	}
-	if len(f.crdOpts) != 0 {
-		t.Errorf("CRD owner read called %d times, want none", len(f.crdOpts))
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			f, recipePath := crdOwnerCluster(t)
+			bundle := crdOwnerBundle(t, recipePath, tt.deployer, tt.files)
+			if _, err := f.client(t).UpgradeCheck(t.Context(),
+				UpgradeCheckRequest{From: FromCluster, To: bundle, Deployer: tt.deployer}); err != nil {
+				t.Fatalf("UpgradeCheck: %v", err)
+			}
+			if len(f.crdOpts) != 1 {
+				t.Fatalf("CRD owner read called %d times, want 1", len(f.crdOpts))
+			}
+			want := []inventory.CRDOwner{
+				{Name: "bundled.example-crds.example.io", Component: "example-crds",
+					Release: tt.want[0], Namespace: "bundled-crds"},
+				{Name: "bundled.example-gateway-post.example.io", Component: "example-gateway",
+					Release: tt.want[1], Namespace: "bundled-gateway"},
+			}
+			if got := f.crdOpts[0].Owners; !reflect.DeepEqual(got, want) {
+				t.Errorf("owners = %+v, want %+v", got, want)
+			}
+		})
 	}
-	if want := (upgrade.CRDOwnersReport{Reason: upgrade.CRDOwnersBundleTarget}); !reflect.DeepEqual(report.CRDOwners, want) {
-		t.Errorf("CRDOwners = %+v, want %+v", report.CRDOwners, want)
+}
+
+// A bundle the check cannot read the CRDs of is never reported clean, and
+// never read as this client's data instead.
+func TestUpgradeCheckCRDOwnersUnreadableBundleTarget(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		built      string
+		files      [2]string
+		wantReason string
+	}{
+		{"built before the record existed", "", [2]string{}, "has no " + bundleinfo.FileName},
+		{"built for another deployer", "flux", [2]string{crdsOnlyManifest, gatewayManifest},
+			`built for the "flux" deployer`},
+		{"missing a manifest file the recipe lists", "helm", [2]string{"crds.yaml", ""},
+			gatewayManifest + " of component example-gateway is not in release example-gateway-post"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			f, recipePath := crdOwnerCluster(t)
+			bundle := crdOwnerBundle(t, recipePath, tt.built, tt.files)
+			report, err := f.client(t).UpgradeCheck(t.Context(),
+				UpgradeCheckRequest{From: FromCluster, To: bundle, Deployer: "helm"})
+			if err != nil {
+				t.Fatalf("UpgradeCheck: %v", err)
+			}
+			if len(f.crdOpts) != 0 {
+				t.Errorf("CRD owner read called %d times, want none", len(f.crdOpts))
+			}
+			if report.CRDOwners.Checked || !strings.Contains(report.CRDOwners.Reason, tt.wantReason) {
+				t.Errorf("CRDOwners = %+v, want not checked with a reason containing %q",
+					report.CRDOwners, tt.wantReason)
+			}
+		})
 	}
 }
 

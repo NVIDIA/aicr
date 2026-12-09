@@ -258,6 +258,15 @@ func manifestCRDNames(ctx context.Context, provider DataProvider, file string) (
 			"failed to read manifest file "+file)
 	}
 
+	names, err = ManifestCRDNames(data, file)
+
+	return names, err == nil, err
+}
+
+// ManifestCRDNames returns the metadata.name of every CustomResourceDefinition
+// document in the manifest data, which file names in an error. A CRD inside a
+// template block, or one whose name is templated, is left out.
+func ManifestCRDNames(data []byte, file string) (names []string, err error) {
 	text := strings.TrimPrefix(string(data), "\ufeff")
 	templated := strings.Contains(text, "{{")
 	if templated {
@@ -309,7 +318,7 @@ func manifestCRDNames(ctx context.Context, provider DataProvider, file string) (
 			continue
 		default:
 			if name, err = decodedCRDName(doc, file); err != nil {
-				return nil, false, err
+				return nil, err
 			}
 			if name == "" {
 				continue
@@ -317,7 +326,7 @@ func manifestCRDNames(ctx context.Context, provider DataProvider, file string) (
 		}
 		names = append(names, name)
 	}
-	return names, true, nil
+	return names, nil
 }
 
 // opensValueIn reports whether a line of text has a quote or a flow

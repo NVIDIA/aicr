@@ -24,10 +24,11 @@ import (
 // Reasons a run that scanned the cluster still leaves CRDOwnersReport
 // unchecked. A run that did not scan gives the at-risk section's reason.
 const (
-	CRDOwnersNoHelmRelease = "this deployer installs no Helm release, so nothing checks who owns a CRD"
-	CRDOwnersNoDeployer    = "no deployer was named, and the release a CRD is installed from depends on it"
-	CRDOwnersBundleTarget  = "the target is a bundle, and the manifest files inside it are not read. " +
-		"Name the recipe it was built from as the target, or none, to check what this aicr installs"
+	CRDOwnersNoHelmRelease  = "this deployer installs no Helm release, so nothing checks who owns a CRD"
+	CRDOwnersNoDeployer     = "no deployer was named, and the release a CRD is installed from depends on it"
+	CRDOwnersBundleNoRecord = "the target bundle has no bundle-info.yaml, so the release each of its " +
+		"manifest files installs from is unknown. It was built before build-record stamping; rebuild " +
+		"it with a current AICR to include this check"
 )
 
 // CRDOwnersReport is the advisory check of the CustomResourceDefinitions the

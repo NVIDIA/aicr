@@ -514,23 +514,99 @@ func (c *Client) upgradeCheckScan(ctx context.Context, kubeconfig string,
 	return atRiskReportFrom(result), nil
 }
 
+// bundleCRDOwners returns the release the bundle at dir installs each CRD in
+// its recipe's manifest files from, read from the bundle's own copy of each
+// file and its own record of the release that renders it. reason is set, with
+// no owners, for a bundle that cannot answer: one with no record, or one built
+// for a deployer other than d, whose releases d would name differently.
+func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
+	to *RecipeResult) (owners []inventory.CRDOwner, reason string, err error) {
+
+	info, err := bundleinfo.Read(ctx, dir)
+	if err != nil {
+		if stderrors.Is(err, errors.New(errors.ErrCodeNotFound, "")) {
+			return nil, upgrade.CRDOwnersBundleNoRecord, nil
+		}
+		return nil, "", err
+	}
+	if info.Build.Deployer != string(d) {
+		return nil, fmt.Sprintf("the target bundle was built for the %q deployer, and the check was asked "+
+			"about %q, which names its releases differently", info.Build.Deployer, d), nil
+	}
+	declared := declaredComponents(to)
+	for i := range to.internal.ComponentRefs {
+		ref := &to.internal.ComponentRefs[i]
+		if !ref.IsEnabled() {
+			continue
+		}
+		for _, pre := range []bool{true, false} {
+			files := ref.ManifestFiles
+			if pre {
+				files = ref.PreManifestFiles
+			}
+			if len(files) == 0 {
+				continue
+			}
+			release := manifestRelease(info.Layout.Releases, declared, ref.Name, pre)
+			if release == nil {
+				return nil, "", errors.New(errors.ErrCodeNotFound, fmt.Sprintf(
+					"the bundle records no release for the manifest files of component %s", ref.Name))
+			}
+			installedAs, _ := inventory.HelmReleaseName(d, release.Name, release.Namespace)
+			for _, file := range files {
+				names, err := bundledCRDNames(ctx, dir, release, ref.Name, file)
+				if err != nil {
+					return nil, "", err
+				}
+				for _, name := range names {
+					owners = append(owners, inventory.CRDOwner{Name: name, Component: ref.Name,
+						Release: installedAs, Namespace: release.Namespace})
+				}
+			}
+		}
+	}
+
+	return owners, "", nil
+}
+
+// bundledCRDNames returns the CRD names in the bundle's copy of a manifest
+// file that the recipe lists under component and release renders. A deployer
+// writes the file into the release's templates directory under its file name
+// or under its whole catalog path.
+func bundledCRDNames(ctx context.Context, dir string, release *bundleinfo.Release,
+	component, file string) ([]string, error) {
+
+	if err := ctx.Err(); err != nil {
+		return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "CRD owner check canceled")
+	}
+	for _, name := range []string{path.Base(file), file} {
+		data, exists, err := bundleinfo.ReadFile(dir, path.Join(release.Path, "templates", name))
+		if err != nil {
+			return nil, err
+		}
+		if exists {
+			return recipe.ManifestCRDNames(data, file)
+		}
+	}
+
+	return nil, errors.New(errors.ErrCodeNotFound, fmt.Sprintf(
+		"manifest file %s of component %s is not in release %s of the bundle, so the CRDs it installs are unknown",
+		file, component, release.Name))
+}
+
 // upgradeCheckCRDOwners compares the CRDs to installs from manifest files
 // with the Helm release that owns each one on the cluster. It is advisory as
 // upgradeCheckScan is: a failure fills the section's reason, and only the
 // caller's own dead context fails the run.
 //
-// The manifest files are read from this client's data, which answers for a
-// recipe and for no target at all: both ask what would deploy now. A bundle
-// holds its own copies, and reading this client's file at the same path for
-// it would check CRDs the bundle may not install.
+// The manifest files are read from this client's data for a recipe and for
+// no target at all, which both ask what would deploy now, and from a bundle's
+// own copies for a bundle.
 func (c *Client) upgradeCheckCRDOwners(ctx context.Context, req UpgradeCheckRequest, deployer string,
 	to *RecipeResult) (*upgrade.CRDOwnersReport, error) {
 
 	if deployer == "" {
 		return &upgrade.CRDOwnersReport{Reason: upgrade.CRDOwnersNoDeployer}, nil
-	}
-	if _, targetIsBundle := bundleDirectory(req.To); targetIsBundle {
-		return &upgrade.CRDOwnersReport{Reason: upgrade.CRDOwnersBundleTarget}, nil
 	}
 	failed := func(err error) (*upgrade.CRDOwnersReport, error) {
 		if aborted := ctx.Err(); aborted != nil {
@@ -543,13 +619,25 @@ func (c *Client) upgradeCheckCRDOwners(ctx context.Context, req UpgradeCheckRequ
 		return &upgrade.CRDOwnersReport{Reason: "the check failed: " + err.Error()}, nil
 	}
 
-	comps, err := to.internal.ManifestCRDs(ctx)
-	if err != nil {
-		return failed(err)
-	}
-	owners, ok := inventory.CRDOwners(inventory.Deployer(deployer), comps)
-	if !ok {
+	if _, ok := inventory.HelmReleaseName(inventory.Deployer(deployer), "", ""); !ok {
 		return &upgrade.CRDOwnersReport{Reason: upgrade.CRDOwnersNoHelmRelease}, nil
+	}
+	var owners []inventory.CRDOwner
+	if dir, targetIsBundle := bundleDirectory(req.To); targetIsBundle {
+		bundled, reason, err := bundleCRDOwners(ctx, dir, inventory.Deployer(deployer), to)
+		if err != nil {
+			return failed(err)
+		}
+		if reason != "" {
+			return &upgrade.CRDOwnersReport{Reason: reason}, nil
+		}
+		owners = bundled
+	} else {
+		comps, err := to.internal.ManifestCRDs(ctx)
+		if err != nil {
+			return failed(err)
+		}
+		owners, _ = inventory.CRDOwners(inventory.Deployer(deployer), comps)
 	}
 	out := &upgrade.CRDOwnersReport{Checked: true, Expected: len(owners)}
 	if len(owners) == 0 {

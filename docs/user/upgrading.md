@@ -147,26 +147,26 @@ A release the new bundle no longer contains is handled differently by each deplo
 | `flux`, `fleet` | It is uninstalled once its HelmRelease or bundle is gone. |
 | `terraform` | `terraform apply` of the new bundle destroys it in the same run, before the new release installs and whether or not the CRDs were handed over. |
 
-Before it is uninstalled, by you or by the deployer, confirm its manifest marks every CRD it carries with the keep policy. Under `terraform` that means before you apply the target. The two counts must match:
+Before it is uninstalled, by you or by the deployer, confirm its manifest marks every CRD it carries with the keep policy. Under `terraform` that means before you apply the target. This prints each CRD in the release's manifest with its policy, and needs `yq` v4:
 
 ```bash
 helm get manifest agentgateway-crds-post --namespace agentgateway-system \
-  | grep -c 'kind: CustomResourceDefinition'
-helm get manifest agentgateway-crds-post --namespace agentgateway-system \
-  | grep -c 'helm.sh/resource-policy: keep'
+  | yq -r 'select(.kind == "CustomResourceDefinition")
+      | [.metadata.name, .metadata.annotations["helm.sh/resource-policy"] // "NOT KEPT"]
+      | @tsv'
 ```
 
-If they match, the uninstall leaves the CRDs in place on every Helm version:
+If every CRD reads `keep`, the uninstall leaves the CRDs in place on every Helm version:
 
 ```bash
 helm uninstall agentgateway-crds-post --namespace agentgateway-system
 ```
 
-If they do not, uninstall it only with Helm 4.3 or later, Flux or Fleet, and only after the handover above. An older Helm and Terraform delete the unmarked CRDs.
+If one reads `NOT KEPT`, uninstall the release only with Helm 4.3 or later, Flux or Fleet, and only after the handover above. An older Helm and Terraform delete the unmarked CRDs.
 
 These behaviours were observed on Helm 3.22.2, 4.0.0, 4.2.0, 4.2.1, 4.3.0 and 4.3.2, Flux 2.10.1 (helm-controller 1.7.2), Fleet 0.17.0, helmfile 1.4.5 and Terraform 1.16.1 with the Helm provider 3.3.0.
 
-Like the at-risk findings, these never fail the run. The section reads only the CRDs written out in a component's `manifestFiles` and `preManifestFiles`. It does not see a CRD an upstream chart ships, a CRD a Kustomize build produces, or a CRD inside a template block or with a templated name. Two targets are reported as `not checked`: a bundle directory, because the manifest files inside it are not read and this `aicr`'s copies may differ, and a recipe that names a manifest file this `aicr` does not have. Pass the recipe the bundle was built from, or no `--to`, to check what this `aicr` installs.
+Like the at-risk findings, these never fail the run. The section reads only the CRDs written out in a component's `manifestFiles` and `preManifestFiles`. It does not see a CRD an upstream chart ships, a CRD a Kustomize build produces, or a CRD inside a template block or with a templated name. For a recipe target, or none, the manifest files are this `aicr`'s. For a bundle directory they are the bundle's own copies, and each release is the one the bundle's `bundle-info.yaml` records, so the answer is for exactly what that bundle installs. Three targets are reported as `not checked`: a recipe that names a manifest file this `aicr` does not have, a bundle built before `bundle-info.yaml` existed, and a bundle built for a deployer other than the `--deployer` given.
 
 ## Acting on the report
 
