@@ -6964,7 +6964,9 @@ func TestEmittedRecipeKeepsProfileGatedRefs(t *testing.T) {
 		t.Fatalf("profileGatedRefs = %v, want gpu-operator", names)
 	}
 	deployed := *rr
-	deployed.ComponentRefs = nil
+	// Spare capacity, so an append without a copy would write the gated
+	// reference into this backing array.
+	deployed.ComponentRefs = make([]recipe.ComponentRef, 0, len(rr.ComponentRefs)+len(gated))
 	for _, ref := range rr.ComponentRefs {
 		if ref.IsEnabled() {
 			deployed.ComponentRefs = append(deployed.ComponentRefs, ref)
@@ -6977,6 +6979,18 @@ func TestEmittedRecipeKeepsProfileGatedRefs(t *testing.T) {
 	}
 	if deployed.GetComponentRef("gpu-operator") != nil {
 		t.Fatal("emittedRecipe mutated the deployed recipe")
+	}
+	spare := deployed.ComponentRefs[:cap(deployed.ComponentRefs)]
+	for _, ref := range spare[len(deployed.ComponentRefs):] {
+		if ref.Name != "" {
+			t.Fatalf("emittedRecipe wrote %q into the deployed recipe's backing array", ref.Name)
+		}
+	}
+	listed := *rr
+	again := r.emittedRecipe(&listed)
+	if len(again.ComponentRefs) != len(rr.ComponentRefs) {
+		t.Fatalf("a recipe that already lists the gated references has %d refs after emit, want %d",
+			len(again.ComponentRefs), len(rr.ComponentRefs))
 	}
 	if err := emitted.ValidateProfileValuesWithContext(t.Context()); err != nil {
 		t.Fatalf("emitted recipe does not reload: %v", err)

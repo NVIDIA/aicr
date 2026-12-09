@@ -574,14 +574,14 @@ type SplitContext struct {
 // crdGroupsByComponent maps a component to the CRD groups its release
 // installs, which deploy.sh's orphaned-CRD scan matches exactly: a group
 // listed for one component does not cover a subgroup such as
-// nv-ipam.nvidia.com that another release installs. The NFD group is absent
-// because CRDGroupsInstalledBy attributes it by values. An ordinary bundle
-// attributes monitoring.coreos.com to kube-prometheus-stack instead (see
-// orphanedCRDScan).
+// nv-ipam.nvidia.com that another release installs. The NFD and maintenance
+// groups are absent because CRDGroupsInstalledBy attributes them by values.
+// An ordinary bundle attributes monitoring.coreos.com to
+// kube-prometheus-stack instead (see orphanedCRDScan).
 var crdGroupsByComponent = map[string][]string{
 	"kai-scheduler":            {"kai.scheduler", "scheduling.run.ai"},
 	"gpu-operator":             {"nvidia.com", "resource.nvidia.com"},
-	"network-operator":         {"nv-ipam.nvidia.com", "maintenance.nvidia.com"},
+	networkOperatorComponent:   {"nv-ipam.nvidia.com"},
 	"nodewright-operator":      {"nodewright.nvidia.com", "skyhook.nvidia.com"},
 	"nvidia-dra-driver-gpu":    {"resource.nvidia.com"},
 	"nvcre":                    {"nvcre.nvidia.com"},
@@ -592,21 +592,29 @@ var crdGroupsByComponent = map[string][]string{
 }
 
 const (
-	nfdCRDGroup        = "nfd.k8s-sigs.io"
-	monitoringCRDGroup = "monitoring.coreos.com"
+	networkOperatorComponent = "network-operator"
+
+	nfdCRDGroup         = "nfd.k8s-sigs.io"
+	maintenanceCRDGroup = "maintenance.nvidia.com"
+	monitoringCRDGroup  = "monitoring.coreos.com"
 )
 
 // nfdSubchartComponents are the components whose chart installs NFD as a
 // subchart unless nfd.enabled is false.
-var nfdSubchartComponents = []string{"gpu-operator", "network-operator"}
+var nfdSubchartComponents = []string{"gpu-operator", networkOperatorComponent}
 
 // CRDGroupsInstalledBy returns the CRD groups the release of the named
 // component installs with the given values, in a fixed order. The NFD group
 // belongs to the nfd component, or to a component of nfdSubchartComponents
 // whose values leave the subchart enabled; a bundle with neither leaves
-// NFD's CRDs to whoever provides NFD on the cluster.
+// NFD's CRDs to whoever provides NFD on the cluster. The maintenance group
+// belongs to network-operator only when its values turn the maintenance
+// operator subchart on.
 func CRDGroupsInstalledBy(component string, values map[string]any) []string {
 	groups := slices.Clone(crdGroupsByComponent[component])
+	if component == networkOperatorComponent && maintenanceOperatorEnabled(values) {
+		groups = append(groups, maintenanceCRDGroup)
+	}
 	if component == "nfd" || slices.Contains(nfdSubchartComponents, component) && nfdSubchartEnabled(values) {
 		groups = append(groups, nfdCRDGroup)
 	}
@@ -622,6 +630,17 @@ func nfdSubchartEnabled(values map[string]any) bool {
 	}
 	enabled, ok := nfd["enabled"].(bool)
 	return !ok || enabled
+}
+
+// maintenanceOperatorEnabled reports whether values set
+// maintenanceOperator.enabled, which the chart defaults to false.
+func maintenanceOperatorEnabled(values map[string]any) bool {
+	maintenance, ok := values["maintenanceOperator"].(map[string]any)
+	if !ok {
+		return false
+	}
+	enabled, _ := maintenance["enabled"].(bool)
+	return enabled
 }
 
 // orphanedCRDScan returns, for each component that installs CRD groups, the

@@ -2489,7 +2489,14 @@ func TestGenerate_OrphanedCRDScanFollowsInstalledReleases(t *testing.T) {
 			want:   []string{"nfd.k8s-sigs.io", "nvidia.com resource.nvidia.com"}},
 		{name: "NFD from the Network Operator subchart", components: []string{"network-operator", "gpu-operator"},
 			values: map[string]map[string]any{"network-operator": nfdOn, "gpu-operator": nfdOff},
-			want:   []string{"nv-ipam.nvidia.com maintenance.nvidia.com nfd.k8s-sigs.io", "nvidia.com resource.nvidia.com"}},
+			want:   []string{"nv-ipam.nvidia.com nfd.k8s-sigs.io", "nvidia.com resource.nvidia.com"}},
+		{name: "Network Operator with the maintenance operator", components: []string{"network-operator"},
+			values: map[string]map[string]any{"network-operator": {
+				"nfd": map[string]any{"enabled": false}, "maintenanceOperator": map[string]any{"enabled": true}}},
+			want: []string{"nv-ipam.nvidia.com maintenance.nvidia.com"}},
+		{name: "kube-prometheus-stack without the CRD chart", components: []string{"kube-prometheus-stack"},
+			want: []string{"monitoring.coreos.com"}},
+		{name: "CRD chart without kube-prometheus-stack", components: []string{"prometheus-operator-crds"}},
 		{name: "NFD from the GPU Operator subchart by chart default", components: []string{"gpu-operator"},
 			want: []string{"nvidia.com resource.nvidia.com nfd.k8s-sigs.io"}},
 		{name: "provider NFD and Network Operator", components: []string{"gpu-operator"},
@@ -2684,9 +2691,15 @@ func TestCRDGroupsInstalledBy(t *testing.T) {
 		{component: "gpu-operator", values: nfdOff, want: []string{"nvidia.com", "resource.nvidia.com"}},
 		{component: "gpu-operator", want: []string{"nvidia.com", "resource.nvidia.com", "nfd.k8s-sigs.io"}},
 		{component: "nvidia-dra-driver-gpu", want: []string{"resource.nvidia.com"}},
-		{component: "network-operator", values: nfdOff, want: []string{"nv-ipam.nvidia.com", "maintenance.nvidia.com"}},
+		{component: "network-operator", values: nfdOff, want: []string{"nv-ipam.nvidia.com"}},
 		{component: "network-operator", values: map[string]any{"nfd": map[string]any{"enabled": true}},
-			want: []string{"nv-ipam.nvidia.com", "maintenance.nvidia.com", "nfd.k8s-sigs.io"}},
+			want: []string{"nv-ipam.nvidia.com", "nfd.k8s-sigs.io"}},
+		{component: "network-operator", values: map[string]any{
+			"nfd": map[string]any{"enabled": false}, "maintenanceOperator": map[string]any{"enabled": false}},
+			want: []string{"nv-ipam.nvidia.com"}},
+		{component: "network-operator", values: map[string]any{
+			"nfd": map[string]any{"enabled": false}, "maintenanceOperator": map[string]any{"enabled": true}},
+			want: []string{"nv-ipam.nvidia.com", "maintenance.nvidia.com"}},
 	}
 	for _, tt := range tests {
 		if got := CRDGroupsInstalledBy(tt.component, tt.values); !slices.Equal(got, tt.want) {
