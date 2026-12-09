@@ -260,12 +260,10 @@ testing_tools:
   # bare Docker Hub pin on bump.
   # renovate: datasource=docker depName=public.ecr.aws/docker/library/registry depType=testing_tools
   registry_image: 'public.ecr.aws/docker/library/registry:3.1.3'
-  # Argo CD Helm chart for KWOK deployer-matrix CI, the operator kind lanes and
-  # UAT. v10.20.x pins app v3.6.x; app v3.4 was the first stable line with
-  # native OCI artifact source (#843). docs/operator/{argocd,support,
-  # eks-installation}.md name the Argo CD release CI tests; update them on a bump.
+  # Argo CD Helm chart for KWOK deployer-matrix CI. v9.5.x pins app v3.4.x,
+  # the first stable line with native OCI artifact source (issue #843).
   # renovate: datasource=helm depName=argo-cd registryUrl=https://argoproj.github.io/argo-helm depType=testing_tools
-  argocd_chart: '10.20.6'
+  argocd_chart: '9.7.1'
   # Redis as rendered by argocd_chart above, cached so the KWOK lanes do not
   # pull it anonymously at job time (issue #2501). The ECR Public namespace
   # shares the throttle bucket registry_image already hit: in run
@@ -277,7 +275,7 @@ testing_tools:
   # and quietly restore the 429. On an argocd_chart bump, re-derive it with
   #   helm template argo/argo-cd --version <chart> | grep -oE 'image: .*redis.*'
   # and update this line in the same PR.
-  argocd_redis_image: 'ecr-public.aws.com/docker/library/redis:8.6.4-alpine'
+  argocd_redis_image: 'ecr-public.aws.com/docker/library/redis:8.2.3-alpine'
   # sigstore scaffold umbrella chart for the private-Sigstore signing e2e
   # (Fulcio + Rekor + CTLog + Trillian). Deploys plain Deployment + ClusterIP
   # Services reachable via port-forward on macOS and Linux (issue #1215).

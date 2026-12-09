@@ -217,7 +217,7 @@ func removeCascades(ctx context.Context, t *testing.T, active string) {
 		t.Errorf("the cascade left %d Deployments", n)
 	}
 	if crdGone(ctx, t, nfdCRD) {
-		t.Error("the cascade deleted a CRD; Argo CD never should")
+		t.Error("the cascade deleted a CRD; Argo CD v3.4.2 never should")
 	}
 }
 

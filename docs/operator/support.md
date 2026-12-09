@@ -27,7 +27,7 @@ digests it qualified, with the AICR image digest they were qualified against.
 | --- | --- | --- |
 | AICR | `>=1.3.0, <2.0.0`, enforced by the chart and checked against the version AICR records in its snapshot, recipe, bundle and evidence | v1.3.0 and v1.4.0 |
 | Kubernetes | 1.34 or later (the chart's `kubeVersion`) | The newest 1.34 patch and 1.37 |
-| Argo CD | v3.6.4 (Argo Helm chart 10.20.6), the release AICR's own CI pins | v3.6.4 |
+| Argo CD | v3.4.4 (Argo Helm chart 9.7.1), the release AICR's own CI pins | v3.4.4 |
 | Deployment engine | Argo CD; a Flux adapter follows | — |
 | Registry | The chart's in-cluster registry, the default; ECR through EKS Pod Identity or IRSA (`aws`); any OCI registry with administrator-provided credentials (`static`) | The in-cluster registry |
 | Cluster shape | One homogeneous accelerator and OS profile per cluster, one `ClusterRuntime` | — |
@@ -48,7 +48,7 @@ newest upstream minor. The floor moves only through a design record. Each recipe
 also declares its own Kubernetes constraint, which AICR checks.
 
 **Argo CD.** The operator relies on Application fields and native OCI chart
-sources confirmed on v3.6.4. It moves when AICR's pin moves.
+sources confirmed on v3.4.4. It moves when AICR's pin moves.
 
 ## When qualification goes stale
 

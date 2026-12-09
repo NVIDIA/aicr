@@ -45,10 +45,10 @@ const nameKey = "name"
 var policies = []string{PolicyVersion, policyV1}
 
 // ignoreDifferences are the fields Argo CD neither compares nor overwrites on
-// the operator's Applications: CSIDriver spec.preventPodSchedulingIfMissing,
-// which Kubernetes 1.37 reports and Argo CD releases built on older
-// Kubernetes libraries (v3.4) do not declare, and the webhook certificate
-// Secrets the kubeflow trainer and JobSet controllers fill at run time
+// the operator's Applications: CSIDriver
+// spec.preventPodSchedulingIfMissing, which Kubernetes reports before the
+// pinned Argo CD's schema declares it, and the webhook certificate Secrets
+// the kubeflow trainer and JobSet controllers fill at run time
 // (NVIDIA/aicr#3425). They sit on each Application, never in argocd-cm, whose
 // keys every Argo CD user shares.
 func ignoreDifferences() []any {
