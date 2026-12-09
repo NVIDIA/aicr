@@ -566,8 +566,8 @@ func (s *staticReferences) record(result *RecipeResult, registry *ComponentRegis
 // recipe keeps, a disabled one included. Catalog validation does not use it,
 // since it checks what bundling reads; a server, which also answers queries,
 // does.
-func (s *staticReferences) recordQueried(result *RecipeResult) {
-	s.record(result)
+func (s *staticReferences) recordQueried(result *RecipeResult, registry *ComponentRegistry) {
+	s.record(result, registry)
 	for i := range result.ComponentRefs {
 		if file := result.ComponentRefs[i].ValuesFile; file != "" {
 			s.read[readKey(file)] = true
@@ -643,7 +643,7 @@ func validateStaticCatalog(ctx context.Context, store *MetadataStore, registry *
 		result, err := store.BuildRecipeResult(ctx, NewCriteria())
 		switch {
 		case err == nil:
-			resolved.record(result)
+			resolved.record(result, registry)
 		case ctx.Err() != nil:
 			return aicrerrors.WrapCtxErr(ctx.Err(), aicrerrors.ErrCodeTimeout, "static validation canceled")
 		default:

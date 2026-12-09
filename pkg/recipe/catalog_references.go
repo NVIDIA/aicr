@@ -147,8 +147,8 @@ func MissingCatalogReferences(ctx context.Context, dp DataProvider) ([]CatalogRe
 // the ones the catalog cannot serve. fatal holds the required references and
 // those a recipe reads when bundled or queried: the recipe each overlay
 // resolves to for its own criteria, and the base recipe a request that names
-// no overlay criteria resolves to. Bundling reads the values and manifests of
-// each enabled component; a query also hydrates the values file of each
+// no overlay criteria resolves to. Bundling reads the values, manifests and
+// sizing file of each enabled component; a query also hydrates the values file of each
 // component a recipe keeps disabled. That is stricter than catalog
 // validation, which counts only what bundling reads and reports a disabled
 // component's missing values file as info. advisory holds the rest, which no
@@ -177,6 +177,10 @@ func UnreadCatalogReferences(ctx context.Context, dp DataProvider) (fatal, advis
 	if err != nil {
 		return nil, nil, loadFailure(ctx, err, "failed to load recipe catalog")
 	}
+	registry, err := GetComponentRegistryFor(dp)
+	if err != nil {
+		return nil, nil, loadFailure(ctx, err, "failed to load component registry")
+	}
 	var resolved staticReferences
 	var unbuilt []string
 	for _, name := range sortedNames(store.Overlays) {
@@ -195,7 +199,7 @@ func UnreadCatalogReferences(ctx context.Context, dp DataProvider) (fatal, advis
 			unbuilt = append(unbuilt, fmt.Sprintf("overlay %q does not resolve for its own criteria: %v", name, buildErr))
 			continue
 		}
-		resolved.recordQueried(result)
+		resolved.recordQueried(result, registry)
 	}
 	// A request that names no criteria resolves the base recipe, which a
 	// catalog of only a base serves without any overlay.
@@ -203,7 +207,7 @@ func UnreadCatalogReferences(ctx context.Context, dp DataProvider) (fatal, advis
 		result, buildErr := store.BuildRecipeResult(ctx, NewCriteria())
 		switch {
 		case buildErr == nil:
-			resolved.recordQueried(result)
+			resolved.recordQueried(result, registry)
 		case ctx.Err() != nil:
 			return nil, nil, aicrerrors.WrapCtxErr(ctx.Err(), aicrerrors.ErrCodeTimeout, "catalog reference check interrupted")
 		default:

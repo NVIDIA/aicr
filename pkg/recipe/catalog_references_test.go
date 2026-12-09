@@ -488,11 +488,12 @@ func TestValidateStaticCatalogReportsMissingReferences(t *testing.T) {
 			want: []StaticDiagnostic{wantReference("registry.yaml", "components[custom].sizing.file", "error", CatalogReferenceSizingFile, smallSizing)},
 		},
 		{
-			name: "sizing file of a component the leaf disables",
+			// The base recipe resolves too, so the base disables it.
+			name: "sizing file of a component every recipe disables",
 			edit: func(files map[string][]byte) {
 				delete(files, smallSizing)
-				files["overlays/eks.yaml"] = []byte(smallOverlayHeader + "small-eks\nspec:\n  base: base\n  criteria:\n    service: eks\n" +
-					"  componentRefs:\n    - name: custom\n      overrides:\n        enabled: false\n")
+				files["overlays/base.yaml"] = []byte(smallOverlayHeader + "base\nspec:\n" +
+					"  componentRefs:\n    - name: custom\n      type: helm\n      valuesFile: " + smallValues + "\n      overrides:\n        enabled: false\n")
 			},
 			want: []StaticDiagnostic{wantReference("registry.yaml", "components[custom].sizing.file", "info", CatalogReferenceSizingFile, smallSizing)},
 		},
@@ -894,6 +895,11 @@ func TestUnreadCatalogReferences(t *testing.T) {
 			name:      "manifest a recipe reads",
 			edit:      func(files map[string][]byte) { delete(files, smallManifest) },
 			wantFatal: []string{smallManifest},
+		},
+		{
+			name:      "sizing file of a component a recipe enables",
+			edit:      func(files map[string][]byte) { delete(files, smallSizing) },
+			wantFatal: []string{smallSizing},
 		},
 		{
 			// The build reads the health check, so it fails too.
