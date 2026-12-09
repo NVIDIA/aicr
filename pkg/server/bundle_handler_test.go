@@ -258,6 +258,7 @@ func TestDecodeBundleRecipe_ScaleClosedFieldSet(t *testing.T) {
 		wantErr string
 	}{
 		{"checks only", `{"checks":["alpha"]}`, ""},
+		{"checks with a JSON-only escape", `{"checks":["al\/pha"]}`, ""},
 		{"timeout", `{"checks":["alpha"],"timeout":"5m"}`, "timeout"},
 		{"constraints", `{"checks":["alpha"],"constraints":[]}`, "constraints"},
 	} {

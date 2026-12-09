@@ -33,6 +33,7 @@ import (
 	"aicr.run/pkg/deprecation"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/header"
+	"aicr.run/pkg/serializer"
 	"gopkg.in/yaml.v3"
 )
 
@@ -396,7 +397,7 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 			return nil
 		}
 
-		if scaleErr := rejectScaleExtraFields(content, true, path); scaleErr != nil {
+		if scaleErr := rejectScaleExtraFields(content, serializer.FormatYAML, true, path); scaleErr != nil {
 			return scaleErr
 		}
 
