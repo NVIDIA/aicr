@@ -599,6 +599,12 @@ registry that overrides a component's registry default (`defaultVersion` /
 explicit pin still wins. See
 issue [#1616](https://github.com/NVIDIA/aicr/issues/1616).
 
+A pin of a component with a `recipes/components/<name>/images.yaml` also
+needs an entry in that file for the pinned version, in the repository or in
+the `--data` tree's copy. Without one, `aicr mirror list` omits the images
+that component's operator launches, with a warning. See
+[Declared Images](../contributor/component.md#declared-images).
+
 ### Configuration Patterns
 
 **Pattern 1: ValuesFile only** (large, reusable configs)
