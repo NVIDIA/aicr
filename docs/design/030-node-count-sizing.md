@@ -292,8 +292,11 @@ question, and the sizing file's `basis` field leaves room for it.
 non-negative integer; 0 means no count. A negative count is rejected with
 `ErrCodeInvalidRequest` on the CLI, config-file, REST and SDK paths. On
 `argocd-helm` the schema declares it an integer of at least 0, and because
-schema validation can be skipped, the template also fails on a negative or
-fractional `sizing.nodeCount` rather than truncating it into a lower tier.
+schema validation can be skipped, every child Application template also
+fails on a `sizing.nodeCount` that is not a whole number, zero or positive.
+That covers a negative or fractional count, which would otherwise truncate
+into a lower tier, and a boolean or string, which would otherwise convert to
+a number. A bundle with no sized component makes the same check.
 
 ### The sizing file
 

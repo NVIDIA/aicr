@@ -249,8 +249,12 @@ revision or value is unknown or differs from the request, the result cannot
 qualify the requested target.
 
 Bind the deployment's sizing input to each result and print it per entry:
-`none` for defaults, otherwise the explicit GPU node count (`--nodes` or
-its install-time equivalent). Report component tiers only once implemented.
+`none` for defaults, otherwise the explicit GPU node count: `--nodes` given
+with `--size-memory`, or `deployer.sizing.nodeCount` on an `argocd-helm`
+bundle. `--nodes` without `--size-memory` sizes nothing, so it is `none`.
+A count is the input, not the result: one above a component's highest tier,
+or a value the user set, leaves that component's defaults in place, which the
+effective values above record. Report component tiers only once implemented.
 Record whether sizing was observed or signer-declared; do not infer
 defaults from the recipe digest or observed node count. If sizing is
 unknown, say so rather than claiming default sizing. The
