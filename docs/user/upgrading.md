@@ -115,7 +115,7 @@ A listed CRD is exposed to two separate failures.
 | It is upgraded to a version without the CRD | the live CRD carries `helm.sh/resource-policy: keep`. Who owns the CRD by then makes no difference. |
 | It is uninstalled | the manifest the release was installed from marks the CRD `helm.sh/resource-policy: keep`. Adding the annotation to the live CRD afterwards does not count. Helm 4.3 and later also leave a CRD alone once it names another release, and so do Flux and Fleet versions that embed it: helm-controller 1.7 and later, and Fleet 0.17 and later. Earlier helm-controller and Fleet versions, Helm 3, Helm 4.0 through 4.2 and Terraform's Helm provider delete it anyway. |
 
-Most CRDs AICR ships carry the keep policy in their manifests, but not all of them do, and a CRD from your own `manifestFiles` may not. Check every listed CRD as shown below instead of assuming it is kept.
+Most CRDs AICR ships carry the keep policy in their manifests, but one installed by an older bundle, or from your own `manifestFiles`, may not. Check every listed CRD as shown below instead of assuming it is kept.
 
 ### Hand the CRDs over
 
@@ -175,8 +175,8 @@ A release the new bundle no longer contains is handled differently by each deplo
 | Deployer | What happens to the release |
 |---|---|
 | `helm`, `helmfile` | It stays on the cluster. `deploy.sh` and `helmfile apply` install and upgrade the releases in the bundle and uninstall none. |
-| `flux`, `fleet` | It is uninstalled once its HelmRelease or bundle is gone. |
-| `terraform` | `terraform apply` of the new bundle destroys it in the same run, before the new release installs and whether or not the CRDs were handed over. |
+| `flux`, `fleet` | It is uninstalled once its HelmRelease or bundle is gone. Fleet 0.10 and later mark every CRD they deploy `keep` unless the bundle sets `deleteCRDResources`, which AICR's does not, so a CRD Fleet installed reads `keep`. |
+| `terraform` | `terraform apply` of the new bundle destroys it in the same run, possibly before the new release installs, and whether or not the CRDs were handed over. |
 
 Before it is uninstalled, by you or by the deployer, confirm its manifest marks every CRD it carries with the keep policy. Under `terraform` that means before you apply the target. This prints each CRD in the release's manifest with its policy, and needs `yq` v4. The commands below use the `helm` deployer's names. Under `flux` change both: use the release name `OWNED BY` shows after the `/`, which helm-controller composes as `<targetNamespace>-<name>` and shortens with a hash when it is too long for Helm (here `agentgateway-system-agentgateway-crds-post`), and pass the bundle's Flux namespace as `--namespace` (`--flux-namespace` when the bundle was built, `flux-system` by default), not the namespace `OWNED BY` shows. helm-controller stores the release in its HelmRelease's namespace, and the command otherwise reports `release: not found`.
 
