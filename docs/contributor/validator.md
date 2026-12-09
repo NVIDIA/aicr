@@ -210,6 +210,17 @@ per run. Per-phase containers are built from
 | `conformance` | Workload-specific requirements | DRA, gang scheduling, autoscaling |
 | `performance` | Cluster meets perf thresholds | NCCL bandwidth, AIPerf TTFT p99 |
 
+A fourth phase, `scale`, is explicit-only (ADR-033): `validator.PhaseOrder`
+and the default run never include it, `--phase scale` must be the only phase,
+and a recipe opts in with `validation.scale.checks`. A scale check resolves to
+a `scale:` entry in the catalog, not to a `validators:` entry, so it has no
+image or Job in this release. `Validator.PreflightScale` resolves the contract
+(opt-in, entry match, entry rules, enabled component references, and
+`v1.ScaleCheckEnvelope` strictly below `ValidationOperationTimeout` and
+`ValidationSweepMinAge`) before readiness, catalog-derived inputs or any
+cluster call. A live run then returns `ErrCodeUnavailable`; `--no-cluster`
+reports the selected scenarios as skipped.
+
 Performance runs **last** on purpose: its inference-perf benchmark saturates
 every GPU on the node and tears the DynamoGraphDeployment (and, in DRA
 wiring mode, its DRA ResourceClaims) down asynchronously. Running it before

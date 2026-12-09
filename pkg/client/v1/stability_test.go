@@ -96,6 +96,7 @@ func TestStability_RecipeResolution(t *testing.T) {
 	requireSignature[func(string, bool) (bool, error)](aicr.PublishedEvidenceRequired)
 	const _ string = aicr.RequireEvidenceEnvVar
 	requireSignature[func(*aicr.Client, context.Context, *aicr.RecipeResult) error]((*aicr.Client).RequirePublishedEvidence)
+	requireSignature[func(*aicr.Client, context.Context, *aicr.RecipeResult, ...aicr.ValidateOption) error]((*aicr.Client).PreflightScale)
 	requireSignature[func(*aicr.Client, context.Context, *aicr.Criteria, *aicr.Snapshot) (*aicr.RecipeResult, error)]((*aicr.Client).ResolveRecipeFromSnapshot)
 	requireSignature[func(*aicr.Client, context.Context, *aicr.Criteria, *aicr.Snapshot, string) (*aicr.RecipeResult, error)]((*aicr.Client).ResolveRecipeFromSnapshotWithProfile)
 	requireSignature[func(*aicr.Client, context.Context, *aicr.Criteria, *aicr.Snapshot, ...aicr.RecipeResolveOption) (*aicr.RecipeResult, error)]((*aicr.Client).ResolveRecipeFromSnapshotWithOptions)
@@ -456,6 +457,7 @@ func TestStability_TypesAndAliases(t *testing.T) {
 		_ aicr.Phase = aicr.PhaseDeployment
 		_ aicr.Phase = aicr.PhasePerformance
 		_ aicr.Phase = aicr.PhaseConformance
+		_ aicr.Phase = aicr.PhaseScale
 	)
 
 	// Type-alias surface — these are explicitly documented as alias passthroughs

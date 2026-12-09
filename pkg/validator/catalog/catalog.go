@@ -18,8 +18,11 @@
 package catalog
 
 import (
+	"bytes"
 	"context"
+	stderrors "errors"
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"strings"
@@ -40,6 +43,7 @@ type (
 	ValidatorEntry       = v1.ValidatorEntry
 	ResourceRequirements = v1.ResourceRequirements
 	EnvVar               = v1.EnvVar
+	ScaleEntry           = v1.ScaleEntry
 )
 
 // LoadWithDataProvider reads and parses the validator catalog from dp using
@@ -355,6 +359,21 @@ func Parse(data []byte) (*ValidatorCatalog, error) {
 		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to parse catalog YAML", err)
 	}
 
+	// Scale entries are decoded strictly so a misspelled field fails closed;
+	// the other top-level keys keep their historical lenient decode and are
+	// collected by the inline map.
+	var scaleDoc struct {
+		Scale []v1.ScaleEntry      `yaml:"scale"`
+		Rest  map[string]yaml.Node `yaml:",inline"`
+	}
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&scaleDoc); err != nil && !stderrors.Is(err, io.EOF) {
+		return nil, errors.Wrap(errors.ErrCodeInvalidRequest,
+			"failed to parse catalog scale entries (unknown fields are not allowed)", err)
+	}
+	catalog.Scale = scaleDoc.Scale
+
 	if err := validate(&catalog); err != nil {
 		return nil, err
 	}
@@ -412,6 +431,28 @@ func validate(c *ValidatorCatalog) error {
 		}
 	}
 
+	return validateScale(c, seen)
+}
+
+// validateScale checks the scale entries. Names are unique across scale
+// entries and validators so a recipe's check name resolves to exactly one
+// entry. Per-entry rules live on ScaleEntry.Validate so the validator
+// preflight applies the same ones to catalogs built in code.
+func validateScale(c *ValidatorCatalog, validatorNames map[string]bool) error {
+	seen := make(map[string]bool, len(c.Scale))
+	for i, e := range c.Scale {
+		if strings.TrimSpace(e.Name) == "" {
+			return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("scale[%d]: name is required", i))
+		}
+		if seen[e.Name] || validatorNames[e.Name] {
+			return errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("scale[%d]: duplicate name %q: a check name resolves to exactly one catalog entry", i, e.Name))
+		}
+		seen[e.Name] = true
+		if err := e.Validate(); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
