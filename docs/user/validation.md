@@ -100,7 +100,9 @@ can get the VF but no interface, and its traffic falls back to the pod
 network.
 
 The check runs one short-lived pod per NetworkAttachmentDefinition the recipe
-renders, directly or from a `SriovNetwork` or `SriovIBNetwork`. The scheduler
+renders, directly or from a `SriovNetwork` or `SriovIBNetwork`. `aicr validate`
+renders them from the recipe catalog selected for the run, `--data` included,
+before the validator Job starts. The scheduler
 places each pod on a Ready, uncordoned node with a free unit of the network's
 resource, through a node affinity, so the probe never takes a unit the
 scheduler has given a workload. When the run passes `--toleration`, a node
@@ -1460,8 +1462,7 @@ up to 16 well-formed image records, unaliased, including any mirror registry
 host. A record with no digest does not prove the image ran, and a digest
 identifies an image only together with its platform. A report's
 `environment.extra.catalog`, when present, keeps the mode and digest of the
-recipe catalog selected for the run, which the secondary network attachment
-check does not yet read. The signed predicate
+recipe catalog selected for the run. The signed predicate
 records the applied policy in a `redaction` block, and the bundle self-verifies
 exactly like a full one. Pass `--full` to publish the raw payloads instead.
 

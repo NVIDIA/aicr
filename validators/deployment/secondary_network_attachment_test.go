@@ -41,6 +41,7 @@ import (
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/validator/catalog"
 	"aicr.run/pkg/validator/ctrf"
+	"aicr.run/pkg/validator/derive"
 	"aicr.run/pkg/validator/labels"
 	v1 "aicr.run/pkg/validator/v1"
 	"aicr.run/validators"
@@ -48,8 +49,10 @@ import (
 )
 
 const (
-	testOVNNodeSubnets = `{"default":"192.168.1.0/24"}`
-	testMlnxNICs       = "nvidia.com/mlnxnics"
+	testOVNNodeSubnets           = `{"default":"192.168.1.0/24"}`
+	testMlnxNICs                 = "nvidia.com/mlnxnics"
+	sriovIBNetworksComponent     = "sriov-ib-networks"
+	testNetworkOperatorNamespace = "nvidia-network-operator"
 )
 
 // Recipe shapes, as the shipped leaves wire them.
@@ -271,10 +274,18 @@ func attachmentContextWithin(t *testing.T, client *k8sfake.Clientset, refs []rec
 	t.Helper()
 	goCtx, cancel := context.WithTimeout(context.Background(), budget)
 	t.Cleanup(cancel)
+	networks, err := derive.SecondaryNetworks(goCtx, nil, refs)
+	if err != nil {
+		t.Fatalf("deriving secondary networks from the embedded catalog: %v", err)
+	}
 	return &validators.Context{
-		Ctx:             goCtx,
-		Clientset:       client,
-		ValidationInput: &v1.ValidationInput{ComponentRefs: refs},
+		Ctx:       goCtx,
+		Clientset: client,
+		ValidationInput: &v1.ValidationInput{
+			ComponentRefs: refs,
+			InputVersion:  v1.ValidationInputVersion,
+			Catalog:       &v1.CatalogInputs{SecondaryNetworks: networks},
+		},
 	}
 }
 
@@ -1689,4 +1700,12 @@ func TestAwaitProbeRereadsAtDeadline(t *testing.T) {
 			t.Errorf("awaitProbe() verdict = %+v, decided %v; want a failure, never busy", verdict, decided)
 		}
 	})
+}
+
+func networkKeys(networks []secondaryNetwork) []string {
+	out := make([]string, 0, len(networks))
+	for _, n := range networks {
+		out = append(out, n.key())
+	}
+	return out
 }

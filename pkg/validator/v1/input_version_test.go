@@ -46,9 +46,15 @@ func TestCatalogInputVersion(t *testing.T) {
 // The checks that read CatalogInputs are listed at the version that added
 // them. A missing or misspelled entry would credit an older image's verdict.
 func TestCatalogInputVersionsListTheCatalogChecks(t *testing.T) {
-	for _, check := range []string{"nccl-all-reduce-bw", "nccl-all-reduce-bw-net", "nccl-all-reduce-bw-nvls", ExpectedResourcesCheckName} {
-		if version, ok := CatalogInputVersion(check); !ok || version != 2 {
-			t.Errorf("CatalogInputVersion(%q) = %d, %v; want 2, true", check, version, ok)
+	for check, want := range map[string]int{
+		"nccl-all-reduce-bw":                2,
+		"nccl-all-reduce-bw-net":            2,
+		"nccl-all-reduce-bw-nvls":           2,
+		ExpectedResourcesCheckName:          2,
+		SecondaryNetworkAttachmentCheckName: 3,
+	} {
+		if version, ok := CatalogInputVersion(check); !ok || version != want {
+			t.Errorf("CatalogInputVersion(%q) = %d, %v; want %d, true", check, version, ok, want)
 		}
 	}
 }
