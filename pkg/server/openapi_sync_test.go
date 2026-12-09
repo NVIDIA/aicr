@@ -25,9 +25,12 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// TestOpenAPIEnumsMatchGoTypes asserts that every criteria-field enum in
-// api/aicr/v1/server.yaml matches the canonical list returned by the
-// corresponding pkg/recipe.GetCriteria*Types function.
+// TestOpenAPIEnumsMatchGoTypes asserts that every criteria field in
+// api/aicr/v1/server.yaml lists, in x-aicr-builtin-values, the canonical
+// built-in values returned by the corresponding pkg/recipe.GetCriteria*Types
+// function, and that no criteria field carries a closed enum: a catalog the
+// server serves can define more values, and a closed enum would make a
+// conforming client reject them.
 //
 // Drift here is a contract bug: clients that conform to the OpenAPI spec
 // will reject inputs the server actually accepts (or generate types that
@@ -611,12 +614,20 @@ func findEnumInSchemaSibling(paramObj *yaml.Node) []string {
 }
 
 // findDirectEnum returns the "enum" array of a schema mapping, or nil.
+// builtinValuesKey lists a criteria field's built-in values without closing
+// the field to a catalog's own.
+const builtinValuesKey = "x-aicr-builtin-values"
+
 func findDirectEnum(schema *yaml.Node) []string {
 	if schema == nil || schema.Kind != yaml.MappingNode {
 		return nil
 	}
 	for i := 0; i+1 < len(schema.Content); i += 2 {
-		if schema.Content[i].Value != "enum" {
+		if schema.Content[i].Value == "enum" {
+			// A closed enum: reported so the comparison fails.
+			return []string{"<closed enum>"}
+		}
+		if schema.Content[i].Value != builtinValuesKey {
 			continue
 		}
 		seq := schema.Content[i+1]

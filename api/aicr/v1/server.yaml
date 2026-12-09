@@ -1033,23 +1033,26 @@ components:
       name: service
       in: query
       required: false
-      description: Kubernetes service/environment type.
+      description: >-
+        Kubernetes service/environment type. The built-in values are listed in
+        x-aicr-builtin-values; a catalog the server serves can define more.
       schema:
         type: string
-        enum: [eks, gke, aks, oke, ocp, kind, lke, bcm, metal3, rke2, generic, k0s, mk8s, nvke, cks, any]
+        x-aicr-builtin-values: [eks, gke, aks, oke, ocp, kind, lke, bcm, metal3, rke2, generic, k0s, mk8s, nvke, cks, any]
         default: any
     Accelerator:
       name: accelerator
       in: query
       required: false
       description: >-
-        GPU/accelerator type. The earlier Vera Rubin accelerator value is
-        deprecated in favor of `vera-rubin-nvl72`: it is still accepted
-        through v1, and the response then carries a Link header with
-        rel="deprecation".
+        GPU/accelerator type. The built-in values are listed in
+        x-aicr-builtin-values; a catalog the server serves can define more.
+        The earlier Vera Rubin accelerator value is deprecated in favor of
+        `vera-rubin-nvl72`: it is still accepted through v1, and the response
+        then carries a Link header with rel="deprecation".
       schema:
         type: string
-        enum: [h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any]
+        x-aicr-builtin-values: [h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any]
         default: any
     GPUAlias:
       name: gpu
@@ -1062,34 +1065,40 @@ components:
         rel="deprecation".
       schema:
         type: string
-        enum: [h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any]
+        x-aicr-builtin-values: [h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any]
         default: any
     Intent:
       name: intent
       in: query
       required: false
-      description: Workload intent.
+      description: >-
+        Workload intent. The built-in values are listed in
+        x-aicr-builtin-values; a catalog the server serves can define more.
       schema:
         type: string
-        enum: [training, inference, any]
+        x-aicr-builtin-values: [training, inference, any]
         default: any
     OS:
       name: os
       in: query
       required: false
-      description: GPU node operating system.
+      description: >-
+        GPU node operating system. The built-in values are listed in
+        x-aicr-builtin-values; a catalog the server serves can define more.
       schema:
         type: string
-        enum: [ubuntu, rhel, cos, amazonlinux, ol, talos, sles, rocky, any]
+        x-aicr-builtin-values: [ubuntu, rhel, cos, amazonlinux, ol, talos, sles, rocky, any]
         default: any
     Platform:
       name: platform
       in: query
       required: false
-      description: Platform/framework type.
+      description: >-
+        Platform/framework type. The built-in values are listed in
+        x-aicr-builtin-values; a catalog the server serves can define more.
       schema:
         type: string
-        enum: [dynamo, kubeflow, kueue, nim, runai, slurm, any]
+        x-aicr-builtin-values: [dynamo, kubeflow, kueue, nim, runai, slurm, any]
         default: any
     Nodes:
       name: nodes
@@ -1520,13 +1529,16 @@ components:
 
     Criteria:
       type: object
-      description: Strict recipe criteria specification for v2 request bodies
+      description: >-
+        Strict recipe criteria specification for v2 request bodies. Each
+        field's built-in values are listed in x-aicr-builtin-values; a catalog
+        the server serves can define more.
       additionalProperties: false
       properties:
         service:
           type: string
           description: Kubernetes service type
-          enum: [eks, gke, aks, oke, ocp, kind, lke, bcm, metal3, rke2, generic, k0s, mk8s, nvke, cks, any]
+          x-aicr-builtin-values: [eks, gke, aks, oke, ocp, kind, lke, bcm, metal3, rke2, generic, k0s, mk8s, nvke, cks, any]
           example: eks
         accelerator:
           type: string
@@ -1535,22 +1547,22 @@ components:
             deprecated in favor of `vera-rubin-nvl72`: it is still accepted
             through v1, and the response then carries a Link header with
             rel="deprecation".
-          enum: [h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any]
+          x-aicr-builtin-values: [h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any]
           example: h100
         intent:
           type: string
           description: Workload intent
-          enum: [training, inference, any]
+          x-aicr-builtin-values: [training, inference, any]
           example: training
         os:
           type: string
           description: Operating system family
-          enum: [ubuntu, rhel, cos, amazonlinux, ol, talos, sles, rocky, any]
+          x-aicr-builtin-values: [ubuntu, rhel, cos, amazonlinux, ol, talos, sles, rocky, any]
           example: ubuntu
         platform:
           type: string
           description: Platform/framework type
-          enum: [dynamo, kubeflow, kueue, nim, runai, slurm, any]
+          x-aicr-builtin-values: [dynamo, kubeflow, kueue, nim, runai, slurm, any]
           example: kubeflow
         nodes:
           type: integer
