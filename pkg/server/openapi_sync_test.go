@@ -668,3 +668,52 @@ func equalStrings(a, b []string) bool {
 	}
 	return true
 }
+
+// TestOpenAPICatalogHeadersOnHandlerResponses asserts that every response the
+// /v1/recipe, /v1/query and /v1/bundle handlers write declares both catalog
+// identity headers through the shared components, errors included. The
+// server sets them on every response the route handlers write
+// (TestWithCatalogHeadersOnEveryRouteAndStatus); a 429 comes from the rate
+// limiter, before the handler, and carries neither.
+func TestOpenAPICatalogHeadersOnHandlerResponses(t *testing.T) {
+	specPath := filepath.Join("..", "..", "api", "aicr", "v1", "server.yaml")
+	data, err := os.ReadFile(specPath)
+	if err != nil {
+		t.Fatalf("read spec %q: %v", specPath, err)
+	}
+	var spec map[string]any
+	if err := yaml.Unmarshal(data, &spec); err != nil {
+		t.Fatalf("parse spec: %v", err)
+	}
+	want := map[string]string{
+		"X-Catalog-Mode":   "#/components/headers/CatalogMode",
+		"X-Catalog-Digest": "#/components/headers/CatalogDigest",
+	}
+	operations := 0
+	for _, path := range []string{"/v1/recipe", "/v1/query", "/v1/bundle"} {
+		item := openAPIObjectAt(t, spec, "paths", path)
+		for _, method := range []string{"head", "get", "post"} {
+			if _, ok := item[method]; !ok {
+				continue
+			}
+			operations++
+			responses := openAPIObjectAt(t, item, method, "responses")
+			for code := range responses {
+				if code == "429" {
+					continue
+				}
+				response := openAPIObject(t, responses[code], path+" "+method+" "+code)
+				headers, _ := response["headers"].(map[string]any)
+				for name, ref := range want {
+					header, _ := headers[name].(map[string]any)
+					if header["$ref"] != ref {
+						t.Errorf("%s %s %s: header %s = %v, want $ref %s", method, path, code, name, headers[name], ref)
+					}
+				}
+			}
+		}
+	}
+	if operations != 7 {
+		t.Errorf("checked %d operations, want 7", operations)
+	}
+}

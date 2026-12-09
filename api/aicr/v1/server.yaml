@@ -151,11 +151,19 @@ paths:
         '400':
           description: Invalid criteria, profile selection, or query parameter (headers only)
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: '#/components/headers/RequestIdResponse'
         '404':
           description: Resolved recipe has no committed evidence pointer (headers only)
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: '#/components/headers/RequestIdResponse'
         '429':
@@ -176,11 +184,19 @@ paths:
         '500':
           description: Internal server error (headers only)
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: '#/components/headers/RequestIdResponse'
         '504':
           description: Recipe resolution or an upstream operation timed out (headers only)
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: '#/components/headers/RequestIdResponse'
     get:
@@ -230,6 +246,10 @@ paths:
         "400":
           description: Invalid criteria, profile selection, or query parameter
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -239,6 +259,10 @@ paths:
         "404":
           description: Resolved recipe has no committed evidence pointer
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -267,6 +291,10 @@ paths:
         "504":
           description: Recipe resolution or an upstream operation timed out
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -276,6 +304,10 @@ paths:
         "500":
           description: Internal server error
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -332,6 +364,10 @@ paths:
         "400":
           description: Invalid request envelope, criteria, or profile selection
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -341,6 +377,10 @@ paths:
         "413":
           description: Request body exceeds the maximum allowed size
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -350,6 +390,10 @@ paths:
         "404":
           description: Resolved recipe has no committed evidence pointer
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -378,6 +422,10 @@ paths:
         "504":
           description: Recipe resolution or an upstream operation timed out
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -387,6 +435,10 @@ paths:
         "500":
           description: Internal server error
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -442,11 +494,19 @@ paths:
         '400':
           description: Invalid criteria, profile selection, or query parameter (headers only)
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: '#/components/headers/RequestIdResponse'
         '404':
           description: Selector path not found, or the resolved recipe has no committed evidence pointer (headers only)
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: '#/components/headers/RequestIdResponse'
         '429':
@@ -467,11 +527,19 @@ paths:
         '500':
           description: Internal server error (headers only)
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: '#/components/headers/RequestIdResponse'
         '504':
           description: Recipe resolution or an upstream operation timed out (headers only)
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: '#/components/headers/RequestIdResponse'
     get:
@@ -520,6 +588,10 @@ paths:
         "400":
           description: Invalid criteria, profile selection, or query parameter
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -529,6 +601,10 @@ paths:
         "404":
           description: Selector path not found, or the resolved recipe has no committed evidence pointer
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -557,6 +633,10 @@ paths:
         "504":
           description: Recipe resolution or an upstream operation timed out
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -566,6 +646,10 @@ paths:
         "500":
           description: Internal server error
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -622,6 +706,10 @@ paths:
         "400":
           description: Invalid request envelope, criteria, or profile selection
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -631,6 +719,10 @@ paths:
         "413":
           description: Request body exceeds the maximum allowed size
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -640,6 +732,10 @@ paths:
         "404":
           description: Selector path not found, or the resolved recipe has no committed evidence pointer
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -668,6 +764,10 @@ paths:
         "504":
           description: Recipe resolution or an upstream operation timed out
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -677,6 +777,10 @@ paths:
         "500":
           description: Internal server error
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -794,6 +898,10 @@ paths:
         "400":
           description: Invalid Content-Type, recipe, profile lock violation, or bundle option
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -803,6 +911,10 @@ paths:
         "401":
           description: Authentication failed while pulling a vendored chart
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -812,6 +924,10 @@ paths:
         "404":
           description: A requested vendored chart was not found
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -821,6 +937,10 @@ paths:
         "409":
           description: A vendored chart's archive does not match the digest its registry entry pins (helm.defaultDigest)
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -830,6 +950,10 @@ paths:
         "413":
           description: Request body exceeds the maximum allowed size
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -852,6 +976,10 @@ paths:
         "503":
           description: A required bundling dependency or upstream service is unavailable
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -861,6 +989,10 @@ paths:
         "504":
           description: Bundle generation or an upstream operation timed out
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -870,6 +1002,10 @@ paths:
         "500":
           description: Internal server error
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
