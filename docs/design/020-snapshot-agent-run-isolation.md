@@ -380,3 +380,15 @@ mode of the snapshot agent holds cluster-scoped write or `pods/exec`. The
 run-isolation argument is unchanged — per-run identities still prevent RBAC
 additivity across runs — it simply no longer has a mutating case to protect
 against. The body is left as the historical record.
+
+## Amendment: opt-in NIC configuration daemon bootstrap
+
+`aicr snapshot --discover-network --bootstrap-nic-daemon` installs
+k8s-launch-kit's discovery `nic-configuration-daemon` when the cluster has
+none, and removes it after the run. The write is issued by the CLI under the
+caller's credentials, before the agent Job exists, and never by the agent:
+the Job's ClusterRole is the same read-only set with or without the flag, so
+the statement above still holds. The daemon's namespace, ClusterRole and
+ClusterRoleBinding carry fixed k8s-launch-kit names and are not run-scoped;
+two concurrent bootstrapping runs against one cluster are not isolated from
+each other, and the second finds the first's daemon and uses it.

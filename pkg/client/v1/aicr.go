@@ -2633,6 +2633,9 @@ func (c *Client) CollectSnapshot(ctx context.Context, cfg *AgentConfig) (*Snapsh
 	if budget <= 0 {
 		budget = defaults.SnapshotOperationTimeout
 	}
+	if cfg.BootstrapNICDaemon {
+		budget += defaults.NICDaemonBootstrapBudget
+	}
 	ctx, cancel := context.WithTimeout(ctx, budget+defaults.SnapshotOperationGrace)
 	defer cancel()
 

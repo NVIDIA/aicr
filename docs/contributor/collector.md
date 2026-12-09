@@ -278,6 +278,9 @@ belongs in `pkg/validator`, not `pkg/collector`.
 No collector performs mutating calls, including the network collector's
 `DiscoverNetwork` mode (see the note at the top of this page), which uses
 k8s-launch-kit's read-only entry point precisely so that this rule holds.
+The opt-in `--bootstrap-nic-daemon` install of that daemon is a mutation, so
+it lives in `pkg/snapshotter` (`nicdaemon.go`) and runs from the CLI with the
+caller's credentials before the agent Job; the collector is unchanged.
 
 ## Concurrency Rules
 
