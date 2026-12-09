@@ -949,9 +949,10 @@ client, err := aicr.NewClient(
   `INVALID_REQUEST` when a filesystem source cannot be captured, instead of
   loading it uncaptured with no catalog identity. When the capture refuses the
   directory, the error names the reason and the fix. With an artifact
-  inventory (`artifacts/inventory.yaml`), the catalog is read while the
-  inventory is composed, before the capture, so an unreadable file there
-  fails construction with the read error alone.
+  inventory (`artifacts/inventory.yaml`), composing the inventory captures the
+  catalog instead, so a refusal there fails construction with its own error
+  and no remedy. A catalog directory the process cannot read or search fails
+  earlier, when the directory is first opened, also without a remedy.
 - **`WithOCISourceTempDir(parent string)`** selects an existing writable
   parent for an OCI-backed Client's private workspace. It is rejected for
   embedded and filesystem sources. Budget capacity for up to a 64 MiB staged

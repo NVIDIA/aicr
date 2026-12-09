@@ -2285,7 +2285,7 @@ func TestCaptureRemedyByCause(t *testing.T) {
 		cause error
 		want  string
 	}{
-		{"unreadable file", &fs.PathError{Op: "openat", Path: "x.txt", Err: fs.ErrPermission}, "read and execute (search) access to every directory"},
+		{"unreadable file", &fs.PathError{Op: "openat", Path: "x.txt", Err: fs.ErrPermission}, "or remove a file that must stay private"},
 		{"capture budget expired", aicrerrors.WrapCtxErr(context.DeadlineExceeded, aicrerrors.ErrCodeTimeout, "walk"), "capture time limit"},
 		{"catalog contents", aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, "not a regular file"), "directory of regular files"},
 	}

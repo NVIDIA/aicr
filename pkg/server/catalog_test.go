@@ -285,7 +285,7 @@ func TestNewCatalogClientNamesUnreadableCatalog(t *testing.T) {
 		_ = client.Close()
 	}
 	errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
-	if err == nil || !strings.Contains(err.Error(), "read and execute (search) access to every directory") {
+	if err == nil || !strings.Contains(err.Error(), "or remove a file that must stay private") {
 		t.Errorf("newCatalogClient() = %v, want it to name the permission fix", err)
 	}
 }
