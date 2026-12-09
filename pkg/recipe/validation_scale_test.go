@@ -269,6 +269,22 @@ func TestScaleFieldClosure(t *testing.T) {
 		errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest, "timeout")
 	})
 
+	// Valid JSON that yaml.v3 cannot parse must not be refused by the guard.
+	for _, tt := range []struct{ name, source, version, scale string }{
+		{"escaped slash", `https:\/\/helm.ngc.nvidia.com\/nvidia`, "v1", ``},
+		{"surrogate pair escape", `https://helm.ngc.nvidia.com/nvidia`, `\ud83d\ude00`, ``},
+		{"escaped checks", `https://helm.ngc.nvidia.com/nvidia`, "v1", `,"validation":{"scale":{"\u0063hecks":["al\/pha"]}}`},
+		{"duplicate key", `https://helm.ngc.nvidia.com/nvidia`, "v1", `,"criteria":{"service":"eks"}`},
+	} {
+		t.Run("hydrated result json accepts "+tt.name, func(t *testing.T) {
+			doc := `{"kind":"RecipeResult","apiVersion":"aicr.run/v1","metadata":{"version":"` + tt.version + `"},"criteria":{"service":"eks"},` +
+				`"componentRefs":[{"name":"gpu-operator","type":"Helm","source":"` + tt.source + `"}]` + tt.scale + `}`
+			if _, err := DecodeRecipeResult([]byte(doc), serializer.FormatJSON); err != nil {
+				t.Fatalf("DecodeRecipeResult() = %v, want nil", err)
+			}
+		})
+	}
+
 	t.Run("checks alone is accepted", func(t *testing.T) {
 		t.Cleanup(ResetMetadataStoreForTesting)
 		dp := newInMemoryProvider("closure-ok", map[string][]byte{

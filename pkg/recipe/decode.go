@@ -60,7 +60,7 @@ func DecodeRecipeResult(data []byte, format serializer.Format) (*RecipeResult, e
 		}
 	}
 
-	if scaleErr := rejectScaleExtraFields(data, false, "recipe artifact"); scaleErr != nil {
+	if scaleErr := rejectScaleExtraFields(data, format, false, "recipe artifact"); scaleErr != nil {
 		return nil, scaleErr
 	}
 

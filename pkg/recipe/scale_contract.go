@@ -15,48 +15,79 @@
 package recipe
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
 
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/serializer"
 	"gopkg.in/yaml.v3"
 )
 
 // scaleChecksField is the only key validation.scale accepts.
 const scaleChecksField = "checks"
 
+// scaleDocument is the part of a raw recipe document that carries
+// validation.scale. V is the decoder's raw value type: the key set is read
+// without decoding the values. The validation block sits under spec for
+// RecipeMetadata and at the top level for RecipeResult.
+type scaleDocument[V any] struct {
+	Validation *struct {
+		Scale map[string]V `json:"scale" yaml:"scale"`
+	} `json:"validation" yaml:"validation"`
+	Spec *struct {
+		Validation *struct {
+			Scale map[string]V `json:"scale" yaml:"scale"`
+		} `json:"validation" yaml:"validation"`
+	} `json:"spec" yaml:"spec"`
+}
+
+// scaleKeys returns the validation.scale keys of one raw document: the
+// overlay's spec.validation.scale, or a RecipeResult's validation.scale.
+func (d *scaleDocument[V]) scaleKeys(overlay bool) []string {
+	var scale map[string]V
+	switch {
+	case overlay && d.Spec != nil && d.Spec.Validation != nil:
+		scale = d.Spec.Validation.Scale
+	case !overlay && d.Validation != nil:
+		scale = d.Validation.Scale
+	}
+	keys := make([]string, 0, len(scale))
+	for key := range scale {
+		keys = append(keys, key)
+	}
+	return keys
+}
+
 // rejectScaleExtraFields fails when the raw recipe document declares any
 // validation.scale key other than checks. Profile-bearing documents are also
 // decoded strictly, but the default track decodes leniently and would drop
 // the key without error, so the closed field set is checked on the raw bytes
-// for every track. JSON is parsed by the YAML decoder, which reads it as a
-// subset. The validation block sits under spec for RecipeMetadata and at the
-// top level for RecipeResult.
-func rejectScaleExtraFields(data []byte, overlay bool, source string) error {
-	var doc struct {
-		Validation *struct {
-			Scale map[string]yaml.Node `yaml:"scale"`
-		} `yaml:"validation"`
-		Spec *struct {
-			Validation *struct {
-				Scale map[string]yaml.Node `yaml:"scale"`
-			} `yaml:"validation"`
-		} `yaml:"spec"`
+// for every track. The document is parsed with the decoder that matches its
+// format: YAML 1.2 is not a superset of JSON in yaml.v3 (it rejects \/ and
+// UTF-16 surrogate escapes), so a JSON document goes through encoding/json,
+// the parser the artifact reader uses.
+func rejectScaleExtraFields(data []byte, format serializer.Format, overlay bool, source string) error {
+	var keys []string
+	var parseErr error
+	if format == serializer.FormatJSON {
+		var doc scaleDocument[json.RawMessage]
+		if parseErr = json.Unmarshal(data, &doc); parseErr == nil {
+			keys = doc.scaleKeys(overlay)
+		}
+	} else {
+		var doc scaleDocument[yaml.Node]
+		if parseErr = yaml.Unmarshal(data, &doc); parseErr == nil {
+			keys = doc.scaleKeys(overlay)
+		}
 	}
-	if err := yaml.Unmarshal(data, &doc); err != nil {
+	if parseErr != nil {
 		return errors.Wrap(errors.ErrCodeInvalidRequest,
-			fmt.Sprintf("failed to inspect validation.scale in %s", source), err)
-	}
-	var scale map[string]yaml.Node
-	switch {
-	case overlay && doc.Spec != nil && doc.Spec.Validation != nil:
-		scale = doc.Spec.Validation.Scale
-	case !overlay && doc.Validation != nil:
-		scale = doc.Validation.Scale
+			fmt.Sprintf("failed to inspect validation.scale in %s", source), parseErr)
 	}
 	var extra []string
-	for key := range scale {
+	for _, key := range keys {
 		if key != scaleChecksField {
 			extra = append(extra, key)
 		}

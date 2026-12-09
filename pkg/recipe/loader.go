@@ -98,7 +98,7 @@ func LoadFromFileWithProviderProfile(
 				kind, RecipeResultKind))
 	}
 
-	if scaleErr := rejectScaleExtraFields(sourceData, sourceHeader.Kind == RecipeMetadataKind, path); scaleErr != nil {
+	if scaleErr := rejectScaleExtraFields(sourceData, sourceFormat, sourceHeader.Kind == RecipeMetadataKind, path); scaleErr != nil {
 		return nil, scaleErr
 	}
 
