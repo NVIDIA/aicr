@@ -143,11 +143,20 @@ func (c *mirrorCandidate) componentValues(ctx context.Context, rec *recipe.Recip
 // Discover takes a loaded RecipeResult and returns a MirrorList by
 // rendering each component's chart and extracting images.
 //
-// Manifest and component-values reads both route through the recipe's bound
-// DataProvider (rec.DataProvider()), so a recipe built against a `--data`
-// overlay sees overlay-provided manifests and values consistently. When the
+// Manifest, component-values and images.yaml reads route through the recipe's
+// bound DataProvider (rec.DataProvider()), so a recipe built against a `--data`
+// overlay sees overlay-provided manifests, values and declared images
+// consistently. When the
 // recipe carries no bound provider, reads fall back to the package-global
 // embedded provider inside recipe.GetManifestContentWithContext.
+//
+// Each component also contributes the images its images.yaml declares for the
+// chart version it deploys, such as images its operator launches at run time.
+// They are listed at the references the file names, and value overrides do not
+// change them. An images.yaml that is unreadable, has no entry for that
+// version, matches several entries from other repositories, or belongs to a
+// component that deploys no external Helm chart is a warning on the component.
+// A malformed one, or a read that is canceled or times out, is a fatal error.
 //
 // A component whose values cannot be hydrated is a fatal error, not a warning.
 // The returned MirrorList is a completeness claim — the full set of images an
@@ -284,6 +293,12 @@ func (l *Lister) Discover(ctx context.Context, rec *recipe.RecipeResult) (*Mirro
 					}
 				}
 			}
+
+			declared, declaredErr := declaredImages(gctx, dp, compRef, &ci)
+			if declaredErr != nil {
+				return declaredErr
+			}
+			allImages = append(allImages, declared...)
 
 			slices.Sort(allImages)
 			ci.Images = slices.Compact(allImages)
