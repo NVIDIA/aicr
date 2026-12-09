@@ -21,9 +21,12 @@ import (
 	"text/tabwriter"
 )
 
-// Reasons a run that scanned the cluster still leaves CRDOwnersReport
-// unchecked. A run that did not scan gives the at-risk section's reason.
+// Reasons a run leaves CRDOwnersReport unchecked: one that refused the
+// at-risk scan, which the check runs with, and three that scanned the cluster
+// all the same. A run that never asked for a cluster gives the at-risk
+// section's reason.
 const (
+	CRDOwnersDeclined       = "the CRD owner check runs with the at-risk scan, which was explicitly turned off"
 	CRDOwnersNoHelmRelease  = "this deployer installs no Helm release, so nothing checks who owns a CRD"
 	CRDOwnersNoDeployer     = "no deployer was named, and the release a CRD is installed from depends on it"
 	CRDOwnersBundleNoRecord = "the target bundle has no bundle-info.yaml, so the release each of its " +

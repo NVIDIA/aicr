@@ -79,8 +79,11 @@ type UpgradeCheckRequest struct {
 	// Empty is the namespace the operator's chart installs into.
 	OperatorNamespace string
 
-	// ScanAtRisk additionally reports the objects the crossed transition
-	// records name that carry no deployer ownership marker.
+	// ScanAtRisk turns on or off the two advisory cluster checks: the
+	// at-risk scan, which reports the objects the crossed transition records
+	// name that carry no deployer ownership marker, and the CRD owner check,
+	// which lists every CRD the target installs from manifest files that
+	// another Helm release owns and reads every CRD on the cluster to do so.
 	//
 	// It is an axis of its own rather than a consequence of From, per ADR-021
 	// Decision 5: the scan needs a cluster wherever the `from` table came
@@ -91,8 +94,9 @@ type UpgradeCheckRequest struct {
 	// with: nil leaves the implication in force, a pointer to true asks for
 	// the scan whatever the source, and a pointer to false suppresses it even
 	// for a cluster read. An explicit refusal wins, and the report then
-	// accounts for the empty section with NotScannedDeclined rather than
-	// reporting a cluster that was there as one never offered.
+	// accounts for the two empty sections with NotScannedDeclined and
+	// CRDOwnersDeclined rather than reporting a cluster that was there as one
+	// never offered.
 	ScanAtRisk *bool
 }
 
@@ -148,10 +152,10 @@ func WriteUpgradeReportTable(w io.Writer, report *UpgradeReport) error {
 //     asked for without a Deployer, or a manual or blocked result needs a
 //     Deployer that was not supplied.
 //   - Loader, resolver, cluster-read and record errors propagate with their
-//     own codes. The advisory at-risk scan is the one exception: its failure
-//     is reported in the section it could not fill, unless the caller's own
-//     context died, which is ErrCodeCanceled or ErrCodeTimeout like anywhere
-//     else.
+//     own codes. The two advisory cluster checks, the at-risk scan and the
+//     CRD owner check, are the exception: a failure of either is reported in
+//     the section it could not fill, unless the caller's own context died,
+//     which is ErrCodeCanceled or ErrCodeTimeout like anywhere else.
 func (c *Client) UpgradeCheck(ctx context.Context, req UpgradeCheckRequest) (*UpgradeReport, error) {
 	if c == nil {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "aicr client not initialized")
@@ -460,7 +464,7 @@ func (c *Client) upgradeCheckAdvisories(ctx context.Context, req UpgradeCheckReq
 		// sections are filled here instead of being left to NewReport's offline
 		// default, which would report access that existed as access nobody had.
 		return &upgrade.AtRiskReport{Reason: upgrade.NotScannedDeclined},
-			&upgrade.CRDOwnersReport{Reason: upgrade.NotScannedDeclined}, nil
+			&upgrade.CRDOwnersReport{Reason: upgrade.CRDOwnersDeclined}, nil
 	case req.From == FromCluster || scanRequested:
 		atRisk, err := c.upgradeCheckScan(ctx, req.Kubeconfig, upgrade.AffectedKinds(results))
 		if err != nil {
@@ -548,6 +552,11 @@ func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
 				continue
 			}
 			release := manifestRelease(info.Layout.Releases, declared, ref.Name, pre)
+			if release == nil && pre {
+				// The writer emits no "-pre" release when every pre-manifest
+				// renders empty, so its absence installs no CRD.
+				continue
+			}
 			if release == nil {
 				return nil, "", errors.New(errors.ErrCodeNotFound, fmt.Sprintf(
 					"the bundle records no release for the manifest files of component %s", ref.Name))

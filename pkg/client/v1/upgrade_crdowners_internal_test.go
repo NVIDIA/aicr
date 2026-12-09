@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -150,7 +151,7 @@ func TestUpgradeCheckCRDOwnersNotChecked(t *testing.T) {
 		{"argo cd runs no ownership check", UpgradeCheckRequest{From: FromCluster, Deployer: "argocd"},
 			upgrade.CRDOwnersNoHelmRelease},
 		{"the scan was turned off", UpgradeCheckRequest{From: FromCluster, Deployer: "helm", ScanAtRisk: &refuse},
-			upgrade.NotScannedDeclined},
+			upgrade.CRDOwnersDeclined},
 		{"an artifact comparison scans with no deployer named", UpgradeCheckRequest{ScanAtRisk: &request},
 			upgrade.CRDOwnersNoDeployer},
 		{"an artifact comparison asks for no cluster", UpgradeCheckRequest{}, upgrade.NotScannedOffline},
@@ -182,7 +183,8 @@ func TestUpgradeCheckCRDOwnersNotChecked(t *testing.T) {
 // crdOwnerBundle writes the target of crdOwnerCluster out as a bundle built
 // for deployer: the recipe, a record of two releases, and the two manifest
 // files under the names given, each holding one CRD named for its release.
-func crdOwnerBundle(t *testing.T, recipePath, deployer string, files [2]string) string {
+// The record leaves out each release named in unrecorded.
+func crdOwnerBundle(t *testing.T, recipePath, deployer string, files [2]string, unrecorded ...string) string {
 	t.Helper()
 	doc, err := os.ReadFile(recipePath)
 	if err != nil {
@@ -216,7 +218,8 @@ func crdOwnerBundle(t *testing.T, recipePath, deployer string, files [2]string) 
 	info := &bundleinfo.BundleInfo{
 		Build: bundleinfo.Build{Deployer: deployer, Recipe: bundleinfo.Recipe{
 			Path: bundler.RecipeFileName, Digest: "sha256:" + strings.Repeat("0", 64)}},
-		Layout: bundleinfo.Layout{Entrypoint: "deploy.sh", Releases: releases},
+		Layout: bundleinfo.Layout{Entrypoint: "deploy.sh", Releases: slices.DeleteFunc(releases,
+			func(r bundleinfo.Release) bool { return slices.Contains(unrecorded, r.Name) })},
 	}
 	if _, err = bundleinfo.Write(t.Context(), dir, info); err != nil {
 		t.Fatalf("setup: write bundle record: %v", err)
@@ -269,12 +272,16 @@ func TestUpgradeCheckCRDOwnersReadsABundleTarget(t *testing.T) {
 }
 
 // The lookup finds each manifest file where the bundler puts it. A file whose
-// render is empty is never written, and that installs no CRD: it is not a
-// bundle the check could not read.
+// render is empty is never written, and a component whose pre-manifests all
+// render empty gets no "-pre" release at all. Both install no CRD: neither is
+// a bundle the check could not read.
 func TestUpgradeCheckCRDOwnersReadsWhatTheBundlerWrites(t *testing.T) {
 	t.Parallel()
 
-	const conditionalManifest = "components/example-crds/manifests/conditional.yaml"
+	const (
+		conditionalManifest    = "components/example-crds/manifests/conditional.yaml"
+		conditionalPreManifest = "components/example-crds/manifests/conditional-pre.yaml"
+	)
 	tests := []struct {
 		deployer bundleconfig.DeployerType
 		want     [2]string
@@ -292,14 +299,16 @@ func TestUpgradeCheckCRDOwnersReadsWhatTheBundlerWrites(t *testing.T) {
 			conditional := append(append([]byte("{{- if .Values.neverSet }}\n"),
 				crdManifest("conditional.example.io")...), []byte("{{- end }}\n")...)
 			f := &fakeCluster{source: manifestSource(t, map[string][]byte{
-				crdsOnlyManifest:    crdManifest("widgets.example.io"),
-				conditionalManifest: conditional,
-				gatewayManifest:     crdManifest("routes.example.io"),
+				crdsOnlyManifest:       crdManifest("widgets.example.io"),
+				conditionalManifest:    conditional,
+				conditionalPreManifest: conditional,
+				gatewayManifest:        crdManifest("routes.example.io"),
 			})}
 			recipePath := filepath.Join(t.TempDir(), "to.yaml")
 			doc := "kind: RecipeResult\napiVersion: aicr.run/v1\nmetadata:\n  version: test\ncomponentRefs:\n" +
 				"  - name: example-crds\n    type: Helm\n    namespace: example-system\n" +
 				"    manifestFiles:\n      - " + crdsOnlyManifest + "\n      - " + conditionalManifest + "\n" +
+				"    preManifestFiles:\n      - " + conditionalPreManifest + "\n" +
 				"  - name: example-gateway\n    type: Helm\n    source: https://charts.invalid/synthetic\n" +
 				"    chart: synthetic\n    version: 1.0.0\n    namespace: gateway-system\n" +
 				"    manifestFiles:\n      - " + gatewayManifest + "\n"
@@ -349,22 +358,28 @@ func TestUpgradeCheckCRDOwnersUnreadableBundleTarget(t *testing.T) {
 		files [2]string
 		// relisted replaces the gateway manifest's path in the bundle's recipe.
 		relisted   string
+		unrecorded string
 		wantReason string
+		// exact compares the whole reason, for one that carries guidance.
+		exact bool
 	}{
-		{"built before the record existed", "", [2]string{}, "", "has no " + bundleinfo.FileName},
-		{"built for another deployer", "flux", [2]string{crdsOnlyManifest, gatewayManifest}, "",
-			`built for the "flux" deployer`},
-		{"recording a release whose folder is not there", "helm", [2]string{"crds.yaml", ""}, "",
-			"holds no folder for release example-gateway-post"},
-		{"listing a manifest file outside its release", "helm", [2]string{"crds.yaml", "crds.yaml"},
-			"../../001-example-crds/templates/crds.yaml", "is not a path inside a release"},
+		{name: "built before the record existed", wantReason: upgrade.CRDOwnersBundleNoRecord, exact: true},
+		{name: "built for another deployer", built: "flux", files: [2]string{crdsOnlyManifest, gatewayManifest},
+			wantReason: `built for the "flux" deployer`},
+		{name: "recording a release whose folder is not there", built: "helm", files: [2]string{"crds.yaml", ""},
+			wantReason: "holds no folder for release example-gateway-post"},
+		{name: "listing a manifest file outside its release", built: "helm", files: [2]string{"crds.yaml", "crds.yaml"},
+			relisted: "../../001-example-crds/templates/crds.yaml", wantReason: "is not a path inside a release"},
+		{name: "recording no release for a component's manifest files", built: "helm",
+			files: [2]string{"crds.yaml", "crds.yaml"}, unrecorded: "example-crds",
+			wantReason: "the bundle records no release for the manifest files of component example-crds"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
 			f, recipePath := crdOwnerCluster(t)
-			bundle := crdOwnerBundle(t, recipePath, tt.built, tt.files)
+			bundle := crdOwnerBundle(t, recipePath, tt.built, tt.files, tt.unrecorded)
 			if tt.relisted != "" {
 				bundled := filepath.Join(bundle, bundler.RecipeFileName)
 				doc, err := os.ReadFile(bundled)
@@ -384,9 +399,13 @@ func TestUpgradeCheckCRDOwnersUnreadableBundleTarget(t *testing.T) {
 			if len(f.crdOpts) != 0 {
 				t.Errorf("CRD owner read called %d times, want none", len(f.crdOpts))
 			}
-			if report.CRDOwners.Checked || !strings.Contains(report.CRDOwners.Reason, tt.wantReason) {
-				t.Errorf("CRDOwners = %+v, want not checked with a reason containing %q",
-					report.CRDOwners, tt.wantReason)
+			matched := strings.Contains(report.CRDOwners.Reason, tt.wantReason)
+			if tt.exact {
+				matched = report.CRDOwners.Reason == tt.wantReason
+			}
+			if report.CRDOwners.Checked || !matched {
+				t.Errorf("CRDOwners = %+v, want not checked with reason %q (exact: %t)",
+					report.CRDOwners, tt.wantReason, tt.exact)
 			}
 		})
 	}
