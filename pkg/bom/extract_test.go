@@ -981,6 +981,21 @@ func TestContainerValueImagesScansEachMappingOnce(t *testing.T) {
 	}
 }
 
+func TestContainerFieldsOfEndsMergeCycle(t *testing.T) {
+	// YAML text cannot express a mapping that merges itself, so the nodes
+	// are built directly.
+	image := &yaml.Node{Kind: yaml.ScalarNode, Value: "quay.io/team/operator:v1"}
+	n := &yaml.Node{Kind: yaml.MappingNode}
+	n.Content = []*yaml.Node{
+		{Kind: yaml.ScalarNode, Tag: yamlMergeTag, Value: "<<"}, {Kind: yaml.AliasNode, Alias: n},
+		{Kind: yaml.ScalarNode, Value: imageKey}, image,
+	}
+	got := containerFieldsOf(n, map[*yaml.Node]*containerFields{})
+	if want := (containerFields{image: image}); got != want {
+		t.Errorf("containerFieldsOf() = %+v, want %+v", got, want)
+	}
+}
+
 func TestContainerFieldsOfUsesMemo(t *testing.T) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte("image: quay.io/team/operator:v1\n"), &doc); err != nil {
