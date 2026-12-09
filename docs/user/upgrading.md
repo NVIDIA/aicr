@@ -121,16 +121,17 @@ Most CRDs AICR ships carry the keep policy in their manifests, but one installed
 
 Check `OWNED BY` first. A CRD moving between AICR components is owned by a release of the AICR bundle you applied before. One owned by another product's release, or by no release at all, is a different situation, and the loop below must not touch it: handing it over removes Helm's refusal, after which each release overwrites the CRD's ownership on its next upgrade and whichever owns it last decides when it is deleted. Resolve that owner first.
 
-Then do both steps, under every deployer, for each CRD an earlier AICR release owns, before you apply the target or remove anything. The keep policy protects the CRD when the old release is upgraded. The ownership change lets the new release install. Set `OLD_RELEASES` to the `OWNED BY` entries you confirmed are AICR's, written as that column shows them, `<namespace>/<release>`, so a release of the same name in another namespace does not count. This loop reads one kubeconfig file for both `aicr` and `kubectl`, saves the JSON report, stops with the reason if the section was not checked, and names every CRD it skips. For each finding it reads the owner from the cluster, not from the report, counting only a CRD labelled `app.kubernetes.io/managed-by=Helm` as owned, as the report does, and makes both changes in one write that carries the CRD's `resourceVersion`, so the API server refuses the write if anything changed the CRD after it was read. It needs `jq`:
+Then do both steps, under every deployer, for each CRD an earlier AICR release owns, before you apply the target or remove anything. The keep policy protects the CRD when the old release is upgraded. The ownership change lets the new release install. Set `OLD_RELEASES` to the `OWNED BY` entries you confirmed are AICR's, written as that column shows them, `<namespace>/<release>`, so a release of the same name in another namespace does not count. This loop reads one kubeconfig file for both `aicr` and `kubectl`, saves the JSON report, stops if `upgrade-check` fails or with the reason if the section was not checked, and names every CRD it skips. For each finding it reads the owner from the cluster, not from the report, counting only a CRD labelled `app.kubernetes.io/managed-by=Helm` as owned, as the report does, and makes both changes in one write that carries the CRD's `resourceVersion`, so the API server refuses the write if anything changed the CRD after it was read. It needs `jq`:
 
 ```bash
 DEPLOYER="helm"   # the deployer you deploy with: the report's release names depend on it
 KCFG="${HOME}/.kube/config"   # one file: aicr and kubectl must read the same cluster
 OLD_RELEASES="agentgateway-system/agentgateway-crds-post"   # space-separated
-aicr upgrade-check --from cluster --to new-recipe.yaml --deployer "${DEPLOYER}" \
-  --kubeconfig "${KCFG}" --format json --fail-on-error=false > crd-owners.json
-if ! jq -e '.crdOwners.checked' crd-owners.json >/dev/null; then
-  echo "CRD owners not checked: $(jq -rs '.[0].crdOwners.reason // "aicr wrote no report"' crd-owners.json)" >&2
+if ! aicr upgrade-check --from cluster --to new-recipe.yaml --deployer "${DEPLOYER}" \
+    --kubeconfig "${KCFG}" --format json --fail-on-error=false > crd-owners.json; then
+  echo "upgrade-check failed; see its error above" >&2
+elif ! jq -e '.crdOwners.checked' crd-owners.json >/dev/null; then
+  echo "CRD owners not checked: $(jq -r '.crdOwners.reason' crd-owners.json)" >&2
 else
   jq -r '.crdOwners.findings[]? | [.name, .release, .namespace] | @tsv' crd-owners.json \
     | while IFS=$'\t' read -r crd release namespace; do
