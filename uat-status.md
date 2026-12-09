@@ -10,24 +10,25 @@ Status follows the lane's most recent result, which must come from the
 most recent nightly batch that was due — a lane that missed it reads `no-run`
 with its last result still linked. The pass count covers the whole window.
 
-Generated 2026-12-08T07:19:19Z from `5c6fa29c9` ([run](https://github.com/NVIDIA/aicr/actions/runs/48009527464)).
+Generated 2026-12-09T08:06:29Z from `f11124b60` ([run](https://github.com/NVIDIA/aicr/actions/runs/48257691486)).
 
-**12 lanes** — 4 passing, 4 failing, 0 not reporting, 4 opted out.
+**13 lanes** — 8 passing, 0 failing, 0 not reporting, 5 opted out.
 
 | Lane | Service / GPU | Status | Window | Last run | Detail | Notes |
 |---|---|---|---|---|---|---|
-| `gcp-h100/inference` | GKE / H100 | ✅ pass | 3/3 | [12-08 05:18Z](https://github.com/NVIDIA/aicr/actions/runs/47993292021) |  |  |
-| `gcp-h100/training` | GKE / H100 | ✅ pass | 3/3 | [12-08 04:03Z](https://github.com/NVIDIA/aicr/actions/runs/47983559921) |  |  |
-| `kind-h100/inference` | Kind / H100 | ✅ pass | 2/3 | [12-08 04:33Z](https://github.com/NVIDIA/aicr/actions/runs/47987536594) |  |  |
-| `kind-h100/training` | Kind / H100 | ✅ pass | 3/3 | [12-08 04:03Z](https://github.com/NVIDIA/aicr/actions/runs/47983554778) |  |  |
-| `aws-h100-ct-2/inference` | EKS / H100 | ❌ fail | 2/3 | [12-08 04:11Z](https://github.com/NVIDIA/aicr/actions/runs/47984677845) | Assert EC2 capacity reservation (post-lease) failed _(ambiguous)_ |  |
-| `aws-h100-ct-2/training` | EKS / H100 | ❌ fail | 2/3 | [12-08 04:03Z](https://github.com/NVIDIA/aicr/actions/runs/47983560733) | Assert EC2 capacity reservation (post-lease) failed _(ambiguous)_ |  |
-| `azure-h100/inference` | AKS / H100 | ❌ fail | 0/3 | [12-08 04:35Z](https://github.com/NVIDIA/aicr/actions/runs/47987676159) | bringup infra failed _(infra)_ |  |
-| `azure-h100/training` | AKS / H100 | ❌ fail | 0/3 | [12-08 04:03Z](https://github.com/NVIDIA/aicr/actions/runs/47983552646) | bringup infra failed _(infra)_ |  |
+| `aws-h100-ct-2/inference` | EKS / H100 | ✅ pass | 2/3 | [12-09 05:52Z](https://github.com/NVIDIA/aicr/actions/runs/48239275060) |  |  |
+| `aws-h100-ct-2/training` | EKS / H100 | ✅ pass | 2/3 | [12-09 04:03Z](https://github.com/NVIDIA/aicr/actions/runs/48225565424) |  |  |
+| `azure-h100/inference` | AKS / H100 | ✅ pass | 1/3 | [12-09 05:13Z](https://github.com/NVIDIA/aicr/actions/runs/48234363124) |  |  |
+| `azure-h100/training` | AKS / H100 | ✅ pass | 1/3 | [12-09 04:03Z](https://github.com/NVIDIA/aicr/actions/runs/48225572327) |  |  |
+| `gcp-h100/inference` | GKE / H100 | ✅ pass | 3/3 | [12-09 05:11Z](https://github.com/NVIDIA/aicr/actions/runs/48234057817) |  |  |
+| `gcp-h100/training` | GKE / H100 | ✅ pass | 3/3 | [12-09 04:03Z](https://github.com/NVIDIA/aicr/actions/runs/48225575304) |  |  |
+| `kind-h100/inference` | Kind / H100 | ✅ pass | 2/3 | [12-09 04:34Z](https://github.com/NVIDIA/aicr/actions/runs/48229500482) |  |  |
+| `kind-h100/training` | Kind / H100 | ✅ pass | 3/3 | [12-09 04:03Z](https://github.com/NVIDIA/aicr/actions/runs/48225578723) |  |  |
 | `aws-gb300-1` | EKS / GB300 | ➖ opted-out | — | — | not in the nightly batch (nightly-intents: []) | GB300 bring-up; future daytime slot |
 | `aws-gb300-2` | EKS / GB300 | ➖ opted-out | — | — | not in the nightly batch (nightly-intents: []) | GB300 bring-up; future nightly slot, enrolled once the lane is proven |
 | `aws-h100` | EKS / H100 | ➖ opted-out | — | — | not in the nightly batch (nightly-intents: []) | shared reservation with no free capacity; AWS H100 nightly runs on aws-h100-ct-2 |
 | `aws-h100-ct-1` | EKS / H100 | ➖ opted-out | — | — | not in the nightly batch (nightly-intents: []) | daytime slot: hosts the held human-access cluster |
+| `aws-l4` | EKS / L4 | ➖ opted-out | — | — | not in the nightly batch (nightly-intents: []) |  |
 
 ## Reading this table
 
@@ -40,4 +41,5 @@ Generated 2026-12-08T07:19:19Z from `5c6fa29c9` ([run](https://github.com/NVIDIA
 
 Only a nightly-batch cell dispatched from `main`, by `workflow_dispatch`, establishes a lane's health. These runs carried a matching title but did not qualify:
 
-- **28** not a nightly cell — a daytime provision-and-hold or teardown, or a manual dispatch. The run-name carries no lifecycle, and a teardown succeeds every working day without running prep or validate, so counting one would paint a lane green after its CUJ stopped running.
+- **36** not a nightly cell — a daytime provision-and-hold or teardown, or a manual dispatch. The run-name carries no lifecycle, and a teardown succeeds every working day without running prep or validate, so counting one would paint a lane green after its CUJ stopped running.
+- **2** dispatched from a ref other than `main`. The `@ main` token in the title is the `aicr_version` input, not the source ref.
