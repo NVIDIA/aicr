@@ -17,6 +17,7 @@ package aicr
 import (
 	"context"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -362,8 +363,6 @@ func TestUpgradeCheckCRDOwnersUnreadableBundleTarget(t *testing.T) {
 		// recipe.
 		prelisted  string
 		unrecorded string
-		// folders are release folders to create beyond those holding files.
-		folders []string
 		// deployer is the one the check is asked about; empty means helm.
 		deployer   string
 		wantReason string
@@ -385,13 +384,6 @@ func TestUpgradeCheckCRDOwnersUnreadableBundleTarget(t *testing.T) {
 		{name: "a flux bundle recording no -pre release", built: "flux", deployer: "flux",
 			files: [2]string{crdsOnlyManifest, gatewayManifest}, prelisted: crdsOnlyManifest,
 			wantReason: "the bundle records no release for the manifest files of component example-crds"},
-		// Flux writes a "-post" release for every component pairing a chart
-		// with manifest files, so the primary release's folder, which holds
-		// the chart, must not stand in for it.
-		{name: "a flux bundle recording no -post release", built: "flux", deployer: "flux",
-			files: [2]string{crdsOnlyManifest, gatewayManifest}, unrecorded: "example-gateway-post",
-			folders:    []string{"002-example-gateway/templates"},
-			wantReason: "the bundle records no release for the manifest files of component example-gateway"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -399,11 +391,6 @@ func TestUpgradeCheckCRDOwnersUnreadableBundleTarget(t *testing.T) {
 
 			f, recipePath := crdOwnerCluster(t)
 			bundle := crdOwnerBundle(t, recipePath, tt.built, tt.files, tt.unrecorded)
-			for _, folder := range tt.folders {
-				if err := os.MkdirAll(filepath.Join(bundle, filepath.FromSlash(folder)), 0o750); err != nil {
-					t.Fatalf("setup: %v", err)
-				}
-			}
 			if tt.relisted != "" || tt.prelisted != "" {
 				bundled := filepath.Join(bundle, bundler.RecipeFileName)
 				doc, err := os.ReadFile(bundled)
@@ -624,6 +611,39 @@ func TestBundledCRDNamesReadsTheDeployersPath(t *testing.T) {
 			}
 			if len(got) != 1 || got[0] != tt.want {
 				t.Errorf("bundledCRDNames = %v, want [%s]", got, tt.want)
+			}
+		})
+	}
+}
+
+// The bundler drops a component's manifest files by value, as it does
+// dynamo-platform's a4x storage class when a4xStorageClass.create is false,
+// and then writes no "-post" release for a component with a chart. Its
+// absence installs no CRD, so the check still runs.
+func TestUpgradeCheckCRDOwnersWithNoPostRelease(t *testing.T) {
+	t.Parallel()
+
+	for _, deployer := range []string{"helm", "flux"} {
+		t.Run(deployer, func(t *testing.T) {
+			t.Parallel()
+
+			f, recipePath := crdOwnerCluster(t)
+			crds := path.Base(crdsOnlyManifest)
+			if deployer == "flux" {
+				crds = crdsOnlyManifest
+			}
+			bundle := crdOwnerBundle(t, recipePath, deployer, [2]string{crds, ""}, "example-gateway-post")
+			if err := os.MkdirAll(filepath.Join(bundle, "002-example-gateway", "templates"), 0o750); err != nil {
+				t.Fatalf("setup: %v", err)
+			}
+
+			report, err := f.client(t).UpgradeCheck(t.Context(),
+				UpgradeCheckRequest{From: FromCluster, To: bundle, Deployer: deployer})
+			if err != nil {
+				t.Fatalf("UpgradeCheck: %v", err)
+			}
+			if !report.CRDOwners.Checked {
+				t.Errorf("CRDOwners = %+v, want checked", report.CRDOwners)
 			}
 		})
 	}

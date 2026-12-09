@@ -553,12 +553,6 @@ func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
 				continue
 			}
 			release := manifestRelease(info.Layout.Releases, declared, ref.Name, pre)
-			if !pre && d == inventory.DeployerFlux && release != nil && release.Name == ref.Name &&
-				ref.Type == recipe.ComponentTypeHelm && (ref.Chart != "" || ref.Source != "") {
-				// Flux puts the manifest files of a component with a chart in
-				// a "-post" release of their own, never in the primary one.
-				release = nil
-			}
 			if release == nil && pre && d != inventory.DeployerFlux {
 				// The writer emits no "-pre" release when every pre-manifest
 				// renders empty, so its absence installs no CRD. Flux emits
