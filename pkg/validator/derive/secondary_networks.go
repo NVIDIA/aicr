@@ -26,6 +26,7 @@ import (
 	"sort"
 	"strings"
 
+	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/bundler/deployer"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
@@ -130,6 +131,11 @@ type declaredSecondaryNetworks struct {
 //   - ErrCodeInternal when a manifest cannot be read, rendered or parsed, or
 //     one NAD or IPPool is declared twice with different content.
 func SecondaryNetworks(ctx context.Context, dp recipe.DataProvider, refs []recipe.ComponentRef) (*v1.SecondaryNetworks, error) {
+	// Checked before filtering: with every ref disabled, no derivation would
+	// observe the context.
+	if err := ctx.Err(); err != nil {
+		return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "deriving secondary networks from the recipe catalog")
+	}
 	enabled := make([]recipe.ComponentRef, 0, len(refs))
 	for _, ref := range refs {
 		if ref.IsEnabled() {
@@ -206,31 +212,31 @@ func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, re
 			if !v1.DeploysObjects(path) {
 				continue
 			}
-			local, helm, helmAlt, err := networkManifest(goCtx, dp, ref, path, i < len(ref.PreManifestFiles))
+			local, flux, err := networkManifest(goCtx, dp, ref, path, i < len(ref.PreManifestFiles))
 			if err != nil {
 				return declaredSecondaryNetworks{}, err
 			}
-			objects, err := renderedObjects(local)
-			if err != nil {
-				return declaredSecondaryNetworks{}, errors.Wrap(errors.ErrCodeInternal,
+			parseFailed := func(err error) error {
+				return errors.Wrap(errors.ErrCodeInternal,
 					fmt.Sprintf("failed to parse secondary networks in manifest %s for component %s", path, ref.Name), err)
 			}
-			helmObjects, altObjects := objects, []map[string]any(nil)
-			if helm != nil {
-				if helmObjects, err = renderedObjects(helm); err != nil {
-					return declaredSecondaryNetworks{}, errors.Wrap(errors.ErrCodeInternal,
-						fmt.Sprintf("failed to parse secondary networks in manifest %s for component %s", path, ref.Name), err)
-				}
+			objects, err := renderedObjects(local)
+			if err != nil {
+				return declaredSecondaryNetworks{}, parseFailed(err)
 			}
-			if helmAlt != nil {
-				if altObjects, err = renderedObjects(helmAlt); err != nil {
-					return declaredSecondaryNetworks{}, errors.Wrap(errors.ErrCodeInternal,
-						fmt.Sprintf("failed to parse secondary networks in manifest %s for component %s", path, ref.Name), err)
+			// Every Flux rendering is compared, an empty one included: a
+			// network only the local formats emit is not one Flux deploys.
+			fluxObjects := make([][]map[string]any, 0, len(flux))
+			anyNetwork := slices.ContainsFunc(objects, isSecondaryNetworkObject)
+			for _, rendered := range flux {
+				decoded, derr := renderedObjects(rendered)
+				if derr != nil {
+					return declaredSecondaryNetworks{}, parseFailed(derr)
 				}
+				fluxObjects = append(fluxObjects, decoded)
+				anyNetwork = anyNetwork || slices.ContainsFunc(decoded, isSecondaryNetworkObject)
 			}
-			if !slices.ContainsFunc(objects, isSecondaryNetworkObject) && !slices.ContainsFunc(helmObjects, isSecondaryNetworkObject) &&
-				!slices.ContainsFunc(altObjects, isSecondaryNetworkObject) {
-
+			if !anyNetwork {
 				continue
 			}
 			if sriovPrefix == "" {
@@ -240,25 +246,24 @@ func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, re
 			}
 			networks, pools, err := secondaryNetworksFromObjects(objects, ref.Namespace, sriovPrefix)
 			if err != nil {
-				return declaredSecondaryNetworks{}, errors.Wrap(errors.ErrCodeInternal,
-					fmt.Sprintf("failed to parse secondary networks in manifest %s for component %s", path, ref.Name), err)
+				return declaredSecondaryNetworks{}, parseFailed(err)
 			}
-			for _, fluxObjects := range [][]map[string]any{helmObjects, altObjects} {
-				if fluxObjects == nil {
-					continue
+			for i, decoded := range fluxObjects {
+				fluxNamespace := ref.Namespace
+				if fluxNamespace == "" {
+					fluxNamespace = fluxProbes[i].namespace
 				}
-				helmNetworks, helmPools, herr := secondaryNetworksFromObjects(fluxObjects, ref.Namespace, sriovPrefix)
-				if herr != nil {
-					return declaredSecondaryNetworks{}, errors.Wrap(errors.ErrCodeInternal,
-						fmt.Sprintf("failed to parse secondary networks in manifest %s for component %s", path, ref.Name), herr)
+				fluxNetworks, fluxPools, ferr := secondaryNetworksFromObjects(decoded, fluxNamespace, sriovPrefix)
+				if ferr != nil {
+					return declaredSecondaryNetworks{}, parseFailed(ferr)
 				}
-				if !sameSecondaryNetworks(networks, helmNetworks) || !maps.Equal(pools, helmPools) {
+				if !sameSecondaryNetworks(networks, fluxNetworks) || !maps.Equal(pools, fluxPools) {
 					return declaredSecondaryNetworks{}, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 						"manifest %s for component %s declares different secondary networks as Flux renders it in the cluster, "+
-							"with Helm's default and its own chart name and version, than as the local bundle formats render it, "+
+							"with Helm's default and its own chart and namespace, than as the local bundle formats render it, "+
 							"keeping an explicit false, zero or empty value and the component's chart: the networks deployed "+
-							"depend on the deployer, so write the template so both agree, for example with an explicit if and "+
-							"names that do not use .Chart.Name or .Chart.Version", path, ref.Name))
+							"depend on the deployer, so write the template so both agree, for example with an explicit if, "+
+							"names that do not use .Chart.Name or .Chart.Version, and a namespace on the component", path, ref.Name))
 				}
 			}
 			if err := mergeSecondaryNetworks(byKey, networks, ref.Name); err != nil {
@@ -293,36 +298,53 @@ func operatorResourcePrefix(goCtx context.Context, dp recipe.DataProvider, refs 
 // so a file without it renders to its own text.
 var templateActionOpen = []byte("{{")
 
-// networkManifest returns path rendered with its component's values, as the
-// local bundle formats render it (local) and, when that differs, as Helm
-// renders it for Flux (helm). The two differ in default, where Helm's returns
-// its fallback for an explicit false, zero, or empty value while the local
-// formats keep the value (manifest.RenderInput.SprigDefault), and in the
-// chart: Flux packages the manifests in a chart of its own
+// networkManifest returns path rendered with its component's values as the
+// local bundle formats render it (local), and every rendering Helm may give it
+// for Flux (flux). The two differ in default, where Helm's returns its
+// fallback for an explicit false, zero, or empty value while the local formats
+// keep the value (manifest.RenderInput.SprigDefault), and in the release
+// context: Flux packages the manifests in a chart of its own
 // (deployer.FluxManifestChartName), versioned with the AICR build that wrote
-// the bundle. Validation cannot know that build, so the Flux pass renders
-// under two chart versions, the development version and
-// fluxProbeChartVersion (helmAlt), and a name that depends on .Chart.Version
-// renders differently under one of them and is reported. pre reports whether
-// path is one of ref's pre-manifests. A file with no template action is its
-// own rendered output and is returned as read, without resolving values;
-// every other file is rendered, and a render failure is an error.
-func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, path string, pre bool) (local, helm, helmAlt []byte, err error) {
+// the bundle, and installs a component that names no namespace into its own
+// install namespace. Validation knows neither, so flux holds one rendering
+// per probe value (fluxProbes), and a template that uses an unknown input
+// other than as printed text (unknownInputUse) is an ErrCodeInvalidRequest
+// error, since no number of probes can tell what it deploys. pre reports
+// whether path is one of ref's pre-manifests. A file with no template action
+// is its own rendered output for every deployer and returns no flux; every
+// other file is rendered, and a render failure is an error.
+func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, path string, pre bool) (local []byte, flux [][]byte, err error) {
 	content, err := recipe.GetManifestContentWithContext(goCtx, dp, path)
 	if err != nil {
-		return nil, nil, nil, catalogReadError(goCtx, err,
+		return nil, nil, catalogReadError(goCtx, err,
 			fmt.Sprintf("failed to load manifest %s for component %s", path, ref.Name))
 	}
 	if !bytes.Contains(content, templateActionOpen) {
-		return content, nil, nil, nil
+		return content, nil, nil
 	}
 	if err = goCtx.Err(); err != nil {
-		return nil, nil, nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout,
+		return nil, nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout,
 			fmt.Sprintf("interrupted while rendering secondary network manifest %s", path))
+	}
+	unknown := [][]string{{"Chart", "Version"}}
+	if ref.Namespace == "" {
+		unknown = append(unknown, []string{"Release", "Namespace"})
+	}
+	use, err := unknownInputUse(content, unknown)
+	if err != nil {
+		return nil, nil, errors.Wrap(errors.ErrCodeInternal,
+			fmt.Sprintf("failed to parse secondary network manifest %s for component %s", path, ref.Name), err)
+	}
+	if use != "" {
+		return nil, nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"manifest %s for component %s uses %s, which validation cannot know: Flux stamps its chart with the "+
+				"AICR build's version and installs a component that names no namespace into its own namespace, so "+
+				"what the manifest deploys depends on the deployment; use such a value only as printed text "+
+				"(through %s)", path, ref.Name, use, strings.Join(textOnlyFuncs, ", ")))
 	}
 	values, err := recipe.GetComponentValuesWithContext(goCtx, dp, &ref)
 	if err != nil {
-		return nil, nil, nil, catalogReadError(goCtx, err,
+		return nil, nil, catalogReadError(goCtx, err,
 			fmt.Sprintf("failed to resolve effective values for component %s", ref.Name))
 	}
 	renderFailed := func(err error) error {
@@ -331,32 +353,33 @@ func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.C
 	}
 	input := componentRenderInput(ref, values)
 	if local, err = manifest.Render(content, input); err != nil {
-		return nil, nil, nil, renderFailed(err)
+		return nil, nil, renderFailed(err)
 	}
 	input.SprigDefault = true
 	input.ChartName = deployer.FluxManifestChartName(ref, pre)
-	input.ChartVersion = defaults.DevChartVersion
-	if helm, err = manifest.Render(content, input); err != nil {
-		return nil, nil, nil, renderFailed(err)
+	for _, probe := range fluxProbes {
+		input.ChartVersion = probe.chartVersion
+		if ref.Namespace == "" {
+			input.Namespace = probe.namespace
+		}
+		rendered, rerr := manifest.Render(content, input)
+		if rerr != nil {
+			return nil, nil, renderFailed(rerr)
+		}
+		flux = append(flux, rendered)
 	}
-	input.ChartVersion = fluxProbeChartVersion
-	if helmAlt, err = manifest.Render(content, input); err != nil {
-		return nil, nil, nil, renderFailed(err)
-	}
-	if bytes.Equal(helm, helmAlt) {
-		helmAlt = nil
-	}
-	if helmAlt == nil && bytes.Equal(local, helm) {
-		return local, nil, nil, nil
-	}
-	return local, helm, helmAlt, nil
+	return local, flux, nil
 }
 
-// fluxProbeChartVersion is the second chart version the Flux pass renders
-// under. It differs from defaults.DevChartVersion in its first character and
-// its length, so a name built from any part of .Chart.Version, such as its
-// first character, renders differently under one of the two.
-const fluxProbeChartVersion = "9.9.9"
+// fluxProbes are the values the Flux renderings use for the inputs validation
+// cannot know: the chart version, and the release namespace of a component
+// that names none. The two differ in their first character and their length,
+// and neither namespace is empty as the local rendering's is, so a value
+// printed into a network renders differently from at least one of the others.
+var fluxProbes = []struct{ chartVersion, namespace string }{
+	{defaults.DevChartVersion, config.DefaultFluxNamespace},
+	{"9.9.9", "aicr-probe"},
+}
 
 // sameSecondaryNetworks reports whether a and b declare the same networks,
 // matched by namespace and name whatever their document order; two empty

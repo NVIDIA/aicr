@@ -893,10 +893,15 @@ Flux also renders a component's post-manifests in a separate `-post` chart.
 So a manifest should not make the name or presence of an object a check
 derives, such as a Nodewright CR, depend on `.Chart.Version` or
 `.Chart.Name`. Secondary-network discovery also renders each network
-manifest with the Flux chart's name under two placeholder chart versions,
-since it cannot know the AICR build's, and fails with `INVALID_REQUEST`
-naming the manifest when either declares different networks than the Helm
-bundle's render.
+manifest as Flux would, with the Flux chart's name, under two probe chart
+versions and, for a component that names no namespace, two probe release
+namespaces, since it cannot know the AICR build's version or the Flux
+install namespace. It fails with `INVALID_REQUEST` naming the manifest when
+any Flux rendering, an empty one included, declares different networks than
+the Helm bundle's render, and when the template uses one of those unknown
+values other than as printed text: in a condition, a range, a variable, a
+template call, or a function other than `printf`, `replace`, `trunc`,
+`trimSuffix`, `quote`, `toString`, `toYaml` or `nindent`.
 
 A catalog entry can run a check under another name: its first argument names
 the check `validators.Run` dispatches on (`v1.ValidatorEntry.Check`). The

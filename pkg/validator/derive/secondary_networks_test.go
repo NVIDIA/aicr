@@ -1155,3 +1155,114 @@ func TestDiscoverSecondaryNetworks_DeployerDependentNetwork(t *testing.T) {
 		})
 	}
 }
+
+// Deployment inputs validation cannot know: the Flux chart version, the
+// release namespace of a component that names none, and an empty Flux
+// rendering, which must still be compared.
+func TestDiscoverSecondaryNetworks_UnknownDeploymentInputs(t *testing.T) {
+	t.Parallel()
+	nad := func(name, namespace string) string {
+		doc := "apiVersion: k8s.cni.cncf.io/v1\nkind: NetworkAttachmentDefinition\nmetadata:\n  name: " + name + "\n"
+		if namespace != "" {
+			doc += "  namespace: " + namespace + "\n"
+		}
+		return doc + "  annotations:\n    k8s.v1.cni.cncf.io/resourceName: example.com/vf\nspec:\n  config: '{\"type\":\"macvlan\"}'\n"
+	}
+	tests := []struct {
+		name      string
+		template  string
+		namespace string
+		enabled   bool
+		wantKeys  string
+		wantErr   string
+	}{
+		{"network only the local formats emit", `{{- if not (default true (index .Values "custom-nets").rdmaCni.enabled) }}` + "\n" +
+			nad("rdma-net", "") + "{{- end }}\n", "apps", false, "", "declares different secondary networks"},
+		{"namespace defaulted from an unknown release namespace", nad("rdma-net", `{{ default "default" .Release.Namespace }}`), "",
+			false, "", ".Release.Namespace passed to default"},
+		{"namespace defaulted from a known release namespace", nad("rdma-net", `{{ default "default" .Release.Namespace }}`), "apps",
+			false, "apps/rdma-net", ""},
+		{"network on one chart major version", `{{- if eq (printf "%.1s" .Chart.Version) "1" }}` + "\n" + nad("rdma-net", "") +
+			"{{- end }}\n", "apps", false, "", ".Chart.Version in an if condition"},
+		{"chart version as printed text", strings.Replace(nad("rdma-net", ""), "metadata:\n",
+			"metadata:\n  labels:\n    helm.sh/chart: {{ printf \"%s-%s\" .Chart.Name .Chart.Version | replace \"+\" \"_\" | trunc 63 | trimSuffix \"-\" }}\n", 1),
+			"apps", false, "apps/rdma-net", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			path := "components/custom-nets/manifests/nad.yaml"
+			dp := providertest.NewMap(map[string][]byte{path: []byte(tt.template)})
+			ref := recipe.ComponentRef{Name: "custom-nets", Namespace: tt.namespace, ManifestFiles: []string{path},
+				Overrides: map[string]any{"rdmaCni": map[string]any{"enabled": tt.enabled}}}
+			got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref})
+			if tt.wantErr != "" {
+				if err == nil {
+					t.Fatalf("discoverSecondaryNetworks() = %v, want an error", networkKeys(got.networks))
+				}
+				errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+				if !strings.Contains(err.Error(), tt.wantErr) || !strings.Contains(err.Error(), path) {
+					t.Errorf("error %q does not name %s and %q", err, path, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("discoverSecondaryNetworks() error = %v", err)
+			}
+			if keys := strings.Join(networkKeys(got.networks), ","); keys != tt.wantKeys {
+				t.Errorf("networks = %q, want %q", keys, tt.wantKeys)
+			}
+		})
+	}
+}
+
+// A use of an unknown input other than as printed text is found wherever the
+// template reaches it.
+func TestUnknownInputUse(t *testing.T) {
+	t.Parallel()
+	version := [][]string{{"Chart", "Version"}}
+	tests := []struct {
+		name, template, want string
+	}{
+		{"not used", `name: {{ .Values.x }}`, ""},
+		{"printed", `v: {{ .Chart.Version }}`, ""},
+		{"printed through text functions", `v: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | quote }}`, ""},
+		{"if condition", `{{ if eq .Chart.Version "1" }}x{{ end }}`, ".Chart.Version in an if condition"},
+		{"else if condition", `{{ if .Values.x }}a{{ else if eq .Chart.Version "1" }}b{{ end }}`, ".Chart.Version in an if condition"},
+		{"through $", `{{ range .Values.l }}{{ if eq $.Chart.Version "1" }}x{{ end }}{{ end }}`, ".Chart.Version in an if condition"},
+		{"with over the chart", `{{ with .Chart }}{{ .Version }}{{ end }}`, ".Chart.Version in a with"},
+		{"variable", `{{ $v := .Chart.Version }}{{ $v }}`, ".Chart.Version assigned to a variable"},
+		{"other function", `v: {{ default "x" .Chart.Version }}`, ".Chart.Version passed to default"},
+		{"nested in an argument", `v: {{ printf "%s" (default "x" .Chart.Version) }}`, ".Chart.Version passed to default"},
+		{"chained", `v: {{ (.Chart).Version | len }}`, ".Chart.Version passed to len"},
+		{"whole data", `v: {{ toYaml . }}`, ""},
+		{"whole data to a function", `{{ if index . "Chart" }}x{{ end }}`, "the whole render data (.) in an if condition"},
+		{"template given the data", `{{ define "t" }}{{ .Chart.Version }}{{ end }}{{ template "t" . }}`, "the whole render data (.) in a template call"},
+		{"template given values", `{{ define "t" }}{{ if .Chart.Version }}x{{ end }}{{ end }}{{ template "t" .Values }}`, ""},
+		{"dot inside a with", `{{ with .Values.x }}{{ if eq . "1" }}y{{ end }}{{ end }}`, ""},
+	}
+	for _, tt := range tests {
+		got, err := unknownInputUse([]byte(tt.template), version)
+		if err != nil {
+			t.Errorf("%s: unknownInputUse() error = %v", tt.name, err)
+			continue
+		}
+		if got != tt.want {
+			t.Errorf("%s: unknownInputUse() = %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}
+
+// SecondaryNetworks reports a context that has already ended even when every
+// ref is disabled and no derivation runs.
+func TestSecondaryNetworksCanceledWithEveryRefDisabled(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	ref := recipe.ComponentRef{Name: "custom-nets", Namespace: "apps", Overrides: map[string]any{"enabled": false}}
+	got, err := SecondaryNetworks(ctx, providertest.NewMap(nil), []recipe.ComponentRef{ref})
+	if err == nil {
+		t.Fatalf("SecondaryNetworks() = %+v, want an error", got)
+	}
+	errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
+}
