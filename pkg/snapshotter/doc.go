@@ -177,8 +177,10 @@
 //
 // Individual collector failures are logged and skipped — the snapshot
 // contains all measurements that could be successfully collected. The
-// overall Measure call only returns an error for setup, context, or
-// serialization failures (and for missing GPU when RequireGPU is set).
+// network collector is the exception: it runs only on explicit request, so
+// its failure fails Measure. Otherwise Measure only returns an error for
+// setup, context, or serialization failures (and for missing GPU when
+// RequireGPU is set).
 //
 // # Node Name Detection
 //

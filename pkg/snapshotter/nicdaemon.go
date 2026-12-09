@@ -20,6 +20,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,7 +28,6 @@ import (
 	"aicr.run/pkg/errors"
 	k8sclient "aicr.run/pkg/k8s/client"
 	l8kconfig "github.com/nvidia/k8s-launch-kit/pkg/config"
-	l8kkubeclient "github.com/nvidia/k8s-launch-kit/pkg/kubeclient"
 	"github.com/nvidia/k8s-launch-kit/pkg/nicconfigdaemon"
 	l8kassets "github.com/nvidia/k8s-launch-kit/pkg/nicconfigdaemon/assets"
 	"golang.org/x/sync/errgroup"
@@ -39,9 +39,14 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/fields"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/dynamic"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 )
@@ -49,7 +54,7 @@ import (
 // Seams over k8s-launch-kit, the client constructors and the wait bounds,
 // replaced in tests.
 var (
-	newNICDaemonClient            = l8kkubeclient.New
+	newNICDaemonClient            = newControllerRuntimeClient
 	newNICDeviceClient            = k8sclient.NewDynamicClientForConfig
 	ensureNICDaemon               = nicconfigdaemon.Ensure
 	cleanupNICDaemon              = nicconfigdaemon.Cleanup
@@ -60,10 +65,15 @@ var (
 
 // nicDaemonNamespaces is where k8s-launch-kit's read-only discovery looks for
 // the daemon, in its search order (findDaemonSetNamespace). A daemon in any
-// of them is one the in-pod collector would use, so it is never replaced.
+// of them is never replaced.
 var nicDaemonNamespaces = []string{"nvidia-network-operator", "network-operator", nicconfigdaemon.Namespace}
 
-const attrNamespace = "namespace"
+const (
+	attrNamespace = "namespace"
+
+	// openShiftConfigGroup is served only by OpenShift.
+	openShiftConfigGroup = "config.openshift.io"
+)
 
 var nicDeviceGVR = schema.GroupVersionResource{
 	Group:    "configuration.net.nvidia.com",
@@ -71,42 +81,90 @@ var nicDeviceGVR = schema.GroupVersionResource{
 	Resource: "nicdevices",
 }
 
+// newControllerRuntimeClient builds the client nicconfigdaemon writes with
+// from the REST config the run's clientset was built from, so the checks and
+// the writes cannot address different clusters.
+func newControllerRuntimeClient(restConfig *rest.Config) (ctrlclient.Client, error) {
+	if restConfig == nil {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, "no kubernetes client configuration available")
+	}
+	scheme := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to register core types", err)
+	}
+	if err := apiextv1.AddToScheme(scheme); err != nil {
+		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to register CustomResourceDefinition types", err)
+	}
+	c, err := ctrlclient.New(restConfig, ctrlclient.Options{Scheme: scheme})
+	if err != nil {
+		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to create client for nic-configuration-daemon bootstrap", err)
+	}
+	return c, nil
+}
+
+// wrapNICDaemonErr classifies a bootstrap failure: a dead context first, so
+// an operator abort is not reported as an internal error, then RBAC denial.
+func wrapNICDaemonErr(ctx context.Context, err error, message string) error {
+	switch {
+	case ctx.Err() != nil:
+		return errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout, message)
+	case apierrors.IsForbidden(err):
+		return errors.Wrap(errors.ErrCodeUnauthorized, message, err)
+	default:
+		return errors.PropagateOrWrap(err, errors.ErrCodeInternal, message)
+	}
+}
+
 // bootstrapNICDaemon installs k8s-launch-kit's discovery nic-configuration-daemon
-// with the caller's credentials when no daemon exists, waits for it to publish
+// with the caller's credentials when no daemon exists, on the nodes
+// config.NodeSelector matches, waits for it to publish
 // NicDevice objects, and returns the teardown for what it created. With a
 // daemon already present it changes nothing and the teardown is a no-op.
 //
-// The daemon applies NIC settings only for a matching NicConfigurationTemplate
-// and none is created here, so it inventories and publishes, nothing else.
-func bootstrapNICDaemon(ctx context.Context, clientset k8sclient.Interface, config *AgentConfig) (func(), error) {
-	existing, err := existingNICDaemonNamespace(ctx, clientset)
+// The daemon applies the spec of every NicDevice on its node and deletes the
+// ones it does not observe, so the bootstrap refuses a cluster that already
+// has NicDevice objects. With none, and no operator to write a spec, the
+// daemon inventories and publishes, nothing else.
+//
+// A failure after the first write removes what was written whatever
+// config.Cleanup says: Cleanup keeps a working daemon, not a partial install
+// a later run would mistake for one.
+func bootstrapNICDaemon(ctx context.Context, clientset k8sclient.Interface, restConfig *rest.Config, config *AgentConfig) (func(), error) {
+	if err := rejectOpenShift(ctx, clientset); err != nil {
+		return nil, err
+	}
+	existing, found, err := existingNICDaemon(ctx, clientset)
 	if err != nil {
 		return nil, err
 	}
-	if existing != "" {
-		slog.Info("nic-configuration-daemon already installed - not bootstrapping",
-			slog.String(attrNamespace, existing))
+	if found {
+		logExistingNICDaemon(existing)
 		return func() {}, nil
 	}
-
+	nodes, err := nicDaemonNodes(ctx, clientset, config.NodeSelector)
+	if err != nil {
+		return nil, err
+	}
+	if err = rejectNICDaemonLeftovers(ctx, clientset); err != nil {
+		return nil, err
+	}
 	if err = checkNICDaemonBootstrapPermissions(ctx, clientset); err != nil {
 		return nil, err
 	}
 
-	crClient, restConfig, err := newNICDaemonClient(k8sclient.ResolveKubeconfigPath(config.Kubeconfig))
+	crClient, err := newNICDaemonClient(restConfig)
 	if err != nil {
-		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to create client for nic-configuration-daemon bootstrap", err)
+		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to create client for nic-configuration-daemon bootstrap")
 	}
 	nicDevices, err := newNICDeviceClient(restConfig)
 	if err != nil {
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to create NicDevice client")
 	}
 
-	createdCRDs, err := missingNICDaemonCRDs(ctx, crClient)
-	if err != nil {
+	if err = rejectExistingNICDevices(ctx, nicDevices); err != nil {
 		return nil, err
 	}
-	nodes, err := readySchedulableNodeNames(ctx, clientset)
+	missingCRDs, err := missingNICDaemonCRDs(ctx, crClient)
 	if err != nil {
 		return nil, err
 	}
@@ -115,21 +173,28 @@ func bootstrapNICDaemon(ctx context.Context, clientset k8sclient.Interface, conf
 		return nil, err
 	}
 
-	//nolint:contextcheck // intentional: teardown must run when the parent context is canceled
+	// Filled once Ensure has run; until then the names alone identify what
+	// a rollback may delete.
+	createdCRDs := make(map[string]types.UID, len(missingCRDs))
+	for _, name := range missingCRDs {
+		createdCRDs[name] = ""
+	}
+
+	//nolint:contextcheck // intentional: removal must run when the parent context is canceled
+	remove := func() {
+		if tearErr := tearDownNICDaemon(crClient, nicDevices, createdCRDs); tearErr != nil {
+			slog.Warn("nic-configuration-daemon teardown failed - resources may remain in cluster",
+				slog.String("error", tearErr.Error()),
+				slog.String(attrNamespace, nicconfigdaemon.Namespace))
+		}
+	}
 	teardown := func() {
 		if !config.Cleanup {
 			slog.Info("leaving bootstrapped nic-configuration-daemon in place",
 				slog.String(attrNamespace, nicconfigdaemon.Namespace))
 			return
 		}
-		cleanupCtx, cancel := context.WithTimeout(context.Background(),
-			defaults.NICDaemonTeardownTimeout+defaults.K8sCleanupTimeout)
-		defer cancel()
-		if tearErr := tearDownNICDaemon(cleanupCtx, crClient, createdCRDs); tearErr != nil {
-			slog.Warn("nic-configuration-daemon teardown failed - resources may remain in cluster",
-				slog.String("error", tearErr.Error()),
-				slog.String(attrNamespace, nicconfigdaemon.Namespace))
-		}
+		remove()
 	}
 
 	slog.Info("bootstrapping nic-configuration-daemon for network discovery",
@@ -138,45 +203,139 @@ func bootstrapNICDaemon(ctx context.Context, clientset k8sclient.Interface, conf
 		slog.Int("nodes", len(nodes)))
 
 	if err = ensureNICDaemon(ctx, crClient, opts); err != nil {
-		teardown()
-		code := errors.ErrCodeInternal
-		if apierrors.IsForbidden(err) {
-			code = errors.ErrCodeUnauthorized
-		}
-		return nil, errors.Wrap(code, "failed to bootstrap nic-configuration-daemon", err)
+		remove()
+		return nil, wrapNICDaemonErr(ctx, err, "failed to bootstrap nic-configuration-daemon")
+	}
+	if err = recordNICDaemonCRDUIDs(ctx, crClient, createdCRDs); err != nil {
+		remove()
+		return nil, err
 	}
 	if err = waitNICDaemonReady(ctx, clientset); err != nil {
-		teardown()
+		remove()
 		return nil, err
 	}
 	waitNICDevices(ctx, nicDevices, nodes)
+	if ctx.Err() != nil {
+		remove()
+		return nil, errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout, "waiting for the nic-configuration-daemon to publish NicDevices")
+	}
 
 	return teardown, nil
 }
 
-// existingNICDaemonNamespace returns the namespace holding a
-// nic-configuration-daemon DaemonSet, or "" when there is none. A lookup that
-// fails for any reason other than NotFound is an error: an unreadable
-// namespace must not be mistaken for an absent daemon.
-func existingNICDaemonNamespace(ctx context.Context, clientset k8sclient.Interface) (string, error) {
-	for _, ns := range nicDaemonNamespaces {
-		_, err := clientset.AppsV1().DaemonSets(ns).Get(ctx, nicconfigdaemon.DaemonSetName, metav1.GetOptions{})
-		switch {
-		case err == nil:
-			return ns, nil
-		case apierrors.IsNotFound(err):
-			continue
-		case apierrors.IsForbidden(err):
-			return "", errors.WrapWithContext(errors.ErrCodeUnauthorized,
-				"cannot check for an existing nic-configuration-daemon", err,
-				map[string]any{attrNamespace: ns})
-		default:
-			return "", errors.WrapWithContext(errors.ErrCodeInternal,
-				"failed to check for an existing nic-configuration-daemon", err,
-				map[string]any{attrNamespace: ns})
+// rejectOpenShift refuses the bootstrap on OpenShift, where the daemon's pods
+// need a privileged SecurityContextConstraints grant this path does not make.
+func rejectOpenShift(ctx context.Context, clientset k8sclient.Interface) error {
+	groups, err := clientset.Discovery().ServerGroups()
+	if err != nil {
+		return wrapNICDaemonErr(ctx, err, "failed to list API groups for nic-configuration-daemon bootstrap")
+	}
+	for i := range groups.Groups {
+		if groups.Groups[i].Name == openShiftConfigGroup {
+			return errors.New(errors.ErrCodeInvalidRequest,
+				"--bootstrap-nic-daemon is not supported on OpenShift; install the NVIDIA Network Operator, then use --discover-network alone")
 		}
 	}
-	return "", nil
+	return nil
+}
+
+// existingNICDaemon returns the nic-configuration-daemon DaemonSet already in
+// the cluster and whether there is one. A lookup that fails for any reason
+// other than NotFound is an error: an unreadable namespace must not be
+// mistaken for an absent daemon.
+func existingNICDaemon(ctx context.Context, clientset k8sclient.Interface) (*appsv1.DaemonSet, bool, error) {
+	for _, ns := range nicDaemonNamespaces {
+		ds, err := clientset.AppsV1().DaemonSets(ns).Get(ctx, nicconfigdaemon.DaemonSetName, metav1.GetOptions{})
+		switch {
+		case err == nil:
+			return ds, true, nil
+		case apierrors.IsNotFound(err):
+			continue
+		default:
+			return nil, false, wrapNICDaemonErr(ctx, err, "failed to check for an existing nic-configuration-daemon in namespace "+ns)
+		}
+	}
+	return nil, false, nil
+}
+
+func logExistingNICDaemon(ds *appsv1.DaemonSet) {
+	attrs := []any{
+		slog.String(attrNamespace, ds.Namespace),
+		slog.Int("ready", int(ds.Status.NumberReady)),
+		slog.Int("desired", int(ds.Status.DesiredNumberScheduled)),
+	}
+	switch {
+	case ds.Status.NumberReady == 0:
+		slog.Warn("nic-configuration-daemon is installed but has no Ready pod - not bootstrapping; "+
+			"network discovery will fail until the existing daemon is fixed or removed", attrs...)
+	case ds.Namespace == nicconfigdaemon.Namespace:
+		slog.Warn("using a nic-configuration-daemon left by an earlier bootstrap; it runs only on the nodes "+
+			"that were Ready when it was installed and is not removed by this run - see the documentation to remove it", attrs...)
+	default:
+		slog.Info("nic-configuration-daemon already installed - not bootstrapping", attrs...)
+	}
+}
+
+// rejectNICDaemonLeftovers fails when a fixed-name object the bootstrap would
+// create exists without the DaemonSet. nicconfigdaemon.Ensure would overwrite
+// it and nicconfigdaemon.Cleanup would delete it, and this run owns neither.
+func rejectNICDaemonLeftovers(ctx context.Context, clientset k8sclient.Interface) error {
+	lookups := []struct {
+		what string
+		get  func() error
+	}{
+		{"namespace " + nicconfigdaemon.Namespace, func() error {
+			_, err := clientset.CoreV1().Namespaces().Get(ctx, nicconfigdaemon.Namespace, metav1.GetOptions{})
+			return err
+		}},
+		{"ClusterRole " + nicconfigdaemon.ClusterRoleName, func() error {
+			_, err := clientset.RbacV1().ClusterRoles().Get(ctx, nicconfigdaemon.ClusterRoleName, metav1.GetOptions{})
+			return err
+		}},
+		{"ClusterRoleBinding " + nicconfigdaemon.ClusterRoleBindingName, func() error {
+			_, err := clientset.RbacV1().ClusterRoleBindings().Get(ctx, nicconfigdaemon.ClusterRoleBindingName, metav1.GetOptions{})
+			return err
+		}},
+	}
+	var found []string
+	for _, lookup := range lookups {
+		err := lookup.get()
+		switch {
+		case err == nil:
+			found = append(found, lookup.what)
+		case apierrors.IsNotFound(err):
+		default:
+			return wrapNICDaemonErr(ctx, err, "failed to check for an existing "+lookup.what)
+		}
+	}
+	if len(found) > 0 {
+		return errors.NewWithContext(errors.ErrCodeConflict,
+			"cannot bootstrap the nic-configuration-daemon: "+strings.Join(found, ", ")+
+				" already exist without the daemon; remove them or install the daemon, then retry",
+			map[string]any{"existing": found})
+	}
+	return nil
+}
+
+// rejectExistingNICDevices fails when the cluster already has a NicDevice.
+// The daemon would act on it, and discovery would read it as the fabric.
+func rejectExistingNICDevices(ctx context.Context, nicDevices dynamic.Interface) error {
+	list, err := nicDevices.Resource(nicDeviceGVR).List(ctx, metav1.ListOptions{Limit: 1})
+	switch {
+	case apierrors.IsNotFound(err):
+		return nil
+	case err != nil:
+		return wrapNICDaemonErr(ctx, err, "failed to check for existing NicDevice objects")
+	case len(list.Items) == 0:
+		return nil
+	}
+	first := list.Items[0].GetNamespace() + "/" + list.Items[0].GetName()
+	return errors.NewWithContext(errors.ErrCodeConflict,
+		"cannot bootstrap the nic-configuration-daemon: NicDevice objects already exist (for example "+first+
+			") although no daemon was found in "+strings.Join(nicDaemonNamespaces, ", ")+
+			". The daemon applies the spec of the NicDevices on its node and deletes the ones it does not observe; "+
+			"remove them, or run the daemon that owns them, then retry",
+		map[string]any{"nicDevice": first})
 }
 
 type nicDaemonAccess struct {
@@ -194,19 +353,38 @@ func (a nicDaemonAccess) String() string {
 	return a.verb + " " + resource + " in " + a.namespace
 }
 
-// nicDaemonBootstrapAccess lists what nicconfigdaemon.Ensure and the teardown
-// issue: a get-then-create per object, and a delete for everything teardown
-// removes (the namespace delete cascades the namespaced objects).
-func nicDaemonBootstrapAccess() []nicDaemonAccess {
+// nicDaemonBootstrapAccess lists what the bootstrap issues itself: the
+// get-then-create nicconfigdaemon.Ensure makes per object, the reads and
+// watches the waits make, a delete for everything teardown removes (the
+// namespace delete cascades the namespaced objects), and the list of each
+// kind in crdNames that decides whether teardown may delete its CRD. Delete
+// is required even without cleanup, because a failed install is always
+// rolled back.
+//
+// It cannot cover the apiserver's RBAC escalation check on the ClusterRole,
+// which needs the caller to hold every rule the role grants.
+func nicDaemonBootstrapAccess(crdNames []string) []nicDaemonAccess {
 	const (
-		rbacGroup = "rbac.authorization.k8s.io"
-		crdGroup  = "apiextensions.k8s.io"
+		rbacGroup  = "rbac.authorization.k8s.io"
+		crdGroup   = "apiextensions.k8s.io"
+		appsGroup  = "apps"
+		daemonSets = "daemonsets"
+		list       = "list"
+		watch      = "watch"
 	)
 	ns := nicconfigdaemon.Namespace
-	clusterVerbs := []string{"get", "create", "delete"}
-	namespacedVerbs := []string{"get", "create"}
-	checks := make([]nicDaemonAccess, 0, 4*len(clusterVerbs)+3*len(namespacedVerbs))
-	for _, verb := range clusterVerbs {
+	checks := make([]nicDaemonAccess, 0, 22+len(crdNames))
+	checks = append(checks,
+		nicDaemonAccess{resource: "nodes", verb: list},
+		nicDaemonAccess{group: appsGroup, resource: daemonSets, verb: list, namespace: ns},
+		nicDaemonAccess{group: appsGroup, resource: daemonSets, verb: watch, namespace: ns},
+		nicDaemonAccess{group: nicDeviceGVR.Group, resource: nicDeviceGVR.Resource, verb: watch},
+	)
+	for _, name := range crdNames {
+		resource, group, _ := strings.Cut(name, ".")
+		checks = append(checks, nicDaemonAccess{group: group, resource: resource, verb: list})
+	}
+	for _, verb := range []string{"get", "create", "delete"} {
 		checks = append(checks,
 			nicDaemonAccess{resource: "namespaces", verb: verb},
 			nicDaemonAccess{group: crdGroup, resource: "customresourcedefinitions", verb: verb},
@@ -214,20 +392,24 @@ func nicDaemonBootstrapAccess() []nicDaemonAccess {
 			nicDaemonAccess{group: rbacGroup, resource: "clusterrolebindings", verb: verb},
 		)
 	}
-	for _, verb := range namespacedVerbs {
+	for _, verb := range []string{"get", "create"} {
 		checks = append(checks,
 			nicDaemonAccess{resource: "serviceaccounts", verb: verb, namespace: ns},
 			nicDaemonAccess{resource: "configmaps", verb: verb, namespace: ns},
-			nicDaemonAccess{group: "apps", resource: "daemonsets", verb: verb, namespace: ns},
+			nicDaemonAccess{group: appsGroup, resource: daemonSets, verb: verb, namespace: ns},
 		)
 	}
 	return checks
 }
 
 // checkNICDaemonBootstrapPermissions verifies, before anything is written,
-// that the caller may create and remove every object the bootstrap touches.
+// the permissions listed by nicDaemonBootstrapAccess.
 func checkNICDaemonBootstrapPermissions(ctx context.Context, clientset k8sclient.Interface) error {
-	checks := nicDaemonBootstrapAccess()
+	crdNames, err := nicDaemonCRDNames()
+	if err != nil {
+		return err
+	}
+	checks := nicDaemonBootstrapAccess(crdNames)
 	allowed := make([]bool, len(checks))
 
 	g, gctx := errgroup.WithContext(ctx)
@@ -243,16 +425,15 @@ func checkNICDaemonBootstrapPermissions(ctx context.Context, clientset k8sclient
 					},
 				},
 			}
-			result, err := clientset.AuthorizationV1().SelfSubjectAccessReviews().Create(gctx, review, metav1.CreateOptions{})
-			if err != nil {
-				return errors.Wrap(errors.ErrCodeInternal,
-					"failed to check permission to "+check.String(), err)
+			result, reviewErr := clientset.AuthorizationV1().SelfSubjectAccessReviews().Create(gctx, review, metav1.CreateOptions{})
+			if reviewErr != nil {
+				return wrapNICDaemonErr(ctx, reviewErr, "failed to check permission to "+check.String())
 			}
 			allowed[i] = result.Status.Allowed
 			return nil
 		})
 	}
-	if err := g.Wait(); err != nil {
+	if err = g.Wait(); err != nil {
 		return err
 	}
 
@@ -315,20 +496,62 @@ func missingNICDaemonCRDs(ctx context.Context, c ctrlclient.Client) ([]string, e
 		case apierrors.IsNotFound(getErr):
 			missing = append(missing, name)
 		default:
-			return nil, errors.WrapWithContext(errors.ErrCodeInternal,
-				"failed to check for an existing CRD", getErr, map[string]any{"crd": name})
+			return nil, wrapNICDaemonErr(ctx, getErr, "failed to check for an existing CRD "+name)
 		}
 	}
 	return missing, nil
 }
 
-// readySchedulableNodeNames returns the nodes the daemon is restricted to.
-// A DaemonSet pod pinned to a NotReady or cordoned node never becomes Ready
-// and would hold the readiness wait to its timeout.
-func readySchedulableNodeNames(ctx context.Context, clientset k8sclient.Interface) ([]string, error) {
-	nodes, err := clientset.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+// recordNICDaemonCRDUIDs stores the UID of each CRD the bootstrap created, so
+// teardown deletes that object and not a same-named one created since.
+func recordNICDaemonCRDUIDs(ctx context.Context, c ctrlclient.Client, created map[string]types.UID) error {
+	for name := range created {
+		var crd apiextv1.CustomResourceDefinition
+		if err := c.Get(ctx, ctrlclient.ObjectKey{Name: name}, &crd); err != nil {
+			return wrapNICDaemonErr(ctx, err, "failed to read the bootstrap-created CRD "+name)
+		}
+		created[name] = crd.UID
+	}
+	return nil
+}
+
+// nicDaemonNodes returns the nodes the daemon is restricted to: those the
+// run's node selector matches, because a node without an NVIDIA NIC publishes
+// no NicDevice and fails read-only discovery, and the selector is where the
+// operator names the accelerated nodes. With no selector it is the nodes the
+// GPU Operator labeled, whether or not the agent Job was auto-targeted to
+// them.
+func nicDaemonNodes(ctx context.Context, clientset k8sclient.Interface, selector map[string]string) ([]string, error) {
+	explicit := len(selector) > 0
+	if !explicit {
+		selector = map[string]string{defaults.GPUPresentNodeLabelKey: "true"}
+	}
+	labelSelector := labels.SelectorFromSet(selector).String()
+	names, err := readySchedulableNodeNames(ctx, clientset, labelSelector)
+	switch {
+	case err != nil:
+		return nil, err
+	case len(names) > 0:
+		return names, nil
+	case explicit:
+		return nil, errors.NewWithContext(errors.ErrCodeUnavailable,
+			"no Ready, schedulable node matches the node selector "+labelSelector+
+				", so there is nowhere to run the nic-configuration-daemon",
+			map[string]any{"nodeSelector": labelSelector})
+	default:
+		return nil, errors.New(errors.ErrCodeInvalidRequest,
+			"--bootstrap-nic-daemon installs the daemon on the nodes --node-selector matches; none was given and no Ready, "+
+				"schedulable node carries "+labelSelector+", so pass --node-selector matching the GPU nodes")
+	}
+}
+
+// readySchedulableNodeNames leaves out NotReady and cordoned nodes: a
+// DaemonSet pod pinned to one never becomes Ready and would hold the
+// readiness wait to its timeout.
+func readySchedulableNodeNames(ctx context.Context, clientset k8sclient.Interface, labelSelector string) ([]string, error) {
+	nodes, err := clientset.CoreV1().Nodes().List(ctx, metav1.ListOptions{LabelSelector: labelSelector})
 	if err != nil {
-		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to list nodes for nic-configuration-daemon bootstrap", err)
+		return nil, wrapNICDaemonErr(ctx, err, "failed to list nodes for nic-configuration-daemon bootstrap")
 	}
 	var names []string
 	for i := range nodes.Items {
@@ -337,10 +560,6 @@ func readySchedulableNodeNames(ctx context.Context, clientset k8sclient.Interfac
 			continue
 		}
 		names = append(names, node.Name)
-	}
-	if len(names) == 0 {
-		return nil, errors.New(errors.ErrCodeUnavailable,
-			"no Ready, schedulable node to run the nic-configuration-daemon on")
 	}
 	sort.Strings(names)
 	return names, nil
@@ -356,23 +575,31 @@ func nodeReady(node *corev1.Node) bool {
 }
 
 // nicDaemonOptions takes the daemon image from k8s-launch-kit's default
-// configuration, so it tracks the pinned module's Network Operator release.
+// configuration, so it tracks the pinned module's Network Operator release,
+// and pins it to the digest recorded for that release.
 func nicDaemonOptions(nodes []string) (nicconfigdaemon.Options, error) {
 	cfg, err := l8kconfig.DefaultLaunchKitConfig()
 	if err != nil {
 		return nicconfigdaemon.Options{}, errors.Wrap(errors.ErrCodeInternal,
 			"failed to load k8s-launch-kit default configuration", err)
 	}
+	version := cfg.NetworkOperator.ComponentVersion
+	if version != defaults.NICDaemonImageVersion {
+		return nicconfigdaemon.Options{}, errors.New(errors.ErrCodeInternal,
+			"k8s-launch-kit defaults to nic-configuration-daemon "+version+" but the pinned image digest is for "+
+				defaults.NICDaemonImageVersion)
+	}
 	return nicconfigdaemon.Options{
 		Repository: cfg.NetworkOperator.Repository,
-		Version:    cfg.NetworkOperator.ComponentVersion,
+		Version:    version + "@" + defaults.NICDaemonImageDigest,
 		NodeNames:  nodes,
 	}, nil
 }
 
 // awaitCluster lists, then watches from the listed resourceVersion, until
-// either reports the condition met. A watch the apiserver closes early is
-// re-established from a fresh list.
+// either reports the condition met. A watch the apiserver closes early, or
+// refuses because the listed resourceVersion has expired, is re-established
+// from a fresh list.
 func awaitCluster(
 	ctx context.Context,
 	list func(context.Context) (resourceVersion string, met bool, err error),
@@ -389,12 +616,14 @@ func awaitCluster(
 			return nil
 		}
 		watcher, err := startWatch(ctx, resourceVersion)
-		if err != nil {
-			return err
-		}
-		met, err = drainWatch(ctx, watcher, onEvent)
-		watcher.Stop()
-		if err != nil || met {
+		switch {
+		case err == nil:
+			met, err = drainWatch(ctx, watcher, onEvent)
+			watcher.Stop()
+			if err != nil || met {
+				return err
+			}
+		case !apierrors.IsResourceExpired(err) && !apierrors.IsGone(err):
 			return err
 		}
 		select {
@@ -405,13 +634,15 @@ func awaitCluster(
 	}
 }
 
+// drainWatch returns false with no error when the watch ends, whether the
+// apiserver closed it or sent an error event, so the caller lists again.
 func drainWatch(ctx context.Context, watcher watch.Interface, onEvent func(watch.Event) bool) (bool, error) {
 	for {
 		select {
 		case <-ctx.Done():
 			return false, ctx.Err()
 		case event, open := <-watcher.ResultChan():
-			if !open {
+			if !open || event.Type == watch.Error {
 				return false, nil
 			}
 			if onEvent(event) {
@@ -425,9 +656,10 @@ func nicDaemonRolledOut(ds *appsv1.DaemonSet) bool {
 	return ds.Status.DesiredNumberScheduled > 0 && ds.Status.NumberReady == ds.Status.DesiredNumberScheduled
 }
 
-// waitNICDaemonReady waits for every bootstrapped daemon pod to be Ready. At
-// the timeout it proceeds with a warning when at least one is Ready, the rule
-// k8s-launch-kit's own discovery applies, and fails when none is.
+// waitNICDaemonReady waits for every bootstrapped daemon pod to be Ready and
+// fails at the timeout. It does not continue with the Ready ones:
+// k8s-launch-kit's discovery would wait for the others again, inside the
+// agent Job's own timeout.
 func waitNICDaemonReady(ctx context.Context, clientset k8sclient.Interface) error {
 	daemonSets := clientset.AppsV1().DaemonSets(nicconfigdaemon.Namespace)
 	selector := fields.OneTermEqualSelector("metadata.name", nicconfigdaemon.DaemonSetName).String()
@@ -459,33 +691,85 @@ func waitNICDaemonReady(ctx context.Context, clientset k8sclient.Interface) erro
 	if err == nil {
 		return nil
 	}
-	if ctx.Err() != nil {
-		return errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout, "waiting for nic-configuration-daemon pods")
-	}
-	if !stderrors.Is(err, context.DeadlineExceeded) {
-		return errors.Wrap(errors.ErrCodeInternal, "failed to watch nic-configuration-daemon rollout", err)
+	if ctx.Err() != nil || !stderrors.Is(err, context.DeadlineExceeded) {
+		return wrapNICDaemonErr(ctx, err, "failed to watch nic-configuration-daemon rollout")
 	}
 
-	ds, getErr := daemonSets.Get(ctx, nicconfigdaemon.DaemonSetName, metav1.GetOptions{})
-	if getErr == nil && ds.Status.NumberReady > 0 {
-		slog.Warn("not every nic-configuration-daemon pod is Ready - continuing with the Ready ones",
-			slog.Int("ready", int(ds.Status.NumberReady)),
-			slog.Int("desired", int(ds.Status.DesiredNumberScheduled)))
-		return nil
-	}
 	return errors.NewWithContext(errors.ErrCodeTimeout,
-		"no nic-configuration-daemon pod became Ready",
+		"the nic-configuration-daemon did not become Ready on every selected node"+nicDaemonRolloutDiagnosis(ctx, clientset),
 		map[string]any{attrNamespace: nicconfigdaemon.Namespace, "timeout": nicDaemonReadyTimeout.String()})
+}
+
+// nicDaemonRolloutDiagnosis describes a rollout that timed out: the
+// DaemonSet's pod counts and the latest warning events in its namespace. It
+// is best effort, and returns what it could read.
+func nicDaemonRolloutDiagnosis(ctx context.Context, clientset k8sclient.Interface) string {
+	ctx, cancel := context.WithTimeout(ctx, defaults.NICDaemonDiagnosisTimeout)
+	defer cancel()
+
+	var b strings.Builder
+	ds, err := clientset.AppsV1().DaemonSets(nicconfigdaemon.Namespace).Get(ctx, nicconfigdaemon.DaemonSetName, metav1.GetOptions{})
+	if err == nil {
+		b.WriteString(": " + strconv.Itoa(int(ds.Status.NumberReady)) + " of " +
+			strconv.Itoa(int(ds.Status.DesiredNumberScheduled)) + " pods Ready, " +
+			strconv.Itoa(int(ds.Status.CurrentNumberScheduled)) + " created")
+	}
+
+	events, err := clientset.CoreV1().Events(nicconfigdaemon.Namespace).List(ctx, metav1.ListOptions{
+		FieldSelector: fields.OneTermEqualSelector("type", corev1.EventTypeWarning).String(),
+	})
+	if err != nil {
+		return b.String()
+	}
+	sort.SliceStable(events.Items, func(i, j int) bool {
+		return eventTime(&events.Items[i]).After(eventTime(&events.Items[j]))
+	})
+	seen := make(map[string]struct{})
+	var warnings []string
+	for i := range events.Items {
+		if events.Items[i].Type != corev1.EventTypeWarning {
+			continue
+		}
+		warning := events.Items[i].Reason + ": " + events.Items[i].Message
+		if _, dup := seen[warning]; dup {
+			continue
+		}
+		seen[warning] = struct{}{}
+		warnings = append(warnings, warning)
+		if len(warnings) == defaults.NICDaemonFailureEventLimit {
+			break
+		}
+	}
+	if len(warnings) > 0 {
+		b.WriteString("; latest warnings: " + strings.Join(warnings, " | "))
+	}
+	return b.String()
+}
+
+func eventTime(event *corev1.Event) time.Time {
+	switch {
+	case !event.LastTimestamp.IsZero():
+		return event.LastTimestamp.Time
+	case !event.EventTime.IsZero():
+		return event.EventTime.Time
+	default:
+		return event.CreationTimestamp.Time
+	}
 }
 
 // waitNICDevices waits for each daemon node to publish a NicDevice. The
 // in-pod collector lists NicDevice objects once, so deploying the agent
-// before they exist would report an empty fabric. It never fails the
-// snapshot: the collector decides what a node without a NicDevice means.
+// before they exist would report an empty fabric. It lists in every
+// namespace, as the collector does. A timeout is not an error: the collector
+// decides what a node without a NicDevice means.
 func waitNICDevices(ctx context.Context, nicDevices dynamic.Interface, nodes []string) {
-	devices := nicDevices.Resource(nicDeviceGVR).Namespace(nicconfigdaemon.Namespace)
-	published := make(map[string]struct{}, len(nodes))
+	devices := nicDevices.Resource(nicDeviceGVR)
+	nodeOf := make(map[types.UID]string)
 	covered := func() bool {
+		published := make(map[string]struct{}, len(nodeOf))
+		for _, node := range nodeOf {
+			published[node] = struct{}{}
+		}
 		for _, node := range nodes {
 			if _, ok := published[node]; !ok {
 				return false
@@ -495,7 +779,7 @@ func waitNICDevices(ctx context.Context, nicDevices dynamic.Interface, nodes []s
 	}
 	record := func(obj *unstructured.Unstructured) {
 		if node, _, _ := unstructured.NestedString(obj.Object, "status", "node"); node != "" {
-			published[node] = struct{}{}
+			nodeOf[obj.GetUID()] = node
 		}
 	}
 
@@ -508,7 +792,7 @@ func waitNICDevices(ctx context.Context, nicDevices dynamic.Interface, nodes []s
 			if listErr != nil {
 				return "", false, listErr
 			}
-			clear(published)
+			clear(nodeOf)
 			for i := range list.Items {
 				record(&list.Items[i])
 			}
@@ -519,7 +803,11 @@ func waitNICDevices(ctx context.Context, nicDevices dynamic.Interface, nodes []s
 		},
 		func(event watch.Event) bool {
 			obj, ok := event.Object.(*unstructured.Unstructured)
-			if !ok || event.Type == watch.Deleted {
+			if !ok {
+				return false
+			}
+			if event.Type == watch.Deleted {
+				delete(nodeOf, obj.GetUID())
 				return false
 			}
 			record(obj)
@@ -530,36 +818,107 @@ func waitNICDevices(ctx context.Context, nicDevices dynamic.Interface, nodes []s
 		slog.Info("nic-configuration-daemon published NicDevice objects", slog.Int("nodes", len(nodes)))
 		return
 	}
+	if ctx.Err() != nil {
+		return
+	}
 
+	published := make(map[string]struct{}, len(nodeOf))
+	for _, node := range nodeOf {
+		published[node] = struct{}{}
+	}
 	var unpublished []string
 	for _, node := range nodes {
 		if _, ok := published[node]; !ok {
 			unpublished = append(unpublished, node)
 		}
 	}
-	slog.Warn("not every node published a NicDevice - network discovery will fail if one is still missing",
+	slog.Warn("not every node published a NicDevice - network discovery may fail or miss those nodes",
 		slog.String("error", err.Error()),
 		slog.Any("nodesWithoutNicDevice", unpublished))
 }
 
 // tearDownNICDaemon removes the bootstrapped daemon and the CRDs the
-// bootstrap created. CRDs that predate the bootstrap are left alone.
-func tearDownNICDaemon(ctx context.Context, c ctrlclient.Client, createdCRDs []string) error {
+// bootstrap created. Each step has its own deadline, because
+// nicconfigdaemon.WaitForNamespaceDeleted polls to its context's deadline and
+// would otherwise leave none for the CRD deletes.
+func tearDownNICDaemon(c ctrlclient.Client, nicDevices dynamic.Interface, createdCRDs map[string]types.UID) error {
 	var errs []error
-	if err := cleanupNICDaemon(ctx, c); err != nil {
+
+	cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), defaults.K8sCleanupTimeout)
+	if err := cleanupNICDaemon(cleanupCtx, c); err != nil {
 		errs = append(errs, err)
 	}
-	if err := waitNICDaemonNamespaceDeleted(ctx, c, defaults.NICDaemonTeardownTimeout); err != nil {
+	cancelCleanup()
+
+	waitCtx, cancelWait := context.WithTimeout(context.Background(), defaults.NICDaemonTeardownTimeout)
+	if err := waitNICDaemonNamespaceDeleted(waitCtx, c, defaults.NICDaemonTeardownTimeout); err != nil {
 		errs = append(errs, err)
 	}
-	for _, name := range createdCRDs {
-		crd := &apiextv1.CustomResourceDefinition{ObjectMeta: metav1.ObjectMeta{Name: name}}
-		if err := c.Delete(ctx, crd); err != nil && !apierrors.IsNotFound(err) {
+	cancelWait()
+
+	crdCtx, cancelCRDs := context.WithTimeout(context.Background(), defaults.K8sCleanupTimeout)
+	defer cancelCRDs()
+	for name, uid := range createdCRDs {
+		if err := deleteNICDaemonCRD(crdCtx, c, nicDevices, name, uid); err != nil {
 			errs = append(errs, err)
 		}
 	}
+
 	if len(errs) > 0 {
 		return errors.Wrap(errors.ErrCodeInternal, "failed to remove the bootstrapped nic-configuration-daemon", stderrors.Join(errs...))
 	}
 	return nil
+}
+
+// deleteNICDaemonCRD deletes a CRD the bootstrap created. It leaves the CRD,
+// with a warning, when it is no longer the object the bootstrap created or
+// when objects of its kind still exist: deleting a CRD deletes every object
+// of that kind in the cluster, and those are not this run's.
+func deleteNICDaemonCRD(ctx context.Context, c ctrlclient.Client, nicDevices dynamic.Interface, name string, uid types.UID) error {
+	var crd apiextv1.CustomResourceDefinition
+	if err := c.Get(ctx, ctrlclient.ObjectKey{Name: name}, &crd); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return err
+	}
+	if uid != "" && crd.UID != uid {
+		slog.Warn("leaving a CRD that was replaced during the bootstrap", slog.String("crd", name))
+		return nil
+	}
+	inUse, err := nicDaemonCRDInUse(ctx, nicDevices, &crd)
+	if err != nil {
+		return err
+	}
+	if inUse {
+		slog.Warn("leaving a CRD the bootstrap created because objects of its kind exist", slog.String("crd", name))
+		return nil
+	}
+
+	opts := &ctrlclient.DeleteOptions{}
+	if crd.UID != "" {
+		opts.Preconditions = &metav1.Preconditions{UID: &crd.UID}
+	}
+	if err = c.Delete(ctx, &crd, opts); err != nil && !apierrors.IsNotFound(err) {
+		return err
+	}
+	return nil
+}
+
+func nicDaemonCRDInUse(ctx context.Context, nicDevices dynamic.Interface, crd *apiextv1.CustomResourceDefinition) (bool, error) {
+	for _, version := range crd.Spec.Versions {
+		if !version.Served {
+			continue
+		}
+		gvr := schema.GroupVersionResource{Group: crd.Spec.Group, Version: version.Name, Resource: crd.Spec.Names.Plural}
+		list, err := nicDevices.Resource(gvr).List(ctx, metav1.ListOptions{Limit: 1})
+		if err != nil {
+			if apierrors.IsNotFound(err) {
+				return false, nil
+			}
+			return false, err
+		}
+		return len(list.Items) > 0, nil
+	}
+	return false, nil
 }

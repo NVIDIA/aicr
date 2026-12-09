@@ -17,6 +17,7 @@ package aicr
 import (
 	"context"
 	"testing"
+	"time"
 
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/snapshotter"
@@ -213,6 +214,48 @@ func TestCollectSnapshot_DefaultsReachTheDeployedJob(t *testing.T) {
 	if deployed.JobName != "" {
 		t.Errorf("deployed JobName = %q, want empty; Config.NameBase supplies the "+
 			"prefix and the run ID is appended to it", deployed.JobName)
+	}
+}
+
+// The bootstrap's waits run before the agent Job, so they extend the
+// operation deadline instead of consuming the caller's Timeout.
+func TestCollectSnapshot_BootstrapNICDaemonExtendsDeadline(t *testing.T) {
+	t.Parallel()
+
+	remaining := func(bootstrap bool) time.Duration {
+		var got time.Duration
+		deps := defaultClientDependencies()
+		deps.deployAndCollect = func(
+			ctx context.Context,
+			_ *snapshotter.AgentConfig,
+		) (*snapshotter.Snapshot, []byte, error) {
+
+			deadline, _ := ctx.Deadline()
+			got = time.Until(deadline)
+			return &snapshotter.Snapshot{}, nil, nil
+		}
+		client, err := newClientWithContextAndDependencies(
+			context.Background(), deps,
+			WithRecipeSource(EmbeddedSource()), WithVersion("0.21.0"))
+		if err != nil {
+			t.Fatalf("NewClient: %v", err)
+		}
+		t.Cleanup(func() { _ = client.Close() })
+
+		if _, err = client.CollectSnapshot(context.Background(), &AgentConfig{
+			Namespace:          "aicr-system",
+			Timeout:            time.Minute,
+			DiscoverNetwork:    bootstrap,
+			BootstrapNICDaemon: bootstrap,
+		}); err != nil {
+			t.Fatalf("CollectSnapshot: %v", err)
+		}
+		return got
+	}
+
+	extra := remaining(true) - remaining(false)
+	if diff := extra - defaults.NICDaemonBootstrapBudget; diff < -time.Second || diff > time.Second {
+		t.Errorf("bootstrap extended the deadline by %v, want %v", extra, defaults.NICDaemonBootstrapBudget)
 	}
 }
 
