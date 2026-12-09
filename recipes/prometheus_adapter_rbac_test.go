@@ -23,11 +23,9 @@ import (
 )
 
 // TestPrometheusAdapterExternalMetricsRBACNamesEachMetric checks that each
-// prometheus-adapter component's external-metrics ClusterRole lists the
-// external metrics it serves by name. The HPA reads an external metric with
-// the metric name as the RBAC resource, so a rule whose name is missing from
-// rbac.externalMetrics.resources serves a metric no HPA may read, and a "*"
-// there is the wildcard CIS 5.1.3 flags.
+// prometheus-adapter component's external-metrics ClusterRole explicitly
+// lists every external metric the stock recipe serves and contains no
+// wildcard, which CIS 5.1.3 flags.
 func TestPrometheusAdapterExternalMetricsRBACNamesEachMetric(t *testing.T) {
 	t.Parallel()
 
