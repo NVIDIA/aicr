@@ -158,6 +158,7 @@ aicr snapshot \
 - `--aks-gpu-pools`: Path to an `az aks nodepool list -o json` dump, projected into the `K8s.aks-gpu-pools.gpu-driver` reading. Controller-side: works in agent Job mode too — the file never enters the pod; the CLI merges the projection into the returned snapshot.
 - `--gke-gpu-pools`: Path to a `gcloud container node-pools list --cluster <cluster> --format=json` dump, projected into the `K8s.gke-gpu-pools.gpu-driver-installation` reading (required only to resolve the GKE `bundle-installer` and `dra` gpuStack values from a snapshot). Controller-side: works in agent Job mode too. The file never enters the pod. The CLI merges the projection into the returned snapshot.
 - `--discover-network`: Enable read-only live l8k discovery to populate the NetworkTopology measurement. Reads the NicDevices an already-running Network Operator `nic-configuration-daemon` publishes; no writes, no pod exec. Skipped with a warning when the daemon is not installed. If any daemon pod is not Ready, discovery waits up to 5 minutes before proceeding with the Ready nodes, which exceeds the default `--timeout` of `5m`; set `--timeout` to at least `8m` on such clusters.
+- `--bootstrap-nic-daemon`: **Writes to the cluster.** With `--discover-network` on a cluster that has no `nic-configuration-daemon`, install k8s-launch-kit's discovery daemon before the agent Job and remove it afterwards. For an empty cluster with no Network Operator, when a full snapshot including the fabric is wanted. Runs with your credentials, not the agent's; installs nothing when a daemon already exists. See [Bootstrapping the NIC configuration daemon](#bootstrapping-the-nic-configuration-daemon).
 
 ### 4. Check Agent Logs (Debugging)
 
@@ -726,6 +727,48 @@ and pods (already granted) and the `NicDevice` objects an existing
 execs. A daemon node without a `NicDevice` fails the collector rather than
 being probed, and a cluster without the Network Operator's daemon gets the
 `NetworkTopology` measurement skipped with a warning.
+
+### Bootstrapping the NIC configuration daemon
+
+`--discover-network` needs a running `nic-configuration-daemon`. On an empty
+cluster, one with no Network Operator, `--bootstrap-nic-daemon` installs
+k8s-launch-kit's discovery daemon for the duration of the snapshot so the
+fabric is captured too:
+
+```shell
+aicr snapshot --discover-network --bootstrap-nic-daemon --output snapshot.yaml
+```
+
+The bootstrap runs from the CLI with **your** credentials, before the agent
+Job is deployed. The agent's ServiceAccount is unchanged and stays read-only.
+Your identity needs `get`, `create` and `delete` on namespaces,
+CustomResourceDefinitions, ClusterRoles and ClusterRoleBindings, and `get` and
+`create` on ServiceAccounts, ConfigMaps and DaemonSets in
+`nvidia-k8s-launch-kit`; the snapshot fails before writing anything when one is
+missing.
+
+What it creates, and removes when the snapshot ends:
+
+- the `nvidia-k8s-launch-kit` namespace, with a ServiceAccount and a privileged
+  `nic-configuration-daemon` DaemonSet (`hostPID`, host `/sys` mounted
+  read-write) on every Ready, schedulable node;
+- the `k8s-launch-kit-nic-config-daemon` ClusterRole and ClusterRoleBinding;
+- the `configuration.net.nvidia.com` CRDs that were not already installed. A
+  CRD that predates the bootstrap is left in place.
+
+The daemon only inventories NICs and publishes `NicDevice` objects. It changes
+NIC settings only for a matching `NicConfigurationTemplate`, and the bootstrap
+creates none.
+
+When a `nic-configuration-daemon` DaemonSet already exists in
+`nvidia-network-operator`, `network-operator` or `nvidia-k8s-launch-kit`, the
+flag installs and removes nothing and discovery uses the existing daemon.
+`--no-cleanup` leaves the bootstrapped daemon in place along with the agent
+resources. The flag is not supported on OpenShift.
+
+A node that publishes no `NicDevice`, because it has no NVIDIA NIC or only a
+host-restricted BlueField, still fails the read-only discovery, so on a
+cluster with such nodes the `NetworkTopology` measurement is skipped.
 
 ### Pre-flight permission gate
 

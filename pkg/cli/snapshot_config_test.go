@@ -496,6 +496,20 @@ spec:
 	}
 }
 
+func TestSnapshotCmd_BootstrapNICDaemonRequiresDiscoverNetwork(t *testing.T) {
+	err := runSnapshotCmdExpectErr(t, []string{"--bootstrap-nic-daemon"})
+	if err == nil {
+		t.Fatal("expected an error for --bootstrap-nic-daemon without --discover-network, got nil")
+	}
+	if !strings.Contains(err.Error(), "requires --discover-network") {
+		t.Errorf("error %q must say the flag requires --discover-network", err.Error())
+	}
+
+	if err = runSnapshotCmdExpectErr(t, []string{"--bootstrap-nic-daemon", "--discover-network"}); err != nil {
+		t.Errorf("--bootstrap-nic-daemon with --discover-network rejected: %v", err)
+	}
+}
+
 // TestSnapshotCmd_ConfigBadResourcesRejected verifies bad `requests` /
 // `limits` content from config is rejected with the same error code as
 // CLI-supplied bad input. The config field uses the kubectl

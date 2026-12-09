@@ -180,6 +180,13 @@ type AgentConfig struct {
 	// configuration.net.nvidia.com nicdevices get/list.
 	DiscoverNetwork bool
 
+	// BootstrapNICDaemon installs k8s-launch-kit's discovery
+	// nic-configuration-daemon with the CALLER's credentials before the
+	// agent is deployed, and removes it afterwards, when no daemon is
+	// already installed. Requires DiscoverNetwork. It never reaches the
+	// pod: the agent's ServiceAccount stays read-only.
+	BootstrapNICDaemon bool
+
 	// Requests overrides the agent container's per-resource requests.
 	// When nil, the privileged/restricted defaults baked into
 	// pkg/k8s/agent are used. Useful for right-sizing the agent on
@@ -736,6 +743,11 @@ func DeployAndCollect(ctx context.Context, config *AgentConfig) (*Snapshot, []by
 			map[string]any{"path": config.ClusterConfigPath})
 	}
 
+	if config.BootstrapNICDaemon && !config.DiscoverNetwork {
+		return nil, nil, errors.New(errors.ErrCodeInvalidRequest,
+			"--bootstrap-nic-daemon requires --discover-network: the daemon is installed only to serve network discovery")
+	}
+
 	// The Job, its RBAC, and the internal result ConfigMap all live in
 	// config.Namespace. Empty (or whitespace) would build the invalid URI
 	// "cm:///aicr-snapshot", which only fails when it is finally parsed —
@@ -781,6 +793,16 @@ func DeployAndCollect(ctx context.Context, config *AgentConfig) (*Snapshot, []by
 	clientset, err := getKubeClient(config.Kubeconfig)
 	if err != nil {
 		return nil, nil, err
+	}
+
+	// Deferred here, outside deployAndWaitForResult, so the daemon outlives
+	// the agent Job and is removed only after the agent's own cleanup.
+	if config.BootstrapNICDaemon {
+		teardown, bootstrapErr := bootstrapNICDaemon(ctx, clientset, config)
+		if bootstrapErr != nil {
+			return nil, nil, bootstrapErr
+		}
+		defer teardown()
 	}
 
 	snapshotData, err := deployAndWaitForResult(ctx, clientset, config, runID, agentOutput, ownsOutput)

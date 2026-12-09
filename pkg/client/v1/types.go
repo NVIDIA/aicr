@@ -196,6 +196,15 @@ type AgentConfig struct {
 	// ClusterRole gains only configuration.net.nvidia.com nicdevices get/list.
 	DiscoverNetwork bool
 
+	// BootstrapNICDaemon installs k8s-launch-kit's discovery
+	// nic-configuration-daemon with the caller's credentials before the
+	// agent is deployed, and removes it afterwards, when no daemon is
+	// already installed. Requires DiscoverNetwork; CollectSnapshot rejects
+	// it otherwise with ErrCodeInvalidRequest. Unlike the agent's own
+	// access this is a cluster write: a privileged DaemonSet, a ClusterRole
+	// and binding, and the daemon's CRDs.
+	BootstrapNICDaemon bool
+
 	// AKSGPUPoolsPath points at an operator-supplied
 	// `az aks nodepool list -o json` dump on the machine running this
 	// client. The snapshotter projects it into the snapshot's

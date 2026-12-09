@@ -65,6 +65,32 @@ const (
 	TopologyListPageSize = int64(500)
 )
 
+// NIC configuration daemon bootstrap constants, for the opt-in bootstrap that
+// precedes network discovery on a cluster with no daemon.
+const (
+	// NICDaemonReadyTimeout bounds the wait for the bootstrapped daemon's
+	// pods to become Ready. Matches the 5 minutes k8s-launch-kit allows its
+	// own bootstrap, which is dominated by the image pull on every node.
+	NICDaemonReadyTimeout = 5 * time.Minute
+
+	// NICDeviceWaitTimeout bounds the wait for each daemon node to publish
+	// a NicDevice once its pod is Ready.
+	NICDeviceWaitTimeout = 3 * time.Minute
+
+	// NICDaemonTeardownTimeout bounds the wait for the daemon's namespace
+	// to finish deleting. Matches k8s-launch-kit's own namespace wait.
+	NICDaemonTeardownTimeout = 2 * time.Minute
+
+	// NICDaemonWatchRetryDelay spaces re-lists after the apiserver closes
+	// a bootstrap watch early.
+	NICDaemonWatchRetryDelay = 2 * time.Second
+
+	// NICDaemonBootstrapBudget is what Client.CollectSnapshot adds to its
+	// deadline when the bootstrap is requested, so the bootstrap does not
+	// consume the agent Job's completion budget.
+	NICDaemonBootstrapBudget = NICDaemonReadyTimeout + NICDeviceWaitTimeout + time.Minute
+)
+
 // Network topology collector constants. Network discovery delegates to
 // k8s-launch-kit's read-only path: a poll for an already-installed
 // nic-configuration-daemon's pods to report Ready, then a handful of List
