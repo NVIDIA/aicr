@@ -399,9 +399,6 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	if scopeErr := r.injectPromQLScrapeScope(recipeResult, platformRefs, componentValues); scopeErr != nil {
 		return nil, scopeErr
 	}
-	if warningErr := r.warnPeermemReadinessDisabled(ctx, recipeResult, componentValues, dynamicValues); warningErr != nil {
-		return nil, warningErr
-	}
 	if nicErr := r.checkNFDNICLabelMismatch(componentValues, dynamicValues); nicErr != nil {
 		return nil, nicErr
 	}
@@ -433,6 +430,11 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	// After the locks: they compare against what the recipe and its profile
 	// declare, which is the AICR value, not the one deployed.
 	ResolveNodewrightTunedAccelerator(componentValues)
+	// After every value change: under Flux the warning renders manifest
+	// charts with these values, so they must be the ones Flux deploys.
+	if warningErr := r.warnPeermemReadinessDisabled(ctx, recipeResult, componentValues, dynamicValues); warningErr != nil {
+		return nil, warningErr
+	}
 
 	// Run component-specific validations against the SAME resolved values
 	// this bundle emits. componentValues (extractComponentValues plus the
