@@ -15,6 +15,7 @@
 package v1
 
 import (
+	"math"
 	"strings"
 	"time"
 
@@ -222,15 +223,23 @@ func WaitEnvelopeFor(checkTimeout time.Duration) time.Duration {
 // orchestrator wait, result capture, the pod termination wait and the
 // abandoned-workload namespace cleanup. It is the sum the embedded-catalog
 // tests bound by defaults.ValidationOperationTimeout. A zero timeout uses
-// defaults.ValidatorDefaultTimeout.
+// defaults.ValidatorDefaultTimeout. A timeout too large for the sum to be
+// representable yields math.MaxInt64 rather than wrapping negative, so every
+// budget comparison still rejects it.
 func ScaleCheckEnvelope(checkTimeout time.Duration) time.Duration {
 	if checkTimeout == 0 {
 		checkTimeout = defaults.ValidatorDefaultTimeout
 	}
-	return WaitEnvelopeFor(checkTimeout) +
+	overhead := defaults.ValidatorJobDeadlineHeadroom +
+		defaults.ValidatorTerminationGracePeriod +
+		defaults.ValidatorTerminationWaitMargin +
 		defaults.K8sCleanupTimeout +
 		defaults.K8sPodTerminationWaitTimeout +
 		defaults.ValidatorWorkloadNamespaceCleanupTimeout
+	if checkTimeout > math.MaxInt64-overhead {
+		return math.MaxInt64
+	}
+	return checkTimeout + overhead
 }
 
 // OrchestratorWaitFor returns how much longer a caller should wait for a

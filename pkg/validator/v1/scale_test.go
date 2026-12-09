@@ -16,6 +16,7 @@ package v1
 
 import (
 	"encoding/json"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -152,6 +153,10 @@ func TestScaleCheckEnvelope(t *testing.T) {
 		{"65m54s is the largest that fits", 65*time.Minute + 54*time.Second, 74*time.Minute + 59*time.Second, true},
 		{"65m55s reaches the budget", 65*time.Minute + 55*time.Second, 75 * time.Minute, false},
 		{"65m56s", 65*time.Minute + 56*time.Second, 75*time.Minute + time.Second, false},
+		{"largest timeout whose sum is representable", math.MaxInt64 - overhead, math.MaxInt64, false},
+		{"timeout one past the representable sum", math.MaxInt64 - overhead + 1, math.MaxInt64, false},
+		{"2562047h40m", 2562047*time.Hour + 40*time.Minute, math.MaxInt64, false},
+		{"near the largest duration", time.Duration(math.MaxInt64 - int64(time.Minute)), math.MaxInt64, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
