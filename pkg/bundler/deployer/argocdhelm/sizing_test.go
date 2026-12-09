@@ -350,8 +350,7 @@ func TestReadmeDocumentsSizingOnlyWhenSized(t *testing.T) {
 }
 
 // TestGenerateRejectsNonDirectorySizingPath fails when a stale rows file is
-// removed before the sizing path is checked: cert-manager has no rows and is
-// first in the deployment order.
+// removed before the sizing path is checked: cert-manager has no rows.
 func TestGenerateRejectsNonDirectorySizingPath(t *testing.T) {
 	t.Run("regular file", func(t *testing.T) {
 		outputDir := t.TempDir()

@@ -615,6 +615,11 @@ path: a request or limit made dynamic is not sized. The chart does not compare
 quantities, so an install-time request above the selected limit is rejected
 by the API server when Argo CD syncs, not by `helm install`.
 
+A memory request raised when the bundle is generated is handled differently: a
+tier whose limit is below that request leaves the limit unchanged at install,
+with no error and no `aicr.run/sizing-tier` annotation. Raise `limits.memory`
+together with the request to keep the tier's effect.
+
 **Large clusters: raise the requests** so the scheduler reserves memory on
 the system nodes. A large cluster otherwise schedules these controllers with
 far less reserved than they use:

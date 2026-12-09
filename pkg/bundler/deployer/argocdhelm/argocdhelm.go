@@ -32,8 +32,9 @@
 //     - Transform application.yaml into a Helm chart template under
 //     templates/<name>.yaml. Branches on the Application's input shape:
 //     - spec.sources (multi-source upstream-helm): flip to single-source +
-//     helm.values that merges static .Files.Get values with dynamic
-//     .Values.<key> overrides.
+//     helm.values that merges static .Files.Get values, the sizing row
+//     deployer.sizing.nodeCount selects, and dynamic .Values.<key>
+//     overrides, in that order.
 //     - spec.source (single-source path-based, e.g. manifest-only or
 //     kustomize-wrapped): inject helm.values exposing just dynamic
 //     .Values.<key>; the wrapped chart's own values.yaml is the static
@@ -41,7 +42,8 @@
 //  3. Build a root values.yaml with ONLY dynamic paths (recipe defaults when
 //     available, empty strings otherwise). Static values stay in chart files.
 //  4. Write Chart.yaml + templates/ + values.yaml as a valid Helm chart,
-//     plus static/ when any component contributes a values file to it, and
+//     plus static/ when any component contributes a values file to it,
+//     sizing/ when a component is sized at install, and
 //     templates/aicr-profile-lock.yaml when the recipe carries a selected
 //     profile. That template fails the install if a value is supplied for a
 //     profile-owned path, so the lock survives helm install/upgrade rather

@@ -945,6 +945,7 @@ Argo CD Helm chart (argocd-helm):
   - templates/aicr-stack.yaml: Parent Argo CD Application
   - templates/<component>.yaml: Argo CD Application template per component
   - static/<component>.yaml: Static values per component
+  - sizing/<component>.yaml: Install-time memory sizing rows, selected by deployer.sizing.nodeCount
   - NNN-<component>/: Per-component values and local chart content for path-based Applications
   - README.md: Deployment instructions
   - checksums.txt: SHA256 checksums of generated files
