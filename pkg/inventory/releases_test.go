@@ -339,6 +339,36 @@ func TestReadReleasesFailsWithoutACluster(t *testing.T) {
 	}
 }
 
+// The name and its shortened form were read off helm-controller v1.7.2, which
+// cuts a composed name over 53 characters to 40 and a hash of the whole.
+func TestHelmReleaseNameFollowsFluxShortening(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		release   string
+		namespace string
+		want      string
+	}{
+		{"over the limit", "a-component-with-a-really-long-name-for-testing-post", "a-long-target-namespace",
+			"a-long-target-namespace-a-component-with-7d167a3d14da"},
+		{"at the limit", strings.Repeat("r", 42), "namespace1", "namespace1-" + strings.Repeat("r", 42)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got, _ := HelmReleaseName(DeployerFlux, tt.release, tt.namespace); got != tt.want {
+				t.Errorf("HelmReleaseName() = %q, want %q", got, tt.want)
+			}
+			// Helm stores the name as given: only Flux shortens it.
+			if got, _ := HelmReleaseName(DeployerHelm, tt.release, tt.namespace); got != tt.release {
+				t.Errorf("HelmReleaseName() under helm = %q, want %q", got, tt.release)
+			}
+		})
+	}
+}
+
 func TestHelmReleaseName(t *testing.T) {
 	tests := []struct {
 		deployer  Deployer

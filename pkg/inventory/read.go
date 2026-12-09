@@ -16,6 +16,8 @@ package inventory
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"slices"
 	"sort"
@@ -771,17 +773,31 @@ func matchArgo(c *Component, record installedRelease) (matchKind, string) {
 	}
 }
 
+// helm-controller's shortening of a release name: Helm's 53-character limit,
+// and the 40 characters and 12 hex digits a longer name is cut to.
+const (
+	helmReleaseNameLimit = 53
+	fluxShortenedHash    = 12
+	fluxShortenedPrefix  = helmReleaseNameLimit - fluxShortenedHash - len(nameSeparator)
+)
+
 // fluxReleaseName is the release name helm-controller composes for a
 // HelmRelease the flux deployer wrote. The deployer always sets
 // spec.targetNamespace and never spec.releaseName, so this reproduces
 // HelmRelease.GetReleaseName: "<targetNamespace>-<name>", falling back to the
-// bare name when no target namespace is set.
+// bare name when no target namespace is set. A composed name over Helm's
+// limit is cut to fluxShortenedPrefix characters and a hash of the whole.
 func fluxReleaseName(name, namespace string) string {
 	if namespace == "" {
 		return name
 	}
+	composed := namespace + nameSeparator + name
+	if len(composed) <= helmReleaseNameLimit {
+		return composed
+	}
+	sum := sha256.Sum256([]byte(composed))
 
-	return namespace + nameSeparator + name
+	return composed[:fluxShortenedPrefix] + nameSeparator + hex.EncodeToString(sum[:])[:fluxShortenedHash]
 }
 
 // matchName reads a record name as want, or as one of want's injected folders.
