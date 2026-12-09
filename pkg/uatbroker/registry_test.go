@@ -887,13 +887,25 @@ func TestCommittedRegistryValid(t *testing.T) {
 		}
 	}
 
-	// Slot 2: the AWS nightly slot, running both intents; never the daytime one.
+	// Slot 2: a spare manual-dispatch slot on the shared CT reservation; no
+	// nightly cells and never the daytime intent.
 	if slot2, slotErr := reg.Lookup("aws-h100-ct-2"); slotErr == nil {
-		if got := slot2.NightlyIntentsOrDefault(); !slices.Equal(got, []string{IntentTraining, IntentInference}) {
-			t.Errorf("aws-h100-ct-2 nightly-intents = %v, want [training inference]", got)
+		if got := slot2.NightlyIntentsOrDefault(); len(got) != 0 {
+			t.Errorf("aws-h100-ct-2 nightly-intents = %v, want empty (nightly runs on aws-h100)", got)
 		}
 		if slot2.DaytimeIntent != "" {
 			t.Errorf("aws-h100-ct-2 daytime-intent = %q, want empty (aws-h100-ct-1 holds it)", slot2.DaytimeIntent)
+		}
+	}
+
+	// aws-h100 (dev reservation) is the AWS nightly lane, running both intents;
+	// never the daytime one.
+	if dev, devErr := reg.Lookup("aws-h100"); devErr == nil {
+		if got := dev.NightlyIntentsOrDefault(); !slices.Equal(got, []string{IntentTraining, IntentInference}) {
+			t.Errorf("aws-h100 nightly-intents = %v, want [training inference]", got)
+		}
+		if dev.DaytimeIntent != "" {
+			t.Errorf("aws-h100 daytime-intent = %q, want empty (aws-h100-ct-1 holds it)", dev.DaytimeIntent)
 		}
 	}
 
@@ -992,11 +1004,11 @@ func TestCommittedRegistryValid(t *testing.T) {
 		}
 	}
 
-	// Nightly intents per reservation. aws-h100 is opted out; AWS nightly runs
-	// on aws-h100-ct-2 (asserted above). A change to any reservation's intent
-	// set changes this deliberately.
+	// Nightly intents per reservation. AWS nightly runs on aws-h100 (dev
+	// reservation); aws-h100-ct-2 is opted out (asserted above). A change to
+	// any reservation's intent set changes this deliberately.
 	wantNightly := map[string][]string{
-		"aws-h100": {},
+		"aws-h100": {IntentTraining, IntentInference},
 		// aws-l4 is in bring-up: manually dispatchable, out of the nightly
 		// batch until a manual intent=inference run is green.
 		"aws-l4":   {},

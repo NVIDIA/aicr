@@ -225,7 +225,7 @@ func BuildReport(reg *uatbroker.Registry, runs []Run, notes *Notes, opts Options
 			lane.Status = StatusOptedOut
 			// Deliberately neutral. The registry records THAT a reservation
 			// is out of the batch, never why, and the reasons genuinely
-			// differ — aws-gb300-1/2 are in bring-up, aws-h100 is out on
+			// differ — aws-gb300-1/2 are in bring-up, aws-h100-ct-2 is out on
 			// capacity, aws-h100-ct-1 holds the daytime slot. Asserting
 			// "bring-up mode" for all of them stated a falsehood on two rows
 			// every day. A real reason belongs in lane-notes.yaml, where it

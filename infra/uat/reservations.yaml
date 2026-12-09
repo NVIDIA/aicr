@@ -108,10 +108,11 @@ reservations:
     gpu-count: 8
     cluster-config-path: tests/uat/aws/cluster-config.yaml
     test-config-dir: tests/uat/aws/tests
-    # Opted out of the nightly batch: this shared reservation has no free
-    # capacity. AWS nightly runs on aws-h100-ct-2. No daytime-intent either;
-    # it moved to aws-h100-ct-1.
-    nightly-intents: []
+    # The AWS NIGHTLY lane. The CT reservation shrank 12 -> 8 on 2026-12-02 and
+    # is shared with other consumers (aws-h100-ct-2 saw 1 of 8 free), while this
+    # dev reservation grew 2 -> 6 in the same transfer. No daytime-intent; that
+    # stays on aws-h100-ct-1.
+    nightly-intents: [training, inference]
   # CT-account H100 SLOTS.
   #
   # Two rows over ONE physical reservation (same reservation-id, same
@@ -155,10 +156,10 @@ reservations:
     gpu-count: 8
     cluster-config-path: tests/uat/aws/cluster-config-ct.yaml
     test-config-dir: tests/uat/aws/tests
-    # Slot 2 is the NIGHTLY slot. It runs concurrently with the daytime cluster
-    # on slot 1: separate leases, separate (slug, slot)-scoped guard prefixes,
-    # 2 nodes each.
-    nightly-intents: [training, inference]
+    # Slot 2 is a spare slot, opted out of the nightly batch: the CT reservation
+    # is shared and fell below the 2 free instances a run needs. The nightly
+    # batch runs on aws-h100 (dev). Manual dispatch only.
+    nightly-intents: []
   # GB300 SLOTS (Grace-Blackwell, arm64).
   #
   # Two rows over ONE physical reservation, the same shape the H100 lane uses.

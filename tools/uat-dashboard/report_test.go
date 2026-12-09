@@ -924,7 +924,7 @@ func TestBuildReportInProgressLinksTheActiveRun(t *testing.T) {
 	}
 }
 
-// The opt-out row states only what the registry knows. aws-h100 is out on
+// The opt-out row states only what the registry knows. aws-h100-ct-2 is out on
 // capacity and aws-h100-ct-1 holds the daytime slot, so asserting "bring-up
 // mode" printed a falsehood on two rows every day.
 func TestBuildReportOptOutDetailClaimsNoReason(t *testing.T) {

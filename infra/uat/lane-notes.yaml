@@ -48,8 +48,8 @@
 #       note: "bring-up; enrol once the lane has green runs"
 
 notes:
-  - lane: aws-h100
-    note: "shared reservation with no free capacity; AWS H100 nightly runs on aws-h100-ct-2"
+  - lane: aws-h100-ct-2
+    note: "shared CT reservation fell to 8 instances and is contended; AWS H100 nightly runs on aws-h100 (dev)"
   - lane: aws-h100-ct-1
     note: "daytime slot: hosts the held human-access cluster"
   - lane: aws-gb300-1
