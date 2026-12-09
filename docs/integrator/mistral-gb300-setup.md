@@ -108,6 +108,11 @@ Earlier AICR releases resolved these clusters as `service: metal3`. A
 `--data` overlay keyed on `service: metal3` for a Mistral cluster no longer
 matches a snapshot of it: rekey that overlay to `service: mistral`.
 
+An AICR Operator `ClusterRuntime` whose active plan was resolved as `metal3`
+re-resolves as `mistral` after the upgrade, which selects this recipe and its
+`gpuStack` profile. Choose the value before you upgrade the operator; see
+[A Metal3 runtime on a Mistral cluster](../operator/troubleshooting.md#a-metal3-runtime-on-a-mistral-cluster).
+
 ```bash
 GB300_NODES="mistralcompute.ai/node-pool=<gb300-pool>"
 aicr snapshot --node-selector "${GB300_NODES}" --output snapshot.yaml
