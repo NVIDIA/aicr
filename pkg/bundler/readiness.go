@@ -20,14 +20,16 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
-	"text/template/parse"
 
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/bundler/gatemanifest"
 	"aicr.run/pkg/component"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/manifest"
 	"aicr.run/pkg/recipe"
 	"sigs.k8s.io/yaml"
 )
@@ -191,7 +193,7 @@ func (b *DefaultBundler) collectComponentReadiness(
 		// recipes that include network-operator without an NCP (#2337).
 		if ref.Name == networkOperatorComponentName {
 			if !fabricProbed {
-				present, err := recipeAttachesNicClusterPolicy(ctx, provider, recipeResult.ComponentRefs, false)
+				present, err := recipeAttachesNicClusterPolicy(ctx, provider, recipeResult.ComponentRefs, nil)
 				if err != nil {
 					return nil, err
 				}
@@ -279,12 +281,17 @@ func (r *bundleRun) warnPeermemReadinessDisabled(
 	ctx context.Context,
 	recipeResult *recipe.RecipeResult,
 	componentValues map[string]map[string]any,
+	dynamicValues map[string][]string,
 ) error {
 
 	if r.Config == nil || r.Config.ReadinessHooks() || recipeResult == nil {
 		return nil
 	}
 
+	var render *ncpChartRender
+	if r.Config.Deployer() == config.DeployerFlux {
+		render = &ncpChartRender{values: componentValues, dynamic: dynamicValues}
+	}
 	for _, pair := range peermemManagedOFEDPairs {
 		gpuValues, gpuPresent := componentValues[pair.gpuOperator]
 		_, networkPresent := componentValues[pair.networkOperator]
@@ -296,7 +303,7 @@ func (r *bundleRun) warnPeermemReadinessDisabled(
 		}
 
 		ncpPresent, err := recipeAttachesNicClusterPolicy(ctx, recipeResult.DataProvider(),
-			recipeResult.ComponentRefs, r.Config.Deployer() == config.DeployerFlux)
+			recipeResult.ComponentRefs, render)
 		if err != nil {
 			return err
 		}
@@ -358,18 +365,16 @@ func componentBoolValue(values map[string]any, valuePath string) bool {
 //
 // A Helm partial deploys nothing by itself. Every deployer but Flux renders
 // each manifest on its own at bundle time, so a partial's templates never
-// reach the cluster; the readiness gate, which Flux cannot request, always
-// passes includes=false. Flux packages the raw templates for helm-controller,
-// so with includes a partial's NCP counts when a deployed template includes
-// it. That is a scan of template source, not a render: a reference in a
-// branch that does not execute still counts, and a helper named by a variable
-// is missed.
-func recipeAttachesNicClusterPolicy(ctx context.Context, provider recipe.DataProvider, refs []recipe.ComponentRef, includes bool) (bool, error) {
+// reach the cluster; those callers pass a nil chart render, and the readiness
+// gate, which Flux cannot request, always does. Flux packages the raw
+// templates for helm-controller, so its caller passes the values Flux renders
+// the chart with, and the chart is rendered the same way here.
+func recipeAttachesNicClusterPolicy(ctx context.Context, provider recipe.DataProvider, refs []recipe.ComponentRef, render *ncpChartRender) (bool, error) {
 	for _, ref := range refs {
 		// Each list is packaged as its own chart, so a template includes
 		// only partials from its own list.
 		for _, paths := range [][]string{ref.PreManifestFiles, ref.ManifestFiles} {
-			present, err := chartAttachesNicClusterPolicy(ctx, provider, paths, includes)
+			present, err := chartAttachesNicClusterPolicy(ctx, provider, ref, paths, render)
 			if err != nil || present {
 				return present, err
 			}
@@ -378,18 +383,28 @@ func recipeAttachesNicClusterPolicy(ctx context.Context, provider recipe.DataPro
 	return false, nil
 }
 
+// ncpChartRender is what Flux renders a component's manifest chart with:
+// the component values and the value paths completed only at install time.
+type ncpChartRender struct {
+	values  map[string]map[string]any
+	dynamic map[string][]string
+}
+
 // chartAttachesNicClusterPolicy reports whether the chart built from paths
-// deploys a NicClusterPolicy. NOTES.txt and partials are skipped (#4256);
-// with includes, a partial's NCP counts when a deployed template reaches its
-// define through include or template, directly or through other partials.
-func chartAttachesNicClusterPolicy(ctx context.Context, provider recipe.DataProvider, paths []string, includes bool) (bool, error) {
-	defines := make(map[string]string)
-	var included []string
+// deploys a NicClusterPolicy. NOTES.txt is never read (#4256). Without a
+// render, partials are skipped and each deployed manifest's source is
+// scanned. With one, the chart is rendered as helm-controller renders it, so
+// a partial's NCP counts only when a deployed template that executes includes
+// it. A chart that cannot be rendered at bundle time, because it uses a
+// function the render lacks or values completed at install, counts any NCP in
+// its source: losing the warning is the costlier mistake.
+func chartAttachesNicClusterPolicy(ctx context.Context, provider recipe.DataProvider, ref recipe.ComponentRef, paths []string, render *ncpChartRender) (bool, error) {
+	files := make(map[string][]byte, len(paths))
 	for _, path := range paths {
 		if ctx.Err() != nil {
 			return false, wrapCtxErr(ctx, "probing NicClusterPolicy manifests")
 		}
-		if helmNotesFile(path) || (!includes && helmPartial(path)) {
+		if manifest.IsHelmNotes(path) || (render == nil && manifest.IsHelmPartial(path)) {
 			continue
 		}
 		content, err := recipe.GetManifestContentWithContext(ctx, provider, path)
@@ -397,33 +412,27 @@ func chartAttachesNicClusterPolicy(ctx context.Context, provider recipe.DataProv
 			return false, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 				fmt.Sprintf("failed to read manifest %s while probing NicClusterPolicy", path))
 		}
-		if helmPartial(path) {
-			for name, body := range partialDefines(path, string(content)) {
-				defines[name] = body
-			}
-			continue
-		}
-		present, err := declaresNicClusterPolicy(ctx, path, string(content))
-		if err != nil || present {
-			return present, err
-		}
-		included = append(included, includedTemplateNames(string(content))...)
+		files[path] = content
 	}
-
-	seen := make(map[string]bool, len(defines))
-	for len(included) > 0 {
-		name := included[len(included)-1]
-		included = included[:len(included)-1]
-		body, ok := defines[name]
-		if !ok || seen[name] {
-			continue
+	if render != nil && len(render.dynamic[ref.Name]) == 0 && len(files) > 0 {
+		rendered, err := manifest.RenderChart(files, manifest.RenderInput{
+			ComponentName: ref.Name,
+			Namespace:     ref.Namespace,
+			Values:        render.values[ref.Name],
+			SprigDefault:  true,
+		})
+		if err == nil {
+			files = rendered
+		} else {
+			slog.Debug("manifest chart not rendered at bundle time; probing its source for a NicClusterPolicy",
+				"component", ref.Name, "error", err)
 		}
-		seen[name] = true
-		present, err := declaresNicClusterPolicy(ctx, name, body)
+	}
+	for _, path := range slices.Sorted(maps.Keys(files)) {
+		present, err := declaresNicClusterPolicy(ctx, path, string(files[path]))
 		if err != nil || present {
 			return present, err
 		}
-		included = append(included, includedTemplateNames(body)...)
 	}
 	return false, nil
 }
@@ -447,52 +456,6 @@ func declaresNicClusterPolicy(ctx context.Context, source, content string) (bool
 		}
 	}
 	return false, nil
-}
-
-// includedTemplateRE matches the name an include or template action renders.
-var includedTemplateRE = regexp.MustCompile(`\b(?:include|template)\s+"([^"]+)"`)
-
-func includedTemplateNames(content string) []string {
-	matches := includedTemplateRE.FindAllStringSubmatch(content, -1)
-	names := make([]string, 0, len(matches))
-	for _, m := range matches {
-		names = append(names, m[1])
-	}
-	return names
-}
-
-// partialDefines returns the body of each template a partial defines, keyed
-// by name. A partial that does not parse yields none: Helm cannot render its
-// chart either.
-func partialDefines(path, content string) map[string]string {
-	tree := parse.New(path)
-	tree.Mode = parse.SkipFuncCheck
-	treeSet := make(map[string]*parse.Tree)
-	if _, err := tree.Parse(content, "", "", treeSet); err != nil {
-		slog.Debug("partial does not parse; its templates are not probed for a NicClusterPolicy",
-			"manifest", path, "error", err)
-		return nil
-	}
-	defines := make(map[string]string, len(treeSet))
-	for name, t := range treeSet {
-		if name == path || t.Root == nil {
-			continue
-		}
-		defines[name] = t.Root.String()
-	}
-	return defines
-}
-
-// helmPartial and helmNotesFile report the files Helm renders but never
-// deploys: a partial (a base name starting with "_") and notes (a file ending
-// in NOTES.txt). The validator's sibling predicate applies the same rule
-// (#4254); change both together.
-func helmPartial(path string) bool {
-	return strings.HasPrefix(path[strings.LastIndex(path, "/")+1:], "_")
-}
-
-func helmNotesFile(path string) bool {
-	return strings.HasSuffix(path, "NOTES.txt")
 }
 
 // validateReadinessTestYAML fails fast when readiness.yaml is not a chainsaw Test.

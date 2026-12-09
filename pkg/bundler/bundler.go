@@ -399,7 +399,7 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	if scopeErr := r.injectPromQLScrapeScope(recipeResult, platformRefs, componentValues); scopeErr != nil {
 		return nil, scopeErr
 	}
-	if warningErr := r.warnPeermemReadinessDisabled(ctx, recipeResult, componentValues); warningErr != nil {
+	if warningErr := r.warnPeermemReadinessDisabled(ctx, recipeResult, componentValues, dynamicValues); warningErr != nil {
 		return nil, warningErr
 	}
 	if nicErr := r.checkNFDNICLabelMismatch(componentValues, dynamicValues); nicErr != nil {
