@@ -45,6 +45,7 @@ CRD OWNERS (advisory)
 
   Check the manifest of the release under OWNED BY before it is uninstalled,
   which terraform does when it applies a target without it: Helm older than
-  4.3 and Terraform's Helm provider delete on uninstall every CRD that
-  manifest does not mark helm.sh/resource-policy=keep, handed over or not.
+  4.3, the Helm in helm-controller before 1.7 and Fleet before 0.17, and
+  Terraform's Helm provider delete on uninstall every CRD that manifest does
+  not mark helm.sh/resource-policy=keep, handed over or not.
 

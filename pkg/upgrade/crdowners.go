@@ -46,7 +46,8 @@ const (
 // CRDs in a component's manifest files are covered: not those an upstream
 // chart or a Kustomize build carries, nor one inside a template block.
 type CRDOwnersReport struct {
-	// Checked reports the cluster's CRDs having been read.
+	// Checked reports the check having run: every CRD the target installs
+	// from manifest files was compared with the cluster, or there were none.
 	Checked bool `json:"checked" yaml:"checked"`
 
 	// Reason says why not, and is empty exactly when Checked.
@@ -111,7 +112,8 @@ const (
 		"too: Flux can remove the old release before the new one takes the CRD."
 
 	crdOwnersUninstall = "Check the manifest of the release under OWNED BY before it is uninstalled, which " +
-		"terraform does when it applies a target without it: Helm older than 4.3 and Terraform's Helm " +
+		"terraform does when it applies a target without it: Helm older than 4.3, the Helm in helm-controller " +
+		"before 1.7 and Fleet before 0.17, and Terraform's Helm " +
 		"provider delete on uninstall every CRD that manifest does not mark helm.sh/resource-policy=keep, " +
 		"handed over or not."
 
