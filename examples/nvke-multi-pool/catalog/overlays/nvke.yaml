@@ -69,6 +69,8 @@ spec:
         - network-operator
     - name: rdma-modules
       type: Helm
+      # The inherited assert names the scalar rdma-modules object, not these pools.
+      healthCheckSkip: true
       manifestFiles:
         - components/rdma-modules/manifests/nvke-pools.yaml
       dependencyRefs:

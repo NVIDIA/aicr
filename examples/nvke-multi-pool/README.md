@@ -2,10 +2,10 @@
 
 This opt-in catalog generates pool-specific GPU driver, InfiniBand and RDMA
 module resources using AICR's existing catalog and native-manifest support.
-It is an initial implementation of the direction proposed in
-[ADR-034](https://github.com/NVIDIA/aicr/pull/4133). Deployment and mixed-hardware
-qualification remain separate work; this example does not establish that the
-software works together on a real cluster.
+It is a generation experiment for
+[ADR-034](https://github.com/NVIDIA/aicr/pull/4133), not a production NVKE recipe
+or a decision on the final pool-input model. Production recipe development,
+deployment and mixed-hardware qualification are separate work.
 
 Use a candidate AICR binary containing these catalog additions. A released binary
 without the new embedded manifests cannot use this example unchanged.
@@ -82,6 +82,22 @@ generates:
 - One pool-selected `NodeWright` resource loading the existing RDMA ULP package.
 - Four each of `IPPool`, `SriovNetworkNodePolicy` and `SriovIBNetwork`.
 
+The networking input is real configuration, not just a driver selector:
+
+| Input | Generated configuration |
+|---|---|
+| Pool `nodeSelector` | Targets its RDMA modules, SR-IOV node policies and IPAM allocations; pools with `rdma` form the shared NIC policy's node-affinity terms. |
+| Rail `rootDevices`, `numVfs`, `mtu` | PCI devices, VF count and MTU in that pool's `SriovNetworkNodePolicy`. |
+| Rail `subnet`, `gateway`, `perNodeBlockSize` | The rail's `IPPool`; its `SriovIBNetwork` references that pool by name. |
+| Pool/rail names | Stable Kubernetes object names, attachment names and advertised SR-IOV resources. Combined identity collisions are rejected across pools. |
+
+This example covers a shared inbox-driver/InfiniBand stack with different
+per-pool selectors, NIC devices and rail addressing. It does not demonstrate
+IB/RoCE/EFA coexistence or independently versioned NIC-driver stacks. The
+operator/schema capability to represent another combination needs review;
+choosing its production settings and testing it belong to the separate recipe
+and integration work.
+
 Every pool must select a different value of `poolLabelKey`. Other selector labels
 are additional requirements. Set module placement in the pool file; this mode
 rejects a global `--accelerated-node-selector` for the module component rather
@@ -123,6 +139,17 @@ resolve to the objects supplied by that pool.
 
 Driver rollout limits are per policy. This example does not enforce an
 aggregate GPU-driver upgrade budget across pools.
+
+Bundler-injected driver-manager environment settings, including the DRA eviction
+label, are carried into every pool policy. A conflicting pool environment entry
+is rejected rather than silently overriding that setting.
+
+The opt-in overlay disables the inherited `rdma-modules` health assertion: it
+names the scalar `rdma-modules` object, which this example replaces with named
+pool objects. It is not replaced with a passing pool-health claim. Pool-aware
+runtime validation is tracked in [AICR-1290](https://linear.app/nvidia/issue/AICR-1290).
+The runtime-validation rejection guard required by the ADR is also still
+unimplemented; this draft must not be treated as a deployable, validated recipe.
 
 The tests cover generation, identity, targeting and selected invalid inputs.
 The generated common recipe is not a pool-aware hardware validator. Cluster

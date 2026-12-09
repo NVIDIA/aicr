@@ -15,6 +15,8 @@
 {{- $vals := index .Values "gpu-operator" }}
 {{- $defaults := $vals.poolDriverDefaults }}
 {{- $configuration := $vals.poolConfiguration }}
+{{- $injectedEnv := index $vals.driver "manager" }}
+{{- if $injectedEnv }}{{ $injectedEnv = $injectedEnv.env }}{{ end }}
 {{- if or (ne (toString $vals.driver.enabled) "true") (not $vals.driver.nvidiaDriverCRD.enabled) (ne (toString $vals.driver.nvidiaDriverCRD.deployDefaultCR) "false") }}{{ fail "pool policies require operator-managed drivers, driver CRD mode and no automatic default policy" }}{{ end }}
 {{- if or (ne $vals.driver.version nil) (ne $vals.driver.image nil) (ne $vals.driver.repository nil) (ne $vals.driver.upgradePolicy nil) }}{{ fail "legacy global driver identity and upgrade settings must be unset in pool mode" }}{{ end }}
 {{- if not $configuration.poolLabelKey }}{{ fail "poolConfiguration.poolLabelKey is required" }}{{ end }}
@@ -86,13 +88,43 @@ spec:
   nodeSelector:
     {{- toYaml $pool.nodeSelector | nindent 4 }}
 {{- range $key, $value := $defaults }}
-{{- if eq (index $pool.driver $key) nil }}
+{{- if and (ne $key "manager") (eq (index $pool.driver $key) nil) }}
   {{ $key }}:
     {{- toYaml $value | nindent 4 }}
 {{- end }}
+{{- end }}
+{{- $manager := default $defaults.manager $pool.driver.manager }}
+  manager:
+{{- range $key, $value := $manager }}
+{{- if ne $key "env" }}
+    {{ $key }}:
+      {{- toYaml $value | nindent 6 }}
+{{- end }}
+{{- end }}
+    env:
+{{- if or $manager.env $injectedEnv }}
+{{- range $env := $manager.env }}
+{{- $duplicate := false }}
+{{- range $injected := $injectedEnv }}
+{{- if eq $env.name $injected.name }}
+{{- if ne (toYaml $env) (toYaml $injected) }}{{ fail "pool manager env conflicts with bundler-injected driver manager env" }}{{ end }}
+{{- $duplicate = true }}
+{{- end }}
+{{- end }}
+{{- if not $duplicate }}
+      - {{ toYaml $env | nindent 8 }}
+{{- end }}
+{{- end }}
+{{- range $env := $injectedEnv }}
+      - {{ toYaml $env | nindent 8 }}
+{{- end }}
+{{- else }}
+      {{- toYaml $manager.env | nindent 6 }}
 {{- end }}
 {{- range $key, $value := $pool.driver }}
+{{- if ne $key "manager" }}
   {{ $key }}:
     {{- toYaml $value | nindent 4 }}
+{{- end }}
 {{- end }}
 {{- end }}

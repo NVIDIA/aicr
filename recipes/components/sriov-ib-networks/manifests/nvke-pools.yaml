@@ -14,7 +14,7 @@
 
 {{- $configuration := (index .Values "sriov-ib-networks").poolConfiguration }}
 {{- if not $configuration.pools }}{{ fail "sriov-ib-networks requires poolConfiguration" }}{{ end }}
-{{- range $pool := $configuration.pools }}
+{{- range $poolIndex, $pool := $configuration.pools }}
 {{- if $pool.rdma }}
 {{- if not $pool.nodeSelector }}{{ fail "RDMA pool requires nodeSelector" }}{{ end }}
 {{- if not $pool.rdma.rails }}{{ fail "RDMA pool requires at least one rail" }}{{ end }}
@@ -25,6 +25,16 @@
 {{- end }}
 {{- $name := printf "%s-%s" $pool.name $rail.name }}
 {{- $resource := replace "-" "_" $name }}
+{{- range $otherPoolIndex, $otherPool := $configuration.pools }}
+{{- if $otherPool.rdma }}
+{{- range $otherRailIndex, $otherRail := $otherPool.rdma.rails }}
+{{- if or (lt $otherPoolIndex $poolIndex) (and (eq $otherPoolIndex $poolIndex) (lt $otherRailIndex $i)) }}
+{{- $otherName := printf "%s-%s" $otherPool.name $otherRail.name }}
+{{- if or (eq $name $otherName) (eq $resource (replace "-" "_" $otherName)) }}{{ fail "duplicate generated rail identity across pools" }}{{ end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
 ---
 apiVersion: nv-ipam.nvidia.com/v1alpha1
 kind: IPPool

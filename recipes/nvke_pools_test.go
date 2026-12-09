@@ -119,6 +119,132 @@ func TestNVKEPoolModulePlacementControls(t *testing.T) {
 	}
 }
 
+func TestNVKEPoolDriverManagerInjectedEnvironment(t *testing.T) {
+	const variable = "NODE_LABEL_FOR_GPU_POD_EVICTION"
+	for _, name := range []string{"default manager", "custom manager", "same variable", "conflicting variable"} {
+		t.Run(name, func(t *testing.T) {
+			data, err := catalog.FS.ReadFile("components/gpu-operator/values-nvke-pools.yaml")
+			if err != nil {
+				t.Fatal(err)
+			}
+			values := map[string]any{}
+			if err = yaml.Unmarshal(data, &values); err != nil {
+				t.Fatal(err)
+			}
+			injected := map[string]any{"name": variable, "value": "example.com/dra-ready"}
+			driver := values["driver"].(map[string]any)
+			driver["manager"] = map[string]any{"env": []any{injected}}
+			configuration := poolExample(t)
+			if name != "default manager" {
+				manager := maps.Clone(values["poolDriverDefaults"].(map[string]any)["manager"].(map[string]any))
+				manager["env"] = []any{map[string]any{"name": "CUSTOM", "value": "preserved"}}
+				switch name {
+				case "same variable":
+					manager["env"] = []any{injected}
+				case "conflicting variable":
+					manager["env"] = []any{map[string]any{"name": variable, "value": "different"}}
+				}
+				configuration["pools"].([]any)[0].(map[string]any)["driver"].(map[string]any)["manager"] = manager
+			}
+			documents, err := poolRender("gpu-operator", configuration, map[string]any{"driver": driver})
+			if name == "conflicting variable" {
+				if err == nil || !strings.Contains(err.Error(), "conflicts") {
+					t.Fatalf("conflicting injected environment was not rejected: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, document := range documents {
+				if document["kind"] != "NVIDIADriver" {
+					continue
+				}
+				manager := document["spec"].(map[string]any)["manager"].(map[string]any)
+				found := 0
+				custom := false
+				for _, item := range manager["env"].([]any) {
+					env := item.(map[string]any)
+					if env["name"] == variable {
+						found++
+						if !reflect.DeepEqual(env, injected) {
+							t.Fatalf("injected environment changed: %v", env)
+						}
+					}
+					custom = custom || env["name"] == "CUSTOM"
+				}
+				if found != 1 || manager["image"] != "k8s-driver-manager" {
+					t.Fatalf("driver manager lost injection or defaults: %v", manager)
+				}
+				if name == "custom manager" && document["metadata"].(map[string]any)["name"] == "aicr-gb200" && !custom {
+					t.Fatal("pool-specific environment was lost")
+				}
+			}
+		})
+	}
+}
+
+func TestNVKEPoolNetworkIdentitiesAcrossPools(t *testing.T) {
+	configuration := poolExample(t)
+	first := configuration["pools"].([]any)[0].(map[string]any)
+	second := poolExample(t)["pools"].([]any)[0].(map[string]any)
+	first["name"], second["name"] = "a-b", "a"
+	second["nodeSelector"] = map[string]any{"example.com/gpu-pool": "second"}
+	second["driver"].(map[string]any)["kernelModuleConfig"] = map[string]any{"name": "second-kernel"}
+	second["objects"].([]any)[0].(map[string]any)["metadata"].(map[string]any)["name"] = "second-kernel"
+	firstRail := first["rdma"].(map[string]any)["rails"].([]any)[0].(map[string]any)
+	secondRail := second["rdma"].(map[string]any)["rails"].([]any)[0].(map[string]any)
+	firstRail["name"], secondRail["name"] = "c", "b-c"
+	first["rdma"].(map[string]any)["rails"] = []any{firstRail}
+	second["rdma"].(map[string]any)["rails"] = []any{secondRail}
+	configuration["pools"] = []any{first, second}
+	if _, err := poolRender("sriov-ib-networks", configuration); err == nil || !strings.Contains(err.Error(), "duplicate generated rail identity") {
+		t.Fatalf("ambiguous combined rail identities were not rejected: %v", err)
+	}
+	second["name"], secondRail["name"] = "a_b", "c"
+	if _, err := poolRender("sriov-ib-networks", configuration); err == nil || !strings.Contains(err.Error(), "duplicate generated rail identity") {
+		t.Fatalf("colliding advertised resource names were not rejected: %v", err)
+	}
+	second["name"] = "a"
+	secondRail["name"] = "separate"
+	secondRail["rootDevices"] = []any{"0000:04:00.0"}
+	secondRail["subnet"], secondRail["gateway"] = "10.250.0.0/22", "10.250.0.1"
+	documents, err := poolRender("sriov-ib-networks", configuration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(documents) != 6 {
+		t.Fatalf("two rails should produce six resources, got %d", len(documents))
+	}
+	for _, document := range documents {
+		name := document["metadata"].(map[string]any)["name"]
+		spec := document["spec"].(map[string]any)
+		if document["kind"] == "SriovNetworkNodePolicy" && name == "a-separate" {
+			if spec["nodeSelector"].(map[string]any)["example.com/gpu-pool"] != "second" ||
+				!reflect.DeepEqual(spec["nicSelector"].(map[string]any)["rootDevices"], secondRail["rootDevices"]) {
+
+				t.Fatalf("second pool lost its selector or NIC configuration: %v", spec)
+			}
+		}
+		if document["kind"] == "IPPool" && name == "a-separate" && spec["subnet"] != "10.250.0.0/22" {
+			t.Fatalf("second pool lost its subnet: %v", spec)
+		}
+	}
+	nicPolicies, err := poolRender("network-operator", configuration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	affinity := nicPolicies[0]["spec"].(map[string]any)["nodeAffinity"].(map[string]any)
+	terms := affinity["requiredDuringSchedulingIgnoredDuringExecution"].(map[string]any)["nodeSelectorTerms"].([]any)
+	if len(terms) != 2 {
+		t.Fatalf("shared NIC policy must target both declared RDMA pools: %v", terms)
+	}
+	modules, err := poolRender("rdma-modules", configuration)
+	if err != nil || len(modules) != 2 {
+		t.Fatalf("expected one module resource per RDMA pool, got %d: %v", len(modules), err)
+	}
+}
+
 func TestNVKEPoolConfigurationTargetsHardware(t *testing.T) {
 	configuration := poolExample(t)
 	counts := map[string]int{}
@@ -316,6 +442,11 @@ func TestNVKEPoolCatalogIsExplicit(t *testing.T) {
 			if bytes.Contains(data, []byte("poolConfiguration")) || bytes.Contains(data, []byte("nvke-pool-drivers")) {
 				t.Fatal("legacy recipe unexpectedly selected pool mode")
 			}
+			for _, ref := range result.ComponentRefs {
+				if ref.Name == "rdma-modules" && ref.HealthCheckSkip {
+					t.Fatal("legacy RDMA health assertion was disabled")
+				}
+			}
 		})
 	}
 	provider, err := recipe.NewLayeredDataProvider(recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), ""),
@@ -336,5 +467,10 @@ func TestNVKEPoolCatalogIsExplicit(t *testing.T) {
 	mode := values["driver"].(map[string]any)["nvidiaDriverCRD"].(map[string]any)
 	if mode["enabled"] != true || mode["deployDefaultCR"] != false {
 		t.Fatalf("pool catalog selected unexpected driver ownership: %v", mode)
+	}
+	for _, ref := range result.ComponentRefs {
+		if ref.Name == "rdma-modules" && !ref.HealthCheckSkip {
+			t.Fatal("pool catalog retained the health check for the scalar rdma-modules object")
+		}
 	}
 }
