@@ -1374,6 +1374,9 @@ func TestRecipeResultManifestCRDs(t *testing.T) {
 		want     []inventory.ManifestCRDs
 		wantCode errors.ErrorCode
 		wantText string
+		// unbound leaves the result without a data provider, as one built
+		// outside recipe resolution is.
+		unbound bool
 	}{
 		{
 			name: "each enabled component that installs a CRD",
@@ -1428,6 +1431,17 @@ func TestRecipeResultManifestCRDs(t *testing.T) {
 			wantText: "broken.yaml",
 		},
 		{
+			// No bound provider reads the embedded catalog, where a recipe's
+			// manifest paths resolve.
+			name:    "a result with no data provider bound",
+			ctx:     context.Background(),
+			unbound: true,
+			refs: []ComponentRef{{Name: "kubeflow-training-operator", Namespace: "kubeflow",
+				ManifestFiles: []string{"components/kubeflow-training-operator/manifests/kubeflow.org_jaxjobs.yaml"}}},
+			want: []inventory.ManifestCRDs{{Component: "kubeflow-training-operator", Namespace: "kubeflow",
+				Post: []string{"jaxjobs.kubeflow.org"}}},
+		},
+		{
 			name:     "a canceled context",
 			ctx:      canceled,
 			refs:     []ComponentRef{{Name: "a", ManifestFiles: []string{"a.yaml"}}},
@@ -1437,7 +1451,9 @@ func TestRecipeResultManifestCRDs(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			result := &RecipeResult{ComponentRefs: tt.refs}
-			result.BindDataProvider(providertest.NewMap(files))
+			if !tt.unbound {
+				result.BindDataProvider(providertest.NewMap(files))
+			}
 
 			got, err := result.ManifestCRDs(tt.ctx)
 			if tt.wantCode != "" {
