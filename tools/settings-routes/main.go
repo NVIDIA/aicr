@@ -20,6 +20,8 @@
 //	settings-routes -base old.yaml -head new.yaml [-changed-files list.txt] [-github-output $GITHUB_OUTPUT]
 //	settings-routes -check
 //	settings-routes -replay <git-revision-range>
+//	settings-routes -decide -base old.yaml -head new.yaml -changed-files list.txt \
+//	    -workflow-paths paths.txt -workflow-groups operator [-github-output $GITHUB_OUTPUT]
 //
 // Classification prints the selected groups and the reason for each changed
 // key. With -github-output it also appends `all=<bool>` and `groups=<JSON
@@ -34,6 +36,11 @@
 // -replay classifies every commit in the range that changed .settings.yaml,
 // against its first parent, so a table edit can be checked against history
 // before it is trusted.
+//
+// -decide answers for one workflow on one pull request: run when another
+// changed file matches the workflow's pull_request paths (listed in order in
+// -workflow-paths), or when a changed pin selects one of -workflow-groups.
+// It writes `run=`, `full=` and `groups=<JSON array>` to -github-output.
 package main
 
 import (
@@ -59,8 +66,14 @@ const (
 	settingsPath = ".settings.yaml"
 	tablePath    = ".github/settings-routes.yaml"
 	toolDir      = "tools/settings-routes/"
-	gitTimeout   = 30 * time.Second
-	maxInput     = 1 << 20
+	actionDir    = ".github/actions/settings-route/"
+
+	outAll     = "all"
+	outGroups  = "groups"
+	outRun     = "run"
+	outFull    = "full"
+	gitTimeout = 30 * time.Second
+	maxInput   = 1 << 20
 )
 
 func main() {
@@ -72,51 +85,98 @@ func main() {
 		ghOutput     = flag.String("github-output", "", "append all= and groups= to this file")
 		check        = flag.Bool("check", false, "fail when a route pattern matches no key in .settings.yaml or a key has no route")
 		replay       = flag.String("replay", "", "classify each commit in this git revision range that changed .settings.yaml")
+		decide       = flag.Bool("decide", false, "decide whether one workflow runs on this pull request")
+		wfPaths      = flag.String("workflow-paths", "", "file listing the workflow's on.pull_request.paths, one per line, in order")
+		wfGroups     = flag.String("workflow-groups", "", "comma-separated routing groups the workflow serves")
 	)
 	flag.Parse()
 
-	if err := run(os.Stdout, *table, *base, *head, *changedFiles, *ghOutput, *check, *replay); err != nil {
+	opts := options{
+		table: *table, base: *base, head: *head, changedFiles: *changedFiles, ghOutput: *ghOutput,
+		check: *check, replay: *replay, decide: *decide, workflowPaths: *wfPaths, workflowGroups: *wfGroups,
+	}
+	if err := run(os.Stdout, opts); err != nil {
 		fmt.Fprintln(os.Stderr, "settings-routes:", err)
 		os.Exit(1)
 	}
 }
 
-func run(w io.Writer, tableFile, base, head, changedFiles, ghOutput string, check bool, replay string) error {
-	t, err := loadTable(tableFile)
+type options struct {
+	table, base, head, changedFiles, ghOutput string
+	check                                     bool
+	replay                                    string
+	decide                                    bool
+	workflowPaths, workflowGroups             string
+}
+
+func run(w io.Writer, o options) error {
+	t, err := loadTable(o.table)
 	if err != nil {
 		return err
 	}
 	switch {
-	case check:
+	case o.check:
 		return runCheck(w, t)
-	case replay != "":
-		return runReplay(w, t, replay)
-	case base == "" || head == "":
+	case o.replay != "":
+		return runReplay(w, t, o.replay)
+	case o.base == "" || o.head == "":
 		return errors.New(errors.ErrCodeInvalidRequest, "need -base and -head, -check, or -replay")
 	}
 
-	baseData, err := readBounded(base)
+	baseData, err := readBounded(o.base)
 	if err != nil {
 		return err
 	}
-	headData, err := readBounded(head)
+	headData, err := readBounded(o.head)
 	if err != nil {
 		return err
+	}
+	if o.decide {
+		return runDecide(w, t, o, baseData, headData)
 	}
 	res, err := Classify(t, baseData, headData)
 	if err != nil {
 		return err
 	}
-	if changedFiles != "" {
-		files, err := readLines(changedFiles)
+	if o.changedFiles != "" {
+		files, err := readLines(o.changedFiles)
 		if err != nil {
 			return err
 		}
 		applySelfChange(t, res, files)
 	}
 	printResult(w, res)
-	if ghOutput != "" {
-		return writeGitHubOutput(ghOutput, res)
+	if o.ghOutput != "" {
+		return appendGitHubOutput(o.ghOutput, map[string]any{outAll: res.All, outGroups: res.Groups}, []string{outAll, outGroups})
+	}
+	return nil
+}
+
+func runDecide(w io.Writer, t *Table, o options, base, head []byte) error {
+	if o.changedFiles == "" || o.workflowPaths == "" || o.workflowGroups == "" {
+		return errors.New(errors.ErrCodeInvalidRequest, "-decide needs -changed-files, -workflow-paths and -workflow-groups")
+	}
+	changed, err := readLines(o.changedFiles)
+	if err != nil {
+		return err
+	}
+	paths, err := readLines(o.workflowPaths)
+	if err != nil {
+		return err
+	}
+	var groups []string
+	for _, g := range strings.Split(o.workflowGroups, ",") {
+		if g = strings.TrimSpace(g); g != "" {
+			groups = append(groups, g)
+		}
+	}
+	d, err := Decide(t, changed, paths, groups, base, head)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(w, "run=%t full=%t groups=%s: %s\n", d.Run, d.Full, strings.Join(d.Groups, ","), d.Reason)
+	if o.ghOutput != "" {
+		return appendGitHubOutput(o.ghOutput, map[string]any{outRun: d.Run, outFull: d.Full, outGroups: d.Groups}, []string{outRun, outFull, outGroups})
 	}
 	return nil
 }
@@ -126,7 +186,7 @@ func run(w io.Writer, tableFile, base, head, changedFiles, ghOutput string, chec
 // vouch for a change to itself.
 func applySelfChange(t *Table, res *Result, files []string) {
 	for _, f := range files {
-		if f == tablePath || strings.HasPrefix(f, toolDir) {
+		if f == tablePath || strings.HasPrefix(f, toolDir) || strings.HasPrefix(f, actionDir) {
 			res.All = true
 			res.Groups = append([]string(nil), t.Groups...)
 			slices.Sort(res.Groups)
@@ -142,10 +202,21 @@ func printResult(w io.Writer, res *Result) {
 	fmt.Fprintf(w, "all=%t groups=%s\n", res.All, strings.Join(res.Groups, ","))
 }
 
-func writeGitHubOutput(path string, res *Result) (err error) {
-	groups, err := json.Marshal(res.Groups)
-	if err != nil {
-		return errors.Wrap(errors.ErrCodeInternal, "encode groups", err)
+// appendGitHubOutput appends key=value lines in the given order. Lists are
+// written as JSON arrays so workflows can read them with fromJSON.
+func appendGitHubOutput(path string, values map[string]any, order []string) (err error) {
+	var b strings.Builder
+	for _, k := range order {
+		switch v := values[k].(type) {
+		case []string:
+			enc, jerr := json.Marshal(v)
+			if jerr != nil {
+				return errors.Wrap(errors.ErrCodeInternal, "encode "+k, jerr)
+			}
+			fmt.Fprintf(&b, "%s=%s\n", k, enc)
+		default:
+			fmt.Fprintf(&b, "%s=%v\n", k, v)
+		}
 	}
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -156,7 +227,7 @@ func writeGitHubOutput(path string, res *Result) (err error) {
 			err = errors.Wrap(errors.ErrCodeInternal, "close github output", cerr)
 		}
 	}()
-	if _, err = fmt.Fprintf(f, "all=%t\ngroups=%s\n", res.All, groups); err != nil {
+	if _, err = io.WriteString(f, b.String()); err != nil {
 		return errors.Wrap(errors.ErrCodeInternal, "write github output", err)
 	}
 	return nil

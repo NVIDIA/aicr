@@ -228,7 +228,7 @@ func TestWriteGitHubOutput(t *testing.T) {
 	if err := os.WriteFile(path, []byte("prior=1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeGitHubOutput(path, &Result{All: false, Groups: []string{"kwok-git"}}); err != nil {
+	if err := appendGitHubOutput(path, map[string]any{"all": false, "groups": []string{"kwok-git"}}, []string{"all", "groups"}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(path)
@@ -377,7 +377,7 @@ func TestRun(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			out := filepath.Join(t.TempDir(), "gh")
 			var w strings.Builder
-			err := run(&w, table, tt.base, tt.head, tt.changed, out, false, "")
+			err := run(&w, options{table: table, base: tt.base, head: tt.head, changedFiles: tt.changed, ghOutput: out})
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("run error = %v, wantErr %v", err, tt.wantErr)
 			}
@@ -398,18 +398,18 @@ func TestRun(t *testing.T) {
 	}
 
 	t.Run("needs base and head", func(t *testing.T) {
-		if err := run(io.Discard, table, base, "", "", "", false, ""); err == nil {
+		if err := run(io.Discard, options{table: table, base: base}); err == nil {
 			t.Error("run accepted a missing -head")
 		}
 	})
 	t.Run("missing table", func(t *testing.T) {
-		if err := run(io.Discard, filepath.Join(dir, "absent"), base, head, "", "", false, ""); err == nil {
+		if err := run(io.Discard, options{table: filepath.Join(dir, "absent"), base: base, head: head}); err == nil {
 			t.Error("run accepted a missing table")
 		}
 	})
 	t.Run("oversized input", func(t *testing.T) {
 		big := write("big.yaml", "a: "+strings.Repeat("x", maxInput)+"\n")
-		if err := run(io.Discard, table, big, head, "", "", false, ""); err == nil {
+		if err := run(io.Discard, options{table: table, base: big, head: head}); err == nil {
 			t.Error("run accepted an input over the limit")
 		}
 	})
@@ -418,7 +418,7 @@ func TestRun(t *testing.T) {
 func TestRunCheck(t *testing.T) {
 	t.Chdir(filepath.Join("..", ".."))
 	var w strings.Builder
-	if err := run(&w, tablePath, "", "", "", "", true, ""); err != nil {
+	if err := run(&w, options{table: tablePath, check: true}); err != nil {
 		t.Fatalf("-check on the committed table: %v", err)
 	}
 	if !strings.Contains(w.String(), "0 keys have no route") {
@@ -429,7 +429,7 @@ func TestRunCheck(t *testing.T) {
 	if err := os.WriteFile(partial, []byte("groups: [a]\nroutes:\n  - keys: [linting.yamllint]\n    groups: [a]\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := run(io.Discard, partial, "", "", "", "", true, ""); err == nil || !strings.Contains(err.Error(), "keys with no route") {
+	if err := run(io.Discard, options{table: partial, check: true}); err == nil || !strings.Contains(err.Error(), "keys with no route") {
 		t.Errorf("-check on a table missing routes: err = %v, want a no-route error", err)
 	}
 
@@ -439,7 +439,7 @@ func TestRunCheck(t *testing.T) {
 	}
 	// The fixture also leaves every real key unrouted, so a bare error would
 	// pass even if -check stopped reporting stale patterns.
-	err := run(io.Discard, stale, "", "", "", "", true, "")
+	err := run(io.Discard, options{table: stale, check: true})
 	if err == nil || !strings.Contains(err.Error(), "route patterns match no key: no_such.key") {
 		t.Errorf("-check on a stale pattern: err = %v, want it to name no_such.key", err)
 	}
@@ -493,7 +493,7 @@ func TestRunReplay(t *testing.T) {
 	commit("testing_tools:\n  gitea_image: g3\n  kind: k2\n", "re-add settings")
 
 	var w strings.Builder
-	if err := run(&w, table, "", "", "", "", false, "HEAD"); err != nil {
+	if err := run(&w, options{table: table, replay: "HEAD"}); err != nil {
 		t.Fatalf("replay: %v", err)
 	}
 	out := w.String()
@@ -517,7 +517,7 @@ func TestRunReplay(t *testing.T) {
 	gitT("init", "-q", bad)
 	t.Chdir(bad)
 	commit("a: 1\n---\na: 2\n", "add two documents")
-	if err := run(io.Discard, table, "", "", "", "", false, "HEAD"); err == nil {
+	if err := run(io.Discard, options{table: table, replay: "HEAD"}); err == nil {
 		t.Error("replay accepted an added .settings.yaml with two documents")
 	}
 	t.Chdir(repo)
@@ -527,7 +527,7 @@ func TestRunReplay(t *testing.T) {
 	shallow := filepath.Join(t.TempDir(), "shallow")
 	gitT("clone", "-q", "--depth", "1", "--branch", "before-removal", "file://"+repo, shallow)
 	t.Chdir(shallow)
-	err := run(io.Discard, table, "", "", "", "", false, "HEAD")
+	err := run(io.Discard, options{table: table, replay: "HEAD"})
 	if err == nil || !strings.Contains(err.Error(), "shallow clone") {
 		t.Errorf("replay in a shallow clone: err = %v, want a shallow-clone error", err)
 	}
@@ -598,7 +598,7 @@ func TestRunReplaySignedHistory(t *testing.T) {
 	}
 
 	var w strings.Builder
-	if err := run(&w, table, "", "", "", "", false, "HEAD"); err != nil {
+	if err := run(&w, options{table: table, replay: "HEAD"}); err != nil {
 		t.Fatalf("replay of signed history: %v", err)
 	}
 	if !strings.Contains(w.String(), "all=false groups=kwok-git  bump gitea") {
