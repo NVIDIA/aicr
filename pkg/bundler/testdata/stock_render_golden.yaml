@@ -2622,12 +2622,12 @@ gb300-generic-ubuntu-training:
   010-network-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   010-network-operator/install.sh: ab1373954c6566f840b95a565837f850de320f4e6d01b39208547ceb7dd8253e
   010-network-operator/upstream.env: 9902e458d052e294c1e3d81d3082b5a5474e29e09b6e896c2d95309cdfc3bfbd
-  010-network-operator/values.yaml: 428a7355c5a8ff6434451cd23c5d67b545f3581139cbcc971428218c7a2df8fe
+  010-network-operator/values.yaml: 0c20d67c4cf6e58c197fbeb73896543ec41d5c64692d06dd73d9fa9614883cd0
   011-network-operator-post/Chart.yaml: e5a71c6d0ba97bef989a82cd6a0fc9d9904c4eec8706c16278737ae8140a83e4
   011-network-operator-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   011-network-operator-post/install.sh: 95f69b34ff635b03c53c5f2558235ab92b3ef34b1e0db07d4d37c0c94226562f
   011-network-operator-post/templates/nic-cluster-policy-generic-gb300.yaml: 113676a221bc1db3b98c072a0e3f6779acab2339c6dc1f51f00984438c41ba38
-  011-network-operator-post/values.yaml: 428a7355c5a8ff6434451cd23c5d67b545f3581139cbcc971428218c7a2df8fe
+  011-network-operator-post/values.yaml: 0c20d67c4cf6e58c197fbeb73896543ec41d5c64692d06dd73d9fa9614883cd0
   012-nktp/apply-crds.sh: 0402e6f84d86d16247ad8882956ad657900872f629df633c69845d3c8b165e02
   012-nktp/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   012-nktp/install.sh: 2c38177e4d3c6307da8ee646a2cbfc4ab453a15e2066b251a1e712259d298b09
@@ -2649,7 +2649,7 @@ gb300-generic-ubuntu-training:
   README.md: 931cb058fd6a311b44793b182633fe1b9073aaaf87ccd12c2864b21213e5a278
   UPGRADING.md: 28241bd6177ca8d0ca5f3a7d8a17440e57628dcd5bc786933ed0d8e34c2d143e
   bundle-info.yaml: 265cda3444ca8abf766f8316ae14b2089167ced2b99518e84387b95ae32fc408
-  checksums.txt: d4cbd62e005a71d057a5d0e8b24e632e9a372dcc9894be809991559b120050fc
+  checksums.txt: ede1db8daaa786185942a866212511113624704993861daebdb0ecfca6fd2b5c
   deploy.sh: 21371477dae04e3a4c8bf7af21f03f87d582825bfeee5244c8d88b37f1cc3999
   recipe.yaml: e5ee6b57849e3d58d8bd5f42b9ad86a08ebc1c1be3b8d77fa16d6c5510a09f36
 gb300-gke-cos-inference-dynamo:
