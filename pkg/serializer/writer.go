@@ -131,15 +131,9 @@ func NewFileWriterOrStdoutWithKubeconfig(format Format, path, kubeconfig string)
 		return NewConfigMapWriterWithKubeconfig(namespace, name, kubeconfig, format), nil
 	}
 
-	file, err := os.OpenFile(trimmed, os.O_WRONLY|os.O_CREATE, outputFileMode)
+	file, truncate, err := openOutputFile(trimmed)
 	if err != nil {
-		return nil, errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to create output file %q", trimmed), err)
-	}
-
-	info, err := file.Stat()
-	if err != nil {
-		_ = file.Close()
-		return nil, errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to stat output file %q", trimmed), err)
+		return nil, err
 	}
 
 	if format.IsUnknown() {
@@ -147,17 +141,39 @@ func NewFileWriterOrStdoutWithKubeconfig(format Format, path, kubeconfig string)
 		format = FormatJSON
 	}
 
-	writer := &Writer{
-		format: format,
-		output: file,
-		closer: file,
+	return &Writer{
+		format:   format,
+		output:   file,
+		closer:   file,
+		truncate: truncate,
+	}, nil
+}
+
+// openOutputFile opens path for writing without truncating it and returns
+// the truncation to run before the first write, so a caller that fails
+// before writing leaves an existing file as it was. The truncation is nil
+// for anything but a regular file: only that holds earlier content, and
+// ftruncate on a device or pipe (/dev/null, /dev/stdout, a FIFO) fails with
+// EINVAL on Linux.
+func openOutputFile(path string) (*os.File, func() error, error) {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE, outputFileMode)
+	if err != nil {
+		return nil, nil, errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to create output file %q", path), err)
 	}
-	// Only a regular file holds earlier content; ftruncate on a device or
-	// pipe (/dev/null, /dev/stdout, a FIFO) fails with EINVAL on Linux.
-	if info.Mode().IsRegular() {
-		writer.truncate = func() error { return file.Truncate(0) }
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return nil, nil, errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to stat output file %q", path), err)
 	}
-	return writer, nil
+	if !info.Mode().IsRegular() {
+		return file, nil, nil
+	}
+	return file, func() error {
+		if truncErr := file.Truncate(0); truncErr != nil {
+			return errors.Wrap(errors.ErrCodeInternal, "failed to truncate output file", truncErr)
+		}
+		return nil
+	}, nil
 }
 
 // NewStdoutWriter creates a new Writer that outputs to stdout in the specified format.
@@ -196,7 +212,7 @@ func (w *Writer) Serialize(ctx context.Context, config any) error {
 		truncate := w.truncate
 		w.truncate = nil
 		if err := truncate(); err != nil {
-			return errors.Wrap(errors.ErrCodeInternal, "failed to truncate output file", err)
+			return err
 		}
 	}
 	switch w.format {

@@ -67,36 +67,28 @@ const (
 
 // NIC configuration daemon bootstrap constants, for the opt-in bootstrap that
 // precedes network discovery on a cluster with no daemon.
+//
+// NICDaemonReadyTimeout bounds the wait for the daemon's pods to become
+// Ready; it matches the 5 minutes k8s-launch-kit allows its own bootstrap,
+// which the image pull on every node dominates. NICDeviceWaitTimeout bounds
+// the wait for each daemon node to publish a NicDevice once its pod is Ready.
+// NICDaemonTeardownTimeout bounds the wait for the daemon's namespace to
+// finish deleting, and matches k8s-launch-kit's own namespace wait.
+// NICDaemonWatchRetryDelay spaces re-lists after the apiserver closes a
+// bootstrap watch early. NICDaemonDiagnosisTimeout bounds the reads that
+// explain a rollout that timed out, and NICDaemonFailureEventLimit caps the
+// warning events quoted there. NICDaemonBootstrapBudget is what
+// Client.CollectSnapshot adds to its deadline when the bootstrap is
+// requested, so the bootstrap does not consume the agent Job's completion
+// budget.
 const (
-	// NICDaemonReadyTimeout bounds the wait for the bootstrapped daemon's
-	// pods to become Ready. Matches the 5 minutes k8s-launch-kit allows its
-	// own bootstrap, which is dominated by the image pull on every node.
-	NICDaemonReadyTimeout = 5 * time.Minute
-
-	// NICDeviceWaitTimeout bounds the wait for each daemon node to publish
-	// a NicDevice once its pod is Ready.
-	NICDeviceWaitTimeout = 3 * time.Minute
-
-	// NICDaemonTeardownTimeout bounds the wait for the daemon's namespace
-	// to finish deleting. Matches k8s-launch-kit's own namespace wait.
-	NICDaemonTeardownTimeout = 2 * time.Minute
-
-	// NICDaemonWatchRetryDelay spaces re-lists after the apiserver closes
-	// a bootstrap watch early.
-	NICDaemonWatchRetryDelay = 2 * time.Second
-
-	// NICDaemonDiagnosisTimeout bounds the reads that explain a daemon
-	// rollout that timed out.
-	NICDaemonDiagnosisTimeout = 10 * time.Second
-
-	// NICDaemonFailureEventLimit caps the warning events quoted in a
-	// rollout failure.
+	NICDaemonReadyTimeout      = 5 * time.Minute
+	NICDeviceWaitTimeout       = 3 * time.Minute
+	NICDaemonTeardownTimeout   = 2 * time.Minute
+	NICDaemonWatchRetryDelay   = 2 * time.Second
+	NICDaemonDiagnosisTimeout  = 10 * time.Second
 	NICDaemonFailureEventLimit = 5
-
-	// NICDaemonBootstrapBudget is what Client.CollectSnapshot adds to its
-	// deadline when the bootstrap is requested, so the bootstrap does not
-	// consume the agent Job's completion budget.
-	NICDaemonBootstrapBudget = NICDaemonReadyTimeout + NICDeviceWaitTimeout + time.Minute
+	NICDaemonBootstrapBudget   = NICDaemonReadyTimeout + NICDeviceWaitTimeout + time.Minute
 )
 
 // Network topology collector constants. Network discovery delegates to

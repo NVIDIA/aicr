@@ -22,11 +22,14 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	k8sclient "aicr.run/pkg/k8s/client"
+	"aicr.run/pkg/k8s/pod"
+	"github.com/go-logr/logr"
 	l8kconfig "github.com/nvidia/k8s-launch-kit/pkg/config"
 	"github.com/nvidia/k8s-launch-kit/pkg/nicconfigdaemon"
 	l8kassets "github.com/nvidia/k8s-launch-kit/pkg/nicconfigdaemon/assets"
@@ -48,6 +51,7 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
+	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/yaml"
 )
 
@@ -95,7 +99,9 @@ func newControllerRuntimeClient(restConfig *rest.Config) (ctrlclient.Client, err
 	if err := apiextv1.AddToScheme(scheme); err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to register CustomResourceDefinition types", err)
 	}
-	c, err := ctrlclient.New(restConfig, ctrlclient.Options{Scheme: scheme})
+	// Bounded because the client's lazy REST mapping runs discovery with
+	// no context.
+	c, err := ctrlclient.New(k8sclient.BoundedConfig(restConfig), ctrlclient.Options{Scheme: scheme})
 	if err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInternal, "failed to create client for nic-configuration-daemon bootstrap", err)
 	}
@@ -130,6 +136,7 @@ func wrapNICDaemonErr(ctx context.Context, err error, message string) error {
 // config.Cleanup says: Cleanup keeps a working daemon, not a partial install
 // a later run would mistake for one.
 func bootstrapNICDaemon(ctx context.Context, clientset k8sclient.Interface, restConfig *rest.Config, config *AgentConfig) (func(), error) {
+	installNICDaemonLogger()
 	if err := rejectOpenShift(ctx, clientset); err != nil {
 		return nil, err
 	}
@@ -221,6 +228,33 @@ func bootstrapNICDaemon(ctx context.Context, clientset k8sclient.Interface, rest
 	}
 
 	return teardown, nil
+}
+
+// nicDaemonLogOnce guards the process-wide controller-runtime logger.
+// nicconfigdaemon logs through it; without one controller-runtime prints a
+// "log.SetLogger(...) was never called" warning with a stack trace.
+var nicDaemonLogOnce sync.Once
+
+func installNICDaemonLogger() {
+	nicDaemonLogOnce.Do(func() {
+		ctrllog.SetLogger(logr.FromSlogHandler(slog.Default().Handler()))
+	})
+}
+
+// rejectNICDaemonNamespace refuses a run whose agent Job or result ConfigMap
+// lives in the namespace the bootstrap creates, because teardown deletes that
+// namespace and the result with it.
+func rejectNICDaemonNamespace(agentNamespace, agentOutput string) error {
+	outputNamespace, _, err := pod.ParseConfigMapURI(agentOutput)
+	if err != nil {
+		return errors.Wrap(errors.ErrCodeInvalidRequest, "invalid ConfigMap output URI "+agentOutput, err)
+	}
+	if agentNamespace != nicconfigdaemon.Namespace && outputNamespace != nicconfigdaemon.Namespace {
+		return nil
+	}
+	return errors.New(errors.ErrCodeInvalidRequest,
+		"--bootstrap-nic-daemon creates and removes the namespace "+nicconfigdaemon.Namespace+
+			"; run the agent and write its output in another namespace")
 }
 
 // rejectOpenShift refuses the bootstrap on OpenShift, where the daemon's pods
@@ -635,14 +669,21 @@ func awaitCluster(
 }
 
 // drainWatch returns false with no error when the watch ends, whether the
-// apiserver closed it or sent an error event, so the caller lists again.
+// apiserver closed it or sent an error event, so the caller lists again. An
+// error event that denies access is returned: listing again cannot fix it.
 func drainWatch(ctx context.Context, watcher watch.Interface, onEvent func(watch.Event) bool) (bool, error) {
 	for {
 		select {
 		case <-ctx.Done():
 			return false, ctx.Err()
 		case event, open := <-watcher.ResultChan():
-			if !open || event.Type == watch.Error {
+			if !open {
+				return false, nil
+			}
+			if event.Type == watch.Error {
+				if err := apierrors.FromObject(event.Object); apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) {
+					return false, err
+				}
 				return false, nil
 			}
 			if onEvent(event) {
@@ -780,6 +821,8 @@ func waitNICDevices(ctx context.Context, nicDevices dynamic.Interface, nodes []s
 	record := func(obj *unstructured.Unstructured) {
 		if node, _, _ := unstructured.NestedString(obj.Object, "status", "node"); node != "" {
 			nodeOf[obj.GetUID()] = node
+		} else {
+			delete(nodeOf, obj.GetUID())
 		}
 	}
 

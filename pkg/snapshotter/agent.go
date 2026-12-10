@@ -813,6 +813,11 @@ func DeployAndCollect(ctx context.Context, config *AgentConfig) (*Snapshot, []by
 	if err != nil {
 		return nil, nil, err
 	}
+	if config.BootstrapNICDaemon {
+		if err = rejectNICDaemonNamespace(config.Namespace, agentOutput); err != nil {
+			return nil, nil, err
+		}
+	}
 
 	slog.Debug("starting agent deployment for snapshot capture")
 

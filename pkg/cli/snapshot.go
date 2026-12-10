@@ -766,12 +766,10 @@ See examples/templates/snapshot-template.md.tmpl for a sample template.
 			// consistent with the in-pod path.
 			//
 			// Both the factory and the serializer are built HERE rather than
-			// above the branch: createSnapshotSerializer opens the destination
-			// with os.Create, which truncates it. Building it on the Job path —
-			// which never uses it, delivering raw agent bytes instead — would
-			// erase an existing snapshot file before the Job had produced a
-			// replacement, so a failed collection would destroy the previous
-			// capture. Job-mode destinations are instead validated without
+			// above the branch: createSnapshotSerializer creates the destination
+			// file. Building it on the Job path — which never uses it,
+			// delivering raw agent bytes instead — would leave an empty file
+			// behind when the Job fails. Job-mode destinations are instead validated without
 			// side effects: parseSnapshotCmdOptions checks the template, and
 			// DeployAndCollect parses a cm:// URI before touching the cluster.
 			if os.Getenv("AICR_AGENT_MODE") == "true" {
