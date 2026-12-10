@@ -50,9 +50,6 @@ on:
       - '.github/actions/generate-slsa-predicate/**'
       - '.github/actions/setup-build-tools/**'
       - '.settings.yaml'
-      - '.github/actions/settings-route/**'
-      - '.github/settings-routes.yaml'
-      - 'tools/settings-routes/**'
       - '.goreleaser.yaml'
       - 'pkg/bundler/**'
       # The keyless/trust-root verification path imports pkg/trust directly.
@@ -88,6 +85,9 @@ jobs:
   # .settings.yaml change that no signing job reads (#4281). Any routing
   # failure runs them. See .github/actions/settings-route.
   route:
+    # Other events always run everything, and the jobs below treat a
+    # skipped route as "run".
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

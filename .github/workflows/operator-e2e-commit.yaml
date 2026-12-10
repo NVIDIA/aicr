@@ -43,9 +43,6 @@ on:
       - '.ko.yaml'
       - '.goreleaser.yaml'
       - '.settings.yaml'
-      - '.github/actions/settings-route/**'
-      - '.github/settings-routes.yaml'
-      - 'tools/settings-routes/**'
       - '.github/workflows/operator-e2e-commit.yaml'
       - '.github/actions/operator-kind/**'
       - '.github/actions/load-versions/**'
@@ -72,6 +69,9 @@ jobs:
   # .settings.yaml change that no operator job reads (#4281). Any routing
   # failure runs them. See .github/actions/settings-route.
   route:
+    # Other events always run everything, and the jobs below treat a
+    # skipped route as "run".
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

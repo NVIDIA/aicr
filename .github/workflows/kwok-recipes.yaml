@@ -53,12 +53,9 @@ on:
       - '.github/workflows/kwok-test-run.yaml'
       - '.github/actions/kwok-test/**'
       # A pin bump runs only the cells whose deployer reads that pin; the
-      # route job below decides (#4281). Not on push: main keeps its Tier 3
-      # schedule.
+      # route job below decides (#4281). Not on push, where any pin change
+      # would start the full Tier 3 matrix.
       - '.settings.yaml'
-      - '.github/actions/settings-route/**'
-      - '.github/settings-routes.yaml'
-      - 'tools/settings-routes/**'
       - '!**.md'
   schedule:
     # Nightly at 03:00 UTC — Tier 3 full matrix backstop
@@ -83,6 +80,9 @@ jobs:
   # change runs here, and for which deployers (#4281). Any routing failure
   # runs everything. See .github/actions/settings-route.
   route:
+    # Other events always run everything, and the jobs below treat a
+    # skipped route as "run".
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -108,8 +108,9 @@ jobs:
   script-tests:
     name: KWOK Script Tests
     needs: [route]
-    # Script tests check kwok/ itself, so a pin-only run skips them.
-    if: ${{ !cancelled() && (needs.route.result != 'success' || needs.route.outputs.full != 'false') && (github.event_name != 'schedule' || github.repository == 'nvidia/aicr') }}
+    # Runs on pin-only changes too: image-cache_test.sh checks the image
+    # pins' registry hosts in .settings.yaml.
+    if: ${{ !cancelled() && (needs.route.result != 'success' || needs.route.outputs.run == 'true') && (github.event_name != 'schedule' || github.repository == 'nvidia/aicr') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

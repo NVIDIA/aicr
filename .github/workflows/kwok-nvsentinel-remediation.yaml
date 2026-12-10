@@ -46,9 +46,6 @@ on:
       - 'go.mod'
       - 'go.sum'
       - '.settings.yaml'
-      - '.github/actions/settings-route/**'
-      - '.github/settings-routes.yaml'
-      - 'tools/settings-routes/**'
       - '.github/workflows/kwok-nvsentinel-remediation.yaml'
       - '.github/actions/kwok-test/**'
       - '.github/actions/aicr-build/**'
@@ -71,6 +68,9 @@ jobs:
   # .settings.yaml change that no kwok,kwok-argocd,kwok-flux job reads (#4281). Any routing
   # failure runs them. See .github/actions/settings-route.
   route:
+    # Other events always run everything, and the jobs below treat a
+    # skipped route as "run".
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

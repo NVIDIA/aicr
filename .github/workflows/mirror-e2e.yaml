@@ -26,9 +26,6 @@ on:
       - 'recipes/**'
       - 'tools/mirror-e2e'
       - '.settings.yaml'
-      - '.github/actions/settings-route/**'
-      - '.github/settings-routes.yaml'
-      - 'tools/settings-routes/**'
       - '.github/actions/load-versions/**'
       - '.github/workflows/mirror-e2e.yaml'
       - '.github/actions/setup-build-tools/**'
@@ -44,9 +41,6 @@ on:
       - 'recipes/**'
       - 'tools/mirror-e2e'
       - '.settings.yaml'
-      - '.github/actions/settings-route/**'
-      - '.github/settings-routes.yaml'
-      - 'tools/settings-routes/**'
       - '.github/actions/load-versions/**'
       - '.github/workflows/mirror-e2e.yaml'
       - '.github/actions/setup-build-tools/**'
@@ -66,6 +60,9 @@ jobs:
   # .settings.yaml change that no mirror job reads (#4281). Any routing
   # failure runs them. See .github/actions/settings-route.
   route:
+    # Other events always run everything, and the jobs below treat a
+    # skipped route as "run".
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
