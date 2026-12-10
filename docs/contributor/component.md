@@ -574,10 +574,10 @@ the images a rendered chart or manifest names. In a
 mapping with a nonempty scalar `image:` field, set directly or through a YAML
 merge key, it also checks each whole `args`, `command` and `env` value and
 the part after the first `=` in an `args` or `command` element that starts
-with `-`. It skips an `env` value that a later entry of the same name always
-replaces. It lists such a value when it is a tagged or digested reference
+with `-`. It lists such a value when it is a tagged or digested reference
 whose registry host contains a `.` or is `localhost`, optionally with a port,
-and whose tag is not a Kubernetes taint effect. The check applies to any such
+and whose tag is not a Kubernetes taint effect. It skips an `env` value that a
+later entry of the same name always replaces. The check applies to any such
 mapping, including a custom resource's component spec, such as a
 NicClusterPolicy `ofedDriver` with `image:` and `env`. A mapping without such
 an `image:` field is not checked this way. `aicr mirror list` misses other
