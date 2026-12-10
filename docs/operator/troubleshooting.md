@@ -176,7 +176,7 @@ get registry credentials:
 Resolution resumes once credentials work.
 
 **`RegistryCredentialsStale`** (`EngineAvailable=False`, `aws` only). Argo CD's
-`repo-creds` Secret holds a token that expires within an hour, or none. The
+`repo-creds` Secret holds a token that expires within 75 minutes, or none. The
 operator refreshes it at start and every 6 hours; after a failed refresh it
 retries with backoff from 10 seconds to 5 minutes, logging each failure. No new
 rollout or step starts while it is stale. Fix the AWS identity; the next retry,
@@ -201,19 +201,15 @@ CD keeps the token in `repo-creds`. `EngineAvailable` stays `True`, and its
 message says when minting started to fail and why.
 `aicr_operator_registry_token_mint_failures_total` counts each failure, and
 the refresh timestamp stays at the last success. Fix the AWS identity as
-above. From 75 minutes before expiry the operator holds no token it can use:
-its registry calls and pushing Jobs fail with `RegistryCredentialsUnavailable`
-until a mint succeeds, while Argo CD keeps the token in `repo-creds`.
-`EngineAvailable` stays `True`, and its message says the operator holds no
-token it can use. Once the token is within an hour of expiry, this turns into
+above. Once the token is within 75 minutes of expiry, this turns into
 `RegistryCredentialsStale`.
 
 An operator that restarts or takes over leadership during the outage holds no
 token of its own. Its registry calls and pushing Jobs fail with
 `RegistryCredentialsUnavailable` until a mint succeeds. Argo CD keeps using
 the token in `repo-creds` only until it expires. The `EngineAvailable` message
-says the operator holds no token it can use, and within an hour of the token's
-expiry this turns into `RegistryCredentialsStale`.
+says the operator holds no token it can use, and within 75 minutes of the
+token's expiry this turns into `RegistryCredentialsStale`.
 
 ## AICR version mismatch
 

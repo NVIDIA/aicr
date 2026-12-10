@@ -151,8 +151,9 @@ const (
 	// RepoCredsRetryMaxBackoff caps the wait between failed refreshes.
 	RepoCredsRetryMaxBackoff = 5 * time.Minute
 	// RepoCredsStaleAfter is how close to expiry the engine's registry token
-	// may get before the runtime reports RegistryCredentialsStale.
-	RepoCredsStaleAfter = time.Hour
+	// may get before the runtime reports RegistryCredentialsStale: from then
+	// on the operator no longer serves its cached token.
+	RepoCredsStaleAfter = RegistryTokenMinServeValidity
 )
 
 // Rollout bounds used when the runtime does not set them; they equal the
