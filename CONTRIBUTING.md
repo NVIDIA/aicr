@@ -226,11 +226,18 @@ Trust is established through evidence, not assertions. Every released artifact c
 
 1. **Automated Checks** run via GitHub Actions — the same gate `make qualify` runs locally. See [Full Qualification](DEVELOPMENT.md#7-full-qualification) and the [Make Targets Reference](DEVELOPMENT.md#make-targets-reference) in the development guide.
 
-   On a pull request from a fork, GitHub holds these workflows until someone
-   with write access to the repository approves them, and each new push needs another
-   approval. Maintainers get a reminder for pull requests that are waiting, so
-   you don't need to ask. Draft pull requests are left out of the reminder until
-   you mark them ready for review.
+   If you are not a member of the NVIDIA GitHub organization, GitHub holds
+   these workflows on your pull request until someone with write access to the
+   repository approves them, and each new push needs another approval.
+   Maintainers get a reminder for pull requests that are waiting, so you don't
+   need to ask. Draft pull requests are left out of the reminder until you mark
+   them ready for review.
+
+   When CodeRabbit reviews a pull request, its **CI safety** check looks for
+   changes that would make CI do more than build and test AICR, such as network
+   calls from tests or a dependency from an unfamiliar source. Maintainers see
+   its result before they approve. It is not required to merge, but a
+   maintainer reads the findings of a failed check before approving CI.
 
 2. **Maintainer Review** covers:
    - Correctness and functionality

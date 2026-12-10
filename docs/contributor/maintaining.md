@@ -505,27 +505,55 @@ registry edit, `make bom-docs`, and the PR are separate, human-initiated work.
 
 ## PR Approval Reminder
 
-The repository requires a maintainer to approve CI for every external
-contributor's pull request. Until someone clicks **Approve and run workflows**,
-the PR's `pull_request` workflows, the Merge Gate included, do not run, and
-each new push needs another approval. A bot PR can wait the same way; pushing
-a signed maintainer commit to its branch also starts its CI.
+The repository requires a maintainer to approve CI for every pull request from
+an author outside the NVIDIA GitHub organization. Until someone clicks
+**Approve and run workflows**, the PR's `pull_request` workflows, the Merge
+Gate included, do not run, and each new push needs another approval. A bot PR
+can wait the same way; pushing a signed maintainer commit to its branch also
+starts its CI.
 
 `PR Approval Reminder` (`.github/workflows/pr-approval-notify.yaml`) runs at
 06:07, 11:07 and 15:07 Pacific time. It posts one Slack message listing the
 open, non-draft PRs whose latest commit is waiting for that approval, bot PRs
 included, oldest wait first. When nothing is waiting, it posts nothing. If the
-lookup fails or hangs, it posts a link to the run instead. A Slack delivery
-failure or a scheduled run that GitHub drops still leaves the channel quiet, so
-check the workflow's run history if reminders stop. A manual `workflow_dispatch`
-run only logs the message unless `notify_slack` is set. The reminder does not
-cover `/ok-to-test` or copy-pr-bot's `/ok to test`, which leave no pending
-state to query.
+lookup of waiting PRs fails or hangs, it posts a link to the run instead. A
+Slack delivery failure or a scheduled run that GitHub drops still leaves the
+channel quiet, so check the workflow's run history if reminders stop. A manual
+`workflow_dispatch` run only logs the message unless `notify_slack` is set. The
+reminder does not cover `/ok-to-test` or copy-pr-bot's `/ok to test`, which
+leave no pending state to query.
 
-Approving runs the contributor's code in AICR CI. Read the full diff first,
-looking hardest at `.github/`, the `Makefile`, `.goreleaser.yaml`, `tools/`,
-scripts, `go.mod` and `go.sum`, and tests, including fixtures. The reminder
-never approves anything itself.
+### CI Safety Verdict
+
+Each PR's line names the commit waiting for approval and carries the verdict
+of CodeRabbit's `ci-safety` check on it. The check is defined in
+`.coderabbit/pre-merge-checks/ci-safety.md` and reports as its own check run,
+red when it fails. CodeRabbit reads a fork PR's check from the base branch, so
+a contributor cannot change it, and `.coderabbit.yaml` lifts CodeRabbit's
+default exclusions for Go and module files, so the check sees every file Go
+compiles.
+
+| Verdict | Meaning |
+|---------|---------|
+| `pass` | CodeRabbit found no CI-abuse signals. This is not a safety guarantee. |
+| `FAILED` | CodeRabbit found a change that would make CI do more than build and test AICR. Read its findings in the check run before approving. Any failure also puts an alert line at the top of the message. |
+| `FAILED on an earlier commit, not re-run` | The waiting commit has no result, as after a merge from `main`, and the newest result on a commit before it is a failure. Treat it as `FAILED`. |
+| `not re-run on the newest commit, an earlier commit passed` | The waiting commit has no result and the newest result on a commit before it is a pass. Read what changed since the commit that passed. |
+| `pending` | The check is still running. |
+| `inconclusive` | CodeRabbit could not finish the check. |
+| `missing` | No commit in the PR has a result, for example because CodeRabbit paused its reviews of the PR. |
+| `lookup failed` | The reminder could not read the check, or the PR changed while it looked. A warning line at the top links the run log, which names the error. Treat it as `missing`. |
+
+For any verdict other than `pass`, comment `@coderabbitai run pre-merge checks`
+on the PR to run the check on its latest commit. A line also flags a PR that
+edits `.github/workflows/`, which decides what an approved run executes and on
+which runners, or one with too many changed files, or a failed lookup, for
+that to be checked. Read those PRs' workflow files in full.
+
+Approving runs the contributor's code in AICR CI, and the verdict only tells
+you where to look first. Read the full diff, looking hardest at `.github/`, the
+`Makefile`, `.goreleaser.yaml`, `tools/`, scripts, `go.mod` and `go.sum`, and
+tests, including fixtures. The reminder never approves anything itself.
 
 ## Reviewing Recipe Contributions
 
