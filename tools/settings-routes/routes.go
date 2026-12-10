@@ -29,8 +29,9 @@ import (
 )
 
 // Table is the routing table: which workflow groups consume which
-// .settings.yaml keys. A changed key that no route matches selects every
-// group, so the table only has to name the keys it is sure about.
+// .settings.yaml keys. The committed table must route every key; -check and
+// TestRepoTable fail otherwise. At run time a changed key that no route
+// matches still selects every group, so a gap costs CI time, not coverage.
 type Table struct {
 	// Groups declares every group name a route may select.
 	Groups []string `yaml:"groups"`
@@ -188,7 +189,15 @@ func flatten(n *yaml.Node, prefix string, out map[string]string, active map[*yam
 		}
 		seen := make(map[string]bool, len(n.Content)/2)
 		for i := 0; i+1 < len(n.Content); i += 2 {
-			k := n.Content[i].Value
+			kn := n.Content[i]
+			k := kn.Value
+			// Only a plain, non-empty scalar key names a path every reader
+			// agrees on. An empty key at the root, an alias key (whose Value
+			// is the anchor name) or a merge key would flatten onto another
+			// key's path and overwrite its leaf.
+			if kn.Kind != yaml.ScalarNode || k == "" || kn.Tag == "!!merge" {
+				return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("key %q under %q is not a plain non-empty scalar", k, prefix))
+			}
 			// A dotted key would flatten like a nested one, and a key starting
 			// with "[" like a list index.
 			if strings.Contains(k, ".") || strings.HasPrefix(k, "[") {

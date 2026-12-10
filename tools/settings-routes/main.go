@@ -27,7 +27,9 @@
 // -changed-files, selects every group.
 //
 // -check fails when a route pattern matches no key in .settings.yaml, which
-// usually means a key was renamed under a route that no longer applies.
+// usually means a key was renamed under a route that no longer applies, and
+// when a key in .settings.yaml has no route. Classification itself accepts a
+// partial table: an unrouted changed key selects every group.
 //
 // -replay classifies every commit in the range that changed .settings.yaml,
 // against its first parent, so a table edit can be checked against history
@@ -68,7 +70,7 @@ func main() {
 		head         = flag.String("head", "", "head .settings.yaml")
 		changedFiles = flag.String("changed-files", "", "file listing the PR's changed paths, one per line")
 		ghOutput     = flag.String("github-output", "", "append all= and groups= to this file")
-		check        = flag.Bool("check", false, "verify every route pattern matches a key in .settings.yaml")
+		check        = flag.Bool("check", false, "fail when a route pattern matches no key in .settings.yaml or a key has no route")
 		replay       = flag.String("replay", "", "classify each commit in this git revision range that changed .settings.yaml")
 	)
 	flag.Parse()
@@ -190,7 +192,9 @@ func runCheck(w io.Writer, t *Table) error {
 }
 
 func runReplay(w io.Writer, t *Table, revRange string) error {
-	out, err := git("log", "--first-parent", "--format=%H %s", revRange, "--", settingsPath)
+	// --no-show-signature: with log.showSignature set, git prints signature
+	// lines on stdout before each signed commit.
+	out, err := git("log", "--no-show-signature", "--first-parent", "--format=%H %s", revRange, "--", settingsPath)
 	if err != nil {
 		return err
 	}

@@ -77,6 +77,7 @@ func TestParseTableRejects(t *testing.T) {
 	}{
 		{"no groups", "routes: []"},
 		{"repeated group", "groups: [a, a]"},
+		{"empty group name", "groups: [\"\"]"},
 		{"undeclared group", "groups: [a]\nroutes:\n  - keys: [x]\n    groups: [b]"},
 		{"route without keys", "groups: [a]\nroutes:\n  - groups: [a]"},
 		{"empty segment", "groups: [a]\nroutes:\n  - keys: [x..y]\n    groups: [a]"},
@@ -122,6 +123,7 @@ linting:
 		{"deleted key runs all", strings.Replace(base, "  gitea_image: gitea:1\n", "", 1), true, []string{"kwok-git", "operator", "signing"}},
 		{"added routed key", base + "  yamlfmt: \"2\"\n", false, []string{}},
 		{"added unrouted key runs all", base + "quality:\n  coverage: 80\n", true, []string{"kwok-git", "operator", "signing"}},
+		{"added empty section runs all", base + "quality: {}\n", true, []string{"kwok-git", "operator", "signing"}},
 		{"type change is a change", strings.Replace(base, `"1.0"`, `1.0`, 1), false, []string{}},
 		// The same entries keyed "0" instead of listed: the shape changed, so
 		// every old key is deleted and everything runs.
@@ -156,6 +158,13 @@ func TestClassifyRejectsMalformed(t *testing.T) {
 		"alias cycle":      "a: &x [*x]\n",
 		"alias expansion":  aliasBomb(),
 		"too many empties": "a:\n" + strings.Repeat("  - []\n", maxLeaves+1),
+		"empty-map bomb":   strings.Replace(aliasBomb(), "[x]", "{}", 1),
+		// Each of these would flatten onto testing_tools.gitea_image and
+		// overwrite the real leaf.
+		"empty root key": "testing_tools:\n  gitea_image: g2\n\"\":\n  testing_tools:\n    gitea_image: g1\n",
+		"alias key":      "x: &k testing_tools\n*k : 1\n",
+		"merge key":      "base: &b\n  gitea_image: g1\ntesting_tools:\n  <<: *b\n",
+		"complex key":    "? [a]\n: 1\n",
 	} {
 		if _, err := Classify(tbl, []byte("a: 1\n"), []byte(head)); err == nil {
 			t.Errorf("Classify accepted a head with a %s", name)
@@ -215,6 +224,10 @@ func TestDeadPatternsAndUnmatched(t *testing.T) {
 
 func TestWriteGitHubOutput(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "out")
+	// GITHUB_OUTPUT is shared by the job's steps, so earlier lines must stay.
+	if err := os.WriteFile(path, []byte("prior=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := writeGitHubOutput(path, &Result{All: false, Groups: []string{"kwok-git"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +235,7 @@ func TestWriteGitHubOutput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "all=false\ngroups=[\"kwok-git\"]\n"; string(got) != want {
+	if want := "prior=1\nall=false\ngroups=[\"kwok-git\"]\n"; string(got) != want {
 		t.Errorf("output = %q, want %q", got, want)
 	}
 }
@@ -249,14 +262,15 @@ func TestRepoTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(dead) > 0 {
-		t.Errorf("route patterns match no key in %s: %v", settingsPath, dead)
+		t.Errorf("route patterns in %s match no key in %s; update or remove them: %v", tablePath, settingsPath, dead)
 	}
 	unmatched, err := Unmatched(tbl, settings)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(unmatched) > 0 {
-		t.Errorf("keys with no route, which run every group when changed: %v", unmatched)
+		t.Errorf("keys in %s have no route in %s; add each to the route of the workflows that read it, or to a groups: [] route: %v",
+			settingsPath, tablePath, unmatched)
 	}
 }
 
@@ -343,23 +357,27 @@ func TestRun(t *testing.T) {
 	table := write("table.yaml", testTable)
 	base := write("base.yaml", "testing_tools:\n  gitea_image: g1\n")
 	head := write("head.yaml", "testing_tools:\n  gitea_image: g2\n")
+	lintBase := write("lint-base.yaml", "linting:\n  yamllint: \"1\"\n")
+	lintHead := write("lint-head.yaml", "linting:\n  yamllint: \"2\"\n")
 	unrelated := write("unrelated.txt", ".settings.yaml\npkg/operator/x.go\n")
 	self := write("self.txt", ".settings.yaml\n"+tablePath+"\n")
 
 	tests := []struct {
-		name, changed, wantOut string
-		wantErr                bool
+		name, base, head, changed, wantOut string
+		wantErr                            bool
 	}{
-		{"routed change", "", "all=false\ngroups=[\"kwok-git\"]\n", false},
-		{"unrelated changed files", unrelated, "all=false\ngroups=[\"kwok-git\"]\n", false},
-		{"routing table changed", self, "all=true\ngroups=[\"kwok-git\",\"operator\",\"signing\"]\n", false},
-		{"missing changed-files list", filepath.Join(dir, "absent"), "", true},
+		{"routed change", base, head, "", "all=false\ngroups=[\"kwok-git\"]\n", false},
+		{"unrelated changed files", base, head, unrelated, "all=false\ngroups=[\"kwok-git\"]\n", false},
+		{"routing table changed", base, head, self, "all=true\ngroups=[\"kwok-git\",\"operator\",\"signing\"]\n", false},
+		// Workflows test groups with fromJSON, so no group is [], never null.
+		{"no group selected", lintBase, lintHead, "", "all=false\ngroups=[]\n", false},
+		{"missing changed-files list", base, head, filepath.Join(dir, "absent"), "", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			out := filepath.Join(t.TempDir(), "gh")
 			var w strings.Builder
-			err := run(&w, table, base, head, tt.changed, out, false, "")
+			err := run(&w, table, tt.base, tt.head, tt.changed, out, false, "")
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("run error = %v, wantErr %v", err, tt.wantErr)
 			}
@@ -439,8 +457,11 @@ func TestRunReplay(t *testing.T) {
 	t.Chdir(repo)
 	gitT := func(args ...string) {
 		t.Helper()
-		base := []string{"-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"}
-		if out, err := exec.Command("git", append(base, args...)...).CombinedOutput(); err != nil {
+		cmd := exec.Command("git", slices.Concat([]string{"-c", "user.name=test", "-c", "user.email=test@example.com",
+			"-c", "commit.gpgsign=false"}, args)...)
+		// A contributor's global config (tag.gpgSign, hooks) must not leak in.
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
@@ -468,6 +489,8 @@ func TestRunReplay(t *testing.T) {
 	gitT("tag", "before-removal")
 	gitT("rm", "-q", settingsPath)
 	gitT("commit", "-q", "-m", "remove settings")
+	// Re-adding has a parent, unlike the root commit that first added it.
+	commit("testing_tools:\n  gitea_image: g3\n  kind: k2\n", "re-add settings")
 
 	var w strings.Builder
 	if err := run(&w, table, "", "", "", "", false, "HEAD"); err != nil {
@@ -482,6 +505,7 @@ func TestRunReplay(t *testing.T) {
 		"all=true groups=kwok-git,operator,signing  bump gitea with a tool edit",
 		"all=true groups=operator,kwok-git,signing  remove settings",
 		".settings.yaml: deleted, runs all",
+		"all=true groups=operator,kwok-git,signing  re-add settings\n    .settings.yaml: added, runs all",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("replay output lacks %q:\n%s", want, out)
@@ -534,5 +558,19 @@ func TestLeavesAllowsExactlyMaxLeaves(t *testing.T) {
 	}
 	if len(leaves) != maxLeaves {
 		t.Errorf("got %d keys, want %d", len(leaves), maxLeaves)
+	}
+}
+
+// TestLeavesReusedAnchor checks that an anchor referenced twice, side by side,
+// is not mistaken for a cycle.
+func TestLeavesReusedAnchor(t *testing.T) {
+	leaves, err := Leaves([]byte("a: &x {k: 1}\nb: *x\nc: *x\n"))
+	if err != nil {
+		t.Fatalf("Leaves rejected a reused anchor: %v", err)
+	}
+	for _, k := range []string{"a.k", "b.k", "c.k"} {
+		if _, ok := leaves[k]; !ok {
+			t.Errorf("leaves lack %s: %v", k, leaves)
+		}
 	}
 }
