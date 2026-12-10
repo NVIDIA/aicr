@@ -650,6 +650,17 @@ request above its limit is rejected. The same holds for the GPU Operator when
 you request memory sizing (`--size-memory`): every tier up to 2000 GPU nodes lowers its limit
 below 4Gi, so a raised request needs `limits.memory` with it.
 
+The multus DaemonSet (`kube-multus-ds`), which the Network Operator deploys per
+node from the `NicClusterPolicy`, is not sized by AICR either. The NVKE GB200,
+NVKE Vera Rubin NVL72, OKE GB300 and OKE L40S policies set a fixed
+`containerResources` entry for its `kube-multus` container: requests of 100m CPU
+and 50Mi memory, a 500Mi memory limit and no CPU limit. Without that entry the
+operator applies a 50Mi memory limit, which OOM-kills the container, and a 100m
+CPU limit equal to the request, which throttles it on pod start. These are
+manifest constants, not cluster-size tiers,
+because multus memory follows pods starting on a node, not cluster size, and
+they have no `--set` path.
+
 The NIC configuration daemon, a per-node DaemonSet whose pods each cache every
 `NicDevice` in the cluster, is not sized by AICR. The generic GB300 and NVKE
 Vera Rubin NVL72 recipes' `NicClusterPolicy` sets no resources for it, so the Network
