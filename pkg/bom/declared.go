@@ -57,16 +57,22 @@ type DeclaredChart struct {
 
 // DeclaredImage is one declared image reference. Source says where the
 // reference comes from, such as the env var the operator reads.
+//
+// Template, when set, is a text/template that rebuilds the reference from the
+// rendered operator containers, with the functions RenderedContainers
+// documents. Image is then the reference at the component's default values.
 type DeclaredImage struct {
-	Image  string `yaml:"image"`
-	Source string `yaml:"source"`
+	Image    string `yaml:"image"`
+	Template string `yaml:"template,omitempty"`
+	Source   string `yaml:"source"`
 }
 
 // ParseDeclaredImages decodes and validates the images.yaml document of the
 // named component. It returns an ErrCodeInvalidRequest error for an empty
 // document, an unknown field, a missing required field, a second YAML
-// document, a component other than component, a duplicate entry or image, or
-// an image that is not a valid reference with a tag or digest.
+// document, a component other than component, a duplicate entry or image, an
+// image that is not a valid reference with a tag or digest, or a template that
+// does not parse.
 func ParseDeclaredImages(component string, data []byte) (*DeclaredImages, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
@@ -127,6 +133,11 @@ func (d *DeclaredImages) checkEntry(seen map[string]struct{}, key string, images
 		}
 		if i.Source == "" {
 			return d.invalid(fmt.Sprintf("%s: image %q has no source", key, i.Image))
+		}
+		if i.Template != "" {
+			if _, err := parseTemplate(i.Template, nil); err != nil {
+				return d.invalid(fmt.Sprintf("%s: image %q template: %v", key, i.Image, err))
+			}
 		}
 		if _, dup := refs[i.Image]; dup {
 			return d.invalid(fmt.Sprintf("%s lists image %q twice", key, i.Image))
