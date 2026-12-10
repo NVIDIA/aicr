@@ -84,13 +84,22 @@ runs:
         workflow="${workflow%%@*}"
         yq -e 'explode(.) | .on.pull_request.paths | .[]' "${workflow}" > "${dir}/paths.txt" \
           || runall "could not read on.pull_request.paths from ${workflow}"
+
+        # Decide with the base commit's classifier and table, not the PR's:
+        # a PR must not be able to change how its own run is routed. An edit
+        # to either is then just a changed file, which the base rules route
+        # to every group.
+        git worktree add --quiet --detach "${dir}/base" HEAD^1 \
+          || runall "could not check out the base commit"
+        [[ -f ${dir}/base/.github/settings-routes.yaml && -d ${dir}/base/tools/settings-routes ]] \
+          || runall "the base commit has no routing table or classifier"
         echo "dir=${dir}" >> "$GITHUB_OUTPUT"
 
     - name: Set up Go
       if: steps.gather.outputs.run == ''
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
       with:
-        go-version-file: .go-version
+        go-version-file: ${{ steps.gather.outputs.dir }}/base/.go-version
         cache: false
 
     - name: Decide
@@ -101,12 +110,19 @@ runs:
         DIR: ${{ steps.gather.outputs.dir }}
         GROUPS: ${{ inputs.groups }}
         GOFLAGS: -mod=readonly
+        HEAD_SETTINGS: ${{ github.workspace }}/.settings.yaml
       run: |
         set -uo pipefail
+        cd "${DIR}/base" || {
+          printf 'run=true\nfull=true\ngroups=[]\n' >> "$GITHUB_OUTPUT"
+          echo "::warning::settings-route could not enter the base checkout; running every job"
+          exit 0
+        }
         # The tool writes its outputs only after it has decided, so a
         # failure leaves none and the fallback below runs everything.
         if ! go run ./tools/settings-routes -decide \
-            -base "${DIR}/base.yaml" -head .settings.yaml \
+            -table .github/settings-routes.yaml \
+            -base "${DIR}/base.yaml" -head "${HEAD_SETTINGS}" \
             -changed-files "${DIR}/changed.txt" \
             -workflow-paths "${DIR}/paths.txt" \
             -workflow-groups "${GROUPS}" \
