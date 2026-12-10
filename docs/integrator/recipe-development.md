@@ -497,6 +497,17 @@ The `platform=kueue` leaves (`h100-kind-training-kueue`, `h100-gke-cos-training-
 
 `default-flavor` stays topology-free, so recipes that do not select `platform: kueue` render as before. See [Topology-aware scheduling](../user/component-catalog.md#topology-aware-scheduling-with-kueue-and-topograph) for IAM requirements and a sample Job.
 
+### External topology-aware scheduling recipe
+
+`examples/tas-dranet` shows how to ship an opt-in recipe as an external `--data` tree layered on the embedded catalog, with no change to default recipes. Its `registry.yaml` declares only what the embedded registry lacks (the Kind-only `tas-dranet-sim` manifest component); `topograph` and `dranet` are reused. Its overlays register a new `platform` value (`tas-dranet`, `tas-dranet-sim`) through `spec.criteria`, so no Go change is needed. A single demo workload (a `PodGroup` constrained on `accelerator.topograph.run/domain`, with per-pod `ResourceClaimTemplate` claims) serves both the hardware overlay and the Kind overlay; the Kind overlay selects Topograph's built-in `tas-lab-multitier.yaml` model so that label exists without hardware.
+
+Two points to note:
+
+- The hardware overlay declares `topograph` and inherits `dranet` from its base leaf (Vera Rubin NVL72 RKE2); another base needs `dranet` added first.
+- A leaf for `service: kind` inherits the `kind` base overlay and its GPU stack; there is no flag to bundle a component subset, so install the per-component bundle directories you need.
+
+Native `PodGroup` topology constraints are alpha (Kubernetes 1.37 gates), so the overlays carry `K8s.server.version >= 1.37.0`. See [Topograph with DRANET](../user/component-catalog.md#topograph-with-dranet-external-recipe) and the [example README](https://github.com/NVIDIA/aicr/blob/main/examples/tas-dranet/README.md).
+
 ## Preview recipes
 
 Recipe coordinates in AICR carry a maturity classification. The definitions
