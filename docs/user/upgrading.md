@@ -121,7 +121,7 @@ Most CRDs AICR ships carry the keep policy in their manifests, but one installed
 
 Check `OWNED BY` first. A CRD moving between AICR components is owned by a release of the AICR bundle you applied before. One owned by another product's release, or by no release at all, is a different situation, and the loop below must not touch it: handing it over removes Helm's refusal, after which each release overwrites the CRD's ownership on its next upgrade and whichever owns it last decides when it is deleted. Resolve that owner first.
 
-Then do both steps, under every deployer, for each CRD an earlier AICR release owns, before you apply the target or remove anything. The keep policy protects the CRD when the old release is upgraded. The ownership change lets the new release install. Set `OLD_RELEASES` to the `OWNED BY` entries you confirmed are AICR's, written as that column shows them, `<namespace>/<release>`, so a release of the same name in another namespace does not count. This loop reads one kubeconfig file for both `aicr` and `kubectl`, saves the JSON report, stops if `upgrade-check` fails or with the reason if the section was not checked, and names every CRD it skips. For each finding it reads the owner from the cluster, not from the report, counting only a CRD labelled `app.kubernetes.io/managed-by=Helm` as owned, as the report does, and makes both changes in one write that carries the CRD's `resourceVersion`, so the API server refuses the write if anything changed the CRD after it was read. It needs `jq`:
+Then do both steps, under every deployer, for each CRD an earlier AICR release owns, before you apply the target or remove anything. The keep policy protects the CRD when the old release is upgraded. The ownership change lets the new release install. Set `OLD_RELEASES` to the `OWNED BY` entries you confirmed are AICR's, written as that column shows them, `<namespace>/<release>`, so a release of the same name in another namespace does not count. This loop reads one kubeconfig file for both `aicr` and `kubectl`, saves the JSON report, stops if `upgrade-check` fails or with the reason if the section was not checked, and names every CRD it skips. A CRD that already names the release the target installs it from is not skipped: the same write adds the keep policy it may lack. For each finding it reads the owner from the cluster, not from the report, counting only a CRD labelled `app.kubernetes.io/managed-by=Helm` as owned, as the report does, and makes both changes in one write that carries the CRD's `resourceVersion`, so the API server refuses the write if anything changed the CRD after it was read. It needs `jq`:
 
 ```bash
 DEPLOYER="helm"   # the deployer you deploy with: the report's release names depend on it
@@ -142,9 +142,9 @@ else
                  and ($a["meta.helm.sh/release-name"] // "") != ""
               then "\($a["meta.helm.sh/release-namespace"] // "")/\($a["meta.helm.sh/release-name"])"
               else "none" end' <<<"${live}")"
-        case " ${OLD_RELEASES} " in
+        case " ${OLD_RELEASES} ${namespace}/${release} " in
           *" ${owner} "*) ;;
-          *) echo "skipped ${crd}: owned by ${owner}, not by an earlier AICR release" >&2; continue ;;
+          *) echo "skipped ${crd}: owned by ${owner}, not by an earlier AICR release or the target" >&2; continue ;;
         esac
         patch="$(jq -c --arg release "${release}" --arg namespace "${namespace}" '{metadata: {
             resourceVersion: .metadata.resourceVersion,
@@ -188,7 +188,7 @@ helm get manifest agentgateway-crds-post --namespace agentgateway-system --kubec
       | @tsv'
 ```
 
-If every CRD reads `keep`, the uninstall leaves the CRDs in place on every Helm version:
+It reads top-level documents only. A CRD inside a `kind: List` document gets no line, and nothing on it protects it: Helm reads the keep policy from top-level documents and deletes a list's items with it. AICR's manifests use no lists; if your own `manifestFiles` put a CRD in one, move it into its own document and apply that before the release goes. If every CRD reads `keep`, the uninstall leaves the CRDs in place on every Helm version:
 
 ```bash
 helm uninstall agentgateway-crds-post --namespace agentgateway-system --kubeconfig "${KCFG}"
