@@ -113,6 +113,11 @@ func TestEmbeddedManifestImages(t *testing.T) {
 			if gotFiles := slices.Sorted(maps.Keys(files)); tt.wantFiles != nil && !slices.Equal(gotFiles, tt.wantFiles) {
 				t.Errorf("files = %v, want %v", gotFiles, tt.wantFiles)
 			}
+			for _, k := range tt.wantFiles {
+				if string(files[k]) != tt.files[k] {
+					t.Errorf("files[%s] = %q, want %q", k, files[k], tt.files[k])
+				}
+			}
 			if len(warnings) != len(tt.wantWarn) {
 				t.Fatalf("warnings = %q, want %d containing %q", warnings, len(tt.wantWarn), tt.wantWarn)
 			}
