@@ -15,9 +15,11 @@
 package bom
 
 import (
+	"cmp"
 	stderrors "errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -103,8 +105,13 @@ func splitTag(image string) (repository, tag string) {
 
 // checkRendered validates the rendered list of the entry named key.
 func (d *DeclaredImages) checkRendered(key string, items []RenderedImage) error {
+	overlap := func(image, p, prev string) error {
+		return d.invalid(fmt.Sprintf("%s: rendered image %q: path %q overlaps path %q, "+
+			"which this or another item already writes", key, image, p, prev))
+	}
 	images := map[string]struct{}{}
-	var paths []string
+	seen := map[string]struct{}{}
+	var written []writtenPath
 	for _, i := range items {
 		normalized, err := validRenderedRef(i.Image)
 		if err != nil {
@@ -123,16 +130,65 @@ func (d *DeclaredImages) checkRendered(key string, items []RenderedImage) error 
 				return d.invalid(fmt.Sprintf("%s: rendered image %q: path %q is not a well-formed dotted path",
 					key, i.Image, p))
 			}
-			for _, prev := range paths {
-				if pathsIntersect(p, prev) {
-					return d.invalid(fmt.Sprintf("%s: rendered image %q: path %q overlaps path %q, "+
-						"which this or another item already writes", key, i.Image, p, prev))
-				}
+			if _, dup := seen[p]; dup {
+				return overlap(i.Image, p, p)
 			}
-			paths = append(paths, p)
+			seen[p] = struct{}{}
+			written = append(written, writtenPath{path: p, image: i.Image, order: len(written)})
 		}
 	}
+	if later, earlier, found := overlappingPaths(written); found {
+		return overlap(later.image, later.path, earlier.path)
+	}
 	return nil
+}
+
+// writtenPath is a path a rendered item writes, with the item's image and the
+// path's position in the entry.
+type writtenPath struct {
+	path  string
+	image string
+	order int
+}
+
+// overlappingPaths returns two paths of which one equals the other or lies
+// below it, later in entry order first, and reports whether there are any.
+func overlappingPaths(paths []writtenPath) (writtenPath, writtenPath, bool) {
+	sorted := slices.Clone(paths)
+	slices.SortFunc(sorted, func(a, b writtenPath) int {
+		return cmp.Or(compareSegments(a.path, b.path), cmp.Compare(a.order, b.order))
+	})
+	// Sorted segment by segment, the paths below p come directly after p, so
+	// any overlap shows between neighbors.
+	for k := 1; k < len(sorted); k++ {
+		a, b := sorted[k-1], sorted[k]
+		if b.path == a.path || len(b.path) > len(a.path) && b.path[len(a.path)] == '.' &&
+			strings.HasPrefix(b.path, a.path) {
+
+			if a.order > b.order {
+				return a, b, true
+			}
+			return b, a, true
+		}
+	}
+	return writtenPath{}, writtenPath{}, false
+}
+
+// compareSegments orders dotted paths segment by segment by ranking the dot
+// below every other byte.
+func compareSegments(a, b string) int {
+	for i := 0; i < len(a) && i < len(b); i++ {
+		switch {
+		case a[i] == b[i]:
+			continue
+		case a[i] == '.':
+			return -1
+		case b[i] == '.':
+			return 1
+		}
+		return cmp.Compare(a[i], b[i])
+	}
+	return cmp.Compare(len(a), len(b))
 }
 
 // checkPinsOrBlocker returns the paths r's pins write. It fails unless r has
@@ -222,16 +278,4 @@ func validRenderedRef(ref string) (string, error) {
 func wellFormedValuePath(p string) bool {
 	return p != "" && !strings.HasPrefix(p, ".") && !strings.HasSuffix(p, ".") && !strings.Contains(p, "..") &&
 		!strings.ContainsFunc(p, unicode.IsSpace)
-}
-
-// pathsIntersect reports whether dotted paths a and b are equal or one is an
-// ancestor of the other.
-func pathsIntersect(a, b string) bool {
-	as, bs := strings.Split(a, "."), strings.Split(b, ".")
-	for i := range min(len(as), len(bs)) {
-		if as[i] != bs[i] {
-			return false
-		}
-	}
-	return true
 }

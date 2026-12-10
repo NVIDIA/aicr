@@ -684,7 +684,8 @@ charts:
 
 - A `charts` entry is the unit the file is keyed on. It names a chart by
   repository, chart and version, like `crds.yaml`, so a pin bump has no
-  entry until someone reads the operator's images at the new version.
+  entry until someone reads the operator's images, and the tags and values
+  paths of any `rendered` list, at the new version.
 - `launched` lists the images the chart's operator launches at run time.
   Each image is the reference at the component's default values, with a
   tag or digest. Its `source` says where the reference comes from, such

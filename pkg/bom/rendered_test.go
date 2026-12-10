@@ -31,6 +31,7 @@ func renderedDoc(rendered string) string {
 }
 
 func TestParseDeclaredImagesRendered(t *testing.T) {
+	deep := strings.Repeat("a.", 100000) + "image"
 	tests := []struct {
 		name    string
 		data    string
@@ -80,7 +81,7 @@ charts:
 		{"empty pins", renderedDoc(`[{image: "a:1", pins: []}]`), "lists no pins"},
 		{"single pin mapping instead of a list", renderedDoc(`[{image: "a:1", pins: {tag: a.tag}}]`),
 			"cannot unmarshal !!map into []*bom.ImagePin"},
-		{"former pin key", renderedDoc(`[{image: "a:1", pin: {tag: a.tag}}]`), "field pin not found"},
+		{"singular pin key", renderedDoc(`[{image: "a:1", pin: {tag: a.tag}}]`), "field pin not found"},
 		{"pin with no form", renderedDoc(`[{image: "a:1", pins: [{}]}]`), "pin 1 names no form"},
 		{"null pin", renderedDoc(`[{image: "a:1", pins: [null]}]`), "pin 1 names no form"},
 		{"null pin after a valid one", renderedDoc(`[{image: "a:1", pins: [{tag: a.tag}, null]}]`), "pin 2 names no form"},
@@ -108,6 +109,9 @@ charts:
 		{"unknown pin key", renderedDoc(`[{image: "a:1", pins: [{path: a.tag}]}]`), "field path not found"},
 		{"path repeated within one item", renderedDoc(`[{image: "a:1", pins: [{tag: a.tag}, {tag: a.tag}]}]`),
 			`path "a.tag" overlaps path "a.tag"`},
+		{"repeated path before a malformed item",
+			renderedDoc(`[{image: "a:1", pins: [{tag: x.tag}, {tag: x.tag}]}, {image: "b:1", pins: [{tag: "b. .tag"}]}]`),
+			`path "x.tag" overlaps path "x.tag"`},
 		{"nested paths within one item", renderedDoc(`[{image: "a:1", pins: [{reference: a.image}, {tag: a.image.tag}]}]`),
 			`path "a.image.tag" overlaps path "a.image"`},
 		{"second pin path on another item's path",
@@ -131,9 +135,26 @@ charts:
 		{"nested paths in two items",
 			renderedDoc(`[{image: "a:1", pins: [{reference: x.image}]}, {image: "b:1", pins: [{tag: x.image.tag}]}]`),
 			`path "x.image.tag" overlaps path "x.image"`},
+		{"path two levels below another item's path",
+			renderedDoc(`[{image: "a:1", pins: [{reference: x.image}]}, {image: "b:1", pins: [{tag: x.image.sidecar.tag}]}]`),
+			`path "x.image.sidecar.tag" overlaps path "x.image"`},
+		{"path two levels above another item's path",
+			renderedDoc(`[{image: "a:1", pins: [{tag: x.image.sidecar.tag}]}, {image: "b:1", pins: [{reference: x.image}]}]`),
+			`path "x.image" overlaps path "x.image.sidecar.tag"`},
 		{"nested paths in two items, child first",
 			renderedDoc(`[{image: "a:1", pins: [{tag: x.image.tag}]}, {image: "b:1", pins: [{reference: x.image}]}]`),
-			`path "x.image" overlaps path "x.image.tag"`},
+			`rendered image "b:1": path "x.image" overlaps path "x.image.tag"`},
+		{"path below another with a path between them in byte order",
+			renderedDoc(`[{image: "a:1", pins: [{reference: a.b}]}, {image: "b:1", pins: [{tag: a.b-c}]}, ` +
+				`{image: "c:1", pins: [{tag: a.b.c}]}]`),
+			`rendered image "c:1": path "a.b.c" overlaps path "a.b"`},
+		{"path below another with a path between them in byte order, listed last",
+			renderedDoc(`[{image: "a:1", pins: [{reference: a.b}]}, {image: "b:1", pins: [{tag: a.b.c}]}, ` +
+				`{image: "c:1", pins: [{tag: a.b-c}]}]`),
+			`path "a.b.c" overlaps path "a.b"`},
+		{"deep sibling paths", renderedDoc(`[{image: "a:1", pins: [{tag: ` + deep + `.tag}, {tag: ` + deep + `.x}]}]`), ""},
+		{"deep nested paths", renderedDoc(`[{image: "a:1", pins: [{reference: ` + deep + `}, {tag: ` + deep + `.tag}]}]`),
+			`overlaps path "` + deep + `"`},
 		{"clearTag on its own digest path", renderedDoc(`[{image: "a:1", pins: [{digest: a.d, clearTag: a.d}]}]`),
 			`path "a.d" overlaps path "a.d"`},
 		{"clearTag under its own digest path", renderedDoc(`[{image: "a:1", pins: [{digest: a.d, clearTag: a.d.tag}]}]`),

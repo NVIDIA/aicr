@@ -106,7 +106,10 @@ asserts a CRD, the bump PR must also commit the
 If the component has a `recipes/components/<name>/images.yaml`, the bump PR
 must also re-read the images its operator launches at the new version, and
 the tags and values paths of any `rendered` list, and update that file.
-`TestDeclaredImagesAnchored` fails `make test` until it does.
+`TestDeclaredImagesAnchored` fails `make test` until the file has an entry
+for the new version, but it checks only that the entry exists and parses,
+not that what it lists matches the new version, so the re-read is a manual
+check.
 
 Unlike the `.settings.yaml` manager, these annotations carry `registryUrl`
 inline:

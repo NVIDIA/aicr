@@ -63,7 +63,8 @@ type componentPins struct {
 // ships:
 //   - Each chart pin the registry or a leaf recipe deploys must resolve to an
 //     entry. A pin bump therefore fails until someone re-reads the images the
-//     operator launches at the new pin.
+//     operator launches at the new pin, and the tags and values paths of any
+//     rendered list.
 //   - Each version the BOM surveys must resolve to an entry, so this test and
 //     make bom-docs agree.
 //   - Each entry must match one of those pins, so a stale entry fails.
