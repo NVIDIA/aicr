@@ -18,9 +18,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -29,7 +33,10 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 	k8stesting "k8s.io/client-go/testing"
 
 	"aicr.run/pkg/errors"
@@ -311,6 +318,150 @@ func TestReadReleasesArgoAuxiliaryScope(t *testing.T) {
 			for _, action := range dyn.Actions() {
 				if action.GetNamespace() != "argocd" {
 					t.Errorf("out-of-scope API call: %v", action)
+				}
+			}
+		})
+	}
+}
+
+func TestReadRemembersClusterSecretDenial(t *testing.T) {
+	for _, maxPages := range []int{0, 3} {
+		t.Run(fmt.Sprintf("MaxPages=%d", maxPages), func(t *testing.T) {
+			dyn := argoClient(
+				destinedTo(t, "a-cert-manager", "", "local-cluster"),
+				destinedTo(t, "b-cert-manager", "", "local-cluster"),
+				destinedTo(t, "c-cert-manager", "", "local-cluster"))
+			dyn.PrependReactor("list", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, nil, forbidden("secrets")
+			})
+			got, err := Read(t.Context(), Options{DynamicClient: dyn, Deployer: DeployerArgoCD,
+				Components: []Component{fixtureCertManager}, MaxPages: maxPages})
+			if err != nil {
+				t.Fatal(err)
+			}
+			version, present := got.Versions["cert-manager"]
+			if !present || version != "" || len(got.Unproven["cert-manager"]) != 3 || got.Source.Argo.Unreadable != 3 {
+				t.Fatalf("loose Applications must remain unproven: %+v", got)
+			}
+			lists := 0
+			for _, action := range dyn.Actions() {
+				if action.GetVerb() == "list" && action.GetResource().Resource == "secrets" {
+					lists++
+				}
+			}
+			if lists != 1 {
+				t.Errorf("cluster Secret Lists = %d, want 1", lists)
+			}
+		})
+	}
+}
+
+func TestReadReleasesNamedDestinationRequiresSecretsInEveryNamespace(t *testing.T) {
+	for _, namespaces := range [][]string{{"apps-only", "argocd"}, {"argocd", "apps-only"}} {
+		t.Run(strings.Join(namespaces, "/"), func(t *testing.T) {
+			app := destinedTo(t, "cert-manager", "", "local-cluster")
+			app.SetNamespace("apps-only")
+			dyn := argoClient(app, clusterSecret("local", "local-cluster", argoInClusterServer))
+			dyn.PrependReactor("list", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+				if action.GetNamespace() == "apps-only" {
+					return true, nil, forbidden("secrets")
+				}
+				return false, nil, nil
+			})
+			got, err := ReadReleases(t.Context(), Options{DynamicClient: dyn, Deployer: DeployerArgoCD,
+				Components: []Component{fixtureCertManager}, Namespaces: namespaces})
+			errorstest.WantError(t, err, errors.ErrCodeUnauthorized, "grant 'list secrets' in namespace \"apps-only\"")
+			if !reflect.DeepEqual(got, Releases{}) {
+				t.Fatalf("partial result: %+v", got)
+			}
+		})
+	}
+}
+
+// Real clients expose Continue on the wire; fake clients discard it before reactors.
+func TestReadReleasesPagingAcrossNamespaces(t *testing.T) {
+	tests := []struct {
+		name     string
+		deployer Deployer
+		resource string
+	}{
+		{"Helm Secrets", DeployerHelm, "secrets"},
+		{"Helm ConfigMaps", DeployerHelm, "configmaps"},
+		{"Applications", DeployerArgoCD, "applications"},
+		{"cluster Secrets", DeployerArgoCD, "secrets"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var mu sync.Mutex
+			queries := map[string][]url.Values{}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				parts := strings.Split(r.URL.Path, "/")
+				if len(parts) < 3 || parts[len(parts)-3] != "namespaces" {
+					t.Errorf("unexpected request: %s", r.URL.Path)
+					http.NotFound(w, r)
+					return
+				}
+				namespace, resource := parts[len(parts)-2], parts[len(parts)-1]
+				mu.Lock()
+				queries[namespace+"/"+resource] = append(queries[namespace+"/"+resource], r.URL.Query())
+				mu.Unlock()
+				page := &unstructured.UnstructuredList{}
+				page.SetAPIVersion("v1")
+				switch resource {
+				case "applications":
+					page.SetAPIVersion("argoproj.io/v1alpha1")
+					page.SetKind("ApplicationList")
+					if tt.resource == "secrets" && namespace == "tenant-a" {
+						app := destinedTo(t, "cert-manager", "", "local-cluster")
+						app.SetNamespace(namespace)
+						page.Items = []unstructured.Unstructured{*app}
+					}
+				case "secrets":
+					page.SetKind("SecretList")
+					if tt.deployer == DeployerArgoCD && namespace == "tenant-b" {
+						secret := clusterSecret("local", "local-cluster", argoInClusterServer)
+						secret.SetNamespace(namespace)
+						page.Items = []unstructured.Unstructured{*secret}
+					}
+				default:
+					page.SetKind("ConfigMapList")
+				}
+				if resource == tt.resource && namespace == "tenant-a" && r.URL.Query().Get("continue") == "" {
+					page.SetContinue("page-2")
+				}
+				w.Header().Set("Content-Type", "application/json")
+				if err := json.NewEncoder(w).Encode(page); err != nil {
+					t.Errorf("encode page: %v", err)
+				}
+			}))
+			defer server.Close()
+			typed, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			dyn, err := dynamic.NewForConfig(&rest.Config{Host: server.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := ReadReleases(t.Context(), Options{Client: typed, DynamicClient: dyn, Deployer: tt.deployer,
+				Components: []Component{fixtureCertManager}, Namespaces: []string{"tenant-a", "tenant-b"}, MaxPages: 5})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.deployer == DeployerArgoCD && tt.resource == "secrets" && len(got.Components["cert-manager"]) != 1 {
+				t.Fatalf("cluster Secret in later namespace did not resolve the destination: %+v", got)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			for namespace, wantTokens := range map[string][]string{"tenant-a": {"", "page-2"}, "tenant-b": {""}} {
+				requests := queries[namespace+"/"+tt.resource]
+				if len(requests) != len(wantTokens) {
+					t.Fatalf("%s requests = %v, want Continue tokens %v", namespace, requests, wantTokens)
+				}
+				for i, token := range wantTokens {
+					if got := requests[i].Get("continue"); got != token {
+						t.Errorf("%s request %d Continue = %q, want %q", namespace, i, got, token)
+					}
 				}
 			}
 		})

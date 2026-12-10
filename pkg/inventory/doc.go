@@ -23,9 +23,11 @@
 // land on a different context and an inventory assembled from two clusters is a
 // confident wrong answer, then reads the one source the named deployer
 // writes. Helm's release records for helm, helmfile, terraform, flux and fleet: one paged List
-// per storage driver, reduced to the newest revision of each release, decoded
-// from the stored payload. Argo CD's Applications for argocd and argocd-helm:
-// one paged List of the CRD. Both project onto one shape.
+// per storage driver (per admitted namespace when Options.Namespaces is set),
+// reduced to the newest revision of each release, decoded from the stored
+// payload. Argo CD's Applications for argocd and argocd-helm:
+// one paged List of the CRD (per admitted namespace when Options.Namespaces is
+// set). Both project onto one shape.
 //
 // A component the read places but cannot version is kept in the table with
 // no version, never dropped: an absent component reads as newly installed,
@@ -55,10 +57,14 @@
 // Options.Namespaces limits API requests to explicit storage/Application
 // namespaces, including both Helm storage drivers and Argo CD's cluster
 // Secrets. It does not constrain workload destinations, which may differ from
-// storage namespaces. Include every Argo instance namespace needed to resolve
-// named destinations; missing or conflicting destinations follow the existing
-// unproven/error rules. Read's operator plans additionally require their
-// configured namespace to be included; ReadReleases never reads plans.
+// storage namespaces. To resolve named destinations, include every needed Argo
+// instance namespace and grant list Secrets in every admitted namespace,
+// including those used only for Applications. Missing or conflicting
+// destinations follow the existing unproven/error rules. Read's operator plans
+// additionally require their configured namespace to be included;
+// ReadReleases never reads plans.
+// With non-empty Namespaces, an absent component means no record in the read
+// namespaces; it may still be installed elsewhere.
 //
 // Options.MaxPages caps the total List calls, including empty pages and
 // auxiliary reads, across all resources and namespaces. Exhaustion fails with
@@ -229,7 +235,8 @@
 // authentication path, since the Argo CD reader and the at-risk scan read the
 // cluster through client-go anyway and a second path through the helm binary
 // could resolve a different context.
-// One paged List per storage driver instead of the N+1 subprocesses
+// One paged List per storage driver (per admitted namespace when
+// Options.Namespaces is set) instead of the N+1 subprocesses
 // `helm list` plus `helm get metadata` per release would cost. And no
 // dependency on helm.sh/helm/v4, whose linked module graph adds 38
 // permanently scanned modules (a WebAssembly runtime and a Postgres driver

@@ -65,7 +65,7 @@ func (a *readAccess) beforeList(namespace, resource string) error {
 	return nil
 }
 
-// listScope describes the permission needed by a failed List.
+// listScope describes the scope of a failed List.
 func listScope(namespace string) string {
 	if namespace == metav1.NamespaceAll {
 		return "across all namespaces"
@@ -74,6 +74,7 @@ func listScope(namespace string) string {
 	return fmt.Sprintf("in namespace %q", namespace)
 }
 
+// listPermissionScope describes the permission scope needed by a failed List.
 func listPermissionScope(namespace string) string {
 	if namespace == metav1.NamespaceAll {
 		return "at cluster scope"

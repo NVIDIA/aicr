@@ -145,7 +145,9 @@ type Options struct {
 	// destination. Empty preserves cluster-wide reads. Entries must be distinct,
 	// nonempty namespace names. Operator plans may only be read if their
 	// namespace is included. Unresolved named destinations follow the existing
-	// unproven/error rules.
+	// unproven/error rules. Resolving named destinations requires including every
+	// Argo instance namespace and permission to list Secrets in every entry,
+	// including namespaces used only for Applications.
 	Namespaces []string
 
 	// MaxPages caps List calls across all namespaces and resources, including
@@ -181,10 +183,12 @@ func (o Options) operatorNamespace() string {
 // consumes, and an account of what produced it.
 type Result struct {
 	// Versions maps component name to installed version. A component absent
-	// from the map is not installed. A component present with an empty value
-	// is installed at a version nothing in the cluster records comparably;
-	// upgrade.Match already reports that as VerdictUnversioned, so there is
-	// no sentinel to invent.
+	// from the map is not installed when Options.Namespaces is empty. With
+	// non-empty Namespaces, absence means no record in the read namespaces;
+	// the component may be installed elsewhere. A component present with an
+	// empty value is installed at a version nothing in the cluster records
+	// comparably; upgrade.Match already reports that as VerdictUnversioned,
+	// so there is no sentinel to invent.
 	Versions map[string]string
 
 	// Unproven names, per component, the records that left it unversioned.

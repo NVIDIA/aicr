@@ -55,10 +55,11 @@ var secretGVR = schema.GroupVersionResource{Version: "v1", Resource: resourceSec
 // them, and one that cannot be resolved, or resolves both ways, is refused
 // rather than guessed at.
 type argoDestinations struct {
-	client dynamic.Interface
-	named  map[string][]string
-	loaded bool
-	access *readAccess
+	client  dynamic.Interface
+	named   map[string][]string
+	loaded  bool
+	loadErr error
+	access  *readAccess
 }
 
 // local reports whether item deploys into the cluster being read.
@@ -117,14 +118,11 @@ func (d *argoDestinations) local(ctx context.Context, item *unstructured.Unstruc
 // serversNamed returns every server the cluster Secrets register under name.
 func (d *argoDestinations) serversNamed(ctx context.Context, name string) ([]string, error) {
 	if !d.loaded {
-		named, err := argoClusterSecrets(ctx, d.client, d.access)
-		if err != nil {
-			return nil, err
-		}
-		d.named, d.loaded = named, true
+		d.named, d.loadErr = argoClusterSecrets(ctx, d.client, d.access)
+		d.loaded = true
 	}
 
-	return d.named[name], nil
+	return d.named[name], d.loadErr
 }
 
 // argoClusterSecrets maps each registered cluster name to the servers

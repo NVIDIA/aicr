@@ -25,8 +25,9 @@ import (
 // including the several installs of one component that make Read fail.
 type Releases struct {
 	// Components maps a component name to its records, uninstalled releases
-	// and injected -pre, -post and -readiness folders included. It omits
-	// loose matches:
+	// and injected -pre, -post and -readiness folders included. With non-empty
+	// Options.Namespaces, absence means no attributed record in the read
+	// namespaces; the component may be installed elsewhere. It omits loose matches:
 	//   - an Argo CD Application matched only by a prefixed name that
 	//     deploys outside the component's namespaces
 	//   - an unreadable Flux record matched only by its name's suffix
