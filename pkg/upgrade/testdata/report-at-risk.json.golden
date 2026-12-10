@@ -82,9 +82,8 @@
     ]
   },
   "crdOwners": {
-    "checked": false,
-    "reason": "no cluster access requested",
-    "expected": 0,
-    "installed": 0
+    "checked": true,
+    "expected": 2,
+    "installed": 2
   }
 }

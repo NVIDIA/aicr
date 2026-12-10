@@ -324,9 +324,11 @@ func clusterSourceReport(t *testing.T) *Report {
 		map[string]string{"alpha-operator": "1.2.0", "lambda-operator": "1.1.0", "theta-operator": ""},
 		map[string]string{"alpha-operator": "1.2.3", "lambda-operator": "1.2.0", "theta-operator": "2.0.0"})
 	return NewReport(results, ReportOptions{
-		From:     "cluster",
-		To:       "./bundles-v0.17.0",
-		Deployer: "argocd",
+		From: "cluster",
+		// A cluster read always answers the CRD owner check.
+		CRDOwners: &CRDOwnersReport{Checked: true, Expected: 2, Installed: 2},
+		To:        "./bundles-v0.17.0",
+		Deployer:  "argocd",
 		Source: &ReportSource{
 			Kubeconfig: "/home/op/.kube/config",
 			Context:    "prod-east",
@@ -367,9 +369,11 @@ func emptyClusterReport(t *testing.T) *Report {
 		map[string]string{},
 		map[string]string{"alpha-operator": "1.2.3", "zeta-operator": "0.4.0"})
 	return NewReport(results, ReportOptions{
-		From:     "cluster",
-		To:       "./bundles-v0.17.0",
-		Deployer: "helm",
+		From: "cluster",
+		// A cluster read always answers the CRD owner check.
+		CRDOwners: &CRDOwnersReport{Checked: true, Expected: 2, Installed: 2},
+		To:        "./bundles-v0.17.0",
+		Deployer:  "helm",
 		Source: &ReportSource{
 			Kubeconfig: "/home/op/.kube/config",
 			Context:    "staging-west",
@@ -393,9 +397,11 @@ func atRiskFindingsReport(t *testing.T) *Report {
 		map[string]string{"beta-operator": "0.17.2"},
 		map[string]string{"beta-operator": "0.18.1"})
 	return NewReport(results, ReportOptions{
-		From:     "cluster",
-		To:       "./bundles-v0.17.0",
-		Deployer: "argocd",
+		From: "cluster",
+		// A cluster read always answers the CRD owner check.
+		CRDOwners: &CRDOwnersReport{Checked: true, Expected: 2, Installed: 2},
+		To:        "./bundles-v0.17.0",
+		Deployer:  "argocd",
 		AtRisk: &AtRiskReport{
 			Scanned: true,
 			Kinds: []AtRiskKind{
@@ -430,9 +436,11 @@ func atRiskCleanReport(t *testing.T) *Report {
 		map[string]string{"alpha-operator": "1.2.0"},
 		map[string]string{"alpha-operator": "1.2.3"})
 	return NewReport(results, ReportOptions{
-		From:     "cluster",
-		To:       "./bundles-v0.17.0",
-		Deployer: "helm",
+		From: "cluster",
+		// A cluster read always answers the CRD owner check.
+		CRDOwners: &CRDOwnersReport{Checked: true, Expected: 2, Installed: 2},
+		To:        "./bundles-v0.17.0",
+		Deployer:  "helm",
 		AtRisk: &AtRiskReport{
 			Scanned: true,
 			Kinds: []AtRiskKind{

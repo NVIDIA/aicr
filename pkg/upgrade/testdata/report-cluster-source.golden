@@ -33,6 +33,9 @@ CRD OWNERS (advisory)
   names another release, or none, has to change hands before the target owns
   it. Advisory only: this never changes the exit code.
 
-  not checked: no cluster access requested
+  2 CRDs in the target's manifest files, 2 installed on the cluster.
+
+  Nothing changes hands: every one of them that is installed belongs to the
+  release the target installs it from.
 
 3 component changes, 2 need attention
