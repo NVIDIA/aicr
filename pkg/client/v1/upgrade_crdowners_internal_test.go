@@ -280,7 +280,8 @@ func TestUpgradeCheckCRDOwnersReadsABundleTarget(t *testing.T) {
 // The lookup finds each manifest file where the bundler puts it. A file whose
 // render is empty is never written, and a component whose pre-manifests all
 // render empty gets no "-pre" release at all. Both install no CRD: neither is
-// a bundle the check could not read.
+// a bundle the check could not read. A flux bundle holds the files unrendered,
+// so there a templated file naming a CRD leaves the check unrun.
 func TestUpgradeCheckCRDOwnersReadsWhatTheBundlerWrites(t *testing.T) {
 	t.Parallel()
 
@@ -289,21 +290,33 @@ func TestUpgradeCheckCRDOwnersReadsWhatTheBundlerWrites(t *testing.T) {
 		conditionalPreManifest = "components/example-crds/manifests/conditional-pre.yaml"
 	)
 	tests := []struct {
+		name     string
 		deployer bundleconfig.DeployerType
 		want     [2]string
+		// static gives the conditional files no template action.
+		static bool
+		// unread is a bundle holding a templated file that names a CRD.
+		unread bool
 	}{
-		{bundleconfig.DeployerHelm, [2]string{"example-crds", "example-gateway-post"}},
-		{bundleconfig.DeployerHelmfile, [2]string{"example-crds", "example-gateway-post"}},
-		{bundleconfig.DeployerTerraform, [2]string{"example-crds", "example-gateway-post"}},
-		{bundleconfig.DeployerFleet, [2]string{"example-crds", "example-gateway-post"}},
-		{bundleconfig.DeployerFlux, [2]string{"example-system-example-crds", "gateway-system-example-gateway-post"}},
+		{name: "helm", deployer: bundleconfig.DeployerHelm, want: [2]string{"example-crds", "example-gateway-post"}},
+		{name: "helmfile", deployer: bundleconfig.DeployerHelmfile,
+			want: [2]string{"example-crds", "example-gateway-post"}},
+		{name: "terraform", deployer: bundleconfig.DeployerTerraform,
+			want: [2]string{"example-crds", "example-gateway-post"}},
+		{name: "fleet", deployer: bundleconfig.DeployerFleet, want: [2]string{"example-crds", "example-gateway-post"}},
+		{name: "flux", deployer: bundleconfig.DeployerFlux, static: true,
+			want: [2]string{"example-system-example-crds", "gateway-system-example-gateway-post"}},
+		{name: "flux with a templated CRD file", deployer: bundleconfig.DeployerFlux, unread: true},
 	}
 	for _, tt := range tests {
-		t.Run(string(tt.deployer), func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
 			conditional := append(append([]byte("{{- if .Values.neverSet }}\n"),
 				crdManifest("conditional.example.io")...), []byte("{{- end }}\n")...)
+			if tt.static {
+				conditional = []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: conditional\n")
+			}
 			f := &fakeCluster{source: manifestSource(t, map[string][]byte{
 				crdsOnlyManifest:       crdManifest("widgets.example.io"),
 				conditionalManifest:    conditional,
@@ -339,6 +352,15 @@ func TestUpgradeCheckCRDOwnersReadsWhatTheBundlerWrites(t *testing.T) {
 			if err != nil {
 				t.Fatalf("UpgradeCheck: %v", err)
 			}
+			if tt.unread {
+				unread := !report.CRDOwners.Checked &&
+					strings.Contains(report.CRDOwners.Reason, "not known until it renders")
+				if !unread || len(f.crdOpts) != 0 {
+					t.Errorf("CRDOwners = %+v after %d reads, want not checked for a templated file and no read",
+						report.CRDOwners, len(f.crdOpts))
+				}
+				return
+			}
 			if !report.CRDOwners.Checked {
 				t.Fatalf("CRDOwners = %+v, want checked", report.CRDOwners)
 			}
@@ -368,6 +390,8 @@ func TestUpgradeCheckCRDOwnersUnreadableBundleTarget(t *testing.T) {
 		// recipe.
 		prelisted  string
 		unrecorded string
+		// templated replaces the bundled CRDs file with this content.
+		templated string
 		// deployer is the one the check is asked about; empty means helm.
 		deployer   string
 		wantReason string
@@ -389,6 +413,11 @@ func TestUpgradeCheckCRDOwnersUnreadableBundleTarget(t *testing.T) {
 		{name: "a flux bundle recording no -pre release", built: "flux", deployer: "flux",
 			files: [2]string{crdsOnlyManifest, gatewayManifest}, prelisted: crdsOnlyManifest,
 			wantReason: "the bundle records no release for the manifest files of component example-crds"},
+		// Its bytes are no proof of which CRD it installs.
+		{name: "holding a templated file that names a CRD", built: "helm", files: [2]string{"crds.yaml", "crds.yaml"},
+			templated: "apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\n" +
+				"metadata:\n  name: {{ .Values.crdName }}\n",
+			wantReason: "not known until it renders"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -412,6 +441,12 @@ func TestUpgradeCheckCRDOwnersUnreadableBundleTarget(t *testing.T) {
 						listed+"    preManifestFiles:\n      - "+tt.prelisted+"\n", 1)
 				}
 				if err = os.WriteFile(bundled, []byte(text), 0o600); err != nil {
+					t.Fatalf("setup: %v", err)
+				}
+			}
+			if tt.templated != "" {
+				bundled := filepath.Join(bundle, "001-example-crds", "templates", "crds.yaml")
+				if err := os.WriteFile(bundled, []byte(tt.templated), 0o600); err != nil {
 					t.Fatalf("setup: %v", err)
 				}
 			}

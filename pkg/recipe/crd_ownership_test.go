@@ -1363,6 +1363,9 @@ func TestRecipeResultManifestCRDs(t *testing.T) {
 		"e.yaml":      []byte(crdDoc("chartonly.example.io")),
 		"plain.yaml":  []byte("kind: ConfigMap\nmetadata:\n  name: plain\n"),
 		"broken.yaml": []byte("kind: CustomResourceDefinition\nmetadata: {name: [unclosed\n"),
+		"templated-crd.yaml": []byte("apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\n" +
+			"metadata:\n  name: {{ .Values.crdName }}\n"),
+		"templated-plain.yaml": []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: {{ .Release.Name }}\n"),
 	}
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -1422,6 +1425,22 @@ func TestRecipeResultManifestCRDs(t *testing.T) {
 			refs:     []ComponentRef{{Name: "gone", Namespace: "gone-system", PreManifestFiles: []string{"missing.yaml"}}},
 			wantCode: errors.ErrCodeNotFound,
 			wantText: "component gone",
+		},
+		{
+			// Its bytes are no proof of which CRD it installs once rendered.
+			name:     "a templated file that names a CRD",
+			ctx:      context.Background(),
+			refs:     []ComponentRef{{Name: "templated", ManifestFiles: []string{"templated-crd.yaml"}}},
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantText: "templated-crd.yaml",
+		},
+		{
+			name: "a templated file that names no CRD",
+			ctx:  context.Background(),
+			refs: []ComponentRef{{Name: "plain", Namespace: "plain-system",
+				ManifestFiles: []string{"templated-plain.yaml", "b.yaml"}}},
+			want: []inventory.ManifestCRDs{{Component: "plain", Namespace: "plain-system",
+				Post: []string{"backends.example.io"}}},
 		},
 		{
 			name:     "a CRD whose name cannot be read",
