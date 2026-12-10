@@ -699,7 +699,9 @@ charts:
   value, and each but `envOr` fails when it sets none:
   - `env NAME`, the value of env var `NAME` on any container
   - `envOr NAME FALLBACK`, the same as `env`, except that it is
-    `FALLBACK` when no container sets `NAME`
+    `FALLBACK` when no container sets `NAME`. With no container setting
+    `NAME`, it fails when a container takes env vars from `envFrom`,
+    which can set `NAME`.
   - `containerEnv CONTAINER NAME`, the same as `env` on containers named
     `CONTAINER`, for a name several containers set differently
   - `arg FLAG`, the value of `FLAG`, written with its dashes, as

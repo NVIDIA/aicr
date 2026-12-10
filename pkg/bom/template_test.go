@@ -220,6 +220,56 @@ func TestDeclaredImageResolve(t *testing.T) {
 	}
 }
 
+func TestDeclaredImageResolveEnvFrom(t *testing.T) {
+	const render = `spec:
+  containers:
+    - name: manager
+      image: example.com/manager:v1
+      envFrom:
+        - configMapRef: {name: settings}
+      env:
+        - name: TAG
+          value: v2
+`
+	const emptyEnvFrom = `spec:
+  containers:
+    - name: helper
+      image: example.com/helper:v1
+      envFrom: []
+`
+	tests := []struct {
+		name     string
+		render   string
+		template string
+		want     string
+		wantErr  string // substring, empty when valid
+	}{
+		{"envOr of an env set beside envFrom", render, `example.com/x:{{envOr "TAG" "v1"}}`, "example.com/x:v2", ""},
+		{"envOr of an env envFrom may set", render, `example.com/x:{{envOr "OTHER" "v1"}}`, "",
+			"container manager takes env vars from envFrom"},
+		{"envOr with an empty envFrom", emptyEnvFrom, `example.com/x:{{envOr "OTHER" "v1"}}`, "example.com/x:v1", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rc, err := IndexRenderedContainers([]byte(tt.render))
+			if err != nil {
+				t.Fatalf("IndexRenderedContainers() error = %v", err)
+			}
+			got, err := DeclaredImage{Image: "lit:1", Template: tt.template}.Resolve(rc)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Resolve() error = %v", err)
+				}
+				if got != tt.want {
+					t.Errorf("Resolve() = %q, want %q", got, tt.want)
+				}
+				return
+			}
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantErr)
+		})
+	}
+}
+
 func TestIndexRenderedContainers(t *testing.T) {
 	var repeatedMerges strings.Builder
 	repeatedMerges.WriteString("m0: &m0 {k: v}\n")

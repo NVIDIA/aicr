@@ -32,7 +32,8 @@ import (
 // and each but envOr fails when it gives none:
 //   - env NAME is the value of env var NAME on any container.
 //   - envOr NAME FALLBACK is env NAME, except that it is FALLBACK when no
-//     container sets NAME.
+//     container sets NAME. With no container setting NAME, it fails when a
+//     container takes env vars from envFrom, which can set NAME.
 //   - containerEnv CONTAINER NAME scopes env to containers named CONTAINER.
 //   - arg FLAG is the value of FLAG, written with its dashes, as FLAG=value
 //     or FLAG value in the command or args of any container.
@@ -48,8 +49,11 @@ type renderedContainer struct {
 	// env maps each variable to its literal value. A variable set by
 	// valueFrom or with no value maps to nil, since the render does not show
 	// its value. A name set twice keeps the last entry, as the kubelet does.
-	env  map[string]*string
-	args []string
+	env map[string]*string
+	// envFrom reports whether the container takes env vars from envFrom,
+	// whose names the render does not show.
+	envFrom bool
+	args    []string
 }
 
 // IndexRenderedContainers returns the containers and init containers of every
@@ -165,6 +169,9 @@ func (rc *RenderedContainers) add(m *yaml.Node) {
 			}
 		}
 	}
+	if from := lookup(m, "envFrom"); from != nil && from.Kind == yaml.SequenceNode && len(from.Content) > 0 {
+		c.envFrom = true
+	}
 	for _, key := range []string{"command", "args"} {
 		if list := lookup(m, key); list != nil && list.Kind == yaml.SequenceNode {
 			for _, a := range list.Content {
@@ -202,10 +209,17 @@ func templateFuncs(rc *RenderedContainers) template.FuncMap {
 			if err != nil {
 				return "", err
 			}
-			if len(values) == 0 {
-				return fallback, nil
+			if len(values) > 0 {
+				return single(values, "env "+name)
 			}
-			return single(values, "env "+name)
+			for _, c := range rc.containers {
+				if c.envFrom {
+					return "", errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+						"container %s takes env vars from envFrom, which the render does not show, so it may set %s",
+						c.name, name))
+				}
+			}
+			return fallback, nil
 		},
 		"containerEnv": func(container, name string) (string, error) {
 			if container == "" {
