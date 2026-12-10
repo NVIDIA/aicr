@@ -531,6 +531,23 @@ jobs:
         id: versions
         uses: ./.github/actions/load-versions
 
+      # NVSentinel publishes OpenVEX statements for its own images. Read at a
+      # pinned commit and checksum, so a change upstream reaches this scan
+      # only through a reviewed bump of both values here.
+      - name: Fetch NVSentinel OpenVEX
+        id: nvsentinel-vex
+        if: startsWith(matrix.image, 'ghcr.io/nvidia/nvsentinel/')
+        env:
+          NVSENTINEL_VEX_COMMIT: 0d692680e5df09e1fbcf560ffb84bedc795804b5
+          NVSENTINEL_VEX_SHA256: fdf1c4702015faaf746ba1422e7348a9e74692dc5b33b3a4f733ec7021f6efc2
+        run: |
+          set -euo pipefail
+          out="${RUNNER_TEMP}/nvsentinel.openvex.json"
+          curl -fsSL --retry 3 --connect-timeout 10 --max-time 60 -o "${out}" \
+            "https://raw.githubusercontent.com/NVIDIA/NVSentinel/${NVSENTINEL_VEX_COMMIT}/.openvex.json"
+          echo "${NVSENTINEL_VEX_SHA256}  ${out}" | sha256sum -c -
+          echo "path=${out}" >> "${GITHUB_OUTPUT}"
+
       - name: Scan container image
         id: scan
         uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6  # v7.4.3
@@ -554,11 +571,12 @@ jobs:
           # scan reports is the one the release gate would.
           grype-version: ${{ steps.versions.outputs.grype }}
           config: .grype.yaml
-          # OpenVEX statements with per-CVE reachability evidence for
-          # aiperf-bench suppressions. Grype applies statements only to
-          # products whose PURL matches, so this is a no-op for the other
-          # images in the matrix.
-          vex: .openvex.json
+          # One document per leg: the action passes this input as a single
+          # --vex. NVSentinel legs get NVSentinel's; every other leg gets
+          # AICR's, whose statements cover aiperf-bench only. NVSentinel's
+          # products are bare pkg:oci/<name> PURLs, which would match any
+          # image of that name, so its document stays on its own legs.
+          vex: ${{ steps.nvsentinel-vex.outputs.path || '.openvex.json' }}
 
       - name: Extract severity counts and IDs
         shell: bash
