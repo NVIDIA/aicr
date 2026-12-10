@@ -4,12 +4,11 @@
 
 **Proposed** — 2026-12-01. Related to
 [#2516](https://github.com/NVIDIA/aicr/issues/2516).
-Documentation only. [Draft catalog implementation #4246](https://github.com/NVIDIA/aicr/pull/4246)
-provides generation examples, not shipped or mixed-hardware-qualified support.
-The proposed input contract and propagation of pool settings beyond the GPU
-driver remain under review.
-The single-file recipe input remains proposed. Draft #4246 includes an interim
-runtime-validation rejection guard, not pool-aware runtime checks.
+
+This PR changes documentation only. [Draft implementation #4246](https://github.com/NVIDIA/aicr/pull/4246)
+demonstrates catalog generation and implements an interim runtime-validation
+guard. The single-file input, complete component mappings and composition
+boundaries remain proposed; the experiment is not qualified multi-pool support.
 
 ## Introduction
 
@@ -21,9 +20,8 @@ its own identity and configuration, alongside settings shared by the cluster.
 
 This ADR proposes that AICR accept explicit settings for named pools and generate
 Helm values and Kubernetes resources for the affected components, including
-networking. Generated configuration gives shared controllers one owner. The
-catalog experiment in [#4246](https://github.com/NVIDIA/aicr/pull/4246) explores one implementation;
-it is not a production recipe or an accepted composition model.
+networking. It generates shared controller configuration once and targets
+pool-specific resources to the appropriate nodes.
 
 Upstream chart/controller changes, production recipes, compatibility matrices
 and final end-to-end validation belong to the
@@ -37,9 +35,8 @@ validation must reject pool-configured recipes rather than report a pass.
 AICR combines [overlays](../contributor/recipe.md) selected by criteria into a
 recipe. Bundling turns it into deployment artifacts;
 [structured overrides](../user/bundling.md#override-values) supply values
-without selecting more overlays. The experimental pool fields use a component
-convention, not top-level AICRConfig fields. The recipe-owned pool input is
-proposed below; its component mappings remain to be implemented.
+without selecting more overlays. The experiment carries pool settings in
+component overrides rather than adding top-level AICRConfig fields.
 
 The existing [driver manifest](../../recipes/components/gpu-operator/manifests/nvidia-driver.yaml)
 and [post-manifest mechanism](../user/component-catalog.md#opt-in-nvidiadriver-cr-ownership)
@@ -62,43 +59,33 @@ remain shared through the ClusterPolicy.
 | Check generated names, references, schemas and independence of pool resources using illustrative fixtures. | Deploy the stack, verify NIC/device advertisement and workloads, and qualify upgrades and recovery. |
 | Reject unsupported pool recipes in runtime validation. | Implement pool-aware runtime checks and evidence in AICR-1290. |
 
-- Configure named pools independently, including pools using the same GPU model.
-- Generate shared components once and reject known configuration conflicts
-  between pools; generation alone cannot establish runtime compatibility.
-- Give each pool stable driver resources, explicit node selection, tolerations
-  and any required auxiliary configuration.
-- Preserve legacy single-pool generation and avoid changing another pool’s
-  generated configuration when a pool is edited, reordered or removed.
-- Support one pool through the new path as well, so it can eventually become
-  the default for new clusters without requiring a second configuration model.
-- Reject invalid names, selection, types and references before deployment.
-- Keep pool definitions and their effective settings in the recipe input and
-  saved recipe, rather than requiring a separate bundle-time source of truth.
-- Preserve supplied hardware-specific settings and pool selection in every
-  affected component. Driver configuration alone is insufficient.
+The generated configuration must:
 
-The initial generation fixtures describe fresh pools with whole GPUs, one GPU
-model per node and GPU Operator-managed drivers. Workloads explicitly select a
-GPU type or pool:
-job templates must carry GPU resource requests and worker selectors or affinity
-separately from driver-policy selection. Selecting and targeting intent-specific
-services requires the generator to preserve and apply supplied intent settings.
-Developing the corresponding production recipes is outside this ADR.
+- Identify pools independently of GPU model and list order, with explicit node
+  selection and supported tolerations.
+- Configure shared components once, reject conflicting shared settings, and
+  preserve supplied hardware, fabric and workload settings across components.
+- Keep unrelated pool resources stable when a pool is edited or removed. Shared
+  resources may change to reflect membership, capabilities or aggregate sizing. Reordering alone must not change
+  the configuration.
+- Preserve legacy behavior without pool input and support a single pool through
+  the new path, without implicitly migrating existing clusters.
+- Save pool inputs and effective settings in the recipe so bundling does not
+  depend on the original file. Reject invalid or unsupported inputs rather than
+  silently dropping them or using a global fallback.
 
-This change does not add pool-aware snapshot collection, runtime validators,
-CTRF fields, evidence signing/redaction or verifier behavior. Simulation,
-deployment and physical-GPU qualification are follow-on work in the broader
-multi-pool effort, not acceptance criteria for this generation change. An
-interim runtime-validation guard is required as part of this change: detect pool
-configuration in the recipe and return an explicit unsupported/not-validated
-error with a nonzero exit status. Do not produce a successful validation claim
-or pass attestation. Legacy single-pool validation remains unchanged; static
-configuration checks and bundle generation remain available.
+Initial fixtures use fresh pools with whole GPUs, one GPU model per node and
+GPU Operator-managed drivers. Workloads explicitly select a GPU type or pool;
+job templates need GPU requests and worker placement independently of driver
+policy selection. Generation must preserve supplied intent settings; authoring
+production intent recipes is separate work.
 
-Mixed preinstalled/operator-managed ownership, existing-cluster migration,
-dynamic scheduling, MIG/sharing and deployment lifecycle guarantees are separate
-work. This change must preserve existing generation behavior and fix regressions
-it introduces.
+Mixed preinstalled/operator-managed drivers, existing-cluster migration,
+dynamic scheduling, MIG/sharing and lifecycle guarantees are outside this ADR.
+Pool-aware snapshots, runtime checks, result formats and signed evidence belong
+to AICR-1290. Until those checks are supported, runtime validation must reject
+pool-configured recipes with a nonzero exit status and no pass report or
+attestation. Static configuration checks and bundle generation remain available.
 
 ## Proposed Decision
 
@@ -109,12 +96,10 @@ matcher, structured overrides and native manifests; GPU Operator receives one
 non-default driver policy per pool, with networking and node-module settings
 generated separately from the same input.
 
-The contract below is proposed; complete component mappings and composition
-boundaries remain design work. The example demonstrates generation mechanics;
-it does not require one blanket recipe or a catalog of qualified hardware
-combinations. A narrow deployment experiment
-can inform those choices without making production recipe development or
-end-to-end qualification prerequisites for agreeing on the generator's scope.
+The proposed contract uses existing component configuration where possible.
+Complete mappings and composition boundaries still need agreement. It does not
+require a blanket recipe or a catalog of qualified hardware combinations;
+production recipe development and end-to-end qualification are separate work.
 
 ### User workflow
 
@@ -138,20 +123,15 @@ aicr recipe --service nvke --pool-config pools.yaml --output recipe.yaml
 aicr bundle --recipe recipe.yaml --deployer helm --output ./bundle
 ```
 
-The new input handling reads and checks the file once, supplies its settings to
-the consuming components, and saves those settings in the generated recipe's
-existing component overrides. Bundling then uses that recipe without rereading
-the pool file or repeating component-specific `--set-file` flags. Reuse the
-existing structured values, merge and serialization paths; no new matcher or
-composition engine is needed just to carry this input. Keep input preparation
-in the shared library so CLI and SDK/API paths can use the same behavior.
+Read and check the file once in shared library code, populate the consuming
+components' existing overrides, and save the effective settings in the recipe.
+Bundling then needs neither the original file nor repeated `--set-file` flags.
+Reuse existing matching, structured values and serialization where sufficient.
 
-This is a proposed, bounded binary change, not a flag available today. The core
-contract below still needs review and complete component mappings. The
-catalog-based experiment below verifies that the existing overrides can carry
-and persist the values; it is not the intended cluster-author workflow.
-The small-change claim applies to file loading and routing, not to completing
-all per-component support, conflict checks or lifecycle integration.
+The flag is not available today. File loading and routing are a bounded binary
+extension; complete component mappings, conflict checks and image-tooling
+support require additional work. The catalog experiment demonstrates parts of
+that work, using a temporary interface rather than this user workflow.
 
 ### Pool selection, defaults and ownership
 
@@ -226,20 +206,17 @@ CLI options are errors in pool mode, rather than hidden defaults for one pool.
 Neither component map accepts arbitrary Helm values: reject fields without a
 supported mapping, including an unknown component or misplaced shared setting.
 
-The experiment already consumes identity, selectors, driver settings, auxiliary
-objects and IB rails. It rejects `criteria`, pool-level `tolerations` and
-`components`, and has no `shared` input section. Some network/module settings remain hard-coded or
-component-wide. In the experiment, omitted rail values default to 16 VFs, MTU
-4000 and an IPAM block size of 10; the network namespace defaults to `default`.
-These are this catalog's values, not defaults for every fabric. Implementing
-the missing mappings, preserving hardware-leaf settings and selecting/targeting
-intent components are still required generation work. Preparation must also
-derive component presence from the requested capabilities. For example, omit
-this experiment's IB-only resources when no pool requests them, without
-disabling a separately requested network stack.
-Criteria in the input do not by themselves select and compose a recipe per pool;
-that remains a separate alternative below. All requested fields must either be
-consumed and saved or rejected, never silently dropped.
+The experiment consumes identity, selectors, driver settings, auxiliary objects
+and IB rails. It rejects `criteria`, pool-level `tolerations` and `components`,
+and has no `shared` section. Network/module settings and rail defaults remain
+partly fixed in the illustrative catalog, not general fabric defaults.
+
+The remaining mappings must preserve hardware-specific settings, apply supplied
+intent, and select components from requested capabilities. For example, omit
+IB-only resources when no pool requests IB, without disabling another requested
+network stack. Criteria alone do not resolve and compose a recipe per pool;
+that is an alternative below. Every requested field must be consumed and saved
+or rejected.
 
 ### Generation example: drivers and networking
 
@@ -311,7 +288,7 @@ pool-to-component mappings.
 | Saved configuration: [recipe](../../pkg/recipe/metadata.go) and bundler | Bundle-time values do not automatically become persistent recipe configuration. | Make the recipe input the source of pool definitions and retain effective defaults and ownership settings in the saved recipe. Rebundling must reproduce the configuration without an unsaved pool file. Preserve caller-owned inputs. |
 | Component configuration and placement: catalog and [component helpers](../../pkg/component/overrides.go) | Accelerated selectors and tolerations serve several components, not just drivers. The experimental shared recipe omits hardware-specific leaf settings. | Preserve supplied hardware/OS/kernel/fabric settings and component choices, and generate their selectors/tolerations without duplicating shared controllers. Provide the mechanism to apply intent configuration; authoring production intent recipes is separate work. |
 | Images: [mirror](../../pkg/mirror/driver.go), [BOM](../../pkg/bom/) | BOM extraction already recognizes driver resources; mirror target derivation is scalar and lacks typed bundle inputs. | Enumerate each pool’s driver/sidecar images with its OS/architecture target and saved effective settings; support those inputs in mirroring. |
-| Interim runtime guard: [CLI](../../pkg/cli/validate.go), [shared client](../../pkg/client/v1/aicr.go), [validator](../../pkg/validator/validator.go) | Existing scalar checks can pass without establishing support for all pools. | Reject unsupported pool configuration before snapshot capture, cluster side effects or success output. Enforce the same restriction at shared validation entry points so other callers cannot bypass it. |
+| Interim runtime guard: [CLI](../../pkg/cli/validate.go), [shared client](../../pkg/client/v1/aicr.go), [validator](../../pkg/validator/validator.go) | #4246 implements rejection at CLI and shared validation entry points. | Retain rejection before cluster access and success output; extend detection to the agreed saved-input representation. This does not protect readers that predate the guard; artifact version gating remains required. |
 
 Configuration preparation belongs in the shared recipe/bundler libraries used
 by the CLI, SDK and API. CI checks generation behavior and the interim rejection
@@ -345,23 +322,16 @@ The current network experiment is narrower than arbitrary mixed networking:
   cluster-wide substitute. Record a missing upstream capability as a separate
   dependency; extending that chart or controller is not part of this ADR.
 
-The GB200/GB300 generation comparison preserves the GB200 fabric resources while
-restricting them to its fabric group. A separate same-model example keeps two
-driver policies with separately specified upgrade settings. Both use the existing catalog
-and manifest machinery without runtime Go changes. Generation should remain catalog
-driven where possible; the preparation, saved-input and image-tooling gaps above
-still need implementation assessment.
+The comparison preserves GB200 fabric settings while targeting that pool. A
+same-model case generates separate driver policies with independent upgrade
+settings. These generation paths reuse catalog and manifest machinery; #4246
+also changes Go code for the interim validation guard.
 
-Generation must preserve supplied settings for optional workload platforms;
-production recipes for those platforms are separate work. For example,
-Kubeflow runtimes contain GPU counts and fabric settings; Slurm nodesets contain
-typed GPU resources; Kueue and Topograph describe resource admission and topology.
-The example uses CLI recipe/bundle generation. Reconciliation and rollout changes
-in the [AICR operator](027-aicr-operator.md), or another deployment controller,
-belong to separate integration work. Such support is required by the broader
-NVKE effort if that is its selected deployment path; it is not optional merely
-because it is outside this ADR. Generator version compatibility remains in
-scope: the prototype renders on AICR 1.4.0 but fails on 1.2.0 (missing `fail`).
+Optional workload platforms also need their supplied settings preserved:
+Kubeflow GPU/fabric configuration, Slurm typed GPU resources, and Kueue/Topograph
+admission or topology settings. Production recipes remain separate work.
+Reconciliation and rollout through the [AICR operator](027-aicr-operator.md) or
+another controller belong to NVKE integration, not this generator change.
 
 ## Consequences
 
@@ -371,8 +341,8 @@ scope: the prototype renders on AICR 1.4.0 but fails on 1.2.0 (missing `fail`).
   deployment/lifecycle qualification, including shared-controller effects.
 - Pool values become a maintained configuration contract. Catalog updates,
   recipe-input handling, configuration preparation and image tooling need
-  changes, including the interim validation guard. Pool-aware runtime checks
-  and evidence extensions are separate work.
+  changes. The experiment implements the interim validation guard; pool-aware
+  runtime checks and evidence extensions remain separate work.
 - AICR maintains the driver templates and default mappings against the public
   driver CRD. Component upgrades require schema and regression coverage.
 - Shared component versions constrain which pools can coexist, even when their
@@ -382,73 +352,35 @@ scope: the prototype renders on AICR 1.4.0 but fails on 1.2.0 (missing `fail`).
 
 ### Backward compatibility and acceptance
 
-- **Legacy behavior:** without pool input, preserve values, rendered resources,
-  ownership, validation and evidence semantics. Reject invalid/empty pool lists
-  rather than falling back to a global policy. A pool must specify its driver
-  version even if the catalog has a global pin. No implicit migration.
-- **Artifacts:** preserve existing legacy input forms and artifact kinds, and
-  follow [ADR-022](022-artifact-maturity-and-deprecation.md) for saved recipe
-  changes. Use a pool-bearing `RecipeResult` schema version accepted only by
-  readers supporting the new pool semantics and guard. Stamping the producer
-  version or adding an override key is not enough: older binaries may ignore
-  those fields. Test rejection by unsupported readers and preserve the legacy
-  version when no pool input is supplied.
-  Legacy snapshot, result and evidence formats remain unchanged; this ADR adds
-  no pool-scoped result schema.
-- **Generation acceptance:** compare mixed output with each selected single-pool
-  configuration. Cover legacy outputs for seven deployers, scalar/typed
-  overrides, independent defaults, invalid inputs, save/reload, resource
-  ownership, selectors/tolerations and image targets. Check reordering, edits
-  and removal without unintended changes to other pools or shared resources.
-  Render affected charts, check available schemas and verify references and
-  known constraints. Include same-model pools and intent-specific components
-  where supported. Shared sizing follows [ADR-030](030-node-count-sizing.md).
-- **Recipe-time pool input:** verify missing/malformed files and conflicting
-  settings are rejected, all consuming components receive the intended values,
-  and the saved recipe can be bundled without the original input file. Compare
-  output with equivalent explicit component overrides and retain legacy behavior
-  when no pool file is supplied.
-- **Interim validation guard:** the agreed pool configuration must survive
-  recipe save/reload and trigger rejection at CLI and shared runtime-validation
-  entry points, before cluster access. Phase selection, skipped checks and
-  `--no-cluster` must not turn that rejection into a pass. Check that no success
-  report or pass attestation is emitted and that ordinary legacy validation is
-  unchanged. Detect declared pool configuration, not GPU names or a node-count
-  heuristic. Remove this restriction only when the follow-on support is
-  implemented and qualified. The guard detects declared pool configuration; it
-  does not discover mixed hardware from an ordinary legacy recipe.
+| Area | Required checks |
+|---|---|
+| Legacy behavior | Without pool input, preserve generated values/resources, ownership, validation and evidence semantics. Cover existing scalar/typed overrides and all seven deployment formats. No implicit migration or fallback from invalid pool input. |
+| Saved artifacts | Follow [ADR-022](022-artifact-maturity-and-deprecation.md). Use a pool-bearing `RecipeResult` schema version that unsupported readers reject; a producer version or extra override key is insufficient. Test rejection and retain the legacy version without pool input. Snapshot, runtime-validation result and evidence formats do not change here. |
+| Input and replay | Reject missing/malformed files, unsupported fields and conflicting options. Verify effective settings reach every consuming component and reproduce output after save/reload without the source file. Compare with equivalent explicit overrides. |
+| Pool independence | Compare mixed output with each single-pool reference. Cover same-model pools, independent defaults, reorder/edit/removal, references, namespaces, selectors, tolerations and image targets. Keep unrelated pool output stable; allow intended shared membership, capability and sizing changes under [ADR-030](030-node-count-sizing.md). |
+| Generated configuration | Render affected charts and check available schemas and known API constraints, including ownership and intent-specific settings. Record missing schemas or unsupported capabilities explicitly. These checks do not establish runtime compatibility. |
+| Interim runtime guard | Reject declared pool configuration at CLI and shared entry points before cluster access, including after save/reload and with phase/skip/offline options. Emit no success report or pass attestation. Preserve ordinary legacy validation. The guard does not discover mixed hardware in legacy recipes. |
 
 ### Follow-on runtime qualification
 
-Tracked in [AICR-1290](https://linear.app/nvidia/issue/AICR-1290), under the
-[multi-pool tracking issue](https://linear.app/nvidia/issue/AICR-634).
-The proposed first deployment experiment can use existing hardware-specific
-recipes, invoking `aicr validate --recipe <hardware-recipe> --node-selector <pool-label>=<pool>`
-separately for each of two fresh pools, then breaking one pool's driver to test
-failure isolation. This is a proposal for the separate POC effort, not a test
-run or proof that the current validators are fully isolated.
+[AICR-1290](https://linear.app/nvidia/issue/AICR-1290), linked to
+[AICR-634](https://linear.app/nvidia/issue/AICR-634), covers pool-aware observations,
+validators, result coverage and signed evidence. Keep the interim rejection
+until that support is implemented and qualified. A passing check on one pool
+cannot establish support for another.
 
-The broader multi-pool effort must test deployment/readiness, actual driver and
-workload placement, pool isolation, updates and recovery in simulation and on
-physical GPUs. It must also define pool-aware observations, validator workers
-(including [NCCL](https://github.com/NVIDIA/aicr/issues/4063)), result coverage
-and signed evidence. A passing check on one pool cannot establish support for
-another. These remain necessary for claiming working multi-pool clusters;
-they do not gate acceptance of this configuration-generation design.
-
-Generation checks do not qualify a configuration for deployment. Existing
-constraints and known incompatibilities still apply.
+The broader roadmap covers deployment, actual driver/workload placement,
+networking, isolation, updates and recovery in simulation and on physical GPUs.
+Those results are necessary to claim working multi-pool clusters, but do not
+gate acceptance of this configuration-generation design.
 
 ### Completed local generation checks
 
-The experiments establish generation behavior, not a supported deployment.
-Earlier native-manifest tests used released AICR 1.4.0 and source
-[`0e1cdf1`](https://github.com/NVIDIA/aicr/tree/0e1cdf152be892d3a1f1aa546bded7d209f13b0e).
-The newer catalog experiment in [#4246](https://github.com/NVIDIA/aicr/pull/4246)
-builds on
-[`500cec4`](https://github.com/NVIDIA/aicr/tree/500cec4553fb4f93eca37aadc4e595db726f0a1d)
-and embeds the additional templates. Its Go tests are separate from this
-Markdown-only ADR PR.
+The following local experiments establish generation behavior, not deployment
+support. [#4246](https://github.com/NVIDIA/aicr/pull/4246) contains the current
+catalog/templates and interim guard; older driver-only experiments are identified
+separately below. Its implementation tests are separate from this Markdown-only
+ADR PR.
 
 | Check | Result and limit |
 |---|---|
@@ -461,10 +393,9 @@ Markdown-only ADR PR.
 | Chart coupling and images | Native manifests avoid the upstream chart's private driver-template name; BOM extraction finds both driver versions. Per-pool image-target/mirroring support remains a tooling gap, and an image reference does not prove image availability or compatibility. |
 | Runtime validation | #4246 rejects declared pool mode at CLI and shared validation entry points before snapshot capture or validator execution. Save/reload, earlier experimental manifests, offline/phase/skip combinations and no-output behavior are tested. The opt-in overlay still suppresses the obsolete scalar RDMA assertion; no pool-health pass is claimed. Pool-aware checks and version gating of unsupported readers remain work. |
 
-No cluster was accessed, no Mokka integration was qualified and no GPU workload
-ran. The experiment does not establish mixed-network coexistence, live NIC
-advertisement, controller behavior, migration or upgrade safety. Those results
-remain with the broader recipe/integration and qualification effort.
+The generation experiments did not deploy a cluster or run GPU workloads.
+They do not establish Mokka qualification, mixed-network coexistence, live NIC
+advertisement, controller behavior or lifecycle safety.
 
 ## Alternatives Considered
 
@@ -475,19 +406,16 @@ remain with the broader recipe/integration and qualification effort.
 | Independent complete bundles per pool | Duplicates ownership of shared operators and other cluster-wide resources. |
 | Pool-aware replacement matcher | Changes matching and overlay behavior without a demonstrated need. |
 
-### Per-pool recipe composition
-
-The alternative adds named pools with criteria to `AICRConfig.spec.recipe` and
-resolves each against the same catalog/version. Composition would reconcile shared
-settings and dependencies, preserve pool resource names/references and reject
-conflicts. A new `ClusterRecipeResult` would record the combined result, requiring
-CLI, SDK, API, bundler and artifact-reader/guard changes under
+Per-pool recipe composition remains an alternative if component settings cannot
+express independently selected fabric, tuning or workload stacks. It would
+resolve each pool against one catalog version, reconcile shared dependencies,
+and preserve resource associations while rejecting conflicts. A combined result
+format would also affect CLI, SDK, API, bundler and readers under
 [ADR-022](022-artifact-maturity-and-deprecation.md) and
-[ADR-018](018-class-partitioned-bundles.md). Retain it for independently selected
-fabric, NodeWright or workload stacks if component configuration proves insufficient.
+[ADR-018](018-class-partitioned-bundles.md).
 
-Maintainer review is requested on the configuration model, resource ownership
-and required generation changes. Production recipe priorities, migration plans
-and qualification resources are decisions for the broader NVKE effort.
+Maintainer review is requested on the input model, resource ownership and required
+generation changes. Production recipe priorities and qualification resources
+remain decisions for the broader NVKE effort.
 
 Created with AI assistance
