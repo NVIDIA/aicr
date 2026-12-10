@@ -138,6 +138,11 @@ func matchKey(pattern, key string) bool {
 	return len(ps) == len(ks)
 }
 
+// maxLeaves bounds how many keys a settings document may flatten to. The
+// real file has about a hundred; the bound stops an acyclic chain of aliases
+// from expanding exponentially.
+const maxLeaves = 10000
+
 // Leaves flattens a YAML document into dot-separated key paths mapped to a
 // canonical encoding of their scalar value. Empty maps and lists are leaves
 // too, so emptying a section is seen as a change.
@@ -216,6 +221,9 @@ func flatten(n *yaml.Node, prefix string, out map[string]string, active map[*yam
 		return flatten(n.Alias, prefix, out, active)
 	case yaml.ScalarNode:
 		out[prefix] = n.Tag + ":" + n.Value
+		if len(out) > maxLeaves {
+			return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("settings flatten to more than %d keys", maxLeaves))
+		}
 	case yaml.DocumentNode:
 		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("unexpected nested document at %q", prefix))
 	}

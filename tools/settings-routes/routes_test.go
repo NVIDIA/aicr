@@ -15,6 +15,7 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -148,6 +149,7 @@ func TestClassifyRejectsMalformed(t *testing.T) {
 		"nested duplicate": "a:\n  b: 1\n  b: 1\n",
 		"dotted key":       "a: 1\na.b: 1\n",
 		"alias cycle":      "a: &x [*x]\n",
+		"alias expansion":  aliasBomb(),
 	} {
 		if _, err := Classify(tbl, []byte("a: 1\n"), []byte(head)); err == nil {
 			t.Errorf("Classify accepted a head with a %s", name)
@@ -496,4 +498,21 @@ func TestRunReplay(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "shallow clone") {
 		t.Errorf("replay in a shallow clone: err = %v, want a shallow-clone error", err)
 	}
+}
+
+// aliasBomb returns a small document whose aliases expand to 8^7 leaves.
+func aliasBomb() string {
+	var b strings.Builder
+	b.WriteString("a0: &a0 [x]\n")
+	for i := 1; i <= 7; i++ {
+		fmt.Fprintf(&b, "a%d: &a%d [", i, i)
+		for j := 0; j < 8; j++ {
+			if j > 0 {
+				b.WriteString(", ")
+			}
+			fmt.Fprintf(&b, "*a%d", i-1)
+		}
+		b.WriteString("]\n")
+	}
+	return b.String()
 }
