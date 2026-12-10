@@ -684,8 +684,7 @@ charts:
 
 - A `charts` entry is the unit the file is keyed on. It names a chart by
   repository, chart and version, like `crds.yaml`, so a pin bump has no
-  entry until someone reads the operator's images, and the tags and values
-  paths of any `rendered` list, at the new version.
+  entry until someone adds one for the new version.
 - `launched` lists the images the chart's operator launches at run time.
   Each image is the reference at the component's default values, with a
   tag or digest. Its `source` says where the reference comes from, such
@@ -813,8 +812,9 @@ when a component in `launchingComponents` has no file. A pin bump
 therefore cannot merge until it adds an entry for the new pin. The test
 checks only that the entry exists and parses, not that what it lists
 matches the new version, so re-reading the images the operator launches
-at the new pin, and the tags and values paths of any `rendered` list, is
-a manual check. The entry for the old pin goes in the same
+at the new pin and, for any `rendered` list, which images the chart
+renders by tag and every values path that renders each, is a manual
+check. The entry for the old pin goes in the same
 change once nothing pins it. The test reads the recipes
 and the registry only, and renders no chart. In CI it runs in the
 `Race + coverage` job of the merge gate's `tests` job, which runs for

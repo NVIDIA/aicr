@@ -57,7 +57,7 @@ func LaunchingComponents() []string {
 // its chart renders.
 //
 // Each entry is recorded against the chart version it was read for, so a pin
-// bump has no entry until someone re-reads its images at the new version.
+// bump has no entry until someone adds one for the new version.
 type DeclaredImages struct {
 	Component string          `yaml:"component"`
 	Charts    []DeclaredChart `yaml:"charts"`

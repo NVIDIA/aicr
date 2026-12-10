@@ -104,8 +104,9 @@ asserts a CRD, the bump PR must also commit the
 `TestHealthCheckCRDAssertionsAnchored` fails `make test` until it does.
 
 If the component has a `recipes/components/<name>/images.yaml`, the bump PR
-must also re-read the images its operator launches at the new version, and
-the tags and values paths of any `rendered` list, and update that file.
+must also re-read the images its operator launches at the new version and,
+for any `rendered` list, which images the chart renders by tag and every
+values path that renders each, and update that file.
 `TestDeclaredImagesAnchored` fails `make test` until the file has an entry
 for the new version, but it checks only that the entry exists and parses,
 not that what it lists matches the new version, so the re-read is a manual
