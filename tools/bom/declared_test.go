@@ -143,7 +143,7 @@ charts:
   - repository: https://charts.example.com
     chart: example/op
     sourceVersion: 1.0.0
-    rendered: [{image: "example.com/op/operator:1.0.0", pin: {tag: image.tag}}]
+    rendered: [{image: "example.com/op/operator:1.0.0", pins: [{tag: image.tag}]}]
 `)
 			},
 			comp:    helmOp(),
@@ -173,7 +173,7 @@ charts:
   - repository: oci://ghcr.io/ai-dynamo/grove
     chart: grove-charts
     sourceVersion: v0.1.0-alpha.17
-    rendered: [{image: "ghcr.io/ai-dynamo/grove/grove-operator:v0.1.0-alpha.17", pin: {tag: image.tag}}]
+    rendered: [{image: "ghcr.io/ai-dynamo/grove/grove-operator:v0.1.0-alpha.17", pins: [{tag: image.tag}]}]
 `})
 			},
 			comp: component{Name: "grove", Helm: helmCfg{DefaultRepository: "oci://ghcr.io/ai-dynamo/grove",

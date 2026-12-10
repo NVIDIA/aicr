@@ -174,7 +174,7 @@ func TestParseDeclaredImagesLaunchingComponents(t *testing.T) {
 	}
 	const (
 		launched = `launched: [{image: "example.com/initc:1", source: env}]`
-		rendered = `rendered: [{image: "example.com/operator:1", pin: {tag: image.tag}}]`
+		rendered = `rendered: [{image: "example.com/operator:1", pins: [{tag: image.tag}]}]`
 	)
 	tests := []struct {
 		name      string

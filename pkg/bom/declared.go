@@ -89,10 +89,10 @@ type DeclaredImage struct {
 // entry with no launched or rendered image, an entry with no launched image
 // when component is in LaunchingComponents, or a launched image that is not a
 // valid reference with a tag or digest. A rendered image is also rejected
-// when it has no tag or has a digest, has both or neither of a pin and a
-// blockedBy, has a pin with no form or several, sets clearTag without digest,
-// names an empty, malformed or overlapping path, or has a blockedBy that is
-// not an https URL with a hostname and no credentials.
+// when it has no tag or has a digest, has both or neither of pins and a
+// blockedBy, has an empty pins, has a pin with no form or several or that sets
+// clearTag without digest, names an empty, malformed or overlapping path, or
+// has a blockedBy that is not an https URL with a hostname and no credentials.
 func ParseDeclaredImages(component string, data []byte) (*DeclaredImages, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)

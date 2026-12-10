@@ -26,15 +26,15 @@ import (
 )
 
 // RenderedImage is an image a chart renders at the component's values, with
-// either the values path that pins it by digest or the upstream issue that
-// blocks pinning it.
+// either a pin for every values path that renders it or the upstream issue
+// that blocks pinning it.
 type RenderedImage struct {
-	Image     string    `yaml:"image"`
-	Pin       *ImagePin `yaml:"pin"`
-	BlockedBy *string   `yaml:"blockedBy"`
+	Image     string      `yaml:"image"`
+	Pins      []*ImagePin `yaml:"pins"`
+	BlockedBy *string     `yaml:"blockedBy"`
 }
 
-// ImagePin names the chart value that pins an image by digest, in exactly one
+// ImagePin names one chart value that pins an image by digest, in exactly one
 // of three forms. Each path is a dot-separated path into the chart's values.
 //   - Reference holds the whole reference, pinned as <repository>@<digest>.
 //   - Digest holds the digest alone. ClearTag, when set, is set to the empty
@@ -47,27 +47,30 @@ type ImagePin struct {
 	Tag       *string `yaml:"tag"`
 }
 
-// PinValues returns the values that pin r.Image to dgst, keyed by path. It
-// returns nil when r has no pin or its pin names no form.
+// PinValues returns the values that pin r.Image to dgst through all of its
+// pins, keyed by path. It returns nil when r has no pins, and skips a nil pin
+// and a pin that names no form.
 func (r RenderedImage) PinValues(dgst string) map[string]string {
-	p := r.Pin
-	if p == nil {
+	if len(r.Pins) == 0 {
 		return nil
 	}
 	repository, tag := splitTag(r.Image)
-	switch {
-	case p.Reference != nil:
-		return map[string]string{*p.Reference: repository + "@" + dgst}
-	case p.Digest != nil:
-		values := map[string]string{*p.Digest: dgst}
-		if p.ClearTag != nil {
-			values[*p.ClearTag] = ""
+	values := map[string]string{}
+	for _, p := range r.Pins {
+		switch {
+		case p == nil:
+		case p.Reference != nil:
+			values[*p.Reference] = repository + "@" + dgst
+		case p.Digest != nil:
+			values[*p.Digest] = dgst
+			if p.ClearTag != nil {
+				values[*p.ClearTag] = ""
+			}
+		case p.Tag != nil:
+			values[*p.Tag] = tag + "@" + dgst
 		}
-		return values
-	case p.Tag != nil:
-		return map[string]string{*p.Tag: tag + "@" + dgst}
 	}
-	return nil
+	return values
 }
 
 // Form returns the name of p's form and its path, or empty strings when p is
@@ -111,7 +114,7 @@ func (d *DeclaredImages) checkRendered(key string, items []RenderedImage) error 
 			return d.invalid(fmt.Sprintf("%s lists rendered image %q twice", key, i.Image))
 		}
 		images[normalized] = struct{}{}
-		itemPaths, err := i.checkPinOrBlocker()
+		itemPaths, err := i.checkPinsOrBlocker()
 		if err != nil {
 			return d.invalid(fmt.Sprintf("%s: rendered image %q %v", key, i.Image, err))
 		}
@@ -132,45 +135,69 @@ func (d *DeclaredImages) checkRendered(key string, items []RenderedImage) error 
 	return nil
 }
 
-// checkPinOrBlocker returns the paths r's pin writes. It fails unless r has
-// exactly one of a pin and a blocker, the pin has exactly one form and uses
-// clearTag only with digest, and the blocker is an https URL with a hostname
-// and no credentials.
-func (r RenderedImage) checkPinOrBlocker() ([]string, error) {
+// checkPinsOrBlocker returns the paths r's pins write. It fails unless r has
+// exactly one of a non-empty pins and a blocker, each pin has exactly one form
+// and uses clearTag only with digest, and the blocker is an https URL with a
+// hostname and no credentials.
+func (r RenderedImage) checkPinsOrBlocker() ([]string, error) {
 	switch {
-	case r.Pin != nil && r.BlockedBy != nil:
-		return nil, stderrors.New("has both pin and blockedBy. Keep one")
-	case r.Pin == nil && r.BlockedBy == nil:
-		return nil, stderrors.New("needs a pin, or a blockedBy URL when no values path can pin it")
-	case r.Pin == nil:
-		blockedBy := *r.BlockedBy
-		u, err := url.Parse(blockedBy)
-		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil ||
-			strings.ContainsFunc(blockedBy, unicode.IsSpace) {
-
-			return nil, stderrors.New("blockedBy " + strconv.Quote(blockedBy) +
-				" is not an https URL with a hostname and no credentials")
-		}
-		return nil, nil
+	case r.Pins != nil && r.BlockedBy != nil:
+		return nil, stderrors.New("has both pins and blockedBy. Keep one")
+	case r.Pins == nil && r.BlockedBy == nil:
+		return nil, stderrors.New("needs pins, or a blockedBy URL when no values path can pin it")
+	case r.BlockedBy != nil:
+		return nil, checkBlockedBy(*r.BlockedBy)
+	case len(r.Pins) == 0:
+		return nil, stderrors.New("lists no pins. Give a pin for every values path that renders the image, " +
+			"or a blockedBy URL")
 	}
-	p := r.Pin
-	var forms []string
+	var paths []string
+	for i, p := range r.Pins {
+		pinPaths, err := p.paths()
+		if err != nil {
+			return nil, stderrors.New("pin " + strconv.Itoa(i+1) + " " + err.Error())
+		}
+		paths = append(paths, pinPaths...)
+	}
+	return paths, nil
+}
+
+// paths returns the paths p writes. It fails unless p is non-nil, has exactly
+// one form and uses clearTag only with digest.
+func (p *ImagePin) paths() ([]string, error) {
+	if p == nil {
+		return nil, stderrors.New("names no form. Give one of reference, digest or tag")
+	}
+	var paths []string
 	for _, f := range []*string{p.Reference, p.Digest, p.Tag} {
 		if f != nil {
-			forms = append(forms, *f)
+			paths = append(paths, *f)
 		}
 	}
 	switch {
-	case len(forms) == 0:
-		return nil, stderrors.New("pin names no form. Give one of reference, digest or tag")
-	case len(forms) > 1:
-		return nil, stderrors.New("pin names several forms. Give one of reference, digest or tag")
+	case len(paths) == 0:
+		return nil, stderrors.New("names no form. Give one of reference, digest or tag")
+	case len(paths) > 1:
+		return nil, stderrors.New("names several forms. Give one of reference, digest or tag")
 	case p.ClearTag != nil && p.Digest == nil:
-		return nil, stderrors.New("pin sets clearTag without digest")
+		return nil, stderrors.New("sets clearTag without digest")
 	case p.ClearTag != nil:
-		forms = append(forms, *p.ClearTag)
+		paths = append(paths, *p.ClearTag)
 	}
-	return forms, nil
+	return paths, nil
+}
+
+// checkBlockedBy rejects raw unless it is an https URL with a hostname, no
+// user part and no whitespace. The error never quotes raw, since any part of
+// a rejected URL can hold a credential.
+func checkBlockedBy(raw string) error {
+	u, err := url.Parse(raw)
+	if err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil &&
+		!strings.ContainsFunc(raw, unicode.IsSpace) {
+
+		return nil
+	}
+	return stderrors.New("blockedBy is not an https URL with a hostname and no credentials")
 }
 
 // validRenderedRef returns ref in its fully qualified form, such as

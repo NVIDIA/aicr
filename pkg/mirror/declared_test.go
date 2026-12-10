@@ -379,7 +379,7 @@ charts:
   - repository: oci://ghcr.io/ai-dynamo/grove
     chart: grove-charts
     sourceVersion: v0.1.0-alpha.17
-    rendered: [{image: "ghcr.io/ai-dynamo/grove/grove-operator:v0.1.0-alpha.17", pin: {tag: image.tag}}]
+    rendered: [{image: "ghcr.io/ai-dynamo/grove/grove-operator:v0.1.0-alpha.17", pins: [{tag: image.tag}]}]
 `)}}
 	rec := &recipe.RecipeResult{
 		APIVersion: recipe.RecipeResultAPIVersion,

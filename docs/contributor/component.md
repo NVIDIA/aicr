@@ -694,24 +694,26 @@ charts:
 - `rendered` lists the images the chart renders by tag at the component's
   values, each with how to pin it by digest. An entry needs `launched`,
   `rendered`, or both. Each item's `image` is the reference the chart
-  renders, with its tag, and the item has exactly one of `pin` and
-  `blockedBy`. `blockedBy` is the https URL of the upstream
-  issue, for an image no chart value can pin. `pin` names the value that
-  pins the image, as a dot-separated path into the chart's values, in
-  exactly one form:
+  renders, with its tag, and the item has exactly one of a non-empty
+  `pins` and `blockedBy`. One item covers one image, and its `pins` list
+  every values path that renders that image. `blockedBy` is the https URL
+  of the upstream issue, for an image no chart value can pin. Each pin
+  names one value that pins the image, as a dot-separated path into the
+  chart's values, in exactly one form:
 
   ```yaml
   rendered:
     - image: registry.example.com/example/operator:v1.2.0
-      pin:
-        reference: operator.image  # the value holds <repository>@sha256:<digest>
+      pins:
+        - reference: operator.image  # the value holds <repository>@sha256:<digest>
     - image: registry.example.com/example/webhook:v1.2.0
-      pin:
-        digest: webhook.image.digest  # the value holds sha256:<digest>
-        clearTag: webhook.image.tag   # optional, set to ""
-    - image: registry.example.com/example/agent:v1.2.0
-      pin:
-        tag: agent.image.tag  # the value holds <tag>@sha256:<digest>
+      pins:
+        - digest: webhook.image.digest  # the value holds sha256:<digest>
+          clearTag: webhook.image.tag   # optional, set to ""
+    - image: registry.example.com/example/sidecar:v1.2.0
+      pins:  # two values render this image
+        - tag: controller.sidecar.image.tag  # the value holds <tag>@sha256:<digest>
+        - tag: worker.sidecar.image.tag
     - image: registry.example.com/example/helper:v1.2.0
       blockedBy: https://github.com/example/example/issues/1
   ```
@@ -728,10 +730,11 @@ charts:
   an entry with no launched or rendered image, a launched image with no tag
   or digest, and a launched image with no `source` are all errors. So is a
   rendered item whose image has no tag or has a digest, that has both or
-  neither of `pin` and `blockedBy`, whose `pin` has no form or several or
-  sets `clearTag` without `digest`, whose path is empty, malformed or
-  overlaps a path of the same or another item, or whose `blockedBy` is not
-  an https URL with a hostname and no credentials.
+  neither of `pins` and `blockedBy`, whose `pins` is empty, that has a pin
+  with no form or several or that sets `clearTag` without `digest`, that
+  has a path that is empty or malformed or that overlaps another path of
+  any pin of the same or another item, or whose `blockedBy` is not an https
+  URL with a hostname and no credentials.
 - `launchingComponents` in `pkg/bom/declared.go` names the components
   whose operators launch images. Every entry of such a component must list
   `launched` images, so an entry of one that lists only `rendered` images
@@ -769,8 +772,9 @@ surveys, the way the BOM does. It fails when one of them resolves to no
 entry, when an entry matches none of them, when the file is invalid, or
 when a component in `launchingComponents` has no file. A pin bump
 therefore cannot merge until someone re-reads the images the operator
-launches at the new pin and adds its entry, and the entry for the old pin
-goes in the same change once nothing pins it. The test reads the recipes
+launches at the new pin, and the tags and values paths of any `rendered`
+list, and adds its entry. The entry for the old pin goes in the same
+change once nothing pins it. The test reads the recipes
 and the registry only, and renders no chart. In CI it runs in the
 `Race + coverage` job of the merge gate's `tests` job, which runs for
 every change outside `docs/`, Markdown and `LICENSE`, so a pin bump that

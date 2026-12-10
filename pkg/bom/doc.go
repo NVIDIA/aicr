@@ -28,9 +28,9 @@
 //   - ParseImageRef splits a container image string into registry, repository,
 //     tag, and digest components.
 //   - ParseDeclaredImages reads a component's images.yaml, the images its
-//     operator launches that no render shows and the values paths that pin
-//     the images its chart renders, recorded against the chart version they
-//     were read for.
+//     operator launches that no render shows and, for each image its chart
+//     renders, every values path that pins it, recorded against the chart
+//     version they were read for.
 //   - BuildBOM assembles a CycloneDX 1.6 document from per-component image
 //     surveys, modeling AICR as the root component, each AICR component
 //     (gpu-operator, network-operator, ...) as an `application`, and each
