@@ -26,7 +26,7 @@ import (
 
 // pinnedOLMComponents are the OLM components whose stock values pin a CSV
 // (#3660).
-var pinnedOLMComponents = []string{"gpu-operator-ocp-olm", "cert-manager-ocp-olm"}
+var pinnedOLMComponents = []string{"gpu-operator-ocp-olm", "cert-manager-ocp-olm", "network-operator-ocp-olm"}
 
 // TestOLMPinnedStockValues checks that each pinned component's stock pin is
 // for its stock package, channel and catalog, and that the values leave

@@ -129,7 +129,7 @@ Refuses unless the image summary is for that image, index, platform and manifest
 **When to use**: E2E test workflows that need development tools (kubectl, kind, tilt, etc.)
 **Key Features**:
 - Uses `tools/setup-tools` for consistency with local development
-- Caches tools based on `.settings.yaml` hash
+- Caches tools under a key built from the version and checksum pins of the cached tools only, so an unrelated `.settings.yaml` change keeps the cache
 - Same tools, same versions as local dev - no "works on my machine" issues
 
 **Example**:
@@ -412,12 +412,13 @@ Pull requests run the same `qualification.yaml` through `merge-gate.yaml`.
 8. **Stable Distribution**: Publish Homebrew after publication
 
 ### `kwok-recipes.yaml`
-**Trigger**: Push/PR to main (when `recipes/**` or `kwok/**` change), manual dispatch
+**Trigger**: Push/PR to main (when `recipes/**` or `kwok/**` change), PRs that change `.settings.yaml`, manual dispatch
 **Purpose**: KWOK simulated cluster validation of recipe scheduling
 **Jobs**:
-1. **Script Tests, Discover, Prime Images, Build aicr**: Run first. Build uploads the `aicr` binary once for every cell.
-2. **Tier 1, 2 and 3**: Each calls `kwok-test-run.yaml`, whose cells run the `kwok-test` action (`run-all-recipes.sh`, same as `make kwok-test-all`)
-3. **Summary**: Reports pass/fail (advisory, does not block merges)
+1. **Route**: On a pull request, the `settings-route` action decides whether a `.settings.yaml`-only change needs this workflow. If it does not, every other job is skipped. A pin-only change runs only the Tier 1 cells whose deployer reads a changed pin, and no Tier 2.
+2. **Script Tests, Discover, Prime Images, Build aicr**: Run next. Build uploads the `aicr` binary once for every cell.
+3. **Tier 1, 2 and 3**: Each calls `kwok-test-run.yaml`, whose cells run the `kwok-test` action (`run-all-recipes.sh`, same as `make kwok-test-all`)
+4. **Summary**: Reports pass/fail (advisory, does not block merges). Skipped when the route skips the workflow.
 
 ## Architecture Principles
 

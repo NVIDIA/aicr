@@ -524,6 +524,63 @@ func TestArtifactStaticInputWithContext(t *testing.T) {
 	}
 }
 
+// TestValidateStaticInventoryCachesAssertFiles checks that a static
+// validation run with an active inventory hydrates each assertFile with one
+// read through the composed provider, across every leaf overlay it resolves,
+// and closes that provider's cache when the run ends. Registry validation
+// reads the file separately and is not counted.
+func TestValidateStaticInventoryCachesAssertFiles(t *testing.T) {
+	const assertFile = "checks/runner/health-check.yaml"
+	files, inventory := artifactCatalogFixture()
+	files[artifactInventoryPath] = inventory
+	registry := strings.Replace(string(files["registry.yaml"]), "- name: runner\n  class: ops\n",
+		"- name: runner\n  displayName: Runner\n  class: ops\n  healthCheck:\n    assertFile: "+assertFile+"\n", 1)
+	files["registry.yaml"] = []byte(strings.Replace(registry, "- name: other\n  class: ops\n",
+		"- name: other\n  displayName: Other\n  class: ops\n", 1))
+	check, err := GetEmbeddedFS().ReadFile("checks/nfd/health-check.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files[assertFile] = check
+	files["overlays/base.yaml"] = []byte("apiVersion: aicr.run/v1beta1\nkind: RecipeMetadata\nmetadata: {name: base}\nspec:\n  componentRefs: []\n")
+	for name, criteria := range map[string]string{
+		"runner-training":  "{intent: training}",
+		"runner-inference": "{intent: inference}",
+		"runner-eks":       "{service: eks}",
+	} {
+		files["overlays/"+name+".yaml"] = []byte("apiVersion: aicr.run/v1beta1\nkind: RecipeMetadata\nmetadata: {name: " + name +
+			"}\nspec:\n  base: runner\n  criteria: " + criteria + "\n  componentRefs:\n  - name: runner\n")
+	}
+	dir := writeArtifactCatalog(t, files)
+
+	var (
+		reads    int
+		provider DataProvider
+	)
+	saved := afterAssertFileRead
+	t.Cleanup(func() { afterAssertFileRead = saved })
+	afterAssertFileRead = func(dp DataProvider, path string) {
+		if path == assertFile {
+			reads++
+			provider = dp
+		}
+	}
+
+	diagnostics, err := ValidateStaticDirectory(t.Context(), dir)
+	if err != nil || len(diagnostics) != 0 {
+		t.Fatalf("ValidateStaticDirectory() diagnostics = %+v, err = %v", diagnostics, err)
+	}
+	if _, ok := provider.(*ArtifactProvider); !ok {
+		t.Fatalf("%s read through %T, want the inventory's *ArtifactProvider", assertFile, provider)
+	}
+	if reads != 1 {
+		t.Fatalf("hydration reads of %s = %d, want 1 across three leaf overlays", assertFile, reads)
+	}
+	if assertFileScopeFor(provider) != nil {
+		t.Fatal("assertFile scope still open after ValidateStaticDirectory returned")
+	}
+}
+
 func TestArtifactBindingLayerReplacement(t *testing.T) {
 	embedded, inventory := artifactCatalogFixture()
 	external := map[string][]byte{artifactBindingsPath: []byte(`apiVersion: aicr.run/v1beta1

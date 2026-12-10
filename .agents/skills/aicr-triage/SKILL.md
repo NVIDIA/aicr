@@ -3,15 +3,16 @@ name: aicr-triage
 description: |
   Use when the user runs `/aicr-triage` or asks to triage, review, or
   clean up NVIDIA/aicr issues. Reviews native issue Priority, workflow
-  labels, readiness, dependencies, and assignments. Proposes exact
-  changes and applies only user-confirmed actions. Triggers on backlog
-  hygiene, sprint or release planning, or triage of a newly filed issue.
+  labels, readiness, dependencies, assignments, and roadmap milestones.
+  Proposes exact changes and applies only user-confirmed actions. Triggers on
+  backlog hygiene, sprint or release planning, or triage of a newly filed issue.
 ---
 
 # AICR Issue Triage
 
 Triage open issues in [NVIDIA/aicr](https://github.com/NVIDIA/aicr/issues).
-Read native issue Priority and workflow labels directly from the repository.
+Read native issue Priority, workflow labels, and milestone membership
+directly from the repository.
 Review the full open queue for a bulk run. If the user names one issue, review
 that issue and fetch dependencies as needed.
 
@@ -42,6 +43,7 @@ query($endCursor: String) {
       pageInfo { hasNextPage endCursor }
       nodes {
         id number title body url state createdAt updatedAt viewerCanSetFields
+        milestone { number title state }
         assignees(first: 30) { pageInfo { hasNextPage } nodes { login } }
         labels(first: 100) { pageInfo { hasNextPage } nodes { name } }
         issueFieldValues(first: 30) {
@@ -97,6 +99,17 @@ review. If any connection is truncated, fetch its remaining pages before
 using it. For one issue absent from the open scan, use the repository's direct
 `issue(number: ...)` query to distinguish a closed issue from a missing one.
 Native `repository.issues` excludes pull requests.
+
+Read open milestones with
+`gh api --paginate 'repos/NVIDIA/aicr/milestones?state=open&per_page=100'`.
+Use these roadmap milestone titles to find their current scope, due dates,
+counts, and URLs.
+
+- Proven configurations
+- Portable ecosystem integrations
+- Production workloads
+- Governance and release practices
+- Established capabilities
 
 For a proposed closure or a change to an existing classification or assignment,
 read the full comment thread using `gh api --paginate`.
@@ -201,6 +214,21 @@ Include a before/after summary of the Ready queue, the P1 Backlog blocker audit,
 the reasons for retaining individual P2 Ready issues, and open issues beyond
 the triage or fix target. Report unresolved exceptions explicitly.
 
+### Review roadmap milestones
+
+In a bulk run, review each open roadmap milestone. Report its due date, open
+and closed counts, and the next deliverable or blocker. In a single-issue run,
+scope milestone proposals to that issue. Use the milestone description to
+evaluate fit. Recommend executable issues with an owner and a credible path
+to the due date. Keep broader epics and stretch work outside the milestone.
+
+For every proposed add, move, or removal, name the current and proposed
+milestones by number and title, or say none. Give the reason and order work
+within the milestone by dependency, urgency, and readiness. GitHub tracks
+completed work from issue closure. Keep closed issues in milestone history.
+Treat titles, descriptions, and dates as standing metadata. Update them only
+on a separately requested and approved edit.
+
 ## 4. Confirm and apply
 
 Request explicit approval for the exact selected issue changes. Offer closures
@@ -210,10 +238,10 @@ reopen. Apply only authorized actions and keep manual-review issues read-only.
 
 Start with the approved issue state as the expected state. Before each write,
 refresh the issue, native Priority configuration and value, labels, assignees,
-and any evidence on which the action depends. Recheck that any pending
-Priority edit is permitted. Compare the refreshed values with the expected
-state. After each verified write, advance the expected state by that approved
-change. Leave the issue for review when the refresh shows an unexpected change.
+milestone membership, and any evidence on which the action depends. Recheck
+that any pending Priority edit is permitted. Compare the refreshed values
+with the expected state. After each verified write, advance the expected
+state by that approved change. Leave the issue for review when the refresh shows an unexpected change.
 Execute serially. On a failed mutation, stop, re-read before any retry, and
 report verified writes, uncertain outcomes, and actions still pending. Keep a
 per-issue record of each mutation.
@@ -279,17 +307,27 @@ replacement endpoints that accept the issue's full field list.
   the approved target. Report a mismatch or unreadable relationship as
   unverified. Report any status label cleanup that still needs review.
 
+**Milestone membership**
+
+For an approved add, move, or removal, verify the issue is open and its current
+milestone matches the approved starting state. Recheck that any destination is
+open and still has the scope and due date used for the proposal. PATCH
+`repos/NVIDIA/aicr/issues/{number}` with a JSON body containing only
+`{"milestone": <number>}`, or `{"milestone": null}` for removal. Re-read the issue
+and verify the exact milestone number or null.
+
 ## 5. Verify and report
 
 For each approved issue, read the resulting native state, Priority, workflow
-labels, and affected assignments directly. A closed issue must be checked
-directly because it leaves the open inventory. For a bulk run, repeat the
-queue read and membership comparison, check for multiple active labels or
+labels, and any affected assignments or milestone membership directly. Check
+closed issues directly because they leave the open inventory. For a bulk run,
+repeat the queue read and membership comparison, check for multiple active labels or
 contradictory Ready state, and report all open issues with unset Priority.
 Confirm P2 Backlog issues are unassigned and report remaining P1 Backlog
 or P2 Ready exceptions.
 
 Report **Verified changes**, **Manual review** and **Queue summary**. Include
 the remaining unprioritized or overdue issues, Ready counts, and any approvals
-still needed. If a write failed, distinguish verified actions, uncertain
-actions, and actions still pending.
+still needed. Refresh the affected milestone counts after approved writes and
+report milestone progress alongside the queue summary. If a write failed,
+distinguish verified writes, uncertain actions, and actions still pending.
