@@ -19,8 +19,8 @@
 // resources that reports what an upgrade might disturb.
 //
 // Read is the entry point for the version table. It builds both clients from
-// one resolved kubeconfig, since a second authentication path could land on a
-// different context and an inventory assembled from two clusters is a
+// one resolved kubeconfig by default, since a second authentication path could
+// land on a different context and an inventory assembled from two clusters is a
 // confident wrong answer, then reads the one source the named deployer
 // writes. Helm's release records for helm, helmfile, terraform, flux and fleet: one paged List
 // per storage driver, reduced to the newest revision of each release, decoded
@@ -36,15 +36,58 @@
 // ReadReleases reads the same source with the same naming but stops before the
 // version table. It returns every record attributed to each component, plus
 // the AICR-stamped Helm records that match none, for a caller that acts on the
-// records themselves, such as one removing what AICR installed.
+// records themselves, such as one removing what AICR installed. Its Record
+// projection contains only source, release name, storage namespace, install
+// namespace, status and the injected-folder flag. It does not expose chart
+// name/version, revision or app version, even though the internal version
+// reader decodes them. Neither result retains Secret objects, release values,
+// manifests, hooks or arbitrary annotations. Encoded Helm payloads are held
+// transiently during newest-revision selection and discarded after decoding.
+//
+// # Caller-owned access
+//
+// Options.Client supplies the typed Kubernetes client for Helm reads;
+// Options.DynamicClient supplies the Argo CD client. Supplying either bypasses
+// kubeconfig resolution and the process-wide client cache entirely. The client
+// required by the selected deployer must be supplied; the other is unused.
+// Callers supplying both are responsible for targeting the same cluster.
+//
+// Options.Namespaces limits API requests to explicit storage/Application
+// namespaces, including both Helm storage drivers and Argo CD's cluster
+// Secrets. It does not constrain workload destinations, which may differ from
+// storage namespaces. Include every Argo instance namespace needed to resolve
+// named destinations; missing or conflicting destinations follow the existing
+// unproven/error rules. Read's operator plans additionally require their
+// configured namespace to be included; ReadReleases never reads plans.
+//
+// Options.MaxPages caps the total List calls, including empty pages and
+// auxiliary reads, across all resources and namespaces. Exhaustion fails with
+// ErrCodeUnavailable and no partial result. Zero preserves unlimited paging;
+// the existing page sizes, decode cap and reader timeouts still apply. Caller
+// deadlines can tighten those timeouts. Response byte caps, transport retries,
+// warnings and credential lifetime are controlled by the injected client.
+//
+// For example, a caller that already owns a typed Kubernetes client can read
+// just two admitted Helm storage namespaces:
+//
+//	releases, err := inventory.ReadReleases(ctx, inventory.Options{
+//		Client:     client,
+//		Deployer:   inventory.DeployerHelm,
+//		Components: components,
+//		Namespaces: []string{"tenant-a", "tenant-b"},
+//		MaxPages:   10,
+//	})
+//
+// All of these options also apply to Read. Leaving them zero preserves ambient
+// client resolution, cluster-wide lists and unlimited paging.
 //
 // ScanAtRisk is the other half, and it answers a different question about the
 // same cluster. See "The at-risk scan" below.
 //
 // # What it answers for
 //
-// Both readers list cluster-wide and are given a scope: the set of component
-// names the caller is comparing. Scope is decided per record, from the name,
+// Both readers list cluster-wide by default and are given a scope: the set
+// of component names the caller is comparing. Scope is decided per record, from the name,
 // before anything about that record is validated.
 //
 // This is what keeps a cluster's unrelated workloads out of the answer, and it

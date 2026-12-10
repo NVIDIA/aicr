@@ -58,6 +58,7 @@ type argoDestinations struct {
 	client dynamic.Interface
 	named  map[string][]string
 	loaded bool
+	access *readAccess
 }
 
 // local reports whether item deploys into the cluster being read.
@@ -116,7 +117,7 @@ func (d *argoDestinations) local(ctx context.Context, item *unstructured.Unstruc
 // serversNamed returns every server the cluster Secrets register under name.
 func (d *argoDestinations) serversNamed(ctx context.Context, name string) ([]string, error) {
 	if !d.loaded {
-		named, err := argoClusterSecrets(ctx, d.client)
+		named, err := argoClusterSecrets(ctx, d.client, d.access)
 		if err != nil {
 			return nil, err
 		}
@@ -127,42 +128,49 @@ func (d *argoDestinations) serversNamed(ctx context.Context, name string) ([]str
 }
 
 // argoClusterSecrets maps each registered cluster name to the servers
-// registered under it, across every Argo CD instance on the cluster.
+// registered under it, across every Argo CD instance on the cluster by default.
 //
 // Only name and server are decoded. These Secrets carry the credentials Argo
 // uses to reach each cluster, and nothing else from them is kept, logged or
 // put in an error. One that names nothing or does not decode is skipped: it
 // cannot register a name, and a destination naming only such a cluster stays
 // unresolved and is refused.
-func argoClusterSecrets(ctx context.Context, client dynamic.Interface) (map[string][]string, error) {
+func argoClusterSecrets(ctx context.Context, client dynamic.Interface, access *readAccess) (map[string][]string, error) {
 	named := map[string][]string{}
-	opts := metav1.ListOptions{
-		LabelSelector: argoClusterSecretSelector,
-		Limit:         defaults.ArgoApplicationListPageSize,
-	}
-	for {
-		if err := ctxErr(ctx, argoClusterSecretSubject); err != nil {
-			return nil, err
+	for _, namespace := range access.listNamespaces() {
+		opts := metav1.ListOptions{
+			LabelSelector: argoClusterSecretSelector,
+			Limit:         defaults.ArgoApplicationListPageSize,
 		}
-		page, err := client.Resource(secretGVR).Namespace(metav1.NamespaceAll).List(ctx, opts)
-		if err != nil {
-			return nil, argoClusterSecretError(err)
-		}
-		for i := range page.Items {
-			name, nameOK := secretField(&page.Items[i], "name")
-			server, serverOK := secretField(&page.Items[i], "server")
-			if !nameOK || !serverOK {
-				continue
+		for {
+			if err := ctxErr(ctx, argoClusterSecretSubject); err != nil {
+				return nil, err
 			}
-			named[name] = append(named[name], server)
-		}
-		if page.GetContinue() == "" {
-			return named, nil
-		}
-		if err := advance(&opts, page.GetContinue(), resourceSecrets); err != nil {
-			return nil, err
+			if err := access.beforeList(namespace, resourceSecrets); err != nil {
+				return nil, err
+			}
+			page, err := client.Resource(secretGVR).Namespace(namespace).List(ctx, opts)
+			if err != nil {
+				return nil, argoClusterSecretError(err, namespace)
+			}
+			for i := range page.Items {
+				name, nameOK := secretField(&page.Items[i], "name")
+				server, serverOK := secretField(&page.Items[i], "server")
+				if !nameOK || !serverOK {
+					continue
+				}
+				named[name] = append(named[name], server)
+			}
+			if page.GetContinue() == "" {
+				break
+			}
+			if err := advance(&opts, page.GetContinue(), resourceSecrets); err != nil {
+				return nil, err
+			}
 		}
 	}
+
+	return named, nil
 }
 
 // secretField decodes one non-empty data key of a Secret.
@@ -189,7 +197,7 @@ func destinationError(item *unstructured.Unstructured, problem string) error {
 }
 
 // argoClusterSecretError classifies a failed List of the cluster Secrets.
-func argoClusterSecretError(err error) error {
+func argoClusterSecretError(err error, namespace string) error {
 	errCtx := map[string]any{ctxKeyResource: resourceSecrets}
 
 	if stderrors.Is(err, context.Canceled) || stderrors.Is(err, context.DeadlineExceeded) {
@@ -197,8 +205,8 @@ func argoClusterSecretError(err error) error {
 	}
 	if apierrors.IsForbidden(err) {
 		return errors.WrapWithContext(errors.ErrCodeUnauthorized,
-			"cannot list secrets across all namespaces, so an Argo CD Application's named destination cluster "+
-				"cannot be resolved; grant 'list secrets' at cluster scope and re-run",
+			fmt.Sprintf("cannot list secrets %s, so an Argo CD Application's named destination cluster "+
+				"cannot be resolved; grant 'list secrets' %s and re-run", listScope(namespace), listPermissionScope(namespace)),
 			err, errCtx)
 	}
 

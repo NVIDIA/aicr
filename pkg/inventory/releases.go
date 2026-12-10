@@ -19,8 +19,6 @@ import (
 
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
-
-	k8sclient "aicr.run/pkg/k8s/client"
 )
 
 // Releases holds every record ReadReleases attributes, in reader order,
@@ -34,14 +32,15 @@ type Releases struct {
 	//   - an unreadable Flux record matched only by its name's suffix
 	Components map[string][]Record
 
-	// Stamped holds the Helm records in any namespace that carry an AICR
+	// Stamped holds the Helm records in any read namespace that carry an AICR
 	// stamp but match no component, such as a retired component's release
 	// or one installed under another deployer's naming. A release installed
 	// before stamping shipped has no stamp and never appears here.
 	Stamped []Record
 }
 
-// Record is one release record a read attributed.
+// Record is the metadata of one release a read attributed. It contains no
+// chart identity, revision, app version, values, manifests or Secret contents.
 type Record struct {
 	// Source is "helm" for a Helm release or "argocd" for an Argo CD
 	// Application.
@@ -70,17 +69,15 @@ type Record struct {
 // ReadReleases returns the records opts.Deployer installed opts.Components
 // under, attributed with that deployer's naming. An unreadable record fails
 // the read only when its name is one AICR writes, and is skipped otherwise.
+// Options accepts caller-owned clients, explicit API namespaces and a List-call
+// budget; zero values preserve ambient, cluster-wide, unlimited reads. Any fatal
+// read failure returns zero Releases rather than a partial inventory.
 func ReadReleases(ctx context.Context, opts Options) (Releases, error) {
 	if err := opts.validate(); err != nil {
 		return Releases{}, err
 	}
 
-	// Both clients come from one resolved kubeconfig, for the reason Read gives.
-	typed, restConfig, err := k8sclient.GetKubeClientWithConfig(opts.Kubeconfig)
-	if err != nil {
-		return Releases{}, err
-	}
-	dyn, err := k8sclient.NewDynamicClientForConfig(restConfig)
+	typed, dyn, err := opts.clients()
 	if err != nil {
 		return Releases{}, err
 	}
@@ -94,7 +91,7 @@ func readReleases(ctx context.Context, typed kubernetes.Interface, dyn dynamic.I
 		return Releases{}, err
 	}
 
-	within := deployerScope(opts.Deployer, opts.Components)
+	within := opts.scope()
 	var got inventoryRead
 	var err error
 	if readsHelm(opts.Deployer) {

@@ -1,0 +1,83 @@
+// Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package inventory
+
+import (
+	"fmt"
+	"slices"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"aicr.run/pkg/errors"
+)
+
+// readAccess is request-local API scope and a shared List-call budget.
+// A nil value preserves the internal readers' cluster-wide, unlimited defaults.
+type readAccess struct {
+	namespaces []string
+	maxPages   int
+	pages      int
+}
+
+func (o Options) scope() scope {
+	within := deployerScope(o.Deployer, o.Components)
+	within.access = &readAccess{namespaces: slices.Clone(o.Namespaces), maxPages: o.MaxPages}
+
+	return within
+}
+
+func (a *readAccess) listNamespaces() []string {
+	if a == nil || len(a.namespaces) == 0 {
+		return []string{metav1.NamespaceAll}
+	}
+
+	return a.namespaces
+}
+
+// beforeList checks admission before network work, including auxiliary reads.
+func (a *readAccess) beforeList(namespace, resource string) error {
+	if a == nil {
+		return nil
+	}
+	if len(a.namespaces) > 0 && !slices.Contains(a.namespaces, namespace) {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("inventory read of %s in namespace %q is outside Namespaces", resource, namespace))
+	}
+	if a.maxPages > 0 && a.pages >= a.maxPages {
+		return errors.New(errors.ErrCodeUnavailable,
+			fmt.Sprintf("inventory MaxPages limit of %d reached while listing %s; no complete result is available",
+				a.maxPages, resource))
+	}
+	a.pages++
+
+	return nil
+}
+
+// listScope describes the permission needed by a failed List.
+func listScope(namespace string) string {
+	if namespace == metav1.NamespaceAll {
+		return "across all namespaces"
+	}
+
+	return fmt.Sprintf("in namespace %q", namespace)
+}
+
+func listPermissionScope(namespace string) string {
+	if namespace == metav1.NamespaceAll {
+		return "at cluster scope"
+	}
+
+	return listScope(namespace)
+}

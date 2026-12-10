@@ -128,8 +128,32 @@ func (c *Component) namespaces() []string {
 // Options is one inventory read.
 type Options struct {
 	// Kubeconfig is the path to read both clients from. Empty uses the
-	// ambient resolution pkg/k8s/client applies.
+	// ambient resolution pkg/k8s/client applies. Ignored when either client
+	// is supplied.
 	Kubeconfig string
+
+	// Client supplies the Helm reader's Kubernetes client. DynamicClient
+	// supplies the Argo CD reader's client, including named-destination Secret
+	// and operator-plan reads. If either is supplied, no ambient client is
+	// built; the client required by Deployer must be supplied. Callers own
+	// their clients' transport, credentials and lifetime.
+	Client        kubernetes.Interface
+	DynamicClient dynamic.Interface
+
+	// Namespaces restricts API reads to these storage/Application namespaces,
+	// including Argo CD cluster Secrets. It does not filter a release's install
+	// destination. Empty preserves cluster-wide reads. Entries must be distinct,
+	// nonempty namespace names. Operator plans may only be read if their
+	// namespace is included. Unresolved named destinations follow the existing
+	// unproven/error rules.
+	Namespaces []string
+
+	// MaxPages caps List calls across all namespaces and resources, including
+	// empty pages and Argo CD's auxiliary reads. Zero is unlimited. Exhaustion
+	// returns ErrCodeUnavailable and no partial result; negative is invalid.
+	// Page sizes and reader timeouts retain their existing defaults. Transport
+	// retries and response byte limits remain the injected client's concern.
+	MaxPages int
 
 	// Deployer is how the bundle being compared was installed.
 	Deployer Deployer
@@ -281,7 +305,7 @@ type ArgoInfo struct {
 
 // Read reads the installed inventory from the cluster opts names.
 //
-// Both clients are built from one resolved kubeconfig, which is the point: a
+// By default both clients are built from one resolved kubeconfig: a
 // second authentication path could resolve a different context, and an
 // inventory assembled from two clusters is a confident wrong answer.
 func Read(ctx context.Context, opts Options) (Result, error) {
@@ -289,16 +313,29 @@ func Read(ctx context.Context, opts Options) (Result, error) {
 		return Result{}, err
 	}
 
-	typed, restConfig, err := k8sclient.GetKubeClientWithConfig(opts.Kubeconfig)
-	if err != nil {
-		return Result{}, err
-	}
-	dyn, err := k8sclient.NewDynamicClientForConfig(restConfig)
+	typed, dyn, err := opts.clients()
 	if err != nil {
 		return Result{}, err
 	}
 
 	return read(ctx, typed, dyn, opts)
+}
+
+// clients resolves both default clients together, or uses only caller-owned clients.
+func (o Options) clients() (kubernetes.Interface, dynamic.Interface, error) {
+	if o.Client != nil || o.DynamicClient != nil {
+		return o.Client, o.DynamicClient, nil
+	}
+	typed, restConfig, err := k8sclient.GetKubeClientWithConfig(o.Kubeconfig)
+	if err != nil {
+		return nil, nil, err
+	}
+	dyn, err := k8sclient.NewDynamicClientForConfig(restConfig)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return typed, dyn, nil
 }
 
 // read is Read with the clients supplied.
@@ -307,7 +344,7 @@ func read(ctx context.Context, typed kubernetes.Interface, dyn dynamic.Interface
 		return Result{}, err
 	}
 
-	within := deployerScope(opts.Deployer, opts.Components)
+	within := opts.scope()
 
 	var helmRead, argoRead inventoryRead
 	var err error
@@ -353,6 +390,26 @@ func (o Options) validate() error {
 		return errors.New(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("the installed inventory was requested for deployer %q, whose release naming this build "+
 				"does not know; pass one of %s", o.Deployer, strings.Join(deployerNames(), ", ")))
+	}
+
+	if o.Client != nil || o.DynamicClient != nil {
+		if readsHelm(o.Deployer) && o.Client == nil || !readsHelm(o.Deployer) && o.DynamicClient == nil {
+			return errors.New(errors.ErrCodeInvalidRequest, "supply the client required by the inventory deployer")
+		}
+	}
+	if o.MaxPages < 0 {
+		return errors.New(errors.ErrCodeInvalidRequest, "inventory MaxPages must not be negative")
+	}
+	seenNamespaces := make(map[string]struct{}, len(o.Namespaces))
+	for _, namespace := range o.Namespaces {
+		if problems := validation.IsDNS1123Label(namespace); len(problems) > 0 {
+			return errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("inventory namespace %q is not a namespace name: %s", namespace, strings.Join(problems, "; ")))
+		}
+		if _, duplicate := seenNamespaces[namespace]; duplicate {
+			return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("inventory namespace %q was requested twice", namespace))
+		}
+		seenNamespaces[namespace] = struct{}{}
 	}
 
 	if problems := validation.IsDNS1123Label(o.operatorNamespace()); len(problems) > 0 {

@@ -238,54 +238,61 @@ func (w *helmWalk) attribute(labels map[string]string) (string, confidence) {
 // returned, and the release would vanish from the inventory instead of
 // failing the run.
 func collectSecretRecords(ctx context.Context, client kubernetes.Interface, walk *helmWalk) error {
-	opts := listOptions()
-	for {
-		if err := ctxErr(ctx, helmSubject); err != nil {
-			return err
-		}
-		secrets, err := client.CoreV1().Secrets(metav1.NamespaceAll).List(ctx, opts)
-		if err != nil {
-			return listError(err, resourceSecrets)
-		}
-
-		for i := range secrets.Items {
-			secret := &secrets.Items[i]
-			release, conf := walk.attribute(secret.Labels)
-			if conf == outOfScope {
-				continue
-			}
-			if secret.Type != helmReleaseSecretType {
-				if walk.tolerate(releaseID{namespace: secret.Namespace, name: release}, conf) {
-					continue
-				}
-
-				return errors.NewWithContext(errors.ErrCodeInternal,
-					fmt.Sprintf("Secret %q in namespace %q is owned by Helm but stores its release in format %q, "+
-						"which this build cannot read; it understands %q",
-						secret.Name, secret.Namespace, secret.Type, helmReleaseSecretType),
-					storageContext(secret.Name, secret.Namespace))
-			}
-			record, err := storedRecordFrom(release, secret.Name, secret.Namespace, secret.Labels)
-			if err != nil {
-				if walk.tolerate(releaseID{namespace: secret.Namespace, name: release}, conf) {
-					continue
-				}
-
+	for _, namespace := range walk.within.access.listNamespaces() {
+		opts := listOptions()
+		for {
+			if err := ctxErr(ctx, helmSubject); err != nil {
 				return err
 			}
-			record.confidence = conf
-			record.driver = resourceSecrets
-			record.payloadBytes = secret.Data[helmReleaseDataKey]
-			walk.keep(record)
-		}
+			if err := walk.within.access.beforeList(namespace, resourceSecrets); err != nil {
+				return err
+			}
+			secrets, err := client.CoreV1().Secrets(namespace).List(ctx, opts)
+			if err != nil {
+				return listError(err, resourceSecrets, namespace)
+			}
 
-		if secrets.Continue == "" {
-			return nil
-		}
-		if err := advance(&opts, secrets.Continue, resourceSecrets); err != nil {
-			return err
+			for i := range secrets.Items {
+				secret := &secrets.Items[i]
+				release, conf := walk.attribute(secret.Labels)
+				if conf == outOfScope {
+					continue
+				}
+				if secret.Type != helmReleaseSecretType {
+					if walk.tolerate(releaseID{namespace: secret.Namespace, name: release}, conf) {
+						continue
+					}
+
+					return errors.NewWithContext(errors.ErrCodeInternal,
+						fmt.Sprintf("Secret %q in namespace %q is owned by Helm but stores its release in format %q, "+
+							"which this build cannot read; it understands %q",
+							secret.Name, secret.Namespace, secret.Type, helmReleaseSecretType),
+						storageContext(secret.Name, secret.Namespace))
+				}
+				record, err := storedRecordFrom(release, secret.Name, secret.Namespace, secret.Labels)
+				if err != nil {
+					if walk.tolerate(releaseID{namespace: secret.Namespace, name: release}, conf) {
+						continue
+					}
+
+					return err
+				}
+				record.confidence = conf
+				record.driver = resourceSecrets
+				record.payloadBytes = secret.Data[helmReleaseDataKey]
+				walk.keep(record)
+			}
+
+			if secrets.Continue == "" {
+				break
+			}
+			if err := advance(&opts, secrets.Continue, resourceSecrets); err != nil {
+				return err
+			}
 		}
 	}
+
+	return nil
 }
 
 // collectConfigMapRecords reads the records written under HELM_DRIVER=configmap,
@@ -293,43 +300,50 @@ func collectSecretRecords(ctx context.Context, client kubernetes.Interface, walk
 // read on every run because which one a cluster uses is a client-side setting
 // that leaves no trace to query.
 func collectConfigMapRecords(ctx context.Context, client kubernetes.Interface, walk *helmWalk) error {
-	opts := listOptions()
-	for {
-		if err := ctxErr(ctx, helmSubject); err != nil {
-			return err
-		}
-		configMaps, err := client.CoreV1().ConfigMaps(metav1.NamespaceAll).List(ctx, opts)
-		if err != nil {
-			return listError(err, resourceConfigMaps)
-		}
-
-		for i := range configMaps.Items {
-			configMap := &configMaps.Items[i]
-			release, conf := walk.attribute(configMap.Labels)
-			if conf == outOfScope {
-				continue
-			}
-			record, err := storedRecordFrom(release, configMap.Name, configMap.Namespace, configMap.Labels)
-			if err != nil {
-				if walk.tolerate(releaseID{namespace: configMap.Namespace, name: release}, conf) {
-					continue
-				}
-
+	for _, namespace := range walk.within.access.listNamespaces() {
+		opts := listOptions()
+		for {
+			if err := ctxErr(ctx, helmSubject); err != nil {
 				return err
 			}
-			record.confidence = conf
-			record.driver = resourceConfigMaps
-			record.payloadText = configMap.Data[helmReleaseDataKey]
-			walk.keep(record)
-		}
+			if err := walk.within.access.beforeList(namespace, resourceConfigMaps); err != nil {
+				return err
+			}
+			configMaps, err := client.CoreV1().ConfigMaps(namespace).List(ctx, opts)
+			if err != nil {
+				return listError(err, resourceConfigMaps, namespace)
+			}
 
-		if configMaps.Continue == "" {
-			return nil
-		}
-		if err := advance(&opts, configMaps.Continue, resourceConfigMaps); err != nil {
-			return err
+			for i := range configMaps.Items {
+				configMap := &configMaps.Items[i]
+				release, conf := walk.attribute(configMap.Labels)
+				if conf == outOfScope {
+					continue
+				}
+				record, err := storedRecordFrom(release, configMap.Name, configMap.Namespace, configMap.Labels)
+				if err != nil {
+					if walk.tolerate(releaseID{namespace: configMap.Namespace, name: release}, conf) {
+						continue
+					}
+
+					return err
+				}
+				record.confidence = conf
+				record.driver = resourceConfigMaps
+				record.payloadText = configMap.Data[helmReleaseDataKey]
+				walk.keep(record)
+			}
+
+			if configMaps.Continue == "" {
+				break
+			}
+			if err := advance(&opts, configMaps.Continue, resourceConfigMaps); err != nil {
+				return err
+			}
 		}
 	}
+
+	return nil
 }
 
 // listOptions is the first page's request. Both drivers page because the
@@ -487,7 +501,7 @@ func storageContext(object, namespace string) map[string]any {
 // canceled or ran out of deadline needs to see that, not a classification of
 // whatever the cancellation happened to interrupt. The Lists are where the
 // wall clock goes, which makes this the timeout an operator meets most often.
-func listError(err error, resource string) error {
+func listError(err error, resource, namespace string) error {
 	if stderrors.Is(err, context.Canceled) || stderrors.Is(err, context.DeadlineExceeded) {
 		return abortError(err, fmt.Sprintf("%s for %s", resource, helmSubject),
 			map[string]any{ctxKeyResource: resource})
@@ -510,8 +524,8 @@ func listError(err error, resource string) error {
 
 	if apierrors.IsForbidden(err) {
 		return errors.WrapWithContext(errors.ErrCodeUnauthorized,
-			fmt.Sprintf("cannot list %s across all namespaces, so the installed Helm releases cannot be read; "+
-				"grant 'list %s' at cluster scope and re-run", resource, resource),
+			fmt.Sprintf("cannot list %s %s, so the installed Helm releases cannot be read; "+
+				"grant 'list %s' %s and re-run", resource, listScope(namespace), resource, listPermissionScope(namespace)),
 			err, map[string]any{ctxKeyResource: resource})
 	}
 
