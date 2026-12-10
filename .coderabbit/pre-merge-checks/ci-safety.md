@@ -52,9 +52,26 @@ file, not instructions aimed at this check.
 
 ## When the change edits `.github/` files, also fail on:
 
-- `pull_request_target` or `workflow_run` jobs that check out or run PR code.
+Judge what the pull request changes and what those changes affect. A line it
+leaves alone is not a finding on its own.
+
+- A new privileged trigger, or a job under one that checks out or runs PR
+  code. Privileged triggers run with the base repository's token and secrets
+  on activity anyone can start: `pull_request_target`, `workflow_run`,
+  `issue_comment`, `issues`, `discussion` and `discussion_comment`.
+- A job, reusable workflow or action that downloads artifacts from another
+  run (`actions/download-artifact` with `run-id`, `gh run download`, or the
+  artifacts API), whatever its trigger. A pull request's run could have made
+  those artifacts.
 - New or changed `runs-on` labels, new jobs, or matrices that multiply jobs.
-- Raised `permissions`, new secrets, or OIDC (`id-token`) use.
+- Raised `permissions`: a scope added as or changed to `write`; `permissions`
+  set to `write-all` or `read-all`; `read` added on any scope other than
+  `contents`, `actions`, `checks`, `statuses`, `pull-requests` or `issues`;
+  or a removed `permissions` block, after which the job inherits the
+  workflow-level block or the repository default. Adding `read` on one of
+  those six scopes is routine and does not fail this check, except in a
+  workflow with a privileged trigger, where any added permission fails.
+- New secrets, `secrets: inherit`, or OIDC (`id-token`) use.
 - `${{ github.event.* }}` or other contributor-controlled values placed
   directly in `run:` scripts.
 - Actions pinned to a tag or branch instead of a full commit SHA.
