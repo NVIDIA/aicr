@@ -37,6 +37,9 @@
 //   - ParseDeclaredImages reads a component's images.yaml, the images its
 //     operator launches that no render shows, recorded against the chart
 //     version they were read for.
+//   - IndexRenderedContainers indexes the containers of rendered YAML, and
+//     DeclaredImage.Resolve rebuilds a declared image's reference from them
+//     with its template.
 //   - BuildBOM assembles a CycloneDX 1.6 document from per-component image
 //     surveys, modeling AICR as the root component, each AICR component
 //     (gpu-operator, network-operator, ...) as an `application`, and each
