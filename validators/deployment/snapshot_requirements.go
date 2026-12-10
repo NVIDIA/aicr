@@ -33,7 +33,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	utilnet "k8s.io/apimachinery/pkg/util/net"
-	"k8s.io/component-helpers/scheduling/corev1/nodeaffinity"
 )
 
 // snapshotComponent is the recipe componentRef for Snapshot
@@ -70,8 +69,6 @@ const (
 	snapshotMIGDisabled            = "all-disabled"
 	snapshotMIGResourcePrefix      = "nvidia.com/mig-"
 	snapshotMIGCountSuffix         = ".count"
-	snapshotHostnameLabel          = "kubernetes.io/hostname"
-	snapshotNodeStateTaintPrefix   = "node.kubernetes.io/"
 
 	snapshotPodSecurityLabel   = "pod-security.kubernetes.io/enforce"
 	snapshotPrivilegedLevel    = "privileged"
@@ -187,7 +184,7 @@ func checkSnapshotRequirements(ctx *validators.Context) error {
 	namespace := snapshotNamespace(ctx)
 	results = append(results,
 		snapshotGPUOperatorRequirement(ctx),
-		snapshotStoreRequirement(ctx, namespace, gpuNodes, nodesKnown),
+		snapshotStoreRequirement(ctx, namespace),
 		snapshotNamespaceRequirement(ctx, namespace, gpuNodes),
 	)
 
@@ -370,123 +367,11 @@ func snapshotOperatorClaim(deploy *appsv1.Deployment) string {
 	return snapshotClaimName
 }
 
-// snapshotSharedNodeProblem decides whether a ReadWriteOnce claim can serve both
-// the agent on each GPU node and the operator Deployment. It can only with one
-// GPU node that is the only node the operator's node selector and required node
-// affinity match, and whose NoSchedule and NoExecute taints the operator
-// tolerates. A cordoned, not Ready or otherwise node.kubernetes.io-tainted GPU
-// node whose taint the operator does not tolerate is reported with its state,
-// never a toleration to add: alone when nothing else blocks the exception,
-// otherwise after the other reasons. Taints on other nodes are not
-// considered, so a node the operator could match but not tolerate still fails
-// the exception. It returns "" when the exception holds,
-// otherwise the reason it does not or why it was not evaluated; code is set
-// when the reason is a failed read.
-func snapshotSharedNodeProblem(ctx *validators.Context, deploy *appsv1.Deployment, gpuNodes []corev1.Node, nodesKnown bool) (problem string, code errors.ErrorCode) {
-	if !nodesKnown {
-		return "the GPU nodes could not be listed, so whether the agent and the operator share a node is unknown", ""
-	}
-	if len(gpuNodes) == 0 {
-		return "no node carries " + snapshotGPUPresentLabel + "=true, so whether the agent and the operator share one was not evaluated", ""
-	}
-	if len(gpuNodes) > 1 {
-		return fmt.Sprintf("the cluster has %d GPU nodes, whose agents all mount it", len(gpuNodes)), ""
-	}
-	gpu := gpuNodes[0].Name
-	// The hostname label need not equal the node name.
-	gpuHost := gpuNodes[0].Labels[snapshotHostnameLabel]
-	if gpuHost == "" {
-		gpuHost = gpu
-	}
-	all, err := ctx.Clientset.CoreV1().Nodes().List(ctx.Ctx, metav1.ListOptions{})
-	if err != nil {
-		return "could not list the nodes to see where the snapshot operator can run: " + err.Error(), readErrorCode(err)
-	}
-	affinity := nodeaffinity.GetRequiredNodeAffinity(&corev1.Pod{Spec: deploy.Spec.Template.Spec})
-	gpuMatches := false
-	var others []string
-	for i := range all.Items {
-		match, err := affinity.Match(&all.Items[i])
-		if err != nil {
-			return "the snapshot operator's required node affinity could not be evaluated, so where it can run is unknown: " + err.Error(), ""
-		}
-		if !match {
-			continue
-		}
-		if all.Items[i].Name == gpu {
-			gpuMatches = true
-		} else {
-			others = append(others, all.Items[i].Name)
-		}
-	}
-	// GPU pools are often tainted (GKE: nvidia.com/gpu=present:NoSchedule), and
-	// the chart's operator tolerates nothing by default. Taints Kubernetes sets
-	// for the node's state are reported as that state, never as a toleration
-	// to add.
-	var taints, state []string
-	for _, t := range untoleratedTaints(snapshotNodeWithCordonTaint(&gpuNodes[0]), deploy.Spec.Template.Spec.Tolerations) {
-		if !strings.HasPrefix(t.Key, snapshotNodeStateTaintPrefix) {
-			taints = append(taints, t.ToString())
-			continue
-		}
-		s := t.ToString()
-		switch t.Key {
-		case corev1.TaintNodeUnschedulable:
-			s = "cordoned"
-		case corev1.TaintNodeNotReady:
-			s = "not Ready"
-		case corev1.TaintNodeUnreachable:
-			s = "unreachable"
-		}
-		if !slices.Contains(state, s) {
-			state = append(state, s)
-		}
-	}
-	pin := fmt.Sprintf("operator.nodeSelector %s=%s", snapshotHostnameLabel, gpuHost)
-	if len(taints) > 0 {
-		pin += ", and operator.tolerations covering " + strings.Join(taints, ", ")
-	}
-	advice := "pin it to the GPU node (" + pin + ") or use a ReadWriteMany claim"
-	var placement string
-	switch {
-	case !gpuMatches && len(others) == 0:
-		placement = "the snapshot operator's node selector and required node affinity match no node; " + advice
-	case !gpuMatches:
-		placement = fmt.Sprintf("the snapshot operator can run only on %s, not the GPU node (%s); %s", strings.Join(others, ", "), gpu, advice)
-	case len(taints) > 0 && len(others) == 0:
-		placement = fmt.Sprintf("the snapshot operator does not tolerate %s on the GPU node (%s), the only node its node selector and required node affinity match; %s", strings.Join(taints, ", "), gpu, advice)
-	case len(taints) > 0:
-		placement = fmt.Sprintf("the snapshot operator does not tolerate %s on the GPU node (%s), so it can run only on %s; %s", strings.Join(taints, ", "), gpu, strings.Join(others, ", "), advice)
-	case len(others) > 0:
-		placement = fmt.Sprintf("the snapshot operator can be scheduled on %d nodes, not only the GPU node (%s); %s", len(others)+1, gpu, advice)
-	}
-	switch {
-	case len(state) == 0:
-		return placement, ""
-	case placement == "":
-		return fmt.Sprintf("the GPU node (%s) is not schedulable now (%s), so the snapshot operator cannot run on it; rerun once it is", gpu, strings.Join(state, ", ")), ""
-	}
-	return fmt.Sprintf("%s; the GPU node is also not schedulable now (%s)", placement, strings.Join(state, ", ")), ""
-}
-
-// snapshotNodeWithCordonTaint returns node with the unschedulable taint
-// Kubernetes sets on a cordoned node, in case it is not set yet.
-func snapshotNodeWithCordonTaint(node *corev1.Node) *corev1.Node {
-	if !node.Spec.Unschedulable || slices.ContainsFunc(node.Spec.Taints, func(t corev1.Taint) bool { return t.Key == corev1.TaintNodeUnschedulable }) {
-		return node
-	}
-	n := node.DeepCopy()
-	n.Spec.Taints = append(n.Spec.Taints, corev1.Taint{Key: corev1.TaintNodeUnschedulable, Effect: corev1.TaintEffectNoSchedule})
-	return n
-}
-
 // snapshotStoreRequirement checks that the operator is installed and that the
 // checkpoint claim it mounts exists, is bound, a filesystem claim, and
-// ReadWriteMany (ReadWriteOnce only where snapshotSharedNodeProblem allows).
-// The claim is read only once the operator is found, so a claim waiting for its
-// first consumer is not judged before the operator exists. gpuNodes is
-// meaningful only when nodesKnown is true.
-func snapshotStoreRequirement(ctx *validators.Context, namespace string, gpuNodes []corev1.Node, nodesKnown bool) snapshotRequirement {
+// ReadWriteMany. The claim is read only once the operator is found, so a claim
+// waiting for its first consumer is not judged before the operator exists.
+func snapshotStoreRequirement(ctx *validators.Context, namespace string) snapshotRequirement {
 	name := "checkpoint-store"
 	deploy, found, err := snapshotFindOperator(ctx, namespace)
 	if err != nil {
@@ -518,28 +403,15 @@ func snapshotStoreRequirement(ctx *validators.Context, namespace string, gpuNode
 		return snapshotRequirement{name: name, detail: fmt.Sprintf(
 			"claim %s/%s has volumeMode Block; Snapshot mounts the checkpoint claim as a filesystem", namespace, claimName)}
 	}
-	readWriteOnce := false
-	for _, mode := range claim.Spec.AccessModes {
-		if mode == corev1.ReadWriteMany {
-			return snapshotRequirement{name: name, ok: true, detail: fmt.Sprintf("claim %s/%s is bound and ReadWriteMany", namespace, claimName)}
-		}
-		if mode == corev1.ReadWriteOnce {
-			readWriteOnce = true
-		}
+	if slices.Contains(claim.Spec.AccessModes, corev1.ReadWriteMany) {
+		return snapshotRequirement{name: name, ok: true, detail: fmt.Sprintf("claim %s/%s is bound and ReadWriteMany", namespace, claimName)}
 	}
-	// ReadOnlyMany and ReadWriteOncePod claims do not qualify for the exception.
-	if readWriteOnce {
-		problem, code := snapshotSharedNodeProblem(ctx, deploy, gpuNodes, nodesKnown)
-		if problem == "" {
-			return snapshotRequirement{name: name, ok: true, detail: fmt.Sprintf(
-				"claim %s/%s is bound and ReadWriteOnce; accepted because the agent and the operator share the only GPU node", namespace, claimName)}
-		}
-		return snapshotRequirement{name: name, code: code, detail: fmt.Sprintf(
-			"claim %s/%s is ReadWriteOnce, which works only when the agent and the operator share one node, and %s", namespace, claimName, problem)}
+	detail := fmt.Sprintf("claim %s/%s is bound with access modes %v; Snapshot writes checkpoints to it, so it needs ReadWriteMany",
+		namespace, claimName, claim.Spec.AccessModes)
+	if slices.Contains(claim.Spec.AccessModes, corev1.ReadWriteOnce) {
+		detail += "; a ReadWriteOnce claim can work when the agent and the operator share one GPU node, but Snapshot does not document that setup yet"
 	}
-	return snapshotRequirement{name: name, detail: fmt.Sprintf(
-		"claim %s/%s is bound with access modes %v; Snapshot writes checkpoints to it, so it needs ReadWriteMany (ReadWriteOnce is accepted when the agent and the operator share the only GPU node)",
-		namespace, claimName, claim.Spec.AccessModes)}
+	return snapshotRequirement{name: name, detail: detail}
 }
 
 // snapshotUnboundAdvice words the advice for a claim that is not bound by the

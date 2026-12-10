@@ -60,7 +60,6 @@ type snapshotCluster struct {
 	// snapshotOperator is the Snapshot operator Deployment; nil means Snapshot
 	// is not installed.
 	snapshotOperator *appsv1.Deployment
-	extraNodes       []corev1.Node // non-GPU nodes
 }
 
 func snapshotGPUNode(name, kernel, runtimeVersion string, labels map[string]string) corev1.Node {
@@ -81,15 +80,6 @@ func snapshotGPUNode(name, kernel, runtimeVersion string, labels map[string]stri
 	}
 }
 
-// snapshotCPUNode is a node without a GPU, labeled with its hostname and labels.
-func snapshotCPUNode(name string, labels map[string]string) corev1.Node {
-	all := map[string]string{"kubernetes.io/hostname": name}
-	for k, v := range labels {
-		all[k] = v
-	}
-	return corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: all}}
-}
-
 func snapshotClaim(phase corev1.PersistentVolumeClaimPhase, modes ...corev1.PersistentVolumeAccessMode) *corev1.PersistentVolumeClaim {
 	return &corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{Name: "snapshot-pvc", Namespace: "snapshot"},
@@ -99,10 +89,9 @@ func snapshotClaim(phase corev1.PersistentVolumeClaimPhase, modes ...corev1.Pers
 }
 
 // snapshotOperator is the operator Deployment as the chart renders it: named
-// <release full name>-operator with the operator component label, mounting the
-// checkpoint claim as the "checkpoints" volume, and pinned when nodeSelector is
-// set.
-func snapshotOperator(name, claim string, nodeSelector map[string]string) *appsv1.Deployment {
+// <release full name>-operator with the operator component label, and mounting
+// the checkpoint claim as the "checkpoints" volume.
+func snapshotOperator(name, claim string) *appsv1.Deployment {
 	labels := map[string]string{"app.kubernetes.io/name": "snapshot", "app.kubernetes.io/component": "operator"}
 	return &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "snapshot", Labels: labels},
@@ -111,7 +100,6 @@ func snapshotOperator(name, claim string, nodeSelector map[string]string) *appsv
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: labels},
 				Spec: corev1.PodSpec{
-					NodeSelector: nodeSelector,
 					Volumes: []corev1.Volume{
 						{Name: "other", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 						{Name: snapshotCheckpointVolume, VolumeSource: corev1.VolumeSource{
@@ -134,7 +122,7 @@ func readySnapshotCluster() snapshotCluster {
 		operator:         "v26.7.2",
 		namespace:        map[string]string{},
 		claim:            snapshotClaim(corev1.ClaimBound, corev1.ReadWriteMany),
-		snapshotOperator: snapshotOperator("snapshot-operator", "snapshot-pvc", nil),
+		snapshotOperator: snapshotOperator("snapshot-operator", "snapshot-pvc"),
 	}
 }
 
@@ -146,9 +134,6 @@ func (c snapshotCluster) objects() []runtime.Object {
 	var objs []runtime.Object
 	for i := range c.nodes {
 		objs = append(objs, &c.nodes[i])
-	}
-	for i := range c.extraNodes {
-		objs = append(objs, &c.extraNodes[i])
 	}
 	if c.operator != "" || c.operatorImage != "" {
 		deploy := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "gpu-operator", Namespace: "gpu-operator"}}
@@ -282,12 +267,9 @@ func TestCheckSnapshotRequirements_FailsOnEachUnmetRequirement(t *testing.T) {
 			want: "privileged-namespace",
 		},
 		{
-			name: "ReadWriteOnce claim with two GPU nodes",
-			mutate: func(c *snapshotCluster) {
-				c.claim = snapshotClaim(corev1.ClaimBound, corev1.ReadWriteOnce)
-				c.nodes = append(c.nodes, snapshotGPUNode("gpu-2", "6.12.115-140.210.amzn2023.x86_64", "containerd://2.3.7", nil))
-			},
-			want: "checkpoint-store",
+			name:   "ReadWriteOnce claim",
+			mutate: func(c *snapshotCluster) { c.claim = snapshotClaim(corev1.ClaimBound, corev1.ReadWriteOnce) },
+			want:   "checkpoint-store",
 		},
 		{
 			name:   "claim not bound",
@@ -445,22 +427,6 @@ func TestCheckSnapshotRequirements_ReportsEveryFailure(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error = %q, want it to name %q", err.Error(), want)
 		}
-	}
-}
-
-// TestCheckSnapshotRequirements_SingleNodeReadWriteOnceIsAccepted covers the
-// node-local checkpoint store: a ReadWriteOnce claim passes when the one GPU
-// node is the only node the operator can run on, so the operator and that
-// node's agent mount the claim from the same node. This cluster has no other
-// node.
-func TestCheckSnapshotRequirements_SingleNodeReadWriteOnceIsAccepted(t *testing.T) {
-	t.Parallel()
-
-	c := readySnapshotCluster()
-	c.claim = snapshotClaim(corev1.ClaimBound, corev1.ReadWriteOnce)
-
-	if err := checkSnapshotRequirements(snapshotContext(true, c.objects())); err != nil {
-		t.Fatalf("checkSnapshotRequirements() = %v, want nil for a ReadWriteOnce claim on a single GPU node", err)
 	}
 }
 
@@ -755,14 +721,14 @@ func TestCheckSnapshotRequirements_ClaimComesFromTheOperator(t *testing.T) {
 			name: "the operator's own claim is bound and ReadWriteMany",
 			objs: func(c snapshotCluster) []runtime.Object {
 				c.claim = nil
-				c.snapshotOperator = snapshotOperator("snapshot-operator", "my-claim", nil)
+				c.snapshotOperator = snapshotOperator("snapshot-operator", "my-claim")
 				return append(c.objects(), custom(corev1.ClaimBound, corev1.ReadWriteMany))
 			},
 		},
 		{
 			name: "the operator's claim does not exist, though the default one does",
 			objs: func(c snapshotCluster) []runtime.Object {
-				c.snapshotOperator = snapshotOperator("snapshot-operator", "my-claim", nil)
+				c.snapshotOperator = snapshotOperator("snapshot-operator", "my-claim")
 				return c.objects()
 			},
 			wantErr: "claim snapshot/my-claim, which the snapshot operator mounts, does not exist",
@@ -771,7 +737,7 @@ func TestCheckSnapshotRequirements_ClaimComesFromTheOperator(t *testing.T) {
 			name: "the operator's claim is pending",
 			objs: func(c snapshotCluster) []runtime.Object {
 				c.claim = nil
-				c.snapshotOperator = snapshotOperator("snapshot-operator", "my-claim", nil)
+				c.snapshotOperator = snapshotOperator("snapshot-operator", "my-claim")
 				return append(c.objects(), custom(corev1.ClaimPending, corev1.ReadWriteMany))
 			},
 			wantErr: "claim snapshot/my-claim is Pending",
@@ -789,7 +755,7 @@ func TestCheckSnapshotRequirements_ClaimComesFromTheOperator(t *testing.T) {
 			// snapshot-snapshot-operator.
 			name: "operator under another release name mounts a missing claim",
 			objs: func(c snapshotCluster) []runtime.Object {
-				c.snapshotOperator = snapshotOperator("snapshot-snapshot-operator", "my-claim", nil)
+				c.snapshotOperator = snapshotOperator("snapshot-snapshot-operator", "my-claim")
 				return c.objects()
 			},
 			wantErr: "claim snapshot/my-claim, which the snapshot operator mounts, does not exist",
@@ -798,7 +764,7 @@ func TestCheckSnapshotRequirements_ClaimComesFromTheOperator(t *testing.T) {
 			name: "operator under another release name with its claim bound",
 			objs: func(c snapshotCluster) []runtime.Object {
 				c.claim = nil
-				c.snapshotOperator = snapshotOperator("snapshot-snapshot-operator", "my-claim", nil)
+				c.snapshotOperator = snapshotOperator("snapshot-snapshot-operator", "my-claim")
 				return append(c.objects(), custom(corev1.ClaimBound, corev1.ReadWriteMany))
 			},
 		},
@@ -879,295 +845,51 @@ func TestCheckSnapshotRequirements_FailsClosedOnReadErrors(t *testing.T) {
 	}
 }
 
-// TestCheckSnapshotRequirements_SingleNodeExceptionIsReadWriteOnceOnly: the
-// single-node exception is for a claim one node can write. A ReadOnlyMany or
-// ReadWriteOncePod claim does not establish that, and a ReadWriteOnce claim is
-// not enough once there is more than one GPU node.
-func TestCheckSnapshotRequirements_SingleNodeExceptionIsReadWriteOnceOnly(t *testing.T) {
+// TestCheckSnapshotRequirements_ClaimNeedsReadWriteMany: Snapshot documents a
+// ReadWriteMany checkpoint store. A claim without that mode fails, also on a
+// single GPU node, and only a ReadWriteOnce claim is told that it can work on
+// one node.
+func TestCheckSnapshotRequirements_ClaimNeedsReadWriteMany(t *testing.T) {
 	t.Parallel()
 
-	twoNodes := []corev1.Node{
-		snapshotGPUNode("gpu-1", "6.12.115-140.210.amzn2023.x86_64", "containerd://2.3.7", nil),
-		snapshotGPUNode("gpu-2", "6.12.115-140.210.amzn2023.x86_64", "containerd://2.3.7", nil),
-	}
+	const (
+		needs = "Snapshot writes checkpoints to it, so it needs ReadWriteMany"
+		rwo   = "a ReadWriteOnce claim can work when the agent and the operator share one GPU node, but Snapshot does not document that setup yet"
+	)
 	tests := []struct {
-		name  string
-		nodes []corev1.Node
-		modes []corev1.PersistentVolumeAccessMode
-		want  string // "" means the check passes
+		name    string
+		modes   []corev1.PersistentVolumeAccessMode
+		want    string // "" means the check passes
+		notWant string
 	}{
-		{name: "one node, ReadWriteOnce", modes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}},
-		{name: "one node, ReadWriteOnce and ReadOnlyMany", modes: []corev1.PersistentVolumeAccessMode{corev1.ReadOnlyMany, corev1.ReadWriteOnce}},
-		{name: "one node, ReadOnlyMany only", modes: []corev1.PersistentVolumeAccessMode{corev1.ReadOnlyMany}, want: "needs ReadWriteMany"},
-		{name: "one node, ReadWriteOncePod only", modes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOncePod}, want: "needs ReadWriteMany"},
-		{name: "two nodes, ReadWriteOnce", nodes: twoNodes, modes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}, want: "the cluster has 2 GPU nodes, whose agents all mount it"},
-		{name: "two nodes, ReadWriteMany", nodes: twoNodes, modes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany}},
+		{name: "ReadWriteMany", modes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany}},
+		{name: "ReadWriteOnce and ReadWriteMany", modes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce, corev1.ReadWriteMany}},
+		{name: "ReadWriteOnce", modes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}, want: needs + "; " + rwo},
+		{name: "ReadOnlyMany and ReadWriteOnce", modes: []corev1.PersistentVolumeAccessMode{corev1.ReadOnlyMany, corev1.ReadWriteOnce}, want: needs + "; " + rwo},
+		{name: "ReadOnlyMany", modes: []corev1.PersistentVolumeAccessMode{corev1.ReadOnlyMany}, want: needs, notWant: rwo},
+		{name: "ReadWriteOncePod", modes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOncePod}, want: needs, notWant: rwo},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
 			c := readySnapshotCluster()
-			if tt.nodes != nil {
-				c.nodes = tt.nodes
-			}
 			c.claim = snapshotClaim(corev1.ClaimBound, tt.modes...)
 
 			err := checkSnapshotRequirements(snapshotContext(true, c.objects()))
 			switch {
 			case tt.want == "" && err != nil:
 				t.Fatalf("checkSnapshotRequirements() = %v, want nil", err)
-			case tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)):
-				t.Fatalf("checkSnapshotRequirements() = %v, want an error containing %q", err, tt.want)
-			}
-		})
-	}
-}
-
-// TestCheckSnapshotRequirements_ReadWriteOnceNeedsTheOperatorOnTheGPUNode: the
-// operator mounts the claim too, so a ReadWriteOnce claim works only if the
-// operator's node selector and required node affinity match the single GPU node
-// and no other node, and the operator tolerates the GPU node's NoSchedule and
-// NoExecute taints.
-func TestCheckSnapshotRequirements_ReadWriteOnceNeedsTheOperatorOnTheGPUNode(t *testing.T) {
-	t.Parallel()
-
-	// gpu-1 and cpu-1 share the pool=shared label; cpu-2 and cpu-3 do not.
-	cpuNodes := []corev1.Node{
-		snapshotCPUNode("cpu-1", map[string]string{"pool": "shared"}),
-		snapshotCPUNode("cpu-2", map[string]string{"pool": "system"}),
-		snapshotCPUNode("cpu-3", map[string]string{"pool": "system"}),
-	}
-	required := func(term corev1.NodeSelectorTerm) *corev1.Affinity {
-		return &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{
-			RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{term}},
-		}}
-	}
-	// GKE taints GPU pools this way; the chart's operator tolerates nothing by
-	// default.
-	gpuTaint := corev1.Taint{Key: "nvidia.com/gpu", Value: "present", Effect: corev1.TaintEffectNoSchedule}
-	tolerateGPU := []corev1.Toleration{{Key: "nvidia.com/gpu", Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule}}
-	const pinTolerating = "pin it to the GPU node (operator.nodeSelector kubernetes.io/hostname=gpu-1, and operator.tolerations covering nvidia.com/gpu=present:NoSchedule) or use a ReadWriteMany claim"
-	byHostname := map[string]string{"kubernetes.io/hostname": "gpu-1"}
-	cordonTaint := corev1.Taint{Key: corev1.TaintNodeUnschedulable, Effect: corev1.TaintEffectNoSchedule}
-	tests := []struct {
-		name          string
-		onlyNode      bool // the GPU node is the cluster's only node
-		selector      map[string]string
-		affinity      *corev1.Affinity
-		taints        []corev1.Taint // on the GPU node
-		unschedulable bool           // the GPU node is cordoned
-		tolerations   []corev1.Toleration
-		want          string // "" means the check passes
-		notWant       string // must not appear in the error
-	}{
-		{
-			name: "only node, cordoned", onlyNode: true, unschedulable: true, taints: []corev1.Taint{cordonTaint},
-			want:    "the GPU node (gpu-1) is not schedulable now (cordoned), so the snapshot operator cannot run on it; rerun once it is",
-			notWant: "operator.tolerations",
-		},
-		{
-			name: "only node, cordoned before the taint is set", onlyNode: true, unschedulable: true,
-			want: "is not schedulable now (cordoned)", notWant: "operator.tolerations",
-		},
-		{
-			name: "only node, not Ready", onlyNode: true,
-			taints: []corev1.Taint{
-				{Key: corev1.TaintNodeNotReady, Effect: corev1.TaintEffectNoSchedule},
-				{Key: corev1.TaintNodeNotReady, Effect: corev1.TaintEffectNoExecute},
-			},
-			want: "is not schedulable now (not Ready), so", notWant: "operator.tolerations",
-		},
-		{
-			name: "only node, unreachable", onlyNode: true,
-			taints: []corev1.Taint{{Key: corev1.TaintNodeUnreachable, Effect: corev1.TaintEffectNoExecute}},
-			want:   "is not schedulable now (unreachable), so", notWant: "operator.tolerations",
-		},
-		{
-			name: "only node, disk pressure", onlyNode: true,
-			taints: []corev1.Taint{{Key: "node.kubernetes.io/disk-pressure", Effect: corev1.TaintEffectNoSchedule}},
-			want:   "is not schedulable now (node.kubernetes.io/disk-pressure:NoSchedule)", notWant: "operator.tolerations",
-		},
-		{
-			name: "only node, cordoned and not Ready", onlyNode: true, unschedulable: true,
-			taints:  []corev1.Taint{cordonTaint, {Key: corev1.TaintNodeNotReady, Effect: corev1.TaintEffectNoExecute}},
-			want:    "the GPU node (gpu-1) is not schedulable now (cordoned, not Ready), so the snapshot operator cannot run on it; rerun once it is",
-			notWant: "operator.tolerations",
-		},
-		{
-			// The cordon must not hide the taint the operator does not tolerate.
-			name: "pinned, cordoned and tainted for GPUs", selector: byHostname, unschedulable: true, taints: []corev1.Taint{gpuTaint, cordonTaint},
-			want:    "the snapshot operator does not tolerate nvidia.com/gpu=present:NoSchedule on the GPU node (gpu-1), the only node its node selector and required node affinity match; " + pinTolerating + "; the GPU node is also not schedulable now (cordoned)",
-			notWant: "rerun once it is",
-		},
-		{
-			// The cordon must not hide that the operator is pinned elsewhere.
-			name: "four nodes, hostname pin on a CPU node, GPU node cordoned", selector: map[string]string{"kubernetes.io/hostname": "cpu-1"},
-			unschedulable: true, taints: []corev1.Taint{cordonTaint},
-			want:    "the snapshot operator can run only on cpu-1, not the GPU node (gpu-1); pin it to the GPU node (operator.nodeSelector kubernetes.io/hostname=gpu-1) or use a ReadWriteMany claim; the GPU node is also not schedulable now (cordoned)",
-			notWant: "operator.tolerations",
-		},
-		{
-			// An AICR bundle's default: the operator tolerates every taint, so
-			// it can be scheduled on a cordoned, tainted GPU node.
-			name: "only node, cordoned and tainted, operator tolerates every taint", onlyNode: true, unschedulable: true,
-			taints: []corev1.Taint{gpuTaint, cordonTaint}, tolerations: []corev1.Toleration{{Operator: corev1.TolerationOpExists}},
-		},
-		{name: "only node, operator not pinned", onlyNode: true},
-		{name: "only node, operator pinned by hostname", onlyNode: true, selector: map[string]string{"kubernetes.io/hostname": "gpu-1"}},
-		{
-			name: "only node, tainted, operator does not tolerate it", onlyNode: true, taints: []corev1.Taint{gpuTaint},
-			want: "the snapshot operator does not tolerate nvidia.com/gpu=present:NoSchedule on the GPU node (gpu-1), the only node its node selector and required node affinity match; " + pinTolerating,
-		},
-		{name: "only node, tainted, operator tolerates it", onlyNode: true, taints: []corev1.Taint{gpuTaint}, tolerations: tolerateGPU},
-		{
-			name: "only node, tainted, a toleration for another key", onlyNode: true, taints: []corev1.Taint{gpuTaint},
-			tolerations: []corev1.Toleration{{Key: "dedicated", Operator: corev1.TolerationOpExists}},
-			want:        "does not tolerate nvidia.com/gpu=present:NoSchedule on the GPU node (gpu-1)",
-		},
-		{
-			name: "only node, an untolerated NoExecute taint", onlyNode: true,
-			taints: []corev1.Taint{{Key: "dedicated", Value: "gpu", Effect: corev1.TaintEffectNoExecute}},
-			want:   "does not tolerate dedicated=gpu:NoExecute on the GPU node (gpu-1)",
-		},
-		{
-			name: "only node, a PreferNoSchedule taint does not keep it off", onlyNode: true,
-			taints: []corev1.Taint{{Key: "nvidia.com/gpu", Value: "present", Effect: corev1.TaintEffectPreferNoSchedule}},
-		},
-		{name: "four nodes, hostname pin on a tainted GPU node it tolerates", selector: byHostname, taints: []corev1.Taint{gpuTaint}, tolerations: tolerateGPU},
-		{
-			name: "four nodes, hostname pin on a tainted GPU node", selector: byHostname, taints: []corev1.Taint{gpuTaint},
-			want: "the snapshot operator does not tolerate nvidia.com/gpu=present:NoSchedule on the GPU node (gpu-1), the only node its node selector and required node affinity match; " + pinTolerating,
-		},
-		{
-			name: "four nodes, operator not pinned, GPU node tainted", taints: []corev1.Taint{gpuTaint},
-			want: "the snapshot operator does not tolerate nvidia.com/gpu=present:NoSchedule on the GPU node (gpu-1), so it can run only on cpu-1, cpu-2, cpu-3; " + pinTolerating,
-		},
-		{
-			name: "four nodes, hostname pin on a CPU node, GPU node tainted", selector: map[string]string{"kubernetes.io/hostname": "cpu-1"}, taints: []corev1.Taint{gpuTaint},
-			want: "the snapshot operator can run only on cpu-1, not the GPU node (gpu-1); " + pinTolerating,
-		},
-		{name: "four nodes, operator not pinned", want: "the snapshot operator can be scheduled on 4 nodes, not only the GPU node (gpu-1); pin it to the GPU node"},
-		{name: "four nodes, hostname pin on the GPU node", selector: map[string]string{"kubernetes.io/hostname": "gpu-1"}},
-		{name: "four nodes, nodeSelector on the GPU label", selector: map[string]string{"nvidia.com/gpu.present": "true"}},
-		{name: "four nodes, hostname pin on a CPU node", selector: map[string]string{"kubernetes.io/hostname": "cpu-1"}, want: "the snapshot operator can run only on cpu-1, not the GPU node (gpu-1)"},
-		{name: "a selector that also matches a CPU node", selector: map[string]string{"pool": "shared"}, want: "the snapshot operator can be scheduled on 2 nodes, not only the GPU node (gpu-1)"},
-		{name: "a selector that matches no node", selector: map[string]string{"pool": "gpu"}, want: "node selector and required node affinity match no node"},
-		{
-			name: "required node affinity pins the GPU node by name",
-			affinity: required(corev1.NodeSelectorTerm{MatchFields: []corev1.NodeSelectorRequirement{
-				{Key: "metadata.name", Operator: corev1.NodeSelectorOpIn, Values: []string{"gpu-1"}},
-			}}),
-		},
-		{
-			name:     "selector and required node affinity together narrow to the GPU node",
-			selector: map[string]string{"pool": "shared"},
-			affinity: required(corev1.NodeSelectorTerm{MatchExpressions: []corev1.NodeSelectorRequirement{
-				{Key: "nvidia.com/gpu.present", Operator: corev1.NodeSelectorOpExists},
-			}}),
-		},
-		{
-			name: "required node affinity that cannot be evaluated",
-			affinity: required(corev1.NodeSelectorTerm{MatchExpressions: []corev1.NodeSelectorRequirement{
-				{Key: "pool", Operator: "Near", Values: []string{"gpu"}},
-			}}),
-			want: "the snapshot operator's required node affinity could not be evaluated, so where it can run is unknown",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			c := readySnapshotCluster()
-			c.claim = snapshotClaim(corev1.ClaimBound, corev1.ReadWriteOnce)
-			c.nodes = []corev1.Node{snapshotGPUNode("gpu-1", "6.12.115-140.210.amzn2023.x86_64", "containerd://2.3.7", map[string]string{"pool": "shared"})}
-			c.nodes[0].Spec.Taints = tt.taints
-			c.nodes[0].Spec.Unschedulable = tt.unschedulable
-			if !tt.onlyNode {
-				c.extraNodes = cpuNodes
-			}
-			c.snapshotOperator = snapshotOperator("snapshot-operator", "snapshot-pvc", tt.selector)
-			c.snapshotOperator.Spec.Template.Spec.Affinity = tt.affinity
-			c.snapshotOperator.Spec.Template.Spec.Tolerations = tt.tolerations
-			err := checkSnapshotRequirements(snapshotContext(true, c.objects()))
-			switch {
-			case tt.want == "" && err != nil:
-				t.Fatalf("checkSnapshotRequirements() = %v, want nil", err)
-			case tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)):
-				t.Fatalf("checkSnapshotRequirements() = %v, want an error containing %q", err, tt.want)
+			case tt.want != "" && (err == nil || !strings.Contains(err.Error(), "checkpoint-store: claim snapshot/snapshot-pvc is bound with access modes") ||
+				!strings.Contains(err.Error(), tt.want)):
+				t.Fatalf("checkSnapshotRequirements() = %v, want a checkpoint-store failure containing %q", err, tt.want)
 			case tt.notWant != "" && strings.Contains(err.Error(), tt.notWant):
-				t.Fatalf("checkSnapshotRequirements() = %v, want no %q in it", err, tt.notWant)
+				t.Errorf("error %q should not say %q", err, tt.notWant)
 			}
-		})
-	}
-}
-
-// TestCheckSnapshotRequirements_ReadWriteOnceWhenTheNodesAreNotKnown: a
-// ReadWriteOnce claim is accepted only on evidence that the agent and the
-// operator share the only GPU node. With no GPU node, GPU nodes that cannot be
-// listed, or a node list that is refused, checkpoint-store fails and says why,
-// and a refused read keeps its code.
-func TestCheckSnapshotRequirements_ReadWriteOnceWhenTheNodesAreNotKnown(t *testing.T) {
-	t.Parallel()
-
-	const rwo = "checkpoint-store: claim snapshot/snapshot-pvc is ReadWriteOnce, which works only when the agent and the operator share one node, and "
-	denied := apierrors.NewForbidden(corev1.Resource("nodes"), "", stderrors.New("RBAC: access denied"))
-	tests := []struct {
-		name     string
-		noGPU    bool
-		failList func(labelSelector bool) bool // which node lists are refused
-		want     string
-		wantCode errors.ErrorCode
-	}{
-		{
-			name:     "no GPU node",
-			noGPU:    true,
-			want:     rwo + "no node carries nvidia.com/gpu.present=true, so whether the agent and the operator share one was not evaluated",
-			wantCode: errors.ErrCodeInternal,
-		},
-		{
-			name:     "GPU nodes cannot be listed",
-			failList: func(bool) bool { return true },
-			want:     rwo + "the GPU nodes could not be listed, so whether the agent and the operator share a node is unknown",
-			wantCode: errors.ErrCodeUnauthorized,
-		},
-		{
-			name:     "the unfiltered node list is denied",
-			failList: func(labelSelector bool) bool { return !labelSelector },
-			want:     rwo + "could not list the nodes to see where the snapshot operator can run",
-			wantCode: errors.ErrCodeUnauthorized,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			c := readySnapshotCluster()
-			c.claim = snapshotClaim(corev1.ClaimBound, corev1.ReadWriteOnce)
-			if tt.noGPU {
-				c.nodes = nil
-			}
-			ctx := snapshotContext(true, c.objects())
-			if tt.failList != nil {
-				client, ok := ctx.Clientset.(*k8sfake.Clientset)
-				if !ok {
-					t.Fatalf("clientset is %T, want the fake", ctx.Clientset)
+			if err != nil {
+				if got := errorstest.ReportedCode(err); got != errors.ErrCodeInternal {
+					t.Errorf("error code = %s, want %s (error: %v)", got, errors.ErrCodeInternal, err)
 				}
-				client.PrependReactor("list", "nodes", func(action k8stesting.Action) (bool, runtime.Object, error) {
-					list, isList := action.(k8stesting.ListAction)
-					if isList && tt.failList(!list.GetListRestrictions().Labels.Empty()) {
-						return true, nil, denied
-					}
-					return false, nil, nil
-				})
-			}
-
-			err := checkSnapshotRequirements(ctx)
-			if err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Fatalf("checkSnapshotRequirements() = %v, want an error containing %q", err, tt.want)
-			}
-			if got := errorstest.ReportedCode(err); got != tt.wantCode {
-				t.Errorf("error code = %s, want %s (error: %v)", got, tt.wantCode, err)
 			}
 		})
 	}
@@ -1684,54 +1406,6 @@ func TestSnapshotFailureCode(t *testing.T) {
 	}
 }
 
-// TestCheckSnapshotRequirements_ReadWriteOnceComparesTheHostnameLabel: the
-// operator's nodeSelector names a kubernetes.io/hostname value, which need not
-// equal the node name, so the pinning advice names the label's value, or the
-// node name when the node has no hostname label.
-func TestCheckSnapshotRequirements_ReadWriteOnceComparesTheHostnameLabel(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name     string
-		selector string
-		noLabel  bool // the GPU node has no kubernetes.io/hostname label
-		want     string
-	}{
-		{name: "selector matches the hostname label", selector: "gpu-1"},
-		{
-			name: "selector names the node, not its label", selector: "gpu-1.example",
-			want: "node selector and required node affinity match no node; pin it to the GPU node (operator.nodeSelector kubernetes.io/hostname=gpu-1) or use a ReadWriteMany claim",
-		},
-		{
-			name: "no hostname label, the advice names the node", selector: "gpu-1", noLabel: true,
-			want: "node selector and required node affinity match no node; pin it to the GPU node (operator.nodeSelector kubernetes.io/hostname=gpu-1.example) or use a ReadWriteMany claim",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			c := readySnapshotCluster()
-			c.claim = snapshotClaim(corev1.ClaimBound, corev1.ReadWriteOnce)
-			c.nodes = []corev1.Node{snapshotGPUNode("gpu-1.example", "6.12.115-140.210.amzn2023.x86_64", "containerd://2.3.7",
-				map[string]string{"kubernetes.io/hostname": "gpu-1"})}
-			if tt.noLabel {
-				delete(c.nodes[0].Labels, "kubernetes.io/hostname")
-			}
-			c.extraNodes = []corev1.Node{snapshotCPUNode("cpu-1", nil)}
-			c.snapshotOperator = snapshotOperator("snapshot-operator", "snapshot-pvc", map[string]string{"kubernetes.io/hostname": tt.selector})
-
-			err := checkSnapshotRequirements(snapshotContext(true, c.objects()))
-			switch {
-			case tt.want == "" && err != nil:
-				t.Fatalf("checkSnapshotRequirements() = %v, want nil", err)
-			case tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)):
-				t.Fatalf("checkSnapshotRequirements() = %v, want an error containing %q", err, tt.want)
-			}
-		})
-	}
-}
-
 // TestCheckSnapshotRequirements_AdmissionProbeRunsAsTheAgentServiceAccount: a
 // policy may admit privileged pods for the agent's service account only, so the
 // probe uses the deployed agent's account, and the namespace default before the
@@ -1822,15 +1496,15 @@ func TestCheckSnapshotRequirements_OperatorNeedsTheSuffixAndTheLabel(t *testing.
 	t.Parallel()
 
 	const notFound = "checkpoint-store: no snapshot operator Deployment"
-	noLabel := snapshotOperator("snapshot-operator", "snapshot-pvc", nil)
+	noLabel := snapshotOperator("snapshot-operator", "snapshot-pvc")
 	noLabel.Labels = map[string]string{"app.kubernetes.io/name": "snapshot"}
 	tests := []struct {
 		name   string
 		deploy *appsv1.Deployment
 		want   string // empty means the check passes
 	}{
-		{name: "suffix and label", deploy: snapshotOperator("snapshot-operator", "snapshot-pvc", nil)},
-		{name: "label without the -operator suffix", deploy: snapshotOperator("snapshot-controller", "snapshot-pvc", nil), want: notFound},
+		{name: "suffix and label", deploy: snapshotOperator("snapshot-operator", "snapshot-pvc")},
+		{name: "label without the -operator suffix", deploy: snapshotOperator("snapshot-controller", "snapshot-pvc"), want: notFound},
 		{name: "suffix without the component label", deploy: noLabel, want: notFound},
 	}
 	for _, tt := range tests {
