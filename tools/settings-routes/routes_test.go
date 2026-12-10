@@ -17,6 +17,7 @@ package main
 import (
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -271,6 +272,21 @@ func TestRepoTableAcceptance(t *testing.T) {
 		// cells, so it must select Operator.
 		{"argo cd chart", "pr4274-argocd-head.yaml", []string{"kwok-argocd", "kwok-git", "operator"}},
 	}
+	t.Run("new pin in a routed section runs all", func(t *testing.T) {
+		// A map wildcard such as testing.component_test.* would route this
+		// key to no group; a pin nobody has routed must run everything.
+		head := strings.Replace(string(base), "  component_test:\n", "  component_test:\n    new_tool_version: v1\n", 1)
+		if head == string(base) {
+			t.Fatal("fixture no longer has a testing.component_test section")
+		}
+		res, err := Classify(tbl, base, []byte(head))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !res.All {
+			t.Errorf("a new pin selected groups=%v, want every group", res.Groups)
+		}
+	})
 	t.Run("argo cd chart alone", func(t *testing.T) {
 		// The chart is what Operator installs; the Redis pin also selects
 		// Operator, so the historical fixture cannot tell if the chart lost
@@ -386,5 +402,52 @@ func TestRunCheck(t *testing.T) {
 	}
 	if err := run(io.Discard, stale, "", "", "", "", true, ""); err == nil {
 		t.Error("-check passed a table whose pattern matches no key")
+	}
+}
+
+func TestRunReplay(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	table := filepath.Join(t.TempDir(), "table.yaml")
+	if err := os.WriteFile(table, []byte(testTable), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	repo := t.TempDir()
+	t.Chdir(repo)
+	gitT := func(args ...string) {
+		t.Helper()
+		base := []string{"-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"}
+		if out, err := exec.Command("git", append(base, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	commit := func(body, msg string) {
+		t.Helper()
+		if err := os.WriteFile(settingsPath, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		gitT("add", settingsPath)
+		gitT("commit", "-q", "-m", msg)
+	}
+	gitT("init", "-q")
+	commit("testing_tools:\n  gitea_image: g1\n  kind: k1\n", "add settings")
+	commit("testing_tools:\n  gitea_image: g2\n  kind: k1\n", "bump gitea")
+	commit("testing_tools:\n  gitea_image: g2\n  kind: k2\n", "bump kind")
+
+	var w strings.Builder
+	if err := run(&w, table, "", "", "", "", false, "HEAD"); err != nil {
+		t.Fatalf("replay: %v", err)
+	}
+	out := w.String()
+	for _, want := range []string{
+		"all=true groups=kwok-git,operator,signing  bump kind",
+		"all=false groups=kwok-git  bump gitea",
+		"all=true groups=operator,kwok-git,signing  add settings",
+		".settings.yaml: added, runs all",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("replay output lacks %q:\n%s", want, out)
+		}
 	}
 }

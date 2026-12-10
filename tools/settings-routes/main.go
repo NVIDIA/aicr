@@ -188,9 +188,11 @@ func runReplay(w io.Writer, t *Table, revRange string) error {
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	for sc.Scan() {
 		sha, subject, _ := strings.Cut(sc.Text(), " ")
-		// Before the file existed (it was renamed into place), there is no
-		// base to diff: the commit introduced every key.
-		if _, err := git("cat-file", "-e", sha+"^:"+settingsPath); err != nil {
+		added, err := addedIn(sha)
+		if err != nil {
+			return err
+		}
+		if added {
 			fmt.Fprintf(w, "%.10s all=true groups=%s  %s\n    %s: added, runs all\n",
 				sha, strings.Join(t.Groups, ","), subject, settingsPath)
 			continue
@@ -221,6 +223,34 @@ func runReplay(w io.Writer, t *Table, revRange string) error {
 		return errors.Wrap(errors.ErrCodeInternal, "read git log", err)
 	}
 	return nil
+}
+
+// addedIn reports whether commit sha created .settings.yaml, so replay has no
+// base to diff. Missing history is an error, not an addition: in a shallow
+// clone a commit's parent may be absent even though the file existed there.
+func addedIn(sha string) (bool, error) {
+	parents, err := git("rev-list", "--parents", "-n", "1", sha)
+	if err != nil {
+		return false, err
+	}
+	fields := strings.Fields(string(parents))
+	if len(fields) < 2 {
+		shallow, err := git("rev-parse", "--is-shallow-repository")
+		if err != nil {
+			return false, err
+		}
+		if strings.TrimSpace(string(shallow)) == "true" {
+			return false, errors.New(errors.ErrCodeUnavailable,
+				fmt.Sprintf("%.10s has no parent in this shallow clone; fetch more history to replay it", sha))
+		}
+		return true, nil
+	}
+	tree, err := git("ls-tree", "--name-only", fields[1], "--", settingsPath)
+	if err != nil {
+		return false, errors.Wrap(errors.ErrCodeUnavailable,
+			fmt.Sprintf("parent of %.10s is not available; fetch more history to replay it", sha), err)
+	}
+	return strings.TrimSpace(string(tree)) == "", nil
 }
 
 func git(args ...string) ([]byte, error) {
