@@ -6,12 +6,16 @@ const test = require('node:test');
 const notifyPendingApprovals = require('./pr-approval-notify.cjs');
 
 const repo = { owner: 'NVIDIA', repo: 'aicr' };
-const context = { repo, serverUrl: 'https://github.com' };
-const sha = n => n.toString(16).padStart(40, '0');
+const context = { repo, serverUrl: 'https://github.com', runId: 4242 };
+// Distinct numbers below 16^7 give distinct seven-character prefixes.
+const sha = n => n.toString(16).padStart(7, '0').padEnd(40, '0');
 const baseSha = sha(1);
 const pull = (number, { draft = false, head = sha(number), base = baseSha } = {}) =>
   ({ number, draft, head: { sha: head }, base: { sha: base } });
 const link = number => `<https://github.com/NVIDIA/aicr/pull/${number}|#${number}>`;
+const entry = (number, head = sha(number)) =>
+  `${link(number)} <https://github.com/NVIDIA/aicr/pull/${number}/commits/${head}|${head.slice(0, 7)}>`;
+const runLog = '<https://github.com/NVIDIA/aicr/actions/runs/4242|run log>';
 const reminder = 'Read the full diff before approving. Approved runs execute this code in AICR CI. ' +
   'A ci-safety pass means CodeRabbit found no CI-abuse signals, not that the PR is safe. ' +
   'Look hardest at .github/, Makefile, .goreleaser.yaml, tools/, scripts, go.mod/go.sum and tests.';
@@ -20,6 +24,8 @@ const FAILED_EARLIER = ':rotating_light: *ci-safety: FAILED on an earlier commit
 const NOT_RERUN = ':warning: *ci-safety: not re-run on the newest commit, an earlier commit passed*';
 const INCONCLUSIVE = ':warning: *ci-safety: inconclusive*';
 const MISSING = ':warning: *ci-safety: missing*';
+const UNAVAILABLE = ':warning: *ci-safety: lookup failed*';
+const WORKFLOWS_UNAVAILABLE = ':warning: workflow edit lookup failed';
 
 const safetyRun = (status, conclusion, overrides = {}) => ({
   name: 'CodeRabbit / 9bf40eaf801c',
@@ -46,6 +52,7 @@ function fixture({
   const compares = [];
   const outputs = {};
   const logs = [];
+  const warnings = [];
   const github = {
     paginate: async (method, params) => {
       if (method === github.rest.pulls.list) {
@@ -106,9 +113,10 @@ function fixture({
   };
   const core = {
     info: message => logs.push(message),
+    warning: message => warnings.push(message),
     setOutput: (name, value) => { outputs[name] = value; },
   };
-  return { github, core, runLookups, checkLookups, commitLookups, compares, outputs, logs };
+  return { github, core, runLookups, checkLookups, commitLookups, compares, outputs, logs, warnings };
 }
 
 async function run(f) {
@@ -142,10 +150,10 @@ test('lists ready PRs whose head commit awaits approval, oldest wait first', asy
     message,
     [
       'PRs waiting for CI approval:',
-      `${link(3920)} ci-safety: pass`,
-      `${link(3488)} ci-safety: pass`,
-      `${link(3713)} ci-safety: pass`,
-      `${link(3921)} ci-safety: pass`,
+      `${entry(3920)} ci-safety: pass`,
+      `${entry(3488)} ci-safety: pass`,
+      `${entry(3713)} ci-safety: pass`,
+      `${entry(3921)} ci-safety: pass`,
       reminder,
     ].join('\n'),
   );
@@ -183,7 +191,7 @@ test('takes the earliest waiting run from every page', async () => {
 
   const lines = (await run(f)).split('\n');
 
-  assert.deepEqual(lines.slice(1, 3), [`${link(3920)} ci-safety: pass`, `${link(3713)} ci-safety: pass`]);
+  assert.deepEqual(lines.slice(1, 3), [`${entry(3920)} ci-safety: pass`, `${entry(3713)} ci-safety: pass`]);
 });
 
 test('reports the head commit\'s ci-safety verdict', async t => {
@@ -206,7 +214,7 @@ test('reports the head commit\'s ci-safety verdict', async t => {
   ];
   for (const [name, runs, verdict] of cases) {
     await t.test(name, async () => {
-      assert.equal(await lineFor({ ...oneWaiting, checks: { [sha(3713)]: runs } }), `${link(3713)} ${verdict}`);
+      assert.equal(await lineFor({ ...oneWaiting, checks: { [sha(3713)]: runs } }), `${entry(3713)} ${verdict}`);
     });
   }
 });
@@ -222,7 +230,7 @@ test('treats runs that are not the ci-safety check as no result', async t => {
   ];
   for (const [name, runs] of cases) {
     await t.test(name, async () => {
-      assert.equal(await lineFor({ ...oneWaiting, checks: { [sha(3713)]: runs } }), `${link(3713)} ${MISSING}`);
+      assert.equal(await lineFor({ ...oneWaiting, checks: { [sha(3713)]: runs } }), `${entry(3713)} ${MISSING}`);
     });
   }
 });
@@ -249,13 +257,13 @@ test('falls back to the newest earlier commit with a result when the head has no
 
       const lines = (await run(f)).split('\n');
 
-      assert.equal(lines.find(line => line.startsWith(link(3713))), `${link(3713)} ${verdict}`);
+      assert.equal(lines.find(line => line.startsWith(link(3713))), `${entry(3713)} ${verdict}`);
       assert.deepEqual(f.commitLookups, [{ ...repo, pull_number: 3713, per_page: 100 }]);
     });
   }
 
   await t.test('a head that is the only commit', async () => {
-    assert.equal(await lineFor({ ...oneWaiting, checks: { [sha(3713)]: [] } }), `${link(3713)} ${MISSING}`);
+    assert.equal(await lineFor({ ...oneWaiting, checks: { [sha(3713)]: [] } }), `${entry(3713)} ${MISSING}`);
   });
 });
 
@@ -268,11 +276,40 @@ test('stops the earlier-commit walk after 20 commits', async () => {
 
   const lines = (await run(f)).split('\n');
 
-  assert.equal(lines.find(line => line.startsWith(link(3713))), `${link(3713)} ${MISSING}`);
+  assert.equal(lines.find(line => line.startsWith(link(3713))), `${entry(3713)} ${MISSING}`);
   assert.deepEqual(
     f.checkLookups.map(params => params.ref),
     [sha(3713), ...Array.from({ length: 20 }, (_, i) => sha(129 - i))],
   );
+});
+
+test('ignores commits pushed after the waiting one', async () => {
+  // A push between the waiting-run lookup and the commit lookup lists sha(12)
+  // after the waiting commit.
+  const f = fixture({
+    ...oneWaiting,
+    commits: { 3713: [sha(10), sha(3713), sha(12)] },
+    checks: { [sha(3713)]: [], [sha(12)]: [failed()], [sha(10)]: [passed()] },
+  });
+
+  const lines = (await run(f)).split('\n');
+
+  assert.equal(lines.find(line => line.startsWith(link(3713))), `${entry(3713)} ${NOT_RERUN}`);
+  assert.deepEqual(f.checkLookups.map(params => params.ref), [sha(3713), sha(10)]);
+});
+
+test('reports the lookup as failed when the commit list no longer has the waiting commit', async () => {
+  const f = fixture({
+    ...oneWaiting,
+    commits: { 3713: [sha(10), sha(12)] },
+    checks: { [sha(3713)]: [], [sha(12)]: [passed()] },
+  });
+
+  const lines = (await run(f)).split('\n');
+
+  assert.equal(lines.find(line => line.startsWith(link(3713))), `${entry(3713)} ${UNAVAILABLE}`);
+  assert.match(f.warnings[0], /does not list the waiting commit/);
+  assert.deepEqual(f.checkLookups.map(params => params.ref), [sha(3713)]);
 });
 
 test('puts an alert above the list when any PR failed the check', async () => {
@@ -330,7 +367,7 @@ test('flags edits to .github/workflows', async t => {
   ];
   for (const [name, changed, flag] of cases) {
     await t.test(name, async () => {
-      assert.equal(await lineFor({ ...oneWaiting, files: { [sha(3713)]: changed } }), `${link(3713)} ci-safety: pass${flag}`);
+      assert.equal(await lineFor({ ...oneWaiting, files: { [sha(3713)]: changed } }), `${entry(3713)} ci-safety: pass${flag}`);
     });
   }
 });
@@ -342,7 +379,7 @@ test('shows a failed check and a workflow edit on the same line', async () => {
     files: { [sha(3713)]: ['.github/workflows/merge-gate.yaml'] },
   });
 
-  assert.equal(line, `${link(3713)} ${FAILED} :warning: edits .github/workflows, read them in full`);
+  assert.equal(line, `${entry(3713)} ${FAILED} :warning: edits .github/workflows, read them in full`);
 });
 
 test('looks up nothing more for PRs that are not waiting', async () => {
@@ -358,8 +395,7 @@ test('looks up nothing more for PRs that are not waiting', async () => {
   assert.deepEqual(f.compares, []);
 });
 
-test('fails closed on data it cannot trust', async t => {
-  const noHeadResult = { ...oneWaiting, checks: { [sha(3713)]: [] } };
+test('fails the whole lookup when the list of waiting PRs cannot be trusted', async t => {
   const cases = [
     ['an invalid PR number', { pulls: [{ number: '3713', draft: false, head: { sha: sha(1) } }] }, /invalid number/],
     ['a missing head commit', { pulls: [pull(3713, { head: 'main' })] }, /no valid head commit/],
@@ -374,44 +410,6 @@ test('fails closed on data it cannot trust', async t => {
       { pulls: [pull(3713)], runsResponse: () => { throw new Error('API rate limit exceeded'); } },
       /rate limit/,
     ],
-    ['a check run lookup that is not a list', { ...oneWaiting, checksResponse: () => ({}) }, /no check run list/],
-    [
-      'a ci-safety run without a status',
-      { ...oneWaiting, checks: { [sha(3713)]: [safetyRun(undefined, null)] } },
-      /without a status/,
-    ],
-    [
-      'a failed check run lookup',
-      { ...oneWaiting, checksResponse: () => { throw new Error('Resource not accessible by integration'); } },
-      /not accessible/,
-    ],
-    ['a commit lookup that is not a list', { ...noHeadResult, commitsResponse: () => ({}) }, /no valid commit list/],
-    [
-      'a commit without a valid SHA',
-      { ...noHeadResult, commitsResponse: () => [{ sha: sha(10) }, { sha: 'main' }] },
-      /no valid commit list/,
-    ],
-    [
-      'a missing base commit',
-      { pulls: [{ ...pull(3713), base: {} }], waiting: oneWaiting.waiting },
-      /no valid base commit/,
-    ],
-    [
-      'an empty base commit',
-      { pulls: [pull(3713, { base: '' })], waiting: oneWaiting.waiting },
-      /no valid base commit/,
-    ],
-    [
-      'a base branch name instead of a commit',
-      { pulls: [pull(3713, { base: 'main' })], waiting: oneWaiting.waiting },
-      /no valid base commit/,
-    ],
-    ['a file lookup without a file list', { ...oneWaiting, compareResponse: () => ({ data: {} }) }, /no file list/],
-    [
-      'a file entry without a name',
-      { ...oneWaiting, compareResponse: () => ({ data: { files: [{ filename: 'go.mod' }, {}] } }) },
-      /no file list/,
-    ],
   ];
   for (const [name, options, error] of cases) {
     await t.test(name, async () => {
@@ -420,4 +418,124 @@ test('fails closed on data it cannot trust', async t => {
       assert.deepEqual(f.outputs, {});
     });
   }
+});
+
+test('marks a PR whose verdict or workflow lookup fails, with a warning above the list', async t => {
+  const noHeadResult = { ...oneWaiting, checks: { [sha(3713)]: [] } };
+  const cases = [
+    ['a check run lookup that is not a list', { ...oneWaiting, checksResponse: () => ({}) }, UNAVAILABLE, '', /no check run list/],
+    [
+      'a ci-safety run without a status',
+      { ...oneWaiting, checks: { [sha(3713)]: [safetyRun(undefined, null)] } },
+      UNAVAILABLE, '', /without a status/,
+    ],
+    [
+      'a failed check run lookup',
+      { ...oneWaiting, checksResponse: () => { throw new Error('Resource not accessible by integration'); } },
+      UNAVAILABLE, '', /not accessible/,
+    ],
+    [
+      'a commit lookup that is not a list',
+      { ...noHeadResult, commitsResponse: () => ({}) },
+      UNAVAILABLE, '', /no valid commit list/,
+    ],
+    [
+      'a commit without a valid SHA',
+      { ...noHeadResult, commitsResponse: () => [{ sha: sha(10) }, { sha: 'main' }] },
+      UNAVAILABLE, '', /no valid commit list/,
+    ],
+    [
+      'a missing base commit',
+      { pulls: [{ ...pull(3713), base: {} }], waiting: oneWaiting.waiting },
+      'ci-safety: pass', ` ${WORKFLOWS_UNAVAILABLE}`, /no valid base commit/,
+    ],
+    [
+      'an empty base commit',
+      { pulls: [pull(3713, { base: '' })], waiting: oneWaiting.waiting },
+      'ci-safety: pass', ` ${WORKFLOWS_UNAVAILABLE}`, /no valid base commit/,
+    ],
+    [
+      'a base branch name instead of a commit',
+      { pulls: [pull(3713, { base: 'main' })], waiting: oneWaiting.waiting },
+      'ci-safety: pass', ` ${WORKFLOWS_UNAVAILABLE}`, /no valid base commit/,
+    ],
+    [
+      'a file lookup without a file list',
+      { ...oneWaiting, compareResponse: () => ({ data: {} }) },
+      'ci-safety: pass', ` ${WORKFLOWS_UNAVAILABLE}`, /no file list/,
+    ],
+    [
+      'a file entry without a name',
+      { ...oneWaiting, compareResponse: () => ({ data: { files: [{ filename: 'go.mod' }, {}] } }) },
+      'ci-safety: pass', ` ${WORKFLOWS_UNAVAILABLE}`, /no file list/,
+    ],
+  ];
+  for (const [name, options, verdict, flag, error] of cases) {
+    await t.test(name, async () => {
+      const f = fixture(options);
+
+      const lines = (await run(f)).split('\n');
+
+      assert.deepEqual(lines.slice(0, 3), [
+        `:warning: *Lookups failed for 1 PR, marked below. See the ${runLog}.*`,
+        'PRs waiting for CI approval:',
+        `${entry(3713)} ${verdict}${flag}`,
+      ]);
+      assert.equal(f.warnings.length, 1);
+      assert.match(f.warnings[0], /#3713 failed: /);
+      assert.match(f.warnings[0], error);
+    });
+  }
+});
+
+test('keeps listing other PRs when one PR\'s lookups fail', async () => {
+  const f = fixture({
+    pulls: [pull(3713), pull(3488), pull(3920)],
+    waiting: {
+      [sha(3713)]: ['2026-11-19T09:00:00Z'],
+      [sha(3488)]: ['2026-11-18T09:00:00Z'],
+      [sha(3920)]: ['2026-11-17T09:00:00Z'],
+    },
+    checksResponse: params => {
+      if (params.ref === sha(3488)) {
+        throw new Error('Server Error');
+      }
+      return params.ref === sha(3920) ? [failed()] : [passed()];
+    },
+    compareResponse: params => {
+      if (params.basehead.endsWith(sha(3488))) {
+        throw new Error('Server Error');
+      }
+      return { data: { files: [{ filename: 'go.mod' }] } };
+    },
+  });
+
+  const lines = (await run(f)).split('\n');
+
+  assert.deepEqual(lines, [
+    ':rotating_light: *1 PR FAILED the CodeRabbit CI safety check. Read its findings on the PR before approving.*',
+    `:warning: *Lookups failed for 1 PR, marked below. See the ${runLog}.*`,
+    'PRs waiting for CI approval:',
+    `${entry(3920)} ${FAILED}`,
+    `${entry(3488)} ${UNAVAILABLE} ${WORKFLOWS_UNAVAILABLE}`,
+    `${entry(3713)} ci-safety: pass`,
+    reminder,
+  ]);
+  assert.deepEqual(f.warnings, [
+    'CI safety lookup for #3488 failed: Server Error',
+    'Workflow edit lookup for #3488 failed: Server Error',
+  ]);
+});
+
+test('counts every PR with a failed lookup once', async () => {
+  const f = fixture({
+    pulls: [pull(3713), pull(3488)],
+    waiting: { [sha(3713)]: ['2026-11-19T09:00:00Z'], [sha(3488)]: ['2026-11-18T09:00:00Z'] },
+    checksResponse: () => { throw new Error('Server Error'); },
+    compareResponse: () => { throw new Error('Server Error'); },
+  });
+
+  const lines = (await run(f)).split('\n');
+
+  assert.equal(lines[0], `:warning: *Lookups failed for 2 PRs, marked below. See the ${runLog}.*`);
 });

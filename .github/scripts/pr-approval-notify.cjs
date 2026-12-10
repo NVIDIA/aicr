@@ -33,11 +33,13 @@ const verdictText = {
   inconclusive: ':warning: *ci-safety: inconclusive*',
   notRerun: ':warning: *ci-safety: not re-run on the newest commit, an earlier commit passed*',
   missing: ':warning: *ci-safety: missing*',
+  unavailable: ':warning: *ci-safety: lookup failed*',
 };
 
 const workflowText = {
   edited: ':warning: edits .github/workflows, read them in full',
   unknown: ':warning: too many files to check for workflow edits',
+  unavailable: ':warning: workflow edit lookup failed',
 };
 
 function pullNumber(pull) {
@@ -133,6 +135,9 @@ async function commitVerdict(github, repo, pull, sha) {
   return matches.map(runVerdict).reduce((a, b) => (verdictRank[b] > verdictRank[a] ? b : a));
 }
 
+// Only commits before the waiting one count: a push during the lookup lists
+// newer commits after it, and their results say nothing about the waiting
+// commit.
 async function earlierCommits(github, repo, pull, sha) {
   const commits = await github.paginate(github.rest.pulls.listCommits, {
     ...repo,
@@ -142,7 +147,12 @@ async function earlierCommits(github, repo, pull, sha) {
   if (!Array.isArray(commits) || commits.some(commit => !isSha(commit?.sha))) {
     throw new Error(`Commit lookup for #${pull.number} returned no valid commit list`);
   }
-  return commits.map(commit => commit.sha).filter(s => s !== sha).reverse().slice(0, earlierCommitLimit);
+  const shas = commits.map(commit => commit.sha);
+  const waiting = shas.indexOf(sha);
+  if (waiting === -1) {
+    throw new Error(`Commit lookup for #${pull.number} does not list the waiting commit ${sha}`);
+  }
+  return shas.slice(0, waiting).reverse().slice(0, earlierCommitLimit);
 }
 
 // Read from the head commit, so a pass on an earlier push never stands in for
@@ -185,7 +195,18 @@ async function workflowEdits(github, repo, pull, sha) {
   return files.some(file => isWorkflow(file.filename) || isWorkflow(file.previous_filename)) ? 'edited' : null;
 }
 
-async function findWaitingPullRequests(github, repo) {
+// The verdict and the workflow flag only point the maintainer at what to read,
+// so a failed lookup marks that PR's line instead of dropping the whole list.
+async function advisory(core, pull, what, lookup) {
+  try {
+    return await lookup();
+  } catch (error) {
+    core.warning(`${what} lookup for #${pull.number} failed: ${error?.message ?? error}`);
+    return 'unavailable';
+  }
+}
+
+async function findWaitingPullRequests(github, repo, core) {
   const pulls = await github.paginate(github.rest.pulls.list, {
     ...repo,
     state: 'open',
@@ -204,28 +225,40 @@ async function findWaitingPullRequests(github, repo) {
     }
     waiting.push({
       number,
+      sha,
       since,
-      verdict: await safetyVerdict(github, repo, pull, sha),
-      workflows: await workflowEdits(github, repo, pull, sha),
+      verdict: await advisory(core, pull, 'CI safety', () => safetyVerdict(github, repo, pull, sha)),
+      workflows: await advisory(core, pull, 'Workflow edit', () => workflowEdits(github, repo, pull, sha)),
     });
   }
   return waiting.sort((a, b) => a.since - b.since || a.number - b.number);
 }
 
-function formatMessage(waiting, repoUrl) {
+const countPRs = count => (count === 1 ? '1 PR' : `${count} PRs`);
+
+function formatMessage(waiting, repoUrl, runUrl) {
   if (waiting.length === 0) {
     return '';
   }
   const lines = [];
   const failed = waiting.filter(({ verdict }) => verdict === 'failed' || verdict === 'failedEarlier').length;
   if (failed > 0) {
-    const subject = failed === 1 ? '1 PR FAILED' : `${failed} PRs FAILED`;
-    lines.push(`:rotating_light: *${subject} the CodeRabbit CI safety check. ` +
+    lines.push(`:rotating_light: *${countPRs(failed)} FAILED the CodeRabbit CI safety check. ` +
       'Read its findings on the PR before approving.*');
   }
+  const unavailable = waiting.filter(({ verdict, workflows }) =>
+    verdict === 'unavailable' || workflows === 'unavailable').length;
+  if (unavailable > 0) {
+    lines.push(`:warning: *Lookups failed for ${countPRs(unavailable)}, marked below. ` +
+      `See the <${runUrl}|run log>.*`);
+  }
   lines.push('PRs waiting for CI approval:');
-  for (const { number, verdict, workflows } of waiting) {
-    const parts = [`<${repoUrl}/pull/${number}|#${number}>`, verdictText[verdict]];
+  for (const { number, sha, verdict, workflows } of waiting) {
+    const parts = [
+      `<${repoUrl}/pull/${number}|#${number}>`,
+      `<${repoUrl}/pull/${number}/commits/${sha}|${sha.slice(0, 7)}>`,
+      verdictText[verdict],
+    ];
     if (workflows) {
       parts.push(workflowText[workflows]);
     }
@@ -237,8 +270,9 @@ function formatMessage(waiting, repoUrl) {
 
 module.exports = async function notifyPendingApprovals({ github, context, core }) {
   const repo = context.repo;
-  const waiting = await findWaitingPullRequests(github, repo);
-  const message = formatMessage(waiting, `${context.serverUrl}/${repo.owner}/${repo.repo}`);
+  const repoUrl = `${context.serverUrl}/${repo.owner}/${repo.repo}`;
+  const waiting = await findWaitingPullRequests(github, repo, core);
+  const message = formatMessage(waiting, repoUrl, `${repoUrl}/actions/runs/${context.runId}`);
   core.info(message || 'No pull request is waiting for workflow approval');
   core.setOutput('message', message);
 };
