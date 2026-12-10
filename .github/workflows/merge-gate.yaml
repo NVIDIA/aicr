@@ -420,7 +420,8 @@ jobs:
               # a Dockerfile-specific .dockerignore in place of the root one),
               # the Docker Hub mirror pin the job reads through load-versions,
               # and this workflow, so a change to the job cannot skip its own
-              # gate.
+              # gate. TestMergeGateWatchesAIPerfBenchInputs
+              # (tests/releasepolicy) fails when a COPY source is missing here.
               - 'validators/performance/aiperf-bench.Dockerfile'
               - 'validators/performance/aiperf-bench.Dockerfile.dockerignore'
               - 'validators/performance/requirements.txt'
