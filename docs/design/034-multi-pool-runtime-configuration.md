@@ -8,8 +8,8 @@ Documentation only. [Draft catalog implementation #4246](https://github.com/NVID
 provides generation examples, not shipped or mixed-hardware-qualified support.
 The proposed input contract and propagation of pool settings beyond the GPU
 driver remain under review.
-The single-file recipe input and interim validation guard are proposed changes;
-neither is implemented by #4246.
+The single-file recipe input remains proposed. Draft #4246 includes an interim
+runtime-validation rejection guard, not pool-aware runtime checks.
 
 ## Introduction
 
@@ -459,7 +459,7 @@ Markdown-only ADR PR.
 | Schema checks | Driver policies passed pinned GPU Operator schemas. Twelve current custom resources passed available pinned-chart schemas; four IPPool schemas were unavailable in those artifacts. Schema checks do not emulate admission/CEL or reconciliation. |
 | Recipe persistence | A local catalog fixture supplied the shared pool map once through YAML aliases. Generation saved its component overrides, and bundling the saved recipe without the original catalog/flags produced identical component values. This tests existing storage, not the proposed single-file CLI or the full pool model. |
 | Chart coupling and images | Native manifests avoid the upstream chart's private driver-template name; BOM extraction finds both driver versions. Per-pool image-target/mirroring support remains a tooling gap, and an image reference does not prove image availability or compatibility. |
-| Runtime validation | Neither the interim rejection guard nor pool-aware runtime validation is implemented by #4246. Its opt-in overlay suppresses the inherited assertion for the old scalar RDMA resource name without claiming a replacement pool pass. |
+| Runtime validation | #4246 rejects declared pool mode at CLI and shared validation entry points before snapshot capture or validator execution. Save/reload, earlier experimental manifests, offline/phase/skip combinations and no-output behavior are tested. The opt-in overlay still suppresses the obsolete scalar RDMA assertion; no pool-health pass is claimed. Pool-aware checks and version gating of unsupported readers remain work. |
 
 No cluster was accessed, no Mokka integration was qualified and no GPU workload
 ran. The experiment does not establish mixed-network coexistence, live NIC
