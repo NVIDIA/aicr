@@ -235,9 +235,9 @@ func addedIn(sha string) (bool, error) {
 	}
 	fields := strings.Fields(string(parents))
 	if len(fields) < 2 {
-		shallow, err := git("rev-parse", "--is-shallow-repository")
-		if err != nil {
-			return false, err
+		shallow, serr := git("rev-parse", "--is-shallow-repository")
+		if serr != nil {
+			return false, serr
 		}
 		if strings.TrimSpace(string(shallow)) == "true" {
 			return false, errors.New(errors.ErrCodeUnavailable,
