@@ -34,6 +34,11 @@ type Deployment struct {
 	// Deployer is the deployer that built the bundle (bundle-info's
 	// build.deployer).
 	Deployer string
+	// Components are the components the bundle deploys, from its releases.
+	// The bundler leaves some recipe components out, such as
+	// dra-node-labeler without DRA eviction, and their networks are not
+	// deployed.
+	Components map[string]bool
 	// FluxCharts maps each local chart a Flux bundle builds from a
 	// component's manifests (fluxdeployer.ManifestChartName) to the context
 	// Flux renders it in. It is empty for every other deployer.
@@ -55,6 +60,11 @@ type FluxChart struct {
 // externalArtifactKind is the chartRef kind of a HelmRelease whose chart
 // Flux pulls from an OCI artifact.
 const externalArtifactKind = "ExternalArtifact"
+
+// deploys reports whether d deploys component; a nil d deploys every one.
+func (d *Deployment) deploys(component string) bool {
+	return d == nil || d.Components[component]
+}
 
 // isFlux reports whether d records a Flux bundle.
 func (d *Deployment) isFlux() bool {
@@ -105,7 +115,10 @@ func ReadDeployment(ctx context.Context, dir string) (*Deployment, error) {
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest,
 			"failed to read the bundle's build record from "+dir)
 	}
-	d := &Deployment{Deployer: info.Build.Deployer}
+	d := &Deployment{Deployer: info.Build.Deployer, Components: map[string]bool{}}
+	for _, release := range info.Layout.Releases {
+		d.Components[release.Component] = true
+	}
 	if !d.isFlux() {
 		return d, nil
 	}

@@ -69,8 +69,10 @@ sends the checks what they need from it:
 If you deploy with Flux and your network manifests are templates, pass the
 bundle you deployed with `aicr validate --bundle <dir>`. Flux renders those
 templates in the cluster, with a chart version and namespace that only the
-bundle records, and `--bundle` makes validation derive the networks Flux
-actually rendered.
+bundle records, and `--bundle` makes validation render them in that context.
+Validation still reads the manifests and values from your catalog and the
+recipe, so validate with the catalog the bundle was built from; a value
+changed with `aicr bundle --set` is not seen.
 
 Each validator image reports the input version it reads. With `--data` or
 an artifact inventory, a check's verdict is reported `other` when its image

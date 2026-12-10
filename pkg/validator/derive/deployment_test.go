@@ -86,19 +86,19 @@ func TestReadDeployment(t *testing.T) {
 	}{
 		{name: "flux release installed into the flux namespace", deployer: "flux",
 			files: map[string]string{"nets-post/Chart.yaml": testChart, "nets-post/helmrelease.yaml": helmRelease("")},
-			want: &Deployment{Deployer: "flux", FluxCharts: map[string]FluxChart{
+			want: &Deployment{Deployer: "flux", Components: map[string]bool{"nets": true}, FluxCharts: map[string]FluxChart{
 				"nets-post": {Version: "1.7.0", Namespace: "flux-gpu"}}}},
 		{name: "flux release with a target namespace", deployer: "flux",
 			files: map[string]string{"nets-post/Chart.yaml": testChart, "nets-post/helmrelease.yaml": helmRelease("apps")},
-			want: &Deployment{Deployer: "flux", FluxCharts: map[string]FluxChart{
+			want: &Deployment{Deployer: "flux", Components: map[string]bool{"nets": true}, FluxCharts: map[string]FluxChart{
 				"nets-post": {Version: "1.7.0", Namespace: "apps"}}}},
 		{name: "flux release pulled from an OCI artifact", deployer: "flux",
 			files: map[string]string{"nets-post/Chart.yaml": testChart,
 				"nets-post/helmrelease.yaml": helmRelease("") + "  chartRef:\n    kind: ExternalArtifact\n    name: nets-post-chart\n"},
-			want: &Deployment{Deployer: "flux", FluxCharts: map[string]FluxChart{
+			want: &Deployment{Deployer: "flux", Components: map[string]bool{"nets": true}, FluxCharts: map[string]FluxChart{
 				"nets-post": {Version: "1.7.0", Namespace: "flux-gpu", OCI: true}}}},
 		{name: "other deployers record no charts", deployer: "helm",
-			want: &Deployment{Deployer: "helm"}},
+			want: &Deployment{Deployer: "helm", Components: map[string]bool{"nets": true}}},
 		{name: "chart named for another release", deployer: "flux",
 			files: map[string]string{
 				"nets-post/Chart.yaml":       strings.Replace(testChart, "nets-post", "other", 1),
@@ -177,8 +177,8 @@ func TestDiscoverSecondaryNetworks_Deployed(t *testing.T) {
 	localOnly := `{{- if not (default true .Values.nets.enabled) }}` + "\n" + nad("apps") + "{{- end }}\n"
 	ref := recipe.ComponentRef{Name: "nets", Chart: "nets", ManifestFiles: []string{path},
 		Overrides: map[string]any{"enabled": false}}
-	flux := &Deployment{Deployer: "flux", FluxCharts: map[string]FluxChart{"nets-post": {Version: "1.7.0", Namespace: "flux-gpu"}}}
-	ociFlux := &Deployment{Deployer: "flux", FluxCharts: map[string]FluxChart{
+	flux := &Deployment{Deployer: "flux", Components: map[string]bool{"nets": true}, FluxCharts: map[string]FluxChart{"nets-post": {Version: "1.7.0", Namespace: "flux-gpu"}}}
+	ociFlux := &Deployment{Deployer: "flux", Components: map[string]bool{"nets": true}, FluxCharts: map[string]FluxChart{
 		"nets-post": {Version: "1.7.0", Namespace: "flux-gpu", OCI: true}}}
 
 	tests := []struct {
@@ -186,23 +186,33 @@ func TestDiscoverSecondaryNetworks_Deployed(t *testing.T) {
 		manifest   string
 		deployment *Deployment
 		wantKeys   string
+		wantCode   errors.ErrorCode
 		wantErr    string
 	}{
 		{name: "probe comparison rejects a deployer-dependent network", manifest: localOnly,
 			wantErr: "declares different secondary networks"},
 		{name: "helm deployment ships the local rendering", manifest: localOnly,
-			deployment: &Deployment{Deployer: "helm"}, wantKeys: "apps/rdma-net"},
+			deployment: &Deployment{Deployer: "helm", Components: map[string]bool{"nets": true}}, wantKeys: "apps/rdma-net"},
 		{name: "flux deployment ships Flux's rendering", manifest: localOnly, deployment: flux},
 		{name: "untemplated object lands in the flux install namespace", manifest: nad(""),
 			deployment: flux, wantKeys: "flux-gpu/rdma-net"},
 		{name: "OCI flux deployment rejects a network named for the full chart version",
 			manifest:   strings.Replace(nad("apps"), "name: rdma-net", "name: rdma-{{ .Chart.Version | replace \"+\" \"-\" }}", 1),
 			deployment: ociFlux, wantErr: "pulls its chart from an OCI artifact"},
+		{name: "OCI flux deployment rejects a network named for the digest's last character",
+			manifest:   strings.Replace(nad("apps"), "name: rdma-net", "name: net{{ trunc -1 .Chart.Version }}", 1),
+			deployment: ociFlux, wantErr: "pulls its chart from an OCI artifact"},
+		{name: "OCI flux deployment fails when one digest's rendering does not decode",
+			manifest: "{{- if ne (trimSuffix \"ffffffffffff\" .Chart.Version) .Chart.Version }}\ndata: [unclosed\n{{- else }}\n" +
+				nad("apps") + "{{- end }}\n",
+			deployment: ociFlux, wantCode: errors.ErrCodeInternal, wantErr: "failed to parse secondary networks"},
 		{name: "OCI flux deployment accepts a network gated on the major version",
-			manifest:   "{{- if eq (slice .Chart.Version 0 2) \"1.\" }}\n" + nad("apps") + "{{- end }}\n",
+			manifest:   "{{- if eq (trunc 2 .Chart.Version) \"1.\" }}\n" + nad("apps") + "{{- end }}\n",
 			deployment: ociFlux, wantKeys: "apps/rdma-net"},
+		{name: "component the bundle left out is skipped", manifest: nad("apps"),
+			deployment: &Deployment{Deployer: "flux", Components: map[string]bool{"other": true}, FluxCharts: map[string]FluxChart{}}},
 		{name: "flux deployment without the component's chart", manifest: nad("apps"),
-			deployment: &Deployment{Deployer: "flux", FluxCharts: map[string]FluxChart{}},
+			deployment: &Deployment{Deployer: "flux", Components: map[string]bool{"nets": true}, FluxCharts: map[string]FluxChart{}},
 			wantErr:    "builds no Flux chart nets-post"},
 	}
 	for _, tt := range tests {
@@ -211,7 +221,11 @@ func TestDiscoverSecondaryNetworks_Deployed(t *testing.T) {
 			dp := providertest.NewMap(map[string][]byte{path: []byte(tt.manifest)})
 			got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref}, tt.deployment)
 			if tt.wantErr != "" {
-				errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+				code := tt.wantCode
+				if code == "" {
+					code = errors.ErrCodeInvalidRequest
+				}
+				errorstest.WantReportedCode(t, err, code)
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Errorf("discoverSecondaryNetworks() error = %v, want %q", err, tt.wantErr)
 				}

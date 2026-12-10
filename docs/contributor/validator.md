@@ -929,13 +929,27 @@ namespace; for every other deployer, as the local bundle formats render it.
 No probe comparison runs, with one exception: a chart Flux pulls from an
 OCI artifact (its HelmRelease's `chartRef` names an `ExternalArtifact`) gets
 the artifact digest as build metadata on its version from helm-controller,
-which the bundle cannot record, so the manifest is also rendered with a
-stand-in digest and fails with `INVALID_REQUEST` when the networks differ, as
-`pkg/bundler/readiness.go` does for the NicClusterPolicy probe. A Flux bundle
-that builds no chart from a component's network manifests fails with
-`INVALID_REQUEST`, and a directory that is not a bundle fails before the
-`--no-cluster` short-circuit. Nothing else ties the bundle to the recipe:
-a bundle of another recipe that builds the same charts is accepted.
+which the bundle cannot record. That manifest is rendered under two stand-in
+digests that differ in every character instead of the bare version, which
+Flux never renders with. Either rendering failing to render or decode is an
+error, and the run fails with `INVALID_REQUEST` when their networks differ.
+Two stand-ins catch a network that depends on any one character of the
+digest, not every possible dependence on it, so the networks must still not
+depend on the digest.
+
+A component the bundle leaves out, such as `dra-node-labeler` without DRA
+eviction, deploys no networks and is skipped; the bundle's releases list the
+components it deploys. A Flux bundle that deploys a component but builds no
+chart from its network manifests fails with `INVALID_REQUEST`, and a
+directory that is not a bundle fails before the `--no-cluster`
+short-circuit. Nothing else ties the bundle to the recipe: a bundle of
+another recipe that builds the same charts is accepted.
+
+The bundle supplies only the render context. Manifests and values are still
+read from the selected catalog and the recipe, so a value set at bundle time
+with `--set` is not seen, and a template must use functions the AICR renderer
+provides (`pkg/manifest`). A function only Helm has, such as
+`semverCompare`, fails validation with or without `--bundle`.
 
 A catalog entry can run a check under another name: its first argument names
 the check `validators.Run` dispatches on (`v1.ValidatorEntry.Check`). The

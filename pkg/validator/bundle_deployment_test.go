@@ -44,7 +44,7 @@ metadata:
   namespace: site-networks
 spec:
   config: '{"cniVersion":"0.3.1","type":"macvlan","ipam":{"type":"host-local","subnet":"10.77.0.0/24"}}'
-{{- if eq (slice .Chart.Version 0 2) "1." }}
+{{- if eq (trunc 2 .Chart.Version) "1." }}
 ---
 apiVersion: k8s.cni.cncf.io/v1
 kind: NetworkAttachmentDefinition
@@ -237,5 +237,45 @@ func TestReadDeploymentOfARealFluxBundle(t *testing.T) {
 				t.Errorf("site-operator-post = %+v, want %+v", got, tt.want)
 			}
 		})
+	}
+}
+
+// Every shipped recipe that runs the attachment check validates against its
+// own Flux bundle, although the bundler leaves some of the recipe's
+// components out of it (dra-node-labeler without DRA eviction).
+func TestShippedLeavesValidateAgainstTheirFluxBundle(t *testing.T) {
+	leaves, err := recipe.ResolveLeaves(t.Context(), recipe.ResolveLeavesOptions{})
+	if err != nil {
+		t.Fatalf("ResolveLeaves() error = %v", err)
+	}
+	var checked []string
+	for _, leaf := range leaves {
+		if leaf.Err != nil {
+			t.Fatalf("leaf %s failed to resolve: %v", leaf.Entry.Name, leaf.Err)
+		}
+		v := leaf.Result.Validation
+		if v == nil || v.Deployment == nil || !slices.Contains(v.Deployment.Checks, v1.SecondaryNetworkAttachmentCheckName) {
+			continue
+		}
+		checked = append(checked, leaf.Entry.Name)
+		t.Run(leaf.Entry.Name, func(t *testing.T) {
+			bundle := writeBundle(t, leaf.Result, config.WithDeployer(config.DeployerFlux),
+				config.WithRepoURL("https://github.com/example/bundles.git"),
+				config.WithAcceleratedNodeSelector(map[string]string{"example.com/gpu-pool": "true"}))
+			d, err := derive.ReadDeployment(t.Context(), bundle)
+			if err != nil {
+				t.Fatalf("ReadDeployment() error = %v", err)
+			}
+			networks, err := derive.SecondaryNetworksDeployed(t.Context(), nil, leaf.Result.ComponentRefs, d)
+			if err != nil {
+				t.Fatalf("SecondaryNetworksDeployed() error = %v", err)
+			}
+			if len(networks.Networks) == 0 {
+				t.Error("no secondary network derived from the recipe's own Flux bundle")
+			}
+		})
+	}
+	if len(checked) == 0 {
+		t.Fatal("no shipped leaf runs the attachment check; this test proves nothing")
 	}
 }
