@@ -632,6 +632,28 @@ func TestExtractImagesFromYAML_ContainerValues(t *testing.T) {
 			want: []string{"quay.io/team/first:v1", reloader},
 		},
 		{
+			name: "repeated env name behind an escaped reference",
+			container: `env:
+  - name: RELOADER_IMAGE
+    value: quay.io/team/stale:v1
+  - name: RELOADER_ARG
+    value: $$(RELOADER_IMAGE)
+  - name: RELOADER_IMAGE
+    value: ` + reloader,
+			want: []string{reloader},
+		},
+		{
+			name: "repeated env name referenced after an escaped dollar",
+			container: `env:
+  - name: RELOADER_IMAGE
+    value: quay.io/team/first:v1
+  - name: RELOADER_ARG
+    value: $$$(RELOADER_IMAGE)
+  - name: RELOADER_IMAGE
+    value: ` + reloader,
+			want: []string{"quay.io/team/first:v1", reloader},
+		},
+		{
 			name: "repeated env name expanded into itself",
 			container: `env:
   - name: RELOADER_IMAGE

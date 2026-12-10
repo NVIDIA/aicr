@@ -34,6 +34,7 @@ import (
 	"github.com/opencontainers/go-digest"
 	"gopkg.in/yaml.v3"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/kubernetes/third_party/forked/golang/expansion"
 
 	"aicr.run/pkg/errors"
 )
@@ -826,7 +827,7 @@ func containerValueImages(n *yaml.Node, x *extraction) []string {
 		}
 	}
 	for i, e := range env {
-		if !envShadowed(env, i) && isPassedImage(e.Value) {
+		if isPassedImage(e.Value) && !envShadowed(env, i) {
 			out = append(out, e.Value)
 		}
 	}
@@ -840,14 +841,20 @@ type envEntry struct {
 }
 
 // envShadowed reports whether a later entry of env always replaces the value
-// of env[i] before anything can read it: a later literal value for the same
-// name, with no entry from env[i+1] through that one referencing $(name). A
-// later valueFrom does not shadow, since one that resolves to nothing leaves
-// the earlier value in place.
+// of env[i] before anything can read it. That takes a later literal value for
+// the same name, with no entry from env[i+1] through that one reading
+// $(name) as kubelet expands it, where $$ is an escaped $. A later valueFrom
+// does not shadow, since one that resolves to nothing leaves the earlier value
+// in place.
 func envShadowed(env []envEntry, i int) bool {
-	ref := "$(" + env[i].Name + ")"
+	read := false
+	readsName := func(name string) string {
+		read = read || name == env[i].Name
+		return ""
+	}
 	for _, e := range env[i+1:] {
-		if strings.Contains(e.Value, ref) {
+		expansion.Expand(e.Value, readsName)
+		if read {
 			return false
 		}
 		if e.Name == env[i].Name && e.ValueFrom == nil {
