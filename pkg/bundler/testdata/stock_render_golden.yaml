@@ -6982,9 +6982,9 @@ ocp-inference-nim:
   006-network-operator-ocp-olm/Chart.yaml: 1f8bd6266a40e8313c9de72aef2e5f49cfb15dcd7deb0d96a7f4608fb73c16a7
   006-network-operator-ocp-olm/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   006-network-operator-ocp-olm/install.sh: 8bb212a3f425ac4dd6f1d90d9a48731c5cc711695ab7ffd3598931febc22d21f
-  006-network-operator-ocp-olm/templates/operatorgroup.yaml: ad189ebb2942889a9c5d934d7d0a30d2918214eb55fb03290a4a0eb7c52d8b62
-  006-network-operator-ocp-olm/templates/subscription.yaml: 9097d480b73a356829f46e6aa4aa290c14f439a38d3ab0e45245481ce77b808a
-  006-network-operator-ocp-olm/values.yaml: e116f37e18093616fb035476fdb0de6433ba1373dceb4148b7f4c32e81f58c0e
+  006-network-operator-ocp-olm/templates/operatorgroup.yaml: 58070fcdf1331851c4818a105a36a8b0960d32097bade5757cbe099fc2dad51c
+  006-network-operator-ocp-olm/templates/subscription.yaml: b013e70654e7a3cee172938fe08ddc4707d89244b9ed3e28bf34b043cdb61aca
+  006-network-operator-ocp-olm/values.yaml: c014a2825145769c80d01246206835661806bafc3f1e55738a480bf874b6d98a
   007-network-operator-ocp/Chart.yaml: aacec0aeb91c0acbe7fac45add2716bb05efaf2e257f19486a18d039046c3965
   007-network-operator-ocp/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   007-network-operator-ocp/install.sh: c463a73bcca871f467bf5f5cf685374b794105f58321a1cdf0a566d084aae338
@@ -7032,7 +7032,7 @@ ocp-inference-nim:
   README.md: 2b056d30a9a976bcfabb7e083b1163100a031b5bbd399152187dfa28c51f475d
   UPGRADING.md: 1bfd4842009e306d952c298e47acd3a10aa8139fe04057adba905971ff67c01f
   bundle-info.yaml: b9704ca5b5d69b64680d51aa89bca97e08051d39e1bb52f45fdc654a93156330
-  checksums.txt: 99a43f507102e216c329a9abcf40226b02e8f3d03a526f1543c97b04ac298159
+  checksums.txt: 6e58da83fc82ec82bf6a3cf5226c80b3516c8e3857271af2d727e5206fdfadb0
   deploy.sh: 797b558855ef87cca43038afdf85b43811049703a05250b60fdb43076e55901d
   recipe.yaml: c17c37c93eb9c74a338b35d57fe998bbfd583094eee5edb1fbcf8a53086e932f
 ocp-training:
@@ -7067,9 +7067,9 @@ ocp-training:
   006-network-operator-ocp-olm/Chart.yaml: 1f8bd6266a40e8313c9de72aef2e5f49cfb15dcd7deb0d96a7f4608fb73c16a7
   006-network-operator-ocp-olm/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   006-network-operator-ocp-olm/install.sh: 8bb212a3f425ac4dd6f1d90d9a48731c5cc711695ab7ffd3598931febc22d21f
-  006-network-operator-ocp-olm/templates/operatorgroup.yaml: ad189ebb2942889a9c5d934d7d0a30d2918214eb55fb03290a4a0eb7c52d8b62
-  006-network-operator-ocp-olm/templates/subscription.yaml: 9097d480b73a356829f46e6aa4aa290c14f439a38d3ab0e45245481ce77b808a
-  006-network-operator-ocp-olm/values.yaml: e116f37e18093616fb035476fdb0de6433ba1373dceb4148b7f4c32e81f58c0e
+  006-network-operator-ocp-olm/templates/operatorgroup.yaml: 58070fcdf1331851c4818a105a36a8b0960d32097bade5757cbe099fc2dad51c
+  006-network-operator-ocp-olm/templates/subscription.yaml: b013e70654e7a3cee172938fe08ddc4707d89244b9ed3e28bf34b043cdb61aca
+  006-network-operator-ocp-olm/values.yaml: c014a2825145769c80d01246206835661806bafc3f1e55738a480bf874b6d98a
   007-network-operator-ocp/Chart.yaml: aacec0aeb91c0acbe7fac45add2716bb05efaf2e257f19486a18d039046c3965
   007-network-operator-ocp/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   007-network-operator-ocp/install.sh: c463a73bcca871f467bf5f5cf685374b794105f58321a1cdf0a566d084aae338
@@ -7107,7 +7107,7 @@ ocp-training:
   013-prometheus-adapter-ocp-post/values.yaml: 5ebb190165bdde828cc07fc11a7cf1c2c7e9628c88f107c885c6e80404a28f47
   README.md: 0a454e19be8aa48e17ff4950f4cb633c5ffdeae1a01ae65f84638090eda92982
   bundle-info.yaml: 5eb5776976cd4570ee719a022f5a913dd014ec27102a8508a8933a8b532f216d
-  checksums.txt: 4c2d008f4101a45e3751da2c6392fef54af64c3143195f7dc7278e5fd50e19dd
+  checksums.txt: abd67da28ff86d6ed41211da87a207a0dca80f76722e3a2142e6217203d4ffe8
   deploy.sh: 3f25ba5f28d252a254da369d2a1190577319682066fbeff77d5b7629e627af63
   recipe.yaml: 969fc381b03aec06c1245c553745f17f2f749fa2db9ec28e55d90c20aef5475c
 rke2-sles:
