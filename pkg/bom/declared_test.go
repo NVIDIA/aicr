@@ -70,6 +70,10 @@ charts:
 charts:
   - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", template: '{{env "A"}}', source: s}]}
 `, ""},
+		{"template with envOr", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", template: 'a:{{envOr "TAG" "1"}}', source: s}]}
+`, ""},
 		{"template that does not parse", `component: c
 charts:
   - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", template: '{{env "A"', source: s}]}

@@ -31,6 +31,8 @@ import (
 // functions, each of which fails unless the render gives exactly one distinct
 // value:
 //   - env NAME is the value of env var NAME on any container.
+//   - envOr NAME FALLBACK is env NAME, except that it is FALLBACK when no
+//     container sets NAME.
 //   - containerEnv CONTAINER NAME scopes env to containers named CONTAINER.
 //   - arg FLAG is the value of FLAG, written with its dashes, as FLAG=value
 //     or FLAG value in the command or args of any container.
@@ -192,6 +194,16 @@ func templateFuncs(rc *RenderedContainers) template.FuncMap {
 		"env": func(name string) (string, error) {
 			return rc.envValue("", name)
 		},
+		"envOr": func(name, fallback string) (string, error) {
+			values, err := rc.envValues("", name)
+			if err != nil {
+				return "", err
+			}
+			if len(values) == 0 {
+				return fallback, nil
+			}
+			return single(values, "env "+name)
+		},
 		"containerEnv": func(container, name string) (string, error) {
 			if container == "" {
 				return "", errors.New(errors.ErrCodeInvalidRequest, "containerEnv needs a container name")
@@ -216,6 +228,18 @@ func withDefaultTag(ref string) string {
 }
 
 func (rc *RenderedContainers) envValue(container, name string) (string, error) {
+	values, err := rc.envValues(container, name)
+	if err != nil {
+		return "", err
+	}
+	return single(values, scoped("env "+name, container))
+}
+
+// envValues returns the value of env var name on each container, or on each
+// container named container when it is non-empty. It returns an
+// ErrCodeInvalidRequest error when one sets name by valueFrom or with no
+// value.
+func (rc *RenderedContainers) envValues(container, name string) ([]string, error) {
 	var values []string
 	for _, c := range rc.containers {
 		if container != "" && c.name != container {
@@ -226,13 +250,13 @@ func (rc *RenderedContainers) envValue(container, name string) (string, error) {
 			continue
 		}
 		if v == nil {
-			return "", errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 				"container %s sets env %s by valueFrom or with no value, which the render does not show",
 				c.name, name))
 		}
 		values = append(values, *v)
 	}
-	return single(values, scoped("env "+name, container))
+	return values, nil
 }
 
 func (rc *RenderedContainers) argValue(flag string) (string, error) {

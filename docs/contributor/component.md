@@ -698,6 +698,8 @@ charts:
   functions, each of which fails unless the render sets exactly one
   distinct value:
   - `env NAME`, the value of env var `NAME` on any container
+  - `envOr NAME FALLBACK`, the same as `env`, except that it is
+    `FALLBACK` when no container sets `NAME`
   - `containerEnv CONTAINER NAME`, the same on containers named
     `CONTAINER`, for a name several containers set differently
   - `arg FLAG`, the value of `FLAG`, written with its dashes, as
@@ -706,7 +708,9 @@ charts:
 
   Use `imageTag` only when the operator reads the tag from its own image.
   A tag it compiles in, such as its build version, goes in the template
-  as a literal.
+  as a literal. Use `envOr` when the chart renders the env var only under
+  an override and the operator uses a compiled-in value otherwise, with
+  that value as `FALLBACK`.
 
   A template that yields a reference with neither a tag nor a digest
   resolves to it tagged `latest`, the image a node pulls, so `image`

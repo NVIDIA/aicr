@@ -152,6 +152,11 @@ func TestDeclaredImageResolve(t *testing.T) {
 	}{
 		{"no template", "", "lit:1", ""},
 		{"env skips a container with no name", `{{env "AGENT_IMAGE"}}`, "example.com/agent:v7", ""},
+		{"envOr of a set env", `{{envOr "AGENT_IMAGE" "example.com/fallback:v1"}}`, "example.com/agent:v7", ""},
+		{"envOr of an env no container sets", `{{envOr "MISSING" "example.com/fallback:v1"}}`,
+			"example.com/fallback:v1", ""},
+		{"envOr of an env set by valueFrom", `{{envOr "FROM_SECRET" "example.com/fallback:v1"}}`, "", "does not show"},
+		{"envOr of an env set to two values", `{{envOr "REPO" "example.com/fallback"}}/x:1`, "", "env REPO to 2 values"},
 		{"env with a null valueFrom", `{{env "NULL_FROM"}}`, "example.com/null-from:v1", ""},
 		{"env equal on every container", `example.com/x:{{env "TAG"}}`, "example.com/x:1.10", ""},
 		{"env differing across containers", `{{env "REPO"}}/x:1`, "", "2 values"},
