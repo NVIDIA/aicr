@@ -993,9 +993,7 @@ func TestCommittedRegistryValid(t *testing.T) {
 	// any reservation's intent set changes this deliberately.
 	wantNightly := map[string][]string{
 		"aws-h100": {IntentTraining, IntentInference},
-		// aws-l4 is in bring-up: manually dispatchable, out of the nightly
-		// batch until a manual intent=inference run is green.
-		"aws-l4":   {},
+		"aws-l4":   {IntentInference},
 		"gcp-h100": {IntentTraining, IntentInference},
 		// azure-h100 enrolled with [training] after the green manual
 		// acceptance run (29125390442); inference joined after a green
