@@ -525,9 +525,10 @@ func TestArtifactStaticInputWithContext(t *testing.T) {
 }
 
 // TestValidateStaticInventoryCachesAssertFiles checks that a static
-// validation run with an active inventory reads each assertFile once through
-// the composed provider, across every leaf overlay it resolves, and closes
-// that provider's cache when the run ends.
+// validation run with an active inventory hydrates each assertFile with one
+// read through the composed provider, across every leaf overlay it resolves,
+// and closes that provider's cache when the run ends. Registry validation
+// reads the file separately and is not counted.
 func TestValidateStaticInventoryCachesAssertFiles(t *testing.T) {
 	const assertFile = "checks/runner/health-check.yaml"
 	files, inventory := artifactCatalogFixture()
@@ -573,7 +574,7 @@ func TestValidateStaticInventoryCachesAssertFiles(t *testing.T) {
 		t.Fatalf("%s read through %T, want the inventory's *ArtifactProvider", assertFile, provider)
 	}
 	if reads != 1 {
-		t.Fatalf("reads of %s = %d, want 1 across three leaf overlays", assertFile, reads)
+		t.Fatalf("hydration reads of %s = %d, want 1 across three leaf overlays", assertFile, reads)
 	}
 	if assertFileScopeFor(provider) != nil {
 		t.Fatal("assertFile scope still open after ValidateStaticDirectory returned")

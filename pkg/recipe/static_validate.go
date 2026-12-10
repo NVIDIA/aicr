@@ -199,7 +199,8 @@ func validateStaticArtifactDocument(ctx context.Context, dp DataProvider, path, 
 
 func validateStaticCatalogInput(ctx context.Context, dp DataProvider, path, dataDir string, data []byte, hdr RecipeMetadataHeader, add func(string, string, error)) error {
 	// Opened here, on the provider artifact composition has settled on, so
-	// every overlay this run resolves shares one read of each assertFile.
+	// every overlay this run resolves shares one hydration read of each
+	// assertFile.
 	defer beginAssertFileScope(dp)()
 	registry, err := GetComponentRegistryFor(dp)
 	if err != nil {

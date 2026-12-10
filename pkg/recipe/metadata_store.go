@@ -2141,9 +2141,9 @@ var (
 	assertFileScopes   = map[DataProvider]*assertFileScope{}
 )
 
-// beginAssertFileScope caches assertFile reads through dp until the returned
-// func is called. Concurrent runs on the same provider share one scope, which
-// closes when the last of them ends.
+// beginAssertFileScope caches hydration's assertFile reads through dp until
+// the returned func is called. Concurrent runs on the same provider share one
+// scope, which closes when the last of them ends.
 func beginAssertFileScope(dp DataProvider) func() {
 	assertFileScopesMu.Lock()
 	defer assertFileScopesMu.Unlock()

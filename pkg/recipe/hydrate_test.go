@@ -325,8 +325,8 @@ func (p *editableAssertProvider) readCount() int {
 // TestHydrateHealthCheckAsserts_AssertFileScope covers the assertFile cache:
 // outside static validation every resolution reads through the provider, so
 // an edit between two resolutions on one provider is seen; inside a scope
-// each check is read once, a failed read is retried, and the cache ends with
-// the last scope on the provider.
+// hydration reads each check once, a failed read is retried, and the cache
+// ends with the last scope on the provider.
 func TestHydrateHealthCheckAsserts_AssertFileScope(t *testing.T) {
 	const assertFile = "checks/nfd/health-check.yaml"
 	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
