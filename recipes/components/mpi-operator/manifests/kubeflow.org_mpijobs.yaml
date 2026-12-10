@@ -16,11 +16,11 @@
 # deploy/v2beta1/mpi-operator.yaml (github.com/kubeflow/mpi-operator, commit
 # fd6ab218), the file Run:ai's installer applies. Two annotations are added
 # that upstream does not ship, helm.sh/resource-policy: keep and
-# argocd.argoproj.io/sync-options: Delete=false,Prune=false. Without them,
-# uninstalling or pruning the release or Application that owns the CRD deletes
-# it, and with it every MPIJob in the cluster. Helm reads keep from the
-# release's stored manifest, so it has to ship in the bundle. Neither stops an
-# explicit kubectl delete. Keep both when re-vendoring
+# argocd.argoproj.io/sync-options: Delete=false,Prune=false. Without them, a
+# Helm uninstall of the release that owns the CRD, or an Argo CD sync that
+# prunes it, deletes it, and with it every MPIJob in the cluster. Helm reads
+# keep from the release's stored manifest, so it has to ship in the bundle.
+# Neither stops an explicit kubectl delete. Keep both when re-vendoring
 # (TestMPIOperatorVendoredCRD checks them).
 #
 # Nothing else is changed, descriptions included. The Training Operator's five
