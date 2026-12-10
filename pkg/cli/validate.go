@@ -433,6 +433,9 @@ func warnRetainedValidatorBinding(shared validateSharedResolved, validatorSA str
 		"cleanupHint", "kubectl delete clusterrolebinding -l app.kubernetes.io/name=aicr-validator")
 }
 
+// flagBundle names the bundle that deployed the recipe being validated.
+const flagBundle = "bundle"
+
 // validationConfig holds all parameters for a validation run.
 type validationConfig struct {
 	// Input
@@ -442,6 +445,10 @@ type validationConfig struct {
 	// (--skip-check / spec.validate.execution.skipChecks). Empty runs every
 	// check the recipe declares.
 	skipChecks []string
+
+	// bundleDir is the bundle that deployed the recipe (--bundle). Empty
+	// validates without one.
+	bundleDir string
 
 	// runID is generated once, up front, for the whole `aicr validate`
 	// invocation (see validateCmd's Action) and reused here instead of a
@@ -642,6 +649,9 @@ func runValidation(
 	// knob did.
 	if len(cfg.skipChecks) > 0 {
 		opts = append(opts, aicr.WithValidationSkipChecks(cfg.skipChecks...))
+	}
+	if cfg.bundleDir != "" {
+		opts = append(opts, aicr.WithValidationBundle(cfg.bundleDir))
 	}
 
 	results, validationErr := client.ValidateState(ctx, rec, snap, opts...)
@@ -926,6 +936,17 @@ func validateCmdFlags() []cli.Flag {
 			Usage: `Path/URI to snapshot file containing actual system measurements.
 	Supports: file paths, HTTP/HTTPS URLs, or ConfigMap URIs (cm://namespace/name).
 	If not provided, an agent will be deployed to capture a fresh snapshot.`,
+			Category: catInput,
+		},
+		&cli.StringFlag{
+			Name: flagBundle,
+			Usage: `Directory of the bundle, as aicr bundle wrote it, that deployed the recipe.
+	The secondary-network-attachment check then probes the networks that bundle's
+	deployer rendered. For a Flux bundle that is the rendering with the chart
+	version and namespace the bundle records; without --bundle, a templated network
+	manifest is only compared across guessed values. Fails when the directory is
+	not a bundle, or a Flux bundle builds no chart from a component's network
+	manifests (it was then built from another recipe).`,
 			Category: catInput,
 		},
 		&cli.StringSliceFlag{
@@ -1297,7 +1318,7 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 `,
 		Flags: validateCmdFlags(),
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			if err := validateSingleValueFlags(cmd, "recipe", "snapshot", "output", "config", "namespace", "image", "job-name", "service-account-name", flagValidatorSA, "timeout", "data", "evidence-dir", "emit-attestation", "bom", "aks-gpu-pools", "oke-addons", "gke-gpu-pools", flagPush, flagImageRefs, flagIdentityToken, flagSigningKey, flagFulcioURL, flagRekorURL, flagSigningConfig); err != nil {
+			if err := validateSingleValueFlags(cmd, "recipe", "snapshot", flagBundle, "output", "config", "namespace", "image", "job-name", "service-account-name", flagValidatorSA, "timeout", "data", "evidence-dir", "emit-attestation", "bom", "aks-gpu-pools", "oke-addons", "gke-gpu-pools", flagPush, flagImageRefs, flagIdentityToken, flagSigningKey, flagFulcioURL, flagRekorURL, flagSigningConfig); err != nil {
 				return err
 			}
 
@@ -1511,6 +1532,7 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 			return runValidation(ctx, client, rec, snap, validationConfig{
 				phases:                      phases,
 				skipChecks:                  skipChecks,
+				bundleDir:                   cmd.String(flagBundle),
 				runID:                       runID,
 				kubeconfig:                  kubeconfig,
 				output:                      cmd.String("output"),

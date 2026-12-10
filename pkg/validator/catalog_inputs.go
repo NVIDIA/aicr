@@ -60,10 +60,29 @@ func DeriveCatalogInputs(ctx context.Context, dp recipe.DataProvider, cat *catal
 // that check, so a manifest it alone renders cannot fail a run that leaves it
 // out. Nothing has been written to the cluster yet.
 func (v *Validator) deriveCatalogInputs(ctx context.Context, cat *catalog.ValidatorCatalog, phases []Phase, vi *v1.ValidationInput) error {
-	return deriveCatalogInputs(ctx, v.dataProvider, vi, checksToDerive{
+	checks := checksToDerive{
 		components:        runsCheck(cat, phases, vi, v1.ExpectedResourcesCheckName, v.skipsCheck),
 		secondaryNetworks: runsCheck(cat, phases, vi, v1.SecondaryNetworkAttachmentCheckName, v.skipsCheck),
-	})
+	}
+	if v.bundleDir != "" {
+		deployment, err := derive.ReadDeployment(ctx, v.bundleDir)
+		if err != nil {
+			return err
+		}
+		checks.deployment = deployment
+	}
+	return deriveCatalogInputs(ctx, v.dataProvider, vi, checks)
+}
+
+// preflightBundle reads the bundle WithBundle names before the no-cluster
+// short-circuit, so a directory that is not a bundle fails every run, not
+// only one that derives secondary networks from it.
+func (v *Validator) preflightBundle(ctx context.Context) error {
+	if v.bundleDir == "" {
+		return nil
+	}
+	_, err := derive.ReadDeployment(ctx, v.bundleDir)
+	return err
 }
 
 // checksToDerive says which check-specific inputs a run needs: those of
@@ -72,6 +91,9 @@ func (v *Validator) deriveCatalogInputs(ctx context.Context, cat *catalog.Valida
 type checksToDerive struct {
 	components        bool
 	secondaryNetworks bool
+	// deployment is the bundle that deployed the recipe, or nil
+	// (derive.SecondaryNetworksDeployed).
+	deployment *derive.Deployment
 }
 
 // runsCheck reports whether vi declares, in one of phases, an entry of cat
@@ -115,7 +137,7 @@ func deriveCatalogInputs(ctx context.Context, dp recipe.DataProvider, vi *v1.Val
 		inputs.Components = derived
 	}
 	if checks.secondaryNetworks {
-		networks, err := derive.SecondaryNetworks(ctx, dp, vi.ComponentRefs)
+		networks, err := derive.SecondaryNetworksDeployed(ctx, dp, vi.ComponentRefs, checks.deployment)
 		if err != nil {
 			return errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 				"failed to derive the "+v1.SecondaryNetworkAttachmentCheckName+" check's inputs from the recipe catalog")

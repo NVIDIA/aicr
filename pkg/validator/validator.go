@@ -399,6 +399,9 @@ func (v *Validator) ValidatePhases(
 	if err = v.preflightForwardedEnv(cat, phases, validationInput); err != nil {
 		return nil, err
 	}
+	if err = v.preflightBundle(ctx); err != nil {
+		return nil, err
+	}
 
 	// --no-cluster: report all as skipped, no K8s calls
 	if v.NoCluster {
@@ -528,6 +531,9 @@ func (v *Validator) ValidatePhase(
 		return nil, err
 	}
 	if err = v.preflightForwardedEnv(cat, []Phase{phase}, validationInput); err != nil {
+		return nil, err
+	}
+	if err = v.preflightBundle(ctx); err != nil {
 		return nil, err
 	}
 

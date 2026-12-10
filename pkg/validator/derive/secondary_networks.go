@@ -134,6 +134,20 @@ type declaredSecondaryNetworks struct {
 //   - ErrCodeInternal when a manifest cannot be read, rendered or parsed, or
 //     one NAD or IPPool is declared twice with different content.
 func SecondaryNetworks(ctx context.Context, dp recipe.DataProvider, refs []recipe.ComponentRef) (*v1.SecondaryNetworks, error) {
+	return SecondaryNetworksDeployed(ctx, dp, refs, nil)
+}
+
+// SecondaryNetworksDeployed is SecondaryNetworks for a recipe deployed by the
+// bundle deployment describes (ReadDeployment). Each manifest is rendered
+// once, as that bundle's deployer renders it: for Flux, with the chart
+// version and namespace the bundle records, so a network whose name,
+// namespace or presence depends on them is derived as Flux deployed it. A nil
+// deployment is SecondaryNetworks.
+//
+// Errors are SecondaryNetworks', and ErrCodeInvalidRequest when a Flux
+// bundle builds no chart from a component's network manifests, since it was
+// then not built from this recipe.
+func SecondaryNetworksDeployed(ctx context.Context, dp recipe.DataProvider, refs []recipe.ComponentRef, deployment *Deployment) (*v1.SecondaryNetworks, error) {
 	// Checked before filtering: with every ref disabled, no derivation would
 	// observe the context.
 	if err := ctx.Err(); err != nil {
@@ -145,7 +159,7 @@ func SecondaryNetworks(ctx context.Context, dp recipe.DataProvider, refs []recip
 			enabled = append(enabled, ref)
 		}
 	}
-	declared, err := discoverSecondaryNetworks(ctx, dp, enabled)
+	declared, err := discoverSecondaryNetworks(ctx, dp, enabled, deployment)
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +204,8 @@ func SecondaryNetworks(ctx context.Context, dp recipe.DataProvider, refs []recip
 // spells a kind play any part.
 //
 // dp is the data provider the manifests and values are read from; nil reads
-// the embedded catalog.
+// the embedded catalog. deployment, when not nil, is the bundle that deployed
+// the recipe (networkManifest).
 //
 // Fail-closed contract: a read, render, or parse failure is an error, and so
 // is the same NAD or IPPool declared twice with different content, or a
@@ -198,7 +213,7 @@ func SecondaryNetworks(ctx context.Context, dp recipe.DataProvider, refs []recip
 // bundle formats' (networkManifest), since the networks deployed then depend
 // on the deployer. "Could not derive the networks" must never read as "the
 // recipe ships none".
-func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, refs []recipe.ComponentRef) (declaredSecondaryNetworks, error) {
+func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, refs []recipe.ComponentRef, deployment *Deployment) (declaredSecondaryNetworks, error) {
 	out := declaredSecondaryNetworks{poolSubnets: map[string]netip.Prefix{}}
 	byKey := map[string]secondaryNetwork{}
 	// sriovPrefix is the SR-IOV operator's resource prefix, resolved once, when
@@ -215,7 +230,7 @@ func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, re
 			if !v1.DeploysObjects(path) {
 				continue
 			}
-			local, flux, err := networkManifest(goCtx, dp, ref, path, i < len(ref.PreManifestFiles))
+			local, localNamespace, flux, err := networkManifest(goCtx, dp, ref, path, i < len(ref.PreManifestFiles), deployment)
 			if err != nil {
 				return declaredSecondaryNetworks{}, err
 			}
@@ -260,7 +275,7 @@ func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, re
 					return declaredSecondaryNetworks{}, err
 				}
 			}
-			networks, pools, err := secondaryNetworksFromObjects(objects, ref.Namespace, sriovPrefix)
+			networks, pools, err := secondaryNetworksFromObjects(objects, localNamespace, sriovPrefix)
 			if err != nil {
 				return declaredSecondaryNetworks{}, parseFailed(err)
 			}
@@ -328,22 +343,42 @@ var templateActionOpen = []byte("{{")
 // for every deployer and returns a nil flux; every other file is rendered and
 // returns a non-nil one. A local render failure is an error; a Flux rendering
 // that fails under a probe value is left out, since the probe is a guess.
-func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, path string, pre bool) (local []byte, flux []fluxRendering, err error) {
+//
+// localNamespace is the release namespace local's objects default to.
+//
+// A non-nil deployment replaces the guesses with what the bundle that
+// deployed the recipe records, and flux is then nil: local is the one
+// rendering that bundle's deployer gives the file. For Flux that is the
+// rendering in the chart the bundle builds, at its version and in its
+// namespace, and a bundle that builds no such chart is an error.
+func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, path string, pre bool, deployment *Deployment) (local []byte, localNamespace string, flux []fluxRendering, err error) {
+	localNamespace = ref.Namespace
+	chartName := fluxdeployer.ManifestChartName(ref, pre)
+	var deployed FluxChart
+	if deployment.isFlux() {
+		var ok bool
+		if deployed, ok = deployment.FluxCharts[chartName]; !ok {
+			return nil, "", nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+				"the bundle builds no Flux chart %s from manifest %s of component %s: "+
+					"pass the bundle built from the recipe being validated", chartName, path, ref.Name))
+		}
+		localNamespace = deployed.Namespace
+	}
 	content, err := recipe.GetManifestContentWithContext(goCtx, dp, path)
 	if err != nil {
-		return nil, nil, catalogReadError(goCtx, err,
+		return nil, "", nil, catalogReadError(goCtx, err,
 			fmt.Sprintf("failed to load manifest %s for component %s", path, ref.Name))
 	}
 	if !bytes.Contains(content, templateActionOpen) {
-		return content, nil, nil
+		return content, localNamespace, nil, nil
 	}
 	if err = goCtx.Err(); err != nil {
-		return nil, nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout,
+		return nil, "", nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout,
 			fmt.Sprintf("interrupted while rendering secondary network manifest %s", path))
 	}
 	values, err := recipe.GetComponentValuesWithContext(goCtx, dp, &ref)
 	if err != nil {
-		return nil, nil, catalogReadError(goCtx, err,
+		return nil, "", nil, catalogReadError(goCtx, err,
 			fmt.Sprintf("failed to resolve effective values for component %s", ref.Name))
 	}
 	renderFailed := func(err error) error {
@@ -351,11 +386,20 @@ func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.C
 			fmt.Sprintf("failed to render secondary network manifest %s for component %s", path, ref.Name), err)
 	}
 	input := componentRenderInput(ref, values)
+	if deployment.isFlux() {
+		input.SprigDefault = true
+		input.ChartName = chartName
+		input.ChartVersion = deployed.Version
+		input.Namespace = deployed.Namespace
+	}
 	if local, err = manifest.Render(content, input); err != nil {
-		return nil, nil, renderFailed(err)
+		return nil, "", nil, renderFailed(err)
+	}
+	if deployment != nil {
+		return local, localNamespace, nil, nil
 	}
 	input.SprigDefault = true
-	input.ChartName = fluxdeployer.ManifestChartName(ref, pre)
+	input.ChartName = chartName
 	flux = make([]fluxRendering, 0, len(fluxProbes))
 	for _, probe := range fluxProbes {
 		input.ChartVersion = probe.chartVersion
@@ -375,7 +419,7 @@ func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.C
 		}
 		flux = append(flux, fluxRendering{rendered: rendered, namespace: namespace})
 	}
-	return local, flux, nil
+	return local, localNamespace, flux, nil
 }
 
 // fluxRendering is one Flux rendering of a manifest with the release

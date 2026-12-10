@@ -892,8 +892,8 @@ a manifest-only component in a generated chart stamped with the AICR version.
 Flux also renders a component's post-manifests in a separate `-post` chart.
 So a manifest should not make the name or presence of an object a check
 derives, such as a Nodewright CR, depend on `.Chart.Version` or
-`.Chart.Name`. Secondary-network discovery also renders each network
-manifest as Flux would, with the Flux chart's name, under two probe chart
+`.Chart.Name`. Without the deploying bundle, secondary-network discovery
+also renders each network manifest as Flux would, with the Flux chart's name, under two probe chart
 versions and, for a component that names no namespace, two probe release
 namespaces, since it cannot know the AICR build's version or the Flux
 install namespace. It fails with `INVALID_REQUEST` naming the manifest when
@@ -910,11 +910,26 @@ attachment check reads must follow from the recipe's values: a network's
 name, namespace and presence, its kind, the resource it requests, whether it
 declares IPAM, and its IPAM ranges or pool subnets. A template that makes
 any of them depend on deployment settings is not supported for a checked
-object, and some such templates go undetected: for example, one
+object, and without the deploying bundle some such templates go
+undetected: for example, one
 that strips a release-namespace suffix with `trimSuffix` keeps the name under
 both probes but not under a `--flux-namespace` that matches the suffix, and
 one that emits a network only on chart major version 1 renders the same
 under both probe versions.
+
+Given the bundle that deployed the recipe (`aicr validate --bundle <dir>`,
+`WithValidationBundle` in the SDK, `validator.WithBundle`), discovery does not
+guess. `derive.ReadDeployment` reads the deployer from `bundle-info.yaml`
+and, for a Flux bundle, each local chart's version from its `Chart.yaml` and
+its install namespace from its `helmrelease.yaml` (`spec.targetNamespace`, or
+the HelmRelease's own namespace when that is empty). Each network manifest is
+then rendered once, as that deployer rendered it: for Flux, with Helm's
+`default`, in the chart the bundle builds, at that version and in that
+namespace; for every other deployer, as the local bundle formats render it.
+No probe comparison runs. A Flux bundle that builds no chart from a
+component's network manifests fails with `INVALID_REQUEST`, since it was
+built from another recipe, and a directory that is not a bundle fails before
+the `--no-cluster` short-circuit, so a wrong `--bundle` never goes unnoticed.
 
 A catalog entry can run a check under another name: its first argument names
 the check `validators.Run` dispatches on (`v1.ValidatorEntry.Check`). The

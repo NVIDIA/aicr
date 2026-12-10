@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"aicr.run/pkg/validator/ctrf"
@@ -64,5 +65,43 @@ func TestValidateCmdPlansTheStandaloneFixtureChecks(t *testing.T) {
 	}
 	if !slices.Equal(checks, []string{"secondary-network-attachment"}) {
 		t.Errorf("planned checks = %v, want only the fixture's secondary-network-attachment", checks)
+	}
+}
+
+// aicr validate --bundle reads the bundle that deployed the recipe before any
+// cluster work: a Flux bundle of the same recipe is accepted, and a directory
+// that is not a bundle fails the run instead of being ignored.
+func TestValidateCmdReadsTheDeployingBundle(t *testing.T) {
+	fixture, err := filepath.Abs(filepath.Join("..", "..", "tests", "fixtures", "standalone-catalog"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	recipePath := filepath.Join(dir, "recipe.yaml")
+	if err = RootCommand().Run(t.Context(), []string{"aicr", "recipe",
+		"--data", fixture, "--external-only", "--service", "eks", "--intent", "training", "--output", recipePath}); err != nil {
+		t.Fatalf("aicr recipe: %v", err)
+	}
+	bundleDir := filepath.Join(dir, "bundle")
+	if err = RootCommand().Run(t.Context(), []string{"aicr", "bundle", "--recipe", recipePath,
+		"--data", fixture, "--external-only", "--deployer", "flux", "--repo", "https://github.com/example/bundles.git",
+		"--output", bundleDir}); err != nil {
+		t.Fatalf("aicr bundle: %v", err)
+	}
+	snapshotPath := filepath.Join(dir, "snapshot.yaml")
+	if err = os.WriteFile(snapshotPath, []byte("kind: Snapshot\napiVersion: aicr.run/v1\nmetadata:\n  version: test\n"+
+		"measurements:\n  - type: K8s\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	validate := func(bundle string) error {
+		return RootCommand().Run(t.Context(), []string{"aicr", "validate",
+			"--recipe", recipePath, "--snapshot", snapshotPath, "--no-cluster", "--phase", "deployment",
+			"--data", fixture, "--external-only", "--bundle", bundle, "--output", filepath.Join(dir, "ctrf.json")})
+	}
+	if err = validate(bundleDir); err != nil {
+		t.Errorf("aicr validate --bundle <flux bundle>: %v", err)
+	}
+	if err = validate(t.TempDir()); err == nil || !strings.Contains(err.Error(), "bundle-info.yaml") {
+		t.Errorf("aicr validate --bundle <not a bundle> error = %v, want it to name bundle-info.yaml", err)
 	}
 }
