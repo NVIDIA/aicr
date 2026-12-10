@@ -94,8 +94,8 @@ var perconaImages = []string{
 	"docker.io/percona/percona-server-mongodb-operator:1.23.1@sha256:78c87b933e184b9af36dbb0078751862c75934c1521c33d3be4d0a38aa58dd0a",
 	perconaSetupImage,
 	"docker.io/percona/mongodb_exporter:0.55.0@sha256:97036738a551ced8134e4fb5e742df9dcac1a94a654b3a4cd9027c20ce59bb2a",
-	"docker.io/percona/percona-backup-mongodb:2.17.0@sha256:d3b1f82393991542ca1222c8c80a83830383a2fd51f064f6da939af776b9c01d",
-	"docker.io/percona/fluentbit:5.1.4-1@sha256:037b5ea087dffd844f619c61f4d211a32bec73dae0971143795579db1a3a6992",
+	"docker.io/percona/percona-backup-mongodb:2.17.1@sha256:4ca3b7d67106a2a90cef6b697d8da6b7154c0fdebd2641b2ec57e6db5e0450d9",
+	"docker.io/percona/fluentbit:5.2.1-1@sha256:a8a37acf33a24892faf40b55c0a016ebfc23b46634283f79d8fc025400311c79",
 	"docker.io/percona/pmm-client:3.11.0@sha256:e38678bc3b16eba0b0a823ddb26d31f0e85bc960b579deaba00fdd74cabd5587",
 }
 
