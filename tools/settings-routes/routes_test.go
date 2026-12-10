@@ -419,8 +419,11 @@ func TestRunCheck(t *testing.T) {
 	if err := os.WriteFile(stale, []byte("groups: [a]\nroutes:\n  - keys: [no_such.key]\n    groups: [a]\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := run(io.Discard, stale, "", "", "", "", true, ""); err == nil {
-		t.Error("-check passed a table whose pattern matches no key")
+	// The fixture also leaves every real key unrouted, so a bare error would
+	// pass even if -check stopped reporting stale patterns.
+	if err := run(io.Discard, stale, "", "", "", "", true, ""); err == nil ||
+		!strings.Contains(err.Error(), "route patterns match no key: no_such.key") {
+		t.Errorf("-check on a stale pattern: err = %v, want it to name no_such.key", err)
 	}
 }
 

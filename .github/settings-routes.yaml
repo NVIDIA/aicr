@@ -17,7 +17,9 @@
 # It says which workflow groups read each pin, so a PR that changes one pin
 # runs only the workflows that use it (#4281). Rules:
 #   - A key no route matches selects every group. List only keys whose readers
-#     are known; a new key runs everything until it is routed here.
+#     are known; a new key runs everything until it is routed here. That is a
+#     runtime fallback only: TestRepoTable and -check fail on an unrouted key,
+#     so a new pin still needs a route to merge.
 #   - A deleted key selects every group.
 #   - A PR that changes .settings.yaml and also edits this file or
 #     tools/settings-routes selects every group. An edit to those alone does
