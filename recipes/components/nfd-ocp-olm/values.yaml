@@ -18,8 +18,9 @@
 namespace: openshift-nfd
 # The cluster's OpenShift minor release, such as "4.20" (#3660). Red Hat builds
 # NFD separately for each release, so it selects that release's build from
-# subscription.pins; a release with no pinned build fails the render. Empty,
-# with no startingCSV, leaves NFD unpinned.
+# subscription.pins; a release with no pinned build fails the render. An
+# explicit startingCSV wins and skips that check. Empty, with no startingCSV,
+# leaves NFD unpinned.
 openshiftVersion: ""
 subscription:
   name: nfd
