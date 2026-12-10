@@ -329,3 +329,24 @@ func TestDiscoverSecondaryNetworks_DeployedChartTemplateNames(t *testing.T) {
 		})
 	}
 }
+
+// A path a base recipe and an overlay spell differently, such as net.yaml
+// and ./net.yaml, is one file in the Flux chart, as Helm renders it, and
+// either spelling finds its rendering.
+func TestDiscoverSecondaryNetworks_DeployedChartPathSpellings(t *testing.T) {
+	t.Parallel()
+	const path = "components/nets/manifests/net.yaml"
+	nad := "apiVersion: k8s.cni.cncf.io/v1\nkind: NetworkAttachmentDefinition\nmetadata:\n  name: {{ .Chart.Name }}-net\n" +
+		"  namespace: site-networks\nspec:\n  config: '{\"type\":\"macvlan\"}'\n"
+	dp := providertest.NewMap(map[string][]byte{path: []byte(nad)})
+	ref := recipe.ComponentRef{Name: "nets", Chart: "nets", ManifestFiles: []string{path, "./" + path}}
+	deployment := &Deployment{Deployer: "flux", Components: map[string]bool{"nets": true},
+		FluxCharts: map[string]FluxChart{"nets-post": {Version: "1.7.0", Namespace: "flux-gpu"}}}
+	got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref}, deployment)
+	if err != nil {
+		t.Fatalf("discoverSecondaryNetworks() error = %v", err)
+	}
+	if keys := strings.Join(networkKeys(got.networks), ","); keys != "site-networks/nets-post-net" {
+		t.Errorf("networks = %q, want site-networks/nets-post-net", keys)
+	}
+}

@@ -939,10 +939,11 @@ unless chart digest tracking is disabled, and the bundle records neither the
 digest nor that setting. That manifest is rendered at the chart's version
 and under two stand-in digests that differ in every character. Any of the
 three failing to render or decode is an error, and the run fails with
-`INVALID_REQUEST` when their networks differ. This catches a network that
-depends on whether a digest is present or on any one character of it, not
-every possible dependence, so the networks must still not depend on the
-digest.
+`INVALID_REQUEST` when their networks differ. This catches some
+digest-dependent networks, such as one that prints the digest or depends on
+whether one is present, but not all: a network that exists only when the
+digest ends in `a` is absent under all three versions. The networks must not
+depend on the digest.
 
 A component the bundle leaves out, such as `dra-node-labeler` without DRA
 eviction, deploys no networks and is skipped; the bundle's releases list the

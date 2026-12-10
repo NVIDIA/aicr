@@ -443,7 +443,7 @@ func manifestRenderings(goCtx context.Context, dp recipe.DataProvider, ref recip
 		}
 		charts[pre] = chart
 	}
-	renderings := chart.renderings[path]
+	renderings := chart.renderings[fluxTemplateName(fluxdeployer.ManifestChartName(ref, pre), path)]
 	if len(renderings) == 0 {
 		return nil, "", nil, errors.New(errors.ErrCodeInternal, fmt.Sprintf(
 			"rendering Flux chart %s produced no output for manifest %s", fluxdeployer.ManifestChartName(ref, pre), path))
@@ -456,8 +456,8 @@ func manifestRenderings(goCtx context.Context, dp recipe.DataProvider, ref recip
 
 // fluxChart is the chart a Flux bundle builds from one component's
 // pre-manifests or manifests, rendered: each deployed file's renderings, one
-// per chart version (fluxChartVersions), and the namespace its objects
-// default to.
+// per chart version (fluxChartVersions), by its template name
+// (fluxTemplateName), and the namespace its objects default to.
 type fluxChart struct {
 	renderings map[string][][]byte
 	namespace  string
@@ -483,12 +483,7 @@ func fluxChartRenderings(goCtx context.Context, dp recipe.DataProvider, ref reci
 	if pre {
 		paths = ref.PreManifestFiles
 	}
-	// Each file joins the template set under the name Helm gives it: Flux
-	// writes it to templates/ at its cleaned path, and Helm names it
-	// <chart>/templates/<path>. The name sets the file's place in Helm's
-	// parse order, and a template can call another file by it.
 	files := make(map[string][]byte, len(paths))
-	recipePaths := make(map[string]string, len(paths))
 	templated := false
 	for _, file := range paths {
 		content, err := recipe.GetManifestContentWithContext(goCtx, dp, file)
@@ -496,9 +491,7 @@ func fluxChartRenderings(goCtx context.Context, dp recipe.DataProvider, ref reci
 			return fluxChart{}, catalogReadError(goCtx, err,
 				fmt.Sprintf("failed to load manifest %s for component %s", file, ref.Name))
 		}
-		name := pathpkg.Join(chartName, "templates", pathpkg.Clean(filepath.ToSlash(file)))
-		files[name] = content
-		recipePaths[name] = file
+		files[fluxTemplateName(chartName, file)] = content
 		templated = templated || bytes.Contains(content, templateActionOpen)
 	}
 	var values map[string]any
@@ -526,11 +519,19 @@ func fluxChartRenderings(goCtx context.Context, dp recipe.DataProvider, ref reci
 				fmt.Sprintf("failed to render Flux chart %s of component %s", chartName, ref.Name), err)
 		}
 		for name, content := range rendered {
-			file := recipePaths[name]
-			out.renderings[file] = append(out.renderings[file], content)
+			out.renderings[name] = append(out.renderings[name], content)
 		}
 	}
 	return out, nil
+}
+
+// fluxTemplateName is the name Helm gives the template Flux writes for path
+// in chart: Flux writes the file to templates/ at its cleaned path, and Helm
+// names it <chart>/templates/<path>. The name sets the file's place in Helm's
+// parse order and is what another template calls it by. Two spellings of one
+// path, such as net.yaml and ./net.yaml, name one file.
+func fluxTemplateName(chart, path string) string {
+	return pathpkg.Join(chart, "templates", pathpkg.Clean(filepath.ToSlash(path)))
 }
 
 // fluxChartVersions are the chart versions Flux can render chart with. A
@@ -553,8 +554,9 @@ func fluxChartVersions(chart FluxChart) []string {
 
 // ociDigestStandIns stand in for the build metadata helm-controller sets on
 // an OCI chart's version, 12 characters of the artifact digest. They differ
-// in every character, so a network that depends on any one character of the
-// digest renders differently under them.
+// in every character, so a network that prints the digest, or part of it,
+// renders differently under them; one that tests the digest for a value
+// neither stand-in has does not.
 var ociDigestStandIns = [2]string{"000000000000", "ffffffffffff"}
 
 // fluxRendering is one Flux rendering of a manifest with the release
