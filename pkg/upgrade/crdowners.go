@@ -44,8 +44,9 @@ const (
 //
 // Like AtRisk it is always present and never reaches FailsRun. Only CRDs in
 // a component's manifest files are covered, not those an upstream chart or a
-// Kustomize build carries. A manifest file that names a CRD and holds a
-// template action leaves the check unrun.
+// Kustomize build carries, nor one whose kind is a template action or spelled
+// with escape sequences. A manifest file that names a CRD and holds a template
+// action leaves the check unrun.
 type CRDOwnersReport struct {
 	// Checked reports the check having run: every CRD the target installs
 	// from manifest files was compared with the cluster, or there were none.
