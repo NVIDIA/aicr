@@ -285,6 +285,13 @@ func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, re
 					return declaredSecondaryNetworks{}, parseFailed(ferr)
 				}
 				if !sameSecondaryNetworks(networks, fluxNetworks) || !maps.Equal(pools, fluxPools) {
+					if deployment != nil {
+						return declaredSecondaryNetworks{}, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+							"manifest %s for component %s declares different secondary networks when Flux pulls its chart "+
+								"from an OCI artifact, whose chart version helm-controller gives the artifact digest as build "+
+								"metadata: the networks deployed depend on the digest, so do not use .Chart.Version's build "+
+								"metadata in them", path, ref.Name))
+					}
 					return declaredSecondaryNetworks{}, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 						"manifest %s for component %s declares different secondary networks as Flux renders it in the cluster, "+
 							"with Helm's default and its own chart and namespace, than as the local bundle formats render it, "+
@@ -347,10 +354,12 @@ var templateActionOpen = []byte("{{")
 // localNamespace is the release namespace local's objects default to.
 //
 // A non-nil deployment replaces the guesses with what the bundle that
-// deployed the recipe records, and flux is then nil: local is the one
-// rendering that bundle's deployer gives the file. For Flux that is the
-// rendering in the chart the bundle builds, at its version and in its
-// namespace, and a bundle that builds no such chart is an error.
+// deployed the recipe records: local is the rendering that bundle's deployer
+// gives the file, and flux is nil. For Flux that is the rendering in the
+// chart the bundle builds, at its version and in its namespace, and a bundle
+// that builds no such chart is an error. A chart Flux pulls from an OCI
+// artifact also gets one flux rendering, under the version with a stand-in
+// for the digest helm-controller adds, which must declare the same networks.
 func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, path string, pre bool, deployment *Deployment) (local []byte, localNamespace string, flux []fluxRendering, err error) {
 	localNamespace = ref.Namespace
 	chartName := fluxdeployer.ManifestChartName(ref, pre)
@@ -395,6 +404,18 @@ func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.C
 	if local, err = manifest.Render(content, input); err != nil {
 		return nil, "", nil, renderFailed(err)
 	}
+	if deployment.isFlux() && deployed.OCI {
+		// helm-controller replaces the version's build metadata with the
+		// artifact digest, which no bundle records: the networks must not
+		// depend on it, so the rendering under a stand-in is compared.
+		base, _, _ := strings.Cut(deployed.Version, "+")
+		input.ChartVersion = base + ociDigestStandIn
+		rendered, rerr := manifest.Render(content, input)
+		if rerr != nil {
+			return nil, "", nil, renderFailed(rerr)
+		}
+		return local, localNamespace, []fluxRendering{{rendered: rendered, namespace: localNamespace}}, nil
+	}
 	if deployment != nil {
 		return local, localNamespace, nil, nil
 	}
@@ -421,6 +442,10 @@ func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.C
 	}
 	return local, localNamespace, flux, nil
 }
+
+// ociDigestStandIn stands in for the build metadata helm-controller sets on
+// an OCI chart's version, 12 characters of the artifact digest.
+const ociDigestStandIn = "+000000000000"
 
 // fluxRendering is one Flux rendering of a manifest with the release
 // namespace it was rendered in, which is the namespace its objects default

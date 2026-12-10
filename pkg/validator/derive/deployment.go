@@ -42,11 +42,19 @@ type Deployment struct {
 
 // FluxChart is the context Flux renders one local manifest chart in: the
 // chart's version, which its templates read as .Chart.Version, and the
-// release namespace its objects default to.
+// release namespace its objects default to. OCI reports a chart Flux pulls
+// from an OCI artifact (the HelmRelease's chartRef names an
+// ExternalArtifact), whose version helm-controller gives the artifact digest
+// as build metadata.
 type FluxChart struct {
 	Version   string
 	Namespace string
+	OCI       bool
 }
+
+// externalArtifactKind is the chartRef kind of a HelmRelease whose chart
+// Flux pulls from an OCI artifact.
+const externalArtifactKind = "ExternalArtifact"
 
 // isFlux reports whether d records a Flux bundle.
 func (d *Deployment) isFlux() bool {
@@ -74,6 +82,9 @@ type fluxHelmReleaseFields struct {
 	} `yaml:"metadata"`
 	Spec struct {
 		TargetNamespace string `yaml:"targetNamespace"`
+		ChartRef        struct {
+			Kind string `yaml:"kind"`
+		} `yaml:"chartRef"`
 	} `yaml:"spec"`
 }
 
@@ -144,7 +155,8 @@ func ReadDeployment(ctx context.Context, dir string) (*Deployment, error) {
 			return nil, errors.New(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("%s names no namespace for release %s", manifestPath, release.Name))
 		}
-		d.FluxCharts[release.Name] = FluxChart{Version: chart.Version, Namespace: namespace}
+		d.FluxCharts[release.Name] = FluxChart{Version: chart.Version, Namespace: namespace,
+			OCI: hr.Spec.ChartRef.Kind == externalArtifactKind}
 	}
 	return d, nil
 }

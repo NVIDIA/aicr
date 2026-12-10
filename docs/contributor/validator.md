@@ -926,10 +926,16 @@ the HelmRelease's own namespace when that is empty). Each network manifest is
 then rendered once, as that deployer rendered it: for Flux, with Helm's
 `default`, in the chart the bundle builds, at that version and in that
 namespace; for every other deployer, as the local bundle formats render it.
-No probe comparison runs. A Flux bundle that builds no chart from a
-component's network manifests fails with `INVALID_REQUEST`, since it was
-built from another recipe, and a directory that is not a bundle fails before
-the `--no-cluster` short-circuit, so a wrong `--bundle` never goes unnoticed.
+No probe comparison runs, with one exception: a chart Flux pulls from an
+OCI artifact (its HelmRelease's `chartRef` names an `ExternalArtifact`) gets
+the artifact digest as build metadata on its version from helm-controller,
+which the bundle cannot record, so the manifest is also rendered with a
+stand-in digest and fails with `INVALID_REQUEST` when the networks differ, as
+`pkg/bundler/readiness.go` does for the NicClusterPolicy probe. A Flux bundle
+that builds no chart from a component's network manifests fails with
+`INVALID_REQUEST`, and a directory that is not a bundle fails before the
+`--no-cluster` short-circuit. Nothing else ties the bundle to the recipe:
+a bundle of another recipe that builds the same charts is accepted.
 
 A catalog entry can run a check under another name: its first argument names
 the check `validators.Run` dispatches on (`v1.ValidatorEntry.Check`). The

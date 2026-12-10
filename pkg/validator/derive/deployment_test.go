@@ -92,6 +92,11 @@ func TestReadDeployment(t *testing.T) {
 			files: map[string]string{"nets-post/Chart.yaml": testChart, "nets-post/helmrelease.yaml": helmRelease("apps")},
 			want: &Deployment{Deployer: "flux", FluxCharts: map[string]FluxChart{
 				"nets-post": {Version: "1.7.0", Namespace: "apps"}}}},
+		{name: "flux release pulled from an OCI artifact", deployer: "flux",
+			files: map[string]string{"nets-post/Chart.yaml": testChart,
+				"nets-post/helmrelease.yaml": helmRelease("") + "  chartRef:\n    kind: ExternalArtifact\n    name: nets-post-chart\n"},
+			want: &Deployment{Deployer: "flux", FluxCharts: map[string]FluxChart{
+				"nets-post": {Version: "1.7.0", Namespace: "flux-gpu", OCI: true}}}},
 		{name: "other deployers record no charts", deployer: "helm",
 			want: &Deployment{Deployer: "helm"}},
 		{name: "chart named for another release", deployer: "flux",
@@ -173,6 +178,8 @@ func TestDiscoverSecondaryNetworks_Deployed(t *testing.T) {
 	ref := recipe.ComponentRef{Name: "nets", Chart: "nets", ManifestFiles: []string{path},
 		Overrides: map[string]any{"enabled": false}}
 	flux := &Deployment{Deployer: "flux", FluxCharts: map[string]FluxChart{"nets-post": {Version: "1.7.0", Namespace: "flux-gpu"}}}
+	ociFlux := &Deployment{Deployer: "flux", FluxCharts: map[string]FluxChart{
+		"nets-post": {Version: "1.7.0", Namespace: "flux-gpu", OCI: true}}}
 
 	tests := []struct {
 		name       string
@@ -188,6 +195,12 @@ func TestDiscoverSecondaryNetworks_Deployed(t *testing.T) {
 		{name: "flux deployment ships Flux's rendering", manifest: localOnly, deployment: flux},
 		{name: "untemplated object lands in the flux install namespace", manifest: nad(""),
 			deployment: flux, wantKeys: "flux-gpu/rdma-net"},
+		{name: "OCI flux deployment rejects a network named for the full chart version",
+			manifest:   strings.Replace(nad("apps"), "name: rdma-net", "name: rdma-{{ .Chart.Version | replace \"+\" \"-\" }}", 1),
+			deployment: ociFlux, wantErr: "pulls its chart from an OCI artifact"},
+		{name: "OCI flux deployment accepts a network gated on the major version",
+			manifest:   "{{- if eq (slice .Chart.Version 0 2) \"1.\" }}\n" + nad("apps") + "{{- end }}\n",
+			deployment: ociFlux, wantKeys: "apps/rdma-net"},
 		{name: "flux deployment without the component's chart", manifest: nad("apps"),
 			deployment: &Deployment{Deployer: "flux", FluxCharts: map[string]FluxChart{}},
 			wantErr:    "builds no Flux chart nets-post"},

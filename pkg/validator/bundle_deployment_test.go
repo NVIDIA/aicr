@@ -27,6 +27,7 @@ import (
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/validator/catalog"
+	"aicr.run/pkg/validator/derive"
 	v1 "aicr.run/pkg/validator/v1"
 )
 
@@ -157,6 +158,10 @@ func TestDeriveCatalogInputsWithTheDeployingBundle(t *testing.T) {
 		{name: "flux bundle in the default namespace",
 			bundle: writeBundle(t, rec, config.WithDeployer(config.DeployerFlux), config.WithRepoURL(repo)),
 			want:   []string{"site-networks/fixture-rdma-net", "site-networks/fixture-v1-net"}},
+		{name: "flux bundle pulled from an OCI artifact",
+			bundle: writeBundle(t, rec, config.WithDeployer(config.DeployerFlux), config.WithRepoURL(repo),
+				config.WithOCISourceName("aicr-bundle")),
+			want: []string{"site-networks/fixture-rdma-net", "site-networks/fixture-v1-net"}},
 		{name: "helm bundle renders locally",
 			bundle: writeBundle(t, rec, config.WithDeployer(config.DeployerHelm)),
 			want:   []string{"site-networks/fixture-rdma-net"}},
@@ -200,6 +205,36 @@ func TestDeriveCatalogInputsRejectsAForeignBundle(t *testing.T) {
 			errorstest.WantReportedCode(t, err, tt.wantCode)
 			if err == nil || !strings.Contains(err.Error(), tt.wantSub) {
 				t.Errorf("deriveCatalogInputs() error = %v, want it to mention %q", err, tt.wantSub)
+			}
+		})
+	}
+}
+
+// The Flux deployer's own output is what ReadDeployment reads: the chart
+// version it stamps, the namespace it installs into, and, for an OCI source,
+// the ExternalArtifact chartRef.
+func TestReadDeploymentOfARealFluxBundle(t *testing.T) {
+	_, _, rec := deployedNetworkFixture(t)
+	const repo = "https://github.com/example/bundles.git"
+	tests := []struct {
+		name string
+		opts []config.Option
+		want derive.FluxChart
+	}{
+		{"git source", []config.Option{config.WithFluxNamespace("flux-gpu")},
+			derive.FluxChart{Version: "1.7.0", Namespace: "flux-gpu"}},
+		{"oci source", []config.Option{config.WithOCISourceName("aicr-bundle")},
+			derive.FluxChart{Version: "1.7.0", Namespace: config.DefaultFluxNamespace, OCI: true}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := append([]config.Option{config.WithDeployer(config.DeployerFlux), config.WithRepoURL(repo)}, tt.opts...)
+			d, err := derive.ReadDeployment(t.Context(), writeBundle(t, rec, opts...))
+			if err != nil {
+				t.Fatalf("ReadDeployment() error = %v", err)
+			}
+			if got := d.FluxCharts["site-operator-post"]; got != tt.want {
+				t.Errorf("site-operator-post = %+v, want %+v", got, tt.want)
 			}
 		})
 	}
