@@ -19,13 +19,103 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"aicr.run/pkg/bom"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/helm/helmtest"
 )
+
+func TestEmbeddedManifestImages(t *testing.T) {
+	nic := "kind: NicClusterPolicy\nspec:\n  ofedDriver:\n    repository: nvcr.io/nvidia/mellanox\n" +
+		"    image: doca-driver\n    version: doca3.4.0\n"
+	arm := bom.DriverTarget{OSID: "ubuntu", OSVersion: "24.04", Arch: bom.ArchARM64}
+	tests := []struct {
+		name     string
+		files    map[string]string // recipes tree content
+		symlinks map[string]string // recipes tree path to symlink target
+		targets  catalogDriverTargets
+		want     []string
+		wantWarn []string         // substrings of the warnings, in order
+		wantCode errors.ErrorCode // empty when no error is expected
+	}{
+		{name: "images of every YAML file under the manifests directory",
+			files: map[string]string{
+				"components/op/manifests/op.yaml":            opDeployment,
+				"components/op/manifests/nested/helper.yaml": "image: example.com/op/helper:1.0.0\n",
+				"components/op/manifests/README":             "image: example.com/op/ignored:1.0.0\n",
+				"components/other/manifests/other.yaml":      "image: example.com/other:1.0.0\n",
+			},
+			want: []string{"example.com/op/helper:1.0.0", "example.com/op/initc:1.0.0", "example.com/op/operator:1.0.0"}},
+		{name: "images in walk order with repeats",
+			files: map[string]string{
+				"components/op/manifests/a.yaml": "image: example.com/op/b:1.0.0\n---\nimage: example.com/op/a:1.0.0\n",
+				"components/op/manifests/b.yaml": "image: example.com/op/a:1.0.0\n",
+			},
+			want: []string{"example.com/op/a:1.0.0", "example.com/op/b:1.0.0", "example.com/op/a:1.0.0"}},
+		{name: "no manifests directory", files: map[string]string{"components/op/values.yaml": "{}\n"}},
+		{name: "manifests path that is a file", files: map[string]string{"components/op/manifests": opDeployment}},
+		{name: "manifest that does not parse",
+			files: map[string]string{
+				"components/op/manifests/bad.yaml": "image: [unclosed\n",
+				"components/op/manifests/op.yaml":  opDeployment,
+			},
+			want: []string{"example.com/op/initc:1.0.0", "example.com/op/operator:1.0.0"}, wantWarn: []string{"parse "}},
+		{name: "manifest that is a dangling symlink",
+			files:    map[string]string{"components/op/manifests/op.yaml": opDeployment},
+			symlinks: map[string]string{"components/op/manifests/gone.yaml": "missing.yaml"},
+			wantWarn: []string{"walk manifests: "}},
+		{name: "walk failure keeps the images read before it",
+			files:    map[string]string{"components/op/manifests/op.yaml": opDeployment},
+			symlinks: map[string]string{"components/op/manifests/zz.yaml": "missing.yaml"},
+			want:     []string{"example.com/op/initc:1.0.0", "example.com/op/operator:1.0.0"},
+			wantWarn: []string{"walk manifests: "}},
+		{name: "driver qualified for the target of its manifest",
+			files:   map[string]string{"components/op/manifests/nic.yaml": nic},
+			targets: catalogDriverTargets{manifests: map[string][]bom.DriverTarget{"components/op/manifests/nic.yaml": {arm}}},
+			want:    []string{"nvcr.io/nvidia/mellanox/doca-driver:doca3.4.0-ubuntu24.04-arm64"}},
+		{name: "driver no recipe deploys",
+			files:    map[string]string{"components/op/manifests/nic.yaml": nic},
+			wantWarn: []string{"driver image nvcr.io/nvidia/mellanox/doca-driver:doca3.4.0: no recipe that deploys it"}},
+		{name: "invalid structured image descriptor",
+			files: map[string]string{"components/op/manifests/policy.yaml": "kind: NicClusterPolicy\nspec:\n" +
+				"  ofedDriver:\n    repository: nvcr.io/nvidia/mellanox\n    image: doca-driver\n" +
+				"    version: sha256:not-a-digest\n"},
+			wantCode: errors.ErrCodeInvalidRequest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := writeRecipeTree(t, tt.files)
+			for link, target := range tt.symlinks {
+				if err := os.Symlink(target, filepath.Join(root, "recipes", link)); err != nil {
+					t.Fatalf("symlink: %v", err)
+				}
+			}
+			got, warnings, _, err := embeddedManifestImages(root, "op", tt.targets)
+			if tt.wantCode != "" {
+				errorstest.WantReportedCode(t, err, tt.wantCode)
+				return
+			}
+			if err != nil {
+				t.Fatalf("embeddedManifestImages() error = %v", err)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("embeddedManifestImages() = %v, want %v", got, tt.want)
+			}
+			if len(warnings) != len(tt.wantWarn) {
+				t.Fatalf("warnings = %q, want %d containing %q", warnings, len(tt.wantWarn), tt.wantWarn)
+			}
+			for i, want := range tt.wantWarn {
+				if !strings.Contains(warnings[i], want) {
+					t.Errorf("warnings[%d] = %q, want it to contain %q", i, warnings[i], want)
+				}
+			}
+		})
+	}
+}
 
 // writeTestRegistry writes a minimal registry YAML to path and returns the
 // repo root directory (parent of recipes/).
