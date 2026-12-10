@@ -36,9 +36,10 @@ Snapshot-based generation requires
 instead of resolving to a bundle with no GPU stack.
 
 The `mistral-managed` bundle still installs the NVIDIA DRA driver, so the
-pre-flight of its `deploy.sh` lists the CRDs in `resource.nvidia.com` as
-possibly orphaned. Mistral's GPU Operator installs `computedomains` and
-`computedomaincliques` in that group from v26.7.0: do not delete them.
+pre-flight of a `--deployer helm` bundle's `deploy.sh` notes the CRDs already
+present in `resource.nvidia.com`. Mistral's GPU Operator installs
+`computedomains` and `computedomaincliques` in that group from v26.7.0: do not
+delete them.
 
 Mistral's GPU Operator installs as Helm release `gpu-operator` in namespace
 `gpu-operator`, the coordinates the recipe also uses. To tell the two apart,
@@ -108,9 +109,9 @@ Earlier AICR releases resolved these clusters as `service: metal3`. A
 `--data` overlay keyed on `service: metal3` for a Mistral cluster no longer
 matches a snapshot of it: rekey that overlay to `service: mistral`.
 
-An AICR Operator `ClusterRuntime` whose active plan was resolved as `metal3`
-re-resolves as `mistral` after the upgrade, which selects this recipe and its
-`gpuStack` profile. Choose the value before you upgrade the operator; see
+This is the first recipe for Mistral clusters, and no existing plan upgrades
+to it: an AICR Operator `ClusterRuntime` whose active plan was resolved as
+`metal3` reports `CriteriaConflict` and keeps its plan. See
 [A Metal3 runtime on a Mistral cluster](../operator/troubleshooting.md#a-metal3-runtime-on-a-mistral-cluster).
 
 ```bash
@@ -186,7 +187,7 @@ replaces the whole list, so pass every argument you want to keep:
 
 ```bash
 aicr bundle --recipe recipe.yaml --deployer argocd \
-  --accelerated-node-selector "${GPU_NODES}" \
+  --accelerated-node-selector "${GB300_NODES}" \
   --set-json 'nktp:metrics-server.args=[]' \
   --output ./bundle
 ```
