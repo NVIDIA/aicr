@@ -3375,8 +3375,9 @@ What has run, all by hand on GKE under Run:ai 3.0.26:
   webhook already off.** `RunaiConfig` reached Available, Run:ai's report
   showed `lws` and `knative` available, the deployment checks passed, the
   conformance checks passed except `robust-controller`, which skips because
-  the leaf has neither `kubeflow-trainer` nor `dynamo-platform`, and the
-  `runai-serve` step passed. No NIM service was created on that install.
+  the leaf has neither `kubeflow-trainer` nor `dynamo-platform` (both Run:ai
+  inference leaves have since dropped that check), and the `runai-serve` step
+  passed. No NIM service was created on that install.
 
 On that GKE cluster every NIM container also needed `/usr/local/nvidia/lib64`
 on `LD_LIBRARY_PATH` to find the GPU driver GKE installs, with or without

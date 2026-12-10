@@ -57,8 +57,8 @@ Today every committed pointer is `community`, published from a contributor fork 
 {/* BEGIN AICR-HEALTH */}
 ## Summary
 
-- Recipes: **87**
-- Pass: **87** · Warn: **0** · Fail: **0** · Unknown: **0**
+- Recipes: **89**
+- Pass: **89** · Warn: **0** · Fail: **0** · Unknown: **0**
 
 ## Recipes
 
@@ -98,7 +98,7 @@ Today every committed pointer is `community`, published from a contributor fork 
 | h100-eks-amazonlinux-inference-dynamo | eks | h100 | amazonlinux | inference | dynamo | pass | R:0 D:4 P:1 C:12 | pending | — |
 | h100-eks-ubuntu-inference-dynamo | eks | h100 | ubuntu | inference | dynamo | pass | R:0 D:4 P:1 C:12 | [eks/h100-ubuntu/inference-dynamo](https://validation.aicr.run/#/eks/h100-ubuntu/inference-dynamo) | — |
 | h100-eks-ubuntu-inference-nim | eks | h100 | ubuntu | inference | nim | pass | R:0 D:4 P:0 C:12 | pending | — |
-| h100-eks-ubuntu-inference-runai | eks | h100 | ubuntu | inference | runai | pass | R:0 D:4 P:0 C:12 | pending | — |
+| h100-eks-ubuntu-inference-runai | eks | h100 | ubuntu | inference | runai | pass | R:0 D:4 P:0 C:11 | pending | — |
 | h100-eks-ubuntu-training-kubeflow | eks | h100 | ubuntu | training | kubeflow | pass | R:0 D:4 P:3 C:11 | [eks/h100-ubuntu/training-kubeflow](https://validation.aicr.run/#/eks/h100-ubuntu/training-kubeflow) | — |
 | h100-eks-ubuntu-training-kueue | eks | h100 | ubuntu | training | kueue | pass | R:0 D:4 P:1 C:10 | pending | — |
 | h100-eks-ubuntu-training-runai | eks | h100 | ubuntu | training | runai | pass | R:0 D:4 P:1 C:10 | pending | — |
@@ -120,7 +120,7 @@ Today every committed pointer is `community`, published from a contributor fork 
 | gb300-gke-cos-inference-dynamo | gke | gb300 | cos | inference | dynamo | pass | R:0 D:4 P:0 C:12 | pending | — |
 | gb300-gke-cos-training-kubeflow | gke | gb300 | cos | training | kubeflow | pass | R:0 D:4 P:0 C:11 | pending | — |
 | h100-gke-cos-inference-dynamo | gke | h100 | cos | inference | dynamo | pass | R:0 D:4 P:1 C:12 | pending | — |
-| h100-gke-cos-inference-runai | gke | h100 | cos | inference | runai | pass | R:0 D:4 P:0 C:12 | pending | community |
+| h100-gke-cos-inference-runai | gke | h100 | cos | inference | runai | pass | R:0 D:4 P:0 C:11 | pending | community |
 | h100-gke-cos-training-kubeflow | gke | h100 | cos | training | kubeflow | pass | R:0 D:6 P:1 C:11 | pending | community |
 | h100-gke-cos-training-kueue | gke | h100 | cos | training | kueue | pass | R:0 D:6 P:1 C:10 | pending | — |
 | h100-gke-cos-training-runai | gke | h100 | cos | training | runai | pass | R:0 D:6 P:1 C:10 | pending | community |

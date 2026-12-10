@@ -4083,10 +4083,10 @@ h100-eks-ubuntu-inference-runai:
   023-runai-cluster/values.yaml: f085bf9a8e9c6e2cbd8e1bdea9c9139c9610e81e6fb57cd79da9a1f6e52b91e7
   README.md: bda0aca3daa7e9ec22269bdee8ddb64edfc8dbe520c6431b67bc0f5ca4cd1c58
   UPGRADING.md: e5fd3334ec042e3b09b215c5c1a3e1459fc99c1744d50d9afbfbc2d31be60808
-  bundle-info.yaml: 0c07fbce79e5be98cc74d97dedd64da4ae905694bc565e0cca98097747d5bff7
-  checksums.txt: 2b0c528f0cedd9b4e8d8f92a77f84ffbd5fc934075c856fd6224d8163fc6abd8
+  bundle-info.yaml: a136b20a1c8652a01f65357a1fa81352e266abbcd5de75eb18276702231fd6c8
+  checksums.txt: b0a3e5648997ea19d53c372981f643d17bfa22ce4e2ecca1c43df60c09075538
   deploy.sh: ed5dcd410f2108afb81a7a3a88cb813a58c41010ecec6c1db016c1a84ab6d3fb
-  recipe.yaml: be7f75a0f60feda717e0e00987456ab4b99e29ed172e6b2e1c9d1c13cf75a974
+  recipe.yaml: 010018f626d8ef75c07df814f9a09896b496120d767d8e5ec5e077de6c4bc2c2
 h100-eks-ubuntu-training-kubeflow:
   001-aws-efa/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-aws-efa/install.sh: 17bd5564fa944a7b2d9d66f8f9bc7542fa272f21eb345e8d3e3b630323b9e6d8
@@ -5415,10 +5415,10 @@ h100-gke-cos-inference-runai:
   024-runai-cluster/values.yaml: f085bf9a8e9c6e2cbd8e1bdea9c9139c9610e81e6fb57cd79da9a1f6e52b91e7
   README.md: 76ef35b41238449b34b66e6bd847695b1365028cb5c1159c3ea9e8ad5cf3f07f
   UPGRADING.md: ce4447a2240c1c69fdd73ee89eca6a632cb88eeb2117601203486b25e4ae3dbf
-  bundle-info.yaml: 010b435d717825e967bb3feacd54c177994810cb613953af5b5bb08c27587ad6
-  checksums.txt: ab5d9fd330cb6b9ea8f8c1520c530ecc5c6e2864ab4ef51c7d5089680ece6bfc
+  bundle-info.yaml: ad990c1eea424c0cd22fd55fd6678d18ce0756c8b67d7d74838b2aea69b7f051
+  checksums.txt: 996baab08c99d855086c09761b0d5b21f067eced246d5c95294ef0306c91e0b2
   deploy.sh: 4966c32cd1d493b2527b79e01f8b084c7744b6f291dc7856179b3c3ced5f46bc
-  recipe.yaml: b5213e7c9a320414a833eda8751cf3e2d57c664be867f9179e397a67f6368c3f
+  recipe.yaml: fa676a41f8812b499ec0cd6c5b6877d966cc65304f850c81bcdbb2eff4d7ef6d
 h100-gke-cos-training-kubeflow:
   001-gcp-driver-installer/Chart.yaml: b0476226ebbc9a7738c4e5c2828ce5a73dbd371f3fa7cf1139c5fe9b2e825c02
   001-gcp-driver-installer/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
