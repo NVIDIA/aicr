@@ -159,8 +159,8 @@ func TestClassifyRejectsMalformed(t *testing.T) {
 		"alias expansion":  aliasBomb(),
 		"too many empties": "a:\n" + strings.Repeat("  - []\n", maxLeaves+1),
 		"empty-map bomb":   strings.Replace(aliasBomb(), "[x]", "{}", 1),
-		// Each of these would flatten onto testing_tools.gitea_image and
-		// overwrite the real leaf.
+		// An empty root key would overwrite testing_tools.gitea_image. An
+		// alias or merge key would hide the key a YAML reader resolves.
 		"empty root key": "testing_tools:\n  gitea_image: g2\n\"\":\n  testing_tools:\n    gitea_image: g1\n",
 		"alias key":      "x: &k testing_tools\n*k : 1\n",
 		"merge key":      "base: &b\n  gitea_image: g1\ntesting_tools:\n  <<: *b\n",
@@ -530,6 +530,79 @@ func TestRunReplay(t *testing.T) {
 	err := run(io.Discard, table, "", "", "", "", false, "HEAD")
 	if err == nil || !strings.Contains(err.Error(), "shallow clone") {
 		t.Errorf("replay in a shallow clone: err = %v, want a shallow-clone error", err)
+	}
+}
+
+// TestRunReplaySignedHistory replays SSH-signed commits with
+// log.showSignature set, which makes git log print signature lines on stdout
+// unless replay passes --no-show-signature.
+func TestRunReplaySignedHistory(t *testing.T) {
+	for _, bin := range []string{"git", "ssh-keygen"} {
+		if _, err := exec.LookPath(bin); err != nil {
+			t.Skipf("%s not installed", bin)
+		}
+	}
+	table := filepath.Join(t.TempDir(), "table.yaml")
+	if err := os.WriteFile(table, []byte(testTable), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	keys := t.TempDir()
+	key := filepath.Join(keys, "key")
+	if out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key).CombinedOutput(); err != nil {
+		t.Fatalf("ssh-keygen: %v\n%s", err, out)
+	}
+	pub, err := os.ReadFile(key + ".pub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowed := filepath.Join(keys, "allowed_signers")
+	if err := os.WriteFile(allowed, append([]byte("test@example.com "), pub...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Applies to replay's own git calls too, as a contributor's config would.
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	config := [][2]string{
+		{"user.name", "test"},
+		{"user.email", "test@example.com"},
+		{"gpg.format", "ssh"},
+		{"user.signingkey", key},
+		{"gpg.ssh.allowedSignersFile", allowed},
+		{"commit.gpgsign", "true"},
+		{"log.showSignature", "true"},
+	}
+	t.Setenv("GIT_CONFIG_COUNT", fmt.Sprint(len(config)))
+	for i, kv := range config {
+		t.Setenv(fmt.Sprintf("GIT_CONFIG_KEY_%d", i), kv[0])
+		t.Setenv(fmt.Sprintf("GIT_CONFIG_VALUE_%d", i), kv[1])
+	}
+
+	t.Chdir(t.TempDir())
+	git := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init", "-q")
+	for _, c := range []struct{ body, msg string }{
+		{"testing_tools:\n  gitea_image: g1\n", "add settings"},
+		{"testing_tools:\n  gitea_image: g2\n", "bump gitea"},
+	} {
+		if err := os.WriteFile(settingsPath, []byte(c.body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		git("add", settingsPath)
+		git("commit", "-q", "-m", c.msg)
+	}
+
+	var w strings.Builder
+	if err := run(&w, table, "", "", "", "", false, "HEAD"); err != nil {
+		t.Fatalf("replay of signed history: %v", err)
+	}
+	if !strings.Contains(w.String(), "all=false groups=kwok-git  bump gitea") {
+		t.Errorf("replay output lacks the gitea bump:\n%s", w.String())
 	}
 }
 

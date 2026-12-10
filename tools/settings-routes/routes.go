@@ -191,12 +191,13 @@ func flatten(n *yaml.Node, prefix string, out map[string]string, active map[*yam
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			kn := n.Content[i]
 			k := kn.Value
-			// Only a plain, non-empty scalar key names a path every reader
-			// agrees on. An empty key at the root, an alias key (whose Value
-			// is the anchor name) or a merge key would flatten onto another
-			// key's path and overwrite its leaf.
+			// Only a non-empty scalar key names the path a YAML reader sees.
+			// An empty key at the root flattens onto its child's path and
+			// overwrites that leaf. An alias key flattens to the anchor's
+			// name, and a merge key to a path through "<<", so each would
+			// hide the key a reader actually resolves.
 			if kn.Kind != yaml.ScalarNode || k == "" || kn.Tag == "!!merge" {
-				return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("key %q under %q is not a plain non-empty scalar", k, prefix))
+				return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("key %q under %q is empty, an alias, a merge key or not a scalar", k, prefix))
 			}
 			// A dotted key would flatten like a nested one, and a key starting
 			// with "[" like a list index.
