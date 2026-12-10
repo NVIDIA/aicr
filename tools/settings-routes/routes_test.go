@@ -123,6 +123,10 @@ linting:
 		{"added routed key", base + "  yamlfmt: \"2\"\n", false, []string{}},
 		{"added unrouted key runs all", base + "quality:\n  coverage: 80\n", true, []string{"kwok-git", "operator", "signing"}},
 		{"type change is a change", strings.Replace(base, `"1.0"`, `1.0`, 1), false, []string{}},
+		// The same entries keyed "0" instead of listed: the shape changed, so
+		// every old key is deleted and everything runs.
+		{"list becomes a map", strings.Replace(base, "    - version: v1\n      image: img:1\n",
+			"    \"0\":\n      version: v1\n      image: img:1\n", 1), true, []string{"kwok-git", "operator", "signing"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -148,6 +152,7 @@ func TestClassifyRejectsMalformed(t *testing.T) {
 		"duplicate key":    "a: 1\na: 2\n",
 		"nested duplicate": "a:\n  b: 1\n  b: 1\n",
 		"dotted key":       "a: 1\na.b: 1\n",
+		"bracketed key":    "a:\n  \"[0]\": 1\n",
 		"alias cycle":      "a: &x [*x]\n",
 		"alias expansion":  aliasBomb(),
 		"too many empties": "a:\n" + strings.Repeat("  - []\n", maxLeaves+1),

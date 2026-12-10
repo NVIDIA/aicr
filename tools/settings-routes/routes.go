@@ -189,9 +189,10 @@ func flatten(n *yaml.Node, prefix string, out map[string]string, active map[*yam
 		seen := make(map[string]bool, len(n.Content)/2)
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			k := n.Content[i].Value
-			// A dotted key would flatten to the same path as a nested one.
-			if strings.Contains(k, ".") {
-				return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("key %q contains a dot, which routing cannot tell from nesting", join(k)))
+			// A dotted key would flatten like a nested one, and a key starting
+			// with "[" like a list index.
+			if strings.Contains(k, ".") || strings.HasPrefix(k, "[") {
+				return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("key %q cannot be told apart from nesting or a list index", join(k)))
 			}
 			if seen[k] {
 				return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("duplicate key %q", join(k)))
@@ -206,7 +207,8 @@ func flatten(n *yaml.Node, prefix string, out map[string]string, active map[*yam
 			return addLeaf(out, prefix, "[]")
 		}
 		for i, c := range n.Content {
-			if err := flatten(c, join(fmt.Sprint(i)), out, active); err != nil {
+			// "[i]", not "i": a map keyed "0" must not flatten like a list.
+			if err := flatten(c, join(fmt.Sprintf("[%d]", i)), out, active); err != nil {
 				return err
 			}
 		}
