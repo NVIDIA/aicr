@@ -17,17 +17,13 @@ description: >-
   Decides whether the calling workflow runs on a pull request whose only
   trigger is a .settings.yaml change that none of its groups reads (#4281).
   Runs on anything else: other events, other triggering paths, unrouted or
-  deleted keys, routing edits, and any error here. Needs the repository
-  checked out.
+  deleted keys, routing edits, and any error here. Needs the pull request's
+  merge commit checked out with its first parent (fetch-depth: 2).
 
 inputs:
   groups:
     description: 'Comma-separated groups from .github/settings-routes.yaml that this workflow serves'
     required: true
-  token:
-    description: 'Token for listing the pull request files and reading the base .settings.yaml'
-    required: false
-    default: ${{ github.token }}
 
 outputs:
   run:
@@ -49,11 +45,7 @@ runs:
       id: gather
       shell: bash
       env:
-        GH_TOKEN: ${{ inputs.token }}
         EVENT: ${{ github.event_name }}
-        REPO: ${{ github.repository }}
-        PR: ${{ github.event.pull_request.number }}
-        BASE_SHA: ${{ github.event.pull_request.base.sha }}
         WORKFLOW_REF: ${{ github.workflow_ref }}
       run: |
         set -uo pipefail
@@ -64,25 +56,24 @@ runs:
         }
         [[ ${EVENT} == pull_request ]] || runall "event is ${EVENT}"
 
+        # A pull_request run checks out GitHub's merge of the PR head into the
+        # base, so HEAD^1 is the base and the diff is exactly what this run
+        # tests. The pulls API would describe the PR's latest push instead.
+        git rev-parse --verify --quiet HEAD^2 >/dev/null || runall "the checkout is not a merge commit"
         dir="${RUNNER_TEMP}/settings-route"
         mkdir -p "${dir}"
-        # A rename lists the new name; its old name counts as changed too.
-        gh api --paginate "repos/${REPO}/pulls/${PR}/files" \
-          --jq '.[] | .filename, (.previous_filename // empty)' > "${dir}/changed.txt" \
-          || runall "could not list the pull request's files"
-        [[ -s ${dir}/changed.txt ]] || runall "the pull request lists no files"
-        # The files API stops at 3000 entries, so a longer list is incomplete.
-        (( $(wc -l < "${dir}/changed.txt") < 3000 )) || runall "too many changed files to list"
+        # --no-renames lists a renamed file under both names.
+        git diff --no-renames --name-only HEAD^1 HEAD > "${dir}/changed.txt" \
+          || runall "could not diff the merge commit"
+        [[ -s ${dir}/changed.txt ]] || runall "the merge commit changes no files"
         grep -qxF .settings.yaml "${dir}/changed.txt" || runall ".settings.yaml is unchanged"
+        git show HEAD^1:.settings.yaml > "${dir}/base.yaml" || runall "the base has no .settings.yaml"
 
         # owner/repo/.github/workflows/x.yaml@ref -> .github/workflows/x.yaml
         workflow="${WORKFLOW_REF#*/*/}"
         workflow="${workflow%%@*}"
         yq -e 'explode(.) | .on.pull_request.paths | .[]' "${workflow}" > "${dir}/paths.txt" \
           || runall "could not read on.pull_request.paths from ${workflow}"
-        gh api -H 'Accept: application/vnd.github.raw' \
-          "repos/${REPO}/contents/.settings.yaml?ref=${BASE_SHA}" > "${dir}/base.yaml" \
-          || runall "could not read the base .settings.yaml"
         echo "dir=${dir}" >> "$GITHUB_OUTPUT"
 
     - name: Set up Go

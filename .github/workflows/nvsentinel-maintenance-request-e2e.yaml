@@ -88,13 +88,14 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      pull-requests: read
     outputs:
       run: ${{ steps.route.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+          # The merge commit and its base parent, which routing diffs.
+          fetch-depth: 2
       - id: route
         uses: ./.github/actions/settings-route
         with:
