@@ -14,18 +14,27 @@
 
 # Reminds maintainers of pull requests whose CI waits for workflow approval.
 #
-# The repository requires approval for every external contributor, so GitHub
-# holds a fork PR's `pull_request` workflows, the Merge Gate included, until
-# someone with write access to the repository clicks "Approve and run
-# workflows", and each new push needs another click. Bot PRs (Renovate) can
-# wait the same way and are listed too. Drafts are left out until their
-# authors ask for review. `/ok-to-test` and copy-pr-bot's `/ok to test`
-# leave no pending state to query, so they are not covered.
+# The repository requires approval for every author outside the NVIDIA GitHub
+# organization, so GitHub holds those PRs' `pull_request` workflows, the Merge
+# Gate included, until someone with write access to the repository clicks
+# "Approve and run workflows", and each new push needs another click. Bot PRs
+# (Renovate) can wait the same way and are listed too. Drafts are left out
+# until their authors ask for review. `/ok-to-test` and copy-pr-bot's
+# `/ok to test` leave no pending state to query, so they are not covered.
+#
+# Each PR's line carries the verdict of CodeRabbit's `ci-safety` check
+# (.coderabbit/pre-merge-checks/ci-safety.md) on the waiting head commit, or,
+# when that commit has none, the newest earlier result, and flags edits to
+# .github/workflows/, which decide what an approved run executes and where. A
+# failed check also gets an alert line at the top. The verdict helps the
+# maintainer decide where to look; it does not replace reading the diff
+# (#4311). docs/contributor/maintaining.md explains each verdict.
 #
 # Read-only on purpose: the job never checks out PR code and never approves a
 # run. Approving is the supply-chain gate this reminder exists to support, so
 # the message asks the maintainer to read the diff first. It carries only PR
-# numbers: titles, branch names and logins are contributor-controlled.
+# numbers and fixed verdict words: titles, branch names, logins and check
+# output are contributor-controlled.
 #
 # Nothing is posted when no PR is waiting. A failed or hung lookup posts a
 # pointer to the run instead; the lookup's step timeout sits below the job's
@@ -64,6 +73,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
       pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
