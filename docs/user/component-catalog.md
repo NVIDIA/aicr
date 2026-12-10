@@ -3338,7 +3338,11 @@ What the first cut leaves out:
   External URLs need an inference domain, its certificate, and a route from an
   ingress controller or Gateway to the Kourier Service.
 - **Dynamo.** The leaves install no `dynamo-platform`, so the
-  `inference-perf` check, which drives Dynamo, is not declared on them.
+  `inference-perf` check, which drives Dynamo, is not declared on them. Nor
+  is `robust-controller`, which validates only `kubeflow-trainer` or
+  `dynamo-platform` and could only skip here. `robust_controller` is a CNCF
+  MUST, so `aicr validate --cncf-submission` refuses these leaves at
+  pre-flight; a plain `aicr validate` logs the gap and runs.
 - **One optional Knative flag.** Below `knative`, Run:ai's report lists
   `multi-container-probing` as unavailable: the recipe does not enable it in
   `config-features`, and neither Run:ai's installer nor its install guide
