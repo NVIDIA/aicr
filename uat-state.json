@@ -12,24 +12,22 @@
     "note": "GB300 bring-up; future nightly slot, enrolled once the lane is proven"
   },
   {
-    "id": "aws-h100",
-    "status": "opted-out",
-    "detail": "not in the nightly batch (nightly-intents: [])",
-    "note": "shared reservation with no free capacity; AWS H100 nightly runs on aws-h100-ct-2"
-  },
-  {
-    "id": "aws-h100-ct-1",
+    "id": "aws-h100-dev-1",
     "status": "opted-out",
     "detail": "not in the nightly batch (nightly-intents: [])",
     "note": "daytime slot: hosts the held human-access cluster"
   },
   {
-    "id": "aws-h100-ct-2/inference",
-    "status": "pass"
+    "id": "aws-h100/inference",
+    "status": "fail",
+    "detail": "bringup infra failed; destroy cluster failed",
+    "signal": "infra"
   },
   {
-    "id": "aws-h100-ct-2/training",
-    "status": "pass"
+    "id": "aws-h100/training",
+    "status": "fail",
+    "detail": "bringup infra failed; destroy cluster failed",
+    "signal": "infra"
   },
   {
     "id": "aws-l4",
