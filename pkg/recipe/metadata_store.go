@@ -2167,8 +2167,8 @@ func beginAssertFileScope(dp DataProvider) func() {
 // provider rather than an open scope. Tests replace it to count reads.
 var afterAssertFileRead = func(DataProvider, string) {}
 
-// assertFileScopeFor returns the open scope for dp, or nil outside static
-// validation.
+// assertFileScopeFor returns the open scope for dp, or nil when no static
+// validation run on dp is open.
 func assertFileScopeFor(dp DataProvider) *assertFileScope {
 	assertFileScopesMu.Lock()
 	defer assertFileScopesMu.Unlock()
@@ -2199,9 +2199,11 @@ func assertFileScopeFor(dp DataProvider) *assertFileScope {
 // so the on-disk recipe.yaml artifact carries the same content regardless of
 // enablement; runtime execution is filtered separately by enabledComponentRefs.
 //
-// Reads are cached only inside a static validation run (see
-// beginAssertFileScope); every other resolution reads through the provider,
-// so a reused client sees an edited assertFile. Read errors are not cached.
+// Reads through a provider are cached while a static validation run on that
+// provider is open (see beginAssertFileScope), including other resolutions
+// through the same provider in that window. Otherwise every resolution reads
+// through the provider, so a reused client sees an edited assertFile. Read
+// errors are not cached.
 //
 // Read-bounded with defaults.FileReadTimeout per call to mirror
 // loadComponentRegistryFor — a hung backing store can't park recipe
