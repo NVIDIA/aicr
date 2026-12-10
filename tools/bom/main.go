@@ -416,51 +416,13 @@ func surveyComponent(
 		}
 	}
 
-	manifestsDir := filepath.Join(repoRoot, "recipes", "components", c.Name, "manifests")
-	if info, err := os.Stat(manifestsDir); err == nil && info.IsDir() {
-		walkErr := filepath.WalkDir(manifestsDir, func(path string, d fs.DirEntry, werr error) error {
-			if werr != nil {
-				return werr
-			}
-			if d.IsDir() {
-				return nil
-			}
-			if !fileformat.IsYAML(path) {
-				return nil
-			}
-			data, rerr := os.ReadFile(path) //nolint:gosec // path is bounded by manifestsDir under the repo root
-			if rerr != nil {
-				return rerr
-			}
-			set, perr := bom.ExtractImageSetFromYAML(data)
-			if perr != nil {
-				if bom.IsInvalidStructuredImageDescriptor(perr) {
-					return wrapInvalidDescriptorSurveyError(perr, c.Name, path)
-				}
-				res.Warnings = append(res.Warnings, fmt.Sprintf("parse %s: %v", path, perr))
-				return nil
-			}
-			relPath, relErr := filepath.Rel(manifestsDir, path)
-			if relErr != nil {
-				return relErr
-			}
-			qualified, driverWarnings := driverTargets.qualify(c.Name, manifestRelPath(c.Name, relPath), set.Drivers)
-			res.Warnings = append(res.Warnings, driverWarnings...)
-			for _, i := range slices.Concat(set.Images, qualified) {
-				images[i] = struct{}{}
-			}
-			return nil
-		})
-		if walkErr != nil {
-			if bom.IsInvalidStructuredImageDescriptor(walkErr) {
-				return res, errors.PropagateOrWrap(
-					walkErr,
-					errors.ErrCodeInvalidRequest,
-					fmt.Sprintf("survey component %q manifests", c.Name),
-				)
-			}
-			res.Warnings = append(res.Warnings, "walk manifests: "+walkErr.Error())
-		}
+	manifestImages, manifestWarnings, err := embeddedManifestImages(repoRoot, c.Name, driverTargets)
+	if err != nil {
+		return res, err
+	}
+	res.Warnings = append(res.Warnings, manifestWarnings...)
+	for _, i := range manifestImages {
+		images[i] = struct{}{}
 	}
 
 	closureImages, err := readWorkloadClosure(repoRoot, c.Name, pinnedVersion(c))
@@ -485,6 +447,63 @@ func surveyComponent(
 	}
 	sort.Strings(res.Images)
 	return res, nil
+}
+
+// embeddedManifestImages returns the images in the YAML files under the named
+// component's recipes/components/<name>/manifests directory, in walk order
+// with repeats, with driver images qualified for driverTargets, and the
+// warnings the walk records. A file that does not parse, or a walk that fails,
+// is a warning, and the images read before it are kept. A manifests path that
+// does not exist, is not a directory or cannot be stat'd yields no images and
+// no warnings. An invalid structured image descriptor returns an
+// ErrCodeInvalidRequest error.
+func embeddedManifestImages(repoRoot, name string, driverTargets catalogDriverTargets) (images, warnings []string, err error) {
+	manifestsDir := filepath.Join(repoRoot, "recipes", "components", name, "manifests")
+	if info, statErr := os.Stat(manifestsDir); statErr != nil || !info.IsDir() {
+		return nil, nil, nil
+	}
+	walkErr := filepath.WalkDir(manifestsDir, func(path string, d fs.DirEntry, werr error) error {
+		if werr != nil {
+			return werr
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if !fileformat.IsYAML(path) {
+			return nil
+		}
+		data, rerr := os.ReadFile(path) //nolint:gosec // path is bounded by manifestsDir under the repo root
+		if rerr != nil {
+			return rerr
+		}
+		set, perr := bom.ExtractImageSetFromYAML(data)
+		if perr != nil {
+			if bom.IsInvalidStructuredImageDescriptor(perr) {
+				return wrapInvalidDescriptorSurveyError(perr, name, path)
+			}
+			warnings = append(warnings, fmt.Sprintf("parse %s: %v", path, perr))
+			return nil
+		}
+		relPath, relErr := filepath.Rel(manifestsDir, path)
+		if relErr != nil {
+			return relErr
+		}
+		qualified, driverWarnings := driverTargets.qualify(name, manifestRelPath(name, relPath), set.Drivers)
+		warnings = append(warnings, driverWarnings...)
+		images = append(images, slices.Concat(set.Images, qualified)...)
+		return nil
+	})
+	if walkErr != nil {
+		if bom.IsInvalidStructuredImageDescriptor(walkErr) {
+			return nil, nil, errors.PropagateOrWrap(
+				walkErr,
+				errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("survey component %q manifests", name),
+			)
+		}
+		warnings = append(warnings, "walk manifests: "+walkErr.Error())
+	}
+	return images, warnings, nil
 }
 
 // workloadClosure is the generated inventory of images a component pulls that

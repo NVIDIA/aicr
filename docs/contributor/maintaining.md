@@ -530,8 +530,9 @@ of CodeRabbit's `ci-safety` check on it. The check is defined in
 `.coderabbit/pre-merge-checks/ci-safety.md` and reports as its own check run,
 red when it fails. CodeRabbit reads a fork PR's check from the base branch, so
 a contributor cannot change it, and `.coderabbit.yaml` lifts CodeRabbit's
-default exclusions for Go and module files, so the check sees every file Go
-compiles.
+default exclusions for Go and module files and for `package-lock.json`, so the
+check sees every file Go compiles and the npm lockfile the docs gate installs
+from.
 
 | Verdict | Meaning |
 |---------|---------|
@@ -541,7 +542,7 @@ compiles.
 | `not re-run on the newest commit, an earlier commit passed` | The waiting commit has no result and the newest result on a commit before it is a pass. Read what changed since the commit that passed. |
 | `pending` | The check is still running. |
 | `inconclusive` | CodeRabbit could not finish the check. |
-| `missing` | No commit in the PR has a result, for example because CodeRabbit paused its reviews of the PR. |
+| `missing` | Neither the waiting commit nor any of the 20 commits before it has a result, for example because CodeRabbit paused its reviews of the PR. A result on an older commit is not read. |
 | `lookup failed` | The reminder could not read the check, or the PR changed while it looked. A warning line at the top links the run log, which names the error. Treat it as `missing`. |
 
 For any verdict other than `pass`, comment `@coderabbitai run pre-merge checks`
