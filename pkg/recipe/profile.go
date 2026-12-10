@@ -396,6 +396,21 @@ func profileInstallGatedOff(ref *ComponentRef, ownedPaths []string) bool {
 	return ok && !install
 }
 
+// validateProfileKustomizeOwnership rejects a Kustomize component that owns
+// any path but presence: it consumes no values overrides, the root install
+// gate included.
+func validateProfileKustomizeOwnership(ref *ComponentRef, paths []string) error {
+	if ref.Type != ComponentTypeKustomize || !slices.ContainsFunc(paths, func(path string) bool {
+		return path != profileComponentEnabledPath
+	}) {
+
+		return nil
+	}
+	return errors.New(errors.ErrCodeInvalidRequest,
+		fmt.Sprintf("profile-owned component %q has type %q, which does not consume values overrides",
+			ref.Name, ref.Type))
+}
+
 // validateProfileRefOptionality enforces the optional-reference rules: every
 // value agrees on optionality, and an optional reference assigns at least one
 // override and names no #1327 descriptor component. When a profile owns
@@ -935,18 +950,18 @@ func (r *RecipeResult) validateProfileValuesWithContext(
 				continue
 			}
 			if profileInstallGatedOff(ref, declared[component]) {
+				// A gate set to false gets the verdict its sibling value
+				// setting it to true gets below.
+				if err := validateProfileKustomizeOwnership(ref, paths); err != nil {
+					return nil, err
+				}
 				continue
 			}
 			return nil, errors.New(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("profile-owned component %q is missing or disabled", component))
 		}
-		if ref.Type == ComponentTypeKustomize && slices.ContainsFunc(paths, func(path string) bool {
-			return path != profileComponentEnabledPath
-		}) {
-
-			return nil, errors.New(errors.ErrCodeInvalidRequest,
-				fmt.Sprintf("profile-owned component %q has type %q, which does not consume values overrides",
-					component, ref.Type))
+		if err := validateProfileKustomizeOwnership(ref, paths); err != nil {
+			return nil, err
 		}
 		// Inline canonical maps and slices must be acyclic before hydration:
 		// resolveComponentValues deep-copies those containers recursively.

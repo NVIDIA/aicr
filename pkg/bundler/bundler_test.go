@@ -7072,9 +7072,16 @@ func TestMakeRejectsMistralInstallGateOverride(t *testing.T) {
 	tests := []struct {
 		gpuStack string
 		install  string
+		wantErr  string
 	}{
-		{gpuStack: "mistral-managed", install: "true"},
-		{gpuStack: "operator-managed", install: "false"},
+		{
+			gpuStack: "mistral-managed", install: "true",
+			wantErr: `component "gpu-operator" is not in the generated bundle because the recipe disables it`,
+		},
+		{
+			gpuStack: "operator-managed", install: "false",
+			wantErr: "profile-owned path gpu-operator.install diverged from selected profile gpuStack=operator-managed",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.gpuStack, func(t *testing.T) {
@@ -7086,7 +7093,7 @@ func TestMakeRejectsMistralInstallGateOverride(t *testing.T) {
 					t.Fatalf("New: %v", err)
 				}
 				_, err = b.Make(t.Context(), mistralRecipe(t, tt.gpuStack), filepath.Join(t.TempDir(), "bundle"))
-				errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantErr)
 			}
 		})
 	}
