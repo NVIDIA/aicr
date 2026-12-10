@@ -182,8 +182,8 @@ func runDecide(w io.Writer, t *Table, o options, base, head []byte) error {
 }
 
 // applySelfChange selects every group when a PR that changes .settings.yaml
-// also edits the routing table or this tool, because the base table cannot
-// vouch for a change to itself.
+// also edits the routing table, this tool or the route action, because the
+// base table cannot vouch for a change to itself.
 func applySelfChange(t *Table, res *Result, files []string) {
 	for _, f := range files {
 		if f == tablePath || strings.HasPrefix(f, toolDir) || strings.HasPrefix(f, actionDir) {

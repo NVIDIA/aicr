@@ -21,9 +21,9 @@
 #     runtime fallback only: TestRepoTable and -check fail on an unrouted key,
 #     so a new pin still needs a route to merge.
 #   - A deleted key selects every group.
-#   - A PR that changes .settings.yaml and also edits this file or
-#     tools/settings-routes selects every group. An edit to those alone does
-#     not trigger the routed workflows.
+#   - A PR that changes .settings.yaml and also edits this file,
+#     tools/settings-routes or .github/actions/settings-route selects every
+#     group. An edit to those alone does not trigger the routed workflows.
 #   - `groups: []` marks keys none of the routed workflows read. The merge
 #     gate's qualification still runs on any .settings.yaml change.
 #   - A key matching several routes selects the union of their groups.
