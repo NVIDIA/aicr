@@ -116,11 +116,14 @@ func TestResolveGangTarget(t *testing.T) {
 			wantScheduler: kaiSchedulerName, wantQueue: kaiDefaultQueue,
 		},
 		{
-			name: "Run:ai recipe that moves runai-cluster",
+			// The runai-cluster chart names runai in its templates whatever the
+			// release namespace, so a namespace on the ref does not move the
+			// scheduler, and the check keeps looking in runai.
+			name: "Run:ai recipe with a namespace on runai-cluster still probes runai",
 			input: validationInputWithRefs(disabledRef(kaiSchedulerName),
 				recipe.ComponentRef{Name: runaiClusterComponent, Namespace: "runai-moved"}),
 			projectNamespace: testRunaiProjectNamespace,
-			wantComponent:    runaiClusterComponent, wantNamespace: "runai-moved",
+			wantComponent:    runaiClusterComponent, wantNamespace: runaiNamespace,
 			wantScheduler: runaiSchedulerName, wantTestNS: testRunaiProjectNamespace,
 		},
 		{

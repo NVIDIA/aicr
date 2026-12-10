@@ -16,6 +16,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -24,7 +25,11 @@ import (
 	"aicr.run/pkg/recipe"
 	v1 "aicr.run/pkg/validator/v1"
 	"aicr.run/validators"
+	appsv1 "k8s.io/api/apps/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 )
@@ -184,6 +189,188 @@ func TestAcceleratorMetricsURLFollowsTheRecipe(t *testing.T) {
 			ctx := &validators.Context{Ctx: context.Background(), ValidationInput: tt.input}
 			if got := acceleratorMetricsURL(ctx); got != tt.want {
 				t.Errorf("acceleratorMetricsURL() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// readyClusterPolicy is the GPU operator's ClusterPolicy reporting state ready.
+func readyClusterPolicy() *unstructured.Unstructured {
+	return &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": apiGroupNVIDIA + "/v1",
+		"kind":       "ClusterPolicy",
+		"metadata":   map[string]any{"name": clusterPolicyName},
+		"status":     map[string]any{"state": clusterPolicyStateReady},
+	}}
+}
+
+// TestChecksProbeTheRecipeNamespacePastTheirFirstLookup seeds the object each
+// check looks up first, in the recipe's namespace, so the check goes on to its
+// later lookups, and holds those to that namespace too.
+func TestChecksProbeTheRecipeNamespacePastTheirFirstLookup(t *testing.T) {
+	const moved = "moved-by-recipe"
+	labeled := availableDeployment(moved, "gpu-operator-controller")
+	labeled.Labels = map[string]string{"app.kubernetes.io/name": "gpu-operator"}
+	tests := []struct {
+		name      string
+		component string
+		objects   []runtime.Object
+		dynamic   func() *dynamicfake.FakeDynamicClient
+		run       func(ctx *validators.Context)
+		resources []string
+	}{
+		{
+			// The operator Deployment and a ready ClusterPolicy take the check on
+			// to the DCGM exporter DaemonSet.
+			name:      "gpu-operator-health",
+			component: gpuOperatorComponent,
+			objects:   []runtime.Object{labeled},
+			dynamic: func() *dynamicfake.FakeDynamicClient {
+				return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+					map[schema.GroupVersionResource]string{clusterPolicyGVR: "ClusterPolicyList"}, readyClusterPolicy())
+			},
+			run:       func(ctx *validators.Context) { _ = CheckGPUOperatorHealth(ctx) },
+			resources: []string{"deployments", "daemonsets"},
+		},
+		{
+			// The controller Deployment takes the check on to the operator pods.
+			name:      "robust-controller on Kubeflow Trainer",
+			component: kubeflowTrainerComponent,
+			objects:   []runtime.Object{availableDeployment(moved, "kubeflow-trainer-controller-manager")},
+			run:       func(ctx *validators.Context) { _ = checkRobustKubeflowTrainer(ctx) },
+			resources: []string{"deployments", "pods"},
+		},
+		{
+			name:      "robust-controller on Dynamo",
+			component: dynamoPlatformComponent,
+			objects:   []runtime.Object{availableDeployment(moved, "dynamo-platform-dynamo-operator-controller-manager")},
+			run:       func(ctx *validators.Context) { _ = checkRobustDynamo(ctx) },
+			resources: []string{"deployments", "pods"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clientset := k8sfake.NewClientset(tt.objects...)
+			ctx := &validators.Context{
+				Ctx: context.Background(), Clientset: clientset,
+				ValidationInput: validationInputWithRefs(recipe.ComponentRef{Name: tt.component, Namespace: moved}),
+			}
+			if tt.dynamic != nil {
+				ctx.DynamicClient = tt.dynamic()
+			}
+			tt.run(ctx)
+			for _, resource := range tt.resources {
+				got := probedNamespaces(clientset, resource)
+				if len(got) == 0 || slices.ContainsFunc(got, func(ns string) bool { return ns != moved }) {
+					t.Errorf("%s requested in namespaces %v, want only %q", resource, got, moved)
+				}
+			}
+		})
+	}
+}
+
+// TestDynamoWebhookDryRunUsesTheOperatorNamespace: the invalid
+// DynamoGraphDeployment the webhook check submits goes to the namespace the
+// Dynamo operator runs in.
+func TestDynamoWebhookDryRunUsesTheOperatorNamespace(t *testing.T) {
+	const moved = "moved-by-recipe"
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{dgdGVR: "DynamoGraphDeploymentList"})
+	ctx := &validators.Context{Ctx: context.Background(), DynamicClient: dyn}
+
+	// The fake admits the object, so the check reports a webhook that did not reject.
+	if _, err := validateDynamoWebhookRejects(ctx, moved); err == nil {
+		t.Fatal("want an error for a webhook that admitted the invalid object")
+	}
+	var creates []string
+	for _, action := range dyn.Actions() {
+		if action.GetVerb() == "create" && action.GetResource() == dgdGVR {
+			creates = append(creates, action.GetNamespace())
+		}
+	}
+	if !slices.Equal(creates, []string{moved}) {
+		t.Fatalf("DynamoGraphDeployment created in namespaces %v, want [%s]", creates, moved)
+	}
+}
+
+// TestGPUOperatorHealthNeedsAnAvailableLabeledDeployment: a Deployment that
+// carries the operator's label but has no available replica fails the check,
+// as the exact-name fallback does.
+func TestGPUOperatorHealthNeedsAnAvailableLabeledDeployment(t *testing.T) {
+	unavailable := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{
+		Name: "gpu-operator-controller", Namespace: defaults.GPUOperatorNamespace,
+		Labels: map[string]string{"app.kubernetes.io/name": "gpu-operator"},
+	}}
+	ctx := &validators.Context{
+		Ctx: context.Background(), Clientset: k8sfake.NewClientset(unavailable),
+		DynamicClient: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+			map[schema.GroupVersionResource]string{clusterPolicyGVR: "ClusterPolicyList"}, readyClusterPolicy()),
+	}
+	err := CheckGPUOperatorHealth(ctx)
+	if err == nil || !strings.Contains(err.Error(), "has an available replica") {
+		t.Fatalf("CheckGPUOperatorHealth() = %v, want the unavailable labeled Deployment reported", err)
+	}
+}
+
+// TestCheckAcceleratorMetricsScrapesTheRecipeNamespace: the check scrapes the
+// DCGM exporter in the namespace the recipe installs gpu-operator into. A
+// canceled context fails the fetch at once, naming the URL it was given.
+func TestCheckAcceleratorMetricsScrapesTheRecipeNamespace(t *testing.T) {
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	ctx := &validators.Context{
+		Ctx:             canceled,
+		ValidationInput: validationInputWithRefs(recipe.ComponentRef{Name: gpuOperatorComponent, Namespace: "gpu-moved"}),
+	}
+	err := CheckAcceleratorMetrics(ctx)
+	if err == nil || !strings.Contains(err.Error(), "nvidia-dcgm-exporter.gpu-moved.svc") {
+		t.Fatalf("CheckAcceleratorMetrics() = %v, want a failed scrape of the exporter in gpu-moved", err)
+	}
+}
+
+// TestChecksRecordTheNamespaceTheyProbe: the evidence names the namespace a
+// check probed and where it came from, for a recipe that moves the component
+// and for a run without one.
+func TestChecksRecordTheNamespaceTheyProbe(t *testing.T) {
+	tests := []struct {
+		name       string
+		run        func(ctx *validators.Context)
+		input      *v1.ValidationInput
+		wantLabel  string
+		wantNS     string
+		wantSource string
+	}{
+		{
+			name:       "gpu-operator-health, moved",
+			run:        func(ctx *validators.Context) { _ = CheckGPUOperatorHealth(ctx) },
+			input:      validationInputWithRefs(recipe.ComponentRef{Name: gpuOperatorComponent, Namespace: "gpu-moved"}),
+			wantLabel:  "GPU operator namespace",
+			wantNS:     "gpu-moved",
+			wantSource: "resolved recipe componentRef gpu-operator",
+		},
+		{
+			name:       "gpu-operator-health, standalone",
+			run:        func(ctx *validators.Context) { _ = CheckGPUOperatorHealth(ctx) },
+			wantLabel:  "GPU operator namespace",
+			wantNS:     defaults.GPUOperatorNamespace,
+			wantSource: "default (no resolved namespace on an enabled gpu-operator componentRef)",
+		},
+		{
+			name:       "gang-scheduling, KAI moved",
+			run:        func(ctx *validators.Context) { _ = CheckGangScheduling(ctx) },
+			input:      validationInputWithRefs(recipe.ComponentRef{Name: kaiSchedulerName, Namespace: "kai-moved"}),
+			wantLabel:  "KAI scheduler namespace",
+			wantNS:     "kai-moved",
+			wantSource: "resolved recipe componentRef kai-scheduler",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := &validators.Context{Ctx: context.Background(), Clientset: k8sfake.NewClientset(), ValidationInput: tt.input}
+			out := captureStdout(t, func() { tt.run(ctx) })
+			want := fmt.Sprintf("--- %s ---\nNamespace: %s\nSource:    %s\n", tt.wantLabel, tt.wantNS, tt.wantSource)
+			if !strings.Contains(out, want) {
+				t.Errorf("output does not record\n%s\ngot:\n%s", want, out)
 			}
 		})
 	}

@@ -16,10 +16,12 @@ package main
 
 import (
 	"fmt"
+	"slices"
 
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/validators"
+	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -40,12 +42,19 @@ func CheckGPUOperatorHealth(ctx *validators.Context) error {
 	deploys, err := ctx.Clientset.AppsV1().Deployments(namespace).List(ctx.Ctx, metav1.ListOptions{
 		LabelSelector: "app.kubernetes.io/name=gpu-operator",
 	})
-	if err != nil || len(deploys.Items) == 0 {
+	switch {
+	case err != nil || len(deploys.Items) == 0:
 		// Fallback: try exact name match.
 		if verifyErr := verifyDeploymentAvailable(ctx, namespace, "gpu-operator"); verifyErr != nil {
 			return errors.Wrap(errors.ErrCodeNotFound, fmt.Sprintf("GPU operator deployment not found in namespace %s "+
 				"(checked label app.kubernetes.io/name=gpu-operator and exact name)", namespace), verifyErr)
 		}
+	case !slices.ContainsFunc(deploys.Items, func(d appsv1.Deployment) bool { return d.Status.AvailableReplicas >= 1 }):
+		// A labeled Deployment must be available too, as the exact-name fallback
+		// requires through getDeploymentIfAvailable.
+		return errors.New(errors.ErrCodeInternal, fmt.Sprintf(
+			"GPU operator deployment not available in namespace %s: none of the %d Deployments labeled "+
+				"app.kubernetes.io/name=gpu-operator has an available replica", namespace, len(deploys.Items)))
 	}
 
 	// 2. ClusterPolicy state = ready (dynamic client — CRD type)

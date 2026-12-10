@@ -232,11 +232,18 @@ func resolveGangTarget(ctx *validators.Context, projectNamespace string) (gangTa
 			"%s=%q is not a valid namespace name: %s",
 			defaults.EnvRunaiProjectNamespace, projectNamespace, strings.Join(errs, "; ")))
 	}
-	return withRecipeNamespace(ctx, runaiGangTarget(projectNamespace)), nil
+	// Not withRecipeNamespace: the runai-cluster chart names runai in its
+	// templates whatever the release namespace, and its health check asserts
+	// it, so a recipe namespace on the ref does not move the scheduler.
+	target := runaiGangTarget(projectNamespace)
+	target.namespaceSource = fmt.Sprintf("fixed (the %s chart installs into %s whatever the release namespace)",
+		runaiClusterComponent, runaiNamespace)
+	return target, nil
 }
 
 // withRecipeNamespace points target at the namespace the recipe installs its
 // component into, keeping the target's default when the recipe does not say.
+// Only the KAI target uses it; see resolveGangTarget for Run:ai.
 func withRecipeNamespace(ctx *validators.Context, target gangTarget) gangTarget {
 	target.namespace, target.namespaceSource = resolveComponentNamespace(ctx, target.component, target.namespace)
 	return target

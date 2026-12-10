@@ -534,7 +534,8 @@ seven operand Deployments, PodGroups in `default-queue`, and a per-run
 `gang-scheduling-test-<suffix>` namespace the check creates and deletes. A
 recipe that declares `runai-cluster` (the `platform=runai` leaves, which
 disable `kai-scheduler`) exercises the KAI that Run:ai bundles instead:
-namespace `runai` (or the one the `runai-cluster` componentRef names),
+namespace `runai` (fixed: the `runai-cluster` chart names it in its templates whatever
+the release namespace),
 `schedulerName: runai-scheduler`, the `runai-operator` and
 `kai-operator` Deployments plus the KAI operands `kai-operator` renders
 (`admission`, `binder`, `pod-grouper`, `podgroup-controller`,
@@ -688,10 +689,13 @@ componentRef's `namespace`, which recipe resolution hydrates from the registry,
 overlays and mixins; the `os-talos` mixin, for one, moves `gpu-operator` to
 `privileged-gpu-operator`. It falls back to the component's default namespace
 when the ref has none, is disabled or missing, or when the run has no recipe.
-The check records the namespace and its source as an artifact.
 `gpu-operator-health`, `secure-accelerator-access`, `accelerator-metrics`,
-`dra-support`, `robust-controller`, `gang-scheduling` and the Slinky Slurm
-health check resolve their components' namespaces this way.
+`dra-support`, `robust-controller`, the KAI target of `gang-scheduling` and the
+Slinky Slurm health check resolve their components' namespaces this way. All but
+the Slinky check record the namespace they probed and its source as an artifact;
+`dra-support` records it as `DRA driver namespace`. The Run:ai target of
+`gang-scheduling` stays on `runai`, which the `runai-cluster` chart names in its
+templates whatever the release namespace.
 
 `Require(ctx, probeErr, present)` resolves the fate from the probe outcome.
 `present` is consulted only on a clean read (`probeErr == nil`) — e.g. a `List`
