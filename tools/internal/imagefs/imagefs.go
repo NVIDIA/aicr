@@ -41,18 +41,25 @@ const (
 )
 
 // maxFileBytes caps one file Files returns, and maxTotalBytes those files
-// together with the paths of the entries directly under the directories read.
+// together with their paths.
 const (
 	maxFileBytes  = 16 << 20
 	maxTotalBytes = 64 << 20
 )
 
 // Read calls read with the flattened filesystem of the linux/amd64 variant of
-// image, as a tar stream, and returns its result. The fetch and read together
-// are bounded by a timeout. A malformed reference is an ErrCodeInvalidRequest
-// error, and a failed fetch, or a layer that fails after read returns, an
-// ErrCodeUnavailable one. An error from read, including a layer failure read
-// sees, is returned unchanged.
+// image, as a tar stream, and returns its result. Entry names are made
+// relative to the image root before layers are merged, so /a in an upper
+// layer masks a in a lower one. An entry whose name leaves the root, a
+// non-directory entry at the root, or a sparse file fails Read. Link
+// targets are made absolute, clamped at the root, so a link masks the layers
+// below it wherever it points. The fetch and read together are bounded by a
+// timeout.
+//
+// A malformed reference is an ErrCodeInvalidRequest error, and a failed fetch,
+// or a layer failure reported after read returns, an ErrCodeUnavailable one.
+// An error from read, including a layer failure read sees, is returned
+// unchanged.
 func Read[T any](ctx context.Context, image string, read func(io.Reader) (T, error)) (T, error) {
 	ctx, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
@@ -70,41 +77,188 @@ func Read[T any](ctx context.Context, image string, read func(io.Reader) (T, err
 	if err != nil {
 		return zero, errors.WrapWithContext(errors.ErrCodeUnavailable, "fetch image", err, errCtx)
 	}
-	rc := mutate.Extract(img)
+	rc := mutate.Extract(relativeImage{Image: img, ctx: ctx})
 	defer rc.Close() // read-only stream
 	out, err := read(rc)
 	if err != nil {
 		return zero, err
 	}
-	// Extract ends the tar stream before it reports a failed layer, so a
-	// reader that stops at the tar footer sees only the layers before it.
+	// Extract writes the tar footer when a layer fails between entries, so a
+	// reader that stops at the footer gets io.EOF instead of the error.
 	if _, err = io.Copy(io.Discard, rc); err != nil {
 		return zero, errors.WrapWithContext(errors.ErrCodeUnavailable, "extract image", err, errCtx)
 	}
 	return out, nil
 }
 
+// relativeImage is an image whose layers name their entries relative to the
+// image root. mutate.Extract matches a whiteout or a replaced path by name, so
+// a leading / would keep a layer from masking the same path below it.
+type relativeImage struct {
+	v1.Image
+	ctx context.Context
+}
+
+func (i relativeImage) Layers() ([]v1.Layer, error) {
+	layers, err := i.Image.Layers()
+	if err != nil {
+		return nil, errors.Wrap(errors.ErrCodeUnavailable, "list image layers", err)
+	}
+	out := make([]v1.Layer, len(layers))
+	for n, l := range layers {
+		out[n] = relativeLayer{Layer: l, ctx: i.ctx}
+	}
+	return out, nil
+}
+
+type relativeLayer struct {
+	v1.Layer
+	ctx context.Context
+}
+
+func (l relativeLayer) Uncompressed() (io.ReadCloser, error) {
+	rc, err := l.Layer.Uncompressed()
+	if err != nil {
+		return nil, errors.Wrap(errors.ErrCodeUnavailable, "read layer", err)
+	}
+	pr, pw := io.Pipe()
+	go func() {
+		defer rc.Close() // read-only stream
+		pw.CloseWithError(relativeNames(l.ctx, rc, pw))
+	}()
+	return pr, nil
+}
+
+// relativeNames copies the tar stream r to w with leading slashes stripped
+// from each entry name and the result cleaned, each link target made absolute
+// and clamped at the root, the size of each entry with no body zeroed, and
+// global headers dropped. It reads r to its end. A non-directory entry at the
+// root, a sparse file, or a failed read or write is an ErrCodeUnavailable
+// error, and a done ctx an ErrCodeCanceled or ErrCodeTimeout one.
+func relativeNames(ctx context.Context, r io.Reader, w io.Writer) error {
+	fail := func(msg string, err error) error {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout, msg)
+		}
+		return errors.Wrap(errors.ErrCodeUnavailable, msg, err)
+	}
+	r = ctxReader{ctx: ctx, r: r}
+	tr := tar.NewReader(r)
+	tw := tar.NewWriter(w)
+	for {
+		hdr, err := tr.Next()
+		if stderrors.Is(err, io.EOF) {
+			// The layer checks its digest only once it is read to the end.
+			if _, err = io.Copy(io.Discard, r); err == nil {
+				err = tw.Close()
+			}
+			if err != nil {
+				return fail("finish layer", err)
+			}
+			return nil
+		}
+		if err != nil {
+			return fail("read layer", err)
+		}
+		// A global header describes no file. Passed on, it would fail the
+		// root check below or be recorded by mutate.Extract as a file.
+		if hdr.Typeflag == tar.TypeXGlobalHeader {
+			continue
+		}
+		// Stripping before cleaning keeps /../x outside the root, so
+		// mutate.Extract rejects it.
+		hdr.Name = path.Clean(strings.TrimLeft(hdr.Name, "/"))
+		hdr.Format = tar.FormatPAX
+		// mutate.Extract masks every later entry under a non-directory root.
+		if hdr.Name == "." && hdr.Typeflag != tar.TypeDir {
+			return errors.New(errors.ErrCodeUnavailable, "the image root is not a directory")
+		}
+		// tr yields a sparse file's holes without reading r, so copying one
+		// would not be bounded by the layer, even where a layer above masks it.
+		if isSparse(hdr) {
+			return errors.New(errors.ErrCodeUnavailable, fmt.Sprintf("%q is a sparse file", hdr.Name))
+		}
+		// Links, devices, directories and FIFOs have no body whatever Size
+		// says, and both io.CopyN below and mutate.Extract copy Size bytes.
+		switch hdr.Typeflag {
+		case tar.TypeSymlink, tar.TypeLink:
+			// mutate.Extract drops a link whose relative target it judges to
+			// leave the root, so the link would not mask the layers below.
+			hdr.Linkname = linkTarget(hdr)
+			fallthrough
+		case tar.TypeChar, tar.TypeBlock, tar.TypeDir, tar.TypeFifo:
+			hdr.Size = 0
+		}
+		if err = tw.WriteHeader(hdr); err == nil {
+			_, err = io.CopyN(tw, tr, hdr.Size)
+		}
+		if err != nil {
+			return fail(fmt.Sprintf("copy layer entry %q", hdr.Name), err)
+		}
+	}
+}
+
+// linkTarget returns the target of the link hdr as an absolute path, cleaned
+// lexically and clamped at the root. A symlink's relative target is joined to
+// the link's directory, and a hard link's target names an entry from the root.
+func linkTarget(hdr *tar.Header) string {
+	target := hdr.Linkname
+	if hdr.Typeflag == tar.TypeSymlink && !path.IsAbs(target) {
+		target = path.Join(path.Dir(hdr.Name), target) //nolint:gosec // a link target, clamped at the root below, not a path written to disk
+	}
+	return "/" + cleanPath(target)
+}
+
+// isSparse reports whether hdr is a GNU sparse file, in the old format or in
+// PAX records.
+func isSparse(hdr *tar.Header) bool {
+	if hdr.Typeflag == tar.TypeGNUSparse {
+		return true
+	}
+	for key := range hdr.PAXRecords {
+		if strings.HasPrefix(key, "GNU.sparse.") {
+			return true
+		}
+	}
+	return false
+}
+
+// ctxReader fails every read once ctx is done.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
+}
+
 // Files returns the regular files directly under each of dirs in the
 // linux/amd64 variant of image, keyed by cleaned path relative to the image
-// root, such as var/run/ko/a.yaml. Paths in dirs and in the image are cleaned
-// the same way, so ./a, /a and a name one directory. A directory with no files
-// adds nothing to the result. Where layers hold the same path, the entry comes
-// from the topmost one. Files follows no links. A directory reached through a
-// link holds no files, and Read can omit a relative link whose target leaves
-// the image root, so Files does not always report one under dirs.
+// root, such as var/run/ko/a.yaml. Names in dirs and in the image are both
+// read relative to the root, so ./a, /a and a name one directory. A name in
+// dirs resolves .. against the root, and an image entry that would leave the
+// root fails Read. A directory with no files adds nothing to the result.
+// Where layers hold the same path, the entry comes from the topmost one.
+// Files follows no links, so a directory reached through a link holds no
+// files.
 //
 // The timeout and errors are as for Read, plus an ErrCodeInvalidRequest error
 // when:
 //   - dirs is empty, or a name in it is empty or cleans to the image root;
 //   - an entry directly under one of dirs is neither a regular file nor a
 //     directory, such as a link;
-//   - a file directly under dirs exceeds 16 MiB, or those files and the paths
-//     of the entries directly under dirs together exceed 64 MiB.
+//   - a file directly under dirs exceeds 16 MiB, or those files and their
+//     paths together exceed 64 MiB.
 //
 // A filesystem that fails while it is read is an ErrCodeUnavailable error,
 // or an ErrCodeCanceled or ErrCodeTimeout one when ctx is done or the tar
-// stream fails with a context error. A layer that fails after the stream ends
-// is reported by Read, as ErrCodeUnavailable even at Read's own timeout.
+// stream fails with a context error. A layer failure reported after the tar
+// stream ends is returned by Read as ErrCodeUnavailable, even at Read's own
+// timeout.
 func Files(ctx context.Context, image string, dirs []string) (map[string][]byte, error) {
 	f, err := newFileFilter(ctx, dirs, map[string]any{imageContextKey: image})
 	if err != nil {
@@ -139,7 +293,6 @@ func newFileFilter(ctx context.Context, dirs []string, errCtx map[string]any) (*
 
 func (f *fileFilter) read(r io.Reader) (map[string][]byte, error) {
 	files := map[string][]byte{}
-	seen := sets.New[string]()
 	var total int64
 	tr := tar.NewReader(r)
 	for {
@@ -151,27 +304,17 @@ func (f *fileFilter) read(r io.Reader) (map[string][]byte, error) {
 			return nil, f.failed("read image filesystem", err)
 		}
 		file := cleanPath(hdr.Name)
-		// mutate.Extract writes the topmost layer's entry first but keeps a
-		// leading /, so /d/a and d/a can both reach here.
-		if !f.dirs.Has(path.Dir(file)) || seen.Has(file) {
+		if !f.dirs.Has(path.Dir(file)) || hdr.Typeflag == tar.TypeDir {
 			continue
 		}
-		seen.Insert(file)
-		size := int64(len(file))
-		if hdr.Typeflag != tar.TypeDir {
-			if hdr.Typeflag != tar.TypeReg {
-				return nil, f.invalid("%q is not a regular file", file)
-			}
-			if hdr.Size > f.maxFile {
-				return nil, f.invalid("%q exceeds the file size limit", file)
-			}
-			size += hdr.Size
+		if hdr.Typeflag != tar.TypeReg {
+			return nil, f.invalid("%q is not a regular file", file)
 		}
-		if total += size; total > f.maxTotal {
+		if hdr.Size > f.maxFile {
+			return nil, f.invalid("%q exceeds the file size limit", file)
+		}
+		if total += int64(len(file)) + hdr.Size; total > f.maxTotal {
 			return nil, f.invalid("%q brings the files over the total size limit", file)
-		}
-		if hdr.Typeflag == tar.TypeDir {
-			continue
 		}
 		// tr yields at most hdr.Size bytes, which is within f.maxFile.
 		data, err := io.ReadAll(tr)
@@ -198,8 +341,8 @@ func (f *fileFilter) invalid(format string, args ...any) error {
 	return errors.NewWithContext(errors.ErrCodeInvalidRequest, fmt.Sprintf(format, args...), f.errCtx)
 }
 
-// cleanPath returns name cleaned and relative to the image root, or "" when
-// name is empty or cleans to the root.
+// cleanPath returns name cleaned and relative to the image root, with ..
+// resolved against the root, or "" when name is empty or cleans to the root.
 func cleanPath(name string) string {
 	return strings.TrimPrefix(path.Clean("/"+name), "/")
 }

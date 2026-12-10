@@ -18,12 +18,16 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"encoding/binary"
 	stderrors "errors"
+	"fmt"
 	"io"
 	"log"
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -43,6 +47,7 @@ import (
 )
 
 func TestRead(t *testing.T) {
+	anonymousAuth(t)
 	srv := httptest.NewServer(ociregistry.New(ociregistry.Logger(log.New(io.Discard, "", 0))))
 	t.Cleanup(srv.Close)
 	host := strings.TrimPrefix(srv.URL, "http://")
@@ -150,6 +155,9 @@ func tarStream(t *testing.T, entries ...tarEntry) []byte {
 	tw := tar.NewWriter(&buf)
 	for _, e := range entries {
 		hdr := &tar.Header{Name: e.name, Linkname: e.link, Typeflag: e.typ, Size: int64(len(e.body)), Mode: 0o644}
+		if e.typ == tar.TypeXGlobalHeader {
+			hdr = &tar.Header{Name: e.name, Typeflag: e.typ, PAXRecords: map[string]string{"comment": "x"}}
+		}
 		if err := tw.WriteHeader(hdr); err != nil {
 			t.Fatal(err)
 		}
@@ -195,12 +203,10 @@ func TestFileFilter(t *testing.T) {
 			want: map[string]string{"d/a": "a", "e/b": "b", "f/c": "c"}},
 		{name: "links at a directory and above it", dirs: []string{"d", "a/b"}, entries: []tarEntry{{name: "d", link: "x", typ: tar.TypeSymlink}, {name: "a", link: "x", typ: tar.TypeSymlink}, reg("x/f", "f")},
 			want: map[string]string{}},
-		{name: "path written twice keeps the first entry", entries: []tarEntry{reg("/d/a", "up"), reg("d/a", "low"), {name: "./d/a", link: "x", typ: tar.TypeSymlink}, dir("d/a")},
-			want: map[string]string{"d/a": "up"}},
-		{name: "directory over a file at the same path", entries: []tarEntry{dir("/d/a"), reg("d/a", "low")},
-			want: map[string]string{}},
 		{name: "directory entry", entries: []tarEntry{dir("d/sub/"), reg("d/a", "a")},
 			want: map[string]string{"d/a": "a"}},
+		{name: "directory paths do not count toward the total", entries: []tarEntry{dir("d/aaaa"), dir("d/bbbb"), dir("d/cccc")},
+			want: map[string]string{}},
 		{name: "symlink under a directory", entries: []tarEntry{reg("d/a", "a"), {name: "d/l", link: "a", typ: tar.TypeSymlink}},
 			code: invalid, msg: `"d/l" is not a regular file`},
 		{name: "hard link under a directory", entries: []tarEntry{reg("d/a", "a"), {name: "e/h", link: "d/a", typ: tar.TypeLink}},
@@ -215,8 +221,6 @@ func TestFileFilter(t *testing.T) {
 			code: invalid, msg: `"d/c" brings the files over the total size limit`},
 		{name: "empty files count their paths", entries: []tarEntry{reg("d/a", ""), reg("d/b", ""), reg("d/c", ""), reg("d/e", ""), reg("d/f", "")},
 			code: invalid, msg: `"d/f" brings the files over the total size limit`},
-		{name: "directory entries count their paths", entries: []tarEntry{dir("d/aaaa"), dir("d/bbbb"), dir("d/cccc")},
-			code: invalid, msg: `"d/cccc" brings the files over the total size limit`},
 		{name: "stream ends inside a header", entries: []tarEntry{reg("d/a", "a")}, keep: 100,
 			code: unavailable, msg: "read image filesystem"},
 		{name: "stream ends inside a file", entries: []tarEntry{reg("d/a", "aaaa")}, keep: 514,
@@ -317,10 +321,11 @@ func TestFileFilterContext(t *testing.T) {
 }
 
 func TestFiles(t *testing.T) {
+	anonymousAuth(t)
 	srv := httptest.NewServer(ociregistry.New(ociregistry.Logger(log.New(io.Discard, "", 0))))
 	t.Cleanup(srv.Close)
 	host := strings.TrimPrefix(srv.URL, "http://")
-	push := func(tag string, layers ...v1.Layer) {
+	push := func(t *testing.T, tag string, layers ...v1.Layer) {
 		t.Helper()
 		img, err := mutate.AppendLayers(empty.Image, layers...)
 		if err != nil {
@@ -341,15 +346,13 @@ func TestFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	push("1", lower, upper)
-	links := tarStream(t, tarEntry{name: "var/s/l.yaml", link: "a.yaml", typ: tar.TypeSymlink})
-	linkLayer, err := tarball.LayerFromOpener(func() (io.ReadCloser, error) {
-		return io.NopCloser(bytes.NewReader(links)), nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	push("2", lower, linkLayer)
+	push(t, "1", lower, upper)
+	push(t, "2", lower, tarLayer(t, tarEntry{name: "var/s/l.yaml", link: "a.yaml", typ: tar.TypeSymlink}))
+	push(t, "3", lower, tarLayer(t, reg("/../x/a", "a")))
+	push(t, "4", lower, tarLayer(t, tarEntry{name: "var/s/a.yaml", link: "../../../x", typ: tar.TypeSymlink}))
+	push(t, "5", lower, tarLayer(t, tarEntry{name: "var/s/h", link: "var/s/b.yaml", typ: tar.TypeLink}))
+	push(t, "6", lower, tarLayer(t, tarEntry{name: "/", link: "x", typ: tar.TypeSymlink}))
+	push(t, "7", streamLayer(t, gnuSparse(t, "var/s/sparse", 4)), tarLayer(t, reg("var/s/.wh.sparse", "")))
 
 	got, err := Files(t.Context(), host+"/op:1", []string{"var/s", "/var/i"})
 	if err != nil {
@@ -358,6 +361,54 @@ func TestFiles(t *testing.T) {
 	want := map[string]string{"var/s/a.yaml": "upper", "var/s/b.yaml": "b", "var/i/k.yaml": "k"}
 	if !maps.EqualFunc(got, want, sameString) {
 		t.Errorf("Files() = %q, want %q", got, want)
+	}
+
+	slashed := tarLayer(t, reg("/var/s/a.yaml", "lower"), reg("/var/s/b.yaml", "b"))
+	linked := tarLayer(t, tarEntry{name: "var/s/l", link: "a.yaml", typ: tar.TypeSymlink}, reg("var/s/b.yaml", "b"))
+	shadowedLink := tarLayer(t, tarEntry{name: "var/s", typ: tar.TypeDir}, tarEntry{name: "var/s", link: "x", typ: tar.TypeSymlink}, reg("var/s/b.yaml", "b"))
+	symlink := func(name, target string) tarEntry { return tarEntry{name: name, link: target, typ: tar.TypeSymlink} }
+	onlyB := map[string]string{"var/s/b.yaml": "b"}
+	replaced := map[string]string{"var/s/a.yaml": "upper", "var/s/b.yaml": "b"}
+	masks := []struct {
+		name  string
+		lower v1.Layer
+		upper tarEntry
+		want  map[string]string
+	}{
+		{"file over a file, with a leading /", lower, reg("/var/s/a.yaml", "upper"), replaced},
+		{"file over a file spelled with a leading /", slashed, reg("var/s/a.yaml", "upper"), replaced},
+		{"symlink over the directory", lower, symlink("var/s", "x"), map[string]string{}},
+		{"symlink over the directory, with a leading /", lower, symlink("/var/s", "x"), map[string]string{}},
+		{"symlink over a directory spelled with a leading /", slashed, symlink("var/s", "x"), map[string]string{}},
+		{"escaping symlink over the directory", lower, symlink("var/s", "../../x"), map[string]string{}},
+		{"escaping symlink over the directory, with a leading /", lower, symlink("/var/s", "../../x"), map[string]string{}},
+		{"escaping hard link over the directory", lower, tarEntry{name: "var/s", link: "../../x", typ: tar.TypeLink}, map[string]string{}},
+		{"link named like a whiteout", lower, symlink("var/s/.wh..opq", "x"), map[string]string{"var/s/a.yaml": "lower", "var/s/b.yaml": "b"}},
+		{"link after a directory at the same path in one layer", shadowedLink, reg("x/y", ""), onlyB},
+		{"global header named after the root", lower, tarEntry{name: "/", typ: tar.TypeXGlobalHeader}, map[string]string{"var/s/a.yaml": "lower", "var/s/b.yaml": "b"}},
+		{"whiteout", lower, reg("var/s/.wh.a.yaml", ""), onlyB},
+		{"whiteout with a leading /", lower, reg("/var/s/.wh.a.yaml", ""), onlyB},
+		{"whiteout through ..", lower, reg("/var/x/../s/.wh.a.yaml", ""), onlyB},
+		{"directory over a file, with a leading /", lower, tarEntry{name: "/var/s/a.yaml", typ: tar.TypeDir}, onlyB},
+		{"whiteout over a file spelled with a leading /", slashed, reg("var/s/.wh.a.yaml", ""), onlyB},
+		{"whiteout over a link", linked, reg("var/s/.wh.l", ""), onlyB},
+		{"directory whiteout with a leading /", lower, reg("/var/.wh.s", ""), map[string]string{}},
+		{"opaque directory", lower, reg("var/s/.wh..wh..opq", ""), map[string]string{}},
+		{"opaque directory with a leading /", lower, reg("/var/s/.wh..wh..opq", ""), map[string]string{}},
+		{"opaque root with a leading /", lower, reg("/.wh..wh..opq", ""), map[string]string{}},
+	}
+	for n, tt := range masks {
+		t.Run(tt.name, func(t *testing.T) {
+			tag := fmt.Sprintf("mask%d", n)
+			push(t, tag, tt.lower, tarLayer(t, tt.upper))
+			got, err := Files(t.Context(), host+"/op:"+tag, []string{"var/s"})
+			if err != nil {
+				t.Fatalf("Files() error = %v", err)
+			}
+			if !maps.EqualFunc(got, tt.want, sameString) {
+				t.Errorf("Files() = %q, want %q", got, tt.want)
+			}
+		})
 	}
 
 	// A fetch from closed fails with ErrCodeUnavailable, so the "no
@@ -374,6 +425,11 @@ func TestFiles(t *testing.T) {
 		{"unknown tag", host + "/op:9", []string{"var/s"}, errors.ErrCodeUnavailable, "fetch image"},
 		{"malformed reference", "UPPER/Case:tag", []string{"var/s"}, errors.ErrCodeInvalidRequest, "parse image reference"},
 		{"link in a layer", host + "/op:2", []string{"var/s"}, errors.ErrCodeInvalidRequest, `"var/s/l.yaml" is not a regular file`},
+		{"entry that leaves the root", host + "/op:3", []string{"var/s"}, errors.ErrCodeUnavailable, "unsafe tar path"},
+		{"escaping link in a layer", host + "/op:4", []string{"var/s"}, errors.ErrCodeInvalidRequest, `"var/s/a.yaml" is not a regular file`},
+		{"hard link in a layer", host + "/op:5", []string{"var/s"}, errors.ErrCodeInvalidRequest, `"var/s/h" is not a regular file`},
+		{"root that is not a directory", host + "/op:6", []string{"var/s"}, errors.ErrCodeUnavailable, "the image root is not a directory"},
+		{"sparse file masked by a layer above", host + "/op:7", []string{"var/s"}, errors.ErrCodeUnavailable, `"var/s/sparse" is a sparse file`},
 		{"no directories", strings.TrimPrefix(closed.URL, "http://") + "/op:1", nil, errors.ErrCodeInvalidRequest, "no directories"},
 	}
 	for _, tt := range tests {
@@ -383,6 +439,272 @@ func TestFiles(t *testing.T) {
 			wantImageContext(t, err, tt.image)
 		})
 	}
+}
+
+// TestFilesVerifiesLayers serves a layer blob with one byte changed that only
+// reading the layer to its end finds. A changed gzip trailer fails the gzip
+// check, and a changed gzip header time only the layer digest.
+func TestFilesVerifiesLayers(t *testing.T) {
+	anonymousAuth(t)
+	layer, err := crane.Layer(map[string][]byte{"d/a": []byte("a")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := layer.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc, err := layer.Compressed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close() // read-only stream
+	blob, err := io.ReadAll(rc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upper, err := crane.Layer(map[string][]byte{"d/b": []byte("b")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name   string
+		layers []v1.Layer
+		offset int
+		cause  string
+	}{
+		{"gzip trailer", []v1.Layer{layer}, len(blob) - 1, "gzip: invalid checksum"},
+		{"gzip header time", []v1.Layer{layer}, 4, "error verifying sha256 checksum"},
+		{"lower layer under a valid upper layer", []v1.Layer{layer, upper}, 4, "error verifying sha256 checksum"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			changed := slices.Clone(blob)
+			changed[tt.offset] ^= 0xff
+			registry := ociregistry.New(ociregistry.Logger(log.New(io.Discard, "", 0)))
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/blobs/"+digest.String()) {
+					_, _ = w.Write(changed)
+					return
+				}
+				registry.ServeHTTP(w, r)
+			}))
+			t.Cleanup(srv.Close)
+			img, err := mutate.AppendLayers(empty.Image, tt.layers...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			image := strings.TrimPrefix(srv.URL, "http://") + "/op:1"
+			if err = crane.Push(img, image, crane.WithContext(t.Context())); err != nil {
+				t.Fatal(err)
+			}
+			_, err = Files(t.Context(), image, []string{"d"})
+			errorstest.WantError(t, err, errors.ErrCodeUnavailable, "extract image")
+			if err != nil && !strings.Contains(err.Error(), tt.cause) {
+				t.Errorf("error = %v, want its cause to contain %q", err, tt.cause)
+			}
+		})
+	}
+}
+
+// failAfter fails any write that would take the total written past n bytes.
+type failAfter struct{ n int }
+
+func (w *failAfter) Write(p []byte) (int, error) {
+	if len(p) > w.n {
+		return 0, stderrors.New("write failed")
+	}
+	w.n -= len(p)
+	return len(p), nil
+}
+
+func TestRelativeNames(t *testing.T) {
+	long := strings.Repeat("p", 120) + "/f"
+	symlink := func(name, target string) tarEntry { return tarEntry{name: name, link: target, typ: tar.TypeSymlink} }
+	stream := tarStream(t, reg("/d/a", "aaaa"), tarEntry{name: "/", typ: tar.TypeDir}, reg("./x", "x"), reg("/"+long, "f"),
+		symlink("/d/l", "a"), symlink("/d/up", "../../x"), symlink("/d/abs", "/../y"), tarEntry{name: "/e/h", link: "d/a", typ: tar.TypeLink},
+		tarEntry{name: "/", typ: tar.TypeXGlobalHeader})
+	var out bytes.Buffer
+	if err := relativeNames(t.Context(), bytes.NewReader(stream), &out); err != nil {
+		t.Fatalf("relativeNames() error = %v", err)
+	}
+	outLen := out.Len()
+	var got []string
+	tr := tar.NewReader(&out)
+	for {
+		hdr, err := tr.Next()
+		if stderrors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(tr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hdr.Linkname != "" {
+			got = append(got, hdr.Name+"->"+hdr.Linkname)
+			continue
+		}
+		got = append(got, hdr.Name+"="+string(body))
+	}
+	want := []string{"d/a=aaaa", ".=", "x=x", long + "=f", "d/l->/d/a", "d/up->/x", "d/abs->/y", "e/h->/d/a"}
+	if !slices.Equal(got, want) {
+		t.Errorf("entries = %q, want %q", got, want)
+	}
+
+	t.Run("header-only entries with a size", func(t *testing.T) {
+		var in, out bytes.Buffer
+		tw := tar.NewWriter(&in)
+		for _, hdr := range []*tar.Header{
+			{Name: "d/", Typeflag: tar.TypeDir, Size: 4096, Mode: 0o755},
+			{Name: "d/l", Linkname: "../../x", Typeflag: tar.TypeSymlink, Size: 7, Mode: 0o777},
+		} {
+			if err := tw.WriteHeader(hdr); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := tw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := relativeNames(t.Context(), &in, &out); err != nil {
+			t.Fatalf("relativeNames() error = %v", err)
+		}
+		tr := tar.NewReader(&out)
+		entries := 0
+		for {
+			hdr, err := tr.Next()
+			if stderrors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			entries++
+			if hdr.Size != 0 {
+				t.Errorf("%s size = %d, want 0", hdr.Name, hdr.Size)
+			}
+		}
+		if entries != 2 {
+			t.Errorf("entries = %d, want 2", entries)
+		}
+	})
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, cancelExpired := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancelExpired()
+	midCopy, cancelMidCopy := context.WithCancel(t.Context())
+	defer cancelMidCopy()
+	midDrain, cancelMidDrain := context.WithCancel(t.Context())
+	defer cancelMidDrain()
+	tests := []struct {
+		name string
+		ctx  context.Context
+		r    io.Reader
+		w    io.Writer
+		code errors.ErrorCode
+		msg  string
+	}{
+		{"canceled", canceled, bytes.NewReader(stream), io.Discard, errors.ErrCodeCanceled, "read layer"},
+		{"deadline passed", expired, bytes.NewReader(stream), io.Discard, errors.ErrCodeTimeout, "read layer"},
+		{"canceled inside an entry", midCopy, io.MultiReader(bytes.NewReader(stream[:512]), cancelOnRead{cancelMidCopy, iotest.OneByteReader(bytes.NewReader(stream[512:]))}),
+			io.Discard, errors.ErrCodeCanceled, `copy layer entry "d/a"`},
+		{"stream ends inside a header", t.Context(), bytes.NewReader(stream[:100]), io.Discard, errors.ErrCodeUnavailable, "read layer"},
+		{"layer fails after its footer", t.Context(), io.MultiReader(bytes.NewReader(stream), iotest.ErrReader(stderrors.New("bad digest"))),
+			io.Discard, errors.ErrCodeUnavailable, "finish layer"},
+		{"canceled after the footer", midDrain, io.MultiReader(bytes.NewReader(stream), cancelOnRead{cancelMidDrain, bytes.NewReader([]byte("trailing"))}),
+			io.Discard, errors.ErrCodeCanceled, "finish layer"},
+		{"root that is not a directory", t.Context(), bytes.NewReader(tarStream(t, symlink("/", "x"))), io.Discard, errors.ErrCodeUnavailable, "the image root is not a directory"},
+		{"old GNU sparse entry", t.Context(), bytes.NewReader(gnuSparse(t, "/d/s", 4)), io.Discard, errors.ErrCodeUnavailable, `"d/s" is a sparse file`},
+		{"PAX sparse entry", t.Context(), bytes.NewReader(paxSparse(t, "/d/p")), io.Discard, errors.ErrCodeUnavailable, `"d/p" is a sparse file`},
+		{"header write fails", t.Context(), bytes.NewReader(stream), &failAfter{0}, errors.ErrCodeUnavailable, `copy layer entry "d/a"`},
+		{"body write fails", t.Context(), bytes.NewReader(stream), &failAfter{512}, errors.ErrCodeUnavailable, `copy layer entry "d/a"`},
+		{"footer write fails", t.Context(), bytes.NewReader(stream), &failAfter{outLen - 1024}, errors.ErrCodeUnavailable, "finish layer"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			errorstest.WantError(t, relativeNames(tt.ctx, tt.r, tt.w), tt.code, tt.msg)
+		})
+	}
+}
+
+// gnuSparse returns a tar stream holding one old GNU sparse entry of size
+// bytes that is all hole, which archive/tar cannot write.
+func gnuSparse(t *testing.T, name string, size uint64) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	if err := tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeGNUSparse, Mode: 0o644, Format: tar.FormatGNU}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	blk := buf.Bytes()[:512]
+	realSize := blk[483:495] // GNU realsize field, base-256 encoded
+	clear(realSize)
+	realSize[0] = 0x80
+	binary.BigEndian.PutUint64(realSize[4:], size)
+	copy(blk[148:156], "        ")
+	var sum int
+	for _, b := range blk {
+		sum += int(b)
+	}
+	copy(blk[148:156], fmt.Sprintf("%06o\x00 ", sum))
+	return buf.Bytes()
+}
+
+// paxSparse returns a tar stream holding one PAX 0.1 sparse entry of 4 bytes
+// that is all hole. archive/tar drops GNU.sparse records when it writes, so it
+// writes GNX.sparse ones and renames them.
+func paxSparse(t *testing.T, name string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	records := map[string]string{"GNX.sparse.major": "0", "GNX.sparse.minor": "1", "GNX.sparse.numblocks": "0", "GNX.sparse.size": "4"}
+	if err := tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o644, PAXRecords: records}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return bytes.ReplaceAll(buf.Bytes(), []byte("GNX.sparse."), []byte("GNU.sparse."))
+}
+
+type layersFail struct{ v1.Image }
+
+func (layersFail) Layers() ([]v1.Layer, error) { return nil, stderrors.New("no layers") }
+
+func TestRelativeImageLayersError(t *testing.T) {
+	_, err := relativeImage{Image: layersFail{}, ctx: t.Context()}.Layers()
+	errorstest.WantError(t, err, errors.ErrCodeUnavailable, "list image layers")
+}
+
+// anonymousAuth points authn.DefaultKeychain at empty config directories, so
+// a test reaches its registry without the host's credential helpers.
+func anonymousAuth(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	for _, key := range []string{"HOME", "USERPROFILE", "DOCKER_CONFIG", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR"} {
+		t.Setenv(key, dir)
+	}
+	t.Setenv("REGISTRY_AUTH_FILE", filepath.Join(dir, "auth.json"))
+}
+
+// tarLayer returns a layer holding entries.
+func tarLayer(t *testing.T, entries ...tarEntry) v1.Layer {
+	t.Helper()
+	return streamLayer(t, tarStream(t, entries...))
+}
+
+// streamLayer returns a layer holding the tar stream b.
+func streamLayer(t *testing.T, b []byte) v1.Layer {
+	t.Helper()
+	l, err := tarball.LayerFromOpener(func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(b)), nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l
 }
 
 func sameString(b []byte, s string) bool { return string(b) == s }
