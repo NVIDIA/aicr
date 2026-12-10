@@ -1,0 +1,131 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Demo: a gang of 4 pods that must all land on nodes with the same
+# accelerator.topograph.run/domain value (one NVLink domain), or none of them,
+# each with its own RDMA NIC from DRANET. Needs Kubernetes 1.37 with the
+# GenericWorkload and TopologyAwareWorkloadScheduling feature gates and
+# scheduling.k8s.io/v1beta1 (alpha). Create everything in one namespace.
+# Replace the image with an NCCL or perftest image; the sleep only proves
+# placement. Shape follows the DRANET "Network Topology Node Labels with
+# Topograph" guide. The domain label is written by Topograph's dra provider
+# from nvidia.com/gpu.clique, which GPU Feature Discovery sets on MNNVL nodes;
+# nodes without it are never considered, so the gang stays Pending. Check the
+# labels (README, "Check the labels first") before applying. The same file
+# runs on the Kind overlay: its tas-lab-multitier.yaml model puts workers 1-2 in
+# one domain (4 fake devices), so only that domain can hold the gang.
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: rdma-nic
+spec:
+  spec:
+    devices:
+      requests:
+        - name: nic
+          exactly:
+            deviceClassName: mlnx-cx9
+            count: 1
+---
+apiVersion: scheduling.k8s.io/v1beta1
+kind: PodGroup
+metadata:
+  name: train
+spec:
+  schedulingPolicy:
+    gang:
+      minCount: 4
+  schedulingConstraints:
+    topology:
+      - key: accelerator.topograph.run/domain
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: train-0
+  labels:
+    app: train
+spec:
+  schedulingGroup:
+    podGroupName: train
+  resourceClaims:
+    - name: nic
+      resourceClaimTemplateName: rdma-nic
+  containers:
+    - name: worker
+      image: ubuntu:24.04
+      command: ["sh", "-c", "ls /sys/class/infiniband; sleep 300"]
+      resources:
+        claims:
+          - name: nic
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: train-1
+  labels:
+    app: train
+spec:
+  schedulingGroup:
+    podGroupName: train
+  resourceClaims:
+    - name: nic
+      resourceClaimTemplateName: rdma-nic
+  containers:
+    - name: worker
+      image: ubuntu:24.04
+      command: ["sh", "-c", "ls /sys/class/infiniband; sleep 300"]
+      resources:
+        claims:
+          - name: nic
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: train-2
+  labels:
+    app: train
+spec:
+  schedulingGroup:
+    podGroupName: train
+  resourceClaims:
+    - name: nic
+      resourceClaimTemplateName: rdma-nic
+  containers:
+    - name: worker
+      image: ubuntu:24.04
+      command: ["sh", "-c", "ls /sys/class/infiniband; sleep 300"]
+      resources:
+        claims:
+          - name: nic
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: train-3
+  labels:
+    app: train
+spec:
+  schedulingGroup:
+    podGroupName: train
+  resourceClaims:
+    - name: nic
+      resourceClaimTemplateName: rdma-nic
+  containers:
+    - name: worker
+      image: ubuntu:24.04
+      command: ["sh", "-c", "ls /sys/class/infiniband; sleep 300"]
+      resources:
+        claims:
+          - name: nic

@@ -1,0 +1,61 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+kind: RecipeMetadata
+apiVersion: aicr.run/v1beta1
+metadata:
+  name: vera-rubin-nvl72-rke2-ubuntu-training-tas-dranet
+
+spec:
+  # EXTERNAL, OPT-IN demo leaf. Load with --data; it changes no embedded
+  # recipe. Extends the Vera Rubin NVL72 RKE2 training leaf, which already
+  # carries DRANET (mlnx-cx9 DeviceClass), with Topograph. platform=tas-dranet
+  # is registered by this overlay.
+  base: vera-rubin-nvl72-rke2-ubuntu-training
+
+  criteria:
+    service: rke2
+    accelerator: vera-rubin-nvl72
+    os: ubuntu
+    intent: training
+    platform: tas-dranet
+
+  # Topology-aware scheduling in the Kubernetes scheduler (PodGroup topology
+  # constraint) is alpha and needs Kubernetes 1.37 with the GenericWorkload
+  # and TopologyAwareWorkloadScheduling feature gates and the
+  # scheduling.k8s.io/v1beta1 API. The version is checked here; the gates
+  # are enabled out-of-band on the cluster and are not verified.
+  constraints:
+    - name: K8s.server.version
+      value: ">= 1.37.0"
+
+  # Topograph labels nodes with fabric.topograph.run/tier-N (and
+  # accelerator.topograph.run/domain on NVLink systems); DRANET, inherited
+  # from the base, allocates one RDMA NIC per pod through ResourceClaims.
+  #
+  # provider.name is a per-cluster choice. "dra" derives domains from the
+  # nvidia.com/gpu.clique node label and needs no credentials. On clusters
+  # that already label topology (EKS, GKE) the k8s-node-labels provider
+  # normalizes those labels to fabric.topograph.run/tier-N, also without
+  # credentials. A provider that calls a cloud or UFM API needs a Secret or
+  # workload identity; never commit one.
+  componentRefs:
+    - name: topograph
+      type: Helm
+      valuesFile: components/topograph/values.yaml
+      dependencyRefs:
+        - prometheus-operator-crds
+      overrides:
+        provider:
+          name: dra

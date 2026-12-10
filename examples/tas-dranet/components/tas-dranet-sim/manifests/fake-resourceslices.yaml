@@ -1,0 +1,124 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# SIMULATION ONLY. Stands in for the DRANET DaemonSet on a Kind cluster that
+# has no RDMA NICs: a mlnx-cx9 DeviceClass plus hand-written ResourceSlices
+# that advertise two fake dra.net devices on each tas-lab worker, so the
+# scheduler can allocate the per-pod claims in workload/tas-dranet-demo.yaml.
+# No dra.net kubelet plugin runs, so pods that get a claim are scheduled and
+# allocated but stay ContainerCreating. Do not install on a cluster that runs
+# the real DRANET: it would overwrite or delete these slices.
+# Node names must match the tas-lab model in Topograph (kind cluster "tas-lab").
+apiVersion: resource.k8s.io/v1
+kind: DeviceClass
+metadata:
+  name: mlnx-cx9
+  labels:
+    app.kubernetes.io/name: tas-dranet-sim
+spec:
+  selectors:
+    - cel:
+        expression: device.driver == "dra.net"
+---
+apiVersion: resource.k8s.io/v1
+kind: ResourceSlice
+metadata:
+  name: tas-lab-worker-dra.net
+  labels:
+    app.kubernetes.io/name: tas-dranet-sim
+spec:
+  driver: dra.net
+  nodeName: tas-lab-worker
+  pool:
+    name: tas-lab-worker
+    generation: 1
+    resourceSliceCount: 1
+  devices:
+    - name: fake-rdma0
+      attributes:
+        rdma:
+          bool: true
+    - name: fake-rdma1
+      attributes:
+        rdma:
+          bool: true
+---
+apiVersion: resource.k8s.io/v1
+kind: ResourceSlice
+metadata:
+  name: tas-lab-worker2-dra.net
+  labels:
+    app.kubernetes.io/name: tas-dranet-sim
+spec:
+  driver: dra.net
+  nodeName: tas-lab-worker2
+  pool:
+    name: tas-lab-worker2
+    generation: 1
+    resourceSliceCount: 1
+  devices:
+    - name: fake-rdma0
+      attributes:
+        rdma:
+          bool: true
+    - name: fake-rdma1
+      attributes:
+        rdma:
+          bool: true
+---
+apiVersion: resource.k8s.io/v1
+kind: ResourceSlice
+metadata:
+  name: tas-lab-worker3-dra.net
+  labels:
+    app.kubernetes.io/name: tas-dranet-sim
+spec:
+  driver: dra.net
+  nodeName: tas-lab-worker3
+  pool:
+    name: tas-lab-worker3
+    generation: 1
+    resourceSliceCount: 1
+  devices:
+    - name: fake-rdma0
+      attributes:
+        rdma:
+          bool: true
+    - name: fake-rdma1
+      attributes:
+        rdma:
+          bool: true
+---
+apiVersion: resource.k8s.io/v1
+kind: ResourceSlice
+metadata:
+  name: tas-lab-worker4-dra.net
+  labels:
+    app.kubernetes.io/name: tas-dranet-sim
+spec:
+  driver: dra.net
+  nodeName: tas-lab-worker4
+  pool:
+    name: tas-lab-worker4
+    generation: 1
+    resourceSliceCount: 1
+  devices:
+    - name: fake-rdma0
+      attributes:
+        rdma:
+          bool: true
+    - name: fake-rdma1
+      attributes:
+        rdma:
+          bool: true
