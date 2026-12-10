@@ -50,14 +50,7 @@ remain shared through the ClusterPolicy.
 
 ## Requirements and Scope
 
-| This ADR and AICR generation work | Separate recipe and integration work |
-|---|---|
-| Represent named pool inputs and preserve them in the generated recipe. | Choose production hardware, OS/kernel, NIC-driver and workload settings for a customer/provider. |
-| Apply supplied configuration and selectors/tolerations to each affected chart or resource; reject known unsupported combinations. | Develop and maintain production hardware/intent recipes and their operational procedures. |
-| Generate configuration using the charts' and controllers' existing APIs; identify unsupported capabilities. | Change upstream Helm charts or controllers to add those capabilities. |
-| Check supplied configuration against known API constraints and conflicts. | Establish and maintain hardware/software compatibility matrices. |
-| Check generated names, references, schemas and independence of pool resources using illustrative fixtures. | Deploy the stack, verify NIC/device advertisement and workloads, and qualify upgrades and recovery. |
-| Reject unsupported pool recipes in runtime validation. | Implement pool-aware runtime checks and evidence in AICR-1290. |
+### Goals
 
 The generated configuration must:
 
@@ -66,13 +59,16 @@ The generated configuration must:
 - Configure shared components once, reject conflicting shared settings, and
   preserve supplied hardware, fabric and workload settings across components.
 - Keep unrelated pool resources stable when a pool is edited or removed. Shared
-  resources may change to reflect membership, capabilities or aggregate sizing. Reordering alone must not change
-  the configuration.
+  resources may change to reflect membership, capabilities or aggregate sizing.
+  Reordering alone must not change the configuration.
 - Preserve legacy behavior without pool input and support a single pool through
   the new path, without implicitly migrating existing clusters.
 - Save pool inputs and effective settings in the recipe so bundling does not
   depend on the original file. Reject invalid or unsupported inputs rather than
   silently dropping them or using a global fallback.
+- Generate configuration through existing chart/controller APIs. Check names,
+  references, ownership and known API constraints using illustrative fixtures;
+  report unsupported capabilities rather than substitute global settings.
 
 Initial fixtures use fresh pools with whole GPUs, one GPU model per node and
 GPU Operator-managed drivers. Workloads explicitly select a GPU type or pool;
@@ -80,21 +76,32 @@ job templates need GPU requests and worker placement independently of driver
 policy selection. Generation must preserve supplied intent settings; authoring
 production intent recipes is separate work.
 
-Mixed preinstalled/operator-managed drivers, existing-cluster migration,
-dynamic scheduling, MIG/sharing and lifecycle guarantees are outside this ADR.
-Pool-aware snapshots, runtime checks, result formats and signed evidence belong
-to AICR-1290. Until those checks are supported, runtime validation must reject
-pool-configured recipes with a nonzero exit status and no pass report or
-attestation. Static configuration checks and bundle generation remain available.
+### Non-goals
+
+- Author production hardware/intent recipes, choose customer/provider settings,
+  or establish hardware/software compatibility matrices.
+- Extend upstream charts or controllers, provision nodes or their operating
+  systems, or integrate a deployment controller.
+- Deploy and qualify the stack, including live device advertisement, workload
+  behavior, upgrades, recovery and other lifecycle guarantees.
+- Support mixed preinstalled/operator-managed drivers, existing-cluster
+  migration, dynamic scheduling or MIG/sharing.
+- Add pool-aware snapshots, runtime checks, result formats or signed evidence;
+  these belong to [AICR-1290](https://linear.app/nvidia/issue/AICR-1290).
+
+Until pool-aware runtime checks are supported, reject pool-configured recipes
+with a nonzero exit status and no pass report or attestation. This interim guard
+is in scope; static configuration checks and bundle generation remain available.
 
 ## Proposed Decision
 
-Provide a named-pool configuration path alongside the existing scalar path.
-Keep one owner for each shared component and generate pool-selected resources
-where the component supports them. The current experiment uses the existing
-matcher, structured overrides and native manifests; GPU Operator receives one
-non-default driver policy per pool, with networking and node-module settings
-generated separately from the same input.
+Add one recipe-time input, `--pool-config pools.yaml`, that describes named
+pools. AICR checks the file, supplies its settings to the consuming components
+and saves the effective settings in the recipe. Generation keeps one owner for
+each shared component and emits pool-selected resources through existing APIs:
+for example, one non-default GPU driver policy per pool, with networking and
+node-module settings generated from the same input. The existing scalar path
+remains unchanged.
 
 The proposed contract uses existing component configuration where possible.
 Complete mappings and composition boundaries still need agreement. It does not
@@ -196,15 +203,20 @@ supplies pool identity, expected hardware and requested intent. AICR applies
 explicit catalog mappings and checks supplied settings; it does not provision
 nodes, install their OS or treat criteria as proof of compatibility.
 
-Apply defaults to each pool separately, then its explicit values. Nested pool
-objects/lists replace their default counterparts; do not inherit values from
-another pool. Retain explicit false/empty values, require complete structured
-manager/upgrade overrides where the template requires them, and reject unknown
-or unsupported fields. A pool-level toleration list and `driver.tolerations`
-must agree if both are supplied. Conflicting scalar hardware/intent/placement
-CLI options are errors in pool mode, rather than hidden defaults for one pool.
-Neither component map accepts arbitrary Helm values: reject fields without a
-supported mapping, including an unknown component or misplaced shared setting.
+Input processing follows these rules:
+
+- Apply defaults independently to each pool, then its explicit values. Nested
+  pool objects and lists replace their default counterparts; nothing is
+  inherited from another pool.
+- Retain explicit false and empty values. Require complete structured
+  manager/upgrade overrides where the template requires them.
+- Require pool-level `tolerations` and `driver.tolerations` to agree when both
+  are supplied.
+- Reject conflicting scalar hardware, intent or placement CLI options in pool
+  mode rather than treating them as hidden defaults for one pool.
+- Reject unknown or unsupported fields, including unknown components and
+  misplaced shared settings. Neither component map accepts arbitrary Helm
+  values; every field needs a supported mapping.
 
 The experiment consumes identity, selectors, driver settings, auxiliary objects
 and IB rails. It rejects `criteria`, pool-level `tolerations` and `components`,
@@ -376,26 +388,22 @@ gate acceptance of this configuration-generation design.
 
 ### Completed local generation checks
 
-The following local experiments establish generation behavior, not deployment
-support. [#4246](https://github.com/NVIDIA/aicr/pull/4246) contains the current
-catalog/templates and interim guard; older driver-only experiments are identified
-separately below. Its implementation tests are separate from this Markdown-only
-ADR PR.
+Local experiments support the generation approach, not deployment readiness.
+[#4246](https://github.com/NVIDIA/aicr/pull/4246) contains the catalog, templates,
+interim guard and implementation tests. The main findings and remaining gaps are:
 
-| Check | Result and limit |
+| Area | Finding and limit |
 |---|---|
-| Driver and fabric output | Mixed output matches both single-pool driver references and 14 fabric/module specifications after intended identity/targeting changes. Shared GPU Operator settings match. |
-| Pool isolation | Reorder/removal, driver edits and same-model pools with two explicit driver versions generate independently. The two-RDMA-pool case produces two NodeWright resources and eight rail policies/IPAM pools/attachments under one shared NIC policy. This does not prove restart or host-state isolation. |
-| Input checks | Focused tests cover selected invalid inputs, composed rail collisions, ConfigMap namespace/ownership and injected driver-manager settings. Complete pool-schema and cross-component validation remain implementation work. |
-| Existing deployment formats | Earlier driver-only experiments produced matching post-manifest resources for all seven formats, including Flux wrapper rendering. No deployment controller applied them. |
-| Schema checks | Driver policies passed pinned GPU Operator schemas. Twelve current custom resources passed available pinned-chart schemas; four IPPool schemas were unavailable in those artifacts. Schema checks do not emulate admission/CEL or reconciliation. |
-| Recipe persistence | A local catalog fixture supplied the shared pool map once through YAML aliases. Generation saved its component overrides, and bundling the saved recipe without the original catalog/flags produced identical component values. This tests existing storage, not the proposed single-file CLI or the full pool model. |
-| Chart coupling and images | Native manifests avoid the upstream chart's private driver-template name; BOM extraction finds both driver versions. Per-pool image-target/mirroring support remains a tooling gap, and an image reference does not prove image availability or compatibility. |
-| Runtime validation | #4246 rejects declared pool mode at CLI and shared validation entry points before snapshot capture or validator execution. Save/reload, earlier experimental manifests, offline/phase/skip combinations and no-output behavior are tested. The opt-in overlay still suppresses the obsolete scalar RDMA assertion; no pool-health pass is claimed. Pool-aware checks and version gating of unsupported readers remain work. |
+| Driver and network configuration | Mixed output matches single-pool driver and fabric/module references after intended identity and targeting changes. Same-model pools and two RDMA pools generate distinct resources under shared operators. |
+| Pool independence and inputs | Reorder, edit and removal cases preserve unrelated pool output. Focused checks cover selected invalid inputs, rail collisions and ConfigMap ownership; complete schema and cross-component checks remain work. |
+| Rendering and schemas | Earlier driver-only experiments covered all seven deployment formats. Driver and network resources passed available pinned-chart schemas; four IPPool schemas were unavailable. This does not test live admission or reconciliation. |
+| Saved settings | A catalog fixture saved component overrides and reproduced bundle values without the original catalog or flags. It does not implement the proposed single-file interface or full input model. |
+| Chart coupling and images | Native manifests avoid private chart templates; BOM extraction finds both driver versions. Per-pool image targets and mirroring remain incomplete. |
+| Runtime validation | #4246 rejects declared pool mode before snapshot capture or validator execution, including after reload and with offline/phase/skip options. Pool-aware checks and unsupported-reader version gating remain unfinished. |
 
-The generation experiments did not deploy a cluster or run GPU workloads.
-They do not establish Mokka qualification, mixed-network coexistence, live NIC
-advertisement, controller behavior or lifecycle safety.
+Detailed cases and commands belong with the implementation PR. These generation
+experiments did not deploy a cluster, run GPU workloads, qualify Mokka or prove
+mixed-network coexistence, live device advertisement or lifecycle safety.
 
 ## Alternatives Considered
 
