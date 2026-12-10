@@ -450,4 +450,14 @@ func TestRunReplay(t *testing.T) {
 			t.Errorf("replay output lacks %q:\n%s", want, out)
 		}
 	}
+
+	// In a depth-one clone the head commit has no parent, but the file
+	// existed before it: replay must fail rather than report an addition.
+	shallow := filepath.Join(t.TempDir(), "shallow")
+	gitT("clone", "-q", "--depth", "1", "file://"+repo, shallow)
+	t.Chdir(shallow)
+	err := run(io.Discard, table, "", "", "", "", false, "HEAD")
+	if err == nil || !strings.Contains(err.Error(), "shallow clone") {
+		t.Errorf("replay in a shallow clone: err = %v, want a shallow-clone error", err)
+	}
 }
