@@ -50,6 +50,12 @@ func TestEmbeddedManifestImages(t *testing.T) {
 				"components/other/manifests/other.yaml":      "image: example.com/other:1.0.0\n",
 			},
 			want: []string{"example.com/op/helper:1.0.0", "example.com/op/initc:1.0.0", "example.com/op/operator:1.0.0"}},
+		{name: "images in walk order with repeats",
+			files: map[string]string{
+				"components/op/manifests/a.yaml": "image: example.com/op/b:1.0.0\n---\nimage: example.com/op/a:1.0.0\n",
+				"components/op/manifests/b.yaml": "image: example.com/op/a:1.0.0\n",
+			},
+			want: []string{"example.com/op/a:1.0.0", "example.com/op/b:1.0.0", "example.com/op/a:1.0.0"}},
 		{name: "no manifests directory", files: map[string]string{"components/op/values.yaml": "{}\n"}},
 		{name: "manifests path that is a file", files: map[string]string{"components/op/manifests": opDeployment}},
 		{name: "manifest that does not parse",
@@ -96,7 +102,7 @@ func TestEmbeddedManifestImages(t *testing.T) {
 			if err != nil {
 				t.Fatalf("embeddedManifestImages() error = %v", err)
 			}
-			if slices.Sort(got); !slices.Equal(got, tt.want) {
+			if !slices.Equal(got, tt.want) {
 				t.Errorf("embeddedManifestImages() = %v, want %v", got, tt.want)
 			}
 			if len(warnings) != len(tt.wantWarn) {
