@@ -79,6 +79,8 @@ func TestParseTableRejects(t *testing.T) {
 		{"route without keys", "groups: [a]\nroutes:\n  - groups: [a]"},
 		{"empty segment", "groups: [a]\nroutes:\n  - keys: [x..y]\n    groups: [a]"},
 		{"inner double star", "groups: [a]\nroutes:\n  - keys: [x.**.y]\n    groups: [a]"},
+		{"omitted groups", "groups: [a]\nroutes:\n  - keys: [x]"},
+		{"null groups", "groups: [a]\nroutes:\n  - keys: [x]\n    groups:"},
 		{"unknown field", "groups: [a]\nroute: []"},
 	}
 	for _, tt := range tests {
@@ -269,6 +271,22 @@ func TestRepoTableAcceptance(t *testing.T) {
 		// cells, so it must select Operator.
 		{"argo cd chart", "pr4274-argocd-head.yaml", []string{"kwok-argocd", "kwok-git", "operator"}},
 	}
+	t.Run("argo cd chart alone", func(t *testing.T) {
+		// The chart is what Operator installs; the Redis pin also selects
+		// Operator, so the historical fixture cannot tell if the chart lost
+		// its own route.
+		head := strings.Replace(string(base), "argocd_chart: '9.7.1'", "argocd_chart: '10.20.6'", 1)
+		if head == string(base) {
+			t.Fatal("fixture no longer pins argocd_chart '9.7.1'")
+		}
+		res, err := Classify(tbl, base, []byte(head))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{"kwok-argocd", "operator"}; res.All || !slices.Equal(res.Groups, want) {
+			t.Errorf("got all=%v groups=%v, want groups=%v", res.All, res.Groups, want)
+		}
+	})
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			head, err := os.ReadFile(filepath.Join("testdata", tt.head))

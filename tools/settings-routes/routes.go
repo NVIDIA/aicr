@@ -86,6 +86,11 @@ func ParseTable(data []byte) (*Table, error) {
 				return nil, errors.Wrap(errors.ErrCodeInvalidRequest, fmt.Sprintf("route %d", i), err)
 			}
 		}
+		// A nil list means `groups` was omitted or null. Treating that as the
+		// explicit `[]` would silently turn a route off.
+		if r.Groups == nil {
+			return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("route %d must declare groups; use [] for keys no routed workflow reads", i))
+		}
 		for _, g := range r.Groups {
 			if !declared[g] {
 				return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("route %d selects undeclared group %q", i, g))

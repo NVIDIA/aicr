@@ -23,8 +23,10 @@
 #   - `groups: []` marks keys none of the routed workflows read. The merge
 #     gate's qualification still runs on any .settings.yaml change.
 #   - A key matching several routes selects the union of their groups.
-# Patterns are dot-separated key paths; `*` matches one segment (a map key or
-# a list index).
+# Patterns are dot-separated key paths; `*` matches one segment. Use `*` only
+# for list indices: a map wildcard would route a future key there too, and a
+# new key must run everything until someone routes it.
+# Every route declares `groups`; omitting it is an error.
 #
 # Groups and the workflows they stand for:
 #   nvsentinel   the 14 nvsentinel-*-e2e and npd-nvsentinel-* workflows
@@ -106,7 +108,9 @@ routes:
   - keys:
       - operator.aicr_version
       - operator.aicr_image
-      - operator.aicr_validator_images.*
+      - operator.aicr_validator_images.deployment
+      - operator.aicr_validator_images.performance
+      - operator.aicr_validator_images.conformance
       - operator.aicr_e2e.*.version
       - operator.aicr_e2e.*.image
       - operator.aicr_e2e.*.validator_images
@@ -145,9 +149,15 @@ routes:
       - testing_tools.setup_envtest
       - testing_tools.setup_envtest_sha256_linux_amd64
       - testing_tools.helm_diff
-      - testing_tools.helm_diff_checksums.*
+      - testing_tools.helm_diff_checksums.linux_amd64
+      - testing_tools.helm_diff_checksums.linux_arm64
+      - testing_tools.helm_diff_checksums.darwin_amd64
+      - testing_tools.helm_diff_checksums.darwin_arm64
       - testing_tools.helmfile
-      - testing_tools.helmfile_checksums.*
+      - testing_tools.helmfile_checksums.linux_amd64
+      - testing_tools.helmfile_checksums.linux_arm64
+      - testing_tools.helmfile_checksums.darwin_amd64
+      - testing_tools.helmfile_checksums.darwin_arm64
       - testing_tools.chainsaw_checksums.linux_arm64
       - testing_tools.chainsaw_checksums.darwin_amd64
       - testing_tools.chainsaw_checksums.darwin_arm64
@@ -156,7 +166,17 @@ routes:
       - testing.mokka_kind_node_image
       - testing.gpu_operator_chart_version
       - testing.snapshot_agent_base_image
-      - testing.component_test.*
+      - testing.component_test.cluster_name
+      - testing.component_test.default_gpu_count
+      - testing.component_test.default_gpu_profile
+      - testing.component_test.health_check_timeout
+      - testing.component_test.helm_timeout
+      - testing.component_test.nvml_mock_chart
+      - testing.component_test.nvml_mock_chart_digest
+      - testing.component_test.nvml_mock_chart_version
+      - testing.component_test.nvml_mock_image
+      - testing.component_test.nvml_mock_image_digest
+      - testing.component_test.nvml_mock_version
       - operator.aicr_version_range
       - operator.controller_gen
       - operator.envtest_kubernetes_floor

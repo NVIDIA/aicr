@@ -188,6 +188,13 @@ func runReplay(w io.Writer, t *Table, revRange string) error {
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	for sc.Scan() {
 		sha, subject, _ := strings.Cut(sc.Text(), " ")
+		// Before the file existed (it was renamed into place), there is no
+		// base to diff: the commit introduced every key.
+		if _, err := git("cat-file", "-e", sha+"^:"+settingsPath); err != nil {
+			fmt.Fprintf(w, "%.10s all=true groups=%s  %s\n    %s: added, runs all\n",
+				sha, strings.Join(t.Groups, ","), subject, settingsPath)
+			continue
+		}
 		base, err := git("show", sha+"^:"+settingsPath)
 		if err != nil {
 			return err
