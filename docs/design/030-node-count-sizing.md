@@ -294,10 +294,11 @@ non-negative integer; 0 means no count. A negative count is rejected with
 `argocd-helm` the schema declares it an integer of at least 0, and because
 schema validation can be skipped, every child Application template also
 fails on a `sizing.nodeCount` that is not a whole number, zero or positive.
-That covers a negative or fractional count, which would otherwise truncate
-into a lower tier, and a boolean or string, which would otherwise convert to
-a number. A null count is the one exception: it is no count, the same as 0.
-A bundle with no sized component makes the same check.
+That rejects negative counts, fractional counts, booleans and strings.
+Without the check, integer conversion could move a fractional count into a
+lower tier, or treat a boolean or a numeric string as a count. A null count
+is the one exception: it is no count, the same as 0. A bundle with no sized
+component makes the same check.
 
 ### The sizing file
 
