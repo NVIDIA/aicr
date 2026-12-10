@@ -248,18 +248,19 @@ declaration can earn credit without independent observation. If any relevant
 revision or value is unknown or differs from the request, the result cannot
 qualify the requested target.
 
-Bind the deployment's sizing input to each result and print it per entry:
-`none` when nothing sized the component, otherwise the GPU node count that
-sized it. [ADR-030](030-node-count-sizing.md) defines which count sizes a
-component; on an `argocd-helm` bundle it can differ between components. The
-count is the input, not the result: ADR-030 also defines when a count leaves a
-value unchanged, and the effective values above record what was applied.
-Report component tiers only once implemented. Record whether sizing was
-observed or signer-declared; do not infer defaults from the recipe digest or
-observed node count. If sizing is unknown, say so rather than claiming default
-sizing. The signature binds the signer's statement; it does not prove every
-live value was independently inspected. This rule is the same in simulated and
-real environments and does not change how ADR-030 selects sizing tiers.
+Bind the deployment's sizing input to each result. Print it per entry for each
+component the result exercised that has a sizing file: the component name,
+then `none` if nothing sized it, or the GPU node count that sized it.
+[ADR-030](030-node-count-sizing.md) defines which count sizes a component; on
+an `argocd-helm` bundle it can differ between components. The count is the
+input, not the result: ADR-030 also defines when a count leaves a value
+unchanged, and the effective values above record what was applied. Report
+component tiers only once implemented. Record whether sizing was observed or
+signer-declared; do not infer defaults from the recipe digest or observed node
+count. If sizing is unknown, say so rather than claiming default sizing. The
+signature binds the signer's statement; it does not prove every live value was
+independently inspected. This rule is the same in simulated and real
+environments and does not change how ADR-030 selects sizing tiers.
 
 Reuse `aicr evidence verify`, the existing signing modes and ADR-007's
 bundle materialization, signature and manifest verification. A scale

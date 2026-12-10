@@ -297,10 +297,12 @@ fails on a `sizing.nodeCount` that is not a whole number, zero or positive.
 That rejects negative counts, fractional counts, booleans and strings.
 Without the check, integer conversion could move a fractional count into a
 lower tier, or treat a boolean or a numeric string as a count. A null count
-passes the check as no count, but it does not turn sizing off. Helm drops a
-null key, so the parent Application forwards no count and the children
-render with the bundle's default; set 0 instead. A bundle with no sized
-component makes the same check.
+passes the check as no count. On a direct render, such as
+`deployer.includeRootApp=false`, the template treats it as 0 and sizes
+nothing. When the parent Application re-renders the children, Helm has
+already dropped the null key, so the parent forwards no count and the
+children render with the bundle's default. Set 0 to turn sizing off either
+way. A bundle with no sized component makes the same check.
 
 ### The sizing file
 
