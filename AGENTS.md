@@ -613,6 +613,8 @@ Process and unique findings below; the rule sections above (Error Wrapping, Cont
 
 **After any change to `.settings.yaml` or a `tools/update-*-checksums` script:** run `make check-settings-checksums`. It re-derives every pinned tool's SHA256 from upstream and fails when a version pin and its checksum pin disagree — the failure mode that ships a version bump with the previous release's digest. It is deliberately **not** part of `make qualify` (it needs network), but it *is* wired into the required merge gate, so skipping it locally means finding out on the PR. A digest that drifts under an *unchanged* version pin is reported separately and must not be "fixed" by re-running the refresher: that would overwrite a reviewed value with whatever upstream now serves.
 
+**After adding or renaming a `.settings.yaml` key:** route it in `.github/settings-routes.yaml`, under the workflow groups that read it or a `groups: []` route if none of them do. `go run ./tools/settings-routes -check` fails on an unrouted key or a route pattern that matches no key, and so does `TestRepoTable` under `make test`.
+
 **Mandatory lint gate for Go changes:** If your PR changes any `.go` files, you MUST run `golangci-lint run -c .golangci.yaml` on each affected package path (e.g., `./pkg/recipe/...`, `./cmd/aicr/...`, `./tests/chainsaw/...`) and confirm zero issues before creating or pushing the PR. For a full module scan, use `./...`. Do not rely on CI to catch lint failures — fix them locally first. This applies even to PRs labeled as "documentation only" if they include Go code changes.
 
 **Branch hygiene.** The governing idea: the SHA a reviewer is reading should be the SHA you want reviewed.
