@@ -19,7 +19,9 @@
 #   - A key no route matches selects every group. List only keys whose readers
 #     are known; a new key runs everything until it is routed here.
 #   - A deleted key selects every group.
-#   - A change to this file or to tools/settings-routes selects every group.
+#   - A PR that changes .settings.yaml and also edits this file,
+#     tools/settings-routes or .github/actions/settings-route selects every
+#     group. An edit to those alone does not trigger the routed workflows.
 #   - `groups: []` marks keys none of the routed workflows read. The merge
 #     gate's qualification still runs on any .settings.yaml change.
 #   - A key matching several routes selects the union of their groups.

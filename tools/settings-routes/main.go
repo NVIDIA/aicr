@@ -119,8 +119,9 @@ func run(w io.Writer, tableFile, base, head, changedFiles, ghOutput string, chec
 	return nil
 }
 
-// applySelfChange selects every group when the PR edits the routing table or
-// this tool, because the base table cannot vouch for a change to itself.
+// applySelfChange selects every group when a PR that changes .settings.yaml
+// also edits the routing table or this tool, because the base table cannot
+// vouch for a change to itself.
 func applySelfChange(t *Table, res *Result, files []string) {
 	for _, f := range files {
 		if f == tablePath || strings.HasPrefix(f, toolDir) {
