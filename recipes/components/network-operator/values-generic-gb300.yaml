@@ -44,6 +44,35 @@ maintenance-operator-chart:
       requests:
         cpu: 10m
         memory: 256Mi
+# Scheduling of what the NicClusterPolicy deploys, read by the recipe's
+# manifest, not the chart: deployment* for the Deployments the operator
+# creates from the policy, tolerations for its fabric DaemonSets (DOCA driver,
+# RDMA shared device plugin, NIC configuration daemon). The bundle's
+# scheduling flags do not reach these. An empty list is left out of the
+# policy; an absent one gets the entries below from the manifest.
+nicClusterPolicy:
+  # A whole NodeAffinity; empty leaves the field out of the policy.
+  deploymentNodeAffinity: {}
+  deploymentTolerations:
+    - key: CriticalAddonsOnly
+      operator: Exists
+  tolerations:
+    - key: nvidia.com/gpu
+      operator: Exists
+    - key: CriticalAddonsOnly
+      operator: Exists
+# DOCA driver settings of the NicClusterPolicy, also read by the manifest.
+ofedDriver:
+  # ConfigMap of package repositories mounted into the DOCA build, for a
+  # kernel that comes from one. Empty leaves repoConfig out of the policy.
+  repoConfig:
+    name: ""
+  upgradePolicy:
+    # Nodes whose driver is upgraded at once; 0 is no limit.
+    maxParallelUpgrades: 1
+    drain:
+      # 0 waits for the drain without a limit.
+      timeoutSeconds: 300
 # Operator placement comes from the bundler's system-node scheduling
 # injection (registry nodeScheduling) — no hardcoded affinity here.
 #
