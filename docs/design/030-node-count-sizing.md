@@ -297,7 +297,9 @@ fails on a `sizing.nodeCount` that is not a whole number, zero or positive.
 That rejects negative counts, fractional counts, booleans and strings.
 Without the check, integer conversion could move a fractional count into a
 lower tier, or treat a boolean or a numeric string as a count. A null count
-is the one exception: it is no count, the same as 0. A bundle with no sized
+passes the check as no count, but it does not turn sizing off. Helm drops a
+null key, so the parent Application forwards no count and the children
+render with the bundle's default; set 0 instead. A bundle with no sized
 component makes the same check.
 
 ### The sizing file
