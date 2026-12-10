@@ -923,9 +923,12 @@ guess. `derive.ReadDeployment` reads the deployer from `bundle-info.yaml`
 and, for a Flux bundle, each local chart's version from its `Chart.yaml` and
 its install namespace from its `helmrelease.yaml` (`spec.targetNamespace`, or
 the HelmRelease's own namespace when that is empty). Each network manifest is
-then rendered once, as that deployer rendered it: for Flux, with Helm's
-`default`, in the chart the bundle builds, at that version and in that
-namespace; for every other deployer, as the local bundle formats render it.
+then rendered once, as that deployer rendered it. For Flux that is the whole
+chart the bundle builds, rendered as one template set with
+`manifest.RenderChart` (partials included, so a manifest that includes,
+templates or overrides a `block` with another file's define gets Helm's
+result), with Helm's `default`, at that version and in that namespace. For
+every other deployer it is the local bundle formats' rendering.
 No probe comparison runs, with one exception: a chart Flux pulls from an
 OCI artifact (its HelmRelease's `chartRef` names an `ExternalArtifact`) gets
 the artifact digest as build metadata on its version from helm-controller,
@@ -981,7 +984,9 @@ records no identity, or was composed with an artifact inventory:
 - a check that is not listed is unaffected, including a custom validator that
   reports only through its exit code.
 
-With the embedded catalog and no inventory, no verdict is withheld. An image
+With the embedded catalog and no inventory, no verdict is withheld, except
+the `secondary-network-attachment` verdict of a run given the deploying
+bundle (see above). An image
 that reads the version a check needs takes the caller's inputs, which then
 come from the embedded catalog; an image that predates it reads the catalog
 built into it, as before. A result that reports no version does not say

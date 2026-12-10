@@ -16,6 +16,7 @@ package derive
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -241,5 +242,46 @@ func TestDiscoverSecondaryNetworks_Deployed(t *testing.T) {
 				t.Errorf("networks = %q, want %q", keys, tt.wantKeys)
 			}
 		})
+	}
+}
+
+// Flux renders a component's manifests as one chart, so a network manifest
+// that takes its name from a define in another file, by template or by
+// overriding a block, gets the name Helm gives it, not a render failure or
+// the block's fallback.
+func TestDiscoverSecondaryNetworks_DeployedChartSharesTemplates(t *testing.T) {
+	t.Parallel()
+	const helpers = "components/nets/manifests/_helpers.tpl"
+	const path = "components/nets/manifests/nad.yaml"
+	define := `{{- define "nets.name" -}}{{ if eq .Chart.Name "nets-post" }}deployed-net{{ else }}other-net{{ end }}{{- end -}}`
+	nad := func(name string) string {
+		return "apiVersion: k8s.cni.cncf.io/v1\nkind: NetworkAttachmentDefinition\nmetadata:\n  name: " + name +
+			"\n  namespace: site-networks\nspec:\n  config: '{\"type\":\"macvlan\"}'\n"
+	}
+	tests := []struct {
+		name     string
+		manifest string
+	}{
+		{"template call", nad(`{{ template "nets.name" . }}`)},
+		{"include call", nad(`{{ include "nets.name" . }}`)},
+		{"block default overridden", nad(`{{ block "nets.name" . }}fallback-net{{ end }}`)},
+	}
+	ref := recipe.ComponentRef{Name: "nets", Chart: "nets", ManifestFiles: []string{helpers, path}}
+	for _, oci := range []bool{false, true} {
+		deployment := &Deployment{Deployer: "flux", Components: map[string]bool{"nets": true},
+			FluxCharts: map[string]FluxChart{"nets-post": {Version: "1.7.0", Namespace: "flux-gpu", OCI: oci}}}
+		for _, tt := range tests {
+			t.Run(fmt.Sprintf("%s oci=%t", tt.name, oci), func(t *testing.T) {
+				t.Parallel()
+				dp := providertest.NewMap(map[string][]byte{helpers: []byte(define), path: []byte(tt.manifest)})
+				got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref}, deployment)
+				if err != nil {
+					t.Fatalf("discoverSecondaryNetworks() error = %v", err)
+				}
+				if keys := strings.Join(networkKeys(got.networks), ","); keys != "site-networks/deployed-net" {
+					t.Errorf("networks = %q, want site-networks/deployed-net", keys)
+				}
+			})
+		}
 	}
 }

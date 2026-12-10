@@ -235,11 +235,15 @@ func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, re
 			return declaredSecondaryNetworks{}, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "deriving secondary networks from the recipe catalog")
 		}
 		paths := append(append([]string(nil), ref.PreManifestFiles...), ref.ManifestFiles...)
+		// charts holds the ref's rendered Flux charts, by whether they are
+		// built from its pre-manifests.
+		charts := map[bool]fluxChart{}
 		for i, path := range paths {
 			if !v1.DeploysObjects(path) {
 				continue
 			}
-			local, localNamespace, flux, err := networkManifest(goCtx, dp, ref, path, i < len(ref.PreManifestFiles), deployment)
+			local, localNamespace, flux, err := manifestRenderings(goCtx, dp, ref, path,
+				i < len(ref.PreManifestFiles), deployment, charts)
 			if err != nil {
 				return declaredSecondaryNetworks{}, err
 			}
@@ -365,29 +369,12 @@ var templateActionOpen = []byte("{{")
 // returns a non-nil one. A local render failure is an error; a Flux rendering
 // that fails under a probe value is left out, since the probe is a guess.
 //
-// localNamespace is the release namespace local's objects default to.
-//
-// A non-nil deployment replaces the guesses with what the bundle that
-// deployed the recipe records: local is the rendering that bundle's deployer
-// gives the file, and flux is nil. For Flux that is the rendering in the
-// chart the bundle builds, at its version and in its namespace, and a bundle
-// that builds no such chart is an error. A chart Flux pulls from an OCI
-// artifact is rendered at its version as local, and under two stand-ins for
-// the digest helm-controller can add to that version (ociDigestStandIns) as
-// flux renderings that must declare the same networks.
+// localNamespace is the release namespace local's objects default to. A
+// non-nil deployment of a deployer other than Flux ships the local
+// rendering, so flux is then nil; a Flux deployment is rendered by
+// fluxChartRenderings instead.
 func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, path string, pre bool, deployment *Deployment) (local []byte, localNamespace string, flux []fluxRendering, err error) {
 	localNamespace = ref.Namespace
-	chartName := fluxdeployer.ManifestChartName(ref, pre)
-	var deployed FluxChart
-	if deployment.isFlux() {
-		var ok bool
-		if deployed, ok = deployment.FluxCharts[chartName]; !ok {
-			return nil, "", nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-				"the bundle builds no Flux chart %s from manifest %s of component %s: "+
-					"pass the bundle built from the recipe being validated", chartName, path, ref.Name))
-		}
-		localNamespace = deployed.Namespace
-	}
 	content, err := recipe.GetManifestContentWithContext(goCtx, dp, path)
 	if err != nil {
 		return nil, "", nil, catalogReadError(goCtx, err,
@@ -405,52 +392,16 @@ func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.C
 		return nil, "", nil, catalogReadError(goCtx, err,
 			fmt.Sprintf("failed to resolve effective values for component %s", ref.Name))
 	}
-	renderFailed := func(err error) error {
-		return errors.Wrap(errors.ErrCodeInternal,
-			fmt.Sprintf("failed to render secondary network manifest %s for component %s", path, ref.Name), err)
-	}
 	input := componentRenderInput(ref, values)
-	if deployment.isFlux() {
-		input.SprigDefault = true
-		input.ChartName = chartName
-		input.ChartVersion = deployed.Version
-		input.Namespace = deployed.Namespace
-	}
-	if deployment.isFlux() && deployed.OCI {
-		// helm-controller replaces the version's build metadata with the
-		// artifact digest, which no bundle records, or keeps the version as
-		// the chart wrote it when chart digest tracking is disabled, which
-		// the bundle does not record either. The networks must not depend on
-		// which: the manifest is rendered under the chart's version and under
-		// two digests that differ in every character, every rendering must
-		// succeed, and all must declare the same networks.
-		base, _, _ := strings.Cut(deployed.Version, "+")
-		versions := []string{deployed.Version}
-		for _, standIn := range ociDigestStandIns {
-			versions = append(versions, base+"+"+standIn)
-		}
-		for i, version := range versions {
-			input.ChartVersion = version
-			rendered, rerr := manifest.Render(content, input)
-			if rerr != nil {
-				return nil, "", nil, renderFailed(rerr)
-			}
-			if i == 0 {
-				local = rendered
-				continue
-			}
-			flux = append(flux, fluxRendering{rendered: rendered, namespace: localNamespace})
-		}
-		return local, localNamespace, flux, nil
-	}
 	if local, err = manifest.Render(content, input); err != nil {
-		return nil, "", nil, renderFailed(err)
+		return nil, "", nil, errors.Wrap(errors.ErrCodeInternal,
+			fmt.Sprintf("failed to render secondary network manifest %s for component %s", path, ref.Name), err)
 	}
 	if deployment != nil {
 		return local, localNamespace, nil, nil
 	}
 	input.SprigDefault = true
-	input.ChartName = chartName
+	input.ChartName = fluxdeployer.ManifestChartName(ref, pre)
 	flux = make([]fluxRendering, 0, len(fluxProbes))
 	for _, probe := range fluxProbes {
 		input.ChartVersion = probe.chartVersion
@@ -471,6 +422,123 @@ func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.C
 		flux = append(flux, fluxRendering{rendered: rendered, namespace: namespace})
 	}
 	return local, localNamespace, flux, nil
+}
+
+// manifestRenderings returns path's renderings for discovery: networkManifest's
+// without a Flux deployment, and with one the renderings of path in the chart
+// the bundle builds from it (fluxChartRenderings), the first as local and the
+// rest as flux. charts caches ref's rendered charts by pre.
+func manifestRenderings(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, path string, pre bool,
+	deployment *Deployment, charts map[bool]fluxChart) (local []byte, localNamespace string, flux []fluxRendering, err error) {
+
+	if !deployment.isFlux() {
+		return networkManifest(goCtx, dp, ref, path, pre, deployment)
+	}
+	chart, cached := charts[pre]
+	if !cached {
+		if chart, err = fluxChartRenderings(goCtx, dp, ref, pre, deployment); err != nil {
+			return nil, "", nil, err
+		}
+		charts[pre] = chart
+	}
+	renderings := chart.renderings[path]
+	if len(renderings) == 0 {
+		return nil, "", nil, errors.New(errors.ErrCodeInternal, fmt.Sprintf(
+			"rendering Flux chart %s produced no output for manifest %s", fluxdeployer.ManifestChartName(ref, pre), path))
+	}
+	for _, rendered := range renderings[1:] {
+		flux = append(flux, fluxRendering{rendered: rendered, namespace: chart.namespace})
+	}
+	return renderings[0], chart.namespace, flux, nil
+}
+
+// fluxChart is the chart a Flux bundle builds from one component's
+// pre-manifests or manifests, rendered: each deployed file's renderings, one
+// per chart version (fluxChartVersions), and the namespace its objects
+// default to.
+type fluxChart struct {
+	renderings map[string][][]byte
+	namespace  string
+}
+
+// fluxChartRenderings renders the chart deployment's Flux bundle builds from
+// ref's pre-manifests (pre) or manifests as Helm renders it: every file of
+// the chart, partials included, in one template set, so a manifest that
+// includes, templates or overrides a block with another file's define renders
+// as Flux renders it. It uses Helm's default, the chart's name, and the
+// version and namespace the bundle records, once per version
+// fluxChartVersions gives. A bundle that builds no such chart, a read or
+// render failure, are errors.
+func fluxChartRenderings(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, pre bool, deployment *Deployment) (fluxChart, error) {
+	chartName := fluxdeployer.ManifestChartName(ref, pre)
+	deployed, ok := deployment.FluxCharts[chartName]
+	if !ok {
+		return fluxChart{}, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"the bundle builds no Flux chart %s from the manifests of component %s: "+
+				"pass the bundle built from the recipe being validated", chartName, ref.Name))
+	}
+	paths := ref.ManifestFiles
+	if pre {
+		paths = ref.PreManifestFiles
+	}
+	files := make(map[string][]byte, len(paths))
+	templated := false
+	for _, path := range paths {
+		content, err := recipe.GetManifestContentWithContext(goCtx, dp, path)
+		if err != nil {
+			return fluxChart{}, catalogReadError(goCtx, err,
+				fmt.Sprintf("failed to load manifest %s for component %s", path, ref.Name))
+		}
+		files[path] = content
+		templated = templated || bytes.Contains(content, templateActionOpen)
+	}
+	var values map[string]any
+	if templated {
+		var err error
+		if values, err = recipe.GetComponentValuesWithContext(goCtx, dp, &ref); err != nil {
+			return fluxChart{}, catalogReadError(goCtx, err,
+				fmt.Sprintf("failed to resolve effective values for component %s", ref.Name))
+		}
+	}
+	input := componentRenderInput(ref, values)
+	input.SprigDefault = true
+	input.ChartName = chartName
+	input.Namespace = deployed.Namespace
+	out := fluxChart{renderings: map[string][][]byte{}, namespace: deployed.Namespace}
+	for _, version := range fluxChartVersions(deployed) {
+		if err := goCtx.Err(); err != nil {
+			return fluxChart{}, errors.WrapCtxErr(err, errors.ErrCodeTimeout,
+				fmt.Sprintf("interrupted while rendering Flux chart %s", chartName))
+		}
+		input.ChartVersion = version
+		rendered, err := manifest.RenderChart(files, input)
+		if err != nil {
+			return fluxChart{}, errors.Wrap(errors.ErrCodeInternal,
+				fmt.Sprintf("failed to render Flux chart %s of component %s", chartName, ref.Name), err)
+		}
+		for path, content := range rendered {
+			out.renderings[path] = append(out.renderings[path], content)
+		}
+	}
+	return out, nil
+}
+
+// fluxChartVersions are the chart versions Flux can render chart with. A
+// chart Flux pulls from an OCI artifact gets the artifact digest as build
+// metadata from helm-controller, which no bundle records, or keeps its
+// version when chart digest tracking is disabled, which the bundle does not
+// record either: it is rendered at its version and under two stand-ins for
+// the digest (ociDigestStandIns), and all must declare the same networks.
+func fluxChartVersions(chart FluxChart) []string {
+	versions := []string{chart.Version}
+	if !chart.OCI {
+		return versions
+	}
+	base, _, _ := strings.Cut(chart.Version, "+")
+	for _, standIn := range ociDigestStandIns {
+		versions = append(versions, base+"+"+standIn)
+	}
+	return versions
 }
 
 // ociDigestStandIns stand in for the build metadata helm-controller sets on
