@@ -150,6 +150,7 @@ func TestClassifyRejectsMalformed(t *testing.T) {
 		"dotted key":       "a: 1\na.b: 1\n",
 		"alias cycle":      "a: &x [*x]\n",
 		"alias expansion":  aliasBomb(),
+		"too many empties": "a:\n" + strings.Repeat("  - []\n", maxLeaves+1),
 	} {
 		if _, err := Classify(tbl, []byte("a: 1\n"), []byte(head)); err == nil {
 			t.Errorf("Classify accepted a head with a %s", name)
@@ -515,4 +516,15 @@ func aliasBomb() string {
 		b.WriteString("]\n")
 	}
 	return b.String()
+}
+
+func TestLeavesAllowsExactlyMaxLeaves(t *testing.T) {
+	doc := "a:\n" + strings.Repeat("  - []\n", maxLeaves)
+	leaves, err := Leaves([]byte(doc))
+	if err != nil {
+		t.Fatalf("Leaves rejected exactly %d keys: %v", maxLeaves, err)
+	}
+	if len(leaves) != maxLeaves {
+		t.Errorf("got %d keys, want %d", len(leaves), maxLeaves)
+	}
 }

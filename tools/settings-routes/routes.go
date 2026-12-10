@@ -184,8 +184,7 @@ func flatten(n *yaml.Node, prefix string, out map[string]string, active map[*yam
 	switch n.Kind {
 	case yaml.MappingNode:
 		if len(n.Content) == 0 {
-			out[prefix] = "{}"
-			return nil
+			return addLeaf(out, prefix, "{}")
 		}
 		seen := make(map[string]bool, len(n.Content)/2)
 		for i := 0; i+1 < len(n.Content); i += 2 {
@@ -204,8 +203,7 @@ func flatten(n *yaml.Node, prefix string, out map[string]string, active map[*yam
 		}
 	case yaml.SequenceNode:
 		if len(n.Content) == 0 {
-			out[prefix] = "[]"
-			return nil
+			return addLeaf(out, prefix, "[]")
 		}
 		for i, c := range n.Content {
 			if err := flatten(c, join(fmt.Sprint(i)), out, active); err != nil {
@@ -220,12 +218,19 @@ func flatten(n *yaml.Node, prefix string, out map[string]string, active map[*yam
 		defer delete(active, n.Alias)
 		return flatten(n.Alias, prefix, out, active)
 	case yaml.ScalarNode:
-		out[prefix] = n.Tag + ":" + n.Value
-		if len(out) > maxLeaves {
-			return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("settings flatten to more than %d keys", maxLeaves))
-		}
+		return addLeaf(out, prefix, n.Tag+":"+n.Value)
 	case yaml.DocumentNode:
 		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("unexpected nested document at %q", prefix))
+	}
+	return nil
+}
+
+// addLeaf records one flattened key, failing once the document passes
+// maxLeaves keys.
+func addLeaf(out map[string]string, key, value string) error {
+	out[key] = value
+	if len(out) > maxLeaves {
+		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("settings flatten to more than %d keys", maxLeaves))
 	}
 	return nil
 }
