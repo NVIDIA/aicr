@@ -76,7 +76,8 @@ changed with `aicr bundle --set` is not seen.
 
 Each validator image reports the input version it reads. With `--data` or
 an artifact inventory, a check's verdict is reported `other` when its image
-reports a version below the one that check needs, or none. The cutoff is per
+reports a version below the one that check needs, or none. With `--bundle`,
+the same applies to `secondary-network-attachment` with any catalog. The cutoff is per
 check: an image that reads version 2 keeps its NCCL and `expected-resources`
 verdicts, and only its `secondary-network-attachment` verdict is reported
 `other`. The reverse

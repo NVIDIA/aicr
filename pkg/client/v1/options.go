@@ -342,8 +342,10 @@ func WithValidationFailFast(failFast bool) ValidateOption {
 // deployer rendered: for Flux, with the chart version and namespace the
 // bundle records, rather than networks compared across guessed values. A
 // Flux bundle that builds no chart from a component's network manifests
-// fails the run with ErrCodeInvalidRequest. Empty, the default, validates
-// without a bundle.
+// fails the run with ErrCodeInvalidRequest. With a bundle, that check's
+// verdict also needs a validator image that reads the validation input
+// version carrying the networks, whatever the catalog; an older image's
+// verdict is reported other. Empty, the default, validates without a bundle.
 func WithValidationBundle(dir string) ValidateOption {
 	return func(c *validateConfig) { c.bundleDir = dir }
 }

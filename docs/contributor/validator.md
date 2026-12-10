@@ -929,17 +929,25 @@ namespace; for every other deployer, as the local bundle formats render it.
 No probe comparison runs, with one exception: a chart Flux pulls from an
 OCI artifact (its HelmRelease's `chartRef` names an `ExternalArtifact`) gets
 the artifact digest as build metadata on its version from helm-controller,
-which the bundle cannot record. That manifest is rendered under two stand-in
-digests that differ in every character instead of the bare version, which
-Flux never renders with. Either rendering failing to render or decode is an
-error, and the run fails with `INVALID_REQUEST` when their networks differ.
-Two stand-ins catch a network that depends on any one character of the
-digest, not every possible dependence on it, so the networks must still not
-depend on the digest.
+unless chart digest tracking is disabled, and the bundle records neither the
+digest nor that setting. That manifest is rendered at the chart's version
+and under two stand-in digests that differ in every character. Any of the
+three failing to render or decode is an error, and the run fails with
+`INVALID_REQUEST` when their networks differ. This catches a network that
+depends on whether a digest is present or on any one character of it, not
+every possible dependence, so the networks must still not depend on the
+digest.
 
 A component the bundle leaves out, such as `dra-node-labeler` without DRA
 eviction, deploys no networks and is skipped; the bundle's releases list the
-components it deploys. A Flux bundle that deploys a component but builds no
+components it deploys. The SR-IOV resource prefix is resolved from the
+components the bundle deploys too, so a `network-operator` the bundle leaves
+out does not set it.
+
+An image that derives the networks itself reads the recipe's refs, not the
+bundle, so with a bundle the `secondary-network-attachment` verdict needs
+validation input version 3 whatever the catalog mode
+(`requireCatalogInputVersion`); an older image's verdict is reported `other`. A Flux bundle that deploys a component but builds no
 chart from its network manifests fails with `INVALID_REQUEST`, and a
 directory that is not a bundle fails before the `--no-cluster`
 short-circuit. Nothing else ties the bundle to the recipe: a bundle of

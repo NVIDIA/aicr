@@ -206,6 +206,9 @@ func TestDiscoverSecondaryNetworks_Deployed(t *testing.T) {
 			manifest: "{{- if ne (trimSuffix \"ffffffffffff\" .Chart.Version) .Chart.Version }}\ndata: [unclosed\n{{- else }}\n" +
 				nad("apps") + "{{- end }}\n",
 			deployment: ociFlux, wantCode: errors.ErrCodeInternal, wantErr: "failed to parse secondary networks"},
+		{name: "OCI flux deployment rejects a network gated on the bare chart version",
+			manifest:   "{{- if eq .Chart.Version \"1.7.0\" }}\n" + nad("apps") + "{{- end }}\n",
+			deployment: ociFlux, wantErr: "pulls its chart from an OCI artifact"},
 		{name: "OCI flux deployment accepts a network gated on the major version",
 			manifest:   "{{- if eq (trunc 2 .Chart.Version) \"1.\" }}\n" + nad("apps") + "{{- end }}\n",
 			deployment: ociFlux, wantKeys: "apps/rdma-net"},

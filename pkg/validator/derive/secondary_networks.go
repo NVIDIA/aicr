@@ -220,15 +220,19 @@ func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, re
 	// a network manifest is first found, from the recipe's network-operator
 	// values as the fabric check resolves it.
 	var sriovPrefix string
-
+	// deployed are the refs the bundle deploys; the SR-IOV prefix is
+	// resolved from them too, so an operator the bundle left out does not
+	// set it.
+	deployed := make([]recipe.ComponentRef, 0, len(refs))
 	for _, ref := range refs {
+		if deployment.deploys(ref.Name) {
+			deployed = append(deployed, ref)
+		}
+	}
+
+	for _, ref := range deployed {
 		if err := goCtx.Err(); err != nil {
 			return declaredSecondaryNetworks{}, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "deriving secondary networks from the recipe catalog")
-		}
-		if !deployment.deploys(ref.Name) {
-			// The bundle left the component out, so its networks are not
-			// deployed.
-			continue
 		}
 		paths := append(append([]string(nil), ref.PreManifestFiles...), ref.ManifestFiles...)
 		for i, path := range paths {
@@ -281,7 +285,7 @@ func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, re
 					"manifest", path, "component", ref.Name)
 			}
 			if sriovPrefix == "" {
-				if sriovPrefix, err = operatorResourcePrefix(goCtx, dp, refs); err != nil {
+				if sriovPrefix, err = operatorResourcePrefix(goCtx, dp, deployed); err != nil {
 					return declaredSecondaryNetworks{}, err
 				}
 			}
@@ -299,8 +303,8 @@ func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, re
 						return declaredSecondaryNetworks{}, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 							"manifest %s for component %s declares different secondary networks when Flux pulls its chart "+
 								"from an OCI artifact, whose chart version helm-controller gives the artifact digest as build "+
-								"metadata: the networks deployed depend on the digest, so do not use .Chart.Version's build "+
-								"metadata in them", path, ref.Name))
+								"metadata unless chart digest tracking is disabled: the networks deployed depend on the digest, "+
+								"so do not use .Chart.Version's build metadata in them", path, ref.Name))
 					}
 					return declaredSecondaryNetworks{}, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 						"manifest %s for component %s declares different secondary networks as Flux renders it in the cluster, "+
@@ -368,9 +372,9 @@ var templateActionOpen = []byte("{{")
 // gives the file, and flux is nil. For Flux that is the rendering in the
 // chart the bundle builds, at its version and in its namespace, and a bundle
 // that builds no such chart is an error. A chart Flux pulls from an OCI
-// artifact is rendered under two stand-ins for the digest helm-controller
-// adds to its version (ociDigestStandIns), as local and one flux rendering
-// that must declare the same networks.
+// artifact is rendered at its version as local, and under two stand-ins for
+// the digest helm-controller can add to that version (ociDigestStandIns) as
+// flux renderings that must declare the same networks.
 func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, path string, pre bool, deployment *Deployment) (local []byte, localNamespace string, flux []fluxRendering, err error) {
 	localNamespace = ref.Namespace
 	chartName := fluxdeployer.ManifestChartName(ref, pre)
@@ -414,21 +418,30 @@ func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.C
 	}
 	if deployment.isFlux() && deployed.OCI {
 		// helm-controller replaces the version's build metadata with the
-		// artifact digest, which no bundle records, so the bare version is
-		// never what Flux renders with. The networks must not depend on the
-		// digest: the manifest is rendered under two digests that differ in
-		// every character, and either rendering failing is an error.
+		// artifact digest, which no bundle records, or keeps the version as
+		// the chart wrote it when chart digest tracking is disabled, which
+		// the bundle does not record either. The networks must not depend on
+		// which: the manifest is rendered under the chart's version and under
+		// two digests that differ in every character, every rendering must
+		// succeed, and all must declare the same networks.
 		base, _, _ := strings.Cut(deployed.Version, "+")
-		renderings := make([][]byte, 0, len(ociDigestStandIns))
+		versions := []string{deployed.Version}
 		for _, standIn := range ociDigestStandIns {
-			input.ChartVersion = base + "+" + standIn
+			versions = append(versions, base+"+"+standIn)
+		}
+		for i, version := range versions {
+			input.ChartVersion = version
 			rendered, rerr := manifest.Render(content, input)
 			if rerr != nil {
 				return nil, "", nil, renderFailed(rerr)
 			}
-			renderings = append(renderings, rendered)
+			if i == 0 {
+				local = rendered
+				continue
+			}
+			flux = append(flux, fluxRendering{rendered: rendered, namespace: localNamespace})
 		}
-		return renderings[0], localNamespace, []fluxRendering{{rendered: renderings[1], namespace: localNamespace}}, nil
+		return local, localNamespace, flux, nil
 	}
 	if local, err = manifest.Render(content, input); err != nil {
 		return nil, "", nil, renderFailed(err)

@@ -927,6 +927,21 @@ func TestDiscoverSecondaryNetworks_ConfiguredSriovPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatalf("discoverSecondaryNetworks() error = %v", err)
 	}
+	// A bundle that leaves the operator out deploys the networks without
+	// its configured prefix, so they request the operator's default.
+	omitted, err := discoverSecondaryNetworks(t.Context(), nil, refs,
+		&Deployment{Deployer: "helm", Components: map[string]bool{sriovIBNetworksComponent: true}})
+	if err != nil {
+		t.Fatalf("discoverSecondaryNetworks() without the operator error = %v", err)
+	}
+	if len(omitted.networks) != len(got.networks) {
+		t.Fatalf("without the operator, %d networks derived, want %d", len(omitted.networks), len(got.networks))
+	}
+	for _, n := range omitted.networks {
+		if !strings.HasPrefix(n.Resource, SriovOperatorResourcePrefix+"/") {
+			t.Errorf("without the operator, network %s probes %s; want the default %s/ prefix", n.Name, n.Resource, SriovOperatorResourcePrefix)
+		}
+	}
 	fabric, err := RDMAFabricResources(t.Context(), nil, ncp, refs)
 	if err != nil {
 		t.Fatalf("RDMAFabricResources() error = %v", err)
