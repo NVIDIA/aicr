@@ -182,7 +182,15 @@ func (d *Deployer) resolveServiceAccount(ctx context.Context) error {
 			"note", "no ServiceAccount, Role, RoleBinding, ClusterRole or ClusterRoleBinding is created or deleted; generate this ServiceAccount's RBAC manifests with 'aicr snapshot --add-roles-to-service-account "+name+"' and apply them yourself")
 	case apierrors.IsNotFound(err):
 		// Normal path: the value is a prefix and this run creates its own
-		// run-scoped ServiceAccount below.
+		// run-scoped ServiceAccount below. Not so once an earlier
+		// resolution found the account: falling back to prefix mode then
+		// would run the agent without that account's cloud credentials.
+		if d.existingServiceAccount() == name {
+			return errors.NewWithContext(errors.ErrCodeNotFound,
+				fmt.Sprintf("ServiceAccount %q in namespace %q existed when this run was checked and has since "+
+					"been deleted; recreate it and re-run", name, d.config.Namespace),
+				map[string]any{attrName: name, attrNamespace: d.config.Namespace})
+		}
 	case apierrors.IsForbidden(err):
 		return errors.WrapWithContext(errors.ErrCodeUnauthorized,
 			fmt.Sprintf("cannot read ServiceAccount %q in namespace %q, so it is impossible to tell whether "+

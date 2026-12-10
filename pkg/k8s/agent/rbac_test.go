@@ -726,3 +726,28 @@ func TestPreflight_RejectsMissingRuntimeClass(t *testing.T) {
 	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeNotFound)
 	assertNoRBACObjects(context.Background(), t, clientset)
 }
+
+// A named ServiceAccount deleted after the pre-flight resolved it must not
+// drop the run into prefix mode, which would run the agent under a generated
+// account without the named one's cloud credentials.
+func TestResolveServiceAccount_DeletedAfterResolution(t *testing.T) {
+	ctx := context.Background()
+	const name = "irsa-snapshotter"
+	clientset := fake.NewClientset(&corev1.ServiceAccount{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: testNamespace},
+	})
+	d := NewDeployer(clientset, Config{Namespace: testNamespace, ServiceAccountName: name, RunID: testRunID})
+
+	if err := d.resolveServiceAccount(ctx); err != nil {
+		t.Fatalf("resolveServiceAccount() error = %v", err)
+	}
+	if err := clientset.CoreV1().ServiceAccounts(testNamespace).Delete(ctx, name, metav1.DeleteOptions{}); err != nil {
+		t.Fatalf("deleting ServiceAccount: %v", err)
+	}
+
+	err := d.resolveServiceAccount(ctx)
+	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeNotFound)
+	if got := d.existingServiceAccount(); got != name {
+		t.Errorf("existingServiceAccount() = %q, want %q", got, name)
+	}
+}
