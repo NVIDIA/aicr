@@ -970,22 +970,24 @@ Flux with OCI output (--output oci://... or oci-layout:...):
   installation namespace (default: flux-system).
 
 Flux hook-to-resource migrations (git and OCI output):
-  The one-time network-operator, gpu-operator-ocp-olm, cert-manager-ocp-olm
-  and network-operator-ocp-olm migrations in the component catalog's upgrade
-  notes need Flux v2.8+ (helm-controller v1.5.0+) because they set
-  spec.upgrade.serverSideApply. They apply only to a release that Flux first
-  installed client-side, when upgrading from a bundle generated before the
-  change. Without the patch, the gpu-operator-ocp-olm and cert-manager-ocp-olm
-  upgrade, and the network-operator-ocp-olm upgrade from a bundle newer than
-  v1.4.0, keeps the Subscription unpinned while the HelmRelease reports
-  success. From v1.4.0 or earlier, the network-operator-ocp-olm upgrade keeps
+  The one-time network-operator, gpu-operator-ocp-olm, cert-manager-ocp-olm,
+  network-operator-ocp-olm and nfd-ocp-olm migrations in the component
+  catalog's upgrade notes need Flux v2.8+ (helm-controller v1.5.0+) because
+  they set spec.upgrade.serverSideApply. They apply only to a release that
+  Flux first installed client-side, when upgrading from a bundle generated
+  before the change. Without the patch, the gpu-operator-ocp-olm and
+  cert-manager-ocp-olm upgrade, the network-operator-ocp-olm upgrade from a
+  bundle newer than v1.4.0, and the nfd-ocp-olm upgrade of a bundle that sets
+  openshiftVersion keep the Subscription unpinned while the HelmRelease
+  reports success. From v1.4.0 or earlier, the network-operator-ocp-olm upgrade keeps
   the old all-namespaces OperatorGroup, so the approved CSV fails with
   UnsupportedOperatorGroup and the Network Operator never runs (see the
   OpenShift guide's "Network Operator Subscription Rename"); see the catalog
   notes "gpu-operator-ocp-olm
   and cert-manager-ocp-olm: Subscriptions pinned to a CSV under Manual
-  approval" and "network-operator-ocp-olm: Subscription pinned to a CSV under
-  Manual approval". That is separate from the OCI prerequisites above, and
+  approval", "network-operator-ocp-olm: Subscription pinned to a CSV under
+  Manual approval" and "nfd-ocp-olm: Subscription pinned per OpenShift
+  release". That is separate from the OCI prerequisites above, and
   AICR does not emit the field.
 
 Helmfile:

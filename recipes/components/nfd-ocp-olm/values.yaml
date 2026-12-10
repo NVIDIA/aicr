@@ -16,12 +16,23 @@
 # Controls the OLM Subscription that installs NFD on OpenShift.
 
 namespace: openshift-nfd
+# The cluster's OpenShift minor release, such as "4.20" (#3660). Red Hat builds
+# NFD separately for each release, so it selects that release's build from
+# subscription.pins; a release with no pinned build fails the render. Empty,
+# with no startingCSV, leaves NFD unpinned.
+openshiftVersion: ""
 subscription:
   name: nfd
   channel: stable
   source: redhat-operators
   sourceNamespace: openshift-marketplace
-  installPlanApproval: Automatic
+  # The build of package nfd on channel stable for each OpenShift release.
+  # Set startingCSV to install another build.
+  pins:
+    "4.19": nfd.4.19.0-202611210346
+    "4.20": nfd.4.20.0-202611210552
+    "4.21": nfd.4.21.0-202611202020
+    "4.22": nfd.4.22.0-202611210521
 operatorGroup:
   name: nfd-operator-group
   targetNamespaces:

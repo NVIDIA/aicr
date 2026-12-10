@@ -6954,9 +6954,9 @@ ocp-inference-nim:
   001-nfd-ocp-olm/Chart.yaml: af13850294d68e9730e11e9b15c329a1935088f4e07c0ffb65a6d8a5915b78e0
   001-nfd-ocp-olm/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-nfd-ocp-olm/install.sh: 33cb456a91db1b5a69f94e9e6a4adf3171bfc8ee4837c821201b016f82c48a81
-  001-nfd-ocp-olm/templates/operatorgroup.yaml: 94ba259e0ec219bd05227d0f1e96e2430a9d536f21e99fcb409f73e72323ff0d
-  001-nfd-ocp-olm/templates/subscription.yaml: 27d186a9751f70bd724540897ed1ae7f1892a53a452135f459dfbd57f641e708
-  001-nfd-ocp-olm/values.yaml: 418a559ace58ae1babc6349073bf054991540e2c3eaa83628969bee6a882b8c5
+  001-nfd-ocp-olm/templates/operatorgroup.yaml: b3295318b7fee050b09b70d4c2de1776bf3843ed2f2b6f2d58c5de8f60388f15
+  001-nfd-ocp-olm/templates/subscription.yaml: 59772b8318f4151e82f9b7dfd843cb0f9af4c57e141bf4ee0828023b850934e4
+  001-nfd-ocp-olm/values.yaml: 1b65ecc457fdc5e831546d4d2a60299b3be1e2bbbc5c8f51b488684c61db4fbb
   002-nfd-ocp/Chart.yaml: 2c5fcbdd24593adcf388aa6adab850915334f6353dfdbd1337fb59a03f57dd02
   002-nfd-ocp/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   002-nfd-ocp/install.sh: 1bbb4b549c22760c5e1c3060d2d477e7c97fb4f158d83e19bafb8aecc526c261
@@ -7032,16 +7032,16 @@ ocp-inference-nim:
   README.md: 2b056d30a9a976bcfabb7e083b1163100a031b5bbd399152187dfa28c51f475d
   UPGRADING.md: 1bfd4842009e306d952c298e47acd3a10aa8139fe04057adba905971ff67c01f
   bundle-info.yaml: b9704ca5b5d69b64680d51aa89bca97e08051d39e1bb52f45fdc654a93156330
-  checksums.txt: 6e58da83fc82ec82bf6a3cf5226c80b3516c8e3857271af2d727e5206fdfadb0
+  checksums.txt: 6f9897610260b09ae7a785645e47c04596f09c3262718ef5c416a50c1282cb5a
   deploy.sh: 797b558855ef87cca43038afdf85b43811049703a05250b60fdb43076e55901d
   recipe.yaml: c17c37c93eb9c74a338b35d57fe998bbfd583094eee5edb1fbcf8a53086e932f
 ocp-training:
   001-nfd-ocp-olm/Chart.yaml: af13850294d68e9730e11e9b15c329a1935088f4e07c0ffb65a6d8a5915b78e0
   001-nfd-ocp-olm/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-nfd-ocp-olm/install.sh: 33cb456a91db1b5a69f94e9e6a4adf3171bfc8ee4837c821201b016f82c48a81
-  001-nfd-ocp-olm/templates/operatorgroup.yaml: 94ba259e0ec219bd05227d0f1e96e2430a9d536f21e99fcb409f73e72323ff0d
-  001-nfd-ocp-olm/templates/subscription.yaml: 27d186a9751f70bd724540897ed1ae7f1892a53a452135f459dfbd57f641e708
-  001-nfd-ocp-olm/values.yaml: 418a559ace58ae1babc6349073bf054991540e2c3eaa83628969bee6a882b8c5
+  001-nfd-ocp-olm/templates/operatorgroup.yaml: b3295318b7fee050b09b70d4c2de1776bf3843ed2f2b6f2d58c5de8f60388f15
+  001-nfd-ocp-olm/templates/subscription.yaml: 59772b8318f4151e82f9b7dfd843cb0f9af4c57e141bf4ee0828023b850934e4
+  001-nfd-ocp-olm/values.yaml: 1b65ecc457fdc5e831546d4d2a60299b3be1e2bbbc5c8f51b488684c61db4fbb
   002-nfd-ocp/Chart.yaml: 2c5fcbdd24593adcf388aa6adab850915334f6353dfdbd1337fb59a03f57dd02
   002-nfd-ocp/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   002-nfd-ocp/install.sh: 1bbb4b549c22760c5e1c3060d2d477e7c97fb4f158d83e19bafb8aecc526c261
@@ -7107,7 +7107,7 @@ ocp-training:
   013-prometheus-adapter-ocp-post/values.yaml: 5ebb190165bdde828cc07fc11a7cf1c2c7e9628c88f107c885c6e80404a28f47
   README.md: 0a454e19be8aa48e17ff4950f4cb633c5ffdeae1a01ae65f84638090eda92982
   bundle-info.yaml: 5eb5776976cd4570ee719a022f5a913dd014ec27102a8508a8933a8b532f216d
-  checksums.txt: abd67da28ff86d6ed41211da87a207a0dca80f76722e3a2142e6217203d4ffe8
+  checksums.txt: a0d9268ad56d5c73f3f0ccb28ae9899af5c6a0d284ed433f332ddfb468b826ce
   deploy.sh: 3f25ba5f28d252a254da369d2a1190577319682066fbeff77d5b7629e627af63
   recipe.yaml: 969fc381b03aec06c1245c553745f17f2f749fa2db9ec28e55d90c20aef5475c
 rke2-sles:
