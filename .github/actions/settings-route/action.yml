@@ -85,8 +85,8 @@ runs:
         yq -e 'explode(.) | .on.pull_request.paths | .[]' "${workflow}" > "${dir}/paths.txt" \
           || runall "could not read on.pull_request.paths from ${workflow}"
 
-        # Decide with the base commit's classifier and table, not the PR's:
-        # a PR must not be able to change how its own run is routed. An edit
+        # Decide with the base commit's classifier and table, not the PR's, so
+        # edits to them cannot change how those edits are classified. An edit
         # to either is then just a changed file, which the base rules route
         # to every group.
         git worktree add --quiet --detach "${dir}/base" HEAD^1 \
