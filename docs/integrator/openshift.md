@@ -74,7 +74,7 @@ Three OLM Subscriptions install an exact operator version (CSV) instead of which
 
 The catalogs of every supported OpenShift release (4.19 to 4.22) carry all three CSVs in those channels. The values record the pin with the package, channel and catalog it was chosen for (`subscription.pin`). While `subscription.name`, `subscription.channel`, `subscription.source` and `subscription.sourceNamespace` match those, the Subscription sets `startingCSV` to the pin, or to `subscription.startingCSV` when that is set, and `installPlanApproval` defaults to `Manual`. `startingCSV` alone does not hold the version: under Automatic approval OLM installs it and then upgrades to the head of the channel. Manual approval stops that, and it also holds the first install until someone approves it.
 
-The Network Operator pin fixes the operator and the images its CSV lists, but not the DOCA driver, RDMA shared device plugin and NV-IPAM images: the `NicClusterPolicy` from `network-operator-ocp` chooses those by tag in its values.
+The Network Operator pin fixes the operator and the images its CSV lists, but not the DOCA driver, RDMA shared device plugin and NV-IPAM images: the `NicClusterPolicy` from `network-operator-ocp` chooses those by tag in its values. A node pulls the DOCA driver at that tag plus a per-node `-<os><os-version>-<arch>` suffix, such as `-rhcos4.18-amd64`; only with `forcePrecompiled: true` does it need a kernel-specific precompiled tag instead. See [Driver images](https://github.com/NVIDIA/aicr/blob/main/docs/user/container-images.md#driver-images) and [DOCA-OFED Driver Container Images](https://docs.nvidia.com/networking/display/kubernetes2610/advanced/images-sha256.html#doca-ofed-driver-container-images).
 
 `nfd-ocp-olm` is not pinned and keeps following its channel under Automatic approval: Red Hat builds NFD separately for each OpenShift release (`nfd.4.19…`, `nfd.4.22…`), so no single CSV resolves on every supported release.
 
@@ -147,7 +147,7 @@ The check above and the switch to Manual approval are not atomic: OLM can still 
 
 Each OLM component carries a `readiness.yaml` with Chainsaw assertions:
 
-1. **CSV Succeeded** — a ClusterServiceVersion in the operator's namespace has reached `phase: Succeeded`. Every gate checks this; the Network Operator's gate counts only the CSV OLM installed for the `nvidia-network-operator` package, which OLM labels `operators.coreos.com/nvidia-network-operator.<namespace>`. Its namespace and package are fixed in the gate. A bundle that overrides `subscription.name` times out at this gate unless you supply a matching one, where earlier releases' gate passed on any `Succeeded` CSV in the namespace; a `namespace` override needed a matching gate before as well.
+1. **CSV Succeeded** — a ClusterServiceVersion in the operator's namespace has reached `phase: Succeeded`. Every gate checks this; the Network Operator's gate counts only the CSV OLM installed for the `nvidia-network-operator` package, which OLM labels `operators.coreos.com/nvidia-network-operator.<namespace>`. Its namespace and package are fixed in the gate. A bundle that overrides `subscription.name` times out at this gate unless you supply a matching one as `components/network-operator-ocp-olm/readiness.yaml` in the directory you pass to `aicr bundle --data` (with the [`registry.yaml`](data-extension.md#registryyaml-is-required) that directory needs), which replaces the embedded gate, where earlier releases' gate passed on any `Succeeded` CSV in the namespace; a `namespace` override needed a matching gate before as well.
 2. **Subscription installed** — the Subscription's `status.installedCSV` is not empty. Only the cert-manager gate checks this.
 
 OLM advances the CSV to `Succeeded` only once the operator's install strategy
@@ -561,7 +561,8 @@ Then uninstall in stages:
        echo "Stop: cannot read one OLM package label from Subscription ${SUBSCRIPTION} in ${NAMESPACE}"
        false
      } &&
-     CSVS="$(oc get csv -n "${NAMESPACE}" -l "!olm.copiedFrom,!${PACKAGE_LABEL}" -o name)" &&
+     SELECTOR='!olm.copiedFrom,!'"${PACKAGE_LABEL}" &&
+     CSVS="$(oc get csv -n "${NAMESPACE}" -l "${SELECTOR}" -o name)" &&
      SUBS="$(oc get subscription -n "${NAMESPACE}" \
        -o jsonpath='{range .items[*]}{"subscription/"}{.metadata.name}{" package: "}{.spec.name}{"\n"}{end}')" &&
      OTHERS="$( { printf '%s\n' "${CSVS}" | grep -v -e '^$'
@@ -612,7 +613,8 @@ Then uninstall in stages:
        oc delete csv "${CSV}" -n "${NAMESPACE}" --ignore-not-found &&
          oc wait csv "${CSV}" -n "${NAMESPACE}" --for=delete --timeout=5m
      fi &&
-     REMAINING="$(oc get csv -n "${NAMESPACE}" -l '!olm.copiedFrom' -o name)" &&
+     SELECTOR='!olm.copiedFrom' &&
+     REMAINING="$(oc get csv -n "${NAMESPACE}" -l "${SELECTOR}" -o name)" &&
      if [ -z "${REMAINING}" ]; then
        oc delete operatorgroup "${OPERATOR_GROUP}" -n "${NAMESPACE}" --ignore-not-found
      else

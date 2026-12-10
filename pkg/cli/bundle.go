@@ -975,9 +975,14 @@ Flux hook-to-resource migrations (git and OCI output):
   notes need Flux v2.8+ (helm-controller v1.5.0+) because they set
   spec.upgrade.serverSideApply. They apply only to a release that Flux first
   installed client-side, when upgrading from a bundle generated before the
-  change. Without the patch, the gpu-operator-ocp-olm, cert-manager-ocp-olm
-  and network-operator-ocp-olm upgrade keeps the Subscription unpinned while
-  the HelmRelease reports success; see the catalog notes "gpu-operator-ocp-olm
+  change. Without the patch, the gpu-operator-ocp-olm and cert-manager-ocp-olm
+  upgrade, and the network-operator-ocp-olm upgrade from a bundle newer than
+  v1.4.0, keeps the Subscription unpinned while the HelmRelease reports
+  success. From v1.4.0 or earlier, the network-operator-ocp-olm upgrade keeps
+  the old all-namespaces OperatorGroup, so the approved CSV fails with
+  UnsupportedOperatorGroup and the Network Operator never runs (see the
+  OpenShift guide's "Network Operator Subscription Rename"); see the catalog
+  notes "gpu-operator-ocp-olm
   and cert-manager-ocp-olm: Subscriptions pinned to a CSV under Manual
   approval" and "network-operator-ocp-olm: Subscription pinned to a CSV under
   Manual approval". That is separate from the OCI prerequisites above, and
