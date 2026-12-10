@@ -728,10 +728,12 @@ jobs:
   # ── Summary: aggregate all tiers ──
   summary:
     name: KWOK Test Summary (advisory)
-    needs: [script-tests, discover, prime-images, build-aicr, test-tier1, test-tier2, test-tier3]
+    needs: [route, script-tests, discover, prime-images, build-aicr, test-tier1, test-tier2, test-tier3]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    if: always()
+    # Skipped with the tests when routing decided this PR needs none, so it
+    # never reports a pass for tests that did not run.
+    if: always() && needs.route.outputs.run != 'false'
     steps:
       - name: Check test results
         run: |

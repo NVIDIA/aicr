@@ -86,8 +86,11 @@ jobs:
   # failure runs them. See .github/actions/settings-route.
   route:
     # Other events always run everything, and the jobs below treat a
-    # skipped route as "run".
-    if: github.event_name == 'pull_request'
+    # skipped route as "run". Fork PRs skip signing below, so they skip
+    # routing too.
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

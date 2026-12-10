@@ -43,8 +43,6 @@ on:
       - '.ko.yaml'
       - '.goreleaser.yaml'
       - '.settings.yaml'
-      # Runs the route action in this workflow when it changes.
-      - '.github/actions/settings-route/**'
       - '.github/workflows/operator-e2e-commit.yaml'
       - '.github/actions/operator-kind/**'
       - '.github/actions/load-versions/**'

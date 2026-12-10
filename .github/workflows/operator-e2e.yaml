@@ -43,8 +43,6 @@ on:
       - 'Makefile'
       - '.ko.yaml'
       - '.settings.yaml'
-      # Runs the route action in this workflow when it changes.
-      - '.github/actions/settings-route/**'
       - '.github/workflows/operator-e2e.yaml'
       - '.github/actions/operator-kind/**'
       - '.github/actions/load-versions/**'

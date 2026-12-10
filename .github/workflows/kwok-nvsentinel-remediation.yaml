@@ -46,8 +46,6 @@ on:
       - 'go.mod'
       - 'go.sum'
       - '.settings.yaml'
-      # Runs the route action in this workflow when it changes.
-      - '.github/actions/settings-route/**'
       - '.github/workflows/kwok-nvsentinel-remediation.yaml'
       - '.github/actions/kwok-test/**'
       - '.github/actions/aicr-build/**'
