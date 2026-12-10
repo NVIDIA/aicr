@@ -45,7 +45,7 @@ The resolver checks the node groups and AICR's snapshot before it renders.
 | `PlacementOverlap` | Nodes match both selectors; the message lists them | Make the selectors disjoint |
 | `AcceleratedGroupHeterogeneous` | The accelerated nodes differ, or AICR sampled more than one GPU product. A node whose container runtime is restarting (`containerd://Unknown`) is not counted | One runtime manages one homogeneous profile; narrow the accelerated selector |
 | `SnapshotIncomplete` | AICR measured no service, accelerator or OS; before the GPU stack is installed the accelerator is often unmeasured | Declare the missing dimension in `spec.criteria` |
-| `CriteriaConflict` | The snapshot disagrees with `spec.criteria`, or with the criteria of the active plan. A snapshot that reads `mistral` confirms a plan resolved as `metal3` (see [below](#a-metal3-runtime-on-a-mistral-cluster)) | Correct `spec.criteria`, or find out why the cluster changed |
+| `CriteriaConflict` | The snapshot disagrees with `spec.criteria`, or with the criteria of the active plan. A Mistral Compute cluster whose plan was resolved as `metal3` is one case (see [below](#a-metal3-runtime-on-a-mistral-cluster)) | Correct `spec.criteria`, or find out why the cluster changed |
 
 The latest snapshot is a ConfigMap in the operator namespace
 (`status.discovery.snapshot.configMap`). Once the cause is fixed, the next
@@ -59,32 +59,13 @@ kubectl annotate clusterruntime cluster operator.aicr.run/resnapshot="$(date +%s
 
 AICR releases before the `mistral` service read a Mistral Compute cluster as
 `service: metal3`. A runtime whose active plan was resolved that way now gets
-a snapshot that reads `mistral`. The operator accepts that as the same
-cluster and resolves a new plan for `mistral`, which selects the Mistral GB300
-recipe and its `gpuStack` profile. Any other change of service is still a
-`CriteriaConflict`, and so is declaring `service: metal3` in `spec.criteria`
-on such a cluster: remove that declaration.
+a snapshot that reads `mistral`, and reports `CriteriaConflict`. It keeps its
+active plan; no `spec.criteria` value clears the conflict.
 
-Decide the `gpuStack` value before you upgrade the operator:
-
-- **AICR installed the GPU Operator** (the cluster was created without
-  Mistral's GPU Operator option). Label its `ClusterPolicy` and select
-  `operator-managed`, so the new plan keeps the GPU Operator:
-
-  ```shell
-  kubectl label clusterpolicies.nvidia.com --all aicr.run/installed-by=aicr
-  kubectl patch clusterruntime cluster --type merge \
-    -p '{"spec":{"profile":"gpuStack=operator-managed"}}'
-  ```
-
-- **Mistral installed the GPU Operator.** Leave `spec.profile` empty. The
-  default, `mistral-managed`, expects it.
-
-Without the label, an AICR-installed GPU Operator reads as Mistral's. The new
-plan then resolves as `mistral-managed`, which contains no GPU Operator, and
-its rollout proposes a `Remove` step for it. That step needs approval: do not
-approve it unless Mistral's GPU Operator is installed. See
-[GPU Operator installs that read foreign](../integrator/mistral-gb300-setup.md#gpu-operator-installs-that-read-foreign).
+AICR ships no `metal3` recipe, so the Mistral GB300 recipe is the first for
+these clusters and no existing plan upgrades to it. Use it for a runtime that
+starts with it; see
+[Mistral GB300 Setup](../integrator/mistral-gb300-setup.md).
 
 ## Render and registry content
 

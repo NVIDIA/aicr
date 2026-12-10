@@ -72,16 +72,6 @@ func TestCheckSnapshot(t *testing.T) {
 			text: "accelerator is a100 in the snapshot but the active plan was resolved for h100"},
 		{name: "post-install confirms", snap: snapshot("eks", "h100", "ubuntu"),
 			active: map[string]string{"service": "eks", "accelerator": "h100", "os": "ubuntu", "intent": "training"}},
-		{name: "Metal3 plan re-identified as Mistral", snap: snapshot("mistral", "gb300", "ubuntu"),
-			active: map[string]string{"service": "metal3", "accelerator": "gb300", "os": "ubuntu"}},
-		{name: "Mistral plan read as Metal3", snap: snapshot("metal3", "gb300", "ubuntu"),
-			active: map[string]string{"service": "mistral", "accelerator": "gb300", "os": "ubuntu"}, reason: ReasonCriteriaConflict,
-			text: "service is metal3 in the snapshot but the active plan was resolved for mistral"},
-		{name: "Metal3 plan read as another service", snap: snapshot("eks", "gb300", "ubuntu"),
-			active: map[string]string{"service": "metal3", "accelerator": "gb300", "os": "ubuntu"}, reason: ReasonCriteriaConflict,
-			text: "service is eks in the snapshot but the active plan was resolved for metal3"},
-		{name: "declared Metal3 on a Mistral snapshot", snap: snapshot("mistral", "gb300", "ubuntu"), declared: declared("metal3", "", ""),
-			reason: ReasonCriteriaConflict, text: "service is mistral in the snapshot but declared metal3"},
 		{name: "no fingerprint", snap: &aicrjob.Snapshot{}, reason: ReasonSnapshotIncomplete, text: "no fingerprint"},
 	}
 	for _, tt := range tests {
@@ -95,10 +85,6 @@ func TestCheckSnapshot(t *testing.T) {
 		if operrors.ReasonOf(err) != tt.reason || !strings.Contains(err.Error(), tt.text) {
 			t.Errorf("%s: CheckSnapshot() = %v, want %s with %q", tt.name, err, tt.reason, tt.text)
 		}
-	}
-	got, err := CheckSnapshot(snapshot("mistral", "gb300", "ubuntu"), nil, map[string]string{"service": "metal3"})
-	if err != nil || got[DimensionService] != "mistral" {
-		t.Errorf("a Metal3 plan re-identified as Mistral derives %v, %v, want service mistral", got, err)
 	}
 }
 
