@@ -50,13 +50,15 @@ func declaresPoolConfiguration(component recipe.ComponentRef) bool {
 	}
 	// Earlier experimental recipes selected these manifests without retaining
 	// bundle-time pool values. Reject those saved recipes as well.
-	for _, path := range component.ManifestFiles {
-		switch path {
-		case "components/gpu-operator/manifests/nvke-pool-drivers.yaml",
-			"components/network-operator/manifests/nic-cluster-policy-nvke-pools.yaml",
-			"components/rdma-modules/manifests/nvke-pools.yaml",
-			"components/sriov-ib-networks/manifests/nvke-pools.yaml":
-			return true
+	for _, paths := range [][]string{component.PreManifestFiles, component.ManifestFiles} {
+		for _, path := range paths {
+			switch path {
+			case "components/gpu-operator/manifests/nvke-pool-drivers.yaml",
+				"components/network-operator/manifests/nic-cluster-policy-nvke-pools.yaml",
+				"components/rdma-modules/manifests/nvke-pools.yaml",
+				"components/sriov-ib-networks/manifests/nvke-pools.yaml":
+				return true
+			}
 		}
 	}
 	return false

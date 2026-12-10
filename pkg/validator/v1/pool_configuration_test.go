@@ -31,7 +31,7 @@ func TestCheckPoolValidationSupported(t *testing.T) {
 		ref    recipe.ComponentRef
 		reject bool
 	}
-	tests := make([]testCase, 0, 12)
+	tests := make([]testCase, 0, 16)
 	tests = append(tests, []testCase{
 		{"legacy", recipe.ComponentRef{Name: "gpu-operator"}, false},
 		{"legacy selected driver", recipe.ComponentRef{Name: "gpu-operator", ManifestFiles: []string{"components/gpu-operator/manifests/nvidia-driver.yaml"}}, false},
@@ -49,6 +49,7 @@ func TestCheckPoolValidationSupported(t *testing.T) {
 		"components/sriov-ib-networks/manifests/nvke-pools.yaml",
 	} {
 		tests = append(tests, testCase{name, recipe.ComponentRef{Name: "legacy-experiment", ManifestFiles: []string{name}}, true})
+		tests = append(tests, testCase{"pre/" + name, recipe.ComponentRef{Name: "legacy-experiment", PreManifestFiles: []string{name}, ValuesFile: "pool-values.yaml"}, true})
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -67,6 +68,9 @@ func TestCheckPoolValidationSupported(t *testing.T) {
 					t.Fatal(err)
 				}
 				return
+			}
+			if err == nil {
+				t.Fatal("pool mode was accepted for validation")
 			}
 			errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
 			if !strings.Contains(err.Error(), "multi-pool validation is not yet supported") {
