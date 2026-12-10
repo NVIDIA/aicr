@@ -336,6 +336,18 @@ func TestVerifyTemplates(t *testing.T) {
 	}
 }
 
+func TestVerifyTemplatesRendersManifestsWithChartMetadata(t *testing.T) {
+	c := component{Name: "op", Helm: helmCfg{DefaultRepository: "https://charts.example.com",
+		DefaultChart: "example/op", DefaultVersion: "v1.2.0", DefaultNamespace: "op-system"}}
+	manifest := opDeployment + "        env: [{name: INIT_IMAGE, value: " +
+		"'example.com/{{ .Release.Namespace }}/{{ .Chart.Name }}:{{ .Chart.Version }}'}]\n"
+	declared := []bom.DeclaredImage{{Image: "example.com/op-system/example/op:1.2.0", Template: `{{env "INIT_IMAGE"}}`}}
+	manifests := map[string][]byte{"components/op/manifests/m.yaml": []byte(manifest)}
+	if err := verifyTemplates(writeRecipeTree(t, nil), c, declared, nil, manifests); err != nil {
+		t.Fatalf("verifyTemplates() error = %v", err)
+	}
+}
+
 func TestSurveyComponentVerifiesTemplates(t *testing.T) {
 	tests := []struct {
 		name        string
