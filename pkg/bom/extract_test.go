@@ -612,6 +612,15 @@ func TestExtractImagesFromYAML_ContainerValues(t *testing.T) {
 			container: "args:\n  - --env=IMAGE=quay.io/team/worker:v1",
 		},
 		{
+			name: "repeated env name replaced by a later literal",
+			container: `env:
+  - name: RELOADER_IMAGE
+    value: quay.io/team/stale:v1
+  - name: RELOADER_IMAGE
+    value: ` + reloader,
+			want: []string{reloader},
+		},
+		{
 			name: "repeated env name referenced by a later entry",
 			container: `env:
   - name: RELOADER_IMAGE

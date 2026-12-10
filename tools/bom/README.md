@@ -106,7 +106,8 @@ supply-chain dashboards without conversion.
   digest. For an `args` or `command` element that starts with `-`, such as
   `--flag=value` or `-flag=value`, the part after the first `=` is checked,
   and a flag with no `=` is skipped. An `env` value is checked only as a
-  whole. A value with neither a tag nor a digest, such as a repository prefix
+  whole, and one that a later entry of the same name always replaces is
+  skipped. A value with neither a tag nor a digest, such as a repository prefix
   an operator completes, is not listed. A value tagged with a taint effect
   (`nvidia.com/gpu:NoSchedule`, or `nvidia.com/gpu:NoSchedule-` to remove it)
   is taken to be a taint and is not listed. An extended resource and quantity

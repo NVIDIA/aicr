@@ -25,7 +25,8 @@ An image is found in a rendered container's `image:` field, and in its
 image reference. In `args` and `command`, the part after the first `=` in an
 element that starts with `-` is also checked, such as kube-prometheus-stack's
 `--prometheus-config-reloader=<image>`. An `env` value is checked only as a
-whole. The reference must carry a tag or digest, and its registry host must
+whole, and one that a later entry of the same name always replaces is
+skipped. The reference must carry a tag or digest, and its registry host must
 contain a `.` or be `localhost`, optionally with a port. A chart passes an
 operator an image it launches at run time as such an argument or environment
 value.

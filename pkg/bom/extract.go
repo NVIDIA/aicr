@@ -122,8 +122,9 @@ func stripHelmTemplates(data []byte) []byte {
 // an element that starts with "-", and each `env` entry's `value` is also
 // returned when it is a whole image reference with a tag or a digest. Its
 // first path segment must be a registry host that contains a "." or is
-// "localhost", with an optional port. A value tagged with a taint effect, such
-// as nvidia.com/gpu:NoSchedule, is not returned. An extended resource and
+// "localhost", with an optional port. An env value that a later entry of the
+// same name always replaces is skipped. A value tagged with a taint effect,
+// such as nvidia.com/gpu:NoSchedule, is not returned. An extended resource and
 // quantity such as example.com/foo:1 cannot be told apart from an image and is
 // returned.
 //
@@ -799,7 +800,7 @@ func containerValueImages(n *yaml.Node, x *extraction) []string {
 		return nil
 	}
 	var args, command []string
-	var env []struct{ Value string }
+	var env []envEntry
 	for _, d := range []struct {
 		node *yaml.Node
 		out  any
@@ -824,15 +825,36 @@ func containerValueImages(n *yaml.Node, x *extraction) []string {
 			out = append(out, v)
 		}
 	}
-	// Every value of a repeated env name is checked. A later $(NAME) reference
-	// expands against the earlier value, and a later valueFrom that resolves
-	// to nothing leaves it in place, so the process can still receive it.
-	for _, e := range env {
-		if isPassedImage(e.Value) {
+	for i, e := range env {
+		if !envShadowed(env, i) && isPassedImage(e.Value) {
 			out = append(out, e.Value)
 		}
 	}
 	return out
+}
+
+// envEntry is the part of a container env entry containerValueImages reads.
+type envEntry struct {
+	Name, Value string
+	ValueFrom   *yaml.Node `yaml:"valueFrom"`
+}
+
+// envShadowed reports whether a later entry of env always replaces the value
+// of env[i] before anything can read it: a later literal value for the same
+// name, with no entry from env[i+1] through that one referencing $(name). A
+// later valueFrom does not shadow, since one that resolves to nothing leaves
+// the earlier value in place.
+func envShadowed(env []envEntry, i int) bool {
+	ref := "$(" + env[i].Name + ")"
+	for _, e := range env[i+1:] {
+		if strings.Contains(e.Value, ref) {
+			return false
+		}
+		if e.Name == env[i].Name && e.ValueFrom == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // containerFields holds the value nodes of the members containerValueImages
