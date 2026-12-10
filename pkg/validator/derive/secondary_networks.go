@@ -22,6 +22,8 @@ import (
 	"log/slog"
 	"maps"
 	"net/netip"
+	pathpkg "path"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"sort"
@@ -481,15 +483,22 @@ func fluxChartRenderings(goCtx context.Context, dp recipe.DataProvider, ref reci
 	if pre {
 		paths = ref.PreManifestFiles
 	}
+	// Each file joins the template set under the name Helm gives it: Flux
+	// writes it to templates/ at its cleaned path, and Helm names it
+	// <chart>/templates/<path>. The name sets the file's place in Helm's
+	// parse order, and a template can call another file by it.
 	files := make(map[string][]byte, len(paths))
+	recipePaths := make(map[string]string, len(paths))
 	templated := false
-	for _, path := range paths {
-		content, err := recipe.GetManifestContentWithContext(goCtx, dp, path)
+	for _, file := range paths {
+		content, err := recipe.GetManifestContentWithContext(goCtx, dp, file)
 		if err != nil {
 			return fluxChart{}, catalogReadError(goCtx, err,
-				fmt.Sprintf("failed to load manifest %s for component %s", path, ref.Name))
+				fmt.Sprintf("failed to load manifest %s for component %s", file, ref.Name))
 		}
-		files[path] = content
+		name := pathpkg.Join(chartName, "templates", pathpkg.Clean(filepath.ToSlash(file)))
+		files[name] = content
+		recipePaths[name] = file
 		templated = templated || bytes.Contains(content, templateActionOpen)
 	}
 	var values map[string]any
@@ -516,8 +525,9 @@ func fluxChartRenderings(goCtx context.Context, dp recipe.DataProvider, ref reci
 			return fluxChart{}, errors.Wrap(errors.ErrCodeInternal,
 				fmt.Sprintf("failed to render Flux chart %s of component %s", chartName, ref.Name), err)
 		}
-		for path, content := range rendered {
-			out.renderings[path] = append(out.renderings[path], content)
+		for name, content := range rendered {
+			file := recipePaths[name]
+			out.renderings[file] = append(out.renderings[file], content)
 		}
 	}
 	return out, nil

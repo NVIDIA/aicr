@@ -285,3 +285,47 @@ func TestDiscoverSecondaryNetworks_DeployedChartSharesTemplates(t *testing.T) {
 		}
 	}
 }
+
+// A Flux chart's templates are named as Helm names them,
+// <chart>/templates/<cleaned path>, which sets their parse order and lets a
+// template call another file by name.
+func TestDiscoverSecondaryNetworks_DeployedChartTemplateNames(t *testing.T) {
+	t.Parallel()
+	const path = "components/nets/manifests/nad.yaml"
+	nad := func(name string) string {
+		return "apiVersion: k8s.cni.cncf.io/v1\nkind: NetworkAttachmentDefinition\nmetadata:\n  name: " + name +
+			"\n  namespace: site-networks\nspec:\n  config: '{\"type\":\"macvlan\"}'\n"
+	}
+	tests := []struct {
+		name     string
+		helper   string // the helper's path as the recipe lists it
+		content  string // the helper's content
+		manifest string
+	}{
+		{name: "block overridden from a helper listed with ./",
+			helper:   "./components/nets/manifests/_helpers.tpl",
+			content:  `{{- define "nets.name" -}}deployed-net{{- end -}}`,
+			manifest: nad(`{{ block "nets.name" . }}fallback-net{{ end }}`)},
+		{name: "helper file included by its chart-qualified name",
+			helper:   "components/nets/manifests/_name.tpl",
+			content:  `deployed-net`,
+			manifest: nad(`{{ include "nets-post/templates/components/nets/manifests/_name.tpl" . }}`)},
+	}
+	deployment := &Deployment{Deployer: "flux", Components: map[string]bool{"nets": true},
+		FluxCharts: map[string]FluxChart{"nets-post": {Version: "1.7.0", Namespace: "flux-gpu"}}}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dp := providertest.NewMap(map[string][]byte{
+				strings.TrimPrefix(tt.helper, "./"): []byte(tt.content), path: []byte(tt.manifest)})
+			ref := recipe.ComponentRef{Name: "nets", Chart: "nets", ManifestFiles: []string{tt.helper, path}}
+			got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref}, deployment)
+			if err != nil {
+				t.Fatalf("discoverSecondaryNetworks() error = %v", err)
+			}
+			if keys := strings.Join(networkKeys(got.networks), ","); keys != "site-networks/deployed-net" {
+				t.Errorf("networks = %q, want site-networks/deployed-net", keys)
+			}
+		})
+	}
+}

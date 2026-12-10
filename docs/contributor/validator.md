@@ -927,8 +927,11 @@ then rendered once, as that deployer rendered it. For Flux that is the whole
 chart the bundle builds, rendered as one template set with
 `manifest.RenderChart` (partials included, so a manifest that includes,
 templates or overrides a `block` with another file's define gets Helm's
-result), with Helm's `default`, at that version and in that namespace. For
-every other deployer it is the local bundle formats' rendering.
+result). Each file is named as Helm names it,
+`<chart>/templates/<cleaned path>`, which sets its place in Helm's parse
+order and is the name another template calls it by. The chart is rendered
+with Helm's `default`, at that version and in that namespace. For every
+other deployer it is the local bundle formats' rendering.
 No probe comparison runs, with one exception: a chart Flux pulls from an
 OCI artifact (its HelmRelease's `chartRef` names an `ExternalArtifact`) gets
 the artifact digest as build metadata on its version from helm-controller,
