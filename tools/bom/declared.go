@@ -97,9 +97,10 @@ func verifyTemplates(repoRoot string, c component, declared []bom.DeclaredImage,
 		input := manifest.RenderInput{
 			ComponentName: c.Name,
 			Namespace:     c.Helm.DefaultNamespace,
-			ChartName:     c.effectiveChart(),
-			ChartVersion:  deployer.NormalizeVersionWithDefault(helm.ChartVersion(c.Helm.DefaultRepository, c.Helm.DefaultVersion)),
-			Values:        values,
+			// The bundler names the chart without its repository prefix.
+			ChartName:    path.Base(c.effectiveChart()),
+			ChartVersion: deployer.NormalizeVersionWithDefault(helm.ChartVersion(c.Helm.DefaultRepository, c.Helm.DefaultVersion)),
+			Values:       values,
 		}
 		for _, p := range slices.Sorted(maps.Keys(manifests)) {
 			out, renderErr := manifest.Render(manifests[p], input)
