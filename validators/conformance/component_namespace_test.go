@@ -25,6 +25,7 @@ import (
 	"aicr.run/pkg/recipe"
 	v1 "aicr.run/pkg/validator/v1"
 	"aicr.run/validators"
+	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -373,5 +374,51 @@ func TestChecksRecordTheNamespaceTheyProbe(t *testing.T) {
 				t.Errorf("output does not record\n%s\ngot:\n%s", want, out)
 			}
 		})
+	}
+}
+
+// TestCheckRobustDynamoSubmitsTheDryRunInTheOperatorNamespace drives the Dynamo
+// path of robust-controller through to its webhook step with a recipe that
+// moves dynamo-platform: the invalid DynamoGraphDeployment goes to the moved
+// namespace, where the operator runs.
+func TestCheckRobustDynamoSubmitsTheDryRunInTheOperatorNamespace(t *testing.T) {
+	const moved = "moved-by-recipe"
+	webhook := &admissionregistrationv1.ValidatingWebhookConfiguration{
+		ObjectMeta: metav1.ObjectMeta{Name: "dynamo-validating-webhook"},
+	}
+	clientset := k8sfake.NewClientset(
+		availableDeployment(moved, "dynamo-platform-dynamo-operator-controller-manager"), webhook)
+	crdGVR := schema.GroupVersionResource{Group: apiGroupAPIExtensions, Version: "v1", Resource: resourceCRDs}
+	dgdCRD := &unstructured.Unstructured{Object: map[string]any{
+		keyAPIVersion: apiGroupAPIExtensions + "/v1",
+		keyKind:       "CustomResourceDefinition",
+		keyMetadata:   map[string]any{keyName: "dynamographdeployments.nvidia.com"},
+		"status": map[string]any{"conditions": []any{
+			map[string]any{"type": "Established", "status": "True", "reason": "InitialNamesAccepted"},
+		}},
+	}}
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{
+			crdGVR: "CustomResourceDefinitionList",
+			dgdGVR: "DynamoGraphDeploymentList",
+			dcdGVR: "DynamoComponentDeploymentList",
+		}, dgdCRD)
+	ctx := &validators.Context{
+		Ctx: context.Background(), Clientset: clientset, DynamicClient: dyn,
+		ValidationInput: validationInputWithRefs(recipe.ComponentRef{Name: dynamoPlatformComponent, Namespace: moved}),
+	}
+
+	// The fake admits the invalid object, so the check fails at that step.
+	if err := checkRobustDynamo(ctx); err == nil || !strings.Contains(err.Error(), "did not reject") {
+		t.Fatalf("checkRobustDynamo() = %v, want it to reach the webhook step and report no rejection", err)
+	}
+	var creates []string
+	for _, action := range dyn.Actions() {
+		if action.GetVerb() == "create" && action.GetResource() == dgdGVR {
+			creates = append(creates, action.GetNamespace())
+		}
+	}
+	if !slices.Equal(creates, []string{moved}) {
+		t.Fatalf("DynamoGraphDeployment created in namespaces %v, want [%s]", creates, moved)
 	}
 }

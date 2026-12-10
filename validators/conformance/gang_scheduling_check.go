@@ -174,8 +174,9 @@ type gangTarget struct {
 	// queue is the PodGroup queue; empty means it is read from the test
 	// namespace's labels.RunAIQueue once the namespace is known to exist.
 	queue string
-	// namespaceSource says where namespace came from: the recipe's componentRef
-	// for component, or the default, for the evidence artifact.
+	// namespaceSource says where namespace came from, for the evidence
+	// artifact: the recipe's componentRef for component, the default, or, on
+	// the Run:ai target, fixed by the runai-cluster chart.
 	namespaceSource string
 	// testNamespace, when set, is an existing namespace the test pods run in
 	// and the check does not own; empty means a per-run namespace the check
