@@ -178,7 +178,8 @@ async function safetyVerdict(github, repo, pull, sha) {
 }
 
 // A three-dot compare lists the PR's own changes. A rename lists the new path
-// in filename and the old one in previous_filename.
+// in filename and the old one in previous_filename. A capped list can still
+// show a workflow edit, so names are checked before the cap.
 async function workflowEdits(github, repo, pull, sha) {
   const { data } = await github.rest.repos.compareCommitsWithBasehead({
     ...repo,
@@ -188,11 +189,11 @@ async function workflowEdits(github, repo, pull, sha) {
   if (!Array.isArray(files) || files.some(file => typeof file?.filename !== 'string')) {
     throw new Error(`File lookup for #${pull.number} returned no file list`);
   }
-  if (files.length >= compareFileLimit) {
-    return 'unknown';
-  }
   const isWorkflow = path => typeof path === 'string' && path.startsWith('.github/workflows/');
-  return files.some(file => isWorkflow(file.filename) || isWorkflow(file.previous_filename)) ? 'edited' : null;
+  if (files.some(file => isWorkflow(file.filename) || isWorkflow(file.previous_filename))) {
+    return 'edited';
+  }
+  return files.length >= compareFileLimit ? 'unknown' : null;
 }
 
 // The verdict and the workflow flag only point the maintainer at what to read,

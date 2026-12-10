@@ -364,6 +364,16 @@ test('flags edits to .github/workflows', async t => {
     ['a rename between other paths', [{ filename: 'docs/b.md', previous_filename: 'docs/a.md' }], ''],
     ['no file changes', [], ''],
     ['as many files as the compare API lists', many, ' :warning: too many files to check for workflow edits'],
+    [
+      'a workflow edit in a capped list',
+      [...many.slice(1), '.github/workflows/operator-e2e.yaml'],
+      ' :warning: edits .github/workflows, read them in full',
+    ],
+    [
+      'a workflow rename in a capped list',
+      [...many.slice(1), { filename: 'docs/e2e.yaml', previous_filename: '.github/workflows/e2e.yaml' }],
+      ' :warning: edits .github/workflows, read them in full',
+    ],
   ];
   for (const [name, changed, flag] of cases) {
     await t.test(name, async () => {
