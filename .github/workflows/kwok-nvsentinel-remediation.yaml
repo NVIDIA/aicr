@@ -46,6 +46,9 @@ on:
       - 'go.mod'
       - 'go.sum'
       - '.settings.yaml'
+      - '.github/actions/settings-route/**'
+      - '.github/settings-routes.yaml'
+      - 'tools/settings-routes/**'
       - '.github/workflows/kwok-nvsentinel-remediation.yaml'
       - '.github/actions/kwok-test/**'
       - '.github/actions/aicr-build/**'
@@ -64,8 +67,30 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Skips this workflow's jobs on a pull request whose only trigger is a
+  # .settings.yaml change that no kwok,kwok-argocd,kwok-flux job reads (#4281). Any routing
+  # failure runs them. See .github/actions/settings-route.
+  route:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.route.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - id: route
+        uses: ./.github/actions/settings-route
+        with:
+          groups: kwok,kwok-argocd,kwok-flux
+
   # The kwok-test action downloads this artifact by name.
   build-aicr:
+    needs: [route]
+    if: ${{ !cancelled() && (needs.route.result != 'success' || needs.route.outputs.run == 'true') }}
     name: Build aicr
     runs-on: ubuntu-24.04
     timeout-minutes: 15

@@ -43,6 +43,9 @@ on:
       - '.ko.yaml'
       - '.goreleaser.yaml'
       - '.settings.yaml'
+      - '.github/actions/settings-route/**'
+      - '.github/settings-routes.yaml'
+      - 'tools/settings-routes/**'
       - '.github/workflows/operator-e2e-commit.yaml'
       - '.github/actions/operator-kind/**'
       - '.github/actions/load-versions/**'
@@ -65,11 +68,33 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Skips this workflow's jobs on a pull request whose only trigger is a
+  # .settings.yaml change that no operator job reads (#4281). Any routing
+  # failure runs them. See .github/actions/settings-route.
+  route:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.route.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - id: route
+        uses: ./.github/actions/settings-route
+        with:
+          groups: operator
+
   # Pulls the ECR Public registry image the kind cluster needs once, into the
   # cache the KWOK and operator lanes share (kwok/scripts/lib/image-cache.sh).
   # A cache hit pulls nothing. This lane installs no Argo CD, so it skips the
   # redis image operator-e2e.yaml also primes.
   prime-images:
+    needs: [route]
+    if: ${{ !cancelled() && (needs.route.result != 'success' || needs.route.outputs.run == 'true') }}
     name: Prime image cache (${{ matrix.image }})
     runs-on: ubuntu-24.04
     timeout-minutes: 15

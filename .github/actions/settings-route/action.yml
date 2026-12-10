@@ -1,0 +1,115 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: 'Route .settings.yaml changes'
+description: >-
+  Decides whether the calling workflow runs on a pull request whose only
+  trigger is a .settings.yaml change that none of its groups reads (#4281).
+  Runs on anything else: other events, other triggering paths, unrouted or
+  deleted keys, routing edits, and any error here. Needs the repository
+  checked out.
+
+inputs:
+  groups:
+    description: 'Comma-separated groups from .github/settings-routes.yaml that this workflow serves'
+    required: true
+  token:
+    description: 'Token for listing the pull request files and reading the base .settings.yaml'
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  run:
+    description: "'true' to run the workflow's jobs"
+    value: ${{ steps.gather.outputs.run || steps.decide.outputs.run || 'true' }}
+  full:
+    description: "'true' to run every job and cell as if routing did not exist"
+    value: ${{ steps.gather.outputs.full || steps.decide.outputs.full || 'true' }}
+  groups:
+    description: "JSON array of this workflow's groups the change selected; meaningful when full is 'false'"
+    value: ${{ steps.gather.outputs.groups || steps.decide.outputs.groups || '[]' }}
+
+runs:
+  using: composite
+  steps:
+    # Everything that can settle the answer without Go. A step that sets
+    # `run` here ends routing; the decide step runs only when it does not.
+    - name: Gather routing inputs
+      id: gather
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        EVENT: ${{ github.event_name }}
+        REPO: ${{ github.repository }}
+        PR: ${{ github.event.pull_request.number }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        WORKFLOW_REF: ${{ github.workflow_ref }}
+      run: |
+        set -uo pipefail
+        runall() {
+          printf 'run=true\nfull=true\ngroups=[]\n' >> "$GITHUB_OUTPUT"
+          echo "settings-route: $1; running every job"
+          exit 0
+        }
+        [[ ${EVENT} == pull_request ]] || runall "event is ${EVENT}"
+
+        dir="${RUNNER_TEMP}/settings-route"
+        mkdir -p "${dir}"
+        # A rename lists the new name; its old name counts as changed too.
+        gh api --paginate "repos/${REPO}/pulls/${PR}/files" \
+          --jq '.[] | .filename, (.previous_filename // empty)' > "${dir}/changed.txt" \
+          || runall "could not list the pull request's files"
+        [[ -s ${dir}/changed.txt ]] || runall "the pull request lists no files"
+        # The files API stops at 3000 entries, so a longer list is incomplete.
+        (( $(wc -l < "${dir}/changed.txt") < 3000 )) || runall "too many changed files to list"
+        grep -qxF .settings.yaml "${dir}/changed.txt" || runall ".settings.yaml is unchanged"
+
+        # owner/repo/.github/workflows/x.yaml@ref -> .github/workflows/x.yaml
+        workflow="${WORKFLOW_REF#*/*/}"
+        workflow="${workflow%%@*}"
+        yq -e 'explode(.) | .on.pull_request.paths | .[]' "${workflow}" > "${dir}/paths.txt" \
+          || runall "could not read on.pull_request.paths from ${workflow}"
+        gh api -H 'Accept: application/vnd.github.raw' \
+          "repos/${REPO}/contents/.settings.yaml?ref=${BASE_SHA}" > "${dir}/base.yaml" \
+          || runall "could not read the base .settings.yaml"
+        echo "dir=${dir}" >> "$GITHUB_OUTPUT"
+
+    - name: Set up Go
+      if: steps.gather.outputs.run == ''
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+      with:
+        go-version-file: .go-version
+        cache: false
+
+    - name: Decide
+      id: decide
+      if: steps.gather.outputs.run == ''
+      shell: bash
+      env:
+        DIR: ${{ steps.gather.outputs.dir }}
+        GROUPS: ${{ inputs.groups }}
+        GOFLAGS: -mod=readonly
+      run: |
+        set -uo pipefail
+        # The tool writes its outputs only after it has decided, so a
+        # failure leaves none and the fallback below runs everything.
+        if ! go run ./tools/settings-routes -decide \
+            -base "${DIR}/base.yaml" -head .settings.yaml \
+            -changed-files "${DIR}/changed.txt" \
+            -workflow-paths "${DIR}/paths.txt" \
+            -workflow-groups "${GROUPS}" \
+            -github-output "$GITHUB_OUTPUT"; then
+          printf 'run=true\nfull=true\ngroups=[]\n' >> "$GITHUB_OUTPUT"
+          echo "::warning::settings-route failed; running every job"
+        fi

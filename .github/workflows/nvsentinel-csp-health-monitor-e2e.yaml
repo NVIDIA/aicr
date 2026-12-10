@@ -79,6 +79,9 @@ on:
       - '.github/actions/prep-kind-runner/**'
       - '.github/actions/load-versions/**'
       - '.settings.yaml'
+      - '.github/actions/settings-route/**'
+      - '.github/settings-routes.yaml'
+      - 'tools/settings-routes/**'
   pull_request:
     branches: [main]
     paths: *paths
@@ -92,7 +95,29 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Skips this workflow's jobs on a pull request whose only trigger is a
+  # .settings.yaml change that no nvsentinel job reads (#4281). Any routing
+  # failure runs them. See .github/actions/settings-route.
+  route:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.route.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - id: route
+        uses: ./.github/actions/settings-route
+        with:
+          groups: nvsentinel
+
   test:
+    needs: [route]
+    if: ${{ !cancelled() && (needs.route.result != 'success' || needs.route.outputs.run == 'true') }}
     name: NVSentinel CSP Health Monitor E2E
     runs-on: ubuntu-24.04
     # The script's bounded waits sum to ~65 minutes worst case (node Ready 2,

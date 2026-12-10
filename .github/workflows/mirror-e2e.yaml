@@ -26,6 +26,9 @@ on:
       - 'recipes/**'
       - 'tools/mirror-e2e'
       - '.settings.yaml'
+      - '.github/actions/settings-route/**'
+      - '.github/settings-routes.yaml'
+      - 'tools/settings-routes/**'
       - '.github/actions/load-versions/**'
       - '.github/workflows/mirror-e2e.yaml'
       - '.github/actions/setup-build-tools/**'
@@ -41,6 +44,9 @@ on:
       - 'recipes/**'
       - 'tools/mirror-e2e'
       - '.settings.yaml'
+      - '.github/actions/settings-route/**'
+      - '.github/settings-routes.yaml'
+      - 'tools/settings-routes/**'
       - '.github/actions/load-versions/**'
       - '.github/workflows/mirror-e2e.yaml'
       - '.github/actions/setup-build-tools/**'
@@ -56,7 +62,29 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Skips this workflow's jobs on a pull request whose only trigger is a
+  # .settings.yaml change that no mirror job reads (#4281). Any routing
+  # failure runs them. See .github/actions/settings-route.
+  route:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.route.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - id: route
+        uses: ./.github/actions/settings-route
+        with:
+          groups: mirror
+
   test:
+    needs: [route]
+    if: ${{ !cancelled() && (needs.route.result != 'success' || needs.route.outputs.run == 'true') }}
     name: Mirror E2E
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -91,7 +119,10 @@ jobs:
             /usr/local/bin/ctlptl
             /usr/local/bin/hauler
             /usr/local/bin/zarf
-          key: mirror-e2e-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.settings.yaml') }}
+          # Keyed on the pins of the cached binaries only, so an unrelated
+          # .settings.yaml change keeps the cache (#4281).
+          # yamllint disable-line rule:line-length
+          key: mirror-e2e-tools-${{ runner.os }}-${{ runner.arch }}-kind${{ steps.versions.outputs.kind }}-helm${{ steps.versions.outputs.helm }}-kubectl${{ steps.versions.outputs.kubectl }}-yq${{ steps.versions.outputs.yq }}-crane${{ steps.versions.outputs.crane }}-ctlptl${{ steps.versions.outputs.ctlptl }}-hauler${{ steps.versions.outputs.hauler }}-zarf${{ steps.versions.outputs.zarf }}
 
       - name: Setup build tools
         uses: ./.github/actions/setup-build-tools

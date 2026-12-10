@@ -51,6 +51,9 @@ on:
       - '.github/actions/generate-slsa-predicate/**'
       - '.github/actions/setup-build-tools/**'
       - '.settings.yaml'
+      - '.github/actions/settings-route/**'
+      - '.github/settings-routes.yaml'
+      - 'tools/settings-routes/**'
       - '.goreleaser.yaml'
       - 'pkg/bundler/**'
       # The keyless/trust-root verification path imports pkg/trust directly.
@@ -79,7 +82,28 @@ env:
   VAULT_KMS_KEY: aicr
 
 jobs:
+  # Skips this workflow's jobs on a pull request whose only trigger is a
+  # .settings.yaml change that no signing job reads (#4281). Any routing
+  # failure runs them. See .github/actions/settings-route.
+  route:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.route.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - id: route
+        uses: ./.github/actions/settings-route
+        with:
+          groups: signing
+
   vault-kms-e2e:
+    needs: [route]
     name: Vault KMS E2E
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -93,8 +117,10 @@ jobs:
     # Skip on fork PRs: they get a read-only token, so `cosign attest-blob`
     # (binary attestation) cannot run. push/workflow_dispatch always run.
     if: >-
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository
+      ${{ !cancelled() && (needs.route.result != 'success' || needs.route.outputs.run == 'true') && (
+        github.event_name != 'pull_request' ||
+        github.event.pull_request.head.repo.full_name == github.repository
+      ) }}
 
     steps:
       - name: Checkout Code

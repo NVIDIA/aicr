@@ -43,6 +43,9 @@ on:
       - 'Makefile'
       - '.ko.yaml'
       - '.settings.yaml'
+      - '.github/actions/settings-route/**'
+      - '.github/settings-routes.yaml'
+      - 'tools/settings-routes/**'
       - '.github/workflows/operator-e2e.yaml'
       - '.github/actions/operator-kind/**'
       - '.github/actions/load-versions/**'
@@ -66,7 +69,29 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Skips this workflow's jobs on a pull request whose only trigger is a
+  # .settings.yaml change that no operator job reads (#4281). Any routing
+  # failure runs them. See .github/actions/settings-route.
+  route:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.route.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - id: route
+        uses: ./.github/actions/settings-route
+        with:
+          groups: operator
+
   matrix:
+    needs: [route]
+    if: ${{ !cancelled() && (needs.route.result != 'success' || needs.route.outputs.run == 'true') }}
     name: Matrix
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -104,6 +129,8 @@ jobs:
   # from attest-images.yaml at the release's tag. `make test` checks that the
   # pins agree.
   aicr-pins:
+    needs: [route]
+    if: ${{ !cancelled() && (needs.route.result != 'success' || needs.route.outputs.run == 'true') }}
     name: AICR pin provenance
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -135,6 +162,8 @@ jobs:
   # KWOK lanes share (kwok/scripts/lib/image-cache.sh, #2483), so the matrix
   # does not hit the per-IP anonymous pull limit. A cache hit pulls nothing.
   prime-images:
+    needs: [route]
+    if: ${{ !cancelled() && (needs.route.result != 'success' || needs.route.outputs.run == 'true') }}
     name: Prime image cache (${{ matrix.image }})
     runs-on: ubuntu-24.04
     timeout-minutes: 15
