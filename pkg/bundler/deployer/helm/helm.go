@@ -649,8 +649,8 @@ func maintenanceOperatorEnabled(values map[string]any) bool {
 // listed for the first only. An ordinary bundle attributes
 // monitoring.coreos.com to kube-prometheus-stack, its historical keying; a
 // class directory keys it by prometheus-operator-crds, the component that
-// installs it, so an earlier class's CRDs are not reported as orphans when a
-// later class deploys.
+// installs it, so an earlier class's CRDs are not listed when a later class
+// deploys.
 func (g *Generator) orphanedCRDScan(components []ComponentData) []string {
 	var scan []string
 	seen := map[string]struct{}{}

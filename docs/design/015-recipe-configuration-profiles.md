@@ -1114,7 +1114,7 @@ operators would reconcile the same `ClusterPolicy`.
 
 A fragment's `componentRefs` entry may assign the component's root
 `install` key, the deployment gate `ComponentRef.IsEnabled` already
-honours:
+honors:
 
 - `install` is an ordinary owned path. Union totality applies, so every
   value assigns it, and the synthetic `enabled` path stays owned.

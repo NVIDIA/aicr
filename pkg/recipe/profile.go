@@ -397,8 +397,9 @@ func profileInstallGatedOff(ref *ComponentRef, ownedPaths []string) bool {
 }
 
 // validateProfileKustomizeOwnership rejects a Kustomize component that owns
-// any path but presence: it consumes no values overrides, the root install
-// gate included.
+// any path but presence. ADR-015 admits a Kustomize component in a fragment
+// only as a valueless reference for the enabled presence lock, so even the
+// install gate, which IsEnabled honors for every type, is not ownable.
 func validateProfileKustomizeOwnership(ref *ComponentRef, paths []string) error {
 	if ref.Type != ComponentTypeKustomize || !slices.ContainsFunc(paths, func(path string) bool {
 		return path != profileComponentEnabledPath
@@ -407,7 +408,7 @@ func validateProfileKustomizeOwnership(ref *ComponentRef, paths []string) error 
 		return nil
 	}
 	return errors.New(errors.ErrCodeInvalidRequest,
-		fmt.Sprintf("profile-owned component %q has type %q, which does not consume values overrides",
+		fmt.Sprintf("profile-owned component %q has type %q, so a profile may own only its presence",
 			ref.Name, ref.Type))
 }
 
@@ -911,9 +912,8 @@ func (r *RecipeResult) prepareAndValidateWithSource(ctx context.Context, source 
 }
 
 // ValidateProfileValuesWithContext rejects recipe-side blocked paths,
-// unsupported values, missing/disabled locked components, and value-bearing
-// ownership of Kustomize components, which do not consume Helm values
-// overrides.
+// unsupported values, missing/disabled locked components, and ownership of
+// any Kustomize path but presence.
 func (r *RecipeResult) ValidateProfileValuesWithContext(ctx context.Context) error {
 	_, err := r.validateProfileValuesWithContext(ctx)
 	return err

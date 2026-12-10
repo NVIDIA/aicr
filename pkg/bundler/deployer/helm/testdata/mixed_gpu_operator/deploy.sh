@@ -227,8 +227,8 @@ fi
 # Remediation commands printed below are meant to be copy-pasted, so they carry
 # the same connection this script acts on rather than whatever the reader's
 # ambient kubeconfig happens to select. Several of those commands delete
-# webhooks, APIServices, or CRDs, so a hint that silently resolves elsewhere
-# is worse than no hint.
+# webhooks or APIServices, so a hint that silently resolves elsewhere is worse
+# than no hint.
 #
 # Both halves of the selection are carried, not just the context: a cluster
 # chosen through KUBECONFIG alone has an empty KUBE_CONTEXT, and a hint
@@ -476,7 +476,7 @@ fi
 # bundle or from a provider looks the same as a leftover.
 ORPHANED_CRD_GROUPS="" ORPHANED_CRD_GROUPS="${ORPHANED_CRD_GROUPS} nvidia.com resource.nvidia.com nfd.k8s-sigs.io"
 for group in ${ORPHANED_CRD_GROUPS}; do
-  existing=$(kubectl ${KUBECTL_CONN[@]+"${KUBECTL_CONN[@]}"} get crd -o name 2>/dev/null | grep "/[^.]*\.${group}$" || true)
+  existing=$(kubectl ${KUBECTL_CONN[@]+"${KUBECTL_CONN[@]}"} get crd -o name 2>/dev/null | grep "/[^.]*\.${group//./\\.}$" || true)
   if [[ -n "${existing}" ]]; then
     echo "NOTE: CRDs already present in ${group}: ${existing}"
     echo "  Expected on a re-run or when another installer owns them. Left over from a removed install, they may conflict."

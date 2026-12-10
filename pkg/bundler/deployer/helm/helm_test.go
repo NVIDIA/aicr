@@ -2472,7 +2472,7 @@ func orphanedCRDScanBundle(t *testing.T, values map[string]map[string]any, names
 }
 
 // TestGenerate_OrphanedCRDScanFollowsInstalledReleases fails when deploy.sh
-// scans, and so offers to delete, a CRD group that no release in the bundle
+// scans, and so lists the CRDs of, a CRD group that no release in the bundle
 // installs.
 func TestGenerate_OrphanedCRDScanFollowsInstalledReleases(t *testing.T) {
 	t.Parallel()

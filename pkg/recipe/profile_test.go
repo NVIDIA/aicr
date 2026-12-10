@@ -2451,7 +2451,7 @@ func TestValidateProfileValuesScopesArtifactValidationToOwnedPaths(t *testing.T)
 }
 
 func TestValidateProfileValuesKustomizeOwnership(t *testing.T) {
-	const rejected = `profile-owned component "kustomize-app" has type "Kustomize", which does not consume values overrides`
+	const rejected = `profile-owned component "kustomize-app" has type "Kustomize", so a profile may own only its presence`
 	tests := []struct {
 		name      string
 		paths     []string
