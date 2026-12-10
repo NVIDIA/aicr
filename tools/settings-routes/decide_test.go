@@ -15,6 +15,7 @@
 package main
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -199,5 +200,39 @@ func TestRunDecide(t *testing.T) {
 	o.workflowPaths = ""
 	if err := run(&w, o); err == nil {
 		t.Error("-decide accepted a missing -workflow-paths")
+	}
+}
+
+// TestRunDecideKeepsNameBytes guards file names read from -changed-files: a
+// trailing space makes "x.md " fall outside the !**.md exclusion, so the
+// workflow's own paths trigger a full run.
+func TestRunDecideKeepsNameBytes(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	o := options{
+		table:          write("table.yaml", testTable),
+		base:           write("base.yaml", "testing_tools:\n  gitea_image: g1\n"),
+		head:           write("head.yaml", "testing_tools:\n  gitea_image: g2\n"),
+		changedFiles:   write("changed.txt", settingsPath+"\nkwok/notes.md \n"),
+		workflowPaths:  write("paths.txt", "kwok/**\n!**.md\n"+settingsPath+"\n"),
+		workflowGroups: "operator",
+		ghOutput:       filepath.Join(dir, "gh"),
+		decide:         true,
+	}
+	if err := run(io.Discard, o); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(o.ghOutput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(got), "run=true\nfull=true\n") {
+		t.Errorf("github output = %q, want a full run", got)
 	}
 }

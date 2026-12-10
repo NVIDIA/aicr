@@ -65,14 +65,17 @@ runs:
         # --no-renames lists a renamed file under both names. -z keeps names
         # unquoted, so a non-ASCII path still matches the workflow's paths;
         # a name with a newline cannot be listed one per line.
+        # Written to a file first: a failure inside a process substitution
+        # would be lost, leaving a partial list that looks complete.
+        git diff -z --no-renames --name-only HEAD^1 HEAD > "${dir}/changed.z" \
+          || runall "could not diff the merge commit"
         names=()
         while IFS= read -r -d '' name; do
           [[ ${name} != *$'\n'* ]] || runall "a changed path contains a newline"
           names+=("${name}")
-        done < <(git diff -z --no-renames --name-only HEAD^1 HEAD) \
-          || runall "could not diff the merge commit"
+        done < "${dir}/changed.z"
+        (( ${#names[@]} > 0 )) || runall "the merge commit changes no files"
         printf '%s\n' "${names[@]}" > "${dir}/changed.txt"
-        [[ -s ${dir}/changed.txt ]] || runall "the merge commit changes no files"
         grep -qxF .settings.yaml "${dir}/changed.txt" || runall ".settings.yaml is unchanged"
         git show HEAD^1:.settings.yaml > "${dir}/base.yaml" || runall "the base has no .settings.yaml"
 

@@ -139,7 +139,7 @@ func run(w io.Writer, o options) error {
 		return err
 	}
 	if o.changedFiles != "" {
-		files, err := readLines(o.changedFiles)
+		files, err := readNames(o.changedFiles)
 		if err != nil {
 			return err
 		}
@@ -156,7 +156,7 @@ func runDecide(w io.Writer, t *Table, o options, base, head []byte) error {
 	if o.changedFiles == "" || o.workflowPaths == "" || o.workflowGroups == "" {
 		return errors.New(errors.ErrCodeInvalidRequest, "-decide needs -changed-files, -workflow-paths and -workflow-groups")
 	}
-	changed, err := readLines(o.changedFiles)
+	changed, err := readNames(o.changedFiles)
 	if err != nil {
 		return err
 	}
@@ -406,6 +406,22 @@ func readBounded(path string) ([]byte, error) {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, path+" exceeds the input limit")
 	}
 	return data, nil
+}
+
+// readNames reads one file name per line, byte for byte: a name may end in
+// a space, and trimming it could change which path patterns match.
+func readNames(path string) ([]string, error) {
+	data, err := readBounded(path)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, l := range strings.Split(string(data), "\n") {
+		if l != "" {
+			out = append(out, l)
+		}
+	}
+	return out, nil
 }
 
 func readLines(path string) ([]string, error) {

@@ -26,8 +26,6 @@ on:
       - 'recipes/**'
       - 'tools/mirror-e2e'
       - '.settings.yaml'
-      # Runs the route action in this workflow when it changes.
-      - '.github/actions/settings-route/**'
       - '.github/actions/load-versions/**'
       - '.github/workflows/mirror-e2e.yaml'
       - '.github/actions/setup-build-tools/**'
