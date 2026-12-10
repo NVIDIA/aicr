@@ -107,6 +107,10 @@ type nicDaemonHarness struct {
 	ensured   []nicconfigdaemon.Options
 	cleanups  int
 	ensureErr error
+	// onEnsure runs inside the Ensure stub, after it has created the CRDs.
+	onEnsure func()
+	// unpublished leaves the bootstrapped daemon without NicDevices.
+	unpublished bool
 }
 
 func newNICDaemonHarness(t *testing.T, existingCRDs []string, clusterObjects ...runtime.Object) *nicDaemonHarness {
@@ -154,6 +158,9 @@ func newNICDaemonHarness(t *testing.T, existingCRDs []string, clusterObjects ...
 				return createErr
 			}
 		}
+		if h.onEnsure != nil {
+			h.onEnsure()
+		}
 		// A failing Ensure has already created the CRDs, as the real one
 		// has by the time a later manifest is refused.
 		if h.ensureErr != nil {
@@ -163,6 +170,9 @@ func newNICDaemonHarness(t *testing.T, existingCRDs []string, clusterObjects ...
 		if _, createErr := h.clientset.AppsV1().DaemonSets(nicconfigdaemon.Namespace).Create(ctx,
 			nicTestDaemonSet(nicconfigdaemon.Namespace, nodes, nodes), metav1.CreateOptions{}); createErr != nil {
 			return createErr
+		}
+		if h.unpublished {
+			return nil
 		}
 		for _, node := range opts.NodeNames {
 			if _, createErr := devices.Resource(nicDeviceGVR).Namespace(nicconfigdaemon.Namespace).Create(ctx,
@@ -425,14 +435,24 @@ func TestBootstrapNICDaemon_RollsBackWithoutCleanup(t *testing.T) {
 		{
 			name: "canceled during ensure",
 			arrange: func(h *nicDaemonHarness, cancel context.CancelFunc) {
-				cancel()
+				h.onEnsure = cancel
 				h.ensureErr = context.Canceled
 			},
 			wantCode: errors.ErrCodeCanceled,
 		},
 		{
-			name:     "canceled after the daemon is up",
-			arrange:  func(_ *nicDaemonHarness, cancel context.CancelFunc) { cancel() },
+			name: "canceled while waiting for NicDevices",
+			arrange: func(h *nicDaemonHarness, cancel context.CancelFunc) {
+				h.unpublished = true
+				fakeDevices, ok := h.devices.(*dynamicfake.FakeDynamicClient)
+				if !ok {
+					panic("harness NicDevice client is not the fake")
+				}
+				fakeDevices.PrependWatchReactor(nicDeviceGVR.Resource, func(k8stesting.Action) (bool, watch.Interface, error) {
+					cancel()
+					return false, nil, nil
+				})
+			},
 			wantCode: errors.ErrCodeCanceled,
 		},
 	}
@@ -449,6 +469,9 @@ func TestBootstrapNICDaemon_RollsBackWithoutCleanup(t *testing.T) {
 				t.Error("teardown returned alongside an error")
 			}
 			errorstest.WantReportedCode(t, err, tt.wantCode)
+			if len(h.ensured) != 1 {
+				t.Errorf("ensure calls = %d, want 1", len(h.ensured))
+			}
 			if h.cleanups != 1 {
 				t.Errorf("cleanup calls = %d, want 1", h.cleanups)
 			}
@@ -586,12 +609,20 @@ func TestWaitNICDaemonReady_Timeout(t *testing.T) {
 }
 
 func TestWaitNICDevices(t *testing.T) {
+	cleared := nicTestDevice("a", "n1")
+	unstructured.RemoveNestedField(cleared.Object, "status", "node")
+
 	tests := []struct {
-		name      string
-		devices   []runtime.Object
-		late      *unstructured.Unstructured
-		timeout   time.Duration
-		wantWaits bool
+		name string
+		// devices is what the first List returns.
+		devices []runtime.Object
+		// update and late are applied, in that order, once the watch is
+		// registered, so neither event can fall between the list and it.
+		update      *unstructured.Unstructured
+		late        *unstructured.Unstructured
+		timeout     time.Duration
+		wantWaits   bool
+		wantWatches int
 	}{
 		{
 			name:    "every node published returns at once",
@@ -604,16 +635,27 @@ func TestWaitNICDevices(t *testing.T) {
 			timeout: time.Minute,
 		},
 		{
-			name:    "a device published during the wait ends it",
-			devices: []runtime.Object{nicTestDevice("a", "n1")},
-			late:    nicTestDevice("b", "n2"),
-			timeout: time.Minute,
+			name:        "a device published during the wait ends it",
+			devices:     []runtime.Object{nicTestDevice("a", "n1")},
+			late:        nicTestDevice("b", "n2"),
+			timeout:     time.Minute,
+			wantWatches: 1,
 		},
 		{
-			name:      "a node that never publishes waits out the timeout and is not fatal",
-			devices:   []runtime.Object{nicTestDevice("a", "n1")},
-			timeout:   200 * time.Millisecond,
-			wantWaits: true,
+			name:        "a device that stops naming its node no longer covers it",
+			devices:     []runtime.Object{nicTestDevice("a", "n1")},
+			update:      cleared,
+			late:        nicTestDevice("b", "n2"),
+			timeout:     300 * time.Millisecond,
+			wantWaits:   true,
+			wantWatches: 1,
+		},
+		{
+			name:        "a node that never publishes waits out the timeout and is not fatal",
+			devices:     []runtime.Object{nicTestDevice("a", "n1")},
+			timeout:     200 * time.Millisecond,
+			wantWaits:   true,
+			wantWatches: 1,
 		},
 	}
 
@@ -625,20 +667,25 @@ func TestWaitNICDevices(t *testing.T) {
 
 			client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
 				map[schema.GroupVersionResource]string{nicDeviceGVR: "NicDeviceList"}, tt.devices...)
-			if tt.late != nil {
-				// Published once the watch is registered, so the event
-				// cannot fall between the list and the watch.
-				client.PrependWatchReactor(nicDeviceGVR.Resource, func(k8stesting.Action) (bool, watch.Interface, error) {
-					watcher, watchErr := client.Tracker().Watch(nicDeviceGVR, metav1.NamespaceAll)
-					if watchErr != nil {
-						return true, nil, watchErr
+			watches := 0
+			client.PrependWatchReactor(nicDeviceGVR.Resource, func(k8stesting.Action) (bool, watch.Interface, error) {
+				watches++
+				watcher, watchErr := client.Tracker().Watch(nicDeviceGVR, metav1.NamespaceAll)
+				if watchErr != nil {
+					return true, nil, watchErr
+				}
+				if tt.update != nil {
+					if updateErr := client.Tracker().Update(nicDeviceGVR, tt.update, tt.update.GetNamespace()); updateErr != nil {
+						return true, nil, updateErr
 					}
+				}
+				if tt.late != nil {
 					if createErr := client.Tracker().Create(nicDeviceGVR, tt.late, tt.late.GetNamespace()); createErr != nil {
 						return true, nil, createErr
 					}
-					return true, watcher, nil
-				})
-			}
+				}
+				return true, watcher, nil
+			})
 
 			start := time.Now()
 			waitNICDevices(context.Background(), client, []string{"n1", "n2"})
@@ -646,6 +693,73 @@ func TestWaitNICDevices(t *testing.T) {
 			if waited := elapsed >= tt.timeout; waited != tt.wantWaits {
 				t.Errorf("waitNICDevices took %v with a %v timeout, waited out = %v, want %v",
 					elapsed, tt.timeout, waited, tt.wantWaits)
+			}
+			if watches != tt.wantWatches {
+				t.Errorf("watches opened = %d, want %d", watches, tt.wantWatches)
+			}
+		})
+	}
+}
+
+func TestDrainWatch(t *testing.T) {
+	tests := []struct {
+		name    string
+		event   watch.Event
+		wantErr bool
+	}{
+		{
+			name: "an expired resource version ends the watch for a relist",
+			event: watch.Event{Type: watch.Error, Object: &metav1.Status{
+				Status: metav1.StatusFailure, Reason: metav1.StatusReasonExpired, Code: 410,
+			}},
+		},
+		{
+			name: "a denied watch is an error",
+			event: watch.Event{Type: watch.Error, Object: &metav1.Status{
+				Status: metav1.StatusFailure, Reason: metav1.StatusReasonForbidden, Code: 403,
+			}},
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			watcher := watch.NewFakeWithChanSize(1, false)
+			watcher.Action(tt.event.Type, tt.event.Object)
+
+			met, err := drainWatch(context.Background(), watcher, func(watch.Event) bool { return true })
+			if met {
+				t.Error("drainWatch reported the condition met on an error event")
+			}
+			if (err != nil) != tt.wantErr {
+				t.Errorf("drainWatch() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if tt.wantErr && !apierrors.IsForbidden(err) {
+				t.Errorf("drainWatch() error = %v, want Forbidden", err)
+			}
+		})
+	}
+}
+
+func TestRejectNICDaemonNamespace(t *testing.T) {
+	tests := []struct {
+		name      string
+		namespace string
+		output    string
+		wantErr   bool
+	}{
+		{"other namespaces", "gpu-operator", "cm://gpu-operator/aicr-snapshot", false},
+		{"agent in the daemon namespace", nicconfigdaemon.Namespace, "cm://gpu-operator/aicr-snapshot", true},
+		{"output in the daemon namespace", "gpu-operator", "cm://" + nicconfigdaemon.Namespace + "/result", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := rejectNICDaemonNamespace(tt.namespace, tt.output)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("rejectNICDaemonNamespace() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if tt.wantErr {
+				errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
 			}
 		})
 	}

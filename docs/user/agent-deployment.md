@@ -754,7 +754,8 @@ The bootstrap runs from the CLI with **your** credentials, after the agent's
 [pre-flight permission gate](#pre-flight-permission-gate) passes and before
 the agent Job is deployed. The agent's ServiceAccount is unchanged and stays
 read-only. It is refused under `AICR_AGENT_MODE=true`, where no CLI deploys a
-Job, and on OpenShift.
+Job, on OpenShift, and when `--namespace` or a `cm://` output names
+`nvidia-k8s-launch-kit`, the namespace the bootstrap creates and removes.
 
 Your identity needs:
 
@@ -835,12 +836,13 @@ When the bootstrap does not install:
 
 `--no-cleanup` leaves a working bootstrapped daemon in place along with the
 agent resources. A bootstrap that fails or is interrupted is rolled back
-regardless. Do not run two bootstrapping snapshots against one cluster at
-the same time: the second uses the first's daemon and fails when the first
-removes it. Do not install the Network Operator while one runs either. The
-checks above are made before the install, not together with it, so
-same-named objects created in between are overwritten by the install and
-removed with it.
+regardless. If that removal itself fails, a warning names what may remain;
+remove it with the steps below. Do not run two bootstrapping snapshots
+against one cluster at the same time: the second uses the first's daemon and
+fails when the first removes it. Do not install the Network Operator while
+one runs either. The checks above are made before the install, not together
+with it, so same-named objects created in between are overwritten by the
+install and removed with it.
 
 To remove a daemon left behind by `--no-cleanup` or a killed process:
 
