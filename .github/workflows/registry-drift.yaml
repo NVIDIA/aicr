@@ -125,7 +125,7 @@ jobs:
       # Same action and digest-pinned image as renovate.yaml; keep them in
       # lockstep with RENOVATE_VALIDATOR_IMAGE in the Makefile.
       - name: Run Renovate (dry-run, registry chart pins only)
-        uses: renovatebot/github-action@6ade2f452bcca36cb9f578a9ca21cb1f16894fa5  # v48.0.1
+        uses: renovatebot/github-action@0f8f1d776438c9c3eac685549bef128e74fc332d  # v48.0.2
         with:
           renovate-version: '43@sha256:00185c0d63462acec8331cc9a94dcd74a763f2765fca0edcc3ff568af1dc8104'
         env:
