@@ -621,6 +621,26 @@ func TestExtractImagesFromYAML_ContainerValues(t *testing.T) {
 			want: []string{reloader},
 		},
 		{
+			name: "env value followed by a literal of another name",
+			container: `env:
+  - name: RELOADER_IMAGE
+    value: ` + reloader + `
+  - name: OTHER
+    value: plain`,
+			want: []string{reloader},
+		},
+		{
+			name: "repeated env name after a reference to another name",
+			container: `env:
+  - name: RELOADER_IMAGE
+    value: quay.io/team/stale:v1
+  - name: OTHER
+    value: $(SOME_OTHER)
+  - name: RELOADER_IMAGE
+    value: ` + reloader,
+			want: []string{reloader},
+		},
+		{
 			name: "repeated env name referenced by a later entry",
 			container: `env:
   - name: RELOADER_IMAGE
