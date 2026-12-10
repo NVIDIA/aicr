@@ -165,7 +165,7 @@ jq -r '.crdOwners.findings[]?.name' crd-owners.json | xargs -r kubectl --kubecon
   -o custom-columns='NAME:.metadata.name,NAMESPACE:.metadata.annotations.meta\.helm\.sh/release-namespace,RELEASE:.metadata.annotations.meta\.helm\.sh/release-name,POLICY:.metadata.annotations.helm\.sh/resource-policy'
 ```
 
-It fails on a CRD that is gone. Every other row should show the release under `INSTALLED FROM` and `keep`, except a CRD the loop skipped.
+It fails on a CRD that is gone. Every other row should show `keep` under `POLICY`, and under `RELEASE` and `NAMESPACE` the release and namespace the first report gave as `INSTALLED FROM` (`release` and `namespace` in `crd-owners.json`), except a CRD the loop skipped. `NAMESPACE` here is the release's namespace, read from its annotation; a CRD has no namespace of its own.
 
 Do the ownership change under `flux` too, even though helm-controller would make it. Flux prunes the old HelmRelease without waiting for the new one, and helm-controller takes a CRD over only when the new release installs. If the old release is uninstalled first, it deletes a `NOT KEPT` CRD that still names it, with every object of its kind.
 
