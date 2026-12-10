@@ -46,6 +46,8 @@ on:
       - 'go.mod'
       - 'go.sum'
       - '.settings.yaml'
+      # Runs the route action in this workflow when it changes.
+      - '.github/actions/settings-route/**'
       - '.github/workflows/kwok-nvsentinel-remediation.yaml'
       - '.github/actions/kwok-test/**'
       - '.github/actions/aicr-build/**'
@@ -77,6 +79,8 @@ jobs:
       contents: read
     outputs:
       run: ${{ steps.route.outputs.run }}
+      full: ${{ steps.route.outputs.full }}
+      groups: ${{ steps.route.outputs.groups }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -124,7 +128,9 @@ jobs:
 
   test:
     name: "${{ matrix.recipe || 'h100-eks-ubuntu-training' }} + ${{ matrix.mixin }} (${{ matrix.deployer }})"
-    needs: [build-aicr]
+    needs: [route, build-aicr]
+    # Explicit, because a skipped route ancestor would otherwise skip this job.
+    if: ${{ !cancelled() && needs.build-aicr.result == 'success' }}
     runs-on: ubuntu-24.04
     # Matches kwok-test-run.yaml: the flux-oci readiness check alone takes ~7min.
     timeout-minutes: 20
@@ -171,16 +177,43 @@ jobs:
             deployer: helm
             recipe: gb300-gke-cos-training
     steps:
+      # A job-level `if` cannot read `matrix`, so a cell the route did not
+      # select ends here. A pin read only by the argocd- or flux- cells runs
+      # that one cell; any `kwok` pin, and an empty `full` (route skipped
+      # or failed), runs every cell.
+      - name: Check that the route selects this cell
+        id: cell
+        env:
+          FULL: ${{ needs.route.outputs.full }}
+          GROUPS_JSON: ${{ needs.route.outputs.groups }}
+          DEPLOYER: ${{ matrix.deployer }}
+        run: |
+          set -euo pipefail
+          run=true
+          if [[ ${FULL} == false ]]; then
+            case ${DEPLOYER} in
+              argocd-*) want=kwok-argocd ;;
+              flux-*) want=kwok-flux ;;
+              *) want=kwok ;;
+            esac
+            jq -e --arg w "${want}" 'index("kwok") != null or index($w) != null' <<<"${GROUPS_JSON}" >/dev/null || run=false
+          fi
+          echo "run=${run}" >> "$GITHUB_OUTPUT"
+          echo "cell ${DEPLOYER}: run=${run} (full=${FULL:-unset}, groups=${GROUPS_JSON:-unset})"
+
       - name: Checkout Code
+        if: steps.cell.outputs.run == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
 
       - name: Load versions
+        if: steps.cell.outputs.run == 'true'
         id: versions
         uses: ./.github/actions/load-versions
 
       - name: Run KWOK test
+        if: steps.cell.outputs.run == 'true'
         uses: ./.github/actions/kwok-test
         with:
           recipe: ${{ matrix.recipe || 'h100-eks-ubuntu-training' }}

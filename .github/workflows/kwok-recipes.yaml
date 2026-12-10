@@ -56,6 +56,8 @@ on:
       # route job below decides (#4281). Not on push, where any pin change
       # would start the full Tier 3 matrix.
       - '.settings.yaml'
+      # Runs the route action in this workflow when it changes.
+      - '.github/actions/settings-route/**'
       - '!**.md'
   schedule:
     # Nightly at 03:00 UTC — Tier 3 full matrix backstop
@@ -672,9 +674,11 @@ jobs:
     name: 'Tier 1'
     needs: [discover, prime-images, build-aicr]
     if: >-
-      github.event_name != 'schedule' &&
-      needs.discover.outputs.tier1_pairs != '[]' &&
-      needs.discover.outputs.tier1_pairs != ''
+      ${{ !cancelled() && needs.discover.result == 'success' && needs.prime-images.result == 'success' && needs.build-aicr.result == 'success' && (
+        github.event_name != 'schedule' &&
+        needs.discover.outputs.tier1_pairs != '[]' &&
+        needs.discover.outputs.tier1_pairs != ''
+      ) }}
     uses: ./.github/workflows/kwok-test-run.yaml
     with:
       pairs: ${{ needs.discover.outputs.tier1_pairs }}
@@ -685,9 +689,11 @@ jobs:
     name: 'Tier 2'
     needs: [discover, prime-images, build-aicr]
     if: >-
-      github.event_name == 'pull_request' &&
-      needs.discover.outputs.tier2_pairs != '[]' &&
-      needs.discover.outputs.tier2_pairs != ''
+      ${{ !cancelled() && needs.discover.result == 'success' && needs.prime-images.result == 'success' && needs.build-aicr.result == 'success' && (
+        github.event_name == 'pull_request' &&
+        needs.discover.outputs.tier2_pairs != '[]' &&
+        needs.discover.outputs.tier2_pairs != ''
+      ) }}
     uses: ./.github/workflows/kwok-test-run.yaml
     with:
       pairs: ${{ needs.discover.outputs.tier2_pairs }}
@@ -706,9 +712,11 @@ jobs:
       group: kwok-tier3-${{ github.sha }}-${{ matrix.batch.id }}
       cancel-in-progress: false
     if: >-
-      (github.event_name == 'push' || (github.event_name == 'schedule' && github.repository == 'nvidia/aicr')) &&
-      needs.discover.outputs.tier3_batches != '[]' &&
-      needs.discover.outputs.tier3_batches != ''
+      ${{ !cancelled() && needs.discover.result == 'success' && needs.prime-images.result == 'success' && needs.build-aicr.result == 'success' && (
+        (github.event_name == 'push' || (github.event_name == 'schedule' && github.repository == 'nvidia/aicr')) &&
+        needs.discover.outputs.tier3_batches != '[]' &&
+        needs.discover.outputs.tier3_batches != ''
+      ) }}
     strategy:
       fail-fast: false
       matrix:

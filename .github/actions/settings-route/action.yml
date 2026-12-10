@@ -62,9 +62,16 @@ runs:
         git rev-parse --verify --quiet HEAD^2 >/dev/null || runall "the checkout is not a merge commit"
         dir="${RUNNER_TEMP}/settings-route"
         mkdir -p "${dir}"
-        # --no-renames lists a renamed file under both names.
-        git diff --no-renames --name-only HEAD^1 HEAD > "${dir}/changed.txt" \
+        # --no-renames lists a renamed file under both names. -z keeps names
+        # unquoted, so a non-ASCII path still matches the workflow's paths;
+        # a name with a newline cannot be listed one per line.
+        names=()
+        while IFS= read -r -d '' name; do
+          [[ ${name} != *$'\n'* ]] || runall "a changed path contains a newline"
+          names+=("${name}")
+        done < <(git diff -z --no-renames --name-only HEAD^1 HEAD) \
           || runall "could not diff the merge commit"
+        printf '%s\n' "${names[@]}" > "${dir}/changed.txt"
         [[ -s ${dir}/changed.txt ]] || runall "the merge commit changes no files"
         grep -qxF .settings.yaml "${dir}/changed.txt" || runall ".settings.yaml is unchanged"
         git show HEAD^1:.settings.yaml > "${dir}/base.yaml" || runall "the base has no .settings.yaml"

@@ -43,6 +43,8 @@ on:
       - '.ko.yaml'
       - '.goreleaser.yaml'
       - '.settings.yaml'
+      # Runs the route action in this workflow when it changes.
+      - '.github/actions/settings-route/**'
       - '.github/workflows/operator-e2e-commit.yaml'
       - '.github/actions/operator-kind/**'
       - '.github/actions/load-versions/**'
@@ -134,6 +136,8 @@ jobs:
   e2e:
     name: AICR built from the commit on Kubernetes newest
     needs: [prime-images]
+    # Explicit, because a skipped route ancestor would otherwise skip this job.
+    if: ${{ !cancelled() && needs.prime-images.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:

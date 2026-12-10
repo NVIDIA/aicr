@@ -58,6 +58,8 @@ on:
       - '.github/actions/generate-slsa-predicate/**'
       - '.github/actions/setup-build-tools/**'
       - '.settings.yaml'
+      # Runs the route action in this workflow when it changes.
+      - '.github/actions/settings-route/**'
       - '.goreleaser.yaml'
       # The server signing/attestation surface under test.
       - 'pkg/server/**'

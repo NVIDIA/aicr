@@ -39,9 +39,16 @@ runs:
       run: |
         set -euo pipefail
         # One entry per binary in the cache below; keep the two lists in step.
-        pins=$(yq -r '[.testing_tools.ctlptl, .testing_tools.kind, .testing_tools.kubectl,
-          .testing_tools.tilt, .build_tools.ko, .testing_tools.helm, .testing_tools.yq] | join("-")' .settings.yaml)
-        [[ ${pins} != *null* ]] || { echo "::error::a cached tool's pin is missing from .settings.yaml"; exit 1; }
+        pins=""
+        for key in .testing_tools.ctlptl .testing_tools.kind .testing_tools.kubectl \
+            .testing_tools.tilt .build_tools.ko .testing_tools.helm .testing_tools.yq; do
+          value=$(yq -r "${key}" .settings.yaml)
+          if [[ -z ${value} || ${value} == null ]]; then
+            echo "::error file=.settings.yaml::${key#.} is missing; the tool cache key needs it"
+            exit 1
+          fi
+          pins+="${pins:+-}${value}"
+        done
         echo "pins=${pins}" >> "$GITHUB_OUTPUT"
 
     # Split restore/save rather than the combined `actions/cache`, and the save

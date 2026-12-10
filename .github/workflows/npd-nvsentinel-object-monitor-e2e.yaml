@@ -57,6 +57,8 @@ on:
       - '.github/actions/prep-kind-runner/**'
       - '.github/actions/load-versions/**'
       - '.settings.yaml'
+      # Runs the route action in this workflow when it changes.
+      - '.github/actions/settings-route/**'
   pull_request:
     branches: [main]
     paths: *paths

@@ -43,6 +43,8 @@ on:
       - 'Makefile'
       - '.ko.yaml'
       - '.settings.yaml'
+      # Runs the route action in this workflow when it changes.
+      - '.github/actions/settings-route/**'
       - '.github/workflows/operator-e2e.yaml'
       - '.github/actions/operator-kind/**'
       - '.github/actions/load-versions/**'
@@ -203,6 +205,8 @@ jobs:
   e2e:
     name: AICR ${{ matrix.aicr.version }} on Kubernetes ${{ matrix.kubernetes }}
     needs: [matrix, prime-images]
+    # Explicit, because a skipped route ancestor would otherwise skip this job.
+    if: ${{ !cancelled() && needs.matrix.result == 'success' && needs.prime-images.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     strategy:
@@ -238,6 +242,8 @@ jobs:
   skeleton:
     name: Walking skeleton with AICR ${{ matrix.aicr.version }} on Kubernetes ${{ matrix.kubernetes }}
     needs: [matrix, prime-images]
+    # Explicit, because a skipped route ancestor would otherwise skip this job.
+    if: ${{ !cancelled() && needs.matrix.result == 'success' && needs.prime-images.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 110
     strategy:
@@ -280,6 +286,8 @@ jobs:
   qualify:
     name: Qualify a candidate with AICR ${{ matrix.aicr.version }} on Kubernetes ${{ matrix.kubernetes }}
     needs: [matrix, prime-images]
+    # Explicit, because a skipped route ancestor would otherwise skip this job.
+    if: ${{ !cancelled() && needs.matrix.result == 'success' && needs.prime-images.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 130
     strategy:
@@ -338,6 +346,8 @@ jobs:
   qualify-published:
     name: Qualify an upgrade from the published release on Kubernetes newest
     needs: [matrix, prime-images]
+    # Explicit, because a skipped route ancestor would otherwise skip this job.
+    if: ${{ !cancelled() && needs.matrix.result == 'success' && needs.prime-images.result == 'success' }}
     runs-on: ubuntu-24.04
     # Above the 45m test timeout make operator-qualify-published sets, plus
     # kind setup and the candidate build.

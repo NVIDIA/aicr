@@ -52,6 +52,8 @@ on:
       - '.github/actions/setup-build-tools/**'
       - '.github/actions/generate-slsa-predicate/**'
       - '.settings.yaml'
+      # Runs the route action in this workflow when it changes.
+      - '.github/actions/settings-route/**'
       - '.goreleaser.yaml'
       - '!**.md'
   # Validate on same-repo PRs (fork PRs lack the OIDC needed to attest the

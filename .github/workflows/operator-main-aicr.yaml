@@ -44,6 +44,8 @@ on:
       - 'tests/operator/qualify/**'
       - 'Makefile'
       - '.settings.yaml'
+      # Runs the route action in this workflow when it changes.
+      - '.github/actions/settings-route/**'
       - '.github/actions/operator-kind/**'
       - '.github/actions/load-versions/**'
       - '.github/actions/prep-kind-runner/**'
@@ -164,6 +166,8 @@ jobs:
   e2e:
     name: E2E with main's AICR and validators on Kubernetes newest
     needs: [resolve, prime-images]
+    # Explicit, because a skipped route ancestor would otherwise skip this job.
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.prime-images.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
@@ -193,6 +197,8 @@ jobs:
   qualify-published:
     name: Qualify an upgrade from the published release to main's AICR on Kubernetes newest
     needs: [resolve, prime-images]
+    # Explicit, because a skipped route ancestor would otherwise skip this job.
+    if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.prime-images.result == 'success' }}
     runs-on: ubuntu-24.04
     # Above the 45m test timeout make operator-qualify-published sets, plus
     # kind setup and the AICR and candidate builds.
