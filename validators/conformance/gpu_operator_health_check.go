@@ -31,15 +31,20 @@ func CheckGPUOperatorHealth(ctx *validators.Context) error {
 		return errors.New(errors.ErrCodeInvalidRequest, "kubernetes client is not available")
 	}
 
+	// The recipe can install gpu-operator outside its default namespace.
+	namespace, source := resolveComponentNamespace(ctx, gpuOperatorComponent, defaults.GPUOperatorNamespace)
+	recordComponentNamespace(ctx, "GPU operator namespace", namespace, source)
+
 	// 1. GPU Operator Deployment running
 	// Check by listing deployments with the gpu-operator label in the namespace.
-	deploys, err := ctx.Clientset.AppsV1().Deployments(defaults.GPUOperatorNamespace).List(ctx.Ctx, metav1.ListOptions{
+	deploys, err := ctx.Clientset.AppsV1().Deployments(namespace).List(ctx.Ctx, metav1.ListOptions{
 		LabelSelector: "app.kubernetes.io/name=gpu-operator",
 	})
 	if err != nil || len(deploys.Items) == 0 {
 		// Fallback: try exact name match.
-		if verifyErr := verifyDeploymentAvailable(ctx, defaults.GPUOperatorNamespace, "gpu-operator"); verifyErr != nil {
-			return errors.Wrap(errors.ErrCodeNotFound, "GPU operator deployment not found (checked label app.kubernetes.io/name=gpu-operator and exact name)", verifyErr)
+		if verifyErr := verifyDeploymentAvailable(ctx, namespace, "gpu-operator"); verifyErr != nil {
+			return errors.Wrap(errors.ErrCodeNotFound, fmt.Sprintf("GPU operator deployment not found in namespace %s "+
+				"(checked label app.kubernetes.io/name=gpu-operator and exact name)", namespace), verifyErr)
 		}
 	}
 
@@ -62,7 +67,7 @@ func CheckGPUOperatorHealth(ctx *validators.Context) error {
 	}
 
 	// 3. DCGM exporter DaemonSet running
-	if err := verifyDaemonSetReady(ctx, defaults.GPUOperatorNamespace, "nvidia-dcgm-exporter"); err != nil {
+	if err := verifyDaemonSetReady(ctx, namespace, "nvidia-dcgm-exporter"); err != nil {
 		return errors.Wrap(errors.ErrCodeNotFound, "DCGM exporter check failed", err)
 	}
 

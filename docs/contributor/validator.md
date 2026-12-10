@@ -528,12 +528,14 @@ decided the check.
 
 The scheduler under test is resolved from the recipe (`resolveGangTarget`).
 A recipe that declares `kai-scheduler`, or neither scheduler, exercises
-AICR's KAI: namespace `kai-scheduler`, `schedulerName: kai-scheduler`, the
+AICR's KAI: namespace `kai-scheduler` (or the one the recipe's `kai-scheduler`
+componentRef names), `schedulerName: kai-scheduler`, the
 seven operand Deployments, PodGroups in `default-queue`, and a per-run
 `gang-scheduling-test-<suffix>` namespace the check creates and deletes. A
 recipe that declares `runai-cluster` (the `platform=runai` leaves, which
 disable `kai-scheduler`) exercises the KAI that Run:ai bundles instead:
-namespace `runai`, `schedulerName: runai-scheduler`, the `runai-operator` and
+namespace `runai` (or the one the `runai-cluster` componentRef names),
+`schedulerName: runai-scheduler`, the `runai-operator` and
 `kai-operator` Deployments plus the KAI operands `kai-operator` renders
 (`admission`, `binder`, `pod-grouper`, `podgroup-controller`,
 `queue-controller`), and at least one scheduler shard, discovered as the
@@ -678,6 +680,18 @@ prerequisite or an infrastructure error. The dividing line is whether the
 resolved recipe *declares* the component that supplies the capability:
 `RecipeDeclares(ctx, component)` reports true only when that componentRef is
 present **and** enabled in `ctx.ValidationInput`.
+
+A check probes an AICR-installed component in the namespace the resolved recipe
+installs it into. `resolveComponentNamespace(ctx, component, default)`
+(`validators/conformance/component_namespace.go`) returns the enabled
+componentRef's `namespace`, which recipe resolution hydrates from the registry,
+overlays and mixins; the `os-talos` mixin, for one, moves `gpu-operator` to
+`privileged-gpu-operator`. It falls back to the component's default namespace
+when the ref has none, is disabled or missing, or when the run has no recipe.
+The check records the namespace and its source as an artifact.
+`gpu-operator-health`, `secure-accelerator-access`, `accelerator-metrics`,
+`dra-support`, `robust-controller`, `gang-scheduling` and the Slinky Slurm
+health check resolve their components' namespaces this way.
 
 `Require(ctx, probeErr, present)` resolves the fate from the probe outcome.
 `present` is consulted only on a clean read (`probeErr == nil`) — e.g. a `List`

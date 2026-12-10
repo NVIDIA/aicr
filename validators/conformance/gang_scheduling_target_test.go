@@ -26,6 +26,7 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/validator/labels"
 	v1 "aicr.run/pkg/validator/v1"
 	"aicr.run/validators"
@@ -104,6 +105,22 @@ func TestResolveGangTarget(t *testing.T) {
 			input:            runaiRecipe(),
 			projectNamespace: "  " + testRunaiProjectNamespace + "\n",
 			wantComponent:    runaiClusterComponent, wantNamespace: runaiNamespace,
+			wantScheduler: runaiSchedulerName, wantTestNS: testRunaiProjectNamespace,
+		},
+		{
+			// The scheduler Deployments are looked for where the recipe
+			// installs them (#4239).
+			name:          "KAI recipe that moves kai-scheduler",
+			input:         validationInputWithRefs(recipe.ComponentRef{Name: kaiSchedulerName, Namespace: "kai-moved"}),
+			wantComponent: kaiSchedulerName, wantNamespace: "kai-moved",
+			wantScheduler: kaiSchedulerName, wantQueue: kaiDefaultQueue,
+		},
+		{
+			name: "Run:ai recipe that moves runai-cluster",
+			input: validationInputWithRefs(disabledRef(kaiSchedulerName),
+				recipe.ComponentRef{Name: runaiClusterComponent, Namespace: "runai-moved"}),
+			projectNamespace: testRunaiProjectNamespace,
+			wantComponent:    runaiClusterComponent, wantNamespace: "runai-moved",
 			wantScheduler: runaiSchedulerName, wantTestNS: testRunaiProjectNamespace,
 		},
 		{
