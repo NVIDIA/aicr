@@ -108,6 +108,9 @@ func TestAttributeRecord(t *testing.T) {
 		Namespace: "a-long-target-namespace", HasUpstreamChart: true}
 	edgeNamed := Component{Name: "a-component-thirty-one-chars-xx", Namespace: "agentgateway-system",
 		HasUpstreamChart: true}
+	// Without a target namespace helm-controller shortens the bare name.
+	longBare := Component{Name: "a-bare-component-whose-name-alone-runs-past-the-limit-x", HasUpstreamChart: true}
+	edgeBare := Component{Name: "a-bare-component-forty-six-characters-longxx", HasUpstreamChart: true}
 
 	comps := []Component{fixtureGPUOperator, fixtureCertManager, fixtureDRALabeler}
 
@@ -206,6 +209,18 @@ func TestAttributeRecord(t *testing.T) {
 			record: helmRec("a-long-target-namespace-a-component-with-6278757063b2", "a-long-target-namespace",
 				"deployed", "1.0.0", nil),
 			want: longNamed.Name, wantKind: matchPrimary,
+		},
+		{
+			name:     "flux reads a shortened bare name",
+			deployer: DeployerFlux, comps: []Component{longBare},
+			record: helmRec("a-bare-component-whose-name-alone-runs-p-297474ef3bb6", "flux-system", "deployed", "1.0.0", nil),
+			want:   longBare.Name, wantKind: matchPrimary,
+		},
+		{
+			name:     "flux reads a bare injected folder that only the phase pushes over the limit",
+			deployer: DeployerFlux, comps: []Component{edgeBare},
+			record: helmRec("a-bare-component-forty-six-characters-lo-79567df76d19", "flux-system", "deployed", "0.1.0", nil),
+			want:   edgeBare.Name, wantKind: matchInjected,
 		},
 		{
 			name:     "flux reads a shortened injected folder, hashed with its phase",

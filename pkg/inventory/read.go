@@ -785,13 +785,13 @@ const (
 // HelmRelease the flux deployer wrote. The deployer always sets
 // spec.targetNamespace and never spec.releaseName, so this reproduces
 // HelmRelease.GetReleaseName: "<targetNamespace>-<name>", falling back to the
-// bare name when no target namespace is set. A composed name over Helm's
-// limit is cut to fluxShortenedPrefix characters and a hash of the whole.
+// bare name when no target namespace is set. Either name over Helm's limit is
+// cut to fluxShortenedPrefix characters and a hash of the whole.
 func fluxReleaseName(name, namespace string) string {
-	if namespace == "" {
-		return name
+	composed := name
+	if namespace != "" {
+		composed = namespace + nameSeparator + name
 	}
-	composed := namespace + nameSeparator + name
 	if len(composed) <= helmReleaseNameLimit {
 		return composed
 	}
