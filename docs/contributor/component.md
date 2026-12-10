@@ -695,12 +695,12 @@ charts:
   whenever the reference comes from the render, such as an env var or
   flag on the operator container. `image` stays the reference at the base
   `values.yaml`. The template is a Go `text/template` with these
-  functions, each of which fails unless the render sets exactly one
-  distinct value:
+  functions. Each fails when the render sets more than one distinct
+  value, and each but `envOr` fails when it sets none:
   - `env NAME`, the value of env var `NAME` on any container
   - `envOr NAME FALLBACK`, the same as `env`, except that it is
     `FALLBACK` when no container sets `NAME`
-  - `containerEnv CONTAINER NAME`, the same on containers named
+  - `containerEnv CONTAINER NAME`, the same as `env` on containers named
     `CONTAINER`, for a name several containers set differently
   - `arg FLAG`, the value of `FLAG`, written with its dashes, as
     `FLAG=value` or `FLAG value` in a container's command or args
@@ -708,9 +708,9 @@ charts:
 
   Use `imageTag` only when the operator reads the tag from its own image.
   A tag it compiles in, such as its build version, goes in the template
-  as a literal. Use `envOr` when the chart renders the env var only under
-  an override and the operator uses a compiled-in value otherwise, with
-  that value as `FALLBACK`.
+  as a literal when no chart value changes it. Use `envOr` when the chart
+  renders the env var only under an override and the operator uses a
+  compiled-in value otherwise, with that value as `FALLBACK`.
 
   A template that yields a reference with neither a tag nor a digest
   resolves to it tagged `latest`, the image a node pulls, so `image`

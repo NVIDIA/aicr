@@ -156,6 +156,7 @@ func TestDeclaredImageResolve(t *testing.T) {
 		{"envOr of an env no container sets", `{{envOr "MISSING" "example.com/fallback:v1"}}`,
 			"example.com/fallback:v1", ""},
 		{"envOr of an env set by valueFrom", `{{envOr "FROM_SECRET" "example.com/fallback:v1"}}`, "", "does not show"},
+		{"envOr with no env name", `{{envOr "" "example.com/fallback:v1"}}`, "", "envOr needs an env name"},
 		{"envOr of an env set to two values", `{{envOr "REPO" "example.com/fallback"}}/x:1`, "", "env REPO to 2 values"},
 		{"env with a null valueFrom", `{{env "NULL_FROM"}}`, "example.com/null-from:v1", ""},
 		{"env equal on every container", `example.com/x:{{env "TAG"}}`, "example.com/x:1.10", ""},

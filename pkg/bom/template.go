@@ -28,8 +28,8 @@ import (
 
 // RenderedContainers indexes the containers of rendered Kubernetes objects,
 // for resolving the Template of a DeclaredImage. A Template may call these
-// functions, each of which fails unless the render gives exactly one distinct
-// value:
+// functions. Each fails when the render gives more than one distinct value,
+// and each but envOr fails when it gives none:
 //   - env NAME is the value of env var NAME on any container.
 //   - envOr NAME FALLBACK is env NAME, except that it is FALLBACK when no
 //     container sets NAME.
@@ -195,6 +195,9 @@ func templateFuncs(rc *RenderedContainers) template.FuncMap {
 			return rc.envValue("", name)
 		},
 		"envOr": func(name, fallback string) (string, error) {
+			if name == "" {
+				return "", errors.New(errors.ErrCodeInvalidRequest, "envOr needs an env name")
+			}
 			values, err := rc.envValues("", name)
 			if err != nil {
 				return "", err
