@@ -80,6 +80,7 @@ func TestParseTableRejects(t *testing.T) {
 		{"route without keys", "groups: [a]\nroutes:\n  - groups: [a]"},
 		{"empty segment", "groups: [a]\nroutes:\n  - keys: [x..y]\n    groups: [a]"},
 		{"inner double star", "groups: [a]\nroutes:\n  - keys: [x.**.y]\n    groups: [a]"},
+		{"second document", "groups: [a]\n---\ngroups: [b]"},
 		{"omitted groups", "groups: [a]\nroutes:\n  - keys: [x]"},
 		{"null groups", "groups: [a]\nroutes:\n  - keys: [x]\n    groups:"},
 		{"unknown field", "groups: [a]\nroute: []"},
@@ -145,6 +146,8 @@ func TestClassifyRejectsMalformed(t *testing.T) {
 		"second document":  "a: 1\n---\na: 2\n",
 		"duplicate key":    "a: 1\na: 2\n",
 		"nested duplicate": "a:\n  b: 1\n  b: 1\n",
+		"dotted key":       "a: 1\na.b: 1\n",
+		"alias cycle":      "a: &x [*x]\n",
 	} {
 		if _, err := Classify(tbl, []byte("a: 1\n"), []byte(head)); err == nil {
 			t.Errorf("Classify accepted a head with a %s", name)
@@ -396,6 +399,14 @@ func TestRunCheck(t *testing.T) {
 		t.Errorf("unexpected -check output: %q", w.String())
 	}
 
+	partial := filepath.Join(t.TempDir(), "partial.yaml")
+	if err := os.WriteFile(partial, []byte("groups: [a]\nroutes:\n  - keys: [linting.yamllint]\n    groups: [a]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(io.Discard, partial, "", "", "", "", true, ""); err == nil || !strings.Contains(err.Error(), "keys with no route") {
+		t.Errorf("-check on a table missing routes: err = %v, want a no-route error", err)
+	}
+
 	stale := filepath.Join(t.TempDir(), "stale.yaml")
 	if err := os.WriteFile(stale, []byte("groups: [a]\nroutes:\n  - keys: [no_such.key]\n    groups: [a]\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -434,6 +445,18 @@ func TestRunReplay(t *testing.T) {
 	commit("testing_tools:\n  gitea_image: g1\n  kind: k1\n", "add settings")
 	commit("testing_tools:\n  gitea_image: g2\n  kind: k1\n", "bump gitea")
 	commit("testing_tools:\n  gitea_image: g2\n  kind: k2\n", "bump kind")
+	// A tool edit under a non-ASCII name still counts as a routing change.
+	if err := os.MkdirAll(toolDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(toolDir+"café.go", []byte("package main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitT("add", toolDir)
+	commit("testing_tools:\n  gitea_image: g3\n  kind: k2\n", "bump gitea with a tool edit")
+	gitT("tag", "before-removal")
+	gitT("rm", "-q", settingsPath)
+	gitT("commit", "-q", "-m", "remove settings")
 
 	var w strings.Builder
 	if err := run(&w, table, "", "", "", "", false, "HEAD"); err != nil {
@@ -445,16 +468,29 @@ func TestRunReplay(t *testing.T) {
 		"all=false groups=kwok-git  bump gitea",
 		"all=true groups=operator,kwok-git,signing  add settings",
 		".settings.yaml: added, runs all",
+		"all=true groups=kwok-git,operator,signing  bump gitea with a tool edit",
+		"all=true groups=operator,kwok-git,signing  remove settings",
+		".settings.yaml: deleted, runs all",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("replay output lacks %q:\n%s", want, out)
 		}
 	}
 
+	// An added file is validated like any classified head.
+	bad := filepath.Join(t.TempDir(), "bad")
+	gitT("init", "-q", bad)
+	t.Chdir(bad)
+	commit("a: 1\n---\na: 2\n", "add two documents")
+	if err := run(io.Discard, table, "", "", "", "", false, "HEAD"); err == nil {
+		t.Error("replay accepted an added .settings.yaml with two documents")
+	}
+	t.Chdir(repo)
+
 	// In a depth-one clone the head commit has no parent, but the file
 	// existed before it: replay must fail rather than report an addition.
 	shallow := filepath.Join(t.TempDir(), "shallow")
-	gitT("clone", "-q", "--depth", "1", "file://"+repo, shallow)
+	gitT("clone", "-q", "--depth", "1", "--branch", "before-removal", "file://"+repo, shallow)
 	t.Chdir(shallow)
 	err := run(io.Discard, table, "", "", "", "", false, "HEAD")
 	if err == nil || !strings.Contains(err.Error(), "shallow clone") {

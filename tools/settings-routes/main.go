@@ -173,9 +173,17 @@ func runCheck(w io.Writer, t *Table) error {
 		return err
 	}
 	fmt.Fprintf(w, "%d keys have no route and run every group when changed\n", len(unmatched))
+	var problems []string
 	if len(dead) > 0 {
-		return errors.New(errors.ErrCodeInvalidRequest,
-			fmt.Sprintf("route patterns match no key in %s: %s", settingsPath, strings.Join(dead, ", ")))
+		problems = append(problems, "route patterns match no key: "+strings.Join(dead, ", "))
+	}
+	// Classification would run everything for these, which is safe but is
+	// exactly what TestRepoTable rejects; fail here too so authors see it.
+	if len(unmatched) > 0 {
+		problems = append(problems, "keys with no route: "+strings.Join(unmatched, ", "))
+	}
+	if len(problems) > 0 {
+		return errors.New(errors.ErrCodeInvalidRequest, settingsPath+": "+strings.Join(problems, "; "))
 	}
 	return nil
 }
@@ -192,8 +200,25 @@ func runReplay(w io.Writer, t *Table, revRange string) error {
 		if err != nil {
 			return err
 		}
-		if added {
+		present, err := inTree(sha)
+		if err != nil {
+			return err
+		}
+		switch {
+		case added:
+			// Still validate the new file, as classification would.
+			blob, gerr := git("show", sha+":"+settingsPath)
+			if gerr != nil {
+				return gerr
+			}
+			if _, lerr := Leaves(blob); lerr != nil {
+				return errors.Wrap(errors.ErrCodeInvalidRequest, "classify "+sha, lerr)
+			}
 			fmt.Fprintf(w, "%.10s all=true groups=%s  %s\n    %s: added, runs all\n",
+				sha, strings.Join(t.Groups, ","), subject, settingsPath)
+			continue
+		case !present:
+			fmt.Fprintf(w, "%.10s all=true groups=%s  %s\n    %s: deleted, runs all\n",
 				sha, strings.Join(t.Groups, ","), subject, settingsPath)
 			continue
 		}
@@ -209,11 +234,18 @@ func runReplay(w io.Writer, t *Table, revRange string) error {
 		if err != nil {
 			return errors.Wrap(errors.ErrCodeInternal, "classify "+sha, err)
 		}
-		files, err := git("diff-tree", "--no-commit-id", "--name-only", "-r", sha+"^", sha)
+		// -z keeps non-ASCII paths unquoted, so the self-change prefix match works.
+		files, err := git("diff-tree", "-z", "--no-commit-id", "--name-only", "-r", sha+"^", sha)
 		if err != nil {
 			return err
 		}
-		applySelfChange(t, res, strings.Fields(string(files)))
+		var paths []string
+		for _, p := range strings.Split(string(files), "\x00") {
+			if p != "" {
+				paths = append(paths, p)
+			}
+		}
+		applySelfChange(t, res, paths)
 		fmt.Fprintf(w, "%.10s all=%t groups=%s  %s\n", sha, res.All, strings.Join(res.Groups, ","), subject)
 		for _, r := range res.Reasons {
 			fmt.Fprintln(w, "    "+r)
@@ -251,6 +283,15 @@ func addedIn(sha string) (bool, error) {
 			fmt.Sprintf("parent of %.10s is not available; fetch more history to replay it", sha), err)
 	}
 	return strings.TrimSpace(string(tree)) == "", nil
+}
+
+// inTree reports whether commit sha has .settings.yaml.
+func inTree(sha string) (bool, error) {
+	tree, err := git("ls-tree", "--name-only", sha, "--", settingsPath)
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(string(tree)) != "", nil
 }
 
 func git(args ...string) ([]byte, error) {

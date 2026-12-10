@@ -67,6 +67,10 @@ func ParseTable(data []byte) (*Table, error) {
 	if err := dec.Decode(&t); err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "decode routing table", err)
 	}
+	var extra yaml.Node
+	if err := dec.Decode(&extra); !stderrors.Is(err, io.EOF) {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, "routing table must be a single YAML document")
+	}
 	if len(t.Groups) == 0 {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "routing table declares no groups")
 	}
@@ -156,13 +160,16 @@ func Leaves(data []byte) (map[string]string, error) {
 	if len(root.Content) == 0 {
 		return out, nil
 	}
-	if err := flatten(root.Content[0], "", out); err != nil {
+	if err := flatten(root.Content[0], "", out, map[*yaml.Node]bool{}); err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func flatten(n *yaml.Node, prefix string, out map[string]string) error {
+// flatten walks n into out. active holds the alias targets being expanded on
+// the current path, so a self-referencing anchor is an error, not unbounded
+// recursion.
+func flatten(n *yaml.Node, prefix string, out map[string]string, active map[*yaml.Node]bool) error {
 	join := func(seg string) string {
 		if prefix == "" {
 			return seg
@@ -178,11 +185,15 @@ func flatten(n *yaml.Node, prefix string, out map[string]string) error {
 		seen := make(map[string]bool, len(n.Content)/2)
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			k := n.Content[i].Value
+			// A dotted key would flatten to the same path as a nested one.
+			if strings.Contains(k, ".") {
+				return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("key %q contains a dot, which routing cannot tell from nesting", join(k)))
+			}
 			if seen[k] {
 				return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("duplicate key %q", join(k)))
 			}
 			seen[k] = true
-			if err := flatten(n.Content[i+1], join(n.Content[i].Value), out); err != nil {
+			if err := flatten(n.Content[i+1], join(k), out, active); err != nil {
 				return err
 			}
 		}
@@ -192,12 +203,17 @@ func flatten(n *yaml.Node, prefix string, out map[string]string) error {
 			return nil
 		}
 		for i, c := range n.Content {
-			if err := flatten(c, join(fmt.Sprint(i)), out); err != nil {
+			if err := flatten(c, join(fmt.Sprint(i)), out, active); err != nil {
 				return err
 			}
 		}
 	case yaml.AliasNode:
-		return flatten(n.Alias, prefix, out)
+		if active[n.Alias] {
+			return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("alias at %q refers to a node that contains it", prefix))
+		}
+		active[n.Alias] = true
+		defer delete(active, n.Alias)
+		return flatten(n.Alias, prefix, out, active)
 	case yaml.ScalarNode:
 		out[prefix] = n.Tag + ":" + n.Value
 	case yaml.DocumentNode:
