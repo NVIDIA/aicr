@@ -416,10 +416,13 @@ jobs:
               - '.github/workflows/merge-gate.yaml'
             aiperf:
               # Inputs to the aiperf-bench image build: the Dockerfile and
-              # everything it COPYs, the build context filter, the Docker Hub
-              # mirror pin the job reads through load-versions, and this
-              # workflow, so a change to the job cannot skip its own gate.
+              # everything it COPYs, both build context filters (BuildKit reads
+              # a Dockerfile-specific .dockerignore in place of the root one),
+              # the Docker Hub mirror pin the job reads through load-versions,
+              # and this workflow, so a change to the job cannot skip its own
+              # gate.
               - 'validators/performance/aiperf-bench.Dockerfile'
+              - 'validators/performance/aiperf-bench.Dockerfile.dockerignore'
               - 'validators/performance/requirements.txt'
               - 'validators/performance/requirements-overrides.txt'
               - 'validators/performance/aiperf_entrypoint.py'
@@ -1195,9 +1198,9 @@ jobs:
   # ---------------------------------------------------------------------------
   # aiperf-bench image build — the ancillary Python image the inference-perf
   # check runs. No E2E test runs it, so it builds only on PRs that touch its
-  # inputs instead of inside every E2E run. Not run on push: on-push.yaml
-  # already builds and publishes it, for both architectures, on every main
-  # push. No layer cache, for the reason on-push.yaml gives (#2086).
+  # inputs instead of inside every E2E run. Not run on push: on-push.yaml owns
+  # the multi-architecture build and publication on main. No layer cache, for
+  # the reason on-push.yaml gives (#2086).
   # ---------------------------------------------------------------------------
 
   aiperf-bench:
