@@ -39,9 +39,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"slices"
@@ -235,7 +237,11 @@ func loadTable(path string) (*Table, error) {
 func readBounded(path string) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, errors.Wrap(errors.ErrCodeNotFound, "open "+path, err)
+		code := errors.ErrCodeInternal
+		if stderrors.Is(err, fs.ErrNotExist) {
+			code = errors.ErrCodeNotFound
+		}
+		return nil, errors.Wrap(code, "open "+path, err)
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, maxInput+1))

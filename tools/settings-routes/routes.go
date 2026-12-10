@@ -15,7 +15,10 @@
 package main
 
 import (
+	"bytes"
+	stderrors "errors"
 	"fmt"
+	"io"
 	"slices"
 	"sort"
 	"strings"
@@ -130,9 +133,19 @@ func matchKey(pattern, key string) bool {
 // canonical encoding of their scalar value. Empty maps and lists are leaves
 // too, so emptying a section is seen as a change.
 func Leaves(data []byte) (map[string]string, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var root yaml.Node
-	if err := yaml.Unmarshal(data, &root); err != nil {
+	if err := dec.Decode(&root); err != nil {
+		if stderrors.Is(err, io.EOF) {
+			return map[string]string{}, nil
+		}
 		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "parse settings", err)
+	}
+	// A second document would be invisible to every reader of the file, so
+	// a change hidden there must not pass as no change.
+	var extra yaml.Node
+	if err := dec.Decode(&extra); !stderrors.Is(err, io.EOF) {
+		return nil, errors.New(errors.ErrCodeInvalidRequest, "settings must be a single YAML document")
 	}
 	out := map[string]string{}
 	if len(root.Content) == 0 {
@@ -157,7 +170,13 @@ func flatten(n *yaml.Node, prefix string, out map[string]string) error {
 			out[prefix] = "{}"
 			return nil
 		}
+		seen := make(map[string]bool, len(n.Content)/2)
 		for i := 0; i+1 < len(n.Content); i += 2 {
+			k := n.Content[i].Value
+			if seen[k] {
+				return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("duplicate key %q", join(k)))
+			}
+			seen[k] = true
 			if err := flatten(n.Content[i+1], join(n.Content[i].Value), out); err != nil {
 				return err
 			}

@@ -138,6 +138,15 @@ linting:
 
 func TestClassifyRejectsMalformed(t *testing.T) {
 	tbl := mustTable(t)
+	for name, head := range map[string]string{
+		"second document":  "a: 1\n---\na: 2\n",
+		"duplicate key":    "a: 1\na: 2\n",
+		"nested duplicate": "a:\n  b: 1\n  b: 1\n",
+	} {
+		if _, err := Classify(tbl, []byte("a: 1\n"), []byte(head)); err == nil {
+			t.Errorf("Classify accepted a head with a %s", name)
+		}
+	}
 	if _, err := Classify(tbl, []byte("a: [1"), []byte("a: 1")); err == nil {
 		t.Error("Classify accepted a malformed base")
 	}
@@ -255,8 +264,9 @@ func TestRepoTableAcceptance(t *testing.T) {
 		// 0462e038f: only the Gitea pin moved. The Git-backed KWOK cells must
 		// run; Operator and the other KWOK cells need not.
 		{"gitea only", "pr4274-gitea-head.yaml", []string{"kwok-git"}},
-		// d930457ec: the Argo CD chart bump that broke four Operator
-		// walking-skeleton cells must select Operator.
+		// d930457ec moved the Argo CD chart, its Redis image and the Gitea
+		// pin together; the chart bump broke four Operator walking-skeleton
+		// cells, so it must select Operator.
 		{"argo cd chart", "pr4274-argocd-head.yaml", []string{"kwok-argocd", "kwok-git", "operator"}},
 	}
 	for _, tt := range tests {

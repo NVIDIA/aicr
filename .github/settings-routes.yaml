@@ -34,8 +34,10 @@
 #   mirror       mirror-e2e
 #   kwok         every kwok-recipes cell, and kwok-nvsentinel-remediation
 #   kwok-git     the argocd-git and flux-git kwok-recipes cells
-#   kwok-argocd  the argocd-oci, argocd-helm-oci and argocd-git cells
-#   kwok-flux    the flux-oci and flux-git cells
+#   kwok-argocd  the argocd-oci, argocd-helm-oci and argocd-git kwok-recipes
+#                cells, and kwok-nvsentinel-remediation's argocd-oci cell
+#   kwok-flux    the flux-oci and flux-git kwok-recipes cells, and
+#                kwok-nvsentinel-remediation's flux-oci cell
 #
 # Run `go run ./tools/settings-routes -check` after editing, and
 # `go run ./tools/settings-routes -replay <range>` to see what past changes
