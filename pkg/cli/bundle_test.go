@@ -2026,3 +2026,107 @@ func TestParseBundleCmdOptions_Split(t *testing.T) {
 		}
 	})
 }
+
+// TestBundleCommandPassesSizeMemoryToTheBundler fails when the parsed flag
+// stops reaching the bundler config, which would make --size-memory a no-op.
+func TestBundleCommandPassesSizeMemoryToTheBundler(t *testing.T) {
+	const bareRecipe = `kind: RecipeResult
+apiVersion: aicr.run/v1
+metadata:
+  version: test
+componentRefs: []
+`
+	tests := []struct {
+		name      string
+		args      []string
+		wantSized bool
+		wantCount int
+	}{
+		{name: "nodes alone", args: []string{"--nodes", "200"}},
+		{name: "nodes with size-memory", args: []string{"--nodes", "200", "--size-memory"}, wantSized: true, wantCount: 200},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmp := realTempDir(t)
+			recipePath := filepath.Join(tmp, "recipe.yaml")
+			if err := os.WriteFile(recipePath, []byte(bareRecipe), 0o600); err != nil {
+				t.Fatalf("write recipe: %v", err)
+			}
+			called := false
+			deps := defaultBundleCommandDependencies()
+			deps.makeBundle = func(_ context.Context, _ *aicr.Client, _ *aicr.RecipeResult,
+				opts aicr.BundleOptions) (aicr.BundleArtifact, error) {
+
+				called = true
+				if got := opts.Config.SizeMemory(); got != tt.wantSized {
+					t.Errorf("Config.SizeMemory() = %v, want %v", got, tt.wantSized)
+				}
+				if got := opts.Config.SizingNodeCount(); got != tt.wantCount {
+					t.Errorf("Config.SizingNodeCount() = %d, want %d", got, tt.wantCount)
+				}
+				writeVerifiedCLITestBundle(t, opts.OutputDir, map[string][]byte{"payload.txt": []byte("generated")})
+				return &result.Output{OutputDir: opts.OutputDir}, nil
+			}
+			cmd := bundleCmd()
+			cmd.Action = func(ctx context.Context, command *cli.Command) error {
+				return runBundleCmdWithDependencies(ctx, command, deps)
+			}
+			args := append([]string{"bundle", "--recipe", recipePath, "--output", filepath.Join(tmp, "out")}, tt.args...)
+			if err := cmd.Run(context.Background(), args); err != nil {
+				t.Fatalf("bundle command error = %v", err)
+			}
+			if !called {
+				t.Fatal("the bundle command did not reach makeBundle")
+			}
+		})
+	}
+}
+
+func TestParseBundleCmdOptions_SizeMemory(t *testing.T) {
+	tmp := t.TempDir()
+	recipePath := filepath.Join(tmp, "recipe.yaml")
+	if err := os.WriteFile(recipePath, []byte("kind: Recipe\n"), 0o600); err != nil {
+		t.Fatalf("write recipe: %v", err)
+	}
+	base := []string{"--recipe", recipePath, "--output", filepath.Join(tmp, "out")}
+	configWith := func(name, scheduling string) string {
+		path := filepath.Join(tmp, name)
+		doc := "kind: AICRConfig\napiVersion: aicr.run/v1beta1\nspec:\n  bundle:\n    scheduling:\n" + scheduling
+		if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
+			t.Fatalf("write config: %v", err)
+		}
+		return path
+	}
+	sized := configWith("sized.yaml", "      nodes: 200\n      sizeMemory: true\n")
+	noCount := configWith("no-count.yaml", "      sizeMemory: true\n")
+
+	tests := []struct {
+		name    string
+		args    []string
+		want    bool
+		wantErr bool
+	}{
+		{name: "nodes alone does not size", args: []string{"--nodes", "200"}},
+		{name: "nodes with size-memory", args: []string{"--nodes", "200", "--size-memory"}, want: true},
+		{name: "size-memory without nodes", args: []string{"--size-memory"}, wantErr: true},
+		{name: "config file nodes and sizeMemory", args: []string{"--config", sized}, want: true},
+		{name: "config file sizeMemory without nodes", args: []string{"--config", noCount}, wantErr: true},
+		{name: "flag turns config file sizeMemory off", args: []string{"--config", sized, "--size-memory=false"}},
+		{name: "config file sizeMemory with flag nodes", args: []string{"--config", noCount, "--nodes", "200"}, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts, err := tryCaptureBundleOpts(t, append(slices.Clone(base), tt.args...))
+			if tt.wantErr {
+				errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if opts.sizeMemory != tt.want {
+				t.Errorf("sizeMemory = %v, want %v", opts.sizeMemory, tt.want)
+			}
+		})
+	}
+}

@@ -237,6 +237,23 @@ whose run had a check end without a verdict. Fix that check and re-run
 validation, or treat verdict `1` the way the gate already treats a `failed`
 check.
 
+### Negative `BundleOptions.Nodes` in the Go SDK
+
+**Surface:** Go SDK (`pkg/client/v1`) ·
+**Deprecated in:** none (closes a fail-open path) ·
+**Removed in:** v1.5 (entry moves to Removed when its tag lands)
+
+`Client.MakeBundle` clamped a negative `BundleOptions.Nodes` to 0 and built the
+bundle, while the CLI already rejected a negative `--nodes` and the REST
+`nodes` parameter is declared with a minimum of 0. [ADR-030](https://github.com/NVIDIA/aicr/blob/main/docs/design/030-node-count-sizing.md)
+has every count input reject a negative value, so the SDK rejects it the same
+way, with `INVALID_REQUEST`, whether or not `SizeMemory` is set. A `BundleOptions`
+that sets `Config` is unaffected: `Config` supersedes the flat fields. Under
+[`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
+this aligns a permissive path with the stricter ones, so it has no notice
+window.
+
+**What to do.** Pass 0 for "no count" instead of a negative value.
 
 ### Kustomize target syntax in a component's `path` or `source`
 
@@ -694,7 +711,7 @@ AICR has to use the current value.
 
 ### Mixins that introduce `dynamo-platform` with a values file or other overrides
 
-**Surface:** CLI, Go SDK ·
+**Surface:** CLI, Go SDK, aicrd serving an `AICR_DATA_DIR` catalog ·
 **Deprecated in:** v1.5 · **Removed in:** v2.0.0
 
 `dynamo-platform` now declares `mixinSafeOverridePaths`
@@ -712,13 +729,22 @@ resolution fails with `INVALID_REQUEST`. Go SDK callers see the warning through
 `slog`; no identifier is deprecated, so `staticcheck` reports nothing. The
 embedded catalog has no such mixin.
 
+An API server started with an `AICR_DATA_DIR` catalog resolves the base recipe
+and every overlay that declares criteria at startup. It logs the warning then
+for such a mixin those recipes reach, and again on each request that resolves
+one. From v2.0.0 such a recipe no longer resolves, and the server refuses to
+start. Startup skips the mixin only if neither the base recipe nor any
+selectable recipe reaches it, including through inheritance. This is a notice
+to the server's operator: the warning is in the server's log only, and
+responses carry no `Deprecation` or `Link` header for it.
+
 **What to do.** Declare `dynamo-platform` in your overlay's `componentRefs`,
 where its `valuesFile` and `overrides` are not restricted, and keep only the
 listed paths in the mixin.
 
 ### Recipes in which two components install the same CustomResourceDefinition
 
-**Surface:** CLI, Go SDK ·
+**Surface:** CLI, Go SDK, aicrd serving an `AICR_DATA_DIR` catalog ·
 **Deprecated in:** v1.5 · **Removed in:** v2.0.0
 
 Recipe resolution now reads the `manifestFiles` and `preManifestFiles` of
@@ -736,8 +762,13 @@ Through v1.x such a recipe still resolves. Every command that resolves it logs
 a warning that names the CRD and both components, and warns once per run that
 v2.0.0 rejects it. From v2.0.0 resolution fails with an `INVALID_REQUEST`
 error, reason `crd-duplicate-owner`. Go SDK callers see both warnings through
-`slog`; no identifier is deprecated, so `staticcheck` reports nothing. The API
-server resolves only the embedded catalog, so its responses do not change.
+`slog`; no identifier is deprecated, so `staticcheck` reports nothing. An API
+server started with an `AICR_DATA_DIR` catalog runs the check on each recipe a
+request resolves. It logs the warning, and from v2.0.0 such a request returns
+`INVALID_REQUEST`. The server's startup check does not run it, so the server
+still starts. This is a notice to the server's operator: the warning is in the
+server's log only, and responses carry no `Deprecation` or `Link` header for
+it.
 
 **What to do.** Enable one of the two components, or list the file that
 carries the CRD under one of them. See

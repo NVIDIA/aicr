@@ -31,7 +31,7 @@ see [Recipe catalog](../user/api-reference.md#recipe-catalog).
 
 Your directory must provide `registry.yaml`, `overlays/base.yaml` for recipe
 resolution, and every referenced overlay, mixin, component values file,
-manifest, upgrade record and health-check assertion. Validator operations
+manifest, upgrade record, sizing file and health-check assertion. Validator operations
 also require `validators/catalog.yaml`. An NCCL check that self-installs
 Kubeflow Trainer also needs a `kubeflow-trainer` entry in `registry.yaml`,
 unless the recipe or `AICR_NCCL_TRAINER_VERSION` gives the version; without
@@ -40,6 +40,9 @@ missing produce an error naming the missing input. Optional files remain
 optional; they never inherit embedded content. `aicr recipe validate --data
 ./catalog --external-only` reports every referenced file that is missing in
 one run, without a cluster.
+
+Without its own `components/<name>/images.yaml`, a component declares none of
+the images its operator launches, and `aicr mirror list` gives no warning.
 
 The invoking CLI's catalog provider does not read, enumerate, merge or fall
 back to embedded catalog files.
@@ -143,6 +146,15 @@ full embedded entry and change that one field, or the other coordinates
 `helm.defaultDigest`, update or remove it with the version: the digest names
 one chart archive, so a stale one fails every `--vendor-charts` bundle of
 that component.
+
+If the component has a `components/<name>/images.yaml`, copy it into your
+directory and add an entry for the new version. When the file
+`aicr mirror list` reads has no entry for that version, it warns and omits the
+images the component's operator launches. With `--external-only`, a directory without the
+file omits them with no warning. The copy replaces the embedded file, so keep
+the entries your other recipes still use.
+[Declared Images](../contributor/component.md#declared-images) describes how
+entries are matched.
 
 Overriding a component's `defaultVersion` this way takes effect for every
 embedded overlay that references the component: embedded overlays do not pin

@@ -127,8 +127,9 @@ jobs:
     # uat-run.yaml accepts nvsentinel_remediation on helmfile+training only.
     #
     # Total = ~40 setup + <UAT> + ~8 debug + ~8 LB cleanup + ~55 teardown.
-    # Setup includes up to 20m of GPU capacity wait in Bringup Infra (the CT
-    # cluster config sets capacityTimeout: 20m, #3832). The worst case is the
+    # Setup is budgeted for up to 20m of GPU capacity wait in Bringup Infra
+    # (the CT cluster config set capacityTimeout: 20m, #3832; the dev
+    # cluster-config.yaml uses the default, so this is headroom). The worst case is the
     # remediation row: ~40 + 240 + ~8 + ~8 + ~55 = ~351, so 360, the
     # GitHub-hosted job maximum, leaves ~9m of teardown headroom;
     # argocd+training is ~326. The diagnostic (#3089) cannot be trimmed from a

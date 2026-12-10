@@ -81,7 +81,8 @@ type MirrorComponent struct {
 	Images []string
 
 	// Warnings records non-fatal problems found while discovering this
-	// component, such as a chart that rendered with warnings. Discovery
+	// component, such as a chart that rendered with warnings or an
+	// images.yaml with no entry for the deployed chart version. Discovery
 	// succeeded; these are reported rather than raised so one noisy chart
 	// does not fail an otherwise usable inventory.
 	Warnings []string
@@ -120,7 +121,8 @@ type mirrorInventoryOptions struct {
 // Overrides matter here because they change the answer: disabling a
 // sub-component removes its images from the inventory, so a caller mirroring
 // for an air-gapped install must pass the same overrides they will bundle with
-// or they will mirror the wrong set.
+// or they will mirror the wrong set. The images a component declares in its
+// images.yaml do not follow overrides.
 func WithMirrorValueOverrides(overrides []MirrorValueOverride) MirrorInventoryOption {
 	return func(o *mirrorInventoryOptions) {
 		o.valueOverrides = overrides
@@ -140,6 +142,9 @@ func WithMirrorKubeVersion(version string) MirrorInventoryOption {
 
 // MirrorInventory discovers every container image and Helm chart a recipe
 // references, by rendering its charts and scanning the resulting manifests.
+// It adds the images each component declares in its images.yaml for the
+// chart version it deploys, at the references the file names, which value
+// overrides do not change. It fails on a malformed images.yaml.
 //
 // This performs real work: it renders every component's chart. Callers should
 // pass a context with a deadline appropriate to the recipe's size.

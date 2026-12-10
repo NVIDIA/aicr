@@ -35,6 +35,8 @@ deployer:
   includeRootApp: true
   namePrefix: ""
   project: default
+  sizing:
+    nodeCount: 0
 gpuoperator:
   driver:
     version: "580"

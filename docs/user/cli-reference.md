@@ -830,8 +830,8 @@ names by path and cannot serve:
 
 - a component ref's `valuesFile`, `manifestFiles` and `preManifestFiles`, in
   the base recipe, overlays and mixins; and
-- a registry entry's `manifestFiles`, `healthCheck.assertFile` and
-  `upgrades.file`.
+- a registry entry's `manifestFiles`, `healthCheck.assertFile`,
+  `upgrades.file` and `sizing.file`.
 
 An empty entry in a `manifestFiles` or `preManifestFiles` list is reported
 like a missing file.
@@ -842,7 +842,10 @@ validation, with no file argument, resolves one recipe for each overlay that
 declares criteria, using those criteria, and the base recipe a request that
 names no overlay criteria resolves to, such as `aicr recipe --nodes 1`.
 Validating one file resolves fewer;
-see below. A missing health check is an `error` too.
+see below. A missing health check is an `error` too. So is the missing
+`sizing.file` of a component such a recipe enables: a bundle built with
+`--size-memory` reads it, and an `argocd-helm` bundle of an upstream chart
+that is not vendored reads it on every build.
 
 Validation does not apply bundle-time options, so a file a resolved recipe
 lists is required even when an option would make a bundle leave it out. Two
@@ -860,7 +863,9 @@ recipe read:
   no selectable overlay inherits from, or by a mixin no such overlay uses;
 - a registry entry's `manifestFiles` when every recipe's ref brings its own
   list;
-- a file that only a profile value's recipe reads; and
+- a file that only a profile value's recipe reads;
+- a registry entry's `sizing.file` when no resolved recipe enables the
+  component; and
 - a registry entry's `upgrades.file`, which bundling does not need. A bundle
   warns when it cannot read one, and `aicr upgrade-check` fails.
 
@@ -2128,7 +2133,8 @@ aicr bundle [flags]
 | `--dra-eviction-node-label` | | string | Opt in to DRA kubelet-plugin eviction coordination with GPU Operator driver upgrades (format: `key=value`; no default — unset means AICR injects nothing). Applied only when both components are enabled. Also deploys `dra-node-labeler`, which applies the label to every GPU node from GFD's `nvidia.com/gpu.present`; pass `--set dra-node-labeler:enabled=false` to provision the label yourself instead. |
 | `--workload-gate` | | string | Taint for nodewright-operator runtime required (format: key=value:effect or key:effect). The key must have no DNS prefix (no `/`) and be at most 53 characters. This is a day 2 option for cluster scaling operations. |
 | `--workload-selector` | | string[] | Label selector for nodewright-customizations to prevent eviction of running training jobs (format: key=value, repeatable). Required when nodewright-customizations is enabled with training intent. |
-| `--nodes` | | int | Estimated number of GPU nodes (default: 0 = unset). At bundle time, written to Helm value paths declared in the registry under `nodeScheduling.nodeCountPaths`. |
+| `--nodes` | | int | Estimated number of GPU nodes (default: 0 = unset). At bundle time, written to Helm value paths declared in the registry under `nodeScheduling.nodeCountPaths`. With `--size-memory` it also selects the memory tier of controllers with a sizing table, and the bundle fails (`INVALID_REQUEST`) when an override leaves a sized memory request above the selected tier's limit. |
+| `--size-memory` | | bool | Lower the memory of controllers with a sizing table to the measured tier for the `--nodes` count; with `--deployer argocd-helm` the count becomes the default `deployer.sizing.nodeCount` instead, for upstream charts that are not vendored. Requires a node count, from `--nodes` or `scheduling.nodes` in `--config`. Pass the count the cluster will reach before its next upgrade: a lower count risks OOM kills. See [Size controller memory to the cluster](bundling.md#size-controller-memory-to-the-cluster). |
 | `--storage-class` | | string | Kubernetes StorageClass name to inject at bundle time. Written to registry-declared `storageClassPaths` for each component. Overrides any `storageClassName` set in recipe overlays. For a component declaring the conditional `requireNodeSelectorIfStorageClassSet` (none in the stock registry today), setting this to a non-empty value (or providing a non-empty value through a per-component `--set` override or an overlay's own `storageClassName` default) also starts requiring `--system-node-selector`/`--accelerated-node-selector`; see the `--system-node-selector` row above. |
 | `--shared-storage-class` | | string | RWX-capable Kubernetes StorageClass for opt-in shared filesystem PVCs. Written to registry-declared `sharedStorageClassPaths`; never falls back to `--storage-class`. |
 | `--runtime-metrics-series` | | string[] | Metric name pattern the runtime Prometheus server keeps, on top of the series AICR's components declare (repeatable). RE2, matched against the whole name as scraped. Fails on a recipe with no runtime Prometheus server. See [Autoscaling on a workload metric](component-catalog.md#autoscaling-on-a-workload-metric). |
@@ -2647,7 +2653,7 @@ A flag overrides the same field in `--config`, field by field. An unset flag is 
 
 **Children-only rendering (`deployer.includeRootApp`, install-time only):** argocd-helm bundles render the parent app-of-apps Application as a chart template, so an *externally managed* root Application pointed at the published chart — for example one created by a controller such as a Cluster API addon provider — would otherwise render a second parent (`aicr-stack`) that owns the same child Applications and fights the external root through its automated prune/selfHeal sync policy. Set `deployer.includeRootApp: false` in that root Application's `spec.source.helm.valuesObject` (or `helm install --set deployer.includeRootApp=false`) to render children-only. The default (`true`) keeps the standalone `helm install` flow unchanged; the same published bundle serves both consumption modes. This is a **boolean** key — pass it with plain `--set` (not `--set-string`), and note it has no bundle-time `--argocd-*` flag.
 
-**Use `--set-string` for values Helm would type-infer:** apart from the boolean `deployer.includeRootApp`, the schema is intentionally string-typed, and Helm's plain `--set` parses booleans and bare numbers into their inferred types — `helm install ... --set deployer.project=true` delivers a boolean, which the schema rejects. Pass such values with `--set-string` so they stay strings: `helm install ... --set-string deployer.project=true`.
+**Use `--set-string` for values Helm would type-infer:** apart from the boolean `deployer.includeRootApp` and the integer `deployer.sizing.nodeCount`, the schema is intentionally string-typed, and Helm's plain `--set` parses booleans and bare numbers into their inferred types — `helm install ... --set deployer.project=true` delivers a boolean, which the schema rejects. Pass such values with `--set-string` so they stay strings: `helm install ... --set-string deployer.project=true`. Pass `deployer.sizing.nodeCount` with plain `--set`: `--set-string deployer.sizing.nodeCount=200` delivers a string, which the schema rejects.
 
 ```shell
 # Deploy child Applications to a remote cluster under a tenant prefix
@@ -2784,8 +2790,11 @@ aicr bundle -r recipe.yaml \
   --accelerated-node-toleration nvidia.com/gpu=present:NoSchedule \
   -o ./bundles
 
-# Set estimated GPU node count (writes to nodeCountPaths in registry)
+# Set the GPU node count the cluster will reach: writes nodeCountPaths
 aicr bundle -r recipe.yaml --nodes 8 -o ./bundles
+
+# Also lower controller memory to that count's sizing tier
+aicr bundle -r recipe.yaml --nodes 8 --size-memory -o ./bundles
 
 # Day 2 options: workload-gate and workload-selector for nodewright
 aicr bundle -r recipe.yaml \
@@ -2967,7 +2976,7 @@ Under this deployer, a manifest-only or Kustomize component has its templates re
 
 **Argo CD deployer behavior:**
 
-The `--deployer argocd-helm` generates a Helm chart app-of-apps where values are overridable at install time, except two guarded sets. When the recipe carries a selected profile, `templates/aicr-profile-lock.yaml` fails the install if a value is supplied for a profile-owned path. When the bundle ships `gpu-operator`, `gpu-operator-ocp`, `nvidia-dra-driver-gpu` or `nvidia-dra-driver-gpu-ocp`, `templates/aicr-driver-ownership-lock.yaml` fails the install if a value is supplied for a GPU driver-ownership path (`driver.enabled`, `toolkit.enabled`, `hostPaths.driverInstallDir`, `nvidiaDriverRoot`); set those at bundle time with `--set` so bundle-time ownership checks apply, or, for a path the selected profile owns, choose the profile value with `aicr recipe --profile`. Both guards also reject a `null` for any ancestor of a guarded path, including one that `--dynamic` put in the root `values.yaml`, which Helm would otherwise drop before the guard runs. Upgrading an install that passes these values at install time needs the steps in the [upgrade note](component-catalog.md#gpu-operator-and-nvidia-dra-driver-gpu-argocd-helm-rejects-install-time-driver-ownership-values). Static values are baked into the chart as files; dynamic overrides are merged on top at render time. Use `--dynamic` to pre-populate specific paths in the root `values.yaml` for components that resolve to remote Helm charts. Local-chart components (Helm with no upstream `Source`, common on OCP overlays) and non-Helm components have no install-time stub surface — `--dynamic` naming them is rejected rather than silently dropped.
+The `--deployer argocd-helm` generates a Helm chart app-of-apps where values are overridable at install time, except two guarded sets. When the recipe carries a selected profile, `templates/aicr-profile-lock.yaml` fails the install if a value is supplied for a profile-owned path. When the bundle ships `gpu-operator`, `gpu-operator-ocp`, `nvidia-dra-driver-gpu` or `nvidia-dra-driver-gpu-ocp`, `templates/aicr-driver-ownership-lock.yaml` fails the install if a value is supplied for a GPU driver-ownership path (`driver.enabled`, `toolkit.enabled`, `hostPaths.driverInstallDir`, `nvidiaDriverRoot`); set those at bundle time with `--set` so bundle-time ownership checks apply, or, for a path the selected profile owns, choose the profile value with `aicr recipe --profile`. Both guards also reject a `null` for any ancestor of a guarded path, including one that `--dynamic` put in the root `values.yaml`, which Helm would otherwise drop before the guard runs. Upgrading an install that passes these values at install time needs the steps in the [upgrade note](component-catalog.md#gpu-operator-and-nvidia-dra-driver-gpu-argocd-helm-rejects-install-time-driver-ownership-values). Static values are baked into the chart as files; dynamic overrides are merged on top at render time. Use `--dynamic` to pre-populate specific paths in the root `values.yaml` for components that resolve to remote Helm charts. Local-chart components (Helm with no upstream `Source`, common on OCP overlays) and non-Helm components have no install-time stub surface — `--dynamic` naming them is rejected rather than silently dropped. The root `values.yaml` also carries `deployer.sizing.nodeCount` (an integer of at least 0, defaulting to `--nodes` when the bundle was generated with `--size-memory` and to 0 otherwise; set it with plain `--set`, not `--set-string`), which selects the memory tier for each upstream-chart component with a sizing table. Vendored (`--vendor-charts`) and local charts are sized from `--nodes` with `--size-memory` at bundle time and do not read it. The root `values.yaml` documents `deployer.sizing.nodeCount` only when a component reads it. A request or limit a `--dynamic` path reaches is not sized, so the value it pre-fills applies at every count. See [Size controller memory to the cluster](bundling.md#size-controller-memory-to-the-cluster).
 
 ```shell
 helm install aicr-bundle ./bundle \
@@ -3111,6 +3120,8 @@ bundles/
 ├── static/
 │   ├── cert-manager.yaml               # Static values for upstream-helm Applications
 │   └── gpu-operator.yaml
+├── sizing/
+│   └── gpu-operator.yaml               # Install-time sizing rows, one per node-count tier
 ├── 001-cert-manager/                   # NNN-folder content (KindUpstreamHelm)
 │   └── values.yaml
 ├── 002-gpu-operator/                   # KindUpstreamHelm (mixed primary)
@@ -3262,9 +3273,10 @@ The `--workload-gate` and `--workload-selector` flags are day 2 operational opti
 
 The `--nodes` flag is a **bundle-time** option: it is applied when you run `aicr bundle`, not when you run `aicr recipe`. The value is written to each component's Helm values at the paths declared in the registry under `nodeScheduling.nodeCountPaths`.
 
-- **When to use**: Pass the expected or typical number of GPU nodes (e.g. size of your node pool). Use `0` (default) to leave the value unset.
+- **When to use**: Pass the number of GPU nodes the cluster will reach before its next upgrade, not a typical or current count: with `--size-memory` it also lowers controller memory, so a count too low risks OOM kills. Use `0` (default) to leave the value unset.
 - **Where it goes**: Components that define `nodeCountPaths` in the registry receive the value at those paths in their generated `values.yaml`.
-- **Example**: `aicr bundle -r recipe.yaml --nodes 8 -o ./bundles` writes `8` to every path listed in each component's `nodeScheduling.nodeCountPaths`.
+- **Example**: `aicr bundle -r recipe.yaml --nodes 8 -o ./bundles` writes `8` to every path listed in each component's `nodeScheduling.nodeCountPaths`. Adding `--size-memory` also sizes each component with a sizing table to its lowest tier.
+- **Memory sizing (`--size-memory`)**: Components with a `sizing.yaml` table get each memory request and limit it names lowered to the tier covering the count, never raised; without `--size-memory`, or with a count above the highest tier, nothing changes. An override that leaves a sized memory request above the selected tier's limit fails the bundle with `INVALID_REQUEST`. An `argocd-helm` bundle applies the tier at install time from `deployer.sizing.nodeCount` (default: the bundle's `--nodes` when generated with `--size-memory`, otherwise 0) for components installed from an upstream chart that is not vendored; vendored and local charts are sized from `--nodes` at bundle time. See [Size controller memory to the cluster](bundling.md#size-controller-memory-to-the-cluster).
 
 **Component Validation System:**
 
@@ -3902,6 +3914,15 @@ operator pulls on a node; a driver whose tag the recipe does not determine is
 named in the component's `warnings` instead (see
 [Air-Gapped Mirroring](air-gap-mirror.md#overriding-component-values)).
 
+The list also includes the images a component declares in
+`recipes/components/<name>/images.yaml` for the chart version it deploys, such
+as the operands the Run:ai operator starts. With `--data`,
+`components/<name>/images.yaml` in the overlay replaces the embedded one. A declared image is
+listed at the reference the file names, and `--set` does not change it. A deployed chart
+version with no entry omits that component's declared images with a warning,
+and a malformed `images.yaml` fails the command (see
+[Declared Images](../contributor/component.md#declared-images)).
+
 For an end-to-end walkthrough covering Hauler and Zarf workflows, see
 [Air-Gapped Mirroring](air-gap-mirror.md).
 
@@ -3922,8 +3943,8 @@ aicr mirror list [flags]
 | `--profile` | | string | | Profile selection in exact `name=value` form when resolving from criteria. Cannot be combined with `--recipe`. |
 | `--inherit-from` | | string | | Prior recipe file, or bundle directory, whose component namespace, chart, source, path, manifest files and pre-manifest files the resolved recipe keeps instead of re-deriving them from the registry; a bundle directory also supplies its object names. When both artifacts state a deployment type and they differ, such as a Helm to Kustomize change, only the namespace is kept for that component and `aicr upgrade-check` reports the type move. Applies to criteria-based resolution only, and cannot be combined with `--recipe`, because that file already records the identity it resolved to. See [Upgrading a Deployed Stack](upgrading.md#pinning-the-namespaces-you-already-deployed-into). |
 | `--inherit` | | string | `all` | Select what to keep from `--inherit-from`: `all` preserves full component identity; `namespace` preserves only namespaces and rebinds health checks, leaving chart, source, path, manifest sets and object names as newly resolved. Requires `--inherit-from`; cannot be combined with `--recipe`. |
-| `--set` | | string[] | | Override values that affect image discovery (format: `component:path.to.field=value`). Repeatable. |
-| `--data` | | string | | External data directory to overlay on embedded data. Overlay-provided component values and manifests both feed image discovery (see [External Data](#external-data-directory)). |
+| `--set` | | string[] | | Override values that affect image discovery (format: `component:path.to.field=value`). Repeatable. Does not change the images a component declares in its `images.yaml`. |
+| `--data` | | string | | External data directory to overlay on embedded data. Overlay-provided component values, manifests and `images.yaml` files feed image discovery (see [External Data](#external-data-directory)). |
 | `--external-only` | | bool | false | Use only `--data`, without embedded catalog merging or fallback |
 | `--format` | `-f` | string | `yaml` | Output format: `yaml`, `json`, `hauler`, `zarf` |
 | `--output` | `-o` | string | stdout | Output file path |
