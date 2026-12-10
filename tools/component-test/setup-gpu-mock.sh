@@ -59,20 +59,19 @@ GPU_COUNT="${GPU_COUNT:-$(yq -r '.testing.component_test.default_gpu_count // 8'
 MOCK_READY_TIMEOUT="${MOCK_READY_TIMEOUT:-300s}"
 MANIFEST_FILE="${SCRIPT_DIR}/manifests/nvml-mock.yaml"
 
-# The chart renders its image as "<repository>:<tag>" with no digest field, so
-# the digest rides on the tag: "<version>@<digest>" is a reference the runtime
-# pulls by digest, and the version stays readable in the pod spec.
+# Charts before 0.9.0 and the fallback manifest render the image as
+# "<repository>:<tag>", so the digest rides on the tag: "<version>@<digest>" is
+# a reference the runtime pulls by digest, and the version stays readable in
+# the pod spec. The Helm path also sets image.digest, which 0.9.0 and later
+# charts render instead of the tag.
 NVML_MOCK_IMAGE_TAG="${NVML_MOCK_VERSION}${NVML_MOCK_IMAGE_DIGEST:+@${NVML_MOCK_IMAGE_DIGEST}}"
 
 # Map GPU profile to the driver version the pinned chart reports for it
 # (system.driver_version in its profiles/<name>.yaml). Revisit on a chart bump.
 profile_to_driver_version() {
     case "$1" in
-        a100|h100|l40s|t4) echo "550.163.01" ;;
-        b200) echo "560.35.03" ;;
-        gb200) echo "580.65.06" ;;
-        gb300) echo "570.124.06" ;;
-        *) echo "550.163.01" ;;
+        vrnvl72) echo "615.71.09" ;;
+        *) echo "580.65.06" ;;
     esac
 }
 # Only a requested version is forwarded to Helm; unset leaves the chart's
@@ -166,9 +165,10 @@ deploy_via_helm() {
     fi
 
     # The chart lives at a different registry path from the image; see the
-    # component_test block in .settings.yaml. The image tag IS forced here:
-    # the chart's default is the floating `latest`, so pinning only the chart
-    # leaves what actually runs unpinned. The repository is forced too, or a
+    # component_test block in .settings.yaml. The image IS forced here, by
+    # digest when one is pinned: the chart's default is its appVersion tag,
+    # which upstream can re-push, so pinning only the chart leaves what
+    # actually runs unpinned. The repository is forced too, or a
     # mirror set through NVML_MOCK_IMAGE is logged here and never pulled.
     # A digest-pinned chart gets no --version: helm would re-resolve the tag
     # and fail on an upstream re-tag of a chart the digest already pins.
@@ -178,6 +178,10 @@ deploy_via_helm() {
         chart_ref+="@${NVML_MOCK_CHART_DIGEST}"
     else
         version_args=(--version "$NVML_MOCK_CHART_VERSION")
+    fi
+    local -a image_args=(--set image.tag="$NVML_MOCK_IMAGE_TAG")
+    if [[ -n "$NVML_MOCK_IMAGE_DIGEST" ]]; then
+        image_args+=(--set image.digest="$NVML_MOCK_IMAGE_DIGEST")
     fi
     local -a driver_args=()
     if [[ -n "$DRIVER_VERSION_OVERRIDE" ]]; then
@@ -193,7 +197,7 @@ deploy_via_helm() {
         --set gpu.profile="$GPU_PROFILE" \
         --set gpu.count="$GPU_COUNT" \
         --set image.repository="$NVML_MOCK_IMAGE" \
-        --set image.tag="$NVML_MOCK_IMAGE_TAG" \
+        "${image_args[@]}" \
         ${driver_args[@]+"${driver_args[@]}"} \
         --wait --timeout "$MOCK_READY_TIMEOUT" 2>"$helm_err"; then
         rm -f "$helm_err"
