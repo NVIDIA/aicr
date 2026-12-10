@@ -495,19 +495,31 @@ jobs:
 
           # --- Routing (#4281) ---
           # When only pins changed, keep the Tier 1 cells whose deployer
-          # reads one of them and drop the diff-aware Tier 2. Every cell
-          # belongs to `kwok`; the -git, argocd- and flux- deployers also
-          # belong to the group named after them. An empty ROUTE_FULL, from
-          # a failed route job, keeps everything.
+          # reads one of them and drop the diff-aware Tier 2. Which groups a
+          # deployer's cells belong to is kwok_cell_selected's answer, shared
+          # with kwok-nvsentinel-remediation and tested in
+          # deployer-map_test.sh. An empty ROUTE_FULL, from a failed route
+          # job, keeps everything.
           if [[ ${ROUTE_FULL} == false ]]; then
-            tier1_pairs=$(jq -c --argjson selected "${ROUTE_GROUPS}" '
-              def cell_groups:
-                ["kwok"]
-                + (if endswith("-git") then ["kwok-git"] else [] end)
-                + (if startswith("argocd-") then ["kwok-argocd"] else [] end)
-                + (if startswith("flux-") then ["kwok-flux"] else [] end);
-              [ .[] | select(any(.deployer | cell_groups[]; . as $g | $selected | index($g) != null)) ]
-            ' <<<"${tier1_pairs}")
+            # shellcheck source=/dev/null
+            source kwok/scripts/lib/deployer-map.sh
+            pairs=$(jq -c '.[]' <<<"${tier1_pairs}")
+            kept='[]'
+            while IFS= read -r pair; do
+              [[ -n ${pair} ]] || continue
+              deployer=$(jq -r '.deployer' <<<"${pair}")
+              rc=0
+              kwok_cell_selected "${deployer}" "${ROUTE_GROUPS}" || rc=$?
+              case ${rc} in
+                0) kept=$(jq -c --argjson p "${pair}" '. + [$p]' <<<"${kept}") ;;
+                1) ;;
+                *)
+                  echo "::error::could not decide whether the route selects ${deployer} (groups=${ROUTE_GROUPS})"
+                  exit 1
+                  ;;
+              esac
+            done <<<"${pairs}"
+            tier1_pairs="${kept}"
             tier2_pairs='[]'
             echo "Routed to ${ROUTE_GROUPS}: $(jq -c '[.[].deployer]' <<<"${tier1_pairs}")"
           fi

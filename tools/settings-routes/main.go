@@ -25,8 +25,8 @@
 //
 // Classification prints the selected groups and the reason for each changed
 // key. With -github-output it also appends `all=<bool>` and `groups=<JSON
-// array>` there. A change to the routing table or to this tool, named in
-// -changed-files, selects every group.
+// array>` there. A change to the routing table, to this tool or to the
+// settings-route action, named in -changed-files, selects every group.
 //
 // -check fails when a route pattern matches no key in .settings.yaml, which
 // usually means a key was renamed under a route that no longer applies, and
@@ -82,7 +82,7 @@ func main() {
 		base         = flag.String("base", "", "base .settings.yaml")
 		head         = flag.String("head", "", "head .settings.yaml")
 		changedFiles = flag.String("changed-files", "", "file listing the PR's changed paths, one per line")
-		ghOutput     = flag.String("github-output", "", "append all= and groups= to this file")
+		ghOutput     = flag.String("github-output", "", "append all= and groups= to this file; with -decide, run=, full= and groups=")
 		check        = flag.Bool("check", false, "fail when a route pattern matches no key in .settings.yaml or a key has no route")
 		replay       = flag.String("replay", "", "classify each commit in this git revision range that changed .settings.yaml")
 		decide       = flag.Bool("decide", false, "decide whether one workflow runs on this pull request")

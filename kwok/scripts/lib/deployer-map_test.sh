@@ -95,6 +95,42 @@ else
     check "mapped-values-are-aicr-deployers" 0 "" 0 "${unknown% }"
 fi
 
+# 12-15. Route selection over the workflow's own deployers list: for each
+# group a .settings.yaml pin can select, exactly these cells run. `kwok`
+# runs every cell; the -git, argocd- and flux- groups run their family.
+selected_for() { # <groups-json>
+    local d out=""
+    while IFS= read -r d; do
+        if kwok_cell_selected "${d}" "$1"; then out="${out}${d} "; fi
+    done <<< "${matrix_deployers}"
+    echo "${out% }"
+}
+check "route-kwok-runs-every-cell" 0 \
+    "$(tr '\n' ' ' <<< "${matrix_deployers}" | sed 's/ $//')" 0 "$(selected_for '["kwok"]')"
+check "route-kwok-git" 0 "argocd-git flux-git" 0 "$(selected_for '["kwok-git"]')"
+check "route-kwok-argocd" 0 "argocd-git argocd-helm-oci argocd-oci" 0 "$(selected_for '["kwok-argocd"]')"
+check "route-kwok-flux" 0 "flux-git flux-oci" 0 "$(selected_for '["kwok-flux"]')"
+
+# 16-17. A group no KWOK cell reads, or none at all, runs no cell.
+check "route-other-group-runs-none" 0 "" 0 "$(selected_for '["operator"]')"
+check "route-no-group-runs-none" 0 "" 0 "$(selected_for '[]')"
+
+# 18-21. Anything but a JSON array of groups, or an empty deployer, is an
+# error (2), never "not selected" (1): a caller that skipped on it would
+# report the cell as passed without running it.
+for case in "not-json:helm:groups" "object:helm:{}" "empty-input:helm:" "empty-deployer::[\"kwok\"]"; do
+    name="${case%%:*}"; rest="${case#*:}"; d="${rest%%:*}"; g="${rest#*:}"
+    kwok_cell_selected "${d}" "${g}" 2>/dev/null; rc=$?
+    check "route-error-${name}" 0 2 0 "${rc}"
+done
+
+# 22. Both workflows decide with kwok_cell_selected, so the cases above test
+# the code that actually gates their cells.
+for wf in kwok-recipes.yaml kwok-nvsentinel-remediation.yaml; do
+    n=$(grep -c 'kwok_cell_selected' "${REPO_ROOT}/.github/workflows/${wf}")
+    check "route-used-by-${wf}" 0 1 0 "$(( n > 0 ))"
+done
+
 if ((fails > 0)); then
     echo "deployer-map_test.sh: ${fails} failure(s)"
     exit 1
