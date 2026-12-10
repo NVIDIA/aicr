@@ -16,13 +16,12 @@
 # (plugins/slinky-drainer/config/crd/nvsentinel.nvidia.com_drainrequests.yaml,
 # commit 13ba7f453e10, unchanged through v1.34.0). Two annotations are added
 # that upstream does not ship, helm.sh/resource-policy: keep and
-# argocd.argoproj.io/sync-options: Delete=false,Prune=false. Without keep,
-# uninstalling the release that owns the CRD under the helm, helmfile,
-# terraform or flux deployer deletes it, and with it every DrainRequest in the
-# cluster. Helm reads keep from the release's stored manifest, so it has to
-# ship in the bundle. Argo CD does not delete a CRD with its Application, and
-# Fleet adds keep to every CRD it deploys. Neither annotation stops an explicit
-# kubectl delete. Keep both when re-vendoring
+# argocd.argoproj.io/sync-options: Delete=false,Prune=false. Without them, a
+# Helm uninstall of the release that owns the CRD, a Helm upgrade of that
+# release to a manifest that no longer holds it, or an Argo CD sync that prunes
+# it, deletes it, and with it every DrainRequest in the cluster. Helm reads
+# keep from the release's stored manifest, so it has to ship in the bundle.
+# Neither stops an explicit kubectl delete. Keep both when re-vendoring
 # (TestSlinkyDrainerCRDCarriesRetentionGuards checks them).
 #
 # node-drainer validates the REST mapping at startup and exits without it, and

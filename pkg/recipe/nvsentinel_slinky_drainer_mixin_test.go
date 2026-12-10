@@ -324,9 +324,10 @@ func TestSlinkyDrainerWatchesSlinkySlurmNamespace(t *testing.T) {
 }
 
 // TestSlinkyDrainerCRDCarriesRetentionGuards pins the guards on the vendored
-// DrainRequest CRD. Upstream ships neither, so a re-vendor drops them, and
-// uninstalling the slinky-drainer-crds release would then delete the CRD and
-// every DrainRequest in the cluster.
+// DrainRequest CRD. Upstream ships neither, so a re-vendor drops them, and a
+// Helm uninstall or upgrade of the slinky-drainer-crds release that drops the
+// CRD, or an Argo CD sync that prunes it, would then delete the CRD and every
+// DrainRequest in the cluster.
 func TestSlinkyDrainerCRDCarriesRetentionGuards(t *testing.T) {
 	t.Parallel()
 
