@@ -124,12 +124,57 @@ for case in "not-json:helm:groups" "object:helm:{}" "empty-input:helm:" "empty-d
     check "route-error-${name}" 0 2 0 "${rc}"
 done
 
-# 22. Both workflows decide with kwok_cell_selected, so the cases above test
-# the code that actually gates their cells.
-for wf in kwok-recipes.yaml kwok-nvsentinel-remediation.yaml; do
-    n=$(grep -c 'kwok_cell_selected' "${REPO_ROOT}/.github/workflows/${wf}")
-    check "route-used-by-${wf}" 0 1 0 "$(( n > 0 ))"
-done
+# 22-29. Each workflow's own gate, extracted with yq and run verbatim, on
+# groups that make kwok_cell_selected return 0, 1 and 2. This tests the case
+# arms that act on its rc, and fails if a gate stops calling it.
+command -v yq >/dev/null 2>&1 || { echo "FAIL: yq is required to extract the workflow gates"; exit 1; }
+WORK="$(mktemp -d)" || { echo "FAIL: could not create a temporary directory"; exit 1; }
+trap 'rm -rf "${WORK}"' EXIT
+
+extract() { # <workflow> <yq step selector> <dest>
+    yq -r "$2" "${REPO_ROOT}/.github/workflows/$1" > "$3" 2>/dev/null
+    if [[ ! -s "$3" || "$(cat "$3")" == "null" ]] || ! grep -q '^[^#]*kwok_cell_selected' "$3"; then
+        echo "FAIL: could not extract the route gate from $1 (renamed or removed?)"
+        exit 1
+    fi
+}
+
+# kwok-recipes: the Routing block of the discover step, which filters the
+# Tier 1 pairs and drops Tier 2.
+extract kwok-recipes.yaml \
+    '.jobs.discover.steps[] | select(.name == "Classify recipes into tiers") | .run' "${WORK}/discover.sh"
+sed -n '/# --- Routing (#4281) ---/,/# --- Output ---/p' "${WORK}/discover.sh" > "${WORK}/recipes-gate.sh"
+# shellcheck disable=SC2016 # expanded by the extracted script, not here
+echo 'echo "tier1=$(jq -c "[.[].deployer]" <<<"${tier1_pairs}") tier2=${tier2_pairs}"' >> "${WORK}/recipes-gate.sh"
+recipes_gate() { # <route-full> <groups-json>
+    local out rc=0
+    out=$(cd "${REPO_ROOT}" && ROUTE_FULL="$1" ROUTE_GROUPS="$2" \
+        tier1_pairs='[{"recipe":"r","deployer":"helm"},{"recipe":"r","deployer":"argocd-git"}]' \
+        tier2_pairs='[{"recipe":"r","deployer":"helm"}]' \
+        bash -eo pipefail "${WORK}/recipes-gate.sh" 2>/dev/null | tail -n 1) || rc=$?
+    echo "rc=${rc} ${out}"
+}
+check "recipes-gate-keeps-selected" 0 'rc=0 tier1=["argocd-git"] tier2=[]' 0 "$(recipes_gate false '["kwok-git"]')"
+check "recipes-gate-drops-unselected" 0 'rc=0 tier1=[] tier2=[]' 0 "$(recipes_gate false '["operator"]')"
+check "recipes-gate-fails-on-error" 0 \
+    'rc=1 ::error::could not decide whether the route selects helm (groups=groups)' 0 "$(recipes_gate false 'groups')"
+check "recipes-gate-full-keeps-all" 0 'rc=0 tier1=["helm","argocd-git"] tier2=[{"recipe":"r","deployer":"helm"}]' 0 \
+    "$(recipes_gate true 'groups')"
+
+# kwok-nvsentinel-remediation: the per-cell step that sets run=.
+extract kwok-nvsentinel-remediation.yaml \
+    '.jobs.test.steps[] | select(.name == "Check that the route selects this cell") | .run' "${WORK}/remediation-gate.sh"
+remediation_gate() { # <full> <groups-json> <deployer>
+    local rc=0
+    : > "${WORK}/out"
+    (cd "${REPO_ROOT}" && FULL="$1" GROUPS_JSON="$2" DEPLOYER="$3" GITHUB_OUTPUT="${WORK}/out" \
+        bash "${WORK}/remediation-gate.sh" >/dev/null 2>&1) || rc=$?
+    echo "rc=${rc} $(tr '\n' ' ' < "${WORK}/out" | sed 's/ $//')"
+}
+check "remediation-gate-runs-selected" 0 "rc=0 run=true" 0 "$(remediation_gate false '["kwok-git"]' argocd-git)"
+check "remediation-gate-skips-unselected" 0 "rc=0 run=false" 0 "$(remediation_gate false '["kwok-git"]' helm)"
+check "remediation-gate-fails-on-error" 0 "rc=1 " 0 "$(remediation_gate false 'groups' helm)"
+check "remediation-gate-full-runs" 0 "rc=0 run=true" 0 "$(remediation_gate true 'groups' helm)"
 
 if ((fails > 0)); then
     echo "deployer-map_test.sh: ${fails} failure(s)"
