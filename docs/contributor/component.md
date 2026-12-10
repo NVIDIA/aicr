@@ -692,6 +692,43 @@ charts:
   as the env var or flag the operator reads or a default compiled into it.
   Read it from the chart and operator source at that version, and check
   that it pulls, for example with `crane digest`.
+- `template` rebuilds the reference from the rendered containers. Add one
+  whenever the reference comes from the render, such as an env var or
+  flag on the operator container. `image` stays the reference at the base
+  `values.yaml`. The template is a Go `text/template` with these
+  functions. Each fails when the render sets more than one distinct
+  value, and each but `envOr` fails when it sets none:
+  - `env NAME`, the value of env var `NAME` on any container
+  - `envOr NAME FALLBACK`, the same as `env`, except that it is
+    `FALLBACK` when no container sets `NAME`. With no container setting
+    `NAME`, it fails when a container takes env vars from `envFrom`,
+    which can set `NAME`.
+  - `containerEnv CONTAINER NAME`, the same as `env` on containers named
+    `CONTAINER`, for a name several containers set differently
+  - `arg FLAG`, the value of `FLAG`, written with its dashes, as
+    `FLAG=value` or `FLAG value` in a container's command or args
+  - `imageTag CONTAINER`, the tag of that container's image
+
+  Use `imageTag` only when the operator reads the tag from its own image.
+  A tag it compiles in, such as its build version, goes in the template
+  as a literal when no chart value changes it. Use `envOr` when the chart
+  renders the env var only under an override and the operator uses a
+  compiled-in value otherwise, with that value as `FALLBACK`.
+
+  A template that yields a reference with neither a tag nor a digest
+  resolves to it tagged `latest`, the image a node pulls, so `image`
+  ends in `:latest` too.
+
+  ```yaml
+  - image: registry.example.com/example/init:v1.2.0
+    template: '{{env "INIT_REPOSITORY"}}:{{imageTag "manager"}}'
+    source: INIT_REPOSITORY env of the operator, tagged with its own tag.
+  ```
+
+  Only the parser reads the template today. A `make bom-docs` check that
+  it resolves to `image`, and `aicr mirror list` resolving it, follow in
+  [#3659](https://github.com/NVIDIA/aicr/issues/3659). A reference the
+  operator compiles in, which no value changes, needs no template.
 - `rendered` lists the images the chart renders by tag at the component's
   values, each with how to pin it by digest. An entry needs `launched`,
   `rendered`, or both. Each item's `image` is the reference the chart
@@ -729,7 +766,8 @@ charts:
 - The file is parsed fail-closed. An unknown key, a second YAML document,
   a `component` other than the directory name, a duplicate entry or image,
   an entry with no launched or rendered image, a launched image with no tag
-  or digest, and a launched image with no `source` are all errors. So is a
+  or digest, a launched image with no `source`, and a template that does
+  not parse are all errors. So is a
   rendered item whose image has no tag or has a digest, that has both or
   neither of `pins` and `blockedBy`, whose `pins` is empty, that has a pin
   with no form or several or that sets `clearTag` without `digest`, that

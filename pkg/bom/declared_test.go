@@ -30,6 +30,7 @@ charts:
     sourceVersion: 1.0.0
     launched:
       - image: example.com/c/initc:1.0.0
+        template: '{{env "INIT_IMAGE"}}'
         source: INIT_IMAGE env of the operator
       - image: example.com/c/extra:1.0.0
         source: compiled-in default
@@ -62,10 +63,22 @@ values:
 charts:
   - {repository: r, chart: c, sourceVersion: "1", images: [{image: "a:1", source: s}]}
 `, "field images not found"},
-		{"template on an image", `component: c
+		{"template", `component: c
 charts:
   - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", template: '{{env "A"}}', source: s}]}
-`, "field template not found"},
+`, ""},
+		{"template with envOr", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", template: 'a:{{envOr "TAG" "1"}}', source: s}]}
+`, ""},
+		{"template that does not parse", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", template: '{{env "A"', source: s}]}
+`, `chart r c@1: image "a:1" template: template: image:1: unclosed action`},
+		{"template with an unknown function", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", template: '{{nope "A"}}', source: s}]}
+`, `image "a:1" template: template: image:1: function "nope" not defined`},
 		{"enabledBy on an image", `component: c
 charts:
   - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", enabledBy: x.enabled, source: s}]}
@@ -220,7 +233,7 @@ func TestParseDeclaredImagesDecodesEntries(t *testing.T) {
 	}
 	want := &DeclaredImages{Component: "c", Charts: []DeclaredChart{
 		{Repository: "oci://example.com/charts", Chart: "c", SourceVersion: "1.0.0", Launched: []DeclaredImage{
-			{Image: "example.com/c/initc:1.0.0", Source: "INIT_IMAGE env of the operator"},
+			{Image: "example.com/c/initc:1.0.0", Template: `{{env "INIT_IMAGE"}}`, Source: "INIT_IMAGE env of the operator"},
 			{Image: "example.com/c/extra:1.0.0", Source: "compiled-in default"},
 		}},
 		{Repository: "https://mirror.example.com", Chart: "c", SourceVersion: "1.0.0", Launched: []DeclaredImage{
