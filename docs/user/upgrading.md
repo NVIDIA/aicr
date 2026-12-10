@@ -188,7 +188,7 @@ helm get manifest agentgateway-crds-post --namespace agentgateway-system --kubec
       | @tsv'
 ```
 
-It reads top-level documents only. A CRD inside a `kind: List` document gets no line, and nothing on it protects it: Helm reads the keep policy from top-level documents and deletes a list's items with it. AICR's manifests use no lists. If your own `manifestFiles` put a CRD in one, move it into its own document with the keep policy and upgrade the old release with that file before the release goes. Applying it with `kubectl` is not enough, because the release's stored manifest still holds the list. Then run the check again: the CRD should now get a line that reads `keep`. If every CRD reads `keep`, the uninstall leaves the CRDs in place on every Helm version:
+It reads top-level documents only. A CRD inside a `kind: List` document gets no line, and nothing on it protects it: Helm reads the keep policy from top-level documents and deletes a list's items with it. AICR's manifests use no lists. If your own `manifestFiles` put a CRD in one, move it into its own document with the keep policy and upgrade the old release with that file before the release goes. Applying it with `kubectl` is not enough, because the release's stored manifest still holds the list. Then run the check again: the CRD should now get a line that reads `keep`. That upgrade also stamps the old release's ownership back on the CRD, which undoes the handover, so run the handover loop and `upgrade-check` again before you apply the target. If every CRD reads `keep`, the uninstall leaves the CRDs in place on every Helm version:
 
 ```bash
 helm uninstall agentgateway-crds-post --namespace agentgateway-system --kubeconfig "${KCFG}"
