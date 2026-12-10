@@ -127,6 +127,16 @@ func (c *Component) namespaces() []string {
 	return out
 }
 
+// fluxTargetNamespaces is the target namespaces fluxReleaseName composes
+// c's release name with: "" alone when c has none, since helm-controller then
+// uses the bare name.
+func (c *Component) fluxTargetNamespaces() []string {
+	if namespaces := c.namespaces(); len(namespaces) > 0 {
+		return namespaces
+	}
+	return []string{""}
+}
+
 // Options is one inventory read.
 type Options struct {
 	// Kubeconfig is the path to read both clients from. Empty uses the
@@ -723,11 +733,7 @@ func matchComponent(d Deployer, c *Component, record installedRelease) (matchKin
 // namespace the caller did not name, such as one the registry default has
 // since moved away from.
 func matchFlux(c *Component, record installedRelease) (matchKind, string) {
-	namespaces := c.namespaces()
-	if len(namespaces) == 0 {
-		// No target namespace, so helm-controller uses the bare name.
-		namespaces = []string{""}
-	}
+	namespaces := c.fluxTargetNamespaces()
 	if ns := record.installNamespace(); ns != "" {
 		namespaces = append(namespaces, ns)
 	}

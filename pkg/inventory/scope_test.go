@@ -175,6 +175,26 @@ func TestDeployerScopeCoversShortenedFluxNames(t *testing.T) {
 	}
 }
 
+// With no target namespace helm-controller names the release after the
+// component alone, shortening it past Helm's limit.
+func TestDeployerScopeCoversBareFluxNames(t *testing.T) {
+	comps := []Component{
+		{Name: "bare"},
+		{Name: "a-bare-component-whose-name-alone-runs-past-the-limit-x"},
+	}
+	within := deployerScope(DeployerFlux, comps)
+
+	for _, name := range []string{
+		"bare",
+		"bare-post",
+		"a-bare-component-whose-name-alone-runs-p-297474ef3bb6",
+	} {
+		if got := within.covers(name); got != confident {
+			t.Errorf("covers(%q) = %v, want confident", name, got)
+		}
+	}
+}
+
 // TestScopeValidate pins the refusal that keeps a wiring mistake from reading
 // as an empty cluster.
 func TestScopeValidate(t *testing.T) {
