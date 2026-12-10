@@ -373,15 +373,15 @@ func logValidationModeBanner(noCluster bool) {
 	slog.Info("validating against the live cluster — validator Jobs will be deployed to the active kube-context")
 }
 
-// runSkipCheckPreflight rejects an unusable --skip-check list against the
-// recipe's own check catalog. Split out of the Action closure so the guard can
+// runValidationPreflight rejects unsupported pool mode and checks skip names
+// against the recipe's own catalog. Split out of the Action closure so the guard can
 // be read (and length-budgeted) independently, as validateFlagCombinations is.
 //
 // Phases are passed only when a subset was requested, matching runValidation,
 // because an empty selection means "all phases" on both sides: the preflight
 // must judge the same phase set the run will execute, or it would reject a list
 // the run would have accepted (or accept one it would not).
-func runSkipCheckPreflight(
+func runValidationPreflight(
 	ctx context.Context,
 	client *aicr.Client,
 	rec *aicr.RecipeResult,
@@ -399,7 +399,7 @@ func runSkipCheckPreflight(
 // resolveValidatorServiceAccount resolves --validator-service-account-name
 // (flag over config) and, when one is named, verifies it before the
 // live-capture branch creates the snapshot agent's Job and RBAC, for the same
-// reason runSkipCheckPreflight runs early. ValidateState repeats the check for
+// reason runValidationPreflight runs early. ValidateState repeats the check for
 // callers that reach it directly.
 func resolveValidatorServiceAccount(
 	ctx context.Context,
@@ -1363,7 +1363,7 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 			noCluster := boolFlagOrConfig(cmd, "no-cluster", opts.NoCluster)
 			explicitAttest := cmd.IsSet("emit-attestation") || cmd.IsSet(flagPush)
 			// Not checked against the catalog here: that needs the recipe,
-			// which is not loaded yet. runSkipCheckPreflight does it further
+			// which is not loaded yet. runValidationPreflight does it further
 			// down, once the recipe is in hand and still before the
 			// snapshot/agent branch touches the cluster. Resolved this early
 			// only because the flag-combination guard below needs it.
@@ -1447,18 +1447,10 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 				return err
 			}
 
-			// The --skip-check help text promises rejection "before the
-			// cluster is touched". The guard that decides it is catalog-backed
-			// and lives inside ValidateState, which the agent-deploy branch
-			// below reaches only AFTER creating a ServiceAccount, a Role and a
-			// Job, so a typo'd name used to cost cluster resources before it
-			// was rejected. Run the same guard here, against the recipe just
-			// loaded and with the same phases and skip list runValidation will
-			// pass, so both decisions are identical. The guard inside
-			// ValidateState stays: pkg/server and other SDK callers reach it
-			// directly and must remain covered. An empty skip list returns
-			// immediately, without loading the catalog.
-			if err = runSkipCheckPreflight(ctx, client, rec, phases, skipChecks); err != nil {
+			// Reject unsupported pool mode and unusable skip lists before
+			// snapshot capture or validator ServiceAccount checks. Shared
+			// validation entry points repeat these checks for SDK callers.
+			if err = runValidationPreflight(ctx, client, rec, phases, skipChecks); err != nil {
 				return err
 			}
 

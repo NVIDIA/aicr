@@ -1322,6 +1322,9 @@ aicr query --service eks --accelerator h100 --intent training --os ubuntu \
 
 Validate a system snapshot against the constraints defined in a recipe to verify cluster compatibility. Supports multi-phase validation with different validation stages.
 
+Experimental NVKE pool-configured recipes are rejected as unsupported, including
+in `--no-cluster` mode. Recipe and bundle generation remain available.
+
 For a task-oriented walkthrough (capture snapshot -> generate recipe -> run each
 phase, with worked training and inference examples), see [Validation](validation.md).
 

@@ -33,6 +33,9 @@ spec:
       type: Helm
       version: v26.7.3
       valuesFile: components/gpu-operator/values-nvke-pools.yaml
+      overrides:
+        # Persist the pool-mode declaration even before bundle-time inputs.
+        poolConfiguration: {}
       manifestFiles:
         - components/gpu-operator/manifests/nvke-pool-drivers.yaml
       dependencyRefs:
@@ -57,18 +60,23 @@ spec:
         - cert-manager
         - rdma-modules
       overrides:
+        poolConfiguration: {}
         sriov-network-operator:
           sriovOperatorConfig:
             configDaemonNodeSelector:
               feature.node.kubernetes.io/rdma.available: 'true'
     - name: sriov-ib-networks
       type: Helm
+      overrides:
+        poolConfiguration: {}
       manifestFiles:
         - components/sriov-ib-networks/manifests/nvke-pools.yaml
       dependencyRefs:
         - network-operator
     - name: rdma-modules
       type: Helm
+      overrides:
+        poolConfiguration: {}
       # The inherited assert names the scalar rdma-modules object, not these pools.
       healthCheckSkip: true
       manifestFiles:

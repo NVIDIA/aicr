@@ -492,6 +492,15 @@ func TestNVKEPoolCatalogIsExplicit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for name := range poolManifests {
+		ref := result.GetComponentRef(name)
+		if ref == nil {
+			t.Fatalf("pool catalog omitted %s", name)
+		}
+		if _, ok := ref.Overrides["poolConfiguration"]; !ok {
+			t.Fatalf("%s lost its pool-mode declaration", name)
+		}
+	}
 	values, err := result.GetValuesForComponentWithContext(t.Context(), "gpu-operator")
 	if err != nil {
 		t.Fatal(err)

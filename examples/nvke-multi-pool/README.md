@@ -150,8 +150,13 @@ The opt-in overlay disables the inherited `rdma-modules` health assertion: it
 names the scalar `rdma-modules` object, which this example replaces with named
 pool objects. It is not replaced with a passing pool-health claim. Pool-aware
 runtime validation is tracked in [AICR-1290](https://linear.app/nvidia/issue/AICR-1290).
-The runtime-validation rejection guard required by the ADR is also still
-unimplemented; this draft must not be treated as a deployable, validated recipe.
+The candidate binary rejects runtime validation of these recipes with
+`multi-pool validation is not yet supported`, before snapshot capture or
+validator execution. This includes `--no-cluster`, phase selection and skipped
+checks; recipe and bundle generation remain available. The pool-mode marker
+survives recipe save/reload, and the guard also recognizes earlier experimental
+pool manifests. Older binaries do not enforce this guard: use the candidate
+binary, and do not treat the draft as a deployed or validated configuration.
 
 The tests cover generation, identity, targeting and selected invalid inputs.
 The generated common recipe is not a pool-aware hardware validator. Cluster

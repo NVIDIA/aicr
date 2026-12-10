@@ -358,6 +358,12 @@ func (v *Validator) ValidatePhases(
 	snap *snapshotter.Snapshot,
 ) (results []*PhaseResult, err error) {
 
+	if validationInput != nil {
+		if poolErr := v1.CheckPoolValidationSupported(ctx, validationInput.ComponentRefs); poolErr != nil {
+			return nil, poolErr
+		}
+	}
+
 	if len(phases) == 0 {
 		phases = PhaseOrder
 	}
@@ -501,6 +507,12 @@ func (v *Validator) ValidatePhase(
 	validationInput *v1.ValidationInput,
 	snap *snapshotter.Snapshot,
 ) (result *PhaseResult, err error) {
+
+	if validationInput != nil {
+		if poolErr := v1.CheckPoolValidationSupported(ctx, validationInput.ComponentRefs); poolErr != nil {
+			return nil, poolErr
+		}
+	}
 
 	// Lower any nccl-benchmark-runtime-ref into its inline carrier before the
 	// phase runs (or is skipped), so a bad ref fails fast even offline.
