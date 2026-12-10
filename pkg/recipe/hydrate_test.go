@@ -19,6 +19,7 @@ import (
 	stderrors "errors"
 	"io/fs"
 	"strings"
+	"sync"
 	"testing"
 
 	"aicr.run/pkg/errors"
@@ -275,5 +276,163 @@ func TestMixinComponentRefSafeForMerge_RejectsHealthCheckSkip(t *testing.T) {
 	}
 	if field != "healthCheckSkip" {
 		t.Fatalf("expected offending field name 'healthCheckSkip', got %q", field)
+	}
+}
+
+// editableAssertProvider serves one path from a content field that tests can
+// edit between resolutions, counts its reads, and fails the first failFirst
+// of them. Every other path reads from the embedded catalog.
+type editableAssertProvider struct {
+	delegate  DataProvider
+	path      string
+	failFirst int
+	mu        sync.Mutex
+	content   string
+	reads     int
+}
+
+func (p *editableAssertProvider) ReadFile(ctx context.Context, path string) ([]byte, error) {
+	if path != p.path {
+		return p.delegate.ReadFile(ctx, path)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.reads++
+	if p.reads <= p.failFirst {
+		return nil, fs.ErrNotExist
+	}
+	return []byte(p.content), nil
+}
+
+func (p *editableAssertProvider) WalkDir(ctx context.Context, root string, fn fs.WalkDirFunc) error {
+	return p.delegate.WalkDir(ctx, root, fn)
+}
+
+func (p *editableAssertProvider) Source(path string) string { return p.delegate.Source(path) }
+
+func (p *editableAssertProvider) edit(content string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.content = content
+}
+
+func (p *editableAssertProvider) readCount() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.reads
+}
+
+// TestHydrateHealthCheckAsserts_AssertFileScope covers the assertFile cache:
+// outside static validation every resolution reads through the provider, so
+// an edit between two resolutions on one provider is seen; inside a scope
+// each check is read once, a failed read is retried, and the cache ends with
+// the last scope on the provider.
+func TestHydrateHealthCheckAsserts_AssertFileScope(t *testing.T) {
+	const assertFile = "checks/nfd/health-check.yaml"
+	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), ".")
+
+	type step struct {
+		edit    string // new content before resolving; empty keeps it
+		begin   bool   // open a scope before resolving
+		end     bool   // close the most recent open scope before resolving
+		wantErr bool
+		want    string
+	}
+	tests := []struct {
+		name      string
+		failFirst int
+		steps     []step
+		wantReads int
+	}{
+		{
+			name: "no scope: edit between resolutions is seen",
+			steps: []step{
+				{edit: "v1", want: "v1"},
+				{edit: "v2", want: "v2"},
+			},
+			wantReads: 2,
+		},
+		{
+			name: "scope: repeated resolutions read once",
+			steps: []step{
+				{edit: "v1", begin: true, want: "v1"},
+				{want: "v1"},
+				{edit: "v2", want: "v1"},
+			},
+			wantReads: 1,
+		},
+		{
+			name:      "scope: failed read is not cached",
+			failFirst: 1,
+			steps: []step{
+				{edit: "v1", begin: true, wantErr: true},
+				{want: "v1"},
+				{want: "v1"},
+			},
+			wantReads: 2,
+		},
+		{
+			name: "closing the scope reads through again",
+			steps: []step{
+				{edit: "v1", begin: true, want: "v1"},
+				{edit: "v2", end: true, want: "v2"},
+			},
+			wantReads: 2,
+		},
+		{
+			name: "scope stays open until its last user ends",
+			steps: []step{
+				{edit: "v1", begin: true, want: "v1"},
+				{begin: true, want: "v1"},
+				{edit: "v2", end: true, want: "v1"},
+				{end: true, want: "v2"},
+			},
+			wantReads: 2,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			provider := &editableAssertProvider{delegate: embedded, path: assertFile, failFirst: tt.failFirst}
+			t.Cleanup(func() { EvictCachedRegistry(provider) })
+			var open []func()
+			t.Cleanup(func() {
+				for _, end := range open {
+					end()
+				}
+			})
+
+			for i, s := range tt.steps {
+				if s.edit != "" {
+					provider.edit(s.edit)
+				}
+				if s.end {
+					open[len(open)-1]()
+					open = open[:len(open)-1]
+				}
+				if s.begin {
+					open = append(open, beginAssertFileScope(provider))
+				}
+				refs := []ComponentRef{{Name: "nfd"}}
+				err := applyRegistryDefaults(provider, refs)
+				if s.wantErr {
+					if err == nil {
+						t.Fatalf("step %d: applyRegistryDefaults() error = nil, want read failure", i)
+					}
+					continue
+				}
+				if err != nil {
+					t.Fatalf("step %d: applyRegistryDefaults() error = %v", i, err)
+				}
+				if got := refs[0].HealthCheckAsserts; got != s.want {
+					t.Fatalf("step %d: HealthCheckAsserts = %q, want %q", i, got, s.want)
+				}
+			}
+			if got := provider.readCount(); got != tt.wantReads {
+				t.Fatalf("reads of %s = %d, want %d", assertFile, got, tt.wantReads)
+			}
+			if len(open) == 0 && assertFileScopeFor(provider) != nil {
+				t.Fatal("assertFile scope still open after every user ended")
+			}
+		})
 	}
 }
