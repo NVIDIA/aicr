@@ -1,0 +1,362 @@
+// Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package main
+
+import (
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+const testTable = `
+groups: [operator, kwok-git, signing]
+routes:
+  - keys: [testing_tools.gitea_image]
+    groups: [kwok-git]
+  - keys: [operator.**]
+    groups: [operator]
+  - keys: [operator.aicr_e2e.*.image]
+    groups: [signing]
+  - keys: [linting.**]
+    groups: []
+`
+
+func mustTable(t *testing.T) *Table {
+	t.Helper()
+	tbl, err := ParseTable([]byte(testTable))
+	if err != nil {
+		t.Fatalf("ParseTable: %v", err)
+	}
+	return tbl
+}
+
+func TestMatchKey(t *testing.T) {
+	tests := []struct {
+		pattern, key string
+		want         bool
+	}{
+		{"a.b", "a.b", true},
+		{"a.b", "a.b.c", false},
+		{"a.b.c", "a.b", false},
+		{"a.*", "a.b", true},
+		{"a.*", "a.b.c", false},
+		{"a.**", "a.b.c", true},
+		{"a.**", "a", false},
+		{"a.*.c", "a.0.c", true},
+		{"a.*.c", "a.0.d", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.pattern+"~"+tt.key, func(t *testing.T) {
+			if got := matchKey(tt.pattern, tt.key); got != tt.want {
+				t.Errorf("matchKey(%q, %q) = %v, want %v", tt.pattern, tt.key, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestParseTableRejects(t *testing.T) {
+	tests := []struct {
+		name, src string
+	}{
+		{"no groups", "routes: []"},
+		{"repeated group", "groups: [a, a]"},
+		{"undeclared group", "groups: [a]\nroutes:\n  - keys: [x]\n    groups: [b]"},
+		{"route without keys", "groups: [a]\nroutes:\n  - groups: [a]"},
+		{"empty segment", "groups: [a]\nroutes:\n  - keys: [x..y]\n    groups: [a]"},
+		{"inner double star", "groups: [a]\nroutes:\n  - keys: [x.**.y]\n    groups: [a]"},
+		{"unknown field", "groups: [a]\nroute: []"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := ParseTable([]byte(tt.src)); err == nil {
+				t.Errorf("ParseTable accepted %q", tt.src)
+			}
+		})
+	}
+}
+
+func TestClassify(t *testing.T) {
+	tbl := mustTable(t)
+	const base = `
+testing_tools:
+  gitea_image: gitea:1
+  kind: v1
+operator:
+  aicr_e2e:
+    - version: v1
+      image: img:1
+linting:
+  yamllint: "1.0"
+`
+	tests := []struct {
+		name      string
+		head      string
+		wantAll   bool
+		wantGroup []string
+	}{
+		{"no change", base, false, []string{}},
+		{"routed key", strings.Replace(base, "gitea:1", "gitea:2", 1), false, []string{"kwok-git"}},
+		{"key read by no routed workflow", strings.Replace(base, `"1.0"`, `"1.1"`, 1), false, []string{}},
+		{"union of overlapping routes", strings.Replace(base, "img:1", "img:2", 1), false, []string{"operator", "signing"}},
+		{"unrouted key runs all", strings.Replace(base, "kind: v1", "kind: v2", 1), true, []string{"kwok-git", "operator", "signing"}},
+		{"deleted key runs all", strings.Replace(base, "  gitea_image: gitea:1\n", "", 1), true, []string{"kwok-git", "operator", "signing"}},
+		{"added routed key", base + "  yamlfmt: \"2\"\n", false, []string{}},
+		{"added unrouted key runs all", base + "quality:\n  coverage: 80\n", true, []string{"kwok-git", "operator", "signing"}},
+		{"type change is a change", strings.Replace(base, `"1.0"`, `1.0`, 1), false, []string{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res, err := Classify(tbl, []byte(base), []byte(tt.head))
+			if err != nil {
+				t.Fatalf("Classify: %v", err)
+			}
+			if res.All != tt.wantAll || !slices.Equal(res.Groups, tt.wantGroup) {
+				t.Errorf("got all=%v groups=%v, want all=%v groups=%v (reasons %v)",
+					res.All, res.Groups, tt.wantAll, tt.wantGroup, res.Reasons)
+			}
+			if tt.head != base && len(res.Reasons) == 0 {
+				t.Errorf("a change produced no reason")
+			}
+		})
+	}
+}
+
+func TestClassifyRejectsMalformed(t *testing.T) {
+	tbl := mustTable(t)
+	if _, err := Classify(tbl, []byte("a: [1"), []byte("a: 1")); err == nil {
+		t.Error("Classify accepted a malformed base")
+	}
+	if _, err := Classify(tbl, []byte("a: 1"), []byte("a: [1")); err == nil {
+		t.Error("Classify accepted a malformed head")
+	}
+}
+
+func TestApplySelfChange(t *testing.T) {
+	tbl := mustTable(t)
+	tests := []struct {
+		name    string
+		files   []string
+		wantAll bool
+	}{
+		{"unrelated files", []string{".settings.yaml", "pkg/operator/x.go"}, false},
+		{"routing table", []string{tablePath}, true},
+		{"the tool", []string{toolDir + "routes.go"}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res := &Result{Groups: []string{}}
+			applySelfChange(tbl, res, tt.files)
+			if res.All != tt.wantAll {
+				t.Errorf("all = %v, want %v", res.All, tt.wantAll)
+			}
+			if tt.wantAll && len(res.Groups) != len(tbl.Groups) {
+				t.Errorf("groups = %v, want every group", res.Groups)
+			}
+		})
+	}
+}
+
+func TestDeadPatternsAndUnmatched(t *testing.T) {
+	tbl := mustTable(t)
+	settings := []byte("testing_tools:\n  gitea_image: g\n  kind: k\n")
+	dead, err := DeadPatterns(tbl, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"linting.**", "operator.**", "operator.aicr_e2e.*.image"}; !slices.Equal(dead, want) {
+		t.Errorf("DeadPatterns = %v, want %v", dead, want)
+	}
+	unmatched, err := Unmatched(tbl, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"testing_tools.kind"}; !slices.Equal(unmatched, want) {
+		t.Errorf("Unmatched = %v, want %v", unmatched, want)
+	}
+}
+
+func TestWriteGitHubOutput(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "out")
+	if err := writeGitHubOutput(path, &Result{All: false, Groups: []string{"kwok-git"}}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "all=false\ngroups=[\"kwok-git\"]\n"; string(got) != want {
+		t.Errorf("output = %q, want %q", got, want)
+	}
+}
+
+func readRepoFile(t *testing.T, rel string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", rel))
+	if err != nil {
+		t.Fatalf("read %s: %v", rel, err)
+	}
+	return data
+}
+
+// TestRepoTable checks the committed table against the committed settings: it
+// parses, every pattern still names a key, and every key has a route.
+func TestRepoTable(t *testing.T) {
+	tbl, err := ParseTable(readRepoFile(t, tablePath))
+	if err != nil {
+		t.Fatalf("ParseTable(%s): %v", tablePath, err)
+	}
+	settings := readRepoFile(t, settingsPath)
+	dead, err := DeadPatterns(tbl, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dead) > 0 {
+		t.Errorf("route patterns match no key in %s: %v", settingsPath, dead)
+	}
+	unmatched, err := Unmatched(tbl, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unmatched) > 0 {
+		t.Errorf("keys with no route, which run every group when changed: %v", unmatched)
+	}
+}
+
+// TestRepoTableAcceptance replays the two .settings.yaml changes from #4274
+// that motivated routing (#4281).
+func TestRepoTableAcceptance(t *testing.T) {
+	tbl, err := ParseTable(readRepoFile(t, tablePath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err := os.ReadFile(filepath.Join("testdata", "pr4274-base.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name, head string
+		want       []string
+	}{
+		// 0462e038f: only the Gitea pin moved. The Git-backed KWOK cells must
+		// run; Operator and the other KWOK cells need not.
+		{"gitea only", "pr4274-gitea-head.yaml", []string{"kwok-git"}},
+		// d930457ec: the Argo CD chart bump that broke four Operator
+		// walking-skeleton cells must select Operator.
+		{"argo cd chart", "pr4274-argocd-head.yaml", []string{"kwok-argocd", "kwok-git", "operator"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			head, err := os.ReadFile(filepath.Join("testdata", tt.head))
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := Classify(tbl, base, head)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.All || !slices.Equal(res.Groups, tt.want) {
+				t.Errorf("got all=%v groups=%v, want groups=%v (reasons %v)", res.All, res.Groups, tt.want, res.Reasons)
+			}
+		})
+	}
+}
+
+func TestRun(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	table := write("table.yaml", testTable)
+	base := write("base.yaml", "testing_tools:\n  gitea_image: g1\n")
+	head := write("head.yaml", "testing_tools:\n  gitea_image: g2\n")
+	unrelated := write("unrelated.txt", ".settings.yaml\npkg/operator/x.go\n")
+	self := write("self.txt", ".settings.yaml\n"+tablePath+"\n")
+
+	tests := []struct {
+		name, changed, wantOut string
+		wantErr                bool
+	}{
+		{"routed change", "", "all=false\ngroups=[\"kwok-git\"]\n", false},
+		{"unrelated changed files", unrelated, "all=false\ngroups=[\"kwok-git\"]\n", false},
+		{"routing table changed", self, "all=true\ngroups=[\"kwok-git\",\"operator\",\"signing\"]\n", false},
+		{"missing changed-files list", filepath.Join(dir, "absent"), "", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out := filepath.Join(t.TempDir(), "gh")
+			var w strings.Builder
+			err := run(&w, table, base, head, tt.changed, out, false, "")
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("run error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if tt.wantErr {
+				return
+			}
+			got, err := os.ReadFile(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tt.wantOut {
+				t.Errorf("github output = %q, want %q", got, tt.wantOut)
+			}
+			if !strings.Contains(w.String(), "all=") {
+				t.Errorf("stdout lacks the summary line: %q", w.String())
+			}
+		})
+	}
+
+	t.Run("needs base and head", func(t *testing.T) {
+		if err := run(io.Discard, table, base, "", "", "", false, ""); err == nil {
+			t.Error("run accepted a missing -head")
+		}
+	})
+	t.Run("missing table", func(t *testing.T) {
+		if err := run(io.Discard, filepath.Join(dir, "absent"), base, head, "", "", false, ""); err == nil {
+			t.Error("run accepted a missing table")
+		}
+	})
+	t.Run("oversized input", func(t *testing.T) {
+		big := write("big.yaml", "a: "+strings.Repeat("x", maxInput)+"\n")
+		if err := run(io.Discard, table, big, head, "", "", false, ""); err == nil {
+			t.Error("run accepted an input over the limit")
+		}
+	})
+}
+
+func TestRunCheck(t *testing.T) {
+	t.Chdir(filepath.Join("..", ".."))
+	var w strings.Builder
+	if err := run(&w, tablePath, "", "", "", "", true, ""); err != nil {
+		t.Fatalf("-check on the committed table: %v", err)
+	}
+	if !strings.Contains(w.String(), "0 keys have no route") {
+		t.Errorf("unexpected -check output: %q", w.String())
+	}
+
+	stale := filepath.Join(t.TempDir(), "stale.yaml")
+	if err := os.WriteFile(stale, []byte("groups: [a]\nroutes:\n  - keys: [no_such.key]\n    groups: [a]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(io.Discard, stale, "", "", "", "", true, ""); err == nil {
+		t.Error("-check passed a table whose pattern matches no key")
+	}
+}
