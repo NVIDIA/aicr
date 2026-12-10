@@ -28,8 +28,9 @@
 //   - ParseImageRef splits a container image string into registry, repository,
 //     tag, and digest components.
 //   - ParseDeclaredImages reads a component's images.yaml, the images its
-//     operator launches that no render shows and, for each image its chart
-//     renders, every values path that pins it, recorded against the chart
+//     operator launches that no render shows and, when recorded, the images
+//     its chart renders by tag, each with the values paths that pin it or the
+//     upstream issue that blocks pinning it, recorded against the chart
 //     version they were read for.
 //   - IndexRenderedContainers indexes the containers of rendered YAML, and
 //     DeclaredImage.Resolve rebuilds a declared image's reference from them

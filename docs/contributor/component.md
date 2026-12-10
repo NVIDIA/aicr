@@ -810,9 +810,11 @@ pin the registry or a leaf recipe deploys, and each version the BOM
 surveys, the way the BOM does. It fails when one of them resolves to no
 entry, when an entry matches none of them, when the file is invalid, or
 when a component in `launchingComponents` has no file. A pin bump
-therefore cannot merge until someone re-reads the images the operator
-launches at the new pin, and the tags and values paths of any `rendered`
-list, and adds its entry. The entry for the old pin goes in the same
+therefore cannot merge until it adds an entry for the new pin. The test
+checks only that the entry exists and parses, not that what it lists
+matches the new version, so re-reading the images the operator launches
+at the new pin, and the tags and values paths of any `rendered` list, is
+a manual check. The entry for the old pin goes in the same
 change once nothing pins it. The test reads the recipes
 and the registry only, and renders no chart. In CI it runs in the
 `Race + coverage` job of the merge gate's `tests` job, which runs for
