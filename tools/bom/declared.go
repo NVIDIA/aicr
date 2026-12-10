@@ -73,8 +73,9 @@ func readDeclaredImages(repoRoot string, c component, version string) ([]bom.Dec
 // to its image in chartRender plus manifests, the contents of c's manifests
 // keyed by path, each rendered with c's values.yaml as the bundler renders
 // it. It returns an ErrCodeInvalidRequest error naming every manifest that
-// does not render or, when they all render, every image that does not resolve
-// to its image, and the errors of loadBaseValues.
+// does not render or, when they all render, the render that does not decode
+// or every image that does not resolve to its image, and the errors of
+// loadBaseValues.
 func verifyTemplates(repoRoot string, c component, declared []bom.DeclaredImage, chartRender []byte,
 	manifests map[string][]byte) error {
 

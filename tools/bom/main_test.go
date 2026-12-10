@@ -16,6 +16,7 @@ package main
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -39,8 +40,10 @@ func TestEmbeddedManifestImages(t *testing.T) {
 		symlinks map[string]string // recipes tree path to symlink target
 		targets  catalogDriverTargets
 		want     []string
-		wantWarn []string         // substrings of the warnings, in order
-		wantCode errors.ErrorCode // empty when no error is expected
+		wantWarn []string // substrings of the warnings, in order
+		// wantFiles, when set, is the sorted keys of the file contents returned.
+		wantFiles []string
+		wantCode  errors.ErrorCode // empty when no error is expected
 	}{
 		{name: "images of every YAML file under the manifests directory",
 			files: map[string]string{
@@ -49,7 +52,8 @@ func TestEmbeddedManifestImages(t *testing.T) {
 				"components/op/manifests/README":             "image: example.com/op/ignored:1.0.0\n",
 				"components/other/manifests/other.yaml":      "image: example.com/other:1.0.0\n",
 			},
-			want: []string{"example.com/op/helper:1.0.0", "example.com/op/initc:1.0.0", "example.com/op/operator:1.0.0"}},
+			want:      []string{"example.com/op/helper:1.0.0", "example.com/op/initc:1.0.0", "example.com/op/operator:1.0.0"},
+			wantFiles: []string{"components/op/manifests/nested/helper.yaml", "components/op/manifests/op.yaml"}},
 		{name: "images in walk order with repeats",
 			files: map[string]string{
 				"components/op/manifests/a.yaml": "image: example.com/op/b:1.0.0\n---\nimage: example.com/op/a:1.0.0\n",
@@ -63,7 +67,8 @@ func TestEmbeddedManifestImages(t *testing.T) {
 				"components/op/manifests/bad.yaml": "image: [unclosed\n",
 				"components/op/manifests/op.yaml":  opDeployment,
 			},
-			want: []string{"example.com/op/initc:1.0.0", "example.com/op/operator:1.0.0"}, wantWarn: []string{"parse "}},
+			want: []string{"example.com/op/initc:1.0.0", "example.com/op/operator:1.0.0"}, wantWarn: []string{"parse "},
+			wantFiles: []string{"components/op/manifests/bad.yaml", "components/op/manifests/op.yaml"}},
 		{name: "manifest that is a dangling symlink",
 			files:    map[string]string{"components/op/manifests/op.yaml": opDeployment},
 			symlinks: map[string]string{"components/op/manifests/gone.yaml": "missing.yaml"},
@@ -94,7 +99,7 @@ func TestEmbeddedManifestImages(t *testing.T) {
 					t.Fatalf("symlink: %v", err)
 				}
 			}
-			got, warnings, _, err := embeddedManifestImages(root, "op", tt.targets)
+			got, warnings, files, err := embeddedManifestImages(root, "op", tt.targets)
 			if tt.wantCode != "" {
 				errorstest.WantReportedCode(t, err, tt.wantCode)
 				return
@@ -104,6 +109,9 @@ func TestEmbeddedManifestImages(t *testing.T) {
 			}
 			if !slices.Equal(got, tt.want) {
 				t.Errorf("embeddedManifestImages() = %v, want %v", got, tt.want)
+			}
+			if gotFiles := slices.Sorted(maps.Keys(files)); tt.wantFiles != nil && !slices.Equal(gotFiles, tt.wantFiles) {
+				t.Errorf("files = %v, want %v", gotFiles, tt.wantFiles)
 			}
 			if len(warnings) != len(tt.wantWarn) {
 				t.Fatalf("warnings = %q, want %d containing %q", warnings, len(tt.wantWarn), tt.wantWarn)
