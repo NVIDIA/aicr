@@ -443,16 +443,30 @@ func TestFiles(t *testing.T) {
 			t.Errorf("Files() = %q, want %q", got, want)
 		}
 	})
-	t.Run("symlink over a directory whose file name holds a backslash", func(t *testing.T) {
-		push(t, "winmask", tarLayer(t, reg("d/a\\b", "x")), tarLayer(t, symlink("d", "x")))
-		got, err := Files(t.Context(), host+"/op:winmask", []string{"d"})
-		if err != nil {
-			t.Fatalf("Files() error = %v", err)
-		}
-		if len(got) != 0 {
-			t.Errorf("Files() = %q, want no files", got)
-		}
-	})
+	// A parent mask and its children must get the same spelling.
+	for n, tt := range []struct {
+		name  string
+		lower []tarEntry
+		upper tarEntry
+		dirs  []string
+	}{
+		{"symlink over a directory whose file name holds a backslash", []tarEntry{reg("d/a\\b", "x")}, symlink("d", "x"), []string{"d"}},
+		{"opaque directory over a file name that holds a backslash", []tarEntry{reg("/d/a\\b", "x")}, reg("/d/.wh..wh..opq", ""), []string{"d"}},
+		{"opaque root over drive and plain names", []tarEntry{reg("/c:/a", "a"), reg("/\\w/f", "f"), reg("var/s/a.yaml", "x")},
+			reg("/.wh..wh..opq", ""), []string{"c:", "\\w", "var/s"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tag := fmt.Sprintf("winmask%d", n)
+			push(t, tag, tarLayer(t, tt.lower...), tarLayer(t, tt.upper))
+			got, err := Files(t.Context(), host+"/op:"+tag, tt.dirs)
+			if err != nil {
+				t.Fatalf("Files() error = %v", err)
+			}
+			if len(got) != 0 {
+				t.Errorf("Files() = %q, want no files", got)
+			}
+		})
+	}
 
 	// A fetch from closed fails with ErrCodeUnavailable, so the "no
 	// directories" case passes only when dirs are checked before the fetch.

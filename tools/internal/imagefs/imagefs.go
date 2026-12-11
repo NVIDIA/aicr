@@ -197,9 +197,17 @@ func relativeNames(ctx context.Context, r io.Reader, w io.Writer) error {
 		// A whiteout hides only the layers below, but mutate.Extract also
 		// skips a later entry at its path in the same layer.
 		if strings.HasPrefix(path.Base(hdr.Name), ".wh.") {
-			if !deferred.Has(hdr.Name) {
-				deferred.Insert(hdr.Name)
-				whiteouts = append(whiteouts, hdr.Name)
+			names := []string{hdr.Name}
+			// The root holds both relative and windowsLike rooted names,
+			// so an opaque root is marked in both spellings.
+			if hdr.Name == ".wh..wh..opq" {
+				names = append(names, "/.wh..wh..opq")
+			}
+			for _, name := range names {
+				if !deferred.Has(name) {
+					deferred.Insert(name)
+					whiteouts = append(whiteouts, name)
+				}
 			}
 			continue
 		}
