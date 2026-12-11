@@ -14,9 +14,13 @@
 
 # NFD OCP OLM readiness gate.
 #
-# Asserts the NFD CSV has reached phase Succeeded.
-# The gate CLI owns the outer retry/poll loop; a single assert pass only
-# needs a short window to confirm the current state.
+# Asserts that the CSV OLM installed for the nfd package has reached phase
+# Succeeded. OLM labels it operators.coreos.com/<package>.<namespace>; copied
+# CSVs, such as cert-manager's all-namespaces one, and other operators' CSVs
+# lack that label, so the gate waits while a pinned InstallPlan awaits
+# approval (#3660). A subscription.name (package) or namespace override needs
+# a matching gate. The gate CLI owns the outer retry/poll loop; a single
+# assert pass only needs a short window to confirm the current state.
 apiVersion: chainsaw.kyverno.io/v1alpha1
 kind: Test
 metadata:
@@ -33,5 +37,7 @@ spec:
               kind: ClusterServiceVersion
               metadata:
                 namespace: openshift-nfd
+                labels:
+                  operators.coreos.com/nfd.openshift-nfd: ""
               status:
                 phase: Succeeded
