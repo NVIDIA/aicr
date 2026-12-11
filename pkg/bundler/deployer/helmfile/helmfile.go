@@ -452,9 +452,9 @@ func writeTopHelmfile(outputDir string, subPaths []string) (string, int64, error
 // helmfile. HasSelfRefCRDs drives disableValidation: true on the
 // primary release; ManifestsUseChartCRDs drives it on the injected
 // -post wrapper release; DiffAPIVersions becomes apiVersions on each
-// release that carries disableValidation. The struct exists as a gathering point so
-// future per-release knobs can be added without changing call
-// signatures.
+// release that carries disableValidation. The struct exists as a
+// gathering point so future per-release knobs can be added without
+// changing call signatures.
 type componentFlags struct {
 	HasSelfRefCRDs        bool
 	ManifestsUseChartCRDs bool

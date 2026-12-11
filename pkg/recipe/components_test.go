@@ -1865,6 +1865,8 @@ func TestComponentRegistryValidate_DiffAPIVersions(t *testing.T) {
 			wantErrs: []string{`entry "ServiceMonitor"`}},
 		{name: "entry with a space is rejected", selfRef: true, apiVersions: []string{"monitoring.coreos.com/v1/ Service"},
 			wantErrs: []string{"must be a unique group/version/Kind"}},
+		{name: "entry with a newline is rejected", selfRef: true, apiVersions: []string{sm + "\n"},
+			wantErrs: []string{"must be a unique group/version/Kind"}},
 		{name: "duplicate entry is rejected", selfRef: true, apiVersions: []string{sm, sm},
 			wantErrs: []string{"must be a unique group/version/Kind"}},
 	}

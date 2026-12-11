@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode"
 
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
@@ -261,9 +262,10 @@ type ComponentConfig struct {
 	// the cluster's discovered API versions from the render, so a chart
 	// that gates on `.Capabilities.APIVersions.Has` sees none of them
 	// and either omits the resource or, as kubeflow-trainer's JobSet
-	// ServiceMonitor does, fails the render. A fresh install skips the
-	// diff, so this surfaces only on a re-apply. Valid only with
-	// HasSelfRefCRDs or ManifestsUseChartCRDs.
+	// ServiceMonitor does, fails the render. Every helmfile diff and
+	// apply then fails, a first install included unless it runs with
+	// --skip-diff-on-install. Valid only with HasSelfRefCRDs or
+	// ManifestsUseChartCRDs.
 	// See https://github.com/NVIDIA/aicr/issues/4346.
 	DiffAPIVersions []string `yaml:"diffAPIVersions,omitempty"`
 
@@ -989,7 +991,7 @@ func (r *ComponentRegistry) Validate() []error {
 		}
 		seenAPIVersions := make(map[string]bool, len(comp.DiffAPIVersions))
 		for _, v := range comp.DiffAPIVersions {
-			if v == "" || strings.ContainsAny(v, " \t") || !strings.Contains(v, "/") || seenAPIVersions[v] {
+			if v == "" || strings.ContainsFunc(v, unicode.IsSpace) || !strings.Contains(v, "/") || seenAPIVersions[v] {
 				errs = append(errs, errors.New(errors.ErrCodeInvalidRequest,
 					fmt.Sprintf("component %q: diffAPIVersions entry %q must be a unique group/version/Kind or version/Kind", comp.Name, v)))
 			}

@@ -29,6 +29,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/recipe/providertest"
 )
 
 const testBundlerVersion = "v1.0.0"
@@ -829,7 +830,7 @@ func TestBuildHelmfile_DisableValidationBothFlags(t *testing.T) {
 // registry's diffAPIVersions must reach every release of the component that
 // carries the bypass, and no other release. kubeflow-trainer's JobSet
 // subchart fails its render without ServiceMonitor, which broke every
-// re-apply of a training bundle.
+// helmfile diff and apply of a training bundle.
 func TestBuildHelmfile_DiffAPIVersions(t *testing.T) {
 	const sm = "monitoring.coreos.com/v1/ServiceMonitor"
 	folders := []localformat.Folder{
@@ -881,6 +882,55 @@ func TestBuildHelmfile_DiffAPIVersions(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "apiVersions:\n    - "+sm+"\n") {
 		t.Errorf("rendered release lacks the helmfile apiVersions key:\n%s", out)
+	}
+}
+
+// TestComponentFlagsByName_DiffAPIVersions pins the registry half of #4346:
+// diffAPIVersions travels from the recipe's registry into componentFlags,
+// and the flags map holds its own copy of the list.
+func TestComponentFlagsByName_DiffAPIVersions(t *testing.T) {
+	const sm = "monitoring.coreos.com/v1/ServiceMonitor"
+	registry := []byte(`apiVersion: aicr.run/v1beta1
+kind: ComponentRegistry
+components:
+  - name: trainer
+    displayName: Trainer
+    class: ops
+    hasSelfRefCRDs: true
+    diffAPIVersions:
+      - ` + sm + `
+    helm:
+      defaultRepository: https://charts.example.com
+      defaultChart: trainer
+      defaultVersion: 1.0.0
+  - name: plain
+    displayName: Plain
+    class: ops
+    helm:
+      defaultRepository: https://charts.example.com
+      defaultChart: plain
+      defaultVersion: 1.0.0
+`)
+	provider := providertest.NewMap(map[string][]byte{"registry.yaml": registry})
+	refs := []recipe.ComponentRef{{Name: "trainer"}, {Name: "plain"}}
+	flags, err := componentFlagsByName(refs, provider)
+	if err != nil {
+		t.Fatalf("componentFlagsByName() error = %v", err)
+	}
+	if got := flags["trainer"].DiffAPIVersions; !slices.Equal(got, []string{sm}) {
+		t.Fatalf("trainer DiffAPIVersions = %v, want [%s]", got, sm)
+	}
+	if got := flags["plain"].DiffAPIVersions; got != nil {
+		t.Errorf("plain DiffAPIVersions = %v, want nil", got)
+	}
+
+	again, err := componentFlagsByName(refs, provider)
+	if err != nil {
+		t.Fatalf("componentFlagsByName() second call error = %v", err)
+	}
+	flags["trainer"].DiffAPIVersions[0] = "mutated"
+	if got := again["trainer"].DiffAPIVersions; !slices.Equal(got, []string{sm}) {
+		t.Errorf("a caller's write leaked into the registry: DiffAPIVersions = %v", got)
 	}
 }
 
