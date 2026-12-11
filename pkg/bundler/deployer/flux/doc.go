@@ -94,8 +94,8 @@ patches apply only to a release that Flux first installed client-side, when
 upgrading from a bundle generated before the change. Without the patch, the
 gpu-operator-ocp-olm and cert-manager-ocp-olm upgrade, the
 network-operator-ocp-olm upgrade from a bundle newer than v1.4.0, and the
-nfd-ocp-olm upgrade of a bundle that sets openshiftVersion adopt the
-Subscription without its pin while the HelmRelease reports success. From
+nfd-ocp-olm upgrade of a bundle that pins NFD (openshiftVersion or
+subscription.startingCSV) adopt the Subscription without its pin while the HelmRelease reports success. From
 v1.4.0 or earlier, the network-operator-ocp-olm upgrade adopts the old
 all-namespaces OperatorGroup unchanged, so the approved CSV fails with
 UnsupportedOperatorGroup and the Network Operator never runs (see the OpenShift

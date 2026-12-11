@@ -977,9 +977,9 @@ Flux hook-to-resource migrations (git and OCI output):
   Flux first installed client-side, when upgrading from a bundle generated
   before the change. Without the patch, the gpu-operator-ocp-olm and
   cert-manager-ocp-olm upgrade, the network-operator-ocp-olm upgrade from a
-  bundle newer than v1.4.0, and the nfd-ocp-olm upgrade of a bundle that sets
-  openshiftVersion keep the Subscription unpinned while the HelmRelease
-  reports success. From v1.4.0 or earlier, the network-operator-ocp-olm upgrade keeps
+  bundle newer than v1.4.0, and the nfd-ocp-olm upgrade of a bundle that pins
+  NFD (openshiftVersion or subscription.startingCSV) keep the Subscription
+  unpinned while the HelmRelease reports success. From v1.4.0 or earlier, the network-operator-ocp-olm upgrade keeps
   the old all-namespaces OperatorGroup, so the approved CSV fails with
   UnsupportedOperatorGroup and the Network Operator never runs (see the
   OpenShift guide's "Network Operator Subscription Rename"); see the catalog
