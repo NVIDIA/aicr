@@ -57,6 +57,7 @@ metadata:
   labels:
     app: train
 spec:
+  restartPolicy: Never
   schedulingGroup:
     podGroupName: train
   resourceClaims:
@@ -77,6 +78,7 @@ metadata:
   labels:
     app: train
 spec:
+  restartPolicy: Never
   schedulingGroup:
     podGroupName: train
   resourceClaims:
@@ -97,6 +99,7 @@ metadata:
   labels:
     app: train
 spec:
+  restartPolicy: Never
   schedulingGroup:
     podGroupName: train
   resourceClaims:
@@ -117,6 +120,7 @@ metadata:
   labels:
     app: train
 spec:
+  restartPolicy: Never
   schedulingGroup:
     podGroupName: train
   resourceClaims:
