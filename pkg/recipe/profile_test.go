@@ -1808,6 +1808,17 @@ func TestValidateProfileLockInstallGatePresence(t *testing.T) {
 	err = result.ValidateProfileLock(ctx, shipped, map[string]map[string]any{}, nil)
 	errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest,
 		`profile-owned component presence diverged for "gpu-operator"`)
+
+	installs, err := store.BuildRecipeResultWithProfile(ctx, &Criteria{Service: CriteriaServiceAKS}, "gpuStack=installs")
+	if err != nil {
+		t.Fatalf("BuildRecipeResultWithProfile() error = %v", err)
+	}
+	dropped := slices.DeleteFunc(append([]ComponentRef(nil), installs.ComponentRefs...), func(ref ComponentRef) bool {
+		return ref.Name == "gpu-operator"
+	})
+	err = installs.ValidateProfileLock(ctx, dropped, map[string]map[string]any{}, nil)
+	errorstest.WantError(t, err, aicrerrors.ErrCodeInvalidRequest,
+		`profile-owned component "gpu-operator" is absent or disabled in the output`)
 }
 
 func TestValidateProfileLockOptionalComponent(t *testing.T) {
