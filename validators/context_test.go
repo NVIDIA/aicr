@@ -17,11 +17,14 @@ package validators
 import (
 	"bytes"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/recipe"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -287,6 +290,37 @@ func TestCheckTimeoutFromEnv(t *testing.T) {
 			gotWarn := strings.Contains(buf.String(), "ignoring malformed AICR_CHECK_TIMEOUT")
 			if gotWarn != tt.wantWarn {
 				t.Errorf("warn emitted = %v, want %v (log output: %q)", gotWarn, tt.wantWarn, buf.String())
+			}
+		})
+	}
+}
+
+// A recipe saved by an earlier release is validated as written, so the
+// validation input can carry the earlier accelerator value. The checks key
+// on the current one, so the input is read with it.
+func TestLoadValidationInputReadsEarlierAcceleratorAsCurrent(t *testing.T) {
+	tests := []struct {
+		name  string
+		given string
+		want  recipe.CriteriaAcceleratorType
+	}{
+		{"the earlier value", "vr200", recipe.CriteriaAcceleratorVeraRubinNVL72},
+		{"the current value", "vera-rubin-nvl72", recipe.CriteriaAcceleratorVeraRubinNVL72},
+		{"another accelerator", "h100", recipe.CriteriaAcceleratorH100},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "validation.yaml")
+			doc := "config: {}\ncriteria:\n  service: rke2\n  accelerator: " + tt.given + "\n"
+			if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
+				t.Fatalf("setup: %v", err)
+			}
+			validation, err := loadValidationInput(path)
+			if err != nil {
+				t.Fatalf("loadValidationInput: %v", err)
+			}
+			if got := validation.Criteria.Accelerator; got != tt.want {
+				t.Errorf("criteria.accelerator = %q, want %q", got, tt.want)
 			}
 		})
 	}

@@ -433,6 +433,9 @@ func warnRetainedValidatorBinding(shared validateSharedResolved, validatorSA str
 		"cleanupHint", "kubectl delete clusterrolebinding -l app.kubernetes.io/name=aicr-validator")
 }
 
+// flagBundle names the bundle that deployed the recipe being validated.
+const flagBundle = "bundle"
+
 // validationConfig holds all parameters for a validation run.
 type validationConfig struct {
 	// Input
@@ -442,6 +445,10 @@ type validationConfig struct {
 	// (--skip-check / spec.validate.execution.skipChecks). Empty runs every
 	// check the recipe declares.
 	skipChecks []string
+
+	// bundleDir is the bundle that deployed the recipe (--bundle). Empty
+	// validates without one.
+	bundleDir string
 
 	// runID is generated once, up front, for the whole `aicr validate`
 	// invocation (see validateCmd's Action) and reused here instead of a
@@ -642,6 +649,9 @@ func runValidation(
 	// knob did.
 	if len(cfg.skipChecks) > 0 {
 		opts = append(opts, aicr.WithValidationSkipChecks(cfg.skipChecks...))
+	}
+	if cfg.bundleDir != "" {
+		opts = append(opts, aicr.WithValidationBundle(cfg.bundleDir))
 	}
 
 	results, validationErr := client.ValidateState(ctx, rec, snap, opts...)
@@ -928,6 +938,19 @@ func validateCmdFlags() []cli.Flag {
 	If not provided, an agent will be deployed to capture a fresh snapshot.`,
 			Category: catInput,
 		},
+		&cli.StringFlag{
+			Name: flagBundle,
+			Usage: `Directory of the bundle, as aicr bundle wrote it, that deployed the recipe.
+	The secondary-network-attachment check then probes the networks that bundle's
+	deployer rendered. For a Flux bundle that is the rendering with the chart
+	version and namespace the bundle records; without --bundle, a templated network
+	manifest is only compared across guessed values. For OCI output, pass the
+	./bundle directory aicr bundle stages, not the oci-layout: directory.
+	A directory that is not a bundle fails every run, --no-cluster included.
+	A cluster run also fails when the bundle leaves out a component, or a Flux
+	bundle builds no chart, for a manifest that declares a secondary network.`,
+			Category: catInput,
+		},
 		&cli.StringSliceFlag{
 			Name: "phase",
 			Usage: `Validation phase(s) to run (can be repeated).
@@ -1030,7 +1053,7 @@ func validateCmdFlags() []cli.Flag {
 		},
 		&cli.BoolFlag{
 			Name:     "no-cleanup",
-			Usage:    "Skip removal of Job and RBAC resources on completion (leaves the per-run validator cluster-admin binding active unless --validator-service-account-name is set)",
+			Usage:    "Skip removal of Job and RBAC resources on completion, and of the workload namespaces a check leaves behind when the run gives up waiting on it (leaves the per-run validator cluster-admin binding active unless --validator-service-account-name is set)",
 			Category: catAgentDeployment,
 		},
 		&cli.BoolFlag{
@@ -1099,7 +1122,7 @@ func validateEvidenceFlags() []cli.Flag {
 		},
 		&cli.StringFlag{
 			Name: "emit-attestation",
-			Usage: `Directory to write a recipe-evidence attestation bundle (predicate v3; signed when --push is set, unless --no-sign).
+			Usage: `Directory to write a recipe-evidence attestation bundle (predicate v4; signed when --push is set, unless --no-sign).
 	Produces summary-bundle/ and pointer.yaml suitable for copying to recipes/evidence/<recipe>/<source>/<digest>.yaml (see the emit 'copyTo' hint).
 	The bundle is minimized by default (sensitive snapshot fields and CTRF logs removed); use --full to ship raw payloads.
 	See ADR-007 (docs/design/007-recipe-evidence.md).`,
@@ -1109,8 +1132,9 @@ func validateEvidenceFlags() []cli.Flag {
 			Name: flagFull,
 			Usage: `Emit the full (unredacted) evidence bundle. By default the bundle is minimized:
 	the snapshot is reduced to an allowlisted set of fields and per-test CTRF stdout/message are omitted,
-	so node names, provider instance IDs, the node label/taint set, OS tuning, and raw container logs are
-	not published. --full restores the complete payloads. The cryptographic verification story
+	so node names, provider instance IDs, the node label/taint set, OS tuning, raw container logs, and
+	workload image observations are withheld. --full restores the complete payloads, including Pod
+	identities and full image references. The cryptographic verification story
 	(predicate digests, manifest binding, signature) holds either way.`,
 			Category: catEvidence,
 		},
@@ -1120,22 +1144,24 @@ func validateEvidenceFlags() []cli.Flag {
 			// would silently disable the gate for every later run in that shell
 			// or CI job — the same "applied from habit" failure AICR_VALIDATOR_IMAGE_TAG
 			// caused in #2873. Opting out must be argued per invocation.
-			Usage: `Emit the attestation even when a validator image resolves to a mutable tag.
-	Emission otherwise fails closed: the predicate identifies the validators that ran by tag alone, so a moving
-	tag (:edge, :latest) leaves the attestation naming a reference that can later resolve to different validator
-	code. Immutable tags are :vX.Y.Z, :sha-<commit>, :uat-<run-id>, and digest-pinned refs.
-	The usual cause is a stale AICR_VALIDATOR_IMAGE_TAG override — unset it before a conformance run rather than
-	reaching for this flag. Reserve the flag for disposable evidence (a local demo, a side-loaded smoke lane).
-	There is no environment-variable or config-file equivalent: the opt-out must be passed per invocation.`,
+			Usage: `Emit the attestation even when a validator image has a mutable tag and lacks a recorded digest or platform.
+	Emission otherwise fails closed, because a moving tag (:edge, :latest) can later resolve to different validator
+	code. An image a check ran is pinned by the digest its pod reported and the platform it printed, when both
+	were recorded. Others need a digest-pinned ref, or an immutable tag (:vX.Y.Z, :sha-<commit>, :uat-<run-id>) on
+	an image under ghcr.io/nvidia/aicr-validators/. The usual cause is a stale AICR_VALIDATOR_IMAGE_TAG override. Unset it before a
+	conformance run rather than reaching for this flag. Reserve the flag for disposable evidence (a local demo, a
+	side-loaded smoke lane). There is no environment-variable or config-file equivalent, so the opt-out must be
+	passed per invocation.`,
 			Category: catEvidence,
 		},
 		&cli.StringFlag{
 			Name: "bom",
 			Usage: `Path to a CycloneDX BOM (bom.cdx.json) to embed in the evidence bundle.
-	Optional with --emit-attestation: when omitted, aicr synthesizes a
-	recipe-bound BOM from the recipe's component refs + the validator
-	catalog images that ran. Pass an explicit path for an exhaustive
-	BOM (e.g., produced by 'make bom').`,
+	Optional with --emit-attestation. When omitted, aicr synthesizes a
+	recipe-bound BOM from the recipe's component refs, the recorded
+	validator images (each at its recorded digest if it has one), and the
+	cluster images observed in the snapshot. Pass an
+	explicit path for an exhaustive BOM (e.g., produced by 'make bom').`,
 			Category: catEvidence,
 		},
 		&cli.StringFlag{
@@ -1294,7 +1320,7 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 `,
 		Flags: validateCmdFlags(),
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			if err := validateSingleValueFlags(cmd, "recipe", "snapshot", "output", "config", "namespace", "image", "job-name", "service-account-name", flagValidatorSA, "timeout", "data", "evidence-dir", "emit-attestation", "bom", "aks-gpu-pools", "oke-addons", "gke-gpu-pools", flagPush, flagImageRefs, flagIdentityToken, flagSigningKey, flagFulcioURL, flagRekorURL, flagSigningConfig); err != nil {
+			if err := validateSingleValueFlags(cmd, "recipe", "snapshot", flagBundle, "output", "config", "namespace", "image", "job-name", "service-account-name", flagValidatorSA, "timeout", "data", "evidence-dir", "emit-attestation", "bom", "aks-gpu-pools", "oke-addons", "gke-gpu-pools", flagPush, flagImageRefs, flagIdentityToken, flagSigningKey, flagFulcioURL, flagRekorURL, flagSigningConfig); err != nil {
 				return err
 			}
 
@@ -1508,6 +1534,7 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 			return runValidation(ctx, client, rec, snap, validationConfig{
 				phases:                      phases,
 				skipChecks:                  skipChecks,
+				bundleDir:                   cmd.String(flagBundle),
 				runID:                       runID,
 				kubeconfig:                  kubeconfig,
 				output:                      cmd.String("output"),
@@ -1553,6 +1580,10 @@ func validateClient(ctx context.Context, cmd *cli.Command, cfg *aicr.Config, evi
 	client, err := recipeClientFromCmd(ctx, cmd, cfg)
 	if err != nil {
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to initialize data provider")
+	}
+	if err = checkOutputPaths(client, serializerOutputPath(cmd.String("output")), lexicalOutputPath(cmd.String(flagImageRefs))); err != nil {
+		_ = client.Close()
+		return nil, err
 	}
 	if evidenceDir == "" {
 		return client, nil

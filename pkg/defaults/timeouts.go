@@ -31,6 +31,15 @@ const (
 	// TopologyListPageSize to bound memory on large clusters.
 	K8sPodListPageSize = int64(500)
 
+	// K8sWorkloadImageMaxRows bounds the retained per-container observations.
+	K8sWorkloadImageMaxRows = 256
+	// K8sWorkloadImageMaxBytes bounds the retained rows as compact JSON.
+	K8sWorkloadImageMaxBytes = 64 << 10
+	// K8sWorkloadImageMaxNodeReads bounds distinct optional Node reads per scan.
+	K8sWorkloadImageMaxNodeReads = 8
+	// K8sWorkloadImageNodeTimeout caps optional enrichment within the collector deadline.
+	K8sWorkloadImageNodeTimeout = 2 * time.Second
+
 	// NFDDetectionTimeout is the timeout for NFD-based hardware detection.
 	// PCI enumeration and kernel module listing are fast local operations
 	// reading from sysfs/procfs, so a short timeout is sufficient.
@@ -172,11 +181,12 @@ const (
 	// deadline-exceeded. The largest is the inference-perf catalog timeout
 	// (65m, which covers the model-cache populate + cold-start benchmark
 	// phases): 65m + 3m headroom + 60s grace + 5s margin + 30s capture + 90s
-	// termination wait = 71m05s — not CheckExecutionTimeout (55m, the
-	// fallback when no catalog timeout is set). 75m keeps margin above that
-	// for orchestration overhead (snapshot agent, RBAC, namespace setup). The
-	// catalog-vs-facade relationship is asserted in
-	// pkg/validator/catalog/catalog_test.go.
+	// termination wait = 71m05s, plus 3m of workload-namespace cleanup
+	// (ValidatorWorkloadNamespaceCleanupTimeout) when the wait failed =
+	// 74m05s — not CheckExecutionTimeout (55m, the fallback when no catalog
+	// timeout is set). 75m keeps margin above that for orchestration overhead
+	// (snapshot agent, RBAC, namespace setup). The catalog-vs-facade
+	// relationship is asserted in pkg/validator/catalog/catalog_test.go.
 	ValidationOperationTimeout = 75 * time.Minute
 
 	// VerifyOperationTimeout is the facade-level upper bound for a single
@@ -231,9 +241,11 @@ const (
 	// a foreground delete, so the Job stays visible, with a deletion
 	// timestamp, while its pods terminate — and the next check's Job appears
 	// only after the remaining pod-termination wait
-	// (K8sPodTerminationWaitTimeout) plus, between phases, the result
-	// ConfigMap write, the dependency-affinity scan and the Job apply. Not
-	// all of those carry a hard budget, so the between-checks gap has no
+	// (K8sPodTerminationWaitTimeout), the workload-namespace cleanup that
+	// follows a check whose wait failed
+	// (ValidatorWorkloadNamespaceCleanupTimeout) and, between phases, the
+	// result ConfigMap write, the dependency-affinity scan and the Job apply.
+	// Not all of those carry a hard budget, so the between-checks gap has no
 	// proven bound: the window is a conservative margin over the usual gap,
 	// and a run stalled between checks for longer cannot be told from a
 	// dead one. The observation lists the run-labeled Jobs once and then
@@ -241,7 +253,8 @@ const (
 	// the apiserver ends early is an anomaly (routine watch timeouts are
 	// 30+ minutes), so it aborts the apply with nothing deleted rather than
 	// re-watching.
-	ValidationSweepSettleWindow = K8sPodTerminationWaitTimeout + 2*K8sCleanupTimeout
+	ValidationSweepSettleWindow = K8sPodTerminationWaitTimeout + 2*K8sCleanupTimeout +
+		ValidatorWorkloadNamespaceCleanupTimeout
 )
 
 // StaticValidationTimeout bounds a complete static recipe validation run.
@@ -1116,6 +1129,11 @@ const (
 	PreflightCleanupTimeout = 30 * time.Second
 )
 
+// ConfigMapMaxBytes is the most the values of one ConfigMap may total (the
+// API server's limit of 1 MiB; keys are not counted). The validation input is checked against
+// it before validator Jobs launch.
+const ConfigMapMaxBytes = 1 << 20
+
 // HTTP response limits for conformance checks.
 const (
 	// HTTPResponseBodyLimit is the maximum size in bytes for HTTP response bodies
@@ -1178,6 +1196,12 @@ const (
 	// path (e.g., /proc symlink, NFS mount) before os.ReadFile would
 	// allocate the whole file into memory.
 	MaxBOMBytes int64 = 8 * 1024 * 1024 // 8 MiB
+
+	// MaxClusterExportBytes caps each file tools/mirror-coverage reads, an
+	// `aicr mirror list` document or a `kubectl get pods -o json` export. A
+	// pod export runs about 14 KiB per pod, so 1 GiB holds roughly 75,000
+	// pods while bounding a path such as /dev/zero before it exhausts memory.
+	MaxClusterExportBytes int64 = 1024 * 1024 * 1024 // 1 GiB
 
 	// MaxOpenVEXBytes caps the size of an OpenVEX document read from disk
 	// (the `.openvex.json` source that tools/openvex-bind projects onto a
@@ -1383,6 +1407,19 @@ const (
 	EnvHelmRepositoryPassword = "HELM_REPOSITORY_PASSWORD"
 )
 
+// Recipe catalog the API server serves, selected at startup as the CLI's
+// --data and --external-only flags select it.
+const (
+	// EnvServerDataDir names an external catalog directory. Unset or empty
+	// serves the embedded catalog.
+	EnvServerDataDir = "AICR_DATA_DIR"
+
+	// EnvServerExternalOnly serves EnvServerDataDir without the embedded
+	// catalog. Parsed by strconv.ParseBool; any other value, or a true value
+	// without EnvServerDataDir, stops the server from starting.
+	EnvServerExternalOnly = "AICR_EXTERNAL_ONLY"
+)
+
 // Server-side bundle-signing configuration (see "Server-Side Signing" in docs/user/api-reference.md).
 const (
 	// EnvSigningKey selects KMS-backed (Mode A) signing. Value is a cosign
@@ -1436,10 +1473,10 @@ const (
 	// EnvBinaryAttestationIdentityRegexp overrides the certificate-identity
 	// pattern the server pins its own binary attestation to. Unset uses the
 	// release-workflow default (verifier.TrustedRepositoryPattern). A custom
-	// value MUST still contain "NVIDIA/aicr" (enforced by
-	// verifier.ValidateIdentityPattern) so it stays pinned to the NVIDIA org;
-	// it retargets WHICH NVIDIA workflow attested the binary (e.g. an e2e
-	// workflow), not the org. Mirrors the CLI's --certificate-identity-regexp.
+	// value MUST still begin with the https://github.com/NVIDIA/aicr/ prefix
+	// (enforced by verifier.ValidateIdentityPattern) so it stays pinned to that
+	// repository; it retargets WHICH NVIDIA/aicr workflow attested the binary
+	// (e.g. an e2e workflow), not the repository. Mirrors the CLI's --certificate-identity-regexp.
 	EnvBinaryAttestationIdentityRegexp = "AICR_BINARY_ATTESTATION_IDENTITY_REGEXP"
 )
 
@@ -1522,6 +1559,17 @@ const (
 	ValidationCancellationBudget = 2*K8sCleanupTimeout +
 		ValidatorTerminationGracePeriod + ValidatorTerminationWaitMargin
 
+	// ValidatorWorkloadNamespaceCleanupTimeout bounds the orchestrator's
+	// deletion of, and wait for, the namespaces labeled with a run's ID after
+	// it abandons a check whose wait failed: the check's pod is killed with
+	// its Job, so its own namespace cleanup never runs. It covers the 2-3
+	// minute Dynamo finalizer cascade InferenceNamespaceTerminationWait
+	// allows for, but stays shorter so the longest embedded check's
+	// abandon-path envelope fits under ValidationOperationTimeout (asserted
+	// in pkg/validator/catalog). Expiry stops only the wait, not the deletion,
+	// and is reported on the check's result.
+	ValidatorWorkloadNamespaceCleanupTimeout = 3 * time.Minute
+
 	// ValidatorMaxStdoutLines is the maximum number of stdout lines captured
 	// per validator. Lines beyond this are truncated (keeping the last N lines)
 	// to prevent ConfigMap overflow.
@@ -1532,6 +1580,16 @@ const (
 	// number of dropped characters. Prevents oversized report output from
 	// inline JSON payloads (e.g., Prometheus metric scrapes).
 	ValidatorMaxStdoutLineLength = 512
+
+	// ValidatorMaxImageRecords is the maximum number of image records kept
+	// per validator result. Records past it are dropped.
+	ValidatorMaxImageRecords = 16
+
+	// ValidatorMaxImageRefLength is the maximum length of an image reference
+	// kept in a validator result. It fits a 253-character registry host with
+	// a port, a 255-character repository path, a 128-character tag and a
+	// digest.
+	ValidatorMaxImageRefLength = 1024
 
 	// ValidatorMaxTerminationMsgBytes bounds the container termination message
 	// copied into a validator result. kubelet caps the message at 4 KiB
@@ -1549,6 +1607,17 @@ const (
 
 	// ValidatorLogReadRetryDelay is the pause between those attempts.
 	ValidatorLogReadRetryDelay = 2 * time.Second
+
+	// ValidatorOutputDrainTimeout bounds how long validators.Run waits, after
+	// the check returns, for the check's filtered output to reach the
+	// container's stdout and stderr before exiting. When it expires, Run waits
+	// up to the same time again for a held partial line to be written.
+	ValidatorOutputDrainTimeout = 5 * time.Second
+
+	// ValidatorOutputLineLimit is the partial-line length, in bytes, at which
+	// validators.Run stops waiting for a newline and writes the line with one
+	// added.
+	ValidatorOutputLineLimit = 64 << 10
 
 	// ImagePullSecretCopyTimeout bounds copying one --image-pull-secret Secret
 	// from the validator namespace into a check's per-run namespace (one Get
@@ -1993,6 +2062,22 @@ const (
 
 	// MaxOCIRecipeFiles caps all materialized filesystem nodes.
 	MaxOCIRecipeFiles = 4096
+)
+
+// Secondary-network attachment probe budget (the deployment-phase
+// secondary-network-attachment check). Both sit inside the check's catalog
+// timeout, which TestSecondaryNetworkAttachmentCatalogEnvelope in
+// pkg/validator/catalog pins above their sum.
+const (
+	// SecondaryNetworkProbeTimeout bounds one attachment probe pod reaching a
+	// terminal phase: the probe image pull, sandbox creation through Multus
+	// and the network's CNI, and a shell that lists the pod's interfaces.
+	SecondaryNetworkProbeTimeout = 75 * time.Second
+
+	// SecondaryNetworkProbeReportReserve is the part of the check budget the
+	// probe wait leaves unused, so the events of a probe stuck in sandbox
+	// creation can still be read and reported before the check's own deadline.
+	SecondaryNetworkProbeReportReserve = 15 * time.Second
 )
 
 // AtRiskListPageSize is the most objects the at-risk scan asks for in one List

@@ -36,6 +36,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	v1alpha1 "aicr.run/api/operator/v1alpha1"
 	"aicr.run/pkg/operator/aicrjob"
@@ -186,6 +187,9 @@ type RolloutReconciler struct {
 	steps pendingEvents
 	// plans holds the content each plan references, for retention.
 	plans planRefs
+	// wrap, when set, wraps the reconciler SetupWithManager registers, so a
+	// test can see each request a watch enqueues.
+	wrap func(reconcile.Reconciler) reconcile.Reconciler
 }
 
 // pendingEvents are step Events held until the status that records their
@@ -314,16 +318,7 @@ func (r *RolloutReconciler) reconcile(ctx context.Context, rt *v1alpha1.ClusterR
 	resolved := meta.FindStatusCondition(rt.Status.Conditions, v1alpha1.ConditionResolved)
 	resolvedNow := resolved != nil && resolved.ObservedGeneration == rt.Generation && resolved.Status == metav1.ConditionTrue
 	target := r.target(rt)
-	// A stalled resolution, such as a cluster that no longer matches its
-	// criteria, holds a rollout in progress at its next step boundary.
-	hold := ""
-	switch {
-	case resolved != nil && resolved.Status == metav1.ConditionFalse && resolved.Reason != ReasonResolving:
-		v.stalled, v.stalledReason, v.stalledMsg = true, resolved.Reason, resolved.Message
-		hold = resolved.Reason
-	case !resolvedNow:
-		v.reconciling, v.reconcilingReason = true, ReasonResolving
-	}
+	hold := r.holdReason(resolved, resolvedNow, v)
 
 	if current == nil {
 		// Another runtime's engine objects stop everything until they are
@@ -406,6 +401,28 @@ func (r *RolloutReconciler) reconcile(ctx context.Context, rt *v1alpha1.ClusterR
 		}
 	}
 	return v, nil
+}
+
+// holdReason names why no rollout to the target is created and a rollout in
+// progress, an Adopt one included, starts no further step, recording it in
+// v: a stalled resolution, such as a cluster that no longer matches its
+// criteria, or an aicr.version outside the supported range. The resolver
+// refuses that version too, but a target resolved under an earlier one
+// stays Resolved until the resolver runs again, and assessment and
+// validation run the configured image.
+func (r *RolloutReconciler) holdReason(resolved *metav1.Condition, resolvedNow bool, v *runtimeView) string {
+	switch unsupported := checkAICRVersion(r.Config); {
+	case resolved != nil && resolved.Status == metav1.ConditionFalse && resolved.Reason != ReasonResolving:
+		v.stalled, v.stalledReason, v.stalledMsg = true, resolved.Reason, resolved.Message
+	case unsupported != nil:
+		v.stalled, v.stalledReason, v.stalledMsg = true, reasonOf(unsupported), errorMessage(unsupported)
+	case !resolvedNow:
+		v.reconciling, v.reconcilingReason = true, ReasonResolving
+		return ""
+	default:
+		return ""
+	}
+	return v.stalledReason
 }
 
 // pendingApproval reports the approval wait of the rollout in progress,
@@ -936,8 +953,9 @@ func nextSuffix(rollouts []v1alpha1.RuntimeRollout, transition string) int {
 // pause, then the steps in order with one engine mutation each. A non-empty
 // supersede ends it at the next step boundary, recording the token of the
 // retry that asked for it, if any. A non-empty hold names why no further step
-// starts, as a pause does; a removal rollout is never held, so a runtime
-// with broken inputs can still be deleted.
+// starts, as a pause does, and validation it keeps from running counts as a
+// step boundary; a removal rollout is never held, so a runtime with broken
+// inputs can still be deleted.
 func (r *RolloutReconciler) advance(ctx context.Context, rt *v1alpha1.ClusterRuntime, ro *v1alpha1.RuntimeRollout, v *runtimeView,
 	supersede, retry, hold string) error {
 
@@ -945,16 +963,24 @@ func (r *RolloutReconciler) advance(ctx context.Context, rt *v1alpha1.ClusterRun
 	if now.After(ro.Spec.Deadline.Time) {
 		return r.finish(ctx, ro, v1alpha1.PhaseExpired, "the rollout deadline passed")
 	}
+	held := hold != "" && !isRemoval(ro)
 	// A step in flight is never abandoned mid-write; validation is not
-	// superseded.
-	atBoundary := ro.Status.Current == nil && ro.Status.Phase != v1alpha1.PhaseValidating
+	// superseded unless a hold keeps it from running.
+	atBoundary := ro.Status.Current == nil && (ro.Status.Phase != v1alpha1.PhaseValidating || held)
 	if supersede != "" && atBoundary {
 		return r.superseded(ctx, ro, supersede, retry)
 	}
 	approval := r.approval(ro, now)
 	if approval == v1alpha1.ApprovalPending {
 		ro.Status.Approval, ro.Status.Phase = approval, v1alpha1.PhaseAwaitingApproval
-		v.stalled, v.stalledReason, v.stalledMsg = true, ReasonAwaitingApproval, "rollout "+ro.Name+" needs approval"
+		msg := "rollout " + ro.Name + " needs approval"
+		if held {
+			// The hold keeps its reason: an approval starts nothing until it
+			// ends, and the stalled alert leaves AwaitingApproval out.
+			v.stalledMsg += "; " + msg
+		} else {
+			v.stalled, v.stalledReason, v.stalledMsg = true, ReasonAwaitingApproval, msg
+		}
 		// The approval is set once and never required later, so the
 		// rollout has waited since it was created.
 		v.awaitingApprovalSince = ro.CreationTimestamp.Time
@@ -968,7 +994,7 @@ func (r *RolloutReconciler) advance(ctx context.Context, rt *v1alpha1.ClusterRun
 		v.readyReason = halt
 		return r.observeHalted(ctx, ro, halt, v)
 	}
-	if hold != "" && !isRemoval(ro) {
+	if held {
 		return r.observeHalted(ctx, ro, hold, v)
 	}
 	if cur := ro.Status.Current; cur != nil && releaseState(ro, cur.Release) == v1alpha1.ReleaseSuspended {
@@ -1105,16 +1131,20 @@ func (r *RolloutReconciler) step(ctx context.Context, p *plan.Document, ro *v1al
 	if err == nil {
 		err = r.prompt(ctx, p, rel, values, verify, obs.Reason)
 	}
-	if err == nil && !verify && (obs.State == argocd.StateMissing || obs.Reason == argocd.ReasonSpecNotWritten) {
+	if err == nil && (obs.State == argocd.StateMissing || obs.Reason == argocd.ReasonSpecNotWritten) &&
+		now.Sub(timeoutFrom(cur)) <= ro.Spec.ActionTimeout.Duration {
 		// The step was recorded, then the operator stopped before its write
 		// landed: make it now, unless the approval ended since,
-		// which no landed mutation outlives.
+		// which no landed mutation outlives. A step that syncs writes its
+		// spec and its sync together, but the engine writes neither while
+		// an earlier sync of the release is pending or running, so the
+		// write is asked for again only within the action timeout.
 		if stop != nil {
 			return false, r.finish(ctx, ro, stop.phase, stop.message)
 		}
 		if err = r.mutate(ctx, p, rel, step, values); err == nil {
 			v.requeue = pollInterval
-			return false, r.saveStatus(ctx, ro, "release "+step.Release+": written again after an interrupted step")
+			return false, r.saveStatus(ctx, ro, "release "+step.Release+": its write did not land; asked for it again")
 		}
 	}
 	if err != nil {

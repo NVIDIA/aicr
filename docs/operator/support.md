@@ -25,16 +25,20 @@ digests it qualified, with the AICR image digest they were qualified against.
 
 | Component | Supported | Tested in CI |
 | --- | --- | --- |
-| AICR | `>=1.0.0, <2.0.0`, enforced by the chart and checked against the version AICR records in its snapshot, recipe, bundle and evidence | v1.0.0 and v1.3.0 |
+| AICR | `>=1.3.0, <2.0.0`, enforced by the chart and checked against the version AICR records in its snapshot, recipe, bundle and evidence | v1.3.0 and v1.4.0 |
 | Kubernetes | 1.34 or later (the chart's `kubeVersion`) | The newest 1.34 patch and 1.37 |
-| Argo CD | v3.4.2 (Argo Helm chart 9.5.14), the release AICR's own CI pins | v3.4.2 |
+| Argo CD | v3.6.4 (Argo Helm chart 10.20.6), the release AICR's own CI pins | v3.6.4 |
 | Deployment engine | Argo CD; a Flux adapter follows | — |
 | Registry | The chart's in-cluster registry, the default; ECR through EKS Pod Identity or IRSA (`aws`); any OCI registry with administrator-provided credentials (`static`) | The in-cluster registry |
 | Cluster shape | One homogeneous accelerator and OS profile per cluster, one `ClusterRuntime` | — |
 
-**AICR.** v1 surfaces are frozen until v2, so any v1 release runs. A v1
-release CI has not exercised is in range but unqualified; release notes list
-the qualified ones. AICR v2 is a new contract and needs a new operator.
+**AICR.** v1 surfaces are frozen until v2, so any v1 release from the floor
+on runs. The floor is v1.3.0 and moves only by decision, never with the
+releases CI tests. CI tests one release of each of the newest three AICR
+minors, ending at the release the operator is built against, and none below
+the floor. A supported release outside that window is in range but
+unqualified; release notes list the qualified ones. AICR v2 is a new contract
+and needs a new operator.
 
 **Kubernetes.** The floor is 1.34, the first release with DRA
 `resource.k8s.io/v1` GA. It stays at 1.34 while managed providers offer
@@ -44,7 +48,7 @@ newest upstream minor. The floor moves only through a design record. Each recipe
 also declares its own Kubernetes constraint, which AICR checks.
 
 **Argo CD.** The operator relies on Application fields and native OCI chart
-sources confirmed on v3.4.2. It moves when AICR's pin moves.
+sources confirmed on v3.6.4. It moves when AICR's pin moves.
 
 ## When qualification goes stale
 
@@ -77,8 +81,15 @@ published evidence.
 
 With `spec.validation.deployment: Required`, each rollout runs AICR's
 deployment validation and, when it passes, records the evidence reference on
-the rollout. A run AICR could not finish, and that pushed no evidence of a
-failed check, is run again; only the last run's evidence is recorded:
+the rollout. A run that ends on a transient AICR exit (5, 6, 7 or 9) is run
+again, up to three runs in all, when it pushed no evidence, when its evidence
+cannot be read as a verdict, or when its evidence records a pass. Evidence
+that records failed or unfinished (`other`) checks, or a phase in which no
+check passed, ends the rollout `Failed` on that run, as does any other failed
+run or a third transient exit; while the registry cannot be asked for the
+evidence, no new run starts
+([troubleshooting](troubleshooting.md#validation)). Only the last run's
+evidence is recorded:
 
 ```shell
 kubectl get runtimerollouts -l operator.aicr.run/outcome=Succeeded \
@@ -90,8 +101,8 @@ evidence in your registry's `evidence/` repository. It binds AICR's evidence to
 the runtime, rollout, plan digest, operator and AICR image digests, snapshot,
 chart and validator digests, and the approval. Without a signing key, evidence
 is unsigned: your registry's access control and the recorded digest are its
-integrity boundary. With AICR v1.1.0 or later and `validation.signingKey`, AICR
-signs it with your KMS key, and the binding records the key's fingerprint
+integrity boundary. With `validation.signingKey`, AICR signs it with your KMS
+key, and the binding records the key's fingerprint
 (`aicrEvidence.keyFingerprint`); check the signature with `aicr evidence
 verify --key`. Key-signed evidence is for your own use: AICR's upstream
 evidence gate accepts only keyless signatures.

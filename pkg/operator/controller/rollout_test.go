@@ -36,6 +36,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 
 	v1alpha1 "aicr.run/api/operator/v1alpha1"
+	"aicr.run/pkg/operator/aicrjob"
 	"aicr.run/pkg/operator/defaults"
 	"aicr.run/pkg/operator/discovery"
 	"aicr.run/pkg/operator/engine/argocd"
@@ -64,6 +65,7 @@ type fakeEngine struct {
 	drifted       map[string]bool   // release -> Observe reports SpecDrifted
 	missing       map[string]bool   // release -> Observe reports Missing
 	priorFailed   map[string]bool   // release -> Observe reports PriorSyncFailed until a Verify
+	verifyIdle    bool              // Verify writes nothing, as the adapter does while an earlier sync is pending or running
 	unhealthy     map[string]string // release -> Observe reports Progressing with this reason at its written plan
 	detail        map[string]string // release -> the Argo CD error text Observe carries with that reason
 	observeErr    error             // Observe fails with it
@@ -113,11 +115,17 @@ func (f *fakeEngine) Ensure(_ context.Context, p *plan.Document, r *plan.Release
 
 // Verify writes the Application with a sync, as the adapter does.
 func (f *fakeEngine) Verify(_ context.Context, p *plan.Document, r *plan.Release, _ []byte) error {
+	if err := f.inject("Verify "+r.ID, false); err != nil {
+		return err
+	}
+	if f.verifyIdle {
+		return nil
+	}
 	f.ensured[r.ID] = p.DesiredStateDigest
 	f.verified[r.ID]++
 	f.order = append(f.order, "Verify "+r.ID)
 	f.track(r.ID, p.DesiredStateDigest)
-	return nil
+	return f.inject("Verify "+r.ID, true)
 }
 
 func (f *fakeEngine) inject(op string, landed bool) error {
@@ -177,12 +185,15 @@ func (f *fakeEngine) Observe(_ context.Context, p *plan.Document, r *plan.Releas
 }
 
 func (f *fakeEngine) Remove(_ context.Context, _, name, uid, _ string) error {
+	if err := f.inject("Remove "+name, false); err != nil {
+		return err
+	}
 	f.order = append(f.order, "Remove "+name)
 	if err := f.removeRefused[name]; err != nil {
 		return err
 	}
 	f.removed[name] = uid
-	return nil
+	return f.inject("Remove "+name, true)
 }
 
 func (f *fakeEngine) Retired(_ context.Context, name, uid string) (argocd.Observation, error) {
@@ -193,7 +204,9 @@ func (f *fakeEngine) Retired(_ context.Context, name, uid string) (argocd.Observ
 		f.inventory = slices.DeleteFunc(f.inventory, func(i argocd.InventoryItem) bool { return i.ReleaseID == name })
 		return argocd.Observation{State: argocd.StateReady, Reason: argocd.ReasonRetired}, nil
 	}
-	if f.deletePending[name] {
+	if f.deletePending[name] || f.removed[name] != uid {
+		// As the adapter reports an Application without a deletion
+		// timestamp: its delete never landed.
 		return argocd.Observation{State: argocd.StateProgressing, Reason: "DeletePending"}, nil
 	}
 	return argocd.Observation{State: argocd.StateProgressing, Reason: "Deleting"}, nil
@@ -773,6 +786,129 @@ func TestResolutionStallHoldsTheRollout(t *testing.T) {
 	}
 }
 
+// An aicr.version outside the supported range holds the runtime as a
+// stalled resolution does, before the resolver has run under it: no
+// rollout to the target is created, no transition is assessed, and a
+// rollout in progress starts no further step until the version is
+// supported again. The
+// operator also refuses a prerelease without the opt-in at startup.
+func TestUnsupportedAICRHoldsTheRuntime(t *testing.T) {
+	for _, version := range []string{"v1.2.0", "v2.0.0", "v1.4.0-rc.1"} {
+		t.Run(version, func(t *testing.T) {
+			ctx := testContext(t)
+			unsupported := func(r *RolloutReconciler) {
+				r.Config.AICRVersion = version
+				r.Config.AICRImage = "ghcr.io/nvidia/aicr:" + version + "@sha256:" + strings.Repeat("c", 64)
+			}
+			held := func(what string) {
+				t.Helper()
+				if c := cond(getRuntime(t, ctx), v1alpha1.ConditionStalled); c.Reason != aicrjob.ReasonVersionMismatch {
+					t.Fatalf("%s: Stalled = %+v", what, c)
+				}
+				if jobs := liveJobs(t, ctx, string(aicrjob.StageAssessment)); len(jobs) != 0 {
+					t.Fatalf("%s: %d assessment Jobs", what, len(jobs))
+				}
+			}
+
+			rt := freshRuntime(t, ctx, stabilized)
+			first := putPlan(t, ctx, rt, "50m")
+			resolved(t, ctx, first)
+			engine := newEngine()
+			r, clk := newRollout(t, engine, true)
+			clk.now = time.Now().Add(2 * time.Second)
+			unsupported(r)
+			reconcileRollout(t, ctx, r)
+			held("an install")
+			if ros := rollouts(t, ctx); len(ros) != 0 || len(engine.order) != 0 {
+				t.Fatalf("an install: rollouts %+v, engine writes %v", ros, engine.order)
+			}
+
+			rt = freshRuntime(t, ctx, stabilized)
+			active := putResolved(t, ctx, rt, map[string]string{"service": "eks", "version": "1"}, testRelease("gpu-operator", plan.PhasePrimary, "", `{"a":1}`))
+			target := putResolved(t, ctx, rt, map[string]string{"service": "eks", "version": "2"}, testRelease("gpu-operator", plan.PhasePrimary, "", `{"a":2}`))
+			succeedTo(t, ctx, rt, active)
+			resolved(t, ctx, target)
+			engine = newEngine()
+			engine.inventory = []argocd.InventoryItem{{ReleaseID: "gpu-operator", UID: "u-g", PlanDigest: active}}
+			r, clk = newRollout(t, engine, true)
+			clk.now = time.Now().Add(2 * time.Second)
+			unsupported(r)
+			reconcileRollout(t, ctx, r)
+			held("an assessed upgrade")
+			for _, x := range rollouts(t, ctx) {
+				if x.Spec.ToPlanDigest == target || len(engine.order) != 0 {
+					t.Fatalf("an assessed upgrade: rollout %s, engine writes %v", x.Name, engine.order)
+				}
+			}
+
+			rt = freshRuntime(t, ctx, func(rt *v1alpha1.ClusterRuntime) {
+				rt.Spec.Rollout.StabilizationWindow = &metav1.Duration{Duration: time.Millisecond}
+			})
+			digest := twoReleases(t, ctx, rt)
+			resolved(t, ctx, digest)
+			engine = newEngine()
+			engine.state = argocd.StateProgressing
+			r, _ = newRollout(t, engine, true)
+			supported := *r.Config
+			reconcileRollout(t, ctx, r) // create
+			reconcileRollout(t, ctx, r) // first step started
+			writes := slices.Clone(engine.order)
+			unsupported(r)
+			engine.state = argocd.StateReady
+			reconcileRollout(t, ctx, r)
+			reconcileRollout(t, ctx, r)
+			held("a rollout in progress")
+			ro := rollouts(t, ctx)[0]
+			if releaseState(&ro, "cert-manager") != v1alpha1.ReleaseReady || ro.Status.Current != nil ||
+				!slices.Equal(engine.order, writes) || !strings.Contains(ro.Status.Message, aicrjob.ReasonVersionMismatch) {
+
+				t.Fatalf("a rollout in progress: %+v, engine writes %v", ro.Status, engine.order)
+			}
+			*r.Config = supported
+			reconcileRollout(t, ctx, r)
+			if len(engine.order) != len(writes)+1 {
+				t.Fatalf("the next step did not start once the version was supported: %v", engine.order)
+			}
+		})
+	}
+}
+
+// A hold keeps its reason while the rollout in progress waits for approval,
+// naming the approval in its message; without one the runtime reports
+// AwaitingApproval.
+func TestHoldKeepsItsReasonWhileApprovalIsPending(t *testing.T) {
+	ctx := testContext(t)
+	rt := freshRuntime(t, ctx, func(rt *v1alpha1.ClusterRuntime) {
+		rt.Spec.Rollout.StabilizationWindow = &metav1.Duration{Duration: time.Millisecond}
+	})
+	resolved(t, ctx, putPlan(t, ctx, rt, "50m"))
+	engine := newEngine()
+	r, _ := newRollout(t, engine, false)
+	supported := *r.Config
+	reconcileRollout(t, ctx, r)
+	reconcileRollout(t, ctx, r)
+	ro := rollouts(t, ctx)[0]
+	if c := cond(getRuntime(t, ctx), v1alpha1.ConditionStalled); ro.Status.Phase != v1alpha1.PhaseAwaitingApproval || c.Reason != ReasonAwaitingApproval {
+		t.Fatalf("before the hold: rollout %+v, Stalled %+v", ro.Status, c)
+	}
+
+	r.Config.AICRVersion = "v1.2.0"
+	reconcileRollout(t, ctx, r)
+	c := cond(getRuntime(t, ctx), v1alpha1.ConditionStalled)
+	if c.Reason != aicrjob.ReasonVersionMismatch || !strings.Contains(c.Message, ro.Name+" needs approval") {
+		t.Fatalf("held while approval is pending: Stalled = %+v", c)
+	}
+	if ro = rollouts(t, ctx)[0]; ro.Status.Phase != v1alpha1.PhaseAwaitingApproval || len(engine.ensured) != 0 {
+		t.Fatalf("held while approval is pending: rollout %+v, ensured %v", ro.Status, engine.ensured)
+	}
+
+	*r.Config = supported
+	reconcileRollout(t, ctx, r)
+	if c := cond(getRuntime(t, ctx), v1alpha1.ConditionStalled); c.Reason != ReasonAwaitingApproval {
+		t.Fatalf("once the version is supported: Stalled = %+v", c)
+	}
+}
+
 // A resolution that stalls once the target is rolled out, as when the
 // cluster stops matching its criteria after a spec change, keeps the runtime
 // from being Ready: Ready takes the stall's reason, and Available still
@@ -1126,6 +1262,80 @@ func TestRolloutVerifiesAndRemoves(t *testing.T) {
 	}
 	if got := getRuntime(t, ctx); got.Status.ActivePlanDigest != target || cond(got, v1alpha1.ConditionReady).Status != metav1.ConditionTrue {
 		t.Fatalf("runtime = %+v", got.Status)
+	}
+}
+
+// A syncing step whose write does not land is written again, but only
+// within its action timeout: while an earlier sync of the release is still
+// pending or running, the adapter's Verify writes nothing, and the step
+// fails at its action timeout as before, naming the spec it never saw.
+func TestSyncingStepWrittenAgainWithinItsActionTimeout(t *testing.T) {
+	ctx := testContext(t)
+	rt := freshRuntime(t, ctx, func(rt *v1alpha1.ClusterRuntime) {
+		rt.Spec.Rollout.StabilizationWindow = &metav1.Duration{Duration: time.Millisecond}
+	})
+	gate := testRelease("gpu-operator-readiness", plan.PhaseReadiness, "gpu-operator", `{}`)
+	active := putReleases(t, ctx, rt, testRelease("gpu-operator", plan.PhasePrimary, "", `{"v":1}`), gate)
+	succeedTo(t, ctx, rt, active)
+	target := putReleases(t, ctx, rt, testRelease("gpu-operator", plan.PhasePrimary, "", `{"v":2}`), gate)
+	resolved(t, ctx, target)
+	engine := newEngine()
+	engine.verifyIdle = true
+	r, clk := newRollout(t, engine, true)
+	clk.now = time.Now().Add(2 * time.Second)
+	for range 6 {
+		reconcileRollout(t, ctx, r)
+	}
+	ros := rolloutsTo(t, ctx, target)
+	if len(ros) != 1 || ros[0].Labels[v1alpha1.LabelOutcome] != "" {
+		t.Fatalf("rollout before its action timeout = %+v", ros)
+	}
+	clk.now = clk.now.Add(defaults.RolloutActionTimeout + time.Minute)
+	for range 3 {
+		reconcileRollout(t, ctx, r)
+	}
+	ros = rolloutsTo(t, ctx, target)
+	if len(ros) != 1 || ros[0].Labels[v1alpha1.LabelOutcome] != string(v1alpha1.PhaseFailed) ||
+		!strings.Contains(ros[0].Status.Message, "not ready within") || !strings.Contains(ros[0].Status.Message, argocd.ReasonSpecNotWritten) {
+
+		t.Fatalf("rollout past its action timeout = %s %q, want Failed naming %s", ros[0].Status.Phase, ros[0].Status.Message, argocd.ReasonSpecNotWritten)
+	}
+}
+
+// A revoked approval stops a recorded syncing step whose write never
+// landed: the step is not written after the revocation.
+func TestRevokedSyncingStepIsNotWrittenAgain(t *testing.T) {
+	ctx := testContext(t)
+	rt := freshRuntime(t, ctx, func(rt *v1alpha1.ClusterRuntime) {
+		rt.Spec.Rollout.StabilizationWindow = &metav1.Duration{Duration: time.Millisecond}
+	})
+	gate := testRelease("gpu-operator-readiness", plan.PhaseReadiness, "gpu-operator", `{}`)
+	active := putReleases(t, ctx, rt, testRelease("gpu-operator", plan.PhasePrimary, "", `{"v":1}`), gate)
+	succeedTo(t, ctx, rt, active)
+	target := putReleases(t, ctx, rt, testRelease("gpu-operator", plan.PhasePrimary, "", `{"v":2}`), gate)
+	resolved(t, ctx, target)
+	engine := newEngine()
+	engine.verifyIdle = true
+	r, clk := newRollout(t, engine, false)
+	clk.now = time.Now().Add(2 * time.Second)
+	reconcileRollout(t, ctx, r)
+	ro := onlyRollout(t, ctx, target)
+	approve(t, ctx, ro.Name, clk.now.Add(time.Hour))
+	for range 4 {
+		reconcileRollout(t, ctx, r)
+	}
+	if ro = onlyRollout(t, ctx, target); ro.Status.Current == nil || ro.Status.Current.Release != gate.ID {
+		t.Fatalf("the gate's step is not recorded: %+v", ro.Status.Current)
+	}
+	revoke(t, ctx, ro.Name)
+	engine.verifyIdle = false
+	reconcileRollout(t, ctx, r)
+	reconcileRollout(t, ctx, r)
+	if ro = onlyRollout(t, ctx, target); ro.Labels[v1alpha1.LabelOutcome] != string(v1alpha1.PhaseRevoked) {
+		t.Fatalf("after the revocation: %v %+v", ro.Labels, ro.Status)
+	}
+	if slices.Contains(engine.order, "Verify "+gate.ID) {
+		t.Fatalf("the gate was written after the revocation: %v", engine.order)
 	}
 }
 

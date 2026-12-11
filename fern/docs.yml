@@ -16,7 +16,7 @@ instances:
   - url: aicr.docs.buildwithfern.com/aicr
     custom-domain: docs.nvidia.com/aicr
     multi-source: true
-title: NVIDIA AI Cluster Runtime
+title: AI Cluster Runtime
 global-theme: nvidia
 metadata:
   canonical-host: "docs.nvidia.com/aicr"
@@ -30,6 +30,10 @@ products:
         path: ../docs/index.yml
         slug: latest
         availability: stable
+      - display-name: v1.4.0
+        path: versions/v1.4.0.yml
+        slug: v1.4.0
+        availability: stable
       - display-name: v1.3.0
         path: versions/v1.3.0.yml
         slug: v1.3.0
@@ -37,6 +41,18 @@ products:
 redirects:
   - source: "/aicr/index.html"
     destination: "/aicr/"
+  # The two Vera Rubin NVL72 setup pages were retitled, and a page's URL is
+  # derived from its title. Send the URLs they had through v1.4 to the new
+  # ones, in both the unversioned and the "latest" forms. The frozen version
+  # trees keep their own copies of the earlier pages.
+  - source: "/aicr/integrator-guide/rke-2-vr-200-setup"
+    destination: "/aicr/integrator-guide/rke-2-vera-rubin-nvl-72-setup"
+  - source: "/aicr/latest/integrator-guide/rke-2-vr-200-setup"
+    destination: "/aicr/latest/integrator-guide/rke-2-vera-rubin-nvl-72-setup"
+  - source: "/aicr/integrator-guide/nvke-vr-200-setup"
+    destination: "/aicr/integrator-guide/nvke-vera-rubin-nvl-72-setup"
+  - source: "/aicr/latest/integrator-guide/nvke-vr-200-setup"
+    destination: "/aicr/latest/integrator-guide/nvke-vera-rubin-nvl-72-setup"
 logo:
   href: /aicr
   right-text: AI Cluster Runtime

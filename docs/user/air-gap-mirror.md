@@ -9,7 +9,8 @@ the static image inventory across all registered components, see
 ## Overview
 
 `aicr mirror list` renders each component's Helm chart with recipe-resolved
-values, scans referenced manifests, and produces a deduplicated list of
+values, scans referenced manifests, adds the images each component declares
+in its `images.yaml`, and produces a deduplicated list of
 container images and chart references. Manifest reads honor the data source
 resolved for the `mirror list` invocation itself: pass `--data <dir>` to
 `aicr mirror list` and an overlay manifest shadowing an embedded path is used
@@ -18,6 +19,30 @@ when the recipe was generated — a saved recipe carries no `--data` path, so
 you must supply `--data` again on each `mirror list` run that needs the
 overlay. The output is available in four formats — two general-purpose
 (YAML, JSON) and two tool-specific (Hauler, Zarf).
+
+An image is found in a rendered container's `image:` field, and in its
+`args`, `command` and `env` values. Such a value is listed when it is a whole
+image reference. In `args` and `command`, the part after the first `=` in an
+element that starts with `-` is also checked, such as kube-prometheus-stack's
+`--prometheus-config-reloader=<image>`. An `env` value is checked only as a
+whole, and one that a later entry of the same name always replaces is
+skipped. The reference must carry a tag or digest, and its registry host must
+contain a `.` or be `localhost`, optionally with a port. A chart passes an
+operator an image it launches at run time as such an argument or environment
+value.
+
+An `args`, `command` or `env` value with neither a tag nor a digest is not
+listed, nor is one such as `registry:5000/team/app:v1` or
+`nvidia/cuda:12.8.0`, or a reference inside a shell command. A value tagged
+`NoSchedule`, `PreferNoSchedule` or `NoExecute`, with or without the trailing
+`-` kubectl uses to remove a taint, is not listed either, because a
+Kubernetes taint such as `nvidia.com/gpu:NoSchedule` has the same shape as an
+image reference. Mirror any real image these rules miss yourself, along with
+any image an operator builds from parts or has compiled in, unless its
+component declares it in `images.yaml` (see below). A value shaped like an
+image that is not one, such as the extended resource and quantity
+`example.com/foo:1`, cannot be told apart and is listed. Pulling it fails, so
+remove such an entry from the list before mirroring.
 
 > **Trust boundary:** Discovery shells out to `helm template`, which executes
 > the full Go template engine (`tpl`, `include`, `lookup`). AICR recipes
@@ -50,6 +75,18 @@ Helm chart tarballs into a bundle so `helm install` needs no registry egress.
 the chart coordinates themselves. For a fully air-gapped deployment, use both:
 mirror images and charts into your private registry, then deploy the vendored
 bundle.
+
+**Images an operator launches at run time:** some operators start images that
+no rendered chart or manifest names, such as the operands of the Run:ai
+operator. A component lists those in `recipes/components/<name>/images.yaml`,
+one entry per chart version, and `mirror list` adds the entry for the chart
+version the recipe deploys. With `--data`, `components/<name>/images.yaml` in
+the data directory replaces the embedded one. A declared image is listed at the
+reference the file names. A `--set` override of the registry or tag the
+operator reads does not change it. When the deployed chart version has no
+entry, the component's declared images are omitted with a warning, and a
+malformed `images.yaml` fails the command. See
+[Declared Images](../contributor/component.md#declared-images).
 
 **Enforcing signatures on the mirror:** to admit only images you have signed,
 sign the mirrored digests with your own key and enforce the signature at
@@ -203,7 +240,7 @@ components:
     required: true
 kind: ZarfPackageConfig
 metadata:
-  description: NVIDIA AI Cluster Runtime container images and Helm charts for air-gapped deployment
+  description: AI Cluster Runtime (AICR) container images and Helm charts for air-gapped deployment
   name: aicr
 ```
 
@@ -269,7 +306,7 @@ GPU driver, GDRCopy (`gdrdrv`), GDS (`nvidia-fs`) and vGPU Manager
 driver. `mirror list` reads the OS from the recipe's `OS.release.ID` and
 `OS.release.VERSION_ID` constraints (`ubuntu` and `rhel` are supported; for
 `rhel` the GPU Operator tags use only the major version, for example
-`580.173.02-rhel9`) and the DOCA architecture from the accelerator (`gb200`, `gb300`, and `vr200` are
+`580.173.02-rhel9`) and the DOCA architecture from the accelerator (`gb200`, `gb300`, and `vera-rubin-nvl72` are
 `arm64`; other accelerators are `amd64`). A driver whose tag cannot be resolved
 for the recipe is not listed. This happens when the recipe does not pin one OS,
 the OS has no known tag pattern, the accelerator is `any` (DOCA driver only),
@@ -285,6 +322,11 @@ flag.
 The override key format is `component:path.to.field=value`, where the component
 name matches either the component name in the recipe or its `valueOverrideKeys`
 alias from the registry (e.g., `gpuoperator` for `gpu-operator`).
+
+An override does not change the images a component declares in its
+`images.yaml`. They are listed at the references the file names, even when
+the override points the operator at another registry or tag or turns off what
+it launches. Edit those entries in the list yourself.
 
 ## Relationship to Container Image Inventory
 
@@ -302,19 +344,40 @@ generate the deployment-specific manifest for a specific deployment.
 
 > **Completeness caveat:** discovery is best-effort, not all-or-nothing. A
 > per-component failure to load values, render the chart (`helm template`), or
-> extract images from a manifest, or a driver tag the recipe does not determine
-> (see above), is **non-fatal** — the component's images (for an undetermined
-> driver tag, only that driver image) are omitted and the failure is recorded
-> as a warning, but the command still exits 0. The YAML and JSON outputs carry
+> extract images from a manifest, a driver tag the recipe does not determine
+> (see above), or an `images.yaml` that cannot be read or has no entry for the
+> deployed chart version, is **non-fatal**. Only the images that step would
+> have found are omitted (for an undetermined driver tag, that driver image),
+> the failure is recorded as a warning, and the command still exits 0. The YAML
+> and JSON outputs carry
 > these warnings in a `warnings` field; the Hauler and Zarf outputs **omit them entirely**. Treat a
 > tool-specific manifest as authoritative only after confirming the YAML/JSON
 > run reported no warnings — otherwise the mirrored set may be silently
-> incomplete. Invalid members in a recognized mapping-valued `image` or
-> `scalingPodImage` descriptor are the exception: `mirror list` exits nonzero
-> instead of emitting a known-incomplete image set.
+> incomplete. A run with no warnings can still miss declared images. A
+> component with no `images.yaml` in the data source, such as an
+> `--external-only` directory that does not provide one, declares nothing and
+> gives no warning. Invalid members in a recognized mapping-valued `image` or
+> `scalingPodImage` descriptor, a malformed `images.yaml`, and an `images.yaml`
+> read that times out or is canceled, are the exception: `mirror list` exits
+> nonzero
+> instead of emitting a known-incomplete image set. To find images a running
+> cluster uses that the list misses, such as ones an operator launches that no
+> `images.yaml` declares, see
+> [Checking a cluster's running images](../contributor/component.md#checking-a-clusters-running-images).
 
-> **Run:ai recipes need one image mirrored by hand:** a run with no warnings
-> is still incomplete for a `--platform runai` recipe. The Kubeflow Training
+> **Run:ai recipes need images mirrored by hand:** a run with no warnings
+> is still incomplete for a `--platform runai` recipe. `mirror list` lists the
+> operands that `runai-cluster`'s `images.yaml` declares for the deployed chart
+> version, which in the embedded file are all the operands that the Run:ai
+> operator and its bundled KAI, KRM and GPU-fractioning operators start. A
+> `--data` copy of the file replaces that list, and with
+> `--external-only` a data directory without the file lists none of them and
+> gives no warning. The images below are not listed either way. On the inference
+> recipes, Knative Serving's images are started by the Knative Operator at run
+> time and `mirror list` reports none of them; the repositories to copy are
+> listed under
+> [Enabling Knative Serving](component-catalog.md#enabling-knative-serving).
+> On the training recipes, the Kubeflow Training
 > Operator adds an `init-pytorch` init container running
 > `docker.io/library/alpine:3.10` to the workers of every PyTorchJob that has a
 > Master replica. The reference is compiled into the operator, not rendered
@@ -375,25 +438,53 @@ segment, so `ghcr.io/nvidia/aicr-validators/conformance` resolves to
 `${REGISTRY}/aicr-validators/conformance`. If your mirroring tool keeps the
 source path (`${REGISTRY}/nvidia/aicr-validators/...`), set the variable to
 `${REGISTRY}/nvidia` instead. Add `--image-pull-secret` when the registry needs
-credentials; the conformance checks that create a per-run namespace copy the
-named Secrets into it for their probe pods, and the copies are deleted with the
+credentials; the deployment and conformance checks that create a per-run
+namespace copy the named Secrets into it for their probe pods, and the copies are deleted with the
 namespace. Some benchmark checks pin workload images the variable does not
 rewrite, such as the NCCL runtime image (override it with
 `AICR_NCCL_RUNTIME_IMAGE`) and the vanilla `docker.io/library/ubuntu:22.04`
 probe image of the `driver-runtime-management` and `workload-sandboxing`
 conformance checks (override it with `AICR_DRIVER_RUNTIME_IMAGE` and
 `AICR_SANDBOX_PROBE_IMAGE`, each a full reference to your copy); see
-[Validation](validation.md). The opt-in CRE checks `nccl-cre-all-reduce-bw`,
+[Validation](validation.md). The CRE checks `nccl-cre-all-reduce-bw`,
 `nccl-cre-all-reduce-bw-net` and `cre-training-goodput` pull their workload images by digest with no
 override variable, so mirror them at the digests the closure for your
 combination records: `recipes/components/nvcre/workload-images.yaml` for
 `eks` x `h100`, and `recipes/components/nvcre/workload-images-gb300.yaml` for
-`eks` x `gb300` (`gb300-eks-ubuntu-training-kubeflow`); see the CRE section
-of [Validation](validation.md). Their references keep the `public.ecr.aws` and
-`nvcr.io` hosts, so a disconnected cluster also needs its nodes' container
-runtime to redirect both registries to your mirror, for example with a
+`eks` x `gb300` (`gb300-eks-ubuntu-training-kubeflow`), and
+`recipes/components/nvcre/workload-images-azure.yaml` for `aks` x `h100`; see the CRE section
+of [Validation](validation.md). The `gke` x `h100` entry pins no digest, so
+mirror `nvcr.io/nvidia/pytorch:25.06-py3` (TCPXO plugin v1.0.15 and v1.0.16) or
+`nvcr.io/nvidia/pytorch:26.01-py3` (v1.0.17) by tag, whichever your cluster's
+plugin selects, plus the `cre-training-goodput` image by tag (`25.06-py3` again
+for v1.0.15 and v1.0.16, `nvcr.io/nvidia/pytorch:25.08-py3` for v1.0.17),
+together with the `tcpxo-daemon` image CRE pairs with that plugin release:
+`us-docker.pkg.dev/gce-ai-infra/gpudirect-tcpxo/tcpgpudmarxd-dev` at `v1.0.21`
+(plugin v1.0.15), `v1.0.22` (v1.0.16) or `v1.0.23` (v1.0.17), pulled with
+`imagePullPolicy: Always`. Their references keep the `public.ecr.aws`,
+`nvcr.io` and `us-docker.pkg.dev` hosts, so a disconnected cluster also needs
+its nodes' container runtime to redirect those registries to your mirror, for example with a
 containerd registry mirror per host. A digest reference resolves through such a
 mirror unchanged.
+
+`cre-training-goodput` also needs Megatron-LM source at pod start, which no
+image mirror supplies. The workload uses a mounted workspace if one is present,
+then copies `/opt/megatron-lm` from its image, and only when neither exists
+clones `https://github.com/NVIDIA/Megatron-LM.git` at the tag `core_v0.15.2`
+(commit `45b404c8aa2f` when last checked). The pinned `pytorch` images do not
+carry `/opt/megatron-lm`. The `Certification` AICR generates sets only the
+pinned image from the qualification entry: it mounts no workspace, takes no
+custom image, and sets no alternative source repository. So AICR's check cannot
+run on a disconnected cluster; it fails at the clone. A `Certification` you
+write yourself can supply the source through a workspace or an image that
+carries it; see the nvcre row of the [Component Catalog](component-catalog.md).
+
+`h100-eks-ubuntu-training-kubeflow` and `h100-aks-ubuntu-training-kubeflow`
+declare `cre-training-goodput`, so on a disconnected cluster their performance
+phase fails at that check. To run the rest of the phase, withhold it with
+`aicr validate --skip-check cre-training-goodput`. `--skip-check` cannot be
+combined with `--evidence-dir`: a withheld check leaves its requirement NOT
+TESTED, so that run produces no conformance evidence for the recipe.
 
 The inference performance check also runs the Dynamo runtime images
 `nvcr.io/nvidia/ai-dynamo/vllm-runtime` and

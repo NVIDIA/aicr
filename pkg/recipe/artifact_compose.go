@@ -31,6 +31,7 @@ import (
 	"aicr.run/pkg/artifact"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/fileformat"
 	"gopkg.in/yaml.v3"
 )
 
@@ -276,15 +277,8 @@ func (p *ArtifactProvider) initializeProvenance(options artifact.Options, byName
 			p.relocatedInventories = append(p.relocatedInventories, name)
 		}
 	}
-	embeddedDigest, err := canonicalArtifactDigest(artifactFileList(p.embedded, excluded))
-	if err != nil {
-		return err
-	}
-	p.provenance.BaseCatalogDigest, err = canonicalArtifactDigest(map[string]any{"embedded": embeddedDigest, "external": artifactFileList(p.external, excluded)})
-	if err != nil {
-		return err
-	}
-	return nil
+	p.provenance.BaseCatalogDigest, err = catalogDigest(p.embedded, p.external, excluded)
+	return err
 }
 
 func (p *ArtifactProvider) excludedInputs(inventoryPaths ...string) map[string]bool {
@@ -306,7 +300,19 @@ func artifactExcludedFiles(files map[string][]byte, inventoryPaths ...string) ma
 			excluded[name] = true
 		}
 	}
-	// A document used as catalog data must also participate in the base digest.
+	for name, data := range files {
+		if name == artifactBindingsPath || name == artifactInventoryPath {
+			continue
+		}
+		removeArtifactReferences(excluded, data)
+	}
+	return excluded
+}
+
+// removeArtifactReferences deletes from excluded every path that data, parsed
+// as YAML, uses as a string value: a document used as catalog data must also
+// participate in the base digest.
+func removeArtifactReferences(excluded map[string]bool, data []byte) {
 	var inspect func(any)
 	inspect = func(value any) {
 		switch v := value.(type) {
@@ -322,16 +328,10 @@ func artifactExcludedFiles(files map[string][]byte, inventoryPaths ...string) ma
 			}
 		}
 	}
-	for name, data := range files {
-		if name == artifactBindingsPath || name == artifactInventoryPath {
-			continue
-		}
-		var value any
-		if yaml.Unmarshal(data, &value) == nil {
-			inspect(value)
-		}
+	var value any
+	if yaml.Unmarshal(data, &value) == nil {
+		inspect(value)
 	}
-	return excluded
 }
 
 func (p *ArtifactProvider) applyImageTarget(item artifact.Identity, target artifact.Target, writes map[string][]string) error {
@@ -569,7 +569,7 @@ func validateStaticArtifactInput(ctx context.Context, provider DataProvider, opt
 }
 
 func encodeComposedArtifactFile(name string, value any) ([]byte, error) {
-	if path.Ext(name) == ".json" {
+	if fileformat.IsJSON(name) {
 		return json.Marshal(value)
 	}
 	return yaml.Marshal(value)

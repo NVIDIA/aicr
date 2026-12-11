@@ -31,6 +31,7 @@ import (
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/component"
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/helm"
 	"aicr.run/pkg/recipe"
@@ -106,14 +107,56 @@ type mirrorCandidate struct {
 	profileValues map[string]map[string]any
 }
 
+// componentValues returns the named component's profile values, which were
+// already overridden and lock-validated, or else its recipe values with the
+// mirror's value overrides applied. It returns an ErrCodeInternal error when
+// the values do not load, and an ErrCodeInvalidRequest error when an override
+// does not apply.
+func (c *mirrorCandidate) componentValues(ctx context.Context, rec *recipe.RecipeResult, name string) (map[string]any, error) {
+	if values, ok := c.profileValues[name]; ok {
+		return values, nil
+	}
+	// The CLI root context carries no deadline, and a provider read that
+	// blocks, such as a values file on a stalled network mount, would
+	// otherwise hang discovery indefinitely.
+	valCtx, cancel := context.WithTimeout(ctx, defaults.FileReadTimeout)
+	values, err := rec.GetValuesForComponentWithContext(valCtx, name)
+	cancel()
+	// A values-load failure is deterministic and structural (a missing or
+	// unreadable values file, or a provider-binding problem), not something a
+	// retry fixes. Warning and continuing would skip rendering, so the
+	// component would contribute zero images while Discover still succeeds,
+	// and an air-gap relocation would omit them. Fail closed, matching the
+	// bundler.
+	if err != nil {
+		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
+			fmt.Sprintf("failed to load values for component %q", name))
+	}
+	if err := component.ApplyMapOverrides(values, c.overrides[name]); err != nil {
+		return nil, errors.WrapWithContext(errors.ErrCodeInvalidRequest,
+			"failed to apply mirror value overrides", err,
+			map[string]any{logKeyComponent: name})
+	}
+	return values, nil
+}
+
 // Discover takes a loaded RecipeResult and returns a MirrorList by
 // rendering each component's chart and extracting images.
 //
-// Manifest and component-values reads both route through the recipe's bound
-// DataProvider (rec.DataProvider()), so a recipe built against a `--data`
-// overlay sees overlay-provided manifests and values consistently. When the
+// Manifest, component-values and images.yaml reads route through the recipe's
+// bound DataProvider (rec.DataProvider()), so a recipe built against a `--data`
+// overlay sees overlay-provided manifests, values and declared images
+// consistently. When the
 // recipe carries no bound provider, reads fall back to the package-global
 // embedded provider inside recipe.GetManifestContentWithContext.
+//
+// Each component also contributes the images its images.yaml declares for the
+// chart version it deploys, such as images its operator launches at run time.
+// They are listed at the references the file names, and value overrides do not
+// change them. An images.yaml that is unreadable, has no entry for that
+// version, matches several entries from other repositories, or belongs to a
+// component that deploys no external Helm chart is a warning on the component.
+// A malformed one, or a read that is canceled or times out, is a fatal error.
 //
 // A component whose values cannot be hydrated is a fatal error, not a warning.
 // The returned MirrorList is a completeness claim — the full set of images an
@@ -121,7 +164,7 @@ type mirrorCandidate struct {
 // to hydrate renders nothing, so it would contribute zero images to an
 // otherwise successful result. Transient, per-component conditions (a failed
 // helm template, an unreadable manifest) remain warnings on the affected
-// ComponentImages; deterministic resolution failures do not.
+// ComponentImages. Deterministic value-resolution failures do not.
 func (l *Lister) Discover(ctx context.Context, rec *recipe.RecipeResult) (*MirrorList, error) {
 	if rec == nil {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "recipe is required")
@@ -170,43 +213,9 @@ func (l *Lister) Discover(ctx context.Context, rec *recipe.RecipeResult) (*Mirro
 			// below, so invoking Helm with a fabricated chart name would only
 			// produce a spurious warning.
 			if compRef.Type == recipe.ComponentTypeHelm && compRef.HasExternalChart() {
-				values, prevalidated := candidate.profileValues[compRef.Name]
-				if !prevalidated {
-					// A values-load failure is deterministic and structural (a
-					// missing or unreadable values file, or a provider-binding
-					// problem), not something a retry fixes. Warning and
-					// continuing would skip rendering entirely, so the component
-					// contributes zero images while Discover still succeeds — an
-					// air-gap relocation would then omit them and the component
-					// would fail to pull in the disconnected environment, where
-					// diagnosis is hardest. Fail closed, matching
-					// prepareMirrorCandidate and the bundler.
-					// Bound the read: gctx may carry no deadline (the CLI
-					// root context does not), and a provider read that
-					// blocks — a values file on a stalled network mount —
-					// would otherwise hang discovery indefinitely. Cancel
-					// eagerly rather than deferring, so the timer is released
-					// before the render below rather than at goroutine exit.
-					valCtx, cancelVal := context.WithTimeout(gctx, defaults.FileReadTimeout)
-					var valErr error
-					values, valErr = rec.GetValuesForComponentWithContext(valCtx, compRef.Name)
-					cancelVal()
-					if valErr != nil {
-						return errors.PropagateOrWrap(valErr, errors.ErrCodeInternal,
-							fmt.Sprintf("failed to load values for component %q", compRef.Name))
-					}
-
-					// Profile-owned values were already overridden and lock-
-					// validated above. Other components apply the same
-					// canonical/alias-resolved override map here.
-					if applyErr := component.ApplyMapOverrides(
-						values, candidate.overrides[compRef.Name],
-					); applyErr != nil {
-						return errors.WrapWithContext(errors.ErrCodeInvalidRequest,
-							"failed to apply mirror value overrides",
-							applyErr,
-							map[string]any{logKeyComponent: compRef.Name})
-					}
+				values, valErr := candidate.componentValues(gctx, rec, compRef.Name)
+				if valErr != nil {
+					return valErr
 				}
 
 				// Source-only refs omit the chart name; EffectiveChart
@@ -284,6 +293,12 @@ func (l *Lister) Discover(ctx context.Context, rec *recipe.RecipeResult) (*Mirro
 					}
 				}
 			}
+
+			declared, declaredErr := declaredImages(gctx, dp, compRef, &ci)
+			if declaredErr != nil {
+				return declaredErr
+			}
+			allImages = append(allImages, declared...)
 
 			slices.Sort(allImages)
 			ci.Images = slices.Compact(allImages)
@@ -464,6 +479,9 @@ func prepareMirrorCandidate(
 	// the profile owns advertisement, so mirror preparation hydrates and
 	// guards closure-locked components exactly like declared ones.
 	owned := rec.EffectiveLockSet()
+	if notice, deprecated := recipe.DeprecatedTunedOverride(overrideLookup, rec.DataProvider()); deprecated {
+		warnDeprecated(notice)
+	}
 	for _, ref := range rec.ComponentRefs {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, errors.Wrap(
@@ -506,20 +524,9 @@ func prepareMirrorCandidate(
 			continue
 		}
 
-		// Same bound as the unowned path in Discover: cancel eagerly rather
-		// than deferring, so timers do not accumulate across this loop.
-		valCtx, cancelVal := context.WithTimeout(ctx, defaults.FileReadTimeout)
-		values, valueErr := rec.GetValuesForComponentWithContext(valCtx, ref.Name)
-		cancelVal()
+		values, valueErr := candidate.componentValues(ctx, rec, ref.Name)
 		if valueErr != nil {
-			return nil, errors.PropagateOrWrap(valueErr, errors.ErrCodeInternal,
-				fmt.Sprintf("failed to load profile candidate values for component %q", ref.Name))
-		}
-		if applyErr := component.ApplyMapOverrides(values, overrides); applyErr != nil {
-			return nil, errors.WrapWithContext(errors.ErrCodeInvalidRequest,
-				"failed to apply mirror value overrides",
-				applyErr,
-				map[string]any{logKeyComponent: ref.Name})
+			return nil, valueErr
 		}
 		candidate.profileValues[ref.Name] = values
 	}
@@ -583,3 +590,7 @@ func extractVersion(expr string) string {
 	}
 	return s
 }
+
+// warnDeprecated is deprecation.Warn, a variable so tests can observe each
+// notice.
+var warnDeprecated = deprecation.Warn

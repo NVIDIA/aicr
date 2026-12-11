@@ -31,8 +31,8 @@ Reaching the previous minor also requires the manual path in
 [Hotfix Procedure](#hotfix-procedure), because there is no long-lived release
 branch. A fix is never backported to an end-of-life version.
 
-Security issues are reported to NVIDIA PSIRT, not through GitHub; see
-[SECURITY.md](SECURITY.md) for reporting, embargo, and CVE assignment. Both
+Security issues are reported to NVIDIA PSIRT, not through GitHub; see the
+[AICR security policy](SECURITY.md) for reporting, embargo, and CVE assignment. Both
 files carry this table so each stands alone, and
 `TestSupportedVersionsMatchSecurityPolicy` in `tests/releasepolicy` fails when
 they disagree.
@@ -62,8 +62,9 @@ breaking.
 ### Criteria enums name recognized values, not covered ones
 
 The recipe criteria enums (`service`, `accelerator`, `os`, `intent`,
-`platform`, in `api/aicr/v1/server.yaml` and `pkg/recipe/criteria.go`) list the
-values AICR *recognizes*, not the values a recipe covers. A recognized value
+`platform`, in `pkg/recipe/criteria.go`, listed in `api/aicr/v1/server.yaml` as
+`x-aicr-builtin-values` rather than a closed `enum:`) list the values AICR
+*recognizes*, not the values a recipe covers. A recognized value
 with no recipe resolves to `INVALID_REQUEST` naming the gap, which is intended:
 the request was well-formed, and coverage does not exist.
 
@@ -72,7 +73,8 @@ At v1.0.0, `os=rhel`, `os=amazonlinux`, `os=talos`, `service=metal3`, and
 them as cleanup**: removing a request enum value is breaking on both the CLI and
 REST surfaces and requires the next major. Coverage arrives by adding a recipe,
 which is additive; `platform=runai` gained its first two leaves (H100 training
-on EKS Ubuntu and GKE COS, Preview) this way.
+on EKS Ubuntu and GKE COS, Preview) this way, and two H100 inference leaves on
+the same targets after them.
 
 ### Notice owed before removal
 
@@ -85,9 +87,13 @@ retirement has its own maturity-scoped window, defined in
 **Closing a fail-open gate is not a deprecation.** When two enforcement paths
 disagree about the same document and one already rejects it, aligning the
 permissive path to the strict one owes no window: the permissive behavior was a
-defect, not a contract. Record the change in
+defect, not a contract. Compare the paths on the document as authored: a
+bundle-time option such as `--set <component>:enabled=false` is the
+operator's change at install time, so a document the strict path accepts only
+with such an option still counts as one it rejects. Record the change in
 [`docs/user/deprecations.md`](docs/user/deprecations.md) with its real release,
-and its rationale in the governing ADR. The one precedent is v0.21, where the
+and its rationale in the governing ADR, or in the entry itself when no ADR
+governs the check. The one precedent is v0.21, where the
 direct-input path started rejecting an empty `apiVersion` that the catalog
 scanner already rejected (ADR-022 §3,
 [#2421](https://github.com/NVIDIA/aicr/issues/2421)). This does not cover
@@ -113,7 +119,7 @@ the user who read neither.
    |---|---|
    | CLI | Warning on stderr naming the replacement and the removal release. Honors `NO_COLOR` and the existing logger conventions |
    | REST | A `Deprecation` response header ([RFC 9745](https://www.rfc-editor.org/rfc/rfc9745.html)) carrying the deprecation date, a `Sunset` header ([RFC 8594](https://www.rfc-editor.org/rfc/rfc8594.html)) carrying the removal date, a `Link` with `rel="deprecation"`, and `deprecated: true` on the operation in `api/aicr/v1/server.yaml` |
-   | Go SDK | A `// Deprecated:` godoc marker, which `staticcheck` surfaces to consumers automatically |
+   | Go SDK | A `// Deprecated:` godoc marker, which `staticcheck` surfaces to consumers automatically. A deprecated behavior with no identifier to mark calls `deprecation.Warn` instead, a `slog` warning at run time |
    | Bundle + schemas | The loader accepts the deprecated shape and warns, naming the file and the release that stops reading it |
 
 #### A deprecated parameter value, not a deprecated operation
@@ -209,6 +215,7 @@ Every release must pass these automated gates before artifacts are published:
 - E2E tests: hermetic Chainsaw CLI suites (`--no-cluster`) and the `aicrd` + CLI suite on a Kind cluster
 - The Go dependency license allowlist (`make license-check`) and CodeQL (Go) on the tagged commit
 - Per-platform vulnerability, malware and secret checks of the exact candidate image digests (see [Release Checks](#release-checks))
+- A signed Test Result of all five checks on every platform digest, verified before promotion (see [Signed check results](#signed-check-results))
 - Malware scans of the release binaries and the `kubectl-aicr` plugin
 - SLSA Build Level 3 provenance for those same digests
 
@@ -415,10 +422,12 @@ Tag Push --> CI --> Candidate Images --> Resolve Digests --> Scan + Attest --> P
 ```
 
 The workflow resolves one authoritative seven-image digest map, checks both
-architectures of each digest (see [Release Checks](#release-checks)), checks
-the tagged commit's dependency licenses and CodeQL alerts, and generates
-provenance and per-platform SBOMs before promotion. A read-only preflight checks every candidate, attestation,
-version alias, and `latest` alias before the first registry write. Stable
+architectures of each digest and the tagged commit's dependency licenses and
+CodeQL alerts (see [Release Checks](#release-checks)), signs the results on
+each platform digest, and generates provenance and per-platform SBOMs before
+promotion. A read-only preflight checks every candidate, attestation, signed
+check result, version alias, and `latest` alias before the first registry
+write. Stable
 releases also fail closed if the same or a newer stable version is already
 public, even if registry aliases were changed out of band.
 
@@ -426,8 +435,8 @@ Promotion runs in two jobs.
 
 - `promote-versions` creates and verifies the immutable version aliases of the
   `deployment`, `conformance` and `performance` validators and of `aicr-gate`
-  once AICR's own gates pass (`aicr-check`: resolution, image checks, license
-  check, CodeQL and attestation).
+  once AICR's own gates pass (`aicr-check`: resolution, the image and source
+  checks with their signed results, and attestation).
   It runs before the operator gate, because the operator qualifies this tag's
   AICR, which resolves those images by the version tag: the operator checks
   each validator's tag against its pinned digest, and AICR's bundles name the
@@ -492,12 +501,41 @@ fix the image and cut a new tag. A false positive is fixed in
 `.gitleaks.toml` with the narrowest allowlist the match allows and a
 description of why it is not a credential.
 
-The `codeql` job analyzes the tagged commit (Go) and blocks on an open CodeQL
+The two source checks run once per release, in `check-images.yaml`, beside the
+image checks: the `license-check` job runs `make license-check`, and the
+`codeql` job analyzes the tagged commit (Go) and blocks on an open CodeQL
 alert of High or Critical security severity on the tag, the same threshold as
 the image vulnerability scan. It waits until GitHub has processed this
 analysis and reads alert state from the code scanning API, so a dismissed
 alert does not block. Fixing the code needs a new tag; an alert dismissed with
 a reason clears on a rerun of the failed jobs.
+
+#### Signed check results
+
+Once all five checks pass, the results are signed on each platform's manifest
+digest as an in-toto Test Result attestation
+(`.github/actions/check-results-attest`). `check-images.yaml` signs the seven
+main images' results, all five of which it ran, and pushes them to the
+registry beside the image. `check-operator.yaml` signs the operator's two: the
+three image checks it ran, plus the source checks summary `check-images.yaml`
+produced in the same run, bound by digest. Those stay in the repository's
+attestation store, because the operator's images are not pushed yet. The
+subject is the platform manifest the signing job resolves itself, from the
+index or from `candidate.json`, and the summary must name the same one. The
+predicate embeds `checks.json` and `source-checks.json` and binds
+`.grype.yaml`, `.openvex.json`, `.gitleaks.toml` and the `Makefile` by digest.
+A failed check leaves its digest without an attestation.
+
+`release-images.sh preflight` verifies one on both platform digests of each
+main image before `promote-versions` and again before `promote-images`:
+signed by `check-images.yaml` at this tag and commit, `PASSED`, with exactly
+the five checks passed. The `operator-check-results` job verifies the same
+against `check-operator.yaml` on the candidate's platform manifests, and
+`release-check` needs it, so a refusal stops the release before
+`promote-images` moves any alias. Missing, failed or wrongly signed results
+stop the release, and rerunning the failed jobs is the recovery. Releases up to
+and including v1.4.0 carry none. How consumers verify them is in
+[Supply Chain Verification](docs/integrator/supply-chain-verification.md#release-check-results).
 
 Candidate and per-architecture candidate tags are intentionally retained.
 Automated cleanup waits on a reviewed policy for shared-manifest deletion and
@@ -610,6 +648,7 @@ Every release includes, for the AICR binaries and the seven images above:
 - **SLSA Build Level 3 Provenance**: verifiable image build attestations (provenance v1), generated from a reusable workflow
 - **SBOM**: SPDX for the release binaries, CycloneDX for the container images
 - **OpenVEX**: per-platform vulnerability triage, attested alongside each container image SBOM
+- **Signed check results**: an in-toto Test Result per platform image recording the five release checks (see [Signed check results](#signed-check-results)); from the first release after v1.4.0
 - **Sigstore Signatures**: keyless signing via Fulcio + Rekor
 - **Checksums**: SHA256 for all binaries
 - **Third-party notices**: `THIRD_PARTY_NOTICES.md`, a top-level release
@@ -627,7 +666,9 @@ Every release includes, for the AICR binaries and the seven images above:
 The AICR Operator preview's images carry the same evidence as the seven images
 above, from the reusable `attest-operator.yaml`: Level 3 provenance on each
 index and platform image, and a CycloneDX SBOM and OpenVEX on each platform
-image. Its chart and each `kubectl-aicr` binary carry Level 3 provenance; the
+image, plus signed check results on each platform image from
+`check-operator.yaml`, in the attestations API only. Its chart and each
+`kubectl-aicr` binary carry Level 3 provenance; the
 plugin has no `aicr_checksums.txt` entry, since its attestations bind its
 digests. v1.2.0 and its release candidates carry less: Level 2 provenance from
 `on-tag.yaml`, SPDX SBOMs and no OpenVEX
@@ -655,6 +696,7 @@ against depends on the predicate:
 | SLSA provenance (`slsaprovenance1`) | multi-arch index **and** each per-platform child manifest | `crane digest <image>:<tag>`, or `crane digest --platform <os>/<arch> <image>:<tag>` |
 | SBOM (`cyclonedx`) | per-platform child manifest | `crane digest --platform <os>/<arch> <image>:<tag>` |
 | OpenVEX (`openvex`) | per-platform child manifest | `crane digest --platform <os>/<arch> <image>:<tag>` |
+| Check results (`https://in-toto.io/attestation/test-result/v0.1`) | per-platform child manifest | `crane digest --platform <os>/<arch> <image>:<tag>` |
 
 Asking for `cyclonedx` or `openvex` against the index digest fails with `none of
 the attestations matched the predicate type`.

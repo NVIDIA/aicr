@@ -3,7 +3,7 @@
 Recipe Version: v0.1.0
 Bundler Version: v1.0.0
 
-Per-component bundle for deploying NVIDIA AI Cluster Runtime components
+Per-component bundle for deploying AI Cluster Runtime (AICR) components
 for GPU-accelerated Kubernetes workloads.
 
 ## Configuration
@@ -18,7 +18,7 @@ via its own `install.sh`:
 
 | Component | Version | Namespace | Source |
 |-----------|---------|-----------|--------|
-| k8s-aibom | 1.6.2 | k8s-aibom-system | k8s-aibom (oci://ghcr.io/googlecloudplatform/charts) |
+| k8s-aibom | 1.7.0 | k8s-aibom-system | k8s-aibom (oci://ghcr.io/googlecloudplatform/charts) |
 
 
 

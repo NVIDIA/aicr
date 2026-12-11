@@ -806,14 +806,14 @@ func TestCommittedRegistryValid(t *testing.T) {
 		t.Fatalf("committed reservations.yaml invalid: %v", err)
 	}
 	want := map[string]string{
-		"aws-h100":      CloudAWS,
-		"aws-h100-ct-1": CloudAWS,
-		"aws-h100-ct-2": CloudAWS,
-		"aws-gb300-1":   CloudAWS,
-		"aws-gb300-2":   CloudAWS,
-		"gcp-h100":      CloudGCP,
-		"azure-h100":    CloudAzure,
-		"kind-h100":     CloudKind,
+		"aws-h100":       CloudAWS,
+		"aws-h100-dev-1": CloudAWS,
+		"aws-gb300-1":    CloudAWS,
+		"aws-gb300-2":    CloudAWS,
+		"aws-l4":         CloudAWS,
+		"gcp-h100":       CloudGCP,
+		"azure-h100":     CloudAzure,
+		"kind-h100":      CloudKind,
 	}
 	for name, cloud := range want {
 		res, err := reg.Lookup(name)
@@ -833,66 +833,64 @@ func TestCommittedRegistryValid(t *testing.T) {
 	gotNames := append([]string(nil), reg.Names()...)
 	slices.Sort(gotNames)
 	wantNames := []string{
-		"aws-gb300-1", "aws-gb300-2", "aws-h100", "aws-h100-ct-1", "aws-h100-ct-2",
-		"azure-h100", "gcp-h100", "kind-h100",
+		"aws-gb300-1", "aws-gb300-2", "aws-h100", "aws-h100-dev-1",
+		"aws-l4", "azure-h100", "gcp-h100", "kind-h100",
 	}
 	if !slices.Equal(gotNames, wantNames) {
 		t.Errorf("committed registry reservations = %v, want exactly %v", gotNames, wantNames)
 	}
 
-	// The CT slots are two leases over ONE physical reservation — the shape
-	// that lets a daytime cluster and a nightly cell run as two independent
-	// 2-node clusters instead of contending for one lease. Both must stay on
-	// the same reservation-id and cluster-config: that is what bounds AICR to
-	// 2 slots x desired 2 = 4 instances there, and a slot pointed at different
-	// capacity would silently raise the ceiling.
+	// The two AWS H100 slots are leases over ONE physical reservation — the
+	// shape that lets a daytime cluster and a nightly cell run as independent
+	// 2-node clusters instead of contending for one lease. Both must stay on the
+	// same reservation-id and cluster-config, and those must be the dev
+	// reservation: 2 slots x desired 2 = 4 instances is exactly what the
+	// reservation has free, so a third slot or a slot pointed at other capacity
+	// would silently break the ceiling.
 	//
-	// The slots also carry the day/night SPLIT that makes the two concurrent:
-	// slot 1 holds the daytime cluster and runs no nightly cells, slot 2 runs
-	// the nightly batch and holds no daytime intent. Collapsing that split
-	// (both nightly, or both daytime) would silently restore the contention
-	// this shape exists to remove, so lock it.
-	ctSlots := []string{"aws-h100-ct-1", "aws-h100-ct-2"}
-	var ctReservationID, ctConfig string
-	for _, name := range ctSlots {
+	// The slots also carry the day/night SPLIT that makes them concurrent:
+	// dev-1 holds the daytime cluster and runs no nightly cells, aws-h100 runs
+	// the nightly batch and holds no daytime intent. Collapsing that split would
+	// silently restore the contention this shape exists to remove, so lock it.
+	const (
+		wantAWSReservationID = "cr-0e16ad417f9a5bf69"
+		wantAWSConfig        = "tests/uat/aws/cluster-config.yaml"
+	)
+	awsSlots := []string{"aws-h100", "aws-h100-dev-1"}
+	for _, name := range awsSlots {
 		slot, slotErr := reg.Lookup(name)
 		if slotErr != nil {
 			t.Errorf("committed registry missing %q: %v", name, slotErr)
 			continue
 		}
-		if ctReservationID == "" {
-			ctReservationID, ctConfig = slot.ReservationID, slot.ClusterConfigPath
-			continue
+		if slot.ReservationID != wantAWSReservationID {
+			t.Errorf("%s reservation-id = %q, want %q", name, slot.ReservationID, wantAWSReservationID)
 		}
-		if slot.ReservationID != ctReservationID {
-			t.Errorf("%s reservation-id = %q, want %q (slots share one reservation)",
-				name, slot.ReservationID, ctReservationID)
-		}
-		if slot.ClusterConfigPath != ctConfig {
-			t.Errorf("%s cluster-config-path = %q, want %q (slots share one config)",
-				name, slot.ClusterConfigPath, ctConfig)
+		if slot.ClusterConfigPath != wantAWSConfig {
+			t.Errorf("%s cluster-config-path = %q, want %q", name, slot.ClusterConfigPath, wantAWSConfig)
 		}
 	}
 
-	// Slot 1: daytime only. OrDefault, not the raw field — it returns
+	// dev-1: daytime only. OrDefault, not the raw field — it returns
 	// [training] when the key is absent, so an empty result proves the explicit
 	// opt-out is present rather than the key having been dropped.
-	if slot1, slotErr := reg.Lookup("aws-h100-ct-1"); slotErr == nil {
+	if slot1, slotErr := reg.Lookup("aws-h100-dev-1"); slotErr == nil {
 		if got := slot1.NightlyIntentsOrDefault(); len(got) != 0 {
-			t.Errorf("aws-h100-ct-1 nightly-intents = %v, want empty (daytime slot)", got)
+			t.Errorf("aws-h100-dev-1 nightly-intents = %v, want empty (daytime slot)", got)
 		}
 		if slot1.DaytimeIntent != IntentTraining {
-			t.Errorf("aws-h100-ct-1 daytime-intent = %q, want %q", slot1.DaytimeIntent, IntentTraining)
+			t.Errorf("aws-h100-dev-1 daytime-intent = %q, want %q", slot1.DaytimeIntent, IntentTraining)
 		}
 	}
 
-	// Slot 2: the AWS nightly slot, running both intents; never the daytime one.
-	if slot2, slotErr := reg.Lookup("aws-h100-ct-2"); slotErr == nil {
-		if got := slot2.NightlyIntentsOrDefault(); !slices.Equal(got, []string{IntentTraining, IntentInference}) {
-			t.Errorf("aws-h100-ct-2 nightly-intents = %v, want [training inference]", got)
+	// aws-h100 (dev reservation) is the AWS nightly lane, running both intents;
+	// never the daytime one.
+	if dev, devErr := reg.Lookup("aws-h100"); devErr == nil {
+		if got := dev.NightlyIntentsOrDefault(); !slices.Equal(got, []string{IntentTraining, IntentInference}) {
+			t.Errorf("aws-h100 nightly-intents = %v, want [training inference]", got)
 		}
-		if slot2.DaytimeIntent != "" {
-			t.Errorf("aws-h100-ct-2 daytime-intent = %q, want empty (aws-h100-ct-1 holds it)", slot2.DaytimeIntent)
+		if dev.DaytimeIntent != "" {
+			t.Errorf("aws-h100 daytime-intent = %q, want empty (aws-h100-dev-1 holds it)", dev.DaytimeIntent)
 		}
 	}
 
@@ -901,14 +899,14 @@ func TestCommittedRegistryValid(t *testing.T) {
 	// cluster name (aicr-uat-day-<slug>-<slot>-<run_id>) and its guard/teardown
 	// scans key off these exact values.
 	wantSlug := map[string]string{
-		"aws-h100":      "ah1",
-		"aws-h100-ct-1": "ch1",
-		"aws-h100-ct-2": "ch2",
-		"aws-gb300-1":   "ag3",
-		"aws-gb300-2":   "ag4",
-		"gcp-h100":      "gh1",
-		"azure-h100":    "zh1",
-		"kind-h100":     "kh1",
+		"aws-h100":       "ah1",
+		"aws-h100-dev-1": "dh1",
+		"aws-gb300-1":    "ag3",
+		"aws-gb300-2":    "ag4",
+		"aws-l4":         "al4",
+		"gcp-h100":       "gh1",
+		"azure-h100":     "zh1",
+		"kind-h100":      "kh1",
 	}
 
 	// The GB300 slots are two leases over ONE physical reservation, the shape
@@ -922,7 +920,7 @@ func TestCommittedRegistryValid(t *testing.T) {
 	// the key is absent, so an empty result proves the explicit opt-out is
 	// present rather than the key having been dropped.
 	//
-	// Neither may hold the AWS daytime-intent while aws-h100-ct-1 does: only
+	// Neither may hold the AWS daytime-intent while aws-h100-dev-1 does: only
 	// one reservation per cloud may carry it.
 	var gbReservation, gbConfig string
 	for _, name := range []string{"aws-gb300-1", "aws-gb300-2"} {
@@ -935,7 +933,7 @@ func TestCommittedRegistryValid(t *testing.T) {
 			t.Errorf("%s nightly-intents = %v, want empty (bring-up opt-out)", name, got)
 		}
 		if slot.DaytimeIntent != "" {
-			t.Errorf("%s daytime-intent = %q, want empty (aws-h100-ct-1 holds it)", name, slot.DaytimeIntent)
+			t.Errorf("%s daytime-intent = %q, want empty (aws-h100-dev-1 holds it)", name, slot.DaytimeIntent)
 		}
 		if gbReservation == "" {
 			gbReservation, gbConfig = slot.ReservationID, slot.ClusterConfigPath
@@ -968,7 +966,7 @@ func TestCommittedRegistryValid(t *testing.T) {
 	for _, a := range assignments {
 		gotIntent[a.Reservation] = a.Intent
 	}
-	wantIntent := map[string]string{"aws-h100-ct-1": IntentTraining, "gcp-h100": IntentInference}
+	wantIntent := map[string]string{"aws-h100-dev-1": IntentTraining, "gcp-h100": IntentInference}
 	for name, intent := range wantIntent {
 		if gotIntent[name] != intent {
 			t.Errorf("committed registry daytime-intent[%q] = %q, want %q", name, gotIntent[name], intent)
@@ -990,11 +988,14 @@ func TestCommittedRegistryValid(t *testing.T) {
 		}
 	}
 
-	// Nightly intents per reservation. aws-h100 is opted out; AWS nightly runs
-	// on aws-h100-ct-2 (asserted above). A change to any reservation's intent
-	// set changes this deliberately.
+	// Nightly intents per reservation. AWS nightly runs on aws-h100 (dev
+	// reservation); aws-h100-dev-1 is opted out (asserted above). A change to
+	// any reservation's intent set changes this deliberately.
 	wantNightly := map[string][]string{
-		"aws-h100": {},
+		"aws-h100": {IntentTraining, IntentInference},
+		// aws-l4 is in bring-up: manually dispatchable, out of the nightly
+		// batch until a manual intent=inference run is green.
+		"aws-l4":   {},
 		"gcp-h100": {IntentTraining, IntentInference},
 		// azure-h100 enrolled with [training] after the green manual
 		// acceptance run (29125390442); inference joined after a green

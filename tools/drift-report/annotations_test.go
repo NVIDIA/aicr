@@ -31,14 +31,17 @@ var untrackedComponents = map[string]string{
 	"gke-gb200-rdma":             "manifest-only: in-tree manifests, no upstream chart",
 	"dranet":                     "manifest-only: in-tree manifests, no upstream chart",
 	"dra-node-labeler":           "manifest-only: in-tree manifests, no upstream chart",
+	"gateway-api-crds":           "manifest-only: vendored Gateway API and Inference Extension CRDs, no upstream chart",
 	"gcp-driver-installer":       "manifest-only: in-tree manifests, no upstream chart",
 	"al2023-toolkit-hardening":   "manifest-only: in-tree NodeWright CR, no upstream chart",
 	"nodewright-customizations":  "manifest-only: in-tree customization manifests",
 	"rdma-modules":               "manifest-only: in-tree NodeWright CR, no upstream chart",
 	"sriov-ib-networks":          "manifest-only: in-tree SR-IOV objects, no upstream chart",
+	"knative-serving":            "manifest-only: in-tree KnativeServing resource; Serving moves with knative-operator's pin",
 	"slinky-drainer":             "manifest-only: vendored from NVSentinel; image moves with nvsentinel's pin",
 	"slinky-drainer-crds":        "manifest-only: vendored from NVSentinel; moves with nvsentinel's pin",
 	"kubeflow-training-operator": "manifest-only: vendored from kubeflow/training-operator v1.9.4 (Kustomize upstream, no chart)",
+	"mpi-operator":               "manifest-only: vendored from kubeflow/mpi-operator v0.8.2 (single manifest upstream, no chart)",
 	"gpu-operator-ocp-olm":       "OpenShift OLM variant: subscription manifests, no chart",
 	"gpu-operator-ocp":           "OpenShift manifest variant, no chart",
 	"network-operator-ocp-olm":   "OpenShift OLM variant: subscription manifests, no chart",
@@ -117,8 +120,8 @@ func TestRegistryPinsAreRenovateTracked(t *testing.T) {
 		}
 	}
 
-	if tracked != 40 {
-		t.Errorf("tracked chart pins = %d, want 40; update this count and the spec deliberately", tracked)
+	if tracked != 43 {
+		t.Errorf("tracked chart pins = %d, want 43; update this count and the spec deliberately", tracked)
 	}
 
 	// report.go joins Renovate's lookups by DepName alone (lookups[p.DepName]),

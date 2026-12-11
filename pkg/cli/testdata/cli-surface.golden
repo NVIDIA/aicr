@@ -78,6 +78,7 @@ flag    aicr bundle  --set-json  type=string default= required=false hidden=fals
 flag    aicr bundle  --shared-storage-class  type=string default= required=false hidden=false env=
 flag    aicr bundle  --signing-config  type=string default= required=false hidden=false env=AICR_SIGNING_CONFIG
 flag    aicr bundle  --signing-key  type=string default= required=false hidden=false env=
+flag    aicr bundle  --size-memory  type=bool default=false required=false hidden=false env=
 flag    aicr bundle  --split  type=bool default=false required=false hidden=false env=
 flag    aicr bundle  --storage-class  type=string default= required=false hidden=false env=
 flag    aicr bundle  --system-node-selector  type=string default= required=false hidden=false env=
@@ -267,6 +268,7 @@ flag    aicr upgrade-check  --to  type=string default= required=false hidden=fal
 flag    aicr validate  --aks-gpu-pools  type=string default= required=false hidden=false env=AICR_AKS_GPU_POOLS_PATH
 flag    aicr validate  --allow-mutable-validator-tags  type=bool default=false required=false hidden=false env=
 flag    aicr validate  --bom  type=string default= required=false hidden=false env=
+flag    aicr validate  --bundle  type=string default= required=false hidden=false env=
 flag    aicr validate  --cncf-submission  type=bool default=false required=false hidden=false env=
 flag    aicr validate  --config  type=string default= required=false hidden=false env=
 flag    aicr validate  --data  type=string default= required=false hidden=false env=

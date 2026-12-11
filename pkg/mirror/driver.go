@@ -83,11 +83,14 @@ func appendNonEmpty(notes []string, note string) []string {
 func architectureForAccelerator(a recipe.CriteriaAcceleratorType) string {
 	switch a {
 	case recipe.CriteriaAcceleratorGB10, recipe.CriteriaAcceleratorGB200,
-		recipe.CriteriaAcceleratorGB300, recipe.CriteriaAcceleratorVR200:
+		recipe.CriteriaAcceleratorGB300, recipe.CriteriaAcceleratorVeraRubinNVL72,
+		//nolint:staticcheck // SA1019: a recipe that reaches here un-normalized still needs its architecture.
+		recipe.CriteriaAcceleratorVR200:
 		return bom.ArchARM64
 	case recipe.CriteriaAcceleratorH100, recipe.CriteriaAcceleratorH200,
 		recipe.CriteriaAcceleratorB200, recipe.CriteriaAcceleratorB300,
-		recipe.CriteriaAcceleratorA100, recipe.CriteriaAcceleratorL40,
+		recipe.CriteriaAcceleratorA100, recipe.CriteriaAcceleratorL4,
+		recipe.CriteriaAcceleratorL40,
 		recipe.CriteriaAcceleratorL40S, recipe.CriteriaAcceleratorRTXPro6000:
 		return bom.ArchAMD64
 	case recipe.CriteriaAcceleratorAny:

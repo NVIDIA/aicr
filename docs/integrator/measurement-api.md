@@ -9,7 +9,8 @@ Measurements should follow it exactly.
 
 The Go types are documented in `pkg/measurement/types.go`. This page documents
 the conventions on top of the types (which Type appears how often, which
-Subtype names mean what, which fields live in `Context` vs `Data`).
+Subtype names mean what, which fields live in `Context` vs `Data`). For where
+Measurements fit in an integration, see [Authoring an integration](recipe-development.md#authoring-an-integration).
 
 ## Top-level structure
 
@@ -73,6 +74,121 @@ A subtype must carry at least one entry in `data` or `items`. `data` and
 Each `ItemEntry` mirrors a Subtype's scalar contract: `data` holds `Reading`
 scalars; `context` holds string-typed descriptive fields. `ItemEntry` does
 NOT support nested `items` — the scalar Reading model is preserved.
+
+## K8s node Topology Manager keys
+
+`K8s.node` describes the node the snapshot agent runs on. Four of its keys
+record the kubelet Topology Manager policy and scope, which decide whether the
+kubelet aligns a pod's GPUs and NICs on one NUMA node. They come from the
+node's `NodeResourceTopology` (`topology.node.k8s.io/v1alpha2`), which the NFD
+topology-updater publishes. By default the updater reads the running kubelet's
+configuration from its `/configz` endpoint, command line flags included. Set to
+read the kubelet's configuration file instead (`-kubelet-config-uri=file://...`),
+it publishes that file's values, which a command line flag may override. AICR
+records the attributes the object carries and reads nothing else.
+
+```yaml
+- subtype: node
+  data:
+    topology-manager-policy: single-numa-node
+    topology-manager-scope: container
+    topology-manager-source: noderesourcetopology
+```
+
+When nothing answers, the policy and scope are absent and the snapshot says
+why:
+
+```yaml
+- subtype: node
+  data:
+    topology-manager-source: unavailable
+    topology-manager-unavailable: api-not-installed
+```
+
+The fields are:
+
+- `topology-manager-policy`: the kubelet's `topologyManagerPolicy` (`none`,
+  `best-effort`, `restricted` or `single-numa-node`). Absent when unknown.
+- `topology-manager-scope`: the kubelet's `topologyManagerScope` (`container`
+  or `pod`). Absent when unknown.
+- `topology-manager-source`: `noderesourcetopology` when the values came from
+  the node's NodeResourceTopology, otherwise `unavailable`. All four keys are
+  absent, with the rest of `K8s.node`, when the agent does not know its node
+  name (none of `NODE_NAME`, `KUBERNETES_NODE_NAME` and `HOSTNAME` is set) or
+  the collector could not create its Kubernetes client.
+- `topology-manager-unavailable`: why, when the source is `unavailable`.
+  `api-not-installed` means the cluster does not serve NodeResourceTopology
+  v1alpha2, usually because the NFD topology-updater is not deployed.
+  `not-found` means no NodeResourceTopology exists for this node.
+  `attributes-missing` means the object carries neither value. `forbidden`
+  means the agent may not read it, and `error` covers any other API failure,
+  which the agent logs. The AICR operator's chart grants its snapshot agent
+  the rules of the AICR releases the operator tests
+  ([support policy](../operator/support.md#versions)), so under an operator
+  whose chart predates this collector the read is `forbidden`.
+
+The policy and scope are absent rather than set to a placeholder, so a
+constraint such as `K8s.node.topology-manager-policy: "!= single-numa-node"`
+evaluates as NotFound on a snapshot without the value instead of passing. Read
+`topology-manager-source` to tell a missing value from a recorded one.
+
+All four keys remain in raw snapshots and `--full` evidence, and constraint
+evaluation reads them from the raw snapshot. The default minimal evidence
+policy drops them, because its `K8s.node` allowlist does not include them.
+
+## K8s workload-images shape
+
+`K8s.workload-images` records requested images from regular, init, and
+ephemeral containers and the corresponding kubelet image IDs when reported.
+Older snapshots may lack this subtype.
+
+```yaml
+type: K8s
+subtypes:
+  - subtype: workload-images
+    data:
+      coverage: complete
+    items:
+      - context:
+          namespace: example
+          pod: worker-0
+          pod-uid: 7a2b4080-8596-42fc-9172-7c6500030abe
+          container-type: regular
+          container: worker
+          node: node-a
+          node-uid: cbb0b822-9c2c-4111-83c7-620cb9d2cdf2
+          node-os: linux
+          node-architecture: arm64
+        data:
+          requested-image: registry.invalid/team/worker:stable
+          runtime-image-id: registry.invalid/team/worker@sha256:ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb
+          runtime-digest: sha256:ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb
+          status: observed
+```
+
+`data.coverage` is `complete` when all requested container rows fit
+and no Node fact already read was dropped for size, `limited` when a row
+or an already observed Node fact exceeds a budget, `partial` when
+a Pod list fails after an earlier page, or `unavailable` when no Pod page was
+read. Partial results may also include budget omissions. Node facts are
+optional, and an unscheduled Pod has an empty `context.node`. Each item
+keeps the requested image verbatim. Its `status` is `observed`,
+`status-missing`, `status-ambiguous`, or `image-id-missing`. A parsed digest
+is present only for a recognized runtime ID form.
+
+Recipe constraints can address `K8s.workload-images.coverage` and individual
+items. An item predicate resolves only when it matches exactly one row. For
+example, `K8s.workload-images[container-type=init].runtime-digest` returns a
+conflict when more than one init container matches. Item constraints are
+reliable only when `K8s.workload-images.coverage` is `complete`. When a row is
+omitted (for `limited`, `partial`, or `unavailable` coverage), the predicate
+matches nothing and the lookup returns not found. Overlay resolution treats
+that as an absent reading, excludes the overlay, and fails readiness, which is
+indistinguishable from the container not running. Raw
+and full-evidence snapshots retain Pod and Node identities and private image
+references. The minimal evidence policy drops the subtype. See the
+[Go library guide](go-library.md#workload-image-observations) for collection
+limits and runtime digest interpretation.
 
 ## K8s slinky-slurm shape
 

@@ -31,6 +31,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
@@ -40,6 +41,7 @@ import (
 	"go.yaml.in/yaml/v4"
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/content"
+	"oras.land/oras-go/v2/content/memory"
 	"oras.land/oras-go/v2/registry/remote"
 
 	"aicr.run/pkg/errors"
@@ -540,6 +542,275 @@ func TestPushRetriesDenied(t *testing.T) {
 			if tt.wantErr && denials.Load() != deniedAttempts {
 				t.Fatalf("push gave up after %d denials, want %d copies", denials.Load(), deniedAttempts)
 			}
+		})
+	}
+}
+
+// A registry that answers 404 for a manifest it has just accepted, as GHCR
+// does, by digest or by tag, does not fail the push: tagging pushes the
+// candidate's manifest instead of reading it back, and the tag is resolved
+// again while it answers 404. A tag that never becomes readable fails after
+// four resolves; any other error fails after one.
+func TestPushSurvivesManifestNotYetReadable(t *testing.T) {
+	saved := unreadableBackoff
+	unreadableBackoff = 20 * time.Millisecond
+	t.Cleanup(func() { unreadableBackoff = saved })
+	tests := []struct {
+		name         string
+		lag          int64 // reads of a manifest path refused after a PUT to it
+		status       int   // the status those reads are answered with
+		wantErr      bool
+		wantTagReads int // refused reads of the pushed tag
+		wantWaits    int // backoffs between the first and last refused read of the tag
+	}{
+		{"each manifest is unreadable once", 1, http.StatusNotFound, false, 1, 0},
+		{"a pushed manifest is never readable", math.MaxInt64, http.StatusNotFound, true, 4, 6},
+		{"a pushed tag answers another error", math.MaxInt64, http.StatusBadRequest, true, 1, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var mu sync.Mutex
+			lag := map[string]int64{}
+			refused := map[string][]time.Time{}
+			registry := registrytest.New()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				manifest := strings.Contains(r.URL.Path, "/manifests/")
+				if manifest && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+					mu.Lock()
+					unreadable := lag[r.URL.Path] > 0
+					if unreadable {
+						lag[r.URL.Path]--
+						refused[r.URL.Path] = append(refused[r.URL.Path], time.Now())
+					}
+					mu.Unlock()
+					if unreadable {
+						w.Header().Set("Content-Type", "application/json")
+						w.WriteHeader(tt.status)
+						_, _ = io.WriteString(w, `{"errors":[{"code":"MANIFEST_UNKNOWN","message":"manifest unknown"}]}`)
+						return
+					}
+				}
+				registry.ServeHTTP(w, r)
+				if manifest && r.Method == http.MethodPut {
+					mu.Lock()
+					lag[r.URL.Path] = tt.lag
+					mu.Unlock()
+				}
+			}))
+			t.Cleanup(srv.Close)
+			host := strings.TrimPrefix(srv.URL, "http://")
+			repository := host + "/nvidia/aicr-operator"
+			dir, m := writeCandidate(t, repository, []byte("operator-binary"), demoAICR.Image)
+
+			err := run([]string{"push", "-dir", dir, "-chart-registry", host + "/nvidia/charts", "-plain-http"}, io.Discard)
+			tagPath := "/v2/nvidia/aicr-operator/manifests/" + m.Version
+			mu.Lock()
+			tagReads := refused[tagPath]
+			mu.Unlock()
+			if len(tagReads) != tt.wantTagReads {
+				t.Fatalf("the registry refused the pushed tag %d times, want %d", len(tagReads), tt.wantTagReads)
+			}
+			waited := tagReads[len(tagReads)-1].Sub(tagReads[0])
+			if want := time.Duration(tt.wantWaits) * unreadableBackoff; waited < want {
+				t.Fatalf("the refused reads of the pushed tag spanned %v, want at least %v", waited, want)
+			}
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("push succeeded although the pushed tag never became readable")
+				}
+				errorstest.WantReportedCode(t, err, errors.ErrCodeUnavailable)
+				return
+			}
+			if err != nil {
+				t.Fatalf("push = %v after the registry answered 404 for manifests it had accepted", err)
+			}
+			images, err := remote.NewRepository(repository)
+			if err != nil {
+				t.Fatal(err)
+			}
+			images.PlainHTTP = true
+			tagged, err := images.Resolve(t.Context(), m.Version)
+			if err != nil || tagged.Digest.String() != m.Operator.Digest {
+				t.Fatalf("%s:%s resolves to %v (%v), want %s", repository, m.Version, tagged.Digest, err, m.Operator.Digest)
+			}
+		})
+	}
+}
+
+// publishTarget packs a manifest into a new store and returns the store, the
+// manifest, and the repository on srv to publish it to.
+func publishTarget(t *testing.T, srv *httptest.Server) (*memory.Store, ocispec.Descriptor, *remote.Repository) {
+	t.Helper()
+	store := memory.New()
+	desc, err := oras.PackManifest(t.Context(), store, oras.PackManifestVersion1_1, "application/vnd.aicr.test", oras.PackManifestOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, err := remote.NewRepository(strings.TrimPrefix(srv.URL, "http://") + "/nvidia/aicr-operator")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo.PlainHTTP = true
+	return store, desc, repo
+}
+
+// alteredStore serves data for every descriptor it is asked for.
+type alteredStore struct {
+	content.ReadOnlyStorage
+	data []byte
+}
+
+func (s alteredStore) Fetch(context.Context, ocispec.Descriptor) (io.ReadCloser, error) {
+	return io.NopCloser(bytes.NewReader(s.data)), nil
+}
+
+// A candidate whose manifest cannot be read locally, or reads back other
+// bytes than its digest names, fails publishing as an internal fault, not as
+// a registry outage. The registry already holds the manifest, so the copy has
+// nothing to read and tagging is the first read.
+func TestPublishReportsUnreadableCandidate(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		src  func(desc ocispec.Descriptor) content.ReadOnlyStorage
+	}{
+		{"missing from the candidate", func(ocispec.Descriptor) content.ReadOnlyStorage { return memory.New() }},
+		{"altered in the candidate", func(desc ocispec.Descriptor) content.ReadOnlyStorage {
+			return alteredStore{memory.New(), bytes.Repeat([]byte(" "), int(desc.Size))}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewServer(registrytest.New())
+			t.Cleanup(srv.Close)
+			store, desc, repo := publishTarget(t, srv)
+			if err := oras.CopyGraph(t.Context(), store, repo, desc, oras.DefaultCopyGraphOptions); err != nil {
+				t.Fatal(err)
+			}
+
+			err := publish(t.Context(), tt.src(desc), desc, repo, "v0.1.0")
+			if err == nil {
+				t.Fatal("published a manifest the candidate does not hold")
+			}
+			errorstest.WantReportedCode(t, err, errors.ErrCodeInternal)
+		})
+	}
+}
+
+// expiringContext reports its deadline exceeded once expired is set, without
+// closing Done, so a request already under way still completes.
+type expiringContext struct {
+	context.Context
+	expired atomic.Bool
+}
+
+func (c *expiringContext) Err() error {
+	if c.expired.Load() {
+		return context.DeadlineExceeded
+	}
+	return c.Context.Err()
+}
+
+// A release whose deadline expires as the pushed tag resolves has published:
+// the resolve succeeded, so it is not reported as a timeout.
+func TestPublishKeepsResolveThatBeatsDeadline(t *testing.T) {
+	t.Parallel()
+	ctx := &expiringContext{Context: t.Context()}
+	var tagged atomic.Bool
+	registry := registrytest.New()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/manifests/v0.1.0") {
+			switch {
+			case r.Method == http.MethodPut:
+				defer tagged.Store(true)
+			case tagged.Load():
+				defer ctx.expired.Store(true)
+			}
+		}
+		registry.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	store, desc, repo := publishTarget(t, srv)
+
+	if err := publish(ctx, store, desc, repo, "v0.1.0"); err != nil {
+		t.Fatalf("publish = %v although the tag resolved before the deadline", err)
+	}
+	if !ctx.expired.Load() {
+		t.Fatal("the deadline never expired, so the test proved nothing")
+	}
+}
+
+// A release canceled or out of time while the pushed tag answers 404, during
+// the backoff or during a resolve, stops at once and reports why, not a
+// registry outage.
+func TestPublishStopsRetryingWhenContextEnds(t *testing.T) {
+	saved := unreadableBackoff
+	unreadableBackoff = 10 * time.Second
+	t.Cleanup(func() { unreadableBackoff = saved })
+	tests := []struct {
+		name        string
+		timeout     time.Duration // the release's deadline; zero cancels it instead
+		cancelAfter time.Duration // after the registry first answers 404 for the tag
+		hang        bool          // reads of the pushed tag answer only once the client gives up
+		want        errors.ErrorCode
+	}{
+		{"canceled during the backoff", 0, 200 * time.Millisecond, false, errors.ErrCodeCanceled},
+		{"canceled during a resolve", 0, 0, false, errors.ErrCodeCanceled},
+		{"timed out during the backoff", 2 * time.Second, 0, false, errors.ErrCodeTimeout},
+		{"timed out during a resolve", 2 * time.Second, 0, true, errors.ErrCodeTimeout},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			if tt.timeout > 0 {
+				ctx, cancel = context.WithTimeout(t.Context(), tt.timeout)
+			}
+			defer cancel()
+			var tagged atomic.Bool
+			var once sync.Once
+			registry := registrytest.New()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/manifests/v0.1.0") {
+					switch r.Method {
+					case http.MethodPut:
+						registry.ServeHTTP(w, r)
+						tagged.Store(true)
+						return
+					case http.MethodHead, http.MethodGet:
+						if tagged.Load() {
+							if tt.hang {
+								<-r.Context().Done()
+								return
+							}
+							once.Do(func() {
+								switch {
+								case tt.timeout > 0:
+								case tt.cancelAfter == 0:
+									cancel()
+								default:
+									time.AfterFunc(tt.cancelAfter, cancel)
+								}
+							})
+							w.WriteHeader(http.StatusNotFound)
+							return
+						}
+					}
+				}
+				registry.ServeHTTP(w, r)
+			}))
+			t.Cleanup(srv.Close)
+			store, desc, repo := publishTarget(t, srv)
+
+			start := time.Now()
+			err := publish(ctx, store, desc, repo, "v0.1.0")
+			if elapsed := time.Since(start); elapsed >= unreadableBackoff {
+				t.Fatalf("publish returned after %v, not before the %v backoff", elapsed, unreadableBackoff)
+			}
+			if err == nil {
+				t.Fatal("publish succeeded although the release ended")
+			}
+			errorstest.WantReportedCode(t, err, tt.want)
 		})
 	}
 }

@@ -11,9 +11,9 @@ You need `aws`, `kubectl`, `helm`, `oras`, `yq`, `envsubst`, `gh` and the
 [`kubectl aicr` plugin](cli-reference.md#install), and:
 
 - an EKS cluster on Kubernetes 1.34 or later;
-- a system node group and a GPU node group, the GPU nodes on Ubuntu (AICR
-  v1.0's EKS recipes require Ubuntu GPU nodes);
-- Argo CD v3.4.2 installed in `argocd` ([Argo CD](argocd.md));
+- a system node group and a GPU node group, the GPU nodes on Ubuntu (AICR's
+  EKS training recipes require Ubuntu GPU nodes);
+- Argo CD v3.6.4 installed in `argocd` ([Argo CD](argocd.md));
 - a cluster without other installations of the stack's components, such as GPU
   Operator, cert-manager or the Prometheus stack. The operator never adopts
   resources it did not create.
@@ -111,11 +111,11 @@ those exact images.
 The chart creates the namespaces the GPU stack deploys into, with their Pod
 Security levels, and keeps them on uninstall; the operator refuses a plan that
 renders into any other namespace (`NamespaceNotAllowed`, naming each release).
-For `h100-eks-ubuntu-training-kubeflow` on AICR v1.0.0, v1.1.2, v1.2.0 and v1.3.0 they are:
+For `h100-eks-ubuntu-training-kubeflow` on AICR v1.3.0 and v1.4.0 they are:
 
 | Namespace | Components |
 | --- | --- |
-| `kube-system` (exists: `create: false`) | aws-ebs-csi-driver, aws-efa; from AICR v1.3.0, nktp's Services and a RoleBinding (not its release namespace) |
+| `kube-system` (exists: `create: false`) | aws-ebs-csi-driver, aws-efa; nktp's Services and a RoleBinding (not its release namespace) |
 | `cert-manager` | cert-manager |
 | `node-feature-discovery` | nfd |
 | `nodewright` | nodewright-operator, nodewright-customizations |
@@ -126,7 +126,7 @@ For `h100-eks-ubuntu-training-kubeflow` on AICR v1.0.0, v1.1.2, v1.2.0 and v1.3.
 | `kubeflow` | kubeflow-trainer and its post-install release |
 | `nvidia-dra-driver` | nvidia-dra-driver-gpu |
 | `nvsentinel` | nvsentinel |
-| `nktp` | nktp (AICR v1.3.0 and later) |
+| `nktp` | nktp |
 
 The Pod Security level each needs has not been measured yet. Until then use `privileged`, which admits the host-level agents in GPU
 Operator, the DRA driver, node feature discovery and the monitoring stack.
@@ -171,17 +171,16 @@ validation:
 The chart already pins the AICR image and its validator images by digest.
 
 Deployment validation is the promotion gate: `spec.validation.deployment` is
-`Required` by default, and needs `validation.enabled`. With AICR v1.1.0 or
-later it installs AICR's validation launcher with namespaced rights only, and
-an `aicr-validator` ServiceAccount bound to `cluster-admin` that AICR runs the
-validators as; with v1.0.x the launcher itself holds `cluster-admin`, because
-AICR binds validators per run. Either way validation is
-cluster-admin-equivalent, so enable it only where that is acceptable
+`Required` by default, and needs `validation.enabled`. It installs AICR's
+validation launcher with namespaced rights only, and an `aicr-validator`
+ServiceAccount bound to `cluster-admin` that AICR runs the validators as.
+Validation is therefore cluster-admin-equivalent, so enable it only where that
+is acceptable
 ([privilege boundaries](security.md)). Without it, set
 `spec.validation.deployment: Disabled` on the runtime; otherwise the runtime
 stalls with `ValidationUnavailable` before any step runs.
 
-To sign evidence with a KMS key (AICR v1.1.0 or later), give the validation
+To sign evidence with a KMS key, give the validation
 launcher an identity with `kms:Sign`, `kms:GetPublicKey` and `kms:DescribeKey`
 on the key, and set the key:
 
@@ -196,9 +195,8 @@ validation:
     eks.amazonaws.com/role-arn: arn:aws:iam::<ACCOUNT>:role/aicr-validation-<CLUSTER>
 ```
 
-The chart refuses a signing key with AICR v1.0.x or without
-`validation.enabled`, and a rollout fails when its evidence carries no key
-signature.
+The chart refuses a signing key without `validation.enabled`, and a rollout
+fails when its evidence carries no key signature.
 
 ## 6. Install
 

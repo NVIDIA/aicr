@@ -12,7 +12,7 @@ The inventory and bindings use `aicr.run/v1beta1`; generated recipes with artifa
 
 Place the inventory at `<data>/artifacts/inventory.yaml`, or select a local file with `spec.recipe.artifacts.inventory` in an [AICRConfig](cli-config.md).
 Bindings alone do not activate composition.
-Without an inventory, ordinary recipe loading and resolution retain their existing behavior.
+Without an inventory, recipe loading and resolution resolve the same recipes as before. A `--data` directory is still read once at startup, so that recipes record their catalog identity, and the read applies the artifact catalog limits: at most 20,000 files and 128 MiB, and only regular files it is permitted to read, within 30 seconds. Until v2.0.0, a directory the read refuses loads as before, without that identity and with a warning. A refusal because the filesystem is case-insensitive is not deprecated and keeps loading after v2.0.0. See [`--data` directories the startup capture refuses](deprecations.md#--data-directories-the-startup-capture-refuses) and [Catalog identity in recipes](../integrator/data-extension.md#catalog-identity-in-recipes).
 
 ```yaml
 apiVersion: aicr.run/v1beta1
@@ -192,5 +192,7 @@ The HTTP server rejects artifact-bearing recipes with `artifact-inputs-required`
 Provenance is marked `metadata-only`.
 It records the supplied identities and composition, not publisher authentication, chart archive verification or runtime image completeness.
 Mirror discovery guards final identities but its version-fetched renders are not verified against the pinned archive.
-Terraform and Fleet GitRepo archive verification remains tracked separately in [issue 3653](https://github.com/NVIDIA/aicr/issues/3653).
+A binding that moves a component with a `components/<name>/images.yaml` to another chart version needs a catalog copy of that file with an entry for that version.
+Otherwise `aicr mirror list` warns and omits that component's declared images.
+Terraform and Fleet GitRepo verify registry chart archive digest pins when vendoring is enabled ([issue 3653](https://github.com/NVIDIA/aicr/issues/3653)); non-vendored installation does not verify an archive.
 For the complete format and trust boundary, see [ADR-031](https://github.com/NVIDIA/aicr/blob/main/docs/design/031-artifact-inventory-and-bindings.md).

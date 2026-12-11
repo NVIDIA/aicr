@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	stderrors "errors"
 	"fmt"
 	"io/fs"
@@ -56,6 +57,11 @@ import (
 type closedWorldTestDeployer struct {
 	writeUnmanaged bool
 }
+
+// preVerifiedBinaryAttestation stands in for the binary attestation a caller
+// verified before injecting it, for tests that sign with --attest but are not
+// about the binary attestation.
+var preVerifiedBinaryAttestation = []byte(`{"pre-verified":"binary-attestation"}`)
 
 type closedWorldTestAttester struct {
 	called        int
@@ -261,7 +267,7 @@ func TestRunDeployer_ClosedWorld(t *testing.T) {
 			config.WithAttest(true),
 		)
 		attester := &closedWorldTestAttester{writeMetadata: true}
-		b := &DefaultBundler{Config: cfg, Attester: attester}
+		b := &DefaultBundler{Config: cfg, Attester: attester, verifiedBinaryAttestation: preVerifiedBinaryAttestation}
 		dir := t.TempDir()
 		r := &bundleRun{DefaultBundler: b}
 		output, _, err := r.runDeployer(
@@ -334,7 +340,8 @@ func TestAttestBundle_PropagatesCancellation(t *testing.T) {
 				config.WithIncludeChecksums(true),
 				config.WithAttest(true),
 			),
-			Attester: attester,
+			Attester:                  attester,
+			verifiedBinaryAttestation: preVerifiedBinaryAttestation,
 		}
 	}
 
@@ -390,6 +397,104 @@ func TestAttestBundle_RequiresChecksums(t *testing.T) {
 	}
 	if attester.called != 0 {
 		t.Errorf("Attest() calls = %d, want 0", attester.called)
+	}
+}
+
+// A binary attestation that does not verify for the running binary, such as
+// a sidecar left from another build, stops --attest before the bundle is
+// signed: no OIDC login and no transparency-log entry for a bundle that is
+// then discarded.
+func TestAttestBundle_VerifiesBinaryAttestationBeforeSigning(t *testing.T) {
+	dir := t.TempDir()
+	payloadPath := filepath.Join(dir, "payload.txt")
+	if err := os.WriteFile(payloadPath, []byte("payload"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checksum.GenerateChecksums(context.Background(), dir, []string{payloadPath}); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(t.TempDir(), "aicr")
+	if err := os.WriteFile(binary, []byte("this build"), 0700); err != nil { //nolint:gosec // test binary stand-in
+		t.Fatal(err)
+	}
+	stale := []byte(`{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json"}`)
+	if err := os.WriteFile(binary+attestation.AttestationFileSuffix, stale, 0600); err != nil {
+		t.Fatal(err)
+	}
+	attester := &closedWorldTestAttester{}
+	b := &DefaultBundler{
+		Config: config.NewConfig(
+			config.WithIncludeChecksums(true),
+			config.WithAttest(true),
+		),
+		Attester:   attester,
+		executable: func() (string, error) { return binary, nil },
+	}
+
+	files, err := b.attestBundleAt(context.Background(), dir, dir, nil, closedWorldRecipeResult())
+	errorstest.WantReportedCode(t, err, errors.ErrCodeUnauthorized)
+	if attester.called != 0 {
+		t.Errorf("Attest() calls = %d, want 0: the bundle was signed before its binary attestation was checked", attester.called)
+	}
+	if len(files) != 0 {
+		t.Errorf("attestBundle() files = %v, want none", files)
+	}
+}
+
+// The sidecar that verifies, against this binary's digest, is the exact
+// content written into the signed bundle.
+func TestAttestBundle_WritesTheVerifiedSidecar(t *testing.T) {
+	dir := t.TempDir()
+	payloadPath := filepath.Join(dir, "payload.txt")
+	if err := os.WriteFile(payloadPath, []byte("payload"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checksum.GenerateChecksums(context.Background(), dir, []string{payloadPath}); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(t.TempDir(), "aicr")
+	if err := os.WriteFile(binary, []byte("this build"), 0700); err != nil { //nolint:gosec // test binary stand-in
+		t.Fatal(err)
+	}
+	sidecar := []byte(`{"verified":"sidecar"}`)
+	if err := os.WriteFile(binary+attestation.AttestationFileSuffix, sidecar, 0600); err != nil {
+		t.Fatal(err)
+	}
+	wantDigest := sha256.Sum256([]byte("this build"))
+	var verified, verifiedDigest []byte
+	b := &DefaultBundler{
+		Config: config.NewConfig(
+			config.WithIncludeChecksums(true),
+			config.WithAttest(true),
+		),
+		Attester:   &fixtureBinaryAttester{bundleJSON: []byte(`{"bundle":true}`)},
+		executable: func() (string, error) { return binary, nil },
+		verifyBinary: func(_ context.Context, data []byte, _ string, digest []byte) (string, error) {
+			verified = append([]byte(nil), data...)
+			verifiedDigest = append([]byte(nil), digest...)
+			return "test-builder", nil
+		},
+	}
+
+	files, err := b.attestBundleAt(context.Background(), dir, dir, nil, closedWorldRecipeResult())
+	if err != nil {
+		t.Fatalf("attestBundle() error = %v", err)
+	}
+	if !bytes.Equal(verified, sidecar) {
+		t.Errorf("verified %q, want the sidecar %q", verified, sidecar)
+	}
+	if !bytes.Equal(verifiedDigest, wantDigest[:]) {
+		t.Errorf("verified against digest %x, want this binary's %x", verifiedDigest, wantDigest)
+	}
+	written, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(attestation.BinaryAttestationFile)))
+	if err != nil {
+		t.Fatalf("read the bundle's binary attestation: %v", err)
+	}
+	if !bytes.Equal(written, sidecar) {
+		t.Errorf("bundle carries %q, want the verified sidecar %q", written, sidecar)
+	}
+	if !slices.Contains(files, attestation.BinaryAttestationFile) {
+		t.Errorf("attestBundle() files = %v, want %s", files, attestation.BinaryAttestationFile)
 	}
 }
 
@@ -513,6 +618,12 @@ func TestMake_ReusesOutputDir(t *testing.T) {
 		{name: "empty static directory", setup: func(t *testing.T, dir string) {
 			t.Helper()
 			if err := os.Mkdir(filepath.Join(dir, "static"), 0755); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "empty sizing directory", setup: func(t *testing.T, dir string) {
+			t.Helper()
+			if err := os.Mkdir(filepath.Join(dir, "sizing"), 0755); err != nil {
 				t.Fatal(err)
 			}
 		}},
@@ -1426,8 +1537,8 @@ func TestNew_AttestWithInjectedBinaryAttestation(t *testing.T) {
 }
 
 // fixtureBinaryAttester returns fixed bundle JSON from Attest so tests reach
-// verifyAndCopyBinaryAttestation (closedWorldTestAttester returns nil, which
-// short-circuits attestBundle before the binary attestation is embedded).
+// the binary attestation's write into the bundle (closedWorldTestAttester
+// returns nil, which short-circuits attestBundle before that write).
 type fixtureBinaryAttester struct {
 	bundleJSON []byte
 }
@@ -6800,5 +6911,34 @@ func TestBuildDeployer_BundleChartVersion(t *testing.T) {
 	}
 	if got := g.BundleChartVersion; got != "1.2.3+build.5" {
 		t.Errorf("Generator.BundleChartVersion = %q, want %q", got, "1.2.3+build.5")
+	}
+}
+
+// The RKE2 overlays carry the AICR accelerator value for the nodewright
+// tuning manifests. nvidia-tuned publishes its Vera Rubin NVL72 profile under
+// an earlier name and exits when the profile directory is missing, so the
+// value is rewritten before any manifest renders, embedded or site-supplied.
+func TestResolveNodewrightTunedAccelerator(t *testing.T) {
+	tests := []struct {
+		name   string
+		values map[string]map[string]any
+		want   any
+	}{
+		{"Vera Rubin NVL72", map[string]map[string]any{"nodewright-customizations": {"accelerator": "vera-rubin-nvl72"}}, "vr200"},
+		{"the profile name itself", map[string]map[string]any{"nodewright-customizations": {"accelerator": "vr200"}}, "vr200"},
+		{"another accelerator", map[string]map[string]any{"nodewright-customizations": {"accelerator": "gb300"}}, "gb300"},
+		{"no accelerator set", map[string]map[string]any{"nodewright-customizations": {"service": "rke2"}}, nil},
+		{"another component", map[string]map[string]any{"gpu-operator": {"accelerator": "vera-rubin-nvl72"}}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ResolveNodewrightTunedAccelerator(tt.values)
+			if got := tt.values["nodewright-customizations"]["accelerator"]; got != tt.want {
+				t.Errorf("nodewright-customizations accelerator = %v, want %v", got, tt.want)
+			}
+			if other := tt.values["gpu-operator"]; other != nil && other["accelerator"] != "vera-rubin-nvl72" {
+				t.Errorf("another component's value was rewritten: %v", other)
+			}
+		})
 	}
 }

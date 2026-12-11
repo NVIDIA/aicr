@@ -38,6 +38,7 @@ import (
 	k8spod "aicr.run/pkg/k8s/pod"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/validator/labels"
+	validatorv1 "aicr.run/pkg/validator/v1"
 	"aicr.run/validators"
 	"aicr.run/validators/helper"
 	"aicr.run/validators/internal/gkenet"
@@ -71,26 +72,22 @@ const (
 	// ncclTrainingRuntimeName is the name of the TrainingRuntime resource.
 	// Must stay in sync with runtime.yaml.
 	ncclTrainingRuntimeName = "nccl-all-reduce-runtime"
-
-	// ncclWorkloadNamespacePrefix is the base for the per-run, per-variant
-	// benchmark namespace (see ncclRunNamespace), the same isolation pattern
-	// inferenceWorkloadNamespacePrefix uses so fixed resource names never
-	// collide across concurrent or crashed runs, and cleanup is one
-	// namespace delete instead of per-resource tracking.
-	ncclWorkloadNamespacePrefix = "aicr-nccl-perf"
 )
 
-// ncclRunNamespace derives the per-run, per-variant benchmark namespace.
-// All three catalog checks share one AICR_RUN_ID per invocation, so folding
-// the variant into the name keeps each check's namespace, and its fixed
-// resource names, unique from its siblings once they can run concurrently
-// (see pkg/validator's TODO(perf)).
+// ncclRunNamespace derives the per-run, per-variant benchmark namespace,
+// with the naming the orchestrator reconstructs (validatorv1.NCCLPerfNamespace),
+// so fixed resource names never collide across concurrent or crashed runs and
+// cleanup is one namespace delete instead of per-resource tracking. All three
+// catalog checks share one AICR_RUN_ID per invocation, so folding the variant
+// into the name keeps each check's namespace, and its fixed resource names,
+// unique from its siblings once they can run concurrently (see pkg/validator's
+// TODO(perf)).
 func ncclRunNamespace(variant ncclVariant) string {
 	variantLabel := string(variant)
 	if variantLabel == "" {
 		variantLabel = variantDefaultLabel
 	}
-	return fmt.Sprintf("%s-%s-%s", ncclWorkloadNamespacePrefix, variantLabel, deriveRunID())
+	return validatorv1.NCCLPerfNamespace(variantLabel, deriveRunID())
 }
 
 // skipMsg* are the constraint-result strings returned when the NCCL check cannot
@@ -310,10 +307,12 @@ var supportedNCCLCombinations = map[ncclVariant]map[recipe.CriteriaServiceType][
 		recipe.CriteriaServiceOKE: {recipe.CriteriaAcceleratorGB200, recipe.CriteriaAcceleratorGB300},
 		// NVKE carries both NVL72 generations with different link layers:
 		// GB200 is IB east-west over per-rail SR-IOV VFs attached through
-		// SriovIBNetworks, VR200 is RoCE v2 over the same SR-IOV shape with
+		// SriovIBNetworks, Vera Rubin NVL72 is RoCE v2 over the same SR-IOV shape with
 		// SriovNetworks, since every mlx5 port on a VR tray reports
-		// link_layer Ethernet — see testdata/{gb200,vr200}/nvke/runtime-net.yaml.
-		recipe.CriteriaServiceNVKE: {recipe.CriteriaAcceleratorGB200, recipe.CriteriaAcceleratorVR200},
+		// link_layer Ethernet. GB10 (DGX Spark) is RoCE v2 over the inbox
+		// mlx5 through the RDMA shared device plugin, with no SR-IOV — see
+		// testdata/{gb200,vera-rubin-nvl72,gb10}/nvke/runtime-net.yaml.
+		recipe.CriteriaServiceNVKE: {recipe.CriteriaAcceleratorGB200, recipe.CriteriaAcceleratorVeraRubinNVL72, recipe.CriteriaAcceleratorGB10},
 	},
 	variantNVLS: {
 		// GB300 EKS shares GB200's NVL72 MNNVL/IMEX topology — see
@@ -323,13 +322,13 @@ var supportedNCCLCombinations = map[ncclVariant]map[recipe.CriteriaServiceType][
 		// testdata/gb300/oke/runtime-nvls.yaml.
 		recipe.CriteriaServiceOKE: {recipe.CriteriaAcceleratorGB200, recipe.CriteriaAcceleratorGB300},
 		// NVKE carries three NVL72 generations, each with its own runtime —
-		// see testdata/{gb200,gb300,vr200}/nvke/runtime-nvls.yaml.
-		recipe.CriteriaServiceNVKE: {recipe.CriteriaAcceleratorGB200, recipe.CriteriaAcceleratorGB300, recipe.CriteriaAcceleratorVR200},
+		// see testdata/{gb200,gb300,vera-rubin-nvl72}/nvke/runtime-nvls.yaml.
+		recipe.CriteriaServiceNVKE: {recipe.CriteriaAcceleratorGB200, recipe.CriteriaAcceleratorGB300, recipe.CriteriaAcceleratorVeraRubinNVL72},
 		recipe.CriteriaServiceGKE:  {recipe.CriteriaAcceleratorGB200},
-		// VR200 NVL72 on bare-metal RKE2: MNNVL across the IMEX domain, same
+		// Vera Rubin NVL72 on bare-metal RKE2: MNNVL across the IMEX domain, same
 		// shape as GB200 but with its own runtime (NGC pytorch image, distinct
-		// mpirun path) — see testdata/vr200/rke2/runtime-nvls.yaml.
-		recipe.CriteriaServiceRKE2:    {recipe.CriteriaAcceleratorVR200},
+		// mpirun path) — see testdata/vera-rubin-nvl72/rke2/runtime-nvls.yaml.
+		recipe.CriteriaServiceRKE2:    {recipe.CriteriaAcceleratorVeraRubinNVL72},
 		recipe.CriteriaServiceGeneric: {recipe.CriteriaAcceleratorGB300},
 	},
 }
@@ -372,6 +371,11 @@ func resolveRuntimeImageForBakedInPath(customRuntime string) (string, error) {
 // unready nodes instead. Applies to both the embedded capability fixture and
 // a derived/delivered runtime (plan.source.runsGKETCPXOChecks()), never to a
 // recipe-supplied runtime.
+//
+// GB10/NVKE NET preflight: each worker requests one unit of the RDMA shared
+// device plugin's resource, so the target nodes must all advertise the same
+// positive count; otherwise the workers sit Pending until the launcher times
+// out. Skipped for a recipe-supplied runtime.
 func runNCCLPreflights(ctx *validators.Context, gpuConfig *gpuConfiguration, target ncclBenchmarkTarget,
 	variant ncclVariant, customRuntime string, plan *benchmarkRuntimePlan) error {
 
@@ -383,6 +387,12 @@ func runNCCLPreflights(ctx *validators.Context, gpuConfig *gpuConfiguration, tar
 
 	if plan.source.runsGKETCPXOChecks() && gkeTCPXOPreflightApplies(variant, target.accelerator, target.service) {
 		if pfErr := preflightGKETCPXOReady(ctx, gpuConfig.Nodes); pfErr != nil {
+			return pfErr
+		}
+	}
+
+	if customRuntime == "" && sharedRDMANetPreflightApplies(variant, target.accelerator, target.service) {
+		if pfErr := preflightSharedRDMAResource(gpuConfig.Nodes); pfErr != nil {
 			return pfErr
 		}
 	}
@@ -809,7 +819,7 @@ func ncclExecutionLockHeldBy(ctx context.Context, clientset kubernetes.Interface
 //
 // Scoped server-side to labels.ManagedBy and labels.Component, so this only
 // sees namespaces this package created, decoupled from
-// ncclWorkloadNamespacePrefix staying in sync with the naming logic.
+// validatorv1.NCCLPerfNamespacePrefix staying in sync with the naming logic.
 // currentNamespace, anything too young, and anything still live are left
 // alone (see the checks below). Fire-and-forget: it deletes and moves on
 // without waiting for termination, and failures are logged and ignored,
@@ -1057,7 +1067,7 @@ type gpuConfiguration struct {
 	TotalGPUCount   int
 	// Namespace is the per-run benchmark namespace. Unset by
 	// determineGPUConfig, and filled in by runNCCLTrainJob once it derives
-	// one (see ncclWorkloadNamespacePrefix).
+	// one (see ncclRunNamespace).
 	Namespace string
 	Nodes     []v1.Node
 }

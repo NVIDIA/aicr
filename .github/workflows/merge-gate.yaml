@@ -94,6 +94,7 @@ jobs:
       coverage: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.coverage }}
       docs: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.docs }}
       operator: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.operator }}
+      aiperf: ${{ github.event_name == 'push' && 'true' || steps.changes.outputs.aiperf }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -170,14 +171,14 @@ jobs:
               # generator sources are included so a generator change also
               # re-runs the check independently of the full suite.
               #
-              # tools/bom/main.go also reads each component's manifests
-              # directory and values.yaml directly (filepath.Join(repoRoot,
-              # "recipes", "components", <name>, ...)), so both must be
-              # watched too.
+              # tools/bom also reads each component's manifests directory,
+              # values.yaml and images.yaml directly from
+              # recipes/components/<name>/, so all three must be watched too.
               - 'docs/user/container-images.md'
               - 'recipes/registry.yaml'
               - 'recipes/components/*/manifests/**'
               - 'recipes/components/*/values.yaml'
+              - 'recipes/components/*/images.yaml'
               - 'tools/bom/**'
               - 'pkg/bom/**'
             nvcre:
@@ -206,10 +207,11 @@ jobs:
               # Inputs to make crd-inventory-check, which renders each pinned
               # chart a health check asserts a CRD against and compares it with
               # the committed crds.yaml. The recipes/ entries cover the data
-              # embedded in the recipes package, and the pkg/ entries every
-              # in-repo package the tool imports, directly or not.
-              # TestMergeGateWatchesCRDInventoryInputs fails when either misses
-              # a file the tool builds from. The helm pin, the Go toolchain and
+              # embedded in the recipes package, and the pkg/ and
+              # tools/internal/ entries every in-repo package the tool
+              # imports, directly or not.
+              # TestMergeGateWatchesCRDInventoryInputs fails when the filter
+              # misses a file the tool builds from. The helm pin, the Go toolchain and
               # modules, the actions that set up the job, the Makefile target
               # and this workflow are listed so a change to the check runs it.
               - 'recipes/*.go'
@@ -222,13 +224,16 @@ jobs:
               - 'recipes/components/*/*.yaml'
               - 'recipes/components/*/manifests/**'
               - 'tools/crd-inventory/**'
+              - 'tools/internal/imagefs/*.go'
               - 'pkg/allocpolicy/*.go'
               - 'pkg/artifact/*.go'
               - 'pkg/chainsaw/*.go'
               - 'pkg/chainsaw/validation/*.go'
               - 'pkg/constraints/expr/*.go'
               - 'pkg/defaults/*.go'
+              - 'pkg/deprecation/*.go'
               - 'pkg/errors/*.go'
+              - 'pkg/fileformat/*.go'
               - 'pkg/header/*.go'
               - 'pkg/helm/**'
               - 'pkg/inventory/*.go'
@@ -409,6 +414,23 @@ jobs:
               - '.github/actions/load-versions/**'
               - '.github/actions/setup-build-tools/**'
               - '.github/workflows/merge-gate.yaml'
+            aiperf:
+              # Inputs to the aiperf-bench image build: the Dockerfile and
+              # everything it COPYs, both build context filters (BuildKit reads
+              # a Dockerfile-specific .dockerignore in place of the root one),
+              # the Docker Hub mirror pin the job reads through load-versions,
+              # and this workflow, so a change to the job cannot skip its own
+              # gate. TestMergeGateWatchesAIPerfBenchInputs
+              # (tests/releasepolicy) fails when a COPY source is missing here.
+              - 'validators/performance/aiperf-bench.Dockerfile'
+              - 'validators/performance/aiperf-bench.Dockerfile.dockerignore'
+              - 'validators/performance/requirements.txt'
+              - 'validators/performance/requirements-overrides.txt'
+              - 'validators/performance/aiperf_entrypoint.py'
+              - '.dockerignore'
+              - '.settings.yaml'
+              - '.github/actions/load-versions/**'
+              - '.github/workflows/merge-gate.yaml'
 
       # code = true iff at least one changed file is NOT docs/markdown/LICENSE.
       #
@@ -488,11 +510,11 @@ jobs:
         with:
           go-version: ${{ steps.versions.outputs.go }}
           cache: true
-      - uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066  # v4.39.3
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
         with:
           languages: go
       - run: go build ./...
-      - uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066  # v4.39.3
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
 
   analyze-skip:
     needs: [check-paths]
@@ -733,7 +755,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: '20'
       # The bash approximation runs first: it is instant and its messages name
@@ -838,18 +860,20 @@ jobs:
       - name: Verify the documented NVCRE wiring still resolves
         # `go test -run <name>` exits 0 with "no tests to run" if a test is
         # renamed or removed, which would let this gate silently no-op. Assert
-        # the named test actually executed by requiring its PASS line.
+        # each named test actually executed by requiring its PASS line.
         run: |
           set -uo pipefail
-          out=$(go test ./pkg/recipe/... -run '^TestNVCREDocumentedWiringResolves$' -v -count=1 2>&1) && rc=0 || rc=$?
+          out=$(go test ./pkg/recipe/... -run '^(TestNVCREDocumentedWiringResolves|TestNVCRETrainerRefMatchesMixin)$' -v -count=1 2>&1) && rc=0 || rc=$?
           echo "$out"
           if [ "$rc" -ne 0 ]; then
             exit "$rc"
           fi
-          if ! grep -q "^--- PASS: TestNVCREDocumentedWiringResolves" <<<"$out"; then
-            echo "::error::TestNVCREDocumentedWiringResolves did not execute (renamed or removed?); the NVCRE wiring gate would silently pass. Update this job to run the guard."
-            exit 1
-          fi
+          for name in TestNVCREDocumentedWiringResolves TestNVCRETrainerRefMatchesMixin; do
+            if ! grep -q "^--- PASS: ${name} " <<<"$out"; then
+              echo "::error::${name} did not execute (renamed or removed?); the NVCRE wiring gate would silently pass. Update this job to run the guard."
+              exit 1
+            fi
+          done
 
   nvcre-wiring-skip:
     needs: [check-paths]
@@ -1173,6 +1197,49 @@ jobs:
       - run: echo "No operator API, chart or generator inputs changed, so the check is not required"
 
   # ---------------------------------------------------------------------------
+  # aiperf-bench image build — the ancillary Python image the inference-perf
+  # check runs. No E2E test runs it, so it builds only on PRs that touch its
+  # inputs instead of inside every E2E run. Not run on push: on-push.yaml owns
+  # the multi-architecture build and publication on main. No layer cache, for
+  # the reason on-push.yaml gives (#2086).
+  # ---------------------------------------------------------------------------
+
+  aiperf-bench:
+    needs: [check-paths]
+    if: needs.check-paths.outputs.aiperf == 'true' && github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/load-versions
+        id: versions
+      # The python:3.13-slim builder stage resolves through the Docker Hub
+      # mirror; anonymous Docker Hub pulls are rate-limited per runner IP.
+      - uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003  # v4.4.0
+        with:
+          driver-opts: image=${{ steps.versions.outputs.dockerhub_mirror_host }}/moby/buildkit:buildx-stable-1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["${{ steps.versions.outputs.dockerhub_mirror_host }}"]
+      - name: Build aiperf-bench
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          file: validators/performance/aiperf-bench.Dockerfile
+          platforms: linux/amd64
+          push: false
+
+  aiperf-bench-skip:
+    needs: [check-paths]
+    if: needs.check-paths.outputs.aiperf != 'true' || github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - run: echo "No aiperf-bench inputs changed, or a push run that on-push.yaml already builds"
+
+  # ---------------------------------------------------------------------------
   # Aggregate gate — the single required status check
   # ---------------------------------------------------------------------------
 
@@ -1214,6 +1281,8 @@ jobs:
       - coverage-freshness-skip
       - operator-generated
       - operator-generated-skip
+      - aiperf-bench
+      - aiperf-bench-skip
     runs-on: ubuntu-24.04
     timeout-minutes: 1
     steps:

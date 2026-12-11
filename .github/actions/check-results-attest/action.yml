@@ -1,0 +1,178 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Signs the release check results for one platform of one image as an in-toto
+# Test Result v0.1 attestation on that platform's manifest digest.
+#
+# The predicate passes the three image checks from the image's checks.json
+# (.github/actions/image-checks) and the two source checks from
+# source-checks.json (check-images.yaml). Both summaries are embedded, and
+# every policy file a check read is bound by digest, so the attestation stays
+# readable after the run's artifacts expire. It is written only when all five
+# checks passed; anything else fails this step, and the missing attestation
+# stops promotion (release-images.sh preflight).
+#
+# The subject is the platform manifest digest the caller resolved itself from
+# the index, never one read from the summary: any job in the run can upload an
+# artifact, so the summary's own subject is only compared against it.
+#
+# The signer is the reusable workflow whose job runs this action, so callers
+# must run it from check-images.yaml or check-operator.yaml.
+
+name: Attest Check Results
+description: 'Sign the five release check results on one platform digest as a Test Result attestation'
+
+inputs:
+  image:
+    description: 'Image repository (ghcr.io/nvidia/...)'
+    required: true
+  index:
+    description: 'Index digest the checks ran on (sha256:...)'
+    required: true
+  platform:
+    description: 'Platform the checks ran on (linux/amd64 or linux/arm64)'
+    required: true
+  manifest:
+    description: 'The platform manifest digest the caller resolved from the index (sha256:...); the attestation subject'
+    required: true
+  image_summaries:
+    description: >-
+      Where this image and platform's checks artifacts were downloaded by
+      pattern: one image-checks-<key>-<arch>-attempt-<n> directory per attempt,
+      or, when the pattern matched a single artifact, its files directly; the
+      latest attempt is used
+    required: true
+  source_summary:
+    description: 'Path to the source checks summary (source-checks.json)'
+    required: true
+  source_digest:
+    description: 'Expected digest of the source checks summary (sha256:...)'
+    required: true
+  push_to_registry:
+    description: 'Also push the attestation to the registry (true or false); false for images not yet published'
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Build the Test Result predicate
+      id: predicate
+      shell: bash
+      env:
+        INPUT_IMAGE: ${{ inputs.image }}
+        INPUT_INDEX: ${{ inputs.index }}
+        INPUT_PLATFORM: ${{ inputs.platform }}
+        INPUT_MANIFEST: ${{ inputs.manifest }}
+        INPUT_IMAGE_SUMMARIES: ${{ inputs.image_summaries }}
+        INPUT_SOURCE_SUMMARY: ${{ inputs.source_summary }}
+        INPUT_SOURCE_DIGEST: ${{ inputs.source_digest }}
+        INPUT_PUSH_TO_REGISTRY: ${{ inputs.push_to_registry }}
+      run: |
+        set -euo pipefail
+        fail() { echo "::error::$*" >&2; exit 1; }
+        [[ "${INPUT_IMAGE}" =~ ^ghcr\.io/nvidia/[a-z0-9][a-z0-9/_.-]*$ ]] || fail "image is not a ghcr.io/nvidia repository"
+        [[ "${INPUT_INDEX}" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "index is not a sha256 digest"
+        [[ "${INPUT_PLATFORM}" == linux/amd64 || "${INPUT_PLATFORM}" == linux/arm64 ]] || fail "platform must be linux/amd64 or linux/arm64"
+        [[ "${INPUT_MANIFEST}" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "manifest is not a sha256 digest"
+        [[ "${INPUT_SOURCE_DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "source_digest is not a sha256 digest"
+        [[ "${INPUT_PUSH_TO_REGISTRY}" == true || "${INPUT_PUSH_TO_REGISTRY}" == false ]] || fail "push_to_registry must be true or false"
+        # download-artifact extracts a pattern that matched one artifact
+        # straight into the path, and more than one into a directory each. A
+        # rerun of failed checks leaves the legs that passed on their first
+        # attempt's artifact, so with several, take the latest attempt.
+        shopt -s nullglob
+        if [[ -e "${INPUT_IMAGE_SUMMARIES}/checks.json" ]]; then
+          for entry in "${INPUT_IMAGE_SUMMARIES}"/*; do
+            [[ ! -d "${entry}" ]] || fail "${INPUT_IMAGE_SUMMARIES} holds both a single artifact and ${entry##*/}"
+          done
+          INPUT_IMAGE_SUMMARY="${INPUT_IMAGE_SUMMARIES}/checks.json"
+        else
+          latest=-1
+          for dir in "${INPUT_IMAGE_SUMMARIES}"/*; do
+            [[ "${dir##*/}" =~ ^image-checks-[a-z0-9-]+-attempt-([0-9]+)$ ]] || fail "unexpected artifact ${dir##*/}"
+            if (( BASH_REMATCH[1] > latest )); then latest="${BASH_REMATCH[1]}"; INPUT_IMAGE_SUMMARY="${dir}/checks.json"; fi
+          done
+          (( latest >= 0 )) || fail "no checks summary under ${INPUT_IMAGE_SUMMARIES}"
+        fi
+        for file in "${INPUT_IMAGE_SUMMARY}" "${INPUT_SOURCE_SUMMARY}"; do
+          [[ -f "${file}" && ! -L "${file}" ]] || fail "${file} is not a regular file"
+        done
+        sha() { printf 'sha256:%s' "$(sha256sum "$1" | awk '{print $1}')"; }
+        [[ "$(sha "${INPUT_SOURCE_SUMMARY}")" == "${INPUT_SOURCE_DIGEST}" ]] ||
+          fail "source checks summary does not match ${INPUT_SOURCE_DIGEST}"
+
+        jq -e --arg image "${INPUT_IMAGE}" --arg index "${INPUT_INDEX}" --arg platform "${INPUT_PLATFORM}" \
+          --arg manifest "${INPUT_MANIFEST}" '
+          .subject.image == $image and .subject.index == $index and .subject.platform == $platform and
+          .subject.manifest == $manifest and
+          ([.checks[].name] | sort) == ["image-malware-scan", "image-secret-scan", "image-vulnerability-scan"] and
+          all(.checks[]; .result == "passed")
+        ' "${INPUT_IMAGE_SUMMARY}" > /dev/null ||
+          fail "${INPUT_IMAGE_SUMMARY} is not a passing summary of ${INPUT_IMAGE}@${INPUT_INDEX} ${INPUT_PLATFORM} (${INPUT_MANIFEST})"
+        jq -e --arg repository "${GITHUB_REPOSITORY}" --arg commit "${GITHUB_SHA}" --arg ref "${GITHUB_REF}" '
+          .subject.repository == $repository and .subject.commit == $commit and .subject.ref == $ref and
+          ([.checks[].name] | sort) == ["source-codeql", "source-license-check"] and
+          all(.checks[]; .result == "passed")
+        ' "${INPUT_SOURCE_SUMMARY}" > /dev/null ||
+          fail "${INPUT_SOURCE_SUMMARY} is not a passing summary of ${GITHUB_REPOSITORY}@${GITHUB_SHA} (${GITHUB_REF})"
+
+        hex() { [[ "$1" =~ ^sha256:([0-9a-f]{64})$ ]] || fail "policy digest '$1' is not a sha256 digest"; printf '%s' "${BASH_REMATCH[1]}"; }
+        grype_config="$(hex "$(jq -r '.checks[] | select(.name == "image-vulnerability-scan") | .policy.config' "${INPUT_IMAGE_SUMMARY}")")"
+        openvex="$(hex "$(jq -r '.checks[] | select(.name == "image-vulnerability-scan") | .policy.vex' "${INPUT_IMAGE_SUMMARY}")")"
+        gitleaks_config="$(hex "$(jq -r '.checks[] | select(.name == "image-secret-scan") | .policy.ruleset' "${INPUT_IMAGE_SUMMARY}")")"
+        makefile="$(hex "$(jq -r '.checks[] | select(.name == "source-license-check") | .policy.makefile' "${INPUT_SOURCE_SUMMARY}")")"
+
+        # The run, not this attempt: a rerun of a failed signing job reuses the
+        # checks of the attempt that ran them.
+        predicate="${RUNNER_TEMP}/test-result-$(tr '/' '-' <<<"${INPUT_IMAGE}")-${INPUT_PLATFORM#linux/}.json"
+        source_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}"
+        jq -n \
+          --rawfile image_summary "${INPUT_IMAGE_SUMMARY}" --rawfile source_summary "${INPUT_SOURCE_SUMMARY}" \
+          --arg image_digest "$(sha "${INPUT_IMAGE_SUMMARY}" | cut -d: -f2)" \
+          --arg source_digest "${INPUT_SOURCE_DIGEST#sha256:}" \
+          --arg grype_config "${grype_config}" --arg openvex "${openvex}" \
+          --arg gitleaks_config "${gitleaks_config}" --arg makefile "${makefile}" \
+          --arg source_url "${source_url}" \
+          --arg url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+          '{
+            result: "PASSED",
+            passedTests: ((($image_summary | fromjson).checks + ($source_summary | fromjson).checks) | map(.name) | sort),
+            warnedTests: [],
+            failedTests: [],
+            url: $url,
+            configuration: [
+              {name: "checks.json", mediaType: "application/json", digest: {sha256: $image_digest}, content: ($image_summary | @base64)},
+              {name: "source-checks.json", mediaType: "application/json", digest: {sha256: $source_digest}, content: ($source_summary | @base64)},
+              {name: ".grype.yaml", uri: ($source_url + "/.grype.yaml"), digest: {sha256: $grype_config}},
+              {name: ".openvex.json", uri: ($source_url + "/.openvex.json"), digest: {sha256: $openvex}},
+              {name: ".gitleaks.toml", uri: ($source_url + "/.gitleaks.toml"), digest: {sha256: $gitleaks_config}},
+              {name: "Makefile", uri: ($source_url + "/Makefile"), digest: {sha256: $makefile}}
+            ]
+          }' > "${predicate}"
+        {
+          echo "path=${predicate}"
+          echo "subject=${INPUT_MANIFEST}"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Attest the check results
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
+      with:
+        subject-name: ${{ inputs.image }}
+        subject-digest: ${{ steps.predicate.outputs.subject }}
+        predicate-type: https://in-toto.io/attestation/test-result/v0.1
+        predicate-path: ${{ steps.predicate.outputs.path }}
+        push-to-registry: ${{ inputs.push_to_registry }}
+        # The provenance attest-images.yaml writes already records where the
+        # image is stored; a check result is not a storage event.
+        create-storage-record: false

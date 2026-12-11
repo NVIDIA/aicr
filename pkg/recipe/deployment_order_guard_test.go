@@ -175,12 +175,13 @@ func TestDeploymentOrderGuards(t *testing.T) {
 				{"gpu-operator", "nvsentinel"},
 			},
 		},
-		// The two Run:ai leaves disable the base chain's kai-scheduler (the
+		// The two Run:ai training leaves disable the base chain's kai-scheduler (the
 		// chart bundles its own) but keep the ref, so the resolver still sees
 		// the component and the preflight mixin's edge still resolves.
 		// runai-cluster's own edges order it after the GPU and monitoring
 		// stack its operator checks in DependenciesFulfilled, and after the
-		// Kubeflow Training Operator v1 it looks up by name (#3302, Phase 1.3).
+		// Kubeflow Training Operator v1 and MPI Operator v2 it looks up by
+		// name (#3302, Phase 1.3 and Phase 3).
 		{
 			name: "h100-eks-ubuntu-training-runai",
 			criteria: func() *Criteria {
@@ -193,13 +194,14 @@ func TestDeploymentOrderGuards(t *testing.T) {
 				return c
 			},
 			requiredDeps: map[string][]string{
-				"runai-cluster": {"gpu-operator", "kube-prometheus-stack", "prometheus-operator-crds", "cert-manager", "kubeflow-training-operator"},
+				"runai-cluster": {"gpu-operator", "kube-prometheus-stack", "prometheus-operator-crds", "cert-manager", "kubeflow-training-operator", "mpi-operator"},
 			},
 			requiredOrdering: [][2]string{
 				{"gpu-operator", "runai-cluster"},
 				{"kube-prometheus-stack", "runai-cluster"},
 				{"cert-manager", "runai-cluster"},
 				{"kubeflow-training-operator", "runai-cluster"},
+				{"mpi-operator", "runai-cluster"},
 				{"gpu-operator", "nvsentinel"},
 			},
 		},
@@ -215,13 +217,60 @@ func TestDeploymentOrderGuards(t *testing.T) {
 				return c
 			},
 			requiredDeps: map[string][]string{
-				"runai-cluster": {"gpu-operator", "kube-prometheus-stack", "prometheus-operator-crds", "cert-manager", "kubeflow-training-operator"},
+				"runai-cluster": {"gpu-operator", "kube-prometheus-stack", "prometheus-operator-crds", "cert-manager", "kubeflow-training-operator", "mpi-operator"},
 			},
 			requiredOrdering: [][2]string{
 				{"gpu-operator", "runai-cluster"},
 				{"kube-prometheus-stack", "runai-cluster"},
 				{"cert-manager", "runai-cluster"},
 				{"kubeflow-training-operator", "runai-cluster"},
+				{"mpi-operator", "runai-cluster"},
+				{"gpu-operator", "nvsentinel"},
+			},
+		},
+		// The two Run:ai inference leaves order runai-cluster after lws and
+		// knative-serving, which its operator reports as optional
+		// dependencies, the NIM operator after lws, whose CRD it looks for
+		// when it starts, and the KnativeServing resource after the operator
+		// that owns its CRD (#3918).
+		{
+			name:     "h100-eks-ubuntu-inference-runai",
+			criteria: runaiInferenceLeafCriteria()["h100-eks-ubuntu-inference-runai"],
+			requiredDeps: map[string][]string{
+				"runai-cluster":    {"gpu-operator", "kube-prometheus-stack", "prometheus-operator-crds", "cert-manager", "lws", "knative-serving"},
+				"knative-serving":  {"knative-operator"},
+				"k8s-nim-operator": {"cert-manager", "gpu-operator", "lws"},
+			},
+			requiredOrdering: [][2]string{
+				{"gpu-operator", "runai-cluster"},
+				{"kube-prometheus-stack", "runai-cluster"},
+				{"cert-manager", "runai-cluster"},
+				{"lws", "runai-cluster"},
+				{"knative-serving", "runai-cluster"},
+				{"knative-operator", "knative-serving"},
+				{"lws", "k8s-nim-operator"},
+				{"gpu-operator", "nvsentinel"},
+			},
+		},
+		{
+			name:     "h100-gke-cos-inference-runai",
+			criteria: runaiInferenceLeafCriteria()["h100-gke-cos-inference-runai"],
+			requiredDeps: map[string][]string{
+				"runai-cluster":    {"gpu-operator", "kube-prometheus-stack", "prometheus-operator-crds", "cert-manager", "lws", "knative-serving"},
+				"knative-serving":  {"knative-operator"},
+				"k8s-nim-operator": {"cert-manager", "gpu-operator", "lws"},
+				"k8s-aibom":        {"lws", "k8s-nim-operator"},
+			},
+			requiredOrdering: [][2]string{
+				{"gpu-operator", "runai-cluster"},
+				{"kube-prometheus-stack", "runai-cluster"},
+				{"cert-manager", "runai-cluster"},
+				{"lws", "runai-cluster"},
+				{"knative-serving", "runai-cluster"},
+				{"knative-operator", "knative-serving"},
+				{"lws", "k8s-nim-operator"},
+				{"lws", "k8s-aibom"},
+				{"k8s-nim-operator", "k8s-aibom"},
 				{"gpu-operator", "nvsentinel"},
 			},
 		},

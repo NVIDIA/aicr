@@ -42,7 +42,7 @@ All server code lives in [`pkg/server`](https://github.com/NVIDIA/aicr/tree/main
 | `allowlist.go` | Handler-level allowlist pre-check (`validateAgainstAllowLists`) |
 | `response_writer.go` | Status-capture wrapper so middleware can observe the handler's status code |
 | `context.go` | Typed context keys and `RequestIDFromContext` helper |
-| `openapi_sync_test.go` | CI gate: criteria-enum and `/v1/bundle` contract drift fails the build |
+| `openapi_sync_test.go` | CI gate: criteria built-in values, catalog headers and `/v1/bundle` contract drift fail the build |
 
 `cmd/aicrd/main.go` is a one-liner that calls `server.Serve()`.
 
@@ -56,7 +56,7 @@ Order is **outermost first**:
 |---|-------|---------|
 | 1 | `metricsMiddleware` | Start timer, increment in-flight gauge, record duration and status histogram. Outermost so total latency is captured. |
 | 2 | `versionMiddleware` | Parse `Accept` for `application/vnd.nvidia.aicr.v<N>+json`; stash version in context; set `X-API-Version` response header |
-| 3 | `deprecationMiddleware` | Attaches `Deprecation`, `Sunset` and `Link` headers on routes registered via `WithDeprecatedRoutes`. No route is deprecated today. A deprecation scoped to one parameter value is handled in the route's handler instead: `/v1/bundle` attaches the headers itself when a request uses `set=deployer:<key>`. |
+| 3 | `deprecationMiddleware` | Attaches `Deprecation`, `Sunset` and `Link` headers on routes registered via `WithDeprecatedRoutes`. No route is deprecated today. A deprecation scoped to one parameter value is handled in the route's handler instead: `/v1/bundle` attaches the headers itself when a request uses `set=deployer:<key>`. It does the same for a condition of the request body: a posted recipe whose `metadata.catalog` records a catalog other than the server's. |
 | 4 | `requestIDMiddleware` | Honor `X-Request-Id` if a valid UUID, else mint one; stash in context; echo to response header |
 | 5 | `timeoutMiddleware` | `context.WithTimeout(r.Context(), defaults.ServerHandlerTimeout)` (90s). Bounds every inner layer, including body reads inside the handler. |
 | 6 | `loggingMiddleware` | Captures status via `responseWriter`; logs request start (Debug) and completion (Debug/Warn/Error keyed on status class) |
@@ -136,11 +136,24 @@ underlying violation is the
 
 ### Allowlists
 
-`aicr.AllowLists` is parsed from environment at startup
-(`aicr.ParseAllowListsFromEnv`) and passed to both:
+`aicr.AllowLists` is parsed from the environment at startup, against the
+selected catalog, so an allowlist can name a value only that catalog defines.
+`newCatalogClient` builds the `aicr.Client` with
+`aicr.WithAllowListsFromEnv()`, and `Serve` reads the parsed result back with
+`client.AllowLists()`. By default, startup rejects a value only when it is
+neither built in nor defined by the catalog; with `AICR_CRITERIA_STRICT=1` it
+also rejects a value only the catalog defines ([strict
+mode](../integrator/data-extension.md#strict-mode--gating-the-oss-catalog)).
+Either way, startup does not check that the catalog has a recipe for the value:
+a standalone catalog can start with a built-in value it has no overlay for, and
+a request for that value fails at resolution with `INVALID_REQUEST`. The
+allowlists are enforced in two places:
 
-- The `aicr.Client` via `aicr.WithAllowLists(...)`. The facade enforces on `ResolveRecipeFromCriteria` and `MakeBundle`. This is the **backstop**.
+- The `aicr.Client` itself. The facade enforces them on `ResolveRecipeFromCriteria` and `MakeBundle`. This is the **backstop**.
 - Each handler via `newRecipeHandler(client, allowLists)` / `newBundleHandler(client, allowLists, signing, allowVendorCharts)`. The handler runs an explicit pre-check (`validateAgainstAllowLists`) so the user-facing rejection message stays exact.
+
+Do not use `aicr.ParseAllowListsFromEnv` here: it accepts only the built-in
+criteria values.
 
 Both call sites go through `aicr.ToInternalAllowLists` so a new
 field is wired in one place.
@@ -157,6 +170,16 @@ field is wired in one place.
 | `/v1/query` | GET, POST | Resolve recipe, hydrate values, return value at `?selector=path` |
 | `/v1/bundle` | POST | Adopt `RecipeResult` body, generate bundle, stream zip |
 
+`/v1/bundle` does not build Kustomize components. Building one clones its git
+source or reads a local directory on the machine that makes the bundle, and the
+`aicrd` image has no `git` and none of the caller's files. The handler rejects a
+recipe that carries one with 400 before `Client.AdoptRecipe`
+(`kustomizeComponentsRejected` in `bundle_handler.go`). It matches a ref by
+`tag` or `path` as well as by `type`, because that is how the deployers classify
+one. It reads the recipe as posted, before the bundler selects components, so
+it also matches a ref that is disabled or that `bundlers` or `set` would leave
+out. `TestBundleHandler_KustomizeComponents` pins it.
+
 Schemas, query parameters, and example payloads live in
 [docs/user/api-reference.md](../user/api-reference.md) and
 [`api/aicr/v1/server.yaml`](https://github.com/NVIDIA/aicr/blob/main/api/aicr/v1/server.yaml).
@@ -170,10 +193,12 @@ Environment variables read at startup:
 | `PORT` | 8080 | `defaults.EnvServerPort` (in `config.go`) |
 | `AICR_SERVER_ADDRESS` | unset → all interfaces | `defaults.EnvServerAddress` (`parseConfig`, `os.LookupEnv`) |
 | `SHUTDOWN_TIMEOUT_SECONDS` | 30 | `defaults.EnvServerShutdownTimeoutSeconds` |
+| `AICR_DATA_DIR` | unset → embedded catalog | `catalogSelectionFromEnv` in `catalog.go` (the CLI's `--data`) |
+| `AICR_EXTERNAL_ONLY` | `false` | same (`strconv.ParseBool`; unparseable, or true without `AICR_DATA_DIR`, refuses to start) |
 | `AICR_ALLOW_VENDOR_CHARTS` | `false` | `allowVendorChartsFromEnv` (`strconv.ParseBool`; unparseable → off with a warning) |
 | `AICR_HELM_REPOSITORY_HOST` | unset → no credentials attached | `attachHelmBasicAuth` in `pkg/bundler/deployer/localformat/vendor.go` (read per vendor-charts request) |
 | `HELM_REPOSITORY_USERNAME` / `HELM_REPOSITORY_PASSWORD` | unset | same; sent only over HTTPS to the host named by `AICR_HELM_REPOSITORY_HOST` |
-| `AICR_ALLOWED_ACCELERATORS` | unset → unrestricted | `aicr.ParseAllowListsFromEnv` |
+| `AICR_ALLOWED_ACCELERATORS` | unset → unrestricted | `aicr.WithAllowListsFromEnv` in `newCatalogClient` (parsed against the selected catalog) |
 | `AICR_ALLOWED_SERVICES` | unset → unrestricted | same |
 | `AICR_ALLOWED_INTENTS` | unset → unrestricted | same |
 | `AICR_ALLOWED_OS` | unset → unrestricted | same |
@@ -185,7 +210,7 @@ Environment variables read at startup:
 | `AICR_SIGNING_CONFIG_PATH` | unset | `parseSigningConfig` (both modes; Rekor v2) |
 | `AICR_TLOG_UPLOAD` | `true` | `parseSigningConfig` (Mode A only) |
 | `AICR_BINARY_ATTESTATION_FILE` | unset → `<executable>-attestation.sigstore.json` next to the binary | `resolveBinaryAttestationPath` (override for ko `KO_DATA_PATH` layouts) |
-| `AICR_BINARY_ATTESTATION_IDENTITY_REGEXP` | unset → `verifier.TrustedRepositoryPattern` (release `on-tag.yaml`) | `resolveBinaryAttestationIdentityPattern` (must be confined to `NVIDIA/aicr` — begins with the repository prefix, no top-level alternation, and no match against foreign-identity canaries — validated by `verifier.ValidateIdentityPattern`; retargets the attesting NVIDIA workflow, e.g. an e2e build) |
+| `AICR_BINARY_ATTESTATION_IDENTITY_REGEXP` | unset → `verifier.TrustedRepositoryPattern` (release `on-tag.yaml`) | `resolveBinaryAttestationIdentityPattern` (must be confined to `NVIDIA/aicr` — begins with the repository prefix, no top-level alternation, and no match against foreign-identity canaries — validated by `verifier.ValidateIdentityPattern`; retargets which `NVIDIA/aicr` workflow attested the binary, e.g. an e2e build) |
 
 See [Server-Side Bundle Signing](#server-side-bundle-signing) for the identity
 model and validation rules behind these variables.
@@ -244,8 +269,9 @@ and Fulcio binds each certificate to a fresh token.
 
 **Binary attestation cached at startup.** Server signing also requires the aicrd
 binary's own attestation (tool provenance): a Sigstore bundle shipped next to the
-executable inside the container image, issued under the NVIDIA-CI identity and
-bound to the binary's digest. `loadBinaryAttestation` verifies it **once** at
+executable inside the container image, issued under the identity of the AICR
+release workflow in `NVIDIA/aicr` and bound to the binary's digest.
+`loadBinaryAttestation` verifies it **once** at
 startup (`Serve` calls it after `parseSigningConfig`) and caches the raw bytes on
 the `signingConfig`; each signed bundle embeds those bytes as
 `attestation/aicr-attestation.sigstore.json`. This is fail-fast too: a signing
@@ -266,8 +292,8 @@ pattern the attestation is verified against: `verifier.TrustedRepositoryPattern`
 `AICR_BINARY_ATTESTATION_IDENTITY_REGEXP` override when set. The override is
 validated by `verifier.ValidateIdentityPattern`, which requires it to *begin
 with* `https://github.com/NVIDIA/aicr/` (a leading `^` is allowed) and to avoid
-top-level alternation, so it can only retarget which NVIDIA workflow attested
-the binary (e.g. the server-kms e2e build), never widen the org. Merely
+top-level alternation, so it can only retarget which `NVIDIA/aicr` workflow
+attested the binary (e.g. the server-kms e2e build), never widen the org. Merely
 containing `NVIDIA/aicr` is not enough: a pattern that reaches the repository
 down one branch and something else down another is rejected. A bad override fails
 startup fast. This mirrors the CLI's `--certificate-identity-regexp`, and a
@@ -277,18 +303,26 @@ verifier using the default identity.
 **Injectable seams for tests.** The startup verifier
 (`binaryAttestationVerifier`) and the per-request attester builder
 (`attesterBuilder`) are function-typed fields so tests can inject fixtures: the
-real verifier pins the NVIDIA-CI identity and the running binary's digest, which
-a `go test` executable cannot satisfy.
+real verifier pins the AICR release workflow identity and the running binary's
+digest, which a `go test` executable cannot satisfy.
 
 ## OpenAPI Parity Test
 
 [`pkg/server/openapi_sync_test.go`](https://github.com/NVIDIA/aicr/blob/main/pkg/server/openapi_sync_test.go)
-contains two contract gates:
+contains contract gates, among them:
 
-- `TestOpenAPIEnumsMatchGoTypes` asserts that every criteria-field enum in
-  `api/aicr/v1/server.yaml` matches the corresponding
-  `pkg/recipe.GetCriteria*Types()` function. It scans both query-parameter enums
-  and `components.schemas.Criteria` properties.
+- `TestOpenAPIEnumsMatchGoTypes` asserts that every criteria query parameter and
+  `components.schemas.Criteria` property in `api/aicr/v1/server.yaml` lists the
+  values of the corresponding `pkg/recipe.GetCriteria*Types()` function in
+  `x-aicr-builtin-values`. It also rejects a closed `enum:` on a criteria
+  field: the served catalog can define more values, and a closed enum would
+  make a conforming client reject them.
+- `TestOpenAPICriteriaPropertiesListBuiltinValues` checks each `Criteria`
+  property on its own, so losing one property's list is not hidden by the
+  query parameter of the same field.
+- `TestOpenAPICatalogHeadersOnHandlerResponses` asserts that every response of
+  every route `newRoutes` registers, except the rate limiter's 429, declares
+  the `X-Catalog-Mode` and `X-Catalog-Digest` headers.
 - `TestOpenAPIBundleContract` asserts that `POST /v1/bundle` points at
   `BundleRecipeRequest`, that the union's branches stay wired to the legacy and
   configured schemas, and that the header enums stay synchronized with the Go
@@ -417,12 +451,12 @@ anything else** rather than emitting a plausible guess.
 1. **Edit `api/aicr/v1/server.yaml`.** Add the operation under `paths:`, request and response schemas under `components.schemas`. If the operation accepts criteria, reference `#/components/schemas/Criteria` so the parity test covers it.
 2. **Add a facade method.** If new business logic is required, add it to `pkg/client/v1/aicr.go` (or a sibling file in `pkg/client/v1`). The CLI and any external Go caller will use the same method. Handlers must never call into `pkg/recipe`, `pkg/bundler`, etc. directly.
 3. **Add the handler.** Create `pkg/server/<name>_handler.go`. Mirror the existing handler shape: method gate, per-handler timeout, parse, allowlist pre-check (if it accepts user input dimensions), bounded body read, facade call, `serializer.RespondJSON` or zip stream, `WriteErrorFromErr` on every error path.
-4. **Register the route.** Add an entry to the `map[string]http.HandlerFunc` in `serve.go` (the `WithHandler` argument). The route picks up the full middleware chain automatically.
+4. **Register the route.** Add an entry to the map `newRoutes` returns in `serve.go`. The route picks up the full middleware chain automatically, and `withCatalogHeaders` wraps it, so every response it writes carries `X-Catalog-Mode` and `X-Catalog-Digest`. Declare both on each of its responses in the spec (`#/components/headers/CatalogMode` and `CatalogDigest`), except a 429; `TestOpenAPICatalogHeadersOnHandlerResponses` fails until you do.
 5. **Wire allowlists if needed.** Pass `allowLists` into the handler constructor and call `validateAgainstAllowLists` before the facade call. Do not invent a parallel allowlist path; reuse `aicr.ToInternalAllowLists`.
 6. **Tighten the body cap.** If the endpoint accepts POST bodies and 8 MiB is wrong, define a `defaults.Max<Name>POSTBytes` constant and wrap `r.Body` with `http.MaxBytesReader` inside the handler. Handle `*http.MaxBytesError` explicitly → 413.
 7. **Run the contract tests.**
-   `go test -run '^(TestOpenAPIEnumsMatchGoTypes|TestOpenAPIBundleContract)$' ./pkg/server/...`.
-   Add cases to `openapi_sync_test.go` if you introduced a new enum-bearing
+   `go test -run '^TestOpenAPI' ./pkg/server/...`.
+   Add cases to `openapi_sync_test.go` if you introduced a new criteria-bearing
    field or changed the `/v1/bundle` recipe schema.
 8. **Update [docs/user/api-reference.md](../user/api-reference.md)** in the same PR. CLAUDE.md's docs-updates-with-behavior-changes rule applies.
 

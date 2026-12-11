@@ -1,0 +1,311 @@
+// Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"aicr.run/pkg/bom"
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/helm/helmtest"
+)
+
+// declaredFixture returns an images.yaml naming component name.
+func declaredFixture(name string) string {
+	return fmt.Sprintf(`component: %s
+charts:
+  - repository: https://charts.example.com
+    chart: example/op
+    sourceVersion: 1.0.0
+    launched:
+      - image: example.com/op/initc:1.0.0
+        source: INIT_IMAGE env of the operator
+      - image: example.com/op/proxy:1.0.0
+        source: compiled-in default
+  - repository: https://charts.example.com
+    chart: example/op
+    sourceVersion: 2.0.0
+    launched:
+      - image: example.com/op/initc:2.0.0
+        source: INIT_IMAGE env of the operator
+  - repository: oci://mirror.example.com/charts
+    chart: op
+    sourceVersion: 0.9.0
+    launched:
+      - image: mirror.example.com/op/initc:0.9.0
+        source: INIT_IMAGE env of the operator
+`, name)
+}
+
+// declaredTree returns a recipes tree whose component op has content as its
+// images.yaml, or no images.yaml when content is empty.
+func declaredTree(t *testing.T, content string) string {
+	t.Helper()
+	if content == "" {
+		return writeRecipeTree(t, nil)
+	}
+	return writeRecipeTree(t, map[string]string{"components/op/images.yaml": content})
+}
+
+func helmOp() component {
+	return component{Name: "op", Helm: helmCfg{DefaultRepository: "https://charts.example.com",
+		DefaultChart: "example/op", DefaultVersion: "1.0.0"}}
+}
+
+func TestReadDeclaredImages(t *testing.T) {
+	tests := []struct {
+		name     string
+		root     func(t *testing.T) string
+		comp     component
+		version  string
+		want     []string
+		wantCode errors.ErrorCode // empty when no error is expected
+		wantMsg  string
+	}{
+		{
+			name:    "helm entry at the surveyed version",
+			root:    func(t *testing.T) string { return declaredTree(t, declaredFixture("op")) },
+			comp:    helmOp(),
+			version: "1.0.0",
+			want:    []string{"example.com/op/initc:1.0.0", "example.com/op/proxy:1.0.0"},
+		},
+		{
+			name:     "variant version declared only for another publisher fails",
+			root:     func(t *testing.T) string { return declaredTree(t, declaredFixture("op")) },
+			comp:     helmOp(),
+			version:  "0.9.0",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "no entry for chart https://charts.example.com op@0.9.0",
+		},
+		{
+			name: "variant version from an undeclared repository uses the only entry",
+			root: func(t *testing.T) string { return declaredTree(t, declaredFixture("op")) },
+			comp: component{Name: "op", Helm: helmCfg{DefaultRepository: "oci://registry.internal/charts",
+				DefaultChart: "op", DefaultVersion: "0.9.0"}},
+			version: "0.9.0",
+			want:    []string{"mirror.example.com/op/initc:0.9.0"},
+		},
+		{
+			name:     "helm version with no entry",
+			root:     func(t *testing.T) string { return declaredTree(t, declaredFixture("op")) },
+			comp:     helmOp(),
+			version:  "3.0.0",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: `component "op": no entry for chart https://charts.example.com op@3.0.0`,
+		},
+		{
+			name:     "manifest-only component with a file",
+			root:     func(t *testing.T) string { return declaredTree(t, declaredFixture("op")) },
+			comp:     component{Name: "op"},
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: `component "op" declares images in images.yaml but deploys no Helm chart`,
+		},
+		{
+			name:     "kustomize component with a file",
+			root:     func(t *testing.T) string { return declaredTree(t, declaredFixture("op")) },
+			comp:     component{Name: "op", Kustomize: kustCfg{DefaultSource: "https://github.com/example/op"}},
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "deploys no Helm chart",
+		},
+		{
+			name:    "absent file",
+			root:    func(t *testing.T) string { return declaredTree(t, "") },
+			comp:    helmOp(),
+			version: "1.0.0",
+		},
+		{
+			name: "absent file of a required component",
+			root: func(t *testing.T) string { return declaredTree(t, "") },
+			comp: component{Name: "grove", Helm: helmCfg{DefaultRepository: "oci://ghcr.io/ai-dynamo/grove",
+				DefaultChart: "grove-charts", DefaultVersion: "v0.1.0-alpha.17"}},
+			version:  "v0.1.0-alpha.17",
+			wantCode: errors.ErrCodeNotFound, wantMsg: `component "grove" has no recipes/components/grove/images.yaml`,
+		},
+		{
+			name: "entry with rendered images only",
+			root: func(t *testing.T) string {
+				return declaredTree(t, `component: op
+charts:
+  - repository: https://charts.example.com
+    chart: example/op
+    sourceVersion: 1.0.0
+    rendered: [{image: "example.com/op/operator:1.0.0", pins: [{tag: image.tag}]}]
+`)
+			},
+			comp:    helmOp(),
+			version: "1.0.0",
+		},
+		{
+			name: "required component entry with launched images",
+			root: func(t *testing.T) string {
+				return writeRecipeTree(t, map[string]string{"components/grove/images.yaml": `component: grove
+charts:
+  - repository: oci://ghcr.io/ai-dynamo/grove
+    chart: grove-charts
+    sourceVersion: v0.1.0-alpha.17
+    launched: [{image: "ghcr.io/ai-dynamo/grove/grove-initc:v0.1.0-alpha.17", source: env}]
+`})
+			},
+			comp: component{Name: "grove", Helm: helmCfg{DefaultRepository: "oci://ghcr.io/ai-dynamo/grove",
+				DefaultChart: "grove-charts", DefaultVersion: "v0.1.0-alpha.17"}},
+			version: "v0.1.0-alpha.17",
+			want:    []string{"ghcr.io/ai-dynamo/grove/grove-initc:v0.1.0-alpha.17"},
+		},
+		{
+			name: "required component entry with no launched images",
+			root: func(t *testing.T) string {
+				return writeRecipeTree(t, map[string]string{"components/grove/images.yaml": `component: grove
+charts:
+  - repository: oci://ghcr.io/ai-dynamo/grove
+    chart: grove-charts
+    sourceVersion: v0.1.0-alpha.17
+    rendered: [{image: "ghcr.io/ai-dynamo/grove/grove-operator:v0.1.0-alpha.17", pins: [{tag: image.tag}]}]
+`})
+			},
+			comp: component{Name: "grove", Helm: helmCfg{DefaultRepository: "oci://ghcr.io/ai-dynamo/grove",
+				DefaultChart: "grove-charts", DefaultVersion: "v0.1.0-alpha.17"}},
+			version:  "v0.1.0-alpha.17",
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantMsg: `chart oci://ghcr.io/ai-dynamo/grove grove-charts@v0.1.0-alpha.17 lists no launched images, ` +
+				`which every entry of a component in LaunchingComponents needs`,
+		},
+		{
+			name:    "absent recipes root",
+			root:    func(t *testing.T) string { return t.TempDir() },
+			comp:    helmOp(),
+			version: "1.0.0",
+		},
+		{
+			name: "recipes root is a file",
+			root: func(t *testing.T) string {
+				root := t.TempDir()
+				if err := os.WriteFile(filepath.Join(root, "recipes"), nil, 0o600); err != nil {
+					t.Fatalf("write: %v", err)
+				}
+				return root
+			},
+			comp:     helmOp(),
+			version:  "1.0.0",
+			wantCode: errors.ErrCodeInternal, wantMsg: "open recipes root",
+		},
+		{
+			name: "file is a directory",
+			root: func(t *testing.T) string {
+				root := writeRecipeTree(t, nil)
+				if err := os.MkdirAll(filepath.Join(root, "recipes", "components", "op", "images.yaml"), 0o755); err != nil {
+					t.Fatalf("mkdir: %v", err)
+				}
+				return root
+			},
+			comp:     helmOp(),
+			version:  "1.0.0",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "non-regular file",
+		},
+		{
+			name:     "file names another component",
+			root:     func(t *testing.T) string { return declaredTree(t, declaredFixture("other")) },
+			comp:     helmOp(),
+			version:  "1.0.0",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: `of component "op" name component "other"`,
+		},
+		{
+			name:     "malformed file",
+			root:     func(t *testing.T) string { return declaredTree(t, "component: op\nbogus: true\n") },
+			comp:     helmOp(),
+			version:  "1.0.0",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "parse declared images",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := readDeclaredImages(tt.root(t), tt.comp, tt.version)
+			if tt.wantCode != "" {
+				errorstest.WantError(t, err, tt.wantCode, tt.wantMsg)
+				return
+			}
+			if err != nil {
+				t.Fatalf("readDeclaredImages() error = %v", err)
+			}
+			var refs []string
+			for _, d := range got {
+				refs = append(refs, d.Image)
+			}
+			if !slices.Equal(refs, tt.want) {
+				t.Errorf("readDeclaredImages() = %v, want %v", refs, tt.want)
+			}
+		})
+	}
+}
+
+const opDeployment = `
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: op
+spec:
+  template:
+    spec:
+      containers:
+      - name: op
+        image: example.com/op/operator:1.0.0
+      - name: dup
+        image: example.com/op/initc:1.0.0
+`
+
+func TestSurveyComponentMergesDeclaredImages(t *testing.T) {
+	root := declaredTree(t, declaredFixture("op"))
+	tests := []struct {
+		name     string
+		skipHelm bool
+		want     []string
+	}{
+		{name: "declared merged with the render, sorted and deduplicated", want: []string{
+			"example.com/op/initc:1.0.0", "example.com/op/operator:1.0.0", "example.com/op/proxy:1.0.0"}},
+		{name: "declared images without a render", skipHelm: true, want: []string{
+			"example.com/op/initc:1.0.0", "example.com/op/proxy:1.0.0"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := &helmtest.MockRenderer{Rendered: map[string][]byte{"op": []byte(opDeployment)}}
+			res, err := surveyComponent(context.Background(), root, helmOp(), r, tt.skipHelm, catalogDriverTargets{})
+			if err != nil {
+				t.Fatalf("surveyComponent() error = %v", err)
+			}
+			if !slices.Equal(res.Images, tt.want) {
+				t.Errorf("images = %v, want %v", res.Images, tt.want)
+			}
+		})
+	}
+}
+
+func TestSurveyVariantDeclaredImages(t *testing.T) {
+	root := declaredTree(t, declaredFixture("op"))
+	r := &helmtest.MockRenderer{}
+
+	got, err := surveyVariant(context.Background(), root,
+		bom.VariantResult{Name: "op", Version: "2.0.0", Sources: []string{"aks"}}, helmOp(), r, false, catalogDriverTargets{})
+	if err != nil {
+		t.Fatalf("surveyVariant() error = %v", err)
+	}
+	if want := []string{"example.com/op/initc:2.0.0"}; !slices.Equal(got.Images, want) {
+		t.Errorf("variant images = %v, want %v, the entry at the variant version", got.Images, want)
+	}
+
+	_, err = surveyVariant(context.Background(), root,
+		bom.VariantResult{Name: "op", Version: "3.0.0", Sources: []string{"aks"}}, helmOp(), r, false, catalogDriverTargets{})
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "no entry for chart https://charts.example.com op@3.0.0")
+}

@@ -13,7 +13,9 @@ For dev-environment setup, run `make tools-setup` and read
 For an optional preconfigured cloud or local container environment, follow
 [GitHub Codespaces and Dev Containers](https://github.com/NVIDIA/aicr/blob/main/DEVELOPMENT.md#github-codespaces-and-dev-containers).
 For contribution mechanics (DCO, CI, signing), see
-[CONTRIBUTING.md](https://github.com/NVIDIA/aicr/blob/main/CONTRIBUTING.md).
+[CONTRIBUTING.md](https://github.com/NVIDIA/aicr/blob/main/CONTRIBUTING.md); for
+the path from proposing an integration to publishing signed evidence, see
+[Contributing an Integration](https://github.com/NVIDIA/aicr/blob/main/CONTRIBUTING.md#contributing-an-integration).
 For the coding rules every PR is graded against, see
 [CLAUDE.md](https://github.com/NVIDIA/aicr/blob/main/.claude/CLAUDE.md).
 
@@ -114,6 +116,7 @@ intent; the linked page has the walkthrough.
 |--------------|-------|-------|
 | Make an existing Helm or Kustomize chart available to recipes | `recipes/registry.yaml` entry | [component.md](component.md) |
 | Bump a pinned chart version, and record whether the upgrade is safe | `recipes/components/<name>/upgrades.yaml` | [upgrade-records.md](upgrade-records.md) |
+| Lower a controller's memory for smaller clusters, or refine a tier from new readings | `recipes/components/<name>/sizing.yaml` | [component-sizing.md](component-sizing.md) |
 | Pin a chart version | `helm.defaultVersion` (or `kustomize.defaultTag`) in `recipes/registry.yaml`; an overlay pin only as a declared Helm `version` divergence in `versionPinExemptions` (Kustomize `tag` exemptions are rejected today) | [recipe.md](recipe.md#version-pinning-is-single-source) |
 | Set values or define scheduling for a specific cluster shape | Recipe overlay in `recipes/overlays/` | [recipe.md](recipe.md) |
 | Share OS or platform fragments across overlays | Recipe mixin in `recipes/mixins/` | [recipe.md](recipe.md#mixin-composition) |
@@ -141,10 +144,10 @@ A typical first PR path:
 4. Write the change. Run `make qualify` (or the package-scoped
    subset) until it passes. Lint and test failures must be fixed
    locally — do not rely on CI.
-5. If you changed `registry.yaml`, a component values file, or a
-   chart pin, run `make bom-docs` and commit the regenerated
-   `docs/user/container-images.md`. CLAUDE.md treats this as a
-   hard rule.
+5. If you changed `registry.yaml`, a component values file or
+   `images.yaml`, or a chart pin, run `make bom-docs` and commit the
+   regenerated `docs/user/container-images.md`. CLAUDE.md treats this
+   as a hard rule.
 6. Sign the commit (`git commit -s -S` — DCO sign-off **and** cryptographic
    signature, both required), open a PR, and let CI run.
 
@@ -239,6 +242,7 @@ This boundary is enforced mechanically by a CI gate — see
 | `pkg/deprecation` | Runtime deprecation warnings (CLI/loader `slog` warnings, REST `Deprecation`/`Sunset` headers); policy in [RELEASE.md](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md) |
 | `pkg/runid` | Run identifiers shared by the validator and the snapshot agent |
 | `pkg/netutil` | Small dependency-free networking helpers (CIDR checks) |
+| `pkg/fileformat` | Dependency-free YAML and JSON checks by file name extension |
 | `pkg/uatbroker` | UAT reservation registry resolution and nightly version-matrix schedule. [uat.md](uat.md) |
 
 ## Community-Standard Deployment Targets
@@ -339,6 +343,7 @@ By contributor task:
 - **Adding recipes, overlays, mixins, components** → [recipe.md](recipe.md)
 - **Adding a registry entry (Helm or Kustomize chart)** → [component.md](component.md)
 - **Bumping a pinned version (and writing its transition record)** → [upgrade-records.md](upgrade-records.md)
+- **Sizing controller memory by GPU node count** → [component-sizing.md](component-sizing.md)
 - **Adding a CLI command** → [cli.md](cli.md)
 - **Adding an HTTP endpoint** → [api-server.md](api-server.md)
 - **Adding a snapshot collector** → [collector.md](collector.md)

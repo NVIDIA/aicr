@@ -54,9 +54,7 @@ const (
 	// RegistryConfigPath holds the per-run docker config for pushing stages.
 	RegistryConfigPath = "/run/aicr-registry"
 	// TerminationMessagePath is where a failed run's log tail lands, and
-	// where AICR v1.1.0 and later write the digest a pushing run published
-	// (--image-refs). v1.0.x cannot: it renames a temporary file onto the
-	// target, and the kubelet-mounted file cannot be replaced.
+	// where a pushing run writes the digest it published (--image-refs).
 	TerminationMessagePath = "/dev/termination-log"
 )
 
@@ -64,20 +62,17 @@ const (
 var sha256Digest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 // ImageRefsArgs make a pushing run report the digest it published through
-// its termination message, when the AICR version writes it in place.
-func ImageRefsArgs(aicrVersion string) []string {
-	if !SupportsV11(aicrVersion) {
-		return nil
-	}
+// its termination message.
+func ImageRefsArgs() []string {
 	return []string{"--image-refs", TerminationMessagePath}
 }
 
 // PushedDigest is the digest a pushing run reported through its termination
-// message. It is false when the AICR version does not report one, or the
-// message is not a digest: the pod is gone, or a failed run stopped before
-// it pushed. The caller then looks the run's tag up in the registry.
-func PushedDigest(aicrVersion string, o Outcome) (string, bool) {
-	if !SupportsV11(aicrVersion) || !sha256Digest.MatchString(o.Message) {
+// message. It is false when the message is not a digest: the pod is gone, or
+// a failed run stopped before it pushed. The caller then looks the run's tag
+// up in the registry.
+func PushedDigest(o Outcome) (string, bool) {
+	if !sha256Digest.MatchString(o.Message) {
 		return "", false
 	}
 	return o.Message, true

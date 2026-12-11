@@ -49,7 +49,7 @@ a physical host carrying the same driver looks identical to it.
 
 ## Rollout Behavior
 
-Deploying the bundle reboots nothing. Unlike the VR200/RKE2 coordinates,
+Deploying the bundle reboots nothing. Unlike the Vera Rubin NVL72/RKE2 coordinates,
 this leaf ships no Skyhook node tuning — `nodewright-operator` installs,
 but no CRs come with it, so no node is rebooted or drained. Expect the
 usual GPU Operator operand rollout on first install (container toolkit,

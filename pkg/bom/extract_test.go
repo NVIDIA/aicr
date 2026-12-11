@@ -15,14 +15,70 @@
 package bom
 
 import (
+	stderrors "errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
+
+	"aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 )
+
+func TestEachYAMLDocument(t *testing.T) {
+	// A plain sentinel, so stderrors.Is matches only stop itself, not another
+	// error with the same text or code.
+	stop := stderrors.New("stop")
+	tests := []struct {
+		name     string
+		in       string
+		stopAt   string // value of a at which fn returns stop, empty for never
+		want     []string
+		wantStop bool
+		wantCode errors.ErrorCode // empty when no decode error is expected
+	}{
+		{name: "every document once", in: "a: 1\n---\na: 2\n---\na: 3\n", want: []string{"1", "2", "3"}},
+		{name: "empty input", in: ""},
+		{name: "fn error stops iteration", in: "a: 1\n---\na: 2\n---\na: 3\n", stopAt: "2",
+			want: []string{"1", "2"}, wantStop: true},
+		{name: "malformed document", in: "a: 1\n---\na: [b\n", want: []string{"1"},
+			wantCode: errors.ErrCodeInvalidRequest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got []string
+			err := EachYAMLDocument([]byte(tt.in), func(doc *yaml.Node) error {
+				v := mappingScalar(doc.Content[0], "a")
+				got = append(got, v)
+				if v == tt.stopAt {
+					return stop
+				}
+				return nil
+			})
+			switch {
+			case tt.wantStop:
+				// stop's dynamic type rules out any wrapper that still holds
+				// stop, such as stderrors.Join or a StructuredError.
+				if !stderrors.Is(err, stop) || reflect.TypeOf(err) != reflect.TypeOf(stop) {
+					t.Errorf("EachYAMLDocument() error = %v, want fn's error unchanged", err)
+				}
+			case tt.wantCode != "":
+				errorstest.WantReportedCode(t, err, tt.wantCode)
+			case err != nil:
+				t.Fatalf("EachYAMLDocument() error = %v", err)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("EachYAMLDocument() visited %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
 
 func TestExtractImagesFromYAML(t *testing.T) {
 	tests := []struct {
@@ -522,6 +578,497 @@ spec:
 	}
 }
 
+func TestExtractImagesFromYAML_ContainerValues(t *testing.T) {
+	const (
+		operator = "nvcr.io/nvidia/example-operator:v1.0.0"
+		reloader = "quay.io/prometheus-operator/prometheus-config-reloader:v0.90.1"
+		digest   = "sha256:9b5a29b1a2ab4dd15e6bb1b9e0ad6d8ad2d4e1c2c8d1a5d3e3b8f6e2a1c0d9f8"
+	)
+	sha384Digest := "sha384:" + strings.Repeat("ab", 48)
+	sha512Digest := "sha512:" + strings.Repeat("ab", 64)
+	tests := []struct {
+		name string
+		// container holds the members of a container mapping other than its
+		// image. The image is operator, which is always extracted.
+		container string
+		// doc is the whole input, for a case the generated Pod cannot express.
+		doc  string
+		want []string
+	}{
+		{
+			name: "env value",
+			container: `env:
+  - name: RELOADER_IMAGE
+    value: ` + reloader,
+			want: []string{reloader},
+		},
+		{
+			name:      "flag=value arg",
+			container: "args:\n  - --prometheus-config-reloader=" + reloader,
+			want:      []string{reloader},
+		},
+		{
+			name:      "flag value split at the first equals sign",
+			container: "args:\n  - --env=IMAGE=quay.io/team/worker:v1",
+		},
+		{
+			name: "repeated env name replaced by a later literal",
+			container: `env:
+  - name: RELOADER_IMAGE
+    value: quay.io/team/stale:v1
+  - name: RELOADER_IMAGE
+    value: ` + reloader,
+			want: []string{reloader},
+		},
+		{
+			name: "env value followed by a literal of another name",
+			container: `env:
+  - name: RELOADER_IMAGE
+    value: ` + reloader + `
+  - name: OTHER
+    value: plain`,
+			want: []string{reloader},
+		},
+		{
+			name: "repeated env name after a reference to another name",
+			container: `env:
+  - name: RELOADER_IMAGE
+    value: quay.io/team/stale:v1
+  - name: OTHER
+    value: $(SOME_OTHER)
+  - name: RELOADER_IMAGE
+    value: ` + reloader,
+			want: []string{reloader},
+		},
+		{
+			name: "repeated env name referenced by a later entry",
+			container: `env:
+  - name: RELOADER_IMAGE
+    value: quay.io/team/first:v1
+  - name: RELOADER_ARG
+    value: $(RELOADER_IMAGE)
+  - name: RELOADER_IMAGE
+    value: ` + reloader,
+			want: []string{"quay.io/team/first:v1", reloader},
+		},
+		{
+			name: "repeated env name behind an escaped reference",
+			container: `env:
+  - name: RELOADER_IMAGE
+    value: quay.io/team/stale:v1
+  - name: RELOADER_ARG
+    value: $$(RELOADER_IMAGE)
+  - name: RELOADER_IMAGE
+    value: ` + reloader,
+			want: []string{reloader},
+		},
+		{
+			name: "repeated env name referenced after an escaped dollar",
+			container: `env:
+  - name: RELOADER_IMAGE
+    value: quay.io/team/first:v1
+  - name: RELOADER_ARG
+    value: $$$(RELOADER_IMAGE)
+  - name: RELOADER_IMAGE
+    value: ` + reloader,
+			want: []string{"quay.io/team/first:v1", reloader},
+		},
+		{
+			name: "repeated env name expanded into itself",
+			container: `env:
+  - name: RELOADER_IMAGE
+    value: ` + reloader + `
+  - name: RELOADER_IMAGE
+    value: $(RELOADER_IMAGE)`,
+			want: []string{reloader},
+		},
+		{
+			name: "repeated env name before an optional valueFrom",
+			container: `env:
+  - name: RELOADER_IMAGE
+    value: ` + reloader + `
+  - name: RELOADER_IMAGE
+    valueFrom:
+      configMapKeyRef:
+        name: images
+        key: reloader
+        optional: true`,
+			want: []string{reloader},
+		},
+		{
+			name:      "single-dash flag=value arg",
+			container: "args:\n  - -reloader-image=" + reloader,
+			want:      []string{reloader},
+		},
+		{
+			name:      "flag then value args",
+			container: "args:\n  - --prometheus-config-reloader\n  - " + reloader,
+			want:      []string{reloader},
+		},
+		{
+			name:      "command element",
+			container: "command:\n  - /manager\n  - --agent-image=ghcr.io/nvidia/nodewright/agent:v0.15.0",
+			want:      []string{"ghcr.io/nvidia/nodewright/agent:v0.15.0"},
+		},
+		{
+			name:      "digest",
+			container: "args:\n  - --agent-image=ghcr.io/nvidia/nodewright/agent@" + digest,
+			want:      []string{"ghcr.io/nvidia/nodewright/agent@" + digest},
+		},
+		{
+			name:      "tag and digest",
+			container: "args:\n  - --agent-image=ghcr.io/nvidia/nodewright/agent:v0.15.0@" + digest,
+			want:      []string{"ghcr.io/nvidia/nodewright/agent:v0.15.0@" + digest},
+		},
+		{
+			name:      "sha512 digest",
+			container: "args:\n  - --agent-image=ghcr.io/nvidia/nodewright/agent@" + sha512Digest,
+			want:      []string{"ghcr.io/nvidia/nodewright/agent@" + sha512Digest},
+		},
+		{
+			name:      "sha384 digest",
+			container: "args:\n  - --agent-image=ghcr.io/nvidia/nodewright/agent@" + sha384Digest,
+			want:      []string{"ghcr.io/nvidia/nodewright/agent@" + sha384Digest},
+		},
+		{
+			name:      "registry with port",
+			container: "args:\n  - --image=registry.example.com:5000/team/app:v2\n  - --mirror=localhost:5000/app:v2",
+			want:      []string{"localhost:5000/app:v2", "registry.example.com:5000/team/app:v2"},
+		},
+		{
+			name:      "localhost without a port",
+			container: "args:\n  - --mirror=localhost/app:v2",
+			want:      []string{"localhost/app:v2"},
+		},
+		{
+			name: "env alias",
+			container: `env:
+  - &reloaderEnv
+    name: RELOADER_IMAGE
+    value: ` + reloader + `
+  - *reloaderEnv`,
+			want: []string{reloader},
+		},
+		{
+			name: "beside a non-scalar arg",
+			container: `args:
+  - {mode: fast}
+  - --prometheus-config-reloader=` + reloader,
+			want: []string{reloader},
+		},
+		{
+			name: "command and env decode after a non-scalar arg",
+			container: `args:
+  - {mode: fast}
+command:
+  - --agent-image=ghcr.io/nvidia/nodewright/agent:v0.15.0
+env:
+  - name: RELOADER_IMAGE
+    value: ` + reloader,
+			want: []string{"ghcr.io/nvidia/nodewright/agent:v0.15.0", reloader},
+		},
+		{
+			name: "host and port",
+			container: `args:
+  - --otlp-endpoint=svc:4317
+  - --collector=otel-collector.monitoring.svc:4317
+env:
+  - name: OTEL_ENDPOINT
+    value: svc:4317`,
+		},
+		{
+			name:      "url",
+			container: "args:\n  - --registry-url=https://quay.io/prometheus-operator/prometheus-config-reloader:v0.90.1",
+		},
+		{
+			name:      "file path",
+			container: "args:\n  - --config=/etc/quay.io/config:v1\n  - --dir=./nvcr.io/cache:v1",
+		},
+		{
+			name:      "untagged repository",
+			container: "args:\n  - --prometheus-config-reloader=quay.io/prometheus-operator/prometheus-config-reloader",
+		},
+		{
+			name: "registry on its own",
+			container: `args:
+  - --registry=nvcr.io
+  - --registry-with-port=nvcr.io:443
+env:
+  - name: REGISTRY
+    value: nvcr.io/`,
+		},
+		{
+			name:      "repository name without a registry host",
+			container: "args:\n  - --image=prometheus-config-reloader:v0.90.1\n  - --cuda=nvidia/cuda:12.8.0\n  - --mirror=registry:5000/team/app:v1",
+		},
+		{
+			name: "taint",
+			container: `args:
+  - --taint=nvidia.com/gpu:NoSchedule
+  - --soft-taint=nvidia.com/gpu:PreferNoSchedule
+  - --evict-taint=nvidia.com/gpu:NoExecute
+  - --remove-taint=nvidia.com/gpu:NoSchedule-`,
+		},
+		{
+			name:      "helm template placeholder",
+			container: "args:\n  - --image=nvcr.io/nvidia/example:{{ .Values.tag }}",
+		},
+		{
+			name:      "value inside a shell command",
+			container: "command:\n  - sh\n  - -c\n  - exec /manager --image=" + reloader,
+		},
+		{
+			name:      "bare flag",
+			container: "args:\n  - --prometheus-config-reloader",
+		},
+		{
+			name:      "uppercase repository",
+			container: "args:\n  - --image=quay.io/Prometheus/reloader:v1",
+		},
+		{
+			name: "env value shaped like a flag",
+			container: `env:
+  - name: RELOADER_ARGS
+    value: --image=` + reloader,
+		},
+		{
+			name: "env valueFrom",
+			container: `env:
+  - name: RELOADER_IMAGE
+    valueFrom:
+      configMapKeyRef:
+        name: images
+        key: ` + reloader,
+		},
+		{
+			name: "malformed digest",
+			container: `args:
+  - --agent-image=ghcr.io/nvidia/nodewright/agent@sha256:abc
+  - --agent-image=ghcr.io/nvidia/nodewright/agent@sha256:` + strings.ToUpper(digest[len("sha256:"):]),
+		},
+		{
+			name: "structured image mapping",
+			doc: `kind: Pod
+spec:
+  containers:
+    - name: operator
+      image:
+        repository: nvcr.io/nvidia/example-operator
+        tag: v1.0.0
+      args:
+        - --prometheus-config-reloader=` + reloader + `
+`,
+			want: []string{"nvcr.io/nvidia/example-operator:v1.0.0"},
+		},
+		{
+			name: "aliased args key",
+			doc: `names: &argsKey args
+spec:
+  containers:
+    - image: quay.io/team/operator:v1
+      *argsKey :
+        - --worker-image=quay.io/team/worker:v1
+`,
+			want: []string{"quay.io/team/operator:v1", "quay.io/team/worker:v1"},
+		},
+		{
+			name: "explicit args override merged args",
+			doc: `defaults: &base
+  args:
+    - --worker-image=quay.io/team/default:v1
+spec:
+  containers:
+    - <<: *base
+      image: quay.io/team/operator:v1
+      args:
+        - --worker-image=quay.io/team/override:v1
+`,
+			want: []string{"quay.io/team/operator:v1", "quay.io/team/override:v1"},
+		},
+		{
+			name: "image and args through a sequence merge key",
+			doc: `operator: &operator
+  image: quay.io/team/operator:v1
+worker: &worker
+  args:
+    - --worker-image=quay.io/team/worker:v1
+spec:
+  containers:
+    - <<: [*operator, *worker]
+`,
+			want: []string{"quay.io/team/operator:v1", "quay.io/team/worker:v1"},
+		},
+		{
+			name: "merge target merged more than once",
+			doc: `a0: &a0
+  image: quay.io/team/operator:v1
+a1: &a1
+  <<: [*a0, *a0]
+a2: &a2
+  <<: [*a1, *a1]
+spec:
+  containers:
+    - <<: *a2
+      args:
+        - --worker-image=quay.io/team/worker:v1
+`,
+			want: []string{"quay.io/team/operator:v1", "quay.io/team/worker:v1"},
+		},
+		{
+			name: "quoted merge key is a string key",
+			doc: `spec:
+  containers:
+    - image: quay.io/team/operator:v1
+      "<<":
+        args:
+          - --worker-image=quay.io/team/worker:v1
+`,
+			want: []string{"quay.io/team/operator:v1"},
+		},
+		{
+			name: "earlier merge target wins",
+			doc: `first: &first
+  args:
+    - --worker-image=quay.io/team/first:v1
+second: &second
+  args:
+    - --worker-image=quay.io/team/second:v1
+spec:
+  containers:
+    - <<: [*first, *second]
+      image: quay.io/team/operator:v1
+`,
+			want: []string{"quay.io/team/first:v1", "quay.io/team/operator:v1"},
+		},
+		{
+			name: "explicit args before the merge key win",
+			doc: `defaults: &base
+  args:
+    - --worker-image=quay.io/team/default:v1
+spec:
+  containers:
+    - image: quay.io/team/operator:v1
+      args:
+        - --worker-image=quay.io/team/override:v1
+      <<: *base
+`,
+			want: []string{"quay.io/team/operator:v1", "quay.io/team/override:v1"},
+		},
+		{
+			name: "explicit empty image overrides a merged image",
+			doc: `defaults: &base
+  image: quay.io/team/operator:v1
+spec:
+  containers:
+    - <<: *base
+      image: ""
+      args:
+        - --worker-image=quay.io/team/worker:v1
+`,
+			want: []string{"quay.io/team/operator:v1"},
+		},
+		{
+			name: "image through a merge key",
+			doc: `defaults: &base
+  image: quay.io/team/operator:v1
+spec:
+  containers:
+    - <<: *base
+      args:
+        - --worker-image=quay.io/team/worker:v1
+`,
+			want: []string{"quay.io/team/operator:v1", "quay.io/team/worker:v1"},
+		},
+		{
+			name: "not a container",
+			doc: `kind: Job
+spec:
+  args:
+    - --prometheus-config-reloader=` + reloader + `
+  env:
+    - name: RELOADER_IMAGE
+      value: ` + reloader + `
+`,
+			want: []string{},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in, want := tt.doc, tt.want
+			if in == "" {
+				var b strings.Builder
+				b.WriteString("kind: Pod\nspec:\n  containers:\n    - name: operator\n      image: " + operator + "\n")
+				for line := range strings.SplitSeq(tt.container, "\n") {
+					b.WriteString("      " + line + "\n")
+				}
+				in = b.String()
+				want = append([]string{operator}, want...)
+				sort.Strings(want)
+			}
+			got, err := ExtractImagesFromYAML([]byte(in))
+			if err != nil {
+				t.Fatalf("ExtractImagesFromYAML() error = %v", err)
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("ExtractImagesFromYAML() = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestContainerValueImagesScansEachMappingOnce(t *testing.T) {
+	var doc yaml.Node
+	in := "image: quay.io/team/operator:v1\nargs:\n  - --worker-image=quay.io/team/worker:v1\n"
+	if err := yaml.Unmarshal([]byte(in), &doc); err != nil {
+		t.Fatalf("yaml.Unmarshal() error = %v", err)
+	}
+	n := doc.Content[0]
+	x := &extraction{containers: map[*yaml.Node]*containerFields{}, scanned: map[*yaml.Node]bool{}}
+	if got, want := containerValueImages(n, x), []string{"quay.io/team/worker:v1"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("first containerValueImages() = %v, want %v", got, want)
+	}
+	if got := containerValueImages(n, x); got != nil {
+		t.Errorf("second containerValueImages() = %v, want nil", got)
+	}
+}
+
+func TestContainerFieldsOfEndsMergeCycle(t *testing.T) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte("&self\n<<: *self\nimage: quay.io/team/operator:v1\n"), &doc); err != nil {
+		t.Fatalf("yaml.Unmarshal() error = %v", err)
+	}
+	n := doc.Content[0]
+	got := containerFieldsOf(n, map[*yaml.Node]*containerFields{})
+	if want := (containerFields{image: n.Content[3]}); got != want {
+		t.Errorf("containerFieldsOf() = %+v, want %+v", got, want)
+	}
+}
+
+func TestContainerFieldsOfUsesMemo(t *testing.T) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte("image: quay.io/team/operator:v1\n"), &doc); err != nil {
+		t.Fatalf("yaml.Unmarshal() error = %v", err)
+	}
+	n := doc.Content[0]
+	cached := &yaml.Node{Kind: yaml.ScalarNode, Value: "quay.io/team/cached:v1"}
+	tests := []struct {
+		name  string
+		entry *containerFields
+		want  containerFields
+	}{
+		{"resolved entry is reused", &containerFields{image: cached}, containerFields{image: cached}},
+		{"entry still being resolved ends a cycle", nil, containerFields{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			memo := map[*yaml.Node]*containerFields{n: tt.entry}
+			if got := containerFieldsOf(n, memo); got != tt.want {
+				t.Errorf("containerFieldsOf() = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestExtractImagesFromYAML_InvalidStructuredImageDescriptor(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -790,6 +1337,28 @@ func TestExtractImagesFromYAML_InvalidDigestInMapping(t *testing.T) {
       repository: docker.io/library/postgres
       tag: "17.4"
       digest: sha256:304AB813518754228F9F792F79D6DA36359B82D8ECF418096C636725F8C930AD
+`,
+			wantSub: `field "digest"`,
+		},
+		{
+			name: "sha512 digest in digest field",
+			in: `spec:
+  db:
+    image:
+      repository: docker.io/library/postgres
+      tag: "17.4"
+      digest: sha512:` + strings.Repeat("ab", 64) + `
+`,
+			wantSub: `field "digest"`,
+		},
+		{
+			name: "sha256 digest with trailing content in digest field",
+			in: `spec:
+  db:
+    image:
+      repository: docker.io/library/postgres
+      tag: "17.4"
+      digest: sha256:304ab813518754228f9f792f79d6da36359b82d8ecf418096c636725f8c930adx
 `,
 			wantSub: `field "digest"`,
 		},

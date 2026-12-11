@@ -104,14 +104,14 @@ type Config struct {
 	// ValidationServiceAccount runs the validation Job (AICR's launcher).
 	ValidationServiceAccount string
 	// ValidatorServiceAccount is the pre-provisioned cluster-admin identity
-	// AICR v1.1.0 and later run validators as.
+	// AICR runs validators as.
 	ValidatorServiceAccount string
 	// ValidatorImages pin AICR's validator images by tag and digest
 	// (aicr.validatorImages); evidence naming any other validator image
 	// fails the run.
 	ValidatorImages []string
-	// ValidationSigningKey is the KMS key URI AICR v1.1.0 and later sign
-	// evidence with (validation.signingKey); empty pushes it unsigned.
+	// ValidationSigningKey is the KMS key URI AICR signs evidence with
+	// (validation.signingKey); empty pushes it unsigned.
 	ValidationSigningKey string
 	// ValidationTransparencyLog uploads key signatures to the Rekor
 	// transparency log (validation.transparencyLog).
@@ -185,8 +185,8 @@ func (c *Config) BindFlags(fs *flag.FlagSet) {
 	fs.BoolVar(&c.SkipDiscovery, "development-skip-discovery", c.SkipDiscovery, "Resolve from declared criteria without node gates or a snapshot. Accepted only by development builds.")
 	fs.BoolVar(&c.ValidationEnabled, "validation-enabled", c.ValidationEnabled, "The installation provides the validation identities (validation.enabled).")
 	fs.StringVar(&c.ValidationServiceAccount, "validation-service-account", c.ValidationServiceAccount, "ServiceAccount of the validation Job in the validation namespace.")
-	fs.StringVar(&c.ValidatorServiceAccount, "validator-service-account", c.ValidatorServiceAccount, "AICR >= v1.1.0: the cluster-admin ServiceAccount AICR runs validators as.")
-	fs.StringVar(&c.ValidationSigningKey, "validation-signing-key", c.ValidationSigningKey, "AICR >= v1.1.0: KMS key URI that signs evidence (awskms://, gcpkms://, azurekms:// or hashivault://); empty pushes it unsigned.")
+	fs.StringVar(&c.ValidatorServiceAccount, "validator-service-account", c.ValidatorServiceAccount, "The cluster-admin ServiceAccount AICR runs validators as.")
+	fs.StringVar(&c.ValidationSigningKey, "validation-signing-key", c.ValidationSigningKey, "KMS key URI that signs evidence (awskms://, gcpkms://, azurekms:// or hashivault://); empty pushes it unsigned.")
 	fs.BoolVar(&c.ValidationTransparencyLog, "validation-transparency-log", c.ValidationTransparencyLog, "Upload evidence key signatures to the Rekor transparency log.")
 	fs.Func("validator-images", "Comma-separated validator images pinned by tag and digest (aicr.validatorImages).", func(v string) error {
 		c.ValidatorImages = nil
@@ -297,16 +297,13 @@ func (c *Config) validateSigning() error {
 	case !kmsKeyURI.MatchString(c.ValidationSigningKey):
 		return operrors.New(operrors.ErrCodeInvalidRequest,
 			"validation.signingKey is not an awskms://, gcpkms://, azurekms:// or hashivault:// key URI")
-	case !aicrjob.SupportsV11(c.AICRVersion):
-		return operrors.New(operrors.ErrCodeInvalidRequest,
-			"validation.signingKey needs AICR v1.1.0 or later; aicr.version is "+c.AICRVersion)
 	}
 	return nil
 }
 
 // SignsEvidence reports whether validation runs sign their evidence.
 func (c *Config) SignsEvidence() bool {
-	return c.ValidationEnabled && c.ValidationSigningKey != "" && aicrjob.SupportsV11(c.AICRVersion)
+	return c.ValidationEnabled && c.ValidationSigningKey != ""
 }
 
 // ValidatorPins maps each pinned validator repository to its pinned

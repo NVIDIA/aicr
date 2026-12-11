@@ -17,13 +17,16 @@ package main
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	stderrors "errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -32,6 +35,7 @@ import (
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
+	"aicr.run/pkg/validator/ctrf"
 	"aicr.run/pkg/validator/labels"
 	validatorv1 "aicr.run/pkg/validator/v1"
 	"aicr.run/validators"
@@ -47,6 +51,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/watch"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
@@ -154,6 +159,25 @@ func TestInferServicePort(t *testing.T) {
 				t.Errorf("inferServicePort() = %d, want %d", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestWorkloadNamespacesMatchOrchestrator pins that every namespace the
+// performance checks create under a run is one the orchestrator's
+// abandon-path cleanup recognizes for that run, so the two cannot drift.
+func TestWorkloadNamespacesMatchOrchestrator(t *testing.T) {
+	const runID = "20261106-173024-0123456789abcdef"
+	t.Setenv(runIDEnv, runID)
+	names := []string{
+		validatorv1.InferencePerfNamespace(deriveRunID()),
+		ncclRunNamespace(variantDefault),
+		ncclRunNamespace(variantNET),
+		ncclRunNamespace(variantNVLS),
+	}
+	for _, name := range names {
+		if !validatorv1.IsRunWorkloadNamespace(name, runID) {
+			t.Errorf("namespace %q is not recognized as run %s's", name, runID)
+		}
 	}
 }
 
@@ -2102,11 +2126,53 @@ func TestApplyInferenceWorkerScheduling_NoPullSecrets(t *testing.T) {
 // ownership labels, and a create-race winner (AlreadyExists) is read back
 // and held to the same ownership check, including waiting out a winner
 // that's already terminating.
+// ensureNamespaceTestTimeout bounds an ensureNamespace call in a test, so a
+// broken synchronization fails fast instead of waiting out
+// defaults.InferenceNamespaceTerminationWait.
+const ensureNamespaceTestTimeout = 30 * time.Second
+
+func boundedTestContext(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), ensureNamespaceTestTimeout)
+	t.Cleanup(cancel)
+	return ctx
+}
+
+// deleteWhenWatched deletes the terminating namespace name once
+// ensureNamespace starts watching for it to go, which it does only after
+// reading it. waitForNamespaceGone re-reads the namespace after opening its
+// watch, so a delete landing at any point from then on is seen, with no
+// timing assumption.
+func deleteWhenWatched(t *testing.T, client *fake.Clientset, name string) {
+	t.Helper()
+	watching := make(chan struct{})
+	var once sync.Once
+	client.PrependWatchReactor("namespaces", func(k8stesting.Action) (bool, watch.Interface, error) {
+		once.Do(func() { close(watching) })
+		return false, nil, nil
+	})
+	ctx := t.Context()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		select {
+		case <-watching:
+		case <-ctx.Done():
+			return
+		}
+		if err := client.CoreV1().Namespaces().Delete(ctx, name, metav1.DeleteOptions{}); err != nil {
+			t.Errorf("delete namespace %s: %v", name, err)
+		}
+	}()
+	t.Cleanup(func() { <-done })
+}
+
 func TestEnsureNamespace(t *testing.T) {
 	const ns = "aicr-inference-perf-deadbeef"
 	const component = labels.ValueInferencePerf
 
 	t.Run("creates a fresh namespace", func(t *testing.T) {
+		t.Setenv(runIDEnv, "")
 		client := fake.NewClientset()
 		ctx := &validators.Context{Ctx: context.Background(), Clientset: client}
 		got, created, err := ensureNamespace(ctx, ns, component)
@@ -2116,8 +2182,82 @@ func TestEnsureNamespace(t *testing.T) {
 		if got.Labels[labels.ManagedBy] != labels.ValueValidator || got.Labels[labels.Component] != component {
 			t.Errorf("created namespace labels = %v, want ManagedBy/Component set", got.Labels)
 		}
+		if _, ok := got.Labels[labels.RunID]; ok {
+			t.Errorf("created namespace labels = %v, want no %s without AICR_RUN_ID", got.Labels, labels.RunID)
+		}
 		if !created {
 			t.Error("expected created=true for a brand new namespace")
+		}
+	})
+
+	// The orchestrator deletes namespaces carrying its run ID when it
+	// abandons a check, so every namespace a run creates must carry it.
+	t.Run("stamps the run ID under an orchestrated run", func(t *testing.T) {
+		const runID = "20261106-173024-0123456789abcdef"
+		t.Setenv(runIDEnv, runID)
+		t.Setenv("AICR_INFERENCE_PERF_NO_CLEANUP", "")
+		for _, tc := range []struct {
+			name string
+			seed bool // a terminating race winner forces the second Create call
+		}{
+			{name: "first create"},
+			{name: "create after a terminating race winner", seed: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				client := fake.NewClientset()
+				if tc.seed {
+					var seeded bool
+					client.PrependReactor("create", "namespaces", func(action k8stesting.Action) (bool, runtime.Object, error) {
+						if seeded {
+							return false, nil, nil
+						}
+						seeded = true
+						now := metav1.Now()
+						winner := &v1.Namespace{ObjectMeta: metav1.ObjectMeta{
+							Name: ns, DeletionTimestamp: &now, Finalizers: []string{"kubernetes"},
+						}}
+						if err := client.Tracker().Add(winner); err != nil {
+							return true, nil, err
+						}
+						return true, nil, apierrors.NewAlreadyExists(v1.Resource("namespaces"), ns)
+					})
+					deleteWhenWatched(t, client, ns)
+				}
+				ctx := &validators.Context{Ctx: boundedTestContext(t), Clientset: client}
+				got, created, err := ensureNamespace(ctx, ns, component)
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				if !created || got.Labels[labels.RunID] != runID {
+					t.Errorf("created=%v labels=%v, want a created namespace with %s=%s", created, got.Labels, labels.RunID, runID)
+				}
+				if !namespaceOwnedBy(got, component) {
+					t.Errorf("labels=%v, run ID must not displace the ownership labels", got.Labels)
+				}
+			})
+		}
+	})
+
+	// A namespace kept for inspection must stay out of reach of the
+	// orchestrator's run-ID reap when a later check in the same run is
+	// abandoned.
+	t.Run("leaves the run ID off a namespace kept for inspection", func(t *testing.T) {
+		t.Setenv(runIDEnv, "20261106-173024-0123456789abcdef")
+		for _, keep := range []string{"1", "true"} {
+			t.Run(keep, func(t *testing.T) {
+				t.Setenv("AICR_INFERENCE_PERF_NO_CLEANUP", keep)
+				ctx := &validators.Context{Ctx: context.Background(), Clientset: fake.NewClientset()}
+				got, created, err := ensureNamespace(ctx, ns, component)
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				if _, ok := got.Labels[labels.RunID]; ok || !created {
+					t.Errorf("created=%v labels=%v, want a created namespace without %s", created, got.Labels, labels.RunID)
+				}
+				if !namespaceOwnedBy(got, component) {
+					t.Errorf("labels=%v, want the ownership labels kept", got.Labels)
+				}
+			})
 		}
 	})
 
@@ -2218,12 +2358,9 @@ func TestEnsureNamespace(t *testing.T) {
 			}
 			return true, nil, apierrors.NewAlreadyExists(v1.Resource("namespaces"), ns)
 		})
-		go func() {
-			time.Sleep(50 * time.Millisecond)
-			_ = client.CoreV1().Namespaces().Delete(context.Background(), ns, metav1.DeleteOptions{})
-		}()
+		deleteWhenWatched(t, client, ns)
 
-		ctx := &validators.Context{Ctx: context.Background(), Clientset: client}
+		ctx := &validators.Context{Ctx: boundedTestContext(t), Clientset: client}
 		got, created, err := ensureNamespace(ctx, ns, component)
 		if err != nil {
 			t.Fatalf("expected the retry to succeed once the winner finished terminating, got: %v", err)
@@ -2242,12 +2379,9 @@ func TestEnsureNamespace(t *testing.T) {
 			Name: ns, DeletionTimestamp: &now, Finalizers: []string{"kubernetes"},
 		}}
 		client := fake.NewClientset(terminating)
-		go func() {
-			time.Sleep(50 * time.Millisecond)
-			_ = client.CoreV1().Namespaces().Delete(context.Background(), ns, metav1.DeleteOptions{})
-		}()
+		deleteWhenWatched(t, client, ns)
 
-		ctx := &validators.Context{Ctx: context.Background(), Clientset: client}
+		ctx := &validators.Context{Ctx: boundedTestContext(t), Clientset: client}
 		got, created, err := ensureNamespace(ctx, ns, component)
 		if err != nil {
 			t.Fatalf("expected creation to succeed once the terminating namespace finished deleting, got: %v", err)
@@ -2293,9 +2427,12 @@ func TestBuildAIPerfJob_ReturnedParams(t *testing.T) {
 		// 128*8 = 1024 exceeds the 1000 floor, so the count is the scaled value
 		// — exactly the case the old log (which printed the 1000 constant) got
 		// wrong.
-		_, params, err := buildAIPerfJob("ns", "run-0", "http://ep:8000", "Qwen/Qwen3-8B", 128, nil)
+		job, params, err := buildAIPerfJob("ns", "run-0", "http://ep:8000", "Qwen/Qwen3-8B", 128, nil)
 		if err != nil {
 			t.Fatalf("buildAIPerfJob: unexpected error: %v", err)
+		}
+		if got := job.Spec.Template.Spec.Containers[0].Image; params.image != got {
+			t.Errorf("image = %q, want the container's %q", params.image, got)
 		}
 		if params.requestCount != 128*aiperfRequestsPerConcurrency {
 			t.Errorf("requestCount = %d, want %d", params.requestCount, 128*aiperfRequestsPerConcurrency)
@@ -2320,6 +2457,174 @@ func TestBuildAIPerfJob_ReturnedParams(t *testing.T) {
 			t.Errorf("warmupCount = %d, want 300", params.warmupCount)
 		}
 	})
+}
+
+func TestAIPerfPodImage(t *testing.T) {
+	const (
+		ns    = "ns"
+		name  = "aiperf-0"
+		ref   = "nvcr.io/nvidia/aiperf-bench:edge"
+		ranAs = "nvcr.io/nvidia/aiperf-bench:v1"
+	)
+	digest := "sha256:" + strings.Repeat("a", 64)
+	pod := func(container string) *v1.Pod {
+		return &v1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
+			Spec:       v1.PodSpec{Containers: []v1.Container{{Name: container, Image: ranAs}}},
+			Status: v1.PodStatus{ContainerStatuses: []v1.ContainerStatus{
+				{Name: container, ImageID: ranAs + "@" + digest},
+			}},
+		}
+	}
+
+	tests := []struct {
+		name    string
+		objects []runtime.Object
+		want    ctrf.PodImage
+	}{
+		{"pod digest", []runtime.Object{pod(aiperfContainerName)}, ctrf.PodImage{Image: ranAs, Digest: digest}},
+		{"pod not found", nil, ctrf.PodImage{Image: ref}},
+		{"no benchmark container", []runtime.Object{pod("other")}, ctrf.PodImage{Image: ref}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := fake.NewClientset(tt.objects...)
+			if got := aiperfPodImage(t.Context(), client, ns, name, ref); got != tt.want {
+				t.Errorf("aiperfPodImage() = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestAIPerfRunResult(t *testing.T) {
+	const planned = "nvcr.io/nvidia/aiperf-bench:edge"
+	digest := "sha256:" + strings.Repeat("a", 64)
+	ran := ctrf.PodImage{Image: "nvcr.io/nvidia/aiperf-bench:v1", Digest: digest}
+	logs := ctrf.PlatformLinePrefix + `"linux/arm64"` + "\nbenchmark output"
+	withPlatform := ran
+	withPlatform.Platform = "linux/arm64"
+	errFailed := stderrors.New("pod failed")
+
+	tests := []struct {
+		name     string
+		findErr  error
+		run      *aiperfPodRun
+		want     ctrf.PodImage
+		wantLogs string
+		wantCode errors.ErrorCode
+	}{
+		{"pod not found", errFailed, nil, ctrf.PodImage{Image: planned}, "", errors.ErrCodeTimeout},
+		{"job failed", nil, &aiperfPodRun{image: ran, waitErr: errFailed, logs: logs}, withPlatform, logs, errors.ErrCodeInternal},
+		{"logs unreadable", nil, &aiperfPodRun{image: ran, logErr: errFailed}, ran, "", errors.ErrCodeInternal},
+		{"success", nil, &aiperfPodRun{image: ran, logs: logs}, withPlatform, logs, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var gotLogs string
+			var err error
+			out := captureStdout(t, func() { gotLogs, err = aiperfRunResult(planned, tt.findErr, tt.run) })
+
+			var images []ctrf.PodImage
+			for line := range strings.SplitSeq(out, "\n") {
+				if payload, ok := strings.CutPrefix(line, ctrf.ImageLinePrefix); ok {
+					var img ctrf.PodImage
+					if jerr := json.Unmarshal([]byte(payload), &img); jerr != nil {
+						t.Fatalf("image line %q: %v", line, jerr)
+					}
+					images = append(images, img)
+				}
+			}
+			if len(images) != 1 || images[0] != tt.want {
+				t.Errorf("image lines = %+v, want exactly %+v", images, tt.want)
+			}
+			if gotLogs != tt.wantLogs {
+				t.Errorf("logs = %q, want %q", gotLogs, tt.wantLogs)
+			}
+			if tt.wantCode == "" {
+				if err != nil {
+					t.Errorf("err = %v, want nil", err)
+				}
+				return
+			}
+			errorstest.WantReportedCode(t, err, tt.wantCode)
+		})
+	}
+}
+
+// TestAIPerfRunResultFailsWhenImageUnreported verifies a run that otherwise
+// passes fails when its image line cannot be written, so the result never
+// omits the image. It is not parallel because it swaps os.Stdout.
+func TestAIPerfRunResultFailsWhenImageUnreported(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = r.Close()
+	_ = w.Close()
+	orig := os.Stdout
+	os.Stdout = w
+	t.Cleanup(func() { os.Stdout = orig })
+
+	run := &aiperfPodRun{image: ctrf.PodImage{Image: "nvcr.io/nvidia/aiperf-bench:v1"}, logs: "benchmark output"}
+	logs, err := aiperfRunResult("nvcr.io/nvidia/aiperf-bench:edge", nil, run)
+
+	errorstest.WantReportedCode(t, err, errors.ErrCodeInternal)
+	if logs != "" {
+		t.Errorf("logs = %q, want none from a run whose image was not reported", logs)
+	}
+}
+
+// TestRunAIPerfJobReportsPodImage is not parallel because captureStdout
+// swaps os.Stdout.
+func TestRunAIPerfJobReportsPodImage(t *testing.T) {
+	const (
+		ns      = "ns"
+		jobName = "aiperf-run"
+		ranAs   = "nvcr.io/nvidia/aiperf-bench:v1"
+	)
+	t.Setenv("HOSTNAME", "")
+	t.Setenv("AICR_INFERENCE_PERF_NO_CLEANUP", "")
+	digest := "sha256:" + strings.Repeat("a", 64)
+	pod := &v1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: jobName + "-0", Namespace: ns, Labels: map[string]string{"job-name": jobName}},
+		Spec:       v1.PodSpec{Containers: []v1.Container{{Name: aiperfContainerName, Image: ranAs}}},
+		Status: v1.PodStatus{
+			Phase:             v1.PodSucceeded,
+			ContainerStatuses: []v1.ContainerStatus{{Name: aiperfContainerName, ImageID: ranAs + "@" + digest}},
+		},
+	}
+	client := fake.NewClientset(pod)
+	// The selector wait skips terminal pods, so it sees the pod still running.
+	client.PrependWatchReactor("pods", func(k8stesting.Action) (bool, watch.Interface, error) {
+		running := pod.DeepCopy()
+		running.Status.Phase = v1.PodRunning
+		w := watch.NewFakeWithChanSize(1, false)
+		w.Add(running)
+		return true, w, nil
+	})
+	runCtx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	ctx := &validators.Context{Ctx: runCtx, Clientset: client, Namespace: ns}
+
+	var err error
+	out := captureStdout(t, func() { _, err = runAIPerfJob(ctx, "http://frontend:8000", "model", 1, jobName) })
+	if err != nil {
+		t.Fatalf("runAIPerfJob() error = %v", err)
+	}
+
+	var images []ctrf.PodImage
+	for line := range strings.SplitSeq(out, "\n") {
+		if payload, ok := strings.CutPrefix(line, ctrf.ImageLinePrefix); ok {
+			var img ctrf.PodImage
+			if jerr := json.Unmarshal([]byte(payload), &img); jerr != nil {
+				t.Fatalf("image line %q: %v", line, jerr)
+			}
+			images = append(images, img)
+		}
+	}
+	if want := (ctrf.PodImage{Image: ranAs, Digest: digest}); len(images) != 1 || images[0] != want {
+		t.Errorf("image lines = %+v, want exactly %+v", images, want)
+	}
 }
 
 func TestResolveAiperfImage(t *testing.T) {

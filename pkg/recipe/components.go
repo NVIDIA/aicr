@@ -143,6 +143,9 @@ type ComponentConfig struct {
 	// Upgrades references this component's transition records (ADR-021).
 	Upgrades UpgradesConfig `yaml:"upgrades,omitempty"`
 
+	// Sizing references this component's node-count sizing tiers (ADR-030).
+	Sizing SizingConfig `yaml:"sizing,omitempty"`
+
 	// ManifestFiles lists manifest files (relative to the recipes data
 	// root, e.g. "components/kueue/manifests/cluster-queue.yaml") bundled
 	// with the component whenever a recipe references it and the
@@ -247,9 +250,8 @@ type ComponentConfig struct {
 	// wrappers keep the mapper check; see issue #929. Canonical
 	// examples: network-operator (the AKS overlay attaches a
 	// NicClusterPolicy CR whose CRD the chart installs) and
-	// kubeflow-trainer (platform-kubeflow attaches a
-	// ClusterTrainingRuntime CR of the CRD shipped in the chart's
-	// crds/).
+	// kubeflow-trainer (its componentRef attaches a
+	// ClusterTrainingRuntime CR whose CRD the chart installs).
 	ManifestsUseChartCRDs bool `yaml:"manifestsUseChartCRDs,omitempty"`
 
 	// MixinSafeOverridePaths declares the exact dotted value paths (e.g.
@@ -392,11 +394,16 @@ type HelmConfig struct {
 
 	// DefaultNamespace is the Kubernetes namespace for deploying this component.
 	DefaultNamespace string `yaml:"defaultNamespace,omitempty"`
+
+	// NamespaceFixed makes DefaultNamespace the only namespace recipe
+	// resolution accepts, for a chart whose objects name that namespace
+	// whatever the release namespace is.
+	NamespaceFixed bool `yaml:"namespaceFixed,omitempty"`
 }
 
 // KustomizeConfig contains default Kustomize settings for a component.
 type KustomizeConfig struct {
-	// DefaultSource is the default Git repository or OCI reference.
+	// DefaultSource is the default git repository URL.
 	DefaultSource string `yaml:"defaultSource,omitempty"`
 
 	// DefaultPath is the path within the repository to the kustomization.
@@ -610,10 +617,10 @@ func ResetComponentRegistryForTesting() {
 //
 // First-load I/O is bounded with defaults.FileReadTimeout so a hung
 // backing store (e.g., a stalled --data NFS mount) cannot park the
-// sync.Once first-load goroutine indefinitely; cancellation only takes
-// effect at the open-file boundary (see DataProvider interface doc), not
-// mid-syscall on an in-flight read. Each call gets its own context so
-// concurrent callers do not share a deadline.
+// sync.Once first-load goroutine indefinitely. The read returns at the
+// deadline, though a syscall stuck on the mount keeps its own goroutine.
+// Each call gets its own context so concurrent callers do not share a
+// deadline.
 //
 // Threading a caller-supplied ctx would require a public-API parameter
 // change to GetComponentRegistryFor and every transitive caller in the
@@ -1066,7 +1073,7 @@ func (r *ComponentRegistry) validateTelemetry() []error {
 		}
 		owned := server.OwnedPaths()
 		for i, path := range owned {
-			if !isWellFormedValuePath(path) {
+			if !IsWellFormedValuePath(path) {
 				errs = append(errs, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 					"component %q: telemetry.promqlServer path %q is not a well-formed dotted path", comp.Name, path)))
 				continue
@@ -1123,7 +1130,9 @@ func ValidateRuntimeMetrics(series, namespaces []string) error {
 	return nil
 }
 
-func isWellFormedValuePath(path string) bool {
+// IsWellFormedValuePath reports whether path is a non-empty dotted values
+// path with no empty segment.
+func IsWellFormedValuePath(path string) bool {
 	return path != "" && !strings.HasPrefix(path, ".") && !strings.HasSuffix(path, ".") && !strings.Contains(path, "..")
 }
 
@@ -1289,4 +1298,11 @@ func validateValuePathList(component, field string, paths []string) []error {
 		seen[path] = struct{}{}
 	}
 	return errs
+}
+
+// SizingConfig references a component's sizing file (pkg/recipe/sizing).
+type SizingConfig struct {
+	// File is relative to the data directory. Empty means the component is
+	// never sized.
+	File string `yaml:"file,omitempty"`
 }

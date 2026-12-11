@@ -28,7 +28,7 @@ body:
           required: true
         - label: I can reproduce this issue consistently
           required: true
-        - label: This is not a security vulnerability (report those to [NVIDIA PSIRT](https://www.nvidia.com/object/submit-security-vulnerability.html), not through GitHub)
+        - label: This is not a security vulnerability (report those per the [AICR security policy](https://github.com/NVIDIA/aicr/blob/main/SECURITY.md), not through GitHub)
           required: true
 
   - type: textarea
@@ -114,8 +114,8 @@ body:
       description: |
         Valid values — **service:** eks, gke, aks, oke, ocp, kind, lke, bcm,
         metal3, rke2, generic, k0s, mk8s, nvke, cks · **OS:** ubuntu, rhel, cos, amazonlinux,
-        ol, talos, sles, rocky · **GPU:** h100, h200, gb10, gb200, gb300, b200, b300, a100, l40, l40s,
-        rtx-pro-6000, vr200 · **intent:** training, inference. Use "other" and
+        ol, talos, sles, rocky · **GPU:** h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s,
+        rtx-pro-6000, vera-rubin-nvl72 · **intent:** training, inference. Use "other" and
         say what it is if none fit.
       value: |
         - AICR version (CLI `aicr --version`, API image tag, or commit SHA):

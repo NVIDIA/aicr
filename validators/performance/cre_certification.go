@@ -110,7 +110,14 @@ func uniqueCREResourceName(prefix string) (string, error) {
 // combination whose detection is not known to resolve names it.
 //
 // Env, when set, is submitted as spec.env, which CRE passes to every workload
-// pod of the run. It is how the net check disables NVLS and MNNVL.
+// pod of the run. It is how the net check disables NVLS and MNNVL and forces
+// NCCL_ALGO=Tree.
+//
+// NicResource, when set, is submitted as spec.nicResourceName. CRE requests
+// nvidia.com/mlnxnics by default and does not detect the NIC resource on
+// Azure, so a combination whose nodes advertise the NICs under another name
+// (rdma/hca_shared_devices_a from the shared RDMA device plugin) names it, or
+// the workers stay Pending on the missing default.
 //
 // MaxBytes, when set, is submitted as spec.maxBytes, the largest message size
 // of the sweep. CRE defaults it to 32G on GB200 and GB300, and a sweep that
@@ -121,14 +128,15 @@ func uniqueCREResourceName(prefix string) (string, error) {
 // combination; the zero value is the default variant. Only the CRE NCCL checks
 // read it.
 type creCatalogEntry struct {
-	Domain     string
-	Variant    string
-	MaxNodes   int
-	Image      string
-	Fabric     string
-	Env        []creEnvVar
-	MaxBytes   string
-	Supersedes ncclVariant
+	Domain      string
+	Variant     string
+	MaxNodes    int
+	Image       string
+	Fabric      string
+	NicResource string
+	Env         []creEnvVar
+	MaxBytes    string
+	Supersedes  ncclVariant
 }
 
 // creEnvVar is one spec.env entry. It is a slice element rather than a map
@@ -185,6 +193,9 @@ func buildCRECertification(
 	}
 	if entry.Fabric != "" {
 		spec["fabric"] = entry.Fabric
+	}
+	if entry.NicResource != "" {
+		spec["nicResourceName"] = entry.NicResource
 	}
 	if entry.MaxBytes != "" {
 		spec["maxBytes"] = entry.MaxBytes

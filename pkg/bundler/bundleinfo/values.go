@@ -481,6 +481,15 @@ func readBounded(dir, rel string) ([]byte, bool, error) {
 	return data, true, nil
 }
 
+// ReadFile reads the file at rel inside the bundle at dir, confined as every
+// read of a bundle's content is: rel must be local to dir, no directory on
+// the way may be a symlink, the file itself is not followed if it is one, and
+// only a regular file within the size limit is read. It reports false when
+// there is no such file.
+func ReadFile(dir, rel string) ([]byte, bool, error) {
+	return readBounded(dir, rel)
+}
+
 // rejectSymlinkedParents refuses rel when any directory between dir and its
 // final component is a symlink. dir itself is the caller's choice and is not
 // checked. A directory that does not exist is left for the open to report,

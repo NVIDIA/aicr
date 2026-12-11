@@ -12,10 +12,17 @@ lists, see the [CLI Reference](cli-reference.md).
 
 ## Prerequisites
 
-- A GPU-accelerated Kubernetes cluster you can deploy to (EKS, GKE, AKS, or a
-  local Kind/KWOK cluster for a dry run). `kubectl` configured to reach it.
+- A GPU-accelerated Kubernetes cluster you can deploy to, with `kubectl`
+  configured to reach it. The commands below use the EKS, NVIDIA H100, Ubuntu,
+  training, Kubeflow recipe, so a full deploy and validate needs an EKS cluster
+  with H100 GPU nodes running Ubuntu. For a different cluster, change the
+  criteria in Step 2 to match it. A local Kind or KWOK cluster works for a dry
+  run of the deploy step, but the validate step needs real GPU nodes.
 - The `helm` binary on your `PATH` (the default `helm` deployer emits Helm
   commands).
+- `timeout` from GNU coreutils (or `gtimeout`) on your `PATH`: components that
+  own their CRDs bound that step with it. Stock macOS ships neither; install
+  them with `brew install coreutils`.
 - On EKS, an AWS credential path for the EBS CSI driver. The bundle installs
   the driver but not its credentials, and without them no volume can be
   provisioned — see
@@ -61,14 +68,14 @@ valid values for each criterion (services, accelerators, operating systems,
 intents, platforms) are enumerated in the [CLI Reference](cli-reference.md) and
 the [documentation hub glossary](../README.md#glossary).
 
-**Preview coordinates.** VR200 support in v1 covers four RKE2 coordinates:
-`rke2 / vr200 / ubuntu / training`, `rke2 / vr200 / ubuntu / training / kubeflow`,
-`rke2 / vr200 / ubuntu / inference`, and
-`rke2 / vr200 / ubuntu / inference / dynamo`. See
-[VR200 Preview coverage](component-catalog.md#vr200-preview-coverage) before
-choosing any of them. `nvke / vr200 / ubuntu / training` is Preview too, with
+**Preview coordinates.** Vera Rubin NVL72 support in v1 covers four RKE2 coordinates:
+`rke2 / vera-rubin-nvl72 / ubuntu / training`, `rke2 / vera-rubin-nvl72 / ubuntu / training / kubeflow`,
+`rke2 / vera-rubin-nvl72 / ubuntu / inference`, and
+`rke2 / vera-rubin-nvl72 / ubuntu / inference / dynamo`. See
+[Vera Rubin NVL72 Preview coverage](component-catalog.md#vera-rubin-nvl72-preview-coverage) before
+choosing any of them. `nvke / vera-rubin-nvl72 / ubuntu / training` is Preview too, with
 different node prerequisites including an `nvidia-bos-64k` kernel — see
-[NVKE VR200 Setup](../integrator/nvke-vr200-setup.md).
+[NVKE Vera Rubin NVL72 Setup](../integrator/nvke-vera-rubin-nvl72-setup.md).
 `k0s / h200 / ubuntu / training` is also Preview — see
 [k0s Preview coverage](component-catalog.md#k0s-preview-coverage).
 

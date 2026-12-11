@@ -44,10 +44,11 @@
 # scaffold-values.yaml and oidc-discovery-rbac.yaml for the supporting config.
 #
 # ATTESTED BINARY:
-# `aicr bundle --attest` refuses to run unless the binary carries an NVIDIA-CI
-# attestation (a co-located <binary>-attestation.sigstore.json, verified against
-# PUBLIC Sigstore). Provide one via AICR_BIN (e.g. the build-attested.yaml
-# artifact) together with a matching AICR_IDENTITY_REGEXP. A plain goreleaser
+# `aicr bundle --attest` refuses to run unless the binary carries an attestation
+# from a workflow in NVIDIA/aicr that matches AICR_IDENTITY_REGEXP (a co-located
+# <binary>-attestation.sigstore.json, verified against PUBLIC Sigstore). Provide
+# one via AICR_BIN (e.g. the build-attested.yaml artifact) together with a
+# matching AICR_IDENTITY_REGEXP. A plain goreleaser
 # --snapshot build is NOT attested and will stop at the bundle step.
 #
 # PREREQUISITES: kind, kubectl, helm, mkcert, chainsaw, cosign, go, yq, docker
@@ -87,7 +88,7 @@ KCTX="kind-${CLUSTER_NAME}"
 HELM_REPO_URL="https://sigstore.github.io/helm-charts"
 # Pinned chart/node versions come from .settings.yaml (the CI source of truth),
 # with hard-coded fallbacks if yq or the key is unavailable. Never use :latest.
-SCAFFOLD_CHART_VERSION="${SCAFFOLD_CHART_VERSION:-$(yq '.testing_tools.scaffold_chart // "0.6.109"' "${ROOT}/.settings.yaml" 2>/dev/null || echo '0.6.109')}"
+SCAFFOLD_CHART_VERSION="${SCAFFOLD_CHART_VERSION:-$(yq '.testing_tools.scaffold_chart // "0.6.126"' "${ROOT}/.settings.yaml" 2>/dev/null || echo '0.6.126')}"
 KIND_NODE_IMAGE="${KIND_NODE_IMAGE:-$(yq '.testing.kind_node_image // "kindest/node:v1.36.1"' "${ROOT}/.settings.yaml" 2>/dev/null || echo 'kindest/node:v1.36.1')}"
 
 FULCIO_PF_PORT="${FULCIO_PF_PORT:-8080}"
@@ -200,7 +201,7 @@ resolve_binary() {
   fi
 
   log_warning "AICR_BIN not set; building an unattested snapshot. 'aicr bundle --attest'"
-  log_warning "requires an NVIDIA-CI-attested binary, so the bundle step will fail."
+  log_warning "requires a binary attested by a workflow in NVIDIA/aicr, so the bundle step will fail."
   log_warning "Provide AICR_BIN (e.g. the build-attested.yaml artifact) + AICR_IDENTITY_REGEXP."
   cd "${ROOT}"
   goreleaser build --clean --single-target --snapshot --timeout 10m

@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1045,5 +1046,48 @@ func TestProviderConcurrentCloseIsIdempotent(t *testing.T) {
 	}
 	if artifact.CloseCalls() != 1 {
 		t.Fatalf("artifact Close calls = %d, want 1", artifact.CloseCalls())
+	}
+}
+
+// listingDataProvider is a delegate that also lists the files the artifact
+// supplied, as the layered provider does.
+type listingDataProvider struct {
+	*fakeDataProvider
+	files []string
+}
+
+func (p *listingDataProvider) ExternalFiles() []string { return p.files }
+
+// Checks that depend on what a site ships must see an OCI catalog as they
+// see a directory, so the provider passes the delegate's file list through,
+// and reports none when the delegate has none or the provider is closed.
+func TestProviderListsExternalFiles(t *testing.T) {
+	want := []string{"overlays/site.yaml", "registry.yaml"}
+	tests := []struct {
+		name     string
+		delegate recipe.DataProvider
+		want     []string
+	}{
+		{"a delegate that lists files", &listingDataProvider{fakeDataProvider: &fakeDataProvider{}, files: want}, want},
+		{"a delegate that lists none", &fakeDataProvider{}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			provider, err := newWithDependencies(
+				t.Context(), testEmbeddedProvider(), Config{},
+				successfulDependencies(&fakeStagedArtifact{}, tt.delegate))
+			if err != nil {
+				t.Fatalf("newWithDependencies() error = %v", err)
+			}
+			if got := provider.ExternalFiles(); !slices.Equal(got, tt.want) {
+				t.Errorf("ExternalFiles() = %v, want %v", got, tt.want)
+			}
+			if err := provider.Close(); err != nil {
+				t.Fatalf("Close() error = %v", err)
+			}
+			if got := provider.ExternalFiles(); got != nil {
+				t.Errorf("ExternalFiles() after Close = %v, want none", got)
+			}
+		})
 	}
 }

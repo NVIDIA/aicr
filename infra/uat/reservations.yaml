@@ -79,7 +79,8 @@
 #                       the same per-reservation lease (intent inner-loop,
 #                       version outer-loop) — no second cron, no contention, and
 #                       `main` lands both intents before any release cell. Each
-#                       (version × intent) is a full provision→CUJ→teardown cell,
+#                       (version × intent) is a full provision→CUJ→teardown cell
+#                       (azure-h100: reset→CUJ on its standing cluster),
 #                       so listing both intents roughly doubles a reservation's
 #                       nightly cell count; the batch time-box drops the oldest
 #                       cells first if the budget is exceeded (tune previous_n /
@@ -99,6 +100,38 @@
 #                       reservation cannot hold both a long-lived daytime
 #                       cluster and the nightly batch at once.
 reservations:
+  # AWS H100 SLOTS (dev account, reservation cr-0e16ad417f9a5bf69).
+  #
+  # Two rows over ONE physical reservation (same reservation-id, same
+  # cluster-config): aws-h100 for the nightly and aws-h100-dev-1 for the daytime
+  # cluster. A row is a lease, not a pool: the concurrency group is uat-<name>,
+  # so one row admits exactly one run at a time, and rows sharing a reservation
+  # do not serialize against each other. Each run's GPU node group is a fixed
+  # `desired: 2` with no autoscaling. Separately, the reservation holds 6
+  # instances (raised from 2 in the 2026-12-02 CT -> dev transfer), and two of
+  # them are held by DGXC K8s platform non-prod EKS clusters. The 4 usable
+  # instances fit exactly these two rows. A held cluster on either row consumes
+  # two of them after its lease is released. The capacity assertion reads live
+  # availability once per run (point in time), so it is the only check that sees
+  # held clusters across both rows. A third contender for one row's lease
+  # supersedes (cancels) the older pending run rather than queueing, and a
+  # nightly or daytime-up dispatch to aws-h100-dev-1 while its daytime cluster
+  # is held is refused by the pre-batch guard.
+  #
+  # The CT reservation these rows replaced shrank 12 -> 8 on 2026-12-02 and is
+  # shared with other consumers (one of 8 free on 2026-12-08), so it can no
+  # longer guarantee the 2 free instances a run needs.
+  #
+  # Add a slot only when the reservation gains 2 usable instances. Do not raise
+  # `desired` instead — that changes what a single run qualifies (the 2-node
+  # floor is the NCCL fabric check plus the numNodes: 2 TrainJob) rather than
+  # how many runs fit.
+  #
+  # Concurrent runs sharing one cluster-config is safe: the workflow overrides
+  # `deployment.id` with a run-scoped name (aicr-uat-<run_id>), so cluster names
+  # and Terraform state keys (deployments/<region>/aicr-uat-<run_id>/) never
+  # collide. The clusters' VPCs carry identical CIDRs, which is fine because
+  # they never peer.
   - name: aws-h100
     slug: ah1
     cloud: aws
@@ -107,60 +140,23 @@ reservations:
     gpu-count: 8
     cluster-config-path: tests/uat/aws/cluster-config.yaml
     test-config-dir: tests/uat/aws/tests
-    # Opted out of the nightly batch: this shared reservation has no free
-    # capacity. AWS nightly runs on aws-h100-ct-2. No daytime-intent either;
-    # it moved to aws-h100-ct-1.
-    nightly-intents: []
-  # CT-account H100 SLOTS.
-  #
-  # Two rows over ONE physical reservation (same reservation-id, same
-  # cluster-config). A row is a lease, not a pool: the concurrency group is
-  # uat-<name>, so one row admits exactly one run at a time. Two rows therefore
-  # admit two concurrent runs, and since the GPU node group is a fixed
-  # `desired: 2` with no autoscaling, the account-wide ceiling AICR can reach on
-  # this reservation is 2 rows x 2 nodes = 4 instances. A third dispatch queues
-  # behind a slot rather than adding a fifth and sixth node, so the cap holds
-  # without depending on anyone remembering it.
-  #
-  # Add a slot to raise the ceiling by 2; remove one to lower it. Do not raise
-  # `desired` instead — that changes what a single run qualifies (the 2-node
-  # floor is the NCCL fabric check plus the numNodes: 2 TrainJob) rather than
-  # how many runs fit.
-  #
-  # Concurrent runs sharing one cluster-config is safe: the workflow overrides
-  # `deployment.id` with a run-scoped name (aicr-uat-<run_id>), so cluster names
-  # and Terraform state keys (deployments/<region>/aicr-uat-<run_id>/) never
-  # collide. The two clusters' VPCs carry identical CIDRs, which is fine because
-  # they never peer.
-  - name: aws-h100-ct-1
-    slug: ch1
+    # The NIGHTLY slot. No daytime-intent; that is aws-h100-dev-1.
+    nightly-intents: [training, inference]
+  - name: aws-h100-dev-1
+    slug: dh1
     cloud: aws
-    reservation-id: cr-0fbe17cfb8701249e
+    reservation-id: cr-0e16ad417f9a5bf69
     accelerator: h100
     gpu-count: 8
-    cluster-config-path: tests/uat/aws/cluster-config-ct.yaml
+    cluster-config-path: tests/uat/aws/cluster-config.yaml
     test-config-dir: tests/uat/aws/tests
-    # Slot 1 is the DAYTIME slot: it hosts the held human-access cluster and is
-    # kept out of the nightly batch, so the batch never queues behind a daytime
-    # hold. Moved here from aws-h100 below, because only one reservation per
-    # cloud may carry a daytime-intent.
+    # The DAYTIME slot: it hosts the held human-access cluster and is kept out
+    # of the nightly batch, so the batch never queues behind a daytime hold.
     nightly-intents: []
     daytime-intent: training
-  - name: aws-h100-ct-2
-    slug: ch2
-    cloud: aws
-    reservation-id: cr-0fbe17cfb8701249e
-    accelerator: h100
-    gpu-count: 8
-    cluster-config-path: tests/uat/aws/cluster-config-ct.yaml
-    test-config-dir: tests/uat/aws/tests
-    # Slot 2 is the NIGHTLY slot. It runs concurrently with the daytime cluster
-    # on slot 1: separate leases, separate (slug, slot)-scoped guard prefixes,
-    # 2 nodes each.
-    nightly-intents: [training, inference]
   # GB300 SLOTS (Grace-Blackwell, arm64).
   #
-  # Two rows over ONE physical reservation, the same shape the H100 lane uses.
+  # Two rows over ONE physical reservation, the same shape the AWS H100 lanes use.
   # A row is a lease, not a pool: the concurrency group is uat-<name>, so one
   # row admits one run at a time. Two rows admit two concurrent runs, which is
   # what lets a daytime cluster and a nightly cell coexist instead of excluding
@@ -173,7 +169,7 @@ reservations:
   #     ever run on real hardware and nothing about it is proven. Landing the
   #     rows opted out adds the lane without adding a nightly cell.
   #   - daytime, because only ONE reservation per cloud may carry a
-  #     daytime-intent and aws-h100-ct-1 holds it for AWS. Assigning one here
+  #     daytime-intent and aws-h100-dev-1 holds it for AWS. Assigning one here
   #     means deciding which reservation hosts the AWS daytime cluster, which
   #     is a separate decision from bringing GB300 up.
   #
@@ -210,6 +206,24 @@ reservations:
     cluster-config-path: tests/uat/aws/cluster-config-gb300.yaml
     test-config-dir: tests/uat/aws/tests
     nightly-intents: []
+  # L4 (Ada, PCIe, amd64), RE-5686.
+  #
+  # A dedicated reservation of 4 x g6.48xlarge (8 L4 each, 32 GPUs) in
+  # us-east-2b, RAM-shared into 615299774277 from 917496247028. That account
+  # is the aws-h100 tenancy, so the GitHub OIDC provider, github-actions-role-aicr
+  # and the us-east-1 state bucket already exist.
+  #
+  # One slot at desired: 2 leaves 2 instances free. In bring-up: inference
+  # only, no nightly cells until a manual intent=inference dispatch is green.
+  - name: aws-l4
+    slug: al4
+    cloud: aws
+    reservation-id: cr-07c0f334c1f036cc6
+    accelerator: l4
+    gpu-count: 8
+    cluster-config-path: tests/uat/aws/cluster-config-l4.yaml
+    test-config-dir: tests/uat/aws/tests
+    nightly-intents: []
   - name: gcp-h100
     slug: gh1
     cloud: gcp
@@ -226,8 +240,12 @@ reservations:
     # No reservation-id: capacity is Azure subscription QUOTA (westus
     # NDSH100v5), not a capacity reservation. The name is still the lease
     # key, so contending runs queue exactly as on the reserved clouds; a
-    # quota-exhausted provision fails loudly at actuator apply time (the
-    # same posture as GCP — no pre-flight capacity assertion).
+    # failed provision fails loudly at actuator apply time (the same posture
+    # as GCP — no pre-flight capacity assertion). Here that failure means no
+    # westus capacity, not exhausted quota.
+    # Nightly runs use the standing cluster aicr-h100-standing instead of
+    # provisioning (STANDING_CLUSTER in uat-azure.yaml): westus has no
+    # on-demand H100 capacity. See docs/contributor/uat.md.
     accelerator: h100
     gpu-count: 8
     cluster-config-path: tests/uat/azure/cluster-config.yaml

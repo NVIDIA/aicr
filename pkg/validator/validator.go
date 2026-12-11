@@ -19,6 +19,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,6 +35,7 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	k8sclient "aicr.run/pkg/k8s/client"
+	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/snapshotter"
 	"aicr.run/pkg/validator/catalog"
 	"aicr.run/pkg/validator/ctrf"
@@ -46,6 +48,9 @@ import (
 // validator namespace. Matches the value used in pkg/validator/job/rbac.go so
 // namespace, RBAC, and Job objects share a single conflict domain.
 const validatorFieldManager = "aicr"
+
+// keyRunID is the structured error context key carrying the run ID.
+const keyRunID = "runID"
 
 // checkReadiness evaluates the recipe's readiness constraints against the
 // snapshot: the top-level constraint set plus the readiness phase's own
@@ -232,7 +237,7 @@ func (v *Validator) prepareCluster(
 				err = errors.WrapWithContext(errors.ErrCodeInternal,
 					"preparation failed and RBAC rollback failed; cluster-admin binding may be orphaned",
 					stderrors.Join(err, rollbackErr),
-					map[string]any{"runID": v.RunID, "namespace": v.Namespace})
+					map[string]any{keyRunID: v.RunID, "namespace": v.Namespace})
 			}
 		}
 	}()
@@ -285,9 +290,10 @@ func (v *Validator) deferClusterCleanup(clientset kubernetes.Interface) error {
 	return rbacErr
 }
 
-// clusterCleanupError preserves existing error precedence except when operator
-// cancellation coincides with a failed privileged revocation: both causes must
-// reach the caller with the potentially orphaned binding classified as internal.
+// clusterCleanupError preserves existing error precedence except when a run
+// stopped by cancellation or a timeout also fails its privileged revocation:
+// both causes must reach the caller with the potentially orphaned binding
+// classified as internal, since that binding outranks why the run stopped.
 func (v *Validator) clusterCleanupError(runErr, cleanupErr error) error {
 	if cleanupErr == nil {
 		return runErr
@@ -295,11 +301,17 @@ func (v *Validator) clusterCleanupError(runErr, cleanupErr error) error {
 	if runErr == nil {
 		return cleanupErr
 	}
-	if reported, ok := stderrors.AsType[*errors.StructuredError](runErr); ok && reported.Code == errors.ErrCodeCanceled {
+	if reported, ok := stderrors.AsType[*errors.StructuredError](runErr); ok &&
+		(reported.Code == errors.ErrCodeCanceled || reported.Code == errors.ErrCodeTimeout) {
+
+		stopped := "canceled"
+		if reported.Code == errors.ErrCodeTimeout {
+			stopped = "timed out"
+		}
 		return errors.WrapWithContext(errors.ErrCodeInternal,
-			"validation canceled and privileged RBAC revocation failed; cluster-admin binding may be orphaned",
+			"validation "+stopped+" and privileged RBAC revocation failed; cluster-admin binding may be orphaned",
 			stderrors.Join(runErr, cleanupErr),
-			map[string]any{"runID": v.RunID, "namespace": v.Namespace})
+			map[string]any{keyRunID: v.RunID, "namespace": v.Namespace})
 	}
 	return runErr
 }
@@ -387,10 +399,18 @@ func (v *Validator) ValidatePhases(
 	if err = v.preflightForwardedEnv(cat, phases, validationInput); err != nil {
 		return nil, err
 	}
+	if err = v.preflightBundle(ctx); err != nil {
+		return nil, err
+	}
 
 	// --no-cluster: report all as skipped, no K8s calls
 	if v.NoCluster {
 		return v.phasesSkipped(cat, phases, "skipped - no-cluster mode"), nil
+	}
+
+	selected := v.selectedCatalog()
+	if err = v.deriveCatalogInputs(ctx, cat, phases, validationInput); err != nil {
+		return nil, err
 	}
 
 	cs, err := v.prepareCluster(ctx, validationInput, snap)
@@ -404,7 +424,7 @@ func (v *Validator) ValidatePhases(
 	}()
 
 	results, err = v.runPhases(ctx, func(phase Phase) (*PhaseResult, error) {
-		return v.runPhase(ctx, cs.clientset, cs.factory, cat, phase, validationInput)
+		return v.runPhase(ctx, cs.clientset, cs.factory, cat, selected, phase, validationInput)
 	}, cat, phases)
 	if err != nil {
 		return results, err
@@ -513,9 +533,17 @@ func (v *Validator) ValidatePhase(
 	if err = v.preflightForwardedEnv(cat, []Phase{phase}, validationInput); err != nil {
 		return nil, err
 	}
+	if err = v.preflightBundle(ctx); err != nil {
+		return nil, err
+	}
 
 	if v.NoCluster {
 		return v.phaseSkipped(cat, phase, "skipped - no-cluster mode"), nil
+	}
+
+	selected := v.selectedCatalog()
+	if err = v.deriveCatalogInputs(ctx, cat, []Phase{phase}, validationInput); err != nil {
+		return nil, err
 	}
 
 	cs, err := v.prepareCluster(ctx, validationInput, snap)
@@ -528,7 +556,95 @@ func (v *Validator) ValidatePhase(
 		err = v.clusterCleanupError(err, v.deferClusterCleanup(cs.clientset))
 	}()
 
-	return v.runPhase(ctx, cs.clientset, cs.factory, cat, phase, validationInput)
+	return v.runPhase(ctx, cs.clientset, cs.factory, cat, selected, phase, validationInput)
+}
+
+// catalogSelection describes the recipe catalog a run reads.
+type catalogSelection struct {
+	// identity is the catalog's recorded identity, nil when it records none.
+	identity *ctrf.CatalogIdentity
+	// external reports a catalog whose files can differ from the catalog
+	// built into a validator image: a layered or standalone catalog, one
+	// that records no identity, or one composed with an artifact inventory.
+	external bool
+	// bundle reports a run given the bundle that deployed the recipe
+	// (WithBundle), whose secondary networks an image that derives them
+	// itself does not see.
+	bundle bool
+}
+
+// selectedCatalog identifies the catalog of v's data provider. A Validator
+// without a provider reads the embedded catalog and reports no identity. A
+// catalog whose identity cannot be computed is logged and treated as one that
+// records none: the run needed no identity before, and an unidentified
+// catalog is held to the external rule.
+func (v *Validator) selectedCatalog() catalogSelection {
+	selected := v.selectedCatalogIdentity()
+	selected.bundle = v.bundleDir != ""
+	return selected
+}
+
+// selectedCatalogIdentity is selectedCatalog without the bundle.
+func (v *Validator) selectedCatalogIdentity() catalogSelection {
+	if v.dataProvider == nil {
+		return catalogSelection{}
+	}
+	cmp, err := (&recipe.RecipeResult{}).CompareCatalogIdentity(v.dataProvider)
+	if err != nil {
+		slog.Warn("could not identify the recipe catalog; the validation report will not name it", "error", err)
+		return catalogSelection{external: true}
+	}
+	if cmp.Selected == nil {
+		return catalogSelection{external: true}
+	}
+	// An artifact inventory rewrites chart pins and image values in the
+	// files the caller reads, so they can differ from an image's built-in
+	// catalog even when the base, which the mode names, is embedded.
+	_, composed := v.dataProvider.(*recipe.ArtifactProvider)
+	return catalogSelection{
+		identity: &ctrf.CatalogIdentity{Mode: cmp.Selected.Mode, Digest: cmp.Selected.Digest},
+		external: composed || cmp.Selected.Mode != recipe.CatalogModeEmbedded,
+	}
+}
+
+// requireCatalogInputVersion withholds the verdict of check, the check the
+// result's Job ran (v1.ValidatorEntry.Check), when that check derives its
+// expectations from the recipe catalog and its image did not report the
+// ValidationInput version that carries them. Such an image read the catalog
+// built into it, which the selected catalog can differ from. A
+// failure or skip whose logs could not be read carries no version either, and
+// is withheld the same way. A result that is not the container's own verdict
+// is left as it is: a timeout, a crash, or an outcome the orchestrator
+// derived from Job state, such as a Job stopped at its deadline.
+func requireCatalogInputVersion(selected catalogSelection, check string, result *ctrf.ValidatorResult) {
+	required, derives := v1.CatalogInputVersion(check)
+	fromBundle := selected.bundle && check == v1.SecondaryNetworkAttachmentCheckName
+	if (!selected.external && !fromBundle) || !derives || !result.FromContainer || result.InputVersion >= required {
+		return
+	}
+	verdict := result.CTRFStatus()
+	if verdict == ctrf.StatusOther {
+		return
+	}
+	// A result without a version is also what unread or rotated logs leave,
+	// so the message does not blame the image alone.
+	cause := "the result reports no version, so the image predates it or its output could not be read"
+	if result.InputVersion > 0 {
+		cause = "the image reads version " + strconv.Itoa(result.InputVersion) + ", so it read the catalog built into the image"
+	}
+	result.ExitCode = -1
+	if !selected.external {
+		result.TerminationMsg = fmt.Sprintf(
+			"check %q is not credited with the bundle that deployed the recipe, whose secondary networks an image "+
+				"that derives them itself does not see: it needs validation input version %d and %s; its %s verdict is withheld",
+			result.Name, required, cause, verdict)
+		return
+	}
+	result.TerminationMsg = fmt.Sprintf(
+		"check %q is not credited with the selected recipe catalog, which can differ from the one built into the validator "+
+			"image (a layered or standalone catalog, one composed with an artifact inventory, or one with no identity): "+
+			"it needs validation input version %d and %s; its %s verdict is withheld",
+		result.Name, required, cause, verdict)
 }
 
 // preflightDeclaredChecks fails closed when any declared check name does not
@@ -614,6 +730,7 @@ func (v *Validator) runPhase(
 	clientset kubernetes.Interface,
 	factory informers.SharedInformerFactory,
 	cat *catalog.ValidatorCatalog,
+	selected catalogSelection,
 	phase Phase,
 	validationInput *v1.ValidationInput,
 ) (*PhaseResult, error) {
@@ -622,6 +739,9 @@ func (v *Validator) runPhase(
 	allEntries := cat.ForPhase(phase)
 
 	builder := ctrf.NewBuilder("aicr", v.Version, string(phase))
+	if selected.identity != nil {
+		builder.SetEnvironment(&ctrf.Environment{Extra: &ctrf.EnvironmentExtra{Catalog: selected.identity}})
+	}
 
 	// Filter catalog entries by checks declared in the validation for this
 	// phase, then withhold the ones the caller skipped, recording each on the
@@ -741,6 +861,7 @@ func (v *Validator) runPhase(
 			// (infra/unavailable vs a genuine deadline), not always the
 			// configured catalog timeout (issue #1966).
 			result = deployer.HandleTimeout(captureCtx, waitErr)
+			slog.Warn("validator wait failed", "name", entry.Name, "phase", phase, "runID", v.RunID, "error", waitErr)
 		} else {
 			// Normal completion — extract exit code, termination msg, stdout
 			result = deployer.ExtractResult(captureCtx)
@@ -752,6 +873,7 @@ func (v *Validator) runPhase(
 			captureCtx, captureCancel = detachedCleanupContext(ctx)
 			result = deployer.ExtractResult(captureCtx)
 		}
+		requireCatalogInputVersion(selected, entry.Check(), result)
 
 		builder.AddResult(result)
 		slog.Info("validator completed", "name", entry.Name, "status", result.CTRFStatus())
@@ -798,6 +920,14 @@ func (v *Validator) runPhase(
 				slog.Warn("failed to wait for pod termination", "name", entry.Name, "error", termErr)
 			}
 			termCancel()
+		}
+
+		// An abandoned check's pod died with its Job before its own cleanup
+		// ran, so its workload namespace would keep holding GPUs. Runs after
+		// the verdict is recorded, and not on the interrupted paths, which
+		// have no budget for it.
+		if waitErr != nil && v.Cleanup && ctx.Err() == nil && !v1.RetainsWorkloadNamespace(entry) {
+			v.cleanupAbandonedCheck(ctx, clientset, builder, result)
 		}
 
 		if ctx.Err() != nil {
@@ -1010,12 +1140,19 @@ func (v *Validator) phaseSkipped(cat *catalog.ValidatorCatalog, phase Phase, rea
 	}
 }
 
+// validationInputKey is the key of the validation input in its ConfigMap.
+const validationInputKey = "validation.yaml"
+
 // EnsureDataConfigMaps creates or updates snapshot and validation ConfigMaps.
 // Creates ConfigMaps named aicr-snapshot-{runID} and aicr-validation-{runID}
 // (defaults.SnapshotConfigMapPrefix / defaults.ValidationConfigMapPrefix + the
 // run ID) with create-or-update semantics. External controllers should call
 // this after generating a runID and before rendering validator Jobs. The Jobs
 // mount these ConfigMaps at /data/snapshot and /data/validation.
+//
+// The validation input is written with v1.ValidationInputVersion as its
+// InputVersion. An input too large for a ConfigMap returns
+// ErrCodeInvalidRequest before either ConfigMap is written.
 func EnsureDataConfigMaps(
 	ctx context.Context,
 	clientset kubernetes.Interface,
@@ -1030,9 +1167,20 @@ func EnsureDataConfigMaps(
 		return errors.Wrap(errors.ErrCodeInternal, "failed to serialize snapshot", err)
 	}
 
-	validationYAML, err := yaml.Marshal(validationInput)
+	stamped := validationInput
+	if validationInput != nil {
+		versioned := *validationInput
+		versioned.InputVersion = v1.ValidationInputVersion
+		stamped = &versioned
+	}
+	validationYAML, err := yaml.Marshal(stamped)
 	if err != nil {
 		return errors.Wrap(errors.ErrCodeInternal, "failed to serialize validation", err)
+	}
+	if len(validationYAML) > defaults.ConfigMapMaxBytes {
+		return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+			"validation input is %d bytes, over the %d-byte limit of the ConfigMap that carries it to the validator Jobs",
+			len(validationYAML), defaults.ConfigMapMaxBytes))
 	}
 
 	snapshotCMName := defaults.SnapshotConfigMapPrefix + runID
@@ -1044,7 +1192,7 @@ func EnsureDataConfigMaps(
 		data string
 	}{
 		{snapshotCMName, "snapshot.yaml", string(snapshotYAML)},
-		{validationCMName, "validation.yaml", string(validationYAML)},
+		{validationCMName, validationInputKey, string(validationYAML)},
 	} {
 		configMap := &corev1.ConfigMap{
 			ObjectMeta: metav1.ObjectMeta{

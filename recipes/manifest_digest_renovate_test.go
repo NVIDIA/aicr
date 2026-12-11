@@ -15,10 +15,12 @@
 package recipes
 
 import (
+	"bytes"
 	"io/fs"
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -31,6 +33,9 @@ import (
 // crdDigestLineRE finds every digest held in a CRD sibling field, the two
 // shapes the crd-digest Renovate managers exist to rotate.
 var crdDigestLineRE = regexp.MustCompile(`(?m)^\s*(?:version|containerSHA):\s*["']?(sha256:[a-f0-9]{64})`)
+
+// probeDigest stands in for one matched digest at a time. No manifest holds it.
+var probeDigest = "sha256:" + strings.Repeat("0", 64)
 
 // crdDigestMatchStrings returns the crd-digest customManager matchStrings
 // from .github/renovate.json5, keyed by the CRD field holding the digest.
@@ -103,27 +108,32 @@ func TestCRDDigestPinsAreRenovateTracked(t *testing.T) {
 		if len(pinned) == 0 {
 			return nil
 		}
-		images, perr := bom.ExtractImagesFromYAML(data)
-		if perr != nil {
-			t.Errorf("%s: parse: %v", p, perr)
-			return nil
-		}
-		extracted := map[string]bool{}
-		for _, img := range images {
-			extracted[img] = true
+		if bytes.Contains(data, []byte(probeDigest)) {
+			t.Fatalf("%s already holds the probe digest %s", p, probeDigest)
 		}
 
 		matched := map[string]int{}
 		for field, re := range matchers {
 			dep, tag, digest := re.SubexpIndex("depName"), re.SubexpIndex("currentValue"), re.SubexpIndex("currentDigest")
-			for _, m := range re.FindAllStringSubmatch(string(data), -1) {
-				matched[m[digest]]++
-				ref := m[dep] + "@" + m[digest]
+			for _, m := range re.FindAllSubmatchIndex(data, -1) {
+				group := func(i int) string { return string(data[m[2*i]:m[2*i+1]]) }
+				matched[group(digest)]++
+				name := group(dep)
 				if field == "containerSHA" {
-					ref = m[dep] + ":" + m[tag] + "@" + m[digest]
+					name += ":" + group(tag)
 				}
-				if !extracted[ref] {
-					t.Errorf("%s: Renovate would rotate %q, which the manifest's fields do not name", p, ref)
+				// Only the descriptor owning this field can name the probe
+				// digest, so another image in the file, such as a container
+				// env value, cannot vouch for the depName.
+				probe := slices.Concat(data[:m[2*digest]], []byte(probeDigest), data[m[2*digest+1]:])
+				images, perr := bom.ExtractImagesFromYAML(probe)
+				if perr != nil {
+					t.Errorf("%s: parse: %v", p, perr)
+					continue
+				}
+				if !slices.Contains(images, name+"@"+probeDigest) {
+					t.Errorf("%s: Renovate would rotate %q, which the manifest's fields do not name",
+						p, name+"@"+group(digest))
 				}
 			}
 		}
@@ -149,12 +159,64 @@ func TestCRDDigestPinsAreRenovateTracked(t *testing.T) {
 // an image tagged with the network-operator release it ships with.
 var networkOperatorTagRE = regexp.MustCompile(`(?m)^\s*# renovate: datasource=docker depName=\S+ tag=network-operator-v(\S+)\s*$`)
 
+// overlayNetworkOperatorPins maps each manifest an overlay attaches to
+// network-operator to the chart versions it is deployed with: the overlay's
+// own version override, or registryPin when the overlay does not pin one.
+// Inheritance is not resolved, so a manifest is keyed only to the overlays
+// that list it.
+func overlayNetworkOperatorPins(t *testing.T, registryPin string) map[string]map[string]bool {
+	t.Helper()
+	entries, err := fs.ReadDir(FS, "overlays")
+	if err != nil {
+		t.Fatalf("read overlays: %v", err)
+	}
+	pins := map[string]map[string]bool{}
+	for _, e := range entries {
+		if e.IsDir() || path.Ext(e.Name()) != ".yaml" {
+			continue
+		}
+		data, rerr := fs.ReadFile(FS, path.Join("overlays", e.Name()))
+		if rerr != nil {
+			t.Fatalf("read overlay %s: %v", e.Name(), rerr)
+		}
+		var ov struct {
+			Spec struct {
+				ComponentRefs []struct {
+					Name          string   `yaml:"name"`
+					Version       string   `yaml:"version"`
+					ManifestFiles []string `yaml:"manifestFiles"`
+				} `yaml:"componentRefs"`
+			} `yaml:"spec"`
+		}
+		if err = yaml.Unmarshal(data, &ov); err != nil {
+			t.Fatalf("parse overlay %s: %v", e.Name(), err)
+		}
+		for _, ref := range ov.Spec.ComponentRefs {
+			if ref.Name != "network-operator" {
+				continue
+			}
+			pin := ref.Version
+			if pin == "" {
+				pin = registryPin
+			}
+			for _, mf := range ref.ManifestFiles {
+				if pins[mf] == nil {
+					pins[mf] = map[string]bool{}
+				}
+				pins[mf][pin] = true
+			}
+		}
+	}
+	return pins
+}
+
 // TestNetworkOperatorTagAnnotationsFollowChartPin requires every
-// `tag=network-operator-v<X>` annotation to name the registry's
-// network-operator chart pin. The annotation is the only record of the tag
-// behind a digest, and Renovate resolves digest updates from it, so one left
-// behind on a chart bump turns the next rotation into a move back to the
-// previous release's images.
+// `tag=network-operator-v<X>` annotation to name the network-operator chart
+// version its manifest is deployed with: the version override of the overlays
+// that attach it, else the registry pin. The annotation is the only record of
+// the tag behind a digest, and Renovate resolves digest updates from it, so
+// one left behind on a chart bump turns the next rotation into a move back to
+// the previous release's images.
 func TestNetworkOperatorTagAnnotationsFollowChartPin(t *testing.T) {
 	data, err := fs.ReadFile(FS, "registry.yaml")
 	if err != nil {
@@ -180,6 +242,7 @@ func TestNetworkOperatorTagAnnotationsFollowChartPin(t *testing.T) {
 	if pin == "" {
 		t.Fatal("registry.yaml has no network-operator helm.defaultVersion")
 	}
+	overlayPins := overlayNetworkOperatorPins(t, pin)
 
 	var checked int
 	err = fs.WalkDir(FS, "components", func(p string, d fs.DirEntry, werr error) error {
@@ -193,11 +256,27 @@ func TestNetworkOperatorTagAnnotationsFollowChartPin(t *testing.T) {
 		if rerr != nil {
 			return rerr
 		}
-		for _, m := range networkOperatorTagRE.FindAllStringSubmatch(string(content), -1) {
+		matches := networkOperatorTagRE.FindAllStringSubmatch(string(content), -1)
+		if len(matches) == 0 {
+			return nil
+		}
+		want, source := pin, "registry.yaml pins"
+		switch deployed := overlayPins[p]; len(deployed) {
+		case 0:
+		case 1:
+			for v := range deployed {
+				want, source = v, "the overlays attaching it deploy"
+			}
+		default:
+			t.Errorf("%s: attached by overlays deploying different network-operator versions %v; "+
+				"one manifest cannot carry tags for both", p, deployed)
+			return nil
+		}
+		for _, m := range matches {
 			checked++
-			if m[1] != pin {
-				t.Errorf("%s: annotation names network-operator-v%s, but registry.yaml pins network-operator %s; "+
-					"move the tag and its digest together with the chart pin", p, m[1], pin)
+			if m[1] != want {
+				t.Errorf("%s: annotation names network-operator-v%s, but %s network-operator %s; "+
+					"move the tag and its digest together with the chart pin", p, m[1], source, want)
 			}
 		}
 		return nil

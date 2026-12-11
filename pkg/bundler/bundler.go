@@ -137,6 +137,21 @@ type DefaultBundler struct {
 	// chartPuller replaces the default chart puller of a split set; tests
 	// set it to vendor charts without a registry.
 	chartPuller localformat.ChartPuller
+
+	// executable replaces os.Executable for attestation; tests set it to
+	// place a binary and its attestation sidecar in a directory they own.
+	executable func() (string, error)
+
+	// verifyBinary replaces verifier.VerifyBinaryAttestationData; tests set it
+	// to accept a sidecar without a signed fixture.
+	verifyBinary func(ctx context.Context, data []byte, identityPattern string, digest []byte) (string, error)
+}
+
+func (b *DefaultBundler) executablePath() (string, error) {
+	if b.executable != nil {
+		return b.executable()
+	}
+	return os.Executable()
 }
 
 // bundleRun holds the state of one Make call.
@@ -308,6 +323,14 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	// a provider-preserving defensive copy — a struct copy keeps the bound
 	// provider, and a fresh ComponentRefs slice keeps type back-fill/
 	// canonicalization from mutating the caller's RecipeResult. See #1584.
+	//
+	// A recipe saved by an earlier release is bundled in the current
+	// spellings, on a copy: the bundle then names nothing by an earlier
+	// name, and the caller's recipe keeps the digest of its file.
+	if err := recipeResult.RenamedManifestNamedTwice(); err != nil {
+		return nil, err
+	}
+	recipeResult = recipeResult.InCurrentSpellings()
 	validated := *recipeResult
 	validated.ComponentRefs = append([]recipe.ComponentRef(nil), recipeResult.ComponentRefs...)
 	if err := validated.PrepareAndValidateWithContext(ctx); err != nil {
@@ -376,9 +399,6 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	if scopeErr := r.injectPromQLScrapeScope(recipeResult, platformRefs, componentValues); scopeErr != nil {
 		return nil, scopeErr
 	}
-	if warningErr := r.warnPeermemReadinessDisabled(ctx, recipeResult, componentValues); warningErr != nil {
-		return nil, warningErr
-	}
 	if nicErr := r.checkNFDNICLabelMismatch(componentValues, dynamicValues); nicErr != nil {
 		return nil, nicErr
 	}
@@ -391,6 +411,13 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	if exposureErr := r.resolveAgentgatewayExposure(componentValues); exposureErr != nil {
 		return nil, exposureErr
 	}
+	// A value override can still spell the tuning accelerator the earlier
+	// way. Bring it to the current value before the locks compare it.
+	for component, values := range componentValues {
+		if notice, earlier := recipe.CanonicalTunedAccelerator(component, values); earlier {
+			warnDeprecated(notice)
+		}
+	}
 
 	if artifactErr := profileBaseline.ValidateArtifactLock(ctx, recipeResult.ComponentRefs, componentValues, dynamicValues); artifactErr != nil {
 		return nil, artifactErr
@@ -399,6 +426,14 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 		ctx, recipeResult.ComponentRefs, componentValues, dynamicValues,
 	); lockErr != nil {
 		return nil, lockErr
+	}
+	// After the locks: they compare against what the recipe and its profile
+	// declare, which is the AICR value, not the one deployed.
+	ResolveNodewrightTunedAccelerator(componentValues)
+	// After every value change: under Flux the warning renders manifest
+	// charts with these values, so they must be the ones Flux deploys.
+	if warningErr := r.warnPeermemReadinessDisabled(ctx, recipeResult, componentValues, dynamicValues); warningErr != nil {
+		return nil, warningErr
 	}
 
 	// Run component-specific validations against the SAME resolved values
@@ -492,7 +527,7 @@ var staleOutputFiles = []string{localformat.ProvenanceFileName, "undeploy.sh"}
 
 // staleOutputDirs are top-level directories of an earlier bundle that
 // publishing removes when they are empty.
-var staleOutputDirs = []string{"static", "sources"}
+var staleOutputDirs = []string{"static", "sizing", "sources"}
 
 // bundleStage is the private directory a single bundle is built in. When dir
 // is absent the stage sits beside it and one rename publishes it. When dir
@@ -1340,6 +1375,10 @@ func (b *DefaultBundler) buildDeployer(ctx context.Context, recipeResult *recipe
 			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 				"failed to collect component readiness gates")
 		}
+		sizingRows, err := b.installSizing(ctx, recipeResult, componentValues)
+		if err != nil {
+			return nil, err
+		}
 		return &argocdhelm.Generator{
 			RecipeResult:           recipeResult,
 			ComponentValues:        componentValues,
@@ -1352,6 +1391,8 @@ func (b *DefaultBundler) buildDeployer(ctx context.Context, recipeResult *recipe
 			ComponentPreManifests:  componentPreManifests,
 			ComponentPostManifests: componentPostManifests,
 			ComponentReadiness:     componentReadiness,
+			SizingRows:             sizingRows,
+			SizingNodeCount:        b.Config.SizingNodeCount(),
 			VendorCharts:           b.Config.VendorCharts(),
 			UpgradeNotice:          upgradeNotice,
 			Serial:                 b.Config.Serial(),
@@ -1850,6 +1891,7 @@ func deployerResultNames(dt config.DeployerType, terraformChildModule bool) (typ
 func (b *DefaultBundler) extractComponentValues(ctx context.Context, recipeResult *recipe.RecipeResult) (map[string]map[string]any, error) {
 	componentValues := make(map[string]map[string]any)
 	provider := recipeResult.DataProvider()
+	sizedAny := false
 
 	for _, ref := range recipeResult.ComponentRefs {
 		if err := ctx.Err(); err != nil {
@@ -1861,6 +1903,11 @@ func (b *DefaultBundler) extractComponentValues(ctx context.Context, recipeResul
 		if err != nil {
 			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 				fmt.Sprintf("failed to resolve values for component %q", ref.Name))
+		}
+
+		plan, err := b.planSizing(ctx, recipeResult, &ref, values)
+		if err != nil {
+			return nil, err
 		}
 
 		// Apply user value overrides from --set flags.
@@ -1984,6 +2031,12 @@ func (b *DefaultBundler) extractComponentValues(ctx context.Context, recipeResul
 			}
 		}
 
+		sized, sizeErr := b.finishSizing(plan, &ref, values, provider)
+		if sizeErr != nil {
+			return nil, sizeErr
+		}
+		sizedAny = sizedAny || sized
+
 		// Requires every override, including --set-json/--set-file, to have
 		// already been applied; see validateRequiredNodeSelectors.
 		if err := b.validateRequiredNodeSelectors(ref.Name, values, provider, policy); err != nil {
@@ -2009,6 +2062,11 @@ func (b *DefaultBundler) extractComponentValues(ctx context.Context, recipeResul
 		}
 
 		componentValues[ref.Name] = values
+	}
+
+	if n := b.Config.SizingNodeCount(); n > 0 && !sizedAny {
+		slog.Warn("memory sizing was requested but changed nothing: no component in this bundle has a sizing table "+
+			"that lowers a value at this count, or overrides cover every value it names", "gpuNodes", n)
 	}
 
 	return componentValues, nil
@@ -3598,6 +3656,10 @@ func (r *bundleRun) copyDataFiles(ctx context.Context, dir string, provider reci
 		return copied, nil
 	}
 
+	if snapshot, ok := provider.(*recipe.CatalogSnapshot); ok {
+		return copySnapshotDataFiles(ctx, dir, snapshot)
+	}
+
 	// Check if the bound provider is a LayeredDataProvider with external
 	// files. A nil-interface receiver returns (nil, false) from the type
 	// assertion without panicking — equivalent to no external data.
@@ -3639,6 +3701,40 @@ func (r *bundleRun) copyDataFiles(ctx context.Context, dir string, provider reci
 		copiedFiles = append(copiedFiles, filepath.Join("data", relPath))
 	}
 
+	slog.Info("external data files copied into bundle", "count", len(copiedFiles))
+	return copiedFiles, nil
+}
+
+// copySnapshotDataFiles writes a snapshot's captured external files under
+// dir/data, keeping each file's execute bits as copyDataFiles does for a
+// LayeredDataProvider.
+func copySnapshotDataFiles(ctx context.Context, dir string, snapshot *recipe.CatalogSnapshot) ([]string, error) {
+	externalFiles := snapshot.ExternalFiles()
+	if len(externalFiles) == 0 {
+		return nil, nil
+	}
+	dataDir, joinErr := deployer.SafeJoin(dir, "data")
+	if joinErr != nil {
+		return nil, errors.Wrap(errors.ErrCodeInternal, "unsafe data directory path", joinErr)
+	}
+	copiedFiles := make([]string, 0, len(externalFiles))
+	for _, relPath := range externalFiles {
+		dst, pathErr := deployer.SafeJoin(dataDir, relPath)
+		if pathErr != nil {
+			return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "unsafe external data path", pathErr)
+		}
+		data, readErr := snapshot.ReadExternalFile(ctx, relPath)
+		if readErr != nil {
+			return nil, errors.PropagateOrWrap(readErr, errors.ErrCodeInternal, "failed to read captured external data file")
+		}
+		if mkErr := os.MkdirAll(filepath.Dir(dst), 0755); mkErr != nil {
+			return nil, errors.Wrap(errors.ErrCodeInternal, "failed to create data directory", mkErr)
+		}
+		if writeErr := os.WriteFile(dst, data, 0666|snapshot.ExternalFileExecBits(relPath)); writeErr != nil {
+			return nil, errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to copy external data file %s", relPath), writeErr)
+		}
+		copiedFiles = append(copiedFiles, filepath.Join("data", relPath))
+	}
 	slog.Info("external data files copied into bundle", "count", len(copiedFiles))
 	return copiedFiles, nil
 }
@@ -3721,7 +3817,7 @@ func (b *DefaultBundler) attestBundleAt(ctx context.Context, dir, publishedDir s
 	}
 
 	// Find and add binary attestation as a resolved dependency
-	binaryPath, err := os.Executable()
+	binaryPath, err := b.executablePath()
 	if err == nil {
 		binaryDigest, digestErr := attestation.ComputeFileDigestContext(ctx, binaryPath)
 		if digestErr != nil {
@@ -3749,6 +3845,14 @@ func (b *DefaultBundler) attestBundleAt(ctx context.Context, dir, publishedDir s
 			URI:    fmt.Sprintf("file://%s", dataFile),
 			Digest: map[string]string{digestAlgoSHA256: dataDigest},
 		})
+	}
+
+	// Verify the binary attestation before signing, so a sidecar from another
+	// build fails here rather than after an OIDC login and a transparency-log
+	// entry for a bundle that is then discarded.
+	binaryAttestData, err := b.binaryAttestation(ctx)
+	if err != nil {
+		return nil, err
 	}
 
 	// Sign
@@ -3785,9 +3889,7 @@ func (b *DefaultBundler) attestBundleAt(ctx context.Context, dir, publishedDir s
 	slog.Info("bundle attestation written",
 		"path", filepath.Join(publishedDir, filepath.FromSlash(attestation.BundleAttestationFile)))
 
-	// Copy binary attestation into bundle — errors are fatal since the user
-	// opted into attestation (remove --attest to skip).
-	if err := b.verifyAndCopyBinaryAttestation(ctx, dir, publishedDir); err != nil {
+	if err := writeBinaryAttestation(dir, publishedDir, binaryAttestData); err != nil {
 		return nil, err
 	}
 	attestFiles = append(attestFiles, attestation.BinaryAttestationFile)
@@ -3795,43 +3897,31 @@ func (b *DefaultBundler) attestBundleAt(ctx context.Context, dir, publishedDir s
 	return attestFiles, nil
 }
 
-// verifyAndCopyBinaryAttestation resolves the running binary's attestation,
-// cryptographically verifies it (REQ-6), and copies it into the bundle
-// directory dir, which is published at publishedDir.
-func (b *DefaultBundler) verifyAndCopyBinaryAttestation(ctx context.Context, dir, publishedDir string) error {
-	// Injected, pre-verified attestation: write it directly. The caller
-	// verified identity + binary-digest binding at injection time, so we do
-	// not re-discover or re-verify here.
+// binaryAttestation returns the running binary's attestation, verified: the
+// injected bytes the caller already verified, or the sidecar next to the
+// binary, verified here (REQ-6) against the CI identity and this binary's
+// digest. The bytes returned are the bytes verified, so the copy written into
+// the bundle cannot differ from them.
+func (b *DefaultBundler) binaryAttestation(ctx context.Context) ([]byte, error) {
 	if len(b.verifiedBinaryAttestation) > 0 {
-		destPath, joinErr := deployer.SafeJoin(dir, attestation.BinaryAttestationFile)
-		if joinErr != nil {
-			return errors.Wrap(errors.ErrCodeInternal, "unsafe binary attestation path", joinErr)
-		}
-		if writeErr := os.WriteFile(destPath, b.verifiedBinaryAttestation, 0600); writeErr != nil { //nolint:gosec // path validated by SafeJoin
-			return errors.Wrap(errors.ErrCodeInternal, "failed to write injected binary attestation", writeErr)
-		}
-		slog.Info("embedded pre-verified binary attestation")
-		return nil
+		return b.verifiedBinaryAttestation, nil
 	}
 
-	binaryPath, execErr := os.Executable()
+	binaryPath, execErr := b.executablePath()
 	if execErr != nil {
-		return errors.Wrap(errors.ErrCodeInternal,
+		return nil, errors.Wrap(errors.ErrCodeInternal,
 			"could not resolve executable path; remove --attest to skip", execErr)
 	}
 
 	binaryAttestPath, findErr := attestation.FindBinaryAttestation(binaryPath)
 	if findErr != nil {
-		return errors.Wrap(errors.ErrCodeNotFound,
+		return nil, errors.Wrap(errors.ErrCodeNotFound,
 			"binary attestation not found; reinstall from a release archive or remove --attest to skip", findErr)
 	}
 
-	// REQ-6: Cryptographically verify binary attestation before attesting bundles.
-	// Confirms the binary was built by NVIDIA CI (identity-pinned) and the
-	// attestation binds to this specific binary's content.
 	binaryDigest, digestErr := checksum.SHA256RawContext(ctx, binaryPath)
 	if digestErr != nil {
-		return errors.PropagateOrWrap(
+		return nil, errors.PropagateOrWrap(
 			digestErr, errors.ErrCodeInternal, "failed to compute binary digest for provenance verification")
 	}
 
@@ -3839,43 +3929,50 @@ func (b *DefaultBundler) verifyAndCopyBinaryAttestation(ctx context.Context, dir
 	if b.Config.CertificateIdentityRegexp() != "" {
 		identityPattern = b.Config.CertificateIdentityRegexp()
 		if err := verifier.ValidateIdentityPattern(identityPattern); err != nil {
-			return err
+			return nil, err
 		}
 		slog.Warn("using custom certificate identity pattern for binary attestation — "+
 			"bundle will not pass verification with default settings",
 			"pattern", identityPattern)
 	}
 
-	// Read once, verify that exact buffer, write the same buffer: the file
-	// cannot be swapped between verification and copy.
 	binaryAttestData, readErr := verifier.ReadBinaryAttestation(ctx, binaryAttestPath)
 	if readErr != nil {
-		return errors.PropagateOrWrap(readErr, errors.ErrCodeInternal,
+		return nil, errors.PropagateOrWrap(readErr, errors.ErrCodeInternal,
 			"binary attestation exists but cannot be read: "+binaryAttestPath)
 	}
 
-	binaryBuilder, verifyErr := verifier.VerifyBinaryAttestationData(ctx, binaryAttestData, identityPattern, binaryDigest)
+	verify := verifier.VerifyBinaryAttestationData
+	if b.verifyBinary != nil {
+		verify = b.verifyBinary
+	}
+	binaryBuilder, verifyErr := verify(ctx, binaryAttestData, identityPattern, binaryDigest)
 	if verifyErr != nil {
 		if stderrors.Is(verifyErr, errors.New(errors.ErrCodeTimeout, "")) {
-			return verifyErr
+			return nil, verifyErr
 		}
-		return errors.Wrap(errors.ErrCodeUnauthorized,
-			"binary attestation verification failed; only NVIDIA-built binaries can attest bundles — "+
-				"remove --attest to skip", verifyErr)
+		return nil, errors.Wrap(errors.ErrCodeUnauthorized,
+			"binary attestation verification failed: it must be an attestation of this exact binary from a workflow in NVIDIA/aicr "+
+				"(the AICR release workflow unless --certificate-identity-regexp overrides it); "+
+				"reinstall from a release archive or remove --attest to skip", verifyErr)
 	}
 	slog.Info("binary provenance verified", "builder", binaryBuilder)
+	return binaryAttestData, nil
+}
 
+// writeBinaryAttestation writes a verified binary attestation into the bundle
+// directory dir, which is published at publishedDir.
+func writeBinaryAttestation(dir, publishedDir string, data []byte) error {
 	destPath, joinErr := deployer.SafeJoin(dir, attestation.BinaryAttestationFile)
 	if joinErr != nil {
 		return errors.Wrap(errors.ErrCodeInternal, "unsafe binary attestation path", joinErr)
 	}
-	if copyErr := os.WriteFile(destPath, binaryAttestData, 0600); copyErr != nil { //nolint:gosec // path validated by SafeJoin
+	if err := os.WriteFile(destPath, data, 0600); err != nil { //nolint:gosec // path validated by SafeJoin
 		return errors.Wrap(errors.ErrCodeInternal,
-			"failed to copy binary attestation into bundle", copyErr)
+			"failed to copy binary attestation into bundle", err)
 	}
 	slog.Info("binary attestation copied into bundle",
 		"path", filepath.Join(publishedDir, filepath.FromSlash(attestation.BinaryAttestationFile)))
-
 	return nil
 }
 
@@ -4188,7 +4285,9 @@ func (b *DefaultBundler) collectComponentManifestsByPhase(
 					// interface returns (nil, false) without panicking, so
 					// callers without a layered provider correctly report
 					// "no external data" in the error message.
-					_, hasExternalData := provider.(*recipe.LayeredDataProvider)
+					_, hasLayeredData := provider.(*recipe.LayeredDataProvider)
+					_, hasSnapshotData := provider.(*recipe.CatalogSnapshot)
+					hasExternalData := hasLayeredData || hasSnapshotData
 					return nil, errors.New(errors.ErrCodeInvalidRequest,
 						missingManifestMessage(manifestPath, ref.Name, hasExternalData))
 				}
@@ -4965,16 +5064,17 @@ func (b *DefaultBundler) injectDRAChartVersionAnnotation(
 		// the OLM Subscription channel (gpu-operator-ocp-olm) as the
 		// rollout-trigger value instead.
 		//
-		// KNOWN LIMITATION: the channel pin (e.g. "v25.10") only
-		// changes on a channel re-pin, not on every operator update.
-		// With installPlanApproval: Automatic (the default —
-		// components/gpu-operator-ocp-olm/values.yaml), OLM can
-		// upgrade to newer CSVs inside the same channel — reloading
-		// the driver — without the channel string changing, so this
-		// annotation catches bundle-driven operator bumps (a recipe
-		// regenerated against a different channel) but NOT in-channel
-		// auto-upgrades. The stale-NVML gap this annotation exists to
-		// close (#973) remains open for that case on OCP. See #2135.
+		// KNOWN LIMITATION: the channel (e.g. "v26.7") only changes
+		// on a channel re-pin, not on every operator update. The stock
+		// CSV pin defaults installPlanApproval to Manual
+		// (components/gpu-operator-ocp-olm/values.yaml), but an
+		// approved upgrade, or an automatic one once the pin is dropped
+		// or approval is set to Automatic, moves to a newer CSV inside
+		// the same channel — reloading the driver — without the
+		// channel string changing. This annotation therefore catches
+		// bundle-driven channel changes but NOT in-channel upgrades.
+		// The stale-NVML gap this annotation exists to close (#973)
+		// remains open for that case on OCP. See #2135.
 		if olmValues, ok := componentValues[gpuOperatorOCPOLMComponentName]; ok {
 			if sub, ok := olmValues["subscription"].(map[string]any); ok {
 				if channel, ok := sub["channel"].(string); ok {
@@ -5028,5 +5128,13 @@ func (b *DefaultBundler) injectDRAChartVersionAnnotation(
 			section["podAnnotations"] = annotations
 		}
 		annotations[draChartVersionAnnotation] = gpuOperatorVersion
+	}
+}
+
+// ResolveNodewrightTunedAccelerator applies recipe.ResolveTunedAccelerator to
+// every component's resolved values.
+func ResolveNodewrightTunedAccelerator(componentValues map[string]map[string]any) {
+	for component, values := range componentValues {
+		recipe.ResolveTunedAccelerator(component, values)
 	}
 }

@@ -137,6 +137,18 @@ rules:
       resources:
         namespaced: false
 
+# The external-metrics ClusterRole lets the HPA read the metrics above. The
+# HPA reads an external metric with its name as the RBAC resource, so list
+# each rules.external name here instead of the chart default "*", which CIS
+# 5.1.3 flags. TestPrometheusAdapterExternalMetricsRBACNamesEachMetric keeps
+# this list and rules.external in step.
+rbac:
+  externalMetrics:
+    resources:
+      - dcgm_gpu_utilization
+      - dcgm_gpu_memory_used
+      - dcgm_gpu_power_usage
+
 # Shorten the metrics relist interval so external metrics discovery
 # picks up new Prometheus series faster (chart default is 1m).
 metricsRelistInterval: 30s

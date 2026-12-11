@@ -19,7 +19,6 @@ import (
 	stderrors "errors"
 	"fmt"
 	"log/slog"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -30,9 +29,9 @@ import (
 	"aicr.run/pkg/chainsaw"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
-	"aicr.run/pkg/manifest"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/snapshotter"
+	v1 "aicr.run/pkg/validator/v1"
 	"aicr.run/validators"
 	"aicr.run/validators/helper"
 	appsv1 "k8s.io/api/apps/v1"
@@ -68,28 +67,6 @@ const (
 	draKubeletPluginSuffix = "-kubelet-plugin"
 
 	nodewrightCompleteState = "complete"
-
-	// nicClusterPolicyManifestMarker identifies a NicClusterPolicy manifest
-	// (nic-cluster-policy-aks.yaml, nic-cluster-policy-oke-{gb200,l40s}.yaml
-	// under recipes/components/network-operator/manifests/) among a
-	// network-operator ComponentRef's ManifestFiles. Its presence means the
-	// recipe stands up an RDMA fabric (an RDMA-shared or SR-IOV device plugin),
-	// so a GPU node not yet advertising the fabric resource is "still
-	// converging", not "no fabric". OCP wires a different component
-	// (network-operator-ocp) and manifest name and so does not match; kind/talos
-	// enable network-operator without this manifest and are likewise (correctly)
-	// not gated. The polled resource names are derived per recipe from the
-	// matched manifest itself and from any SriovNetworkNodePolicy manifests
-	// (rdmaFabricResources), so the gate always waits for exactly what this
-	// recipe's fabric advertises; the RDMA node label lives in
-	// validators/helper (PCIMellanoxPresentLabel).
-	nicClusterPolicyManifestMarker = "nic-cluster-policy"
-
-	// sriovNodePolicyManifestMarker selects the manifest files, in any
-	// component, that may carry SriovNetworkNodePolicy documents for the SR-IOV
-	// Network Operator (recipes/components/sriov-ib-networks/manifests/ on NVKE).
-	// Those policies, not the NicClusterPolicy, name the per-rail VF resources.
-	sriovNodePolicyManifestMarker = "sriov"
 )
 
 // The nodewright operator component and the container env carrying its
@@ -113,7 +90,7 @@ const nodewrightRenameVersion = "0.18.0"
 var (
 	// nodewrightGVR is the CR kind nodewright-operator v0.18.0+ reconciles and
 	// writes status on; legacySkyhookGVR is the pre-rename kind, mirrored from
-	// but never written to, and removed upstream in v0.22.0.
+	// but never written to, and removed upstream in v0.23.0.
 	nodewrightGVR = schema.GroupVersionResource{
 		Group: "nodewright.nvidia.com", Version: "v1alpha1", Resource: "nodewrights",
 	}
@@ -246,8 +223,7 @@ func (e *terminalProbeError) Unwrap() error { return e.err }
 //
 // Once budgetExhausted is set the GPU probes are skipped rather than run.
 // Their poll loops observe ctx.Ctx, but the work ahead of the first poll is not
-// uniformly cancellation-bound — expectedNodewrightNames takes no context at
-// all, so its value resolution and manifest rendering run to completion on an
+// uniformly cancellation-bound, so it can run to completion on an
 // already-dead budget. Running the probes would delay the accumulated failure
 // report without producing a verdict. The second ctx.Done() check therefore
 // only runs on the path where the probes did execute, which is the path where
@@ -584,7 +560,7 @@ func namespaceCoverageExtra(active, expected int) map[string]string {
 //     Go check that caused spurious failures on fresh gpu-operator installs).
 //   - verifyNodewrightReady (formerly skyhookReady): stays in Go. Names
 //     are derived from the recipe's own ManifestFiles at validate-time
-//     (see expectedNodewrightNames), not from a stable label, so static
+//     (see derive.NodewrightCRNames), not from a stable label, so static
 //     Chainsaw YAML cannot express the dynamic-name selector.
 //   - verifyDRAKubeletPluginReady: stays in Go. The chart's full DaemonSet
 //     name is release-derived; expressing the same check in Chainsaw
@@ -702,7 +678,7 @@ func enabledGPUReadinessProbes(ctx *validators.Context, refs []recipe.ComponentR
 		})
 	}
 
-	if ref, ok := findEnabledComponent(refs, networkOperatorComponent); ok && recipeDeclaresRDMAFabric(ref) {
+	if ref, ok := findEnabledComponent(refs, networkOperatorComponent); ok && v1.DeclaresRDMAFabric(ref) {
 		probes = append(probes, gpuReadinessProbe{
 			component: networkOperatorComponent,
 			signal:    "RDMA fabric resource allocatable across the Mellanox cohort",
@@ -713,11 +689,15 @@ func enabledGPUReadinessProbes(ctx *validators.Context, refs []recipe.ComponentR
 				// (one per IB rail on NVKE) so the gate waits for exactly what
 				// this recipe's fabric advertises. A derivation failure fails the
 				// gate closed — never "skip the fabric".
-				fabricResources, ferr := rdmaFabricResources(ctx.Ctx, ref, refs)
+				derived, ferr := componentInputs(ctx, ref.Name)
 				if ferr != nil {
 					return ferr
 				}
-				return verifyRDMAFabricReady(ctx, fabricResources)
+				if len(derived.RDMAFabricResources) == 0 {
+					return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+						"the validation input lists no RDMA fabric resource for component %s; the RDMA fabric readiness gate cannot run", ref.Name))
+				}
+				return verifyRDMAFabricReady(ctx, derived.RDMAFabricResources)
 			},
 		})
 	}
@@ -741,16 +721,18 @@ func findEnabledComponent(refs []recipe.ComponentRef, name string) (recipe.Compo
 // Deployer-neutrality stance: no Helm API calls, no reads of release
 // metadata, no dependence on release-scoped labels. The set of Nodewright CRs
 // to verify is derived from the recipe's own ComponentRef.ManifestFiles —
-// the validator reads those manifests from the embedded data provider and
-// extracts each Nodewright resource's metadata.name. At runtime it then looks
+// the caller renders those manifests from the selected recipe catalog,
+// extracts each Nodewright resource's metadata.name, and sends the names in
+// the validation input (derive.NodewrightCRNames). At runtime the check looks
 // those exact names up on the cluster via the Kubernetes API. Unrelated
 // Nodewright CRs on the cluster (stale from previous deploys, or from other
 // tenants) are explicitly ignored.
 func verifyNodewrightReady(ctx *validators.Context, ref recipe.ComponentRef, gate []corev1.Taint) error {
-	expectedNames, err := expectedNodewrightNames(ref)
+	derived, err := componentInputs(ctx, ref.Name)
 	if err != nil {
 		return err
 	}
+	expectedNames := derived.NodewrightCRNames
 	if len(expectedNames) == 0 {
 		if len(ref.ManifestFiles) == 0 {
 			// The recipe enabled nodewright-customizations but declared no
@@ -764,9 +746,9 @@ func verifyNodewrightReady(ctx *validators.Context, ref recipe.ComponentRef, gat
 		// Manifests are declared but the effective values suppress every Skyhook
 		// CR (e.g. tuningEnabled=false on a single-package tuning manifest, which
 		// gates out the whole tuning CR). There is nothing to verify — the CR is
-		// intentionally absent. This is NOT fail-open: expectedNodewrightNames
-		// renders with the effective values, so any CR those values keep would
-		// still be listed and asserted. See #1844.
+		// intentionally absent. This is NOT fail-open: the caller renders with
+		// the effective values, so any CR those values keep would still be
+		// listed and asserted. See #1844.
 		fmt.Printf("  Nodewright: all Skyhook CRs suppressed by effective values (manifestFiles=%v); nothing to verify\n",
 			ref.ManifestFiles)
 		emitExtraOrWarn(nodewrightCoverageExtra(0, 0))
@@ -1177,7 +1159,7 @@ func taintStrings(taints []corev1.Taint) string {
 // newly-joined node — the taint is applied once and removed once as the
 // monotone terminal step, so "taint absent" is a durable "done, won't reboot
 // again" signal (see issue #1775). The operator re-applies it across reboots
-// only under REAPPLY_ON_REBOOT (the gke-cos and bcm overlays); there the taint
+// only under REAPPLY_ON_REBOOT; there the taint
 // flaps like the status and the stability window rides through it, so gating
 // on the taint is never weaker than gating on the status.
 //
@@ -1232,15 +1214,19 @@ func isRuntimeRequiredTaint(t *corev1.Taint, gate []corev1.Taint) bool {
 
 // gatedHealthCheckSuppressed reports whether the registry health check assert
 // for ref is skipped because ref's effective values gate off the objects it
-// targets. reason says why. A render or read error is returned, so a broken
-// template is never read as nothing to assert.
+// targets. reason says why. The caller renders ref's manifests from the
+// selected recipe catalog and sends the outcome in the validation input; a
+// render or read error stops the run there, so a broken template is never
+// read as nothing to assert.
 func gatedHealthCheckSuppressed(ctx *validators.Context, ref recipe.ComponentRef) (suppressed bool, reason string, err error) {
 	switch ref.Name {
 	case nodewrightCustomizationsComponent:
-		suppressed, err := nodewrightHealthCheckSuppressed(ref)
+		// With manifests declared but no rendered CR, every Nodewright CR is
+		// gated off, so the static assert has nothing to target (#1844).
+		suppressed, err := derivedSuppression(ctx, ref, func(c v1.ComponentInputs) bool { return len(c.NodewrightCRNames) == 0 })
 		return suppressed, "effective values suppress the tuning Nodewright CR", err
 	case gcpDriverInstallerComponent:
-		suppressed, err := emptyRenderHealthCheckSuppressed(ctx.Ctx, ref)
+		suppressed, err := derivedSuppression(ctx, ref, func(c v1.ComponentInputs) bool { return c.RendersNoObjects })
 		return suppressed, "effective values gate the component off (installer.enabled=false); it renders no objects", err
 	case draNodeLabelerComponent:
 		// dra-node-labeler is opt-in: base.yaml declares it on every recipe so the
@@ -1253,11 +1239,50 @@ func gatedHealthCheckSuppressed(ctx *validators.Context, ref recipe.ComponentRef
 		// the default path renders no objects; suppress exactly then instead of
 		// failing NOT_FOUND on a DaemonSet the bundle never carried (#2846) —
 		// same render-aware, fail-closed shape as gcp-driver-installer.
-		suppressed, err := emptyRenderHealthCheckSuppressed(ctx.Ctx, ref)
+		suppressed, err := derivedSuppression(ctx, ref, func(c v1.ComponentInputs) bool { return c.RendersNoObjects })
 		return suppressed, "effective values gate the labeler off (enabled=false): this recipe does not carry the DRA eviction opt-in, so it renders no objects; validate the bundle's recipe.yaml to check the deployed set", err
 	default:
 		return false, "", nil
 	}
+}
+
+// componentInputsVersion is the v1.ValidationInputVersion that carries
+// v1.CatalogInputs.Components.
+const componentInputsVersion = 2
+
+// componentInputs returns what the caller derived for the named component
+// from the selected recipe catalog. This check never reads values or
+// manifests from the catalog built into its image.
+//
+// Errors:
+//   - ErrCodeInvalidRequest when the validation input predates the derived
+//     inputs or carries none for the component.
+func componentInputs(ctx *validators.Context, name string) (v1.ComponentInputs, error) {
+	inputs, err := v1.RequireCatalogInputs(ctx.ValidationInput, componentInputsVersion)
+	if err != nil {
+		return v1.ComponentInputs{}, err
+	}
+	derived, ok := inputs.Components[name]
+	if !ok {
+		return v1.ComponentInputs{}, errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("the validation input carries nothing derived from the recipe catalog for component %s", name))
+	}
+	return derived, nil
+}
+
+// derivedSuppression reports whether ref's registry health check is skipped,
+// by applying gatedOff to what the caller derived for ref. A ref without
+// manifests has nothing to render, so its assert stays in place and its own
+// failure surfaces the problem.
+func derivedSuppression(ctx *validators.Context, ref recipe.ComponentRef, gatedOff func(v1.ComponentInputs) bool) (bool, error) {
+	if len(ref.ManifestFiles) == 0 {
+		return false, nil
+	}
+	derived, err := componentInputs(ctx, ref.Name)
+	if err != nil {
+		return false, err
+	}
+	return gatedOff(derived), nil
 }
 
 // dropDiscoverySuppressedAsserts returns asserts without the
@@ -1291,216 +1316,6 @@ func dropDiscoverySuppressedAsserts(ctx *validators.Context, asserts []chainsaw.
 		kept = append(kept, a)
 	}
 	return kept, firstErr
-}
-
-// emptyRenderHealthCheckSuppressed reports whether the component's manifests
-// render zero Kubernetes objects under its effective values — the shape of a
-// values-gated component (ADR-015: the component set is constant across
-// profile values; a non-selected value renders an empty release). A static
-// health-check assert cannot see value gates and would fail on a healthy
-// cluster where the render is deliberately empty.
-func emptyRenderHealthCheckSuppressed(goCtx context.Context, ref recipe.ComponentRef) (bool, error) {
-	if len(ref.ManifestFiles) == 0 {
-		// Nothing to render — leave the assert in place so its own failure
-		// surfaces the problem.
-		return false, nil
-	}
-	values, err := recipe.GetComponentValuesWithContext(goCtx, nil, &ref)
-	if err != nil {
-		return false, errors.Wrap(errors.ErrCodeInternal,
-			fmt.Sprintf("failed to resolve effective values for component %s", ref.Name), err)
-	}
-	chartName := ref.Chart
-	if chartName == "" {
-		chartName = ref.Name
-	}
-	renderInput := manifest.RenderInput{
-		ComponentName: ref.Name,
-		Namespace:     ref.Namespace,
-		ChartName:     chartName,
-		ChartVersion:  ref.Version,
-		Values:        values,
-	}
-	for _, path := range ref.ManifestFiles {
-		// Preserve the validator cancellation contract: reads and renders in
-		// this loop must stop once the deployment phase is canceled.
-		select {
-		case <-goCtx.Done():
-			return false, errors.Wrap(errors.ErrCodeTimeout,
-				"deployment validation canceled during gated health-check evaluation", goCtx.Err())
-		default:
-		}
-		content, err := recipe.GetManifestContentWithContext(goCtx, nil, path)
-		if err != nil {
-			return false, errors.Wrap(errors.ErrCodeInternal,
-				fmt.Sprintf("failed to load manifest %s for component %s", path, ref.Name), err)
-		}
-		rendered, rerr := manifest.Render(content, renderInput)
-		if rerr != nil {
-			// Fail closed: a render error must not be read as "renders nothing".
-			return false, errors.Wrap(errors.ErrCodeInternal,
-				fmt.Sprintf("failed to render manifest %s for component %s with effective values", path, ref.Name), rerr)
-		}
-		if renderedYAMLHasObjects(string(rendered)) {
-			return false, nil
-		}
-	}
-	return true, nil
-}
-
-// renderedYAMLHasObjects reports whether rendered YAML contains at least one
-// non-empty document (comment-only and whitespace-only documents count as
-// empty), mirroring the bundler's empty-release detection.
-func renderedYAMLHasObjects(rendered string) bool {
-	for _, doc := range strings.Split(rendered, "\n---") {
-		for _, line := range strings.Split(doc, "\n") {
-			trimmed := strings.TrimSpace(line)
-			if trimmed != "" && !strings.HasPrefix(trimmed, "#") && trimmed != "---" {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// nodewrightHealthCheckSuppressed reports whether the registry-declared static
-// health-check assert for the nodewright-customizations component targets a
-// Skyhook CR that the component's effective values gate off. The static assert
-// (recipes/checks/nodewright-customizations/health-check.yaml) asserts the
-// tuning Skyhook reaches status.status: complete and cannot see value gates, so
-// it must be skipped when the CR is intentionally absent — otherwise it fails on
-// a deliberately-untuned cluster (issue #1844).
-//
-// It reuses the same render-aware extraction the Go readiness check uses: with
-// manifests declared but a zero rendered CR set, every Skyhook CR is gated off.
-// Only the nodewright-customizations component is subject to this; every other
-// component's assert queues unconditionally. Fail-closed: a render error
-// propagates so a broken template is never mistaken for "nothing to assert".
-func nodewrightHealthCheckSuppressed(ref recipe.ComponentRef) (bool, error) {
-	if ref.Name != nodewrightCustomizationsComponent {
-		return false, nil
-	}
-	if len(ref.ManifestFiles) == 0 {
-		// No manifests to render — leave the assert in place so its own failure
-		// (or the Go check's misconfiguration error) surfaces the problem.
-		return false, nil
-	}
-	names, err := expectedNodewrightNames(ref)
-	if err != nil {
-		return false, err
-	}
-	return len(names) == 0, nil
-}
-
-// expectedNodewrightNames derives the set of Nodewright CR names that this
-// component is expected to deploy, by reading each ManifestFile through the
-// recipe data provider, rendering it with the component's effective Helm
-// values, and extracting the metadata.name of every Nodewright resource in the
-// rendered output.
-//
-// Rendering (not raw-template scanning) is what makes the check value-aware: a
-// CR that the effective values gate off — e.g. tuningEnabled=false suppressing
-// the whole tuning Skyhook on a single-package tuning manifest
-// (tuning-gke.yaml / tuning-generic.yaml) — drops out of the render and is
-// therefore not asserted on a deliberately-untuned cluster (issue #1844). This
-// stays fail-closed: the render reflects the effective values, so any CR those
-// values keep still appears here and is verified. A CR that is *expected* but
-// missing on the cluster still fails — only a CR the values deliberately
-// suppress is tolerated.
-//
-// Values are resolved from the ref alone (base values.yaml → ValuesFile →
-// inline Overrides) via the embedded data provider, mirroring how the bundler
-// renders these same manifests. Manifest reads use the package-global provider,
-// matching the pre-existing behavior of this check.
-func expectedNodewrightNames(ref recipe.ComponentRef) ([]string, error) {
-	values, err := recipe.GetComponentValues(&ref)
-	if err != nil {
-		return nil, errors.Wrap(errors.ErrCodeInternal,
-			fmt.Sprintf("failed to resolve effective values for component %s", ref.Name), err)
-	}
-
-	chartName := ref.Chart
-	if chartName == "" {
-		chartName = ref.Name
-	}
-	renderInput := manifest.RenderInput{
-		ComponentName: ref.Name,
-		Namespace:     ref.Namespace,
-		ChartName:     chartName,
-		ChartVersion:  ref.Version,
-		Values:        values,
-	}
-
-	seen := make(map[string]bool)
-	var names []string
-	for _, path := range ref.ManifestFiles {
-		content, err := recipe.GetManifestContent(path)
-		if err != nil {
-			return nil, errors.Wrap(errors.ErrCodeInternal,
-				fmt.Sprintf("failed to load manifest %s for component %s", path, ref.Name), err)
-		}
-		rendered, rerr := manifest.Render(content, renderInput)
-		if rerr != nil {
-			// Fail closed: a render error must not be read as "no CRs to verify".
-			return nil, errors.Wrap(errors.ErrCodeInternal,
-				fmt.Sprintf("failed to render manifest %s for component %s with effective values", path, ref.Name), rerr)
-		}
-		for _, name := range extractNodewrightNamesFromManifest(rendered) {
-			if seen[name] {
-				continue
-			}
-			seen[name] = true
-			names = append(names, name)
-		}
-	}
-	return names, nil
-}
-
-// nodewrightKindRE and nodewrightMetadataNameRE are narrow extractors for Nodewright
-// CR names out of a manifest that has been Helm-rendered by expectedNodewrightNames
-// (so value-gated CRs are already absent). Rendered output is concrete YAML, but
-// these line-oriented patterns are retained over a full YAML parse because the
-// rendered documents can still carry Helm-hook annotations and blank optional
-// blocks, and the templated-name guard below stays as defense in depth in case a
-// name ever fails to render to a literal.
-//
-// These patterns make three chart-shape assumptions that hold across every
-// manifest AICR ships today (tuning, no-op, tuning-gke in
-// recipes/components/nodewright-customizations/manifests/):
-//   - "kind: Skyhook" (or its v0.18.0 rename "kind: NodeWright") sits at column 0.
-//   - The metadata.name of each Nodewright is a literal string (not templated)
-//     at exactly 2-space indent under a top-level "metadata:" block.
-//   - Document separators use a bare "---" on its own line.
-//
-// If those shapes change, the helper's direct unit tests fail loudly.
-var (
-	nodewrightKindRE         = regexp.MustCompile(`(?m)^kind:\s*(Skyhook|NodeWright)\s*$`)
-	nodewrightDocSeparatorRE = regexp.MustCompile(`(?m)^---\s*$`)
-	nodewrightMetadataNameRE = regexp.MustCompile(`(?m)^  name:\s+(\S+)\s*$`)
-)
-
-// extractNodewrightNamesFromManifest returns the metadata.name of every Nodewright
-// CR declared in a (possibly Helm-templated) manifest file. Names that are
-// themselves templated (e.g. "{{ .Chart.Name }}") are skipped — the
-// validator cannot evaluate them, and a templated name is never what a
-// concrete AICR recipe declares today.
-func extractNodewrightNamesFromManifest(content []byte) []string {
-	var names []string
-	for _, doc := range nodewrightDocSeparatorRE.Split(string(content), -1) {
-		if !nodewrightKindRE.MatchString(doc) {
-			continue
-		}
-		m := nodewrightMetadataNameRE.FindStringSubmatch(doc)
-		if m == nil {
-			continue
-		}
-		name := strings.Trim(m[1], `"'`)
-		if strings.Contains(name, "{{") {
-			continue
-		}
-		names = append(names, name)
-	}
-	return names
 }
 
 // verifyDRAKubeletPluginReady locates the kubelet-plugin DaemonSet by
@@ -1641,37 +1456,9 @@ func draKubeletPluginProbe(ctx *validators.Context, namespace string) (*appsv1.D
 	return ds, nil
 }
 
-// recipeDeclaresRDMAFabric reports whether a network-operator ComponentRef
-// stands up an RDMA fabric on this cluster — i.e. it declares a
-// NicClusterPolicy manifest that creates an RDMA device plugin
-// (nicClusterPolicyManifestMarker). When true, a GPU node that does not yet
-// advertise the manifest-derived fabric resource is "still converging", so
-// verifyRDMAFabricReady waits for it; when false (kind's single-node nvkind,
-// talos' namespace-only ref) there is no shared fabric to gate on and the
-// check is skipped.
-//
-// Sibling predicate: pkg/bundler/readiness.go's
-// recipeAttachesNicClusterPolicy encodes the same "does this recipe stand
-// up an NCP?" question for the bundler's readiness-gate emission, but
-// scans manifest content across every ComponentRef's Pre+ManifestFiles
-// via line-anchored regexes rather than a filename-substring check on a
-// single ref. Package layering blocks direct reuse, so the two functions
-// have deliberately different names and must be kept in sync when a
-// future overlay changes how an NCP is attached (a new marker filename,
-// an attachment via PreManifestFiles, a differently-scoped ref). Update
-// both — and their cross-reference comments — together.
-func recipeDeclaresRDMAFabric(ref recipe.ComponentRef) bool {
-	for _, f := range ref.ManifestFiles {
-		if strings.Contains(f, nicClusterPolicyManifestMarker) {
-			return true
-		}
-	}
-	return false
-}
-
 // verifyRDMAFabricReady blocks the deployment gate until every resource in
 // fabricResources (derived from the recipe's own NicClusterPolicy and
-// SriovNetworkNodePolicy manifests by rdmaFabricResources) is allocatable in a
+// SriovNetworkNodePolicy manifests by derive.RDMAFabricResources) is allocatable in a
 // uniform, positive count across every Mellanox RDMA-capable GPU node, all of
 // them held continuously through one stability window.
 //

@@ -82,14 +82,14 @@ spec:
   # second CR's budget would not compose with this one (#2572).
   #
   # SCALE LIMITATION: count: 1 costs N x (reboot time) to converge, which
-  # is fine for the small NVL72 clusters VR200 Preview targets and for
+  # is fine for the small NVL72 clusters Vera Rubin NVL72 Preview targets and for
   # rolling out gradually on a cluster already running work, but does not
   # scale to hundreds of nodes. The nodewright maintainer's guidance for
   # that case is a ramping deployment policy with a failure threshold
   # rather than a fixed count — noting that runtimeRequired: true means
   # workloads stay blocked on the last node for the whole rollout, so a
   # ramp trades convergence time against how long that blocking lasts.
-  # Revisit if VR200 deployments grow past a rack.
+  # Revisit if Vera Rubin NVL72 deployments grow past a rack.
   interruptionBudget:
     count: 1
   # Default: true. Disable with --set nodewrightcustomizations:autoTaintNewNodes=false
@@ -171,7 +171,7 @@ spec:
     # sysfs param is read-only, `rdma system set netns exclusive` returns
     # EBUSY while any non-init netns exists, and ib_core cannot be unloaded
     # under the mlx5 stack. So it is persisted via modprobe.d and applied by
-    # the reboot (ib_core loads post-root on the VR200 reference image, so
+    # the reboot (ib_core loads post-root on the Vera Rubin NVL72 reference image, so
     # modprobe.d rather than initramfs/GRUB is sufficient). Host-wide: every
     # RDMA user on the node sees the change.
     rdma-netns-exclusive:

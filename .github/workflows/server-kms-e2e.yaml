@@ -58,6 +58,8 @@ on:
       - '.github/actions/generate-slsa-predicate/**'
       - '.github/actions/setup-build-tools/**'
       - '.settings.yaml'
+      # Runs the route action in this workflow when it changes.
+      - '.github/actions/settings-route/**'
       - '.goreleaser.yaml'
       # The server signing/attestation surface under test.
       - 'pkg/server/**'
@@ -97,7 +99,35 @@ env:
   AICR_BINARY_ATTESTATION_IDENTITY_REGEXP: '^https://github\.com/NVIDIA/aicr/\.github/workflows/server-kms-e2e\.yaml@.*'
 
 jobs:
+  # Skips this workflow's jobs on a pull request whose only trigger is a
+  # .settings.yaml change that no signing job reads (#4281). Any routing
+  # failure runs them. See .github/actions/settings-route.
+  route:
+    # Other events always run everything, and the jobs below treat a
+    # skipped route as "run". Fork PRs skip signing below, so they skip
+    # routing too.
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      run: ${{ steps.route.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          # The merge commit and its base parent, which routing diffs.
+          fetch-depth: 2
+      - id: route
+        uses: ./.github/actions/settings-route
+        with:
+          groups: signing
+
   server-kms-e2e:
+    needs: [route]
     name: Server KMS E2E
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -111,8 +141,10 @@ jobs:
     # Skip on fork PRs: they get a read-only token, so `cosign attest-blob`
     # (binary attestation) cannot run. push/workflow_dispatch always run.
     if: >-
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository
+      ${{ !cancelled() && (needs.route.result != 'success' || needs.route.outputs.run == 'true') && (
+        github.event_name != 'pull_request' ||
+        github.event.pull_request.head.repo.full_name == github.repository
+      ) }}
 
     steps:
       - name: Checkout Code
@@ -137,7 +169,7 @@ jobs:
           install-only: true
 
       - name: Install Cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532  # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
           # Pin from .settings.yaml (>= v3.1.0) so cosign logs DSSE attestations
           # to Rekor v2 as hashedrekord/PAE. The installer default (v3.0.6) writes

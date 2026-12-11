@@ -37,7 +37,10 @@
 //     kept. Extra keeps only keys in ctrfExtraAllowlist whose values pass
 //     that key's validator, so an IP under nodesTotal is dropped. This is the
 //     publication boundary, since raw prefixed stdout can bypass emission-side
-//     checks. An Extra map that retains nothing is omitted.
+//     checks. An Extra map that retains nothing is omitted. Images keeps up
+//     to defaults.ValidatorMaxImageRecords valid records, unaliased. The
+//     environment's catalog identity is kept only as a catalog mode and a
+//     sha256 digest.
 //
 // Both functions are pure and never alter their inputs.
 package redact
@@ -52,6 +55,7 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/header"
 	"aicr.run/pkg/measurement"
+	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/snapshotter"
 	"aicr.run/pkg/validator/ctrf"
 	"aicr.run/pkg/version"
@@ -82,7 +86,11 @@ const (
 	//     validator image spoke.
 	//   - v11 added the no-metrics-backend skipReason code.
 	//   - v12 added the superseded-by-cre skipReason code.
-	PolicyVersion = "v12"
+	//   - v13 added the per-test images carrier (boundImages) and resultSchema
+	//     version 2.
+	//   - v14 added the report environment's catalog identity
+	//     (boundEnvironment).
+	PolicyVersion = "v14"
 )
 
 // headerMetadataAllowlist is the fail-closed set of snapshot header metadata
@@ -339,7 +347,7 @@ var ctrfExtraAllowlist = map[string]ctrfExtraValidator{
 	// the CNCF aggregation reads an unmarked pass of an observation-only
 	// check as observed either way and uses it only to word the reason. Only
 	// the versions a reader knows are publishable.
-	ctrf.ExtraKeyResultSchema: closedSet(ctrf.ResultSchemaVersion),
+	ctrf.ExtraKeyResultSchema: closedSet(ctrf.ResultSchemaVersions()...),
 }
 
 // ctrfSHA256Value matches a bare lowercase sha256 hex digest and nothing else.
@@ -624,9 +632,27 @@ func collapseListSelectors(p string) string {
 	})
 }
 
+// boundImages returns, in a new slice, the first
+// defaults.ValidatorMaxImageRecords records of in that pass
+// ctrf.PodImage.Valid, or nil when none do.
+func boundImages(in []ctrf.PodImage) []ctrf.PodImage {
+	var out []ctrf.PodImage
+	for _, img := range in {
+		if len(out) == defaults.ValidatorMaxImageRecords {
+			break
+		}
+		if img.Valid() {
+			out = append(out, img)
+		}
+	}
+	return out
+}
+
 // ctrfAppliedRules is the static, sorted description of the CTRF scrub.
 var ctrfAppliedRules = []string{
+	"ctrf.environment.extra.bound",
 	"ctrf.tests.extra.allowlist",
+	"ctrf.tests.images.bound",
 	"ctrf.tests.omit:message",
 	"ctrf.tests.omit:stdout",
 	"ctrf.tests.runtimeProvenance.bound",
@@ -721,18 +747,20 @@ func redactHeader(h header.Header) header.Header {
 }
 
 // CTRF returns a redacted deep copy of in with per-test Stdout and Message
-// omitted and each per-test Extra map rebuilt against ctrfExtraAllowlist, plus
-// the sorted list of applied rule identifiers. It never mutates in. Returns
-// (nil, nil) when in is nil.
+// omitted, each per-test Extra map rebuilt against ctrfExtraAllowlist,
+// Images bounded by boundImages and the environment's catalog identity
+// bounded by boundEnvironment, plus the sorted list of applied rule
+// identifiers. It never mutates in. Returns (nil, nil) when in is nil.
 func CTRF(in *ctrf.Report) (*ctrf.Report, []string) {
 	if in == nil {
 		return nil, nil
 	}
 
 	// out := *in copies every field by value, including the Results struct
-	// (Tool, Summary, and the shared Environment pointer — none sensitive).
-	// Only Results.Tests is rebuilt below so the input is never mutated.
+	// (Tool and Summary, neither sensitive). Results.Environment and
+	// Results.Tests are rebuilt below so the input is never mutated.
 	out := *in
+	out.Results.Environment = boundEnvironment(in.Results.Environment)
 
 	if in.Results.Tests != nil {
 		tests := make([]ctrf.TestResult, len(in.Results.Tests))
@@ -741,12 +769,38 @@ func CTRF(in *ctrf.Report) (*ctrf.Report, []string) {
 			tr.Message = ""
 			tr.Extra = allowlistExtra(tr.Extra)
 			tr.RuntimeProvenance = boundRuntimeProvenance(tr.RuntimeProvenance)
+			// Image refs are kept unaliased, so a mirror registry host is
+			// published.
+			tr.Images = boundImages(tr.Images)
 			tests[i] = tr
 		}
 		out.Results.Tests = tests
 	}
 
 	return &out, append([]string(nil), ctrfAppliedRules...)
+}
+
+// ctrfCatalogDigest matches the digest of a recipe.CatalogIdentity.
+var ctrfCatalogDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+// boundEnvironment returns a copy of in whose catalog identity is kept only
+// when its mode is a recipe catalog mode and its digest is a sha256 digest,
+// so no other text is published under it. It never mutates in.
+func boundEnvironment(in *ctrf.Environment) *ctrf.Environment {
+	if in == nil {
+		return nil
+	}
+	out := *in
+	out.Extra = nil
+	if in.Extra == nil || in.Extra.Catalog == nil {
+		return &out
+	}
+	catalog := *in.Extra.Catalog
+	modes := []string{recipe.CatalogModeEmbedded, recipe.CatalogModeLayered, recipe.CatalogModeStandalone}
+	if slices.Contains(modes, catalog.Mode) && ctrfCatalogDigest.MatchString(catalog.Digest) {
+		out.Extra = &ctrf.EnvironmentExtra{Catalog: &catalog}
+	}
+	return &out
 }
 
 // allowlistExtra returns a fresh map containing only the ctrfExtraAllowlist

@@ -16,6 +16,7 @@ package attestation
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -73,6 +74,22 @@ func TestBuildPredicate_SortsValidatorImages(t *testing.T) {
 	})
 	if p.ValidatorImages[0].Image != "a-image" {
 		t.Errorf("expected a-image first, got %q", p.ValidatorImages[0].Image)
+	}
+
+	p = BuildPredicate(PredicateInputs{
+		ValidatorImages: []ValidatorImage{
+			{Image: "a-image", Digest: "sha256:bb", Platform: "linux/arm64"},
+			{Image: "a-image", Digest: "sha256:cc", Platform: "linux/amd64"},
+			{Image: "a-image", Digest: "sha256:aa", Platform: "linux/amd64"},
+		},
+	})
+	want := []ValidatorImage{
+		{Image: "a-image", Digest: "sha256:aa", Platform: "linux/amd64"},
+		{Image: "a-image", Digest: "sha256:cc", Platform: "linux/amd64"},
+		{Image: "a-image", Digest: "sha256:bb", Platform: "linux/arm64"},
+	}
+	if !reflect.DeepEqual(p.ValidatorImages, want) {
+		t.Errorf("same-image order = %+v, want %+v", p.ValidatorImages, want)
 	}
 }
 
@@ -194,8 +211,8 @@ func TestBuildStatement_ReturnsValidIntotoJSON(t *testing.T) {
 	if err := json.Unmarshal(stmt, &parsed); err != nil {
 		t.Fatalf("statement is not JSON: %v", err)
 	}
-	if parsed["predicateType"] != PredicateTypeV3 {
-		t.Errorf("predicateType = %v, want %v", parsed["predicateType"], PredicateTypeV3)
+	if parsed["predicateType"] != PredicateTypeV4 {
+		t.Errorf("predicateType = %v, want %v", parsed["predicateType"], PredicateTypeV4)
 	}
 	subj, ok := parsed["subject"].([]any)
 	if !ok || len(subj) != 1 {
@@ -234,8 +251,8 @@ func TestBuildArtifactStatement_SubjectIsArtifactDigest(t *testing.T) {
 	if err := json.Unmarshal(stmt, &parsed); err != nil {
 		t.Fatalf("statement is not JSON: %v", err)
 	}
-	if parsed["predicateType"] != PredicateTypeV3 {
-		t.Errorf("predicateType = %v, want %v", parsed["predicateType"], PredicateTypeV3)
+	if parsed["predicateType"] != PredicateTypeV4 {
+		t.Errorf("predicateType = %v, want %v", parsed["predicateType"], PredicateTypeV4)
 	}
 	subj, ok := parsed["subject"].([]any)
 	if !ok || len(subj) != 1 {
@@ -310,17 +327,17 @@ func TestBuildArtifactStatement_RejectsBadInputs(t *testing.T) {
 }
 
 // TestStatementPredicateTypeSelection pins that newly produced evidence is
-// always typed PredicateTypeV3, whether or not the predicate carries a
+// always typed PredicateTypeV4, whether or not the predicate carries a
 // profile block.
 func TestStatementPredicateTypeSelection(t *testing.T) {
-	if got := StatementPredicateType(&Predicate{}); got != PredicateTypeV3 {
-		t.Errorf("unprofiled type = %q, want %q", got, PredicateTypeV3)
+	if got := StatementPredicateType(&Predicate{}); got != PredicateTypeV4 {
+		t.Errorf("unprofiled type = %q, want %q", got, PredicateTypeV4)
 	}
 	profiled := &Predicate{Profile: &ProfilePredicate{
 		Selection: "gpuStack=gke-default", PolicyDescriptorIdentity: "abc",
 	}}
-	if got := StatementPredicateType(profiled); got != PredicateTypeV3 {
-		t.Errorf("profiled type = %q, want %q", got, PredicateTypeV3)
+	if got := StatementPredicateType(profiled); got != PredicateTypeV4 {
+		t.Errorf("profiled type = %q, want %q", got, PredicateTypeV4)
 	}
 }
 
@@ -351,6 +368,13 @@ func TestValidatePredicateTypeCoherence(t *testing.T) {
 				Selection: "gpuStack", PolicyDescriptorIdentity: "abc",
 			}},
 			"malformed selection"},
+		{"v3 unprofiled ok", PredicateTypeV3, &Predicate{}, ""},
+		{"v3 profiled ok", PredicateTypeV3, &Predicate{Profile: profile}, ""},
+		{"v4 unprofiled ok", PredicateTypeV4, &Predicate{}, ""},
+		{"v4 profiled ok", PredicateTypeV4, &Predicate{Profile: profile}, ""},
+		{"v4 with malformed profile block rejected", PredicateTypeV4,
+			&Predicate{Profile: &ProfilePredicate{Selection: "gpuStack=operator-managed"}},
+			"policyDescriptorIdentity"},
 		{"unknown type rejected", "https://aicr.run/recipe-evidence/v9", &Predicate{}, "unexpected predicateType"},
 	}
 	for _, tt := range tests {

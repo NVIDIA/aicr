@@ -19,7 +19,7 @@
 # Build Tools
 build_tools:
   # renovate: datasource=github-releases depName=goreleaser/goreleaser depType=build_tools
-  goreleaser: 'v2.20.2'
+  goreleaser: 'v2.20.5'
   # renovate: datasource=github-releases depName=ko-build/ko depType=build_tools
   ko: 'v0.19.1'
   # renovate: datasource=github-releases depName=google/go-containerregistry depType=build_tools
@@ -34,7 +34,7 @@ linting:
   # followed immediately by `key: 'value'`, so any comment between them silently
   # drops this pin from Renovate's scan (#2657).
   # renovate: datasource=github-releases depName=oasdiff/oasdiff depType=linting
-  oasdiff: 'v1.39.0'
+  oasdiff: 'v1.42.0'
   # Refreshed automatically by tools/update-oasdiff-checksums via Renovate
   # postUpgradeTasks whenever the version above is bumped. Same reasoning as the
   # oras pin in security_tools: the checksums.txt served beside the tarball
@@ -52,7 +52,7 @@ linting:
   #
   # linux/amd64 only: this feeds the setup-build-tools action, which runs on
   # ubuntu runners. tools/setup-tools handles local dev on other platforms.
-  oasdiff_sha256_linux_amd64: '71a85930728f367a2086077b7ae1411319421549d18473a3e8258b6451520433'
+  oasdiff_sha256_linux_amd64: '38e86350eac8a1cb6e0dfe2e87b0fee04ebb44f552e2db693ce7284cbaed9462'
   # renovate: datasource=github-releases depName=golangci/golangci-lint depType=linting
   golangci_lint: 'v2.15.0'
   # renovate: datasource=pypi depName=yamllint depType=linting
@@ -84,14 +84,14 @@ linting:
 # Security Tools
 security_tools:
   # renovate: datasource=github-releases depName=anchore/grype depType=security_tools
-  grype: 'v0.122.0'
+  grype: 'v0.122.1'
   # The release image checks (.github/actions/image-checks) install this Grype
   # directly rather than through anchore/scan-action, whose bundled default
   # would otherwise decide the scanner, and one run writes both the SARIF and
   # the JSON report that names the vulnerability database. Refreshed by
   # tools/update-grype-checksums via Renovate postUpgradeTasks; flat,
   # uniquely-named key for the reason given on oras_sha256_linux_amd64.
-  grype_sha256_linux_amd64: 'e697e6f7224637df87e267e4318cc027feae99a8e1b80280241d32b9ee5d4920'
+  grype_sha256_linux_amd64: 'f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538'
   # Secret scan of the release images (.github/actions/image-checks, ruleset
   # .gitleaks.toml). Installed from the release binary; gitleaks/gitleaks-action
   # is not used.
@@ -109,9 +109,9 @@ security_tools:
   # hashes the asset: trust-on-first-use, review the diff accordingly.
   clamav_sha256_linux_amd64: 'fff17fb1f8917d1ea1308c9736dabe376077458aba000a5dadcce7193a8c538c'
   # renovate: datasource=github-releases depName=sigstore/cosign depType=security_tools
-  cosign: 'v3.1.4'
+  cosign: 'v3.1.6'
   # renovate: datasource=github-releases depName=anchore/syft depType=security_tools
-  syft: 'v1.57.1'
+  syft: 'v1.57.2'
   # Attaches the aiperf-bench third-party source archive as an OCI 1.1 referrer
   # (tools/generate-aiperf-source). Cosign cannot attach arbitrary artifacts, so
   # this is a separate dependency from the signing/attestation path.
@@ -131,7 +131,7 @@ security_tools:
   # followed immediately by `key: 'value'`, so any comment between them silently
   # drops this pin from Renovate's scan.
   # renovate: datasource=github-releases depName=oras-project/oras depType=security_tools
-  oras: '1.3.6'
+  oras: '1.4.0'
   # Refreshed automatically by tools/update-oras-checksums via Renovate
   # postUpgradeTasks whenever the version above is bumped. Pinning the digest
   # here — rather than trusting the checksums.txt served beside the tarball —
@@ -147,12 +147,12 @@ security_tools:
   #
   # linux/amd64 only: this pin feeds the setup-build-tools action, which runs on
   # ubuntu runners. tools/setup-tools handles local dev on other platforms.
-  oras_sha256_linux_amd64: '66fb0ad7206f3f6fa77ed5b552049d364ccf4b50b1684554f731f76302b52ca0'
+  oras_sha256_linux_amd64: 'd8e1dce2fd8ce996f1d901845b688eb0cf505a6082897606f053825bb47935d1'
 
 # E2E Testing Tools
 testing_tools:
   # renovate: datasource=github-releases depName=kubernetes/kubernetes depType=testing_tools
-  kubectl: 'v1.37.2'
+  kubectl: 'v1.37.4'
   # kubelogin: Entra exec-plugin for AKS kubeconfigs, installed by uat-azure.yaml
   # via `az aks install-cli` (which defaults to latest without an explicit pin).
   # renovate: datasource=github-releases depName=Azure/kubelogin depType=testing_tools
@@ -160,11 +160,11 @@ testing_tools:
   # renovate: datasource=github-releases depName=kubernetes-sigs/kind depType=testing_tools
   kind: '0.33.0'
   # renovate-digest: datasource=git-refs depName=nvkind packageName=https://github.com/NVIDIA/nvkind branch=main depType=testing_tools
-  nvkind: 'c57050497cffee36f10c8b918d2727c4f26d886e'
+  nvkind: 'b2a7778f014079daefdd81c13257540cf399fe45'
   # renovate: datasource=github-releases depName=tilt-dev/ctlptl depType=testing_tools
   ctlptl: '0.9.6'
   # renovate: datasource=github-releases depName=tilt-dev/tilt depType=testing_tools
-  tilt: '0.37.9'
+  tilt: '0.38.0'
   # Keep in step with sigs.k8s.io/controller-runtime in go.mod: setup-envtest is
   # released from that repo under the tools/setup-envtest/vX.Y.Z tag series, and
   # the envtest control-plane binaries it fetches are matched to the
@@ -190,27 +190,27 @@ testing_tools:
   # tools/setup-tools covers local dev on other platforms.
   setup_envtest_sha256_linux_amd64: '581fc193f1b9d1603956e59be02f3c2fd5747487396403cf021664f78ced0ebe'
   # renovate: datasource=github-releases depName=helm/helm depType=testing_tools
-  helm: 'v4.3.2'
+  helm: 'v4.3.3'
   # renovate: datasource=github-releases depName=databus23/helm-diff depType=testing_tools
-  helm_diff: 'v3.15.15'
+  helm_diff: 'v3.15.16'
   # helm_diff_checksums are refreshed automatically by tools/update-helm-diff-checksums
   # via Renovate postUpgradeTasks whenever the helm-diff version above is bumped.
   # The darwin_* keys name GOOS (matching the sibling blocks); upstream labels
   # those release assets "macos".
   helm_diff_checksums:
-    linux_amd64: '504e99410611daa70702362e1b10dc74929df8a912cb3f6b5d21d1ee9d0cb7d9'
-    linux_arm64: 'fc046bf3c3f63a435741fe8c37a9d740dfa17ea7f5f0c2a9da2c0222bb4384e6'
-    darwin_amd64: '214d890745b45679400442552ad4554fb4df622b92d031931536eff85bdb46c2'
-    darwin_arm64: 'af2834052ba32fe8006a44a31db16cad30baf1c46f6b59160b092974578d7798'
+    linux_amd64: '41396f43a9cbd78831d72cd28f30e828a2d8f158d0c9c1acacfe1bafbaeb703f'
+    linux_arm64: '2459d44b46d628e70de79cc3cbf70788f1e97aef6924398628f44452b1245e9b'
+    darwin_amd64: '6711ea5ed9c0b205301c55df45be9ab760d2a30f5ca55ebf9c6df00cb66cff76'
+    darwin_arm64: '60a0f6db457daa44858f7b84596878f0643f423fce6b5a4e5a7deb4971997875'
   # renovate: datasource=github-releases depName=helmfile/helmfile depType=testing_tools
-  helmfile: 'v1.8.4'
+  helmfile: 'v1.8.7'
   # helmfile_checksums are refreshed automatically by tools/update-helmfile-checksums
   # via Renovate postUpgradeTasks whenever the helmfile version above is bumped.
   helmfile_checksums:
-    linux_amd64: '1f19ced8adb0cdf2350e94ca598cf64e390d8c21d0d9b4bdc1c9f246d4591c9d'
-    linux_arm64: '96f898a9faf236e06c5e65bf39a7f4ca727f5e911be1b28e2c2f80adabc132ed'
-    darwin_amd64: '859ab46d4608ebc1005c5f7c3c07d35562330340795b40750dbb316aae608390'
-    darwin_arm64: '61e7fa5401269785d6ee7bc1eac21e614371c00c705fda6e2e9f9d02c0fbc7b3'
+    linux_amd64: '33ce9d7507fb631a59361fb78878e48050932326f26b8a1e3946d774b6623bc2'
+    linux_arm64: 'fe86044ea1499d1b2b4650ec73f8929371db162897c04b37263b3000e645bdd9'
+    darwin_amd64: '11a5be75c8be7dc0d36e41a6b4f6bd2aa97ff899459f9b74888284abf689cd97'
+    darwin_arm64: '221b3a8b169514e75510f378d1658571dec4f1e3742baadbb8e3661f8f19399e'
   # renovate: datasource=github-releases depName=kubernetes-sigs/kwok depType=testing_tools
   kwok: 'v0.8.0'
   # renovate: datasource=github-releases depName=kyverno/chainsaw depType=testing_tools
@@ -233,14 +233,14 @@ testing_tools:
   # Run with USE_SSL=1: sigstore's awskms signer hardcodes https://, so the e2e
   # serves TLS with a mkcert cert (see mkcert below).
   # renovate: datasource=docker depName=ministackorg/ministack depType=testing_tools
-  ministack_image: 'ministackorg/ministack:1.5.41'
+  ministack_image: 'ministackorg/ministack:1.6.0'
   # OpenBAO: the Linux Foundation Apache-2.0 fork of HashiCorp Vault, used by the
   # Vault KMS e2e to exercise the hashivault:// signing/verification path against
   # a real Transit secrets engine. API-identical to Vault; the sigstore hashivault
   # provider drives it over plain HTTP in dev mode (no TLS needed). Pinned (never
   # :latest) for reproducibility.
   # renovate: datasource=docker depName=openbao/openbao depType=testing_tools
-  openbao_image: 'openbao/openbao:2.7.2'
+  openbao_image: 'openbao/openbao:2.7.3'
   # mkcert issues a trusted localhost cert for MiniStack's TLS and installs its CA
   # into the system trust store, so the Go AWS SDK accepts the awskms:// endpoint.
   # renovate: datasource=github-releases depName=FiloSottile/mkcert depType=testing_tools
@@ -251,7 +251,7 @@ testing_tools:
     linux_amd64: '6d31c65b03972c6dc4a14ab429f2928300518b26503f58723e532d1b0a3bbb52'
     linux_arm64: 'b98f2cc69fd9147fe4d405d859c57504571adec0d3611c3eefd04107c7ac00d0'
   # renovate: datasource=github-releases depName=kubernetes-sigs/karpenter depType=testing_tools
-  karpenter: 'v1.15.1'
+  karpenter: 'v1.15.2'
   # OCI registry for KWOK deployer-matrix CI (issue #843) and the ctlptl
   # registry `make cluster-create` starts.
   # Pulled from ECR Public (AWS's first-party mirror of Docker official
@@ -259,11 +259,13 @@ testing_tools:
   # (main red 4 consecutive KWOK runs, 2026-07-09). Do not regress to a
   # bare Docker Hub pin on bump.
   # renovate: datasource=docker depName=public.ecr.aws/docker/library/registry depType=testing_tools
-  registry_image: 'public.ecr.aws/docker/library/registry:3.1.1'
-  # Argo CD Helm chart for KWOK deployer-matrix CI. v9.5.x pins app v3.4.x,
-  # the first stable line with native OCI artifact source (issue #843).
+  registry_image: 'public.ecr.aws/docker/library/registry:3.1.3'
+  # Argo CD Helm chart for KWOK deployer-matrix CI, the operator kind lanes and
+  # UAT. v10.20.x pins app v3.6.x; app v3.4 was the first stable line with
+  # native OCI artifact source (#843). docs/operator/{argocd,support,
+  # eks-installation}.md name the Argo CD release CI tests; update them on a bump.
   # renovate: datasource=helm depName=argo-cd registryUrl=https://argoproj.github.io/argo-helm depType=testing_tools
-  argocd_chart: '9.5.14'
+  argocd_chart: '10.20.6'
   # Redis as rendered by argocd_chart above, cached so the KWOK lanes do not
   # pull it anonymously at job time (issue #2501). The ECR Public namespace
   # shares the throttle bucket registry_image already hit: in run
@@ -275,18 +277,18 @@ testing_tools:
   # and quietly restore the 429. On an argocd_chart bump, re-derive it with
   #   helm template argo/argo-cd --version <chart> | grep -oE 'image: .*redis.*'
   # and update this line in the same PR.
-  argocd_redis_image: 'ecr-public.aws.com/docker/library/redis:8.2.3-alpine'
+  argocd_redis_image: 'ecr-public.aws.com/docker/library/redis:8.6.4-alpine'
   # sigstore scaffold umbrella chart for the private-Sigstore signing e2e
   # (Fulcio + Rekor + CTLog + Trillian). Deploys plain Deployment + ClusterIP
   # Services reachable via port-forward on macOS and Linux (issue #1215).
   # renovate: datasource=helm depName=scaffold registryUrl=https://sigstore.github.io/helm-charts depType=testing_tools
-  scaffold_chart: '0.6.109'
+  scaffold_chart: '0.6.126'
   # Flux 2 release for KWOK deployer-matrix CI flux-oci lane (issue #843).
   # install.yaml is downloaded from the GitHub release; source-controller,
   # kustomize-controller and helm-controller are the only controllers the
   # bundle consumes (OCIRepository -> Kustomization -> HelmRelease).
   # renovate: datasource=github-releases depName=fluxcd/flux2 depType=testing_tools
-  flux_version: 'v2.10.0'
+  flux_version: 'v2.10.1'
   # In-cluster Git server for the KWOK flux-git deployer lane (issue #963).
   # Rootless variant so the admin-user bootstrap can `kubectl exec gitea
   # admin user create` directly without su gymnastics.
@@ -294,16 +296,19 @@ testing_tools:
   # Docker Hub pulls rate-limit on shared CI runners. Do not regress to a
   # Docker Hub pin on bump.
   # renovate: datasource=docker depName=docker.gitea.com/gitea depType=testing_tools
-  gitea_image: 'docker.gitea.com/gitea:1.27.0-rootless'
+  gitea_image: 'docker.gitea.com/gitea:28.4.0-rootless'
   # renovate: datasource=github-releases depName=hauler-dev/hauler depType=testing_tools
   hauler: 'v2.1.2'
   # renovate: datasource=github-releases depName=zarf-dev/zarf depType=testing_tools
-  zarf: 'v1.0.1'
+  zarf: 'v1.1.0'
 # Quality Thresholds
 quality:
-  coverage_threshold: '83'
+  coverage_threshold: '85'
   lint_timeout: '10m'
-  test_timeout: '10m'
+  # pkg/recipe alone runs 5-10 minutes under -race on hosted runners, depending
+  # on the runner. Keep this under the Race + coverage job's timeout-minutes (30)
+  # and merge-gate operator-generated's (20), less their few minutes of setup.
+  test_timeout: '15m'
 
 # Build Configuration
 build:
@@ -405,26 +410,29 @@ testing:
     health_check_timeout: '5m'
 
 operator:
-  # Supported AICR range; the chart and the operator enforce it.
-  aicr_version_range: '>=1.0.0, <2.0.0'
+  # Supported AICR range; the chart and the operator enforce it. The floor
+  # moves only by decision, never with aicr_e2e.
+  aicr_version_range: '>=1.3.0, <2.0.0'
   # AICR release the operator is built and qualified against outside a
   # release; a release tag's chart defaults to that tag's own AICR. Digests resolved
-  # from ghcr.io on 2026-11-22; v1.3.0 is commit d3493485869ca0a3f49f1058b3985d6ed536b6b2.
-  aicr_version: 'v1.3.0'
-  aicr_image: 'ghcr.io/nvidia/aicr:v1.3.0@sha256:4c7ac0f9461c14b7d9a4e86d7742b968a25149ed83bcbc52cd87e11d22871304'
+  # from ghcr.io on 2026-12-01; v1.4.0 is commit 6760b116fb73b2f09c283179dbbcefd032d26949.
+  # `make operator-aicr-pins` checks these pins and aicr_e2e when adopting a release.
+  aicr_version: 'v1.4.0'
+  aicr_image: 'ghcr.io/nvidia/aicr:v1.4.0@sha256:7589bf9c78a02960baef8fe8d9560bd93d57ed8d58b1e751c7b34cda1848c0df'
   aicr_validator_images:
-    deployment: 'ghcr.io/nvidia/aicr-validators/deployment:v1.3.0@sha256:46f13d013f73280f216c531d6cb758ec15442aa832310635a0d62f81c7c50b51'
-    conformance: 'ghcr.io/nvidia/aicr-validators/conformance:v1.3.0@sha256:1f40feb5e8be3f86dd9cf21cdda7701cf552bb915b8687c952de7604c9446e5a'
-    performance: 'ghcr.io/nvidia/aicr-validators/performance:v1.3.0@sha256:3e6377cffd2f640c7e201cadd1f18d6a87bcdcb38b1672c4626a89e0dacef98e'
-  # AICR releases `make operator-e2e` runs against in CI: the lowest and the
-  # newest supported.
+    deployment: 'ghcr.io/nvidia/aicr-validators/deployment:v1.4.0@sha256:a9038812834a13256ac1d331cf765fbb9d51fc87f5f783e6d849e050fb1e7266'
+    conformance: 'ghcr.io/nvidia/aicr-validators/conformance:v1.4.0@sha256:c32cc5e12a29dd48b3868a687b522db26f5e50ca50c783f14e4118adfa83d727'
+    performance: 'ghcr.io/nvidia/aicr-validators/performance:v1.4.0@sha256:aba6995832184327ad8b102d41186001d25c39e647b43e730f548953e447d58c'
+  # AICR releases `make operator-e2e` runs against in CI: one release of each
+  # of the newest three minors, ending at aicr_version's, none below
+  # aicr_version_range. `make test` refuses any other set.
   aicr_e2e:
-    - version: 'v1.0.0'
-      image: 'ghcr.io/nvidia/aicr:v1.0.0@sha256:e91ba6f4916a5bfcd19d05933b5b4d07a4dd05a738a1ffebfab243a32cbff433'
-      validator_images: 'ghcr.io/nvidia/aicr-validators/deployment:v1.0.0@sha256:3c0a8553a346e6ba5a273a10f0b91574945b8b23cffc9d83db3107701e467790,ghcr.io/nvidia/aicr-validators/conformance:v1.0.0@sha256:e091d51f600255c2166e5c1b42afd556880d498f2a9bb913a32da38fa28e038b,ghcr.io/nvidia/aicr-validators/performance:v1.0.0@sha256:96af7b9e4362917e081d7152efd063d10ba6a213825aae44a4b6fd826da4c4fe'
     - version: 'v1.3.0'
       image: 'ghcr.io/nvidia/aicr:v1.3.0@sha256:4c7ac0f9461c14b7d9a4e86d7742b968a25149ed83bcbc52cd87e11d22871304'
       validator_images: 'ghcr.io/nvidia/aicr-validators/deployment:v1.3.0@sha256:46f13d013f73280f216c531d6cb758ec15442aa832310635a0d62f81c7c50b51,ghcr.io/nvidia/aicr-validators/conformance:v1.3.0@sha256:1f40feb5e8be3f86dd9cf21cdda7701cf552bb915b8687c952de7604c9446e5a,ghcr.io/nvidia/aicr-validators/performance:v1.3.0@sha256:3e6377cffd2f640c7e201cadd1f18d6a87bcdcb38b1672c4626a89e0dacef98e'
+    - version: 'v1.4.0'
+      image: 'ghcr.io/nvidia/aicr:v1.4.0@sha256:7589bf9c78a02960baef8fe8d9560bd93d57ed8d58b1e751c7b34cda1848c0df'
+      validator_images: 'ghcr.io/nvidia/aicr-validators/deployment:v1.4.0@sha256:a9038812834a13256ac1d331cf765fbb9d51fc87f5f783e6d849e050fb1e7266,ghcr.io/nvidia/aicr-validators/conformance:v1.4.0@sha256:c32cc5e12a29dd48b3868a687b522db26f5e50ca50c783f14e4118adfa83d727,ghcr.io/nvidia/aicr-validators/performance:v1.4.0@sha256:aba6995832184327ad8b102d41186001d25c39e647b43e730f548953e447d58c'
   # Kubernetes floor (support policy): newest 1.34 patch in kind v0.33.0.
   kind_node_image_floor: 'kindest/node:v1.34.11@sha256:44e222ee2132dab25ff87301682f89eb82c7880ea3a1bf543bfe9708fd08d67d'
   # Generates deep copies and CRDs (`make generate`). Run with `go run

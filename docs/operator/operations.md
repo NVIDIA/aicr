@@ -207,10 +207,14 @@ timeout and is not checked.
    there for all of its steps, since the operator cannot tell which follow the
    apply.
 8. **Deployment validation** runs when `spec.validation.deployment` is
-   `Required`, against a new snapshot taken after every step is ready. It is
-   run again, at most three times in all, only when AICR could not finish a
-   run and that run pushed no evidence of a failed check
-   ([troubleshooting](troubleshooting.md#validation)).
+   `Required`, against a new snapshot taken after every step is ready. A run
+   that ends on a transient AICR exit (5, 6, 7 or 9) is run again, up to three
+   runs in all, when it pushed no evidence, when its evidence cannot be read as
+   a verdict, or when its evidence records a pass. Evidence that records
+   failed or unfinished (`other`) checks, or a phase in which no check passed,
+   ends the rollout `Failed` on that run, as does any other failed run or a
+   third transient exit; while the registry cannot be asked for the evidence,
+   no new run starts ([troubleshooting](troubleshooting.md#validation)).
 9. **The rollout succeeds** and its target becomes the active plan. The whole
    rollout must finish within `spec.rollout.deadline` (default 6 hours) of its
    creation.
@@ -412,7 +416,68 @@ aicr:
     - ghcr.io/nvidia/aicr-validators/performance:v1.x.y@sha256:<digest>
 ```
 
-For example, from v1.2.0 to v1.3.0, the newest release tested in CI:
+For example, from v1.3.0 to v1.4.0, the newest release tested in CI:
+
+```yaml
+aicr:
+  version: v1.4.0
+  image: ghcr.io/nvidia/aicr:v1.4.0@sha256:7589bf9c78a02960baef8fe8d9560bd93d57ed8d58b1e751c7b34cda1848c0df
+  validatorImages:
+    - ghcr.io/nvidia/aicr-validators/deployment:v1.4.0@sha256:a9038812834a13256ac1d331cf765fbb9d51fc87f5f783e6d849e050fb1e7266
+    - ghcr.io/nvidia/aicr-validators/conformance:v1.4.0@sha256:c32cc5e12a29dd48b3868a687b522db26f5e50ca50c783f14e4118adfa83d727
+    - ghcr.io/nvidia/aicr-validators/performance:v1.4.0@sha256:aba6995832184327ad8b102d41186001d25c39e647b43e730f548953e447d58c
+```
+
+AICR v1.4.0 assesses two upgrades `blocked`, so the transition stops with
+`TransitionBlocked` and creates no rollout
+([transition blocked](troubleshooting.md#transition-blocked)) for any runtime
+whose active plan carries either release:
+
+- kai-scheduler v0.16.9, which v1.4.0 moves to v0.18.8 across three recorded
+  boundaries. AICR's records route it through two `manual` upgrades: to
+  0.17.1, then to v0.18.8.
+- kubeflow-trainer 2.2.x, which v1.4.0 moves to 2.4.0. Upstream requires a 2.2
+  install to run 2.3.0 before any later release.
+
+Every AICR v1 release before v1.4.0 pins both, so this applies to both
+`h100-eks-ubuntu-training-kubeflow` and `h100-gke-cos-training-kubeflow`, and
+to any other recipe that includes either component. The operator performs
+neither migration, so keep such a runtime on its current AICR:
+
+1. [Pin](#rolling-back-by-pinning) the active plan
+   (`status.activePlanDigest`), so the blocked candidate cannot become a
+   rollout target while the runtime resolves again.
+2. Set `aicr.version`, `aicr.image` and `aicr.validatorImages` back to that
+   release's. The operator refuses a release before v1.3.0; for a runtime on
+   one, see below.
+3. Once `status.candidatePlanDigest` equals `status.activePlanDigest`, return
+   to automatic selection.
+
+A runtime on a release before v1.3.0 cannot go back to it. On v1.1.x or
+v1.2.x, set the three values to v1.3.0's instead, with that move's
+prerequisites below in the same chart upgrade, then return to automatic
+selection without waiting for step 3: the v1.3.0 plan differs from the active
+plan, so the two digests never match, and the pin keeps the v1.3.0 plan from
+becoming the target. Its rollout needs approval like any other. On v1.0.x,
+which cannot move to v1.3.0 directly, roll the operator back to its last
+revision on an earlier chart (find it with `helm history`, then pass it to
+`helm rollback`), then do step 2 with that operator, which accepts the v1.0.x
+release; the restored revision can carry another release's values. Once step 3
+is done, follow the order below.
+
+On later operator upgrades, keep setting all three values to that release's
+rather than removing them; a release before v1.3.0 is refused, so such a
+runtime follows the order below first. Unless the [support policy](support.md) lists that
+release as tested in CI, the pairing is in range but unqualified. A new
+installation on v1.4.0 is not affected.
+
+The operator supports AICR v1.3.0 and later: the chart refuses a lower
+`aicr.version`, and an operator given one stops with `AICRVersionMismatch`.
+Move a runtime on v1.2.x or earlier to v1.3.0 with the operator it runs now,
+then upgrade the operator. A runtime on v1.0.x must first move to v1.1.2 or
+v1.2.0: AICR v1.3.0 assesses nvsentinel's move from v1.25.0 `blocked`, since it
+crosses three recorded boundaries and takes two `manual` upgrades, to 1.28.0
+and then to v1.31.0. With the operator it runs now, set:
 
 ```yaml
 aicr:
@@ -424,7 +489,7 @@ aicr:
     - ghcr.io/nvidia/aicr-validators/performance:v1.3.0@sha256:3e6377cffd2f640c7e201cadd1f18d6a87bcdcb38b1672c4626a89e0dacef98e
 ```
 
-For `h100-eks-ubuntu-training-kubeflow` the new recipe adds nktp, in its own
+Moving from v1.2.0, the `h100-eks-ubuntu-training-kubeflow` recipe adds nktp, in its own
 `nktp` namespace: add `{name: nktp, podSecurity: privileged}` to
 `namespaces.components` in the same chart upgrade, or the operator refuses the
 plan (`NamespaceNotAllowed`) before any rollout. nktp also runs its own
@@ -448,11 +513,15 @@ it. AICR v1.3.0's kube-prometheus-stack record names no `apply` step, so after
 it is applied the rollout pauses for acknowledgement of all three steps. Do
 `export` before approving; after the pause, do `clean-up`, then acknowledge.
 
-From v1.0.x, the same chart upgrade also moves validation to the v1.1
-identities: the launcher loses `cluster-admin`, the `aicr-validator`
-ServiceAccount gains it, and the snapshot launcher loses its namespace grant.
+Moving from v1.1.x, the recipe also moves nfd from 0.19.0 to 0.20.1, which AICR
+assesses `manual`. Its record names no `apply` step, so after nfd is applied
+the rollout pauses for acknowledgement of all three steps. They apply only when
+the topology-updater RBAC is managed outside the chart
+(`topologyUpdater.rbac.create=false`): then do `widen-nrt-rbac` before
+approving, and after the pause do `narrow-nrt-rbac` once every topology-updater
+Pod runs 0.20.x and you no longer need a rollback path.
 
-The chart refuses a version outside `>=1.0.0, <2.0.0`, and the operator stops
+The chart refuses a version outside `>=1.3.0, <2.0.0`, and the operator stops
 on an image that reports a version other than `aicr.version`
 (`AICRVersionMismatch`). If the new AICR renders the same output, no rollout
 results. Otherwise the new plan follows the usual path: stabilization,
@@ -463,7 +532,6 @@ To go back to an older AICR, pin an earlier plan first, while the newer AICR is
 still installed ([rolling back by pinning](#rolling-back-by-pinning)), and lower
 `aicr.version` only once that rollout has succeeded. Lowering it first stalls
 assessment with `AICRInvalidRequest`: upgrade-check runs from the recipe the
-live releases carry, and an older AICR rejects a recipe a newer one wrote (from
-v1.1.2 to v1.0.0: `ownedPaths["nvsentinel"] must include synthetic path
-"enabled"`). Nothing is written while it stalls; raising
+live releases carry, and an older AICR can reject a recipe a newer one wrote.
+Nothing is written while it stalls; raising
 `aicr.version` again clears it.

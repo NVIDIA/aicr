@@ -49,6 +49,26 @@ Installing NodeWright Operator alone does not install host customization
 packages. This recipe requires no private package images or image-pull
 credentials.
 
+CKS workers have a RAM-backed root filesystem, so a reboot clears the host
+changes NodeWright packages make. The recipe therefore sets NodeWright's
+`reapplyOnReboot`, and any NodeWright package you add runs again on a worker
+after every reboot:
+
+- Its scripts must be safe to rerun.
+- A package with an interrupt cordons and drains the worker again after every
+  reboot.
+
+To turn reapply off, generate the bundle with
+`--set nodewright:controllerManager.manager.env.reapplyOnReboot=false`.
+NodeWright then only records the new boot and does not rerun packages, so
+their host changes stay lost after a reboot.
+
+A package whose interrupt is `reboot` can keep rebooting a CKS worker,
+whether or not reapply is on: NodeWright records the pending reboot on the
+worker's root filesystem, which the reboot clears. For how NodeWright bounds
+such an interrupt and how to end it, see
+[A failing interrupt](https://github.com/NVIDIA/nodewright/blob/chart/v0.22.0/docs/user-guide/custom-resource.md#a-failing-interrupt).
+
 CoreWeave does not preinstall cert-manager on bare CKS H100 clusters. This
 recipe includes it by default, as does the CKS RTX PRO 6000 recipe. Finding
 cert-manager in a snapshot can reflect a manual installation rather than a
@@ -65,7 +85,7 @@ aicr bundle --recipe recipe.yaml --deployer argocd --output ./bundle \
 
 Use a fresh output directory for each bundle. Setting only
 `crds.enabled=false` does not avoid collisions with the existing controllers,
-webhooks, or cluster-scoped RBAC. The pinned NodeWright v0.21.0 operator
+webhooks, or cluster-scoped RBAC. The pinned NodeWright v0.22.0 operator
 manages self-signed webhook certificates; its chart does not require
 cert-manager. Check the requirements of other workloads before omitting it.
 Apply the same ownership review to existing Prometheus Operator CRDs,

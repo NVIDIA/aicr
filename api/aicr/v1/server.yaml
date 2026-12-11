@@ -50,8 +50,11 @@ info:
     - **Snapshot-based recipe generation** (`aicr recipe --snapshot`) — evaluates constraints
       against snapshot data to produce a cluster-aware recipe.
 
-    - **External data overlays** (`aicr recipe --data`, `aicr bundle --data`) — overlays
-      custom components and overlays from a local directory onto embedded recipe data.
+    - **Choosing a catalog per request** (`aicr recipe --data`, `aicr bundle --data`) —
+      the CLI selects a catalog for each command. The API server serves one catalog,
+      selected when it starts with `AICR_DATA_DIR` and `AICR_EXTERNAL_ONLY` (an
+      operator-mounted directory, layered on the embedded catalog or standalone); a
+      request cannot select another.
 
     - **Identity inheritance** (`aicr recipe --inherit-from`) reads a prior recipe file or
       bundle directory from the local filesystem, so the resolved recipe keeps the namespace,
@@ -131,6 +134,10 @@ paths:
         '200':
           description: Headers for the response GET would return
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             Cache-Control:
               $ref: '#/components/headers/CacheControl'
             X-RateLimit-Limit:
@@ -144,11 +151,19 @@ paths:
         '400':
           description: Invalid criteria, profile selection, or query parameter (headers only)
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: '#/components/headers/RequestIdResponse'
         '404':
           description: Resolved recipe has no committed evidence pointer (headers only)
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: '#/components/headers/RequestIdResponse'
         '429':
@@ -169,11 +184,19 @@ paths:
         '500':
           description: Internal server error (headers only)
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: '#/components/headers/RequestIdResponse'
         '504':
           description: Recipe resolution or an upstream operation timed out (headers only)
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: '#/components/headers/RequestIdResponse'
     get:
@@ -202,6 +225,10 @@ paths:
         "200":
           description: Resolved legacy, profile-bearing, or accounting-configured recipe
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
             Cache-Control:
@@ -219,6 +246,10 @@ paths:
         "400":
           description: Invalid criteria, profile selection, or query parameter
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -228,6 +259,10 @@ paths:
         "404":
           description: Resolved recipe has no committed evidence pointer
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -256,6 +291,10 @@ paths:
         "504":
           description: Recipe resolution or an upstream operation timed out
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -265,6 +304,10 @@ paths:
         "500":
           description: Internal server error
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -300,6 +343,10 @@ paths:
         "200":
           description: Resolved legacy or profile-bearing recipe
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
             Cache-Control:
@@ -317,6 +364,10 @@ paths:
         "400":
           description: Invalid request envelope, criteria, or profile selection
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -326,6 +377,10 @@ paths:
         "413":
           description: Request body exceeds the maximum allowed size
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -335,6 +390,10 @@ paths:
         "404":
           description: Resolved recipe has no committed evidence pointer
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -363,6 +422,10 @@ paths:
         "504":
           description: Recipe resolution or an upstream operation timed out
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -372,6 +435,10 @@ paths:
         "500":
           description: Internal server error
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -410,6 +477,10 @@ paths:
         '200':
           description: Headers for the response GET would return
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             Cache-Control:
               $ref: '#/components/headers/CacheControl'
             X-RateLimit-Limit:
@@ -423,11 +494,19 @@ paths:
         '400':
           description: Invalid criteria, profile selection, or query parameter (headers only)
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: '#/components/headers/RequestIdResponse'
         '404':
           description: Selector path not found, or the resolved recipe has no committed evidence pointer (headers only)
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: '#/components/headers/RequestIdResponse'
         '429':
@@ -448,11 +527,19 @@ paths:
         '500':
           description: Internal server error (headers only)
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: '#/components/headers/RequestIdResponse'
         '504':
           description: Recipe resolution or an upstream operation timed out (headers only)
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: '#/components/headers/RequestIdResponse'
     get:
@@ -480,6 +567,10 @@ paths:
         "200":
           description: Selected scalar, object, or array
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
             Cache-Control:
@@ -497,6 +588,10 @@ paths:
         "400":
           description: Invalid criteria, profile selection, or query parameter
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -506,6 +601,10 @@ paths:
         "404":
           description: Selector path not found, or the resolved recipe has no committed evidence pointer
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -534,6 +633,10 @@ paths:
         "504":
           description: Recipe resolution or an upstream operation timed out
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -543,6 +646,10 @@ paths:
         "500":
           description: Internal server error
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -578,6 +685,10 @@ paths:
         "200":
           description: Selected scalar, object, or array
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
             Cache-Control:
@@ -595,6 +706,10 @@ paths:
         "400":
           description: Invalid request envelope, criteria, or profile selection
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -604,6 +719,10 @@ paths:
         "413":
           description: Request body exceeds the maximum allowed size
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -613,6 +732,10 @@ paths:
         "404":
           description: Selector path not found, or the resolved recipe has no committed evidence pointer
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -641,6 +764,10 @@ paths:
         "504":
           description: Recipe resolution or an upstream operation timed out
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -650,6 +777,10 @@ paths:
         "500":
           description: Internal server error
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -669,7 +800,27 @@ paths:
         must be stamped aicr.run/v1; profile recipes stamped aicr.run/v1beta2
         are decoded strictly. Content-Type must be application/json or
         application/x-yaml. The query parameters below control deployer, value
-        overrides, node scheduling, workload gating and attestation.
+        overrides, node scheduling, workload gating and attestation. A recipe
+        that carries a Kustomize component (a componentRef with type
+        Kustomize, or one that sets tag or path) is rejected with 400 and
+        details.components names the components: a Kustomize component is
+        built where the bundle is made, which the aicr CLI supports and this
+        server does not. The check reads the recipe as posted, so it also
+        applies to a component that is disabled or that the bundlers or set
+        parameters would leave out. A recipe whose metadata.catalog records a
+        catalog other than the server's is deprecated: it still gets its
+        bundle, with a Link response header with rel="deprecation" pointing at
+        the migration entry, and from v2.0.0 it is rejected with 400. Post a
+        recipe resolved from the server's catalog instead, for example by
+        POST /v1/recipe. A recipe resolved from the embedded catalog of
+        another release is not affected when the server also uses the embedded
+        catalog. A recipe resolved with an artifact inventory is still
+        rejected with 400 when its recorded inputs differ from the server's.
+        A recipe written by a release that used the earlier Vera Rubin
+        accelerator value, or the overlay and manifest names built from it,
+        is deprecated in favor of `vera-rubin-nvl72`: it is still accepted
+        through v1, its bundle uses the current names, and the response then
+        carries a Link header with rel="deprecation".
       parameters:
         - $ref: "#/components/parameters/RequestId"
         - $ref: "#/components/parameters/BundleComponents"
@@ -685,6 +836,7 @@ paths:
         - $ref: "#/components/parameters/WorkloadGate"
         - $ref: "#/components/parameters/WorkloadSelector"
         - $ref: "#/components/parameters/BundleNodes"
+        - $ref: "#/components/parameters/BundleSizeMemory"
         - $ref: "#/components/parameters/RuntimeMetricsSeries"
         - $ref: "#/components/parameters/RuntimeMetricsNamespace"
         - $ref: "#/components/parameters/VendorCharts"
@@ -713,6 +865,10 @@ paths:
         "200":
           description: ZIP archive containing generated bundle artifacts
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
             Content-Disposition:
@@ -743,6 +899,10 @@ paths:
         "400":
           description: Invalid Content-Type, recipe, profile lock violation, or bundle option
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -752,6 +912,10 @@ paths:
         "401":
           description: Authentication failed while pulling a vendored chart
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -761,6 +925,10 @@ paths:
         "404":
           description: A requested vendored chart was not found
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -770,6 +938,10 @@ paths:
         "409":
           description: A vendored chart's archive does not match the digest its registry entry pins (helm.defaultDigest)
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -779,6 +951,10 @@ paths:
         "413":
           description: Request body exceeds the maximum allowed size
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -801,6 +977,10 @@ paths:
         "503":
           description: A required bundling dependency or upstream service is unavailable
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -810,6 +990,10 @@ paths:
         "504":
           description: Bundle generation or an upstream operation timed out
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -819,6 +1003,10 @@ paths:
         "500":
           description: Internal server error
           headers:
+            X-Catalog-Mode:
+              $ref: '#/components/headers/CatalogMode'
+            X-Catalog-Digest:
+              $ref: '#/components/headers/CatalogDigest'
             X-Request-Id:
               $ref: "#/components/headers/RequestIdResponse"
           content:
@@ -953,6 +1141,26 @@ components:
         type: integer
       description: Unix timestamp when quota resets
       example: 1705318200
+    CatalogMode:
+      schema:
+        type: string
+        enum: [embedded, layered, standalone]
+      description: >-
+        Mode of the one catalog this server serves, as resolved recipes record
+        it in metadata.catalog.mode. Set on every response the handler writes,
+        errors included; the server starts only with a catalog it captured and
+        identified.
+      example: embedded
+    CatalogDigest:
+      schema:
+        type: string
+        pattern: '^sha256:[0-9a-f]{64}$'
+      description: >-
+        Content digest of the catalog this server serves, as resolved recipes
+        record it in metadata.catalog.digest. Set on every response the handler
+        writes, errors included; the server starts only with a catalog it
+        captured and identified.
+      example: "sha256:85e1b96d09a6cd0d998aac581a85b9672f74139bee347e950c698dc700c6d88b"
 
   parameters:
     RequestId:
@@ -967,55 +1175,72 @@ components:
       name: service
       in: query
       required: false
-      description: Kubernetes service/environment type.
+      description: >-
+        Kubernetes service/environment type. The built-in values are listed in
+        x-aicr-builtin-values; a catalog the server serves can define more.
       schema:
         type: string
-        enum: [eks, gke, aks, oke, ocp, kind, lke, bcm, metal3, rke2, generic, k0s, mk8s, nvke, cks, any]
+        x-aicr-builtin-values: [eks, gke, aks, oke, ocp, kind, lke, bcm, metal3, rke2, generic, k0s, mk8s, nvke, cks, any]
         default: any
     Accelerator:
       name: accelerator
       in: query
       required: false
-      description: GPU/accelerator type.
+      description: >-
+        GPU/accelerator type. The built-in values are listed in
+        x-aicr-builtin-values; a catalog the server serves can define more.
+        The earlier Vera Rubin accelerator value is deprecated in favor of
+        `vera-rubin-nvl72`: it is still accepted through v1, and the response
+        then carries a Link header with rel="deprecation".
       schema:
         type: string
-        enum: [h100, h200, gb10, gb200, gb300, b200, b300, a100, l40, l40s, rtx-pro-6000, vr200, any]
+        x-aicr-builtin-values: [h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any]
         default: any
     GPUAlias:
       name: gpu
       in: query
       required: false
-      description: Backward-compatible alias for accelerator.
+      description: >-
+        Backward-compatible alias for accelerator. It accepts the earlier
+        Vera Rubin accelerator value too, which is deprecated in favor of
+        `vera-rubin-nvl72` and answered with a Link header with
+        rel="deprecation".
       schema:
         type: string
-        enum: [h100, h200, gb10, gb200, gb300, b200, b300, a100, l40, l40s, rtx-pro-6000, vr200, any]
+        x-aicr-builtin-values: [h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any]
         default: any
     Intent:
       name: intent
       in: query
       required: false
-      description: Workload intent.
+      description: >-
+        Workload intent. The built-in values are listed in
+        x-aicr-builtin-values; a catalog the server serves can define more.
       schema:
         type: string
-        enum: [training, inference, any]
+        x-aicr-builtin-values: [training, inference, any]
         default: any
     OS:
       name: os
       in: query
       required: false
-      description: GPU node operating system.
+      description: >-
+        GPU node operating system. The built-in values are listed in
+        x-aicr-builtin-values; a catalog the server serves can define more.
       schema:
         type: string
-        enum: [ubuntu, rhel, cos, amazonlinux, ol, talos, sles, rocky, any]
+        x-aicr-builtin-values: [ubuntu, rhel, cos, amazonlinux, ol, talos, sles, rocky, any]
         default: any
     Platform:
       name: platform
       in: query
       required: false
-      description: Platform/framework type.
+      description: >-
+        Platform/framework type. The built-in values are listed in
+        x-aicr-builtin-values; a catalog the server serves can define more.
       schema:
         type: string
-        enum: [dynamo, kubeflow, kueue, nim, runai, slurm, any]
+        x-aicr-builtin-values: [dynamo, kubeflow, kueue, nim, runai, slurm, any]
         default: any
     Nodes:
       name: nodes
@@ -1097,7 +1322,11 @@ components:
         cascadeDelete) is deprecated in favor of the argocd-* parameters; it
         still works, and a request that uses it gets a Link response header
         with rel="deprecation" pointing at the migration entry. Supplying the
-        same setting both ways is rejected with HTTP 400.
+        same setting both ways is rejected with HTTP 400. The earlier Vera
+        Rubin accelerator value as the node tuning accelerator
+        (nodewright-customizations:accelerator) is deprecated in favor of
+        `vera-rubin-nvl72`: it is still accepted through v1, and the response
+        then carries a Link header with rel="deprecation".
       schema:
         type: array
         items:
@@ -1111,10 +1340,11 @@ components:
       description: >-
         Repeatable install-time component:path declaration. Rejected with
         HTTP 400 when the component is absent from the generated bundle;
-        no path is exempt. A declaration on a manifest-only or Kustomize
-        component is also rejected with HTTP 400, because its templates are
-        rendered when the bundle is built; the exception is a manifest-only
-        component with deployer=flux, which Flux renders at reconcile time.
+        no path is exempt. A declaration on a manifest-only component is
+        also rejected with HTTP 400, because its templates are rendered when
+        the bundle is built; the exception is deployer=flux, which renders a
+        manifest-only component at reconcile time. A recipe that carries a
+        Kustomize component is rejected whatever the parameters.
         Certain
         gate- or contract-owned paths on present
         components are also rejected (driver-ownership paths, GPU
@@ -1232,11 +1462,29 @@ components:
       name: nodes
       in: query
       required: false
-      description: Estimated GPU node count for bundle-time injections.
+      description: >-
+        Estimated GPU node count for bundle-time injections. With
+        size-memory=true it also selects the memory tier of controllers with
+        a sizing table, and an override that leaves a sized memory request
+        above the selected tier's limit returns 400 (INVALID_REQUEST). 0
+        means unset.
       schema:
         type: integer
         minimum: 0
         default: 0
+    BundleSizeMemory:
+      name: size-memory
+      in: query
+      required: false
+      description: >-
+        Lower the memory of controllers with a sizing table to the measured
+        tier for the nodes count. With deployer=argocd-helm it sets the
+        default deployer.sizing.nodeCount instead for upstream charts that are not
+        vendored; vendored and local charts are sized at bundle time.
+        Rejected without nodes.
+      schema:
+        type: boolean
+        default: false
     RuntimeMetricsSeries:
       name: runtime-metrics-series
       in: query
@@ -1441,33 +1689,40 @@ components:
 
     Criteria:
       type: object
-      description: Strict recipe criteria specification for v2 request bodies
+      description: >-
+        Strict recipe criteria specification for v2 request bodies. Each
+        field's built-in values are listed in x-aicr-builtin-values; a catalog
+        the server serves can define more.
       additionalProperties: false
       properties:
         service:
           type: string
           description: Kubernetes service type
-          enum: [eks, gke, aks, oke, ocp, kind, lke, bcm, metal3, rke2, generic, k0s, mk8s, nvke, cks, any]
+          x-aicr-builtin-values: [eks, gke, aks, oke, ocp, kind, lke, bcm, metal3, rke2, generic, k0s, mk8s, nvke, cks, any]
           example: eks
         accelerator:
           type: string
-          description: GPU/accelerator type
-          enum: [h100, h200, gb10, gb200, gb300, b200, b300, a100, l40, l40s, rtx-pro-6000, vr200, any]
+          description: >-
+            GPU/accelerator type. The earlier Vera Rubin accelerator value is
+            deprecated in favor of `vera-rubin-nvl72`: it is still accepted
+            through v1, and the response then carries a Link header with
+            rel="deprecation".
+          x-aicr-builtin-values: [h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000, vera-rubin-nvl72, any]
           example: h100
         intent:
           type: string
           description: Workload intent
-          enum: [training, inference, any]
+          x-aicr-builtin-values: [training, inference, any]
           example: training
         os:
           type: string
           description: Operating system family
-          enum: [ubuntu, rhel, cos, amazonlinux, ol, talos, sles, rocky, any]
+          x-aicr-builtin-values: [ubuntu, rhel, cos, amazonlinux, ol, talos, sles, rocky, any]
           example: ubuntu
         platform:
           type: string
           description: Platform/framework type
-          enum: [dynamo, kubeflow, kueue, nim, runai, slurm, any]
+          x-aicr-builtin-values: [dynamo, kubeflow, kueue, nim, runai, slurm, any]
           example: kubeflow
         nodes:
           type: integer
@@ -1532,6 +1787,27 @@ components:
               type: string
               description: Recipe version
               example: v1.0.0
+            catalog:
+              type: object
+              description: >
+                Identity of the catalog the recipe was resolved from. The
+                digest covers every regular file of the embedded and external
+                catalog layers, except artifact inventory and bindings
+                documents that no other catalog file uses as data.
+              additionalProperties: false
+              required: [mode, digest]
+              properties:
+                mode:
+                  type: string
+                  enum: [embedded, layered, standalone]
+                  description: >
+                    embedded is the built-in catalog alone, layered is an
+                    external directory over it, and standalone is an external
+                    directory without it.
+                digest:
+                  type: string
+                  pattern: "^sha256:[0-9a-f]{64}$"
+                  description: Content digest of the catalog
             appliedOverlays:
               type: array
               items:
@@ -1725,7 +2001,8 @@ components:
                   component is known (a missing type on an unknown component is
                   rejected with 400), and accepts other casings (e.g. `helm`)
                   and normalizes them — but clients should send the canonical
-                  values above.
+                  values above. `POST /v1/bundle` does not build Kustomize
+                  components: it rejects a recipe that carries one with 400.
               version:
                 type: string
                 description: >-
@@ -1744,15 +2021,23 @@ components:
                   rendered chart's `helm.sh/chart` label).
               tag:
                 type: string
-                description: Git tag/ref (Kustomize); only meaningful with a source
+                description: >-
+                  Git tag, branch or commit ID (Kustomize); only meaningful
+                  with a source. It reaches git as written and must be a valid
+                  git ref name: a value that begins with `-` or `+`, contains
+                  whitespace, a control character, `..`, `@{` or any of
+                  `~ ^ : ? * [ \`, or is otherwise not a ref name, is rejected.
               source:
                 type: string
                 description: >-
-                  Chart repository URL (Helm) or OCI/Git source reference
+                  Chart repository URL (Helm) or Git repository URL
                   (Kustomize). For Helm refs, values with surrounding
                   whitespace are rejected with 400 — deployers consume the
-                  field verbatim. (Kustomize sources are not whitespace-
-                  validated today.)
+                  field verbatim. A Kustomize source must be an https, http,
+                  ssh or file URL, `user@host:path`, or `github.com/org/repo`,
+                  naming the repository after the host. One that begins with
+                  `-`, or contains whitespace, a control character, `?`, or
+                  `//` after the scheme, is rejected.
               chart:
                 type: string
                 description: >-
@@ -1769,7 +2054,12 @@ components:
                 additionalProperties: true
               path:
                 type: string
-                description: Path within the source to the kustomization (Kustomize)
+                description: >-
+                  Path within the source to the kustomization (Kustomize): a
+                  path that stays inside the repository and contains no `?`,
+                  and no `_git/` unless the source has one. Without a source,
+                  a local directory, which must exist when the bundle is
+                  built. A control character is rejected in either case.
               manifestFiles:
                 type: array
                 items:
@@ -1964,6 +2254,7 @@ components:
               propertyNames:
                 enum:
                   - version
+                  - catalog
                   - appliedOverlays
                   - excludedOverlays
                   - constraintWarnings
@@ -2122,6 +2413,7 @@ components:
                   propertyNames:
                     enum:
                       - version
+                      - catalog
                       - appliedOverlays
                       - excludedOverlays
                       - constraintWarnings

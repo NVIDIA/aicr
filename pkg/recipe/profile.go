@@ -651,11 +651,14 @@ func ValidateRecipeMetadataProfile(metadata *RecipeMetadata) error {
 }
 
 // ValidateProfileContract enforces the bidirectional version/profile coupling
-// and validates profile metadata for typed callers that did not pass through
-// a strict byte decoder.
+// and validates profile and catalog metadata for typed callers that did not
+// pass through a strict byte decoder.
 func (r *RecipeResult) ValidateProfileContract() error {
 	if r == nil {
 		return nil
+	}
+	if err := r.Metadata.Catalog.validate(r.Metadata.Artifacts); err != nil {
+		return err
 	}
 	switch {
 	case header.IsSupportedAPIVersion(r.APIVersion):
@@ -1030,7 +1033,7 @@ func (r *RecipeResult) checkAdvertiserCoherence(hydrated map[string]map[string]a
 // the path is absent; a present non-bool or a blocking ancestor fails
 // closed.
 func profileBoolAtPath(values map[string]any, component, path string) (value, known bool, err error) {
-	raw, state := profileValueAtPath(values, path)
+	raw, state := ValueAtPath(values, path)
 	switch state {
 	case PathPresent:
 		b, ok := raw.(bool)
@@ -1079,7 +1082,7 @@ func validateProfileInlineOwnership(overrides map[string]any, component string, 
 		if path == profileComponentEnabledPath {
 			continue
 		}
-		switch _, state := profileValueAtPath(overrides, path); state {
+		switch _, state := ValueAtPath(overrides, path); state {
 		case PathPresent:
 		case PathBlocked:
 			// Same defect the hydrated check reports, caught one step earlier;
@@ -1106,7 +1109,7 @@ func validateProfileOwnedValues(values map[string]any, component string, paths [
 		if path == profileComponentEnabledPath {
 			continue
 		}
-		value, state := profileValueAtPath(values, path)
+		value, state := ValueAtPath(values, path)
 		if state != PathPresent {
 			continue
 		}
@@ -1117,7 +1120,8 @@ func validateProfileOwnedValues(values map[string]any, component string, paths [
 	return nil
 }
 
-// PathState is the three-valued observation used by the profile lock.
+// PathState is the three-valued observation of a dotted values path, used by
+// the profile lock.
 type PathState string
 
 const (
@@ -1138,7 +1142,7 @@ type PathObservation struct {
 // ObserveValuePath observes a dotted path without conflating absence with an
 // ancestor scalar/list/null that blocks traversal.
 func ObserveValuePath(values map[string]any, path string) (PathObservation, error) {
-	value, state := profileValueAtPath(values, path)
+	value, state := ValueAtPath(values, path)
 	if state != PathPresent {
 		return PathObservation{State: state}, nil
 	}
@@ -1150,7 +1154,9 @@ func ObserveValuePath(values map[string]any, path string) (PathObservation, erro
 	return PathObservation{State: PathPresent, Bytes: data}, nil
 }
 
-func profileValueAtPath(values map[string]any, path string) (any, PathState) {
+// ValueAtPath returns the value at the dotted path in values and its
+// PathState. The value is nil unless the state is PathPresent.
+func ValueAtPath(values map[string]any, path string) (any, PathState) {
 	parts := strings.Split(path, ".")
 	current := values
 	for i, part := range parts {
@@ -1233,6 +1239,12 @@ func (r *RecipeResult) ValidateProfileLock(
 	if err != nil {
 		return err
 	}
+	// A recipe saved by an earlier release declares the tuning accelerator
+	// in its earlier spelling. A caller may or may not have brought its
+	// candidate to the current one, so both sides are read in it.
+	for component, values := range baselineValuesByComponent {
+		canonicalTunedAccelerator(component, values)
+	}
 
 	candidateEnabled := make(map[string]bool, len(candidateRefs))
 	for _, ref := range candidateRefs {
@@ -1271,6 +1283,7 @@ func (r *RecipeResult) ValidateProfileLock(
 			return errors.New(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("profile-owned component %q has no candidate values", component))
 		}
+		candidate = withCurrentTunedAccelerator(component, candidate)
 
 		for _, lockedPath := range paths {
 			for _, dynamicPath := range dynamicPaths[component] {

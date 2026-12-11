@@ -41,7 +41,7 @@ const (
 	// predicate on v1 is rejected.
 	//
 	// v1 and v2 are retained only to keep already-signed evidence
-	// verifiable. PredicateTypeV3 is used for all newly produced evidence.
+	// verifiable. PredicateTypeV4 is used for all newly produced evidence.
 	PredicateTypeV2 = "https://" + header.Domain + "/recipe-evidence/v2"
 
 	// PredicateTypeV3 is the predicateType URI for recipe evidence whose
@@ -54,12 +54,31 @@ const (
 	// The profile block (Predicate.Profile) may be present or absent
 	// regardless of type, unlike v1/v2 where the type alone signaled
 	// profile presence. Existing v1/v2 evidence remains verifiable under
-	// its original algorithm, but must be regenerated and re-signed as v3
-	// to be recognized as current by a v3-aware digest comparison.
+	// its original algorithm; regenerate and re-sign it as v4 to be
+	// recognized as current by a v4 digest comparison.
+	//
+	// v3 is retained so already-signed v3 evidence keeps verifying.
+	// PredicateTypeV4 is used for all newly produced evidence.
 	PredicateTypeV3 = "https://" + header.Domain + "/recipe-evidence/v3"
 
+	// PredicateTypeV4 is the predicateType URI for recipe evidence whose
+	// predicate.recipe.digest is computed with CanonicalizeRecipeYAMLV4,
+	// which excludes metadata.catalog (the catalog identity) as well as
+	// metadata.version. The catalog identity changes with any catalog
+	// file, so including it would make every recipe's evidence stale on an
+	// unrelated catalog edit. For a recipe without metadata.catalog the v4
+	// digest equals the v3 digest. The profile block follows the v3 rule.
+	//
+	// An aicr release that predates v4 rejects v4 evidence as an unknown
+	// predicateType. Separately, a release that predates metadata.catalog
+	// strict-decodes saved aicr.run/v1beta2 recipes, so it rejects any such
+	// recipe carrying metadata.catalog as an unknown field wherever it reads
+	// one.
+	PredicateTypeV4 = "https://" + header.Domain + "/recipe-evidence/v4"
+
 	// PredicateSchemaVersion is the recipe-evidence predicate schema version.
-	PredicateSchemaVersion = "1.0.0"
+	// 1.1.0 added PhaseSummary.Other; verifiers accept 1.0.0 predicates too.
+	PredicateSchemaVersion = "1.1.0"
 
 	// PointerSchemaVersion is the on-disk pointer file schema version.
 	PointerSchemaVersion = "1.0.0"
@@ -171,8 +190,8 @@ type Predicate struct {
 	Redaction *RedactionInfo `json:"redaction,omitempty" yaml:"redaction,omitempty"`
 
 	// Profile is present exactly when the attested recipe carries
-	// metadata.selectedProfile, and nil otherwise. Under PredicateTypeV3 its
-	// presence is independent of the statement type. Under the legacy V1/V2
+	// metadata.selectedProfile, and nil otherwise. Under PredicateTypeV3 and
+	// V4 its presence is independent of the statement type. Under the legacy V1/V2
 	// types its presence determines the type, nil selects V1 and set
 	// selects V2.
 	Profile *ProfilePredicate `json:"profile,omitempty" yaml:"profile,omitempty"`
@@ -220,21 +239,32 @@ type RecipeRef struct {
 	Digest string `json:"digest" yaml:"digest"`
 }
 
-// ValidatorImage records one validator image that ran during the
-// validate session. The list is sorted by Image for determinism.
+// ValidatorImage is one image a validate session recorded, at one digest and
+// platform. A record without a Digest can be a planned image whose pod never
+// started. Digest is the registry digest the kubelet reported, and Platform
+// is the os/arch the image's own process reported. Either is empty when it
+// was not recorded (see ctrf.PodImage).
 type ValidatorImage struct {
-	Image  string `json:"image" yaml:"image"`
-	Digest string `json:"digest" yaml:"digest"`
+	Image    string `json:"image" yaml:"image"`
+	Digest   string `json:"digest" yaml:"digest"`
+	Platform string `json:"platform,omitempty" yaml:"platform,omitempty"`
 }
 
 // PhaseSummary is the per-phase outcome recorded in the predicate.
 // CTRFDigest is the sha256 of the corresponding ctrf/<phase>.json file
 // in the bundle, providing a hash-based binding from the signed
 // predicate to the unsigned but pre-committed phase report.
+//
+// Other counts checks that ended without a verdict (CTRF status "other":
+// crash, timeout, an abandoned wait), which block like Failed. It is omitted
+// when zero, so a predicate with none serializes as it did before schema
+// 1.1.0; a predicate from before 1.1.0 decodes with Other zero, which says
+// nothing about whether such checks occurred.
 type PhaseSummary struct {
 	Passed     int    `json:"passed" yaml:"passed"`
 	Failed     int    `json:"failed" yaml:"failed"`
 	Skipped    int    `json:"skipped" yaml:"skipped"`
+	Other      int    `json:"other,omitempty" yaml:"other,omitempty"`
 	CTRFDigest string `json:"ctrfDigest" yaml:"ctrfDigest"`
 }
 

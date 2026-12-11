@@ -15,9 +15,9 @@
 # NVSentinel Health Check
 #
 # Validates that NVSentinel is running and healthy in the nvsentinel
-# namespace. Checks that the labeler deployment has at least one
-# available replica, that the required DaemonSets gated on the labeler's
-# driver.installed node label (metadata-collector,
+# namespace. Checks that the labeler and nvidia-labeler deployments have at
+# least one available replica, that the required DaemonSets gated on
+# nvidia-labeler's driver.installed node label (nvidia-metadata-collector,
 # syslog-health-monitor-regular; the optional syslog-health-monitor-kata
 # legitimately has 0 desired without Kata nodes and is excluded) are
 # actually rolled out, and that no pods
@@ -58,16 +58,29 @@ spec:
                 namespace: nvsentinel
               status:
                 (availableReplicas > `0`): true
+        # nvidia-labeler writes driver.installed and dcgm.version; labeler
+        # (kata.enabled and the device counts) being available says nothing
+        # about it. The chart refuses to disable it while any label consumer
+        # below is enabled, so a positive assert holds wherever they run.
+        - assert:
+            resource:
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: nvidia-labeler
+                namespace: nvsentinel
+              status:
+                (availableReplicas > `0`): true
     - name: validate-driver-labeled-daemonsets-rolled-out
       try:
-        # metadata-collector and syslog-health-monitor-regular select on
-        # the nvsentinel.dgxc.nvidia.com/driver.installed node label, which
-        # the labeler applies only when it can observe a GPU driver pod.
+        # nvidia-metadata-collector and syslog-health-monitor-regular select
+        # on the nvsentinel.dgxc.nvidia.com/driver.installed node label, which
+        # nvidia-labeler applies only when it can observe a GPU driver pod.
         # Where the driver ships in the node image (AKS azure-managed, GKE
         # COS gke-default, OKE) the label is never applied and both
         # DaemonSets sit at 0 desired pods. That state is invisible to the
         # assertions in the surrounding steps: pods that are never created
-        # cannot be Pending, Failed, or CrashLooping, and the labeler
+        # cannot be Pending, Failed, or CrashLooping, and the nvidia-labeler
         # Deployment itself stays available — which is how issue #2175
         # shipped unnoticed.
         #
@@ -80,7 +93,7 @@ spec:
         # syslog-health-monitor-kata and gpu-health-monitor-dcgm-3.x are
         # deliberately NOT asserted: both legitimately have 0 desired pods
         # on clusters without Kata nodes / DCGM 3.x GPUs.
-        # metadata-collector uses the NEGATIVE (error-op) form, not a
+        # nvidia-metadata-collector uses the NEGATIVE (error-op) form, not a
         # positive assert: the bundle-time RuntimeClass gate explicitly
         # permits disabling the subchart (global.metadataCollector.enabled
         # =false renders no DaemonSet), so a positive existence assert
@@ -99,7 +112,7 @@ spec:
               apiVersion: apps/v1
               kind: DaemonSet
               metadata:
-                name: metadata-collector
+                name: nvidia-metadata-collector
                 namespace: nvsentinel
               status:
                 # `> `0`: false` rather than `== `0`: true`: kyverno-json's
@@ -115,7 +128,7 @@ spec:
               apiVersion: apps/v1
               kind: DaemonSet
               metadata:
-                name: metadata-collector
+                name: nvidia-metadata-collector
                 namespace: nvsentinel
               status:
                 (numberReady < desiredNumberScheduled): true
@@ -132,7 +145,7 @@ spec:
               apiVersion: apps/v1
               kind: DaemonSet
               metadata:
-                name: metadata-collector
+                name: nvidia-metadata-collector
                 namespace: nvsentinel
               ((status.updatedNumberScheduled || `0`) < status.desiredNumberScheduled): true
         - error:
@@ -140,7 +153,7 @@ spec:
               apiVersion: apps/v1
               kind: DaemonSet
               metadata:
-                name: metadata-collector
+                name: nvidia-metadata-collector
                 namespace: nvsentinel
               ((status.observedGeneration || `0`) < metadata.generation): true
         # syslog-health-monitor-regular: same negative form — the

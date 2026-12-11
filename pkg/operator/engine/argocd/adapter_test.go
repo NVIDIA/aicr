@@ -556,6 +556,106 @@ func TestObserveCarriesBoundedArgoMessage(t *testing.T) {
 	}
 }
 
+// Argo CD v3.6 runs a server-side apply dry run for every Application with
+// ServerSideApply=true and reports the API server's rejection as a
+// ComparisonError; no sync starts until the spec changes.
+func TestObserveResourceRejectedAtComparison(t *testing.T) {
+	t.Parallel()
+	step := time.Date(2026, 10, 14, 12, 0, 0, 700_000_000, time.UTC)
+	after := step.Add(5 * time.Second)
+	before := step.Add(-time.Hour)
+	const prefix = "Failed to compare desired state to live state: failed to calculate diff: " +
+		"error calculating server side diff: serverSideDiff error: " +
+		"error running server side apply in dryrun mode for resource "
+	const invalid = `Deployment/cert-manager: Deployment.apps "cert-manager" is invalid: ` +
+		`spec.template.spec.containers[0].resources.requests: Invalid value: "100m": must be less than or equal to cpu limit of 50m`
+	const webhook = `Certificate/serving: admission webhook "webhook.cert-manager.io" denied the request: spec.dnsNames: Required value`
+	const policy = `Deployment/cert-manager: deployments.apps "cert-manager" is forbidden: ` +
+		`ValidatingAdmissionPolicy 'replica-cap' with binding 'replica-cap' denied request: too many replicas`
+	tests := []struct {
+		name      string
+		condition string
+		message   string
+		at        time.Time
+		verify    bool
+		mutate    func(*unstructured.Unstructured)
+		want      State
+		reason    string
+		detail    string
+	}{
+		{name: "invalid resource", message: prefix + invalid, at: after,
+			want: StateFailed, reason: ReasonResourceRejected, detail: invalid},
+		{name: "webhook denial", message: prefix + webhook, at: after,
+			want: StateFailed, reason: ReasonResourceRejected, detail: webhook},
+		{name: "admission policy denial", message: prefix + policy, at: after,
+			want: StateFailed, reason: ReasonResourceRejected, detail: policy},
+		{name: "verify: invalid resource", message: prefix + invalid, at: after, verify: true,
+			want: StateFailed, reason: ReasonResourceRejected, detail: invalid},
+		{name: "compared before the step", message: prefix + invalid, at: before,
+			want: StateProgressing, reason: "ComparisonError"},
+		{name: "compared in the second the step began", message: prefix + invalid, at: step,
+			want: StateProgressing, reason: ReasonReconcileStale},
+		{name: "compared against old values", message: prefix + invalid, at: after, mutate: func(u *unstructured.Unstructured) {
+			_ = unstructured.SetNestedField(u.Object, int64(1), "status", "sync", "comparedTo", "source", "helm", "valuesObject", "replicas")
+		}, want: StateProgressing, reason: "ComparisonError"},
+		{name: "compared against old destination", message: prefix + invalid, at: after, mutate: func(u *unstructured.Unstructured) {
+			_ = unstructured.SetNestedField(u.Object, "other", "status", "sync", "comparedTo", "destination", "namespace")
+		}, want: StateProgressing, reason: "ComparisonError"},
+		{name: "namespace terminating", at: after, message: prefix + `ConfigMap/x: configmaps "x" is forbidden: ` +
+			`unable to create new content in namespace cert-manager because it is being terminated`,
+			want: StateProgressing, reason: "ComparisonError"},
+		{name: "webhook unreachable", at: after, message: prefix + `Certificate/serving: Internal error occurred: ` +
+			`failed calling webhook "webhook.cert-manager.io": connection refused`,
+			want: StateProgressing, reason: "ComparisonError"},
+		{name: "repo server unreachable", at: after,
+			message: "Failed to load target state: rpc error: code = Unavailable desc = connection refused",
+			want:    StateProgressing, reason: "ComparisonError"},
+		{name: "rejection without the dry-run marker", at: after,
+			message: "Failed to compare desired state to live state: " + invalid,
+			want:    StateProgressing, reason: "ComparisonError"},
+		{name: "sync error with the dry-run marker", condition: "SyncError", message: prefix + invalid, at: after,
+			want: StateProgressing, reason: "SyncError"},
+		{name: "sync failed before the step, rejected since", message: prefix + invalid, at: before, mutate: func(u *unstructured.Unstructured) {
+			_ = unstructured.SetNestedField(u.Object, "Failed", "status", "operationState", "phase")
+			_ = unstructured.SetNestedField(u.Object, after.Format(time.RFC3339), "status", "reconciledAt")
+		}, want: StateProgressing, reason: ReasonPriorSyncFailed},
+		// Argo CD v3.6.4 controller/state.go: a comparison that cannot load
+		// its settings records comparedTo and reconciledAt for the current
+		// spec, lists no resources, and leaves an earlier ComparisonError.
+		{name: "earlier rejection kept by a comparison without settings", message: prefix + invalid, at: after,
+			mutate: func(u *unstructured.Unstructured) {
+				unstructured.RemoveNestedField(u.Object, "status", "resources")
+			}, want: StateProgressing, reason: "ComparisonError"},
+	}
+	p, r := testPlan()
+	desired, err := Application(target, p, r, values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range tests {
+		app := readyApp(t, tt.at)
+		_ = unstructured.SetNestedField(app.Object, "Unknown", "status", "sync", "status")
+		_ = unstructured.SetNestedSlice(app.Object, []any{map[string]any{
+			"group": "apps", "version": "v1", "kind": "Deployment", "namespace": "cert-manager", "name": "cert-manager", "status": "Unknown",
+		}}, "status", "resources")
+		condition := tt.condition
+		if condition == "" {
+			condition = "ComparisonError"
+		}
+		_ = unstructured.SetNestedField(app.Object, []any{map[string]any{"type": condition, "message": tt.message}}, "status", "conditions")
+		if tt.mutate != nil {
+			tt.mutate(app)
+		}
+		got := observe(app, desired, r, step, tt.verify)
+		if got.State != tt.want || got.Reason != tt.reason {
+			t.Errorf("%s: observe() = %+v, want %s %s", tt.name, got, tt.want, tt.reason)
+		}
+		if tt.detail != "" && got.Message != tt.detail {
+			t.Errorf("%s: message = %q, want the API server's rejection %q", tt.name, got.Message, tt.detail)
+		}
+	}
+}
+
 func fakeAdapter(t *testing.T, objs ...client.Object) *Adapter {
 	t.Helper()
 	mapper := meta.NewDefaultRESTMapper(nil)

@@ -261,9 +261,9 @@ func (r *RolloutReconciler) validationRun(ro *v1alpha1.RuntimeRollout, repo regi
 		deadline: ro.Spec.Deadline.Sub(r.Now()),
 		args: func(req *aicrjob.Request) ([]string, error) {
 			return aicrjob.ValidationArgs(req, &aicrjob.Validation{
-				AICRVersion: r.Config.AICRVersion, Evidence: repo.URI() + ":" + runTag(req.RunID),
-				PlainHTTP: r.Config.RegistryPlainHTTP, ValidatorServiceAccount: r.Config.ValidatorServiceAccount,
-				SigningKey: r.Config.ValidationSigningKey, TransparencyLog: r.Config.ValidationTransparencyLog,
+				Evidence: repo.URI() + ":" + runTag(req.RunID), PlainHTTP: r.Config.RegistryPlainHTTP,
+				ValidatorServiceAccount: r.Config.ValidatorServiceAccount,
+				SigningKey:              r.Config.ValidationSigningKey, TransparencyLog: r.Config.ValidationTransparencyLog,
 			}), nil
 		},
 		inputs: func(job *batchv1.Job) ([]client.Object, error) {
@@ -278,8 +278,9 @@ func (r *RolloutReconciler) validationRun(ro *v1alpha1.RuntimeRollout, repo regi
 }
 
 // recordedFailure is what the evidence a run pushed records when it is not
-// a pass, worded for a status message: failed checks, or no failed check
-// and still no pass. It is empty for a run that pushed none, for evidence
+// a pass, worded for a status message: failed checks, checks that ended
+// without a verdict (AICR's "other" count), both, or neither and still no
+// pass. It is empty for a run that pushed none, for evidence
 // that records a pass, and for evidence that cannot be read as a verdict. A
 // registry that cannot be asked, for now or because it refuses the operator,
 // is an error, so that no run starts until the evidence has been looked for.
@@ -300,12 +301,21 @@ func (r *RolloutReconciler) recordedFailure(ctx context.Context, repo registry.R
 	if err != nil || summary.Passed() {
 		return "", nil
 	}
+	var failed, unfinished bool
 	for _, phase := range summary.Phases {
-		if phase.Failed > 0 {
-			return "records failed checks", nil
-		}
+		failed = failed || phase.Failed > 0
+		unfinished = unfinished || phase.Other > 0
 	}
-	return "records no failed check, but not that validation passed", nil
+	switch {
+	case failed && unfinished:
+		return "records failed checks and checks that ended without a verdict", nil
+	case failed:
+		return "records failed checks", nil
+	case unfinished:
+		return "records checks that ended without a verdict", nil
+	default:
+		return "records no failed check, but not that validation passed", nil
+	}
 }
 
 // unasked is the error of a registry read that did not answer whether a run
@@ -406,9 +416,13 @@ func (r *RolloutReconciler) bind(ctx context.Context, b *binding) (string, bool,
 			return "", false, err
 		}
 	}
-	validators, err := r.verifyValidators(ctx, summary.ValidatorImages)
-	if err != nil {
-		return "", false, err
+	// A failed run whose checks never created a validator Job names no
+	// validator image, and binds with none.
+	var validators []evidence.ValidatorImage
+	if len(summary.ValidatorImages) > 0 || summary.Passed() {
+		if validators, err = r.verifyValidators(ctx, summary.ValidatorImages); err != nil {
+			return "", false, err
+		}
 	}
 	predicate, err := r.predicate(ctx, b, validators)
 	if err != nil {
@@ -461,10 +475,11 @@ func (r *RolloutReconciler) signer(ctx context.Context, repo registry.Repository
 
 // verifyValidators checks the validators AICR names against the pins and
 // that each pinned tag still resolves to its pinned digest, so the digests
-// the binding records are the ones that ran: AICR v1.0.x records tags only.
+// the binding records are the ones that ran, even where AICR recorded only a
+// tag.
 func (r *RolloutReconciler) verifyValidators(ctx context.Context, named []evidence.ValidatorImage) ([]evidence.ValidatorImage, error) {
 	pins := r.Config.ValidatorPins()
-	named, err := r.toPinnedIndexDigests(ctx, named, pins)
+	named, err := evidence.ToPinnedIndexDigests(ctx, r.Registry, named, pins)
 	if err != nil {
 		return nil, err
 	}
@@ -490,41 +505,6 @@ func (r *RolloutReconciler) verifyValidators(ctx context.Context, named []eviden
 	}
 	sort.Slice(verified, func(i, j int) bool { return verified[i].Image < verified[j].Image })
 	return slices.CompactFunc(verified, func(a, b evidence.ValidatorImage) bool { return a == b }), nil
-}
-
-// toPinnedIndexDigests returns a copy of named in which each digest the
-// pinned image index lists as a platform manifest is replaced by the pinned
-// index digest. Entries with no pin or no digest, and digests the index does
-// not list, are unchanged. It returns an error if a pin's repository does not
-// parse or its index cannot be read.
-func (r *RolloutReconciler) toPinnedIndexDigests(ctx context.Context, named []evidence.ValidatorImage,
-	pins map[string]string) ([]evidence.ValidatorImage, error) {
-
-	out := slices.Clone(named)
-	listed := map[string][]string{}
-	for i, n := range out {
-		pin, ok := pins[evidence.Repository(n.Image)]
-		_, pinned, _ := strings.Cut(pin, "@")
-		if !ok || n.Digest == "" || n.Digest == pinned {
-			continue
-		}
-		manifests, seen := listed[pin]
-		if !seen {
-			repo, err := registry.ParseRepository(evidence.Repository(pin))
-			if err != nil {
-				return nil, err
-			}
-			// CRI-O records the node platform's manifest digest, not the index digest.
-			if manifests, err = r.Registry.IndexManifests(ctx, repo, pinned); err != nil {
-				return nil, err
-			}
-			listed[pin] = manifests
-		}
-		if slices.Contains(manifests, n.Digest) {
-			out[i].Digest = pinned
-		}
-	}
-	return out, nil
 }
 
 // predicate is what the operator binds AICR's evidence to.

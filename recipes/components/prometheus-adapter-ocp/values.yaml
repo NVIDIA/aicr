@@ -34,11 +34,10 @@
 # manifests/auth-config-configmap.yaml and mounted alongside the
 # ServiceAccount's own projected token.
 #
-# VERIFY BEFORE MERGE: extraVolumes / extraVolumeMounts / extraArguments
-# are the value paths this chart *should* expose for mounting the auth
-# config and CA bundle, but confirm the exact keys against the vendored
-# chart version before merging:
-#   helm show values prometheus-community/prometheus-adapter --version 5.3.0
+# The chart exposes extraVolumes, extraVolumeMounts and extraArguments at
+# 5.4.2 (helm show values prometheus-community/prometheus-adapter --version
+# 5.4.2), and helm template with these values puts the
+# --prometheus-auth-config flag and both mounts on the adapter Deployment.
 
 prometheus:
   url: https://thanos-querier.openshift-monitoring.svc.cluster.local
@@ -173,6 +172,18 @@ rules:
         as: "dcgm_gpu_power_usage"
       resources:
         namespaced: false
+
+# The external-metrics ClusterRole lets the HPA read the metrics above. The
+# HPA reads an external metric with its name as the RBAC resource, so list
+# each rules.external name here instead of the chart default "*", which CIS
+# 5.1.3 flags. TestPrometheusAdapterExternalMetricsRBACNamesEachMetric keeps
+# this list and rules.external in step.
+rbac:
+  externalMetrics:
+    resources:
+      - dcgm_gpu_utilization
+      - dcgm_gpu_memory_used
+      - dcgm_gpu_power_usage
 
 metricsRelistInterval: 30s
 

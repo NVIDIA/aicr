@@ -100,6 +100,9 @@ type validateConfig struct {
 	// means "unset"; unlike phases, an EXPLICIT empty slice is also unset,
 	// because "skip nothing" and "say nothing" ask for the same run.
 	skipChecks []string
+	// bundleDir is the bundle that deployed the recipe
+	// (WithValidationBundle). Empty validates without one.
+	bundleDir string
 
 	// serviceAccountName names the existing ServiceAccount validator Jobs run
 	// as. Empty is unset: the run creates its own per-run RBAC.
@@ -175,6 +178,9 @@ func validateOptionsFromConfig(cfg *validateConfig) []validator.Option {
 	}
 	if cfg.serviceAccountName != "" {
 		out = append(out, validator.WithServiceAccountName(cfg.serviceAccountName))
+	}
+	if cfg.bundleDir != "" {
+		out = append(out, validator.WithBundle(cfg.bundleDir))
 	}
 	return out
 }
@@ -330,6 +336,20 @@ func WithValidationFailFast(failFast bool) ValidateOption {
 	return func(c *validateConfig) { c.failFast = &failFast }
 }
 
+// WithValidationBundle names the directory of the bundle, as aicr bundle
+// wrote it, that deployed the recipe being validated. The
+// secondary-network-attachment check then probes the networks that bundle's
+// deployer rendered: for Flux, with the chart version and namespace the
+// bundle records, rather than networks compared across guessed values. A
+// Flux bundle that builds no chart from a component's network manifests
+// fails the run with ErrCodeInvalidRequest. With a bundle, that check's
+// verdict also needs a validator image that reads the validation input
+// version carrying the networks, whatever the catalog; an older image's
+// verdict is reported other. Empty, the default, validates without a bundle.
+func WithValidationBundle(dir string) ValidateOption {
+	return func(c *validateConfig) { c.bundleDir = dir }
+}
+
 // WithValidationSkipChecks names checks to withhold from every phase that
 // runs. Each named check is reported as skipped rather than dropped, so the
 // phase report still accounts for it. ValidateState rejects a name that
@@ -439,6 +459,28 @@ func WithAllowLists(al *AllowLists) Option {
 	return func(c *Client) { c.allowLists = al }
 }
 
+// WithAllowListsFromEnv fences the Client's resolve path with the
+// AICR_ALLOWED_* environment variables, parsed against the Client's own
+// catalog, so an allowlist can name a value only that catalog defines.
+// Construction loads the catalog to learn its values. By default, a value
+// that is neither built in nor defined by the catalog fails construction;
+// with AICR_CRITERIA_STRICT=1, so does a value only the catalog defines.
+// Construction does not check that the catalog has a recipe for a value. It
+// replaces any WithAllowLists; AllowLists returns the result.
+func WithAllowListsFromEnv() Option {
+	return func(c *Client) { c.allowListsFromEnv = true }
+}
+
+// WithRequiredCatalogCapture makes construction fail when a WithRecipeSource
+// directory cannot be captured, rather than loading it uncaptured without an
+// identity. The error is INVALID_REQUEST and carries the capture's reason (a
+// directory over the catalog limits, a file that is not regular, a permission
+// error, a timeout, or a case-insensitive filesystem) and what the directory
+// must be instead.
+func WithRequiredCatalogCapture() Option {
+	return func(c *Client) { c.requireCapture = true }
+}
+
 // ParseAllowListsFromEnv builds an AllowLists from the AICR_ALLOWED_*
 // environment variables (AICR_ALLOWED_ACCELERATORS, AICR_ALLOWED_SERVICES,
 // AICR_ALLOWED_INTENTS, AICR_ALLOWED_OS). Returns nil when none are set —
@@ -476,7 +518,12 @@ func EmbeddedSource() RecipeSourceOption {
 }
 
 // FilesystemSource describes a local filesystem path containing AICR
-// recipes.
+// recipes. The Client reads the directory once, at construction, within the
+// artifact catalog limits, and serves later reads from those bytes. Without an
+// artifact inventory, a directory the capture refuses is served uncaptured,
+// with no catalog identity, and a deprecation warning is logged. A refusal
+// for a case-insensitive filesystem (recipe.IsCatalogCaseInsensitive) is
+// served the same way with a plain warning; it is not deprecated.
 func FilesystemSource(path string) RecipeSourceOption {
 	return RecipeSourceOption{
 		internal: recipeSource{
@@ -487,7 +534,11 @@ func FilesystemSource(path string) RecipeSourceOption {
 }
 
 // ExternalFilesystemSource uses only the catalog at path, without embedded
-// catalog merging or fallback. The directory must contain registry.yaml.
+// catalog merging or fallback. The directory must contain registry.yaml. It is
+// read once at construction, as FilesystemSource describes, except on a
+// case-insensitive filesystem without an active artifact inventory, where it
+// is served uncaptured, with no catalog identity. That case is not
+// deprecated.
 func ExternalFilesystemSource(path string) RecipeSourceOption {
 	source := FilesystemSource(path)
 	source.internal.externalOnly = true

@@ -48,6 +48,7 @@ componentRefs: ## alphabetically sorted
   - name: nktp
   - name: nodewright-customizations
   - name: nodewright-operator
+  - name: nvcre
   - name: nvidia-dra-driver-gpu
   - name: nvsentinel
   - name: prometheus-adapter
@@ -67,6 +68,7 @@ deploymentOrder:
   - kai-scheduler
   - kubeflow-trainer
   - nktp
+  - nvcre
   - nvidia-dra-driver-gpu
   - nvsentinel
   - prometheus-adapter

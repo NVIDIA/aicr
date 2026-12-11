@@ -25,6 +25,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"aicr.run/pkg/fileformat"
 )
 
 // extractResult is what each source pass returns. Two problem buckets are kept
@@ -485,7 +487,7 @@ func extractGitHubActions(repoRoot string) extractResult {
 		if d.IsDir() {
 			return nil
 		}
-		if ext := filepath.Ext(path); ext != ".yml" && ext != ".yaml" {
+		if !fileformat.IsYAML(path) {
 			return nil
 		}
 		data, rerr := os.ReadFile(path) //nolint:gosec // path bounded by .github walk

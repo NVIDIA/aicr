@@ -46,12 +46,15 @@ type OIDCResolveOptions = bundleattest.ResolveOptions
 // signing-disclosure prompt, which is a UI concern the caller owns.
 type EvidenceOptions struct {
 	// OutDir is the directory to write the recipe-evidence bundle to
-	// (summary-bundle/ and pointer.yaml). Required.
+	// (summary-bundle/ and pointer.yaml). Required. A directory inside the
+	// directory of the Client's FilesystemSource or ExternalFilesystemSource
+	// is deprecated; see Client.CheckOutputPath.
 	OutDir string
 
 	// BOMPath optionally embeds a CycloneDX BOM; when empty a recipe-bound
-	// BOM is synthesized from the recipe's component refs and the validator
-	// catalog images that ran.
+	// BOM is synthesized from the recipe's component refs, the validator
+	// images the phase results recorded, and the cluster images observed in
+	// the snapshot.
 	BOMPath string
 
 	// Push, when set, is the OCI reference to push the (optionally signed)
@@ -71,15 +74,17 @@ type EvidenceOptions struct {
 	// payloads instead of the redacted defaults).
 	Full bool
 
-	// AllowMutableValidatorTags emits even when a validator image resolves to
-	// a moving tag (`:edge`, `:latest`, anything not a release, `:sha-<commit>`
-	// or `:uat-<run_id>` ref). Emission otherwise fails closed, because the
-	// predicate identifies validators by tag alone. See #2873.
+	// AllowMutableValidatorTags permits emission when a validator image
+	// lacks a recorded digest or platform and has a moving tag (`:edge`,
+	// `:latest`, anything not a release, `:sha-<commit>` or `:uat-<run_id>`
+	// ref). Only an image under ghcr.io/nvidia/aicr-validators/ counts those
+	// tags as immutable. Any other image needs a digest-pinned ref. Emission
+	// otherwise fails closed, because the attestation would name that image
+	// by a tag that can move.
 	AllowMutableValidatorTags bool
 
-	// Commit is the build commit. It resolves the validator catalog for the
-	// bundle's BOM and is stamped into the predicate as AICRCommit. The
-	// Client has no commit of its own, so it is supplied per call.
+	// Commit is the build commit, stamped into the predicate as AICRCommit.
+	// The Client has no commit of its own, so it is supplied per call.
 	Commit string
 
 	// OIDCResolve selects KMS signing (SigningKey) or keyless signing and
@@ -121,9 +126,9 @@ type EvidenceEmission struct {
 }
 
 // EmitRecipeEvidence builds (and optionally pushes) a recipe-evidence
-// attestation bundle from a completed validation run — predicateType v1 for
-// unprofiled recipes, v2 when the recipe carries a configuration profile
-// (metadata.selectedProfile). It is the facade
+// attestation bundle from a completed validation run — predicateType v4, whose
+// recipe digest excludes metadata.version and metadata.catalog; v1 through v3
+// evidence stays verifiable. It is the facade
 // counterpart to the logic the CLI previously assembled inline: it converts
 // the facade PhaseResults back to the internal shape, loads the validator
 // catalog against THIS Client's data source and version, and delegates to the
@@ -174,6 +179,9 @@ func (c *Client) EmitRecipeEvidenceWithResult(
 	}
 	if opts.OutDir == "" {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "evidence OutDir is required")
+	}
+	if err := c.checkOutputDir(opts.OutDir); err != nil {
+		return nil, err
 	}
 
 	c.mu.RLock()
@@ -228,7 +236,9 @@ func (c *Client) EmitRecipeEvidenceWithResult(
 type CNCFCollectOptions struct {
 	// Dir is the directory the submission evidence is written to. Required.
 	// A relative path, like a relative Kubeconfig, resolves against the
-	// caller's working directory.
+	// caller's working directory. A directory inside the directory of the
+	// Client's FilesystemSource or ExternalFilesystemSource is deprecated;
+	// see Client.CheckOutputPath.
 	Dir string
 
 	// Features must be empty; a non-empty value is rejected with
@@ -445,6 +455,9 @@ func (c *Client) RenderCNCFEvidenceWithOptions(ctx context.Context, report *ctrf
 //
 // The aggregate is non-nil whenever the error is nil.
 //
+// A dir inside the directory of the Client's FilesystemSource or
+// ExternalFilesystemSource is deprecated; see Client.CheckOutputPath.
+//
 // Errors:
 //   - ErrCodeInvalidRequest when the Client or ctx is nil, dir is empty,
 //     opts.ConformanceVersion is unsupported, opts.NotApplicable names a
@@ -462,6 +475,9 @@ func (c *Client) RenderCNCFEvidenceWithResult(ctx context.Context, report *ctrf.
 	}
 	if dir == "" {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, "CNCF evidence directory is required")
+	}
+	if err := c.checkOutputDir(dir); err != nil {
+		return nil, err
 	}
 	if err := rejectWithheldChecks(report); err != nil {
 		return nil, err
@@ -572,6 +588,10 @@ func resolveConformanceVersion(opts RenderCNCFEvidenceOptions) (cncf.Version, er
 //     unresolved or owned by another Client.
 //   - The snapshot, validator and render errors propagate with their own
 //     codes (ErrCodeTimeout when a stage's deadline expires).
+//   - ErrCodeInternal instead when privileged RBAC revocation also fails
+//     after the validation run is canceled or reaches its deadline; it
+//     preserves both causes and warns that the cluster-admin binding may be
+//     orphaned.
 //   - ErrCodeInternal when a check failed or errored, or an applicable MUST
 //     requirement is not established.
 func (c *Client) CollectCNCFEvidence(ctx context.Context, rec *RecipeResult, opts CNCFCollectOptions) error {

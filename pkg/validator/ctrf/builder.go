@@ -46,6 +46,21 @@ type ValidatorResult struct {
 	// container's ProvenanceLinePrefix sentinel line; nil when none was emitted.
 	RuntimeProvenance *RuntimeProvenance
 
+	// Images lists the validator image and the images the check reports
+	// (see TestResult.Images).
+	Images []PodImage
+
+	// FromContainer reports that ExitCode is the validator container's own
+	// exit code. It is false for an outcome the orchestrator derived from
+	// Job or pod state, such as a Job stopped at its deadline whose pod is
+	// gone. It is not copied into the report.
+	FromContainer bool
+
+	// InputVersion is the ValidationInput version the validator image reads,
+	// from its result-contract stamp. Zero when the stamp carries none or is
+	// not the runner's own. It is not copied into the report.
+	InputVersion int
+
 	// Duration is the wall-clock execution time.
 	Duration time.Duration
 
@@ -182,8 +197,31 @@ func (b *Builder) AddResult(r *ValidatorResult) {
 		p.InheritedPaths = append([]string(nil), p.InheritedPaths...)
 		tr.RuntimeProvenance = &p
 	}
+	if len(r.Images) > 0 {
+		tr.Images = append([]PodImage(nil), r.Images...)
+	}
 
 	b.tests = append(b.tests, tr)
+}
+
+// AppendMessage appends msg to the Message of the last result recorded for
+// the validator name in phase, separated by "; ", or sets it when empty. It
+// carries what happened after a result was recorded, such as a failed
+// cleanup. It does nothing when no such result exists, and does not change
+// the result's status.
+func (b *Builder) AppendMessage(name, phase, msg string) {
+	for i := len(b.tests) - 1; i >= 0; i-- {
+		tr := &b.tests[i]
+		if tr.Name != name || len(tr.Suite) != 1 || tr.Suite[0] != phase {
+			continue
+		}
+		if tr.Message == "" {
+			tr.Message = msg
+		} else {
+			tr.Message += "; " + msg
+		}
+		return
+	}
 }
 
 // AddSkipped appends a skipped entry for a validator that was not executed.

@@ -90,6 +90,10 @@ func TestCatalogParityGolden(t *testing.T) {
 			got[name] = resolveErrorSentinel
 			continue
 		}
+		// The catalog digest covers every catalog file, so any catalog edit
+		// changes it in every leaf. It has its own tests; the golden pins
+		// per-leaf content.
+		leaf.Result.Metadata.Catalog = nil
 		raw, marshalErr := serializer.MarshalYAMLDeterministic(leaf.Result)
 		if marshalErr != nil {
 			t.Fatalf("leaf %q: marshal resolved recipe: %v", name, marshalErr)

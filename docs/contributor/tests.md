@@ -93,7 +93,7 @@ command name — there is no Cobra-style `SetOut`/`SetArgs`/`Execute`.)
 Direct `fmt.Println` / `fmt.Printf` to stdout in `pkg/cli` breaks
 this pattern and is a review-blocker.
 
-**Coverage floor: 83%** (from `.settings.yaml`
+**Coverage floor: 85%** (from `.settings.yaml`
 `quality.coverage_threshold`; excludes `validators/`, see #1752). `make test-coverage` enforces it.
 Per-package decreases > 0.5% are flagged for justification.
 
@@ -169,7 +169,7 @@ profile inside the worktree disappears with `worktree remove --force`.
 
 **Gates:**
 
-- **Block** if `make test-coverage` fails (project-wide 83% floor).
+- **Block** if `make test-coverage` fails (project-wide 85% floor).
 - **Block** if any new exported function or method has 0% coverage
   in the diff — add tests before pushing.
 - **Flag** any per-package decrease > 0.5% and explain in the PR.
@@ -280,8 +280,8 @@ see [kwok/README.md](https://github.com/NVIDIA/aicr/blob/main/kwok/README.md).
 
 | Tier | Trigger | Deployers exercised |
 |------|---------|----------------------|
-| Tier 1 — generic overlays | every PR + push | `helm` on every generic overlay, plus each other deployer on one probe overlay (`eks-training`) |
-| Tier 2 — diff-aware accelerator overlays | PR only, conditional on changed files | `helm` only |
+| Tier 1 — generic overlays | every PR + push | `helm` on every generic overlay, plus each other deployer on one probe overlay (`eks-training`). On a PR whose only trigger is a `.settings.yaml` pin change, only the cells whose deployer reads a changed pin |
+| Tier 2 — diff-aware accelerator overlays | PR only, conditional on changed files; skipped on a pin-only PR | `helm` only |
 | Tier 3 — full overlay set | push to `main` + nightly schedule | `helm`, `argocd-oci`, `argocd-helm-oci`, `argocd-git`, `flux-oci`, `flux-git` |
 
 | Lane | Pull artifact | Apply manifests | Reconcile to Ready |
@@ -584,7 +584,7 @@ clusters is covered by [UAT](uat.md).
 
 `make qualify` is the canonical pre-push command. It runs:
 
-- `test-coverage` — `go test -race ./...` plus the 83% coverage floor.
+- `test-coverage` — `go test -race ./...` plus the 85% coverage floor.
 - `lint` — golangci-lint with `.golangci.yaml`, yamllint, and the docs checks
   (filenames, MDX patterns, MDX parse, YAML fences, shell placeholders, and
   links, described in [Docs MDX Gate](#docs-mdx-gate),
@@ -791,7 +791,7 @@ exists as a file, which catches a renamed or deleted page.
   shell first. This is one of the most common local-only CI-passes-fine
   failure modes.
 - **Forgetting `make bom-docs`** after a `recipes/registry.yaml`,
-  component values, or chart-pin change. The BOM's **version column
+  component values, `images.yaml`, or chart-pin change. The BOM's **version column
   and component set are now gated**: `TestCommittedBOMVersionsMatchRegistry`
   (run by `make test` → `make qualify`, and by the `bom-freshness`
   merge-gate job on docs-only PRs) fails CI if a pinned version drifts
@@ -799,8 +799,10 @@ exists as a file, which catches a renamed or deleted page.
   time is *rendered-image drift* — a chart bumping an image inside its
   own templates with no pin change on our side; `make bom-check` (a full
   re-render comparison) is its **opt-in** blocking check, and the weekly
-  BOM-refresh workflow auto-detects it and opens a PR. So run
-  `make bom-docs` locally any time the change touches charts.
+  BOM-refresh workflow auto-detects it and opens a PR. An `images.yaml`
+  change without `make bom-docs` is not caught at PR time either, because
+  `bom-freshness` does not read declarations. So run `make bom-docs`
+  locally any time the change touches charts or an `images.yaml`.
 - **Assuming `make notices` is needed** after a `go.mod` or `go.sum` change.
   `THIRD_PARTY_NOTICES.md` is the union of every redistributed
   dependency's license across the released OS/arch matrix
@@ -826,7 +828,7 @@ exists as a file, which catches a renamed or deleted page.
   The generator sets a fixed platform matrix and `LC_ALL=C`, so
   `make notices` produces byte-identical output on macOS and Linux.
 - **Coverage decrease > 0.5%** is flagged for justification (the project-wide
-  83% floor is what blocks). Add tests rather than
+  85% floor is what blocks). Add tests rather than
   reaching for `// nolint` or `t.Skip` — both are review-blockers
   under the no-skip-tests rule in CLAUDE.md.
 - **Live-cluster connections from unit tests.** A test that forgets

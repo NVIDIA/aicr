@@ -50,7 +50,7 @@ than in yours.
 | `ExampleClient_VerifyEvidence` | Evidence verification and exit classes | no |
 | `ExampleClient_VerifyCatalog` / `ExampleClient_SignCatalog` | Checking and producing the catalog signature | no |
 | `ExampleClient_PublishEvidence` | Signing and pushing an evidence bundle | no |
-| `ExampleVerifyBinaryAttestation` | Proving a binary came from NVIDIA CI | no |
+| `ExampleVerifyBinaryAttestation` | Proving a binary came from the AICR release workflow | no |
 
 **What "runs" means, and what it does not.** Examples marked *yes* print an
 `Output:` block, so `go test` executes them and asserts the output. The rest
@@ -182,11 +182,63 @@ identity with the loaded snapshot matters, such as hashing what you
 validated, capture the source contents yourself and load from that
 capture instead of re-reading afterward.
 
+### Workload image observations
+
+Find the `workload-images` subtype on the `K8s` measurement in
+`Snapshot.Unwrap().Measurements`. Its `items` contain one observation per
+regular, init, or ephemeral container. A missing subtype means this
+measurement is unavailable, as it is for older snapshots. The existing
+`image` summary still reports its original name and tag values.
+
+| Item field | Meaning |
+|---|---|
+| `context.namespace`, `pod`, `pod-uid`, `container` | Pod and container identity |
+| `context.container-type` | `regular`, `init`, or `ephemeral` |
+| `context.node` | Node name from the Pod, empty for an unscheduled Pod |
+| `context.node-uid`, `node-os`, `node-architecture` | Optional facts read by that node name during capture |
+| `data.requested-image` | Full requested image reference, including any requested digest |
+| `data.runtime-image-id` | Raw kubelet-reported `imageID`, when present and unambiguous |
+| `data.runtime-digest` | Digest parsed from a recognized runtime ID form, when available |
+| `data.status` | `observed`, `status-missing`, `image-id-missing`, or `status-ambiguous` |
+
+Check `workload-images.data.coverage` before interpreting the list.
+`complete` means all requested container rows fit and no facts successfully
+read from Nodes were dropped for size. `limited` means the 256-row or 64 KiB
+compact JSON budget omitted rows or Node facts already read. `partial` means a
+later Pod page failed, and earlier observations may also have hit a budget.
+`unavailable` means no Pod page was read. Status entries without a matching
+requested container do not produce rows.
+
+The byte budget often limits digest-pinned observations to around 100 rows,
+depending on reference and field lengths. The collector admits rows in the
+order returned by the Pod API, so earlier namespaces can fill the budget
+before later ones appear. It sorts the retained rows for output.
+
+Node enrichment runs only after a completed Pod scan (`complete` or `limited`
+coverage); `partial` and `unavailable` results carry no Node facts. It attempts
+up to eight distinct referenced Nodes concurrently
+within two seconds or the remaining collector deadline, whichever is shorter.
+Missing node fields can reflect an omitted, failed, or incomplete Node read,
+even with `complete` row coverage. If the collector reads Node facts that
+would exceed the byte budget, it omits those fields and reports `limited`.
+See the [measurement schema](measurement-api.md#k8s-workload-images-shape).
+
+Raw snapshots, full (`--full`) evidence bundles, and operator-stored
+snapshots retain these observations, including Pod namespaces, names and UIDs,
+Node identity, and full image references that can name private registry paths.
+Minimal evidence drops this subtype.
+
+Keep requested and runtime identities separate. A runtime digest's syntax
+does not identify its OCI object kind or prove that it matches the requested
+image. This point-in-time measurement does not verify signatures, mutable
+tags, writable layers, mounted content, or process memory.
+
 ### Comparing snapshots for drift
 
 `DiffSnapshots` compares the measurement payloads already held by two facade
 snapshots. The comparison is in memory: it does not read a cluster or revisit
-the file, URL, or ConfigMap the snapshots came from.
+the file, URL, or ConfigMap the snapshots came from. The comparison excludes
+`K8s.workload-images`, which contains run-scoped Pod identities.
 
 ```go
 baseline, err := client.LoadSnapshot(ctx, "before.yaml", "")
@@ -348,7 +400,7 @@ discards them. When the run is interrupted (`ErrCodeCanceled` for a canceled
 `ctx`, `ErrCodeTimeout` for a deadline), the results hold every completed phase
 plus the partial current phase. Unstarted checks in it are `skipped`, and the
 phase reports a blocking status (`other` unless already `failed`). If
-privileged RBAC revocation also fails after a cancellation, the error is
+privileged RBAC revocation also fails after either interruption, the error is
 `ErrCodeInternal`, wrapping both causes and warning that the cluster-admin
 binding may be orphaned. Other errors, such as a later phase's pre-flight
 rejection, can also arrive alongside the phases completed before it. Partial
@@ -459,6 +511,18 @@ if err != nil {
 }
 ```
 
+`LoadRecipe` and `AdoptRecipe` compare the catalog the recipe records
+(`metadata.catalog`) with the Client's catalog. A recipe from the embedded
+catalog of another `aicr` release loads against the embedded catalog. Any
+other difference is deprecated: through v1.x the recipe loads, once any
+artifact provenance checks have passed, a warning is
+logged, and `RecipeResult.CatalogNotice()` returns the deprecation notice.
+Read its fields and methods, such as `RemovedIn` and `URL()`, from the
+returned value; do not import `pkg/deprecation`. From v2.0.0 both methods
+return `ErrCodeInvalidRequest`, except for one case the entry lists as still
+loading and two it lists as not settled. See
+[Recipes loaded against a different catalog](../user/deprecations.md#recipes-loaded-against-a-different-catalog).
+
 `LoadRecipe` hydrates overlay inputs (`kind: RecipeMetadata`) against the
 Client's own data provider and returns a Client-owned `*RecipeResult`
 ready for `ValidateState` / `BundleComponents` — it passes the same
@@ -522,6 +586,13 @@ are created. The other facade options cover the production-controller knobs:
   to `ValidateSettings().ServiceAccountName`, which names the snapshot agent's
   ServiceAccount. Not in v1.0.0 or earlier. See
   [Running under a pre-provisioned ServiceAccount](../user/validation.md#running-under-a-pre-provisioned-serviceaccount).
+- `WithValidationBundle(dir)` names the directory of the bundle, as
+  `aicr bundle` wrote it, that deployed the recipe. The
+  `secondary-network-attachment` check then probes the networks that bundle's
+  deployer rendered, and its verdict needs a validator image that reads
+  validation input version 3. A directory that is not a bundle fails with
+  `ErrCodeNotFound`, `--no-cluster` included. The `aicr validate --bundle`
+  flag. Not in v1.4.0 or earlier.
 
 `PreflightSkipChecks(ctx, recipe, opts...)` runs only the skip-list guard
 from `ValidateState`, with no Kubernetes call, so a caller that does its own
@@ -707,7 +778,11 @@ return res.Aggregate.Outcome(report, true)
   under the rule the CLI applies (`CNCFRequirementAggregate.Outcome`): a
   check that failed or errored fails it, as in any run, and so does an
   applicable MUST requirement that is not established; the aggregation
-  itself never fails it on a SHOULD. Flags never change check execution: the
+  itself never fails it on a SHOULD. If the validator run is canceled or
+  reaches its deadline, the call returns `ValidateState`'s error before
+  rendering; when privileged RBAC revocation also failed, that error is
+  `ErrCodeInternal` too, wrapping both causes and warning that the
+  cluster-admin binding may be orphaned. Flags never change check execution: the
   verdicts are those `ValidateState` produces.
 
   Until #3602 the method ran a bash collector that scoped sections with
@@ -753,7 +828,20 @@ AICR exposes three production recipe sources; pick one via
 AICR binary — no filesystem path required. Use it when you want AICR's
 bundled recipe data and no local overrides. `FilesystemSource`
 layers an external directory over that same embedded data, so files in
-the directory override their embedded equivalents.
+the directory override their embedded equivalents. The Client reads the
+directory once, at construction, and serves every later read from those
+bytes, so edits after construction are not seen. The capture takes at most
+20,000 files and 128 MiB, VCS metadata included, and only regular files it
+is permitted to read. Without an artifact inventory, a directory it refuses still loads
+until v2.0.0: the Client reads its files as they are needed, so later edits
+can reach it, recipes carry no `metadata.catalog`, and a warning is logged.
+`ExternalFilesystemSource` behaves the same way, except on a
+case-insensitive filesystem such as the macOS default, where, without an
+active artifact inventory, it is read as files are needed and records no
+`metadata.catalog`. This case-insensitive fallback
+(`recipe.IsCatalogCaseInsensitive`) is not deprecated and stays after
+v2.0.0. See
+[Catalog identity in recipes](data-extension.md#catalog-identity-in-recipes).
 
 ### Digest-pinned OCI recipe sources
 
@@ -850,12 +938,54 @@ client, err := aicr.NewClient(
   `AICR_ALLOWED_INTENTS`, and `AICR_ALLOWED_OS` environment variables.
   It returns `nil` when none are set — `WithAllowLists` treats a `nil`
   `AllowLists` as allow-all, so the result is always safe to pass straight
-  to `WithAllowLists`.
+  to `WithAllowLists`. It accepts only the built-in criteria values, so it
+  rejects a value that only a `FilesystemSource` catalog defines.
+- **`WithAllowListsFromEnv()`** reads the same variables, but parses them
+  against the Client's own catalog. When the policy comes from those
+  variables and the source is not embedded, use it instead of the two options
+  above. Construction loads the catalog to learn its values. By default, a
+  value that is neither built in nor defined by the catalog fails
+  construction; with `AICR_CRITERIA_STRICT=1`, a value only the catalog
+  defines fails it too ([strict mode](data-extension.md#strict-mode--gating-the-oss-catalog)).
+  Construction does not check that the catalog has a recipe for a value; a
+  request for one it has none for fails at resolution. It replaces any
+  `WithAllowLists`, so with the variables unset the Client accepts every
+  value: a caller whose policy comes from its own configuration keeps
+  `WithAllowLists` and does not add this option.
+- **`WithRequiredCatalogCapture()`** makes construction fail with
+  `INVALID_REQUEST` when a filesystem source cannot be captured, instead of
+  loading it uncaptured with no catalog identity. When the capture refuses the
+  directory, the error names the reason and the fix. With an artifact
+  inventory (`artifacts/inventory.yaml`), composing the inventory captures the
+  catalog instead, so a refusal there fails construction with its own error
+  and no remedy. A catalog directory the process cannot read or search fails
+  earlier, when the directory is first opened, also without a remedy.
 - **`WithOCISourceTempDir(parent string)`** selects an existing writable
   parent for an OCI-backed Client's private workspace. It is rejected for
   embedded and filesystem sources. Budget capacity for up to a 64 MiB staged
   compressed layer plus a 128 MiB extracted tree, along with filesystem and
   manifest overhead.
+
+A constructed Client reports what it serves:
+
+- **`Client.AllowLists()`** returns a copy of the allowlists that fence its
+  resolve path, or `nil` when none were set. With `WithAllowListsFromEnv` this
+  is the parsed result. An empty `AllowLists`, as from
+  `WithAllowLists(&aicr.AllowLists{})`, restricts nothing but is returned as a
+  non-nil empty copy, so check its lists, not only `nil`, to tell whether a
+  value is restricted.
+- **`Client.CatalogIdentity()`** returns the catalog's mode and content
+  digest, as each recipe it resolves records them in `metadata.catalog`. The
+  identity is `nil` for a directory that was not captured, and the error is
+  set for a nil or closed Client.
+- **`Client.VerifyCatalogReferences(ctx)`** checks that the catalog serves
+  every values file and manifest its recipes read: each overlay's own recipe
+  and the base recipe. It returns `INVALID_REQUEST` naming every missing file
+  such a recipe reads, or when an overlay's own recipe does not resolve. A
+  registry entry's health check (`healthCheck.assertFile`) is required too,
+  whether or not any recipe uses the component. It logs other missing
+  references as warnings. It is
+  stricter than `aicr recipe validate`.
 
 `AllowLists` is a facade-owned struct whose `Accelerators`, `Services`,
 `Intents`, and `OSTypes` fields are plain `[]string` slices, so callers
@@ -1049,7 +1179,7 @@ result, err := client.ApplyValidationSweep(ctx, plan)
   between plan and apply is left alone and a re-run is idempotent. Before
   deleting run-scoped objects it also lists the run-labeled Jobs and
   watches from the list's ResourceVersion for the
-  `defaults.ValidationSweepSettleWindow` (~2m30s — a conservative margin
+  `defaults.ValidationSweepSettleWindow` (~5m30s — a conservative margin
   over the usual between-checks gap, not a proven bound) for a validator
   Job to appear, because a live run with cleanup on shows no Job between
   its checks; the wait sits between the re-plan's reads and the deletes, so
@@ -1062,10 +1192,13 @@ result, err := client.ApplyValidationSweep(ctx, plan)
   when zero; negative is rejected. The floor outlasts the facade's whole-run
   cap and the largest embedded single-check envelope (which bounds a test
   namespace's life), not a whole uncapped CLI run; a `--data` catalog that
-  raises a check's `timeout` needs `OlderThan` above that timeout plus 4m5s; the liveness guards
+  raises a check's `timeout` keeps the default unless that timeout plus 4m5s
+  exceeds it, and then needs `OlderThan` above that sum; the liveness guards
   (below the default floor, no non-terminal pods in a test namespace — at
   or above the floor an aged namespace cannot belong to a live check and
-  leaked workloads never go terminal, so it is deleted with its pods; no
+  leaked workloads never go terminal, so it is deleted with its pods; below
+  the floor, no non-terminal gang pod for a Run:ai residue object's run
+  token; no
   validator Job carrying the
   run's `aicr.run/run-id` label in any namespace) plus the settle
   observation cover run-scoped objects.
@@ -1411,7 +1544,7 @@ guarantee.
 
 ### What `BundleOptions()` does and does not carry
 
-`BundleOptions()` returns 20 bundler settings (those `spec.bundle.deployment`,
+`BundleOptions()` returns 21 bundler settings (those `spec.bundle.deployment`,
 `spec.bundle.scheduling` and `spec.bundle.runtimeMetrics` configure, plus the
 two attestation flags the bundler itself reads) as plain fields — not a built `Config` — so you read and
 override individual settings directly, the same as `ValidateSettings()`. It
@@ -1429,7 +1562,7 @@ opts.Nodes = 32 // caller wins, visibly
 `Config` is still on the struct, as an escape hatch: when you already have a
 fully built `*BundleConfig` from something the flat fields cannot express (a
 CLI-flag-only setting such as `Version` or `Serial`, or a config object you
-mutate in place), set it and it wins outright over the 20 bundler-config flat
+mutate in place), set it and it wins outright over the 21 bundler-config flat
 fields (`Deployer` through `ArgoCD`) and over `Split`, which follows them
 and is caller-set only: no config file setting derives it. `BundleOptions()`
 leaves `Config` and `Split` unset. `Config` does NOT override `Attester`, `OIDCResolve`,
@@ -1726,7 +1859,7 @@ rest of `EvidenceOptions` stays yours, and the reasons differ:
 
 | Field | Why it is not derived |
 |---|---|
-| `Commit` | Names the running binary, not the document. It selects the validator catalog the bundle's BOM is built against. Set it after deriving. |
+| `Commit` | Names the running binary, not the document. The predicate records it as `aicrCommit`. Set it after deriving. |
 | `OIDCResolve` | Excluded by the spec itself. A keyless-signing identity token is a short-lived secret and must not sit in a version-controlled file, and the signing mode it selects (a KMS `SigningKey`, private Sigstore endpoints) is set per invocation; resolve it at sign time. |
 | `NoSign`, `Full`, `AllowMutableValidatorTags` | Command-line-only, for the same reason as `IgnoreTLog` and `failOnError`. All three weaken the **artifact** — `NoSign` pushes an unsigned bundle, `Full` ships unredacted payloads, `AllowMutableValidatorTags` lets the predicate name validator images that can later resolve to different code — and a checked-in file that can silently disable signing or provenance is a supply-chain downgrade no reviewer would see in a diff. |
 
@@ -2051,16 +2184,16 @@ log.Printf("catalog sha256:%s signed by %s", catalog.Digest, catalog.Identity)
 
 The digest is computed over **this Client's** `DataProvider`, not the
 process-wide embedded catalog. A Client built on `EmbeddedSource()`
-verifies the catalog NVIDIA signed. A Client whose source layers
-external data over the embedded tree is verifying different content, so
+verifies the catalog the AICR release workflow signed. A Client whose source
+layers external data over the embedded tree is verifying different content, so
 verification will not match the released signature — that is the
 correct answer to "is the catalog I am resolving against the signed
 one", not a bug.
 
 ### Verifying the binary
 
-`VerifyBinaryAttestation` proves an `aicr` binary was built by NVIDIA
-CI. It is package-level rather than a `Client` method because it
+`VerifyBinaryAttestation` proves an `aicr` binary was built by the AICR
+release workflow (`on-tag.yaml`) in `NVIDIA/aicr`. It is package-level rather than a `Client` method because it
 involves no recipe catalog and no configurable policy:
 
 ```go
@@ -2077,7 +2210,7 @@ Override the pinned identity with `IdentityRegexp` (defaults to
 pre-validates operator-supplied input against the same rule the verify
 entry points apply internally.
 
-An override must be *confined* to the NVIDIA repository, not merely
+An override must be *confined* to the `NVIDIA/aicr` repository, not merely
 mention it. Two rules enforce that, and they are load-bearing together:
 the pattern must **begin with** `https://github.com/NVIDIA/aicr/` (a
 leading `^` is allowed, and `github\.com` is accepted too), and it must
@@ -2320,7 +2453,7 @@ the notice period in
 [`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
 — two minor releases before v1.0, and after v1.0 the next major.
 
-The marker is a standard Go `// Deprecated:` godoc paragraph on the identifier:
+A deprecated identifier carries a standard Go `// Deprecated:` godoc paragraph:
 
 ```go
 // OldName is a hypothetical method, shown only to illustrate the marker.
@@ -2329,12 +2462,36 @@ The marker is a standard Go `// Deprecated:` godoc paragraph on the identifier:
 func (c *Client) OldName(...) { ... }
 ```
 
-This is deliberately not a runtime warning. `staticcheck` reports `SA1019` for
-every use of a deprecated identifier, so the notice arrives in your build — at
-the point you can act on it — rather than in a log line from a production run.
+For an identifier this is deliberately not a runtime warning. `staticcheck`
+reports `SA1019` for every use of a deprecated identifier, so the notice arrives
+in your build — at the point you can act on it — rather than in a log line from
+a production run.
 `go doc`, `gopls`, and every major Go IDE surface the same paragraph. If you run
 `staticcheck` (or `golangci-lint` with the `staticcheck` linter enabled) in CI,
 you get the deprecation channel for free with no AICR-specific tooling.
+
+A deprecated behavior has no identifier to mark, so it warns through `slog` at
+run time instead. `staticcheck` reports nothing for it, so keep `slog` warnings
+from the SDK visible. Three are active. The first two fail from v2.0.0, and
+the third does with the exceptions its bullet names:
+
+- `NewClient` and `NewClientContext` still load a `--data` directory the
+  startup capture refuses. See
+  [`--data` directories the startup capture refuses](../user/deprecations.md#--data-directories-the-startup-capture-refuses).
+- `MakeBundle`, `SignCatalog` and the evidence writers still write to an
+  output path inside the directory of a `FilesystemSource` or
+  `ExternalFilesystemSource`.
+  Call `Client.CheckOutputPath` with the path of any other output you write,
+  such as a serialized recipe. See
+  [Outputs written inside the `--data` directory](../user/deprecations.md#outputs-written-inside-the---data-directory).
+- `LoadRecipe` and `AdoptRecipe` still accept a recipe that records a catalog
+  other than the Client's. A recipe from the embedded catalog of another
+  `aicr` release, loaded against the embedded catalog, is not deprecated and
+  logs at info level only. From v2.0.0 the two methods return
+  `ErrCodeInvalidRequest`, except for one case the entry lists as still
+  loading and two it lists as not settled. `RecipeResult.CatalogNotice`
+  reports the deprecated case as well. See
+  [Recipes loaded against a different catalog](../user/deprecations.md#recipes-loaded-against-a-different-catalog).
 
 Each marker names the replacement and the removal release. The complete list of
 active deprecations across all surfaces is in

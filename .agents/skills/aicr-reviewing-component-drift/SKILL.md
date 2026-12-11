@@ -166,6 +166,9 @@ Ordered by how often each is what actually bites.
      A lagging CRDs pin also breaks `nvsentinel` and
      `k8s-ephemeral-storage-metrics`, which create resources defined by those CRDs.
      `TestPrometheusOperatorAppVersionLockstep` enforces this.
+   - `dynamo-platform`, `snapshot`: the snapshot pin is the version the
+     pinned `dynamo-platform` chart declares, so bump snapshot only with
+     dynamo-platform. `TestSnapshotPinFollowsDynamoPlatform` enforces this.
    - `prometheus-adapter` / `prometheus-adapter-ocp`,
      `nvidia-dra-driver-gpu` / `nvidia-dra-driver-gpu-ocp`, and
      `k8s-nim-operator` / `k8s-nim-operator-ocp` — these three `-ocp` twins

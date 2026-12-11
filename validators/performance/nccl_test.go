@@ -1033,7 +1033,7 @@ func TestNVLSRuntimeYAMLReferencesIMEXClaim(t *testing.T) {
 	// pod admission fails with an opaque "claim not found" error.
 	// Derived by globbing rather than listed, so a new accelerator/service
 	// runtime is covered the moment its template lands. An explicit list
-	// silently excludes anything added later, which is how vr200/rke2 was
+	// silently excludes anything added later, which is how vera-rubin-nvl72/rke2 was
 	// left uncovered when it was introduced.
 	paths, err := filepath.Glob(filepath.Join("testdata", "*", "*", "runtime-nvls.yaml"))
 	if err != nil {
@@ -1093,18 +1093,19 @@ func TestSupportedNCCLCombinations_Variants(t *testing.T) {
 		},
 		{
 			// NVKE carries both NVL72 generations on the NET variant too:
-			// GB200 over IB rails, VR200 over RoCE rails.
+			// GB200 over IB rails, Vera Rubin NVL72 over RoCE rails. GB10 (DGX Spark) runs
+			// RoCE over a direct link through the RDMA shared device plugin.
 			name:    "NET NVKE",
 			variant: variantNET,
 			service: recipe.CriteriaServiceNVKE,
-			want:    []recipe.CriteriaAcceleratorType{recipe.CriteriaAcceleratorGB200, recipe.CriteriaAcceleratorVR200},
+			want:    []recipe.CriteriaAcceleratorType{recipe.CriteriaAcceleratorGB200, recipe.CriteriaAcceleratorVeraRubinNVL72, recipe.CriteriaAcceleratorGB10},
 		},
 		{
 			// NVKE carries three NVL72 generations on the NVLS variant.
 			name:    "NVLS NVKE",
 			variant: variantNVLS,
 			service: recipe.CriteriaServiceNVKE,
-			want:    []recipe.CriteriaAcceleratorType{recipe.CriteriaAcceleratorGB200, recipe.CriteriaAcceleratorGB300, recipe.CriteriaAcceleratorVR200},
+			want:    []recipe.CriteriaAcceleratorType{recipe.CriteriaAcceleratorGB200, recipe.CriteriaAcceleratorGB300, recipe.CriteriaAcceleratorVeraRubinNVL72},
 		},
 		{
 			name:    "NVLS GKE GB200",
@@ -1115,10 +1116,10 @@ func TestSupportedNCCLCombinations_Variants(t *testing.T) {
 		{
 			// This table asserts only on explicitly listed service keys, so a
 			// new matrix entry passes silently unless a case is added here.
-			name:    "NVLS RKE2 VR200",
+			name:    "NVLS RKE2 Vera Rubin NVL72",
 			variant: variantNVLS,
 			service: recipe.CriteriaServiceRKE2,
-			want:    []recipe.CriteriaAcceleratorType{recipe.CriteriaAcceleratorVR200},
+			want:    []recipe.CriteriaAcceleratorType{recipe.CriteriaAcceleratorVeraRubinNVL72},
 		},
 	}
 	for _, tt := range tests {

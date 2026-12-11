@@ -80,12 +80,86 @@ a component the bundler enabled at bundle time is not checked.
 ## Prerequisites
 
 - `aicr` CLI installed (see [installation](installation.md)).
+- For the deployment, conformance, and performance phases on a live cluster: GPU nodes that match the recipe's `accelerator` criterion, with the recipe's bundle deployed. The built-in checks in those phases target NVIDIA GPUs and the components the recipe installs for them.
 - `kubectl` configured for the target cluster (validator dispatches K8s Jobs; pre-flight only needs the snapshot).
 - Effectively cluster-admin for the identity running `aicr validate`. Each run creates a ServiceAccount for its validator Jobs and binds it to the built-in `cluster-admin` ClusterRole through a per-run `aicr-validator-<run-id>` ClusterRoleBinding, and Kubernetes RBAC only lets you bind a role whose permissions you already hold. The run deletes the binding at cleanup; `--no-cleanup` leaves it active until you delete it yourself. AICR creates its own `aicr-validation` namespace on first run. To run without that grant, have an administrator provision the ServiceAccount instead; see [Running under a pre-provisioned ServiceAccount](#running-under-a-pre-provisioned-serviceaccount).
 - **AKS profiled recipes**: the readiness pre-flight re-evaluates the recipe's profile constraint (`K8s.aks-gpu-pools.gpu-driver`), so the snapshot must carry that reading — capture it with `aicr snapshot --aks-gpu-pools <az dump>`, or pass the same flag to `aicr validate` when it captures live. A snapshot without the reading fails readiness closed (exit 2).
 - **GKE recipes**: the readiness pre-flight re-evaluates the recipe's `gpuStack` profile constraint over the GPU-node set (nodes carrying `cloud.google.com/gke-accelerator`): the default `gke-default` value requires that **no** GPU node carries the opt-out label `gke-no-default-nvidia-gpu-device-plugin` (GKE's managed plugin stays the `nvidia.com/gpu` advertiser), while `bundle-installer` and `dra` require every GPU node to carry `gke-no-default-nvidia-gpu-device-plugin=true` (so the GPU Operator's plugin — or, under `dra`, the NVIDIA DRA driver's ResourceSlices — is the sole whole-GPU advertiser). The check fails closed (exit 2) on labels contradicting the selected value, mixed labels, malformed or ambiguous label readings, a snapshot with no identifiable GPU nodes, and when `--max-nodes-per-entry` actually truncated a participating label reading (a truncated node list cannot prove set membership — regenerate with no cap set, from the flag, `AICR_MAX_NODES_PER_ENTRY`, or `spec.snapshot.execution.maxNodesPerEntry`; a cap larger than the node count truncates nothing and validates normally). `gke-default` needs no provider projection flag. Its constraint reads node labels the standard snapshot already carries. `bundle-installer` and `dra` additionally re-evaluate `K8s.gke-gpu-pools.gpu-driver-installation`, corroborating that every GPU pool was actually created with `gpu-driver-version=disabled`. That reading requires a snapshot captured with `--gke-gpu-pools <gcloud dump>` (or passed to `aicr validate --gke-gpu-pools`), and without it is unavailable, so those values fail closed. `dra` also re-evaluates its own `K8s.server.version >= 1.35.0` floor. See [GKE GPU Setup](../integrator/gke-gpu-setup.md#gpu-device-plugin-ownership) for the full setup and the qualification matrix.
 - **Run:ai recipes** (`platform=runai`): the `gang-scheduling` conformance check runs its test pods in a Run:ai Project namespace, so export `AICR_RUNAI_PROJECT_NAMESPACE=runai-<project>` in the shell running `aicr validate`; the check fails, rather than skips, without it. The Project needs an explicit CPU and memory quota and no CPU or memory limit, and a private probe image needs its pull Secret already in that namespace. See [Run:ai cluster](component-catalog.md#runai-cluster).
 - **`NodeTopology.gpu-nodes.label` readiness constraints outside GKE** (including bare metal and `--data` services): GPU nodes are those the GPU Operator labels `nvidia.com/gpu.present=true`, so capture the snapshot after it is running. A snapshot with no such node fails readiness closed (exit 2), and GPU nodes it has not labeled are not checked.
+
+## Secondary network attachment
+
+Recipes that ship a secondary network run the deployment-phase
+`secondary-network-attachment` check: the NVKE GB200 and Vera Rubin NVL72 training
+leaves, with their per-rail SR-IOV networks, and the OKE GB300 training leaf,
+with its `rdma-net` network. A device plugin that advertises the VF and an
+SR-IOV node state that reads `Succeeded` do not prove that a pod can attach
+the network. When Multus is missing or broken, a pod that asks for the network
+can get the VF but no interface, and its traffic falls back to the pod
+network.
+
+The check runs one short-lived pod per NetworkAttachmentDefinition the recipe
+renders, directly or from a `SriovNetwork` or `SriovIBNetwork`. `aicr validate`
+renders them from the recipe catalog selected for the run, `--data` included,
+before the validator Job starts. The scheduler
+places each pod on a Ready, uncordoned node with a free unit of the network's
+resource, through a node affinity, so the probe never takes a unit the
+scheduler has given a workload. When the run passes `--toleration`, a node
+with a `NoSchedule` or `NoExecute` taint those tolerations do not cover is
+not used. The pod requests one unit, names the network
+in its `k8s.v1.cni.cncf.io/networks` annotation, lists its interfaces, and
+exits. The check then reads the pod's Multus `network-status` and requires
+that:
+
+- the network has an entry whose interface exists in the pod;
+- when the network assigns addresses, each address is configured on that
+  interface, inside the network's declared range, and outside every pod
+  subnet allocated to a node, and every address family the known ranges cover
+  has an address. The declared range comes from the network's nv-ipam IPPool,
+  or from a host-local `subnet` or `ranges` or a whereabouts `range` or
+  `ipRanges` in its CNI config; an IPAM type whose range the check does not
+  read, or a pool the recipe does not ship, is reported as not asserted for
+  the addresses of that family. The pod subnets come from each node's
+  `spec.podCIDRs` and the OVN-Kubernetes `k8s.ovn.org/node-subnets`
+  annotation. The cluster-wide pod CIDR is not read, so an address inside the
+  cluster's pod range but outside every subnet currently allocated to a node
+  is not reported. When no node has a pod subnet, the overlap is reported as
+  not evaluated;
+- an attachment that uses the `sriov` or `ib-sriov` CNI, which includes every
+  `SriovNetwork` and `SriovIBNetwork`, carries the VF's PCI address.
+
+Each network gets its own `RESULT:` line. It sends no traffic between nodes;
+that is the job of the `nccl-all-reduce-bw-net` performance check. A network
+is skipped rather than failed when every unit of its resource is requested by
+running workloads (busy), or when every node that advertises it is cordoned or
+carries a taint the run's `--toleration` does not cover (unschedulable). A
+probe the scheduler cannot place for lack of a unit, or the kubelet rejects
+because no unit could be allocated, counts as busy only when other workloads
+hold every unit; otherwise a unit may be unhealthy, and the network fails.
+Units held by the check's own probes are not counted as workloads: two
+networks that share a resource with one free unit are probed one after the
+other. When no network passed or failed, the check skips with
+`nodes-busy` if at least one was busy, and with `no-schedulable-gpu-nodes` if
+all were unschedulable. The failures name their cause:
+
+| Message excerpt | Cause | Fix |
+|-----------------|-------|-----|
+| `has no entry for <namespace>/<name>`, or `Multus attached no network` | The pod ran on the primary network alone: the node's CNI chain has no Multus, as on NVKE before the recipe installs it | Deploy the recipe's `network-operator`, whose NicClusterPolicy installs Multus, and check its DaemonSet on that node |
+| `the probe pod never started: FailedCreatePodSandBox: ...` | Multus is present but failing, for example an expired token (`Unauthorized`) or a stale config | Act on the quoted kubelet message; for an expired token, restart the Multus DaemonSet |
+| `uncordoned node(s) are NotReady` | Every uncordoned node that advertises the resource is NotReady. On OKE GB300, CRI-O waits for Multus, so a node whose Multus never wrote its config stays NotReady | Fix the kubelet or the node's CNI; for OKE GB300, check the Multus pod on that node |
+| `may not be registered on that node` | The kubelet rejected the probe with `OutOf<resource>`: the device plugin for the network's resource is not registered there | Check the device-plugin pod on that node |
+| `a unit may be unhealthy` | The kubelet had no unit of the resource for the probe although other pods request fewer than the node advertises | Check the device plugin's health reporting for that node's VFs |
+| `is not configured on <interface>` | Multus reported an address the probe did not find on the interface | Check the IPAM plugin and the CNI's address configuration |
+| `the scheduler could not place the probe` | The scheduler refused the node for a reason other than a busy unit | Act on the quoted scheduler message |
+
+The check has run only against fake clusters so far, not against a live
+tenant.
+
+The probes run in a per-run `aicr-gpu-test-*` namespace that the check deletes
+when it finishes and that [`aicr sweep`](cli-reference.md#aicr-sweep) reclaims
+after a killed run. The probe image is `docker.io/library/busybox:1.37`; a
+`--image-pull-secret` is copied into the namespace for it.
 
 ## `ai-service-metrics` on your own metrics backend
 
@@ -132,8 +206,8 @@ is installed on the cluster.
 | Check | Transport | Default applicability (from recipe criteria) |
 |---|---|---|
 | `nccl-all-reduce-bw` | Auto-detect (whatever NCCL picks) | H100/H200 on EKS, H100 on GKE (GPUDirect TCPXO), H100 on AKS (ND-series InfiniBand — NCCL's built-in IB/verbs transport over the `rdma/hca_shared_devices_a` shared device pool), and B200/GB200 on self-managed clusters (`service=any`). Preserves the pre-variant behavior. |
-| `nccl-all-reduce-bw-net` | NET (EFA on EKS; built-in IB/verbs on OKE and NVKE) | GB200 + EKS, GB200 + OKE, GB200 + NVKE, GB300 + EKS, GB300 + OKE, and VR200 + NVKE. Asserts the intended NET fabric actually carried traffic — EFA on EKS; on OKE, the NVL72 InfiniBand east-west fabric (`nvidia.com/mlnxnics` shared HCAs) for GB200 and RoCE over SR-IOV VFs (`nvidia.com/mlnxnics` VFs attached through the `rdma-net` network) for GB300; on NVKE, the per-rail SR-IOV VFs (`nvidia.com/sriov_resource_rail_<n>`), over InfiniBand for GB200 and RoCE v2 for VR200 — catching silent fallback to Socket when GPUDirect RDMA is unavailable. A driver preflight gates the GB200 combinations and GB300 + EKS — see [Grace Blackwell NET preflight](#grace-blackwell-net-preflight-gpudirect-rdma-prerequisites). |
-| `nccl-all-reduce-bw-nvls` | NVLS (MNNVL across an NVL72 IMEX domain) | GB200 + EKS, GB200 + OKE, GB200 + NVKE, GB200 + GKE (A4X GPUDirect-RDMA/gIB carries the IMEX/NVLink fabric traffic; gIB is the transport driver, not the NCCL algorithm), GB300 (EKS, OKE, NVKE, generic), VR200 + RKE2, and VR200 + NVKE. Asserts the NVLS communicator actually initialized. Catches silent fallback to the NET fabric (EFA on EKS, InfiniBand on OKE GB200 and NVKE, RoCE on OKE GB300), or gIB/RDMA initialization failure (GKE), when the IMEX domain is misconfigured. |
+| `nccl-all-reduce-bw-net` | NET (EFA on EKS; built-in IB/verbs on OKE and NVKE) | GB200 + EKS, GB200 + OKE, GB200 + NVKE, GB300 + EKS, GB300 + OKE, Vera Rubin NVL72 + NVKE, and GB10 + NVKE. Asserts the intended NET fabric actually carried traffic — EFA on EKS; on OKE, the NVL72 InfiniBand east-west fabric (`nvidia.com/mlnxnics` shared HCAs) for GB200 and RoCE over SR-IOV VFs (`nvidia.com/mlnxnics` VFs attached through the `rdma-net` network) for GB300; on NVKE, the per-rail SR-IOV VFs (`nvidia.com/sriov_resource_rail_<n>`), over InfiniBand for GB200 and RoCE v2 for Vera Rubin NVL72, and for GB10 (two DGX Sparks linked port to port) RoCE v2 through the `rdma/hca_shared_devices_a` shared pool, without GPUDirect RDMA, which DGX Spark does not support — catching silent fallback to Socket when GPUDirect RDMA is unavailable. Whether the VF networks attach at all is checked by the deployment phase, which runs before the performance phase when both are selected — see [Secondary network attachment](#secondary-network-attachment). A driver preflight gates the GB200 combinations and GB300 + EKS — see [Grace Blackwell NET preflight](#grace-blackwell-net-preflight-gpudirect-rdma-prerequisites). GB10 + NVKE instead checks that every target node advertises the same non-zero `rdma/hca_shared_devices_a`, so a missing RDMA shared device plugin fails before any TrainJob starts. |
+| `nccl-all-reduce-bw-nvls` | NVLS (MNNVL across an NVL72 IMEX domain) | GB200 + EKS, GB200 + OKE, GB200 + NVKE, GB200 + GKE (A4X GPUDirect-RDMA/gIB carries the IMEX/NVLink fabric traffic; gIB is the transport driver, not the NCCL algorithm), GB300 (EKS, OKE, NVKE, generic), Vera Rubin NVL72 + RKE2, and Vera Rubin NVL72 + NVKE. Asserts the NVLS communicator actually initialized. Catches silent fallback to the NET fabric (EFA on EKS, InfiniBand on OKE GB200 and NVKE, RoCE on OKE GB300), or gIB/RDMA initialization failure (GKE), when the IMEX domain is misconfigured. |
 
 The applicability column is the *default*, derived from the recipe's
 `criteria`. A recipe whose criteria fall outside it can still run these
@@ -175,7 +249,8 @@ runs, prefer pinning by digest (`name@sha256:...`) over a mutable tag.
 **Choosing the self-installed Kubeflow Trainer release.** When the cluster has
 no Kubeflow Trainer and the recipe does not enable `kubeflow-trainer`, the NCCL
 checks install a temporary Trainer from GitHub and remove it afterward. The
-release defaults to the `kubeflow-trainer` pin in `recipes/registry.yaml`. When
+release defaults to the `kubeflow-trainer` pin in the selected catalog's
+`registry.yaml`, which is `recipes/registry.yaml` without `--data`. When
 the recipe has no `kubeflow-trainer` ref, set `AICR_NCCL_TRAINER_VERSION` in
 the `env` block of each NCCL catalog entry that runs (for example through a
 `--data` overlay) to choose a different release without rebuilding the
@@ -211,7 +286,10 @@ RoCE: each worker pod requests the node's four SR-IOV VFs
 network, and NCCL reads the node topology that `nvidia-tuned` writes to
 `/etc/nccl/topo.xml`. On `BM.GPU.GB300.4` nodes with NCCL 2.29.2, the 16 GiB bus
 bandwidth measured 363 GB/s (NET) and 836 GB/s (NVLS) on 2 nodes, and 376 GB/s
-and 909 GB/s on 4.
+and 909 GB/s on 4. The deployment phase, which runs before the performance
+phase when both are selected, includes `secondary-network-attachment`, which
+attaches `rdma-net` to a probe pod. The network assigns no address, so that
+check asserts only the interface.
 
 ```bash
 # Capture snapshot, generate training recipe, validate the performance phase.
@@ -393,8 +471,8 @@ the GPU nodes, exactly as `service: any` recipes do. When `--node-selector`
 is passed it replaces the automatic filters rather than narrowing them.
 
 Valid profiles are the pairs in the applicability table above: `b200/any`,
-`gb200/any`, `gb200/eks`, `gb200/gke`, `gb200/nvke`, `gb200/oke`, `gb300/eks`, `gb300/generic`,
-`gb300/nvke`, `gb300/oke`, `h100/aks`, `h100/eks`, `h100/gke`, `h200/eks`, `vr200/nvke`, `vr200/rke2`. A
+`gb10/nvke`, `gb200/any`, `gb200/eks`, `gb200/gke`, `gb200/nvke`, `gb200/oke`, `gb300/eks`, `gb300/generic`,
+`gb300/nvke`, `gb300/oke`, `h100/aks`, `h100/eks`, `h100/gke`, `h200/eks`, `vera-rubin-nvl72/nvke`, `vera-rubin-nvl72/rke2`. A
 malformed or unknown value **fails** the check rather than silently skipping
 it. A valid profile that doesn't implement a requested variant (e.g.
 `gb200/eks` with the auto-detect `nccl-all-reduce-bw` check) skips just that
@@ -471,7 +549,7 @@ aicr validate -r recipe.yaml -s snapshot.yaml \
 The supplied runtime **owns its fabric wiring end to end**: because the recipe
 opted in explicitly, the validator bypasses the compiled applicability gate and
 skips every service-specific *setup* step — EFA/TCPXO/RDMA NIC discovery, the
-GB200-NVreg / GKE-TCPXO preflights, and NVLS/IMEX auto-provisioning (except as
+GB200-NVreg / GKE-TCPXO / GB10 shared-RDMA preflights, and NVLS/IMEX auto-provisioning (except as
 described for IMEX below). It renders the runtime, sizes it (against the
 runtime's own `nodeSelector` when it pins one, so `WorkerCount` matches
 placement), applies it alongside the shared `TrainJob`, and evaluates the
@@ -554,10 +632,17 @@ Three Cluster Readiness Engine (CRE) checks run against public CRE
 (`nvcre.nvidia.com`, [cluster-readiness-engine](https://github.com/NVIDIA/cluster-readiness-engine)).
 None of them branches on service or accelerator; which combinations are
 qualified is recorded as data. Shipped overlays keep the TrainJob
-`nccl-all-reduce-bw*` path. The one exception is
-`gb300-eks-ubuntu-training-kubeflow`, which installs `nvcre` and declares
+`nccl-all-reduce-bw*` path. The exceptions are three kubeflow leaves, which
+install `nvcre`. `h100-eks-ubuntu-training-kubeflow` and
+`h100-aks-ubuntu-training-kubeflow` declare `nccl-cre-all-reduce-bw` with
+`>= 300` and `cre-training-goodput` with `>= 0.4`; the CRE check stands in for
+`nccl-all-reduce-bw`, and the goodput check adds coverage. Both stay on the
+registry's Kubeflow Trainer `2.4.0` rather than the `2.2.1` NVCRE v0.12.0
+documents. Both checks have passed on `2.4.0` on `aks` x `h100` only; the EKS
+H100 runs were on Trainer `2.2.0` and `2.2.1`.
+`gb300-eks-ubuntu-training-kubeflow` declares
 `nccl-cre-all-reduce-bw` with `>= 700` and `nccl-cre-all-reduce-bw-net` with
-`>= 30`. CRE reports one peak bus bandwidth, which on an NVL72 fabric is the
+`>= 40`. CRE reports one peak bus bandwidth, which on an NVL72 fabric is the
 NVLS path, so `nccl-cre-all-reduce-bw` stands in for
 `nccl-all-reduce-bw-nvls`. `nccl-cre-all-reduce-bw-net` is the same run with
 NVLS and MNNVL disabled, so its peak is the EFA path alone, and it stands in for
@@ -566,13 +651,17 @@ are reported as skipped (`superseded-by-cre`). A CRE NCCL check supersedes its
 TrainJob check only when the recipe both lists it in `performance.checks` and
 declares its constraint, on a combination qualified for that variant; a
 constraint declared without the check leaves the TrainJob check running. The
-same rule covers `eks` x `h100`: a recipe that opts into
+same rule covers `eks` x `h100`, `gke` x `h100` and `aks` x `h100`: a recipe that opts into
 `nccl-cre-all-reduce-bw` there skips `nccl-all-reduce-bw` as
-`superseded-by-cre`. The net floor is 30, below the 40
-the TrainJob check holds: on the newer `nccl-tests` image CRE selects (NCCL
-2.31.2, aws-ofi-nccl 1.21.1) the EFA-only path measures about 31 GB/s, against
-about 45 on the image the TrainJob check uses, and the NVCRE team is treating
-that as a regression to fix. Raise the floor once it is fixed. On every other
+`superseded-by-cre`. The net floor is 40, the same as the TrainJob check. On
+the newer `nccl-tests` image CRE selects (NCCL 2.31.2, aws-ofi-nccl 1.21.1) the
+EFA-only path measures about 31 GB/s by default, because the NCCL tuner picks
+Ring over Tree for AllReduce
+([NVIDIA/nccl#2630](https://github.com/NVIDIA/nccl/issues/2630)), so the check
+also sets `NCCL_ALGO=Tree`. Tree measured about 46 GB/s in the
+[#3911](https://github.com/NVIDIA/aicr/issues/3911) diagnostic run, and
+46.90 GB/s through this check on CRE v0.12.0 on 2026-12-01 (2x
+p6e-gb300r.36xlarge). On every other
 overlay, nothing below runs unless you ask for it.
 
 Enabling a CRE check takes two steps and needs both. Add the `nvcre` component
@@ -605,16 +694,23 @@ percentage (`>= 50`) can never be satisfied.
 
 | Check | What it measures | Qualified combinations |
 |---|---|---|
-| `nccl-cre-all-reduce-bw` | Bus bandwidth from a CRE `Certification` `BandwidthMeasurement`; AICR still asserts the transport from launcher logs | `eks` x `h100`, `eks` x `gb300` |
-| `nccl-cre-all-reduce-bw-net` | The same run with `NCCL_NVLS_ENABLE=0` and `NCCL_MNNVL_ENABLE=0` set through `spec.env`, so the peak is the EFA/NET path | `eks` x `gb300` |
-| `cre-training-goodput` | Runtime goodput from a CRE `Certification` `GoodputMeasurement` | `eks` x `h100` |
+| `nccl-cre-all-reduce-bw` | Bus bandwidth from a CRE `Certification` `BandwidthMeasurement`; AICR still asserts the transport from launcher logs, falling back to the `status.transport` CRE recorded when the log has no `Using network` banner or cannot be read | `eks` x `h100`, `eks` x `gb300`, `gke` x `h100`, `aks` x `h100` |
+| `nccl-cre-all-reduce-bw-net` | The same run with `NCCL_NVLS_ENABLE=0` and `NCCL_MNNVL_ENABLE=0` set through `spec.env`, so the peak is the EFA/NET path, plus `NCCL_ALGO=Tree` until NVIDIA/nccl#2630 is fixed | `eks` x `gb300` |
+| `cre-training-goodput` | Runtime goodput from a CRE `Certification` `GoodputMeasurement` | `eks` x `h100`, `eks` x `gb300`, `gke` x `h100`, `aks` x `h100` |
 
 The catalog entry each check drives, and the node footprint it runs on, come
 from the qualification record rather than the check: for
-`nccl-cre-all-reduce-bw` on `eks` x `h100`, `communication/nccl-all-reduce` on
-two nodes, and for `cre-training-goodput` on `eks` x `h100`,
-`training/nemotron5-8b` on two nodes. A combination that no entry records as
+`nccl-cre-all-reduce-bw` on `eks` x `h100`, `eks` x `gb300`, `gke` x `h100` and `aks` x `h100`,
+`communication/nccl-all-reduce` on two nodes, and for `cre-training-goodput` on `eks` x `h100`,
+`eks` x `gb300`, `gke` x `h100` and `aks` x `h100`, `training/nemotron5-8b` on two nodes. A combination that no entry records as
 qualified skips with an unsupported-target reason.
+
+On `aks` x `h100` the entries also submit `spec.nicResourceName:
+rdma/hca_shared_devices_a`. CRE requests `nvidia.com/mlnxnics` by default and
+does not detect the NIC resource on Azure, while the Network Operator's shared
+RDMA device plugin advertises the ND-series InfiniBand NICs under the
+`rdma/` name. Without it the workers stay Pending on `Insufficient
+nvidia.com/mlnxnics` and the check times out without a verdict.
 
 The record also pins each entry's workload image by digest, and the check
 submits it as the category's `options.image`, so the run pulls the bytes the
@@ -626,25 +722,55 @@ runs: the EFA `nccl-tests` image for `nccl-cre-all-reduce-bw`, and
 `nvcr.io/nvidia/pytorch:25.08-py3` for `cre-training-goodput`. The `eks` x
 `gb300` entries of both NCCL checks pin a newer `nccl-tests` image (NCCL
 2.31.2) recorded in `recipes/components/nvcre/workload-images-gb300.yaml`
-instead. With the pin,
+instead. The `aks` x `h100` entries pin `nvcr.io/nvidia/pytorch:26.01-py3`
+(`nccl-cre-all-reduce-bw`) and `nvcr.io/nvidia/pytorch:25.08-py3`
+(`cre-training-goodput`), recorded in
+`recipes/components/nvcre/workload-images-azure.yaml`. With the `eks` pins,
 the NCCL launcher's SSH-permissions init container also runs `nccl-tests`
 rather than `nvcr.io/nvidia/pytorch:26.01-py3`, so the NCCL check no longer
 pulls that image. A mirror for a disconnected cluster has to serve the
 images its combination pins at the recorded digests:
-`workload-images.yaml` for `eks` x `h100`, and `workload-images-gb300.yaml`
-for `eks` x `gb300`.
+`workload-images.yaml` for `eks` x `h100`, `workload-images-gb300.yaml`
+for `eks` x `gb300`, and `workload-images-azure.yaml` for `aks` x `h100`. The `gke` x `h100` entry of `nccl-cre-all-reduce-bw`
+pins no image: CRE picks the workload image from the TCPXO plugin release it
+detects on the cluster (`nvcr.io/nvidia/pytorch:25.06-py3` for plugin v1.0.15
+and v1.0.16, `nvcr.io/nvidia/pytorch:26.01-py3` for v1.0.17), so no closure
+records a digest for it and the run pulls that image by tag. CRE also runs a
+`tcpxo-daemon` container from
+`us-docker.pkg.dev/gce-ai-infra/gpudirect-tcpxo/tcpgpudmarxd-dev`, by the tag
+Google pairs with the plugin release (`v1.0.21` for plugin v1.0.15, `v1.0.22`
+for v1.0.16, `v1.0.23` for v1.0.17) and with `imagePullPolicy: Always`, so a
+mirror for `gke` x `h100` has to serve that image and tag as well. The `gke` x
+`h100` entry of `cre-training-goodput` pins no image either, because no
+committed closure covers `gcp`: the run pulls the catalog's image by tag,
+`nvcr.io/nvidia/pytorch:25.06-py3` for plugin v1.0.15 and v1.0.16 and
+`nvcr.io/nvidia/pytorch:25.08-py3` for v1.0.17, so the `gke` mirror serves
+that image too.
+
+On every combination, `cre-training-goodput` also needs Megatron-LM source at
+pod start, and the image AICR pins does not carry it. The workload clones
+`https://github.com/NVIDIA/Megatron-LM.git` at the tag `core_v0.15.2`, which is
+a mutable tag rather than a commit, so the cluster needs egress to
+`github.com` and two runs can build different source. A disconnected cluster
+cannot run AICR's goodput check; see
+[Air-Gapped Image Mirroring](air-gap-mirror.md#aicr-agent-and-validator-images).
 
 #### Relation to the TrainJob check
 
-On `eks` x `h100`, a recipe that runs `nccl-cre-all-reduce-bw` skips
-`nccl-all-reduce-bw` as `superseded-by-cre`, so one validation run reports
+On `eks` x `h100`, `gke` x `h100` and `aks` x `h100`, a recipe that runs
+`nccl-cre-all-reduce-bw` skips `nccl-all-reduce-bw` as `superseded-by-cre`, so one validation run reports
 only the CRE result. The comparison below predates that supersession; to
-repeat it, run each check in a separate validation. `nccl-cre-all-reduce-bw`
-reads 1.65 GB/s (0.34%) higher than `nccl-all-reduce-bw` on the same two nodes:
-six back-to-back pairs on NVCRE v0.8.2 gave 486.76 to 489.01 GB/s for the
+repeat it, run each check in a separate validation. On `eks` x `h100`
+(2x p5.48xlarge), `nccl-cre-all-reduce-bw` reads 1.65 GB/s (0.34%) higher than
+`nccl-all-reduce-bw` on the same two nodes: six back-to-back pairs on NVCRE
+v0.8.2 gave 486.76 to 489.01 GB/s for the
 TrainJob check and 489.63 to 490.03 GB/s for the CRE check, with a per-pair
-offset of 0.92 to 3.14 GB/s. Both ran over `Using network Libfabric`; the CRE
-check asserts that from its launcher log, and the TrainJob check's default
+offset of 0.92 to 3.14 GB/s. On `gke` x `h100` (2x a3-megagpu-8g, NVCRE
+v0.12.0) three CRE runs gave 337.06 to 338.09 GB/s against 336.98 GB/s from the
+TrainJob check on the same nodes. On `aks` x `h100` (2x Standard_ND96isr_H100_v5,
+NVCRE v0.12.0) two CRE runs gave 461.86 and 457.68 GB/s over `IBext_v11`. On EKS both ran over `Using network Libfabric`; the CRE
+check asserts that from its launcher log (or, when the log has no banner or
+cannot be read, from the `status.transport` CRE recorded), and the TrainJob check's default
 template logs at `NCCL_DEBUG=WARN` so it cannot show it. That is the one
 difference in what the two checks demand: the CRE check fails a run that fell
 back to Socket, and the TrainJob check does not look. Both pass at 90% of the
@@ -660,9 +786,14 @@ it.
 
 The goodput figure depends on the step count, because startup time counts
 against it. The step count comes from the NVCRE catalog entry, so a figure
-belongs to the CRE version that produced it: 0.5723 on two nodes with
-v0.8.2, the pin at the time and not re-measured on v0.12.0 (462.05 TFLOPS per
-GPU), and 0.5835 on v0.6.0, both measured on a NodeWright-tuned cluster. Both are single measurements, so set the constraint
+belongs to the CRE version that produced it: on v0.12.0 it measured 0.5761 and 0.5807
+on two `eks` x `h100` nodes (458.90 and 468.90 TFLOPS per GPU), against 0.5723 on v0.8.2
+(462.05 TFLOPS per GPU) and 0.5835 on v0.6.0, all on a NodeWright-tuned cluster. It also
+measured 0.3736 and 0.3733 on two `eks` x `gb300` nodes (792.05 and 777.60 TFLOPS per
+GPU) and 0.7111 and 0.7029 on two `gke` x `h100` nodes (411.45 and 410.15 TFLOPS per GPU), and 0.6272 on two `aks` x `h100` nodes (427.20 TFLOPS per
+GPU, 0.99 s per step, no lost work). Startup time
+counts against the ratio, so it does not compare across accelerators. Treat each as a
+single measurement, and set the constraint
 as a floor below the value your cluster reaches, not at it. Run it on nodes
 that completed NodeWright tuning: on a cluster that had not, with the distro
 EFA driver, no hugepages, and an 8 MB memlock limit, a two-node run hung in NCCL
@@ -1082,7 +1213,7 @@ Skipping a CRE NCCL check (`nccl-cre-all-reduce-bw` or
 `nccl-cre-all-reduce-bw-net`) also ends its supersession: the validators no
 longer see that check's constraint, so the TrainJob check it replaces
 (`nccl-all-reduce-bw-nvls` or `nccl-all-reduce-bw-net` on `eks` x `gb300`,
-`nccl-all-reduce-bw` on `eks` x `h100`) runs instead of skipping
+`nccl-all-reduce-bw` on `eks` x `h100`, `aks` x `h100` and `gke` x `h100`) runs instead of skipping
 as `superseded-by-cre`. A lane without `nvcre` therefore falls back to TrainJob
 coverage rather than measuring nothing.
 
@@ -1306,7 +1437,8 @@ After the command finishes:
     ├── recipe.yaml               # canonical post-resolution recipe
     ├── snapshot.yaml             # snapshot at validate-time (minimized by default)
     ├── bom.cdx.json              # CycloneDX BOM (auto-generated from
-    │                             #   recipe + validator catalog when
+    │                             #   recipe, recorded validator images
+    │                             #   and observed cluster images when
     │                             #   --bom is omitted)
     ├── ctrf/                     # per-phase test results (per-test stdout/message omitted by default)
     ├── manifest.json             # per-file sha256 inventory
@@ -1316,14 +1448,23 @@ After the command finishes:
 
 The bundle is **minimized by default**. `snapshot.yaml` keeps only an
 allowlisted set of fields (dropping node names, provider instance IDs, the
-node label/taint set, OS tuning, loaded modules, and systemd config) and the
-CTRF reports omit per-test stdout/message. Each test's CTRF `extra` keeps only
+node label/taint set, OS tuning, loaded modules, systemd config, and workload
+image observations with Pod identities and full image references). The CTRF
+reports omit per-test stdout/message. Each test's CTRF `extra` keeps only
 allowlisted counts, measurements, thresholds, versions, allocation modes,
 transport, fabric, and runtime-source codes, the `nodeLocal` and
 `versionSatisfied` booleans, and skip-reason codes, never node names or IPs, and
-is omitted when none remain. The signed predicate records the applied policy in
-a `redaction` block, and the bundle self-verifies exactly like a full one. Pass
-`--full` to publish the raw payloads instead.
+is omitted when none remain. Each test that ran a validator Job lists, in
+`images`, the validator image, then any image the check reports itself (today,
+the inference performance check's aiperf-bench pod). Other pods a check
+launches, such as NCCL or conformance probe pods, are not listed. `images` keeps
+up to 16 well-formed image records, unaliased, including any mirror registry
+host. A record with no digest does not prove the image ran, and a digest
+identifies an image only together with its platform. A report's
+`environment.extra.catalog`, when present, keeps the mode and digest of the
+recipe catalog selected for the run. The signed predicate
+records the applied policy in a `redaction` block, and the bundle self-verifies
+exactly like a full one. Pass `--full` to publish the raw payloads instead.
 
 Commit `pointer.yaml` to its per-source path
 `recipes/evidence/<recipe>/<src>/<digest>.yaml` — the emit output prints
@@ -1344,9 +1485,10 @@ aicr evidence verify "recipes/evidence/${RECIPE}/${SRC}/${DIGEST}.yaml"
 `--push`, `--no-sign`, `--bom`, signing and registry options) are documented in
 the [`aicr validate` flag table](cli-reference.md#aicr-validate).
 
-By default, emission fails closed with `INVALID_REQUEST` when any validator
-image is not immutably pinned (a moving tag such as `:latest`, or a non-AICR
-registry without a digest), because the attestation names validators by tag.
+By default, emission fails closed with `INVALID_REQUEST` when a validator
+image lacks a recorded digest or platform and is not immutably pinned (a
+moving tag such as `:latest`, or a non-AICR registry without a digest),
+because the attestation cannot say which code that tag named.
 The usual cause is a stale `AICR_VALIDATOR_IMAGE_TAG`; unset it.
 `--allow-mutable-validator-tags` is the explicit opt-out: it emits anyway, so
 use it only for disposable evidence you will not publish. For the recommended
@@ -1577,6 +1719,21 @@ aicr validate \
   pods, the run lists pods in that component's namespace (for example
   `monitoring`) to warn when the placement selector matches nothing. Without
   `list pods` there, the run logs a lookup-failure warning and continues.
+- When the run gives up waiting on a check (a timeout, or a lost API
+  connection), it records the check as `other`, or with its own verdict if the
+  validator container had already exited, and then tries to delete the
+  workload namespaces the run's performance checks created: those labeled with
+  the run ID and the checks' ownership labels and named for the run
+  (`aicr-inference-perf-<h>` or `aicr-nccl-perf-<variant>-<h>`). That needs
+  `list`, `watch` and `delete` on `namespaces`. Neither the Role above nor the
+  AICR Operator's validation launcher grants them, so under either one the
+  List is refused (`Forbidden`) before anything is deleted, the namespaces stay
+  until you delete them, and `workload namespace cleanup failed: <cause>` is
+  appended to the check's message. The message never changes the check's
+  status, and cannot name the namespaces it could not list. The cleanup does
+  not run at all when the run is interrupted (canceled) or `--no-cleanup` is
+  set: the namespaces then stay, and the check's message says nothing about
+  them.
 - This changes who grants the validators' access, and when. It does not make
   the caller less powerful: an identity that can create Jobs in the validation
   namespace can run any image as that ServiceAccount, and one that can write
@@ -1716,6 +1873,23 @@ at all, so it is terminal regardless of `--fail-on-error` (see above).
 Fix: upgrade the cluster, or pick a recipe whose readiness constraints match
 the cluster's actual versions.
 
+### Validation input is too large
+
+```text
+validation input is 1310742 bytes, over the 1048576-byte limit of the ConfigMap that carries it to the validator Jobs
+```
+
+The run stops before any validator Job starts and exits 2 (`INVALID_REQUEST`).
+The validation input is the recipe's validation settings, components and
+constraints, and it reaches the Jobs in one ConfigMap, which Kubernetes caps
+at 1 MiB.
+
+Fix: reduce what the recipe sends. The usual cause is a large benchmark
+runtime. It is sent in full whether the recipe writes it inline as
+`nccl-benchmark-runtime` or names a file with `nccl-benchmark-runtime-ref`
+(see
+[Supplying a benchmark runtime for a private service](#supplying-a-benchmark-runtime-for-a-private-service)).
+
 ### Non-standard GPU labels or taints
 
 Default GPU-node discovery looks for `nodeGroup`, `node.kubernetes.io/instance-type`, or GPU-related label substrings. If your cluster uses custom labels, override the scheduling of inner workloads with `--node-selector` and `--toleration`:
@@ -1752,6 +1926,9 @@ Common reasons and their cause:
 | `failed to resolve nccl-benchmark-runtime-ref=… expected … in the --data tree` | `stderr` | The referenced runtime file is missing from `--data` (or `--data` wasn't passed) | Place the `TrainingRuntime` at `validators/performance/testdata/{accelerator}/{service}/runtime.yaml` in your `--data` dir — see [Supplying a benchmark runtime for a private service](#supplying-a-benchmark-runtime-for-a-private-service) |
 | `nccl-benchmark-runtime … must be a … TrainingRuntime … must declare a "node" replicatedJob` | `stdout` | The referenced file is not a Kubeflow `trainer.kubeflow.org/v1alpha1` `TrainingRuntime`, or lacks the `node` replicatedJob | Fix the runtime file to be a valid `TrainingRuntime` with a `node` replicatedJob |
 | `nccl-benchmark-runtime and nccl-benchmark-profile are mutually exclusive` | `stdout` | The recipe declares both escape hatches at once | Keep only one: borrow an embedded profile **or** supply your own runtime |
+| `no secondary network could be probed (<n> busy, <m> unschedulable)`, with `extra.skipReason` `nodes-busy` | `stdout` | `secondary-network-attachment` probed no network, and at least one had every unit of its resource requested by running workloads | Rerun when a workload releases a VF; see [Secondary network attachment](#secondary-network-attachment) |
+| `no secondary network could be probed (0 busy, <m> unschedulable)`, with `extra.skipReason` `no-schedulable-gpu-nodes`; per network, `all <n> node(s) advertising <resource> are cordoned` (or `... carry a taint the run's tolerations do not cover`) | `stdout` | Every node that advertises each network's resource is cordoned, or excluded by the run's `--toleration` | Uncordon a node that advertises the resource (`kubectl uncordon <node>`), or add a toleration for its taint, and rerun. NotReady nodes fail the check instead of skipping it; see [Secondary network attachment](#secondary-network-attachment) |
+| `the recipe ships no NetworkAttachmentDefinition, SriovNetwork or SriovIBNetwork` | `stdout`, and `extra.skipReason` as `component-not-in-recipe` | `secondary-network-attachment` has no secondary network to attach | None; the check applies only to recipes that ship one |
 | `skipped - no-cluster mode` | `message` | `--no-cluster` was passed — the runner short-circuits every phase before dispatching any Job | Remove the flag to run behavioral checks |
 | `named in skipChecks` | `message`, and `extra.skipReason` as `named-in-skip-checks` (the channel that survives bundle redaction) | The caller withheld this check with `--skip-check` or `spec.validate.execution.skipChecks` | Drop the name from the skip list to run it again; see [Skipping checks a run cannot satisfy](#skipping-checks-a-run-cannot-satisfy) |
 | `skipped due to previous phase failure` | `message` | `--fail-fast` was set and an earlier phase failed, so subsequent phases were skipped | Fix the earlier phase first, or drop `--fail-fast` to run all phases regardless |
@@ -1784,8 +1961,8 @@ accelerator driver or tools, and it must provide what the probe script runs on:
 a POSIX `/bin/sh`, `head` and `tr` (`timeout` is used when present). A
 distroless image cannot run the probe; mirroring the Ubuntu image is the
 simplest choice. When the mirror needs credentials, `--image-pull-secret`
-covers the probe too: every conformance check that creates a per-run namespace
-copies the named Secrets from the validator namespace into it and attaches
+covers the probe too: every deployment or conformance check that creates a
+per-run namespace copies the named Secrets from the validator namespace into it and attaches
 them to its probe pods, and the copies are deleted with the namespace. A
 Secret the flag names but the validator namespace lacks fails the check with
 `NotFound` before any probe is created.

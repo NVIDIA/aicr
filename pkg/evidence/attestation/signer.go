@@ -24,7 +24,7 @@ import (
 )
 
 // Signer signs the in-toto Statement carrying the recipe-evidence
-// predicate (v1 for unprofiled recipes, v2 for profiled ones).
+// predicate (v4 for new evidence; v1 through v3 stay verifiable).
 // statementJSON is the unsigned bytes from BuildStatement; the
 // signer DSSE-wraps it and produces a Sigstore bundle.
 //

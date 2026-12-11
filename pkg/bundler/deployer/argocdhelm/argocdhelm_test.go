@@ -15,6 +15,7 @@
 package argocdhelm
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -23,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path"
@@ -135,6 +137,44 @@ func TestGenerate(t *testing.T) {
 				}
 				if !strings.Contains(string(staticContent), "nvcr.io") {
 					t.Error("static/gpu-operator.yaml should contain static values like registry")
+				}
+			},
+		},
+		{
+			name: "repeated and overlapping dynamic paths keep their values",
+			input: &Generator{
+				RecipeResult: newRecipeResult("1.0.0", []recipe.ComponentRef{
+					{Name: "gpu-operator", Namespace: "gpu-operator", Type: recipe.ComponentTypeHelm, Source: "https://helm.ngc.nvidia.com/nvidia", Chart: "gpu-operator", Version: "v24.9.0"},
+				}),
+				ComponentValues: map[string]map[string]any{
+					"gpu-operator": {
+						"operator": map[string]any{"priorityClassName": "class-dynamic", "logLevel": "info"},
+						"extra":    map[string]any{"note": "note-dynamic"},
+					},
+				},
+				Version: "test",
+				RepoURL: "https://github.com/example/repo.git",
+				DynamicValues: map[string][]string{
+					"gpu-operator": {"extra.note", "extra.note", "operator.priorityClassName", "operator"},
+				},
+			},
+			assert: func(t *testing.T, outputDir string, _ *deployer.Output) {
+				t.Helper()
+				root, err := os.ReadFile(filepath.Join(outputDir, "values.yaml"))
+				if err != nil {
+					t.Fatalf("failed to read values.yaml: %v", err)
+				}
+				static, err := os.ReadFile(filepath.Join(outputDir, "static", "gpu-operator.yaml"))
+				if err != nil {
+					t.Fatalf("failed to read static values: %v", err)
+				}
+				for _, want := range []string{"class-dynamic", "note-dynamic"} {
+					if !strings.Contains(string(root), want) {
+						t.Errorf("values.yaml does not carry %q:\n%s", want, root)
+					}
+					if strings.Contains(string(static), want) {
+						t.Errorf("static values still carry %q:\n%s", want, static)
+					}
 				}
 			},
 		},
@@ -260,6 +300,56 @@ func TestGenerate(t *testing.T) {
 	}
 }
 
+// TestGenerate_MissingDynamicPathWarnings checks what is logged for a dynamic
+// path that has no value: that an empty placeholder is introduced, or that
+// none is because the path lies under a dynamic value that is not a map. A
+// path that only holds a deeper placeholder is not reported as one.
+func TestGenerate_MissingDynamicPathWarnings(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	g := &Generator{
+		RecipeResult: newRecipeResult("1.0.0", []recipe.ComponentRef{
+			{Name: "gpu-operator", Namespace: "gpu-operator", Type: recipe.ComponentTypeHelm, Source: "https://helm.ngc.nvidia.com/nvidia", Chart: "gpu-operator", Version: "v24.9.0"},
+		}),
+		ComponentValues: map[string]map[string]any{
+			"gpu-operator": {"extra": map[string]any{"note": "scalar"}},
+		},
+		Version: "test",
+		RepoURL: "https://github.com/example/repo.git",
+		DynamicValues: map[string][]string{
+			"gpu-operator": {"extra.note", "extra.note.below", "extra.chain", "extra.chain.leaf"},
+		},
+	}
+	if _, err := g.Generate(context.Background(), t.TempDir()); err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+
+	const (
+		placeholder = "introducing empty placeholder"
+		none        = "no placeholder, it lies under a dynamic value that is not a map"
+	)
+	for path, want := range map[string]string{
+		"extra.chain.leaf": placeholder,
+		"extra.note.below": none,
+	} {
+		line := ""
+		for _, l := range strings.Split(logs.String(), "\n") {
+			if strings.Contains(l, "path="+path) && !strings.Contains(l, "path="+path+".") {
+				line = l
+			}
+		}
+		if !strings.Contains(line, want) {
+			t.Errorf("warning for %s = %q, want it to contain %q", path, line, want)
+		}
+	}
+	if got := strings.Count(logs.String(), "dynamic path not found in component values"); got != 2 {
+		t.Errorf("logged %d missing-path warnings, want 2 (none for extra.chain):\n%s", got, logs.String())
+	}
+}
+
 func TestGenerate_ProfileLockTemplate(t *testing.T) {
 	t.Run("unprofiled bundle emits no guard", func(t *testing.T) {
 		outputDir := t.TempDir()
@@ -347,6 +437,16 @@ func TestGenerate_ProfileLockTemplate(t *testing.T) {
 			{
 				name:      "non-map ancestor intersects",
 				extraArgs: []string{"--set-string", "gpuoperator.driver=blocked"},
+				wantErr:   true,
+			},
+			{
+				name:      "null ancestor the defaults lack still intersects",
+				extraArgs: []string{"--set-json", "gpuoperator.driver=null"},
+				wantErr:   true,
+			},
+			{
+				name:      "null component key the defaults lack still intersects",
+				extraArgs: []string{"--set-json", "gpuoperator=null"},
 				wantErr:   true,
 			},
 			{
@@ -545,6 +645,86 @@ func TestGenerate_ProfileLockTemplateBytes(t *testing.T) {
 	guard := readBundleFile(t, outputDir, "templates/"+profileLockTemplateName+".yaml")
 	if got := fmt.Sprintf("%x", sha256.Sum256(guard)); got != wantHash {
 		t.Fatalf("profile lock bytes changed: sha256 = %s, want %s\n%s", got, wantHash, guard)
+	}
+}
+
+// TestHelmTemplate_ProfileLockDynamicSiblings covers a profile-owned path whose
+// ancestors the root defaults populate, because a --dynamic sibling lives under
+// them. Helm coalescing erases an install-time null against those defaults
+// before the guard runs, so the guard must reject the ancestor's absence.
+func TestHelmTemplate_ProfileLockDynamicSiblings(t *testing.T) {
+	helmtest.RequireBinary(t)
+
+	result := newRecipeResult("v1.0.0", []recipe.ComponentRef{{
+		Name: "gpu-operator", Namespace: "gpu-operator", Chart: "gpu-operator",
+		Version: "v25.3.3", Type: recipe.ComponentTypeHelm,
+		Source: "https://helm.ngc.nvidia.com/nvidia",
+	}})
+	result.APIVersion = recipe.RecipeProfileAPIVersion
+	result.Metadata.SelectedProfile = &recipe.SelectedProfile{
+		Name:       "gpuStack",
+		Value:      "driver-installed",
+		OwnedPaths: map[string][]string{"gpu-operator": {"operator.runtimeClass"}},
+	}
+	g := &Generator{
+		RecipeResult: result,
+		ComponentValues: map[string]map[string]any{
+			"gpu-operator": {"operator": map[string]any{
+				"runtimeClass":      "nvidia",
+				"priorityClassName": "system-node-critical",
+			}},
+		},
+		DynamicValues: map[string][]string{"gpu-operator": {"operator.priorityClassName"}},
+		Version:       "v0.0.0-test",
+	}
+	outputDir := t.TempDir()
+	if _, err := g.Generate(t.Context(), outputDir); err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+
+	var root map[string]any
+	if err := yaml.Unmarshal(readBundleFile(t, outputDir, "values.yaml"), &root); err != nil {
+		t.Fatalf("parse root defaults: %v", err)
+	}
+	if _, present := component.GetValueByPath(root, "gpuoperator.operator.priorityClassName"); !present {
+		t.Fatal("dynamic sibling missing from root defaults; the null-ancestor cases would not exercise coalescing")
+	}
+	if _, present := component.GetValueByPath(root, "gpuoperator.operator.runtimeClass"); present {
+		t.Fatal("profile-owned path leaked into root defaults")
+	}
+
+	render := func(t *testing.T, args ...string) (string, error) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), helmTemplateTimeout)
+		defer cancel()
+		args = append([]string{"template", "test", outputDir, "--set", "repoURL=oci://example.test/aicr"}, args...)
+		out, err := exec.CommandContext(ctx, "helm", args...).CombinedOutput() //nolint:gosec // controlled test arguments
+		return string(out), err
+	}
+	for _, tt := range []struct {
+		name string
+		args []string
+	}{
+		{name: "no override"},
+		{name: "bundle defaults", args: []string{"-f", filepath.Join(outputDir, "values.yaml")}},
+		{name: "dynamic sibling", args: []string{"--set", "gpuoperator.operator.priorityClassName=other"}},
+		// The sibling is a leaf, not an ancestor of the owned path, so erasing it
+		// leaves the guard nothing to protect.
+		{name: "null dynamic sibling", args: []string{"--set-json", "gpuoperator.operator.priorityClassName=null"}},
+	} {
+		t.Run("allowed/"+tt.name, func(t *testing.T) {
+			if out, err := render(t, tt.args...); err != nil {
+				t.Fatalf("helm template error = %v\n%s", err, out)
+			}
+		})
+	}
+	for _, ancestor := range []string{"gpuoperator", "gpuoperator.operator"} {
+		t.Run("null/"+ancestor, func(t *testing.T) {
+			out, err := render(t, "--set-json", ancestor+"=null")
+			if err == nil || !strings.Contains(out, "install-time value intersects profile-owned path gpu-operator.operator.runtimeClass") {
+				t.Fatalf("null ancestor not rejected by the profile lock: err=%v\n%s", err, out)
+			}
+		})
 	}
 }
 
@@ -1368,7 +1548,7 @@ func TestWriteProfileLockTemplateRejectsUnownedExistingFile(t *testing.T) {
 			},
 		},
 	}}
-	_, _, err := g.writeProfileLockTemplate(templatesDir)
+	_, _, err := g.writeProfileLockTemplate(templatesDir, nil)
 	if err == nil {
 		t.Fatal("writeProfileLockTemplate() accepted a user-owned template collision")
 	}
@@ -1420,7 +1600,7 @@ spec:
 	}
 
 	_, _, err := transformApplication(
-		srcDir, templatesDir, folderName, componentName, "profilelock", []string{profileLockTemplateName},
+		srcDir, templatesDir, folderName, componentName, "profilelock", []string{profileLockTemplateName}, false,
 	)
 	if err == nil {
 		t.Fatal("transformApplication() error = nil, want collision rejection")
@@ -2157,7 +2337,7 @@ func TestConvertToSingleSourceWithValues(t *testing.T) {
 		},
 	}
 
-	err := convertToSingleSourceWithValues(app, "gpu-operator", "gpuOperator")
+	err := convertToSingleSourceWithValues(app, "gpu-operator", "gpuOperator", false)
 	if err != nil {
 		t.Fatalf("convertToSingleSourceWithValues() error = %v", err)
 	}
@@ -2262,7 +2442,7 @@ func TestConvertToSingleSource_MissingFields(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := convertToSingleSourceWithValues(tt.app, "test", "test")
+			err := convertToSingleSourceWithValues(tt.app, "test", "test", false)
 			if err == nil {
 				t.Error("expected error for malformed application")
 			}
@@ -2303,7 +2483,7 @@ func TestValuesBlockScalarMarshal(t *testing.T) {
 		},
 	}
 
-	if err := convertToSingleSourceWithValues(app, "gpu-operator", "gpuOperator"); err != nil {
+	if err := convertToSingleSourceWithValues(app, "gpu-operator", "gpuOperator", false); err != nil {
 		t.Fatalf("convertToSingleSourceWithValues error: %v", err)
 	}
 
@@ -2579,6 +2759,7 @@ func TestBundleGolden_HelmAndManifestOnly(t *testing.T) {
 	}
 
 	for _, rel := range []string{
+		"README.md", // inline README: install commands and Dynamic Values
 		"Chart.yaml",
 		"values.yaml",
 		"values.schema.json",        // install-time deployer.* schema gate
@@ -2649,6 +2830,7 @@ func TestBundleGolden_MixedComponent(t *testing.T) {
 	}
 
 	for _, rel := range []string{
+		"README.md", // inline README: --set flag and Dynamic Values for a nested path
 		"Chart.yaml",
 		"values.yaml",
 		"templates/aicr-stack.yaml",        // parent App, Helm-templated

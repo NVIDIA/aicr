@@ -36,6 +36,7 @@ import (
 
 	"aicr.run/pkg/chainsaw"
 	"aicr.run/pkg/errors"
+	"aicr.run/pkg/fileformat"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/serializer"
 )
@@ -367,9 +368,9 @@ func parseCRDNames(data []byte) ([]string, error) {
 	return sets.List(names), nil
 }
 
-// manifestCRDs returns the sorted names of the CRDs defined in
-// components/<componentName>/manifests/*.yaml in dp. Documents that do not
-// parse as YAML, such as Helm templates, are skipped.
+// manifestCRDs returns the sorted names of the CRDs defined in the .yaml and
+// .yml files directly under components/<componentName>/manifests in dp.
+// Documents that do not parse as YAML, such as Helm templates, are skipped.
 func manifestCRDs(ctx context.Context, dp recipe.DataProvider, componentName string) ([]string, error) {
 	dir := path.Join("components", componentName, "manifests")
 	names := sets.New[string]()
@@ -381,7 +382,7 @@ func manifestCRDs(ctx context.Context, dp recipe.DataProvider, componentName str
 			return err
 		case d.IsDir() && p != dir:
 			return fs.SkipDir
-		case d.IsDir() || path.Ext(p) != ".yaml":
+		case d.IsDir() || !fileformat.IsYAML(p):
 			return nil
 		}
 		data, err := dp.ReadFile(ctx, p)

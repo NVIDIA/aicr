@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -30,7 +31,9 @@ import (
 	"aicr.run/pkg/measurement"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/snapshotter"
+	"aicr.run/pkg/validator"
 	"aicr.run/pkg/validator/catalog"
+	"aicr.run/pkg/validator/ctrf"
 )
 
 // snapshotWithSensitiveData builds a snapshot whose measurements include the
@@ -45,6 +48,18 @@ func snapshotWithSensitiveData() *snapshotter.Snapshot {
 				SetString("source-node", "ip-10-0-248-107.ec2.internal").
 				SetString("provider-id", "aws:///us-west-2a/i-0123456789abcdef0").
 				SetString("provider", "eks")).
+			WithSubtype(measurement.Subtype{
+				Name: measurement.SubtypeK8sWorkloadImages,
+				Data: map[string]measurement.Reading{"coverage": measurement.Str("complete")},
+				Items: []measurement.ItemEntry{{
+					Context: map[string]string{
+						"namespace": "private-workloads", "pod": "internal-workload", "pod-uid": "fixture-workload-uid",
+					},
+					Data: map[string]measurement.Reading{
+						"requested-image": measurement.Str("registry.invalid/private/workload:stable"),
+					},
+				}},
+			}).
 			WithSubtype(measurement.Subtype{
 				Name: "slinky-slurm",
 				Data: map[string]measurement.Reading{
@@ -113,6 +128,8 @@ func TestEmit_MinimalByDefault_RedactsSnapshotAndRecordsPolicy(t *testing.T) {
 		"source-node", "provider-id", "i-0123456789abcdef0",
 		"custom-cost-center", "acct-99887766", "slinky-slurm",
 		"mariadb-operator", "controller/slurm/cluster",
+		measurement.SubtypeK8sWorkloadImages, "private-workloads", "internal-workload",
+		"fixture-workload-uid", "registry.invalid/private/workload:stable",
 	} {
 		if strings.Contains(string(body), secret) {
 			t.Errorf("redacted snapshot.yaml still contains %q:\n%s", secret, body)
@@ -184,7 +201,12 @@ func TestEmit_FullKeepsRawSnapshotAndNoRedaction(t *testing.T) {
 	if !strings.Contains(string(body), "provider-id") ||
 		!strings.Contains(string(body), "custom-cost-center") ||
 		!strings.Contains(string(body), "slinky-slurm") ||
-		!strings.Contains(string(body), "mariadb-operator") {
+		!strings.Contains(string(body), "mariadb-operator") ||
+		!strings.Contains(string(body), measurement.SubtypeK8sWorkloadImages) ||
+		!strings.Contains(string(body), "private-workloads") ||
+		!strings.Contains(string(body), "internal-workload") ||
+		!strings.Contains(string(body), "fixture-workload-uid") ||
+		!strings.Contains(string(body), "registry.invalid/private/workload:stable") {
 
 		t.Errorf("full bundle must retain raw snapshot detail:\n%s", body)
 	}
@@ -362,20 +384,31 @@ func TestSignAndPush_NoPushReturnsZeroOutcome(t *testing.T) {
 	}
 }
 
-// emitCatalog builds a validator catalog whose images carry the given tags.
-func emitCatalog(tags ...string) *catalog.ValidatorCatalog {
-	cat := &catalog.ValidatorCatalog{}
-	for i, tag := range tags {
-		cat.Validators = append(cat.Validators, catalog.ValidatorEntry{
-			Name:  fmt.Sprintf("check-%d", i),
-			Phase: "conformance",
-			Image: "ghcr.io/nvidia/aicr-validators/performance:" + tag,
-		})
+var testImageDigest = "sha256:" + strings.Repeat("1", 64)
+
+// plannedRun returns a passed conformance phase with one test per tag, each
+// recording a validator image with that tag and no digest.
+func plannedRun(tags ...string) *validator.PhaseResult {
+	tests := make([][]ctrf.PodImage, 0, len(tags))
+	for _, tag := range tags {
+		tests = append(tests, []ctrf.PodImage{{Image: "ghcr.io/nvidia/aicr-validators/performance:" + tag}})
 	}
-	return cat
+	return phaseWithImages(validator.PhaseConformance, tests...)
 }
 
-func TestMutableValidatorImages(t *testing.T) {
+// phaseWithImages returns a passed phase result with one test per element of
+// tests, each test carrying that element as its Images.
+func phaseWithImages(phase validator.Phase, tests ...[]ctrf.PodImage) *validator.PhaseResult {
+	report := &ctrf.Report{}
+	for i, images := range tests {
+		report.Results.Tests = append(report.Results.Tests, ctrf.TestResult{
+			Name: fmt.Sprintf("check-%d", i), Status: ctrf.StatusPassed, Images: images,
+		})
+	}
+	return &validator.PhaseResult{Phase: phase, Status: ctrf.StatusPassed, Report: report}
+}
+
+func TestUnpinnedValidatorImages(t *testing.T) {
 	tests := []struct {
 		name   string
 		images []ValidatorImage
@@ -398,17 +431,38 @@ func TestMutableValidatorImages(t *testing.T) {
 			"ghcr.io/nvidia/aicr-validators/conformance:edge",
 		}},
 		{"empty ref is skipped", []ValidatorImage{{Image: ""}}, nil},
+		{"recorded digest and platform pin a mutable tag", []ValidatorImage{
+			{Image: "ghcr.io/nvidia/aicr-validators/conformance:edge", Digest: testImageDigest, Platform: "linux/amd64"},
+			{Image: "ghcr.io/nvidia/aicr-validators/performance:edge"},
+		}, []string{"ghcr.io/nvidia/aicr-validators/performance:edge"}},
+		{"digest without a platform is unpinned", []ValidatorImage{
+			{Image: "ghcr.io/nvidia/aicr-validators/conformance:edge", Digest: testImageDigest},
+		}, []string{"ghcr.io/nvidia/aicr-validators/conformance:edge"}},
+		{"platform without a digest is unpinned", []ValidatorImage{
+			{Image: "ghcr.io/nvidia/aicr-validators/conformance:edge", Platform: "linux/amd64"},
+		}, []string{"ghcr.io/nvidia/aicr-validators/conformance:edge"}},
+		{"immutable ref needs no digest or platform", []ValidatorImage{
+			{Image: "example.com/x/check@" + testImageDigest},
+		}, nil},
+		{"digest-less run is reported beside a pinned run of the same ref", []ValidatorImage{
+			{Image: "ghcr.io/nvidia/aicr-validators/conformance:edge", Digest: testImageDigest, Platform: "linux/amd64"},
+			{Image: "ghcr.io/nvidia/aicr-validators/conformance:edge"},
+		}, []string{"ghcr.io/nvidia/aicr-validators/conformance:edge"}},
+		{"unpinned ref is reported once", []ValidatorImage{
+			{Image: "ghcr.io/nvidia/aicr-validators/conformance:edge"},
+			{Image: "ghcr.io/nvidia/aicr-validators/conformance:edge", Digest: testImageDigest},
+		}, []string{"ghcr.io/nvidia/aicr-validators/conformance:edge"}},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := MutableValidatorImages(tt.images)
+			got := UnpinnedValidatorImages(tt.images)
 			if len(got) != len(tt.want) {
-				t.Fatalf("MutableValidatorImages() = %v, want %v", got, tt.want)
+				t.Fatalf("UnpinnedValidatorImages() = %v, want %v", got, tt.want)
 			}
 			for i := range got {
 				if got[i] != tt.want[i] {
-					t.Errorf("MutableValidatorImages()[%d] = %q, want %q", i, got[i], tt.want[i])
+					t.Errorf("UnpinnedValidatorImages()[%d] = %q, want %q", i, got[i], tt.want[i])
 				}
 			}
 		})
@@ -418,11 +472,11 @@ func TestMutableValidatorImages(t *testing.T) {
 func TestEmit_RejectsMutableValidatorTag(t *testing.T) {
 	dir := t.TempDir()
 	_, err := Emit(context.Background(), EmitOptions{
-		OutDir:      dir,
-		Recipe:      emitRecipe(),
-		Snapshot:    snapshotWithSensitiveData(),
-		Catalog:     emitCatalog("v1.0.0", "edge"),
-		AICRVersion: "v0.0.0-test",
+		OutDir:       dir,
+		Recipe:       emitRecipe(),
+		Snapshot:     snapshotWithSensitiveData(),
+		PhaseResults: []*validator.PhaseResult{plannedRun("v1.0.0", "edge")},
+		AICRVersion:  "v0.0.0-test",
 	})
 	if err == nil {
 		t.Fatal("expected Emit to fail closed on a mutable validator tag")
@@ -449,7 +503,7 @@ func TestEmit_AllowMutableValidatorTagsOptsOut(t *testing.T) {
 		OutDir:                    dir,
 		Recipe:                    emitRecipe(),
 		Snapshot:                  snapshotWithSensitiveData(),
-		Catalog:                   emitCatalog("edge"),
+		PhaseResults:              []*validator.PhaseResult{plannedRun("edge")},
 		AllowMutableValidatorTags: true,
 		AICRVersion:               "v0.0.0-test",
 	})
@@ -464,22 +518,142 @@ func TestEmit_AllowMutableValidatorTagsOptsOut(t *testing.T) {
 	}
 }
 
+func TestEmit_RecordedDigestPinsMutableTag(t *testing.T) {
+	const ref = "ghcr.io/nvidia/aicr-validators/performance:edge"
+	img := ctrf.PodImage{Image: ref, Digest: testImageDigest, Platform: "linux/amd64"}
+	res, err := Emit(context.Background(), EmitOptions{
+		OutDir:       t.TempDir(),
+		Recipe:       emitRecipe(),
+		Snapshot:     snapshotWithSensitiveData(),
+		PhaseResults: []*validator.PhaseResult{phaseWithImages(validator.PhaseConformance, []ctrf.PodImage{img})},
+		AICRVersion:  "v0.0.0-test",
+	})
+	if err != nil {
+		t.Fatalf("Emit with a recorded digest for a mutable tag: %v", err)
+	}
+	want := []ValidatorImage{ValidatorImage(img)}
+	if got := res.Bundle.Predicate.ValidatorImages; !reflect.DeepEqual(got, want) {
+		t.Errorf("predicate validatorImages = %+v, want %+v", got, want)
+	}
+}
+
+// TestEmit_ListsOnlyBundledReportImages verifies the predicate lists images
+// only from the report the bundle carries for each canonical phase.
+func TestEmit_ListsOnlyBundledReportImages(t *testing.T) {
+	const repo = "ghcr.io/nvidia/aicr-validators/conformance:"
+	earlier := ctrf.PodImage{Image: repo + "v1.0.0"}
+	later := ctrf.PodImage{Image: repo + "v2.0.0"}
+	tests := []struct {
+		name    string
+		results []*validator.PhaseResult
+	}{
+		{"later report for a phase wins", []*validator.PhaseResult{
+			phaseWithImages(validator.PhaseConformance, []ctrf.PodImage{earlier}),
+			phaseWithImages(validator.PhaseConformance, []ctrf.PodImage{later}),
+		}},
+		{"non-canonical phase is not listed", []*validator.PhaseResult{
+			phaseWithImages(validator.Phase("custom"), []ctrf.PodImage{earlier}),
+			phaseWithImages(validator.PhaseConformance, []ctrf.PodImage{later}),
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			res, err := Emit(context.Background(), EmitOptions{
+				OutDir:       t.TempDir(),
+				Recipe:       emitRecipe(),
+				Snapshot:     snapshotWithSensitiveData(),
+				PhaseResults: tt.results,
+				AICRVersion:  "v0.0.0-test",
+			})
+			if err != nil {
+				t.Fatalf("Emit: %v", err)
+			}
+			want := []ValidatorImage{ValidatorImage(later)}
+			if got := res.Bundle.Predicate.ValidatorImages; !reflect.DeepEqual(got, want) {
+				t.Errorf("predicate validatorImages = %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+func TestEmit_RejectsReportedImageWithoutDigest(t *testing.T) {
+	const ref = "ghcr.io/nvidia/aicr-validators/aiperf-bench:latest"
+	tests := []struct {
+		name  string
+		phase *validator.PhaseResult
+	}{
+		{"only run has no digest", phaseWithImages(validator.PhasePerformance, []ctrf.PodImage{{Image: ref}})},
+		{"one of two runs has no digest", phaseWithImages(validator.PhasePerformance,
+			[]ctrf.PodImage{{Image: ref, Digest: testImageDigest, Platform: "linux/amd64"}},
+			[]ctrf.PodImage{{Image: ref}},
+		)},
+		{"skipped test has no digest", &validator.PhaseResult{
+			Phase: validator.PhasePerformance, Status: ctrf.StatusPassed,
+			Report: &ctrf.Report{Results: ctrf.Results{Tests: []ctrf.TestResult{
+				{Name: "check-0", Status: ctrf.StatusSkipped, Images: []ctrf.PodImage{{Image: ref}}},
+			}}},
+		}},
+	}
+	for _, tt := range tests {
+		for _, full := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/full=%t", tt.name, full), func(t *testing.T) {
+				_, err := Emit(context.Background(), EmitOptions{
+					OutDir:       t.TempDir(),
+					Full:         full,
+					Recipe:       emitRecipe(),
+					Snapshot:     snapshotWithSensitiveData(),
+					PhaseResults: []*validator.PhaseResult{tt.phase},
+					AICRVersion:  "v0.0.0-test",
+				})
+				if err == nil || !strings.Contains(err.Error(), ref) {
+					t.Fatalf("Emit error = %v, want a refusal naming %s", err, ref)
+				}
+			})
+		}
+	}
+}
+
 func TestEmit_ImmutableValidatorTagsPass(t *testing.T) {
 	dir := t.TempDir()
 	if _, err := Emit(context.Background(), EmitOptions{
-		OutDir:      dir,
-		Recipe:      emitRecipe(),
-		Snapshot:    snapshotWithSensitiveData(),
-		Catalog:     emitCatalog("v1.0.0", "sha-1f27c0dc6e4617db9b505eb10ee9d910a08968aa", "uat-19283746"),
-		AICRVersion: "v0.0.0-test",
+		OutDir:       dir,
+		Recipe:       emitRecipe(),
+		Snapshot:     snapshotWithSensitiveData(),
+		PhaseResults: []*validator.PhaseResult{plannedRun("v1.0.0", "sha-1f27c0dc6e4617db9b505eb10ee9d910a08968aa", "uat-19283746")},
+		AICRVersion:  "v0.0.0-test",
 	}); err != nil {
 		t.Fatalf("Emit with immutable validator tags: %v", err)
 	}
 }
 
-// TestEmit_NilCatalogPasses guards the documented "pass nil when no catalog
-// was loaded" contract: no catalog means no validatorImages to vouch for, and
-// the gate must not turn that into a failure.
+func TestEmit_CatalogImagesAreNotRecorded(t *testing.T) {
+	cat := &catalog.ValidatorCatalog{
+		Metadata: &catalog.CatalogMetadata{Version: "v1.4.2"},
+		Validators: []catalog.ValidatorEntry{
+			{Name: "check-0", Phase: "conformance", Image: "ghcr.io/nvidia/aicr-validators/performance:edge"},
+		},
+	}
+	res, err := Emit(context.Background(), EmitOptions{
+		OutDir:       t.TempDir(),
+		Recipe:       emitRecipe(),
+		Snapshot:     snapshotWithSensitiveData(),
+		Catalog:      cat,
+		PhaseResults: []*validator.PhaseResult{phaseWithImages(validator.PhaseConformance, nil)},
+		AICRVersion:  "v0.0.0-test",
+	})
+	if err != nil {
+		t.Fatalf("Emit with an unrecorded mutable catalog image: %v", err)
+	}
+	pred := res.Bundle.Predicate
+	if len(pred.ValidatorImages) != 0 {
+		t.Errorf("predicate validatorImages = %+v, want none", pred.ValidatorImages)
+	}
+	if pred.ValidatorCatalogVersion != "v1.4.2" {
+		t.Errorf("predicate validatorCatalogVersion = %q, want v1.4.2", pred.ValidatorCatalogVersion)
+	}
+}
+
+// TestEmit_NilCatalogPasses checks that Emit accepts a nil Catalog.
 func TestEmit_NilCatalogPasses(t *testing.T) {
 	dir := t.TempDir()
 	if _, err := Emit(context.Background(), EmitOptions{

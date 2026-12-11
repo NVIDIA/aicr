@@ -76,12 +76,35 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Skips this workflow's jobs on a pull request whose only trigger is a
+  # .settings.yaml change that no nvsentinel job reads (#4281). Any routing
+  # failure runs them. See .github/actions/settings-route.
+  route:
+    # Other events always run everything, and the jobs below treat a
+    # skipped route as "run".
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      run: ${{ steps.route.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          # The merge commit and its base parent, which routing diffs.
+          fetch-depth: 2
+      - id: route
+        uses: ./.github/actions/settings-route
+        with:
+          groups: nvsentinel
+
   test:
+    needs: [route]
+    if: ${{ !cancelled() && (needs.route.result != 'success' || needs.route.outputs.run == 'true') }}
     name: NVSentinel External Remediation E2E
-    # mongod 8.0 before 8.0.35 exits at startup on the ubuntu-24.04 image's
-    # 7.0 kernel (https://jira.mongodb.org/browse/SERVER-131779). Return to
-    # ubuntu-24.04 once the Percona MongoDB pin is 8.0.35 or newer.
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     # The script's bounded waits sum to ~90 minutes worst case (node Ready 2,
     # cert-manager 10, Percona datastore 15, nvsentinel rollout 15, proto
     # fetch 1, monitor preconditions 3, then the three cases: declared fault
@@ -151,7 +174,7 @@ jobs:
           kubectl -n nvsentinel get daemonset,deployment,statefulset,perconaservermongodb,certificate,configmap
           kubectl -n nvsentinel get events --sort-by=.lastTimestamp
           kubectl -n nvsentinel describe pods --selector='!job-name'
-          for d in fault-quarantine node-drainer fault-remediation janitor labeler kubernetes-object-monitor health-events-analyzer; do
+          for d in fault-quarantine node-drainer fault-remediation janitor labeler nvidia-labeler kubernetes-object-monitor health-events-analyzer; do
             kubectl -n nvsentinel logs "deployment/$d" --tail=300
           done
           kubectl -n nvsentinel logs daemonset/platform-connectors -c platform-connector --tail=300

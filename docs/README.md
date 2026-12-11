@@ -1,14 +1,25 @@
 # AI Cluster Runtime (AICR)
 
-NVIDIA AI Cluster Runtime (AICR) generates validated, reproducible
-configuration artifacts for GPU-accelerated Kubernetes clusters.
+AI Cluster Runtime (AICR) is an open source project created by NVIDIA.
+It provides a common workflow for discovering cluster capabilities,
+selecting a recipe, generating deployment artifacts, and validating AI
+infrastructure on Kubernetes.
+
+The built-in catalog covers NVIDIA accelerators across several
+Kubernetes environments. Platform teams and community contributors can
+bring their own catalogs, add validation checks, and publish signed
+results from the environments they know. See the
+[recipe catalog](user/recipe-health.md) and
+[validation dashboard](https://validation.aicr.run/) for coverage and
+evidence for specific configurations.
+
 Given a description of your environment — cloud, accelerator, OS,
 intent — AICR emits the Helm, Argo CD, Flux, Helmfile, Terraform, or Fleet artifacts
 your deployment tool consumes. The output is hardware-aware,
 version-locked, and backed by SLSA Build Level 3 image provenance.
 
-For the project pitch, supported environments, and a feature
-overview, see the [repository README](https://github.com/NVIDIA/aicr).
+For built-in recipe coverage and a feature overview, see the
+[repository README](https://github.com/NVIDIA/aicr).
 
 ## Find Your Path
 
@@ -17,6 +28,7 @@ overview, see the [repository README](https://github.com/NVIDIA/aicr).
 | **User** — operator deploying AICR to provision or validate a cluster | [User Guide](https://github.com/NVIDIA/aicr/blob/main/docs/user/index.md) |
 | **Integrator** — engineer embedding AICR in a CI/CD pipeline, GitOps flow, or larger platform | [Integrator Guide](https://github.com/NVIDIA/aicr/blob/main/docs/integrator/index.md) |
 | **Contributor** — developer extending AICR or shipping recipes | [Contributor Guide](contributor/index.md) |
+| **Platform team** running AICR continuously inside a cluster (Preview) | [AICR Operator](operator/index.md) |
 
 ### User Guide
 
@@ -47,7 +59,7 @@ For pipelines and platforms that call AICR programmatically or host
 | Verify artifacts (SLSA, SBOM, attestations) | [Supply Chain Verification](integrator/supply-chain-verification.md) |
 | Contribute GPU capacity for real-hardware validation | [Contributing Validation Capacity](integrator/validation-capacity.md) |
 | Ship custom validators via `--data` | [Validator Extension](integrator/validator-extension.md) |
-| Platform-specific GPU setup | [AKS](integrator/aks-gpu-setup.md), [GKE](integrator/gke-gpu-setup.md), [OKE](integrator/oke-gpu-setup.md), [CoreWeave H100](integrator/cks-h100-setup.md), [CoreWeave RTX PRO 6000](integrator/cks-rtx-pro-6000-setup.md), [Nebius B300](integrator/nebius-b300.md), [EKS networking](integrator/eks-dynamo-networking.md), [GKE TCPXO networking](integrator/gke-tcpxo-networking.md), [GKE GB200 networking](integrator/gke-gb200-networking.md), [GKE A4X Max networking](integrator/gke-a4x-max-networking.md), [Talos](integrator/talos-integration.md), [OpenShift](integrator/openshift.md), [RKE2 VR200](integrator/rke2-vr200-setup.md), [k0s H200](integrator/k0s-h200-setup.md), [NVKE GB200](integrator/nvke-gb200-setup.md), [NVKE GB300](integrator/nvke-gb300-setup.md), [NVKE VR200](integrator/nvke-vr200-setup.md) |
+| Platform-specific GPU setup | [AKS](integrator/aks-gpu-setup.md), [GKE](integrator/gke-gpu-setup.md), [OKE](integrator/oke-gpu-setup.md), [CoreWeave H100](integrator/cks-h100-setup.md), [CoreWeave RTX PRO 6000](integrator/cks-rtx-pro-6000-setup.md), [Nebius B300](integrator/nebius-b300.md), [EKS networking](integrator/eks-dynamo-networking.md), [GKE TCPXO networking](integrator/gke-tcpxo-networking.md), [GKE GB200 networking](integrator/gke-gb200-networking.md), [GKE A4X Max networking](integrator/gke-a4x-max-networking.md), [Talos](integrator/talos-integration.md), [OpenShift](integrator/openshift.md), [RKE2 Vera Rubin NVL72](integrator/rke2-vera-rubin-nvl72-setup.md), [k0s H200](integrator/k0s-h200-setup.md), [NVKE GB200](integrator/nvke-gb200-setup.md), [NVKE GB300](integrator/nvke-gb300-setup.md), [NVKE Vera Rubin NVL72](integrator/nvke-vera-rubin-nvl72-setup.md), [NVKE GB10](integrator/nvke-gb10-setup.md) |
 
 ### Contributor Guide
 
@@ -93,7 +105,7 @@ Reference for the terms used across the docs site.
 | **Recipe** | Resolved configuration spec — component refs, constraints, deployment order — produced by `aicr recipe` from criteria or from a snapshot. |
 | **Criteria** | Query parameters that select a recipe: `service`, `accelerator`, `intent`, `os`, `platform`. `nodes` is carried as advisory metadata and does not filter overlays. |
 | **Overlay** | A recipe metadata file (`kind: RecipeMetadata`) under `recipes/overlays/` matched by criteria. Composes via single-parent inheritance (`spec.base`). |
-| **Mixin** | A composable fragment (`kind: RecipeMixin`) under `recipes/mixins/` carrying only `constraints` and `componentRefs`, referenced via `spec.mixins`. |
+| **Mixin** | A composable fragment (`kind: RecipeMixin`) under `recipes/mixins/` carrying only `constraints`, `componentRefs` and `requiredComponents`, referenced via `spec.mixins`. |
 | **Bundle** | Deployment artifacts emitted by `aicr bundle`: Helm values, manifests, install scripts, checksums. |
 | **Bundle set** | The output of `aicr bundle --split`: one helm bundle directory per registry class (`core`, then `ops`) under a root that holds the full `recipe.yaml`, `split.yaml`, `bundle-info.yaml`, `checksums.txt` and, with `--attest`, the attestation for the whole set (ADR-018). |
 | **Bundler** | The single, registry-driven generator (`pkg/bundler`) that turns each recipe component into bundle inputs (values, manifests) from its `recipes/registry.yaml` entry. There is no per-component bundler code. |

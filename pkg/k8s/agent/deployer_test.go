@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"slices"
 	"strings"
@@ -31,6 +32,7 @@ import (
 	"aicr.run/pkg/header"
 	"aicr.run/pkg/k8s/labels"
 	"aicr.run/pkg/k8s/pod"
+	"aicr.run/pkg/logging/loggingtest"
 	authv1 "k8s.io/api/authorization/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -178,10 +180,10 @@ func TestDeployer_EnsureRBAC(t *testing.T) {
 
 		// Default: nodes, pods, clusterpolicies, read-only Slinky CRs,
 		// official MariaDB CRs, read-only apps/daemonsets (OKE legacy
-		// device-plugin conflict evidence), StorageClasses, and Percona
-		// PerconaServerMongoDB CRs.
-		if len(cr.Rules) != 8 {
-			t.Errorf("expected 8 rules, got %d", len(cr.Rules))
+		// device-plugin conflict evidence), StorageClasses, Percona
+		// PerconaServerMongoDB CRs, and NodeResourceTopologies.
+		if len(cr.Rules) != 9 {
+			t.Errorf("expected 9 rules, got %d", len(cr.Rules))
 		}
 		ruleTests := []struct {
 			name      string
@@ -224,6 +226,13 @@ func TestDeployer_EnsureRBAC(t *testing.T) {
 				apiGroups: []string{"apps"},
 				resources: []string{"daemonsets"},
 				verbs:     []string{verbGet, verbList},
+			},
+			{
+				// Literals, not consts.go's constants, so a wrong constant fails here.
+				name:      "NodeResourceTopologies",
+				apiGroups: []string{"topology.node.k8s.io"},
+				resources: []string{"noderesourcetopologies"},
+				verbs:     []string{verbGet},
 			},
 		}
 		for _, tt := range ruleTests {
@@ -1067,7 +1076,7 @@ func TestCleanupResolvesUnconfirmedEntryBeforeDeleting(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
-			logs := captureLogs(t)
+			logs := loggingtest.CaptureText(t, slog.LevelDebug)
 			client := fake.NewClientset()
 
 			runID := testRunID
@@ -1682,7 +1691,7 @@ func TestCleanupSweepKeepsForeignConfigMapAtStagingName(t *testing.T) {
 	ctx := context.Background()
 	const ns = "test-namespace"
 	name := StagingConfigMapName(testRunID)
-	logs := captureLogs(t)
+	logs := loggingtest.CaptureText(t, slog.LevelDebug)
 
 	client := fake.NewClientset(&corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{

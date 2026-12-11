@@ -104,14 +104,18 @@ The monitor classifies every failure and the workflow branches on it, so infra
 flakiness never pages like a security event. A tamper (consistency break) or
 identity failure opens a security tracking issue that mentions the maintainers
 and posts a Slack page. An operational failure (Sigstore/Rekor/TUF/GitHub-API
-trouble) pages no one: a single red hourly job with no issue is a transient blip
-that self-heals, and only after three consecutive failed runs does a calm
-`area/ci` "degraded" issue open. That same degraded issue also covers a `degraded`
-classification, which is different: the identity catch-up is not converging (the
-log outpacing the bounded per-run scan). There the monitor completed every pass
-and will not self-heal, so its issue body gives a concrete remediation (more scan
-budget per run, or triage a held finding) rather than "wait for upstream". The job
-still goes red on any failure, and a later clean run closes both the security and
+trouble) pages no one: a single red hourly job with no issue is usually a
+transient blip that clears on a later run, and only after three consecutive
+failed runs does a calm `area/ci` "degraded" issue open. A persistent operational
+failure is usually an upstream outage, but it can also be an upstream API change
+the monitor needs a fix for: the 2026-11-06 move of the v2 shard under `/api/v2`
+failed every run until [#4172](https://github.com/NVIDIA/aicr/pull/4172). Read
+the run log's error before waiting one out. That same degraded issue also covers
+a `degraded` classification, which is different: the identity catch-up is not
+converging (the log outpacing the bounded per-run scan). There the monitor
+completed every pass and will not self-heal, so its issue body gives a concrete
+remediation (more scan budget per run, or triage a held finding). The job still
+goes red on any failure, and a later clean run closes both the security and
 degraded issues.
 
 This protects the trust root every AICR consumer depends on: the release
@@ -198,33 +202,30 @@ identity scan is a cheap job that always finishes.
 
 ### Why our own tool, not the upstream reusable workflow
 
-The upstream `sigstore/rekor-monitor` reusable workflow selects its Rekor API
-version and discovers shards from Sigstore's **default** signing config,
-`signing_config.v0.2.json`. That config lists only Rekor v1 and, per Sigstore's
-[rekor-evolution](https://blog.sigstore.dev/rekor-evolution/) plan, keeps v1 as
-the ecosystem default "for the foreseeable future". AICR opted into v2 **early**
-via a separate TUF target, `signing_config_rekor_v2.v0.2.json` (see `pkg/trust`),
-which the upstream tool never reads and exposes no flag to select. So pointing
-it at a v2 shard URL just falls through to v1 and fails.
+AICR opted into v2 **early** via a separate TUF target,
+`signing_config_rekor_v2.v0.2.json` (see `pkg/trust`). Sigstore's **default**
+signing config, `signing_config.v0.2.json`, lists only Rekor v1 and, per
+Sigstore's [rekor-evolution](https://blog.sigstore.dev/rekor-evolution/) plan,
+stays the ecosystem default "for the foreseeable future". Before
+[sigstore/rekor-monitor#1118](https://github.com/sigstore/rekor-monitor/pull/1118)
+(merged 2026-12-01), the upstream `sigstore/rekor-monitor` read only the default
+config, so a v2 shard URL fell through to v1 and failed. From #1118 on it reads
+the v2 target first. AICR has not run the upstream reusable workflow against v2.
 
-`tools/rekor-monitor` closes exactly that gap: it reads the v2 signing config
-AICR actually signs against (`trust.ResolveSigningConfig`) and then reuses the
-upstream rekor-monitor **library** packages for the security-critical work (tile
-consistency proofs and identity search), so we do not reimplement
-transparency-log verification. To inspect the current v2 shard the way the tool
-resolves it:
+Upstream still has no release allowlist, no identity scan that resumes across
+runs and reports `degraded` when it stops converging, and no classification that
+lets the workflow page only on a security signal. `tools/rekor-monitor` adds
+those, reads the v2 signing config AICR signs against
+(`trust.ResolveSigningConfig`), and reuses the upstream rekor-monitor
+**library** packages for the security-critical work (tile consistency proofs and
+identity search), so we do not reimplement transparency-log verification.
+Retiring it in favor of upstream needs upstream to cover those first. To inspect
+the current v2 shard the way the tool resolves it:
 
 ```bash
 go run ./cmd/aicr trust update --emit-signing-config signing-config.json
 jq -er '[.rekorTlogUrls[] | select(.majorApiVersion == 2)] | sort_by(.validFor.start) | last | .url' signing-config.json
 ```
-
-When Sigstore makes v2 the ecosystem default, `signing_config.v0.2.json` will
-list the v2 shards, the upstream reusable workflow can monitor v2 directly, and
-this tool can be retired. Until then upstream exposes no flag to point the
-monitor at a non-default signing config (it always reads
-`signing_config.v0.2.json`); a feature request for that would let early v2
-adopters drop this tool.
 
 ### Checkpoint and first run
 
@@ -430,10 +431,11 @@ Two things are deliberately out of scope, both tracked as follow-ups:
 - **Container-image OCI referrer attestations** (SBOM / OpenVEX / SLSA
   provenance, [#1982](https://github.com/NVIDIA/aicr/issues/1982)). Those live in
   ghcr.io's referrer store — a different system with a different retention and GC
-  model from GitHub Releases — and re-verifying seven images times seven
+  model from GitHub Releases — and re-verifying seven images times nine
   attestations each (provenance on the index and on each of the two platform
-  manifests, plus a CycloneDX SBOM and an OpenVEX document on each of those two
-  manifests) would add roughly forty-nine registry round-trips per run,
+  manifests, plus a CycloneDX SBOM, an OpenVEX document and a signed check
+  results Test Result on each of those two manifests) would add roughly
+  sixty-three registry round-trips per run,
   multiplying operational noise
   against the one signal this job exists to keep crisp. The images are already pulled and scanned weekly by
   `vuln-scan-images.yaml`. A registry-side sibling check must use
@@ -503,27 +505,56 @@ registry edit, `make bom-docs`, and the PR are separate, human-initiated work.
 
 ## PR Approval Reminder
 
-The repository requires a maintainer to approve CI for every external
-contributor's pull request. Until someone clicks **Approve and run workflows**,
-the PR's `pull_request` workflows, the Merge Gate included, do not run, and
-each new push needs another approval. A bot PR can wait the same way; pushing
-a signed maintainer commit to its branch also starts its CI.
+The repository requires a maintainer to approve CI for every pull request from
+an author outside the NVIDIA GitHub organization. Until someone clicks
+**Approve and run workflows**, the PR's `pull_request` workflows, the Merge
+Gate included, do not run, and each new push needs another approval. A bot PR
+can wait the same way; pushing a signed maintainer commit to its branch also
+starts its CI.
 
 `PR Approval Reminder` (`.github/workflows/pr-approval-notify.yaml`) runs at
 06:07, 11:07 and 15:07 Pacific time. It posts one Slack message listing the
 open, non-draft PRs whose latest commit is waiting for that approval, bot PRs
 included, oldest wait first. When nothing is waiting, it posts nothing. If the
-lookup fails or hangs, it posts a link to the run instead. A Slack delivery
-failure or a scheduled run that GitHub drops still leaves the channel quiet, so
-check the workflow's run history if reminders stop. A manual `workflow_dispatch`
-run only logs the message unless `notify_slack` is set. The reminder does not
-cover `/ok-to-test` or copy-pr-bot's `/ok to test`, which leave no pending
-state to query.
+lookup of waiting PRs fails or hangs, it posts a link to the run instead. A
+Slack delivery failure or a scheduled run that GitHub drops still leaves the
+channel quiet, so check the workflow's run history if reminders stop. A manual
+`workflow_dispatch` run only logs the message unless `notify_slack` is set. The
+reminder does not cover `/ok-to-test` or copy-pr-bot's `/ok to test`, which
+leave no pending state to query.
 
-Approving runs the contributor's code in AICR CI. Read the full diff first,
-looking hardest at `.github/`, the `Makefile`, `.goreleaser.yaml`, `tools/`,
-scripts, `go.mod` and `go.sum`, and tests, including fixtures. The reminder
-never approves anything itself.
+### CI Safety Verdict
+
+Each PR's line names the commit waiting for approval and carries the verdict
+of CodeRabbit's `ci-safety` check on it. The check is defined in
+`.coderabbit/pre-merge-checks/ci-safety.md` and reports as its own check run,
+red when it fails. CodeRabbit reads a fork PR's check from the base branch, so
+a contributor cannot change it, and `.coderabbit.yaml` lifts CodeRabbit's
+default exclusions for Go and module files and for `package-lock.json`, so the
+check sees every file Go compiles and the npm lockfile the docs gate installs
+from.
+
+| Verdict | Meaning |
+|---------|---------|
+| `pass` | CodeRabbit found no CI-abuse signals. This is not a safety guarantee. |
+| `FAILED` | CodeRabbit found a change that would make CI do more than build and test AICR. Read its findings in the check run before approving. Any failure also puts an alert line at the top of the message. |
+| `FAILED on an earlier commit, not re-run` | The waiting commit has no result, as after a merge from `main`, and the newest result on a commit before it is a failure. Treat it as `FAILED`. |
+| `not re-run on the newest commit, an earlier commit passed` | The waiting commit has no result and the newest result on a commit before it is a pass. Read what changed since the commit that passed. |
+| `pending` | The check is still running. |
+| `inconclusive` | CodeRabbit could not finish the check. |
+| `missing` | Neither the waiting commit nor any of the 20 commits before it has a result, for example because CodeRabbit paused its reviews of the PR. A result on an older commit is not read. |
+| `lookup failed` | The reminder could not read the check, or the PR changed while it looked. A warning line at the top links the run log, which names the error. Treat it as `missing`. |
+
+For any verdict other than `pass`, comment `@coderabbitai run pre-merge checks`
+on the PR to run the check on its latest commit. A line also flags a PR that
+edits `.github/workflows/`, which decides what an approved run executes and on
+which runners, or one with too many changed files, or a failed lookup, for
+that to be checked. Read those PRs' workflow files in full.
+
+Approving runs the contributor's code in AICR CI, and the verdict only tells
+you where to look first. Read the full diff, looking hardest at `.github/`, the
+`Makefile`, `.goreleaser.yaml`, `tools/`, scripts, `go.mod` and `go.sum`, and
+tests, including fixtures. The reminder never approves anything itself.
 
 ## Reviewing Recipe Contributions
 
@@ -534,7 +565,7 @@ A recipe PR touches `recipes/overlays/`, `recipes/mixins/`,
    the recipe unit tests; trust CI here.
 2. **The BOM stays in sync.** `make bom-docs` must have been run; the
    `docs/user/container-images.md` change must be present in the PR
-   when a chart pin or values file changed. See
+   when a chart pin, values file or `images.yaml` changed. See
    [recipe.md](recipe.md#bom-regeneration).
 3. **The configuration is correct on the target hardware.** This is
    the hard one — maintainers cannot run a contributor's GB200 recipe
@@ -630,18 +661,31 @@ committed pointer file and the PR description.
 ### Signer Identity Trust Patterns
 
 `aicr evidence verify` records the OIDC issuer and identity from the
-cosign keyless certificate but does not classify it. Three patterns
-cover most contributions in V1.
+cosign keyless certificate but does not classify it. Classification against
+the signer allowlist
+([`recipes/evidence/allowlist.yaml`](https://github.com/NVIDIA/aicr/blob/main/recipes/evidence/allowlist.yaml))
+is enforced in two places:
 
-| Pattern | Issuer | Identity | Treatment |
-|---------|--------|----------|-----------|
-| **NVIDIA employee** | `token.actions.githubusercontent.com` or `accounts.google.com` | GitHub user in `NVIDIA` org, or `@nvidia.com` Google | Accept on identity |
-| **Unknown fork** | GitHub Actions or public OIDC | New GitHub user | Confirm cosign identity == PR author; mismatch warrants a comment |
-| **Corporate tenant** | `login.microsoftonline.com/<tenant>/v2.0` or workspace Google | Tenant user | Note issuer; the tenant is the trust anchor |
+| Where | What is enforced |
+|-------|------------------|
+| Pull request | The blocking Evidence Pointer Contract (`tools/evidence-pointercheck`) rejects a pointer whose *claimed* signer is missing, sits under the wrong signer directory, or is not allowlisted. That is a structural check of the pointer's fields, not signature verification. The warning-only `recipe-evidence` check verifies the bundle signature and cross-checks it against the claimed signer. |
+| Ingest, after merge | [`evidence-ingest.yaml`](evidence-ingest.md#classification) verifies the signature pinned to the claimed signer before it counts any result, and classifies the **verified** issuer and identity against the allowlist. A verified signer with no allowlist entry is reported with zero weight and never counts toward corroboration. |
 
-V1 deliberately ships without a formal trust-tier policy (see ADR-007
-§"What V1 does not ship"). When a pattern recurs often enough to
-warrant filtering, the tier-policy work pulls in.
+Membership in a company or GitHub organization admits no evidence by
+itself. Every signer, maintainers included, carries weight only through an
+allowlist entry, so the allowlist change in a contributor's pull request is
+the trust decision. Review it by class:
+
+| Class | Who | Review |
+|-------|-----|--------|
+| `firstParty` | AICR project UAT workflows | Anchored `identityPattern` on a UAT workflow in `NVIDIA/aicr`. Only AICR project workflows belong here. |
+| `community` | Individual contributor signers | Confirm the certificate identity belongs to the pull request author (for a GitHub Actions identity, a workflow in the author's fork). A mismatch warrants a comment, not an approval. |
+| `partner` | Vetted partner organizations | Note the issuer, for example `login.microsoftonline.com/<tenant>/v2.0` or a workspace Google domain. The tenant is the trust anchor. None are onboarded yet. |
+
+A signer attests that the bundle records the `aicr validate` run they
+performed and the result it reported. That is provenance, not independent
+proof that the recipe works; see
+[What corroboration proves](../user/evidence-dashboard.md#what-corroboration-proves--and-does-not-prove).
 
 ### Exit-1 Review Process
 
@@ -649,10 +693,12 @@ A structured `exit: 1` (the `.exit` field from `aicr evidence verify --format
 json`; the process itself exits with OS code 2) means the bundle verified
 cleanly (signature, predicate/schema,
 manifest-inventory hash, signer cross-check) but one or more validator
-phases reported failures. Common causes: a conformance check failed on the
-contributor's hardware, a performance threshold was not met, an
-optional check requires a feature the contributor's cluster does not
-have.
+phases reported failures: a `failed` check, or an `other` check that ended
+without a verdict (predicate schema `1.1.0` and later). Common causes: a
+conformance check failed on the contributor's hardware, a performance
+threshold was not met, an optional check requires a feature the
+contributor's cluster does not have, or the run lost its connection to the
+cluster while a check was running.
 
 A structured `exit: 1` is **not** the same as evidence/exempt: `exit: 1` means
 "evidence was produced and shows a partial failure"; exempt means

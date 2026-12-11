@@ -28,27 +28,27 @@ const (
 
 // Validation configures one validation run.
 type Validation struct {
-	AICRVersion string
 	// Evidence is the oci:// repository and run tag AICR pushes the
 	// evidence bundle to.
 	Evidence  string
 	PlainHTTP bool
-	// ValidatorServiceAccount is the cluster-admin identity AICR v1.1.0 and
-	// later run validators as.
+	// ValidatorServiceAccount is the cluster-admin identity AICR runs
+	// validators as.
 	ValidatorServiceAccount string
-	// SigningKey is the KMS key URI AICR v1.1.0 and later sign the evidence
-	// with; empty pushes it unsigned.
+	// SigningKey is the KMS key URI AICR signs the evidence with; empty
+	// pushes it unsigned.
 	SigningKey string
 	// TransparencyLog uploads a key signature to the Rekor transparency log.
 	TransparencyLog bool
 }
 
 // ValidationArgs are the validate arguments over a run's recipe and
-// snapshot copies. The evidence is signed with the KMS key when one is set
-// and AICR supports it, and pushed unsigned otherwise; AICR v1.1.0 and later
-// report its digest through the termination message. The exit status fails
+// snapshot copies. The evidence is signed with the KMS key when one is set,
+// and pushed unsigned otherwise; the run reports its digest through the
+// termination message. The exit status fails
 // on any failed check; the operator never passes
-// --allow-mutable-validator-tags, so a mutable validator image fails the run.
+// --allow-mutable-validator-tags, so a mutable validator image lacking a
+// recorded digest or platform fails the run.
 func ValidationArgs(r *Request, v *Validation) []string {
 	args := []string{
 		"--recipe", InputURI(r, InputTo),
@@ -61,7 +61,7 @@ func ValidationArgs(r *Request, v *Validation) []string {
 		"--push", v.Evidence,
 	}
 	switch {
-	case v.SigningKey == "" || !SupportsV11(v.AICRVersion):
+	case v.SigningKey == "":
 		args = append(args, "--no-sign")
 	case v.TransparencyLog:
 		args = append(args, "--signing-key", v.SigningKey)
@@ -71,8 +71,6 @@ func ValidationArgs(r *Request, v *Validation) []string {
 	if v.PlainHTTP {
 		args = append(args, "--plain-http")
 	}
-	if SupportsV11(v.AICRVersion) {
-		args = append(args, "--validator-service-account-name", v.ValidatorServiceAccount)
-	}
-	return append(args, ImageRefsArgs(v.AICRVersion)...)
+	args = append(args, "--validator-service-account-name", v.ValidatorServiceAccount)
+	return append(args, ImageRefsArgs()...)
 }

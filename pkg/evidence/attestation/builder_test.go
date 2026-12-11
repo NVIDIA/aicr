@@ -22,6 +22,7 @@ import (
 	stderrors "errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -36,6 +37,9 @@ import (
 	"aicr.run/pkg/validator"
 	"aicr.run/pkg/validator/ctrf"
 )
+
+// buildTestRecipeYAML carries metadata.catalog so its V4 and V3 digests differ.
+var buildTestRecipeYAML = []byte("apiVersion: " + header.GroupVersionV1 + "\nkind: RecipeResult\nmetadata:\n  catalog:\n    mode: embedded\n    digest: sha256:" + strings.Repeat("a", 64) + "\n")
 
 func TestBuild_RejectsMissingRequiredFields(t *testing.T) {
 	cases := []struct {
@@ -125,7 +129,7 @@ func TestBuild_HappyPathWritesExpectedTree(t *testing.T) {
 	bundle, err := Build(context.Background(), BuildOptions{
 		OutputDir:    dir,
 		Recipe:       rec,
-		RecipeYAML:   []byte("apiVersion: " + header.GroupVersionV1 + "\nkind: RecipeResult\n"),
+		RecipeYAML:   buildTestRecipeYAML,
 		Snapshot:     snap,
 		SnapshotYAML: []byte("measurements: []\n"),
 		BOM:          BOMInputs{Body: bom, CycloneDXVersion: "1.6"},
@@ -182,16 +186,20 @@ func TestBuild_HappyPathWritesExpectedTree(t *testing.T) {
 		t.Errorf("accelerator without fingerprint should be unknown; got %v", accel.Match)
 	}
 
-	if len(bundle.SubjectDigest) != 64 {
-		t.Errorf("subject digest length = %d, want 64", len(bundle.SubjectDigest))
+	// The recipe carries metadata.catalog, as CLI and SDK recipes do, so
+	// the V4 digest differs from V3 and a regression to V3 is visible.
+	wantV4, _ := SubjectDigestV4(buildTestRecipeYAML)
+	v3, _ := SubjectDigestV3(buildTestRecipeYAML)
+	if bundle.SubjectDigest != wantV4 || bundle.SubjectDigest == v3 {
+		t.Errorf("subject digest = %s, want the V4 digest %s (V3 is %s)", bundle.SubjectDigest, wantV4, v3)
 	}
 
 	var stmt map[string]any
 	if err := json.Unmarshal(bundle.StatementJSON, &stmt); err != nil {
 		t.Fatalf("statement unmarshal: %v", err)
 	}
-	if stmt["predicateType"] != PredicateTypeV3 {
-		t.Errorf("statement predicateType = %v, want %v", stmt["predicateType"], PredicateTypeV3)
+	if stmt["predicateType"] != PredicateTypeV4 {
+		t.Errorf("statement predicateType = %v, want %v", stmt["predicateType"], PredicateTypeV4)
 	}
 
 	if bundle.Predicate.BOM.ImageCount != 2 {
@@ -539,5 +547,57 @@ func TestProfileSelectionString(t *testing.T) {
 	}
 	if got := ProfileSelectionString(profiled); got != "gpuStack=operator-managed" {
 		t.Errorf("profiled recipe: got %q, want %q", got, "gpuStack=operator-managed")
+	}
+}
+
+// TestBuild_PhaseSummaryCopiesOther covers issue #3709: a check that ended
+// without a verdict is counted in the signed phase summary, and a phase with
+// none serializes without the field, as before schema 1.1.0.
+func TestBuild_PhaseSummaryCopiesOther(t *testing.T) {
+	tests := []struct {
+		name      string
+		summary   ctrf.Summary
+		wantOther int
+	}{
+		{"one other result", ctrf.Summary{Tests: 3, Passed: 2, Other: 1}, 1},
+		{"no other result", ctrf.Summary{Tests: 2, Passed: 2}, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			report := &ctrf.Report{}
+			report.Results.Summary = tt.summary
+			bundle, err := Build(context.Background(), BuildOptions{
+				OutputDir:    t.TempDir(),
+				Recipe:       &recipe.RecipeResult{Criteria: &recipe.Criteria{Accelerator: "h100"}},
+				RecipeYAML:   []byte("a: b\n"),
+				Snapshot:     &snapshotter.Snapshot{},
+				SnapshotYAML: []byte("a: b\n"),
+				BOM:          BOMInputs{Body: []byte("{}"), CycloneDXVersion: "1.6"},
+				PhaseResults: []*validator.PhaseResult{{Phase: validator.PhasePerformance, Report: report}},
+			})
+			if err != nil {
+				t.Fatalf("Build: %v", err)
+			}
+			got := bundle.Predicate.Phases[PhasePerformance]
+			if got.Other != tt.wantOther || got.Passed != tt.summary.Passed {
+				t.Errorf("phase summary = %+v, want other=%d passed=%d", got, tt.wantOther, tt.summary.Passed)
+			}
+			// A literal, not the constant: the other count is what schema
+			// 1.1.0 added, so the two must not move apart unnoticed.
+			if bundle.Predicate.SchemaVersion != "1.1.0" {
+				t.Errorf("schemaVersion = %q, want 1.1.0", bundle.Predicate.SchemaVersion)
+			}
+			body, err := json.Marshal(bundle.Predicate.Phases[PhasePerformance])
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fields map[string]any
+			if err = json.Unmarshal(body, &fields); err != nil {
+				t.Fatal(err)
+			}
+			if _, has := fields["other"]; has != (tt.wantOther > 0) {
+				t.Errorf("serialized phase %s: other present = %v, want %v", body, has, tt.wantOther > 0)
+			}
+		})
 	}
 }

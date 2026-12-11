@@ -24,15 +24,25 @@ aicr recipe validate --data ./catalog --external-only ./catalog/overlays/base.ya
 The mode is available on every `--data` command: `recipe`, `recipe list`,
 `recipe validate`, `query`, `bundle`, `validate`, and `mirror list`. In an
 `AICRConfig`, set `spec.recipe.data` and `spec.recipe.externalOnly: true`.
-An explicit `--external-only=false` overrides the config setting. Neither
-`--data` nor `--external-only` has an environment-variable equivalent.
+An explicit `--external-only=false` overrides the config setting. The CLI
+reads neither `--data` nor `--external-only` from the environment. The API
+server takes the same selection from `AICR_DATA_DIR` and `AICR_EXTERNAL_ONLY`;
+see [Recipe catalog](../user/api-reference.md#recipe-catalog).
 
 Your directory must provide `registry.yaml`, `overlays/base.yaml` for recipe
 resolution, and every referenced overlay, mixin, component values file,
-manifest, upgrade record and health-check assertion. Validator operations
-also require `validators/catalog.yaml`. Required files or entries that are
+manifest, upgrade record, sizing file and health-check assertion. Validator operations
+also require `validators/catalog.yaml`. An NCCL check that self-installs
+Kubeflow Trainer also needs a `kubeflow-trainer` entry in `registry.yaml`,
+unless the recipe or `AICR_NCCL_TRAINER_VERSION` gives the version; without
+one it fails with `INVALID_REQUEST`. Required files or entries that are
 missing produce an error naming the missing input. Optional files remain
-optional; they never inherit embedded content.
+optional; they never inherit embedded content. `aicr recipe validate --data
+./catalog --external-only` reports every referenced file that is missing in
+one run, without a cluster.
+
+Without its own `components/<name>/images.yaml`, a component declares none of
+the images its operator launches, and `aicr mirror list` gives no warning.
 
 The invoking CLI's catalog provider does not read, enumerate, merge or fall
 back to embedded catalog files.
@@ -42,12 +52,39 @@ folder layout below describe the default mode without `--external-only`.
 
 The flag controls catalog data. Deployer and renderer templates, conformance
 schemas and trust roots remain embedded implementation resources. `aicrd`
-continues to use its embedded catalog; server catalog configuration is outside
-this mode. In-cluster validator images also retain their own embedded catalogs:
-deployment checks load component values and manifests from them, and performance
-checks fall back to the embedded registry's trainer version when neither the
-recipe nor an environment override supplies a pin. The external catalog is not
-passed to these images, in either layered or external-only mode.
+serves one catalog, selected when it starts. In-cluster validator images also carry their own embedded catalogs,
+and the external catalog is not passed to them, in either layered or
+external-only mode. `aicr validate` instead reads your catalog itself and
+sends the checks what they need from it:
+
+- the `kubeflow-trainer` pin the NCCL checks self-install when neither the
+  recipe nor an environment override supplies a version;
+- what `expected-resources` derives from component values and manifests:
+  value-gated health checks, Nodewright CR names and RDMA fabric resources;
+  and
+- the secondary networks `secondary-network-attachment` probes: each
+  NetworkAttachmentDefinition the recipe renders, directly or from a
+  `SriovNetwork` or `SriovIBNetwork`, and each nv-ipam IPPool's subnet.
+
+If you deploy with Flux and your network manifests are templates, pass the
+bundle you deployed with `aicr validate --bundle <dir>`. Flux renders those
+templates in the cluster, with a chart version and namespace that only the
+bundle records, and `--bundle` makes validation render them in that context.
+Validation still reads the manifests and values from your catalog and the
+recipe, so validate with the catalog the bundle was built from; a value
+changed with `aicr bundle --set` is not seen.
+
+Each validator image reports the input version it reads. With `--data` or
+an artifact inventory, a check's verdict is reported `other` when its image
+reports a version below the one that check needs, or none. With `--bundle`,
+the same applies to `secondary-network-attachment` with any catalog. The cutoff is per
+check: an image that reads version 2 keeps its NCCL and `expected-resources`
+verdicts, and only its `secondary-network-attachment` verdict is reported
+`other`. The reverse
+skew fails, whatever the catalog: a check in a newer image that needs a
+derived value fails with `INVALID_REQUEST` on the older input. Use a
+validator image that matches your `aicr`; a newer image, such as `edge`,
+needs an `aicr` built from the same or a later commit.
 Artifact-signing commands that specifically sign the shipped
 catalog do not accept `--data` or `--external-only`.
 
@@ -118,6 +155,15 @@ full embedded entry and change that one field, or the other coordinates
 `helm.defaultDigest`, update or remove it with the version: the digest names
 one chart archive, so a stale one fails every `--vendor-charts` bundle of
 that component.
+
+If the component has a `components/<name>/images.yaml`, copy it into your
+directory and add an entry for the new version. When the file
+`aicr mirror list` reads has no entry for that version, it warns and omits the
+images the component's operator launches. With `--external-only`, a directory without the
+file omits them with no warning. The copy replaces the embedded file, so keep
+the entries your other recipes still use.
+[Declared Images](../contributor/component.md#declared-images) describes how
+entries are matched.
 
 Overriding a component's `defaultVersion` this way takes effect for every
 embedded overlay that references the component: embedded overlays do not pin
@@ -382,6 +428,89 @@ A recipe that enables two inference gateway components fails the check; exactly
 one may be enabled. No shipped recipe uses `gateway-address`; it is covered by
 unit tests and by no CI lane.
 
+A gateway other than agentgateway gets the Gateway API and Inference Extension
+CRDs from the `gateway-api-crds` component: add a ref that lists the two
+manifests, and list it in the gateway's `dependencyRefs` so the CRDs are
+installed before it. Use it for a fresh install. On an existing Helm-managed
+install where `agentgateway-crds` installed these CRDs, they carry that Helm
+release's ownership annotations, AICR does not hand ownership over, and under
+the `helm` deployer the `gateway-api-crds` release fails Helm's ownership
+check on each of them.
+
+```yaml
+componentRefs:
+  - name: gateway-api-crds
+    type: Helm
+    manifestFiles:
+      - components/agentgateway-crds/manifests/gateway-api-crds.yaml
+      - components/agentgateway-crds/manifests/inference-extension-crds.yaml
+```
+
+The files are the ones `agentgateway-crds` installs, so a recipe enables one of
+the two components, never both. Recipe resolution checks this: when two
+enabled components list manifest files that carry the same
+CustomResourceDefinition, it logs a warning that names the CRD and both
+components. Through v1.x the recipe still resolves; from v2.0.0 resolution
+fails with an `INVALID_REQUEST` error, reason `crd-duplicate-owner`
+([deprecation entry](../user/deprecations.md#recipes-in-which-two-components-install-the-same-customresourcedefinition)).
+The check runs wherever a recipe is resolved; `aicr bundle` does not repeat it
+on a recipe file that is already resolved. It reads `manifestFiles` and `preManifestFiles`
+only, without rendering them, so it does not see CRDs an upstream chart
+installs from its own `crds/` directory, CRDs inside a template block, or, in
+a document that uses template actions, CRDs whose name is not a plain `name:`
+line or follows a line with a quote or a flow collection that is not closed on
+that line, or with a flow collection that nests or holds a quote.
+
+To keep both components in a recipe, disable one of them in the overlay with
+`overrides.enabled: false`. While `agentgateway` stays enabled, disable
+`gateway-api-crds`: the `agentgateway-crds` chart also installs agentgateway's
+own CRDs. Disabling `agentgateway-crds` works only where the overlay chain
+itself declares that component. A recipe that takes it from the
+`platform-inference` mixin instead, such as `eks-inference`, can only disable
+`gateway-api-crds`: once an overlay names the component, resolution refuses
+the mixin's ref to it.
+
+For a fresh install of such a recipe with a gateway other than agentgateway,
+replace the mixin instead. A file at `mixins/platform-inference.yaml` in the
+`--data` directory replaces the embedded one (see
+[Precedence rules](#precedence-rules)), so the replacement declares
+`gateway-api-crds` and the other gateway, and no overlay has to name a
+component the mixin carries. The gateway also needs its own entry in the
+directory's `registry.yaml`, and the `inferenceGateway` declaration described
+above, since the replacement removes the one agentgateway carried:
+
+```yaml
+kind: RecipeMixin
+apiVersion: aicr.run/v1beta1
+metadata:
+  name: platform-inference
+spec:
+  componentRefs:
+    - name: gateway-api-crds
+      type: Helm
+      manifestFiles:
+        - components/agentgateway-crds/manifests/gateway-api-crds.yaml
+        - components/agentgateway-crds/manifests/inference-extension-crds.yaml
+
+    - name: example-gateway
+      type: Helm
+      overrides:
+        inferenceGateway:
+          gatewayClass: example-gateway-class
+      dependencyRefs:
+        - gateway-api-crds
+        - cert-manager
+```
+
+The replacement applies to every recipe that uses the mixin.
+
+The bundler drops a dependency edge that points at a disabled
+component, so in a recipe that declares both CRD components, a gateway that
+needs these CRDs should list both in its `dependencyRefs`; the enabled one
+keeps the ordering. A bundle-time
+`--set <component>:enabled=false` does not clear the warning, because bundling
+starts from a recipe that resolution already produced.
+
 The performance validator's `gateway-epp` routing mode attaches its HTTPRoute
 from a per-run namespace named `aicr-inference-perf-<run>`, so the Gateway's
 `HTTP` listener must allow routes from that namespace
@@ -494,8 +623,9 @@ mechanics:
   candidate follow-up; it is not shipped.
 - **Static assignments to now-owned paths are superseded.** Descendant or
   external overlays that statically assign profile-owned paths (for the AKS
-  declaration: `gpu-operator` `driver.enabled`, `operator.runtimeClass`,
-  `toolkit.enabled`; `nvidia-dra-driver-gpu` `nvidiaDriverRoot`) are
+  declaration: `gpu-operator` `devicePlugin.version`, `driver.enabled`,
+  `operator.runtimeClass`, `toolkit.enabled`; `nvidia-dra-driver-gpu`
+  `nvidiaDriverRoot`) are
   overwritten by the selected value's fragment at resolution. The `enabled`
   entries in `ownedPaths` are different: they are the SYNTHETIC
   component-presence locks — fragments are forbidden from assigning
@@ -589,6 +719,144 @@ Tab-completion for `--service` / `--accelerator` / `--os` / `--intent` /
 `--platform` reflects values from the registry at the moment the help text is
 rendered. Run with `--data` early in the command line to populate it before
 shell completion kicks in.
+
+## Reading from a stalled mount
+
+A `--data` directory on NFS, SMB or FUSE can stall. When a file read stalls,
+AICR stops waiting once the command's deadline passes or the operator cancels.
+It then fails with a timeout (exit 5) or a cancellation (exit 9), as listed in
+[Exit Codes](../user/cli-reference.md#exit-codes). The same applies to the
+file passed to `aicr recipe validate` and to an artifact inventory override.
+Opening the directory reads any overlay pair named for both spellings of a
+renamed accelerator. That read has its own 30-second limit and does not stop
+when the operator cancels. If it times out, `aicr` and the Go SDK's
+`NewClient` report a timeout rather than an invalid source.
+
+Two limits remain:
+
+- **The stalled read keeps running.** Go cannot interrupt a file read the
+  kernel is blocked on, so it stays on a background goroutine until the mount
+  returns. A CLI command exits and ends it. A long-lived Go SDK process keeps
+  one such goroutine per stalled read, so each retry against a mount that is
+  still stalled adds another. Fix the mount before retrying. A validation
+  input read from a pipe, such as `/dev/stdin`, keeps reading from the pipe
+  after a timeout, so do not retry on the same stream.
+- **Directory scans still block.** The scan that runs when the directory is
+  opened takes no context, so it neither stops on cancellation nor has a
+  deadline. The walk while the catalog loads checks for cancellation only
+  between entries. Either one, stuck on an entry, waits for the mount.
+
+## Catalog identity in recipes
+
+A recipe records which catalog it was resolved from, in `metadata.catalog`.
+Recipes resolved from an OCI catalog source carry no `metadata.catalog` yet,
+so do not rely on the field being present.
+
+```yaml
+metadata:
+  catalog:
+    mode: layered
+    digest: sha256:4f0c...
+```
+
+- **`mode`** is `embedded` without `--data`, `layered` with `--data`, and
+  `standalone` with `--data --external-only`.
+- **`digest`** covers every regular file in the catalog, including files no
+  recipe references. It is computed like the artifact inventory's
+  `baseCatalogDigest`, so the two match when an inventory is active.
+- **One exception.** `artifacts/inventory.yaml` and `artifacts/bindings.yaml`
+  count only when another catalog file uses them as data, as for
+  `baseCatalogDigest`.
+- **Only regular files' paths, sizes and contents count.** The same files in
+  another directory produce the same digest. Adding, removing or editing a
+  file changes it. An empty directory or a changed execute bit does not, even
+  though the bundle's `data/` copy keeps execute bits.
+- **Every file under `--data` counts, including VCS metadata.** In a git
+  clone, files under `.git/` enter the digest and the limits below, so two
+  clones of the same commit record different digests and a `git fetch`
+  changes it. Point `--data` at a directory without VCS metadata, such as a
+  `git archive` export or a subdirectory of the clone.
+- **It identifies the catalog, not a bundle.** A bundle's `data/` copy can
+  include files the digest skips, such as an unused `artifacts/bindings.yaml`,
+  and keeps execute bits the digest ignores.
+- **Evidence digests ignore it.** New recipe evidence uses predicateType v4,
+  whose recipe digest strips `metadata.catalog` as well as
+  `metadata.version`, so for a recipe resolved without an artifact inventory
+  a catalog edit elsewhere does not make its evidence stale. A recipe
+  resolved with an inventory also records
+  `metadata.artifacts.baseCatalogDigest`, which stays in the digest, so any
+  catalog edit makes its evidence stale. `aicr evidence digest` computes the same digest. For a
+  recipe without `metadata.catalog` it equals the v3 digest.
+- **A saved recipe's value is checked for form.** `aicr` rejects, as
+  `INVALID_REQUEST`, a saved recipe whose `metadata.catalog` has an unknown
+  mode, a digest that is not `sha256:` followed by 64 lowercase hex digits,
+  or a digest that differs from `metadata.artifacts.baseCatalogDigest`.
+- **A saved recipe's value is compared with the catalog in use.** A recipe
+  resolved from the embedded catalog of another `aicr` release loads against
+  the embedded catalog. Any other difference loads with a warning until
+  v2.0.0 and fails after that, except for one case that entry lists as still
+  loading and two it lists as not settled. See
+  [Recipes loaded against a different catalog](../user/deprecations.md#recipes-loaded-against-a-different-catalog).
+- **Validation reports carry it.** The CTRF report of each phase that
+  `aicr validate` runs records the catalog selected for the run, in
+  `results.environment.extra.catalog`, with the same `mode` and `digest`. It
+  can differ from the catalog the recipe records. A `--no-cluster` run, or a
+  catalog that records no identity, records none. With an artifact
+  inventory it is the catalog before bindings are applied, so it does not
+  identify the inventory or the bindings; the recipe's `metadata.artifacts`
+  does.
+- **Older aicr releases.** A release that predates this field rejects v4
+  evidence as an unknown predicateType. It also decodes saved
+  `aicr.run/v1beta2` recipes strictly, so it rejects any such recipe carrying
+  `metadata.catalog` as an unknown field wherever it reads a saved recipe.
+  Profile, configured and inventory-composed recipes all use
+  `aicr.run/v1beta2`.
+  It still loads an `aicr.run/v1` recipe carrying the field.
+
+`aicr recipe`, `recipe list`, `query`, `bundle`, `validate` and `mirror list`
+read the `--data` directory once, when they start, and use those bytes
+throughout. So does an SDK `Client` built with `FilesystemSource` or
+`ExternalFilesystemSource`:
+
+- **Edits after startup do not reach the command.**
+- **Edits during startup can.** Files are read one at a time, so an edit made
+  while the directory is being read can leave some files old and others new.
+  Do not change the directory while a command starts.
+- **Two changes are detected.** When no artifact inventory was active at
+  startup, the capture fails if it is missing `registry.yaml` or includes
+  `artifacts/inventory.yaml`.
+- **Limits.** The capture takes at most 20,000 files and 128 MiB from the
+  `--data` directory, and only regular files it is permitted to read. The embedded
+  catalog is counted separately.
+- **A directory the capture refuses still loads, for now.** Without an
+  artifact inventory, a directory over a limit, holding a file that is not a
+  regular file or is not permitted to be read, or too large to read within
+  30 seconds, loads as before this change: files are read as they are
+  needed, recipes carry no `metadata.catalog`, and the command warns. Any
+  other read error fails the command. This is deprecated, and v2.0.0 fails
+  such a directory instead; see
+  [Deprecations](../user/deprecations.md#--data-directories-the-startup-capture-refuses).
+  With an inventory, the directory was already captured under these limits,
+  and exceeding them fails the command.
+- **Write outputs outside the directory.** The identity covers every file
+  under `--data`, so a recipe, bundle or other output written there changes
+  the identity of the next read. A command that writes one there still does
+  so, and warns. This is deprecated, and v2.0.0 fails the command instead; see
+  [Deprecations](../user/deprecations.md#outputs-written-inside-the---data-directory).
+- **Some catalogs on a case-insensitive filesystem are not captured.** On
+  macOS and other case-insensitive filesystems, without an active artifact
+  inventory, a `--data --external-only` catalog resolves a file under any
+  spelling the filesystem treats as the same name, which a snapshot cannot
+  reproduce. A layered catalog that gains a differently cased
+  `artifacts/inventory.yaml`, such as `artifacts/Inventory.yaml`, between the
+  inventory check and the capture is not captured either. Such a catalog is read as files are needed, as before this
+  change, and its recipes carry no `metadata.catalog`; the command logs a
+  warning. This is not deprecated. Other layered catalogs, and any catalog
+  with an active artifact inventory, are captured on every filesystem.
+- **`aicr recipe validate` is different.** Without an artifact inventory, it
+  reads files as it needs them, records no catalog identity and applies none
+  of the limits. With an inventory, it captures the directory and applies
+  them, as the commands above do.
 
 ## Pinning your extension catalog
 

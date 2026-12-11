@@ -39,7 +39,7 @@ import (
 const (
 	validationNamespace = "aicr-validation"
 	// validationAccount is AICR's launcher; validatorAccount the identity
-	// AICR v1.1.0 and later run validators as.
+	// AICR runs validators as.
 	validationAccount = "aicr-validation"
 	validatorAccount  = "aicr-validator"
 )
@@ -51,15 +51,14 @@ const (
 var slowChecks = []string{"--skip-check", "expected-resources", "--skip-check", "gpu-operator-version", "--skip-check", "check-nvidia-smi"}
 
 // setupValidationIdentity creates the validation namespace and identities as
-// the chart does with validation.enabled. AICR v1.0.x binds cluster-admin to
-// its validators per run, so its launcher holds cluster-admin. From v1.1.0
-// the validators run as a pre-provisioned cluster-admin ServiceAccount, and
-// the launcher holds the chart's namespaced rights plus SubjectAccessReview
-// create, and no RBAC write.
+// the chart does with validation.enabled: the validators run as a
+// pre-provisioned cluster-admin ServiceAccount, and the launcher holds the
+// chart's namespaced rights plus SubjectAccessReview create, and no RBAC
+// write.
 func setupValidationIdentity(ctx context.Context, t *testing.T) {
 	t.Helper()
 	launcher := []rbacv1.Subject{{Kind: "ServiceAccount", Name: validationAccount, Namespace: validationNamespace}}
-	launcherRole := "cluster-admin"
+	launcherRole := "aicr-e2e-validation"
 	objs := []client.Object{
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: validationNamespace, Labels: map[string]string{
 			"pod-security.kubernetes.io/enforce": "privileged",
@@ -67,23 +66,19 @@ func setupValidationIdentity(ctx context.Context, t *testing.T) {
 		&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: validationAccount, Namespace: validationNamespace}},
 		&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: validatorAccount, Namespace: validationNamespace}},
 	}
-	var scoped []client.Object
-	if aicrjob.SupportsV11(aicrVersion) {
-		launcherRole = "aicr-e2e-validation"
-		scoped = []client.Object{
-			&rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: launcherRole, Namespace: validationNamespace}, Rules: []rbacv1.PolicyRule{
-				{APIGroups: []string{""}, Resources: []string{"serviceaccounts"}, Verbs: []string{"get"}},
-				{APIGroups: []string{""}, Resources: []string{"configmaps"}, Verbs: []string{"create", "get", "update", "patch", "delete"}},
-				{APIGroups: []string{"batch"}, Resources: []string{"jobs"}, Verbs: []string{"create", "get", "list", "watch", "patch", "delete"}},
-				{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get", "list", "watch"}},
-				{APIGroups: []string{""}, Resources: []string{"pods/log"}, Verbs: []string{"get"}},
-			}},
-			&rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: launcherRole, Namespace: validationNamespace}, Subjects: launcher,
-				RoleRef: rbacv1.RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "Role", Name: launcherRole}},
-			&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: launcherRole}, Rules: []rbacv1.PolicyRule{
-				{APIGroups: []string{"authorization.k8s.io"}, Resources: []string{"subjectaccessreviews"}, Verbs: []string{"create"}},
-			}},
-		}
+	scoped := []client.Object{
+		&rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: launcherRole, Namespace: validationNamespace}, Rules: []rbacv1.PolicyRule{
+			{APIGroups: []string{""}, Resources: []string{"serviceaccounts"}, Verbs: []string{"get"}},
+			{APIGroups: []string{""}, Resources: []string{"configmaps"}, Verbs: []string{"create", "get", "update", "patch", "delete"}},
+			{APIGroups: []string{"batch"}, Resources: []string{"jobs"}, Verbs: []string{"create", "get", "list", "watch", "patch", "delete"}},
+			{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get", "list", "watch"}},
+			{APIGroups: []string{""}, Resources: []string{"pods/log"}, Verbs: []string{"get"}},
+		}},
+		&rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: launcherRole, Namespace: validationNamespace}, Subjects: launcher,
+			RoleRef: rbacv1.RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "Role", Name: launcherRole}},
+		&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: launcherRole}, Rules: []rbacv1.PolicyRule{
+			{APIGroups: []string{"authorization.k8s.io"}, Resources: []string{"subjectaccessreviews"}, Verbs: []string{"create"}},
+		}},
 	}
 	bindings := []client.Object{
 		&rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "aicr-e2e-" + validationAccount}, Subjects: launcher,
@@ -169,17 +164,17 @@ func runValidation(ctx context.Context, t *testing.T, mutate func(*batchv1.Job))
 	t.Helper()
 	setupValidationIdentity(ctx, t)
 	recipe := validatableRecipe(ctx, t)
-	snapshot, err := os.ReadFile("../../../pkg/operator/aicrjob/testdata/v1.0.0/snapshot-kind-no-gpu.json")
+	snapshot, err := os.ReadFile(fixtures + "snapshot-kind-no-gpu.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if writes := launcherWritesRBAC(ctx, t); writes == aicrjob.SupportsV11(aicrVersion) {
-		t.Fatalf("AICR %s: the validation launcher writes RBAC = %v", aicrVersion, writes)
+	if launcherWritesRBAC(ctx, t) {
+		t.Fatalf("AICR %s: the validation launcher writes RBAC", aicrVersion)
 	}
 	r := newRequest(t, aicrjob.StageValidation)
 	r.ServiceAccount = validationAccount
 	r.Args = append(aicrjob.ValidationArgs(r, &aicrjob.Validation{
-		AICRVersion: aicrVersion, Evidence: "oci://" + registryHost + "/evidence/cluster:run-" + r.RunID,
+		Evidence:  "oci://" + registryHost + "/evidence/cluster:run-" + r.RunID,
 		PlainHTTP: true, ValidatorServiceAccount: validatorAccount,
 	}), slowChecks...)
 	_, outcome := runJobWith(ctx, t, r, mutate, func(job *batchv1.Job) []client.Object {
@@ -196,15 +191,14 @@ func evidenceClient(ctx context.Context, t *testing.T) (*registry.Client, regist
 	return c, registry.Repository{Host: host, Path: "evidence/cluster"}
 }
 
-// Deployment validation on a cluster without the GPU Operator fails its
-// checks, exits 8 and still pushes unsigned evidence to the run's tag. From
-// AICR v1.1.0 the run's launcher holds no RBAC write, so the run creates no
-// RBAC object, and the run reports the evidence digest through its
-// termination message. The
-// evidence names the pinned validators by tag, each tag resolves to its
-// pinned digest, and the operator's binding pushed with AICR's evidence as
-// its subject reads back by digest naming the plan, the operator digest and
-// the AICR image digest.
+// TestValidationJobPushesBindableEvidence verifies deployment validation on a
+// cluster without the GPU Operator fails its checks, exits 8 and still pushes
+// unsigned evidence to the run's tag. The run's launcher holds no RBAC
+// write, so the run creates no RBAC object, and the run reports the evidence
+// digest through its termination message. The evidence names the pinned validators, each tag
+// resolves to its pinned digest, and the operator's binding pushed with
+// AICR's evidence as its subject reads back by digest naming the plan, the
+// operator digest and the AICR image digest.
 func TestValidationJobPushesBindableEvidence(t *testing.T) {
 	// AICR built from a commit (tools/operator-e2e-commit) names validators
 	// :sha-<commit>, not the release validators this test pins.
@@ -225,8 +219,7 @@ func TestValidationJobPushesBindableEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("no evidence at %s:%s: %v", repo, tag, err)
 	}
-	reported, ok := aicrjob.PushedDigest(aicrVersion, outcome)
-	if ok != aicrjob.SupportsV11(aicrVersion) || (ok && reported != dgst) {
+	if reported, ok := aicrjob.PushedDigest(outcome); !ok || reported != dgst {
 		t.Fatalf("AICR %s reported %q (%v) through the termination message; the tag names %s", aicrVersion, reported, ok, dgst)
 	}
 	bundle, err := c.PullBundle(ctx, repo, dgst)
@@ -240,10 +233,14 @@ func TestValidationJobPushesBindableEvidence(t *testing.T) {
 	if err = aicrjob.CheckArtifactVersion(aicrVersion, summary.AICRVersion); err != nil || summary.Passed() || summary.Phases[aicrjob.ValidationPhase].Failed == 0 {
 		t.Fatalf("summary = %+v (%v)", summary, err)
 	}
-	if err = evidence.CheckValidators(summary.ValidatorImages, pins); err != nil {
+	upstream := registry.New(registry.Options{})
+	named, err := evidence.ToPinnedIndexDigests(ctx, upstream, summary.ValidatorImages, pins)
+	if err != nil {
 		t.Fatal(err)
 	}
-	upstream := registry.New(registry.Options{})
+	if err = evidence.CheckValidators(named, pins); err != nil {
+		t.Fatal(err)
+	}
 	for _, pin := range pins {
 		ref, pinned, _ := strings.Cut(pin, "@")
 		pinRepo, rerr := registry.ParseRepository(evidence.Repository(pin))
@@ -293,22 +290,56 @@ func TestValidationJobPushesBindableEvidence(t *testing.T) {
 	t.Logf("binding %s@%s", repo, bound)
 }
 
-// AICR refuses to attest a validator image that resolves to a mutable tag
-// unless --allow-mutable-validator-tags, which the operator never passes: a
-// run whose validators resolve to :latest runs the same failing check as
-// above, but exits 2 (INVALID_REQUEST) instead of 8 and pushes no evidence.
+// TestValidationRefusesMutableValidatorTags verifies a validator image that
+// resolves to :latest never yields evidence the operator binds. AICR refuses
+// to attest a mutable tag unless --allow-mutable-validator-tags, which the
+// operator never passes, or unless it recorded the image's digest and
+// platform. A refused run exits 2 (INVALID_REQUEST) and pushes no evidence.
+// An attested run fails its checks with exit 8 and names every validator by
+// digest and platform, and the operator's pin check rejects the unpinned tag.
 func TestValidationRefusesMutableValidatorTags(t *testing.T) {
 	ctx := testContext(t)
+	pins := validatorPins(t)
 	r, outcome := runValidation(ctx, t, func(job *batchv1.Job) {
 		c := &job.Spec.Template.Spec.Containers[0]
 		c.Env = append(c.Env, corev1.EnvVar{Name: "AICR_VALIDATOR_IMAGE_TAG", Value: "latest"})
 	})
 	t.Logf("outcome %s: %v", outcome.State, outcome.Err)
-	if outcome.State != aicrjob.StateFailed || operrors.CodeOf(outcome.Err) != operrors.ErrCodeInvalidRequest {
-		t.Fatalf("validation Job %s: %v (message %q); want INVALID_REQUEST", outcome.State, outcome.Err, outcome.Message)
-	}
 	c, repo := evidenceClient(ctx, t)
-	if d, err := c.Resolve(ctx, repo, "run-"+r.RunID); operrors.CodeOf(err) != operrors.ErrCodeNotFound {
-		t.Fatalf("evidence pushed for a mutable validator: %s %v", d, err)
+	tag := "run-" + r.RunID
+	if outcome.State == aicrjob.StateFailed && operrors.CodeOf(outcome.Err) == operrors.ErrCodeInvalidRequest &&
+		strings.Contains(outcome.Err.Error(), "exited 2") {
+
+		if d, err := c.Resolve(ctx, repo, tag); operrors.CodeOf(err) != operrors.ErrCodeNotFound {
+			t.Fatalf("evidence pushed for a mutable validator: %s %v", d, err)
+		}
+		return
+	}
+	if outcome.State != aicrjob.StateFailed || !strings.Contains(outcome.Err.Error(), "exited 8") {
+		t.Fatalf("validation Job %s: %v (message %q); want INVALID_REQUEST with exit 2, or failed checks with exit 8", outcome.State, outcome.Err, outcome.Message)
+	}
+	dgst, err := c.Resolve(ctx, repo, tag)
+	if err != nil {
+		t.Fatalf("no evidence at %s:%s: %v", repo, tag, err)
+	}
+	bundle, err := c.PullBundle(ctx, repo, dgst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	summary, err := evidence.ParseAICRStatement(bundle.Files[evidence.AICRStatementFile])
+	if err != nil {
+		t.Fatalf("ParseAICRStatement() = %v (files %v)", err, len(bundle.Files))
+	}
+	if len(summary.ValidatorImages) == 0 {
+		t.Fatal("evidence names no validator image")
+	}
+	for _, v := range summary.ValidatorImages {
+		if v.Digest == "" || v.Platform == "" || !strings.HasSuffix(v.Image, ":latest") {
+			t.Fatalf("evidence names validator %s (digest %q, platform %q), want :latest with a digest and platform",
+				v.Image, v.Digest, v.Platform)
+		}
+	}
+	if err = evidence.CheckValidators(summary.ValidatorImages, pins); err == nil || !strings.Contains(err.Error(), ":latest") {
+		t.Fatalf("CheckValidators(%+v) = %v, want a rejection naming the :latest tag", summary.ValidatorImages, err)
 	}
 }

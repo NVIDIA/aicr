@@ -118,11 +118,15 @@ var catalog = map[Type]typeSpec{
 		subtypes: map[string]subtypeSpec{
 			// pkg/collector/k8s/k8s.go
 			"server": {scalar: closedKeys(KeyVersion, "platform", "goVersion")},
-			// pkg/collector/k8s/node.go
+			// pkg/collector/k8s/node.go and topologymanager.go. The policy and
+			// scope are absent when no source answers; that is a runtime
+			// NotFound, not an unaddressable path.
 			"node": {scalar: closedKeys(
 				"source-node", "provider", "provider-id",
 				"container-runtime-id", "container-runtime-name", "container-runtime-version",
 				"kubelet-version", "kernel-version", "operating-system", "os-image",
+				"topology-manager-policy", "topology-manager-scope",
+				"topology-manager-source", "topology-manager-unavailable",
 			)},
 			// pkg/collector/k8s/aksgpupools.go. gpu-driver is absent from a
 			// cluster with no GPU pools; that is a runtime NotFound, not an
@@ -150,6 +154,15 @@ var catalog = map[Type]typeSpec{
 			"oke-gpu-plugin": {scalar: closedKeys("device-list-strategy")},
 			// Keys are container image names (pkg/collector/k8s/image.go).
 			"image": {scalar: openKeys()},
+			// pkg/collector/k8s/workload_image.go
+			SubtypeK8sWorkloadImages: {
+				scalar: closedKeys("coverage"),
+				item: closedKeys(
+					"namespace", "pod", "pod-uid", "container-type", "container", "node",
+					"node-uid", "node-os", "node-architecture", "requested-image",
+					"runtime-image-id", "runtime-digest", "status",
+				),
+			},
 			// Keys are discovered cluster policies (pkg/collector/k8s/policy.go).
 			"policy": {scalar: openKeys()},
 			// pkg/collector/k8s/slinky.go. The scalar api-version is the

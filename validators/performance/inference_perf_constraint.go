@@ -35,6 +35,7 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/validator/catalog"
+	"aicr.run/pkg/validator/ctrf"
 	"aicr.run/pkg/validator/labels"
 	validatorv1 "aicr.run/pkg/validator/v1"
 	"aicr.run/validators"
@@ -72,6 +73,9 @@ const (
 	// wrong logs. The full name is built in buildInferenceConfig and stored
 	// on inferenceWorkloadConfig.aiperfJobName.
 	aiperfJobNamePrefix = "aicr-aiperf"
+
+	// aiperfContainerName names the benchmark container in the AIPerf pod.
+	aiperfContainerName = "aiperf"
 
 	// aiperfResultSentinel delimits the AIPerf JSON output in the pod log
 	// stream. Everything before the first sentinel is treated as noise
@@ -237,6 +241,11 @@ const (
 	// catalog). When set, deployInferenceWorkload provisions hfTokenSecretName.
 	envHFToken = "HF_TOKEN" //nolint:gosec // G101: env var name, not a hardcoded credential
 
+	// runIDEnv carries the orchestrator's run ID into the validator pod; the
+	// orchestrator side sets it in pkg/validator/v1 buildEnv. Empty for a
+	// standalone invocation.
+	runIDEnv = "AICR_RUN_ID"
+
 	// inferenceFrontendPort is the port exposed by the Dynamo frontend service.
 	// Used in the deploy path to construct the benchmark endpoint before the
 	// Service object exists.
@@ -245,13 +254,6 @@ const (
 	// inferenceGatewayPort is the port the Service-backed gateway-epp target
 	// uses when the proxy Service is not yet inspectable (defaultGatewayEndpoint).
 	inferenceGatewayPort = int32(80)
-
-	// inferenceWorkloadNamespacePrefix is the base for the per-run benchmark
-	// namespace. Each run suffixes this with its unique run ID (from the
-	// AICR_RUN_ID env var the Deployer injects, or a random suffix for
-	// standalone invocations) so concurrent validate invocations never share
-	// a namespace and can't tear down each other's resources mid-benchmark.
-	inferenceWorkloadNamespacePrefix = "aicr-inference-perf"
 
 	// gpuDRADriverName is the NVIDIA GPU DRA driver identifier. Used to filter
 	// ResourceClaim allocation results when computing in-use GPU count per
@@ -796,7 +798,7 @@ func buildInferenceConfig(ctx *validators.Context, mode *allocmode.Mode) (*infer
 		gpuCount:                         gpuCount,
 		gpuCountPerNode:                  gpuCountPerNode,
 		concurrency:                      concurrencyPerGPU * gpuCount,
-		namespace:                        fmt.Sprintf("%s-%s", inferenceWorkloadNamespacePrefix, runID),
+		namespace:                        validatorv1.InferencePerfNamespace(runID),
 		aiperfJobName:                    fmt.Sprintf("%s-%s", aiperfJobNamePrefix, runID),
 		model:                            model,
 		modelCacheSize:                   cacheSize,
@@ -1589,17 +1591,16 @@ func nodeGPUCount(node v1.Node) int {
 // Output is always 8 hex chars — short enough that downstream names built
 // from it (namespaces, AIPerf Job names, Grove-generated
 // "<namespace>-<dgd-name>" PodClique labels) stay within Kubernetes'
-// 63-char DNS-label limit. The CLI's AICR_RUN_ID (typically a 32-char
-// "<date>-<time>-<hex>" string) is hashed down via SHA-256 so the runID
-// is still deterministic per validator invocation; standalone CLI runs
-// without AICR_RUN_ID get a random 4-byte hex suffix. Callers store the
-// result once on inferenceWorkloadConfig.runID and derive both the
-// namespace name and the AIPerf Job name from it — avoiding the bug of
-// calling the derivation twice and getting two different values.
+// 63-char DNS-label limit. The CLI's AICR_RUN_ID is reduced with
+// validatorv1.WorkloadNamespaceSuffix, the derivation the orchestrator uses
+// to recognize this run's namespaces; standalone CLI runs without
+// AICR_RUN_ID get a random 4-byte hex suffix. Callers store the result once
+// on inferenceWorkloadConfig.runID and derive both the namespace name and
+// the AIPerf Job name from it — avoiding the bug of calling the derivation
+// twice and getting two different values.
 func deriveRunID() string {
-	if runID := os.Getenv("AICR_RUN_ID"); runID != "" {
-		sum := sha256.Sum256([]byte(runID))
-		return hex.EncodeToString(sum[:4])
+	if runID := os.Getenv(runIDEnv); runID != "" {
+		return validatorv1.WorkloadNamespaceSuffix(runID)
 	}
 	buf := make([]byte, 4)
 	if _, err := rand.Read(buf); err != nil {
@@ -2177,7 +2178,12 @@ func copyPullSecret(ctx context.Context, src, dst typedcorev1.SecretInterface, n
 //
 // The namespace is stamped with labels.ManagedBy and component so
 // pruneStaleNCCLNamespaces can scope its List server-side, instead of
-// matching a naming convention.
+// matching a naming convention. Under an orchestrated run (AICR_RUN_ID set)
+// it also carries labels.RunID, which is how the orchestrator finds and
+// deletes it when it abandons the check before the check's own cleanup ran,
+// unless AICR_INFERENCE_PERF_NO_CLEANUP keeps workloads for inspection. Only
+// a namespace this call creates is stamped: a reused one keeps the labels it
+// was created with.
 //
 // The bool result reports whether this call's own Create landed, as
 // opposed to reusing or adopting a namespace that already existed, so a
@@ -2212,13 +2218,15 @@ func ensureNamespace(ctx *validators.Context, namespace, component string) (*v1.
 		return existing, false, nil
 	}
 
-	ns := &v1.Namespace{ObjectMeta: metav1.ObjectMeta{
-		Name: namespace,
-		Labels: map[string]string{
-			labels.ManagedBy: labels.ValueValidator,
-			labels.Component: component,
-		},
-	}}
+	nsLabels := map[string]string{
+		labels.ManagedBy: labels.ValueValidator,
+		labels.Component: component,
+	}
+	// A namespace kept for inspection must not carry the run ID the orchestrator reaps by.
+	if runID := os.Getenv(runIDEnv); runID != "" && !inferencePerfNoCleanup() {
+		nsLabels[labels.RunID] = runID
+	}
+	ns := &v1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace, Labels: nsLabels}}
 	created, err := clients.Create(nsCtx, ns, metav1.CreateOptions{})
 	if err == nil {
 		return created, true, nil
@@ -3164,23 +3172,96 @@ func runAIPerfJob(ctx *validators.Context, endpoint, model string, concurrency i
 		defaults.InferencePerfPodTimeout,
 	)
 	if err != nil {
-		return "", errors.Wrap(errors.ErrCodeTimeout, "failed to find AIPerf pod", err)
+		return aiperfRunResult(params.image, err, nil)
 	}
 
 	slog.Info("Found AIPerf pod", "name", pod.Name)
 
-	err = podHelper.WaitForPodSuccess(ctx.Ctx, pod, defaults.InferencePerfJobTimeout)
-	if err != nil {
-		logs, _ := podHelper.GetPodLogs(ctx.Ctx, pod)
-		return logs, errors.Wrap(errors.ErrCodeInternal, "AIPerf job failed", err)
-	}
+	run := &aiperfPodRun{waitErr: podHelper.WaitForPodSuccess(ctx.Ctx, pod, defaults.InferencePerfJobTimeout)}
+	run.logs, run.logErr = podHelper.GetPodLogs(ctx.Ctx, pod)
+	run.image = aiperfPodImage(ctx.Ctx, ctx.Clientset, ctx.Namespace, pod.Name, params.image)
+	return aiperfRunResult(params.image, nil, run)
+}
 
-	logs, err := podHelper.GetPodLogs(ctx.Ctx, pod)
-	if err != nil {
-		return "", errors.Wrap(errors.ErrCodeInternal, "failed to get AIPerf logs", err)
-	}
+// aiperfPodRun is what runAIPerfJob observed of the AIPerf pod it found.
+type aiperfPodRun struct {
+	image   ctrf.PodImage
+	waitErr error
+	logs    string
+	logErr  error
+}
 
-	return logs, nil
+// aiperfRunResult reports the image the AIPerf run used, exactly once, and
+// returns the run's logs. A nil run means no AIPerf pod was found, for the
+// reason findErr gives, and reports plannedImage with no digest.
+//
+// Errors:
+//   - ErrCodeTimeout when no AIPerf pod was found.
+//   - ErrCodeInternal when the pod did not succeed, returned with its logs,
+//     when its logs could not be read, or when the image line could not be
+//     written. An image line that cannot be written fails a run that
+//     otherwise passes, so a passing result whose stamp the orchestrator
+//     trusts never omits the image that produced it. A run that already
+//     fails only logs the unwritten line. The orchestrator records no image
+//     line from a result whose stamp it does not trust.
+func aiperfRunResult(plannedImage string, findErr error, run *aiperfPodRun) (string, error) {
+	if run == nil {
+		logUnreportedImage(reportAIPerfImage(ctrf.PodImage{Image: plannedImage}))
+		return "", errors.Wrap(errors.ErrCodeTimeout, "failed to find AIPerf pod", findErr)
+	}
+	img := run.image
+	img.Platform = ctrf.ReportedPlatform(run.logs)
+	reportErr := reportAIPerfImage(img)
+	if run.waitErr != nil {
+		logUnreportedImage(reportErr)
+		return run.logs, errors.Wrap(errors.ErrCodeInternal, "AIPerf job failed", run.waitErr)
+	}
+	if run.logErr != nil {
+		logUnreportedImage(reportErr)
+		return "", errors.Wrap(errors.ErrCodeInternal, "failed to get AIPerf logs", run.logErr)
+	}
+	if reportErr != nil {
+		return "", reportErr
+	}
+	return run.logs, nil
+}
+
+// logUnreportedImage logs err, a reportAIPerfImage failure on a run that
+// already fails for another reason.
+func logUnreportedImage(err error) {
+	if err != nil {
+		slog.Warn("failed to report AIPerf image", "error", err)
+	}
+}
+
+// reportAIPerfImage emits img as the check's AIPerf image.
+//
+// Errors:
+//   - ErrCodeInternal when the image line cannot be written.
+func reportAIPerfImage(img ctrf.PodImage) error {
+	if img.Digest == "" {
+		slog.Warn("AIPerf image has no recorded registry digest", "image", img.Image)
+	}
+	return validators.EmitImage(img)
+}
+
+// aiperfPodImage returns the image the benchmark container of the pod named
+// podName ran. It returns ref with an empty Digest when the pod or its
+// container cannot be read, so the image is still listed by reference.
+func aiperfPodImage(ctx context.Context, client kubernetes.Interface, namespace, podName, ref string) ctrf.PodImage {
+	getCtx, cancel := context.WithTimeout(ctx, defaults.K8sClientRequestTimeout)
+	defer cancel()
+	p, err := client.CoreV1().Pods(namespace).Get(getCtx, podName, metav1.GetOptions{})
+	if err != nil {
+		slog.Warn("failed to read AIPerf pod for its image digest", "pod", podName, "error", err)
+		return ctrf.PodImage{Image: ref}
+	}
+	img, ok := ctrf.ContainerImage(p, aiperfContainerName)
+	if !ok {
+		slog.Warn("AIPerf pod has no benchmark container image", "pod", podName)
+		return ctrf.PodImage{Image: ref}
+	}
+	return img
 }
 
 // resolveAiperfImage returns the AIPerf benchmark image, applying the same
@@ -3435,6 +3516,7 @@ func validatePerfTuningEnvs() error {
 type aiperfRunParams struct {
 	requestCount int
 	warmupCount  int
+	image        string
 }
 
 // buildAIPerfJob constructs the Kubernetes Job spec for running AIPerf.
@@ -3539,7 +3621,7 @@ func buildAIPerfJob(namespace, jobName, endpoint, model string, concurrency int,
 					ImagePullSecrets: pullSecrets,
 					Containers: []v1.Container{
 						{
-							Name:  "aiperf",
+							Name:  aiperfContainerName,
 							Image: aiperfImage,
 							// Apply the same pull policy the outer validator
 							// Job uses (validatorv1.ImagePullPolicy handles the
@@ -3573,7 +3655,7 @@ func buildAIPerfJob(namespace, jobName, endpoint, model string, concurrency int,
 				},
 			},
 		},
-	}, aiperfRunParams{requestCount: requestCount, warmupCount: warmupCount}, nil
+	}, aiperfRunParams{requestCount: requestCount, warmupCount: warmupCount, image: aiperfImage}, nil
 }
 
 // cleanupAIPerfJob removes the AIPerf Job (if it exists) and waits for

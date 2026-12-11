@@ -30,6 +30,7 @@ import (
 
 	"aicr.run/pkg/artifact"
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/deprecation"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/header"
 	"gopkg.in/yaml.v3"
@@ -165,6 +166,92 @@ func loadMetadataStore(ctx context.Context) (*MetadataStore, error) {
 	return LoadMetadataStoreFor(ctx, defaultEmbeddedProvider)
 }
 
+// renamedOverlayCollision reports two files of one catalog layer that name
+// the same overlay once an earlier name is read as the current one. Loading
+// both would keep one and drop the other unseen. layerPaths holds, per layer
+// and name, the file already loaded and whether its name was rewritten. An
+// external file that repeats an embedded overlay's name is not an error, as
+// it was not before the rename.
+func renamedOverlayCollision(layerPaths map[string]loadedOverlay, source, path, name string, rewritten bool) error {
+	key := source + "\x00" + name
+	prior, loaded := layerPaths[key]
+	if loaded && (rewritten || prior.rewritten) {
+		return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+			fmt.Sprintf("overlays %s and %s both define %q, one under its earlier name; keep one of them",
+				prior.path, path, name))
+	}
+	layerPaths[key] = loadedOverlay{path: path, rewritten: rewritten || prior.rewritten}
+	return nil
+}
+
+// loadedOverlay is the file an overlay name was loaded from.
+type loadedOverlay struct {
+	path      string
+	rewritten bool
+}
+
+// keepsRenamedOverlay reports whether prior, already loaded, still defines an
+// overlay that path repeats. A walk in name order keeps the file it reaches
+// last, and the rename moved the files named for the earlier accelerator
+// value earlier in that order. The two files keep the order their names gave
+// them before the rename, so the one that won then still wins. A walk that is
+// not in name order, which reads the embedded catalog last, is left as it is.
+func keepsRenamedOverlay(provider DataProvider, earlierNamed map[string]bool, prior, path string) bool {
+	return prior < path &&
+		overlayPathBeforeRename(provider, earlierNamed, prior) > overlayPathBeforeRename(provider, earlierNamed, path)
+}
+
+// overlayPathBeforeRename returns the catalog path an overlay file had before
+// the accelerator value was renamed. Only two kinds of file were renamed: the
+// stock files, and a site file still named for the earlier value, which a
+// captured catalog lists under its current path. earlierNamed holds the
+// latter by their own paths. A site file that was given the current prefix by
+// its author never had another name.
+func overlayPathBeforeRename(provider DataProvider, earlierNamed map[string]bool, catalogPath string) string {
+	earlier, renamed := earlierOverlayPath(catalogPath)
+	if !renamed {
+		return catalogPath
+	}
+	if provider.Source(catalogPath) != CatalogSourceExternal || earlierNamed[earlier] {
+		return earlier
+	}
+	return catalogPath
+}
+
+// earlierNamedExternalOverlays returns the external overlay files of provider
+// that are named for the earlier accelerator value, by their own paths.
+func earlierNamedExternalOverlays(provider DataProvider) map[string]bool {
+	lister, ok := provider.(interface{ ExternalFiles() []string })
+	if !ok {
+		return nil
+	}
+	var named map[string]bool
+	for _, file := range lister.ExternalFiles() {
+		if _, renamed := currentOverlayPath(file); renamed {
+			if named == nil {
+				named = make(map[string]bool)
+			}
+			named[file] = true
+		}
+	}
+	return named
+}
+
+// externalOverlayGatesOnNodes returns the error for an external overlay that
+// sets criteria.nodes, which no longer takes part in overlay selection.
+func externalOverlayGatesOnNodes(provider DataProvider, path string, metadata *RecipeMetadata) error {
+	isExternal := provider.Source(path) == CatalogSourceExternal
+	hasNodes := metadata.Spec.Criteria != nil && metadata.Spec.Criteria.Nodes != 0
+	if !isExternal || !hasNodes {
+		return nil
+	}
+	return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+		fmt.Sprintf("external overlay %q sets criteria.nodes=%d which is no longer used for overlay selection (#1781): "+
+			"nodes is metadata-only and the overlay would silently match every query; "+
+			"remove or zero criteria.nodes in your --data catalog",
+			metadata.Metadata.Name, metadata.Spec.Criteria.Nodes))
+}
+
 // buildMetadataStore performs the actual catalog walk against the supplied
 // provider. It is pure with respect to shared package state — the
 // only side effect on package state is the call to seedCriteriaRegistry,
@@ -194,6 +281,12 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 	// presence, dependency validation) succeeds. Keeps the registry
 	// transactional with respect to catalog-load success.
 	var pendingRegistry []pendingRegistryEntry
+
+	// The file each overlay name is held from, and per catalog layer the file
+	// each name was loaded from.
+	overlayPaths := make(map[string]string)
+	layerPaths := make(map[string]loadedOverlay)
+	earlierNamed := earlierNamedExternalOverlays(provider)
 
 	// Load all YAML files from data directory.
 	walkErr := provider.WalkDir(ctx, "", func(path string, d fs.DirEntry, err error) error {
@@ -252,6 +345,10 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 				mixin.Spec.Constraints, path, locSpecConstraints); pathErr != nil {
 				return pathErr
 			}
+			if twiceErr := renamedManifestNamedTwice(mixin.Spec.ComponentRefs, path); twiceErr != nil {
+				return twiceErr
+			}
+			normalizeDeprecatedComponentRefs(mixin.Spec.ComponentRefs, path)
 			store.Mixins[mixin.Metadata.Name] = &mixin
 			slog.Debug("loaded mixin", "name", mixin.Metadata.Name, "path", path)
 			return nil
@@ -321,6 +418,11 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 			return aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf("failed to parse %s", path), parseErr)
 		}
 
+		if twiceErr := renamedManifestNamedTwice(metadata.Spec.ComponentRefs, path); twiceErr != nil {
+			return twiceErr
+		}
+		nameRewritten := normalizeDeprecatedOverlay(&metadata, path)
+
 		if profileErr := ValidateRecipeMetadataProfile(&metadata); profileErr != nil {
 			return aicrerrors.PropagateOrWrap(profileErr, aicrerrors.ErrCodeInvalidRequest,
 				fmt.Sprintf("invalid profile declaration in %s", path))
@@ -343,8 +445,16 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 		if filename == "base.yaml" && strings.Contains(path, "overlays/") {
 			store.Base = &metadata
 		} else {
-			store.Overlays[metadata.Metadata.Name] = &metadata
-			store.OverlaySources[metadata.Metadata.Name] = provider.Source(path)
+			name := metadata.Metadata.Name
+			if collisionErr := renamedOverlayCollision(
+				layerPaths, provider.Source(path), path, name, nameRewritten); collisionErr != nil {
+				return collisionErr
+			}
+			if prior, loaded := overlayPaths[name]; !loaded || !keepsRenamedOverlay(provider, earlierNamed, prior, path) {
+				overlayPaths[name] = path
+				store.Overlays[name] = &metadata
+				store.OverlaySources[name] = provider.Source(path)
+			}
 			// Fail closed when an external overlay gates on nodes: nodes no
 			// longer participates in Criteria.Matches() (#1781), so the
 			// overlay would silently match every query and override configs
@@ -352,14 +462,8 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 			// (not request time) and surfaces as ErrCodeInvalidRequest so
 			// callers can distinguish it from internal errors. Operators must
 			// either remove criteria.nodes from their overlay or strip it to zero.
-			isExternal := provider.Source(path) == CatalogSourceExternal
-			hasNodes := metadata.Spec.Criteria != nil && metadata.Spec.Criteria.Nodes != 0
-			if isExternal && hasNodes {
-				return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
-					fmt.Sprintf("external overlay %q sets criteria.nodes=%d which is no longer used for overlay selection (#1781): "+
-						"nodes is metadata-only and the overlay would silently match every query; "+
-						"remove or zero criteria.nodes in your --data catalog",
-						metadata.Metadata.Name, metadata.Spec.Criteria.Nodes))
+			if nodesErr := externalOverlayGatesOnNodes(provider, path, &metadata); nodesErr != nil {
+				return nodesErr
 			}
 			// Stage this overlay's criteria for registration; the
 			// actual call to seedCriteriaRegistry is deferred until
@@ -390,13 +494,8 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 		return nil, walkErr
 	}
 
-	if store.Base == nil {
-		return nil, aicrerrors.New(aicrerrors.ErrCodeInternal, "base.yaml not found")
-	}
-
-	// Validate base recipe dependencies
-	if err := store.Base.Spec.ValidateDependencies(); err != nil {
-		return nil, aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest, "base recipe validation failed", err)
+	if err := store.validateLoaded(); err != nil {
+		return nil, err
 	}
 
 	// Catalog fully validated — commit staged criteria registrations
@@ -409,6 +508,17 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 	}
 
 	return store, nil
+}
+
+// validateLoaded checks the catalog as a whole once every file is read.
+func (s *MetadataStore) validateLoaded() error {
+	if s.Base == nil {
+		return aicrerrors.New(aicrerrors.ErrCodeInternal, "base.yaml not found")
+	}
+	if err := s.Base.Spec.ValidateDependencies(); err != nil {
+		return aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest, "base recipe validation failed", err)
+	}
+	return nil
 }
 
 func validateRecipeMixinCatalogHeader(kind, apiVersion, path string) error {
@@ -550,6 +660,15 @@ func (s *MetadataStore) GetRecipeByName(name string) (*RecipeMetadata, bool) {
 		return s.Base, s.Base != nil
 	}
 	overlay, exists := s.Overlays[name]
+	if !exists {
+		// An overlay renamed with its accelerator value is still found by
+		// the name it had before.
+		if current, renamed := CurrentRecipeName(name); renamed {
+			if overlay, exists = s.Overlays[current]; exists {
+				warnDeprecated(overlayNameNotice("overlay name", name, current, "a lookup"))
+			}
+		}
+	}
 	return overlay, exists
 }
 
@@ -609,6 +728,7 @@ func (s *MetadataStore) resolveInheritanceChain(recipeName string) ([]*RecipeMet
 // This is used by both BuildRecipeResult and BuildRecipeResultWithEvaluator
 // to ensure consistent candidate selection regardless of call site.
 func (s *MetadataStore) FindMatchingOverlays(criteria *Criteria) []*RecipeMetadata {
+	criteria = currentCriteria(criteria)
 	matches := make([]*RecipeMetadata, 0, len(s.Overlays))
 
 	for _, overlay := range s.Overlays {
@@ -630,11 +750,48 @@ func (s *MetadataStore) FindMatchingOverlays(criteria *Criteria) []*RecipeMetada
 		if si != sj {
 			return si < sj
 		}
-		return matches[i].Metadata.Name < matches[j].Metadata.Name
+		return s.nameBeforeRename(matches[i]) < s.nameBeforeRename(matches[j])
 	})
 
 	return matches
 }
+
+// nameBeforeRename returns the name an overlay had before the accelerator
+// value was renamed, which orders leaves of equal specificity. Overlays named
+// for the accelerator were renamed with it, and they keep the place their
+// earlier names gave them, so a site leaf that lost to a stock leaf before
+// the rename still does. Only two kinds of overlay were renamed: the stock
+// ones, under whichever catalog layer supplies them, and a site overlay whose
+// file still declares the earlier name. Any other site overlay its author
+// named with the current prefix never had another name.
+func (s *MetadataStore) nameBeforeRename(overlay *RecipeMetadata) string {
+	name := overlay.Metadata.Name
+	if overlay.renamedFrom != "" {
+		return overlay.renamedFrom
+	}
+	// A stock overlay keeps its place when a site supplies its own copy.
+	if s.OverlaySources[name] == CatalogSourceExternal && !renamedStockOverlays()[name] {
+		return name
+	}
+	return earlierRecipeName(name)
+}
+
+// renamedStockOverlays returns the names of the embedded overlays that were
+// renamed with the accelerator value.
+var renamedStockOverlays = sync.OnceValue(func() map[string]bool {
+	names := make(map[string]bool)
+	entries, err := fs.ReadDir(GetEmbeddedFS(), strings.TrimSuffix(overlaysDir, "/"))
+	if err != nil {
+		return names
+	}
+	for _, entry := range entries {
+		name := strings.TrimSuffix(entry.Name(), ".yaml")
+		if _, renamed := swapNamePrefix(name, string(CriteriaAcceleratorVeraRubinNVL72), string(CriteriaAcceleratorVR200)); renamed {
+			names[name] = true
+		}
+	}
+	return names
+})
 
 // filterToMaximalLeaves removes any matching overlay that is an ancestor
 // (via spec.base chain) of another matching overlay. This ensures only the
@@ -722,6 +879,13 @@ func (s *MetadataStore) mergeMixins(ctx context.Context, mergedSpec *RecipeMetad
 				fmt.Sprintf("mixin %q not found in recipes/mixins/", mixinName))
 		}
 
+		for _, name := range mixin.Spec.RequiredComponents {
+			if !existingComponents[name] {
+				return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+					fmt.Sprintf("mixin %q requires component %q, which the recipe does not include; apply the mixin to a recipe that includes it", mixinName, name))
+			}
+		}
+
 		// Constraint conflict: a mixin constraint with the same name as one
 		// already in scope is unambiguously a conflict because constraints
 		// don't compose.
@@ -745,9 +909,12 @@ func (s *MetadataStore) mergeMixins(ctx context.Context, mergedSpec *RecipeMetad
 		}
 
 		// ComponentRef collision: a mixin may set any field freely on a
-		// genuinely new component, but on one already in the chain, only
-		// safe additive fields plus registry-allowlisted Overrides paths
-		// (mixinOverridesSafeForMerge). See mixinComponentRefSafeForMerge.
+		// genuinely new component that declares no mixinSafeOverridePaths
+		// allowlist, but on one already in the chain, only safe additive
+		// fields plus registry-allowlisted Overrides paths
+		// (mixinOverridesSafeForMerge). A new component that declares an
+		// allowlist is restricted too (see below). See
+		// mixinComponentRefSafeForMerge.
 		for _, c := range mixin.Spec.ComponentRefs {
 			isExisting := existingComponents[c.Name]
 			if isExisting {
@@ -768,12 +935,18 @@ func (s *MetadataStore) mergeMixins(ctx context.Context, mergedSpec *RecipeMetad
 				// existing component) -- a mixin could otherwise smuggle a
 				// non-allowlisted value (e.g. nvsentinel's excluded
 				// global.tracing.endpoint) through a values file instead of
-				// inline Overrides.
-				hasAllowlist, err := componentHasMixinAllowlist(s.provider, c.Name)
+				// inline Overrides. A component in
+				// mixinIntroductionDeprecations only warns until the notice's
+				// release.
+				allowlist, err := componentMixinAllowlist(s.provider, c.Name)
 				if err != nil {
 					return nil, err
 				}
-				if !hasAllowlist {
+				if len(allowlist) == 0 {
+					continue
+				}
+				if notice, deferred := mixinIntroductionDeprecations[c.Name]; deferred {
+					warnDeprecatedMixinIntroduction(mixinName, c, allowlist, notice)
 					continue
 				}
 				if c.ValuesFile != "" {
@@ -1096,6 +1269,13 @@ func finalizeRecipeResult(provider DataProvider, criteria *Criteria, mergedSpec 
 		result.Metadata.Artifacts = composed.ArtifactProvenance()
 		result.APIVersion = header.ProfileGroupVersion
 	}
+	if identified, ok := provider.(catalogIdentifier); ok {
+		identity, identityErr := identified.CatalogIdentity()
+		if identityErr != nil {
+			return nil, aicrerrors.PropagateOrWrap(identityErr, aicrerrors.ErrCodeInternal, "failed to identify recipe catalog")
+		}
+		result.Metadata.Catalog = identity
+	}
 
 	// Reject duplicate component-ref names before they reach ValidateCoherence
 	// or any caller of BuildRecipeResult/ResolveRecipe. RecipeMetadataSpec.Merge
@@ -1133,6 +1313,7 @@ func (s *MetadataStore) BuildRecipeResult(ctx context.Context, criteria *Criteri
 // name=value profile selection, or the declaration's default when selection is
 // empty.
 func (s *MetadataStore) BuildRecipeResultWithProfile(ctx context.Context, criteria *Criteria, selection string) (*RecipeResult, error) {
+	criteria = currentCriteria(criteria)
 	select {
 	case <-ctx.Done():
 		return nil, aicrerrors.WrapWithContext(
@@ -1218,6 +1399,7 @@ func (s *MetadataStore) BuildRecipeResultWithEvaluatorAndProfile(
 	selection string,
 ) (*RecipeResult, error) {
 
+	criteria = currentCriteria(criteria)
 	if evaluator == nil {
 		return s.BuildRecipeResultWithProfile(ctx, criteria, selection)
 	}
@@ -1528,19 +1710,83 @@ func duplicateComponentRefName(refs []ComponentRef) (string, bool) {
 	return "", false
 }
 
-// componentHasMixinAllowlist reports whether name's registry entry declares
-// a non-empty MixinSafeOverridePaths. A component the owner hasn't opted
-// into this mechanism at all (no entry, or an entry with no allowlist) is
-// unaffected by mixin-override validation -- e.g. agentgateway-crds and
+// componentMixinAllowlist returns the MixinSafeOverridePaths name's registry
+// entry declares. A component the owner hasn't opted into this mechanism at
+// all (no entry, or an entry with no allowlist) gets none, and a mixin
+// introducing it fresh is unaffected by mixin-override validation -- e.g.
+// agentgateway-crds and
 // kubeflow-trainer, whose mixins have always freely supplied their initial
 // ValuesFile/Overrides when introducing them fresh.
-func componentHasMixinAllowlist(provider DataProvider, name string) (bool, error) {
+func componentMixinAllowlist(provider DataProvider, name string) ([]string, error) {
 	registry, err := GetComponentRegistryFor(provider)
 	if err != nil {
-		return false, aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInternal, "load component registry for mixin override validation")
+		return nil, aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInternal, "load component registry for mixin override validation")
 	}
-	comp := registry.Get(name)
-	return comp != nil && len(comp.MixinSafeOverridePaths) > 0, nil
+	if comp := registry.Get(name); comp != nil {
+		return comp.MixinSafeOverridePaths, nil
+	}
+	return nil, nil
+}
+
+// mixinIntroductionDeprecations names the components that gained
+// mixinSafeOverridePaths after v1.0.0. Before that a mixin could introduce
+// one with any valuesFile or overrides, so for these the rules on introducing
+// an allowlisted component warn instead of fail until the notice's release.
+var mixinIntroductionDeprecations = map[string]deprecation.Notice{
+	"dynamo-platform": {
+		Subject:     "introducing dynamo-platform from a mixin with a valuesFile or overrides outside its mixinSafeOverridePaths",
+		Replacement: "a recipe overlay that declares dynamo-platform",
+		RemovedIn:   "v2.0.0",
+		Anchor:      "mixins-that-introduce-dynamo-platform-with-a-values-file-or-other-overrides",
+	},
+}
+
+// warnDeprecatedMixinIntroduction checks c, an entry introducing a component
+// with allowlist as its mixinSafeOverridePaths, against the rules mergeMixins
+// enforces for one: no valuesFile, and overrides only on listed paths, with
+// no empty map and no key that is empty or contains a dot. A broken rule is
+// logged with the valuesFile, every path outside the list and every such
+// key, notice is emitted, and resolution goes on.
+func warnDeprecatedMixinIntroduction(mixinName string, c ComponentRef, allowlist []string, notice deprecation.Notice) {
+	var outside, invalidKeys []string
+	var walk func(map[string]any, string)
+	walk = func(values map[string]any, prefix string) {
+		for key, value := range values {
+			if key == "" || strings.Contains(key, ".") {
+				invalidKeys = append(invalidKeys, key)
+				continue
+			}
+			path := key
+			if prefix != "" {
+				path = prefix + "." + key
+			}
+			if nested, ok := value.(map[string]any); ok && len(nested) > 0 {
+				walk(nested, path)
+				continue
+			}
+			if _, isMap := value.(map[string]any); isMap || !slices.Contains(allowlist, path) {
+				outside = append(outside, path)
+			}
+		}
+	}
+	walk(c.Overrides, "")
+	if c.ValuesFile == "" && len(outside) == 0 && len(invalidKeys) == 0 {
+		return
+	}
+	sort.Strings(outside)
+	sort.Strings(invalidKeys)
+	attrs := []any{slog.String("mixin", mixinName), slog.String("component", c.Name)}
+	if c.ValuesFile != "" {
+		attrs = append(attrs, slog.String("valuesFile", c.ValuesFile))
+	}
+	if len(outside) > 0 {
+		attrs = append(attrs, slog.Any("paths", outside))
+	}
+	if len(invalidKeys) > 0 {
+		attrs = append(attrs, slog.Any("invalidKeys", invalidKeys))
+	}
+	slog.Warn("a mixin introduces a component with values outside its mixinSafeOverridePaths; resolution fails from "+notice.RemovedIn, attrs...)
+	warnDeprecated(notice)
 }
 
 // mixinOverridesSafeForMerge validates a mixin's Overrides against the
@@ -1830,12 +2076,103 @@ func applyRegistryDefaults(provider DataProvider, refs []ComponentRef) error {
 
 	for i := range refs {
 		config := registry.Get(refs[i].Name)
-		if config != nil {
-			refs[i].ApplyRegistryDefaults(config)
+		if config == nil {
+			continue
+		}
+		refs[i].ApplyRegistryDefaults(config)
+		if err := checkFixedNamespace(&refs[i], config); err != nil {
+			return err
 		}
 	}
 
 	return hydrateHealthCheckAsserts(provider, registry, refs)
+}
+
+// CheckFixedNamespaces applies checkFixedNamespace to refs against the
+// provider's registry. Callers that set a namespace after registry defaulting,
+// such as --inherit-from, run it on the final refs. A nil provider uses the
+// embedded registry.
+func CheckFixedNamespaces(provider DataProvider, refs []ComponentRef) error {
+	registry, err := GetComponentRegistryFor(provider)
+	if err != nil {
+		return aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInternal, "failed to get component registry for namespace check")
+	}
+	for i := range refs {
+		config := registry.Get(refs[i].Name)
+		if config == nil {
+			continue
+		}
+		if err := checkFixedNamespace(&refs[i], config); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkFixedNamespace rejects an enabled Helm ref whose namespace differs from
+// a registry namespace marked helm.namespaceFixed. It runs after defaults, so
+// an unset namespace has already taken the default and passes. A disabled ref
+// is never deployed, so like ValidateCoherence it cannot fail the recipe.
+func checkFixedNamespace(ref *ComponentRef, config *ComponentConfig) error {
+	if !ref.IsEnabled() || ref.Type != ComponentTypeHelm || !config.Helm.NamespaceFixed || config.Helm.DefaultNamespace == "" {
+		return nil
+	}
+	if ref.Namespace == config.Helm.DefaultNamespace {
+		return nil
+	}
+	return aicrerrors.NewWithContext(aicrerrors.ErrCodeInvalidRequest,
+		fmt.Sprintf("component %q must be installed in namespace %q, not %q: the chart hard-codes that namespace",
+			ref.Name, config.Helm.DefaultNamespace, ref.Namespace),
+		map[string]any{"component": ref.Name, "requested": ref.Namespace, "required": config.Helm.DefaultNamespace})
+}
+
+// assertFileScope holds the healthCheck.assertFile content read through one
+// provider during static validation, shared by the runs using that provider.
+type assertFileScope struct {
+	users int
+	files sync.Map // assertFile path -> content
+}
+
+// assertFileScopes maps a DataProvider to its open assertFileScope. A full
+// catalog static validation resolves hundreds of overlays against one
+// provider and would otherwise re-read every check once per overlay.
+var (
+	assertFileScopesMu sync.Mutex
+	assertFileScopes   = map[DataProvider]*assertFileScope{}
+)
+
+// beginAssertFileScope caches hydration's assertFile reads through dp until
+// the returned func is called. Concurrent runs on the same provider share one
+// scope, which closes when the last of them ends.
+func beginAssertFileScope(dp DataProvider) func() {
+	assertFileScopesMu.Lock()
+	defer assertFileScopesMu.Unlock()
+	scope := assertFileScopes[dp]
+	if scope == nil {
+		scope = &assertFileScope{}
+		assertFileScopes[dp] = scope
+	}
+	scope.users++
+	return func() {
+		assertFileScopesMu.Lock()
+		defer assertFileScopesMu.Unlock()
+		scope.users--
+		if scope.users == 0 {
+			delete(assertFileScopes, dp)
+		}
+	}
+}
+
+// afterAssertFileRead runs after hydration reads an assertFile through its
+// provider rather than an open scope. Tests replace it to count reads.
+var afterAssertFileRead = func(DataProvider, string) {}
+
+// assertFileScopeFor returns the open scope for dp, or nil when no static
+// validation run on dp is open.
+func assertFileScopeFor(dp DataProvider) *assertFileScope {
+	assertFileScopesMu.Lock()
+	defer assertFileScopesMu.Unlock()
+	return assertFileScopes[dp]
 }
 
 // hydrateHealthCheckAsserts loads each registry-declared healthCheck.assertFile
@@ -1862,6 +2199,12 @@ func applyRegistryDefaults(provider DataProvider, refs []ComponentRef) error {
 // so the on-disk recipe.yaml artifact carries the same content regardless of
 // enablement; runtime execution is filtered separately by enabledComponentRefs.
 //
+// Reads through a provider are cached while a static validation run on that
+// provider is open (see beginAssertFileScope), including other resolutions
+// through the same provider in that window. Otherwise every resolution reads
+// through the provider, so a reused client sees an edited assertFile. Read
+// errors are not cached.
+//
 // Read-bounded with defaults.FileReadTimeout per call to mirror
 // loadComponentRegistryFor — a hung backing store can't park recipe
 // resolution indefinitely. nil provider falls back to the embedded default,
@@ -1872,6 +2215,7 @@ func hydrateHealthCheckAsserts(provider DataProvider, registry *ComponentRegistr
 	if provider == nil {
 		provider = defaultEmbeddedProvider
 	}
+	scope := assertFileScopeFor(provider)
 	for i := range refs {
 		ref := &refs[i]
 		if ref.HealthCheckSkip {
@@ -1883,6 +2227,12 @@ func hydrateHealthCheckAsserts(provider DataProvider, registry *ComponentRegistr
 		config := registry.Get(ref.Name)
 		if config == nil || config.HealthCheck.AssertFile == "" {
 			continue
+		}
+		if scope != nil {
+			if cached, ok := scope.files.Load(config.HealthCheck.AssertFile); ok {
+				ref.HealthCheckAsserts = cached.(string)
+				continue
+			}
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), defaults.FileReadTimeout)
 		data, err := provider.ReadFile(ctx, config.HealthCheck.AssertFile)
@@ -1899,6 +2249,10 @@ func hydrateHealthCheckAsserts(provider DataProvider, registry *ComponentRegistr
 					ref.Name, config.HealthCheck.AssertFile))
 		}
 		ref.HealthCheckAsserts = string(data)
+		afterAssertFileRead(provider, config.HealthCheck.AssertFile)
+		if scope != nil {
+			scope.files.Store(config.HealthCheck.AssertFile, ref.HealthCheckAsserts)
+		}
 	}
 	return nil
 }

@@ -1,11 +1,7 @@
 # AICR Roadmap
 
-AICR v1.0.0 made the day-0 path stable: snapshot, recipe, validate, and bundle
-run behind compatibility-gated public surfaces, against a validated recipe
-portfolio, with verifiable supply-chain artifacts. Work after v1 extends that
-path in two directions: more GPU systems with proven configurations, and the
-day-2 lifecycle of deploying, validating, recovering, and changing a running
-cluster.
+AICR provides reproducible GPU Kubernetes configurations, published validation
+evidence, and stable integration interfaces.
 
 ## How to read this roadmap
 
@@ -17,167 +13,172 @@ here. This file changes when an outcome is added, met, or retired.
 Listing work here is not a support claim. A recipe coordinate is Supported only
 under the [maturity](#maturity) rules below.
 
+## Next six months
+
+We aim to deliver three technical outcomes.
+
+- Demonstrate one partner-run integration. The partner maintains the catalog,
+  uses its existing deployment tools, and publishes signed validation results
+  from its own CI.
+- Qualify selected Run:ai inference configurations with a real model serving
+  requests, and publish the performance results.
+- Test one upgrade and rollback between AICR releases. Verify that a
+  representative GPU workload runs before the upgrade, after the upgrade,
+  and after rollback.
+
+For contributors, we plan to publish a single integrations guide, hold
+regular public community meetings, and document who reviews changes,
+makes project decisions, and manages releases.
+
 ## Focus areas
 
 | Focus area | Outcome | Tracking |
 |---|---|---|
-| [Run more GPU systems with proven configurations](#run-more-gpu-systems-with-proven-configurations) | More GPU environments have reusable configurations with a clearly stated qualification depth | [#3153](https://github.com/NVIDIA/aicr/issues/3153) |
-| [Let teams deploy their parts of the stack](#let-teams-deploy-their-parts-of-the-stack) | Separate owners of the `core` and `ops` classes deploy into one cluster from the same verified configuration | [#3156](https://github.com/NVIDIA/aicr/issues/3156) |
-| [Know whether a cluster is ready for workloads](#know-whether-a-cluster-is-ready-for-workloads) | Users can tell whether a cluster is ready for a workload and see the evidence behind that answer | [#1041](https://github.com/NVIDIA/aicr/issues/1041) |
-| [Recover unhealthy nodes safely](#recover-unhealthy-nodes-safely) | Operators respond to faults with retained evidence and a clear owner for every action | [#2623](https://github.com/NVIDIA/aicr/issues/2623) |
-| [Change components without disrupting workloads](#change-components-without-disrupting-workloads) | Users change components with qualified transition guidance and trustworthy artifacts | [#3154](https://github.com/NVIDIA/aicr/issues/3154) |
+| [Run more GPU-accelerated Kubernetes systems with proven configurations](#run-more-gpu-accelerated-kubernetes-with-proven-configurations) | Selected environments gain reusable recipes with maintained qualification evidence | [#3153](https://github.com/NVIDIA/aicr/issues/3153), [#3076](https://github.com/NVIDIA/aicr/issues/3076) |
+| [Enable Kubernetes ecosystem integrations](#enable-kubernetes-ecosystem-integrations) | Partners maintain catalogs, validate their environments, and publish evidence through their own platforms | [#3920](https://github.com/NVIDIA/aicr/issues/3920) |
+| [Reach production workloads faster](#reach-production-workloads-faster) | Users run selected workloads with verifiable artifacts, useful diagnostics, and qualified change paths | [#1041](https://github.com/NVIDIA/aicr/issues/1041), [#3154](https://github.com/NVIDIA/aicr/issues/3154) |
 
-### Run more GPU systems with proven configurations
+### Run more GPU-Accelerated Kubernetes with proven configurations
 
-Expand recipe coverage across exact GPU, service, and OS combinations, turn
-topology into usable network configuration, and connect every support claim to
-qualification evidence.
+Expand recipe breadth across hardware and Kubernetes services, and deepen
+workload and platform coverage where users and maintainers can sustain it.
 
-**Tracking:** initiative [#3153](https://github.com/NVIDIA/aicr/issues/3153),
-with epic [#827](https://github.com/NVIDIA/aicr/issues/827) and initiative
-[#3076](https://github.com/NVIDIA/aicr/issues/3076).
-**Guides:** [recipe development](docs/contributor/recipe.md),
-[coverage matrix](docs/user/coverage-matrix.md).
-
-- **Platform and OS breadth.** Add and deepen service, OS, and managed-stack
-  combinations, stating each combination's workload and profile scope.
-- **Fabric configuration.** Generate network-operator configuration from
-  declared or observed NIC topology
-  ([#827](https://github.com/NVIDIA/aicr/issues/827)), and give EFA, TCPX, and
-  NVLink/IMEX wiring clear ownership and dependency order.
-- **Hardware qualification on reserved capacity.** Stand up qualification lanes
-  on reserved GPU capacity across cloud providers, so new coordinates move from
-  structural integration to hardware evidence
+- **Qualified configurations.** Add selected hardware, OS, and managed-stack
+  combinations with real-cluster evidence and explicit ownership
+  ([#3153](https://github.com/NVIDIA/aicr/issues/3153)).
+- **Recipe authoring.** Make new recipes easier to derive from criteria and
+  shared mixins, without copying configuration that later drifts
+  ([#2117](https://github.com/NVIDIA/aicr/issues/2117)).
+- **Continuing qualification.** Maintain UAT and evidence for supported
+  configurations, with declared test depth, hardware access, and cadence
   ([#3076](https://github.com/NVIDIA/aicr/issues/3076)).
-- **Per-accelerator driver configuration.** Let GPU driver versions and driver
-  floors vary by accelerator instead of following one global pin.
-- **VR200 tuning and validation.** Continue tuning and validating the VR200
-  recipes on RKE2 beyond their Preview baseline.
 
 **Boundaries:** A recognized criteria value does not imply qualified support.
-Structural integration and hardware qualification are separate acceptance
-steps, and each added combination names its owner, test access, and continuing
-test cadence.
+New coordinates need an acceptance owner and continuing qualification access.
+Broader matrix and scale expansion depend on committed demand and capacity.
+
+### Enable Kubernetes ecosystem integrations
+
+Let partners use AICR's configuration and validation through the deployment
+engines they already own, and maintain their integrations upstream.
+[ADR-032](docs/design/032-portable-integrations.md) proposes shared,
+vendor-neutral contracts for catalogs, discovery, validation, and evidence.
+
+- **Portable catalogs.** Carry partner-maintained catalogs through discovery,
+  recipe resolution, bundling, and validation
+  ([#3920](https://github.com/NVIDIA/aicr/issues/3920)).
+- **Partner evidence.** Validate explicitly selected, externally managed
+  components and publish portable, verifiable results
+  ([#3923](https://github.com/NVIDIA/aicr/issues/3923),
+  [#3933](https://github.com/NVIDIA/aicr/issues/3933)).
+- **Developer and contributor experience.** Test how contributors use coding
+  agents to configure AICR and diagnose failures. Fix the problems those tests
+  uncover. Improve guides for catalog authoring, validation, and evidence
+  publication.
+- **CNCF AI Conformance.** Extend the existing checks and improve integration
+  with the upstream test suite
+  ([#3710](https://github.com/NVIDIA/aicr/issues/3710)).
+- **Integration and adoption guides.** Publish an integrations page that shows
+  how to get started, who maintains each integration, and where to find
+  qualification evidence. Document how adopters use AICR in practice, with
+  examples they agree to share.
+
+**Boundaries:** AICR-maintained and partner-maintained integrations share the
+same bar: real-hardware validation, published evidence, and ongoing maintenance.
+Start with concrete integrations; broader adapter or accelerator expansion
+needs its own maintainer and acceptance criteria.
+
+### Reach production workloads faster
+
+Shorten AICR's part of "time to production token": from an available Kubernetes
+cluster to an inference service that serves requests and passes the recipe's
+declared health, conformance, and performance checks. Apply the same
+qualification discipline to training workloads, with published evidence for
+the configuration tested.
+
+- **Near-term Run:ai milestone.** Complete real-workload qualification and
+  publish evidence for selected Run:ai inference configurations, including the
+  required performance gate. LWS, Knative, and NIM integration has landed;
+  qualification is the remaining milestone
+  ([#3302](https://github.com/NVIDIA/aicr/issues/3302)).
+- **Targeted workload gaps.** Requalify Dynamo configurations after stack
+  changes and close the standalone Slurm topology-membership validation gap
+  ([#3882](https://github.com/NVIDIA/aicr/issues/3882),
+  [#2998](https://github.com/NVIDIA/aicr/issues/2998)).
+- **Security and transparency.** Verify the exact artifacts users consume,
+  harden recipe-controlled workload defaults, and maintain runtime AI BOM
+  inventory ([#3958](https://github.com/NVIDIA/aicr/issues/3958),
+  [#4203](https://github.com/NVIDIA/aicr/issues/4203),
+  [#4083](https://github.com/NVIDIA/aicr/issues/4083)).
+- **Operational visibility.** Qualify telemetry changes and their upgrade paths
+  so operators can diagnose workload and runtime failures
+  ([#3445](https://github.com/NVIDIA/aicr/issues/3445)).
+
+#### Know whether a cluster is ready for workloads
+
+Build on published validation and existing workload journeys. Fix specific
+execution, freshness, and diagnostic gaps, and preserve what ran, failed, or
+was skipped ([#3155](https://github.com/NVIDIA/aicr/issues/3155)).
+
+Performance checks remain bounded and qualified for the workload and
+configuration tested ([#2683](https://github.com/NVIDIA/aicr/issues/2683),
+[#1044](https://github.com/NVIDIA/aicr/issues/1044)). NVCRE execution remains
+opt-in, with bounded node footprint, duration, and cleanup. Fix existing
+scale-related defects independently of a larger qualification program; new
+scale claims need an explicit contract and booked test capacity
+([#2427](https://github.com/NVIDIA/aicr/issues/2427)).
+
+#### Change components without disrupting workloads
+
+Preserve resource identity and explain component transitions against the
+installed state ([#3154](https://github.com/NVIDIA/aicr/issues/3154),
+[#2424](https://github.com/NVIDIA/aicr/issues/2424)). Qualify a real
+release-to-release upgrade and rollback with retained evidence
+([#2534](https://github.com/NVIDIA/aicr/issues/2534)). For the selected
+release pair, verify a representative GPU workload before the change, after
+the upgrade, and after rollback.
+
+The opt-in [AICR Operator](https://github.com/NVIDIA/aicr/issues/3285) is one
+adoption path. Additional orchestration surfaces need an adopter and a
+maintenance owner. A tested version pair does not qualify a range, and a
+fresh-install result does not establish upgrade safety.
+
+## Project governance and release practices
+
+- **Maintainer responsibilities and decisions.** Keep the public roster current
+  with maintainer affiliations, responsibilities, and review ownership.
+  Document the nomination and voting process, and propose rules for balancing
+  representation across organizations and resolving tied votes.
+- **Community participation.** Hold a recurring public community meeting,
+  publish notes and project decisions, and document where contributors can ask
+  questions, propose changes, and get involved in reviews.
+- **Security and release continuity.** Keep vulnerability and Code of Conduct
+  reporting contacts and escalation paths current. Publish the project's
+  security self-assessment and repository safeguards, work toward the OpenSSF
+  Best Practices passing badge, and review licenses for artifacts AICR
+  distributes. Test that users can verify both older and newer releases and
+  validation results when signing identities change.
+
+## Established capabilities
+
+Maintain these delivered capabilities rather than treating their completed
+implementation as new roadmap investment.
 
 ### Let teams deploy their parts of the stack
 
-Produce coordinated class bundles (`core`, `ops`) from one resolved
-recipe. Keep ownership unique, preserve dependency order, and verify the
-complete set before any team deploys its part.
-
-**Tracking:** epic [#3156](https://github.com/NVIDIA/aicr/issues/3156).
-**Guides:** [ADR-018](docs/design/018-class-partitioned-bundles.md),
-[bundling](docs/user/bundling.md).
-
-- **Class boundaries.** Define two ordered classes matching the first
-  consumer's two owners, where a component depends only on its own class or an
-  earlier one, and guard the catalog so it stays that way.
-- **Verified bundle set.** Validate the complete recipe before partitioning it,
-  give every component and release exactly one owner, and publish the set
-  atomically under checksums that cover all of it.
-- **Qualified co-deployment.** Prove that `core` and `ops` deploy
-  in order, including negative ownership, ordering, and tamper cases, and that
-  non-split bundles behave as before.
-
-**Boundaries:** This outcome covers Helm-local output and a same-generation
-set only. Classes beyond `core` and `ops`, GitOps split output,
-OCI publication, independent class artifacts, and mixed-generation
-compatibility are outside it.
-
-### Know whether a cluster is ready for workloads
-
-Run checks against the configuration and workload actually deployed, and show
-the evidence behind every verdict. Bound NVIDIA Cluster Readiness Engine
-(NVCRE) execution, keep runtime artifacts and results reproducible, and qualify
-selected workload and scale combinations with explicit evidence.
-
-**Tracking:** initiative [#1041](https://github.com/NVIDIA/aicr/issues/1041),
-with epics [#3155](https://github.com/NVIDIA/aicr/issues/3155),
-[#2683](https://github.com/NVIDIA/aicr/issues/2683),
-[#2427](https://github.com/NVIDIA/aicr/issues/2427), and
-[#1044](https://github.com/NVIDIA/aicr/issues/1044).
-**Guides:** [validation](docs/user/validation.md).
-
-- **Trustworthy execution and evidence.** Execution errors, cleanup failures,
-  incomplete results, and missing prerequisites never read as a pass. Evidence
-  identities describe the recipe and workload actually checked, and
-  qualification and contributor test paths stay bounded and reproducible
-  ([#3155](https://github.com/NVIDIA/aicr/issues/3155)).
-- **Performance and goodput validation.** Opt-in NVCRE-backed NCCL and training
-  checks, with AICR bounding node footprint, run duration, and cleanup. The
-  workload runtime is pinned and reproducible, thresholds are calibrated per
-  service, accelerator, and topology, and results are published to the
-  validation dashboard ([#2683](https://github.com/NVIDIA/aicr/issues/2683)).
-- **Scale qualification.** A scale-qualified configuration contract, component
-  defaults requalified for clusters beyond 2,000 nodes, scale preflight checks,
-  and a dedicated qualification lane
-  ([#2427](https://github.com/NVIDIA/aicr/issues/2427)).
-- **Workload coverage.** Performance and conformance checks that cover every
-  shipped workload variant, including NIM, Slurm, and Dynamo
-  ([#1044](https://github.com/NVIDIA/aicr/issues/1044)).
-
-**Boundaries:** Installing and running NVCRE is never implicit; a recipe opts
-in explicitly. A qualified lane covers the combinations it
-tested; it does not retire existing checks or stand in for full-scale
-qualification.
+Helm-local `core` and `ops` bundles separate owners within one verified,
+same-generation configuration ([#3156](https://github.com/NVIDIA/aicr/issues/3156)).
+Maintain class boundaries, ordering, verification, and non-split parity.
+Additional classes, GitOps splitting, independent artifacts, and
+mixed-generation compatibility need separate demand and qualification.
 
 ### Recover unhealthy nodes safely
 
-Preserve monitoring-only defaults and make each state-changing action explicit.
-Give every action one operational owner, collect diagnostics before destructive
-steps, and qualify platform-specific detection and recovery behavior.
-
-**Tracking:** epic [#2623](https://github.com/NVIDIA/aicr/issues/2623).
-**Guides:** [component catalog](docs/user/component-catalog.md).
-
-- **Detection and prevention.** Detect GPU, NIC, fabric, operator, and
-  scheduler faults, keep unhealthy nodes from starting workloads, and prove the
-  health pipeline with fault injection.
-- **Controlled response.** Advance through observe, quarantine, drain, and
-  remediate only by explicit opt-in, with drain scope and timing owned
-  explicitly and scheduler-managed nodes drained through their scheduler.
-- **Diagnosis before action.** Capture diagnostics before destructive
-  remediation, correlate stored health events, and detect repeated remediation.
-- **Node admission and return to service.** Validate new nodes before they take
-  work, and remediated nodes before they return to service.
-- **Integration with external systems.** Hand nodes and health events to
-  external systems under explicit ownership contracts, and act on provider
-  maintenance and node-repair signals.
-- **Platform parity.** Make each detection and recovery path work, or disable
-  cleanly, on every supported platform.
-
-**Boundaries:** Existing recipes stay monitoring-only unless an operator opts
-in. Destructive or provider-specific paths are documented as supported only
-after real-cluster qualification.
-
-### Change components without disrupting workloads
-
-Compare proposed changes with installed components, preserve resource identity,
-verify artifacts, and test upgrade and rollback, so guidance and evidence
-describe the versions actually deployed.
-
-**Tracking:** initiative [#3154](https://github.com/NVIDIA/aicr/issues/3154),
-with epic [#2424](https://github.com/NVIDIA/aicr/issues/2424).
-**Guides:** [ADR-021](docs/design/021-component-upgrade-safety.md),
-[upgrade records](docs/contributor/upgrade-records.md).
-
-- **Resource continuity.** Upgrades and removals keep the CRDs, node labels, and
-  in-place-managed resources that running workloads depend on.
-- **Accurate transition guidance.** Every pinned version carries a transition
-  record, upgrade guidance names only reachable paths, and version
-  recommendations exclude stale or retracted releases.
-- **Qualified upgrade and rollback.** Synthetic and release-to-release upgrade
-  and rollback lanes, pre-migration releases for transitions that need hooks,
-  and tested Kubernetes compatibility boundaries for every stack component.
-- **Deployed-state awareness.** Report drift between deployed and pinned
-  versions, and pin deployment identity at first deploy so registry defaults
-  can move safely.
-- **Artifact trust.** Tie signatures, digests, vulnerability data, and evidence
-  to the exact artifact or transition assessed.
-
-**Boundaries:** A tested transition supports only that pair; broader version
-ranges stay unqualified until tested. Hook-based migration is added only for a
-concrete component transition that needs it.
+Maintain the monitoring and opt-in recovery baseline
+([#2623](https://github.com/NVIDIA/aicr/issues/2623)), with one owner per
+state-changing action and diagnostics before remediation. New failure modes
+need bounded, platform-specific acceptance; existing recipes remain
+monitoring-only unless an operator opts in.
 
 ## Established in v1
 

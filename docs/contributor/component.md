@@ -28,6 +28,7 @@ adding or changing components.
 | Add a bundle-time validation warning | `registry.yaml` `validations:` block | [validator.md](validator.md#component-validations-bundle-time) |
 | Add a chainsaw health check | `registry.yaml` `healthCheck.assertFile` + `recipes/checks/<name>/health-check.yaml` | [validator.md](validator.md) |
 | Adjust where node selectors land in chart values | `registry.yaml` `nodeScheduling` paths | this page |
+| List images an operator launches at run time, for the BOM and `aicr mirror list` | `recipes/components/<name>/images.yaml` | [Declared Images](#declared-images) |
 
 ## Helm vs Kustomize
 
@@ -90,11 +91,19 @@ operator:
   replicas: 1
 ```
 
-**4. Optional blocks** on the registry entry:
+**4. Declare the images the operator launches.** If the chart's operator
+starts or injects images that the BOM does not find in the render, either in
+an `image:` field or as a container argument or environment value, list them
+in `recipes/components/my-operator/images.yaml` so the BOM and
+`aicr mirror list` include them. See
+[Declared Images](#declared-images).
+
+**5. Optional blocks** on the registry entry:
 
 - `validations:` — bundle-time misconfiguration warnings ([validator.md](validator.md#component-validations-bundle-time))
 - `healthCheck.assertFile:` — chainsaw conformance assertions ([validator.md](validator.md))
 - `upgrades.file:` — path to a `ComponentUpgrades` transition record ([recipe.md](recipe.md#transition-records))
+- `sizing.file:` — path to a `ComponentSizing` file of node-count memory tiers ([component-sizing.md](component-sizing.md))
 - `manifestFiles:` — manifest YAMLs (paths relative to the recipes data
   root) bundled with the component whenever a recipe references it and the
   componentRef declares none; shipped in the injected `-post` local chart
@@ -104,12 +113,12 @@ operator:
 - `podScheduling.workload.workloadSelectorPaths` — for workload-pod placement
 - `gkeCriticalPriority`, `hasSelfRefCRDs`, `manifestsUseChartCRDs` — narrow service-specific quirks (see godoc on `ComponentConfig` for when these apply)
 
-**5. Run `make bom-docs`** and commit the regenerated
+**6. Run `make bom-docs`** and commit the regenerated
 `docs/user/container-images.md` in the same PR. CLAUDE.md treats this
 as a hard rule whenever you change `registry.yaml`, a component's
-`values.yaml`, or any chart version pin. See [BOM regeneration](#bom-regeneration).
+`values.yaml` or `images.yaml`, or any chart version pin. See [BOM regeneration](#bom-regeneration).
 
-**6. Run `make qualify`** — covers tests, lint, and the recipe-resolution
+**7. Run `make qualify`.** It covers tests, lint, and the recipe-resolution
 suite that parses every registry entry.
 
 ## Adding a Kustomize Component
@@ -148,9 +157,10 @@ One-liner per field:
 | `helm.defaultVersion` | Default chart version |
 | `helm.defaultDigest` | Optional `sha256:<hex>` of the pinned chart archive (the `.tgz`, for OCI charts too). `--vendor-charts` refuses a pulled chart whose bytes differ, for refs that keep the registry's source, chart and version |
 | `helm.defaultNamespace` | Install namespace |
-| `kustomize.defaultSource` | Git or OCI source URL |
+| `helm.namespaceFixed` | Make `helm.defaultNamespace` the only namespace a recipe may set; resolution rejects any other with `ErrCodeInvalidRequest`. For charts whose objects hard-code their namespace (`lws`) |
+| `kustomize.defaultSource` | Git repository URL |
 | `kustomize.defaultPath` | Subpath within the source |
-| `kustomize.defaultTag` | Git ref / OCI tag |
+| `kustomize.defaultTag` | Git tag, branch or commit ID |
 | `nodeScheduling.system` | Helm value paths that receive the **control-plane** node selector / tolerations / taints |
 | `nodeScheduling.accelerated` | Helm value paths that receive the **GPU node** selector / tolerations / taints |
 | `nodeScheduling.system.requireNodeSelector`, `nodeScheduling.accelerated.requireNodeSelector` | Fail the bundle instead of silently skipping injection when the corresponding `--system-node-selector`/`--accelerated-node-selector` flag is omitted and no overlay opts the paths out (see [below](#nodeschedulingsystem-vs-accelerated)) |
@@ -164,10 +174,11 @@ One-liner per field:
 | `validations` | Bundle-time component check list ([validator.md](validator.md#component-validations-bundle-time)) |
 | `healthCheck.assertFile` | Chainsaw assert YAML path (relative to data dir) |
 | `upgrades.file` | Path to a `ComponentUpgrades` transition record (relative to data dir); empty means no transition records ([recipe.md](recipe.md#transition-records)) |
+| `sizing.file` | Path to a `ComponentSizing` file of node-count memory tiers (relative to data dir); empty means the component is never sized ([component-sizing.md](component-sizing.md)) |
 | `ownsCRDs` | Audited assertion that the component solely owns every CRD its chart ships and none uses webhook conversion, so deployers may replace its CRDs on upgrade instead of leaving them at their first-install schema. Audited chart versions are pinned in `pkg/recipe/ownscrds_audit_test.go`. Per-deployer behavior is in the [component catalog](../user/component-catalog.md#upgrading-components-that-own-crds) |
 | `ownsCRDsExcludeSubcharts` | Bare subchart names whose CRDs an `ownsCRDs` component does not own. The bundle's `apply-crds.sh` otherwise collects every `crds/` directory in the chart, disabled subcharts included, and would re-apply a CRD another component owns at this chart's schema. `nvsentinel` lists `mongodb-store`, whose Percona CRDs belong to `psmdb-operator`; `nktp` lists `prometheus-crds`, whose CRDs belong to `prometheus-operator-crds`, and `opentelemetry-operator`, whose `conf/crds/` holds Helm templates the collection would otherwise pick up. `TestCRDExclusionsMatchChart` checks each entry against the pinned chart. Valid only with `ownsCRDs` |
 | `manifestFiles` | Default manifest YAML paths bundled when the componentRef declares none (ref-declared lists take precedence). No opt-out: an empty ref-declared list is indistinguishable from absent (len == 0 → defaults filled) — to suppress the defaults, declare a replacement list. Helm components only; the loader rejects the combination with `kustomize:` |
-| `mixinSafeOverridePaths` | Exact dotted value paths (e.g. `global.tracing.enabled`) a `RecipeMixin` may set on this component via `Overrides`. Empty (the default) means the component hasn't opted into mixin overrides — a mixin introducing it fresh still has unrestricted `valuesFile`/`overrides`, but once the component is already in the chain (or has a non-empty allowlist), every mixin Overrides path is validated against this list ([recipe.md](recipe.md#mixin-composition)) |
+| `mixinSafeOverridePaths` | Exact dotted value paths (e.g. `global.tracing.enabled`) a `RecipeMixin` may set on this component via `Overrides`. Empty (the default) means the component hasn't opted into mixin overrides — a mixin introducing it fresh still has unrestricted `valuesFile`/`overrides`, but once the component is already in the chain (or has a non-empty allowlist), every mixin Overrides path is validated against this list ([recipe.md](recipe.md#mixin-composition)). A mixin introducing `dynamo-platform` fresh with other values only warns until v2.0.0 ([Deprecations](../user/deprecations.md#mixins-that-introduce-dynamo-platform-with-a-values-file-or-other-overrides)) |
 | `telemetry.promql` | `monitorsFrom` (components whose monitors expose the data) and `series` (RE2 patterns on the scraped metric name) a component queries from the runtime Prometheus server ([recipe-development.md](../integrator/recipe-development.md#runtime-metrics-declarations)) |
 | `telemetry.promqlServer` | `namespaceSelectorPaths`, `monitorSelectorPaths`, `scrapeClassesPath`: value paths the bundler owns on the runtime Prometheus server and fills from the enabled consumers' declarations |
 | `argocd.syncRetry` | Default `spec.syncPolicy.retry` (`limit`, `backoff.duration`, `backoff.factor`, `backoff.maxDuration`) for the component's primary Argo CD Application, applied only when the recipe includes every component in `whenComponents`. A bundle-wide sync retry replaces it. `dynamo-platform` uses it to wait out its Grove preflight hook |
@@ -535,13 +546,16 @@ the deployer matrix.
 ## BOM Regeneration
 
 `docs/user/container-images.md` is rendered fresh from each Helm
-chart's actual templates by `make bom-docs`. Run it and commit the
+chart's actual templates by `make bom-docs`, plus the images each
+component declares in its `images.yaml` (see
+[Declared Images](#declared-images)). Run it and commit the
 regenerated file in the **same PR** whenever you:
 
 - Add or remove a component
 - Bump a chart version (in `registry.yaml`, an overlay, or a mixin)
 - Change a `values.yaml` in a way that affects which images render
   (image-repo override, subchart enable/disable, etc.)
+- Change a component's `images.yaml`
 
 The BOM's version column and component set are gated at PR time
 (`TestCommittedBOMVersionsMatchRegistry` plus the `bom-freshness`
@@ -551,6 +565,300 @@ chart pulling a new image with no pin change on our side; `make
 bom-check` (a full re-render comparison) is its **opt-in** blocking
 check, and the weekly BOM-refresh workflow auto-detects it and opens a
 PR. Still run `make bom-docs` locally on any chart-touching change.
+
+### Checking a cluster's running images
+
+Apart from the driver images whose tags it completes from the recipe and the
+images a component declares in its `images.yaml`, `aicr mirror list` finds
+the images a rendered chart or manifest names. In a
+mapping with a nonempty scalar `image:` field, set directly or through a YAML
+merge key, it also checks each whole `args`, `command` and `env` value and
+the part after the first `=` in an `args` or `command` element that starts
+with `-`. It lists such a value when it is a tagged or digested reference
+whose registry host contains a `.` or is `localhost`, optionally with a port,
+and whose tag is not a Kubernetes taint effect. It skips an `env` value that a
+later entry of the same name always replaces. The check applies to any such
+mapping, including a custom resource's component spec, such as a
+NicClusterPolicy `ofedDriver` with `image:` and `env`. A mapping without such
+an `image:` field is not checked this way. `aicr mirror list` misses other
+images an operator launches or injects at run time, such as one whose tag the
+operator appends itself, one named without such a registry host
+(`nvidia/cuda:12.8.0`), one inside a shell command, or one tagged with a
+Kubernetes taint effect such as `NoSchedule`.
+
+`tools/mirror-coverage` prints each image a cluster's pods request that the
+list does not name in the requested form. It compares the image of every
+regular, init and ephemeral container in the pod specs, injected ones such as
+`grove-initc` included. Pods absent at export time are not compared, such as
+those of a Deployment or GPU node pool scaled to zero, or a Helm hook Job
+deleted after it succeeds.
+
+A declared image is listed at the reference its `images.yaml` names (see
+[Declared Images](#declared-images)). When a `--set` override changes the
+registry or tag the operator reads, the cluster pulls a reference the list
+does not name, so the tool prints it as missing.
+
+#### Running the comparison
+
+Generate the mirror list to match the deployed bundle:
+
+- Use the aicr release that built the bundle, since `mirror list` reads the
+  recipe's values files, manifests and `images.yaml` files from its own
+  embedded data.
+- Pass the bundle's `--data` directory.
+- Pass each image-affecting override as a scalar `--set`, including each
+  entry of a config file's `spec.bundle.deployment.set`, which `mirror list`
+  does not read, and each install-time value for a `--dynamic` path. An
+  override that needs `--set-json` or `--set-file` cannot be reproduced, so
+  its image prints as missing unless another listed image covers it.
+
+Then, from a clone of this repository:
+
+```shell
+OUT="$(mktemp -d)"
+aicr mirror list --recipe recipe.yaml --format json > "$OUT/mirror.json"
+kubectl get pods -A -o json > "$OUT/pods.json"
+go build -o "$OUT/mirror-coverage" ./tools/mirror-coverage
+"$OUT/mirror-coverage" -mirror-list "$OUT/mirror.json" -pods "$OUT/pods.json"
+```
+
+The export needs `list` on pods, which the built-in `view` ClusterRole grants
+when bound cluster-wide. The export holds pod specs, including inline
+environment values, so keep it out of the repository and remove `$OUT`
+afterward. To compare several exports, such as one per namespace, pass each
+with its own `-pods`. An input with no container, such as the export of a
+mistyped namespace, is logged with "adds nothing to the comparison".
+
+The tool exits 1 when an image is missing, or when an image is a mismatch
+and `-strict` is set, and 0 otherwise. It exits 2 on an invalid argument, an
+input larger than 1 GiB or that it cannot read within 30 seconds, parse or
+compare, a mirror list with no images, or no container in any input. Build the
+binary, since `go run` exits 1 for both 1 and 2.
+
+#### How images match
+
+Both sides are normalized, so `nats:2.10` matches
+`docker.io/library/nats:2.10`, and a reference with neither a tag nor a
+digest gets the `latest` tag. Each image a pod requests is then:
+
+- **covered** when the list names it in the requested form. A pull by digest
+  needs a listed image with its repository and digest. A pull by tag needs
+  its tag listed without a digest.
+- a **mismatch** when the list names it only in a form a mirror may not
+  serve as requested:
+  - a pull by digest whose tag is listed without a digest, since the mirror
+    holds whatever digest that tag had at mirror time
+  - a pull by digest whose digest is listed only under another repository,
+    since a registry serves a manifest only under its own repository
+  - a pull by tag whose tag is listed with a digest, since whether the mirror
+    serves the tag depends on the mirror tool. Zarf, and Hauler before
+    v2.1.0, publish an image listed with both a tag and a digest under its
+    digest only, and Hauler v2.1.0 and later also publish the tag.
+- **missing** otherwise.
+
+Pods must name the upstream references. If an admission webhook such as
+Zarf's agent rewrites them, every pull by tag prints as missing. A pull by
+digest prints as a mismatch when the list names its digest, and as missing
+otherwise. Compare a cluster that pulls through a registry mirror configured
+in the nodes' container runtime instead.
+
+#### Reading the output
+
+The tool prints one tab-separated line per image that is not covered, sorted.
+A line is `missing<TAB>reference` or `mismatch<TAB>reference<TAB>reason`. Each image
+prints once, by its normalized reference. Mirror a missing image by hand by
+that reference. A mismatch is also logged as a warning. Resolve it by
+mirroring the image in the requested form, or by confirming the mirror tool
+serves it that way. Pass `-strict` to make a mismatch fail the run.
+
+The output also lists images no component deploys, such as a model server,
+the CNI, kube-proxy and a managed provider's add-ons. Images mounted as pod
+volumes are not compared, and neither is the container runtime's sandbox
+(pause) image, which no pod spec names. The tool logs each `mirror list`
+discovery warning, since that component may be missing images.
+
+## Declared Images
+
+Rendering a chart finds only the images its templates name. An operator
+often launches more at run time, such as the operands it starts, the init
+containers it injects, or a proxy for each resource it manages. Some of
+those names are compiled into the operator, so no render can find them.
+The BOM and `aicr mirror list` also read
+`recipes/components/<name>/images.yaml`, which lists them by hand. An image
+the chart passes to its operator as a container argument or environment value
+is found from the render only under the rules in
+[Checking a cluster's running images](#checking-a-clusters-running-images).
+Declare any other such image, such as `nvidia/cuda:12.8.0` or one inside a
+shell command.
+
+```yaml
+component: example-operator
+charts:
+  - repository: oci://registry.example.com/charts
+    chart: example-operator
+    sourceVersion: v1.2.0
+    launched:
+      - image: registry.example.com/example/init:v1.2.0
+        source: Init container the operator injects into the pods it manages.
+```
+
+- A `charts` entry is the unit the file is keyed on. It names a chart by
+  repository, chart and version, like `crds.yaml`, so a pin bump has no
+  entry until someone adds one for the new version.
+- `launched` lists the images the chart's operator launches at run time.
+  Each image is the reference at the component's default values, with a
+  tag or digest. Its `source` says where the reference comes from, such
+  as the env var or flag the operator reads or a default compiled into it.
+  Read it from the chart and operator source at that version, and check
+  that it pulls, for example with `crane digest`.
+- `template` rebuilds the reference from the rendered containers. Add one
+  whenever the reference comes from the render, such as an env var or
+  flag on the operator container. `image` stays the reference at the base
+  `values.yaml`. The template is a Go `text/template` with these
+  functions. Each fails when the render sets more than one distinct
+  value, and each but `envOr` fails when it sets none:
+  - `env NAME`, the value of env var `NAME` on any container
+  - `envOr NAME FALLBACK`, the same as `env`, except that it is
+    `FALLBACK` when no container sets `NAME`. With no container setting
+    `NAME`, it fails when a container takes env vars from `envFrom`,
+    which can set `NAME`.
+  - `containerEnv CONTAINER NAME`, the same as `env` on containers named
+    `CONTAINER`, for a name several containers set differently
+  - `arg FLAG`, the value of `FLAG`, written with its dashes, as
+    `FLAG=value` or `FLAG value` in a container's command or args
+  - `imageTag CONTAINER`, the tag of that container's image
+
+  Use `imageTag` only when the operator reads the tag from its own image.
+  A tag it compiles in, such as its build version, goes in the template
+  as a literal when no chart value changes it. Use `envOr` when the chart
+  renders the env var only under an override and the operator uses a
+  compiled-in value otherwise, with that value as `FALLBACK`.
+
+  A template that yields a reference with neither a tag nor a digest
+  resolves to it tagged `latest`, the image a node pulls, so `image`
+  ends in `:latest` too.
+
+  ```yaml
+  - image: registry.example.com/example/init:v1.2.0
+    template: '{{env "INIT_REPOSITORY"}}:{{imageTag "manager"}}'
+    source: INIT_REPOSITORY env of the operator, tagged with its own tag.
+  ```
+
+  Only the parser reads the template today. A `make bom-docs` check that
+  it resolves to `image`, and `aicr mirror list` resolving it, follow in
+  [#3659](https://github.com/NVIDIA/aicr/issues/3659). A reference the
+  operator compiles in, which no value changes, needs no template.
+- `rendered` lists the images the chart renders by tag at the component's
+  values, each with how to pin it by digest. An entry needs `launched`,
+  `rendered`, or both. Each item's `image` is the reference the chart
+  renders, with its tag, and the item has exactly one of a non-empty
+  `pins` and `blockedBy`. One item covers one image, and its `pins` list
+  every values path that renders that image. `blockedBy` is the https URL
+  of the upstream issue, for an image no chart value can pin. Each pin
+  names one value that pins the image, as a dot-separated path into the
+  chart's values, in exactly one form:
+
+  ```yaml
+  rendered:
+    - image: registry.example.com/example/operator:v1.2.0
+      pins:
+        - reference: operator.image  # the value holds <repository>@sha256:<digest>
+    - image: registry.example.com/example/webhook:v1.2.0
+      pins:
+        - digest: webhook.image.digest  # the value holds sha256:<digest>
+          clearTag: webhook.image.tag   # optional, set to ""
+    - image: registry.example.com/example/sidecar:v1.2.0
+      pins:  # two values render this image
+        - tag: controller.sidecar.image.tag  # the value holds <tag>@sha256:<digest>
+        - tag: worker.sidecar.image.tag
+    - image: registry.example.com/example/helper:v1.2.0
+      blockedBy: https://github.com/example/example/issues/1
+  ```
+
+  Read each path from the chart's templates at that version, not from the
+  value's name. An entry with no `rendered` list, or an empty one, has not
+  recorded its rendered images. A non-empty list must name every image the
+  chart renders that is not already pinned by digest, and no other.
+
+  Nothing checks a list against the chart or writes its pins yet. Both
+  follow in [#3662](https://github.com/NVIDIA/aicr/issues/3662).
+- The file is parsed fail-closed. An unknown key, a second YAML document,
+  a `component` other than the directory name, a duplicate entry or image,
+  an entry with no launched or rendered image, a launched image with no tag
+  or digest, a launched image with no `source`, and a template that does
+  not parse are all errors. So is a
+  rendered item whose image has no tag or has a digest, that has both or
+  neither of `pins` and `blockedBy`, whose `pins` is empty, that has a pin
+  with no form or several or that sets `clearTag` without `digest`, that
+  has a path that is empty or malformed or that overlaps another path of
+  any pin of the same or another item, or whose `blockedBy` is not an https
+  URL with a hostname and no credentials.
+- `launchingComponents` in `pkg/bom/declared.go` names the components
+  whose operators launch images. Every entry of such a component must list
+  `launched` images, so an entry of one that lists only `rendered` images
+  makes the file invalid. The parser enforces this, so every reader fails
+  on it: `make bom-docs`, `make lint` (through `bom-pinning-check`),
+  `TestDeclaredImagesAnchored` and `aicr mirror list`. Add a component
+  there only if every entry must list launched images.
+
+**Lookup.** The BOM lists each entry's `launched` images under the chart
+version it surveys, both the registry pin and every overlay or mixin
+variant. An entry matches by chart name and version, and an entry from
+the registry repository wins. When the registry repository has no entry
+for the chart at any version, the single entry from another repository
+applies.
+
+Versions compare in the form a deployer installs them, each read by its
+own repository's rules. Over HTTP or HTTPS a leading `v` does not count,
+so `v3.0.26` matches `3.0.26`. For an `oci://` repository the tag is
+literal except that `_` and `+` are the same, so `v1.7.0` does not match
+`1.7.0` there. Between an OCI and a non-OCI repository a leading `v` does
+not count either. Two entries that name the same chart version in one
+repository are duplicates.
+
+`make bom-docs`, `make lint` (through `bom-pinning-check`) and so
+`make qualify` fail when a surveyed version has no entry, when several
+entries from other repositories match, when the file is invalid, when a
+component that deploys no Helm chart has the file, or when a component in
+`launchingComponents` in `pkg/bom/declared.go` has no file. An entry of
+such a component that lists no `launched` images makes the file invalid.
+
+`TestDeclaredImagesAnchored` in `tools/bom` fails `make test` when the
+file no longer matches the chart pins AICR ships. It looks up each chart
+pin the registry or a leaf recipe deploys, and each version the BOM
+surveys, the way the BOM does. It fails when one of them resolves to no
+entry, when an entry matches none of them, when the file is invalid, or
+when a component in `launchingComponents` has no file. A pin bump
+therefore cannot merge until it adds an entry for the new pin. The test
+checks only that the entry exists and parses, not that what it lists
+matches the new version, so re-reading the images the operator launches
+at the new pin and, for any `rendered` list, which images the chart
+renders by tag and every values path that renders each, is a manual
+check. The entry for the old pin goes in the same
+change once nothing pins it. The test reads the recipes
+and the registry only, and renders no chart. In CI it runs in the
+`Race + coverage` job of the merge gate's `tests` job, which runs for
+every change outside `docs/`, Markdown and `LICENSE`, so a pin bump that
+touches only `recipes/` runs it.
+
+**`aicr mirror list`.** For each component a recipe deploys, `mirror list`
+adds the `launched` images of the entry for the chart repository, chart
+and version the recipe deploys, matched the same way as for the BOM. It
+reads the file through the recipe's data, so `components/<name>/images.yaml`
+in a `--data` directory replaces the embedded one. A declared image is listed
+at the reference the file names. A `--set` override of the registry or tag
+the operator reads does not change it. Where the BOM fails, `mirror list`
+warns on the component and omits its declared images, still listing its
+other images, when:
+
+- the deployed chart version has no entry, or several entries from other
+  repositories match. The warning names the version.
+- the component deploys no external Helm chart.
+- the file cannot be read.
+
+A file that is invalid, as described above, and a read that times out or
+is canceled fail the command. A component with no `images.yaml` adds
+nothing.
 
 ## Boundary: Components Are Metadata
 

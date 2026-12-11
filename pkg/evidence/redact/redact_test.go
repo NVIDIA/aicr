@@ -18,8 +18,11 @@ import (
 	"bytes"
 	"reflect"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/evidence/redact"
 	"aicr.run/pkg/fingerprint"
 	"aicr.run/pkg/header"
@@ -65,6 +68,19 @@ func fullSnapshot() *snapshotter.Snapshot {
 					Context: map[string]string{
 						"id":   "controller/slurm/cluster",
 						"name": "internal-cluster-name",
+					},
+				}},
+			}).
+			WithSubtype(measurement.Subtype{
+				Name: "workload-images",
+				Data: map[string]measurement.Reading{"coverage": measurement.Str("complete")},
+				Items: []measurement.ItemEntry{{
+					Context: map[string]string{
+						"namespace": "private-workloads", "pod": "internal-pod", "pod-uid": "synthetic-pod-uid",
+						"node": "private-node",
+					},
+					Data: map[string]measurement.Reading{
+						"requested-image": measurement.Str("registry.invalid/private/workload:stable"),
 					},
 				}},
 			}).
@@ -181,7 +197,7 @@ func TestSnapshotKeepsAllowlistedSubtypesAndKeys(t *testing.T) {
 	if findMeasurement(out, measurement.TypeSystemD) != nil {
 		t.Errorf("SystemD measurement must be dropped entirely")
 	}
-	for _, sub := range []string{"slinky-slurm", "mariadb-operator"} {
+	for _, sub := range []string{"slinky-slurm", "mariadb-operator", "workload-images"} {
 		if findSubtype(out, measurement.TypeK8s, sub) != nil {
 			t.Errorf("K8s.%s must be dropped from minimal evidence", sub)
 		}
@@ -411,6 +427,57 @@ func TestCTRFPreservesSignal(t *testing.T) {
 	}
 }
 
+// The report's environment names the recipe catalog by mode and content
+// digest, which identify no cluster, so minimal evidence keeps a well-formed
+// identity and drops anything else published under it.
+func TestCTRFBoundsCatalogIdentity(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("ab", 32)
+	tests := []struct {
+		name    string
+		catalog *ctrf.CatalogIdentity
+		keep    bool
+	}{
+		{"embedded", &ctrf.CatalogIdentity{Mode: "embedded", Digest: digest}, true},
+		{"layered", &ctrf.CatalogIdentity{Mode: "layered", Digest: digest}, true},
+		{"standalone", &ctrf.CatalogIdentity{Mode: "standalone", Digest: digest}, true},
+		{"unknown mode", &ctrf.CatalogIdentity{Mode: "node-7.internal", Digest: digest}, false},
+		{"digest without the algorithm", &ctrf.CatalogIdentity{Mode: "layered", Digest: strings.Repeat("ab", 32)}, false},
+		{"digest with trailing text", &ctrf.CatalogIdentity{Mode: "layered", Digest: digest + " 10.0.0.7"}, false},
+		{"digest with leading text", &ctrf.CatalogIdentity{Mode: "layered", Digest: "node-7 " + digest}, false},
+		{"no catalog", nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := &ctrf.Report{Results: ctrf.Results{Environment: &ctrf.Environment{
+				AppName: "aicr", Extra: &ctrf.EnvironmentExtra{Catalog: tt.catalog},
+			}}}
+
+			out, applied := redact.CTRF(in)
+
+			if !slices.Contains(applied, "ctrf.environment.extra.bound") {
+				t.Errorf("applied rules = %v, want the environment bound named", applied)
+			}
+			env := out.Results.Environment
+			if env == nil || env.AppName != "aicr" {
+				t.Fatalf("environment = %+v, want it kept", env)
+			}
+			if !tt.keep {
+				if env.Extra != nil {
+					t.Errorf("environment extra = %+v, want it dropped", env.Extra)
+				}
+			} else if env.Extra == nil || env.Extra.Catalog == nil || *env.Extra.Catalog != *tt.catalog {
+				t.Errorf("environment extra = %+v, want catalog %+v", env.Extra, tt.catalog)
+			}
+			if env == in.Results.Environment || in.Results.Environment.Extra == nil {
+				t.Error("the input's environment was shared or mutated")
+			}
+		})
+	}
+	if out, _ := redact.CTRF(&ctrf.Report{}); out.Results.Environment != nil {
+		t.Errorf("environment = %+v, want none for a report without one", out.Results.Environment)
+	}
+}
+
 func TestCTRFAllowlistsExtra(t *testing.T) {
 	tests := []struct {
 		name string
@@ -455,6 +522,11 @@ func TestCTRFAllowlistsExtra(t *testing.T) {
 			name: "result schema stamp survives",
 			in:   map[string]string{"resultSchema": "1"},
 			want: map[string]string{"resultSchema": "1"},
+		},
+		{
+			name: "current result schema stamp survives",
+			in:   map[string]string{"resultSchema": "2"},
+			want: map[string]string{"resultSchema": "2"},
 		},
 		{
 			name: "result schema stamp of an unknown version is dropped",
@@ -845,6 +917,46 @@ func reportWithProvenance(p *ctrf.RuntimeProvenance) *ctrf.Report {
 	r := reportWithExtra(nil)
 	r.Results.Tests[0].RuntimeProvenance = p
 	return r
+}
+
+func TestCTRFBoundsImages(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	valid := ctrf.PodImage{Image: "ghcr.io/x/deployment:v1", Digest: digest, Platform: "linux/arm64"}
+	in := reportWithExtra(nil)
+	in.Results.Tests[0].Images = []ctrf.PodImage{
+		{Image: "ghcr.io/x/deployment:v1", Digest: "sha256:short"},
+		{Image: "ghcr.io/x/deployment:v1", Digest: digest, Platform: "node gpu-0"},
+		{Image: "arn:aws:iam::123456789012:role/x"},
+		valid,
+	}
+	out, rules := redact.CTRF(in)
+	if got, want := out.Results.Tests[0].Images, []ctrf.PodImage{valid}; !reflect.DeepEqual(got, want) {
+		t.Errorf("bounded images = %+v, want %+v", got, want)
+	}
+	if in.Results.Tests[0].Images[0].Digest != "sha256:short" {
+		t.Errorf("CTRF mutated its input images: %+v", in.Results.Tests[0].Images)
+	}
+	if !slices.Contains(rules, "ctrf.tests.images.bound") {
+		t.Errorf("applied rules must name the images bound, got %v", rules)
+	}
+}
+
+func TestCTRFCapsImageRecords(t *testing.T) {
+	in := reportWithExtra(nil)
+	invalid := ctrf.PodImage{Image: "arn:aws:iam::123456789012:role/x"}
+	in.Results.Tests[0].Images = []ctrf.PodImage{invalid}
+	for i := range defaults.ValidatorMaxImageRecords + 1 {
+		in.Results.Tests[0].Images = append(in.Results.Tests[0].Images,
+			ctrf.PodImage{Image: "ghcr.io/x/y:v" + strconv.Itoa(i)})
+	}
+	out, _ := redact.CTRF(in)
+	got := out.Results.Tests[0].Images
+	if len(got) != defaults.ValidatorMaxImageRecords {
+		t.Fatalf("kept %d images, want %d", len(got), defaults.ValidatorMaxImageRecords)
+	}
+	if got[0].Image != "ghcr.io/x/y:v0" {
+		t.Errorf("first kept image = %q, want the first valid record", got[0].Image)
+	}
 }
 
 // TestCTRFBoundsRuntimeProvenance covers #2297's evidence carrier policy: the

@@ -388,6 +388,13 @@ func Write(ctx context.Context, opts Options) (WriteResult, error) {
 			fmt.Sprintf("too many emitted folders (%d) from %d components: NNN- folder prefix supports at most 999 entries",
 				folderCount, len(opts.Components)))
 	}
+	// Resolved before the output directory is touched, so a malformed
+	// Kustomize component stops the bundle before any folder is pruned or
+	// any earlier component is pulled or built.
+	kustomizeTargets, targetsErr := resolveKustomizeTargets(opts.Components, opts.ComponentPostManifests)
+	if targetsErr != nil {
+		return WriteResult{}, targetsErr
+	}
 	if err := os.MkdirAll(opts.OutputDir, 0o755); err != nil {
 		return WriteResult{}, errors.Wrap(errors.ErrCodeInternal, "create output dir", err)
 	}
@@ -479,21 +486,13 @@ func Write(ctx context.Context, opts Options) (WriteResult, error) {
 	folders := make([]Folder, 0, len(opts.Components))
 	var vendorRecords []VendorRecord
 	idx := 1
-	for _, c := range opts.Components {
+	for i, c := range opts.Components {
 		if err := ctx.Err(); err != nil {
 			return WriteResult{}, errors.Wrap(errors.ErrCodeTimeout, "context cancelled", err)
 		}
 		if !deployer.IsSafePathComponent(c.Name) {
 			return WriteResult{}, errors.New(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("invalid component name %q", c.Name))
-		}
-
-		// Reject kustomize + raw manifests: each recipe component must declare
-		// EITHER kustomize (Tag/Path) OR raw manifests, not both. The bundle
-		// shape can only wrap one primary source into the local chart.
-		if (c.Tag != "" || c.Path != "") && len(opts.ComponentPostManifests[c.Name]) > 0 {
-			return WriteResult{}, errors.New(errors.ErrCodeInvalidRequest,
-				fmt.Sprintf("component %q has both kustomize (Tag/Path) and raw manifests; use one", c.Name))
 		}
 
 		// Pre-injection: applies before the primary chart so resources
@@ -595,32 +594,7 @@ func Write(ctx context.Context, opts Options) (WriteResult, error) {
 			if c.Tag != "" || c.Path != "" {
 				// Kustomize-typed: materialize the overlay output to a single
 				// templates/manifest.yaml inside the wrapped chart.
-				//
-				// Path is required (kustomize needs somewhere to build from);
-				// Tag is only meaningful with a git Repository. Reject the
-				// incomplete combinations explicitly so a recipe author sees
-				// the misconfiguration rather than a silent empty build.
-				if c.Path == "" {
-					return WriteResult{}, errors.New(errors.ErrCodeInvalidRequest,
-						fmt.Sprintf("kustomize component %q has Tag but no Path; Path is required", c.Name))
-				}
-				if c.Tag != "" && c.Repository == "" {
-					return WriteResult{}, errors.New(errors.ErrCodeInvalidRequest,
-						fmt.Sprintf("kustomize component %q has Tag but no Repository; Tag is only meaningful with a git Repository", c.Name))
-				}
-				// Build target: git URL form for git-sourced kustomizations
-				// (matches the original deploy.sh.tmpl convention), or local
-				// filesystem path otherwise. Only append ?ref= when Tag is
-				// non-empty — kustomize distinguishes `repo//path` (no ref,
-				// HEAD) from `repo//path?ref=` (empty ref, error).
-				target := c.Path
-				if c.Repository != "" {
-					target = fmt.Sprintf("%s//%s", c.Repository, c.Path)
-					if c.Tag != "" {
-						target += "?ref=" + c.Tag
-					}
-				}
-				rendered, kerr := buildKustomize(ctx, target)
+				rendered, kerr := buildKustomize(ctx, kustomizeTargets[i])
 				if kerr != nil {
 					return WriteResult{}, kerr
 				}
@@ -657,36 +631,6 @@ func Write(ctx context.Context, opts Options) (WriteResult, error) {
 		}
 	}
 	return WriteResult{Folders: folders, VendoredCharts: vendorRecords}, nil
-}
-
-// valueSplit carries the results of splitting component values into static
-// (values.yaml) and dynamic (cluster-values.yaml) maps.
-type valueSplit struct {
-	static  map[string]any
-	dynamic map[string]any
-}
-
-// splitDynamicPaths deep-copies values and moves the named dot-paths into a
-// separate dynamic map. Paths not present in values are still added to the
-// dynamic map with an empty-string value so cluster-values.yaml carries the
-// full set of dynamic keys for operators to fill in at install time.
-//
-// Unexported because lifting it into pkg/bundler/deployer would create an
-// import cycle (deployer → component → checksum → deployer); keeping it
-// in this leaf subpackage avoids that.
-func splitDynamicPaths(values map[string]any, dynamicPaths []string) valueSplit {
-	static := component.DeepCopyMap(values)
-	dynamic := make(map[string]any)
-	for _, path := range dynamicPaths {
-		val, found := component.GetValueByPath(static, path)
-		if found {
-			component.RemoveValueByPath(static, path)
-		} else {
-			val = ""
-		}
-		component.SetValueByPath(dynamic, path, val)
-	}
-	return valueSplit{static: static, dynamic: dynamic}
 }
 
 // rejectBundleTimeDynamicPaths fails when a component whose primary folder is
@@ -738,12 +682,11 @@ func classify(c Component, manifests map[string][]byte) FolderKind {
 // If ownDynamic is false, cluster-values.yaml is written empty and values.yaml
 // still omits the dynamic paths.
 func writeValueFiles(folderDir string, c Component, ownDynamic bool) error {
-	split := splitDynamicPaths(c.Values, c.DynamicPaths)
-	if _, _, err := deployer.WriteValuesFile(split.static, folderDir, "values.yaml"); err != nil {
+	static, dynamic, _ := component.SplitDynamicValues(c.Values, c.DynamicPaths)
+	if _, _, err := deployer.WriteValuesFile(static, folderDir, "values.yaml"); err != nil {
 		return errors.Wrap(errors.ErrCodeInternal,
 			fmt.Sprintf("write values.yaml for %s", c.Name), err)
 	}
-	dynamic := split.dynamic
 	if !ownDynamic {
 		dynamic = nil
 	}

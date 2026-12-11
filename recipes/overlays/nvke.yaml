@@ -15,7 +15,11 @@
 # NVKE (NVIDIA Kubernetes Engine): bare-metal Grace-Blackwell trays provisioned
 # by Forge/NICo, Ubuntu with NVIDIA's -nvidia-64k kernel, OVN-Kubernetes as the
 # primary CNI on BlueField-3, and east-west InfiniBand on ConnectX-7. Nodes
-# carry providerID nico://<uuid>, which the fingerprint maps to nvke.
+# carry providerID nico://<uuid>, vxnip://<machine-uid> from the VXNIP
+# Cluster API provider, or launchlayer://<vpc-id>/instance/<instance-id> on
+# LaunchLayer-provisioned tenants. The fingerprint maps every node with any of
+# these schemes to nvke, so a VXNIP or LaunchLayer cluster that does not run
+# NVKE must pass --service to aicr recipe.
 kind: RecipeMetadata
 apiVersion: aicr.run/v1beta1
 metadata:
@@ -24,8 +28,9 @@ spec:
   base: base
   criteria:
     service: nvke
-  # Tray leaves compose nvsentinel-nic-health-monitor; DGX Spark (gb10) has
-  # no ConnectX-7 rails for it to watch.
+  # Tray leaves compose nvsentinel-nic-health-monitor; DGX Spark (gb10) does
+  # not: the monitor needs the ConnectX-7 in `nvidia-smi topo -m`, and DGX OS
+  # power saving removes the card when no cable is attached.
   constraints:
     - name: K8s.server.version
       value: ">= 1.34"

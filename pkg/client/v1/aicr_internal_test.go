@@ -2220,3 +2220,82 @@ func TestBundleComponents_NVSentinelDrainScope(t *testing.T) {
 		})
 	}
 }
+
+// TestInheritIdentityRejectsFixedNamespace covers the inheritance path around
+// registry defaulting: a prior recipe that placed lws outside lws-system must
+// not move it there again, in either inheritance mode.
+func TestInheritIdentityRejectsFixedNamespace(t *testing.T) {
+	t.Parallel()
+
+	client, err := NewClient(WithRecipeSource(EmbeddedSource()))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	prior := filepath.Join(t.TempDir(), "prior.yaml")
+	doc := "kind: RecipeResult\napiVersion: aicr.run/v1\nmetadata:\n  version: test\ncomponentRefs:\n" +
+		"  - name: lws\n    type: Helm\n    source: oci://registry.k8s.io/lws/charts\n    version: 0.10.0\n    namespace: tenant-a\n"
+	if writeErr := os.WriteFile(prior, []byte(doc), 0o600); writeErr != nil {
+		t.Fatalf("setup: write prior: %v", writeErr)
+	}
+
+	for _, mode := range []recipe.InheritMode{recipe.InheritAll, recipe.InheritNamespace} {
+		t.Run(string(mode), func(t *testing.T) {
+			t.Parallel()
+			resolved := &recipe.RecipeResult{ComponentRefs: []recipe.ComponentRef{{
+				Name: "lws", Type: recipe.ComponentTypeHelm, Chart: "lws",
+				Source: "oci://registry.k8s.io/lws/charts", Version: "0.10.0", Namespace: "lws-system",
+			}}}
+			m := mode
+			err := client.inheritIdentity(t.Context(), prior, &m, nil, resolved)
+			errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+			if err != nil && !strings.Contains(err.Error(), `"lws-system"`) {
+				t.Errorf("error = %v, want it to name lws-system", err)
+			}
+		})
+	}
+}
+
+func TestLayeredProviderError(t *testing.T) {
+	_, missing := recipe.NewLayeredDataProvider(recipe.NewEmbeddedDataProvider(recipe.GetEmbeddedFS(), "."),
+		recipe.LayeredProviderConfig{ExternalDir: filepath.Join(t.TempDir(), "missing")})
+	if missing == nil {
+		t.Fatal("NewLayeredDataProvider accepted a missing directory")
+	}
+	tests := []struct {
+		name string
+		err  error
+		want aicrerrors.ErrorCode
+	}{
+		{"a read past its deadline keeps its timeout", aicrerrors.WrapCtxErr(context.DeadlineExceeded, aicrerrors.ErrCodeTimeout, "read ended"), aicrerrors.ErrCodeTimeout},
+		{"a missing directory is an invalid source", missing, aicrerrors.ErrCodeInvalidRequest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			errorstest.WantReportedCode(t, layeredProviderError(tt.err), tt.want)
+		})
+	}
+}
+
+// A capture refusal names the fix for its cause, found through every wrap.
+func TestCaptureRemedyByCause(t *testing.T) {
+	tests := []struct {
+		name  string
+		cause error
+		want  string
+	}{
+		{"unreadable file", &fs.PathError{Op: "openat", Path: "x.txt", Err: fs.ErrPermission}, "or remove a file that must stay private"},
+		{"capture budget expired", aicrerrors.WrapCtxErr(context.DeadlineExceeded, aicrerrors.ErrCodeTimeout, "walk"), "capture time limit"},
+		{"catalog contents", aicrerrors.New(aicrerrors.ErrCodeInvalidRequest, "not a regular file"), "directory of regular files"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest, "external catalog cannot be captured",
+				aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest, "read", tt.cause))
+			if got := captureRemedy(err); !strings.Contains(got, tt.want) {
+				t.Errorf("captureRemedy(%v) = %q, want it to contain %q", err, got, tt.want)
+			}
+		})
+	}
+}

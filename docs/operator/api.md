@@ -44,7 +44,7 @@ rejects unknown keys. The operator namespace is the release namespace.
 
 ```yaml
 aicr:
-  version: v1.0.0                     # chart and operator require >=1.0.0, <2.0.0
+  version: v1.4.0                     # chart and operator require >=1.3.0, <2.0.0
   allowPrerelease: false              # true accepts a prerelease version, such as a release candidate
   image: ghcr.io/nvidia/aicr@sha256:<digest>       # CLI and snapshot agent
   validatorImages: []                 # required with validation.enabled: each validator image as repository:tag@sha256:<digest>
@@ -86,9 +86,9 @@ approvers:                            # bound to the approver roles; keep apart 
   users: []
   groups: []
 validation:
-  enabled: false                      # installs the validation launcher and, for AICR >= v1.1.0, the cluster-admin validator ServiceAccount
+  enabled: false                      # installs the validation launcher and the cluster-admin validator ServiceAccount
   serviceAccountAnnotations: {}       # the launcher's workload identity, e.g. to sign evidence with a KMS key
-  signingKey: ""                      # AICR >= v1.1.0: KMS key URI (awskms://, gcpkms://, azurekms://, hashivault://) that signs evidence; empty pushes it unsigned
+  signingKey: ""                      # KMS key URI (awskms://, gcpkms://, azurekms://, hashivault://) that signs evidence; empty pushes it unsigned
   transparencyLog: true               # false passes --tlog-upload=false, keeping key signatures out of the public Rekor log
 development:
   bypassApprovals: false              # only a development build starts with it set
@@ -96,13 +96,13 @@ development:
 ```
 
 The chart fails to render when `aicr.version` is not `vX.Y.Z` with an optional
-prerelease, is outside `>=1.0.0, <2.0.0`, or is a prerelease without
+prerelease, is outside `>=1.3.0, <2.0.0`, or is a prerelease without
 `aicr.allowPrerelease: true`. The operator exits at startup on a malformed
 `--aicr-version`, or on a prerelease without `--allow-prerelease-aicr`.
 
 A prerelease counts as the release with the same major.minor.patch. A release
-candidate such as `v1.1.0-rc.1` gets the behavior of the v1.1.0 it precedes and
-is in range because v1.1.0 is. A build from a commit is stamped with the last
+candidate such as `v1.5.0-rc.1` gets the behavior of the v1.5.0 it precedes and
+is in range because v1.5.0 is. A build from a commit is stamped with the last
 release and `-next`, such as `v1.3.0-next`, and gets the behavior of the v1.3.0
 it follows.
 
@@ -158,7 +158,7 @@ status:
   observedGeneration: 7
   conditions: []                      # see below
   aicr:
-    version: v1.0.0                   # as reported by the AICR image
+    version: v1.4.0                   # as reported by the AICR image
     image: ghcr.io/nvidia/aicr@sha256:<digest>
   discovery:
     snapshot: {configMap: <name>, digest: sha256:<...>, observedAt: <time>}
@@ -295,7 +295,7 @@ inputDigest: sha256:<...>           # provenance only
 provenance:
   source: Resolved                  # Resolved (AICR Jobs) | Rebuilt (from live engine objects)
   operatorVersion: <version>
-  aicrVersion: v1.0.0
+  aicrVersion: v1.4.0
   aicrImage: ghcr.io/nvidia/aicr@sha256:<digest>
   snapshotDigest: sha256:<...>
   bundle: oci://<registry>/bundles/<runtime>@sha256:<digest>

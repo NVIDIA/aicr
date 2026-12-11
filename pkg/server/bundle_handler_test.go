@@ -748,22 +748,219 @@ func TestBundleHandler_VendorChartsFalseAllowed(t *testing.T) {
 }
 
 // TestBundleHandler_IncoherentComponentRef verifies the HTTP decode-to-bundle
-// path rejects an incoherent ref (a Helm component carrying a Kustomize tag)
-// with 400 rather than producing a mismatched bundle. Pins issue #1584 at the
-// POST /v1/bundle boundary.
+// path rejects an incoherent ref with 400 rather than producing a mismatched
+// bundle. A Helm component carrying a Kustomize tag (issue #1584) is answered
+// by the Kustomize component check. A chart with no version pin gets past that
+// check and is answered by the coherence check in recipe adoption.
 func TestBundleHandler_IncoherentComponentRef(t *testing.T) {
 	t.Parallel()
-	h := newTestBundleHandler(t)
 
-	body := `{"apiVersion": "aicr.run/v1", "kind": "RecipeResult", "componentRefs": [` +
-		`{"name": "gpu-operator", "type": "Helm", "version": "v1", "tag": "v2"}]}`
-	req := httptest.NewRequest(http.MethodPost, "/v1/bundle", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	h.HandleBundles(w, req)
-	if w.Code != http.StatusBadRequest {
-		t.Errorf("status = %d, want %d. Body: %s", w.Code, http.StatusBadRequest, w.Body.String())
+	tests := []struct {
+		name           string
+		ref            string
+		wantComponents bool // details.components is set only by the Kustomize component check
+	}{
+		{
+			name:           "Helm ref with a Kustomize tag",
+			ref:            `{"name": "gpu-operator", "type": "Helm", "version": "v1", "tag": "v2"}`,
+			wantComponents: true,
+		},
+		{
+			name: "external chart without a version",
+			ref:  `{"name": "gpu-operator", "type": "Helm", "source": "https://helm.ngc.nvidia.com/nvidia"}`,
+		},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newTestBundleHandler(t)
+			body := `{"apiVersion": "aicr.run/v1", "kind": "RecipeResult", "componentRefs": [` + tt.ref + `]}`
+			req := httptest.NewRequest(http.MethodPost, "/v1/bundle", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			h.HandleBundles(w, req)
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want %d. Body: %s", w.Code, http.StatusBadRequest, w.Body.String())
+			}
+			var resp struct {
+				Details map[string]any `json:"details"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("unmarshal error response: %v (body: %s)", err, w.Body.String())
+			}
+			if _, got := resp.Details[keyComponents]; got != tt.wantComponents {
+				t.Errorf("details.components present = %v, want %v. Body: %s", got, tt.wantComponents, w.Body.String())
+			}
+		})
+	}
+}
+
+// TestBundleHandler_KustomizeComponents verifies POST /v1/bundle answers 400
+// for a recipe that carries a Kustomize component, naming it, and does so
+// before any bundle work. The local-directory cases use a directory that
+// exists, so their 400 comes from the gate and not from a failed build. The
+// gate reads the recipe as posted, so a component that is disabled or left out
+// of the bundle is answered the same way. The embedded recipe is the control:
+// it proves the gate leaves Helm and manifest-only recipes alone.
+func TestBundleHandler_KustomizeComponents(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	for name, content := range map[string]string{
+		"kustomization.yaml": "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources:\n  - cm.yaml\n",
+		"cm.yaml":            "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: example\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatalf("write fixture: %v", err)
+		}
+	}
+	localDir, err := json.Marshal(dir)
+	if err != nil {
+		t.Fatalf("marshal fixture path: %v", err)
+	}
+
+	const (
+		head     = `{"apiVersion": "aicr.run/v1", "kind": "RecipeResult", "componentRefs": [`
+		helmRef  = `{"name": "cert-manager", "namespace": "cert-manager", "type": "Helm", "source": "https://charts.jetstack.io", "chart": "cert-manager", "version": "v1.17.2"}`
+		yamlBody = "apiVersion: aicr.run/v1\nkind: RecipeResult\ncomponentRefs:\n" +
+			"  - name: my-app\n    type: Kustomize\n    source: https://github.com/example/my-app\n" +
+			"    tag: v1.0.0\n    path: deploy/production\n"
+	)
+	tests := []struct {
+		name        string
+		contentType string
+		body        string
+		query       string
+		want        []string // component names the response must list
+	}{
+		{
+			name: "git source",
+			body: head + `{"name": "my-app", "type": "Kustomize", "source": "https://github.com/example/my-app", "tag": "v1.0.0", "path": "deploy/production"}]}`,
+			want: []string{"my-app"},
+		},
+		{
+			name:        "yaml body",
+			contentType: "application/x-yaml",
+			body:        yamlBody,
+			want:        []string{"my-app"},
+		},
+		{
+			name: "local directory",
+			body: head + `{"name": "my-app", "type": "Kustomize", "path": ` + string(localDir) + `}]}`,
+			want: []string{"my-app"},
+		},
+		{
+			name: "lowercase type",
+			body: head + `{"name": "my-app", "type": "kustomize"}]}`,
+			want: []string{"my-app"},
+		},
+		{
+			name: "type without tag or path",
+			body: head + `{"name": "my-app", "type": "Kustomize"}]}`,
+			want: []string{"my-app"},
+		},
+		{
+			name: "path without a type",
+			body: head + `{"name": "my-app", "path": ` + string(localDir) + `}]}`,
+			want: []string{"my-app"},
+		},
+		{
+			name: "tag without a type",
+			body: head + `{"name": "my-app", "source": "https://github.com/example/my-app", "tag": "v1.0.0"}]}`,
+			want: []string{"my-app"},
+		},
+		{
+			name: "Helm type with a path",
+			body: head + `{"name": "my-app", "type": "Helm", "path": ` + string(localDir) + `}]}`,
+			want: []string{"my-app"},
+		},
+		{
+			name: "disabled component",
+			body: head + helmRef + `, {"name": "my-app", "type": "Kustomize", "path": ` + string(localDir) +
+				`, "overrides": {"enabled": false}}]}`,
+			want: []string{"my-app"},
+		},
+		{
+			name:  "component left out by bundlers",
+			query: "?bundlers=cert-manager",
+			body:  head + helmRef + `, {"name": "my-app", "type": "Kustomize", "path": ` + string(localDir) + `}]}`,
+			want:  []string{"my-app"},
+		},
+		{
+			name:  "component disabled with set",
+			query: "?set=my-app:enabled=false",
+			body:  head + helmRef + `, {"name": "my-app", "type": "Kustomize", "path": ` + string(localDir) + `}]}`,
+			want:  []string{"my-app"},
+		},
+		{
+			name:  "non-default deployer",
+			query: "?deployer=argocd",
+			body:  head + helmRef + `, {"name": "my-app", "type": "Kustomize", "path": ` + string(localDir) + `}]}`,
+			want:  []string{"my-app"},
+		},
+		{
+			name: "every Kustomize component is named",
+			body: head + helmRef + `, {"name": "one", "type": "Kustomize", "path": "deploy"}` +
+				`, {"name": "two", "source": "https://github.com/example/two", "tag": "v2", "path": "deploy"}]}`,
+			want: []string{"one", "two"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := newTestBundleHandler(t)
+			req := httptest.NewRequest(http.MethodPost, "/v1/bundle"+tt.query, strings.NewReader(tt.body))
+			contentType := tt.contentType
+			if contentType == "" {
+				contentType = "application/json"
+			}
+			req.Header.Set("Content-Type", contentType)
+			w := httptest.NewRecorder()
+			h.HandleBundles(w, req)
+
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want %d. Body: %s", w.Code, http.StatusBadRequest, w.Body.String())
+			}
+			var resp struct {
+				Code      string `json:"code"`
+				Message   string `json:"message"`
+				Retryable *bool  `json:"retryable"`
+				Details   struct {
+					Components []string `json:"components"`
+				} `json:"details"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("unmarshal error response: %v (body: %s)", err, w.Body.String())
+			}
+			if resp.Code != string(aicrerrors.ErrCodeInvalidRequest) {
+				t.Errorf("error code = %q, want %q", resp.Code, aicrerrors.ErrCodeInvalidRequest)
+			}
+			if resp.Retryable == nil || *resp.Retryable {
+				t.Errorf("retryable = %v, want false: the same request fails the same way again", resp.Retryable)
+			}
+			if !strings.Contains(resp.Message, "aicr CLI") {
+				t.Errorf("message %q does not point at the aicr CLI", resp.Message)
+			}
+			if strings.Join(resp.Details.Components, ",") != strings.Join(tt.want, ",") {
+				t.Errorf("details.components = %v, want %v", resp.Details.Components, tt.want)
+			}
+		})
+	}
+
+	t.Run("recipe without a Kustomize component", func(t *testing.T) {
+		t.Parallel()
+		h := newTestBundleHandler(t)
+		req := httptest.NewRequest(http.MethodPost, "/v1/bundle", bytes.NewReader(resolveEmbeddedBundleBody(t)))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.HandleBundles(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body: %s", w.Code, w.Body.String())
+		}
+		if ct := w.Header().Get("Content-Type"); ct != "application/zip" {
+			t.Errorf("Content-Type = %q, want application/zip", ct)
+		}
+	})
 }
 
 // TestBundleHandler_LegacyRecipeHeaders pins what the BundleRecipeRequest
@@ -1186,5 +1383,163 @@ func TestBundleHandler_SplitReturnsSetZip(t *testing.T) {
 	}
 	if names["deploy.sh"] {
 		t.Errorf("zip has a root deploy.sh; a set has one per class")
+	}
+}
+
+// TestBundleHandler_CatalogMismatchDeprecationHeaders pins the REST arm of the
+// catalog identity check: a recipe that records another catalog still gets
+// its bundle, with a Link to the register entry. A recipe from the embedded
+// catalog of another release is not announced.
+func TestBundleHandler_CatalogMismatchDeprecationHeaders(t *testing.T) {
+	client, err := aicr.NewClient(aicr.WithRecipeSource(aicr.EmbeddedSource()))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	h := newBundleHandler(client, nil, nil, false)
+
+	for _, tt := range []struct {
+		name     string
+		edit     func(metadata map[string]any)
+		wantLink bool
+	}{
+		{"recorded catalog is the server's", func(map[string]any) {}, false},
+		{"embedded catalog of another release", func(metadata map[string]any) {
+			metadata["catalog"].(map[string]any)["digest"] = "sha256:" + strings.Repeat("0", 64)
+		}, false},
+		{"recipe resolved with a --data directory", func(metadata map[string]any) {
+			metadata["catalog"].(map[string]any)["mode"] = recipe.CatalogModeLayered
+		}, true},
+		{"no recorded catalog", func(metadata map[string]any) { delete(metadata, "catalog") }, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var body map[string]any
+			if err := json.Unmarshal(resolveEmbeddedBundleBody(t), &body); err != nil {
+				t.Fatal(err)
+			}
+			metadata, ok := body["metadata"].(map[string]any)
+			if _, recorded := metadata["catalog"].(map[string]any); !ok || !recorded {
+				t.Fatal("resolved recipe carries no metadata.catalog")
+			}
+			tt.edit(metadata)
+			encoded, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/v1/bundle", bytes.NewReader(encoded))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			h.HandleBundles(w, req)
+
+			if w.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200 through v1.x; body: %s", w.Code, w.Body.String())
+			}
+			want := ""
+			if tt.wantLink {
+				want = "<" + deprecation.DocsURL + "#recipes-loaded-against-a-different-catalog>; rel=\"deprecation\""
+			}
+			if link := w.Header().Get("Link"); link != want {
+				t.Errorf("Link = %q, want %q", link, want)
+			}
+		})
+	}
+}
+
+// A recipe posted to /v1/bundle that an earlier release wrote is announced
+// with the deprecation link, whichever earlier spelling it carries. The
+// header is set before the recipe is checked further, so the client learns of
+// the replacement even when the request is then rejected.
+func TestBundleHandler_EarlierReleaseRecipe(t *testing.T) {
+	h := newTestBundleHandler(t)
+	wantLink := "<" + deprecation.DocsURL + "#earlier-vera-rubin-accelerator-value>; rel=\"deprecation\""
+
+	for _, tt := range []struct {
+		name     string
+		body     string
+		wantLink bool
+	}{
+		{
+			name:     "earlier accelerator value",
+			body:     `{"kind":"RecipeResult","apiVersion":"aicr.run/v1","criteria":{"service":"rke2","accelerator":"vr200"},"componentRefs":[]}`,
+			wantLink: true,
+		},
+		{
+			name: "earlier benchmark profile only",
+			body: `{"kind":"RecipeResult","apiVersion":"aicr.run/v1","criteria":{"service":"rke2","accelerator":"vera-rubin-nvl72"},` +
+				`"validation":{"performance":{"constraints":[{"name":"nccl-benchmark-profile","value":"vr200/rke2"}]}},"componentRefs":[]}`,
+			wantLink: true,
+		},
+		{
+			name: "current spellings",
+			body: `{"kind":"RecipeResult","apiVersion":"aicr.run/v1","criteria":{"service":"rke2","accelerator":"vera-rubin-nvl72"},` +
+				`"validation":{"performance":{"constraints":[{"name":"nccl-benchmark-profile","value":"vera-rubin-nvl72/rke2"}]}},"componentRefs":[]}`,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/v1/bundle", strings.NewReader(tt.body))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			h.HandleBundles(w, req)
+
+			link := w.Header().Get("Link")
+			if tt.wantLink && link != wantLink {
+				t.Errorf("Link = %q, want %q (status %d, body %s)", link, wantLink, w.Code, w.Body.String())
+			}
+			if !tt.wantLink && link != "" {
+				t.Errorf("Link = %q, want none for current spellings", link)
+			}
+		})
+	}
+}
+
+// A set parameter that gives the tuning accelerator in its earlier spelling
+// is announced with the deprecation link, like its CLI equivalent. Other
+// overrides, and the current spelling, are not.
+func TestBundleHandler_EarlierTunedOverride(t *testing.T) {
+	h := newTestBundleHandler(t)
+	wantLink := "<" + deprecation.DocsURL + "#earlier-vera-rubin-accelerator-value>; rel=\"deprecation\""
+
+	for _, tt := range []struct {
+		name     string
+		target   string
+		wantLink bool
+	}{
+		{"earlier spelling", "/v1/bundle?set=nodewrightcustomizations:accelerator=vr200", true},
+		{"earlier spelling, component name", "/v1/bundle?set=nodewright-customizations:accelerator=vr200", true},
+		{"earlier spelling, another registered alias", "/v1/bundle?set=skyhookcustomizations:accelerator=vr200", true},
+		{"current spelling", "/v1/bundle?set=nodewrightcustomizations:accelerator=vera-rubin-nvl72", false},
+		{"another override of the component", "/v1/bundle?set=nodewrightcustomizations:service=rke2", false},
+		{"the same key on another component", "/v1/bundle?set=gpuoperator:accelerator=vr200", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, tt.target, strings.NewReader("not-json"))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			h.HandleBundles(w, req)
+
+			link := w.Header().Get("Link")
+			if tt.wantLink && link != wantLink {
+				t.Errorf("Link = %q, want %q (status %d)", link, wantLink, w.Code)
+			}
+			if !tt.wantLink && link != "" {
+				t.Errorf("Link = %q, want none", link)
+			}
+		})
+	}
+}
+
+// A request can owe the same notice twice, for the recipe it posts and for a
+// set override. The response carries the link once.
+func TestBundleHandler_EarlierRecipeAndOverrideLinkOnce(t *testing.T) {
+	h := newTestBundleHandler(t)
+	body := `{"kind":"RecipeResult","apiVersion":"aicr.run/v1","criteria":{"service":"rke2","accelerator":"vr200"},"componentRefs":[]}`
+	req := httptest.NewRequest(http.MethodPost, "/v1/bundle?set=nodewrightcustomizations:accelerator=vr200", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.HandleBundles(w, req)
+
+	links := w.Header().Values("Link")
+	if len(links) != 1 {
+		t.Errorf("Link headers = %q, want exactly one", links)
 	}
 }
