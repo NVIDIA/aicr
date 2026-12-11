@@ -32,19 +32,35 @@ import (
 
 // DeclaredImagesFile is the name of the file, beside a component's values in
 // recipes/components/<name>/, that declares the images it deploys that no
-// default render shows.
+// default render shows, and the values paths that pin the images its chart
+// renders.
 const DeclaredImagesFile = "images.yaml"
 
-const declaredRereadHint = "Read the images its operator launches at that version and add an entry"
+const declaredRereadHint = "Add an entry for that version. Re-read any images its operator launches, " +
+	"and update any rendered list for that version"
+
+// launchingComponents names the components whose operators launch images
+// that no render of their chart shows. A component belongs here only if every
+// entry of its images.yaml must list launched images. A component whose
+// entries hold only rendered images must not be added.
+var launchingComponents = []string{"agentgateway", "grove", "runai-cluster"}
+
+// LaunchingComponents returns the components whose operators launch images
+// that no render of their chart shows. ParseDeclaredImages rejects an entry of
+// one of them that lists no launched images.
+func LaunchingComponents() []string {
+	return slices.Clone(launchingComponents)
+}
 
 // DeclaredImages lists the images a component's operator launches at run
-// time, which rendering its chart or manifests does not show.
+// time, which rendering its chart or manifests does not show, and how to pin
+// the images its chart renders.
 //
 // Each entry is recorded against the chart version or the vendored operator
 // image it was read for, so a pin bump or a new operator image has no entry
-// until someone re-reads the operator's images. Charts applies to a component
-// that deploys a Helm chart, and Manifests to one that deploys neither a Helm
-// chart nor a Kustomize source.
+// until someone adds one for it. Charts applies to a component that deploys a
+// Helm chart, and Manifests to one that deploys neither a Helm chart nor a
+// Kustomize source.
 type DeclaredImages struct {
 	Component string             `yaml:"component"`
 	Charts    []DeclaredChart    `yaml:"charts"`
@@ -52,12 +68,15 @@ type DeclaredImages struct {
 }
 
 // DeclaredChart lists the declared images of one chart version. Launched
-// holds the images the chart's operator launches at run time.
+// holds the images the chart's operator launches at run time. Rendered holds
+// the images the chart renders by tag, each with how to pin it. An empty
+// Rendered means they are not recorded.
 type DeclaredChart struct {
 	Repository    string          `yaml:"repository"`
 	Chart         string          `yaml:"chart"`
 	SourceVersion string          `yaml:"sourceVersion"`
 	Launched      []DeclaredImage `yaml:"launched"`
+	Rendered      []RenderedImage `yaml:"rendered"`
 }
 
 // DeclaredManifest lists the images an operator launches at run time, keyed on
@@ -83,9 +102,17 @@ type DeclaredImage struct {
 // ParseDeclaredImages decodes and validates the images.yaml document of the
 // named component. It returns an ErrCodeInvalidRequest error for an empty
 // document, an unknown field, a missing required field, a second YAML
-// document, a component other than component, a duplicate entry or image, an
-// image that is not a valid reference with a tag or digest, or a template that
-// does not parse.
+// document, a component other than component, a duplicate entry or image, a
+// charts entry with no launched or rendered image, a manifests entry with no
+// launched image, a charts entry with no launched image when component is in
+// LaunchingComponents, a manifests entry with no operatorImage or one that is
+// not a valid reference with a tag or digest, a launched image that is not a
+// valid reference with a tag or digest, or a template that does not parse. A
+// rendered image is also rejected when it has no tag or has a digest, has both
+// or neither of pins and a blockedBy, has an empty pins, has a pin with no form
+// or several or that sets clearTag without digest, names an empty, malformed
+// or overlapping path, or has a blockedBy that is not an https URL with a
+// hostname and no credentials.
 func ParseDeclaredImages(component string, data []byte) (*DeclaredImages, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
@@ -127,6 +154,15 @@ func (d *DeclaredImages) validate() error {
 		if err := d.checkEntry(seen, key, c.Launched); err != nil {
 			return err
 		}
+		if len(c.Launched) == 0 && slices.Contains(launchingComponents, d.Component) {
+			return d.launchingWithoutLaunched(key)
+		}
+		if len(c.Launched) == 0 && len(c.Rendered) == 0 {
+			return d.invalid(key + " lists no launched or rendered images")
+		}
+		if err := d.checkRendered(key, c.Rendered); err != nil {
+			return err
+		}
 	}
 	for _, m := range d.Manifests {
 		if m.OperatorImage == "" {
@@ -135,11 +171,27 @@ func (d *DeclaredImages) validate() error {
 		if err := validImageRef(m.OperatorImage); err != nil {
 			return d.invalid(fmt.Sprintf("manifest entry operatorImage %q: %v", m.OperatorImage, err))
 		}
-		if err := d.checkEntry(seen, "operator image "+m.OperatorImage, m.Launched); err != nil {
+		key := "operator image " + m.OperatorImage
+		if err := d.checkEntry(seen, key, m.Launched); err != nil {
 			return err
+		}
+		if len(m.Launched) == 0 {
+			if slices.Contains(launchingComponents, d.Component) {
+				return d.launchingWithoutLaunched(key)
+			}
+			return d.invalid(key + " lists no launched images")
 		}
 	}
 	return nil
+}
+
+// launchingWithoutLaunched returns the ErrCodeInvalidRequest error for the
+// entry key of a component in launchingComponents that lists no launched
+// images.
+func (d *DeclaredImages) launchingWithoutLaunched(key string) error {
+	return d.invalid(fmt.Sprintf("%s lists no launched images, which every entry of a component in "+
+		"LaunchingComponents needs. Restore them, or, if its operator no longer launches images its chart or "+
+		"manifests do not render, remove %q from launchingComponents in pkg/bom/declared.go", key, d.Component))
 }
 
 func (d *DeclaredImages) checkEntry(seen map[string]struct{}, key string, images []DeclaredImage) error {
@@ -147,9 +199,6 @@ func (d *DeclaredImages) checkEntry(seen map[string]struct{}, key string, images
 		return d.invalid("duplicate entry for " + key)
 	}
 	seen[key] = struct{}{}
-	if len(images) == 0 {
-		return d.invalid(key + " lists no launched images")
-	}
 	refs := map[string]struct{}{}
 	for _, i := range images {
 		if err := validImageRef(i.Image); err != nil {

@@ -16,6 +16,7 @@ package bom
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -120,10 +121,6 @@ manifests:
 values:
   - {path: version, value: "1.0", launched: [{image: "a:1", source: s}]}
 `, "field values not found"},
-		{"rendered list", `component: c
-charts:
-  - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "a:1", source: s}], rendered: []}
-`, "field rendered not found"},
 		{"images list", `component: c
 charts:
   - {repository: r, chart: c, sourceVersion: "1", images: [{image: "a:1", source: s}]}
@@ -202,11 +199,15 @@ charts:
 		{"chart lists no images", `component: c
 charts:
   - {repository: r, chart: c, sourceVersion: "1", launched: []}
-`, "lists no launched images"},
+`, "lists no launched or rendered images"},
 		{"chart without a launched list", `component: c
 charts:
   - {repository: r, chart: c, sourceVersion: "1"}
-`, "lists no launched images"},
+`, "lists no launched or rendered images"},
+		{"chart with empty launched and rendered lists", `component: c
+charts:
+  - {repository: r, chart: c, sourceVersion: "1", launched: [], rendered: []}
+`, "lists no launched or rendered images"},
 		{"untagged image", `component: c
 charts:
   - {repository: r, chart: c, sourceVersion: "1", launched: [{image: "example.com/a", source: s}]}
@@ -240,6 +241,55 @@ charts:
 			}
 			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantErr)
 		})
+	}
+}
+
+func TestParseDeclaredImagesLaunchingComponents(t *testing.T) {
+	entry := func(component, lists string) string {
+		return "component: " + component + "\ncharts:\n  - {repository: r, chart: c, sourceVersion: \"1\", " + lists + "}\n"
+	}
+	const (
+		launched = `launched: [{image: "example.com/initc:1", source: env}]`
+		rendered = `rendered: [{image: "example.com/operator:1", pins: [{tag: image.tag}]}]`
+	)
+	tests := []struct {
+		name      string
+		component string
+		data      string
+		wantErr   string // substring, empty when valid
+	}{
+		{"listed component with launched images", "grove", entry("grove", launched), ""},
+		{"listed component with launched and rendered images", "grove", entry("grove", launched+", "+rendered), ""},
+		{"listed component with rendered images only", "grove", entry("grove", rendered),
+			`chart r c@1 lists no launched images, which every entry of a component in LaunchingComponents needs`},
+		{"unlisted component with rendered images only", "op", entry("op", rendered), ""},
+		{"listed component with a manifests entry that lists no launched images", "grove",
+			"component: grove\nmanifests:\n  - {operatorImage: \"op:1\", launched: []}\n",
+			`operator image op:1 lists no launched images, which every entry of a component in LaunchingComponents ` +
+				`needs. Restore them, or, if its operator no longer launches images its chart or manifests do not render`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := ParseDeclaredImages(tt.component, []byte(tt.data))
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("ParseDeclaredImages() error = %v", err)
+				}
+				return
+			}
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantErr)
+		})
+	}
+}
+
+func TestLaunchingComponents(t *testing.T) {
+	got := LaunchingComponents()
+	if want := []string{"agentgateway", "grove", "runai-cluster"}; !slices.Equal(got, want) {
+		t.Fatalf("LaunchingComponents() = %v, want %v", got, want)
+	}
+	got[0] = "changed"
+	if LaunchingComponents()[0] != "agentgateway" {
+		t.Error("LaunchingComponents() returned the package's own slice")
 	}
 }
 
@@ -338,10 +388,10 @@ manifests:
 			[]string{op, "example.com/c/helper:v1"}, ""},
 		{"no match", d, []string{"example.com/c/sidecar:2"}, nil,
 			`component "c": no entry for an operator image among the images its manifests deploy, ["example.com/c/sidecar:2"]. ` +
-				"Read the images its operator launches"},
+				"Add an entry for that version"},
 		{"no images", d, nil, nil, "no entry for an operator image among the images its manifests deploy, []"},
 		{"another tag of a declared operator", d, []string{"example.com/c/op:v2"}, nil,
-			"no entry for operator image example.com/c/op:v2, which its manifests deploy. Read the images"},
+			"no entry for operator image example.com/c/op:v2, which its manifests deploy. Add an entry for that version"},
 		{"another digest of a declared operator", d, []string{"example.com/c/op:v1@sha256:" + strings.Repeat("0", 64)},
 			nil, "no entry for operator image example.com/c/op:v1@sha256:0000"},
 		{"another version beside a declared one", d, []string{"example.com/c/helper:v2", op}, nil,
