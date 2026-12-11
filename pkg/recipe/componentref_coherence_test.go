@@ -142,6 +142,35 @@ func TestComponentRefCoherenceProblem(t *testing.T) {
 				Source: "https://github.com/example/my-app", Tag: "v1 0", Path: "deploy"},
 			wantBad: true,
 		},
+		{
+			name: "helm chart with archive digest",
+			ref: ComponentRef{Name: "a", Type: ComponentTypeHelm, Source: "https://charts", Chart: "a", Version: "v1",
+				ArchiveDigest: testArchiveDigest},
+		},
+		{
+			name: "malformed archive digest",
+			ref: ComponentRef{Name: "a", Type: ComponentTypeHelm, Source: "https://charts", Chart: "a", Version: "v1",
+				ArchiveDigest: strings.ToUpper(testArchiveDigest)},
+			wantBad: true,
+		},
+		{
+			name: "archive digest without an algorithm",
+			ref: ComponentRef{Name: "a", Type: ComponentTypeHelm, Source: "https://charts", Chart: "a", Version: "v1",
+				ArchiveDigest: strings.TrimPrefix(testArchiveDigest, "sha256:")},
+			wantBad: true,
+		},
+		{
+			name: "archive digest on a manifest-only helm ref",
+			ref: ComponentRef{Name: "a", Type: ComponentTypeHelm, ManifestFiles: []string{"m.yaml"},
+				ArchiveDigest: testArchiveDigest},
+			wantBad: true,
+		},
+		{
+			name: "archive digest on a kustomize ref",
+			ref: ComponentRef{Name: "a", Type: ComponentTypeKustomize, Source: "https://example.com/org/repo", Tag: "v1",
+				Path: "deploy", ArchiveDigest: testArchiveDigest},
+			wantBad: true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -406,6 +435,16 @@ func TestPrepareAndValidate_PropagatesRegistryError(t *testing.T) {
 	if err := ok.PrepareAndValidate(); err != nil {
 		t.Errorf("no back-fill needed, but got error (registry should not be read): %v", err)
 	}
+
+	// An archiveDigest is checked against the registry's, so a registry
+	// failure must fail the load rather than let the digest through unchecked.
+	digested := &RecipeResult{
+		APIVersion: RecipeResultAPIVersion,
+		provider:   failingRegistryProvider{},
+		ComponentRefs: []ComponentRef{{Name: "gpu-operator", Type: ComponentTypeHelm, Source: "https://charts",
+			Chart: "gpu-operator", Version: "v1", ArchiveDigest: testArchiveDigest}},
+	}
+	errorstest.WantReportedCode(t, digested.PrepareAndValidate(), errors.ErrCodeInternal)
 
 	// A type-less DISABLED stub must not force a registry load: ValidateCoherence
 	// skips disabled refs, so a registry failure caused solely by an irrelevant

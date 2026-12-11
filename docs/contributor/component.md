@@ -155,7 +155,7 @@ One-liner per field:
 | `helm.defaultRepository` | Helm repo URL injected when an overlay leaves it empty |
 | `helm.defaultChart` | Chart name (e.g. `nvidia/gpu-operator`) |
 | `helm.defaultVersion` | Default chart version |
-| `helm.defaultDigest` | Optional `sha256:<hex>` of the pinned chart archive (the `.tgz`, for OCI charts too). `--vendor-charts` refuses a pulled chart whose bytes differ, for refs that keep the registry's source, chart and version |
+| `helm.defaultDigest` | Optional `sha256:<hex>` of the pinned chart archive (the `.tgz`, for OCI charts too). `--vendor-charts` refuses a pulled chart whose bytes differ, for refs that keep the registry's source, chart and version. An overlay or mixin that pins another chart source, name or version leaves that component unchecked in every recipe that inherits the pin, since the entry holds no digest for it. Overlays and mixins cannot set a digest of their own: `componentRefs[].archiveDigest` is rejected there, and a recipe whose `archiveDigest` differs from this digest for the same pin is rejected with `CONFLICT` |
 | `helm.defaultNamespace` | Install namespace |
 | `helm.namespaceFixed` | Make `helm.defaultNamespace` the only namespace a recipe may set; resolution rejects any other with `ErrCodeInvalidRequest`. For charts whose objects hard-code their namespace (`lws`) |
 | `kustomize.defaultSource` | Git repository URL |

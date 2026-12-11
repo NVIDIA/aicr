@@ -936,7 +936,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: A vendored chart's archive does not match the digest its registry entry pins (helm.defaultDigest)
+          description: >-
+            A vendored chart's archive does not match its pinned digest (the
+            registry entry's helm.defaultDigest, or else the recipe's
+            componentRefs[].archiveDigest), or a recipe's archiveDigest differs
+            from the registry's digest for the same chart pin
           headers:
             X-Catalog-Mode:
               $ref: '#/components/headers/CatalogMode'
@@ -2019,6 +2023,22 @@ components:
                   manifest-only Helm components, but when set there the same
                   whitespace and bare-`v` rules apply (the value lands in the
                   rendered chart's `helm.sh/chart` label).
+              archiveDigest:
+                type: string
+                pattern: '^sha256:[0-9a-f]{64}$'
+                description: >-
+                  SHA-256 of the chart archive (the `.tgz`, for OCI charts too)
+                  that `source`, `chart` and `version` name: the registry
+                  entry's `helm.defaultDigest`, for a ref that keeps the
+                  entry's chart pin. AICR does not generate it yet, but
+                  accepts it on input. On an enabled ref it must be well
+                  formed and sit on a Helm ref with a `source`, or the
+                  request is rejected with 400, and it must equal the
+                  registry's digest when the ref keeps the entry's chart pin,
+                  or the request is rejected with 409. `POST /v1/bundle`
+                  with `vendor-charts=true` verifies each pulled archive
+                  against the registry's digest, or else this one, and the
+                  bundle's `recipe.yaml` carries this value as given.
               tag:
                 type: string
                 description: >-
@@ -2318,6 +2338,7 @@ components:
                     - type
                     - source
                     - version
+                    - archiveDigest
                     - tag
                     - valuesFile
                     - overrides
@@ -2474,6 +2495,7 @@ components:
                     - type
                     - source
                     - version
+                    - archiveDigest
                     - tag
                     - valuesFile
                     - overrides
