@@ -805,13 +805,17 @@ charts:
   its paths in its form. It fails unless each pin's image renders at that
   digest with the tag its form gives and no other repository takes the
   digest, each pinned image no longer renders by tag, and every image no
-  pin writes renders as before. The `reference` form and the `digest` form
-  with `clearTag` give no tag, the `tag` form keeps the image's tag, and
-  the `digest` form alone may do either. A `blockedBy` item is not probed.
-  The failure names the component, chart version and image, and the path
-  of a pin that fails.
-  `make bom-pinning-check` runs the BOM with `-skip-helm`, so it does
-  not run this check, and neither does `make test`. The check covers the
+  pin writes renders as before. A `reference` pin writes its own
+  repository, so that render cannot tell swapped `reference` paths from
+  correct ones. When it passes and two or more items have a `reference`
+  pin, the chart is rendered once more for each of those items, writing
+  only that item's pins, and every other image must render as before. The
+  `reference` form and the `digest` form with `clearTag` give no tag, the
+  `tag` form keeps the image's tag, and the `digest` form alone may do
+  either. A `blockedBy` item is not probed. The failure names the
+  component, chart version and image, and the path of a pin that fails.
+  `make bom-pinning-check` runs the BOM with `-skip-helm`, so it does not
+  run this check, and neither does `make test`. The check covers the
   images the BOM lists. A reference with no tag, no digest and no registry
   host, such as `busybox`, is not in the BOM, so the list cannot name it
   yet. An item for it needs a tag, such as `busybox:latest`, and fails as
@@ -877,11 +881,11 @@ checks only that the entry exists and parses, not that what it lists
 matches the new version. `make bom-docs` checks the images and values
 paths of a `rendered` list, for each version it surveys, so re-reading the
 images the operator launches at the new pin is a manual check. The entry
-for the old pin goes in the same change once nothing pins it. The test reads the recipes and the
-registry only, and renders no chart. In CI it runs in the
-`Race + coverage` job of the merge gate's `tests` job, which runs for
-every change outside `docs/`, Markdown and `LICENSE`, so a pin bump that
-touches only `recipes/` runs it.
+for the old pin goes in the same change once nothing pins it. The test
+reads the recipes and the registry only, and renders no chart. In CI it
+runs in the `Race + coverage` job of the merge gate's `tests` job, which
+runs for every change outside `docs/`, Markdown and `LICENSE`, so a pin
+bump that touches only `recipes/` runs it.
 
 **`aicr mirror list`.** For each component a recipe deploys, `mirror list`
 adds the `launched` images of the entry for the chart repository, chart

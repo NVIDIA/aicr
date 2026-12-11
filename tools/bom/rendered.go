@@ -45,6 +45,13 @@ import (
 // the only repository with that digest. A pinned image must no longer render
 // by tag, and every image no pin writes must render as in defaultRender.
 //
+// A reference pin writes its own repository, so that render cannot tell two
+// items whose reference paths are swapped from two correct ones. When it
+// shows no problem and two or more items have a reference pin, the chart is
+// rendered once for each of those items, with the same digests written
+// through that item's pins only. Every other image must then render as in
+// defaultRender, so a path that sets another image fails.
+//
 // It covers the images the BOM lists. A reference with no tag, no digest and
 // no registry host, such as busybox, is not in the BOM, so a list cannot name
 // it yet. An item for it fails as listed but not rendered. A driver
@@ -109,11 +116,18 @@ func verifyRenderedPins(ctx context.Context, repoRoot string, c component, r hel
 		}
 	}
 	if len(probed) > 0 {
-		probe, probeErr := probeProblems(ctx, repoRoot, c, r, probed, defaults)
+		probe, probeErr := probeProblems(ctx, repoRoot, c, r, probed, false, defaults)
 		if probeErr != nil {
 			return probeErr
 		}
 		problems = append(problems, probe...)
+		if len(probe) == 0 {
+			alone, aloneErr := probeAloneProblems(ctx, repoRoot, c, r, probed, defaults)
+			if aloneErr != nil {
+				return aloneErr
+			}
+			problems = append(problems, alone...)
+		}
 	}
 	if len(problems) == 0 {
 		return nil
@@ -133,33 +147,55 @@ type probePin struct {
 	digest string
 }
 
-// probeProblems renders c with each pin of probed writing its own probe
+// probeAloneProblems renders c once for each item of probed that has a
+// reference pin, when two or more do, writing that item's pins only, and
+// returns the problems of those renders. Each problem names the item rendered
+// alone, so none repeats. It returns the error of a render that times out or
+// is canceled, and makes no further render.
+func probeAloneProblems(ctx context.Context, repoRoot string, c component, r helm.Renderer,
+	probed []bom.RenderedImage, defaults []renderedRef) ([]string, error) {
+
+	var withReference []bom.RenderedImage
+	for _, item := range probed {
+		if slices.ContainsFunc(item.Pins, func(p *bom.ImagePin) bool { return p.Reference != nil }) {
+			withReference = append(withReference, item)
+		}
+	}
+	if len(withReference) < 2 {
+		return nil, nil
+	}
+	var problems []string
+	for _, item := range withReference {
+		alone, err := probeProblems(ctx, repoRoot, c, r, []bom.RenderedImage{item}, true, defaults)
+		if err != nil {
+			return nil, err
+		}
+		problems = append(problems, alone...)
+	}
+	return problems, nil
+}
+
+// probeProblems renders c with each pin of items writing its own probe
 // digest, and returns a problem for each pin whose image is not at that
 // digest with the tag its form gives or whose digest lands on another
 // repository, for each item whose image still renders by tag, and for each
-// image no pin writes that differs from defaults. A render that fails is a
-// problem, except one that times out or is canceled, whose error it returns.
+// other image that differs from defaults. alone reports that items is one
+// item rendered without the pins of the others, which the messages name. A
+// render that fails is a problem, except one that times out or is canceled,
+// whose error it returns.
 func probeProblems(ctx context.Context, repoRoot string, c component, r helm.Renderer,
-	probed []bom.RenderedImage, defaults []renderedRef) ([]string, error) {
+	items []bom.RenderedImage, alone bool, defaults []renderedRef) ([]string, error) {
 
-	values := map[string]any{}
-	var pins []probePin
-	for _, item := range probed {
-		want := parseRenderedRef(item.Image)
-		for i, pin := range item.Pins {
-			p := probePin{image: item.Image, want: want, pin: pin, digest: probeDigest(item.Image, i)}
-			one := bom.RenderedImage{Image: item.Image, Pins: []*bom.ImagePin{pin}}
-			for valuePath, v := range one.PinValues(p.digest) {
-				pkgcomponent.SetValueByPath(values, valuePath, v)
-			}
-			pins = append(pins, p)
-		}
-	}
+	values, pins := probeValues(items)
 	all := make([]string, 0, len(pins))
 	for _, p := range pins {
 		all = append(all, describePin(p))
 	}
 	allPins := strings.Join(all, "; ")
+	writing := "writing the probe digests"
+	if alone {
+		writing = fmt.Sprintf("writing only the pins of image %q", items[0].Image)
+	}
 
 	in, warnings := helmChartInput(repoRoot, c, values)
 	out, err := r.Render(ctx, in)
@@ -173,13 +209,13 @@ func probeProblems(ctx context.Context, repoRoot string, c component, r helm.Ren
 		warnings = append(warnings, err.Error())
 	}
 	if len(warnings) > 0 {
-		return []string{fmt.Sprintf("the chart does not render with a probe digest written to each pin path: %s. "+
-			"Check the path and form of each pin: %s", strings.Join(warnings, "; "), allPins)}, nil
+		return []string{fmt.Sprintf("the chart does not render after %s: %s. Check the path and form of each "+
+			"pin: %s", writing, strings.Join(warnings, "; "), allPins)}, nil
 	}
 	refs, err := renderedRefs(out)
 	if err != nil {
-		return []string{fmt.Sprintf("read images of the render with probe digests: %v. Check the path and form of "+
-			"each pin: %s", err, allPins)}, nil
+		return []string{fmt.Sprintf("read images of the render after %s: %v. Check the path and form of each "+
+			"pin: %s", writing, err, allPins)}, nil
 	}
 
 	var problems []string
@@ -217,14 +253,27 @@ func probeProblems(ctx context.Context, repoRoot string, c component, r helm.Ren
 		}
 	}
 	probedRefs := normalizedSet(refs)
-	for _, item := range probed {
-		if probedRefs.Has(parseRenderedRef(item.Image).normalized) {
+	for _, item := range items {
+		if !probedRefs.Has(parseRenderedRef(item.Image).normalized) {
+			continue
+		}
+		if alone {
+			problems = append(problems, fmt.Sprintf("image %q still renders by tag after %s. A path of one of "+
+				"these pins sets another image, or a value that renders it has no pin: %s", item.Image, writing,
+				allPins))
+		} else {
 			problems = append(problems, fmt.Sprintf("image %q still renders by tag after writing a probe digest "+
 				"through each of its pins. Add a pin for every value that renders it", item.Image))
 		}
 	}
 	for _, ref := range defaults {
-		if !pinned.Has(ref.normalized) && !probedRefs.Has(ref.normalized) {
+		if pinned.Has(ref.normalized) || probedRefs.Has(ref.normalized) {
+			continue
+		}
+		if alone {
+			problems = append(problems, fmt.Sprintf("%s changes image %q, so a path of one of these pins sets "+
+				"that image: %s. Point each pin at a value only its own image reads", writing, ref.raw, allPins))
+		} else {
 			problems = append(problems, fmt.Sprintf("image %q, which no pin writes, is gone after writing the "+
 				"probe digests. One of these pins also sets it: %s", ref.raw, allPins))
 		}
@@ -232,11 +281,30 @@ func probeProblems(ctx context.Context, repoRoot string, c component, r helm.Ren
 	defaultRefs := normalizedSet(defaults)
 	for _, ref := range refs {
 		if !probes.Has(ref.digest) && !defaultRefs.Has(ref.normalized) {
-			problems = append(problems, fmt.Sprintf("writing the probe digests renders image %q, which the "+
-				"default render does not show. Check the path and form of each pin: %s", ref.raw, allPins))
+			problems = append(problems, fmt.Sprintf("%s renders image %q, which the default render does not "+
+				"show. Check the path and form of each pin: %s", writing, ref.raw, allPins))
 		}
 	}
 	return problems, nil
+}
+
+// probeValues returns the values that write each pin's own probe digest
+// through every pin of items, and those pins.
+func probeValues(items []bom.RenderedImage) (map[string]any, []probePin) {
+	values := map[string]any{}
+	var pins []probePin
+	for _, item := range items {
+		want := parseRenderedRef(item.Image)
+		for i, pin := range item.Pins {
+			p := probePin{image: item.Image, want: want, pin: pin, digest: probeDigest(item.Image, i)}
+			one := bom.RenderedImage{Image: item.Image, Pins: []*bom.ImagePin{pin}}
+			for valuePath, v := range one.PinValues(p.digest) {
+				pkgcomponent.SetValueByPath(values, valuePath, v)
+			}
+			pins = append(pins, p)
+		}
+	}
+	return values, pins
 }
 
 // tagFits reports whether rendered, the tag of an image rendered at its probe

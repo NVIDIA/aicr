@@ -34,7 +34,9 @@ var fakePinnedImage = "example.com/op/pinned:1.0.0@sha256:" + strings.Repeat("a"
 
 // fakeChart renders one Deployment container per name in images, reading
 // the values a chart would:
-//   - app reads app.image as the whole reference.
+//   - app, app2 and app3 read app.image, app2.image and app3.image as the
+//     whole reference.
+//   - appside renders the app image, reading appside.tag.
 //   - sidecar reads sidecar.tag.
 //   - agent reads agent.digest, and agent.tag unless it is empty.
 //   - logger1 and logger2 render example.com/op/logger, reading logger.a.tag
@@ -55,14 +57,16 @@ var fakePinnedImage = "example.com/op/pinned:1.0.0@sha256:" + strings.Repeat("a"
 //   - any other name renders example.com/op/<name>:1.0.0, which no value sets.
 //
 // extra holds YAML documents the render appends. A render without values
-// returns defaultErr when it is set. A render with values returns probeErr
-// when it is set, and otherwise probeOut when that is set.
+// returns defaultErr when it is set. The first render with values returns
+// probeErr when it is set, and otherwise probeOut when that is set. Each later
+// render with values returns aloneErr when it is set.
 type fakeChart struct {
 	images     []string
 	extra      string
 	defaultErr error
 	probeErr   error
 	probeOut   string
+	aloneErr   error
 	inputs     []helm.ChartInput
 }
 
@@ -83,13 +87,16 @@ spec:
 `
 
 func (f *fakeChart) Render(_ context.Context, in helm.ChartInput) ([]byte, error) {
+	later := slices.ContainsFunc(f.inputs, func(prev helm.ChartInput) bool { return prev.Values != nil })
 	f.inputs = append(f.inputs, in)
 	switch {
 	case in.Values == nil && f.defaultErr != nil:
 		return nil, f.defaultErr
-	case in.Values != nil && f.probeErr != nil:
+	case in.Values != nil && later && f.aloneErr != nil:
+		return nil, f.aloneErr
+	case in.Values != nil && !later && f.probeErr != nil:
 		return nil, f.probeErr
-	case in.Values != nil && f.probeOut != "":
+	case in.Values != nil && !later && f.probeOut != "":
 		return []byte(f.probeOut), nil
 	}
 	value := func(valuePath, def string) string {
@@ -105,8 +112,10 @@ func (f *fakeChart) Render(_ context.Context, in helm.ChartInput) ([]byte, error
 	for _, name := range f.images {
 		image := "example.com/op/" + name + ":1.0.0"
 		switch name {
-		case "app":
-			image = value("app.image", image)
+		case "app", "app2", "app3":
+			image = value(name+".image", image)
+		case "appside":
+			image = "example.com/op/app:" + value("appside.tag", "1.0.0")
 		case "sidecar":
 			image = "example.com/op/sidecar:" + value("sidecar.tag", "1.0.0")
 		case "agent":
@@ -203,44 +212,50 @@ func TestVerifyRenderedPins(t *testing.T) {
 	agentProbe := probeDigest("example.com/op/agent:1.0.0", 0)
 	loggerProbe0 := probeDigest("example.com/op/logger:1.0.0", 0)
 	loggerProbe1 := probeDigest("example.com/op/logger:1.0.0", 1)
+	app2Probe := probeDigest("example.com/op/app2:1.0.0", 0)
+	appSideProbe := probeDigest("example.com/op/app:1.0.0", 1)
+	app2Item := `{image: "example.com/op/app2:1.0.0", pins: [{reference: app2.image}]}`
+	appValues := map[string]any{"app": map[string]any{"image": "example.com/op/app@" + appProbe}}
+	app2Values := map[string]any{"app2": map[string]any{"image": "example.com/op/app2@" + app2Probe}}
 	tests := []struct {
 		name       string
 		file       string // images.yaml of op, none when empty
 		images     []string
-		extra      string         // YAML documents the render appends
-		probeErr   error          // error of the probe render
-		probeOut   string         // output of the probe render, the chart's when empty
-		wantMsgs   []string       // substrings of the error, none when it passes
-		wantOnce   string         // a substring the error contains exactly once
-		wantProbe  map[string]any // values of the probe render, unchecked when nil
-		wantRender int            // renders the check makes
+		extra      string           // YAML documents the render appends
+		probeErr   error            // error of the probe render
+		probeOut   string           // output of the probe render, the chart's when empty
+		aloneErr   error            // error of each render of one item
+		wantMsgs   []string         // substrings of the error, none when it passes
+		wantOnce   string           // a substring the error contains exactly once
+		wantProbes []map[string]any // values of each probe render in order, unchecked when nil
+		wantRender int              // renders the check makes
 	}{
 		{
 			name:   "complete list with each pin form and a blockedBy item",
 			file:   renderedFixture(appItem, sidecarItem, agentItem, blockedItem),
 			images: baseImages,
-			wantProbe: map[string]any{
+			wantProbes: []map[string]any{{
 				"app":     map[string]any{"image": "example.com/op/app@" + appProbe},
 				"sidecar": map[string]any{"tag": "1.0.0@" + sidecarProbe},
 				"agent":   map[string]any{"digest": agentProbe, "tag": ""},
-			},
+			}},
 			wantRender: 1,
 		},
 		{
 			name:       "digest form that keeps the tag",
 			file:       renderedFixture(`{image: "example.com/op/agent:1.0.0", pins: [{digest: agent.digest}]}`),
 			images:     []string{"agent"},
-			wantProbe:  map[string]any{"agent": map[string]any{"digest": agentProbe}},
+			wantProbes: []map[string]any{{"agent": map[string]any{"digest": agentProbe}}},
 			wantRender: 1,
 		},
 		{
 			name:   "one image at two values paths, each pinned",
 			file:   renderedFixture(`{image: "example.com/op/logger:1.0.0", pins: [{tag: logger.a.tag}, {tag: logger.b.tag}]}`),
 			images: []string{"logger1", "logger2"},
-			wantProbe: map[string]any{"logger": map[string]any{
+			wantProbes: []map[string]any{{"logger": map[string]any{
 				"a": map[string]any{"tag": "1.0.0@" + loggerProbe0},
 				"b": map[string]any{"tag": "1.0.0@" + loggerProbe1},
-			}},
+			}}},
 			wantRender: 1,
 		},
 		{
@@ -260,6 +275,88 @@ func TestVerifyRenderedPins(t *testing.T) {
 				loggerProbe1 + " does not render the image at that digest",
 				`image "example.com/op/logger:1.0.0" still renders by tag`},
 			wantOnce: "does not render the image at that digest",
+		},
+		// A reference pin writes its own repository, so swapped reference paths
+		// pass the render that writes every pin. Each item with a reference pin
+		// is then rendered alone.
+		{
+			name:       "two reference items with correct paths",
+			file:       renderedFixture(appItem, app2Item),
+			images:     []string{"app", "app2"},
+			wantRender: 3,
+			wantProbes: []map[string]any{
+				{"app": appValues["app"], "app2": app2Values["app2"]},
+				appValues,
+				app2Values,
+			},
+		},
+		{
+			name: "two reference items with swapped paths",
+			file: renderedFixture(`{image: "example.com/op/app:1.0.0", pins: [{reference: app2.image}]}`,
+				`{image: "example.com/op/app2:1.0.0", pins: [{reference: app.image}]}`),
+			images:     []string{"app", "app2"},
+			wantRender: 3,
+			wantMsgs: []string{
+				`writing only the pins of image "example.com/op/app:1.0.0" changes image ` +
+					`"example.com/op/app2:1.0.0", so a path of one of these pins sets that image: image ` +
+					`"example.com/op/app:1.0.0" with pin reference app2.image`,
+				`writing only the pins of image "example.com/op/app2:1.0.0" changes image ` +
+					`"example.com/op/app:1.0.0", so a path of one of these pins sets that image: image ` +
+					`"example.com/op/app2:1.0.0" with pin reference app.image`,
+			},
+		},
+		{
+			name: "three reference items with rotated paths",
+			file: renderedFixture(`{image: "example.com/op/app:1.0.0", pins: [{reference: app2.image}]}`,
+				`{image: "example.com/op/app2:1.0.0", pins: [{reference: app3.image}]}`,
+				`{image: "example.com/op/app3:1.0.0", pins: [{reference: app.image}]}`),
+			images:     []string{"app", "app2", "app3"},
+			wantRender: 4,
+			wantMsgs: []string{
+				`writing only the pins of image "example.com/op/app:1.0.0" changes image "example.com/op/app2:1.0.0"`,
+				`writing only the pins of image "example.com/op/app2:1.0.0" changes image "example.com/op/app3:1.0.0"`,
+				`writing only the pins of image "example.com/op/app3:1.0.0" changes image "example.com/op/app:1.0.0"`,
+			},
+		},
+		{
+			name:       "one reference item beside items of the other forms",
+			file:       renderedFixture(appItem, sidecarItem, agentItem, blockedItem),
+			images:     baseImages,
+			wantRender: 1,
+		},
+		{
+			name: "reference item with a pin of another form, beside a second reference item",
+			file: renderedFixture(`{image: "example.com/op/app:1.0.0", pins: [{reference: app.image}, {tag: appside.tag}]}`,
+				app2Item),
+			images:     []string{"app", "appside", "app2"},
+			wantRender: 3,
+			wantProbes: []map[string]any{
+				{"app": appValues["app"], "appside": map[string]any{"tag": "1.0.0@" + appSideProbe}, "app2": app2Values["app2"]},
+				{"app": appValues["app"], "appside": map[string]any{"tag": "1.0.0@" + appSideProbe}},
+				app2Values,
+			},
+		},
+		{
+			name:       "render of one item that fails",
+			file:       renderedFixture(appItem, app2Item),
+			images:     []string{"app", "app2"},
+			aloneErr:   stderrors.New("template: values do not render"),
+			wantRender: 3,
+			wantMsgs: []string{
+				`the chart does not render after writing only the pins of image "example.com/op/app:1.0.0": ` +
+					`template: values do not render. Check the path and form of each pin: image ` +
+					`"example.com/op/app:1.0.0" with pin reference app.image`,
+				`the chart does not render after writing only the pins of image "example.com/op/app2:1.0.0"`,
+			},
+		},
+		{
+			name: "first probe render with a problem makes no further render",
+			file: renderedFixture(appItem, app2Item,
+				`{image: "example.com/op/sidecar:1.0.0", pins: [{tag: sidecar.version}]}`),
+			images:     []string{"app", "app2", "sidecar"},
+			wantRender: 1,
+			wantMsgs: []string{`image "example.com/op/sidecar:1.0.0" with pin tag sidecar.version: writing probe ` +
+				`digest ` + sidecarProbe + " does not render the image at that digest"},
 		},
 		{
 			name:       "image listed in another spelling than the chart renders",
@@ -373,7 +470,7 @@ func TestVerifyRenderedPins(t *testing.T) {
 			images:     baseImages,
 			probeErr:   stderrors.New("template: values do not render"),
 			wantRender: 1,
-			wantMsgs: []string{"the chart does not render with a probe digest written to each pin path: template: " +
+			wantMsgs: []string{"the chart does not render after writing the probe digests: template: " +
 				`values do not render. Check the path and form of each pin: image "example.com/op/app:1.0.0" with pin ` +
 				`reference app.image; image "example.com/op/sidecar:1.0.0" with pin tag sidecar.tag; image ` +
 				`"example.com/op/agent:1.0.0" with pin digest agent.digest and clearTag agent.tag`},
@@ -384,7 +481,7 @@ func TestVerifyRenderedPins(t *testing.T) {
 			images:     baseImages,
 			probeOut:   ":\n  - [\n",
 			wantRender: 1,
-			wantMsgs:   []string{"read images of the render with probe digests"},
+			wantMsgs:   []string{"read images of the render after writing the probe digests"},
 		},
 		{
 			name:       "incomplete list",
@@ -491,7 +588,8 @@ charts:
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := declaredTree(t, tt.file)
-			chart := &fakeChart{images: tt.images, extra: tt.extra, probeErr: tt.probeErr, probeOut: tt.probeOut}
+			chart := &fakeChart{images: tt.images, extra: tt.extra, probeErr: tt.probeErr, probeOut: tt.probeOut,
+				aloneErr: tt.aloneErr}
 			err := verifyRenderedPins(context.Background(), root, helmOp(), chart, chart.defaultRender(t))
 			if len(tt.wantMsgs) == 0 {
 				if err != nil {
@@ -514,8 +612,10 @@ charts:
 			if len(chart.inputs) != tt.wantRender {
 				t.Fatalf("renders = %d, want %d", len(chart.inputs), tt.wantRender)
 			}
-			if tt.wantProbe != nil && !reflect.DeepEqual(chart.inputs[0].Values, tt.wantProbe) {
-				t.Errorf("probe values = %v, want %v", chart.inputs[0].Values, tt.wantProbe)
+			for i, want := range tt.wantProbes {
+				if !reflect.DeepEqual(chart.inputs[i].Values, want) {
+					t.Errorf("values of probe render %d = %v, want %v", i, chart.inputs[i].Values, want)
+				}
 			}
 		})
 	}
@@ -550,24 +650,38 @@ func TestVerifyRenderedPinsErrors(t *testing.T) {
 func TestVerifyRenderedPinsProbeRenderStops(t *testing.T) {
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
+	timedOut := errors.New(errors.ErrCodeTimeout, "helm template timed out")
+	stopped := errors.New(errors.ErrCodeCanceled, "helm template canceled")
+	oneReference := renderedFixture(appItem, sidecarItem, agentItem, blockedItem)
+	twoReference := renderedFixture(appItem, `{image: "example.com/op/app2:1.0.0", pins: [{reference: app2.image}]}`)
 	tests := []struct {
-		name     string
-		ctx      context.Context
-		probeErr error
-		wantCode errors.ErrorCode
+		name        string
+		ctx         context.Context
+		file        string
+		images      []string
+		probeErr    error
+		aloneErr    error
+		wantCode    errors.ErrorCode
+		wantRenders int
 	}{
-		{"probe render times out", context.Background(),
-			errors.New(errors.ErrCodeTimeout, "helm template timed out"), errors.ErrCodeTimeout},
-		{"probe render canceled", context.Background(),
-			errors.New(errors.ErrCodeCanceled, "helm template canceled"), errors.ErrCodeCanceled},
-		{"context canceled", canceled, nil, errors.ErrCodeCanceled},
+		{"probe render times out", context.Background(), oneReference, baseImages, timedOut, nil,
+			errors.ErrCodeTimeout, 1},
+		{"probe render canceled", context.Background(), oneReference, baseImages, stopped, nil,
+			errors.ErrCodeCanceled, 1},
+		{"context canceled", canceled, oneReference, baseImages, nil, nil, errors.ErrCodeCanceled, 1},
+		{"render of one item times out", context.Background(), twoReference, []string{"app", "app2"}, nil, timedOut,
+			errors.ErrCodeTimeout, 2},
+		{"render of one item canceled", context.Background(), twoReference, []string{"app", "app2"}, nil, stopped,
+			errors.ErrCodeCanceled, 2},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			chart := &fakeChart{images: baseImages, probeErr: tt.probeErr}
-			root := declaredTree(t, renderedFixture(appItem, sidecarItem, agentItem, blockedItem))
-			err := verifyRenderedPins(tt.ctx, root, helmOp(), chart, chart.defaultRender(t))
+			chart := &fakeChart{images: tt.images, probeErr: tt.probeErr, aloneErr: tt.aloneErr}
+			err := verifyRenderedPins(tt.ctx, declaredTree(t, tt.file), helmOp(), chart, chart.defaultRender(t))
 			errorstest.WantReportedCode(t, err, tt.wantCode)
+			if len(chart.inputs) != tt.wantRenders {
+				t.Errorf("renders = %d, want %d", len(chart.inputs), tt.wantRenders)
+			}
 		})
 	}
 }
