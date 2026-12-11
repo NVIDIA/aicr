@@ -111,9 +111,14 @@ func TestValidateSnapshotFileSkipsGPULabelWarning(t *testing.T) {
 	defer slog.SetDefault(original)
 
 	app := &cli.Command{Name: "aicr", Commands: []*cli.Command{validateCmd()}}
-	_ = app.Run(t.Context(), []string{"aicr", "validate", "--recipe", recipePath,
+	runErr := app.Run(t.Context(), []string{"aicr", "validate", "--recipe", recipePath,
 		"--snapshot", snapshotPath, "--no-cluster", "--output", filepath.Join(dir, "result.json")})
-
+	// The fixture carries no K8s.server.version, so the run stops at the
+	// readiness check inside runValidation: past the snapshot load and the
+	// point where a live capture would warn.
+	if runErr == nil || !strings.Contains(runErr.Error(), "readiness check could not evaluate") {
+		t.Fatalf("app.Run error = %v, want the readiness-check failure that follows the snapshot load", runErr)
+	}
 	if strings.Contains(buf.String(), "no node labeled nvidia.com/gpu.product") {
 		t.Errorf("validate warned on a --snapshot file: %q", buf.String())
 	}
