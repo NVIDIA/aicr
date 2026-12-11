@@ -30,7 +30,7 @@
 {{- fail (printf "nfd-ocp-olm: openshiftVersion selects a build of package nfd on channel stable, not package %v on channel %v; set subscription.startingCSV instead" $v.subscription.name $v.subscription.channel) }}
 {{- end }}
 {{- $pins := $v.subscription.pins }}
-{{- if and $pins (ne (printf "%T" $pins) "map[string]interface {}") }}
+{{- if and $pins (ne (printf "%.3s" (printf "%T" $pins)) "map") }}
 {{- fail (printf "nfd-ocp-olm: subscription.pins must map OpenShift releases to CSVs, not %v" $pins) }}
 {{- end }}
 {{- with $pins }}
