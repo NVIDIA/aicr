@@ -98,6 +98,59 @@ func parseLaneFixture(t *testing.T, version, file, apiVersion string, criteria C
 	}
 }
 
+// A recipe lists the components it turned off beside the ones it deploys, and
+// leaves them out of deploymentOrder.
+func TestParseRecipeResultDropsUndeployedComponents(t *testing.T) {
+	t.Parallel()
+	var m map[string]any
+	if err := json.Unmarshal(fixture(t, laneFixtures["eks"].file), &m); err != nil {
+		t.Fatal(err)
+	}
+	gates := map[string]map[string]any{
+		"gpu-operator":       {"install": false},
+		"nfd":                {"enabled": false},
+		"prometheus-adapter": {"enabled": "false"},
+	}
+	for _, c := range m["componentRefs"].([]any) {
+		ref := c.(map[string]any)
+		if gate, ok := gates[ref["name"].(string)]; ok {
+			ref["overrides"] = gate
+		}
+	}
+	var order []any
+	for _, name := range m["deploymentOrder"].([]any) {
+		if name != "gpu-operator" && name != "nfd" {
+			order = append(order, name)
+		}
+	}
+	m["deploymentOrder"] = order
+	data, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r, err := ParseRecipeResult(data, MinAICRVersion)
+	if err != nil {
+		t.Fatalf("ParseRecipeResult() = %v", err)
+	}
+	refs := map[string]*ComponentRef{}
+	for i := range r.ComponentRefs {
+		refs[r.ComponentRefs[i].Name] = &r.ComponentRefs[i]
+	}
+	if refs["gpu-operator"] != nil || refs["nfd"] != nil {
+		t.Errorf("components = %v, want gpu-operator and nfd dropped", r.DeploymentOrder)
+	}
+	if refs["prometheus-adapter"] == nil {
+		t.Error("a gate that is not a bool dropped prometheus-adapter")
+	}
+	if want := laneComponents - 2; len(r.ComponentRefs) != want {
+		t.Errorf("components = %d, want %d", len(r.ComponentRefs), want)
+	}
+	if deps := refs["kai-scheduler"].DependencyRefs; len(deps) != 0 {
+		t.Errorf("kai-scheduler dependencies = %v, want the one on gpu-operator dropped", deps)
+	}
+}
+
 func TestParseRejectsUnsupportedArtifacts(t *testing.T) {
 	t.Parallel()
 	base := fixture(t, laneFixtures["eks"].file)

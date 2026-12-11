@@ -18,11 +18,15 @@
 # gpu-h100-* callers and uat-kind lease the single self-hosted
 # linux-amd64-gpu-h100-latest-1 runner, and gpu-smoke-test leases the L40G.
 # This lane runs on a GitHub-hosted CPU runner. GPU capacity comes from Mokka
-# (github.com/NVIDIA/k8s-test-infra), whose node image registers the nvidia
-# containerd runtime handler and whose nvml-mock DaemonSet stages a mock
-# libnvidia-ml.so the real device plugin, GFD, DCGM exporter and
-# operator-validator read, plus the mock IMEX surface the DRA driver's
-# compute-domain kubelet plugin reads.
+# (github.com/NVIDIA/k8s-test-infra). Its nvml-mock node agent registers the
+# nvidia containerd runtime handler in CDI mode on a stock Kind node, stages a
+# mock driver root at /run/nvidia/driver that the real device plugin, GFD,
+# DCGM exporter and operator-validator read, and stages the IMEX
+# /proc/devices entries the DRA driver's compute-domain kubelet plugin reads.
+# The setup follows Mokka's GPU Operator guide (docs/guides/gpu-operator.md
+# in k8s-test-infra) and, for the DRA driver, its compute-domain guide
+# (docs/guides/compute-domain/dra-driver.values.yaml) at the pinned nvml-mock
+# release.
 #
 # What it proves: the recipe's gpu-operator and DRA driver values deploy,
 # every gpu-operator operand and the DRA kubelet plugin reach Ready, and the
@@ -31,23 +35,23 @@
 # What it does NOT prove, and no mocked lane can: CUDA execution, NCCL,
 # GPUDirect/RDMA data paths, driver and firmware lifecycle, MIG, IMEX daemons
 # or ComputeDomain allocation, or anything timing- or throughput-sensitive.
-# The cuda validator workload and the DRA feature gates that need a 570+
-# driver are disabled by the bundle overrides below for exactly this reason.
-# Those keep needing the hardware lanes, which this lane does not replace.
+# The cuda validator workload is disabled by the bundle overrides below for
+# exactly this reason. Those keep needing the hardware lanes, which this lane
+# does not replace.
 #
 # To reproduce it outside CI, the steps below are the whole procedure:
-#   1. Create a Kind cluster from the Mokka node image
-#      (testing.mokka_kind_node_image in .settings.yaml) with at least one
-#      worker. A stock kindest/node has no nvidia containerd runtime handler,
-#      which every GPU Operator operand requests, so its operands cannot start.
+#   1. Create a Kind cluster from the stock node image
+#      (testing.kind_node_image in .settings.yaml) with at least one worker.
 #      The recipe keeps GPU operands off the control plane.
 #   2. Install the nvml-mock chart as "Install Mokka nvml-mock" does: chart and
-#      image by the digests in testing.component_test, and
-#      imex.mockChannels.enabled=true, which the DRA kubelet plugin needs.
+#      image by the digests in testing.component_test. Its node agent restarts
+#      containerd on each node to register the nvidia runtime handler, which
+#      every GPU Operator operand requests.
 #   3. Generate the Kind recipe and bundle it with the overrides in "Generate
-#      the Kind recipe and bundle it for Mokka". Without them the bundle points
-#      every operand at the host driver root that nvkind provides and a Mokka
-#      node does not have.
+#      the Kind recipe and bundle it for Mokka". Without them the operator
+#      validator waits on a kernel module and a CUDA kernel that a Mokka node
+#      cannot provide, and the DRA driver reads the host driver root that
+#      nvkind provides and a Mokka node does not have.
 #   4. Run install.sh in the bundle's prometheus-operator-crds, NFD,
 #      gpu-operator and DRA driver folders, in that order, as "Deploy NFD,
 #      gpu-operator and the DRA driver from the bundle" does. The lane
@@ -55,16 +59,48 @@
 name: GPU Operator on Mokka (GPU-free)
 
 on:
-  # Paused: the pull_request and schedule triggers are off until gpu-operator
-  # ships NVIDIA/gpu-operator#2959 (on release-26.7, not in v26.7.2). Since
-  # v26.7.1 every operand's toolkit-validation init container waits for a
-  # loaded nvidia kernel module, which nvml-mock 0.4.x cannot present, so every
-  # run timed out in "Wait for the GPU stack to converge" (#3442).
-  # Restore both triggers, path filter included, by reverting the commit that
-  # added this note, in the PR that moves gpu-operator past #2959. That PR also
-  # needs nvml-mock >= 0.5.0 with nri.deviceInjectionMode=cdi and the operand
-  # opt-in annotation described in the issue.
+  pull_request:
+    branches:
+      - main
+    paths:
+      # The overlays `aicr recipe --service kind --accelerator h100
+      # --intent training` applies (metadata.appliedOverlays), and the
+      # components the lane deploys from the bundle.
+      - 'recipes/overlays/base.yaml'
+      - 'recipes/overlays/monitoring-hpa.yaml'
+      - 'recipes/overlays/h100-any.yaml'
+      - 'recipes/overlays/kind.yaml'
+      - 'recipes/overlays/h100-kind-training.yaml'
+      - 'recipes/components/prometheus-operator-crds/**'
+      - 'recipes/components/nfd/**'
+      - 'recipes/components/gpu-operator/**'
+      - 'recipes/components/nvidia-dra-driver-gpu/**'
+      - 'recipes/registry.yaml'
+      - 'recipes/data.go'
+      - 'pkg/recipe/**'
+      - 'pkg/bundler/**'
+      - 'pkg/component/**'
+      - 'pkg/client/**'
+      - 'pkg/cli/**'
+      - 'cmd/aicr/**'
+      - 'go.mod'
+      - 'go.sum'
+      - '.go-version'
+      - '.settings.yaml'
+      - '.github/actions/load-versions/**'
+      - '.github/actions/setup-build-tools/**'
+      - '.github/workflows/gpu-operator-mokka-test.yaml'
+      - '!**.md'
+      - '!**.mdx'
   workflow_dispatch: {}
+  schedule:
+    # Daily, for what the pull_request trigger misses: changes on main
+    # outside the path filter, and inputs pinned by tag rather than digest
+    # (the prometheus-operator-crds, gpu-operator, NFD and DRA driver charts
+    # and their images, and kindest/node), so their drift surfaces here
+    # rather than on the leased hardware lanes. nvml-mock is pinned by
+    # digest and cannot drift.
+    - cron: '30 3 * * *'
 
 permissions:
   contents: read
@@ -136,18 +172,16 @@ jobs:
         id: mokka
         run: |
           set -euo pipefail
-          # Node image: ghcr.io/nvidia/mokka-kind-node, pinned by digest.
-          node_image=$(yq -r '.testing.mokka_kind_node_image' .settings.yaml)
           # Chart and image install by digest; the versions only label them.
           chart=$(yq -r '.testing.component_test.nvml_mock_chart' .settings.yaml)
           chart_version=$(yq -r '.testing.component_test.nvml_mock_chart_version' .settings.yaml)
           chart_digest=$(yq -r '.testing.component_test.nvml_mock_chart_digest' .settings.yaml)
-          # The chart's image.tag defaults to a floating `latest`, so the image
-          # is pinned separately or the lane's cluster changes under it.
+          # The chart's image defaults to its appVersion tag, which a re-push
+          # can move, so the image is pinned by its own digest.
           image=$(yq -r '.testing.component_test.nvml_mock_image' .settings.yaml)
           image_version=$(yq -r '.testing.component_test.nvml_mock_version' .settings.yaml)
           image_digest=$(yq -r '.testing.component_test.nvml_mock_image_digest' .settings.yaml)
-          for v in node_image chart chart_version chart_digest image image_version image_digest; do
+          for v in chart chart_version chart_digest image image_version image_digest; do
             if [ -z "${!v}" ] || [ "${!v}" = "null" ]; then
               echo "::error::.settings.yaml is missing $v" && exit 1
             fi
@@ -158,7 +192,6 @@ jobs:
             fi
           done
           {
-            echo "node_image=$node_image"
             echo "chart=$chart"
             echo "chart_version=$chart_version"
             echo "chart_digest=$chart_digest"
@@ -170,9 +203,13 @@ jobs:
       - name: Build aicr
         run: go build -o ./bin/aicr ./cmd/aicr
 
-      - name: Create Kind cluster on the Mokka node image
+      - name: Create Kind cluster
+        env:
+          NODE_IMAGE: ${{ steps.versions.outputs.kind_node_image }}
         run: |
           set -euo pipefail
+          # A stock node image: Mokka's node agent sets up containerd itself,
+          # so the cluster needs nothing Mokka-specific.
           cat > /tmp/kind-mokka.yaml <<'EOF'
           kind: Cluster
           apiVersion: kind.x-k8s.io/v1alpha4
@@ -181,55 +218,74 @@ jobs:
             - role: worker
           EOF
           kind create cluster --name "$CLUSTER_NAME" \
-            --image "${{ steps.mokka.outputs.node_image }}" \
+            --image "$NODE_IMAGE" \
             --config /tmp/kind-mokka.yaml --wait 180s
 
-      - name: Assert the node image provides the nvidia runtime handler
+      - name: Install Mokka nvml-mock
+        env:
+          CHART_REF: oci://${{ steps.mokka.outputs.chart }}@${{ steps.mokka.outputs.chart_digest }}
+          CHART_VERSION: ${{ steps.mokka.outputs.chart_version }}
+          IMAGE: ${{ steps.mokka.outputs.image }}
+          IMAGE_VERSION: ${{ steps.mokka.outputs.image_version }}
+          IMAGE_DIGEST: ${{ steps.mokka.outputs.image_digest }}
         run: |
           set -euo pipefail
-          # The reason a stock kindest/node cannot host gpu-operator: its
-          # containerd knows only runc and test-handler, so every operand
-          # (all set runtimeClassName: nvidia) fails to create a sandbox.
+          # The chart is pulled by digest with no --version: helm would
+          # re-resolve the tag and fail the lane on an upstream re-tag. The
+          # chart's image.digest wins over its tag, so the image is pulled by
+          # digest too.
+          echo "nvml-mock chart $CHART_VERSION ($CHART_REF), image $IMAGE:$IMAGE_VERSION@$IMAGE_DIGEST"
+          helm install nvml-mock "$CHART_REF" \
+            --namespace mokka --create-namespace \
+            --set gpu.profile="$GPU_PROFILE" \
+            --set gpu.count="$GPU_COUNT" \
+            --set image.repository="$IMAGE" \
+            --set image.digest="$IMAGE_DIGEST" \
+            --wait --timeout 300s
+          # helm --wait stops at the DaemonSet's maxUnavailable share of node
+          # pods; rollout status waits for every node.
+          kubectl rollout status daemonset/nvml-mock -n mokka --timeout=300s
+
+      - name: Assert the node agent registered the nvidia runtime handler
+        run: |
+          set -euo pipefail
+          # Every operand sets runtimeClassName: nvidia, which a stock
+          # kindest/node's containerd does not know. The node agent registers
+          # it through a drop-in and restarts containerd, so read containerd's
+          # merged configuration rather than config.toml.
+          # A separate assignment, so a failed listing fails the step, and an
+          # empty one is refused: a loop over no nodes would pass vacuously.
+          nodes=$(kubectl get nodes -o jsonpath='{.items[*].metadata.name}')
+          [ -n "$nodes" ] || { echo "::error::kubectl listed no nodes"; exit 1; }
           missing=0
-          for node in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
-            if ! docker exec "$node" grep -q 'containerd.runtimes.nvidia' /etc/containerd/config.toml; then
+          err=$(mktemp)
+          for node in $nodes; do
+            # A failed dump is reported with its stderr, not as a missing
+            # handler. A successful dump's stderr carries only
+            # config-migration warnings, so it is dropped.
+            if ! dump=$(docker exec "$node" containerd config dump 2>"$err"); then
+              echo "::error::containerd config dump failed on node $node: $(cat "$err")"
+              missing=1
+              continue
+            fi
+            if ! grep -Eq "runtimes\.'?nvidia'?\]" <<<"$dump"; then
               echo "::error::node $node has no nvidia containerd runtime handler"
               missing=1
             fi
           done
           [ "$missing" -eq 0 ]
 
-      - name: Install Mokka nvml-mock
-        run: |
-          set -euo pipefail
-          # imex.mockChannels is off in the chart by default. The bundle
-          # points the DRA driver's altProcDevices at the proc-devices file it
-          # stages, a hostPath of type File, so without it the kubelet plugin
-          # stays in Init on a failed mount.
-          #
-          # The chart is pulled by digest with no --version: helm would
-          # re-resolve the tag and fail the lane on an upstream re-tag. The
-          # chart renders the image as "<repository>:<tag>", so a tag of
-          # "<version>@<digest>" yields a reference the runtime pulls by digest.
-          echo "nvml-mock chart ${{ steps.mokka.outputs.chart_version }} (${{ steps.mokka.outputs.chart_digest }})," \
-            "image ${{ steps.mokka.outputs.image }}:${{ steps.mokka.outputs.image_version }}@${{ steps.mokka.outputs.image_digest }}"
-          helm install nvml-mock "oci://${{ steps.mokka.outputs.chart }}@${{ steps.mokka.outputs.chart_digest }}" \
-            --namespace mokka --create-namespace \
-            --set gpu.profile="$GPU_PROFILE" \
-            --set gpu.count="$GPU_COUNT" \
-            --set image.repository="${{ steps.mokka.outputs.image }}" \
-            --set image.tag="${{ steps.mokka.outputs.image_version }}@${{ steps.mokka.outputs.image_digest }}" \
-            --set imex.mockChannels.enabled=true \
-            --wait --timeout 300s
-          kubectl rollout status daemonset/nvml-mock -n mokka --timeout=300s
-
       - name: Generate the Kind recipe and bundle it for Mokka
         run: |
           set -euo pipefail
-          # The Kind recipe targets nvkind: a driver installed on the host, read
-          # by every operand from the host root. Mokka stages a mock driver
-          # userspace from a DaemonSet instead, with no host driver, no kernel
-          # module and no GPU, so each operand is pointed at that staged root.
+          # The Kind recipe targets nvkind: a driver installed on the host,
+          # with its kernel module loaded and CUDA working. Mokka serves the
+          # NVML contract from a driver root it stages at /run/nvidia/driver,
+          # the chart's driverInstallDir default, with no kernel module and no
+          # CUDA. The overrides below are the ones the operands cannot converge
+          # without on a Mokka node, each confirmed by removing it, plus one
+          # that keeps a GFD label faithful to the simulated system; the
+          # recipe's other values stay as they are.
           #
           # These are bundle-time overrides, not a recipe profile. A profile
           # value must carry a constraint that tells it apart from its siblings
@@ -239,22 +295,25 @@ jobs:
           # cluster.
           #
           # COUPLED to the nvml-mock pin in .settings.yaml
-          # (testing.component_test), which publishes the tree at
-          # /var/lib/nvml-mock/driver. A later Mokka bind-mounts it onto
-          # /run/nvidia/driver instead, at which point the three
-          # NVIDIA_DRIVER_ROOT entries should be dropped rather than
-          # repointed. Revisit them with any bump of that pin.
-          root=/var/lib/nvml-mock/driver
+          # (testing.component_test). Revisit them with any bump of that pin,
+          # against Mokka's GPU Operator guide (docs/guides/gpu-operator.md)
+          # for the gpuoperator overrides and its compute-domain guide
+          # (docs/guides/compute-domain/dra-driver.values.yaml) for the
+          # dradriver ones, at the new release.
           env_json() { printf '[{"name":"%s","value":"%s"}]' "$1" "$2"; }
           overrides=(
-            --set-json "gpuoperator:devicePlugin.env=$(env_json NVIDIA_DRIVER_ROOT "$root")"
-            --set-json "gpuoperator:gfd.env=$(env_json NVIDIA_DRIVER_ROOT "$root")"
-            --set-json "gpuoperator:dcgmExporter.env=$(env_json NVIDIA_DRIVER_ROOT "$root")"
             # No kernel module exists to load, so symlink creation aborts
             # driver-validation with "failed to load module nvidia: chroot:
             # can't execute '/sbin/modprobe'". gpu-operator names this exact
             # opt-out in that error.
             --set-json "gpuoperator:validator.driver.env=$(env_json DISABLE_DEV_CHAR_SYMLINK_CREATION true)"
+            # From v26.7.3 every operand's toolkit-validation init container
+            # waits for /sys/module/nvidia/initstate, which Mokka serves
+            # through its CDI spec. The operator copies validator.toolkit.env
+            # into each of those containers. Without NVIDIA_VISIBLE_DEVICES the
+            # image's `void` default leaves the file unmounted and every
+            # operand waits forever.
+            --set-json "gpuoperator:validator.toolkit.env=$(env_json NVIDIA_VISIBLE_DEVICES all)"
             # Mokka simulates the NVML contract, not CUDA execution. Left on,
             # the validator's vectorAdd fails with "CUDA driver version is
             # insufficient for CUDA runtime version" and holds
@@ -262,27 +321,38 @@ jobs:
             # mocked lane can claim: scheduling and discovery are exercised,
             # kernel execution is not.
             --set-json "gpuoperator:validator.cuda.env=$(env_json WITH_WORKLOAD false)"
-            --set "dradriver:nvidiaDriverRoot=$root"
+            # Not needed to converge, kept for fidelity. A real node's
+            # nvidia.com/gpu.machine is the system's DMI product name; here GFD
+            # would read the runner's DMI and label "unknown" or "kind". The
+            # node agent writes the profile's product name, or its first
+            # device's name, to this file instead.
+            --set-json "gpuoperator:gfd.env=$(env_json GFD_MACHINE_TYPE_FILE /etc/nvml-mock/machine-type)"
+            # The DRA driver takes its driver root as a value, and the recipe's
+            # "/" is nvkind's host root, where its init container finds no
+            # nvidia-smi. Mokka's DRA guide points it at the staged tree.
+            # /run/nvidia/driver holds the same tree, but `aicr bundle`
+            # rejects it while gpu-operator does not manage the driver.
+            --set "dradriver:nvidiaDriverRoot=/var/lib/nvml-mock/driver"
             # computeDomains stays enabled, as everywhere in the catalog. Its
             # kubelet plugin reads the nvidia-caps-imex-channels major from
             # /proc/devices, which has no such entry without a kernel module,
-            # and crash-loops on "error parsing '/proc/devices'". nvml-mock
-            # stages a substitute there when installed with
-            # imex.mockChannels.enabled=true.
+            # and crash-loops on "error parsing '/proc/devices'". The node
+            # agent stages a substitute on every profile.
             --set "dradriver:altProcDevices=/var/lib/nvml-mock/imex/proc-devices"
-            # IMEXDaemonsWithDNSNames refuses to start below driver 570.158.01,
-            # and every nvml-mock GPU profile except gb200 reports an older one
-            # (h100: 550.163.01). ComputeDomainCliques refuses to start without
-            # it, so both go off.
-            --set-json 'dradriver:featureGates={"ComputeDomainCliques":false,"IMEXDaemonsWithDNSNames":false}'
           )
           ./bin/aicr recipe --service kind --accelerator "$GPU_PROFILE" --intent training \
             --output /tmp/recipe.yaml
           ./bin/aicr bundle --recipe /tmp/recipe.yaml --output /tmp/bundle "${overrides[@]}"
           # Fail loudly if the overrides did not take: the whole lane is
-          # meaningless if the rendered values still point at the host root.
-          grep -q '/var/lib/nvml-mock/driver' /tmp/bundle/*gpu-operator/values.yaml
-          grep -q 'altProcDevices: /var/lib/nvml-mock/imex/proc-devices' /tmp/bundle/*nvidia-dra-driver-gpu/values.yaml
+          # meaningless if the operands still wait on what Mokka cannot serve.
+          gpu_values=$(echo /tmp/bundle/*gpu-operator/values.yaml)
+          dra_values=$(echo /tmp/bundle/*nvidia-dra-driver-gpu/values.yaml)
+          yq -e '.validator.driver.env[] | select(.name == "DISABLE_DEV_CHAR_SYMLINK_CREATION" and .value == "true")' "$gpu_values" >/dev/null
+          yq -e '.validator.toolkit.env[] | select(.name == "NVIDIA_VISIBLE_DEVICES" and .value == "all")' "$gpu_values" >/dev/null
+          yq -e '.validator.cuda.env[] | select(.name == "WITH_WORKLOAD" and .value == "false")' "$gpu_values" >/dev/null
+          yq -e '.gfd.env[] | select(.name == "GFD_MACHINE_TYPE_FILE" and .value == "/etc/nvml-mock/machine-type")' "$gpu_values" >/dev/null
+          yq -e '.nvidiaDriverRoot == "/var/lib/nvml-mock/driver"' "$dra_values" >/dev/null
+          yq -e '.altProcDevices == "/var/lib/nvml-mock/imex/proc-devices"' "$dra_values" >/dev/null
 
       - name: Deploy NFD, gpu-operator and the DRA driver from the bundle
         run: |
@@ -444,12 +514,20 @@ jobs:
             | jq -r '[.items[] | select(.status.allocatable["nvidia.com/gpu"] != null)][0].metadata.name')
           product=$(kubectl get node "$node" -o jsonpath='{.metadata.labels.nvidia\.com/gpu\.product}')
           count=$(kubectl get node "$node" -o jsonpath='{.metadata.labels.nvidia\.com/gpu\.count}')
-          echo "$node: gpu.product=${product:-<empty>} gpu.count=${count:-<empty>}"
+          machine=$(kubectl get node "$node" -o jsonpath='{.metadata.labels.nvidia\.com/gpu\.machine}')
+          echo "$node: gpu.product=${product:-<empty>} gpu.count=${count:-<empty>} gpu.machine=${machine:-<empty>}"
           case "$product" in
             *H100*) echo "GFD read the mocked H100 identity through NVML" ;;
             *) echo "::error::expected an H100 product label, got '${product:-<empty>}'" && exit 1 ;;
           esac
           [ "$count" = "$GPU_COUNT" ] || { echo "::error::gpu.count=${count:-<empty>}, expected $GPU_COUNT"; exit 1; }
+          # The h100 profile names no system product, so the node agent's
+          # machine-type file holds the device name. "unknown" or "kind" here
+          # means GFD read the runner's DMI instead of that file.
+          case "$machine" in
+            *H100*) echo "GFD read the mocked machine type from the node agent's file" ;;
+            *) echo "::error::expected an H100 machine label from GFD_MACHINE_TYPE_FILE, got '${machine:-<empty>}'" && exit 1 ;;
+          esac
 
       - name: Negative control - capacity must be enforced, not cosmetic
         run: |
