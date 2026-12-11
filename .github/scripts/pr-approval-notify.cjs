@@ -370,14 +370,33 @@ function imageKey(value, pattern = taggedImage) {
 const jsonPair = /"([^"\\]{1,100})"\s*:\s*"([^"\\]*)"/g;
 const sourceKeyName = /^[A-Za-z_.-]*(image|repository|registry|repo|source|chart|url)[A-Za-z_]*$/i;
 
+// Returns { keys, unresolved } for the fields of a one-line JSON object,
+// reading registry and repository fields together as Helm values do.
 function jsonSources(line) {
-  const keys = [];
-  for (const [, key, value] of line.matchAll(jsonPair)) {
-    if (sourceKeyName.test(key)) {
-      keys.push(...lineSources(`${key}: ${value}`));
+  const pairs = [...line.matchAll(jsonPair)].map(([, key, value]) => [key.toLowerCase(), value]);
+  const registry = pairs.find(([key, value]) => key === 'registry' && plainHost(value))?.[1] ?? null;
+  const hostless = pairs.some(([key, value]) => key === 'repository' && repositoryOrg(value, null));
+  const result = { keys: [], unresolved: false };
+  for (const [key, value] of pairs) {
+    if (key === 'repository' && repositoryOrg(value, null)) {
+      if (registry === null) {
+        result.unresolved = true;
+      } else {
+        result.keys.push(sourceKey(registry, repositoryOrg(value, registry)));
+      }
+    } else if (key === 'registry') {
+      if (plainHost(value) && !hostless) {
+        if (sharedHost(value)) {
+          result.unresolved = true;
+        } else {
+          result.keys.push(sourceKey(value));
+        }
+      }
+    } else if (sourceKeyName.test(key)) {
+      result.keys.push(...lineSources(`${key}: ${value}`));
     }
   }
-  return keys;
+  return result;
 }
 
 // Returns the source keys a line names.
@@ -411,8 +430,12 @@ function lineSources(line) {
 
 // Helm charts often split an image into registry: and repository: siblings,
 // so an added one is read with its sibling from the same hunk, added or not.
-const helmRegistry = /^(\s*)["']?registry["']?\s*:\s*["']?([^\s"'#]*)["']?\s*(?:#.*)?$/;
-const helmRepository = /^(\s*)["']?repository["']?\s*:\s*["']?([^\s"'#]*)["']?\s*(?:#.*)?$/;
+// The trailing comma admits pretty-printed JSON values files.
+const helmRegistry = /^(\s*)["']?registry["']?\s*:\s*["']?([^\s"'#,]*)["']?,?\s*(?:#.*)?$/;
+const helmRepository = /^(\s*)["']?repository["']?\s*:\s*["']?([^\s"'#,]*)["']?,?\s*(?:#.*)?$/;
+// A repository with no registry host, a single name included.
+const hostlessRepository = /^([a-z0-9][a-z0-9_-]*)(?:\/[a-z0-9._-]+)*(?::[\w.-]+)?(?:@sha256:[0-9a-f]{64})?$/i;
+const dockerHubHosts = new Set(['docker.io', 'registry-1.docker.io', 'index.docker.io']);
 const helmSiblingReach = 3;
 
 // Returns the patch as hunks: the lines the new file holds, and the removed
@@ -483,6 +506,17 @@ function removedHelmSource(hunk) {
 const plainHost = host => /^[a-z0-9.-]+(?::\d+)?$/i.test(host) && !exampleHost.test(host.toLowerCase().split(':')[0]);
 const sharedHost = host => sharedRegistries.has(host.toLowerCase()) || host.toLowerCase().endsWith('.pkg.dev');
 
+// Returns the publisher of a host-less repository on host, or on an unknown
+// registry when host is null; null when the value names its own host. A single
+// name on Docker Hub is an official image under library/.
+function repositoryOrg(value, host) {
+  const match = hostlessRepository.exec(value);
+  if (!match || match[1].toLowerCase() === 'localhost') {
+    return null;
+  }
+  return !value.includes('/') && host !== null && dockerHubHosts.has(host.toLowerCase()) ? 'library' : match[1];
+}
+
 // Returns { keys, unresolved } for an added Helm registry line or host-less
 // repository line; null for any other line.
 function helmSources(lines, index) {
@@ -493,7 +527,7 @@ function helmSources(lines, index) {
       return null;
     }
     const repository = helmSibling(lines, index, helmRepository, registry[1]);
-    const org = repository === null ? null : hubImage.exec(repository)?.[1];
+    const org = repository === null ? null : repositoryOrg(repository, host);
     if (org) {
       return { keys: [sourceKey(host, org)], unresolved: false };
     }
@@ -501,11 +535,10 @@ function helmSources(lines, index) {
     return sharedHost(host) ? { keys: [], unresolved: true } : { keys: [sourceKey(host)], unresolved: false };
   }
   const repository = helmRepository.exec(lines[index].text);
-  const org = repository && hubImage.exec(repository[2])?.[1];
-  if (org) {
+  if (repository && repositoryOrg(repository[2], null)) {
     const host = helmSibling(lines, index, helmRegistry, repository[1]);
     if (host !== null && plainHost(host)) {
-      return { keys: [sourceKey(host, org)], unresolved: false };
+      return { keys: [sourceKey(host, repositoryOrg(repository[2], host))], unresolved: false };
     }
     // Without a registry in the same mapping, the chart's default registry
     // applies, and it need not be Docker Hub.
@@ -527,8 +560,9 @@ function newSources(file, allowlist) {
         return;
       }
       const helm = helmSources(hunk.lines, index);
-      unresolved ||= helm?.unresolved ?? false;
-      for (const key of helm ? helm.keys : [...lineSources(line.text), ...jsonSources(line.text)]) {
+      const json = helm ? null : jsonSources(line.text);
+      unresolved ||= helm ? helm.unresolved : json.unresolved;
+      for (const key of helm ? helm.keys : [...lineSources(line.text), ...json.keys]) {
         if (allowlist === null || !allowlist.has(key)) {
           found.add(key);
         }
