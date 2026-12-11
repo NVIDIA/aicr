@@ -325,6 +325,10 @@ type hpaScenario struct {
 
 	phase   hpaPhase
 	timings map[hpaPhase]time.Duration
+
+	// clock, when set, replaces time.Now for the negative control's window
+	// and gap accounting.
+	clock func() time.Time
 }
 
 // newHPAScenario resolves the GPU allocation mode the way
@@ -1244,13 +1248,16 @@ type holdGaps struct {
 
 // holdState requires check to accept every observation for window, including
 // one at or after its end. An observation check rejects but tolerate accepts
-// opens a gap; a gap that outlasts grace fails with check's verdict, and the
-// window ends only on an observation check accepts.
+// opens a gap, measured from that observation to the next accepted one. A gap
+// longer than grace fails, as does a tolerated observation at or after the
+// window's end; both fail with check's verdict on the gap's last rejected
+// observation.
 func (s *hpaScenario) holdState(ctx context.Context, window, grace time.Duration,
 	check func(hpaState) error, tolerate func(hpaState) bool) (hpaState, holdGaps, error) {
 
-	end := time.Now().Add(window)
-	var last hpaState
+	end := s.now().Add(window)
+	var last, gapLast hpaState
+	var gapProblem error
 	var gaps holdGaps
 	var gapStart time.Time
 	for {
@@ -1258,28 +1265,39 @@ func (s *hpaScenario) holdState(ctx context.Context, window, grace time.Duration
 		switch {
 		case err == nil:
 			last = st
+			now := s.now()
 			problem := check(st)
+			if problem != nil && !tolerate(st) {
+				return last, gaps, problem
+			}
+			if problem != nil {
+				if gapStart.IsZero() {
+					gapStart = now
+					gaps.count++
+				}
+				gapLast, gapProblem = st, problem
+			}
+			if !gapStart.IsZero() {
+				gap := now.Sub(gapStart)
+				gaps.longest = max(gaps.longest, gap)
+				if gap > grace {
+					return gapLast, gaps, errors.Wrap(errors.ErrCodeTimeout,
+						fmt.Sprintf("not recovered within %s", grace), gapProblem)
+				}
+			}
 			if problem == nil {
 				gapStart = time.Time{}
-				if !time.Now().Before(end) {
+				if !now.Before(end) {
 					return last, gaps, nil
 				}
 				break
 			}
-			if !tolerate(st) {
-				return last, gaps, problem
+			if !now.Before(end) {
+				return gapLast, gaps, errors.Wrap(errors.ErrCodeTimeout,
+					fmt.Sprintf("still failing when the %s window ended", window), gapProblem)
 			}
-			if gapStart.IsZero() {
-				gapStart = time.Now()
-				gaps.count++
-			}
-			gap := time.Since(gapStart)
-			gaps.longest = max(gaps.longest, gap)
-			if gap > grace {
-				return last, gaps, errors.Wrap(errors.ErrCodeTimeout,
-					fmt.Sprintf("not recovered within %s", grace), problem)
-			}
-			slog.Warn("tolerating a transient problem during the negative control", "problem", problem, "for", gap.Round(time.Second), "grace", grace)
+			slog.Warn("tolerating a transient problem during the negative control", "problem", problem,
+				"for", now.Sub(gapStart).Round(time.Second), "grace", grace)
 		case isPermanentAPIError(err):
 			return last, gaps, classifyK8sReadError(err, "HPA test workload")
 		default:
@@ -1291,6 +1309,14 @@ func (s *hpaScenario) holdState(ctx context.Context, window, grace time.Duration
 		case <-time.After(s.pollInterval):
 		}
 	}
+}
+
+// now reads the scenario's clock; tests substitute one they advance.
+func (s *hpaScenario) now() time.Time {
+	if s.clock != nil {
+		return s.clock()
+	}
+	return time.Now()
 }
 
 // isPermanentAPIError reports a definitive API verdict, such as Forbidden.

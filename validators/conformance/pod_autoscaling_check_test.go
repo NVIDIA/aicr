@@ -1368,128 +1368,150 @@ func TestPruneStaleHPAPodMonitors(t *testing.T) {
 	}
 }
 
-// scriptedHPAClient serves a Deployment at one replica and, for each HPA read,
-// the HPA script returns. read counts the checker's HPA reads from 1; since is
-// the time since the first read. Nothing else writes the HPA, so the script
-// alone decides what each observation sees, however the runner is loaded.
-func scriptedHPAClient(ns string, script func(read int, since time.Duration) *autoscalingv2.HorizontalPodAutoscaler) *k8sfake.Clientset {
+// scriptedHold drives holdState against a scripted HPA on a test clock: read n
+// (from 1) happens at holdStep*(n-1) after the hold starts, and script decides
+// what it returns. Nothing else writes the HPA and nothing reads the wall
+// clock, so every case sees the same sequence however the runner is loaded.
+type scriptedHold struct {
+	mu    sync.Mutex
+	start time.Time
+	now   time.Time
+	reads int
+}
+
+const holdStep = 5 * time.Second
+
+type holdRead struct {
+	hpa *autoscalingv2.HorizontalPodAutoscaler
+	err error
+}
+
+func (h *scriptedHold) clock() time.Time {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.now
+}
+
+func (h *scriptedHold) client(ns string, script func(read int) holdRead) *k8sfake.Clientset {
 	c := k8sfake.NewClientset(&appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: hpaWorkloadName, Namespace: ns},
 		Spec:       appsv1.DeploymentSpec{Replicas: ptr.To(hpaMinReplicas)},
 	})
-	var mu sync.Mutex
-	var reads int
-	var first time.Time
 	c.PrependReactor("get", "horizontalpodautoscalers", func(k8stesting.Action) (bool, runtime.Object, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		reads++
-		if first.IsZero() {
-			first = time.Now()
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.reads++
+		h.now = h.start.Add(time.Duration(h.reads-1) * holdStep)
+		r := script(h.reads)
+		if r.err != nil {
+			return true, nil, r.err
 		}
-		hpa := script(reads, time.Since(first))
-		hpa.Name, hpa.Namespace = hpaWorkloadName, ns
-		return true, hpa, nil
+		r.hpa.Name, r.hpa.Namespace = hpaWorkloadName, ns
+		return true, r.hpa, nil
 	})
 	return c
 }
 
-// TestHoldStateToleratesMetricReadGaps pins the negative control's hold: a
-// gap in which the HPA cannot read its metric while still at one replica is
-// ridden out for up to the grace, a gap that outlasts it fails with the
-// check's verdict, and the window closes only on an accepted observation.
+// TestHoldStateToleratesMetricReadGaps pins the negative control's hold with
+// a 60s window and 30s grace, read every 5s (read 13 is at the window's end).
+// A gap in which the HPA cannot read its metric while still at one replica is
+// tolerated if the metric is readable again within the grace, measured to the
+// recovering read, and before the window ends.
 func TestHoldStateToleratesMetricReadGaps(t *testing.T) {
 	t.Parallel()
-	const window = 200 * time.Millisecond
-	readable := func() *autoscalingv2.HorizontalPodAutoscaler {
-		return hpaWithStatus(corev1.ConditionTrue, "ValidMetricFound", hpaBaselineValue, hpaMinReplicas, hpaMinReplicas)
+	const window, grace = time.Minute, 30 * time.Second
+	ok := func() holdRead {
+		return holdRead{hpa: hpaWithStatus(corev1.ConditionTrue, "ValidMetricFound", hpaBaselineValue, hpaMinReplicas, hpaMinReplicas)}
 	}
-	unreadable := func() *autoscalingv2.HorizontalPodAutoscaler {
-		return hpaWithStatus(corev1.ConditionFalse, "FailedGetPodsMetric", hpaBaselineValue, hpaMinReplicas, hpaMinReplicas)
+	unreadable := func() holdRead {
+		return holdRead{hpa: hpaWithStatus(corev1.ConditionFalse, "FailedGetPodsMetric", hpaBaselineValue, hpaMinReplicas, hpaMinReplicas)}
+	}
+	apiDown := holdRead{err: k8serrors.NewServiceUnavailable("apiserver unavailable")}
+	unreadableAt := func(reads ...int) func(int) holdRead {
+		return func(read int) holdRead {
+			if slices.Contains(reads, read) {
+				return unreadable()
+			}
+			return ok()
+		}
 	}
 	tests := []struct {
-		name     string
-		grace    time.Duration
-		script   func(read int, since time.Duration) *autoscalingv2.HorizontalPodAutoscaler
-		wantErr  string
-		wantGaps int
-		// minElapsed is the least the hold may take; zero skips the check.
-		minElapsed time.Duration
+		name        string
+		script      func(read int) holdRead
+		wantErr     string
+		wantGaps    int
+		wantLongest time.Duration
+		wantReads   int
 	}{
+		{name: "always readable passes at the window end", script: unreadableAt(), wantReads: 13},
+		{name: "one brief gap passes", script: unreadableAt(3, 4), wantGaps: 1, wantLongest: 10 * time.Second, wantReads: 13},
+		{name: "two separate gaps pass and are counted", script: unreadableAt(3, 6), wantGaps: 2, wantLongest: 5 * time.Second, wantReads: 13},
 		{
-			name:   "always readable passes with no gap",
-			grace:  time.Second,
-			script: func(int, time.Duration) *autoscalingv2.HorizontalPodAutoscaler { return readable() },
+			name:    "a gap outlasting the grace fails",
+			script:  unreadableAt(2, 3, 4, 5, 6, 7, 8, 9, 10),
+			wantErr: "not recovered within 30s", wantGaps: 1, wantLongest: 35 * time.Second, wantReads: 9,
 		},
 		{
-			name:  "one brief gap passes",
-			grace: time.Second,
-			script: func(read int, _ time.Duration) *autoscalingv2.HorizontalPodAutoscaler {
-				if read == 1 || read == 2 {
+			// API reads fail in between, so the gap is seen to end only at
+			// the recovering read, 35s after it opened.
+			name: "a recovery read past the grace fails",
+			script: func(read int) holdRead {
+				switch {
+				case read == 2:
 					return unreadable()
+				case read < 9:
+					return apiDown
 				}
-				return readable()
+				return ok()
 			},
-			wantGaps: 1,
+			wantErr: "not recovered within 30s", wantGaps: 1, wantLongest: 35 * time.Second, wantReads: 9,
 		},
 		{
-			name:  "two separate gaps pass and are counted",
-			grace: time.Second,
-			script: func(read int, _ time.Duration) *autoscalingv2.HorizontalPodAutoscaler {
-				if read == 1 || read == 3 {
+			name: "the gap is measured through the recovering read",
+			script: func(read int) holdRead {
+				switch {
+				case read == 2:
 					return unreadable()
+				case read < 5:
+					return apiDown
 				}
-				return readable()
+				return ok()
 			},
-			wantGaps: 2,
+			wantGaps: 1, wantLongest: 15 * time.Second, wantReads: 13,
 		},
 		{
-			name:  "a gap outlasting the grace fails",
-			grace: 20 * time.Millisecond,
-			script: func(int, time.Duration) *autoscalingv2.HorizontalPodAutoscaler {
-				return unreadable()
-			},
-			wantErr:  "not recovered within 20ms",
-			wantGaps: 1,
+			name:    "unreadable at the window end fails within the grace",
+			script:  unreadableAt(12, 13),
+			wantErr: "still failing when the 1m0s window ended", wantGaps: 1, wantLongest: 5 * time.Second, wantReads: 13,
 		},
 		{
-			// Unreadable from mid-window until well past its end: the hold
-			// must wait for the recovery rather than pass at the end.
-			name:  "a gap open at the window end holds until it recovers",
-			grace: time.Second,
-			script: func(_ int, since time.Duration) *autoscalingv2.HorizontalPodAutoscaler {
-				if since >= window/2 && since < window+80*time.Millisecond {
-					return unreadable()
-				}
-				return readable()
-			},
-			wantGaps:   1,
-			minElapsed: window + 80*time.Millisecond,
+			name:     "a gap that recovers at the window end passes",
+			script:   unreadableAt(12),
+			wantGaps: 1, wantLongest: 5 * time.Second, wantReads: 13,
 		},
 		{
-			name:  "a scale decision is not tolerated",
-			grace: time.Second,
-			script: func(int, time.Duration) *autoscalingv2.HorizontalPodAutoscaler {
-				return hpaWithStatus(corev1.ConditionTrue, "ValidMetricFound", hpaBaselineValue, hpaMaxReplicas, hpaMinReplicas)
+			name: "a scale decision is not tolerated",
+			script: func(int) holdRead {
+				return holdRead{hpa: hpaWithStatus(corev1.ConditionTrue, "ValidMetricFound", hpaBaselineValue, hpaMaxReplicas, hpaMinReplicas)}
 			},
-			wantErr: "desiredReplicas=2, want 1",
+			wantErr: "desiredReplicas=2, want 1", wantReads: 1,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			const ns = defaults.PodAutoscalingTestNamespacePrefix + "hold-unit"
-			c := scriptedHPAClient(ns, tt.script)
-			s := &hpaScenario{clientset: c, testRun: &gpuTestRun{namespace: ns}, pollInterval: time.Millisecond}
+			start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+			h := &scriptedHold{start: start, now: start}
+			s := &hpaScenario{clientset: h.client(ns, tt.script), testRun: &gpuTestRun{namespace: ns},
+				pollInterval: time.Millisecond, clock: h.clock}
 			// Bounds a hold that never ends, so a regression fails this case
 			// instead of hanging the package.
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			start := time.Now()
-			last, gaps, err := s.holdState(ctx, window, tt.grace,
+			last, gaps, err := s.holdState(ctx, window, grace,
 				func(st hpaState) error { return checkHPADecided(st, hpaMinReplicas, hpaBaselineValue) },
 				hpaHeldWhileUnreadable)
-			elapsed := time.Since(start)
 			if tt.wantErr == "" {
 				if err != nil {
 					t.Fatalf("holdState() error = %v, want pass", err)
@@ -1504,12 +1526,17 @@ func TestHoldStateToleratesMetricReadGaps(t *testing.T) {
 				if !strings.Contains(err.Error(), tt.wantErr) {
 					t.Errorf("holdState() error = %v, want it to contain %q", err, tt.wantErr)
 				}
+				if tt.wantGaps > 0 {
+					if _, unreadable := hpaMetricsUnreadable(last.hpa); !unreadable {
+						t.Error("a gap failure returned a readable observation, so it would not be reported as an unreadable metric")
+					}
+				}
 			}
-			if gaps.count != tt.wantGaps {
-				t.Errorf("gaps.count = %d, want %d", gaps.count, tt.wantGaps)
+			if gaps.count != tt.wantGaps || gaps.longest != tt.wantLongest {
+				t.Errorf("gaps = %+v, want count %d longest %s", gaps, tt.wantGaps, tt.wantLongest)
 			}
-			if elapsed < tt.minElapsed {
-				t.Errorf("hold took %s, want at least %s", elapsed, tt.minElapsed)
+			if h.reads != tt.wantReads {
+				t.Errorf("hold made %d reads, want %d", h.reads, tt.wantReads)
 			}
 		})
 	}
