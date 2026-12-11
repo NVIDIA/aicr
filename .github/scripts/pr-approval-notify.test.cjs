@@ -59,6 +59,7 @@ const allowlistFiles = {
     '- `nvcr.io/nvidia/gpu-operator:v25.3.0`',
     '- `ghcr.io/nvidia/k8s-dra-driver-gpu:v1`',
     '- `docker.io/percona/percona-server:8`',
+    '- `docker.io/library/alpine:3`',
     'The predicate type (`https://slsa.dev/provenance/v0.2`) names the format.',
     'Run the `tools/s3c` helper, or pull `docker.io/prose/only:1` by hand.',
   ].join('\n'),
@@ -846,6 +847,37 @@ test('flags image and chart sources main does not use', async t => {
       'a non-shared Helm registry alone',
       'tests/chainsaw/x/values.yaml', '      registry: registry.attacker.dev',
       'flags: image or chart source not used on main `registry.attacker.dev`: `tests/chainsaw/x/values.yaml`',
+    ],
+    [
+      'a single-name repository with no registry in its mapping',
+      'tests/chainsaw/x/values.yaml', ['logServer:', '  image:', '    repository: busybox'],
+      'flags: image source changed, publisher not checked: `tests/chainsaw/x/values.yaml`',
+    ],
+    ['a single name on Docker Hub as an official image', 'tests/chainsaw/x/values.yaml', ['image:', '  registry: docker.io', '  repository: busybox'], 'no flags'],
+    [
+      'a single name on another registry',
+      'tests/chainsaw/x/values.yaml', ['image:', '  registry: ghcr.io', '  repository: busybox'],
+      'flags: image or chart source not used on main `ghcr.io/busybox`: `tests/chainsaw/x/values.yaml`',
+    ],
+    [
+      'a repository property in pretty-printed JSON',
+      'tests/chainsaw/x/values.json', ['{', '  "image": {', '    "repository": "percona/x",', '    "tag": "1"', '  }', '}'],
+      'flags: image source changed, publisher not checked: `tests/chainsaw/x/values.json`',
+    ],
+    [
+      'a registry and repository pair in pretty-printed JSON',
+      'tests/chainsaw/x/values.json', ['  "image": {', '    "registry": "docker.io",', '    "repository": "percona/x",', '  }'],
+      'no flags',
+    ],
+    [
+      'a repository in a one-line JSON object',
+      'tests/chainsaw/x/values.json', '{"image":{"repository":"percona/x","tag":"1"}',
+      'flags: image source changed, publisher not checked: `tests/chainsaw/x/values.json`',
+    ],
+    [
+      'a registry and repository in a one-line JSON object',
+      'tests/chainsaw/x/values.json', '{"image":{"registry":"ghcr.io","repository":"attacker/x"}',
+      'flags: image or chart source not used on main `ghcr.io/attacker`: `tests/chainsaw/x/values.json`',
     ],
     [
       'a repository-only override that inherits the chart default registry',
