@@ -57,8 +57,8 @@ Today every committed pointer is `community`, published from a contributor fork 
 {/* BEGIN AICR-HEALTH */}
 ## Summary
 
-- Recipes: **87**
-- Pass: **87** · Warn: **0** · Fail: **0** · Unknown: **0**
+- Recipes: **89**
+- Pass: **89** · Warn: **0** · Fail: **0** · Unknown: **0**
 
 ## Recipes
 
@@ -87,11 +87,11 @@ Today every committed pointer is `community`, published from a contributor fork 
 | rtx-pro-6000-cks-ubuntu-training | cks | rtx-pro-6000 | ubuntu | training | — | pass | R:0 D:2 P:0 C:1 | pending | — |
 | eks-ubuntu | eks | — | ubuntu | — | — | pass | R:0 D:0 P:0 C:5 | pending | — |
 | a100-eks-ubuntu-training-kubeflow | eks | a100 | ubuntu | training | kubeflow | pass | R:0 D:4 P:0 C:11 | pending | — |
-| gb200-eks-amazonlinux-inference | eks | gb200 | amazonlinux | inference | — | pass | R:0 D:4 P:0 C:5 | pending | — |
+| gb200-eks-amazonlinux-inference | eks | gb200 | amazonlinux | inference | — | pass | R:0 D:4 P:0 C:6 | pending | — |
 | gb200-eks-ubuntu-inference-dynamo | eks | gb200 | ubuntu | inference | dynamo | pass | R:0 D:4 P:1 C:12 | [eks/gb200-ubuntu/inference-dynamo](https://validation.aicr.run/#/eks/gb200-ubuntu/inference-dynamo) | — |
 | gb200-eks-ubuntu-training-kubeflow | eks | gb200 | ubuntu | training | kubeflow | pass | R:0 D:4 P:2 C:11 | [eks/gb200-ubuntu/training-kubeflow](https://validation.aicr.run/#/eks/gb200-ubuntu/training-kubeflow) | — |
 | gb200-eks-ubuntu-training-slurm | eks | gb200 | ubuntu | training | slurm | pass | R:0 D:4 P:0 C:13 | pending | — |
-| gb300-eks-amazonlinux-inference | eks | gb300 | amazonlinux | inference | — | pass | R:0 D:4 P:0 C:5 | pending | — |
+| gb300-eks-amazonlinux-inference | eks | gb300 | amazonlinux | inference | — | pass | R:0 D:4 P:0 C:6 | pending | — |
 | gb300-eks-ubuntu-inference-dynamo | eks | gb300 | ubuntu | inference | dynamo | pass | R:0 D:4 P:1 C:12 | [eks/gb300-ubuntu/inference-dynamo](https://validation.aicr.run/#/eks/gb300-ubuntu/inference-dynamo) | community |
 | gb300-eks-ubuntu-training-kubeflow | eks | gb300 | ubuntu | training | kubeflow | pass | R:0 D:4 P:4 C:11 | [eks/gb300-ubuntu/training-kubeflow](https://validation.aicr.run/#/eks/gb300-ubuntu/training-kubeflow) | community |
 | gb300-eks-ubuntu-training-slurm | eks | gb300 | ubuntu | training | slurm | pass | R:0 D:4 P:0 C:13 | pending | — |
