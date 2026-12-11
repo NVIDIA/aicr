@@ -74,7 +74,8 @@ func readDeclaredImages(repoRoot string, c component, version string) ([]bom.Dec
 // deployers render it. It returns an ErrCodeInvalidRequest error naming every manifest that
 // does not render. When they all render, the error carries the decode error
 // of a render that is not YAML, or names every image that does not resolve to
-// its image. It also returns the errors of loadBaseValues.
+// its image, or that resolves to another reference in chartRender alone. It
+// also returns the errors of loadBaseValues.
 func verifyTemplates(repoRoot string, c component, declared []bom.DeclaredImage, chartRender []byte,
 	manifests map[string][]byte) error {
 
@@ -125,6 +126,18 @@ func verifyTemplates(repoRoot string, c component, declared []bom.DeclaredImage,
 					problems = append(problems, resolveErr.Error())
 				case got != d.Image:
 					problems = append(problems, fmt.Sprintf("template of %s resolves to %s", d.Image, got))
+				}
+			}
+		}
+	}
+	if len(problems) == 0 && len(manifests) > 0 {
+		// aicr mirror list resolves against the chart render alone, and lists
+		// what a template resolves to there without a warning.
+		if chartOnly, err := bom.IndexRenderedContainers(chartRender); err == nil {
+			for _, d := range templated {
+				if got, resolveErr := d.Resolve(chartOnly); resolveErr == nil && got != d.Image {
+					problems = append(problems, fmt.Sprintf(
+						"template of %s resolves to %s in the chart render alone, which aicr mirror list reads", d.Image, got))
 				}
 			}
 		}

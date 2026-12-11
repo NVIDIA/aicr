@@ -339,6 +339,13 @@ func TestVerifyTemplates(t *testing.T) {
 			{Image: "example.com/op/x:1.0.0", Template: `example.com/op/x:{{imageTag "op"}}`},
 		}, chart: render},
 		{name: "template resolved from a manifest", declared: initc, manifest: render},
+		{name: "fallback the chart render alone gives differs from image", declared: []bom.DeclaredImage{
+			{Image: "example.com/op/initc:1.0.0", Template: `{{envOr "INIT_IMAGE" "example.com/op/initc:0.9.0"}}`},
+		}, chart: opDeployment, manifest: render,
+			wantMsg: "resolves to example.com/op/initc:0.9.0 in the chart render alone"},
+		{name: "fallback the chart render alone gives matches image", declared: []bom.DeclaredImage{
+			{Image: "example.com/op/initc:1.0.0", Template: `{{envOr "INIT_IMAGE" "example.com/op/initc:1.0.0"}}`},
+		}, chart: opDeployment, manifest: render},
 		{name: "manifest rendered with the component's values", declared: initc, manifest: templatedEnv,
 			values: "initImage: example.com/op/initc:1.0.0\n"},
 		{name: "manifest value the base values leave off", declared: initc, manifest: gatedEnv,

@@ -757,8 +757,11 @@ charts:
   `-skip-helm` and a chart that fails to render skip it, and
   `make bom-docs` fails on a failed render anyway. `aicr mirror list` also
   resolves the template, against the chart render only and not the
-  component's manifests. A reference the operator compiles in, which no
-  value changes, needs no template.
+  component's manifests. So for a component with manifests, `make bom-docs`
+  also fails when the template resolves in the chart render alone to a
+  reference other than `image`, such as an `envOr` fallback for an env var
+  only a manifest sets. A reference the operator compiles in, which no value
+  changes, needs no template.
 - `rendered` lists the images the chart renders by tag at the component's
   values, each with how to pin it by digest. An entry needs `launched`,
   `rendered`, or both. Each item's `image` is the reference the chart
