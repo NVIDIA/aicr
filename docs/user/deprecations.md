@@ -527,9 +527,11 @@ same for a file that cannot be read or parsed. The snapshot is written without
 the measurement and the command exits 0. The same applies to the Go SDK's
 `Client.CollectSnapshot` with `DiscoverNetwork` set.
 
-Through v1.x that result is kept, and the run warns. From v2.0.0 the snapshot
-fails instead and nothing is written, because the flag is an explicit request
-for the fabric data.
+Through v1.x that result is kept, and the run warns: the agent logs the
+warning, and the process that deployed it logs it again when the returned
+snapshot has no `NetworkTopology`, so a Go SDK caller sees it in its own
+`slog` output. From v2.0.0 the snapshot fails instead and nothing is written,
+because the flag is an explicit request for the fabric data.
 
 A run with `--bootstrap-nic-daemon` (`BootstrapNICDaemon` in the Go SDK)
 already fails when discovery fails. The flag is new, so no earlier result

@@ -17,6 +17,8 @@ package snapshotter
 import (
 	"context"
 	stderrors "errors"
+	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,6 +29,7 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/logging/loggingtest"
 	l8kconfig "github.com/nvidia/k8s-launch-kit/pkg/config"
 	"github.com/nvidia/k8s-launch-kit/pkg/nicconfigdaemon"
 	appsv1 "k8s.io/api/apps/v1"
@@ -114,6 +117,8 @@ type nicDaemonHarness struct {
 	onEnsure func()
 	// unpublished leaves the bootstrapped daemon without NicDevices.
 	unpublished bool
+	// notReady leaves the bootstrapped daemon without a Ready pod.
+	notReady bool
 }
 
 func newNICDaemonHarness(t *testing.T, existingCRDs []string, clusterObjects ...runtime.Object) *nicDaemonHarness {
@@ -183,8 +188,12 @@ func newNICDaemonHarness(t *testing.T, existingCRDs []string, clusterObjects ...
 			}
 		}
 		nodes := int32(len(opts.NodeNames)) //nolint:gosec // test node counts are tiny
+		ready := nodes
+		if h.notReady {
+			ready = 0
+		}
 		if _, createErr := h.clientset.AppsV1().DaemonSets(nicconfigdaemon.Namespace).Create(ctx,
-			nicTestDaemonSet(nicconfigdaemon.Namespace, nodes, nodes), metav1.CreateOptions{}); createErr != nil {
+			nicTestDaemonSet(nicconfigdaemon.Namespace, nodes, ready), metav1.CreateOptions{}); createErr != nil {
 			return createErr
 		}
 		if h.unpublished {
@@ -392,10 +401,17 @@ func TestBootstrapNICDaemon_Failures(t *testing.T) {
 			wantCode: errors.ErrCodeUnavailable,
 		},
 		{
-			name: "fixed-name objects without the daemon are not adopted",
+			name: "a namespace alone is not adopted",
 			nodes: []runtime.Object{
 				nicTestNode("n1", true, false),
 				&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: nicconfigdaemon.Namespace}},
+			},
+			wantCode: errors.ErrCodeConflict,
+		},
+		{
+			name: "a ClusterRole alone is not adopted",
+			nodes: []runtime.Object{
+				nicTestNode("n1", true, false),
 				&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: nicconfigdaemon.ClusterRoleName}},
 			},
 			wantCode: errors.ErrCodeConflict,
@@ -502,6 +518,14 @@ func TestBootstrapNICDaemon_RollsBackWithoutCleanup(t *testing.T) {
 			name:     "ensure fails",
 			arrange:  func(h *nicDaemonHarness, _ context.CancelFunc) { h.ensureErr = stderrors.New("apply failed") },
 			wantCode: errors.ErrCodeInternal,
+		},
+		{
+			name: "daemon never becomes Ready",
+			arrange: func(h *nicDaemonHarness, _ context.CancelFunc) {
+				h.notReady = true
+				nicDaemonReadyTimeout = 50 * time.Millisecond
+			},
+			wantCode: errors.ErrCodeTimeout,
 		},
 		{
 			name: "canceled during ensure",
@@ -997,26 +1021,58 @@ func TestRejectExistingNICDevices(t *testing.T) {
 	}
 }
 
-// Each verb teardown needs is checked before anything is written.
+// The rows are written out, not read from nicDaemonBootstrapAccess, so a
+// check dropped from it fails here.
 func TestCheckNICDaemonBootstrapPermissions_NamesDeniedVerb(t *testing.T) {
+	const (
+		ns       = "nvidia-k8s-launch-kit"
+		nicGroup = "configuration.net.nvidia.com"
+		crdGroup = "apiextensions.k8s.io"
+		rbac     = "rbac.authorization.k8s.io"
+	)
 	tests := []struct {
-		name           string
-		verb, resource string
-		want           string
+		verb, group, resource, namespace string
+		want                             string
 	}{
-		{"CRD delete", "delete", "customresourcedefinitions", "delete customresourcedefinitions.apiextensions.k8s.io"},
-		{"namespace delete", "delete", "namespaces", "delete namespaces"},
-		{"namespace patch", "patch", "namespaces", "patch namespaces"},
-		{"node patch", "patch", "nodes", "patch nodes"},
+		{"list", "", "nodes", "", "list nodes"},
+		{"patch", "", "nodes", "", "patch nodes"},
+		{"patch", "", "namespaces", "", "patch namespaces"},
+		{"get", "", "namespaces", "", "get namespaces"},
+		{"create", "", "namespaces", "", "create namespaces"},
+		{"delete", "", "namespaces", "", "delete namespaces"},
+		{"get", crdGroup, "customresourcedefinitions", "", "get customresourcedefinitions." + crdGroup},
+		{"create", crdGroup, "customresourcedefinitions", "", "create customresourcedefinitions." + crdGroup},
+		{"delete", crdGroup, "customresourcedefinitions", "", "delete customresourcedefinitions." + crdGroup},
+		{"get", rbac, "clusterroles", "", "get clusterroles." + rbac},
+		{"create", rbac, "clusterroles", "", "create clusterroles." + rbac},
+		{"delete", rbac, "clusterroles", "", "delete clusterroles." + rbac},
+		{"get", rbac, "clusterrolebindings", "", "get clusterrolebindings." + rbac},
+		{"create", rbac, "clusterrolebindings", "", "create clusterrolebindings." + rbac},
+		{"delete", rbac, "clusterrolebindings", "", "delete clusterrolebindings." + rbac},
+		{"get", "", "serviceaccounts", ns, "get serviceaccounts in " + ns},
+		{"create", "", "serviceaccounts", ns, "create serviceaccounts in " + ns},
+		{"get", "", "configmaps", ns, "get configmaps in " + ns},
+		{"create", "", "configmaps", ns, "create configmaps in " + ns},
+		{"get", "apps", "daemonsets", ns, "get daemonsets.apps in " + ns},
+		{"create", "apps", "daemonsets", ns, "create daemonsets.apps in " + ns},
+		{"list", "apps", "daemonsets", ns, "list daemonsets.apps in " + ns},
+		{"watch", "apps", "daemonsets", ns, "watch daemonsets.apps in " + ns},
+		{"watch", nicGroup, "nicdevices", "", "watch nicdevices." + nicGroup},
+		{"list", nicGroup, "nicdevices", "", "list nicdevices." + nicGroup},
+		{"list", nicGroup, "nicconfigurationtemplates", "", "list nicconfigurationtemplates." + nicGroup},
+		{"list", nicGroup, "nicfirmwaresources", "", "list nicfirmwaresources." + nicGroup},
+		{"list", nicGroup, "nicfirmwaretemplates", "", "list nicfirmwaretemplates." + nicGroup},
+		{"list", nicGroup, "nicinterfacenametemplates", "", "list nicinterfacenametemplates." + nicGroup},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+		t.Run(tt.want, func(t *testing.T) {
 			clientset := fake.NewClientset()
 			clientset.PrependReactor("create", "selfsubjectaccessreviews",
 				func(action k8stesting.Action) (bool, runtime.Object, error) {
 					review, _ := action.(k8stesting.CreateAction).GetObject().(*authorizationv1.SelfSubjectAccessReview)
 					attrs := review.Spec.ResourceAttributes
-					review.Status.Allowed = attrs.Verb != tt.verb || attrs.Resource != tt.resource
+					review.Status.Allowed = attrs.Verb != tt.verb || attrs.Group != tt.group ||
+						attrs.Resource != tt.resource || attrs.Namespace != tt.namespace
 					return true, review, nil
 				})
 			err := checkNICDaemonBootstrapPermissions(context.Background(), clientset)
@@ -1114,25 +1170,60 @@ func TestAwaitCluster_WatchErrorIsReturned(t *testing.T) {
 	}
 }
 
-// The digest is recorded twice: here, and in the recipe manifest Renovate
-// updates. A Renovate bump must be followed here.
-func TestNICDaemonImageDigestMatchesRecipePin(t *testing.T) {
-	const manifest = "../../recipes/components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml"
-	data, err := os.ReadFile(manifest)
+// The digest is recorded here and in every recipe manifest that pins the
+// same release, which Renovate updates. Two digests for one tag cannot both
+// be right. A release no recipe pins has nothing to compare against.
+func TestNICDaemonImageDigestMatchesRecipePins(t *testing.T) {
+	const root = "../../recipes"
+	marker := "depName=nvcr.io/nvidia/mellanox/nic-configuration-operator-daemon tag=" + defaults.NICDaemonImageVersion + "\n"
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil || d.IsDir() || filepath.Ext(path) != ".yaml" {
+			return walkErr
+		}
+		data, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return readErr
+		}
+		rest := string(data)
+		for {
+			_, after, found := strings.Cut(rest, marker)
+			if !found {
+				return nil
+			}
+			line, tail, _ := strings.Cut(after, "\n")
+			rest = tail
+			got := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "version:"))
+			if got != defaults.NICDaemonImageDigest {
+				t.Errorf("%s pins %s at %s, defaults.NICDaemonImageDigest is %s",
+					path, defaults.NICDaemonImageVersion, got, defaults.NICDaemonImageDigest)
+			}
+		}
+	})
 	if err != nil {
-		t.Fatalf("read recipe manifest: %v", err)
+		t.Fatalf("walk %s: %v", root, err)
 	}
-	marker := "depName=nvcr.io/nvidia/mellanox/nic-configuration-operator-daemon tag=" + defaults.NICDaemonImageVersion
-	_, after, found := strings.Cut(string(data), marker)
-	if !found {
-		t.Fatalf("%s has no Renovate pin %q; update defaults.NICDaemonImageVersion and NICDaemonImageDigest together with it", manifest, marker)
+}
+
+// A reused daemon that cannot serve discovery, or that an earlier bootstrap
+// left behind, is reported as a warning.
+func TestLogExistingNICDaemon(t *testing.T) {
+	tests := []struct {
+		name      string
+		namespace string
+		ready     int32
+		want      string
+	}{
+		{"no Ready pod", "nvidia-network-operator", 0, "level=WARN msg=\"nic-configuration-daemon is installed but has no Ready pod"},
+		{"left by an earlier bootstrap", nicconfigdaemon.Namespace, 1, "level=WARN msg=\"using a nic-configuration-daemon left by an earlier bootstrap"},
+		{"Network Operator daemon", "nvidia-network-operator", 1, "level=INFO msg=\"nic-configuration-daemon already installed"},
 	}
-	lines := strings.SplitN(after, "\n", 3)
-	if len(lines) < 2 {
-		t.Fatalf("no version line follows the Renovate pin in %s", manifest)
-	}
-	got := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(lines[1]), "version:"))
-	if got != defaults.NICDaemonImageDigest {
-		t.Errorf("recipe pins %s, defaults.NICDaemonImageDigest is %s", got, defaults.NICDaemonImageDigest)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logs := loggingtest.CaptureText(t, slog.LevelInfo)
+			logExistingNICDaemon(nicTestDaemonSet(tt.namespace, 1, tt.ready))
+			if !strings.Contains(logs.String(), tt.want) {
+				t.Errorf("logs = %q, want them to contain %q", logs.String(), tt.want)
+			}
+		})
 	}
 }

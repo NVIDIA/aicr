@@ -781,8 +781,8 @@ Your identity needs:
 `list` on events in `nvidia-k8s-launch-kit` is optional: with it, a daemon
 that does not start is reported with the reason.
 
-These are checked before anything is written. `delete` and `patch` on nodes
-are required with `--no-cleanup` too, because a failed install is always
+These are checked before anything is written. The `delete` verbs above and
+`patch` on nodes are required with `--no-cleanup` too, because a failed install is always
 rolled back. One requirement cannot be checked in advance: the API server lets
 you create the ClusterRole and its ClusterRoleBinding only if you already hold
 every permission the role grants, or hold both `escalate` and `bind` on

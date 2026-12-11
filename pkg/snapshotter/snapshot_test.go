@@ -21,12 +21,15 @@ import (
 	"log/slog"
 	"os"
 	"regexp"
+	"strings"
 	"testing"
 
 	"aicr.run/pkg/collector"
+	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/header"
+	"aicr.run/pkg/logging/loggingtest"
 	"aicr.run/pkg/measurement"
 )
 
@@ -138,6 +141,8 @@ func TestNodeSnapshotter_Measure(t *testing.T) {
 	})
 
 	t.Run("skips a failed network collector", func(t *testing.T) {
+		notices := captureDeprecations(t)
+		logs := loggingtest.CaptureText(t, slog.LevelWarn)
 		ser := &mockSerializer{}
 		snapshotter := &NodeSnapshotter{
 			Version:    "1.0.0",
@@ -151,10 +156,17 @@ func TestNodeSnapshotter_Measure(t *testing.T) {
 		if ser.data == nil {
 			t.Error("no snapshot was serialized")
 		}
+		if !strings.Contains(logs.String(), "failed to collect network - skipping") {
+			t.Errorf("logs = %q, want the skip warning", logs.String())
+		}
+		if len(*notices) != 1 || (*notices)[0] != networkTopologySkipNotice {
+			t.Errorf("deprecation notices = %v, want [%v]", *notices, networkTopologySkipNotice)
+		}
 	})
 
 	t.Run("fails when a required network collector fails", func(t *testing.T) {
 		t.Setenv(requireNetworkTopologyEnv, "true")
+		notices := captureDeprecations(t)
 		ser := &mockSerializer{}
 		snapshotter := &NodeSnapshotter{
 			Version:    "1.0.0",
@@ -167,7 +179,56 @@ func TestNodeSnapshotter_Measure(t *testing.T) {
 		if ser.data != nil {
 			t.Error("a snapshot was serialized although the network collector failed")
 		}
+		if len(*notices) != 0 {
+			t.Errorf("deprecation notices = %v, want none", *notices)
+		}
 	})
+}
+
+// captureDeprecations records the notices passed to warnDeprecated until t
+// ends.
+func captureDeprecations(t *testing.T) *[]deprecation.Notice {
+	t.Helper()
+	var notices []deprecation.Notice
+	orig := warnDeprecated
+	warnDeprecated = func(n deprecation.Notice) { notices = append(notices, n) }
+	t.Cleanup(func() { warnDeprecated = orig })
+	return &notices
+}
+
+// A caller of DeployAndCollect is told in its own process that the agent
+// skipped the measurement it asked for.
+func TestParseAgentSnapshot_WarnsOnSkippedNetworkTopology(t *testing.T) {
+	const (
+		without = "measurements:\n- type: K8s\n"
+		with    = without + "- type: NetworkTopology\n"
+	)
+	tests := []struct {
+		name     string
+		discover bool
+		document string
+		want     bool
+	}{
+		{"discovery not requested", false, without, false},
+		{"NetworkTopology present", true, with, false},
+		{"NetworkTopology missing", true, without, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			notices := captureDeprecations(t)
+			logs := loggingtest.CaptureText(t, slog.LevelWarn)
+
+			if _, err := parseAgentSnapshot(&AgentConfig{DiscoverNetwork: tt.discover}, []byte(tt.document)); err != nil {
+				t.Fatalf("parseAgentSnapshot: %v", err)
+			}
+
+			warned := strings.Contains(logs.String(), "snapshot has no NetworkTopology measurement")
+			noticed := len(*notices) == 1 && (*notices)[0] == networkTopologySkipNotice
+			if warned != tt.want || noticed != tt.want {
+				t.Errorf("warned = %v, noticed = %v (%v), want both %v", warned, noticed, *notices, tt.want)
+			}
+		})
+	}
 }
 
 // The agent's Info log is the only signal `kubectl logs` gives an operator

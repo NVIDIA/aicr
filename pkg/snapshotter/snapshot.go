@@ -154,9 +154,9 @@ func parseDiscoverNetworkEnv() bool {
 	return b
 }
 
-// requireNetworkTopologyEnv is set on the agent Job when the run bootstrapped
-// the nic-configuration-daemon. It makes a network collector failure fail the
-// snapshot.
+// requireNetworkTopologyEnv is set on the agent Job of a run that asked for
+// the nic-configuration-daemon bootstrap, whether or not it installed one. It
+// makes a network collector failure fail the snapshot.
 const requireNetworkTopologyEnv = "AICR_REQUIRE_NETWORK_TOPOLOGY"
 
 func parseRequireNetworkTopologyEnv() bool {
@@ -181,6 +181,10 @@ var networkTopologySkipNotice = deprecation.Notice{
 	RemovedIn: "v2.0.0",
 	Anchor:    "snapshots-written-without-networktopology-when-network-discovery-fails",
 }
+
+// warnDeprecated is a seam for tests, which the process-wide recorder's
+// once-per-subject rule would otherwise make order dependent.
+var warnDeprecated = deprecation.Warn
 
 // measure collects configuration measurements from the current node.
 func (n *NodeSnapshotter) measure(ctx context.Context) error {
@@ -353,7 +357,7 @@ func (n *NodeSnapshotter) runCollectors(ctx context.Context, snap *Snapshot) err
 				slog.Warn("failed to collect "+name+" - skipping",
 					slog.String("collector", name),
 					slog.String("error", err.Error()))
-				deprecation.Warn(networkTopologySkipNotice)
+				warnDeprecated(networkTopologySkipNotice)
 			}
 			return nil
 		}
@@ -446,6 +450,22 @@ func warnOnGPUPlacementMismatch(snap *Snapshot) {
 		slog.String("fix_3", "--require-gpu (requests nvidia.com/gpu resource; needs Device Plugin)"),
 		slog.String("fix_4", "--runtime-class nvidia (nvidia-smi access without consuming a GPU slot)"),
 	)
+}
+
+// warnOnSkippedNetworkTopology repeats networkTopologySkipNotice in the
+// process that deployed the agent, which otherwise carries it only in the
+// agent's streamed logs.
+func warnOnSkippedNetworkTopology(config *AgentConfig, snap *Snapshot) {
+	if !config.DiscoverNetwork {
+		return
+	}
+	for _, m := range snap.Measurements {
+		if m != nil && m.Type == measurement.TypeNetworkTopology {
+			return
+		}
+	}
+	slog.Warn("snapshot has no NetworkTopology measurement: network discovery failed in the agent")
+	warnDeprecated(networkTopologySkipNotice)
 }
 
 // attachProviderProjection merges an operator-supplied provider projection
