@@ -93,10 +93,14 @@ spec:
     # enumerate with no host driver present.
     - name: gpu-operator
       type: Helm
+      # rdma-modules first: its NodeWright taint-gates the GPU nodes until the
+      # RDMA ULP modules are loaded, which only works if the CR precedes the
+      # operators.
       dependencyRefs:
         - nfd
         - cert-manager
         - prometheus-operator-crds
+        - rdma-modules
       overrides:
         gdrcopy:
           enabled: true
@@ -194,6 +198,7 @@ spec:
       dependencyRefs:
         - nfd
         - cert-manager
+        - rdma-modules
       overrides:
         # The RoCE rails in sriov-ib-networks are SriovNetworkNodePolicy and
         # SriovNetwork objects, which only the SR-IOV operator reconciles. The
@@ -219,6 +224,17 @@ spec:
         - components/sriov-ib-networks/manifests/nvke-vera-rubin-nvl72.yaml
       dependencyRefs:
         - network-operator
+
+    # The NVKE image does not load rdma_ucm, and NFD sets rdma.available -- the
+    # label the rail policies select on -- only once ib_uverbs and rdma_ucm are
+    # both loaded. Ordered before network-operator and gpu-operator through
+    # their dependencyRefs.
+    - name: rdma-modules
+      type: Helm
+      manifestFiles:
+        - components/rdma-modules/manifests/rdma-ulp.yaml
+      dependencyRefs:
+        - nodewright-operator
 
     # Scaffolded off. vera-rubin-nvl72-rke2 ships a Skyhook tuning CR that REBOOTS EVERY
     # GPU NODE it touches, and nodewright-packages has no vr200/nvke profile --
