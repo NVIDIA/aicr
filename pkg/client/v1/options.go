@@ -100,6 +100,9 @@ type validateConfig struct {
 	// means "unset"; unlike phases, an EXPLICIT empty slice is also unset,
 	// because "skip nothing" and "say nothing" ask for the same run.
 	skipChecks []string
+	// bundleDir is the bundle that deployed the recipe
+	// (WithValidationBundle). Empty validates without one.
+	bundleDir string
 
 	// serviceAccountName names the existing ServiceAccount validator Jobs run
 	// as. Empty is unset: the run creates its own per-run RBAC.
@@ -175,6 +178,9 @@ func validateOptionsFromConfig(cfg *validateConfig) []validator.Option {
 	}
 	if cfg.serviceAccountName != "" {
 		out = append(out, validator.WithServiceAccountName(cfg.serviceAccountName))
+	}
+	if cfg.bundleDir != "" {
+		out = append(out, validator.WithBundle(cfg.bundleDir))
 	}
 	return out
 }
@@ -328,6 +334,20 @@ func WithValidationImageTagOverride(tag string) ValidateOption {
 // and produce results). Set true to restore stop-on-first-failure behavior.
 func WithValidationFailFast(failFast bool) ValidateOption {
 	return func(c *validateConfig) { c.failFast = &failFast }
+}
+
+// WithValidationBundle names the directory of the bundle, as aicr bundle
+// wrote it, that deployed the recipe being validated. The
+// secondary-network-attachment check then probes the networks that bundle's
+// deployer rendered: for Flux, with the chart version and namespace the
+// bundle records, rather than networks compared across guessed values. A
+// Flux bundle that builds no chart from a component's network manifests
+// fails the run with ErrCodeInvalidRequest. With a bundle, that check's
+// verdict also needs a validator image that reads the validation input
+// version carrying the networks, whatever the catalog; an older image's
+// verdict is reported other. Empty, the default, validates without a bundle.
+func WithValidationBundle(dir string) ValidateOption {
+	return func(c *validateConfig) { c.bundleDir = dir }
 }
 
 // WithValidationSkipChecks names checks to withhold from every phase that
