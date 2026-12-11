@@ -3935,8 +3935,8 @@ as the operands the Run:ai operator starts. With `--data`,
 `components/<name>/images.yaml` in the overlay replaces the embedded one. A declared image is
 listed at the reference the file names, and `--set` does not change it. A deployed chart
 version with no entry omits that component's declared images with a warning.
-A malformed `images.yaml`, or one with `manifests` entries on a component that
-deploys a Helm chart or a Kustomize source, fails the command (see
+A malformed `images.yaml`, or one with `manifests` entries, which `mirror list`
+does not read yet, fails the command (see
 [Declared Images](../contributor/component.md#declared-images)).
 
 For an end-to-end walkthrough covering Hauler and Zarf workflows, see

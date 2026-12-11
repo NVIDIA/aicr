@@ -830,14 +830,12 @@ charts:
           source: Default of the operator's --init-image flag, which the vendored Deployment does not set.
   ```
 
-  A component that deploys a Helm chart or a Kustomize source and has
-  `manifests` entries fails
-  `make bom-docs`, `TestDeclaredImagesAnchored` and `aicr mirror list`.
-  Nothing reads the launched images of a `manifests` entry yet. Until the
-  BOM, `TestDeclaredImagesAnchored` and `aicr mirror list` do, which
-  follows in [#3659](https://github.com/NVIDIA/aicr/issues/3659), a
-  component with no chart that has the file fails `make bom-docs`, and
-  `aicr mirror list` warns on it and omits its declared images.
+  Only the parser reads `manifests` today. Until the BOM,
+  `TestDeclaredImagesAnchored` and `aicr mirror list` read it, which
+  follows in [#3659](https://github.com/NVIDIA/aicr/issues/3659),
+  `TestDeclaredImagesAnchored` and `aicr mirror list` fail on a file with
+  `manifests` entries, and so does `make bom-docs` for a component in the
+  registry.
 - The file is parsed fail-closed. An unknown key, a second YAML document,
   a `component` other than the directory name, both `charts` and
   `manifests` entries, a duplicate entry or image,
@@ -914,11 +912,12 @@ other images, when:
 
 - the deployed chart version has no entry, or several entries from other
   repositories match. The warning names the version.
-- the component deploys no external Helm chart.
+- the file has `charts` entries and the component deploys no external
+  Helm chart.
 - the file cannot be read.
 
-A file that is invalid, as described above, and a read that times out or
-is canceled fail the command. A component with no `images.yaml` adds
+A file that is invalid, as described above, a file with `manifests`
+entries, and a read that times out or is canceled fail the command. A component with no `images.yaml` adds
 nothing.
 
 ## Boundary: Components Are Metadata

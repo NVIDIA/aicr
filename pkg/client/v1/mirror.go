@@ -144,7 +144,8 @@ func WithMirrorKubeVersion(version string) MirrorInventoryOption {
 // references, by rendering its charts and scanning the resulting manifests.
 // It adds the images each component declares in its images.yaml for the
 // chart version it deploys, at the references the file names, which value
-// overrides do not change. It fails on a malformed images.yaml.
+// overrides do not change. It fails on a malformed images.yaml, and on one
+// with manifests entries, which it does not read yet.
 //
 // This performs real work: it renders every component's chart. Callers should
 // pass a context with a deadline appropriate to the recipe's size.

@@ -167,7 +167,7 @@ func TestDeclaredImages(t *testing.T) {
 			ref:      declaredHelmRef("oci://example.com/charts", "1.0.0"),
 			file:     manifestsFixture,
 			wantCode: errors.ErrCodeInvalidRequest,
-			wantMsg:  `component "op" deploys a Helm chart or a Kustomize source, but its images.yaml has manifests entries`,
+			wantMsg:  `component "op" has manifests entries in images.yaml, which mirror list does not read yet`,
 		},
 		{
 			name: "manifests entries on a kustomize ref",
@@ -177,11 +177,11 @@ func TestDeclaredImages(t *testing.T) {
 			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "has manifests entries",
 		},
 		{
-			name: "manifests entries on a manifest-only ref warn and declare nothing",
+			name: "manifests entries on a manifest-only ref",
 			ref: recipe.ComponentRef{Name: "op", Type: recipe.ComponentTypeHelm,
 				ManifestFiles: []string{"components/op/manifests/operator.yaml"}},
 			file:     manifestsFixture,
-			wantWarn: "deploys no Helm chart",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "has manifests entries",
 		},
 		{
 			name:     "read failure warns and declares nothing",

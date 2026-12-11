@@ -154,9 +154,10 @@ func (c *mirrorCandidate) componentValues(ctx context.Context, rec *recipe.Recip
 // chart version it deploys, such as images its operator launches at run time.
 // They are listed at the references the file names, and value overrides do not
 // change them. An images.yaml that is unreadable, has no entry for that
-// version, matches several entries from other repositories, or belongs to a
-// component that deploys no external Helm chart is a warning on the component.
-// A malformed one, or a read that is canceled or times out, is a fatal error.
+// version, matches several entries from other repositories, or has charts
+// entries on a component that deploys no external Helm chart is a warning on
+// the component. A malformed one, one with manifests entries, which discovery
+// does not read yet, or a read that is canceled or times out, is a fatal error.
 //
 // A component whose values cannot be hydrated is a fatal error, not a warning.
 // The returned MirrorList is a completeness claim — the full set of images an
