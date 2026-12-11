@@ -58,8 +58,11 @@
 // namespaces, including both Helm storage drivers and Argo CD's cluster
 // Secrets. It does not constrain workload destinations, which may differ from
 // storage namespaces. To resolve named destinations, include every needed Argo
-// instance namespace and grant list Secrets in every admitted namespace,
-// including those used only for Applications. Missing or conflicting
+// instance namespace in Options.ArgoNamespaces (default "argocd") and in
+// Options.Namespaces, and grant list Secrets only in those instance namespaces.
+// The reader does not detect instances; custom or multiple instances must be
+// named explicitly. Application-only namespaces need no cluster Secret access
+// and cannot supply cluster registrations. Missing or conflicting
 // destinations follow the existing unproven/error rules. Read's operator plans
 // additionally require their configured namespace to be included;
 // ReadReleases never reads plans.

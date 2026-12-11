@@ -30,9 +30,10 @@ import (
 	"aicr.run/pkg/errors"
 )
 
-// Argo CD's names for the cluster it runs in, and the label on the Secrets
-// that register every other cluster it deploys to.
+// Argo CD's conventional instance namespace, names for the cluster it runs
+// in, and label on the Secrets that register its destination clusters.
 const (
+	argoDefaultNamespace      = "argocd"
 	argoInClusterServer       = "https://kubernetes.default.svc"
 	argoInClusterName         = "in-cluster"
 	argoClusterSecretSelector = "argocd.argoproj.io/secret-type=cluster" //nolint:gosec // G101 false positive: a label selector, not a credential
@@ -135,7 +136,7 @@ func (d *argoDestinations) serversNamed(ctx context.Context, name string) ([]str
 // unresolved and is refused.
 func argoClusterSecrets(ctx context.Context, client dynamic.Interface, access *readAccess) (map[string][]string, error) {
 	named := map[string][]string{}
-	for _, namespace := range access.listNamespaces() {
+	for _, namespace := range access.listArgoNamespaces() {
 		opts := metav1.ListOptions{
 			LabelSelector: argoClusterSecretSelector,
 			Limit:         defaults.ArgoApplicationListPageSize,

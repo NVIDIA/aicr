@@ -325,60 +325,136 @@ func TestReadReleasesArgoAuxiliaryScope(t *testing.T) {
 }
 
 func TestReadRemembersClusterSecretDenial(t *testing.T) {
-	for _, maxPages := range []int{0, 3} {
-		t.Run(fmt.Sprintf("MaxPages=%d", maxPages), func(t *testing.T) {
-			dyn := argoClient(
-				destinedTo(t, "a-cert-manager", "", "local-cluster"),
-				destinedTo(t, "b-cert-manager", "", "local-cluster"),
-				destinedTo(t, "c-cert-manager", "", "local-cluster"))
-			dyn.PrependReactor("list", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
-				return true, nil, forbidden("secrets")
-			})
-			got, err := Read(t.Context(), Options{DynamicClient: dyn, Deployer: DeployerArgoCD,
-				Components: []Component{fixtureCertManager}, MaxPages: maxPages})
-			if err != nil {
-				t.Fatal(err)
-			}
-			version, present := got.Versions["cert-manager"]
-			if !present || version != "" || len(got.Unproven["cert-manager"]) != 3 || got.Source.Argo.Unreadable != 3 {
-				t.Fatalf("loose Applications must remain unproven: %+v", got)
-			}
-			lists := 0
-			for _, action := range dyn.Actions() {
-				if action.GetVerb() == "list" && action.GetResource().Resource == "secrets" {
-					lists++
+	tests := []struct {
+		name             string
+		laterName        string
+		laterDestination string
+		wantUnauthorized bool
+	}{
+		{"unresolved loose matches", "c-cert-manager", "local-cluster", false},
+		{"later in-cluster loose match", "c-cert-manager", argoInClusterName, false},
+		{"later confident match", "cert-manager", "remote-cluster", true},
+	}
+	for _, tt := range tests {
+		for _, maxPages := range []int{0, 3} {
+			t.Run(fmt.Sprintf("%s/MaxPages=%d", tt.name, maxPages), func(t *testing.T) {
+				dyn := argoClient(
+					destinedTo(t, "a-cert-manager", "", "local-cluster"),
+					destinedTo(t, "b-cert-manager", "", "local-cluster"),
+					destinedTo(t, tt.laterName, "", tt.laterDestination))
+				dyn.PrependReactor("list", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, forbidden("secrets")
+				})
+				got, err := Read(t.Context(), Options{DynamicClient: dyn, Deployer: DeployerArgoCD,
+					Components: []Component{fixtureCertManager}, MaxPages: maxPages})
+				if tt.wantUnauthorized {
+					errorstest.WantReportedCode(t, err, errors.ErrCodeUnauthorized)
+					if !reflect.DeepEqual(got, Result{}) {
+						t.Fatalf("partial result: %+v", got)
+					}
+				} else {
+					if err != nil {
+						t.Fatal(err)
+					}
+					version, present := got.Versions["cert-manager"]
+					if !present || version != "" || len(got.Unproven["cert-manager"]) != 3 || got.Source.Argo.Unreadable != 3 {
+						t.Fatalf("loose Applications must remain unproven: %+v", got)
+					}
 				}
-			}
-			if lists != 1 {
-				t.Errorf("cluster Secret Lists = %d, want 1", lists)
-			}
-		})
+				lists := 0
+				for _, action := range dyn.Actions() {
+					if action.GetVerb() == "list" && action.GetResource().Resource == "secrets" {
+						lists++
+					}
+				}
+				if lists != 1 {
+					t.Errorf("cluster Secret Lists = %d, want 1", lists)
+				}
+			})
+		}
 	}
 }
 
-func TestReadReleasesNamedDestinationRequiresSecretsInEveryNamespace(t *testing.T) {
-	for _, namespaces := range [][]string{{"apps-only", "argocd"}, {"argocd", "apps-only"}} {
-		t.Run(strings.Join(namespaces, "/"), func(t *testing.T) {
+func TestReadReleasesArgoInstanceNamespaceAdmission(t *testing.T) {
+	tests := []struct {
+		name       string
+		namespaces []string
+	}{
+		{"default outside scope", nil},
+		{"custom outside scope", []string{"argocd-custom"}},
+		{"empty cannot widen access", []string{""}},
+		{"invalid namespace", []string{"Argo_Custom"}},
+		{"duplicate namespace", []string{"apps-only", "apps-only"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			app := destinedTo(t, "cert-manager", "", "local-cluster")
 			app.SetNamespace("apps-only")
-			dyn := argoClient(app, clusterSecret("local", "local-cluster", argoInClusterServer))
-			dyn.PrependReactor("list", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
-				if action.GetNamespace() == "apps-only" {
-					return true, nil, forbidden("secrets")
-				}
-				return false, nil, nil
-			})
+			dyn := argoClient(app)
 			got, err := ReadReleases(t.Context(), Options{DynamicClient: dyn, Deployer: DeployerArgoCD,
-				Components: []Component{fixtureCertManager}, Namespaces: namespaces})
-			errorstest.WantError(t, err, errors.ErrCodeUnauthorized, "grant 'list secrets' in namespace \"apps-only\"")
+				Components: []Component{fixtureCertManager}, Namespaces: []string{"apps-only"}, ArgoNamespaces: tt.namespaces})
+			errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
 			if !reflect.DeepEqual(got, Releases{}) {
 				t.Fatalf("partial result: %+v", got)
 			}
+			for _, action := range dyn.Actions() {
+				if action.GetResource().Resource == "secrets" {
+					t.Errorf("invalid instance namespace performed a Secret read: %v", action)
+				}
+			}
 		})
 	}
 }
 
-// Real clients expose Continue on the wire; fake clients discard it before reactors.
+func TestReadReleasesNamedDestinationUsesOnlyInstanceSecrets(t *testing.T) {
+	for _, instance := range []string{"argocd", "argocd-custom"} {
+		for _, namespaces := range [][]string{{"apps-only", instance}, {instance, "apps-only"}} {
+			for _, deny := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/deny=%t", strings.Join(namespaces, "/"), deny), func(t *testing.T) {
+					app := destinedTo(t, "cert-manager", "", "local-cluster")
+					app.SetNamespace("apps-only")
+					local := clusterSecret("local", "local-cluster", argoInClusterServer)
+					local.SetNamespace(instance)
+					foreign := clusterSecret("foreign", "local-cluster", "https://other.example.com")
+					foreign.SetNamespace("apps-only")
+					dyn := argoClient(app, local, foreign)
+					dyn.PrependReactor("list", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+						if deny && action.GetNamespace() == "apps-only" {
+							return true, nil, forbidden("secrets")
+						}
+						return false, nil, nil
+					})
+					opts := Options{DynamicClient: dyn, Deployer: DeployerArgoCD,
+						Components: []Component{fixtureCertManager}, Namespaces: namespaces}
+					if instance != "argocd" {
+						opts.ArgoNamespaces = []string{instance}
+					}
+					got, err := ReadReleases(t.Context(), opts)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if len(got.Components["cert-manager"]) != 1 {
+						t.Fatalf("Application-only Secret changed resolution: %+v", got)
+					}
+					lists := 0
+					for _, action := range dyn.Actions() {
+						if action.GetResource().Resource == "secrets" {
+							lists++
+							if action.GetNamespace() != instance {
+								t.Errorf("cluster Secrets read outside instance namespace: %v", action)
+							}
+						}
+					}
+					if lists != 1 {
+						t.Errorf("cluster Secret Lists = %d, want 1", lists)
+					}
+				})
+			}
+		}
+	}
+}
+
+// Check the Continue token each namespace sends over the wire.
 func TestReadReleasesPagingAcrossNamespaces(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -444,7 +520,8 @@ func TestReadReleasesPagingAcrossNamespaces(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, err := ReadReleases(t.Context(), Options{Client: typed, DynamicClient: dyn, Deployer: tt.deployer,
-				Components: []Component{fixtureCertManager}, Namespaces: []string{"tenant-a", "tenant-b"}, MaxPages: 5})
+				Components: []Component{fixtureCertManager}, Namespaces: []string{"tenant-a", "tenant-b"},
+				ArgoNamespaces: []string{"tenant-a", "tenant-b"}, MaxPages: 5})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -26,14 +26,16 @@ import (
 // readAccess is request-local API scope and a shared List-call budget.
 // A nil value preserves the internal readers' cluster-wide, unlimited defaults.
 type readAccess struct {
-	namespaces []string
-	maxPages   int
-	pages      int
+	namespaces     []string
+	argoNamespaces []string
+	maxPages       int
+	pages          int
 }
 
 func (o Options) scope() scope {
 	within := deployerScope(o.Deployer, o.Components)
-	within.access = &readAccess{namespaces: slices.Clone(o.Namespaces), maxPages: o.MaxPages}
+	within.access = &readAccess{namespaces: slices.Clone(o.Namespaces),
+		argoNamespaces: slices.Clone(o.ArgoNamespaces), maxPages: o.MaxPages}
 
 	return within
 }
@@ -44,6 +46,17 @@ func (a *readAccess) listNamespaces() []string {
 	}
 
 	return a.namespaces
+}
+
+func (a *readAccess) listArgoNamespaces() []string {
+	if a == nil || len(a.namespaces) == 0 {
+		return []string{metav1.NamespaceAll}
+	}
+	if len(a.argoNamespaces) == 0 {
+		return []string{argoDefaultNamespace}
+	}
+
+	return a.argoNamespaces
 }
 
 // beforeList checks admission before network work, including auxiliary reads.

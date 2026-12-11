@@ -145,10 +145,15 @@ type Options struct {
 	// destination. Empty preserves cluster-wide reads. Entries must be distinct,
 	// nonempty namespace names. Operator plans may only be read if their
 	// namespace is included. Unresolved named destinations follow the existing
-	// unproven/error rules. Resolving named destinations requires including every
-	// Argo instance namespace and permission to list Secrets in every entry,
-	// including namespaces used only for Applications.
+	// unproven/error rules. Resolving named destinations requires including the
+	// ArgoNamespaces and permission to list Secrets only in those namespaces.
 	Namespaces []string
+
+	// ArgoNamespaces names Argo CD instance namespaces for cluster Secret reads
+	// when Namespaces is set. Empty defaults to "argocd"; custom or multiple
+	// instances must be named explicitly. Each must be included in Namespaces.
+	// Ignored when Namespaces is empty, preserving cluster-wide Secret reads.
+	ArgoNamespaces []string
 
 	// MaxPages caps List calls across all namespaces and resources, including
 	// empty pages and Argo CD's auxiliary reads. Zero is unlimited. Exhaustion
@@ -404,16 +409,18 @@ func (o Options) validate() error {
 	if o.MaxPages < 0 {
 		return errors.New(errors.ErrCodeInvalidRequest, "inventory MaxPages must not be negative")
 	}
-	seenNamespaces := make(map[string]struct{}, len(o.Namespaces))
-	for _, namespace := range o.Namespaces {
-		if problems := validation.IsDNS1123Label(namespace); len(problems) > 0 {
-			return errors.New(errors.ErrCodeInvalidRequest,
-				fmt.Sprintf("inventory namespace %q is not a namespace name: %s", namespace, strings.Join(problems, "; ")))
+	for _, namespaces := range [][]string{o.Namespaces, o.ArgoNamespaces} {
+		seenNamespaces := make(map[string]struct{}, len(namespaces))
+		for _, namespace := range namespaces {
+			if problems := validation.IsDNS1123Label(namespace); len(problems) > 0 {
+				return errors.New(errors.ErrCodeInvalidRequest,
+					fmt.Sprintf("inventory namespace %q is not a namespace name: %s", namespace, strings.Join(problems, "; ")))
+			}
+			if _, duplicate := seenNamespaces[namespace]; duplicate {
+				return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("inventory namespace %q was requested twice", namespace))
+			}
+			seenNamespaces[namespace] = struct{}{}
 		}
-		if _, duplicate := seenNamespaces[namespace]; duplicate {
-			return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf("inventory namespace %q was requested twice", namespace))
-		}
-		seenNamespaces[namespace] = struct{}{}
 	}
 
 	if problems := validation.IsDNS1123Label(o.operatorNamespace()); len(problems) > 0 {
