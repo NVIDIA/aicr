@@ -749,14 +749,27 @@ of the Network Operator chart. It reads these `networkoperator` values:
 | `ofedDriver.upgradePolicy.drain.timeoutSeconds` | Drain timeout of a driver upgrade; `0` waits without a limit | `300` |
 | `ofedDriver.repoConfig.name` | ConfigMap of package repositories mounted into the DOCA build, for a kernel that comes from one | none; `repoConfig` is left out |
 
-The scheduling flags (`--system-node-selector`, `--system-node-toleration`,
-`--accelerated-node-selector`, `--accelerated-node-toleration`) do not reach
-the policy. Set the affinity or a toleration list with `--set-json`. An
-affinity object is merged key by key into the recipe's, which is empty by
-default; lists inside it are replaced. A toleration list replaces the
-recipe's, so repeat the entries you want to keep. `[]` leaves the list out
-of the policy; a recipe whose values do not set a list gets the entries in
-the table:
+`--accelerated-node-toleration` adds to `nicClusterPolicy.tolerations`: the
+recipe's two entries stay and the flag's follow, as for gpu-operator's
+`daemonsets.tolerations`. When the flag is not given, its default is added
+instead, a toleration for every taint. The fabric DaemonSets then no longer
+wait for a taint on a node with Mellanox NICs to be removed. That includes
+Nodewright's runtime-required taint, the one `--workload-gate` sets, and the
+taints a node carries while it initializes. A flag entry is added even when
+it names a taint the recipe already tolerates. A recipe whose
+`network-operator` overrides do not set the list, such as one saved by an
+earlier release, has it replaced instead: by the flag's entries, or by the
+default alone when the flag is not given.
+
+The other scheduling flags (`--system-node-selector`,
+`--system-node-toleration`, `--accelerated-node-selector`) do not reach the
+policy. Set the affinity or a toleration list with `--set-json`. An affinity
+object is merged key by key into the recipe's, which is empty by default;
+lists inside it are replaced. A toleration list set this way is final:
+neither the flag nor its default is added to it, so repeat the entries you
+want to keep. `[]` leaves the list out of the policy; a recipe whose values
+do not set `nicClusterPolicy.deploymentTolerations` gets the entry in the
+table. This keeps the recipe's two fabric tolerations and adds a third:
 
 ```bash
 aicr bundle --recipe recipe.yaml \
@@ -789,7 +802,9 @@ point or an exponent, a hexadecimal float such as `0x1p4`, and the words
 
 As with the daemon resources above, the policy is rendered when the bundle is
 generated under every deployer except `flux`, so a `--dynamic` path on these
-values takes an install-time value only there.
+values takes an install-time value only there. A `--dynamic` path on
+`nicClusterPolicy.tolerations` also keeps the flag and its default from being
+added to the list.
 
 ### Required and install-time secret inputs
 
