@@ -915,6 +915,21 @@ test('flags image and chart sources main does not use', async t => {
       'flags: image source changed, publisher not checked: `tests/chainsaw/x/values.yaml`',
     ],
     [
+      'an edit in one mapping does not cover a removal in another',
+      '@@ -1,8 +1,7 @@\n image:\n-  repository: percona/mongodb\n   tag: "8.0"\n   pullPolicy: IfNotPresent\n initImage:\n-  repository: percona/init\n+  repository: percona/init2\n   tag: "1.0"',
+      'flags: image source changed, publisher not checked: `tests/chainsaw/x/values.yaml`',
+    ],
+    [
+      'an addition after unchanged lines does not replace an earlier removal',
+      '@@ -1,5 +1,5 @@\n a:\n-  repository: percona/x\n   tag: "1"\n b:\n+  repository: percona/y\n   tag: "2"',
+      'flags: image source changed, publisher not checked: `tests/chainsaw/x/values.yaml`',
+    ],
+    [
+      'an in-place edit is read through its replacement',
+      '@@ -1,3 +1,3 @@\n image:\n-  repository: percona/mongodb\n+  repository: percona/mongodb2\n   tag: "8.0"',
+      'no flags',
+    ],
+    [
       'removing a repository override hands it to the chart default',
       '@@ -1,3 +1,2 @@\n mysql:\n   registry: docker.io\n-  repository: library/mysql',
       'flags: image source changed, publisher not checked: `tests/chainsaw/x/values.yaml`',

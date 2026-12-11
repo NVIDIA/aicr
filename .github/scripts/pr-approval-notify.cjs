@@ -415,17 +415,38 @@ const helmRegistry = /^(\s*)["']?registry["']?\s*:\s*["']?([^\s"'#]*)["']?\s*(?:
 const helmRepository = /^(\s*)["']?repository["']?\s*:\s*["']?([^\s"'#]*)["']?\s*(?:#.*)?$/;
 const helmSiblingReach = 3;
 
-// Returns the patch as hunks: the lines the new file holds, and the removed ones.
+// Returns the patch as hunks: the lines the new file holds, and the removed
+// ones. A removed line's replacement is the added line at the same position in
+// its run of removals and additions, which is how an in-place edit appears.
 function patchHunks(file) {
   const hunks = [];
+  let removedRun = [];
+  let addedInRun = 0;
   for (const line of typeof file.patch === 'string' ? file.patch.split('\n') : []) {
     if (line.startsWith('@@')) {
       hunks.push({ lines: [], removed: [] });
+      removedRun = [];
+      addedInRun = 0;
     } else if (hunks.length > 0 && line.length <= longLineLimit + 1) {
+      const text = line.slice(1);
       if (line.startsWith('-')) {
-        hunks.at(-1).removed.push(line.slice(1));
+        if (addedInRun > 0) {
+          removedRun = [];
+          addedInRun = 0;
+        }
+        const removed = { text, replacement: null };
+        removedRun.push(removed);
+        hunks.at(-1).removed.push(removed);
+      } else if (line.startsWith('+')) {
+        if (addedInRun < removedRun.length) {
+          removedRun[addedInRun].replacement = text;
+        }
+        addedInRun++;
+        hunks.at(-1).lines.push({ added: true, text });
       } else {
-        hunks.at(-1).lines.push({ added: line.startsWith('+'), text: line.slice(1) });
+        removedRun = [];
+        addedInRun = 0;
+        hunks.at(-1).lines.push({ added: false, text });
       }
     }
   }
@@ -450,12 +471,12 @@ function helmSibling(lines, index, pattern, indent) {
 }
 
 // Removing a registry or repository override hands the choice back to the
-// chart default, which the screen cannot read; an edit that replaces it in
-// the same hunk is read through the added line instead.
+// chart default, which the screen cannot read; an in-place edit is read
+// through its replacement instead.
 function removedHelmSource(hunk) {
-  return hunk.removed.some(text => [helmRegistry, helmRepository].some(pattern => {
+  return hunk.removed.some(({ text, replacement }) => [helmRegistry, helmRepository].some(pattern => {
     const match = pattern.exec(text);
-    return match && !hunk.lines.some(line => line.added && pattern.exec(line.text)?.[1] === match[1]);
+    return match && (replacement === null || pattern.exec(replacement)?.[1] !== match[1]);
   }));
 }
 
