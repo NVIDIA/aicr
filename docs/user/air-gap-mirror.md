@@ -84,8 +84,9 @@ version the recipe deploys. With `--data`, `components/<name>/images.yaml` in
 the data directory replaces the embedded one. A declared image is listed at the
 reference the file names. A `--set` override of the registry or tag the
 operator reads does not change it. When the deployed chart version has no
-entry, the component's declared images are omitted with a warning, and a
-malformed `images.yaml` fails the command. See
+entry, the component's declared images are omitted with a warning. A
+malformed `images.yaml`, or one with `manifests` entries on a component that
+deploys a Helm chart, fails the command. See
 [Declared Images](../contributor/component.md#declared-images).
 
 **Enforcing signatures on the mirror:** to admit only images you have signed,
@@ -357,8 +358,9 @@ generate the deployment-specific manifest for a specific deployment.
 > component with no `images.yaml` in the data source, such as an
 > `--external-only` directory that does not provide one, declares nothing and
 > gives no warning. Invalid members in a recognized mapping-valued `image` or
-> `scalingPodImage` descriptor, a malformed `images.yaml`, and an `images.yaml`
-> read that times out or is canceled, are the exception: `mirror list` exits
+> `scalingPodImage` descriptor, a malformed `images.yaml`, an `images.yaml`
+> with `manifests` entries on a component that deploys a Helm chart, and an
+> `images.yaml` read that times out or is canceled, are the exception: `mirror list` exits
 > nonzero
 > instead of emitting a known-incomplete image set. To find images a running
 > cluster uses that the list misses, such as ones an operator launches that no

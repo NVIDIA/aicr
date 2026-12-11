@@ -830,8 +830,10 @@ charts:
           source: Default of the operator's --init-image flag, which the vendored Deployment does not set.
   ```
 
-  Only the parser reads `manifests` today. Until the BOM,
-  `TestDeclaredImagesAnchored` and `aicr mirror list` read it, which
+  A component that deploys a Helm chart and has `manifests` entries fails
+  `make bom-docs`, `TestDeclaredImagesAnchored` and `aicr mirror list`.
+  Nothing reads the launched images of a `manifests` entry yet. Until the
+  BOM, `TestDeclaredImagesAnchored` and `aicr mirror list` do, which
   follows in [#3659](https://github.com/NVIDIA/aicr/issues/3659), a
   component with no chart that has the file fails `make bom-docs`, and
   `aicr mirror list` warns on it and omits its declared images.
