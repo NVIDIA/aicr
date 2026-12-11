@@ -599,6 +599,16 @@ registry that overrides a component's registry default (`defaultVersion` /
 explicit pin still wins. See
 issue [#1616](https://github.com/NVIDIA/aicr/issues/1616).
 
+A Helm pin that changes a component's chart source, name or version also
+turns off the chart digest check for a component whose registry entry sets
+`helm.defaultDigest`. That digest names the registry's own source, chart and
+version, so `aicr bundle --vendor-charts` vendors the pinned chart unchecked
+in every recipe that inherits the pin. An overlay cannot supply a digest of
+its own: a `componentRef` that sets `archiveDigest` is rejected. To keep the
+check on a version you choose, override the registry entry with that version
+and its digest instead of pinning in an overlay. See
+[Vendoring Charts for Air-Gap](../user/cli-reference.md#vendoring-charts-for-air-gap).
+
 A pin of a component with a `recipes/components/<name>/images.yaml` also
 needs an entry in that file for the pinned version, in the repository or in
 the `--data` tree's copy. Without one, `aicr mirror list` omits the images
