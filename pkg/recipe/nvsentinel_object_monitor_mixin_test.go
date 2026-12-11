@@ -379,13 +379,15 @@ func TestObjectMonitorImagePinnedEverywhere(t *testing.T) {
 //	                 nvidia-cuda-validator (a ClusterPolicy-owned Pod, not a
 //	                 DaemonSet).
 //	network-operator verified in the v26.7.0 source and its heterogeneous
-//	                 cluster documentation, and carried to v26.7.1 because
-//	                 that release changes nothing under pkg/ or manifests/
-//	                 (where the per-operand label is stamped). The preceding
+//	                 cluster documentation, and carried to v26.10.1 because
+//	                 the v26.7.0...v26.10.1 diff changes no ds-owner line
+//	                 under pkg/ or manifests/ (where the per-operand label is
+//	                 stamped). The preceding
 //	                 26.4.1 behavior was exercised on Kind against a
 //	                 hand-written NicClusterPolicy, on the mofed driver and
 //	                 rdma-shared-dp operands. No AICR hardware cluster with
-//	                 network-operator was available to confirm 26.7.x; treat
+//	                 network-operator was available to confirm 26.7.x or
+//	                 26.10.x; treat
 //	                 this as the weaker of the two.
 var objectMonitorOperandIdentities = []struct {
 	component    string
@@ -403,7 +405,7 @@ var objectMonitorOperandIdentities = []struct {
 	},
 	{
 		component:    "network-operator",
-		verifiedAt:   "26.7.1",
+		verifiedAt:   "26.10.1",
 		label:        "ds-owner",
 		policy:       "network-operator-pod-health",
 		notCoveredBy: "nv-ipam-node, which omits the label upstream",

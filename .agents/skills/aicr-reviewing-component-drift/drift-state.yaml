@@ -174,17 +174,21 @@ reviews:
       migration
   - component: network-operator
     from: 26.7.1
-    to: 26.10.0
+    to: 26.10.1
     candidates:
-      - minor 26.10.0
-    verdict: defer
-    reviewed: 2026-11-23
+      - minor 26.10.0   # report run 47770184304 (2026-12-07)
+      - minor 26.10.1   # from the NGC chart (2026-12-11), ahead of any report
+    recommends: "26.10.1"
+    verdict: take
+    reviewed: 2026-12-11
     reason: >-
-      No values path lost and the 9 CRDs keep their served versions, but
-      26.10.1-rc.1 is already out and NVIDIA's docs report a GB200 (NVLink 5)
-      issue where GPU driver pods block DOCA-OFED driver updates; the GitHub
-      release body does not mention it, so it is unconfirmed.
-    revisit_when: 26.10.1 is released, with the GB200 note checked
+      No values path lost; the 19 CRDs keep their served versions and only
+      gain fields. 26.10.1 differs from 26.10.0 in image tags only, and its
+      maintenance-operator image carries the Pod-cache fix
+      (Mellanox/maintenance-operator#277) that 26.10.0 lacks. The NVLink 5
+      note is a GPU Operator known issue (nvlsm holds ib_umad during a
+      containerized DOCA-OFED install), not specific to this release.
+    revisit_when: "#4308 lands"
   - component: nktp
     from: 0.2.0
     to: 0.3.0

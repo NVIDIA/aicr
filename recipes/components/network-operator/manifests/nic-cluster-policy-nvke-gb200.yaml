@@ -26,7 +26,7 @@
 # No ibKubernetes: VF partition membership follows the fabric SM's policy for
 # the PF GUIDs, which this recipe has no UFM access to set.
 #
-# multus runs thick (Network Operator >= 26.10.0, pinned in the overlay). Thin
+# multus runs thick (Network Operator >= 26.10.0). Thin
 # multus copies the service-account token into a host kubeconfig once, under
 # --skip-config-watch, and NVKE's API server runs
 # --service-account-extend-token-expiration=false, so that copy expires after
@@ -68,20 +68,20 @@ spec:
   nvIpam:
     image: nvidia-k8s-ipam
     repository: nvcr.io/nvidia/mellanox
-    # renovate: datasource=docker depName=nvcr.io/nvidia/mellanox/nvidia-k8s-ipam tag=network-operator-v26.10.0
-    version: sha256:f2f35a3576a03ef1f05a589185f8150f49ca0d60019917ad8a2a8749688c1b32
+    # renovate: datasource=docker depName=nvcr.io/nvidia/mellanox/nvidia-k8s-ipam tag=network-operator-v26.10.1
+    version: sha256:562a435ce3c1fc01e454ce769a1c673a8074432c2ba8a1eff88a46cf745ce285
     enableWebhook: false
   secondaryNetwork:
     cniPlugins:
       image: plugins
       repository: nvcr.io/nvidia/mellanox
-      # renovate: datasource=docker depName=nvcr.io/nvidia/mellanox/plugins tag=network-operator-v26.10.0
-      version: sha256:75408477333bb2aed761dafb521f34c91f734f969384882bb385ab1c892ccbdf
+      # renovate: datasource=docker depName=nvcr.io/nvidia/mellanox/plugins tag=network-operator-v26.10.1
+      version: sha256:cc0365370672a9e305bc981ba43866e54128add78f979a3a7de312c99b9a4876
     multus:
       image: multus-cni
       repository: nvcr.io/nvidia/mellanox
-      # renovate: datasource=docker depName=nvcr.io/nvidia/mellanox/multus-cni tag=network-operator-v26.10.0
-      version: sha256:f4539e04013284b4c37021766852a8702190ac4b7d4e100dd15a5da883a43ec8
+      # renovate: datasource=docker depName=nvcr.io/nvidia/mellanox/multus-cni tag=network-operator-v26.10.1
+      version: sha256:0ccf0166d970367966c7c747b5e3d9c53a62a23832351c0505cf137fabcdc457
       deploymentType: thick
       # Operator default is 50Mi limit and 100m CPU limit: kube-multus is OOM-killed
       # and throttled on pod start (#4292).
