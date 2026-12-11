@@ -253,6 +253,27 @@ func TestBuildEnvVars_RunID(t *testing.T) {
 	t.Error("AICR_RUN_ID not set on the agent container")
 }
 
+func TestBuildEnvVars_RequireNetworkTopology(t *testing.T) {
+	for _, require := range []bool{false, true} {
+		d := NewDeployer(fake.NewClientset(), Config{
+			Namespace:              "default",
+			Image:                  "test:latest",
+			Output:                 "cm://default/aicr-snapshot",
+			DiscoverNetwork:        true,
+			RequireNetworkTopology: require,
+		})
+		found := false
+		for _, e := range d.buildEnvVars() {
+			if e.Name == "AICR_REQUIRE_NETWORK_TOPOLOGY" {
+				found = e.Value == "true"
+			}
+		}
+		if found != require {
+			t.Errorf("RequireNetworkTopology=%v: AICR_REQUIRE_NETWORK_TOPOLOGY=true set = %v", require, found)
+		}
+	}
+}
+
 func TestBuildEnvVars_RuntimeClassName(t *testing.T) {
 	tests := []struct {
 		name             string

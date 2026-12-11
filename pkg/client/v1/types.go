@@ -202,10 +202,12 @@ type AgentConfig struct {
 	// it afterwards when Cleanup is set. The daemon runs on the nodes
 	// NodeSelector matches, or the nvidia.com/gpu.present=true nodes when
 	// it is unset; with neither, CollectSnapshot returns
-	// ErrCodeInvalidRequest, as it does without DiscoverNetwork. A cluster that already has NicDevice objects
-	// is refused with ErrCodeConflict. Unlike the agent's own access this is
-	// a cluster write: a privileged DaemonSet, a ClusterRole and binding,
-	// and the daemon's CRDs.
+	// ErrCodeInvalidRequest, as it does without DiscoverNetwork. A cluster
+	// that already has NicDevice objects is refused with ErrCodeConflict.
+	// Unlike the agent's own access this is a cluster write: a namespace
+	// labeled for privileged pods, a privileged DaemonSet, a ClusterRole and
+	// binding, and the daemon's CRDs. With it set, a discovery that fails
+	// fails the snapshot.
 	BootstrapNICDaemon bool
 
 	// AKSGPUPoolsPath points at an operator-supplied

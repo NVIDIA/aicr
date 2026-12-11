@@ -77,18 +77,21 @@ const (
 // NICDaemonWatchRetryDelay spaces re-lists after the apiserver closes a
 // bootstrap watch early. NICDaemonDiagnosisTimeout bounds the reads that
 // explain a rollout that timed out, and NICDaemonFailureEventLimit caps the
-// warning events quoted there. NICDaemonBootstrapBudget is what
+// warning events quoted there. NICDaemonNodePatchConcurrency caps the
+// parallel node patches that remove the daemon's node label.
+// NICDaemonBootstrapBudget is what
 // Client.CollectSnapshot adds to its deadline when the bootstrap is
 // requested, so the bootstrap does not consume the agent Job's completion
 // budget.
 const (
-	NICDaemonReadyTimeout      = 5 * time.Minute
-	NICDeviceWaitTimeout       = 3 * time.Minute
-	NICDaemonTeardownTimeout   = 2 * time.Minute
-	NICDaemonWatchRetryDelay   = 2 * time.Second
-	NICDaemonDiagnosisTimeout  = 10 * time.Second
-	NICDaemonFailureEventLimit = 5
-	NICDaemonBootstrapBudget   = NICDaemonReadyTimeout + NICDeviceWaitTimeout + time.Minute
+	NICDaemonReadyTimeout         = 5 * time.Minute
+	NICDeviceWaitTimeout          = 3 * time.Minute
+	NICDaemonTeardownTimeout      = 2 * time.Minute
+	NICDaemonWatchRetryDelay      = 2 * time.Second
+	NICDaemonDiagnosisTimeout     = 10 * time.Second
+	NICDaemonFailureEventLimit    = 5
+	NICDaemonNodePatchConcurrency = 16
+	NICDaemonBootstrapBudget      = NICDaemonReadyTimeout + NICDeviceWaitTimeout + time.Minute
 )
 
 // Network topology collector constants. Network discovery delegates to

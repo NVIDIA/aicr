@@ -28,6 +28,7 @@ import (
 	"aicr.run/pkg/collector"
 	"aicr.run/pkg/collector/k8s"
 	"aicr.run/pkg/collector/topology"
+	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/fingerprint"
 	"aicr.run/pkg/header"
@@ -82,8 +83,7 @@ type NodeSnapshotter struct {
 // on a GPU node. Otherwise, it runs collectors locally in parallel.
 // Individual collector failures are logged and skipped — the snapshot
 // contains all measurements that could be successfully collected. The network
-// collector is the exception: it runs only on explicit operator input, so its
-// failure fails the snapshot.
+// collector fails the snapshot only when AICR_REQUIRE_NETWORK_TOPOLOGY is set.
 func (n *NodeSnapshotter) Measure(ctx context.Context) error {
 	if n.AgentConfig != nil {
 		return n.measureWithAgent(ctx)
@@ -152,6 +152,34 @@ func parseDiscoverNetworkEnv() bool {
 		return false
 	}
 	return b
+}
+
+// requireNetworkTopologyEnv is set on the agent Job when the run bootstrapped
+// the nic-configuration-daemon. It makes a network collector failure fail the
+// snapshot.
+const requireNetworkTopologyEnv = "AICR_REQUIRE_NETWORK_TOPOLOGY"
+
+func parseRequireNetworkTopologyEnv() bool {
+	val := strings.TrimSpace(os.Getenv(requireNetworkTopologyEnv))
+	if val == "" {
+		return false
+	}
+	b, err := strconv.ParseBool(val)
+	if err != nil {
+		slog.Warn("invalid "+requireNetworkTopologyEnv+" value, ignoring",
+			slog.String("value", val))
+		return false
+	}
+	return b
+}
+
+// networkTopologySkipNotice announces that a failed network collector will
+// fail the snapshot. Until then the snapshot is written without the
+// NetworkTopology measurement.
+var networkTopologySkipNotice = deprecation.Notice{
+	Subject:   "writing a snapshot without NetworkTopology when --discover-network or --cluster-config fails",
+	RemovedIn: "v2.0.0",
+	Anchor:    "snapshots-written-without-networktopology-when-network-discovery-fails",
 }
 
 // measure collects configuration measurements from the current node.
@@ -300,7 +328,7 @@ func (n *NodeSnapshotter) runCollectors(ctx context.Context, snap *Snapshot) err
 
 	// collectSafe logs a collector failure and carries on without its
 	// measurement. It takes ctx as a parameter so the errgroup-derived
-	// context is honored when collectRequired cancels the group.
+	// context is honored when a required collector cancels the group.
 	collectSafe := func(ctx context.Context, name string, c collector.Collector) func() error {
 		return func() error {
 			if err := collect(ctx, name, c); err != nil {
@@ -312,24 +340,32 @@ func (n *NodeSnapshotter) runCollectors(ctx context.Context, snap *Snapshot) err
 		}
 	}
 
-	// collectRequired fails the snapshot when the collector fails.
-	collectRequired := func(ctx context.Context, name string, c collector.Collector) func() error {
+	// collectNetwork runs the network collector, which is inactive unless
+	// --cluster-config or --discover-network asked for it. Its failure
+	// fails the snapshot only when requireNetworkTopologyEnv is set.
+	collectNetwork := func(ctx context.Context, c collector.Collector) func() error {
+		const name = "network"
+		if parseRequireNetworkTopologyEnv() {
+			return func() error { return collect(ctx, name, c) }
+		}
 		return func() error {
-			return collect(ctx, name, c)
+			if err := collect(ctx, name, c); err != nil {
+				slog.Warn("failed to collect "+name+" - skipping",
+					slog.String("collector", name),
+					slog.String("error", err.Error()))
+				deprecation.Warn(networkTopologySkipNotice)
+			}
+			return nil
 		}
 	}
 
-	// Launch all collectors in parallel. All but the network collector
-	// degrade gracefully on error. The network collector is inactive unless
-	// --cluster-config or --discover-network asked for it, so an error from
-	// it is a failed explicit request and fails the snapshot.
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(collectSafe(gctx, "k8s", n.Factory.CreateKubernetesCollector()))
 	g.Go(collectSafe(gctx, "systemd", n.Factory.CreateSystemDCollector()))
 	g.Go(collectSafe(gctx, "os", n.Factory.CreateOSCollector()))
 	g.Go(collectSafe(gctx, "gpu", n.Factory.CreateGPUCollector()))
 	g.Go(collectSafe(gctx, "topology", n.Factory.CreateNodeTopologyCollector()))
-	g.Go(collectRequired(gctx, "network", n.Factory.CreateNetworkCollector()))
+	g.Go(collectNetwork(gctx, n.Factory.CreateNetworkCollector()))
 
 	return g.Wait()
 }

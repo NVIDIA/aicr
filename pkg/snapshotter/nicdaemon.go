@@ -16,6 +16,7 @@ package snapshotter
 
 import (
 	"context"
+	"encoding/json"
 	stderrors "errors"
 	"io/fs"
 	"log/slog"
@@ -63,6 +64,7 @@ var (
 	ensureNICDaemon               = nicconfigdaemon.Ensure
 	cleanupNICDaemon              = nicconfigdaemon.Cleanup
 	waitNICDaemonNamespaceDeleted = nicconfigdaemon.WaitForNamespaceDeleted
+	launchKitDefaults             = l8kconfig.DefaultLaunchKitConfig
 	nicDaemonReadyTimeout         = defaults.NICDaemonReadyTimeout
 	nicDeviceWaitTimeout          = defaults.NICDeviceWaitTimeout
 )
@@ -77,7 +79,23 @@ const (
 
 	// openShiftConfigGroup is served only by OpenShift.
 	openShiftConfigGroup = "config.openshift.io"
+
+	// nicDaemonWaitLabel is the node label the daemon sets to "true" when it
+	// starts (NodeNicConfigurationWaitLabel in nic-configuration-operator's
+	// pkg/consts). Nothing clears it when the daemon is removed.
+	nicDaemonWaitLabel = "network.nvidia.com/operator.nic-configuration.wait"
 )
+
+// nicDaemonPodSecurityLabels admit the daemon's privileged hostPID pods on a
+// cluster whose Pod Security default is baseline or restricted.
+var nicDaemonPodSecurityLabels = func() map[string]string {
+	const level = "privileged"
+	return map[string]string{
+		"pod-security.kubernetes.io/enforce": level,
+		"pod-security.kubernetes.io/audit":   level,
+		"pod-security.kubernetes.io/warn":    level,
+	}
+}()
 
 var nicDeviceGVR = schema.GroupVersionResource{
 	Group:    "configuration.net.nvidia.com",
@@ -109,12 +127,13 @@ func newControllerRuntimeClient(restConfig *rest.Config) (ctrlclient.Client, err
 }
 
 // wrapNICDaemonErr classifies a bootstrap failure: a dead context first, so
-// an operator abort is not reported as an internal error, then RBAC denial.
+// an operator abort is not reported as an internal error, then a denied or
+// unauthenticated request.
 func wrapNICDaemonErr(ctx context.Context, err error, message string) error {
 	switch {
 	case ctx.Err() != nil:
 		return errors.WrapCtxErr(ctx.Err(), errors.ErrCodeTimeout, message)
-	case apierrors.IsForbidden(err):
+	case apierrors.IsForbidden(err), apierrors.IsUnauthorized(err):
 		return errors.Wrap(errors.ErrCodeUnauthorized, message, err)
 	default:
 		return errors.PropagateOrWrap(err, errors.ErrCodeInternal, message)
@@ -130,7 +149,8 @@ func wrapNICDaemonErr(ctx context.Context, err error, message string) error {
 // The daemon applies the spec of every NicDevice on its node and deletes the
 // ones it does not observe, so the bootstrap refuses a cluster that already
 // has NicDevice objects. With none, and no operator to write a spec, the
-// daemon inventories and publishes, nothing else.
+// daemon inventories and publishes, and sets nicDaemonWaitLabel on its node;
+// teardown removes that label from the nodes that did not carry it.
 //
 // A failure after the first write removes what was written whatever
 // config.Cleanup says: Cleanup keeps a working daemon, not a partial install
@@ -148,7 +168,7 @@ func bootstrapNICDaemon(ctx context.Context, clientset k8sclient.Interface, rest
 		logExistingNICDaemon(existing)
 		return func() {}, nil
 	}
-	nodes, err := nicDaemonNodes(ctx, clientset, config.NodeSelector)
+	nodes, unlabeled, err := nicDaemonNodes(ctx, clientset, config.NodeSelector)
 	if err != nil {
 		return nil, err
 	}
@@ -189,7 +209,7 @@ func bootstrapNICDaemon(ctx context.Context, clientset k8sclient.Interface, rest
 
 	//nolint:contextcheck // intentional: removal must run when the parent context is canceled
 	remove := func() {
-		if tearErr := tearDownNICDaemon(crClient, nicDevices, createdCRDs); tearErr != nil {
+		if tearErr := tearDownNICDaemon(crClient, clientset, nicDevices, createdCRDs, unlabeled); tearErr != nil {
 			slog.Warn("nic-configuration-daemon teardown failed - resources may remain in cluster",
 				slog.String("error", tearErr.Error()),
 				slog.String(attrNamespace, nicconfigdaemon.Namespace))
@@ -214,6 +234,10 @@ func bootstrapNICDaemon(ctx context.Context, clientset k8sclient.Interface, rest
 		return nil, wrapNICDaemonErr(ctx, err, "failed to bootstrap nic-configuration-daemon")
 	}
 	if err = recordNICDaemonCRDUIDs(ctx, crClient, createdCRDs); err != nil {
+		remove()
+		return nil, err
+	}
+	if err = admitNICDaemonPods(ctx, clientset); err != nil {
 		remove()
 		return nil, err
 	}
@@ -255,6 +279,24 @@ func rejectNICDaemonNamespace(agentNamespace, agentOutput string) error {
 	return errors.New(errors.ErrCodeInvalidRequest,
 		"--bootstrap-nic-daemon creates and removes the namespace "+nicconfigdaemon.Namespace+
 			"; run the agent and write its output in another namespace")
+}
+
+// admitNICDaemonPods sets nicDaemonPodSecurityLabels on the daemon's
+// namespace. It runs after nicconfigdaemon.Ensure, which replaces the labels
+// of a namespace that already exists, so the labels cannot be set first. Pods
+// the DaemonSet controller was refused before the patch are retried by it.
+func admitNICDaemonPods(ctx context.Context, clientset k8sclient.Interface) error {
+	patch, err := json.Marshal(map[string]any{
+		"metadata": map[string]any{"labels": nicDaemonPodSecurityLabels},
+	})
+	if err != nil {
+		return errors.Wrap(errors.ErrCodeInternal, "failed to encode the Pod Security labels", err)
+	}
+	if _, err = clientset.CoreV1().Namespaces().Patch(ctx, nicconfigdaemon.Namespace,
+		types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+		return wrapNICDaemonErr(ctx, err, "failed to label namespace "+nicconfigdaemon.Namespace+" for privileged pods")
+	}
+	return nil
 }
 
 // rejectOpenShift refuses the bootstrap on OpenShift, where the daemon's pods
@@ -388,15 +430,18 @@ func (a nicDaemonAccess) String() string {
 }
 
 // nicDaemonBootstrapAccess lists what the bootstrap issues itself: the
-// get-then-create nicconfigdaemon.Ensure makes per object, the reads and
-// watches the waits make, a delete for everything teardown removes (the
-// namespace delete cascades the namespaced objects), and the list of each
-// kind in crdNames that decides whether teardown may delete its CRD. Delete
-// is required even without cleanup, because a failed install is always
-// rolled back.
+// get-then-create nicconfigdaemon.Ensure makes per object, the namespace
+// patch that admits the pods, the reads and watches the waits make, a delete
+// for everything teardown removes (the namespace delete cascades the
+// namespaced objects), the node patch that removes nicDaemonWaitLabel, and
+// the list of each kind in crdNames that decides whether teardown may delete
+// its CRD. Delete and the node patch are required even without cleanup,
+// because a failed install is always rolled back.
 //
-// It cannot cover the apiserver's RBAC escalation check on the ClusterRole,
-// which needs the caller to hold every rule the role grants.
+// It cannot cover the apiserver's RBAC escalation checks: creating the
+// ClusterRole needs the caller to hold every rule the role grants or the
+// escalate verb, and creating the ClusterRoleBinding needs the same rules or
+// the bind verb.
 func nicDaemonBootstrapAccess(crdNames []string) []nicDaemonAccess {
 	const (
 		rbacGroup  = "rbac.authorization.k8s.io"
@@ -407,9 +452,11 @@ func nicDaemonBootstrapAccess(crdNames []string) []nicDaemonAccess {
 		watch      = "watch"
 	)
 	ns := nicconfigdaemon.Namespace
-	checks := make([]nicDaemonAccess, 0, 22+len(crdNames))
+	checks := make([]nicDaemonAccess, 0, 24+len(crdNames))
 	checks = append(checks,
 		nicDaemonAccess{resource: "nodes", verb: list},
+		nicDaemonAccess{resource: "nodes", verb: "patch"},
+		nicDaemonAccess{resource: "namespaces", verb: "patch"},
 		nicDaemonAccess{group: appsGroup, resource: daemonSets, verb: list, namespace: ns},
 		nicDaemonAccess{group: appsGroup, resource: daemonSets, verb: watch, namespace: ns},
 		nicDaemonAccess{group: nicDeviceGVR.Group, resource: nicDeviceGVR.Resource, verb: watch},
@@ -554,26 +601,26 @@ func recordNICDaemonCRDUIDs(ctx context.Context, c ctrlclient.Client, created ma
 // no NicDevice and fails read-only discovery, and the selector is where the
 // operator names the accelerated nodes. With no selector it is the nodes the
 // GPU Operator labeled, whether or not the agent Job was auto-targeted to
-// them.
-func nicDaemonNodes(ctx context.Context, clientset k8sclient.Interface, selector map[string]string) ([]string, error) {
+// them. unlabeled are the ones without nicDaemonWaitLabel.
+func nicDaemonNodes(ctx context.Context, clientset k8sclient.Interface, selector map[string]string) (names, unlabeled []string, err error) {
 	explicit := len(selector) > 0
 	if !explicit {
 		selector = map[string]string{defaults.GPUPresentNodeLabelKey: "true"}
 	}
 	labelSelector := labels.SelectorFromSet(selector).String()
-	names, err := readySchedulableNodeNames(ctx, clientset, labelSelector)
+	names, unlabeled, err = readySchedulableNodeNames(ctx, clientset, labelSelector)
 	switch {
 	case err != nil:
-		return nil, err
+		return nil, nil, err
 	case len(names) > 0:
-		return names, nil
+		return names, unlabeled, nil
 	case explicit:
-		return nil, errors.NewWithContext(errors.ErrCodeUnavailable,
+		return nil, nil, errors.NewWithContext(errors.ErrCodeUnavailable,
 			"no Ready, schedulable node matches the node selector "+labelSelector+
 				", so there is nowhere to run the nic-configuration-daemon",
 			map[string]any{"nodeSelector": labelSelector})
 	default:
-		return nil, errors.New(errors.ErrCodeInvalidRequest,
+		return nil, nil, errors.New(errors.ErrCodeInvalidRequest,
 			"--bootstrap-nic-daemon installs the daemon on the nodes --node-selector matches; none was given and no Ready, "+
 				"schedulable node carries "+labelSelector+", so pass --node-selector matching the GPU nodes")
 	}
@@ -582,21 +629,24 @@ func nicDaemonNodes(ctx context.Context, clientset k8sclient.Interface, selector
 // readySchedulableNodeNames leaves out NotReady and cordoned nodes: a
 // DaemonSet pod pinned to one never becomes Ready and would hold the
 // readiness wait to its timeout.
-func readySchedulableNodeNames(ctx context.Context, clientset k8sclient.Interface, labelSelector string) ([]string, error) {
+func readySchedulableNodeNames(ctx context.Context, clientset k8sclient.Interface, labelSelector string) (names, unlabeled []string, err error) {
 	nodes, err := clientset.CoreV1().Nodes().List(ctx, metav1.ListOptions{LabelSelector: labelSelector})
 	if err != nil {
-		return nil, wrapNICDaemonErr(ctx, err, "failed to list nodes for nic-configuration-daemon bootstrap")
+		return nil, nil, wrapNICDaemonErr(ctx, err, "failed to list nodes for nic-configuration-daemon bootstrap")
 	}
-	var names []string
 	for i := range nodes.Items {
 		node := &nodes.Items[i]
 		if node.Spec.Unschedulable || !nodeReady(node) {
 			continue
 		}
 		names = append(names, node.Name)
+		if _, labeled := node.Labels[nicDaemonWaitLabel]; !labeled {
+			unlabeled = append(unlabeled, node.Name)
+		}
 	}
 	sort.Strings(names)
-	return names, nil
+	sort.Strings(unlabeled)
+	return names, unlabeled, nil
 }
 
 func nodeReady(node *corev1.Node) bool {
@@ -612,7 +662,7 @@ func nodeReady(node *corev1.Node) bool {
 // configuration, so it tracks the pinned module's Network Operator release,
 // and pins it to the digest recorded for that release.
 func nicDaemonOptions(nodes []string) (nicconfigdaemon.Options, error) {
-	cfg, err := l8kconfig.DefaultLaunchKitConfig()
+	cfg, err := launchKitDefaults()
 	if err != nil {
 		return nicconfigdaemon.Options{}, errors.Wrap(errors.ErrCodeInternal,
 			"failed to load k8s-launch-kit default configuration", err)
@@ -880,11 +930,19 @@ func waitNICDevices(ctx context.Context, nicDevices dynamic.Interface, nodes []s
 		slog.Any("nodesWithoutNicDevice", unpublished))
 }
 
-// tearDownNICDaemon removes the bootstrapped daemon and the CRDs the
-// bootstrap created. Each step has its own deadline, because
-// nicconfigdaemon.WaitForNamespaceDeleted polls to its context's deadline and
-// would otherwise leave none for the CRD deletes.
-func tearDownNICDaemon(c ctrlclient.Client, nicDevices dynamic.Interface, createdCRDs map[string]types.UID) error {
+// tearDownNICDaemon removes the bootstrapped daemon, nicDaemonWaitLabel from
+// the unlabeled nodes, and the CRDs the bootstrap created. Each step has its
+// own deadline, because nicconfigdaemon.WaitForNamespaceDeleted polls to its
+// context's deadline and would otherwise leave none for the later steps. The
+// label goes after the namespace, once no daemon pod is left to set it again.
+func tearDownNICDaemon(
+	c ctrlclient.Client,
+	clientset k8sclient.Interface,
+	nicDevices dynamic.Interface,
+	createdCRDs map[string]types.UID,
+	unlabeled []string,
+) error {
+
 	var errs []error
 
 	cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), defaults.K8sCleanupTimeout)
@@ -898,6 +956,12 @@ func tearDownNICDaemon(c ctrlclient.Client, nicDevices dynamic.Interface, create
 		errs = append(errs, err)
 	}
 	cancelWait()
+
+	labelCtx, cancelLabels := context.WithTimeout(context.Background(), defaults.K8sCleanupTimeout)
+	if err := removeNICDaemonWaitLabel(labelCtx, clientset, unlabeled); err != nil {
+		errs = append(errs, err)
+	}
+	cancelLabels()
 
 	crdCtx, cancelCRDs := context.WithTimeout(context.Background(), defaults.K8sCleanupTimeout)
 	defer cancelCRDs()
@@ -913,6 +977,30 @@ func tearDownNICDaemon(c ctrlclient.Client, nicDevices dynamic.Interface, create
 	return nil
 }
 
+// removeNICDaemonWaitLabel removes nicDaemonWaitLabel from nodes. A node that
+// no longer exists is skipped.
+func removeNICDaemonWaitLabel(ctx context.Context, clientset k8sclient.Interface, nodes []string) error {
+	patch, err := json.Marshal(map[string]any{
+		"metadata": map[string]any{"labels": map[string]any{nicDaemonWaitLabel: nil}},
+	})
+	if err != nil {
+		return errors.Wrap(errors.ErrCodeInternal, "failed to encode the node label patch", err)
+	}
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(defaults.NICDaemonNodePatchConcurrency)
+	for _, node := range nodes {
+		g.Go(func() error {
+			_, patchErr := clientset.CoreV1().Nodes().Patch(gctx, node, types.MergePatchType, patch, metav1.PatchOptions{})
+			if patchErr != nil && !apierrors.IsNotFound(patchErr) {
+				return errors.Wrap(errors.ErrCodeInternal,
+					"failed to remove the label "+nicDaemonWaitLabel+" from node "+node, patchErr)
+			}
+			return nil
+		})
+	}
+	return g.Wait()
+}
+
 // deleteNICDaemonCRD deletes a CRD the bootstrap created. It leaves the CRD,
 // with a warning, when it is no longer the object the bootstrap created or
 // when objects of its kind still exist: deleting a CRD deletes every object
@@ -923,7 +1011,7 @@ func deleteNICDaemonCRD(ctx context.Context, c ctrlclient.Client, nicDevices dyn
 		if apierrors.IsNotFound(err) {
 			return nil
 		}
-		return err
+		return errors.Wrap(errors.ErrCodeInternal, "failed to read CRD "+name, err)
 	}
 	if uid != "" && crd.UID != uid {
 		slog.Warn("leaving a CRD that was replaced during the bootstrap", slog.String("crd", name))
@@ -943,7 +1031,7 @@ func deleteNICDaemonCRD(ctx context.Context, c ctrlclient.Client, nicDevices dyn
 		opts.Preconditions = &metav1.Preconditions{UID: &crd.UID}
 	}
 	if err = c.Delete(ctx, &crd, opts); err != nil && !apierrors.IsNotFound(err) {
-		return err
+		return errors.Wrap(errors.ErrCodeInternal, "failed to delete CRD "+name, err)
 	}
 	return nil
 }
@@ -959,7 +1047,7 @@ func nicDaemonCRDInUse(ctx context.Context, nicDevices dynamic.Interface, crd *a
 			if apierrors.IsNotFound(err) {
 				return false, nil
 			}
-			return false, err
+			return false, errors.Wrap(errors.ErrCodeInternal, "failed to list objects of CRD "+crd.Name, err)
 		}
 		return len(list.Items) > 0, nil
 	}

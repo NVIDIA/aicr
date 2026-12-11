@@ -247,7 +247,7 @@ func TestFinishValidationExpiredOutputBudget(t *testing.T) {
 
 // TestFinishValidationWritesAfterWriterCreation guards that the partial-output
 // budget is checked only before the writer exists. Creating a file output
-// truncates it, so a check after creation would abandon an empty file.
+// creates the file, so a check after creation would abandon an empty one.
 func TestFinishValidationWritesAfterWriterCreation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		output := filepath.Join(t.TempDir(), "partial.json")

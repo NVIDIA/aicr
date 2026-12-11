@@ -186,9 +186,8 @@ type AgentConfig struct {
 	// agent is deployed, when no daemon is already installed, and removes
 	// it afterwards when Cleanup is set. The daemon runs on the nodes
 	// NodeSelector matches, or the nvidia.com/gpu.present=true nodes when
-	// it is unset. Requires
-	// DiscoverNetwork. It never reaches the pod: the agent's ServiceAccount
-	// stays read-only.
+	// it is unset. Requires DiscoverNetwork, and makes a failed discovery
+	// fail the snapshot. The agent's ServiceAccount stays read-only.
 	BootstrapNICDaemon bool
 
 	// Requests overrides the agent container's per-resource requests.
@@ -247,27 +246,28 @@ type AgentConfig struct {
 // AgentConfig.RunID).
 func buildAgentConfig(config *AgentConfig, runID, agentOutput string, ownsOutput bool) agent.Config {
 	return agent.Config{
-		Namespace:           config.Namespace,
-		ServiceAccountName:  config.ServiceAccountName,
-		JobName:             config.JobName,
-		RunID:               runID,
-		NameBase:            config.NameBase,
-		Image:               config.Image,
-		ImagePullSecrets:    config.ImagePullSecrets,
-		NodeSelector:        config.NodeSelector,
-		Tolerations:         effectiveAgentTolerations(config.Tolerations),
-		Output:              agentOutput,
-		Debug:               config.Debug,
-		Privileged:          config.Privileged,
-		RequireGPU:          config.RequireGPU,
-		RuntimeClassName:    config.RuntimeClassName,
-		MaxNodesPerEntry:    config.MaxNodesPerEntry,
-		OS:                  config.OS,
-		ClusterConfigPath:   config.ClusterConfigPath,
-		DiscoverNetwork:     config.DiscoverNetwork,
-		Requests:            config.Requests,
-		Limits:              config.Limits,
-		OwnsOutputConfigMap: ownsOutput,
+		Namespace:              config.Namespace,
+		ServiceAccountName:     config.ServiceAccountName,
+		JobName:                config.JobName,
+		RunID:                  runID,
+		NameBase:               config.NameBase,
+		Image:                  config.Image,
+		ImagePullSecrets:       config.ImagePullSecrets,
+		NodeSelector:           config.NodeSelector,
+		Tolerations:            effectiveAgentTolerations(config.Tolerations),
+		Output:                 agentOutput,
+		Debug:                  config.Debug,
+		Privileged:             config.Privileged,
+		RequireGPU:             config.RequireGPU,
+		RuntimeClassName:       config.RuntimeClassName,
+		MaxNodesPerEntry:       config.MaxNodesPerEntry,
+		OS:                     config.OS,
+		ClusterConfigPath:      config.ClusterConfigPath,
+		DiscoverNetwork:        config.DiscoverNetwork,
+		RequireNetworkTopology: config.BootstrapNICDaemon,
+		Requests:               config.Requests,
+		Limits:                 config.Limits,
+		OwnsOutputConfigMap:    ownsOutput,
 	}
 }
 
@@ -738,8 +738,10 @@ func getKubeClient(kubeconfig string) (k8sclient.Interface, *rest.Config, error)
 // up front — before the Kubernetes client is even built, so a rejection is
 // never masked by a kubeconfig error and never leaves RBAC or a Job behind
 // (with Cleanup false, the zero value, they would persist). That covers a
-// malformed cm:// Output, an empty Namespace, and a Job-mode
-// ClusterConfigPath.
+// malformed cm:// Output, an empty Namespace, a Job-mode
+// ClusterConfigPath, BootstrapNICDaemon without DiscoverNetwork, and
+// BootstrapNICDaemon with a Namespace or cm:// Output in the namespace the
+// bootstrap creates.
 //
 // The *Snapshot return has no consumer inside this package —
 // measureWithAgent only delivers the bytes — but it is the value

@@ -153,11 +153,11 @@ aicr snapshot \
 - `--runtime-class`: Set `runtimeClassName` on the agent pod for `nvidia-smi` access without consuming a GPU. Use with `--node-selector` to target GPU nodes.
 - `--os`: Node OS family (`ubuntu`, `rhel`, `cos`, `amazonlinux`, `ol`, `talos`, `sles`, `rocky`). Selects the per-OS pod configuration and service collector backend.
 - `--requests` / `--limits`: Override agent container resource requests/limits (comma-separated `name=quantity` pairs).
-- `--cluster-config`: Path to a pre-existing k8s-launch-kit cluster-config.yaml to ingest network topology (local agent mode only). A file that cannot be read or parsed fails the snapshot.
+- `--cluster-config`: Path to a pre-existing k8s-launch-kit cluster-config.yaml to ingest network topology (local agent mode only).
 - `--oke-addons`: Path to an `oci ce cluster list-addons --cluster-id <cluster-ocid> --all --output json` dump, projected into the `K8s.oke-addons.nvidia-gpu-plugin` and `K8s.oke-addons.nvidia-network-operator` readings. It runs controller-side, so it works in agent Job mode too. The file never enters the pod, and the CLI merges the projection into the returned snapshot.
 - `--aks-gpu-pools`: Path to an `az aks nodepool list -o json` dump, projected into the `K8s.aks-gpu-pools.gpu-driver` reading. Controller-side: works in agent Job mode too — the file never enters the pod; the CLI merges the projection into the returned snapshot.
 - `--gke-gpu-pools`: Path to a `gcloud container node-pools list --cluster <cluster> --format=json` dump, projected into the `K8s.gke-gpu-pools.gpu-driver-installation` reading (required only to resolve the GKE `bundle-installer` and `dra` gpuStack values from a snapshot). Controller-side: works in agent Job mode too. The file never enters the pod. The CLI merges the projection into the returned snapshot.
-- `--discover-network`: Enable read-only live l8k discovery to populate the NetworkTopology measurement. Reads the NicDevices an already-running Network Operator `nic-configuration-daemon` publishes; no writes, no pod exec. The snapshot fails when no daemon is running or discovery fails; on a cluster without the Network Operator add `--bootstrap-nic-daemon`. If any daemon pod is not Ready, discovery waits up to 5 minutes before proceeding with the Ready nodes, which exceeds the default `--timeout` of `5m`; set `--timeout` to at least `8m` on such clusters.
+- `--discover-network`: Enable read-only live l8k discovery to populate the NetworkTopology measurement. Reads the NicDevices an already-running Network Operator `nic-configuration-daemon` publishes; no writes, no pod exec. When no daemon is running or discovery fails, the measurement is skipped with a warning; that is [deprecated](deprecations.md#snapshots-written-without-networktopology-when-network-discovery-fails) and fails the snapshot from v2.0.0. On a cluster without the Network Operator add `--bootstrap-nic-daemon`, which fails the snapshot now. If any daemon pod is not Ready, discovery waits up to 5 minutes before proceeding with the Ready nodes, which exceeds the default `--timeout` of `5m`; set `--timeout` to at least `8m` on such clusters.
 - `--bootstrap-nic-daemon`: **Writes to the cluster.** With `--discover-network` on a cluster that has no `nic-configuration-daemon`, install k8s-launch-kit's discovery daemon before the agent Job and remove it afterwards. Use it on an empty cluster with no Network Operator when you want a full snapshot including the fabric. Runs with your credentials, not the agent's; installs nothing when a daemon already exists. See [Bootstrapping the NIC configuration daemon](#bootstrapping-the-nic-configuration-daemon).
 
 ### 4. Check Agent Logs (Debugging)
@@ -726,8 +726,11 @@ and pods (already granted) and the `NicDevice` objects an existing
 `nic-configuration-daemon` publishes; it never creates, patches, deletes, or
 execs. A daemon node without a `NicDevice` fails the collector rather than
 being probed. A failed discovery, including one on a cluster that has no
-`nic-configuration-daemon`, fails the snapshot: the flag is an explicit
-request, so a snapshot without the fabric data is not written.
+`nic-configuration-daemon`, skips the `NetworkTopology` measurement with a
+warning and the snapshot is still written. That result is
+[deprecated](deprecations.md#snapshots-written-without-networktopology-when-network-discovery-fails)
+and fails the snapshot from v2.0.0. With `--bootstrap-nic-daemon` a failed
+discovery fails the snapshot now, and nothing is written.
 
 ### Bootstrapping the NIC configuration daemon
 
@@ -757,36 +760,51 @@ read-only. It is refused under `AICR_AGENT_MODE=true`, where no CLI deploys a
 Job, on OpenShift, and when `--namespace` or a `cm://` output names
 `nvidia-k8s-launch-kit`, the namespace the bootstrap creates and removes.
 
+k8s-launch-kit supports Kubernetes and OpenShift, not Talos. The bootstrap
+labels its namespace `pod-security.kubernetes.io/enforce: privileged` so the
+daemon's pods are admitted on a cluster whose Pod Security default is
+`baseline` or `restricted`, Talos included, but the daemon itself is untested
+on Talos.
+
 Your identity needs:
 
 - `get`, `create` and `delete` on namespaces, CustomResourceDefinitions,
-  ClusterRoles and ClusterRoleBindings;
+  ClusterRoles and ClusterRoleBindings, and `patch` on namespaces;
 - `get` and `create` on ServiceAccounts and ConfigMaps, and `get`, `create`,
   `list` and `watch` on DaemonSets, in `nvidia-k8s-launch-kit`;
 - `get` on DaemonSets in `nvidia-network-operator` and `network-operator`,
   to look for an existing daemon;
-- `list` on nodes, `list` on every `configuration.net.nvidia.com` kind and
-  `watch` on `nicdevices.configuration.net.nvidia.com`, in every namespace.
+- `list` and `patch` on nodes, `list` on every `configuration.net.nvidia.com`
+  kind and `watch` on `nicdevices.configuration.net.nvidia.com`, in every
+  namespace.
 
 `list` on events in `nvidia-k8s-launch-kit` is optional: with it, a daemon
 that does not start is reported with the reason.
 
-These are checked before anything is written. `delete` is required with
-`--no-cleanup` too, because a failed install is always rolled back. One
-requirement cannot be checked in advance: the API server lets you create the
-ClusterRole only if you already hold every permission it grants, or hold
-`escalate` on ClusterRoles (`cluster-admin` does). If that create is refused,
-the snapshot fails and removes what it had written.
+These are checked before anything is written. `delete` and `patch` on nodes
+are required with `--no-cleanup` too, because a failed install is always
+rolled back. One requirement cannot be checked in advance: the API server lets
+you create the ClusterRole and its ClusterRoleBinding only if you already hold
+every permission the role grants, or hold both `escalate` and `bind` on
+ClusterRoles (`cluster-admin` does). If either create is refused, the snapshot
+fails and removes what it had written.
 
 What it creates, and removes when the snapshot ends:
 
-- the `nvidia-k8s-launch-kit` namespace, with a ServiceAccount, a ConfigMap
-  and the `nic-configuration-daemon` DaemonSet, whose image is pulled from
-  `nvcr.io/nvidia/mellanox` by digest;
+- the `nvidia-k8s-launch-kit` namespace, labeled for privileged pods, with a
+  ServiceAccount, a ConfigMap and the `nic-configuration-daemon` DaemonSet,
+  whose image is pulled from `nvcr.io/nvidia/mellanox` by digest;
 - the `k8s-launch-kit-nic-config-daemon` ClusterRole and ClusterRoleBinding;
 - the `configuration.net.nvidia.com` CRDs that were not already installed. A
   CRD that predates the bootstrap, was replaced during it, or still has
-  objects of its kind when the snapshot ends is left in place.
+  objects of its kind when the snapshot ends is left in place;
+- the node label `network.nvidia.com/operator.nic-configuration.wait`, which
+  the daemon sets to `true` on its node when it starts. It is removed from the
+  selected nodes that did not carry it before the bootstrap.
+
+The daemon image cannot be redirected: `--image` and `--image-pull-secret`
+apply to the agent Job only. On a cluster that pulls from a mirror alone, see
+[AICR agent and validator images](air-gap-mirror.md#aicr-agent-and-validator-images).
 
 What the daemon is allowed to do while it runs:
 
@@ -801,7 +819,8 @@ What the daemon is allowed to do while it runs:
   creation and patching.
 
 On a cluster with no `NicDevice` objects and no Network Operator, the daemon
-only inventories NICs and publishes `NicDevice` objects. It does act on
+inventories NICs, publishes `NicDevice` objects and sets the node label
+above, nothing else. It does act on
 `NicDevice` objects that already exist: it applies the configuration in their
 spec and deletes the ones it does not observe on its node. The bootstrap
 therefore refuses to install when any `NicDevice` exists.
@@ -835,7 +854,10 @@ When the bootstrap does not install:
   changes nothing. Remove the objects, or run the daemon that owns them.
 
 `--no-cleanup` leaves a working bootstrapped daemon in place along with the
-agent resources. A bootstrap that fails or is interrupted is rolled back
+agent resources, and the node label with it. Remove that daemon, with the
+steps below, before you install the Network Operator: the operator installs
+its own daemon in its own namespace, a later bootstrap then no longer reports
+the leftover one, and the two act on the same nodes. A bootstrap that fails or is interrupted is rolled back
 regardless. If that removal itself fails, a warning names what may remain;
 remove it with the steps below. Do not run two bootstrapping snapshots
 against one cluster at the same time: the second uses the first's daemon and
@@ -850,7 +872,11 @@ To remove a daemon left behind by `--no-cleanup` or a killed process:
 kubectl delete namespace nvidia-k8s-launch-kit
 kubectl delete clusterrolebinding k8s-launch-kit-nic-config-daemon
 kubectl delete clusterrole k8s-launch-kit-nic-config-daemon
+kubectl label nodes --all network.nvidia.com/operator.nic-configuration.wait-
 ```
+
+Skip the last command when the Network Operator is installed: its daemon owns
+that label.
 
 The `configuration.net.nvidia.com` CRDs stay. Delete them only if nothing
 else on the cluster uses them; deleting a CRD deletes every object of its

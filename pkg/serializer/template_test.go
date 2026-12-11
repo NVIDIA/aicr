@@ -646,6 +646,24 @@ func TestExecuteTemplateToBytes_URL(t *testing.T) {
 	}
 }
 
+// A non-regular destination cannot be truncated on Linux.
+func TestNewTemplateFileWriter_NonRegularFile(t *testing.T) {
+	templatePath := filepath.Join(t.TempDir(), "out.tmpl")
+	if err := os.WriteFile(templatePath, []byte("text"), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+	writer, err := NewTemplateFileWriter(templatePath, os.DevNull)
+	if err != nil {
+		t.Fatalf("NewTemplateFileWriter() error = %v", err)
+	}
+	if err = writer.Serialize(context.Background(), map[string]string{}); err != nil {
+		t.Errorf("Serialize() error = %v", err)
+	}
+	if err = writer.Close(); err != nil {
+		t.Errorf("Close() error = %v", err)
+	}
+}
+
 func TestNewTemplateFileWriter_KeepsExistingFileUntilSerialize(t *testing.T) {
 	dir := t.TempDir()
 	templatePath := filepath.Join(dir, "out.tmpl")
