@@ -504,7 +504,7 @@ The `platform=kueue` leaves (`h100-kind-training-kueue`, `h100-gke-cos-training-
 Two points to note:
 
 - The hardware overlay declares `topograph` and inherits `dranet` from its base leaf (Vera Rubin NVL72 RKE2); another base needs `dranet` added first.
-- A leaf for `service: kind` inherits the `kind` base overlay and its GPU stack; there is no flag to bundle a component subset, so install the per-component bundle directories you need.
+- A leaf for `service: kind` inherits the `kind` base overlay and its GPU stack; to drop components from the bundle use `--set <component>:enabled=false` (only ones nothing else in the recipe depends on), or install only the per-component bundle directories you need.
 
 Native `PodGroup` topology constraints are alpha (Kubernetes 1.37 gates), so the overlays carry `K8s.server.version >= 1.37.0`. See [Topograph with DRANET](../user/component-catalog.md#topograph-with-dranet-external-recipe) and the [example README](https://github.com/NVIDIA/aicr/blob/main/examples/tas-dranet/README.md).
 
