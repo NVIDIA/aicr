@@ -48,9 +48,10 @@ const (
 )
 
 // Read calls read with the flattened filesystem of the linux/amd64 variant of
-// image, as a tar stream, and returns its result. Entry names are made
-// relative to the image root before layers are merged, so /a in an upper
-// layer masks a in a lower one. An entry whose name leaves the root, a
+// image, as a tar stream, and returns its result. Each entry name gets one
+// spelling before layers are merged, relative to the image root unless
+// mutate.Extract would take that for a Windows path, so /a in an upper layer
+// masks a in a lower one. An entry whose name leaves the root, a
 // non-directory entry at the root, or a sparse file fails Read. A whiteout
 // hides only the layers below it, whatever its order in its own layer. Link
 // targets are made absolute, resolving to the same file, so a link masks the
@@ -131,9 +132,10 @@ func (l relativeLayer) Uncompressed() (io.ReadCloser, error) {
 }
 
 // relativeNames copies the tar stream r to w with leading slashes stripped
-// from each entry name and the result cleaned, each link target made
-// absolute, the size of each entry with no body zeroed, global headers
-// dropped, and whiteouts moved after the layer's other entries. It reads r to
+// from each entry name and the result cleaned, unless mutate.Extract would
+// then take it for a Windows path, each link target made absolute, the size
+// of each entry with no body zeroed, global headers dropped, and whiteouts
+// moved after the layer's other entries. It reads r to
 // its end. A non-directory entry at the root, a sparse file, or a failed read
 // or write is an ErrCodeUnavailable error, and a done ctx an ErrCodeCanceled
 // or ErrCodeTimeout one.
@@ -179,6 +181,9 @@ func relativeNames(ctx context.Context, r io.Reader, w io.Writer) error {
 		// Stripping before cleaning keeps /../x outside the root, so
 		// mutate.Extract rejects it.
 		hdr.Name = path.Clean(strings.TrimLeft(hdr.Name, "/"))
+		if windowsLike(hdr.Name) {
+			hdr.Name = "/" + hdr.Name
+		}
 		hdr.Format = tar.FormatPAX
 		// mutate.Extract masks every later entry under a non-directory root.
 		if hdr.Name == "." && hdr.Typeflag != tar.TypeDir {
@@ -232,6 +237,16 @@ func linkTarget(hdr *tar.Header) string {
 		target = dir + "/" + target
 	}
 	return "/" + target
+}
+
+// windowsLike reports whether mutate.Extract would reject the relative name as
+// a Windows path, because it holds a backslash or starts with a drive such as
+// c:. Extract accepts the same name with a leading slash. A whiteout is judged
+// by the path it removes, so it keeps the same spelling as that path.
+func windowsLike(name string) bool {
+	target := path.Join(path.Dir(name), strings.TrimPrefix(path.Base(name), ".wh."))
+	return strings.Contains(name, `\`) ||
+		len(target) >= 2 && target[1] == ':' && ('a' <= target[0] && target[0] <= 'z' || 'A' <= target[0] && target[0] <= 'Z')
 }
 
 // isSparse reports whether hdr is a GNU sparse file, in the old format or in

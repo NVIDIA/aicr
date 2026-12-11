@@ -428,6 +428,18 @@ func TestFiles(t *testing.T) {
 		})
 	}
 
+	// mutate.Extract rejects a relative name it takes for a Windows path.
+	t.Run("names that look like Windows paths", func(t *testing.T) {
+		push(t, "win", tarLayer(t, reg("/c:/a", "a"), reg("/c:/b", "b"), reg("/a\\b/c", "c")), tarLayer(t, reg("c:/.wh.a", "")))
+		got, err := Files(t.Context(), host+"/op:win", []string{"c:", "/a\\b"})
+		if err != nil {
+			t.Fatalf("Files() error = %v", err)
+		}
+		if want := map[string]string{"c:/b": "b", "a\\b/c": "c"}; !maps.EqualFunc(got, want, sameString) {
+			t.Errorf("Files() = %q, want %q", got, want)
+		}
+	})
+
 	// A fetch from closed fails with ErrCodeUnavailable, so the "no
 	// directories" case passes only when dirs are checked before the fetch.
 	closed := httptest.NewServer(http.NotFoundHandler())
@@ -541,7 +553,7 @@ func TestRelativeNames(t *testing.T) {
 	symlink := func(name, target string) tarEntry { return tarEntry{name: name, link: target, typ: tar.TypeSymlink} }
 	stream := tarStream(t, reg("/d/a", "aaaa"), reg("/d/.wh.gone", ""), reg("d/.wh.gone", ""), tarEntry{name: "/", typ: tar.TypeDir}, reg("./x", "x"), reg("/"+long, "f"),
 		symlink("/d/l", "a"), symlink("/d/up", "../../x"), symlink("/d/abs", "/../y"), symlink("/d/t", "s/../value"), symlink("/d/e", ""),
-		symlink(longDir+"/l", longTarget),
+		symlink(longDir+"/l", longTarget), reg("c:/x", "x"), reg("/a\\b", "y"), reg("/.wh.c:", ""),
 		tarEntry{name: "/e/h", link: "d/a", typ: tar.TypeLink}, tarEntry{name: "/", typ: tar.TypeXGlobalHeader})
 	var out bytes.Buffer
 	if err := relativeNames(t.Context(), bytes.NewReader(stream), &out); err != nil {
@@ -568,7 +580,7 @@ func TestRelativeNames(t *testing.T) {
 		}
 		got = append(got, hdr.Name+"="+string(body))
 	}
-	want := []string{"d/a=aaaa", ".=", "x=x", long + "=f", "d/l->/d/a", "d/up->/d/../../x", "d/abs->/../y", "d/t->/d/s/../value", "d/e=", longDir + "/l->/" + longDir + "/" + longTarget, "e/h->/d/a", "d/.wh.gone="}
+	want := []string{"d/a=aaaa", ".=", "x=x", long + "=f", "d/l->/d/a", "d/up->/d/../../x", "d/abs->/../y", "d/t->/d/s/../value", "d/e=", longDir + "/l->/" + longDir + "/" + longTarget, "/c:/x=x", "/a\\b=y", "e/h->/d/a", "d/.wh.gone=", "/.wh.c:="}
 	if !slices.Equal(got, want) {
 		t.Errorf("entries = %q, want %q", got, want)
 	}
