@@ -1249,9 +1249,9 @@ type holdGaps struct {
 // holdState requires check to accept every observation for window, including
 // one at or after its end. An observation check rejects but tolerate accepts
 // opens a gap, measured from that observation to the next accepted one. A gap
-// longer than grace fails, as does a tolerated observation at or after the
-// window's end; both fail with check's verdict on the gap's last rejected
-// observation.
+// longer than grace fails, as does one not closed by the window's end: a
+// tolerated observation at or after the end, or a recovery seen only after it.
+// Both fail with check's verdict on the gap's last rejected observation.
 func (s *hpaScenario) holdState(ctx context.Context, window, grace time.Duration,
 	check func(hpaState) error, tolerate func(hpaState) bool) (hpaState, holdGaps, error) {
 
@@ -1283,6 +1283,10 @@ func (s *hpaScenario) holdState(ctx context.Context, window, grace time.Duration
 				if gap > grace {
 					return gapLast, gaps, errors.Wrap(errors.ErrCodeTimeout,
 						fmt.Sprintf("not recovered within %s", grace), gapProblem)
+				}
+				if now.After(end) {
+					return gapLast, gaps, errors.Wrap(errors.ErrCodeTimeout,
+						fmt.Sprintf("still failing when the %s window ended", window), gapProblem)
 				}
 			}
 			if problem == nil {

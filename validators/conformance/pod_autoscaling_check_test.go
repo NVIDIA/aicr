@@ -1485,6 +1485,21 @@ func TestHoldStateToleratesMetricReadGaps(t *testing.T) {
 			wantErr: "still failing when the 1m0s window ended", wantGaps: 1, wantLongest: 5 * time.Second, wantReads: 13,
 		},
 		{
+			// An API read error at the deadline must not let a recovery seen
+			// only after it pass.
+			name: "a gap open at the window end that recovers after it fails",
+			script: func(read int) holdRead {
+				switch read {
+				case 12:
+					return unreadable()
+				case 13:
+					return apiDown
+				}
+				return ok()
+			},
+			wantErr: "still failing when the 1m0s window ended", wantGaps: 1, wantLongest: 10 * time.Second, wantReads: 14,
+		},
+		{
 			name:     "a gap that recovers at the window end passes",
 			script:   unreadableAt(12),
 			wantGaps: 1, wantLongest: 5 * time.Second, wantReads: 13,
