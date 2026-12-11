@@ -190,7 +190,11 @@ claimed. Measured on both workers of the reference cluster, identical on each:
   release.
 - Kernel: `linux-image-nvidia-bos-64k` 7.0.0-2022.23, Ubuntu 26.04.1 LTS.
 - RDMA userspace: `libibverbs1` and `ibverbs-providers` both 2607.0.8-1.
-  Neither `rdma-core` nor `librdmacm` is installed.
+  Neither `rdma-core` nor `librdmacm` is installed, so nothing loads
+  `rdma_ucm`. NFD sets `rdma.available`, which the rail policies select on,
+  only once `ib_uverbs` and `rdma_ucm` are both loaded, so the training leaf
+  carries the `rdma-modules` component as the GB200 leaf does (see
+  [rdma-modules and node tainting](nvke-gb200-setup.md#rdma-modules-and-node-tainting)).
 - NIC firmware: 82.48.4222 (PSID MT_0000001658) on the eight ConnectX-9 ports,
   82.48.4238 (MT_0000001875) on the BlueField ports. **This baseline predates
   the current stable line.** NVIDIA's published ConnectX-9 firmware runs
