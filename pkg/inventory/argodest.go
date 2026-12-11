@@ -145,7 +145,7 @@ func argoClusterSecrets(ctx context.Context, client dynamic.Interface, access *r
 			if err := ctxErr(ctx, argoClusterSecretSubject); err != nil {
 				return nil, err
 			}
-			if err := access.beforeList(namespace, resourceSecrets); err != nil {
+			if err := access.beforeListIn(namespace, resourceSecrets, access.listArgoNamespaces()); err != nil {
 				return nil, err
 			}
 			page, err := client.Resource(secretGVR).Namespace(namespace).List(ctx, opts)

@@ -54,12 +54,14 @@
 // required by the selected deployer must be supplied; the other is unused.
 // Callers supplying both are responsible for targeting the same cluster.
 //
-// Options.Namespaces limits API requests to explicit storage/Application
-// namespaces, including both Helm storage drivers and Argo CD's cluster
-// Secrets. It does not constrain workload destinations, which may differ from
-// storage namespaces. To resolve named destinations, include every needed Argo
-// instance namespace in Options.ArgoNamespaces (default "argocd") and in
-// Options.Namespaces, and grant list Secrets only in those instance namespaces.
+// Options.Namespaces limits Helm release and Argo CD Application reads to
+// explicit storage/Application namespaces. It does not constrain workload
+// destinations, which may differ from storage namespaces. When scoped, Argo CD
+// cluster Secret reads use only Options.ArgoNamespaces (default "argocd"),
+// independently of Options.Namespaces. To resolve named destinations, name every
+// needed Argo instance namespace there and grant list Secrets in those namespaces.
+// For example, Namespaces=[apps] and ArgoNamespaces=[argocd] lists Applications
+// only in apps and cluster Secrets only in argocd.
 // The reader does not detect instances; custom or multiple instances must be
 // named explicitly. Application-only namespaces need no cluster Secret access
 // and cannot supply cluster registrations. Missing or conflicting

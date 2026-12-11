@@ -140,18 +140,19 @@ type Options struct {
 	Client        kubernetes.Interface
 	DynamicClient dynamic.Interface
 
-	// Namespaces restricts API reads to these storage/Application namespaces,
-	// including Argo CD cluster Secrets. It does not filter a release's install
-	// destination. Empty preserves cluster-wide reads. Entries must be distinct,
-	// nonempty namespace names. Operator plans may only be read if their
-	// namespace is included. Unresolved named destinations follow the existing
-	// unproven/error rules. Resolving named destinations requires including the
-	// ArgoNamespaces and permission to list Secrets only in those namespaces.
+	// Namespaces restricts Helm release and Argo CD Application reads to these
+	// storage/Application namespaces. It does not filter a release's install
+	// destination or Argo CD cluster Secret reads. Empty preserves cluster-wide
+	// reads. Entries must be distinct, nonempty namespace names. Operator plans
+	// may only be read if their namespace is included. Unresolved named
+	// destinations follow the existing unproven/error rules. Resolving named
+	// destinations requires permission to list Secrets in ArgoNamespaces.
 	Namespaces []string
 
 	// ArgoNamespaces names Argo CD instance namespaces for cluster Secret reads
 	// when Namespaces is set. Empty defaults to "argocd"; custom or multiple
-	// instances must be named explicitly. Each must be included in Namespaces.
+	// instances must be named explicitly. Entries must be distinct, nonempty
+	// namespace names and need not appear in Namespaces.
 	// Ignored when Namespaces is empty, preserving cluster-wide Secret reads.
 	ArgoNamespaces []string
 

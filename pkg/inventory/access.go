@@ -61,12 +61,16 @@ func (a *readAccess) listArgoNamespaces() []string {
 
 // beforeList checks admission before network work, including auxiliary reads.
 func (a *readAccess) beforeList(namespace, resource string) error {
+	return a.beforeListIn(namespace, resource, a.listNamespaces())
+}
+
+func (a *readAccess) beforeListIn(namespace, resource string, namespaces []string) error {
 	if a == nil {
 		return nil
 	}
-	if len(a.namespaces) > 0 && !slices.Contains(a.namespaces, namespace) {
+	if !slices.Contains(namespaces, metav1.NamespaceAll) && !slices.Contains(namespaces, namespace) {
 		return errors.New(errors.ErrCodeInvalidRequest,
-			fmt.Sprintf("inventory read of %s in namespace %q is outside Namespaces", resource, namespace))
+			fmt.Sprintf("inventory read of %s in namespace %q is outside the requested namespaces", resource, namespace))
 	}
 	if a.maxPages > 0 && a.pages >= a.maxPages {
 		return errors.New(errors.ErrCodeUnavailable,

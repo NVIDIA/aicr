@@ -375,13 +375,11 @@ func TestReadRemembersClusterSecretDenial(t *testing.T) {
 	}
 }
 
-func TestReadReleasesArgoInstanceNamespaceAdmission(t *testing.T) {
+func TestReadReleasesArgoInstanceNamespaceValidation(t *testing.T) {
 	tests := []struct {
 		name       string
 		namespaces []string
 	}{
-		{"default outside scope", nil},
-		{"custom outside scope", []string{"argocd-custom"}},
 		{"empty cannot widen access", []string{""}},
 		{"invalid namespace", []string{"Argo_Custom"}},
 		{"duplicate namespace", []string{"apps-only", "apps-only"}},
@@ -401,6 +399,51 @@ func TestReadReleasesArgoInstanceNamespaceAdmission(t *testing.T) {
 				if action.GetResource().Resource == "secrets" {
 					t.Errorf("invalid instance namespace performed a Secret read: %v", action)
 				}
+			}
+		})
+	}
+}
+
+func TestReadReleasesArgoSplitNamespaceAccess(t *testing.T) {
+	tests := []struct {
+		name       string
+		instance   string
+		namespaces []string
+	}{
+		{"default instance", "argocd", nil},
+		{"explicit instance", "argocd", []string{"argocd"}},
+		{"custom instance", "argocd-custom", []string{"argocd-custom"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			app := destinedTo(t, "cert-manager", "", "local-cluster")
+			app.SetNamespace("apps")
+			secret := clusterSecret("local", "local-cluster", argoInClusterServer)
+			secret.SetNamespace(tt.instance)
+			dyn := argoClient(app, secret)
+			dyn.PrependReactor("*", "*", func(action k8stesting.Action) (bool, runtime.Object, error) {
+				resource, namespace := action.GetResource().Resource, action.GetNamespace()
+				if action.GetVerb() == "list" &&
+					(resource == argoApplicationGVR.Resource && namespace == "apps" || resource == resourceSecrets && namespace == tt.instance) {
+
+					return false, nil, nil
+				}
+				return true, nil, forbidden(resource)
+			})
+			got, err := ReadReleases(t.Context(), Options{DynamicClient: dyn, Deployer: DeployerArgoCD,
+				Components: []Component{fixtureCertManager}, Namespaces: []string{"apps"}, ArgoNamespaces: tt.namespaces})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := []Record{{Source: "argocd", Name: "cert-manager", Namespace: "cert-manager", InstallNamespace: "cert-manager"}}
+			if !reflect.DeepEqual(got.Components["cert-manager"], want) {
+				t.Fatalf("named destination was not resolved: %+v", got)
+			}
+			actions := dyn.Actions()
+			if len(actions) != 2 || actions[0].GetResource().Resource != argoApplicationGVR.Resource || actions[0].GetNamespace() != "apps" ||
+				actions[1].GetResource().Resource != resourceSecrets || actions[1].GetNamespace() != tt.instance {
+
+				t.Fatalf("unexpected API calls: %v", actions)
 			}
 		})
 	}
