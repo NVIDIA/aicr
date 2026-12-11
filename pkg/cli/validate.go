@@ -30,8 +30,6 @@ import (
 	"aicr.run/pkg/defaults"
 
 	"aicr.run/pkg/errors"
-	"aicr.run/pkg/fingerprint"
-	"aicr.run/pkg/measurement"
 	"aicr.run/pkg/serializer"
 	"aicr.run/pkg/snapshotter"
 	"aicr.run/pkg/validator"
@@ -429,8 +427,8 @@ func resolveValidatorServiceAccount(
 // would describe a cluster whose GPU stack had not finished labeling it.
 // Advisory only, as a cluster validated before its GPU stack is deployed
 // produces the same pairing.
-func warnGPUNodeLabelsMissing(measurements []*measurement.Measurement) {
-	if !fingerprint.GPUNodeLabelsMissing(measurements) {
+func warnGPUNodeLabelsMissing(snap *aicr.Snapshot) {
+	if !snap.GPUNodeLabelsMissing() {
 		return
 	}
 	slog.Warn("snapshot found GPU hardware but no node labeled nvidia.com/gpu.product; its fingerprint records gpuNodeCount 0",
@@ -1529,7 +1527,7 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 				if deployErr != nil {
 					return deployErr
 				}
-				warnGPUNodeLabelsMissing(snap.Unwrap().Measurements)
+				warnGPUNodeLabelsMissing(snap)
 			}
 
 			// Advisory: warn when the running binary, the recipe-producing

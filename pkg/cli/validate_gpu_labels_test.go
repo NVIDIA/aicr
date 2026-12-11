@@ -20,7 +20,9 @@ import (
 	"strings"
 	"testing"
 
+	aicr "aicr.run/pkg/client/v1"
 	"aicr.run/pkg/measurement"
+	"aicr.run/pkg/snapshotter"
 )
 
 func TestWarnGPUNodeLabelsMissing(t *testing.T) {
@@ -51,7 +53,7 @@ func TestWarnGPUNodeLabelsMissing(t *testing.T) {
 			slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})))
 			defer slog.SetDefault(original)
 
-			warnGPUNodeLabelsMissing([]*measurement.Measurement{gpu, tt.topo})
+			warnGPUNodeLabelsMissing(aicr.WrapSnapshot(&snapshotter.Snapshot{Measurements: []*measurement.Measurement{gpu, tt.topo}}))
 
 			out := buf.String()
 			if got := strings.Contains(out, "level=WARN"); got != tt.wantWarn {
