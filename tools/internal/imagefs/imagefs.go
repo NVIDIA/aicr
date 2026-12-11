@@ -52,15 +52,17 @@ const (
 // and made absolute before layers are merged, so a in an upper layer masks /a
 // in a lower one. An entry whose name leaves the root, a
 // non-directory entry at the root, or a sparse file fails Read. A whiteout
-// hides only the layers below it, whatever its order in its own layer. Link
-// targets are made absolute, resolving to the same file, so a link masks the
-// layers below it wherever it points. The fetch and read together are bounded
-// by a timeout.
+// hides only the layers below it, whatever its order in its own layer. A
+// non-directory entry hides the paths below it in the layers below, even where
+// a layer above makes its path a directory again. Link targets are made
+// absolute, resolving to the same file, so a link masks the layers below it
+// wherever it points. The fetch and read together are bounded by a timeout.
 //
 // A malformed reference is an ErrCodeInvalidRequest error, and a failed fetch,
 // or a layer failure reported after read returns, an ErrCodeUnavailable one.
-// An error from read, including a layer failure read sees, is returned
-// unchanged.
+// A ctx that is done once read returns is an ErrCodeCanceled or
+// ErrCodeTimeout error. An error from read, including a layer failure read
+// sees, is returned unchanged.
 func Read[T any](ctx context.Context, image string, read func(io.Reader) (T, error)) (T, error) {
 	ctx, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
@@ -88,6 +90,11 @@ func Read[T any](ctx context.Context, image string, read func(io.Reader) (T, err
 	// reader that stops at the footer gets io.EOF instead of the error.
 	if _, err = io.Copy(io.Discard, rc); err != nil {
 		return zero, errors.WrapWithContext(errors.ErrCodeUnavailable, "extract image", err, errCtx)
+	}
+	// A layer checks ctx only while it reads, so the timeout can pass while
+	// the last layer is finished and read consumes it.
+	if err = ctx.Err(); err != nil {
+		return zero, errors.WrapCtxErrWithContext(err, errors.ErrCodeTimeout, "extract image", errCtx)
 	}
 	return out, nil
 }
@@ -132,10 +139,11 @@ func (l rootedLayer) Uncompressed() (io.ReadCloser, error) {
 
 // rootedNames copies the tar stream r to w with each entry name cleaned and
 // made absolute, unless it leaves the root, each link target made absolute,
-// the size of each entry with no body zeroed, global headers dropped, and
-// whiteouts moved after the layer's other entries. It reads r to its end. A non-directory entry at the root, a sparse file, or a failed read
-// or write is an ErrCodeUnavailable error, and a done ctx an ErrCodeCanceled
-// or ErrCodeTimeout one.
+// the size of each entry with no body zeroed, and global headers dropped.
+// Whiteouts, and an opaque marker below each non-directory entry, follow the
+// layer's other entries. It reads r to its end. A non-directory entry at the
+// root, a sparse file, or a failed read or write is an ErrCodeUnavailable
+// error, and a done ctx an ErrCodeCanceled or ErrCodeTimeout one.
 func rootedNames(ctx context.Context, r io.Reader, w io.Writer) error {
 	fail := func(msg string, err error) error {
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -148,6 +156,12 @@ func rootedNames(ctx context.Context, r io.Reader, w io.Writer) error {
 	tw := tar.NewWriter(w)
 	var whiteouts []string
 	deferred := sets.New[string]()
+	deferWhiteout := func(name string) {
+		if !deferred.Has(name) {
+			deferred.Insert(name)
+			whiteouts = append(whiteouts, name)
+		}
+	}
 	for {
 		hdr, err := tr.Next()
 		if stderrors.Is(err, io.EOF) {
@@ -187,8 +201,9 @@ func rootedNames(ctx context.Context, r io.Reader, w io.Writer) error {
 		// that leaves the root stays relative, and every other name gets the
 		// one absolute spelling, which keeps a mask and the paths below it
 		// under matching keys.
+		relative := !strings.HasPrefix(hdr.Name, "/")
 		hdr.Name = name
-		if !escapesRoot(name) {
+		if !escapesRoot(name, relative) {
 			hdr.Name = path.Clean("/" + name)
 		}
 		hdr.Format = tar.FormatPAX
@@ -200,10 +215,7 @@ func rootedNames(ctx context.Context, r io.Reader, w io.Writer) error {
 		// A whiteout hides only the layers below, but mutate.Extract also
 		// skips a later entry at its path in the same layer.
 		if strings.HasPrefix(path.Base(hdr.Name), ".wh.") {
-			if !deferred.Has(hdr.Name) {
-				deferred.Insert(hdr.Name)
-				whiteouts = append(whiteouts, hdr.Name)
-			}
+			deferWhiteout(hdr.Name)
 			continue
 		}
 		// Links, devices, directories and FIFOs have no body whatever Size
@@ -222,6 +234,12 @@ func rootedNames(ctx context.Context, r io.Reader, w io.Writer) error {
 		}
 		if err != nil {
 			return fail(fmt.Sprintf("copy layer entry %q", hdr.Name), err)
+		}
+		// mutate.Extract skips this entry, and the mask it records for the
+		// paths below it, when a layer above has a directory at its path. An
+		// opaque marker hides those paths in the layers below either way.
+		if hdr.Typeflag != tar.TypeDir {
+			deferWhiteout(hdr.Name + "/.wh..wh..opq")
 		}
 	}
 }
@@ -243,12 +261,14 @@ func linkTarget(hdr *tar.Header) string {
 	return "/" + target
 }
 
-// escapesRoot reports whether the relative name leaves the image root, when
-// read either as a Linux path or as mutate.Extract reads it, with a backslash
-// as a separator.
-func escapesRoot(name string) bool {
-	clean := path.Clean(strings.ReplaceAll(name, `\`, "/"))
-	return clean == ".." || strings.HasPrefix(clean, "../")
+// escapesRoot reports whether the cleaned relative name leaves the image root
+// as a Linux path or, for a name that had no leading slash, as mutate.Extract
+// reads it, with a backslash as a separator.
+func escapesRoot(name string, relative bool) bool {
+	if relative {
+		name = path.Clean(strings.ReplaceAll(name, `\`, "/"))
+	}
+	return name == ".." || strings.HasPrefix(name, "../")
 }
 
 // isSparse reports whether hdr is a GNU sparse file, in the old format or in

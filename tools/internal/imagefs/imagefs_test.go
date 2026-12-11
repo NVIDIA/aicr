@@ -104,6 +104,17 @@ func TestRead(t *testing.T) {
 		})
 	}
 
+	t.Run("canceled once read returns", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		_, err := Read(ctx, host+"/op:1", func(r io.Reader) ([]string, error) {
+			out, err := names(r)
+			cancel()
+			return out, err
+		})
+		errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
+	})
+
 	t.Run("lower layer fails after the upper layer", func(t *testing.T) {
 		lower, err := crane.Layer(map[string][]byte{"opt/lower.txt": []byte("l")})
 		if err != nil {
@@ -430,16 +441,33 @@ func TestFiles(t *testing.T) {
 			wantFiles(t, fmt.Sprintf("same%d", n), replaced, lower, tarLayer(t, tt.upper...))
 		})
 	}
+	// A non-directory hides the paths below it in the layers below, even when
+	// a layer above recreates its path as a directory.
+	recreated := tarLayer(t, tarEntry{name: "/var/s/", typ: tar.TypeDir}, reg("/var/s/c.yaml", "c"))
+	for n, tt := range []struct {
+		name   string
+		middle tarEntry
+		want   map[string]string
+	}{
+		{"directory recreated over a symlink", symlink("var/s", "x"), map[string]string{"var/s/c.yaml": "c"}},
+		{"directory recreated over a file", reg("var/s", "f"), map[string]string{"var/s/c.yaml": "c"}},
+		{"directory over a directory", tarEntry{name: "var/s", typ: tar.TypeDir}, map[string]string{"var/s/a.yaml": "lower", "var/s/b.yaml": "b", "var/s/c.yaml": "c"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			wantFiles(t, fmt.Sprintf("recreated%d", n), tt.want, lower, tarLayer(t, tt.middle), recreated)
+		})
+	}
 
 	// mutate.Extract rejects a relative name it takes for a Windows path.
 	t.Run("names that look like Windows paths", func(t *testing.T) {
-		push(t, "win", tarLayer(t, reg("/c:/a", "a"), reg("/c:/b", "b"), reg("/a\\b/c", "c"), reg("/\\w/f", "f"), reg("/d\\..\\c:/g", "g")),
+		push(t, "win", tarLayer(t, reg("/c:/a", "a"), reg("/c:/b", "b"), reg("/a\\b/c", "c"), reg("/\\w/f", "f"), reg("/d\\..\\c:/g", "g"), reg("/e/d\\..\\..\\..\\h", "h")),
 			tarLayer(t, reg("c:/.wh.a", "")))
-		got, err := Files(t.Context(), host+"/op:win", []string{"c:", "/a\\b", "\\w", "d\\..\\c:"})
+		got, err := Files(t.Context(), host+"/op:win", []string{"c:", "/a\\b", "\\w", "d\\..\\c:", "e"})
 		if err != nil {
 			t.Fatalf("Files() error = %v", err)
 		}
-		if want := map[string]string{"c:/b": "b", "a\\b/c": "c", "\\w/f": "f", "d\\..\\c:/g": "g"}; !maps.EqualFunc(got, want, sameString) {
+		want := map[string]string{"c:/b": "b", "a\\b/c": "c", "\\w/f": "f", "d\\..\\c:/g": "g", "e/d\\..\\..\\..\\h": "h"}
+		if !maps.EqualFunc(got, want, sameString) {
 			t.Errorf("Files() = %q, want %q", got, want)
 		}
 	})
@@ -617,8 +645,11 @@ func TestRootedNames(t *testing.T) {
 		}
 		got = append(got, hdr.Name+"="+string(body))
 	}
+	opq := func(name string) string { return name + "/.wh..wh..opq=" }
 	want := []string{"/d/a=aaaa", "/=", "/x=x", "/" + long + "=f", "/d/l->/d/a", "/d/up->/d/../../x", "/d/abs->/../y", "/d/t->/d/s/../value", "/d/e=",
-		"/" + longDir + "/l->/" + longDir + "/" + longTarget, "/c:/x=x", "/a\\b=y", "/\\lead=z", "/e/h->/d/a", "/d/.wh.gone=", "/.wh.c:=", "/.wh.\\gone="}
+		"/" + longDir + "/l->/" + longDir + "/" + longTarget, "/c:/x=x", "/a\\b=y", "/\\lead=z", "/e/h->/d/a",
+		opq("/d/a"), "/d/.wh.gone=", opq("/x"), opq("/" + long), opq("/d/l"), opq("/d/up"), opq("/d/abs"), opq("/d/t"), opq("/d/e"),
+		opq("/" + longDir + "/l"), opq("/c:/x"), opq("/a\\b"), opq("/\\lead"), "/.wh.c:=", "/.wh.\\gone=", opq("/e/h")}
 	if !slices.Equal(got, want) {
 		t.Errorf("entries = %q, want %q", got, want)
 	}
@@ -658,8 +689,9 @@ func TestRootedNames(t *testing.T) {
 				t.Errorf("%s size = %d, want 0", hdr.Name, hdr.Size)
 			}
 		}
-		if entries != 5 {
-			t.Errorf("entries = %d, want 5", entries)
+		// The four non-directories each add an opaque marker.
+		if entries != 9 {
+			t.Errorf("entries = %d, want 9", entries)
 		}
 	})
 	canceled, cancel := context.WithCancel(t.Context())
