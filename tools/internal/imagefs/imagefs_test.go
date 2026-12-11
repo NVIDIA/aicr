@@ -537,7 +537,7 @@ func (w *failAfter) Write(p []byte) (int, error) {
 func TestRelativeNames(t *testing.T) {
 	long := strings.Repeat("p", 120) + "/f"
 	symlink := func(name, target string) tarEntry { return tarEntry{name: name, link: target, typ: tar.TypeSymlink} }
-	stream := tarStream(t, reg("/d/a", "aaaa"), reg("/d/.wh.gone", ""), tarEntry{name: "/", typ: tar.TypeDir}, reg("./x", "x"), reg("/"+long, "f"),
+	stream := tarStream(t, reg("/d/a", "aaaa"), reg("/d/.wh.gone", ""), reg("d/.wh.gone", ""), tarEntry{name: "/", typ: tar.TypeDir}, reg("./x", "x"), reg("/"+long, "f"),
 		symlink("/d/l", "a"), symlink("/d/up", "../../x"), symlink("/d/abs", "/../y"), symlink("/d/t", "s/../value"), symlink("/d/e", ""),
 		tarEntry{name: "/e/h", link: "d/a", typ: tar.TypeLink}, tarEntry{name: "/", typ: tar.TypeXGlobalHeader})
 	var out bytes.Buffer
@@ -633,6 +633,7 @@ func TestRelativeNames(t *testing.T) {
 			io.Discard, errors.ErrCodeCanceled, "finish layer"},
 		{"root that is not a directory", t.Context(), bytes.NewReader(tarStream(t, symlink("/", "x"))), io.Discard, errors.ErrCodeUnavailable, "the image root is not a directory"},
 		{"old GNU sparse entry", t.Context(), bytes.NewReader(gnuSparse(t, "/d/s", 4)), io.Discard, errors.ErrCodeUnavailable, `"d/s" is a sparse file`},
+		{"sparse entry named like a whiteout", t.Context(), bytes.NewReader(gnuSparse(t, "/d/.wh.a", 4)), io.Discard, errors.ErrCodeUnavailable, `"d/.wh.a" is a sparse file`},
 		{"PAX sparse entry", t.Context(), bytes.NewReader(paxSparse(t, "/d/p")), io.Discard, errors.ErrCodeUnavailable, `"d/p" is a sparse file`},
 		{"header write fails", t.Context(), bytes.NewReader(stream), &failAfter{0}, errors.ErrCodeUnavailable, `copy layer entry "d/a"`},
 		{"body write fails", t.Context(), bytes.NewReader(stream), &failAfter{512}, errors.ErrCodeUnavailable, `copy layer entry "d/a"`},

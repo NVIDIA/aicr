@@ -148,6 +148,7 @@ func relativeNames(ctx context.Context, r io.Reader, w io.Writer) error {
 	tr := tar.NewReader(r)
 	tw := tar.NewWriter(w)
 	var whiteouts []string
+	deferred := sets.New[string]()
 	for {
 		hdr, err := tr.Next()
 		if stderrors.Is(err, io.EOF) {
@@ -183,16 +184,19 @@ func relativeNames(ctx context.Context, r io.Reader, w io.Writer) error {
 		if hdr.Name == "." && hdr.Typeflag != tar.TypeDir {
 			return errors.New(errors.ErrCodeUnavailable, "the image root is not a directory")
 		}
-		// A whiteout hides only the layers below, but mutate.Extract also
-		// skips a later entry at its path in the same layer.
-		if strings.HasPrefix(path.Base(hdr.Name), ".wh.") {
-			whiteouts = append(whiteouts, hdr.Name)
-			continue
-		}
 		// tr yields a sparse file's holes without reading r, so copying one
 		// would not be bounded by the layer, even where a layer above masks it.
 		if isSparse(hdr) {
 			return errors.New(errors.ErrCodeUnavailable, fmt.Sprintf("%q is a sparse file", hdr.Name))
+		}
+		// A whiteout hides only the layers below, but mutate.Extract also
+		// skips a later entry at its path in the same layer.
+		if strings.HasPrefix(path.Base(hdr.Name), ".wh.") {
+			if !deferred.Has(hdr.Name) {
+				deferred.Insert(hdr.Name)
+				whiteouts = append(whiteouts, hdr.Name)
+			}
+			continue
 		}
 		// Links, devices, directories and FIFOs have no body whatever Size
 		// says, and both io.CopyN below and mutate.Extract copy Size bytes.
