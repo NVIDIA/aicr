@@ -355,8 +355,9 @@ func renderHelmComponent(ctx context.Context, repoRoot string, c component, r he
 // surveyComponent renders the component's chart (if any) and walks its
 // embedded manifests directory, returning the union of image refs and the
 // images its images.yaml declares. It fails when that file has no entry for
-// the surveyed version, or when the entry's rendered list does not match a
-// chart that rendered.
+// the surveyed version, or when the chart renders without a warning and a
+// declared template does not resolve to its image or the entry's rendered
+// list does not match the render.
 func surveyComponent(
 	ctx context.Context,
 	repoRoot string,
@@ -387,14 +388,18 @@ func surveyComponent(
 
 	images := map[string]struct{}{}
 
-	// defaultRender is the chart rendered with values.yaml alone, and
-	// defaultRendered reports whether that render succeeded.
-	var defaultRender []byte
-	defaultRendered := false
+	// rendered reports whether the chart rendered with values.yaml alone and
+	// no warning, and defaultRender holds that render.
+	var (
+		rendered      bool
+		defaultRender []byte
+	)
 	if c.kind() == kindHelm && !skipHelm {
 		out, warnings := renderHelmComponent(ctx, repoRoot, c, r)
 		res.Warnings = append(res.Warnings, warnings...)
-		defaultRender, defaultRendered = out, len(warnings) == 0
+		if len(warnings) == 0 {
+			rendered, defaultRender = true, out
+		}
 		if len(out) > 0 {
 			set, parseErr := bom.ExtractImageSetFromYAML(out)
 			if parseErr != nil {
@@ -422,7 +427,7 @@ func surveyComponent(
 		}
 	}
 
-	manifestImages, manifestWarnings, err := embeddedManifestImages(repoRoot, c.Name, driverTargets)
+	manifestImages, manifestWarnings, manifests, err := embeddedManifestImages(repoRoot, c.Name, driverTargets)
 	if err != nil {
 		return res, err
 	}
@@ -443,9 +448,12 @@ func surveyComponent(
 	if err != nil {
 		return res, err
 	}
-	if defaultRendered {
-		if err := verifyRenderedPins(repoRoot, c, defaultRender); err != nil {
-			return res, err
+	if rendered {
+		if tplErr := verifyTemplates(repoRoot, c, declared, defaultRender, manifests); tplErr != nil {
+			return res, tplErr
+		}
+		if pinErr := verifyRenderedPins(repoRoot, c, defaultRender); pinErr != nil {
+			return res, pinErr
 		}
 	}
 	for _, d := range declared {
@@ -462,17 +470,21 @@ func surveyComponent(
 
 // embeddedManifestImages returns the images in the YAML files under the named
 // component's recipes/components/<name>/manifests directory, in walk order
-// with repeats, with driver images qualified for driverTargets, and the
-// warnings the walk records. A file that does not parse, or a walk that fails,
-// is a warning, and the images read before it are kept. A manifests path that
-// does not exist, is not a directory or cannot be stat'd yields no images and
-// no warnings. An invalid structured image descriptor returns an
+// with repeats, with driver images qualified for driverTargets, the warnings
+// the walk records, and the contents of each YAML file it read, keyed by
+// manifestRelPath. A file that does not parse, or a walk that fails, is a
+// warning, and the images read before it are kept. A manifests path that does
+// not exist, is not a directory or cannot be stat'd yields no images, no
+// warnings and no files. An invalid structured image descriptor returns an
 // ErrCodeInvalidRequest error.
-func embeddedManifestImages(repoRoot, name string, driverTargets catalogDriverTargets) (images, warnings []string, err error) {
+func embeddedManifestImages(repoRoot, name string, driverTargets catalogDriverTargets) (
+	images, warnings []string, files map[string][]byte, err error) {
+
 	manifestsDir := filepath.Join(repoRoot, "recipes", "components", name, "manifests")
 	if info, statErr := os.Stat(manifestsDir); statErr != nil || !info.IsDir() {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
+	files = map[string][]byte{}
 	walkErr := filepath.WalkDir(manifestsDir, func(path string, d fs.DirEntry, werr error) error {
 		if werr != nil {
 			return werr
@@ -487,6 +499,11 @@ func embeddedManifestImages(repoRoot, name string, driverTargets catalogDriverTa
 		if rerr != nil {
 			return rerr
 		}
+		relPath, relErr := filepath.Rel(manifestsDir, path)
+		if relErr != nil {
+			return relErr
+		}
+		files[manifestRelPath(name, relPath)] = data
 		set, perr := bom.ExtractImageSetFromYAML(data)
 		if perr != nil {
 			if bom.IsInvalidStructuredImageDescriptor(perr) {
@@ -495,10 +512,6 @@ func embeddedManifestImages(repoRoot, name string, driverTargets catalogDriverTa
 			warnings = append(warnings, fmt.Sprintf("parse %s: %v", path, perr))
 			return nil
 		}
-		relPath, relErr := filepath.Rel(manifestsDir, path)
-		if relErr != nil {
-			return relErr
-		}
 		qualified, driverWarnings := driverTargets.qualify(name, manifestRelPath(name, relPath), set.Drivers)
 		warnings = append(warnings, driverWarnings...)
 		images = append(images, slices.Concat(set.Images, qualified)...)
@@ -506,7 +519,7 @@ func embeddedManifestImages(repoRoot, name string, driverTargets catalogDriverTa
 	})
 	if walkErr != nil {
 		if bom.IsInvalidStructuredImageDescriptor(walkErr) {
-			return nil, nil, errors.PropagateOrWrap(
+			return nil, nil, nil, errors.PropagateOrWrap(
 				walkErr,
 				errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("survey component %q manifests", name),
@@ -514,7 +527,7 @@ func embeddedManifestImages(repoRoot, name string, driverTargets catalogDriverTa
 		}
 		warnings = append(warnings, "walk manifests: "+walkErr.Error())
 	}
-	return images, warnings, nil
+	return images, warnings, files, nil
 }
 
 // workloadClosure is the generated inventory of images a component pulls that
