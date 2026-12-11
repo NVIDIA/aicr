@@ -81,8 +81,8 @@ func TestRead(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Read() error = %v", err)
 	}
-	if strings.Join(got, ",") != "opt/a.txt" {
-		t.Errorf("Read() = %q, want [opt/a.txt]", got)
+	if strings.Join(got, ",") != "/opt/a.txt" {
+		t.Errorf("Read() = %q, want [/opt/a.txt]", got)
 	}
 
 	tests := []struct {
@@ -433,13 +433,13 @@ func TestFiles(t *testing.T) {
 
 	// mutate.Extract rejects a relative name it takes for a Windows path.
 	t.Run("names that look like Windows paths", func(t *testing.T) {
-		push(t, "win", tarLayer(t, reg("/c:/a", "a"), reg("/c:/b", "b"), reg("/a\\b/c", "c"), reg("/\\w/f", "f")),
+		push(t, "win", tarLayer(t, reg("/c:/a", "a"), reg("/c:/b", "b"), reg("/a\\b/c", "c"), reg("/\\w/f", "f"), reg("/d\\..\\c:/g", "g")),
 			tarLayer(t, reg("c:/.wh.a", "")))
-		got, err := Files(t.Context(), host+"/op:win", []string{"c:", "/a\\b", "\\w"})
+		got, err := Files(t.Context(), host+"/op:win", []string{"c:", "/a\\b", "\\w", "d\\..\\c:"})
 		if err != nil {
 			t.Fatalf("Files() error = %v", err)
 		}
-		if want := map[string]string{"c:/b": "b", "a\\b/c": "c", "\\w/f": "f"}; !maps.EqualFunc(got, want, sameString) {
+		if want := map[string]string{"c:/b": "b", "a\\b/c": "c", "\\w/f": "f", "d\\..\\c:/g": "g"}; !maps.EqualFunc(got, want, sameString) {
 			t.Errorf("Files() = %q, want %q", got, want)
 		}
 	})
@@ -447,23 +447,27 @@ func TestFiles(t *testing.T) {
 	for n, tt := range []struct {
 		name  string
 		lower []tarEntry
-		upper tarEntry
+		upper []tarEntry
 		dirs  []string
+		want  map[string]string
 	}{
-		{"symlink over a directory whose file name holds a backslash", []tarEntry{reg("d/a\\b", "x")}, symlink("d", "x"), []string{"d"}},
-		{"opaque directory over a file name that holds a backslash", []tarEntry{reg("/d/a\\b", "x")}, reg("/d/.wh..wh..opq", ""), []string{"d"}},
+		{"symlink over a directory whose file name holds a backslash", []tarEntry{reg("d/a\\b", "x")}, []tarEntry{symlink("d", "x")}, []string{"d"},
+			map[string]string{}},
+		{"opaque directory over a file name that holds a backslash", []tarEntry{reg("/d/a\\b", "x")}, []tarEntry{reg("/d/.wh..wh..opq", "")}, []string{"d"},
+			map[string]string{}},
 		{"opaque root over drive and plain names", []tarEntry{reg("/c:/a", "a"), reg("/\\w/f", "f"), reg("var/s/a.yaml", "x")},
-			reg("/.wh..wh..opq", ""), []string{"c:", "\\w", "var/s"}},
+			[]tarEntry{reg("/.wh..wh..opq", ""), reg("c:/b", "b"), reg("var/s/b.yaml", "b")}, []string{"c:", "\\w", "var/s"},
+			map[string]string{"c:/b": "b", "var/s/b.yaml": "b"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			tag := fmt.Sprintf("winmask%d", n)
-			push(t, tag, tarLayer(t, tt.lower...), tarLayer(t, tt.upper))
+			push(t, tag, tarLayer(t, tt.lower...), tarLayer(t, tt.upper...))
 			got, err := Files(t.Context(), host+"/op:"+tag, tt.dirs)
 			if err != nil {
 				t.Fatalf("Files() error = %v", err)
 			}
-			if len(got) != 0 {
-				t.Errorf("Files() = %q, want no files", got)
+			if !maps.EqualFunc(got, tt.want, sameString) {
+				t.Errorf("Files() = %q, want %q", got, tt.want)
 			}
 		})
 	}
@@ -486,7 +490,7 @@ func TestFiles(t *testing.T) {
 		{"escaping link in a layer", host + "/op:4", []string{"var/s"}, errors.ErrCodeInvalidRequest, `"var/s/a.yaml" is not a regular file`},
 		{"hard link in a layer", host + "/op:5", []string{"var/s"}, errors.ErrCodeInvalidRequest, `"var/s/h" is not a regular file`},
 		{"root that is not a directory", host + "/op:6", []string{"var/s"}, errors.ErrCodeUnavailable, "the image root is not a directory"},
-		{"sparse file masked by a layer above", host + "/op:7", []string{"var/s"}, errors.ErrCodeUnavailable, `"var/s/sparse" is a sparse file`},
+		{"sparse file masked by a layer above", host + "/op:7", []string{"var/s"}, errors.ErrCodeUnavailable, `"/var/s/sparse" is a sparse file`},
 		{"name with a backslash that leaves the root", host + "/op:esc1", []string{"var/s"}, errors.ErrCodeUnavailable, "unsafe tar path"},
 		{"backslash traversal that leaves the root", host + "/op:esc2", []string{"var/s"}, errors.ErrCodeUnavailable, "unsafe tar path"},
 		{"drive name that leaves the root", host + "/op:esc3", []string{"var/s"}, errors.ErrCodeUnavailable, "unsafe tar path"},
@@ -523,7 +527,9 @@ func TestFilesVerifiesLayers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	upper, err := crane.Layer(map[string][]byte{"d/b": []byte("b")})
+	// The upper layer replaces every lower file, so the lower layer adds
+	// nothing to the result and must still be verified.
+	upper, err := crane.Layer(map[string][]byte{"d/a": []byte("upper")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -577,7 +583,7 @@ func (w *failAfter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func TestRelativeNames(t *testing.T) {
+func TestRootedNames(t *testing.T) {
 	long := strings.Repeat("p", 120) + "/f"
 	// Both fit USTAR as written, and the rewritten target does not.
 	longDir, longTarget := strings.Repeat("q", 60), strings.Repeat("r", 50)
@@ -587,8 +593,8 @@ func TestRelativeNames(t *testing.T) {
 		symlink(longDir+"/l", longTarget), reg("c:/x", "x"), reg("/a\\b", "y"), reg("/\\lead", "z"), reg("/.wh.c:", ""), reg("/.wh.\\gone", ""),
 		tarEntry{name: "/e/h", link: "d/a", typ: tar.TypeLink}, tarEntry{name: "/", typ: tar.TypeXGlobalHeader})
 	var out bytes.Buffer
-	if err := relativeNames(t.Context(), bytes.NewReader(stream), &out); err != nil {
-		t.Fatalf("relativeNames() error = %v", err)
+	if err := rootedNames(t.Context(), bytes.NewReader(stream), &out); err != nil {
+		t.Fatalf("rootedNames() error = %v", err)
 	}
 	outLen := out.Len()
 	var got []string
@@ -611,7 +617,8 @@ func TestRelativeNames(t *testing.T) {
 		}
 		got = append(got, hdr.Name+"="+string(body))
 	}
-	want := []string{"d/a=aaaa", ".=", "x=x", long + "=f", "d/l->/d/a", "d/up->/d/../../x", "d/abs->/../y", "d/t->/d/s/../value", "d/e=", longDir + "/l->/" + longDir + "/" + longTarget, "/c:/x=x", "a\\b=y", "/\\lead=z", "e/h->/d/a", "d/.wh.gone=", "/.wh.c:=", "/.wh.\\gone="}
+	want := []string{"/d/a=aaaa", "/=", "/x=x", "/" + long + "=f", "/d/l->/d/a", "/d/up->/d/../../x", "/d/abs->/../y", "/d/t->/d/s/../value", "/d/e=",
+		"/" + longDir + "/l->/" + longDir + "/" + longTarget, "/c:/x=x", "/a\\b=y", "/\\lead=z", "/e/h->/d/a", "/d/.wh.gone=", "/.wh.c:=", "/.wh.\\gone="}
 	if !slices.Equal(got, want) {
 		t.Errorf("entries = %q, want %q", got, want)
 	}
@@ -633,8 +640,8 @@ func TestRelativeNames(t *testing.T) {
 		if err := tw.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if err := relativeNames(t.Context(), &in, &out); err != nil {
-			t.Fatalf("relativeNames() error = %v", err)
+		if err := rootedNames(t.Context(), &in, &out); err != nil {
+			t.Fatalf("rootedNames() error = %v", err)
 		}
 		tr := tar.NewReader(&out)
 		entries := 0
@@ -674,7 +681,7 @@ func TestRelativeNames(t *testing.T) {
 		{"canceled", canceled, bytes.NewReader(stream), io.Discard, errors.ErrCodeCanceled, "read layer"},
 		{"deadline passed", expired, bytes.NewReader(stream), io.Discard, errors.ErrCodeTimeout, "read layer"},
 		{"canceled inside an entry", midCopy, io.MultiReader(bytes.NewReader(stream[:512]), cancelOnRead{cancelMidCopy, iotest.OneByteReader(bytes.NewReader(stream[512:]))}),
-			io.Discard, errors.ErrCodeCanceled, `copy layer entry "d/a"`},
+			io.Discard, errors.ErrCodeCanceled, `copy layer entry "/d/a"`},
 		{"stream ends inside a header", t.Context(), bytes.NewReader(stream[:100]), io.Discard, errors.ErrCodeUnavailable, "read layer"},
 		{"layer fails after its footer", t.Context(), io.MultiReader(bytes.NewReader(stream), iotest.ErrReader(stderrors.New("bad digest"))),
 			io.Discard, errors.ErrCodeUnavailable, "finish layer"},
@@ -684,17 +691,17 @@ func TestRelativeNames(t *testing.T) {
 		{"regular file at the root", t.Context(), bytes.NewReader(tarStream(t, reg(".", "x"))), io.Discard, errors.ErrCodeUnavailable, "the image root is not a directory"},
 		{"hard link at the root", t.Context(), bytes.NewReader(tarStream(t, tarEntry{name: "/", link: "x", typ: tar.TypeLink})), io.Discard,
 			errors.ErrCodeUnavailable, "the image root is not a directory"},
-		{"old GNU sparse entry", t.Context(), bytes.NewReader(gnuSparse(t, "/d/s", 4)), io.Discard, errors.ErrCodeUnavailable, `"d/s" is a sparse file`},
-		{"sparse entry named like a whiteout", t.Context(), bytes.NewReader(gnuSparse(t, "/d/.wh.a", 4)), io.Discard, errors.ErrCodeUnavailable, `"d/.wh.a" is a sparse file`},
-		{"PAX sparse entry", t.Context(), bytes.NewReader(paxSparse(t, "/d/p")), io.Discard, errors.ErrCodeUnavailable, `"d/p" is a sparse file`},
-		{"header write fails", t.Context(), bytes.NewReader(stream), &failAfter{0}, errors.ErrCodeUnavailable, `copy layer entry "d/a"`},
-		{"body write fails", t.Context(), bytes.NewReader(stream), &failAfter{512}, errors.ErrCodeUnavailable, `copy layer entry "d/a"`},
+		{"old GNU sparse entry", t.Context(), bytes.NewReader(gnuSparse(t, "/d/s", 4)), io.Discard, errors.ErrCodeUnavailable, `"/d/s" is a sparse file`},
+		{"sparse entry named like a whiteout", t.Context(), bytes.NewReader(gnuSparse(t, "/d/.wh.a", 4)), io.Discard, errors.ErrCodeUnavailable, `"/d/.wh.a" is a sparse file`},
+		{"PAX sparse entry", t.Context(), bytes.NewReader(paxSparse(t, "/d/p")), io.Discard, errors.ErrCodeUnavailable, `"/d/p" is a sparse file`},
+		{"header write fails", t.Context(), bytes.NewReader(stream), &failAfter{0}, errors.ErrCodeUnavailable, `copy layer entry "/d/a"`},
+		{"body write fails", t.Context(), bytes.NewReader(stream), &failAfter{512}, errors.ErrCodeUnavailable, `copy layer entry "/d/a"`},
 		{"whiteout write fails", t.Context(), bytes.NewReader(stream), &failAfter{outLen - 1536}, errors.ErrCodeUnavailable, "finish layer"},
 		{"footer write fails", t.Context(), bytes.NewReader(stream), &failAfter{outLen - 1024}, errors.ErrCodeUnavailable, "finish layer"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			errorstest.WantError(t, relativeNames(tt.ctx, tt.r, tt.w), tt.code, tt.msg)
+			errorstest.WantError(t, rootedNames(tt.ctx, tt.r, tt.w), tt.code, tt.msg)
 		})
 	}
 }
@@ -746,20 +753,20 @@ type layersFail struct{ v1.Image }
 
 func (layersFail) Layers() ([]v1.Layer, error) { return nil, stderrors.New("no layers") }
 
-func TestRelativeImageLayersError(t *testing.T) {
-	_, err := relativeImage{Image: layersFail{}, ctx: t.Context()}.Layers()
+func TestRootedImageLayersError(t *testing.T) {
+	_, err := rootedImage{Image: layersFail{}, ctx: t.Context()}.Layers()
 	errorstest.WantError(t, err, errors.ErrCodeUnavailable, "list image layers")
 }
 
-// TestRelativeImageContext reads a layer of an image whose context is done.
-func TestRelativeImageContext(t *testing.T) {
+// TestRootedImageContext reads a layer of an image whose context is done.
+func TestRootedImageContext(t *testing.T) {
 	img, err := mutate.AppendLayers(empty.Image, tarLayer(t, reg("d/a", "a")))
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	layers, err := relativeImage{Image: img, ctx: ctx}.Layers()
+	layers, err := rootedImage{Image: img, ctx: ctx}.Layers()
 	if err != nil {
 		t.Fatal(err)
 	}

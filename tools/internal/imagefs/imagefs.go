@@ -48,10 +48,9 @@ const (
 )
 
 // Read calls read with the flattened filesystem of the linux/amd64 variant of
-// image, as a tar stream, and returns its result. Each entry name gets one
-// spelling before layers are merged, relative to the image root unless
-// mutate.Extract would take that for a Windows path, so /a in an upper layer
-// masks a in a lower one. An entry whose name leaves the root, a
+// image, as a tar stream, and returns its result. Each entry name is cleaned
+// and made absolute before layers are merged, so a in an upper layer masks /a
+// in a lower one. An entry whose name leaves the root, a
 // non-directory entry at the root, or a sparse file fails Read. A whiteout
 // hides only the layers below it, whatever its order in its own layer. Link
 // targets are made absolute, resolving to the same file, so a link masks the
@@ -79,7 +78,7 @@ func Read[T any](ctx context.Context, image string, read func(io.Reader) (T, err
 	if err != nil {
 		return zero, errors.WrapWithContext(errors.ErrCodeUnavailable, "fetch image", err, errCtx)
 	}
-	rc := mutate.Extract(relativeImage{Image: img, ctx: ctx})
+	rc := mutate.Extract(rootedImage{Image: img, ctx: ctx})
 	defer rc.Close() // read-only stream
 	out, err := read(rc)
 	if err != nil {
@@ -93,32 +92,32 @@ func Read[T any](ctx context.Context, image string, read func(io.Reader) (T, err
 	return out, nil
 }
 
-// relativeImage is an image whose layers name their entries relative to the
-// image root. mutate.Extract matches a whiteout or a replaced path by name, so
-// a leading / would keep a layer from masking the same path below it.
-type relativeImage struct {
+// rootedImage is an image whose layers name their entries by absolute path.
+// mutate.Extract matches a whiteout or a replaced path by name, so a path
+// spelled two ways would not mask itself in a lower layer.
+type rootedImage struct {
 	v1.Image
 	ctx context.Context
 }
 
-func (i relativeImage) Layers() ([]v1.Layer, error) {
+func (i rootedImage) Layers() ([]v1.Layer, error) {
 	layers, err := i.Image.Layers()
 	if err != nil {
 		return nil, errors.Wrap(errors.ErrCodeUnavailable, "list image layers", err)
 	}
 	out := make([]v1.Layer, len(layers))
 	for n, l := range layers {
-		out[n] = relativeLayer{Layer: l, ctx: i.ctx}
+		out[n] = rootedLayer{Layer: l, ctx: i.ctx}
 	}
 	return out, nil
 }
 
-type relativeLayer struct {
+type rootedLayer struct {
 	v1.Layer
 	ctx context.Context
 }
 
-func (l relativeLayer) Uncompressed() (io.ReadCloser, error) {
+func (l rootedLayer) Uncompressed() (io.ReadCloser, error) {
 	rc, err := l.Layer.Uncompressed()
 	if err != nil {
 		return nil, errors.Wrap(errors.ErrCodeUnavailable, "read layer", err)
@@ -126,20 +125,18 @@ func (l relativeLayer) Uncompressed() (io.ReadCloser, error) {
 	pr, pw := io.Pipe()
 	go func() {
 		defer rc.Close() // read-only stream
-		pw.CloseWithError(relativeNames(l.ctx, rc, pw))
+		pw.CloseWithError(rootedNames(l.ctx, rc, pw))
 	}()
 	return pr, nil
 }
 
-// relativeNames copies the tar stream r to w with leading slashes stripped
-// from each entry name and the result cleaned, unless mutate.Extract would
-// then take it for a Windows path, each link target made absolute, the size
-// of each entry with no body zeroed, global headers dropped, and whiteouts
-// moved after the layer's other entries. It reads r to
-// its end. A non-directory entry at the root, a sparse file, or a failed read
+// rootedNames copies the tar stream r to w with each entry name cleaned and
+// made absolute, unless it leaves the root, each link target made absolute,
+// the size of each entry with no body zeroed, global headers dropped, and
+// whiteouts moved after the layer's other entries. It reads r to its end. A non-directory entry at the root, a sparse file, or a failed read
 // or write is an ErrCodeUnavailable error, and a done ctx an ErrCodeCanceled
 // or ErrCodeTimeout one.
-func relativeNames(ctx context.Context, r io.Reader, w io.Writer) error {
+func rootedNames(ctx context.Context, r io.Reader, w io.Writer) error {
 	fail := func(msg string, err error) error {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout, msg)
@@ -178,17 +175,23 @@ func relativeNames(ctx context.Context, r io.Reader, w io.Writer) error {
 		if hdr.Typeflag == tar.TypeXGlobalHeader {
 			continue
 		}
-		// Stripping before cleaning keeps /../x outside the root, so
-		// mutate.Extract rejects it.
-		hdr.Name = path.Clean(strings.TrimLeft(hdr.Name, "/"))
-		if windowsLike(hdr.Name) {
-			hdr.Name = "/" + hdr.Name
-		}
-		hdr.Format = tar.FormatPAX
+		// Stripping before cleaning keeps /../x outside the root.
+		name := path.Clean(strings.TrimLeft(hdr.Name, "/"))
 		// mutate.Extract masks every later entry under a non-directory root.
-		if hdr.Name == "." && hdr.Typeflag != tar.TypeDir {
+		if name == "." && hdr.Typeflag != tar.TypeDir {
 			return errors.New(errors.ErrCodeUnavailable, "the image root is not a directory")
 		}
+		// mutate.Extract rejects a relative name that leaves the root, even
+		// through a backslash, and also some relative names that stay inside
+		// it, such as c:/x. It accepts those with a leading slash. So a name
+		// that leaves the root stays relative, and every other name gets the
+		// one absolute spelling, which keeps a mask and the paths below it
+		// under matching keys.
+		hdr.Name = name
+		if !escapesRoot(name) {
+			hdr.Name = path.Clean("/" + name)
+		}
+		hdr.Format = tar.FormatPAX
 		// tr yields a sparse file's holes without reading r, so copying one
 		// would not be bounded by the layer, even where a layer above masks it.
 		if isSparse(hdr) {
@@ -197,17 +200,9 @@ func relativeNames(ctx context.Context, r io.Reader, w io.Writer) error {
 		// A whiteout hides only the layers below, but mutate.Extract also
 		// skips a later entry at its path in the same layer.
 		if strings.HasPrefix(path.Base(hdr.Name), ".wh.") {
-			names := []string{hdr.Name}
-			// The root holds both relative and windowsLike rooted names,
-			// so an opaque root is marked in both spellings.
-			if hdr.Name == ".wh..wh..opq" {
-				names = append(names, "/.wh..wh..opq")
-			}
-			for _, name := range names {
-				if !deferred.Has(name) {
-					deferred.Insert(name)
-					whiteouts = append(whiteouts, name)
-				}
+			if !deferred.Has(hdr.Name) {
+				deferred.Insert(hdr.Name)
+				whiteouts = append(whiteouts, hdr.Name)
 			}
 			continue
 		}
@@ -231,35 +226,29 @@ func relativeNames(ctx context.Context, r io.Reader, w io.Writer) error {
 	}
 }
 
-// linkTarget returns the target of the link hdr as an absolute path that
-// resolves to the same file. A symlink's relative target is prefixed with the
-// link's directory and keeps every component, since a .. after another
-// symlink resolves against that symlink's target. A hard link's target names
-// an entry from the root. An empty or absolute target is returned unchanged.
+// linkTarget returns the target of the link hdr, whose name is absolute, as an
+// absolute path that resolves to the same file. A symlink's relative target
+// is prefixed with the link's directory and keeps every component, since a ..
+// after another symlink resolves against that symlink's target. A hard link's
+// target names an entry from the root. An empty or absolute target is
+// returned unchanged.
 func linkTarget(hdr *tar.Header) string {
 	target := hdr.Linkname
 	if target == "" || path.IsAbs(target) {
 		return target
 	}
-	if dir := path.Dir(hdr.Name); hdr.Typeflag == tar.TypeSymlink && dir != "." {
-		target = dir + "/" + target
+	if hdr.Typeflag == tar.TypeSymlink {
+		return strings.TrimSuffix(path.Dir(hdr.Name), "/") + "/" + target
 	}
 	return "/" + target
 }
 
-// windowsLike reports whether mutate.Extract would reject the relative name
-// only as a Windows path, because it starts with a backslash or a drive such
-// as c:, and would accept it with a leading slash. Every ancestor of such a
-// name starts the same way, so it gets the same spelling. A name that leaves
-// the root once Extract reads a backslash as a separator is not windowsLike,
-// so Extract still rejects it. A whiteout is judged by the path it removes.
-func windowsLike(name string) bool {
-	if clean := path.Clean(strings.ReplaceAll(name, `\`, "/")); clean == ".." || strings.HasPrefix(clean, "../") {
-		return false
-	}
-	target := path.Join(path.Dir(name), strings.TrimPrefix(path.Base(name), ".wh."))
-	return strings.HasPrefix(target, `\`) ||
-		len(target) >= 2 && target[1] == ':' && ('a' <= target[0] && target[0] <= 'z' || 'A' <= target[0] && target[0] <= 'Z')
+// escapesRoot reports whether the relative name leaves the image root, when
+// read either as a Linux path or as mutate.Extract reads it, with a backslash
+// as a separator.
+func escapesRoot(name string) bool {
+	clean := path.Clean(strings.ReplaceAll(name, `\`, "/"))
+	return clean == ".." || strings.HasPrefix(clean, "../")
 }
 
 // isSparse reports whether hdr is a GNU sparse file, in the old format or in
