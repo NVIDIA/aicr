@@ -15,6 +15,8 @@
 package aicr
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -41,5 +43,23 @@ func TestValidateStateRejectsPoolConfiguration(t *testing.T) {
 		if results != nil {
 			t.Fatal("unsupported recipe produced validation results")
 		}
+	}
+}
+
+func TestCollectCNCFEvidenceRejectsPoolConfigurationBeforeSnapshot(t *testing.T) {
+	client := newClientForBundleTest(t)
+	rec := newRecipeResultForBundleTest(client, []recipe.ComponentRef{
+		{Name: "gpu-operator", Overrides: map[string]any{"poolConfiguration": map[string]any{}}},
+	}, []ComponentRef{{Name: "gpu-operator", Kind: "Helm"}})
+	dir := t.TempDir()
+	output := filepath.Join(dir, "evidence")
+	// A regressed guard must fail locally, never discover a real cluster.
+	err := client.CollectCNCFEvidence(t.Context(), rec, CNCFCollectOptions{
+		Dir:        output,
+		Kubeconfig: filepath.Join(dir, "missing-kubeconfig"),
+	})
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "multi-pool validation is not yet supported")
+	if _, err := os.Stat(output); !os.IsNotExist(err) {
+		t.Fatalf("unsupported recipe created evidence output: %v", err)
 	}
 }
