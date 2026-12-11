@@ -818,9 +818,10 @@ charts:
   operator's image reference exactly as the vendored manifests name it,
   with its tag or digest, and lists `launched` images with the same rules
   as a `charts` entry. A `manifests` entry has no `rendered` list, so it
-  needs at least one launched image. A Helm component uses `charts` only,
-  and a component with neither a chart nor a Kustomize source uses
-  `manifests` only, and the parser rejects a file that has both lists.
+  needs at least one launched image. A component that deploys an external
+  Helm chart uses `charts` only, a component with neither a chart nor a
+  Kustomize source uses `manifests` only, and the parser rejects a file
+  that has both lists.
 
   ```yaml
   manifests:
