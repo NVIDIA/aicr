@@ -21,6 +21,7 @@ charts:
     sourceVersion: v0.1.0-alpha.17
     launched:
       - image: ghcr.io/ai-dynamo/grove/grove-initc:v0.1.0-alpha.17
+        template: '{{env "GROVE_INIT_CONTAINER_IMAGE"}}:v0.1.0-alpha.17'
         source: >-
           Init container the operator injects into PodClique pods.
           GROVE_INIT_CONTAINER_IMAGE names the repository and the operator

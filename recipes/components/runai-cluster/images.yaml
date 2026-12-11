@@ -21,74 +21,110 @@ charts:
     sourceVersion: 3.0.26
     launched:
       - image: nvcr.io/nvidia/runai-oss/accessrule-controller:3.0.26
+        template: '{{env "IMG_DEFAULT_REGISTRY"}}/accessrule-controller:{{env "IMG_DEFAULT_VERSION"}}'
         source: Operand of runai-operator, at IMG_DEFAULT_REGISTRY and IMG_DEFAULT_VERSION.
       - image: nvcr.io/nvidia/runai-oss/admission-controller:3.0.26
+        template: '{{env "IMG_DEFAULT_REGISTRY"}}/admission-controller:{{env "IMG_DEFAULT_VERSION"}}'
         source: Operand of runai-operator, at IMG_DEFAULT_REGISTRY and IMG_DEFAULT_VERSION.
       - image: nvcr.io/nvidia/runai-oss/advice-restart-controller:3.0.26
+        template: '{{env "IMG_DEFAULT_REGISTRY"}}/advice-restart-controller:{{env "IMG_DEFAULT_VERSION"}}'
         source: Operand of runai-operator, at IMG_DEFAULT_REGISTRY and IMG_DEFAULT_VERSION.
       - image: nvcr.io/nvidia/runai-oss/agent:3.0.26
+        template: '{{env "IMG_DEFAULT_REGISTRY"}}/agent:{{env "IMG_DEFAULT_VERSION"}}'
         source: Operand of runai-operator, at IMG_DEFAULT_REGISTRY and IMG_DEFAULT_VERSION.
       - image: nvcr.io/nvidia/runai-oss/anyworkload-controller:3.0.26
+        template: '{{env "IMG_DEFAULT_REGISTRY"}}/anyworkload-controller:{{env "IMG_DEFAULT_VERSION"}}'
         source: Operand of runai-operator, at IMG_DEFAULT_REGISTRY and IMG_DEFAULT_VERSION.
       - image: nvcr.io/nvidia/runai-oss/application-controller:3.0.26
+        template: '{{env "IMG_DEFAULT_REGISTRY"}}/application-controller:{{env "IMG_DEFAULT_VERSION"}}'
         source: Operand of runai-operator, at IMG_DEFAULT_REGISTRY and IMG_DEFAULT_VERSION.
       - image: nvcr.io/nvidia/runai-oss/cluster-api:3.0.26
+        template: '{{env "IMG_DEFAULT_REGISTRY"}}/cluster-api:{{env "IMG_DEFAULT_VERSION"}}'
         source: Operand of runai-operator, at IMG_DEFAULT_REGISTRY and IMG_DEFAULT_VERSION.
       - image: nvcr.io/nvidia/runai-oss/cluster-sync:3.0.26
+        template: '{{env "IMG_DEFAULT_REGISTRY"}}/cluster-sync:{{env "IMG_DEFAULT_VERSION"}}'
         source: Operand of runai-operator, at IMG_DEFAULT_REGISTRY and IMG_DEFAULT_VERSION.
       - image: nvcr.io/nvidia/runai-oss/external-workload-integrator:3.0.26
+        template: '{{env "IMG_DEFAULT_REGISTRY"}}/external-workload-integrator:{{env "IMG_DEFAULT_VERSION"}}'
         source: Operand of runai-operator, at IMG_DEFAULT_REGISTRY and IMG_DEFAULT_VERSION.
       - image: nvcr.io/nvidia/runai-oss/goofys:3.0.26
+        template: '{{env "IMG_DEFAULT_REGISTRY"}}/goofys:{{env "IMG_DEFAULT_VERSION"}}'
         source: Operand of runai-operator, at IMG_DEFAULT_REGISTRY and IMG_DEFAULT_VERSION.
       - image: nvcr.io/nvidia/runai-oss/init-ca-base:3.0.26
+        template: '{{env "IMG_DEFAULT_REGISTRY"}}/init-ca-base:{{env "IMG_DEFAULT_VERSION"}}'
         source: Operand of runai-operator, at IMG_DEFAULT_REGISTRY and IMG_DEFAULT_VERSION.
       - image: nvcr.io/nvidia/runai-oss/metrics-exporter:3.0.26
+        template: '{{env "IMG_DEFAULT_REGISTRY"}}/metrics-exporter:{{env "IMG_DEFAULT_VERSION"}}'
         source: Operand of runai-operator, at IMG_DEFAULT_REGISTRY and IMG_DEFAULT_VERSION.
       - image: nvcr.io/nvidia/runai-oss/runtime-rules:3.0.26
+        template: '{{env "IMG_DEFAULT_REGISTRY"}}/runtime-rules:{{env "IMG_DEFAULT_VERSION"}}'
         source: Operand of runai-operator, at IMG_DEFAULT_REGISTRY and IMG_DEFAULT_VERSION.
       - image: nvcr.io/nvidia/runai-oss/shared-objects-controller:3.0.26
+        template: '{{env "IMG_DEFAULT_REGISTRY"}}/shared-objects-controller:{{env "IMG_DEFAULT_VERSION"}}'
         source: Operand of runai-operator, at IMG_DEFAULT_REGISTRY and IMG_DEFAULT_VERSION.
       - image: nvcr.io/nvidia/runai-oss/status-updater:3.0.26
+        template: '{{env "IMG_DEFAULT_REGISTRY"}}/status-updater:{{env "IMG_DEFAULT_VERSION"}}'
         source: Operand of runai-operator, at IMG_DEFAULT_REGISTRY and IMG_DEFAULT_VERSION.
       - image: nvcr.io/nvidia/runai-oss/workload-exporter:3.0.26
+        template: '{{env "IMG_DEFAULT_REGISTRY"}}/workload-exporter:{{env "IMG_DEFAULT_VERSION"}}'
         source: Operand of runai-operator, at IMG_DEFAULT_REGISTRY and IMG_DEFAULT_VERSION.
       - image: registry.k8s.io/git-sync/git-sync:v4.7.0
+        template: '{{env "IMG_THIRD_PARTY_GIT_SYNC_REGISTRY"}}/{{env "IMG_THIRD_PARTY_GIT_SYNC_REPOSITORY"}}:{{env "IMG_THIRD_PARTY_GIT_SYNC_TAG"}}'
         source: Operand of runai-operator, from the IMG_THIRD_PARTY_GIT_SYNC_* env (thirdPartyImages).
       - image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.4
+        template: '{{env "IMG_THIRD_PARTY_OAUTH2_PROXY_REGISTRY"}}/{{env "IMG_THIRD_PARTY_OAUTH2_PROXY_REPOSITORY"}}:{{env "IMG_THIRD_PARTY_OAUTH2_PROXY_TAG"}}'
         source: Operand of runai-operator, from the IMG_THIRD_PARTY_OAUTH2_PROXY_* env (thirdPartyImages).
       - image: docker.io/valkey/valkey:9.0.4
+        template: '{{env "IMG_THIRD_PARTY_VALKEY_REGISTRY"}}/{{env "IMG_THIRD_PARTY_VALKEY_REPOSITORY"}}:{{env "IMG_THIRD_PARTY_VALKEY_TAG"}}'
         source: Operand of runai-operator, from the IMG_THIRD_PARTY_VALKEY_* env (thirdPartyImages).
       - image: registry.access.redhat.com/ubi9/ubi-minimal:9.8
+        template: '{{env "IMG_THIRD_PARTY_WAIT_UBI_MINIMAL_REGISTRY"}}/{{env "IMG_THIRD_PARTY_WAIT_UBI_MINIMAL_REPOSITORY"}}:{{env "IMG_THIRD_PARTY_WAIT_UBI_MINIMAL_TAG"}}'
         source: Operand of runai-operator, from the IMG_THIRD_PARTY_WAIT_UBI_MINIMAL_* env (thirdPartyImages).
       - image: ghcr.io/kai-scheduler/kai-scheduler/admission:v0.18.8
+        template: '{{containerEnv "operator" "MS_REPOSITORY"}}/admission:{{containerEnv "operator" "MS_TAG"}}'
         source: Operand of the bundled kai-operator, at MS_REPOSITORY and MS_TAG.
       - image: ghcr.io/kai-scheduler/kai-scheduler/binder:v0.18.8
+        template: '{{containerEnv "operator" "MS_REPOSITORY"}}/binder:{{containerEnv "operator" "MS_TAG"}}'
         source: Operand of the bundled kai-operator, at MS_REPOSITORY and MS_TAG.
       - image: ghcr.io/kai-scheduler/kai-scheduler/nodescaleadjuster:v0.18.8
+        template: '{{containerEnv "operator" "MS_REPOSITORY"}}/nodescaleadjuster:{{containerEnv "operator" "MS_TAG"}}'
         source: Operand of the bundled kai-operator, at MS_REPOSITORY and MS_TAG.
       - image: ghcr.io/kai-scheduler/kai-scheduler/numa-placement-exporter:v0.18.8
+        template: '{{containerEnv "operator" "MS_REPOSITORY"}}/numa-placement-exporter:{{containerEnv "operator" "MS_TAG"}}'
         source: Operand of the bundled kai-operator, at MS_REPOSITORY and MS_TAG.
       - image: ghcr.io/kai-scheduler/kai-scheduler/podgroupcontroller:v0.18.8
+        template: '{{containerEnv "operator" "MS_REPOSITORY"}}/podgroupcontroller:{{containerEnv "operator" "MS_TAG"}}'
         source: Operand of the bundled kai-operator, at MS_REPOSITORY and MS_TAG.
       - image: ghcr.io/kai-scheduler/kai-scheduler/podgrouper:v0.18.8
+        template: '{{containerEnv "operator" "MS_REPOSITORY"}}/podgrouper:{{containerEnv "operator" "MS_TAG"}}'
         source: Operand of the bundled kai-operator, at MS_REPOSITORY and MS_TAG.
       - image: ghcr.io/kai-scheduler/kai-scheduler/queuecontroller:v0.18.8
+        template: '{{containerEnv "operator" "MS_REPOSITORY"}}/queuecontroller:{{containerEnv "operator" "MS_TAG"}}'
         source: Operand of the bundled kai-operator, at MS_REPOSITORY and MS_TAG.
       - image: ghcr.io/kai-scheduler/kai-scheduler/resourcereservation:v0.18.8
+        template: '{{containerEnv "operator" "MS_REPOSITORY"}}/resourcereservation:{{containerEnv "operator" "MS_TAG"}}'
         source: Operand of the bundled kai-operator, at MS_REPOSITORY and MS_TAG.
       - image: ghcr.io/kai-scheduler/kai-scheduler/scalingpod:v0.18.8
+        template: '{{containerEnv "operator" "MS_REPOSITORY"}}/scalingpod:{{containerEnv "operator" "MS_TAG"}}'
         source: Operand of the bundled kai-operator, at MS_REPOSITORY and MS_TAG.
       - image: ghcr.io/kai-scheduler/kai-scheduler/scheduler:v0.18.8
+        template: '{{containerEnv "operator" "MS_REPOSITORY"}}/scheduler:{{containerEnv "operator" "MS_TAG"}}'
         source: Operand of the bundled kai-operator, at MS_REPOSITORY and MS_TAG.
       - image: ghcr.io/kai-scheduler/kai-resource-management/nodepool-controller:v0.18.8
+        template: '{{containerEnv "krm-operator" "MS_REPOSITORY"}}/nodepool-controller:{{containerEnv "krm-operator" "MS_TAG"}}'
         source: Operand of the bundled krm-operator, at MS_REPOSITORY and MS_TAG.
       - image: ghcr.io/kai-scheduler/kai-resource-management/pod-group-assigner:v0.18.8
+        template: '{{containerEnv "krm-operator" "MS_REPOSITORY"}}/pod-group-assigner:{{containerEnv "krm-operator" "MS_TAG"}}'
         source: Operand of the bundled krm-operator, at MS_REPOSITORY and MS_TAG.
       - image: ghcr.io/kai-scheduler/kai-resource-management/project-controller:v0.18.8
+        template: '{{containerEnv "krm-operator" "MS_REPOSITORY"}}/project-controller:{{containerEnv "krm-operator" "MS_TAG"}}'
         source: Operand of the bundled krm-operator, at MS_REPOSITORY and MS_TAG.
       - image: ghcr.io/kai-scheduler/gpu-fractioning/fractiond:v0.1.9
+        template: '{{env "FRACTIOND_IMAGE_REPOSITORY"}}:{{env "FRACTIOND_IMAGE_TAG"}}'
         source: Operand of the bundled gpu-fractioning operator, from the FRACTIOND_IMAGE_* env.
       - image: ghcr.io/kai-scheduler/gpu-fractioning/metricsd:v0.1.9
+        template: '{{env "METRICSD_IMAGE_REPOSITORY"}}:{{env "METRICSD_IMAGE_TAG"}}'
         source: Operand of the bundled gpu-fractioning operator, from the METRICSD_IMAGE_* env.
       - image: ghcr.io/kai-scheduler/gpu-fractioning/mpsd:v0.1.9
+        template: '{{env "MPSD_IMAGE_REPOSITORY"}}:{{env "MPSD_IMAGE_TAG"}}'
         source: Operand of the bundled gpu-fractioning operator, from the MPSD_IMAGE_* env.
