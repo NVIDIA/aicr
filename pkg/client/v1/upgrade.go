@@ -82,9 +82,9 @@ type UpgradeCheckRequest struct {
 	// ScanAtRisk turns on or off the two advisory cluster checks: the
 	// at-risk scan, which reports the objects the crossed transition records
 	// name that carry no deployer ownership marker, and the CRD owner check,
-	// which lists every CRD the target installs from manifest files that
+	// which lists the CRDs the target installs from manifest files that
 	// another Helm release, or no release, owns, and reads every CRD on the
-	// cluster to do so.
+	// cluster to do so. upgrade.CRDOwnersReport says which CRDs it covers.
 	//
 	// It is an axis of its own rather than a consequence of From, per ADR-021
 	// Decision 5: the scan needs a cluster wherever the `from` table came

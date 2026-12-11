@@ -61,10 +61,10 @@ digest, so its version is read from the operator's plans in
 --scan-cluster is an advisory pass for objects an upgrade could disturb that
 carry no deployer ownership marker, and for CRDs the target's manifest files
 install that another Helm release, or no release, owns; CRDs from an upstream
-chart or a Kustomize build are not checked, nor a CRD whose kind is a template
-action or spelled with escape sequences, and a manifest file that names a CRD
-and holds a template action leaves the CRD check unrun. It warns and never
-changes the exit code. --from cluster implies it; pass --scan-cluster=false there to skip
+chart or a Kustomize build are not checked, nor a CRD inside a List document
+or whose kind is a template action or spelled with escape sequences, and a
+manifest file that names a CRD and holds a template action leaves the CRD
+check unrun. It warns and never changes the exit code. --from cluster implies it; pass --scan-cluster=false there to skip
 both.
 
 Pass the deployed bundle as --from where you have it. Object names
@@ -136,9 +136,9 @@ func upgradeCheckCmdFlags() []cli.Flag {
 			Name: "scan-cluster",
 			Usage: fmt.Sprintf("Also report objects an upgrade could disturb that carry no deployer "+
 				"ownership marker, and CRDs the target's manifest files install that another Helm release, "+
-				"or no release, owns (not CRDs from an upstream chart or a Kustomize build, nor a CRD whose kind is "+
-				"a template action or spelled with escape sequences; a manifest file that names a CRD and holds a "+
-				"template action leaves the CRD check unrun). Implied by --from %s; "+
+				"or no release, owns (not CRDs from an upstream chart or a Kustomize build, nor a CRD inside a List "+
+				"document or whose kind is a template action or spelled with escape sequences; a manifest file that "+
+				"names a CRD and holds a template action leaves the CRD check unrun). Implied by --from %s; "+
 				"pass --scan-cluster=false there to skip both checks",
 				aicr.FromCluster),
 			Category: catInput,

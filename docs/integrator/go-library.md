@@ -1083,9 +1083,10 @@ if report.FailsRun() {
   whether they were, and `ObjectNamesSkipped` says why not.
 - `ScanAtRisk` (`*bool`) controls the two advisory cluster checks: the scan
   for objects the crossed records name that carry no deployer ownership
-  marker, and the CRD owner check, which lists every CRD the target installs
+  marker, and the CRD owner check, which lists the CRDs the target installs
   from manifest files that another Helm release, or no release, owns, and
-  reads every CRD on the cluster to do so. Nil runs them only on a cluster
+  reads every CRD on the cluster to do so; `upgrade.CRDOwnersReport` says
+  which CRDs it covers. Nil runs them only on a cluster
   read, a pointer to `true` runs them for any source, and a pointer to
   `false` suppresses both even on a cluster read. A failure of either is
   reported in its section rather than returned as an error, unless the
