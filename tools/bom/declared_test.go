@@ -311,7 +311,8 @@ charts:
         template: '{{env "INIT_IMAGE"}}'
         source: INIT_IMAGE env of the operator
 `
-	initEnv = "        env: [{name: INIT_IMAGE, value: example.com/op/initc:1.0.0}]\n"
+	initEnv       = "        env: [{name: INIT_IMAGE, value: example.com/op/initc:1.0.0}]\n"
+	readsManifest = "reads a value from a component manifest, which aicr mirror list does not read"
 )
 
 func TestVerifyTemplates(t *testing.T) {
@@ -338,19 +339,28 @@ func TestVerifyTemplates(t *testing.T) {
 			{Image: "example.com/op/initc:1.0.0", Template: `{{env "INIT_IMAGE"}}`},
 			{Image: "example.com/op/x:1.0.0", Template: `example.com/op/x:{{imageTag "op"}}`},
 		}, chart: render},
-		{name: "template resolved from a manifest", declared: initc, manifest: render},
-		{name: "fallback the chart render alone gives differs from image", declared: []bom.DeclaredImage{
-			{Image: "example.com/op/initc:1.0.0", Template: `{{envOr "INIT_IMAGE" "example.com/op/initc:0.9.0"}}`},
-		}, chart: opDeployment, manifest: render,
-			wantMsg: "resolves to example.com/op/initc:0.9.0 in the chart render alone"},
-		{name: "fallback the chart render alone gives matches image", declared: []bom.DeclaredImage{
+		{name: "template resolved from a manifest", declared: initc, manifest: render, wantMsg: readsManifest},
+		{name: "fallback that matches image while a manifest sets the env", declared: []bom.DeclaredImage{
 			{Image: "example.com/op/initc:1.0.0", Template: `{{envOr "INIT_IMAGE" "example.com/op/initc:1.0.0"}}`},
-		}, chart: opDeployment, manifest: render},
+		}, chart: opDeployment, manifest: render, wantMsg: readsManifest},
+		{name: "env the chart and a manifest both set", declared: initc, chart: render, manifest: render,
+			wantMsg: readsManifest},
+		{name: "flag a manifest sets", declared: []bom.DeclaredImage{
+			{Image: "example.com/op/initc:1.0.0", Template: `{{arg "--init-image"}}`},
+		}, manifest: opDeployment + "        args: [--init-image=example.com/op/initc:1.0.0]\n",
+			wantMsg: readsManifest},
+		{name: "env an aliased manifest container sets", declared: initc, manifest: "kind: Pod\n" +
+			"base: &c {name: op, image: example.com/op/operator:1.0.0, " +
+			"env: [{name: INIT_IMAGE, value: example.com/op/initc:1.0.0}]}\nspec:\n  containers: [*c]\n",
+			wantMsg: readsManifest},
+		{name: "manifest container the template does not read", declared: initc, chart: render,
+			manifest: opDeployment + "        env: [{name: OTHER, value: x}]\n"},
 		{name: "manifest rendered with the component's values", declared: initc, manifest: templatedEnv,
-			values: "initImage: example.com/op/initc:1.0.0\n"},
+			values: "initImage: example.com/op/initc:1.0.0\n", wantMsg: readsManifest},
 		{name: "manifest value the base values leave off", declared: initc, manifest: gatedEnv,
 			wantMsg: "the render sets no env INIT_IMAGE"},
-		{name: "manifest value the base values turn on", declared: initc, manifest: gatedEnv, values: "extra: true\n"},
+		{name: "manifest value the base values turn on", declared: initc, manifest: gatedEnv, values: "extra: true\n",
+			wantMsg: readsManifest},
 		{name: "manifest that does not render", declared: initc, manifest: `{{ fail "boom" }}`,
 			wantMsg: "render " + manifestPath},
 		{name: "values that do not parse", declared: initc, manifest: render, values: "a: [b",
@@ -398,9 +408,10 @@ func TestVerifyTemplatesRendersManifestsWithChartMetadata(t *testing.T) {
 		"'example.com/{{ .Release.Namespace }}/{{ .Chart.Name }}:{{ .Chart.Version }}'}]\n"
 	declared := []bom.DeclaredImage{{Image: "example.com/op-system/op-chart:1.2.0", Template: `{{env "INIT_IMAGE"}}`}}
 	manifests := map[string][]byte{"components/op/manifests/m.yaml": []byte(manifest)}
-	if err := verifyTemplates(writeRecipeTree(t, nil), c, declared, nil, manifests); err != nil {
-		t.Fatalf("verifyTemplates() error = %v", err)
-	}
+	// A render without the chart metadata resolves to another reference,
+	// which fails with a mismatch before the manifest read is reported.
+	err := verifyTemplates(writeRecipeTree(t, nil), c, declared, nil, manifests)
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, readsManifest)
 }
 
 func TestSurveyComponentVerifiesTemplates(t *testing.T) {
@@ -415,8 +426,10 @@ func TestSurveyComponentVerifiesTemplates(t *testing.T) {
 		wantMsg     string // empty when no error is expected
 	}{
 		{name: "template resolves in the render", render: opDeployment + initEnv},
-		{name: "template resolves from a manifest", render: opDeployment, manifest: opDeployment + initEnv},
-		{name: "template resolves from a manifest when the chart renders nothing", manifest: opDeployment + initEnv},
+		{name: "template read from a manifest", render: opDeployment, manifest: opDeployment + initEnv,
+			wantMsg: readsManifest},
+		{name: "template read from a manifest when the chart renders nothing", manifest: opDeployment + initEnv,
+			wantMsg: readsManifest},
 		{name: "checked when the chart renders nothing", wantMsg: "the render sets no env INIT_IMAGE"},
 		{name: "template does not resolve", render: opDeployment,
 			wantMsg: "the render sets no env INIT_IMAGE"},

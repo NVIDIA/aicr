@@ -748,7 +748,7 @@ charts:
   `make bom-docs` fails unless the template resolves to `image` in the
   render of each chart version it surveys, the registry pin and every
   overlay or mixin variant, with the base `values.yaml`. The component's
-  manifests count too, rendered with that `values.yaml` the way every
+  manifests are rendered too, with that `values.yaml` the way every
   deployer but Flux renders them, and one that does not render fails the
   check. Flux ships manifests unrendered in a generated `<name>-pre` or
   `<name>-post` chart and renders them with that chart name and the AICR
@@ -757,11 +757,10 @@ charts:
   `-skip-helm` and a chart that fails to render skip it, and
   `make bom-docs` fails on a failed render anyway. `aicr mirror list` also
   resolves the template, against the chart render only and not the
-  component's manifests. So for a component with manifests, `make bom-docs`
-  also fails when the template resolves in the chart render alone to a
-  reference other than `image`, such as an `envOr` fallback for an env var
-  only a manifest sets. A reference the operator compiles in, which no value
-  changes, needs no template.
+  component's manifests. So `make bom-docs` also fails when a template reads
+  a value from one of the component's manifests, such as an env var, a flag
+  or an image tag, even when the template resolves to `image`. A reference
+  the operator compiles in, which no value changes, needs no template.
 - `rendered` lists the images the chart renders by tag at the component's
   values, each with how to pin it by digest. An entry needs `launched`,
   `rendered`, or both. Each item's `image` is the reference the chart
@@ -837,7 +836,7 @@ component that deploys no Helm chart has the file, or when a component in
 `launchingComponents` in `pkg/bom/declared.go` has no file. An entry of
 such a component that lists no `launched` images makes the file invalid.
 `make bom-docs` also fails when a template does not resolve to its
-`image`.
+`image`, or reads a value from one of the component's manifests.
 
 `TestDeclaredImagesAnchored` in `tools/bom` fails `make test` when the
 file no longer matches the chart pins AICR ships. It looks up each chart

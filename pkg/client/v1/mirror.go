@@ -122,9 +122,10 @@ type mirrorInventoryOptions struct {
 // Overrides matter here because they change the answer: disabling a
 // sub-component removes its images from the inventory, so a caller mirroring
 // for an air-gapped install must pass the same overrides they will bundle with
-// or they will mirror the wrong set. An image a component declares in its
-// images.yaml follows overrides only through a template that resolves in the
-// chart render.
+// or they will mirror the wrong set. Setting a component's enabled path to
+// false drops the component and every image its images.yaml declares.
+// Otherwise an image a component declares in its images.yaml follows
+// overrides only through a template that resolves in the chart render.
 func WithMirrorValueOverrides(overrides []MirrorValueOverride) MirrorInventoryOption {
 	return func(o *mirrorInventoryOptions) {
 		o.valueOverrides = overrides
