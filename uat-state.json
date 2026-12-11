@@ -19,15 +19,11 @@
   },
   {
     "id": "aws-h100/inference",
-    "status": "fail",
-    "detail": "bringup infra failed; destroy cluster failed",
-    "signal": "infra"
+    "status": "pass"
   },
   {
     "id": "aws-h100/training",
-    "status": "fail",
-    "detail": "bringup infra failed; destroy cluster failed",
-    "signal": "infra"
+    "status": "pass"
   },
   {
     "id": "aws-l4",
@@ -44,11 +40,15 @@
   },
   {
     "id": "gcp-h100/inference",
-    "status": "pass"
+    "status": "fail",
+    "detail": "validate (all phases) + emit signed evidence failed",
+    "signal": "product"
   },
   {
     "id": "gcp-h100/training",
-    "status": "pass"
+    "status": "fail",
+    "detail": "install (apply) failed",
+    "signal": "ambiguous"
   },
   {
     "id": "kind-h100/inference",
