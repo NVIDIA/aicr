@@ -30,6 +30,26 @@ adding `dranet` to that base or overlay first.
 
 ## Use
 
+Prerequisites for the hardware path, before applying the workload (the Kind
+test gets the same settings from `kind/kind-config.yaml`). The scheduler ignores
+the `PodGroup` topology constraint, with no error, if any of these is missing:
+
+- Kubernetes `>= 1.37.0`.
+- The `GenericWorkload` and `TopologyAwareWorkloadScheduling` feature gates on
+  both `kube-apiserver` and `kube-scheduler`, and `scheduling.k8s.io/v1beta1`
+  served. On RKE2, set them in `/etc/rancher/rke2/config.yaml` on each server
+  node and restart `rke2-server`:
+
+  ```yaml
+  kube-apiserver-arg:
+    - feature-gates=GenericWorkload=true,TopologyAwareWorkloadScheduling=true
+    - runtime-config=scheduling.k8s.io/v1beta1=true
+  kube-scheduler-arg:
+    - feature-gates=GenericWorkload=true,TopologyAwareWorkloadScheduling=true
+  ```
+
+  Verify with `kubectl api-versions | grep scheduling.k8s.io/v1beta1`.
+
 ```shell
 aicr recipe --data examples/tas-dranet \
   --service rke2 --accelerator vera-rubin-nvl72 --os ubuntu \
@@ -44,6 +64,12 @@ kubectl get podgroup train -o jsonpath='{.status.conditions[0].message}{"\n"}'
 kubectl get resourceclaim               # one allocated claim per pod
 ```
 
+This check shows enforcement only if the cluster has two or more
+`accelerator.topograph.run/domain` values and the four pods land on more than one
+node. On a single-domain NVL72 every node carries the same value, so the gang
+passes with or without the constraint, and there is no negative control on
+hardware. The Kind test below is the one that shows the constraint is enforced.
+
 ### Check the labels first
 
 The demo keys on `accelerator.topograph.run/domain`, which Topograph's `dra`
@@ -57,7 +83,10 @@ workload:
 #    domain is exposed, and there is nothing to key on.
 kubectl get nodes -L nvidia.com/gpu.clique
 
-# 2. After Topograph has run, the domain label must follow.
+# 2. After Topograph has run, the domain label must follow. The overlay makes the
+#    node observer regenerate when nvidia.com/gpu.clique changes. If a node still
+#    lacks the label, restart the Topograph API pod to regenerate:
+#    kubectl -n topograph rollout restart deployment/topograph
 kubectl get nodes -L accelerator.topograph.run/domain
 
 # 3. The dra provider needs these annotations (the node data broker sets them).
@@ -86,9 +115,10 @@ account, credentials or RDMA NICs.
 ```shell
 kind create cluster --config examples/tas-dranet/kind/kind-config.yaml \
   --image kindest/node:v1.37.0
-# Required: the Topograph node observer only reacts to nodes carrying this label
-# (nodeObserver.topograph.trigger.nodeSelector in the overlay). Without it, node
-# events never trigger a topology refresh and no domain labels are written.
+# Makes the Topograph node observer regenerate topology when a lab worker is
+# added or removed (nodeObserver.topograph.trigger.nodeSelector in the overlay).
+# Domain labels are still written once at install, because the chart's API-ready
+# trigger is on by default; the label only matters for later node changes.
 kubectl label nodes -l '!node-role.kubernetes.io/control-plane' tas-lab=worker
 
 aicr recipe --data examples/tas-dranet --service kind \
@@ -97,12 +127,11 @@ aicr bundle --data examples/tas-dranet --recipe kind-recipe.yaml --output ./kind
 
 # Install only the two components that matter here. The kind base recipe also
 # carries the GPU stack, which this test does not need. The numeric prefixes
-# come from the resolved component order and can shift if the kind base
-# changes; list the bundle and use the directories named topograph and
-# tas-dranet-sim.
+# come from the resolved component order and can shift, so the globs below
+# match on the directory names topograph and tas-dranet-sim.
 ls kind-bundle
-(cd kind-bundle/015-topograph && ./install.sh)
-(cd kind-bundle/014-tas-dranet-sim && ./install.sh)
+(cd kind-bundle/*-topograph && ./install.sh)
+(cd kind-bundle/*-tas-dranet-sim && ./install.sh)
 
 kubectl get nodes -L accelerator.topograph.run/domain,fabric.topograph.run/tier-0
 kubectl apply -f examples/tas-dranet/workload/tas-dranet-demo.yaml
@@ -119,25 +148,43 @@ demo and apply a five-pod gang. `nvl-a` holds only four claims, but the cluster
 holds eight in total, so without the topology constraint the scheduler could
 place all five. With it, none may be scheduled. `Pending` alone is not proof
 (a pod can be scheduled and still be `Pending` while its containers start), so
-wait for the scheduler to reject the gang, then confirm no pod has a node:
+wait for the scheduler to reject the gang, then confirm no pod has a node.
+First confirm the test can only fail because of the constraint: all four workers
+carry a domain label, the four fake slices exist, and no claim is left over.
+Otherwise a missing label, a deleted slice or a leftover claim also leaves the
+gang unschedulable, and the check would pass without exercising the constraint:
 
 ```shell
 kubectl delete -f examples/tas-dranet/workload/tas-dranet-demo.yaml
 kubectl wait --for=delete pod -l app=train --timeout=60s
+
+# Preconditions: 4 workers with a non-empty DOMAIN, 4 dra.net slices (one per
+# worker), and no claims.
+kubectl get nodes -L accelerator.topograph.run/domain -l tas-lab=worker
+kubectl get resourceslice \
+  -o custom-columns=NAME:.metadata.name,DRIVER:.spec.driver,NODE:.spec.nodeName
+kubectl get resourceclaim
+
 kubectl apply -f examples/tas-dranet/workload/tas-dranet-oversize.yaml
 
-# Wait up to 60s for a scheduling rejection that names the gang.
+# Wait up to 60s for a scheduling rejection that names the gang. No event means
+# the gang was never evaluated (gates off or API not served): stop, do not
+# read the result below as a pass.
+seen=
 for i in $(seq 30); do
-  kubectl get events --field-selector reason=FailedScheduling | grep -q train-big && break
+  if kubectl get events --field-selector reason=FailedScheduling | grep -q train-big; then
+    seen=1; break
+  fi
   sleep 2
 done
-kubectl get events --field-selector reason=FailedScheduling | grep train-big
+[ -n "$seen" ] && echo "rejected: OK" || echo "FAIL: no FailedScheduling event for train-big"
 
 # Hold for a bounded period, then check that no pod was bound to a node.
 sleep 20
 kubectl get pods -l app=train-big \
   -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,PHASE:.status.phase
-# Pass: NODE is <none> for all five pods.
+# Pass: NODE is <none> for all five pods; this prints nothing when none is bound.
+kubectl get pods -l app=train-big -o jsonpath='{.items[*].spec.nodeName}'
 
 kubectl delete -f examples/tas-dranet/workload/tas-dranet-oversize.yaml
 ```
@@ -166,8 +213,9 @@ leaf demonstrates domain-scoped placement, not tier-0 placement. For
 `fabric.topograph.run/tier-N` use another provider and key the `PodGroup` on
 `fabric.topograph.run/tier-0`: `netq` writes both the switch tiers and the NVLink
 domain and needs a credentials Secret; `aws`/`gcp` need IAM (IRSA, Pod Identity
-or Workload Identity), InfiniBand/UFM needs its own credentials, and on EKS/GKE
-`k8s-node-labels` needs none. Supply credentials from a Secret
+or Workload Identity); `infiniband-bm` and `infiniband-k8s` need no credentials,
+but `infiniband-k8s` needs a privileged node-data-broker (Topograph 1.2.0 has no
+UFM provider); and on EKS/GKE `k8s-node-labels` needs none. Supply credentials from a Secret
 or workload identity; never commit them. On rail-optimized fabrics confirm
 tier 0 is a leaf group before using it as the topology key.
 

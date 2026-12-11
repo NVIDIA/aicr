@@ -50,10 +50,16 @@ spec:
   #
   # For tier-N labels, switch provider.name to one that writes them and key the
   # PodGroup on fabric.topograph.run/tier-0: "netq" (NVLink domain plus switch
-  # tiers, needs a credentials Secret), or on EKS/GKE "k8s-node-labels". Any
-  # provider that calls a cloud, NetQ or UFM API needs a Secret or workload
-  # identity; never commit one. DRANET, inherited from the base, allocates one
-  # RDMA NIC per pod through ResourceClaims.
+  # tiers, needs a credentials Secret), "infiniband-bm" or "infiniband-k8s" (no
+  # credentials; infiniband-k8s needs a privileged node-data-broker), or on
+  # EKS/GKE "k8s-node-labels". Any provider that calls a cloud or NetQ API needs
+  # a Secret or workload identity; never commit one. DRANET, inherited from the
+  # base, allocates one RDMA NIC per pod through ResourceClaims.
+  #
+  # nodeLabels makes the node observer regenerate topology when GPU Feature
+  # Discovery writes or changes the clique label. The chart defaults this list
+  # only for "k8s-node-labels", so with "dra" a node that gains the label after
+  # Topograph starts would otherwise get no domain label until a restart.
   componentRefs:
     - name: topograph
       type: Helm
@@ -63,3 +69,8 @@ spec:
       overrides:
         provider:
           name: dra
+        nodeObserver:
+          topograph:
+            trigger:
+              nodeLabels:
+                - nvidia.com/gpu.clique
