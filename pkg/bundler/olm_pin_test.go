@@ -204,7 +204,8 @@ func TestNFDOCPOLMStockValues(t *testing.T) {
 // pinned build for that release under Manual approval, whether given as a
 // string or as the number --set makes of it; an explicit startingCSV wins.
 // A release with no pinned build, a number that only rounds to one, a
-// boolean, or a package or channel the pins are not for, fails the render
+// boolean, a pin table that is not a map, or a package or channel the pins
+// are not for, fails the render
 // instead of leaving NFD unpinned or pinning another release. Without either, the
 // Subscription follows its channel under Automatic approval as before.
 func TestNFDOCPOLMPinnedManifests(t *testing.T) {
@@ -213,6 +214,7 @@ func TestNFDOCPOLMPinnedManifests(t *testing.T) {
 	tests := []struct {
 		name         string
 		release      any
+		pins         any
 		pkg          string
 		channel      string
 		source       string
@@ -239,6 +241,8 @@ func TestNFDOCPOLMPinnedManifests(t *testing.T) {
 		{name: "release as true", release: true, wantErr: `no NFD build is pinned for openshiftVersion "true"`},
 		{name: "release with a package override", release: "4.20", pkg: "custom-nfd", wantErr: "not package custom-nfd on channel stable"},
 		{name: "release with a channel override", release: "4.20", channel: "4.20", wantErr: "not package nfd on channel 4.20"},
+		{name: "pins that are not a map", release: "4.20", pins: "bad", wantErr: "subscription.pins must map OpenShift releases to CSVs, not bad"},
+		{name: "pins that are not a map, unpinned", pins: "bad", wantApproval: "Automatic"},
 	}
 	for _, file := range []string{"subscription.yaml", "operatorgroup.yaml"} {
 		path := "components/" + component + "/manifests/" + file
@@ -251,6 +255,9 @@ func TestNFDOCPOLMPinnedManifests(t *testing.T) {
 				sub := map[string]any{
 					"name": "nfd", "channel": "stable", "source": "redhat-operators",
 					"sourceNamespace": "openshift-marketplace", "pins": pins,
+				}
+				if tt.pins != nil {
+					sub["pins"] = tt.pins
 				}
 				for key, value := range map[string]string{
 					"name": tt.pkg, "channel": tt.channel, "source": tt.source,

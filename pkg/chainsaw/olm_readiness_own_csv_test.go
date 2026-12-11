@@ -64,6 +64,9 @@ func TestOLMReadinessRequiresItsOwnCSV(t *testing.T) {
 			map[string]any{"olm.copiedFrom": "cert-manager-operator", "olm.managed": "true"})
 		unrelated := csv("unrelated-operator.v1.0.0", "Succeeded",
 			map[string]any{"operators.coreos.com/unrelated-operator." + gate.namespace: ""})
+		ownNameOnly := csv(gate.ownCSV, "Succeeded", map[string]any{"olm.managed": "true"})
+		ownLabelOnly := csv("renamed-build.v9.9.9", "Succeeded",
+			map[string]any{"operators.coreos.com/" + gate.pkg + "." + gate.namespace: ""})
 		tests := []struct {
 			name       string
 			csvs       []map[string]any
@@ -75,6 +78,8 @@ func TestOLMReadinessRequiresItsOwnCSV(t *testing.T) {
 			{"own CSV installing beside Succeeded others", []map[string]any{copied, unrelated, own("Installing")}, false},
 			{"own CSV Succeeded", []map[string]any{own("Succeeded")}, true},
 			{"own CSV Succeeded beside others", []map[string]any{copied, unrelated, own("Succeeded")}, true},
+			{"own CSV name without the package label", []map[string]any{ownNameOnly}, false},
+			{"package label on a CSV of another name", []map[string]any{ownLabelOnly}, true},
 		}
 		for _, tt := range tests {
 			t.Run(gate.component+"/"+tt.name, func(t *testing.T) {

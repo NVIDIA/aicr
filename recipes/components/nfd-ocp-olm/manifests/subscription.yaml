@@ -29,7 +29,11 @@
 {{- if not (and (eq (toString $v.subscription.name) "nfd") (eq (toString $v.subscription.channel) "stable")) }}
 {{- fail (printf "nfd-ocp-olm: openshiftVersion selects a build of package nfd on channel stable, not package %v on channel %v; set subscription.startingCSV instead" $v.subscription.name $v.subscription.channel) }}
 {{- end }}
-{{- with $v.subscription.pins }}
+{{- $pins := $v.subscription.pins }}
+{{- if and $pins (ne (printf "%T" $pins) "map[string]interface {}") }}
+{{- fail (printf "nfd-ocp-olm: subscription.pins must map OpenShift releases to CSVs, not %v" $pins) }}
+{{- end }}
+{{- with $pins }}
 {{- $csv = index . $minor }}
 {{- end }}
 {{- if not $csv }}
