@@ -37,7 +37,8 @@ type RenderedImage struct {
 }
 
 // ImagePin names one chart value that pins an image by digest, in exactly one
-// of three forms. Each path is a dot-separated path into the chart's values.
+// of three forms. Each path is a dot-separated path of map keys into the
+// chart's values. It cannot index a list or escape a dot.
 //   - Reference holds the whole reference, pinned as <repository>@<digest>.
 //   - Digest holds the digest alone. ClearTag, when set, is set to the empty
 //     string.
@@ -273,9 +274,11 @@ func validRenderedRef(ref string) (string, error) {
 	return named.String(), nil
 }
 
-// wellFormedValuePath reports whether p is a non-empty dotted path with no
-// empty segment and no whitespace.
+// wellFormedValuePath reports whether p is a non-empty dotted path of map keys
+// with no empty segment and no whitespace. A path that indexes a list, such as
+// workers[0].image, or escapes a dot, such as a\.b, is not one, since the
+// writer splits on dots only.
 func wellFormedValuePath(p string) bool {
 	return p != "" && !strings.HasPrefix(p, ".") && !strings.HasSuffix(p, ".") && !strings.Contains(p, "..") &&
-		!strings.ContainsFunc(p, unicode.IsSpace)
+		!strings.ContainsAny(p, `[]\`) && !strings.ContainsFunc(p, unicode.IsSpace)
 }

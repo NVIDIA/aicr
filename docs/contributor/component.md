@@ -769,8 +769,9 @@ charts:
   covers one image, and its `pins` list every values path that renders
   that image. `blockedBy` is the https URL of the upstream issue, for an
   image no chart value can pin. Each pin names one value that pins the
-  image, as a dot-separated path into the chart's values, in exactly one
-  form:
+  image, as a dot-separated path of map keys into the chart's values, in
+  exactly one form. A path cannot index a list or escape a dot, so
+  `workers[0].image` and `a\.b` are rejected:
 
   ```yaml
   rendered:
