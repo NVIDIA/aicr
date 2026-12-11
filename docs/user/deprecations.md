@@ -255,6 +255,44 @@ window.
 
 **What to do.** Pass 0 for "no count" instead of a negative value.
 
+### `archiveDigest` on a component ref where readers ignored it
+
+**Surface:** CLI, REST, Go SDK, artifact schemas ·
+**Deprecated in:** none (closes a fail-open path) ·
+**Removed in:** v1.5 (entry moves to Removed when its tag lands)
+
+A component ref's `archiveDigest` names the SHA-256 of its chart archive
+([#3221](https://github.com/NVIDIA/aicr/issues/3221)). Before v1.5 no reader
+knew the key. Paths that decode strictly rejected it as unknown: static
+validation of an overlay or mixin, an `aicr.run/v1beta2` recipe, and a recipe
+read for `--inherit-from` under an artifact inventory. Paths that decode
+leniently dropped it: a `v1beta1` overlay loaded from a catalog or passed with
+`-r`, and an `aicr.run/v1` recipe loaded from a file (`aicr bundle -r`,
+`aicr validate -r`, `aicr query -r`, `aicr mirror list -r`,
+`aicr evidence digest -r`, and `--inherit-from` without an artifact
+inventory) or sent to `POST /v1/bundle`. Both kinds of path now accept a
+well-formed digest a release before AICR writes it, and the lenient paths now
+reject the following, each of which a strict path already rejected:
+
+- An overlay or mixin that sets `archiveDigest` is rejected with
+  `INVALID_REQUEST`, which fails the whole catalog load.
+- An enabled recipe ref whose `archiveDigest` is malformed, or sits on a ref
+  that names no Helm chart source, is rejected with `INVALID_REQUEST`.
+- An enabled recipe ref whose `archiveDigest` differs from its registry
+  entry's `helm.defaultDigest` for the same chart pin is rejected with
+  `CONFLICT` when the recipe is loaded, with or without `--vendor-charts`.
+- With `--vendor-charts`, a pulled chart that does not match the recipe's
+  `archiveDigest` fails the bundle with `CONFLICT`.
+
+Under [`RELEASE.md`](https://github.com/NVIDIA/aicr/blob/main/RELEASE.md#deprecation-policy)
+this aligns the permissive paths with the strict ones, so it has no notice
+window.
+
+**What to do.** Remove `archiveDigest` from overlays and mixins, and pin the
+digest as `helm.defaultDigest` in the component's registry entry instead. In a
+recipe, remove an `archiveDigest` you did not mean to set, or correct it to
+the SHA-256 of the chart archive the ref names.
+
 ### Kustomize target syntax in a component's `path` or `source`
 
 **Surface:** CLI, REST, Go SDK, bundle and artifact schemas ·
