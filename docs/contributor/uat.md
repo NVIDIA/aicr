@@ -247,9 +247,16 @@ gh workflow run uat-daytime.yaml --repo NVIDIA/aicr --ref main -f action=down  #
 To stand up (or tear down) a **single reservation** without touching the rest, dispatch `uat-run.yaml` directly. This works for any cloud reservation, in the rotation or not, and the evening teardown covers it either way (the nvkind lane supports only `nightly`). The exception is `azure-h100`, where `daytime-up` provisions per run and fails on capacity; use the [standing cluster](#capacity-assertions-and-the-gcp-posture) instead, within the limits under **Human use** there:
 
 ```bash
+# AWS (training stack)
 gh workflow run uat-run.yaml --repo NVIDIA/aicr --ref main \
   -f reservation=aws-h100-dev-1 -f lifecycle=daytime-up      # or -f lifecycle=daytime-down
+
+# GCP (inference stack)
+gh workflow run uat-run.yaml --repo NVIDIA/aicr --ref main \
+  -f reservation=gcp-h100 -f intent=inference -f lifecycle=daytime-up
 ```
+
+Pass `intent` yourself on a manual dispatch: it defaults to `training`, and only the scheduler reads `daytime-intent` from the registry. Always start from `uat-run.yaml`: `uat-aws.yaml`, `uat-gcp.yaml` and `uat-azure.yaml` are reusable pipelines (`workflow_call` only), and `uat-run.yaml` fills their required inputs from the registry.
 
 You never *have* to tear a cluster down by hand — the evening safety-net cron will — but doing so frees the reservation (and its GPU capacity) sooner. Different reservations run in parallel (independent hardware); a daytime run that finds its reservation still busy (an overrunning batch) *queues* on the lease rather than racing.
 
