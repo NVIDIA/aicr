@@ -40,14 +40,14 @@ const declaredRereadHint = "Add an entry for that version. Re-read any images it
 	"and update any rendered list for that version"
 
 // launchingComponents names the components whose operators launch images
-// that no render of their chart shows. A component belongs here only if every
-// entry of its images.yaml must list launched images. A component whose
-// entries hold only rendered images must not be added.
+// that no render of their chart or manifests shows. A component belongs here
+// only if every entry of its images.yaml must list launched images. A
+// component whose entries hold only rendered images must not be added.
 var launchingComponents = []string{"agentgateway", "grove", "runai-cluster"}
 
 // LaunchingComponents returns the components whose operators launch images
-// that no render of their chart shows. ParseDeclaredImages rejects an entry of
-// one of them that lists no launched images.
+// that no render of their chart or manifests shows. ParseDeclaredImages
+// rejects an entry of one of them that lists no launched images.
 func LaunchingComponents() []string {
 	return slices.Clone(launchingComponents)
 }
@@ -155,7 +155,9 @@ func (d *DeclaredImages) validate() error {
 			return err
 		}
 		if len(c.Launched) == 0 && slices.Contains(launchingComponents, d.Component) {
-			return d.launchingWithoutLaunched(key)
+			return d.invalid(fmt.Sprintf("%s lists no launched images, which every entry of a component in "+
+				"LaunchingComponents needs. Restore them, or, if its operator no longer launches images its chart "+
+				"does not render, remove %q from launchingComponents in pkg/bom/declared.go", key, d.Component))
 		}
 		if len(c.Launched) == 0 && len(c.Rendered) == 0 {
 			return d.invalid(key + " lists no launched or rendered images")
@@ -176,22 +178,11 @@ func (d *DeclaredImages) validate() error {
 			return err
 		}
 		if len(m.Launched) == 0 {
-			if slices.Contains(launchingComponents, d.Component) {
-				return d.launchingWithoutLaunched(key)
-			}
-			return d.invalid(key + " lists no launched images")
+			return d.invalid(key + " lists no launched images, which every manifests entry needs. Restore them, " +
+				"or, if its operator no longer launches images its manifests do not render, remove the entry")
 		}
 	}
 	return nil
-}
-
-// launchingWithoutLaunched returns the ErrCodeInvalidRequest error for the
-// entry key of a component in launchingComponents that lists no launched
-// images.
-func (d *DeclaredImages) launchingWithoutLaunched(key string) error {
-	return d.invalid(fmt.Sprintf("%s lists no launched images, which every entry of a component in "+
-		"LaunchingComponents needs. Restore them, or, if its operator no longer launches images its chart or "+
-		"manifests do not render, remove %q from launchingComponents in pkg/bom/declared.go", key, d.Component))
 }
 
 func (d *DeclaredImages) checkEntry(seen map[string]struct{}, key string, images []DeclaredImage) error {

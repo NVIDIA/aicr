@@ -88,11 +88,13 @@ manifests:
 		{"manifest entry lists no images", `component: c
 manifests:
   - {operatorImage: "op:1", launched: []}
-`, "operator image op:1 lists no launched images"},
+`, `operator image op:1 lists no launched images, which every manifests entry needs. Restore them, ` +
+			`or, if its operator no longer launches images its manifests do not render, remove the entry`},
 		{"manifest entry without a launched list", `component: c
 manifests:
   - {operatorImage: "op:1"}
-`, "operator image op:1 lists no launched images"},
+`, `operator image op:1 lists no launched images, which every manifests entry needs. Restore them, ` +
+			`or, if its operator no longer launches images its manifests do not render, remove the entry`},
 		{"manifest entry with an untagged image", `component: c
 manifests:
   - {operatorImage: "op:1", launched: [{image: "example.com/a", source: s}]}
@@ -265,8 +267,7 @@ func TestParseDeclaredImagesLaunchingComponents(t *testing.T) {
 		{"unlisted component with rendered images only", "op", entry("op", rendered), ""},
 		{"listed component with a manifests entry that lists no launched images", "grove",
 			"component: grove\nmanifests:\n  - {operatorImage: \"op:1\", launched: []}\n",
-			`operator image op:1 lists no launched images, which every entry of a component in LaunchingComponents ` +
-				`needs. Restore them, or, if its operator no longer launches images its chart or manifests do not render`},
+			`operator image op:1 lists no launched images, which every manifests entry needs`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
