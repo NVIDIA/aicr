@@ -29,7 +29,6 @@ Every component has a bundle class, `core` or `ops` ([ADR-018](https://github.co
 | **nodewright-operator** | `core` | OS-level node tuning and configuration management. Applies kernel parameters, sysctl settings, and system-level optimizations to nodes. `v0.18.0` renamed the `Skyhook` API to `NodeWright`; crossing that boundary needs operator steps — see [Upgrade Notes](#nodewright-operator-v0180-renames-skyhook-to-nodewright) below. | [Nodewright](https://github.com/NVIDIA/nodewright) |
 | **nodewright-customizations** | `core` | Environment-specific node tuning profiles applied via Nodewright. Extends the operator with kernel params, hugepages, and other host-level configurations. | — |
 | **rdma-modules** | `core` | Loads the in-tree RDMA ULP kernel modules `rdma_ucm`, `ib_umad` and `ib_ipoib` (the `/dev/infiniband/rdma_cm` and umad providers RDMA device plugins pass through, and the IPoIB netdevs SR-IOV IB VFs operate on) as a NodeWright package rendered from an AICR manifest, for host images that ship the inbox RDMA core but load no ULPs and have no OFED to do it. The package taint-gates GPU nodes until the modules are loaded, so the overlays order it before network-operator and gpu-operator through `dependencyRefs`. Ships in the NVKE GB200 and Vera Rubin NVL72 training overlays and their Kubeflow variants. CLI alias: `rdmamodules`. | AICR |
-| **al2023-toolkit-hardening** | `core` | Sets the container toolkit's device-isolation keys (`accept-nvidia-visible-devices-envvar-when-unprivileged=false`, `accept-nvidia-visible-devices-as-volume-mounts=true`) via `nvidia-ctk config --in-place` on EKS AL2023 (Amazon Linux) GPU nodes using the NVIDIA-preinstalled AMI, rendered as a NodeWright package from a vendored manifest. Separate from `nodewright-customizations`, which is disabled wholesale on those leaves because the inherited tuning manifests are not validated on AL2023. Ships only in the `*-eks-amazonlinux-inference` overlays. CLI alias: `al2023toolkithardening`. | [NVIDIA Container Toolkit](https://github.com/NVIDIA/nvidia-container-toolkit) |
 | **nvsentinel** | `core` | GPU health monitoring. Detects GPU errors and publishes health events; the components that cordon, drain, reboot or terminate a node are off by default — see [NVSentinel Deployment Posture](#nvsentinel-deployment-posture). On platforms where the provider installs the driver but no driver pod is observable by NVSentinel, the recipes set `labeler.assumeDriverInstalled` for you — see [NVSentinel on provider-installed-driver platforms](#nvsentinel-on-provider-installed-driver-platforms). | [NVSentinel](https://github.com/NVIDIA/nvsentinel) |
 | **psmdb-operator** | `core` | Percona Operator for MongoDB, reconciling `nvsentinel-mongodb`. Watches only the `nvsentinel` namespace; sole owner of the `psmdb.percona.com` CRDs. Added only by the NVSentinel [remediation step mixins](#graded-remediation). CLI alias: `psmdboperator`. | [Percona Operator for MongoDB](https://github.com/percona/percona-server-mongodb-operator) |
 | **nvsentinel-mongodb** | `core` | NVSentinel's health-event datastore: a three-member Percona Server for MongoDB replica set with TLS required and x509 client auth. Added only by the NVSentinel [remediation step mixins](#graded-remediation); requires `--system-node-selector`. CLI alias: `nvsentinelmongodb`. | [Percona Helm charts](https://github.com/percona/percona-helm-charts) |
@@ -378,6 +377,31 @@ aicr recipe --service eks --accelerator h100 --os ubuntu --intent training -o re
 ```
 
 The output lists every component with its pinned version and configuration values.
+
+## EKS AL2023 Container Toolkit Device Isolation
+
+The `os=amazonlinux` EKS leaves (`h100-`, `gb200-`, `gb300-` and `rtx-pro-6000-eks-amazonlinux-inference`, plus `h100-eks-amazonlinux-inference-dynamo`, which inherits from the h100 leaf) run on the NVIDIA AL2023 AMI (`AL2023_x86_64_NVIDIA` or `AL2023_ARM_64_NVIDIA`). The AMI preinstalls the NVIDIA container toolkit, and the leaves set `toolkit.enabled=false`, so no GPU Operator toolkit DaemonSet writes `/etc/nvidia-container-runtime/config.toml`. AICR also disables `nodewright-customizations` on these leaves, so no NodeWright package sets the toolkit keys either. They are set at node boot, through the AMI's `nodeadm` configuration.
+
+The toolkit's upstream defaults are permissive: `accept-nvidia-visible-devices-envvar-when-unprivileged = true` lets an unprivileged pod whose image sets `NVIDIA_VISIBLE_DEVICES=all` (the default in most CUDA base images) receive every GPU on the host with no Kubernetes allocation, which breaks container-level GPU isolation and fails the `secure-accelerator-access` conformance check. These leaves list that check, so a node that keeps those defaults fails it. Set both keys through the node's `NodeConfig` (EKS AMI [`v20261107`](https://github.com/awslabs/amazon-eks-ami/releases/tag/v20261107) or newer, [amazon-eks-ami#2875](https://github.com/awslabs/amazon-eks-ami/pull/2875)):
+
+```yaml
+---
+apiVersion: node.eks.aws/v1alpha1
+kind: NodeConfig
+spec:
+  nvidiaContainerRuntime:
+    config: |
+      accept-nvidia-visible-devices-envvar-when-unprivileged = false
+      accept-nvidia-visible-devices-as-volume-mounts = true
+```
+
+`nodeadm` merges the inline TOML into `/etc/nvidia-container-runtime/config.toml` when it runs at boot, and ignores it, with a warning, on a node that has no NVIDIA container runtime, so the same `NodeConfig` can be shared with CPU node groups. Supply it in the node's user data alongside the rest of the `NodeConfig` (for a managed node group, the launch template's user data), or as a drop-in file under `/etc/eks/nodeadm.d/`. It applies at boot, so replace running GPU nodes to pick it up. An AMI older than `v20261107` has no `nvidiaContainerRuntime` field; use a newer AMI. See the [nodeadm documentation](https://github.com/awslabs/amazon-eks-ami/blob/main/nodeadm/doc/examples.md#configuring-the-nvidia-container-runtime) for the merge behaviour.
+
+Pods the device plugin allocates should still get their GPUs: the base GPU Operator values list `cdi-cri,cdi-annotations,volume-mounts` as the device-list strategy, none of which relies on the env var that the first key closes.
+
+**Scope of the hardening.** Setting the env-var key to `false` closes the `NVIDIA_VISIBLE_DEVICES` env-var path, which is the path `secure-accelerator-access` exercises. Setting `accept-nvidia-visible-devices-as-volume-mounts = true` keeps the volume-mounts allocation strategy working for legitimately allocated pods, but it leaves the **volume-mounts device-request path open**: a pod that declares a `/dev/null`-backed mount whose destination is under `/var/run/nvidia-container-devices` can still select devices. This is the same posture as the AKS and OKE recipes, and as GPU-Operator-managed mode. Full multi-tenant isolation additionally requires an admission policy that restricts such a mount. A green `secure-accelerator-access` result confirms the env-var path is closed, not that isolation is complete.
+
+AICR cannot read a node's `config.toml` or `NodeConfig`, so `aicr bundle` does not check that the keys are set. Run `aicr validate --recipe recipe.yaml --phase conformance` to confirm. Live validation of this procedure on an AL2023 GPU node is tracked under [#3272](https://github.com/NVIDIA/aicr/issues/3272).
 
 ## GKE Device-Plugin Ownership
 

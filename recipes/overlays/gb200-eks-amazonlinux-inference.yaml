@@ -71,9 +71,12 @@ spec:
       overrides:
         enabled: false
 
-    - name: al2023-toolkit-hardening
-      type: Helm
-      manifestFiles:
-        - components/al2023-toolkit-hardening/manifests/toolkit-hardening-al2023.yaml
-      dependencyRefs:
-        - nodewright-operator
+  # Passes only when the node's toolkit config closes the NVIDIA_VISIBLE_DEVICES
+  # env-var path. On the NVIDIA AL2023 AMI that is set through the node's
+  # NodeConfig (spec.nvidiaContainerRuntime.config); see "EKS AL2023 Container
+  # Toolkit Device Isolation" in docs/user/component-catalog.md and issue #3272.
+  # Checks union with the inherited eks conformance list.
+  validation:
+    conformance:
+      checks:
+        - secure-accelerator-access
