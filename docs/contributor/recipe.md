@@ -845,6 +845,7 @@ externally-visible product. Fields beyond `ComponentRefs` and
 | `ExpectedResources` | List of `{Kind, Name, Namespace}` the deployment phase validator asserts exist. Overlay wholesale-replaces. |
 | `HealthCheckAsserts` | Raw Chainsaw assert YAML loaded from the registry's `healthCheck.assertFile`; overlay wins if set. |
 | `Cleanup` | Bundler uninstalls this component after validation (used for ephemeral validators like `nccl-doctor`). |
+| `ArchiveDigest` | `sha256:<hex>` of the chart archive the ref's source, chart and version name: the registry's `helm.defaultDigest`, for a ref that keeps the registry's chart pin. Output only: an overlay, mixin or direct overlay input that sets it is rejected (`authoredArchiveDigest`), and the `schema:"emitted"` tag keeps it out of the `RecipeMetadata` and `RecipeMixin` schemas. `ValidateCoherence` rejects a malformed one, or one on a ref with no chart source, and `PrepareAndValidate` one that differs from the registry's digest for the same pin (`PinnedArchiveDigest`, `CONFLICT`). `--vendor-charts` verifies a pulled archive against the registry's digest, or else this one (`deployer.ResolveChartDigests`), and a bundle's `recipe.yaml` carries it as given. Readers accept it a release before AICR generates it (ADR-022 §3, [#3221](https://github.com/NVIDIA/aicr/issues/3221)). |
 
 ## Adding a Recipe
 

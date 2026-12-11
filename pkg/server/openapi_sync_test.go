@@ -405,6 +405,7 @@ func TestOpenAPIBundleContract(t *testing.T) {
 		"type":               "string",
 		"source":             "string",
 		"version":            "string",
+		"archiveDigest":      "string",
 		"tag":                "string",
 		"valuesFile":         "string",
 		"overrides":          "object",
@@ -440,6 +441,18 @@ func TestOpenAPIBundleContract(t *testing.T) {
 		if !openAPIHasString(profileComponentNames, field) {
 			t.Errorf("ProfileRecipeResponse componentRefs does not allow %s", field)
 		}
+	}
+	if len(configuredComponentNames) != len(componentFieldTypes) {
+		t.Errorf("ConfiguredRecipeResponse componentRefs allows %d fields, want %d",
+			len(configuredComponentNames), len(componentFieldTypes))
+	}
+	for field := range componentFieldTypes {
+		if !openAPIHasString(configuredComponentNames, field) {
+			t.Errorf("ConfiguredRecipeResponse componentRefs does not allow %s", field)
+		}
+	}
+	if got := openAPIObjectAt(t, componentProperties, "archiveDigest")["pattern"]; got != `^sha256:[0-9a-f]{64}$` {
+		t.Errorf("RecipeResponse componentRefs.archiveDigest pattern = %v, want the sha256 digest pattern", got)
 	}
 	expectedResource := openAPIObjectAt(t, profileComponent,
 		"properties", "expectedResources", "items")

@@ -154,7 +154,11 @@ full embedded entry and change that one field, or the other coordinates
 (repository, chart, scheduling paths) are silently dropped. If the entry sets
 `helm.defaultDigest`, update or remove it with the version: the digest names
 one chart archive, so a stale one fails every `--vendor-charts` bundle of
-that component.
+that component. To keep `--vendor-charts` verifying a version you choose,
+override the registry entry with its digest rather than pinning the version
+in an overlay: an overlay or mixin that pins another chart source, name or
+version leaves that component unchecked, and overlays cannot carry a digest
+(`componentRefs[].archiveDigest` is rejected there).
 
 If the component has a `components/<name>/images.yaml`, copy it into your
 directory and add an entry for the new version. When the file
