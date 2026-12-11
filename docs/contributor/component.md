@@ -749,9 +749,12 @@ charts:
   `make bom-docs` fails unless the template resolves to `image` in the
   render of each chart version it surveys, the registry pin and every
   overlay or mixin variant, with the base `values.yaml`. The component's
-  manifests count too, rendered with that `values.yaml` the way the
-  bundler renders manifests, and one that does not render fails the
-  check. The check needs a chart render, so `-skip-helm` and a chart that
+  manifests count too, rendered with that `values.yaml` the way every
+  deployer but Flux renders them, and one that does not render fails the
+  check. Flux ships manifests unrendered in a generated `<name>-post`
+  chart and renders them with that chart name and the AICR version, so a
+  manifest that reads `.Chart.Name` or `.Chart.Version` renders
+  differently there. The check needs a chart render, so `-skip-helm` and a chart that
   fails to render skip it, and `make bom-docs` fails on a failed render
   anyway. `aicr mirror list` resolving the template follows in
   [#3659](https://github.com/NVIDIA/aicr/issues/3659). A reference the

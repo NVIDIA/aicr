@@ -70,8 +70,8 @@ func readDeclaredImages(repoRoot string, c component, version string) ([]bom.Dec
 
 // verifyTemplates checks that each image in declared with a template resolves
 // to its image in chartRender plus manifests, the contents of c's manifests
-// keyed by path, each rendered with c's values.yaml as the bundler renders
-// it. It returns an ErrCodeInvalidRequest error naming every manifest that
+// keyed by path, each rendered with c's values.yaml as the local-format
+// deployers render it. It returns an ErrCodeInvalidRequest error naming every manifest that
 // does not render. When they all render, the error carries the decode error
 // of a render that is not YAML, or names every image that does not resolve to
 // its image. It also returns the errors of loadBaseValues.
@@ -97,7 +97,9 @@ func verifyTemplates(repoRoot string, c component, declared []bom.DeclaredImage,
 		input := manifest.RenderInput{
 			ComponentName: c.Name,
 			Namespace:     c.Helm.DefaultNamespace,
-			// The bundler names the chart without its repository prefix.
+			// The local-format deployers name the chart without its repository
+			// prefix. Flux renders manifests in a generated <name>-post chart
+			// instead, with that name and the AICR version.
 			ChartName:    path.Base(c.effectiveChart()),
 			ChartVersion: deployer.NormalizeVersionWithDefault(helm.ChartVersion(c.Helm.DefaultRepository, c.Helm.DefaultVersion)),
 			Values:       values,
