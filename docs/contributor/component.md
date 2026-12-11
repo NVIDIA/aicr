@@ -761,13 +761,16 @@ charts:
   operator compiles in, which no value changes, needs no template.
 - `rendered` lists the images the chart renders by tag at the component's
   values, each with how to pin it by digest. An entry needs `launched`,
-  `rendered`, or both. Each item's `image` is the reference the chart
-  renders, with its tag, and the item has exactly one of a non-empty
-  `pins` and `blockedBy`. One item covers one image, and its `pins` list
-  every values path that renders that image. `blockedBy` is the https URL
-  of the upstream issue, for an image no chart value can pin. Each pin
-  names one value that pins the image, as a dot-separated path into the
-  chart's values, in exactly one form:
+  `rendered`, or both. A chart version whose operator launches no image
+  and whose chart renders none by tag has no valid entry, so a file cannot
+  record a `rendered` list for another version the BOM surveys. Each
+  item's `image` is the reference the chart renders, with its tag, and the
+  item has exactly one of a non-empty `pins` and `blockedBy`. One item
+  covers one image, and its `pins` list every values path that renders
+  that image. `blockedBy` is the https URL of the upstream issue, for an
+  image no chart value can pin. Each pin names one value that pins the
+  image, as a dot-separated path into the chart's values, in exactly one
+  form:
 
   ```yaml
   rendered:
@@ -789,10 +792,26 @@ charts:
   Read each path from the chart's templates at that version, not from the
   value's name. An entry with no `rendered` list, or an empty one, has not
   recorded its rendered images. A non-empty list must name every image the
-  chart renders that is not already pinned by digest, and no other.
+  chart renders that is not already pinned by digest, and no other, apart
+  from the images the check below does not cover.
 
-  Nothing checks a list against the chart or writes its pins yet. Both
-  follow in [#3662](https://github.com/NVIDIA/aicr/issues/3662).
+  `make bom-docs` checks the list of each chart version it surveys, the
+  registry pin and each overlay or mixin variant. It renders the chart with
+  the component's `values.yaml`, and fails when the chart renders an image
+  by tag that the list does not name, or the list names an image the chart
+  does not render. The failure names the component, chart version and
+  image. `make bom-pinning-check` runs the BOM with `-skip-helm`, so it does
+  not run this check, and neither does `make test`. The check covers the
+  images the BOM lists. A reference with no tag, no digest and no registry
+  host, such as `busybox`, is not in the BOM, so the list cannot name it
+  yet. An item for it needs a tag, such as `busybox:latest`, and fails as
+  listed but not rendered. Nor does the check cover a driver descriptor,
+  such as a ClusterPolicy `spec.driver`. Its operator completes the tag
+  with the node OS, so no values path pins one image, and the list does not
+  name it.
+
+  Nothing proves that a pin path pins its image, or writes these pins, yet.
+  Both follow in [#3662](https://github.com/NVIDIA/aicr/issues/3662).
 - A component that deploys vendored manifests and neither a Helm chart nor
   a Kustomize source keys its entries on its operator image instead, in a
   top-level `manifests` list. Each entry names `operatorImage`, the
@@ -870,12 +889,12 @@ entry, when an entry matches none of them, when the file is invalid, or
 when a component in `launchingComponents` has no file. A pin bump
 therefore cannot merge until it adds an entry for the new pin. The test
 checks only that the entry exists and parses, not that what it lists
-matches the new version, so re-reading the images the operator launches
-at the new pin and, for any `rendered` list, which images the chart
-renders by tag and every values path that renders each, is a manual
-check. The entry for the old pin goes in the same
-change once nothing pins it. The test reads the recipes
-and the registry only, and renders no chart. In CI it runs in the
+matches the new version. `make bom-docs` checks which images a
+`rendered` list names, for each version it surveys, so re-reading the
+images the operator launches at the new pin, and the values paths of any
+`rendered` list, is a manual check. The entry for the old pin goes in the
+same change once nothing pins it. The test reads the recipes and the
+registry only, and renders no chart. In CI it runs in the
 `Race + coverage` job of the merge gate's `tests` job, which runs for
 every change outside `docs/`, Markdown and `LICENSE`, so a pin bump that
 touches only `recipes/` runs it.

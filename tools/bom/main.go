@@ -356,7 +356,8 @@ func renderHelmComponent(ctx context.Context, repoRoot string, c component, r he
 // embedded manifests directory, returning the union of image refs and the
 // images its images.yaml declares. It fails when that file has no entry for
 // the surveyed version, or when the chart renders without a warning and a
-// declared template does not resolve to its image.
+// declared template does not resolve to its image or the entry's rendered
+// list does not match the render.
 func surveyComponent(
 	ctx context.Context,
 	repoRoot string,
@@ -450,6 +451,9 @@ func surveyComponent(
 	if rendered {
 		if tplErr := verifyTemplates(repoRoot, c, declared, defaultRender, manifests); tplErr != nil {
 			return res, tplErr
+		}
+		if pinErr := verifyRenderedPins(repoRoot, c, defaultRender); pinErr != nil {
+			return res, pinErr
 		}
 	}
 	for _, d := range declared {
