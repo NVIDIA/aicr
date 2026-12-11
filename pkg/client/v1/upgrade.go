@@ -523,7 +523,7 @@ func (c *Client) upgradeCheckScan(ctx context.Context, kubeconfig string,
 // its recipe's manifest files from, read from the bundle's own copy of each
 // file and its own record of the release that renders it. reason is set, with
 // no owners, for a bundle that cannot answer: one with no record, or one built
-// for a deployer other than d, whose releases d would name differently.
+// for a deployer other than d.
 func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
 	to *RecipeResult) (owners []inventory.CRDOwner, reason string, err error) {
 
@@ -536,7 +536,7 @@ func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
 	}
 	if info.Build.Deployer != string(d) {
 		return nil, fmt.Sprintf("the target bundle was built for the %q deployer, and the check was asked "+
-			"about %q, which names its releases differently", info.Build.Deployer, d), nil
+			"about %q; check a bundle built for that deployer", info.Build.Deployer, d), nil
 	}
 	declared := declaredComponents(to)
 	for i := range to.internal.ComponentRefs {
@@ -583,9 +583,9 @@ func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
 // bundledCRDNames returns the CRD names in the bundle's copy of a manifest
 // file that the recipe lists under component and release renders. Flux writes
 // the file into the release's templates directory under its whole catalog
-// path and the other deployers under its file name, and none writes a file
-// whose render is empty, so a file missing from a release that is there
-// installs no CRD.
+// path, every file unrendered, and the other deployers under its file name,
+// leaving out a file whose render is empty, so a file missing from a release
+// that is there installs no CRD.
 func bundledCRDNames(ctx context.Context, dir string, d inventory.Deployer, release *bundleinfo.Release,
 	component, file string) ([]string, error) {
 

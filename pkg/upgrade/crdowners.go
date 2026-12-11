@@ -24,7 +24,8 @@ import (
 // Reasons a run leaves CRDOwnersReport unchecked: one that refused the
 // at-risk scan, which the check runs with, and three that scanned the cluster
 // all the same. A run that never asked for a cluster gives the at-risk
-// section's reason.
+// section's reason. The rest are composed as the check runs: a bundle built for
+// another deployer, and a read that failed, which carries its error.
 const (
 	CRDOwnersDeclined       = "the CRD owner check runs with the at-risk scan, which was explicitly turned off"
 	CRDOwnersNoHelmRelease  = "this deployer installs no Helm release, so nothing checks who owns a CRD"
@@ -40,7 +41,7 @@ const (
 // hands before the target owns it. What follows depends on the deployer: Helm
 // refuses to install a release over an object another release owns unless
 // told to take ownership, which Flux does by default and Fleet does for a
-// release that already exists.
+// release it has already installed, over another Fleet release.
 //
 // Like AtRisk it is always present and never reaches FailsRun. Only CRDs in
 // a component's manifest files are covered, not those an upstream chart or a
@@ -109,7 +110,8 @@ const (
 		"meta.helm.sh/release-name and meta.helm.sh/release-namespace annotations to the release under " +
 		"INSTALLED FROM, shown as namespace/name. Resolve any other owner, another product's release or " +
 		"none, before you apply the target. Until a CRD is handed over helm, helmfile and terraform fail " +
-		"the install on Helm's ownership check, as Fleet does for a release it has not installed yet. " +
+		"the install on Helm's ownership check, as Fleet does for a release it has not installed yet " +
+		"or over a release the helm CLI installed. " +
 		"Flux takes the CRD over on its own unless take-ownership is disabled, but hand it over there " +
 		"too: Flux can remove the old release before the new one takes the CRD."
 
