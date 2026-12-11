@@ -353,6 +353,9 @@ func TestFiles(t *testing.T) {
 	push(t, "5", lower, tarLayer(t, tarEntry{name: "var/s/h", link: "var/s/b.yaml", typ: tar.TypeLink}))
 	push(t, "6", lower, tarLayer(t, tarEntry{name: "/", link: "x", typ: tar.TypeSymlink}))
 	push(t, "7", streamLayer(t, gnuSparse(t, "var/s/sparse", 4)), tarLayer(t, reg("var/s/.wh.sparse", "")))
+	push(t, "esc1", lower, tarLayer(t, reg("../d/a\\b", "x")))
+	push(t, "esc2", lower, tarLayer(t, reg("d\\..\\..\\x", "x")))
+	push(t, "esc3", lower, tarLayer(t, reg("c:\\..\\..\\x", "x")))
 
 	got, err := Files(t.Context(), host+"/op:1", []string{"var/s", "/var/i"})
 	if err != nil {
@@ -430,13 +433,24 @@ func TestFiles(t *testing.T) {
 
 	// mutate.Extract rejects a relative name it takes for a Windows path.
 	t.Run("names that look like Windows paths", func(t *testing.T) {
-		push(t, "win", tarLayer(t, reg("/c:/a", "a"), reg("/c:/b", "b"), reg("/a\\b/c", "c")), tarLayer(t, reg("c:/.wh.a", "")))
-		got, err := Files(t.Context(), host+"/op:win", []string{"c:", "/a\\b"})
+		push(t, "win", tarLayer(t, reg("/c:/a", "a"), reg("/c:/b", "b"), reg("/a\\b/c", "c"), reg("/\\w/f", "f")),
+			tarLayer(t, reg("c:/.wh.a", "")))
+		got, err := Files(t.Context(), host+"/op:win", []string{"c:", "/a\\b", "\\w"})
 		if err != nil {
 			t.Fatalf("Files() error = %v", err)
 		}
-		if want := map[string]string{"c:/b": "b", "a\\b/c": "c"}; !maps.EqualFunc(got, want, sameString) {
+		if want := map[string]string{"c:/b": "b", "a\\b/c": "c", "\\w/f": "f"}; !maps.EqualFunc(got, want, sameString) {
 			t.Errorf("Files() = %q, want %q", got, want)
+		}
+	})
+	t.Run("symlink over a directory whose file name holds a backslash", func(t *testing.T) {
+		push(t, "winmask", tarLayer(t, reg("d/a\\b", "x")), tarLayer(t, symlink("d", "x")))
+		got, err := Files(t.Context(), host+"/op:winmask", []string{"d"})
+		if err != nil {
+			t.Fatalf("Files() error = %v", err)
+		}
+		if len(got) != 0 {
+			t.Errorf("Files() = %q, want no files", got)
 		}
 	})
 
@@ -459,6 +473,9 @@ func TestFiles(t *testing.T) {
 		{"hard link in a layer", host + "/op:5", []string{"var/s"}, errors.ErrCodeInvalidRequest, `"var/s/h" is not a regular file`},
 		{"root that is not a directory", host + "/op:6", []string{"var/s"}, errors.ErrCodeUnavailable, "the image root is not a directory"},
 		{"sparse file masked by a layer above", host + "/op:7", []string{"var/s"}, errors.ErrCodeUnavailable, `"var/s/sparse" is a sparse file`},
+		{"name with a backslash that leaves the root", host + "/op:esc1", []string{"var/s"}, errors.ErrCodeUnavailable, "unsafe tar path"},
+		{"backslash traversal that leaves the root", host + "/op:esc2", []string{"var/s"}, errors.ErrCodeUnavailable, "unsafe tar path"},
+		{"drive name that leaves the root", host + "/op:esc3", []string{"var/s"}, errors.ErrCodeUnavailable, "unsafe tar path"},
 		{"no directories", strings.TrimPrefix(closed.URL, "http://") + "/op:1", nil, errors.ErrCodeInvalidRequest, "no directories"},
 	}
 	for _, tt := range tests {
@@ -553,7 +570,7 @@ func TestRelativeNames(t *testing.T) {
 	symlink := func(name, target string) tarEntry { return tarEntry{name: name, link: target, typ: tar.TypeSymlink} }
 	stream := tarStream(t, reg("/d/a", "aaaa"), reg("/d/.wh.gone", ""), reg("d/.wh.gone", ""), tarEntry{name: "/", typ: tar.TypeDir}, reg("./x", "x"), reg("/"+long, "f"),
 		symlink("/d/l", "a"), symlink("/d/up", "../../x"), symlink("/d/abs", "/../y"), symlink("/d/t", "s/../value"), symlink("/d/e", ""),
-		symlink(longDir+"/l", longTarget), reg("c:/x", "x"), reg("/a\\b", "y"), reg("/.wh.c:", ""),
+		symlink(longDir+"/l", longTarget), reg("c:/x", "x"), reg("/a\\b", "y"), reg("/\\lead", "z"), reg("/.wh.c:", ""), reg("/.wh.\\gone", ""),
 		tarEntry{name: "/e/h", link: "d/a", typ: tar.TypeLink}, tarEntry{name: "/", typ: tar.TypeXGlobalHeader})
 	var out bytes.Buffer
 	if err := relativeNames(t.Context(), bytes.NewReader(stream), &out); err != nil {
@@ -580,7 +597,7 @@ func TestRelativeNames(t *testing.T) {
 		}
 		got = append(got, hdr.Name+"="+string(body))
 	}
-	want := []string{"d/a=aaaa", ".=", "x=x", long + "=f", "d/l->/d/a", "d/up->/d/../../x", "d/abs->/../y", "d/t->/d/s/../value", "d/e=", longDir + "/l->/" + longDir + "/" + longTarget, "/c:/x=x", "/a\\b=y", "e/h->/d/a", "d/.wh.gone=", "/.wh.c:="}
+	want := []string{"d/a=aaaa", ".=", "x=x", long + "=f", "d/l->/d/a", "d/up->/d/../../x", "d/abs->/../y", "d/t->/d/s/../value", "d/e=", longDir + "/l->/" + longDir + "/" + longTarget, "/c:/x=x", "a\\b=y", "/\\lead=z", "e/h->/d/a", "d/.wh.gone=", "/.wh.c:=", "/.wh.\\gone="}
 	if !slices.Equal(got, want) {
 		t.Errorf("entries = %q, want %q", got, want)
 	}

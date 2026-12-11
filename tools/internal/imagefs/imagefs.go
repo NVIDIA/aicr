@@ -239,13 +239,18 @@ func linkTarget(hdr *tar.Header) string {
 	return "/" + target
 }
 
-// windowsLike reports whether mutate.Extract would reject the relative name as
-// a Windows path, because it holds a backslash or starts with a drive such as
-// c:. Extract accepts the same name with a leading slash. A whiteout is judged
-// by the path it removes, so it keeps the same spelling as that path.
+// windowsLike reports whether mutate.Extract would reject the relative name
+// only as a Windows path, because it starts with a backslash or a drive such
+// as c:, and would accept it with a leading slash. Every ancestor of such a
+// name starts the same way, so it gets the same spelling. A name that leaves
+// the root once Extract reads a backslash as a separator is not windowsLike,
+// so Extract still rejects it. A whiteout is judged by the path it removes.
 func windowsLike(name string) bool {
+	if clean := path.Clean(strings.ReplaceAll(name, `\`, "/")); clean == ".." || strings.HasPrefix(clean, "../") {
+		return false
+	}
 	target := path.Join(path.Dir(name), strings.TrimPrefix(path.Base(name), ".wh."))
-	return strings.Contains(name, `\`) ||
+	return strings.HasPrefix(target, `\`) ||
 		len(target) >= 2 && target[1] == ':' && ('a' <= target[0] && target[0] <= 'z' || 'A' <= target[0] && target[0] <= 'Z')
 }
 
