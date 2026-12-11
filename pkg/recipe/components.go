@@ -697,6 +697,9 @@ func loadComponentRegistryFor(provider DataProvider) (*ComponentRegistry, error)
 		if err := validateArgoCDSyncRetry(comp); err != nil {
 			return nil, err
 		}
+		if err := validateDiffAPIVersions(comp); err != nil {
+			return nil, err
+		}
 	}
 
 	if errs := registry.validateTelemetry(); len(errs) > 0 {
@@ -985,17 +988,8 @@ func (r *ComponentRegistry) Validate() []error {
 					fmt.Sprintf("component %q: ownsCRDsExcludeSubcharts entry %q must be a bare subchart name", comp.Name, name)))
 			}
 		}
-		if len(comp.DiffAPIVersions) > 0 && !comp.HasSelfRefCRDs && !comp.ManifestsUseChartCRDs {
-			errs = append(errs, errors.New(errors.ErrCodeInvalidRequest,
-				fmt.Sprintf("component %q: diffAPIVersions is set without hasSelfRefCRDs or manifestsUseChartCRDs", comp.Name)))
-		}
-		seenAPIVersions := make(map[string]bool, len(comp.DiffAPIVersions))
-		for _, v := range comp.DiffAPIVersions {
-			if v == "" || strings.ContainsFunc(v, unicode.IsSpace) || !strings.Contains(v, "/") || seenAPIVersions[v] {
-				errs = append(errs, errors.New(errors.ErrCodeInvalidRequest,
-					fmt.Sprintf("component %q: diffAPIVersions entry %q must be a unique group/version/Kind or version/Kind", comp.Name, v)))
-			}
-			seenAPIVersions[v] = true
+		if err := validateDiffAPIVersions(&comp); err != nil {
+			errs = append(errs, err)
 		}
 	}
 
@@ -1111,6 +1105,26 @@ func (r *ComponentRegistry) validateArgoCDWhenComponents() []error {
 // validateArgoCDSyncRetry rejects a registry argocd.syncRetry that would not
 // retry: a component default exists to add retries, so its limit must be at
 // least 1.
+// validateDiffAPIVersions runs at load, so an external registry cannot hand
+// helm-diff a malformed --api-versions value either.
+func validateDiffAPIVersions(comp *ComponentConfig) error {
+	if len(comp.DiffAPIVersions) > 0 && !comp.HasSelfRefCRDs && !comp.ManifestsUseChartCRDs {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("component %q: diffAPIVersions is set without hasSelfRefCRDs or manifestsUseChartCRDs", comp.Name))
+	}
+	seen := make(map[string]bool, len(comp.DiffAPIVersions))
+	for _, v := range comp.DiffAPIVersions {
+		parts := strings.Split(v, "/")
+		malformed := len(parts) < 2 || len(parts) > 3 || slices.Contains(parts, "") || strings.ContainsFunc(v, unicode.IsSpace)
+		if malformed || seen[v] {
+			return errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("component %q: diffAPIVersions entry %q must be a unique group/version/Kind or version/Kind", comp.Name, v))
+		}
+		seen[v] = true
+	}
+	return nil
+}
+
 func validateArgoCDSyncRetry(comp *ComponentConfig) error {
 	retry := comp.ArgoCD.SyncRetry
 	if retry == nil || retry.Limit >= 1 {

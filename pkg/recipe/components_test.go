@@ -1867,6 +1867,10 @@ func TestComponentRegistryValidate_DiffAPIVersions(t *testing.T) {
 			wantErrs: []string{"must be a unique group/version/Kind"}},
 		{name: "entry with a newline is rejected", selfRef: true, apiVersions: []string{sm + "\n"},
 			wantErrs: []string{"must be a unique group/version/Kind"}},
+		{name: "empty segment is rejected", selfRef: true, apiVersions: []string{"monitoring.coreos.com//ServiceMonitor"},
+			wantErrs: []string{"must be a unique group/version/Kind"}},
+		{name: "too many segments are rejected", selfRef: true, apiVersions: []string{"a/b/c/d"},
+			wantErrs: []string{"must be a unique group/version/Kind"}},
 		{name: "duplicate entry is rejected", selfRef: true, apiVersions: []string{sm, sm},
 			wantErrs: []string{"must be a unique group/version/Kind"}},
 	}
@@ -1892,6 +1896,45 @@ func TestComponentRegistryValidate_DiffAPIVersions(t *testing.T) {
 				if errorstest.ReportedCode(errs[i]) != errors.ErrCodeInvalidRequest {
 					t.Errorf("Validate()[%d] code = %v, want ErrCodeInvalidRequest", i, errs[i])
 				}
+			}
+		})
+	}
+}
+
+// TestLoadComponentRegistry_DiffAPIVersions pins that a loaded registry,
+// external --data registries included, rejects a malformed diffAPIVersions
+// entry at load rather than passing it to helm-diff.
+func TestLoadComponentRegistry_DiffAPIVersions(t *testing.T) {
+	tests := []struct {
+		name    string
+		entry   string
+		selfRef bool
+		wantErr string
+	}{
+		{name: "valid", entry: "monitoring.coreos.com/v1/ServiceMonitor", selfRef: true},
+		{name: "empty-segment", entry: "monitoring.coreos.com//ServiceMonitor", selfRef: true, wantErr: "must be a unique group/version/Kind"},
+		{name: "no-bypass", entry: "monitoring.coreos.com/v1/ServiceMonitor", wantErr: "set without hasSelfRefCRDs"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			registry := fmt.Sprintf("apiVersion: aicr.run/v1beta1\nkind: %s\ncomponents:\n- name: example\n  hasSelfRefCRDs: %t\n  diffAPIVersions: [%q]\n",
+				ComponentRegistryKind, tt.selfRef, tt.entry)
+			dp := newInMemoryProvider("registry-diff-api-versions-"+tt.name, map[string][]byte{"registry.yaml": []byte(registry)})
+			t.Cleanup(func() { EvictCachedRegistry(dp) })
+
+			_, err := GetComponentRegistryFor(dp)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("GetComponentRegistryFor() error = %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("GetComponentRegistryFor() error = nil, want rejection containing %q", tt.wantErr)
+			}
+			errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("error = %v, want it to contain %q", err, tt.wantErr)
 			}
 		})
 	}
