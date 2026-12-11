@@ -29,8 +29,10 @@ operator:
 # so an air-gapped cluster must mirror them in addition to that bundle, and
 # the pins hold whatever CSV is approved. repository,
 # image and version are set together so the operator builds
-# repository/image@digest. Remove together with the Helm-path pin in
-# gpu-operator/values.yaml.
+# repository/image@digest. Without this pin the operator falls back to the CSV
+# the OLM pin installs, and v26.7.3 ships exporter 4.9.0, so remove it only once
+# gpu-operator-ocp-olm pins a CSV whose exporter survives a refused watch (see
+# the Helm-path pin in gpu-operator/values.yaml).
 dcgm:
   enabled: true
   repository: nvcr.io/nvidia/cloud-native
