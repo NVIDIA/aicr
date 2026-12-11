@@ -6784,7 +6784,7 @@ l40s-nvke-ubuntu-inference:
   012-prometheus-adapter/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   012-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   012-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
-  012-prometheus-adapter/values.yaml: 0bd5bfcf4947a30ea12ccfcee961eae880524a1fcc02778ca04861b021408a02
+  012-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
   013-rdma-modules/Chart.yaml: 3bc76958add2f2cb30621de5fd77a5a282f1ff50e01a12abb5b9791be266d428
   013-rdma-modules/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   013-rdma-modules/install.sh: 949b915690561a3ad8240ddd528622c3d01bf2ea3fe2c5d5fb5f0dd10e86e4ea
@@ -6805,7 +6805,7 @@ l40s-nvke-ubuntu-inference:
   017-network-operator-post/Chart.yaml: 8494f0b792c6ee63558a69da1dfd0c42749b6beb9363d0b95fbbbed4459a76fe
   017-network-operator-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   017-network-operator-post/install.sh: 95f69b34ff635b03c53c5f2558235ab92b3ef34b1e0db07d4d37c0c94226562f
-  017-network-operator-post/templates/nic-cluster-policy-nvke-gb200.yaml: 032ead21c7d93ece51e16f07b02dd2983dc5da91c46d24392f3a315301b0b40c
+  017-network-operator-post/templates/nic-cluster-policy-nvke-gb200.yaml: 947db0f46099fcde61edb4d5ad16e7956eaa06e7a59b76751e70b4e0521293be
   017-network-operator-post/values.yaml: e9d6f1481a61bac0626eecd824ba302bde4ea1258648b8bfd0fd8ca6a96330fc
   018-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   018-nvidia-dra-driver-gpu/install.sh: de3850a471fce9565ff715d9dee990b48ec22c474a7065e499234c090d0cb167
@@ -6819,12 +6819,12 @@ l40s-nvke-ubuntu-inference:
   020-sriov-ib-networks/Chart.yaml: cf11fef32f24b6aefc8716a9431095cfb684127211b920f22faa6070114dd946
   020-sriov-ib-networks/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   020-sriov-ib-networks/install.sh: 8f4bff183a9169f137fd0c47dc059b67b1fa6121531af7d3000b093de7c277fc
-  020-sriov-ib-networks/templates/nvke-l40s.yaml: 65b89655c0ec34f436387b081f13869553fe910e3fd11ee5a5c96cc24699c28c
+  020-sriov-ib-networks/templates/nvke-l40s.yaml: 6e050266369375aadfb7aa9d95c144eb21398f6b00348a6d659cd17a40edb93b
   020-sriov-ib-networks/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   README.md: 016e66bdd27be7cd83b48ad4f219f8d121b23b6f3fb6b2a2f219b964273c528f
   UPGRADING.md: 4810341a511da63f7ca4f1a1f594ce7ac483236210bf5e887b2d6055065d1d95
   bundle-info.yaml: 8671ccdbb87552a14d9fd2f443f487a3808a27b45f229575e63569f9be71457b
-  checksums.txt: 44fe62fa9ab934206d32fa4f76d7b5a581d2892d52bc34c71cd54bf4ebef6345
+  checksums.txt: be5ecd6df41080f4c34c83e9eb50146db9af18e6794e7fbb58f15e75801fb1b7
   deploy.sh: 802d0a3e9a888ff81985cc697ff3e355689a06790c9b06c3b746e85eb2fd7b22
   recipe.yaml: 3d75f8da4386bb67d29c3e8c4bceefa516fffc2ebd57032b8e8a82507bff0e80
 l40s-nvke-ubuntu-training:
@@ -6860,7 +6860,7 @@ l40s-nvke-ubuntu-training:
   008-prometheus-adapter/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   008-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   008-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
-  008-prometheus-adapter/values.yaml: 0bd5bfcf4947a30ea12ccfcee961eae880524a1fcc02778ca04861b021408a02
+  008-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
   009-rdma-modules/Chart.yaml: 3bc76958add2f2cb30621de5fd77a5a282f1ff50e01a12abb5b9791be266d428
   009-rdma-modules/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   009-rdma-modules/install.sh: 949b915690561a3ad8240ddd528622c3d01bf2ea3fe2c5d5fb5f0dd10e86e4ea
@@ -6881,7 +6881,7 @@ l40s-nvke-ubuntu-training:
   013-network-operator-post/Chart.yaml: 8494f0b792c6ee63558a69da1dfd0c42749b6beb9363d0b95fbbbed4459a76fe
   013-network-operator-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   013-network-operator-post/install.sh: 95f69b34ff635b03c53c5f2558235ab92b3ef34b1e0db07d4d37c0c94226562f
-  013-network-operator-post/templates/nic-cluster-policy-nvke-gb200.yaml: 032ead21c7d93ece51e16f07b02dd2983dc5da91c46d24392f3a315301b0b40c
+  013-network-operator-post/templates/nic-cluster-policy-nvke-gb200.yaml: 947db0f46099fcde61edb4d5ad16e7956eaa06e7a59b76751e70b4e0521293be
   013-network-operator-post/values.yaml: e9d6f1481a61bac0626eecd824ba302bde4ea1258648b8bfd0fd8ca6a96330fc
   014-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   014-nvidia-dra-driver-gpu/install.sh: de3850a471fce9565ff715d9dee990b48ec22c474a7065e499234c090d0cb167
@@ -6895,12 +6895,12 @@ l40s-nvke-ubuntu-training:
   016-sriov-ib-networks/Chart.yaml: cf11fef32f24b6aefc8716a9431095cfb684127211b920f22faa6070114dd946
   016-sriov-ib-networks/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-sriov-ib-networks/install.sh: 8f4bff183a9169f137fd0c47dc059b67b1fa6121531af7d3000b093de7c277fc
-  016-sriov-ib-networks/templates/nvke-l40s.yaml: 65b89655c0ec34f436387b081f13869553fe910e3fd11ee5a5c96cc24699c28c
+  016-sriov-ib-networks/templates/nvke-l40s.yaml: 6e050266369375aadfb7aa9d95c144eb21398f6b00348a6d659cd17a40edb93b
   016-sriov-ib-networks/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   README.md: 325492992968173fa11f03cb903688b8a05d62b05db34f925d16a8c6e3443c7f
   UPGRADING.md: 11391463efb5b7244de4b8401b06246e534ba2e450427eac60da43ed03ea4c6f
   bundle-info.yaml: 824d0caa186dfbd2a7951a5a292a590710c58067fcd5844806aa9896da982801
-  checksums.txt: 3d2448bcc451c1e9844933006fb9c75ceddc0b41f06fb90db6062c92e47e7ba9
+  checksums.txt: e203e01a015f8e817bc545d9dedf55f4176ab07a82ba43f169ab24799ad1ca5a
   deploy.sh: fb685041350f8330c1db80114387109b7de90d193ba07512a6fc52f1c49ca2c9
   recipe.yaml: 86a3b41247992d7eaf8ca737b8e7b53033656a066c1763c28109f65fa4689414
 l40s-oke-inference:
