@@ -746,6 +746,72 @@ func validateHelmDefaultDigest(comp *ComponentConfig) error {
 	return nil
 }
 
+// UsesRegistryChart reports whether ref names the exact chart archive cfg
+// pins: the same repository, chart and version, ignoring a "v" version prefix
+// and the repository alias ApplyRegistryDefaults strips from defaultChart.
+// Any mismatch, a nil cfg, or an entry with no Helm chart reports false.
+func UsesRegistryChart(ref ComponentRef, cfg *ComponentConfig) bool {
+	if cfg == nil || cfg.Helm.DefaultChart == "" {
+		return false
+	}
+	return ref.Source == cfg.Helm.DefaultRepository &&
+		ref.EffectiveChart() == registryChartName(cfg.Helm.DefaultChart) &&
+		strings.TrimPrefix(ref.Version, "v") == strings.TrimPrefix(cfg.Helm.DefaultVersion, "v")
+}
+
+// registryChartName reduces a registry defaultChart to the form a resolved
+// ComponentRef carries: everything after the last "/", so the entry
+// "gatekeeper/gatekeeper" resolves to "gatekeeper".
+func registryChartName(defaultChart string) string {
+	if idx := strings.LastIndex(defaultChart, "/"); idx >= 0 {
+		return defaultChart[idx+1:]
+	}
+	return defaultChart
+}
+
+// PinnedArchiveDigest returns the sha256:<hex> a pulled archive of ref's chart
+// must match, or "" when nothing pins one: cfg's helm.defaultDigest when ref
+// keeps the entry's chart pin (see UsesRegistryChart), else ref.ArchiveDigest.
+// cfg may be nil. When ref and its registry entry both name a digest for the
+// same archive and the two differ, one of them is wrong, so it fails with
+// ErrCodeConflict rather than pick one.
+func PinnedArchiveDigest(ref ComponentRef, cfg *ComponentConfig) (string, error) {
+	if cfg == nil || cfg.Helm.DefaultDigest == "" || !UsesRegistryChart(ref, cfg) {
+		return ref.ArchiveDigest, nil
+	}
+	if ref.ArchiveDigest != "" && ref.ArchiveDigest != cfg.Helm.DefaultDigest {
+		return "", errors.New(errors.ErrCodeConflict,
+			fmt.Sprintf("component %q has archiveDigest %s, but its registry entry pins %s for the same chart archive "+
+				"(%s %s %s); one of them is wrong", ref.Name, ref.ArchiveDigest, cfg.Helm.DefaultDigest,
+				ref.Source, ref.EffectiveChart(), ref.Version))
+	}
+	return cfg.Helm.DefaultDigest, nil
+}
+
+// validateAuthoredComponentRefs applies the checks every path that reads an
+// overlay or mixin, named by source, runs on its component references, on
+// top of the coherence rules a resolved recipe meets.
+func validateAuthoredComponentRefs(refs []ComponentRef, source string) error {
+	if err := renamedManifestNamedTwice(refs, source); err != nil {
+		return err
+	}
+	return authoredArchiveDigest(refs, source)
+}
+
+// authoredArchiveDigest rejects an overlay or mixin, named by source, that
+// sets archiveDigest on a component reference. An authored digest belongs in
+// the registry entry's helm.defaultDigest.
+func authoredArchiveDigest(refs []ComponentRef, source string) error {
+	for _, ref := range refs {
+		if ref.ArchiveDigest != "" {
+			return errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("%s sets archiveDigest on component %q; overlays and mixins cannot set it. "+
+					"Remove it, and pin the digest as helm.defaultDigest in the component's registry entry", source, ref.Name))
+		}
+	}
+	return nil
+}
+
 // validateMixinSafeOverridePaths rejects a malformed mixinSafeOverridePaths
 // declaration at registry load time rather than letting it silently
 // misbehave the first time a mixin actually collides with it: an empty or

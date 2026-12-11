@@ -21,17 +21,16 @@ import (
 	"aicr.run/pkg/recipe"
 )
 
-// ResolveChartDigests returns the registry's helm.defaultDigest for each of
-// refs that still points at the exact chart its registry entry pins, keyed by
-// component name, in one registry round-trip. Refs without a digest are
-// omitted.
-//
-// The digest identifies the pinned archive only, so a ref that overrides
-// source, chart or version (see UsesRegistryChart) gets none. Shared by every
-// deployer that vendors charts, so verification is identical across bundles.
+// ResolveChartDigests returns the sha256:<hex> each of refs' chart archive
+// must match, keyed by component name, in one registry round-trip (see
+// recipe.PinnedArchiveDigest): the registry's helm.defaultDigest for a ref
+// that keeps its entry's chart pin, else the ref's own archiveDigest. Refs
+// with neither are omitted. Shared by every deployer that vendors charts, so
+// verification is identical across bundles.
 //
 // A registry failure is fatal rather than an empty map: an empty map reads as
-// "nothing to verify" and would vendor every chart unchecked.
+// "nothing to verify" and would vendor every chart unchecked. So is a ref
+// whose archiveDigest contradicts its registry entry's.
 func ResolveChartDigests(
 	ctx context.Context,
 	dp recipe.DataProvider,
@@ -53,11 +52,13 @@ func ResolveChartDigests(
 			return nil, errors.WrapCtxErr(ctxErr, errors.ErrCodeTimeout,
 				"context canceled while resolving chart digests")
 		}
-		cfg := registry.Get(ref.Name)
-		if cfg == nil || cfg.Helm.DefaultDigest == "" || !UsesRegistryChart(ref, cfg) {
-			continue
+		digest, err := recipe.PinnedArchiveDigest(ref, registry.Get(ref.Name))
+		if err != nil {
+			return nil, err
 		}
-		digests[ref.Name] = cfg.Helm.DefaultDigest
+		if digest != "" {
+			digests[ref.Name] = digest
+		}
 	}
 	return digests, nil
 }

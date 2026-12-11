@@ -345,8 +345,8 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 				mixin.Spec.Constraints, path, locSpecConstraints); pathErr != nil {
 				return pathErr
 			}
-			if twiceErr := renamedManifestNamedTwice(mixin.Spec.ComponentRefs, path); twiceErr != nil {
-				return twiceErr
+			if refsErr := validateAuthoredComponentRefs(mixin.Spec.ComponentRefs, path); refsErr != nil {
+				return refsErr
 			}
 			normalizeDeprecatedComponentRefs(mixin.Spec.ComponentRefs, path)
 			store.Mixins[mixin.Metadata.Name] = &mixin
@@ -418,8 +418,8 @@ func buildMetadataStore(ctx context.Context, provider DataProvider) (*MetadataSt
 			return aicrerrors.Wrap(aicrerrors.ErrCodeInvalidRequest, fmt.Sprintf("failed to parse %s", path), parseErr)
 		}
 
-		if twiceErr := renamedManifestNamedTwice(metadata.Spec.ComponentRefs, path); twiceErr != nil {
-			return twiceErr
+		if refsErr := validateAuthoredComponentRefs(metadata.Spec.ComponentRefs, path); refsErr != nil {
+			return refsErr
 		}
 		nameRewritten := normalizeDeprecatedOverlay(&metadata, path)
 
