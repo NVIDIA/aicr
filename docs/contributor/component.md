@@ -155,7 +155,7 @@ One-liner per field:
 | `helm.defaultRepository` | Helm repo URL injected when an overlay leaves it empty |
 | `helm.defaultChart` | Chart name (e.g. `nvidia/gpu-operator`) |
 | `helm.defaultVersion` | Default chart version |
-| `helm.defaultDigest` | Optional `sha256:<hex>` of the pinned chart archive (the `.tgz`, for OCI charts too). `--vendor-charts` refuses a pulled chart whose bytes differ, for refs that keep the registry's source, chart and version |
+| `helm.defaultDigest` | Optional `sha256:<hex>` of the pinned chart archive (the `.tgz`, for OCI charts too). `--vendor-charts` refuses a pulled chart whose bytes differ, for refs that keep the registry's source, chart and version. An overlay or mixin that pins another chart source, name or version leaves that component unchecked in every recipe that inherits the pin, since the entry holds no digest for it. Overlays and mixins cannot set a digest of their own: `componentRefs[].archiveDigest` is rejected there, and a recipe whose `archiveDigest` differs from this digest for the same pin is rejected with `CONFLICT` |
 | `helm.defaultNamespace` | Install namespace |
 | `helm.namespaceFixed` | Make `helm.defaultNamespace` the only namespace a recipe may set; resolution rejects any other with `ErrCodeInvalidRequest`. For charts whose objects hard-code their namespace (`lws`) |
 | `kustomize.defaultSource` | Git repository URL |
@@ -744,8 +744,19 @@ charts:
     source: INIT_REPOSITORY env of the operator, tagged with its own tag.
   ```
 
-  Only the parser reads the template today. A `make bom-docs` check that
-  it resolves to `image`, and `aicr mirror list` resolving it, follow in
+  Only the BOM generator behind `make bom-docs` resolves the template
+  today.
+  `make bom-docs` fails unless the template resolves to `image` in the
+  render of each chart version it surveys, the registry pin and every
+  overlay or mixin variant, with the base `values.yaml`. The component's
+  manifests count too, rendered with that `values.yaml` the way every
+  deployer but Flux renders them, and one that does not render fails the
+  check. Flux ships manifests unrendered in a generated `<name>-pre` or
+  `<name>-post` chart and renders them with that chart name and the AICR
+  version, so a manifest that reads `.Chart.Name` or `.Chart.Version`
+  renders differently there. The check needs a chart render, so
+  `-skip-helm` and a chart that fails to render skip it, and
+  `make bom-docs` fails on a failed render anyway. `aicr mirror list` resolving the template follows in
   [#3659](https://github.com/NVIDIA/aicr/issues/3659). A reference the
   operator compiles in, which no value changes, needs no template.
 - `rendered` lists the images the chart renders by tag at the component's
@@ -822,6 +833,8 @@ entries from other repositories match, when the file is invalid, when a
 component that deploys no Helm chart has the file, or when a component in
 `launchingComponents` in `pkg/bom/declared.go` has no file. An entry of
 such a component that lists no `launched` images makes the file invalid.
+`make bom-docs` also fails when a template does not resolve to its
+`image`.
 
 `TestDeclaredImagesAnchored` in `tools/bom` fails `make test` when the
 file no longer matches the chart pins AICR ships. It looks up each chart
