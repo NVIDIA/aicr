@@ -39,6 +39,9 @@ const DeclaredImagesFile = "images.yaml"
 const declaredRereadHint = "Add an entry for that version. Re-read any images its operator launches, " +
 	"and update any rendered list for that version"
 
+const declaredManifestRereadHint = "Add a manifests entry whose operatorImage is the operator image its " +
+	"manifests deploy, and re-read the images that operator launches"
+
 // launchingComponents names the components whose operators launch images
 // that no render of their chart or manifests shows. A component belongs here
 // only if every entry of its images.yaml must list launched images. A
@@ -323,7 +326,7 @@ func (d *DeclaredImages) ManifestsFor(images []string) ([]*DeclaredManifest, err
 	for _, image := range images {
 		if !declared[image] && repositories[imageRepository(image)] {
 			return nil, d.invalid(fmt.Sprintf("no entry for operator image %s, which its manifests deploy. %s",
-				image, declaredRereadHint))
+				image, declaredManifestRereadHint))
 		}
 	}
 	var out []*DeclaredManifest
@@ -334,7 +337,7 @@ func (d *DeclaredImages) ManifestsFor(images []string) ([]*DeclaredManifest, err
 	}
 	if len(out) == 0 {
 		return nil, d.invalid(fmt.Sprintf("no entry for an operator image among the images its manifests deploy, %q. %s",
-			slices.Compact(slices.Sorted(slices.Values(images))), declaredRereadHint))
+			slices.Compact(slices.Sorted(slices.Values(images))), declaredManifestRereadHint))
 	}
 	return out, nil
 }
@@ -378,7 +381,8 @@ func (d *DeclaredImages) LaunchedFor(c DeployedComponent) ([]DeclaredImage, erro
 		return launched, nil
 	case TypeKustomize:
 		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-			"component %q declares images in %s but deploys no Helm chart", d.Component, DeclaredImagesFile))
+			"component %q declares images in %s, which does not support a Kustomize source", d.Component,
+			DeclaredImagesFile))
 	}
 	return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 		"component %q has unknown deployment type %q, want %q, %q or %q",
