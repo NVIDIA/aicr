@@ -320,6 +320,7 @@ type hpaScenario struct {
 	scaleTimeout          time.Duration
 	scaleDownTimeout      time.Duration
 	negativeControlWindow time.Duration
+	unreadableGrace       time.Duration
 	stabilization         time.Duration
 
 	phase   hpaPhase
@@ -362,6 +363,7 @@ func newHPAScenario(ctx *validators.Context, dynClient dynamic.Interface, metric
 		scaleTimeout:          defaults.HPAScaleTimeout,
 		scaleDownTimeout:      defaults.HPAScaleDownTimeout,
 		negativeControlWindow: defaults.HPANegativeControlWindow,
+		unreadableGrace:       defaults.HPAMetricUnreadableGrace,
 		stabilization:         defaults.HPAScaleDownStabilization,
 		timings:               map[hpaPhase]time.Duration{},
 		monitorNamespace:      run.namespace,
@@ -609,16 +611,25 @@ func (s *hpaScenario) establishBaseline(ctx *validators.Context) (hpaState, erro
 	s.phase = hpaPhaseNegativeControl
 	start = time.Now()
 	slog.Info("negative control: the HPA must hold one replica while the metric is below target", "window", s.negativeControlWindow)
-	last, holdErr := s.holdState(ctx.Ctx, s.negativeControlWindow, func(st hpaState) error {
-		return checkHPADecided(st, hpaMinReplicas, hpaBaselineValue)
-	})
+	last, gaps, holdErr := s.holdState(ctx.Ctx, s.negativeControlWindow, s.unreadableGrace,
+		func(st hpaState) error {
+			return checkHPADecided(st, hpaMinReplicas, hpaBaselineValue)
+		},
+		func(st hpaState) bool {
+			_, unreadable := hpaMetricsUnreadable(st.hpa)
+			return unreadable && st.deployment != nil && ptr.Deref(st.deployment.Spec.Replicas, 0) == hpaMinReplicas
+		})
 	if holdErr != nil {
 		return hpaState{}, hpaPhaseFailure(holdErr, fmt.Sprintf("HPA did not hold %d replica with the metric below target", hpaMinReplicas), last)
 	}
 	s.timings[hpaPhaseNegativeControl] = time.Since(start)
-	recordRawTextArtifact(ctx, "HPA phase: negative control", "",
-		fmt.Sprintf("Window:           %s\nMetric:           %d (target %d)\nResult:           HPA kept deciding on %d replica; Deployment stayed at %d",
-			s.negativeControlWindow, hpaBaselineValue, hpaTargetValue, hpaMinReplicas, hpaMinReplicas))
+	result := fmt.Sprintf("Window:           %s\nMetric:           %d (target %d)\nResult:           HPA kept deciding on %d replica; Deployment stayed at %d",
+		s.negativeControlWindow, hpaBaselineValue, hpaTargetValue, hpaMinReplicas, hpaMinReplicas)
+	if gaps.count > 0 {
+		result += fmt.Sprintf("\nMetric read gaps: %d, longest %s (FailedGetPodsMetric; tolerated up to %s each)",
+			gaps.count, gaps.longest.Round(time.Second), s.unreadableGrace)
+	}
+	recordRawTextArtifact(ctx, "HPA phase: negative control", "", result)
 	return state, nil
 }
 
@@ -1220,30 +1231,58 @@ func (s *hpaScenario) waitForState(ctx context.Context, timeout time.Duration, c
 	}
 }
 
+// holdGaps summarizes the runs of tolerated observations during a hold.
+type holdGaps struct {
+	count   int
+	longest time.Duration
+}
+
 // holdState requires check to accept every observation for window, including
-// one at or after its end.
-func (s *hpaScenario) holdState(ctx context.Context, window time.Duration, check func(hpaState) error) (hpaState, error) {
+// one at or after its end. An observation check rejects but tolerate accepts
+// opens a gap; a gap that outlasts grace fails with check's verdict, and the
+// window ends only on an observation check accepts.
+func (s *hpaScenario) holdState(ctx context.Context, window, grace time.Duration,
+	check func(hpaState) error, tolerate func(hpaState) bool) (hpaState, holdGaps, error) {
+
 	end := time.Now().Add(window)
 	var last hpaState
+	var gaps holdGaps
+	var gapStart time.Time
 	for {
 		st, err := getHPAState(ctx, s.clientset, s.testRun.namespace)
 		switch {
 		case err == nil:
 			last = st
-			if problem := check(st); problem != nil {
-				return last, problem
+			problem := check(st)
+			if problem == nil {
+				gapStart = time.Time{}
+				if !time.Now().Before(end) {
+					return last, gaps, nil
+				}
+				break
 			}
-			if !time.Now().Before(end) {
-				return last, nil
+			if !tolerate(st) {
+				return last, gaps, problem
 			}
+			if gapStart.IsZero() {
+				gapStart = time.Now()
+				gaps.count++
+			}
+			gap := time.Since(gapStart)
+			gaps.longest = max(gaps.longest, gap)
+			if gap > grace {
+				return last, gaps, errors.Wrap(errors.ErrCodeTimeout,
+					fmt.Sprintf("not recovered within %s", grace), problem)
+			}
+			slog.Warn("tolerating a transient problem during the negative control", "problem", problem, "for", gap.Round(time.Second), "grace", grace)
 		case isPermanentAPIError(err):
-			return last, classifyK8sReadError(err, "HPA test workload")
+			return last, gaps, classifyK8sReadError(err, "HPA test workload")
 		default:
 			slog.Debug("transient read during the negative control; retrying", "error", err)
 		}
 		select {
 		case <-ctx.Done():
-			return last, errors.Wrap(errors.ErrCodeTimeout, "check budget exhausted during the negative control", ctx.Err())
+			return last, gaps, errors.Wrap(errors.ErrCodeTimeout, "check budget exhausted during the negative control", ctx.Err())
 		case <-time.After(s.pollInterval):
 		}
 	}

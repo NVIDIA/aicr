@@ -544,6 +544,13 @@ type fakeHPAControlPlane struct {
 	// has held the baseline for a while and lets a differently named pod
 	// replace it, as a Deployment does after an eviction.
 	replacePodDuringNegativeControl bool
+	// unreadableAfter and unreadableFor make the HPA report, with the metric
+	// at baseline, that it cannot read the metric (ScalingActive=False,
+	// FailedGetPodsMetric) from unreadableAfter after the HPA appeared, for
+	// unreadableFor, as an aggregated-API outage does. The HPA keeps its
+	// replica count meanwhile, as the real controller does.
+	unreadableAfter time.Duration
+	unreadableFor   time.Duration
 	// holdNewPodPendingFor keeps every pod the HPA adds Pending, with no
 	// Ready condition and no sample, for this long before it becomes Ready.
 	holdNewPodPendingFor time.Duration
@@ -565,6 +572,7 @@ type fakeHPAControlPlane struct {
 	scaledUp     bool
 	replaced     bool
 	heldPending  bool
+	wasUnread    bool
 	pendingSince map[string]time.Time
 	stop         chan struct{}
 	stopped      chan struct{}
@@ -676,8 +684,41 @@ func (f *fakeHPAControlPlane) decide(value int) int32 {
 	}
 }
 
+// metricUnreadable reports whether the configured outage is in effect.
+func (f *fakeHPAControlPlane) metricUnreadable(value int) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.unreadableFor == 0 || value != hpaBaselineValue || f.hpaSeen.IsZero() {
+		return false
+	}
+	since := time.Since(f.hpaSeen)
+	if since < f.unreadableAfter || since >= f.unreadableAfter+f.unreadableFor {
+		return false
+	}
+	f.wasUnread = true
+	return true
+}
+
+func (f *fakeHPAControlPlane) didReportUnreadable() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.wasUnread
+}
+
 func (f *fakeHPAControlPlane) reconcileHPA(ctx context.Context, hpa *autoscalingv2.HorizontalPodAutoscaler, deploy *appsv1.Deployment, value int) {
 	desired := f.decide(value)
+	if f.metricUnreadable(value) {
+		current := ptr.Deref(deploy.Spec.Replicas, 0)
+		hpa.Status = autoscalingv2.HorizontalPodAutoscalerStatus{
+			DesiredReplicas: current,
+			CurrentReplicas: current,
+			Conditions: []autoscalingv2.HorizontalPodAutoscalerCondition{{Type: autoscalingv2.ScalingActive,
+				Status: corev1.ConditionFalse, Reason: "FailedGetPodsMetric",
+				Message: "unable to fetch metrics from custom metrics API: the server is currently unable to handle the request"}},
+		}
+		_, _ = f.c.AutoscalingV2().HorizontalPodAutoscalers(f.ns).Update(ctx, hpa, metav1.UpdateOptions{})
+		return
+	}
 	avg := resource.MustParse(strconv.Itoa(value))
 	hpa.Status = autoscalingv2.HorizontalPodAutoscalerStatus{
 		DesiredReplicas: desired,
@@ -827,6 +868,7 @@ func newTestHPAScenario(t *testing.T, cp *fakeHPAControlPlane, c *k8sfake.Client
 		scaleTimeout:          time.Second,
 		scaleDownTimeout:      time.Second,
 		negativeControlWindow: 400 * time.Millisecond,
+		unreadableGrace:       150 * time.Millisecond,
 		stabilization:         time.Minute,
 		timings:               map[hpaPhase]time.Duration{},
 		monitorNamespace:      testPrometheusNamespace,
@@ -909,6 +951,32 @@ func TestHPAScenarioPhases(t *testing.T) {
 			wantMsg: "did not hold 1 replica",
 		},
 		{
+			name: "metric briefly unreadable during the negative control still passes",
+			configure: func(f *fakeHPAControlPlane) {
+				f.unreadableAfter, f.unreadableFor = 100*time.Millisecond, 50*time.Millisecond
+			},
+			wantPhase: hpaPhaseScaleDown,
+		},
+		{
+			// Still unreadable when the window ends: the window must close on
+			// a readable observation, so the outage outlasting the grace
+			// fails even though it began late.
+			name: "metric unreadable across the window end beyond the grace",
+			configure: func(f *fakeHPAControlPlane) {
+				f.unreadableAfter, f.unreadableFor = 300*time.Millisecond, 10*time.Second
+			},
+			wantPhase: hpaPhaseNegativeControl, wantCode: errors.ErrCodeNotFound,
+			wantMsg: "cannot read the custom metric",
+		},
+		{
+			name: "metric unreadable beyond the grace",
+			configure: func(f *fakeHPAControlPlane) {
+				f.unreadableAfter, f.unreadableFor = 100*time.Millisecond, 10*time.Second
+			},
+			wantPhase: hpaPhaseNegativeControl, wantCode: errors.ErrCodeNotFound,
+			wantMsg: "cannot read the custom metric",
+		},
+		{
 			name:      "HPA never scales up",
 			configure: func(f *fakeHPAControlPlane) { f.neverScaleUp = true },
 			wantPhase: hpaPhaseScaleUp, wantCode: errors.ErrCodeInternal,
@@ -938,6 +1006,9 @@ func TestHPAScenarioPhases(t *testing.T) {
 			}
 			if cp.replacePodDuringNegativeControl && !cp.didReplacePod() {
 				t.Error("the fake never replaced the baseline pod, so the case did not exercise pod churn")
+			}
+			if cp.unreadableFor > 0 && !cp.didReportUnreadable() {
+				t.Error("the fake never reported the metric unreadable, so the case did not exercise the grace")
 			}
 			if cp.holdNewPodPendingFor > 0 && !cp.didHoldPodPending() {
 				t.Error("the fake never held a new pod Pending, so the case did not exercise the scale-up wait set")
