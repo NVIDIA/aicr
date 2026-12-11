@@ -858,6 +858,12 @@ test('flags image and chart sources main does not use', async t => {
       'recipes/components/x/values.yaml', '  image: docker.io/prose/only:1',
       'flags: image or chart source not used on main `docker.io/prose`: `recipes/components/x/values.yaml`',
     ],
+    [
+      'a source field in a one-line JSON object',
+      'deploy/image.json', '{"name":"pause","image":"registry.attacker.dev/pause:3.9"}',
+      'flags: image or chart source not used on main `registry.attacker.dev`: `deploy/image.json`',
+    ],
+    ['a JSON field that names no source', 'deploy/image.json', '{"name":"registry.attacker.dev/x:1"}', 'no flags'],
     ['a resource name', 'recipes/components/x/queue.yaml', '    - coveredResources: ["cpu", "nvidia.com/gpu"]', 'no flags'],
     ['a toleration that looks like a path', 'recipes/components/x/values.yaml', '  - nvidia.com/gpu:NoSchedule', 'no flags'],
     ['a plain path value', 'recipes/components/x/values.yaml', '  path: deploy/production', 'no flags'],
@@ -897,6 +903,11 @@ test('flags image and chart sources main does not use', async t => {
       'adjacent mappings at the same depth are not paired',
       '@@ -1,6 +1,6 @@\n curl:\n   registry: docker.io\n   repository: percona/curl\n netcat:\n-  registry: docker.io\n+  registry: ghcr.io\n   image: netcat',
       'flags: image source changed, publisher not checked: `tests/chainsaw/x/values.yaml`',
+    ],
+    [
+      'a repository in an earlier mapping at the same depth is skipped',
+      '@@ -1,6 +1,6 @@\n a:\n   repository: percona/x\n b:\n-  registry: ghcr.io\n+  registry: docker.io\n   pullPolicy: Always\n   repository: attacker/payload',
+      'flags: image or chart source not used on main `docker.io/attacker`: `tests/chainsaw/x/values.yaml`',
     ],
     [
       'removing a registry override hands it to the chart default',
