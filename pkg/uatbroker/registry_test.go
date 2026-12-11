@@ -989,7 +989,8 @@ func TestCommittedRegistryValid(t *testing.T) {
 	}
 
 	// Nightly intents per reservation. AWS nightly runs on aws-h100 (dev
-	// reservation); aws-h100-dev-1 is opted out (asserted above). A change to
+	// reservation) and, for inference only, aws-l4; aws-h100-dev-1 is opted
+	// out (asserted above). A change to
 	// any reservation's intent set changes this deliberately.
 	wantNightly := map[string][]string{
 		"aws-h100": {IntentTraining, IntentInference},
