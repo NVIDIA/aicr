@@ -74,6 +74,15 @@ func TestReadReleasesInjectedClients(t *testing.T) {
 			got, err := ReadReleases(context.Background(), opts)
 			if tt.wantErr {
 				errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+				field := "Options.DynamicClient"
+				if readsHelm(tt.deployer) {
+					field = "Options.Client"
+				}
+				for _, want := range []string{string(tt.deployer), field} {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("error = %v, want %q", err, want)
+					}
+				}
 				if len(typed.Actions())+len(dyn.Actions()) != 0 {
 					t.Fatal("invalid injection contacted the API")
 				}
@@ -813,5 +822,33 @@ func TestReadReleasesScopedDestinationDiagnostics(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestReadReleasesUnscopedDestinationDiagnostics(t *testing.T) {
+	for _, deny := range []bool{false, true} {
+		t.Run(fmt.Sprintf("deny=%t", deny), func(t *testing.T) {
+			dyn := argoClient(destinedTo(t, "cert-manager", "", "unknown-cluster"))
+			if deny {
+				dyn.PrependReactor("list", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, forbidden("secrets")
+				})
+			}
+			got, err := ReadReleases(t.Context(), Options{DynamicClient: dyn, Deployer: DeployerArgoCD,
+				Components: []Component{fixtureCertManager}})
+			code := errors.ErrCodeInternal
+			if deny {
+				code = errors.ErrCodeUnauthorized
+			}
+			errorstest.WantReportedCode(t, err, code)
+			for _, unwanted := range []string{"ArgoNamespaces", "searched Argo CD namespaces"} {
+				if strings.Contains(err.Error(), unwanted) {
+					t.Errorf("error = %v, unexpectedly contains %q", err, unwanted)
+				}
+			}
+			if !reflect.DeepEqual(got, Releases{}) {
+				t.Fatalf("partial result: %+v", got)
+			}
+		})
 	}
 }

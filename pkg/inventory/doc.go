@@ -47,6 +47,9 @@
 // manifests, hooks or arbitrary annotations. Encoded Helm payloads are held
 // transiently during newest-revision selection and discarded after decoding.
 //
+// ScanAtRisk is the other half, and it answers a different question about the
+// same cluster. See "The at-risk scan" below.
+//
 // # Caller-owned access
 //
 // Options.Client supplies the typed Kubernetes client for Helm reads;
@@ -67,8 +70,8 @@
 // The reader does not detect instances; custom or multiple instances must be
 // named explicitly. Application-only namespaces need no cluster Secret access
 // and cannot supply cluster registrations. Missing or conflicting
-// destinations follow the existing unproven/error rules. Read's operator plans
-// use only Options.OperatorNamespace (default "aicr-system"), independently of
+// destinations fail confident matches and leave loose matches unproven.
+// Read's operator plans use only Options.OperatorNamespace (default "aicr-system"), independently of
 // Options.Namespaces. A matched, synced operator-managed Application in apps
 // can therefore resolve its version with only list ConfigMaps in the operator
 // namespace; no Application or Helm reads are added there. Plans are read only
@@ -80,7 +83,7 @@
 // Options.MaxPages caps the total List calls, including empty pages and
 // auxiliary reads, across all resources and namespaces. Exhaustion fails with
 // ErrCodeInvalidRequest and no partial result. Zero preserves unlimited paging;
-// the existing page sizes, decode cap and reader timeouts still apply. Caller
+// page sizes, decode cap and reader timeouts still apply. Caller
 // deadlines can tighten those timeouts. Response byte caps, transport retries,
 // warnings and credential lifetime are controlled by the injected client.
 //
@@ -97,9 +100,6 @@
 //
 // All of these options also apply to Read. Leaving them zero preserves ambient
 // client resolution, cluster-wide lists and unlimited paging.
-//
-// ScanAtRisk is the other half, and it answers a different question about the
-// same cluster. See "The at-risk scan" below.
 //
 // # What it answers for
 //

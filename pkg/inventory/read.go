@@ -142,11 +142,11 @@ type Options struct {
 
 	// Namespaces restricts Helm release and Argo CD Application reads to these
 	// storage/Application namespaces. It does not filter a release's install
-	// destination, Argo CD cluster Secret reads or operator-plan reads. Empty
-	// preserves cluster-wide reads. Entries must be distinct, nonempty namespace
-	// names. Operator plans use OperatorNamespace independently. Unresolved named
-	// destinations follow the existing unproven/error rules. Resolving named
-	// destinations requires permission to list Secrets in ArgoNamespaces.
+	// destination or operator-plan reads. When non-empty, Argo CD cluster Secret
+	// reads use only ArgoNamespaces (default "argocd"). Empty preserves
+	// cluster-wide reads. Entries must be distinct, nonempty namespace names.
+	// Unresolved named destinations fail confident matches and leave loose
+	// matches unproven. Resolving them requires list Secrets in ArgoNamespaces.
 	Namespaces []string
 
 	// ArgoNamespaces names Argo CD instance namespaces for cluster Secret reads
@@ -159,7 +159,7 @@ type Options struct {
 	// MaxPages caps List calls across all namespaces and resources, including
 	// empty pages and Argo CD's auxiliary reads. Zero is unlimited. Exhaustion
 	// returns ErrCodeInvalidRequest and no partial result; negative is invalid.
-	// Page sizes and reader timeouts retain their existing defaults. Transport
+	// Page sizes and reader timeouts retain their defaults. Transport
 	// retries and response byte limits remain the injected client's concern.
 	MaxPages int
 
@@ -405,7 +405,12 @@ func (o Options) validate() error {
 
 	if o.Client != nil || o.DynamicClient != nil {
 		if readsHelm(o.Deployer) && o.Client == nil || !readsHelm(o.Deployer) && o.DynamicClient == nil {
-			return errors.New(errors.ErrCodeInvalidRequest, "supply the client required by the inventory deployer")
+			field := "Options.DynamicClient"
+			if readsHelm(o.Deployer) {
+				field = "Options.Client"
+			}
+			return errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("inventory deployer %q requires %s when injecting a client", o.Deployer, field))
 		}
 	}
 	if o.MaxPages < 0 {

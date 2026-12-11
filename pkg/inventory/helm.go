@@ -161,9 +161,9 @@ func (w *helmWalk) keep(record storedRecord) {
 }
 
 // helmReleases reads the newest revision of every in-scope Helm release in the
-// cluster: one paged List loop per storage driver, then a decode of each
-// release's winning revision. It returns the releases and the number of
-// records it could not attribute to any release.
+// cluster: one paged List loop per storage driver (per admitted namespace when
+// scoped), then a decode of each release's winning revision. It returns the
+// releases and the number of records it could not attribute to any release.
 //
 // Every failure is fatal rather than skipped, for records the read answers
 // for. The inventory feeds an upgrade comparison, where a release that goes
