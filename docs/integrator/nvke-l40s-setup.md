@@ -59,7 +59,7 @@ The differences:
 GPU_NODE_SELECTOR="kubernetes.io/hostname=gpu-node-1"  # replace with a label on your GPU node
 aicr snapshot --node-selector "${GPU_NODE_SELECTOR}" --privileged --output snapshot.yaml
 aicr recipe --snapshot snapshot.yaml --intent training --output recipe.yaml
-aicr validate --recipe recipe.yaml --snapshot snapshot.yaml
+aicr validate --recipe recipe.yaml --snapshot snapshot.yaml --no-cluster  # constraints only, before install
 aicr bundle --recipe recipe.yaml --output ./bundle
 ```
 

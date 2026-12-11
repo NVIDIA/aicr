@@ -20,16 +20,19 @@
 # Rail rootDevices are from the reference host's NetworkTopology snapshot: four
 # single-port ConnectX-7 NDR400 PFs on one PCI segment, two per NUMA node
 # (rails 0-3 are mlx5_1 to mlx5_4).
-# numVfs 16 is ASSUMED from the GB200 trays, not read from these adapters'
-# firmware. It cannot exceed NUM_OF_VFS: the network-operator values disable
-# the config daemon's mellanox plugin, so nothing in the cluster changes
-# firmware.
+# numVfs 16 equals the adapters' firmware NUM_OF_VFS on the reference host. It
+# cannot exceed that: the network-operator values disable the config daemon's
+# mellanox plugin, so nothing in the cluster changes firmware.
 # The IPPool subnets stay in 10.255.0.0/16; the reference cluster's
 # OVN-Kubernetes pod network is 10.233.64.0/18.
 #
-# Node selection is rdma.available, as on GB200. Unlike a GB200 tray cluster,
-# an L40S NVKE control plane can run on the same SR675 hardware and then
-# carries the four rails too, so its nodes are selected.
+# No mtu: a value above what the InfiniBand fabric allows (2044 on the reference
+# host) never takes effect, and the config daemon drains the node on every
+# reconcile trying to apply it.
+#
+# Node selection is rdma.available, as on GB200. On the reference cluster the
+# control-plane hosts have L40S GPUs but no InfiniBand rail adapters, so they
+# are not labelled and not selected.
 #
 # Spelled out per rail: the manifest renderer has no range/list functions.
 {{- $sriov := index .Values "sriov-ib-networks" }}
@@ -71,7 +74,6 @@ metadata:
     helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
 spec:
   deviceType: netdevice
-  mtu: 4000
   nodeSelector:
     feature.node.kubernetes.io/rdma.available: "true"
   nicSelector:
@@ -141,7 +143,6 @@ metadata:
     helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
 spec:
   deviceType: netdevice
-  mtu: 4000
   nodeSelector:
     feature.node.kubernetes.io/rdma.available: "true"
   nicSelector:
@@ -211,7 +212,6 @@ metadata:
     helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
 spec:
   deviceType: netdevice
-  mtu: 4000
   nodeSelector:
     feature.node.kubernetes.io/rdma.available: "true"
   nicSelector:
@@ -281,7 +281,6 @@ metadata:
     helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
 spec:
   deviceType: netdevice
-  mtu: 4000
   nodeSelector:
     feature.node.kubernetes.io/rdma.available: "true"
   nicSelector:
