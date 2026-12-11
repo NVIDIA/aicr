@@ -7861,7 +7861,7 @@ vera-rubin-nvl72-nvke-ubuntu-inference-dynamo:
   012-gpu-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   012-gpu-operator/install.sh: e0221ae90329735340c5154ec3f38dc37558bfd3e061ca8d0363b8a3ac761b03
   012-gpu-operator/upstream.env: 8f416c0219ea7b7cb5cfa43c49405745eca2fb94d9f2175cf782b5b71334532d
-  012-gpu-operator/values.yaml: 0c6553023d18ae865522aa51c1fe19ea76eba1bac9ae8c3b452638beb7f4b4dc
+  012-gpu-operator/values.yaml: f8bb2640559e30e4286499a004602636e3b250a98c3b64849391f749142a2eec
   013-kai-scheduler/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   013-kai-scheduler/install.sh: 2a3dc2ac598bb9d501ac36283706847e9753cdac9fb239dfa516c1c3be1555a5
   013-kai-scheduler/upstream.env: 36f56a0bb461a34a99d6c21ed0cd22ff4ea331b203a53f2fe0a4955546184ed4
@@ -7890,10 +7890,10 @@ vera-rubin-nvl72-nvke-ubuntu-inference-dynamo:
   018-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
   README.md: a961db6436de204c17d8bae7126ddf9e9d323014f81d8de78828c81bd0c7e93d
   UPGRADING.md: 90a0cf7e858455df079852060a37334ecfde8e9cc690f147b4ebc5b79413766a
-  bundle-info.yaml: ac59e56b9891b57d4a7242115f9ec47d9739482b5d2ea4fbd4c39f84e0f20894
-  checksums.txt: aaaaa86983e017e5003ff60566116674e89d864455be4affce714e1d916f96b7
+  bundle-info.yaml: c8588906e44d862336bf85561515f5e182b9027b6968f0934e29ca7e55860e1e
+  checksums.txt: ce086551a83049e0bab6cf35f524feeae4cb6851f48cbb81e11c209eee17ffce
   deploy.sh: 87b3682f26ec10bebba785a845a1497f23d7cdbaf243ae14aca4c0837cb738ce
-  recipe.yaml: 8be5b131d053fae736e8a6cc02f4651b5b4091fd9d9993954632df5f7433201e
+  recipe.yaml: 378cca49a3aab317435a6e3b4669ddef71fddda035dc39c35e5c31d19dab4f56
 vera-rubin-nvl72-nvke-ubuntu-training-kubeflow:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
@@ -7936,7 +7936,7 @@ vera-rubin-nvl72-nvke-ubuntu-training-kubeflow:
   010-gpu-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   010-gpu-operator/install.sh: e0221ae90329735340c5154ec3f38dc37558bfd3e061ca8d0363b8a3ac761b03
   010-gpu-operator/upstream.env: 8f416c0219ea7b7cb5cfa43c49405745eca2fb94d9f2175cf782b5b71334532d
-  010-gpu-operator/values.yaml: 0c6553023d18ae865522aa51c1fe19ea76eba1bac9ae8c3b452638beb7f4b4dc
+  010-gpu-operator/values.yaml: f8bb2640559e30e4286499a004602636e3b250a98c3b64849391f749142a2eec
   011-kai-scheduler/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   011-kai-scheduler/install.sh: 2a3dc2ac598bb9d501ac36283706847e9753cdac9fb239dfa516c1c3be1555a5
   011-kai-scheduler/upstream.env: 36f56a0bb461a34a99d6c21ed0cd22ff4ea331b203a53f2fe0a4955546184ed4
@@ -7975,10 +7975,10 @@ vera-rubin-nvl72-nvke-ubuntu-training-kubeflow:
   018-sriov-ib-networks/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   README.md: 9ab1a4608872b75b4b36afbe3d292abef48d7eb6cb36f5c5dadb77f3586ec2c0
   UPGRADING.md: bd1e18df70512e9a18ac8a8fdfc07cc4a29533579a4fde70d3058a467b4548eb
-  bundle-info.yaml: 5f0f1cde08af241b1053ca5a1ea213ad3b88555851b66034cd14bf8e1e2b1bc3
-  checksums.txt: 2ada8f78ab4c6b5d4c5206ae61c8ac58b82c4963e5fa16147c28829e0ffad0bb
+  bundle-info.yaml: c95db6d7776b0ade7a48a13134a8b723b8556a7191fc43b7162a906761cc4309
+  checksums.txt: 404ecf80d8f0a36f51648e016baff4cdeb33e0490ec55c3aed89367130c1117b
   deploy.sh: 2e8bf23e3330c1acc5c1d3b3cae01fb5e7cc5578e75c3c0375db67b97f4bd11a
-  recipe.yaml: 35f712c04416c088711da8484c56b8c5db1755fee1ea2239beacbf42328b4f2f
+  recipe.yaml: 053acfebae53964d978e689a4c63c681f09bc9344df757f7172cb397af5e5145
 vera-rubin-nvl72-rke2-ubuntu-inference-dynamo:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
