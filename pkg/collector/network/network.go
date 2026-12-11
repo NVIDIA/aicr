@@ -131,10 +131,9 @@ func (c *Collector) Collect(ctx context.Context) (*measurement.Measurement, erro
 		return c.collectViaDiscovery(ctx)
 	default:
 		// Inactive collector — neither --cluster-config nor
-		// --discover-network was supplied. The snapshotter's
-		// collectSafe wrapper explicitly treats a nil Measurement as
-		// a no-op (see pkg/snapshotter/snapshot.go), so returning
-		// (nil, nil) is the documented "nothing to emit" signal here.
+		// --discover-network was supplied. The snapshotter treats a nil
+		// Measurement as a no-op (see pkg/snapshotter/snapshot.go), so
+		// returning (nil, nil) is the documented "nothing to emit" signal.
 		//nolint:nilnil // intentional: nil/nil is the inactive-collector contract
 		return nil, nil
 	}
