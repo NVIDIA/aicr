@@ -1669,7 +1669,8 @@ normal validation time does not consume it. Partial CTRF output gets only the
 remaining time, capped by its existing 30s I/O allowance, with no renewed
 window. An exhausted budget leaves the in-memory results and original error
 intact. The budget is checked before the output writer is created, never after,
-because creating a file output truncates it. Partial output is written only for
+because a new file output is created empty, and abandoning it afterwards would
+leave it so. Partial output is written only for
 an interruption (`ErrCodeCanceled`, or the combined cancellation-plus-revocation
 failure). Any other error that comes with results returns without output, as
 before. Context deadlines bound cooperative I/O, not arbitrary blocking

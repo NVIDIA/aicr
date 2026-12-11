@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -38,7 +39,9 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apiextv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -52,6 +55,7 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 	ctrlfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 var nicTestSelector = map[string]string{"pool": "gpu"}
@@ -119,6 +123,8 @@ type nicDaemonHarness struct {
 	unpublished bool
 	// notReady leaves the bootstrapped daemon without a Ready pod.
 	notReady bool
+	// crdGetErr, when set, fails every CRD read.
+	crdGetErr error
 }
 
 func newNICDaemonHarness(t *testing.T, existingCRDs []string, clusterObjects ...runtime.Object) *nicDaemonHarness {
@@ -128,16 +134,22 @@ func newNICDaemonHarness(t *testing.T, existingCRDs []string, clusterObjects ...
 	if err := apiextv1.AddToScheme(scheme); err != nil {
 		t.Fatalf("add apiextensions scheme: %v", err)
 	}
-	builder := ctrlfake.NewClientBuilder().WithScheme(scheme)
+	h := &nicDaemonHarness{
+		clientset: fake.NewClientset(clusterObjects...),
+		devices:   nicTestDynamicClient(),
+	}
+	builder := ctrlfake.NewClientBuilder().WithScheme(scheme).WithInterceptorFuncs(interceptor.Funcs{
+		Get: func(ctx context.Context, c ctrlclient.WithWatch, key ctrlclient.ObjectKey, obj ctrlclient.Object, opts ...ctrlclient.GetOption) error {
+			if h.crdGetErr != nil {
+				return h.crdGetErr
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+	})
 	for _, name := range existingCRDs {
 		builder = builder.WithObjects(&apiextv1.CustomResourceDefinition{ObjectMeta: metav1.ObjectMeta{Name: name}})
 	}
-
-	h := &nicDaemonHarness{
-		clientset: fake.NewClientset(clusterObjects...),
-		crClient:  builder.Build(),
-		devices:   nicTestDynamicClient(),
-	}
+	h.crClient = builder.Build()
 	allowNICDaemonAccess(h.clientset, true)
 
 	crdNames, err := nicDaemonCRDNames()
@@ -207,9 +219,13 @@ func newNICDaemonHarness(t *testing.T, existingCRDs []string, clusterObjects ...
 		}
 		return nil
 	}
-	cleanupNICDaemon = func(context.Context, ctrlclient.Client) error {
+	cleanupNICDaemon = func(ctx context.Context, _ ctrlclient.Client) error {
 		h.cleanups++
-		return nil
+		err := h.clientset.AppsV1().DaemonSets(nicconfigdaemon.Namespace).Delete(ctx, nicconfigdaemon.DaemonSetName, metav1.DeleteOptions{})
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return err
 	}
 	waitNICDaemonNamespaceDeleted = func(context.Context, ctrlclient.Client, time.Duration) error { return nil }
 
@@ -296,6 +312,21 @@ func TestBootstrapNICDaemon_InstallsAndRemovesOnlyWhatItCreated(t *testing.T) {
 		if got := ns.Labels[key]; got != want {
 			t.Errorf("namespace label %s = %q, want %q", key, got, want)
 		}
+	}
+	quota, err := h.clientset.CoreV1().ResourceQuotas(nicconfigdaemon.Namespace).Get(context.Background(), nicDaemonQuotaName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get ResourceQuota: %v", err)
+	}
+	wantQuota := corev1.ResourceQuotaSpec{
+		Hard: corev1.ResourceList{corev1.ResourcePods: resource.MustParse("4")},
+		ScopeSelector: &corev1.ScopeSelector{MatchExpressions: []corev1.ScopedResourceSelectorRequirement{{
+			ScopeName: corev1.ResourceQuotaScopePriorityClass,
+			Operator:  corev1.ScopeSelectorOpIn,
+			Values:    []string{"system-node-critical", "system-cluster-critical"},
+		}}},
+	}
+	if !apiequality.Semantic.DeepEqual(quota.Spec, wantQuota) {
+		t.Errorf("ResourceQuota spec = %+v, want %+v", quota.Spec, wantQuota)
 	}
 
 	teardown()
@@ -465,6 +496,60 @@ func TestBootstrapNICDaemon_Failures(t *testing.T) {
 				})
 			},
 			wantCode:    errors.ErrCodeUnauthorized,
+			wantEnsures: 1,
+			wantCleanup: 1,
+		},
+		{
+			name:  "a refused ResourceQuota rolls the install back",
+			nodes: []runtime.Object{nicTestNode("n1", true, false)},
+			arrange: func(h *nicDaemonHarness) {
+				h.clientset.PrependReactor("create", "resourcequotas", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "resourcequotas"},
+						nicDaemonQuotaName, stderrors.New("denied"))
+				})
+			},
+			wantCode:    errors.ErrCodeUnauthorized,
+			wantEnsures: 1,
+			wantCleanup: 1,
+		},
+		{
+			name:  "an unreadable namespace is not an absent one",
+			nodes: []runtime.Object{nicTestNode("n1", true, false)},
+			arrange: func(h *nicDaemonHarness) {
+				h.clientset.PrependReactor("get", "namespaces", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "namespaces"},
+						nicconfigdaemon.Namespace, stderrors.New("denied"))
+				})
+			},
+			wantCode: errors.ErrCodeUnauthorized,
+		},
+		{
+			name:  "an unreadable ClusterRole is not an absent one",
+			nodes: []runtime.Object{nicTestNode("n1", true, false)},
+			arrange: func(h *nicDaemonHarness) {
+				h.clientset.PrependReactor("get", "clusterroles", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, apierrors.NewForbidden(schema.GroupResource{Group: "rbac.authorization.k8s.io", Resource: "clusterroles"},
+						nicconfigdaemon.ClusterRoleName, stderrors.New("denied"))
+				})
+			},
+			wantCode: errors.ErrCodeUnauthorized,
+		},
+		{
+			name:  "an unreadable CRD is not a missing one",
+			nodes: []runtime.Object{nicTestNode("n1", true, false)},
+			arrange: func(h *nicDaemonHarness) {
+				h.crdGetErr = apierrors.NewForbidden(schema.GroupResource{Group: "apiextensions.k8s.io", Resource: "customresourcedefinitions"},
+					"", stderrors.New("denied"))
+			},
+			wantCode: errors.ErrCodeUnauthorized,
+		},
+		{
+			name:  "created CRDs that cannot be read back roll the install back",
+			nodes: []runtime.Object{nicTestNode("n1", true, false)},
+			arrange: func(h *nicDaemonHarness) {
+				h.onEnsure = func() { h.crdGetErr = stderrors.New("apiserver unavailable") }
+			},
+			wantCode:    errors.ErrCodeInternal,
 			wantEnsures: 1,
 			wantCleanup: 1,
 		},
@@ -646,6 +731,12 @@ func TestDeployAndWaitForResult_BootstrapIsTornDownAfterAgentJob(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h := newNICDaemonHarness(t, nil, nicTestNode("n1", true, false))
+			daemonAtJobCreate := stderrors.New("no Job was created")
+			h.clientset.PrependReactor("create", "jobs", func(k8stesting.Action) (bool, runtime.Object, error) {
+				_, daemonAtJobCreate = h.clientset.Tracker().Get(appsv1.SchemeGroupVersion.WithResource("daemonsets"),
+					nicconfigdaemon.Namespace, nicconfigdaemon.DaemonSetName)
+				return false, nil, nil
+			})
 			if tt.jobFails {
 				h.clientset.PrependReactor("create", "jobs", func(action k8stesting.Action) (bool, runtime.Object, error) {
 					job, _ := action.(k8stesting.CreateAction).GetObject().(*batchv1.Job)
@@ -670,6 +761,9 @@ func TestDeployAndWaitForResult_BootstrapIsTornDownAfterAgentJob(t *testing.T) {
 			if got := err != nil && strings.Contains(err.Error(), agentHint); got != tt.wantAgent {
 				t.Errorf("error blames the agent = %v, want %v: %v", got, tt.wantAgent, err)
 			}
+			if daemonAtJobCreate != nil {
+				t.Errorf("the daemon was not installed when the agent Job was created: %v", daemonAtJobCreate)
+			}
 			if len(h.ensured) != 1 || h.cleanups != 1 {
 				t.Errorf("ensure calls=%d cleanup calls=%d, want 1 and 1", len(h.ensured), h.cleanups)
 			}
@@ -679,19 +773,50 @@ func TestDeployAndWaitForResult_BootstrapIsTornDownAfterAgentJob(t *testing.T) {
 
 func TestDeleteNICDaemonCRD(t *testing.T) {
 	const name = "nicdevices.configuration.net.nvidia.com"
+	unservedGVR := nicDeviceGVR.GroupVersion().WithResource(nicDeviceGVR.Resource)
+	unservedGVR.Version = "v0"
+	served := []apiextv1.CustomResourceDefinitionVersion{{Name: nicDeviceGVR.Version, Served: true}}
 	tests := []struct {
 		name       string
 		createdUID types.UID
+		versions   []apiextv1.CustomResourceDefinitionVersion
 		devices    []runtime.Object
+		listErr    error
 		wantKept   bool
+		wantErr    bool
 	}{
-		{name: "unused and unchanged is deleted", createdUID: "uid-1"},
-		{name: "replaced since the bootstrap is kept", createdUID: "uid-0", wantKept: true},
+		{name: "unused and unchanged is deleted", createdUID: "uid-1", versions: served},
+		{name: "replaced since the bootstrap is kept", createdUID: "uid-0", versions: served, wantKept: true},
 		{
 			name:       "kind still in use is kept",
 			createdUID: "uid-1",
+			versions:   served,
 			devices:    []runtime.Object{nicTestDeviceIn("other", "a", "n1")},
 			wantKept:   true,
+		},
+		{
+			name:       "an unserved version is not the one listed",
+			createdUID: "uid-1",
+			versions: []apiextv1.CustomResourceDefinitionVersion{
+				{Name: unservedGVR.Version},
+				{Name: nicDeviceGVR.Version, Served: true},
+			},
+			devices:  []runtime.Object{nicTestDeviceIn("other", "a", "n1")},
+			wantKept: true,
+		},
+		{
+			name:       "a kind the apiserver no longer serves is unused",
+			createdUID: "uid-1",
+			versions:   served,
+			listErr:    apierrors.NewNotFound(nicDeviceGVR.GroupResource(), ""),
+		},
+		{
+			name:       "an unreadable kind is not an unused one",
+			createdUID: "uid-1",
+			versions:   served,
+			listErr:    apierrors.NewForbidden(nicDeviceGVR.GroupResource(), "", stderrors.New("denied")),
+			wantKept:   true,
+			wantErr:    true,
 		},
 	}
 
@@ -706,20 +831,76 @@ func TestDeleteNICDaemonCRD(t *testing.T) {
 				Spec: apiextv1.CustomResourceDefinitionSpec{
 					Group:    nicDeviceGVR.Group,
 					Names:    apiextv1.CustomResourceDefinitionNames{Plural: nicDeviceGVR.Resource},
-					Versions: []apiextv1.CustomResourceDefinitionVersion{{Name: nicDeviceGVR.Version, Served: true}},
+					Versions: tt.versions,
 				},
 			}
-			c := ctrlfake.NewClientBuilder().WithScheme(scheme).WithObjects(crd).Build()
-
-			if err := deleteNICDaemonCRD(context.Background(), c, nicTestDynamicClient(tt.devices...), name, tt.createdUID); err != nil {
-				t.Fatalf("deleteNICDaemonCRD: %v", err)
+			var deletedWith *types.UID
+			c := ctrlfake.NewClientBuilder().WithScheme(scheme).WithObjects(crd).WithInterceptorFuncs(interceptor.Funcs{
+				Delete: func(ctx context.Context, c ctrlclient.WithWatch, obj ctrlclient.Object, opts ...ctrlclient.DeleteOption) error {
+					applied := (&ctrlclient.DeleteOptions{}).ApplyOptions(opts)
+					if applied.Preconditions != nil {
+						deletedWith = applied.Preconditions.UID
+					}
+					return c.Delete(ctx, obj, opts...)
+				},
+			}).Build()
+			devices := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+				map[schema.GroupVersionResource]string{nicDeviceGVR: "NicDeviceList", unservedGVR: "NicDeviceList"}, tt.devices...)
+			if tt.listErr != nil {
+				devices.PrependReactor("list", nicDeviceGVR.Resource,
+					func(k8stesting.Action) (bool, runtime.Object, error) { return true, nil, tt.listErr })
 			}
 
-			err := c.Get(context.Background(), ctrlclient.ObjectKey{Name: name}, &apiextv1.CustomResourceDefinition{})
+			err := deleteNICDaemonCRD(context.Background(), c, devices, name, tt.createdUID)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("deleteNICDaemonCRD() error = %v, wantErr %v", err, tt.wantErr)
+			}
+
+			err = c.Get(context.Background(), ctrlclient.ObjectKey{Name: name}, &apiextv1.CustomResourceDefinition{})
 			if kept := err == nil; kept != tt.wantKept {
 				t.Errorf("CRD kept = %v (get error %v), want %v", kept, err, tt.wantKept)
 			}
+			if !tt.wantKept && (deletedWith == nil || *deletedWith != crd.UID) {
+				t.Errorf("CRD deleted with UID precondition %v, want %q", deletedWith, crd.UID)
+			}
 		})
+	}
+}
+
+// Every node is patched whatever happens to the others, a node that is gone
+// is not a failure, and the error names each node that kept the label.
+func TestRemoveNICDaemonWaitLabel(t *testing.T) {
+	labeled := func(name string) *corev1.Node {
+		return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{nicDaemonWaitLabel: "true"}}}
+	}
+	clientset := fake.NewClientset(labeled("a"), labeled("b"), labeled("c"), labeled("d"))
+	clientset.PrependReactor("patch", "nodes", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if name := action.(k8stesting.PatchAction).GetName(); name == "b" || name == "d" {
+			return true, nil, apierrors.NewServiceUnavailable("apiserver unavailable")
+		}
+		return false, nil, nil
+	})
+
+	err := removeNICDaemonWaitLabel(context.Background(), clientset, []string{"a", "b", "gone", "c", "d"})
+	if err == nil {
+		t.Fatal("removeNICDaemonWaitLabel() = nil, want the failed patches")
+	}
+	for _, node := range []string{"node b", "node d"} {
+		if !strings.Contains(err.Error(), node) {
+			t.Errorf("error %q does not name %s", err, node)
+		}
+	}
+	if strings.Contains(err.Error(), "gone") {
+		t.Errorf("error %q reports the node that no longer exists", err)
+	}
+	for node, wantLabeled := range map[string]bool{"a": false, "b": true, "c": false, "d": true} {
+		got, getErr := clientset.CoreV1().Nodes().Get(context.Background(), node, metav1.GetOptions{})
+		if getErr != nil {
+			t.Fatalf("get node %s: %v", node, getErr)
+		}
+		if _, isLabeled := got.Labels[nicDaemonWaitLabel]; isLabeled != wantLabeled {
+			t.Errorf("node %s carries %s = %v, want %v", node, nicDaemonWaitLabel, isLabeled, wantLabeled)
+		}
 	}
 }
 
@@ -745,6 +926,28 @@ func TestWaitNICDaemonReady_Timeout(t *testing.T) {
 		notWant string
 	}{
 		{name: "some pods Ready", desired: 3, ready: 1, want: []string{"1 of 3 pods Ready"}},
+		{
+			name: "a repeated warning is quoted once",
+			events: []runtime.Object{
+				warning("first", "FailedCreate", "pods are forbidden", now.Add(-time.Minute)),
+				warning("second", "FailedCreate", "pods are forbidden", now),
+			},
+			want:    []string{"latest warnings: FailedCreate: pods are forbidden"},
+			notWant: "pods are forbidden | ",
+		},
+		{
+			name: "no more warnings than the limit are quoted",
+			events: func() []runtime.Object {
+				events := make([]runtime.Object, 0, defaults.NICDaemonFailureEventLimit+2)
+				for i := range defaults.NICDaemonFailureEventLimit + 2 {
+					events = append(events, warning("w"+strconv.Itoa(i), "FailedCreate", "rejection "+strconv.Itoa(i),
+						now.Add(-time.Duration(i)*time.Minute)))
+				}
+				return events
+			}(),
+			want:    []string{"rejection 0", "rejection " + strconv.Itoa(defaults.NICDaemonFailureEventLimit-1)},
+			notWant: "rejection " + strconv.Itoa(defaults.NICDaemonFailureEventLimit),
+		},
 		{
 			name: "no pod was created",
 			events: []runtime.Object{
@@ -781,6 +984,35 @@ func TestWaitNICDaemonReady_Timeout(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A list the apiserver refuses is reported as such, not as a rollout that
+// timed out.
+func TestWaitNICDaemonReady_ListErrorIsNotATimeout(t *testing.T) {
+	clientset := fake.NewClientset()
+	clientset.PrependReactor("list", "daemonsets", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Group: "apps", Resource: "daemonsets"}, "", stderrors.New("denied"))
+	})
+
+	err := waitNICDaemonReady(context.Background(), clientset)
+	errorstest.WantReportedCode(t, err, errors.ErrCodeUnauthorized)
+}
+
+// The last state of a DaemonSet that was deleted is not a rollout.
+func TestWaitNICDaemonReady_DeletedDaemonSetIsNotRolledOut(t *testing.T) {
+	orig := nicDaemonReadyTimeout
+	nicDaemonReadyTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { nicDaemonReadyTimeout = orig })
+
+	clientset := fake.NewClientset(nicTestDaemonSet(nicconfigdaemon.Namespace, 1, 0))
+	clientset.PrependWatchReactor("daemonsets", func(k8stesting.Action) (bool, watch.Interface, error) {
+		watcher := watch.NewFakeWithChanSize(1, false)
+		watcher.Delete(nicTestDaemonSet(nicconfigdaemon.Namespace, 1, 1))
+		return true, watcher, nil
+	})
+
+	err := waitNICDaemonReady(context.Background(), clientset)
+	errorstest.WantReportedCode(t, err, errors.ErrCodeTimeout)
 }
 
 func TestWaitNICDevices(t *testing.T) {
@@ -1037,6 +1269,7 @@ func TestCheckNICDaemonBootstrapPermissions_NamesDeniedVerb(t *testing.T) {
 		{"list", "", "nodes", "", "list nodes"},
 		{"patch", "", "nodes", "", "patch nodes"},
 		{"patch", "", "namespaces", "", "patch namespaces"},
+		{"create", "", "resourcequotas", ns, "create resourcequotas in " + ns},
 		{"get", "", "namespaces", "", "get namespaces"},
 		{"create", "", "namespaces", "", "create namespaces"},
 		{"delete", "", "namespaces", "", "delete namespaces"},
@@ -1172,7 +1405,8 @@ func TestAwaitCluster_WatchErrorIsReturned(t *testing.T) {
 
 // The digest is recorded here and in every recipe manifest that pins the
 // same release, which Renovate updates. Two digests for one tag cannot both
-// be right. A release no recipe pins has nothing to compare against.
+// be right. A release no recipe pins has nothing to compare against. The
+// air-gap guide quotes the reference operators mirror.
 func TestNICDaemonImageDigestMatchesRecipePins(t *testing.T) {
 	const root = "../../recipes"
 	marker := "depName=nvcr.io/nvidia/mellanox/nic-configuration-operator-daemon tag=" + defaults.NICDaemonImageVersion + "\n"
@@ -1201,6 +1435,15 @@ func TestNICDaemonImageDigestMatchesRecipePins(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("walk %s: %v", root, err)
+	}
+
+	const guide = "../../docs/user/air-gap-mirror.md"
+	data, err := os.ReadFile(guide)
+	if err != nil {
+		t.Fatalf("read %s: %v", guide, err)
+	}
+	if want := ":" + defaults.NICDaemonImageVersion + "@" + defaults.NICDaemonImageDigest; !strings.Contains(string(data), want) {
+		t.Errorf("%s does not name the daemon image as %s", guide, want)
 	}
 }
 

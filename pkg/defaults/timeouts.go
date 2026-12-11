@@ -79,7 +79,9 @@ const (
 // explain a rollout that timed out, and NICDaemonFailureEventLimit caps the
 // warning events quoted there. NICDaemonNodePatchConcurrency caps the
 // parallel node patches that remove the daemon's node label.
-// NICDaemonBootstrapBudget is what
+// NICDaemonQuotaPodsPerNode sizes the pod cap of the ResourceQuota in the
+// daemon's namespace: one daemon pod per node, and room for its replacement
+// while the old one terminates. NICDaemonBootstrapBudget is what
 // Client.CollectSnapshot adds to its deadline when the bootstrap is
 // requested, so the bootstrap does not consume the agent Job's completion
 // budget.
@@ -91,6 +93,7 @@ const (
 	NICDaemonDiagnosisTimeout     = 10 * time.Second
 	NICDaemonFailureEventLimit    = 5
 	NICDaemonNodePatchConcurrency = 16
+	NICDaemonQuotaPodsPerNode     = 2
 	NICDaemonBootstrapBudget      = NICDaemonReadyTimeout + NICDeviceWaitTimeout + time.Minute
 )
 

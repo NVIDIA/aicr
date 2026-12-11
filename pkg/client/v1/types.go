@@ -205,9 +205,9 @@ type AgentConfig struct {
 	// ErrCodeInvalidRequest, as it does without DiscoverNetwork. A cluster
 	// that already has NicDevice objects is refused with ErrCodeConflict.
 	// Unlike the agent's own access this is a cluster write: a namespace
-	// labeled for privileged pods, a privileged DaemonSet, a ClusterRole and
-	// binding, and the daemon's CRDs. With it set, a discovery that fails
-	// fails the snapshot.
+	// labeled for privileged pods, a ResourceQuota for critical-priority
+	// pods, a privileged DaemonSet, a ClusterRole and binding, and the
+	// daemon's CRDs. With it set, a discovery that fails fails the snapshot.
 	BootstrapNICDaemon bool
 
 	// AKSGPUPoolsPath points at an operator-supplied

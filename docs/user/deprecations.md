@@ -534,8 +534,9 @@ snapshot has no `NetworkTopology`, so a Go SDK caller sees it in its own
 because the flag is an explicit request for the fabric data.
 
 A run with `--bootstrap-nic-daemon` (`BootstrapNICDaemon` in the Go SDK)
-already fails when discovery fails. The flag is new, so no earlier result
-changes.
+already fails when discovery fails, whatever the agent image: the process
+that deployed the agent returns an error when the snapshot has no
+`NetworkTopology`. The flag is new, so no earlier result changes.
 
 **What to do.** Treat the warning as a failed run. Check that the Network
 Operator's `nic-configuration-daemon` is Ready on the GPU nodes, or add

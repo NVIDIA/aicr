@@ -840,8 +840,8 @@ func DeployAndCollect(ctx context.Context, config *AgentConfig) (*Snapshot, []by
 	return snap, snapshotData, nil
 }
 
-// parseAgentSnapshot decodes the agent's result and warns, in the calling
-// process, about what the document shows went wrong in the pod.
+// parseAgentSnapshot decodes the agent's result and reports, in the calling
+// process, what the document shows went wrong in the pod.
 func parseAgentSnapshot(config *AgentConfig, snapshotData []byte) (*Snapshot, error) {
 	var snap Snapshot
 	if err := yaml.Unmarshal(snapshotData, &snap); err != nil {
@@ -849,7 +849,9 @@ func parseAgentSnapshot(config *AgentConfig, snapshotData []byte) (*Snapshot, er
 	}
 
 	warnOnGPUPlacementMismatch(&snap)
-	warnOnSkippedNetworkTopology(config, &snap)
+	if err := checkNetworkTopology(config, &snap); err != nil {
+		return nil, err
+	}
 
 	return &snap, nil
 }
