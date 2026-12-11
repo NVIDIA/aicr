@@ -40,6 +40,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apiextv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/fields"
@@ -84,7 +85,16 @@ const (
 	// starts (NodeNicConfigurationWaitLabel in nic-configuration-operator's
 	// pkg/consts). Nothing clears it when the daemon is removed.
 	nicDaemonWaitLabel = "network.nvidia.com/operator.nic-configuration.wait"
+
+	// nicDaemonQuotaName is the ResourceQuota the bootstrap creates in the
+	// daemon's namespace.
+	nicDaemonQuotaName = "aicr-nic-daemon-critical-pods"
 )
+
+// nicDaemonCriticalPriorityClasses are the classes GKE admits outside
+// kube-system only in a namespace with a ResourceQuota scoped to them. The
+// daemon's pods request system-node-critical.
+var nicDaemonCriticalPriorityClasses = []string{"system-node-critical", "system-cluster-critical"}
 
 // nicDaemonPodSecurityLabels admit the daemon's privileged hostPID pods on a
 // cluster whose Pod Security default is baseline or restricted.
@@ -237,7 +247,7 @@ func bootstrapNICDaemon(ctx context.Context, clientset k8sclient.Interface, rest
 		remove()
 		return nil, err
 	}
-	if err = admitNICDaemonPods(ctx, clientset); err != nil {
+	if err = admitNICDaemonPods(ctx, clientset, len(nodes)); err != nil {
 		remove()
 		return nil, err
 	}
@@ -282,10 +292,13 @@ func rejectNICDaemonNamespace(agentNamespace, agentOutput string) error {
 }
 
 // admitNICDaemonPods sets nicDaemonPodSecurityLabels on the daemon's
-// namespace. It runs after nicconfigdaemon.Ensure, which replaces the labels
-// of a namespace that already exists, so the labels cannot be set first. Pods
-// the DaemonSet controller was refused before the patch are retried by it.
-func admitNICDaemonPods(ctx context.Context, clientset k8sclient.Interface) error {
+// namespace and creates a ResourceQuota there for
+// nicDaemonCriticalPriorityClasses, sized for the daemon's pods on nodes
+// nodes. It runs after nicconfigdaemon.Ensure, which creates the namespace
+// and replaces the labels of one that already exists, so neither can be set
+// first. Pods the DaemonSet controller was refused before then are retried by
+// it. The quota is removed with the namespace.
+func admitNICDaemonPods(ctx context.Context, clientset k8sclient.Interface, nodes int) error {
 	patch, err := json.Marshal(map[string]any{
 		"metadata": map[string]any{"labels": nicDaemonPodSecurityLabels},
 	})
@@ -295,6 +308,25 @@ func admitNICDaemonPods(ctx context.Context, clientset k8sclient.Interface) erro
 	if _, err = clientset.CoreV1().Namespaces().Patch(ctx, nicconfigdaemon.Namespace,
 		types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
 		return wrapNICDaemonErr(ctx, err, "failed to label namespace "+nicconfigdaemon.Namespace+" for privileged pods")
+	}
+
+	quota := &corev1.ResourceQuota{
+		ObjectMeta: metav1.ObjectMeta{Name: nicDaemonQuotaName, Namespace: nicconfigdaemon.Namespace},
+		Spec: corev1.ResourceQuotaSpec{
+			Hard: corev1.ResourceList{
+				corev1.ResourcePods: *resource.NewQuantity(int64(nodes)*defaults.NICDaemonQuotaPodsPerNode, resource.DecimalSI),
+			},
+			ScopeSelector: &corev1.ScopeSelector{
+				MatchExpressions: []corev1.ScopedResourceSelectorRequirement{{
+					ScopeName: corev1.ResourceQuotaScopePriorityClass,
+					Operator:  corev1.ScopeSelectorOpIn,
+					Values:    nicDaemonCriticalPriorityClasses,
+				}},
+			},
+		},
+	}
+	if _, err = clientset.CoreV1().ResourceQuotas(nicconfigdaemon.Namespace).Create(ctx, quota, metav1.CreateOptions{}); err != nil {
+		return wrapNICDaemonErr(ctx, err, "failed to create ResourceQuota "+nicDaemonQuotaName+" in namespace "+nicconfigdaemon.Namespace)
 	}
 	return nil
 }
@@ -431,9 +463,10 @@ func (a nicDaemonAccess) String() string {
 
 // nicDaemonBootstrapAccess lists what the bootstrap issues itself: the
 // get-then-create nicconfigdaemon.Ensure makes per object, the namespace
-// patch that admits the pods, the reads and watches the waits make, a delete
-// for everything teardown removes (the namespace delete cascades the
-// namespaced objects), the node patch that removes nicDaemonWaitLabel, and
+// patch and the ResourceQuota that admit the pods, the reads and watches the
+// waits make, a delete for everything teardown removes (the namespace delete
+// cascades the namespaced objects), the node patch that removes
+// nicDaemonWaitLabel, and
 // the list of each kind in crdNames that decides whether teardown may delete
 // its CRD. Delete and the node patch are required even without cleanup,
 // because a failed install is always rolled back.
@@ -448,15 +481,17 @@ func nicDaemonBootstrapAccess(crdNames []string) []nicDaemonAccess {
 		crdGroup   = "apiextensions.k8s.io"
 		appsGroup  = "apps"
 		daemonSets = "daemonsets"
+		create     = "create"
 		list       = "list"
 		watch      = "watch"
 	)
 	ns := nicconfigdaemon.Namespace
-	checks := make([]nicDaemonAccess, 0, 24+len(crdNames))
+	checks := make([]nicDaemonAccess, 0, 25+len(crdNames))
 	checks = append(checks,
 		nicDaemonAccess{resource: "nodes", verb: list},
 		nicDaemonAccess{resource: "nodes", verb: "patch"},
 		nicDaemonAccess{resource: "namespaces", verb: "patch"},
+		nicDaemonAccess{resource: "resourcequotas", verb: create, namespace: ns},
 		nicDaemonAccess{group: appsGroup, resource: daemonSets, verb: list, namespace: ns},
 		nicDaemonAccess{group: appsGroup, resource: daemonSets, verb: watch, namespace: ns},
 		nicDaemonAccess{group: nicDeviceGVR.Group, resource: nicDeviceGVR.Resource, verb: watch},
@@ -465,7 +500,7 @@ func nicDaemonBootstrapAccess(crdNames []string) []nicDaemonAccess {
 		resource, group, _ := strings.Cut(name, ".")
 		checks = append(checks, nicDaemonAccess{group: group, resource: resource, verb: list})
 	}
-	for _, verb := range []string{"get", "create", "delete"} {
+	for _, verb := range []string{"get", create, "delete"} {
 		checks = append(checks,
 			nicDaemonAccess{resource: "namespaces", verb: verb},
 			nicDaemonAccess{group: crdGroup, resource: "customresourcedefinitions", verb: verb},
@@ -473,7 +508,7 @@ func nicDaemonBootstrapAccess(crdNames []string) []nicDaemonAccess {
 			nicDaemonAccess{group: rbacGroup, resource: "clusterrolebindings", verb: verb},
 		)
 	}
-	for _, verb := range []string{"get", "create"} {
+	for _, verb := range []string{"get", create} {
 		checks = append(checks,
 			nicDaemonAccess{resource: "serviceaccounts", verb: verb, namespace: ns},
 			nicDaemonAccess{resource: "configmaps", verb: verb, namespace: ns},
@@ -978,7 +1013,8 @@ func tearDownNICDaemon(
 }
 
 // removeNICDaemonWaitLabel removes nicDaemonWaitLabel from nodes. A node that
-// no longer exists is skipped.
+// no longer exists is skipped. Every node is patched whatever happens to the
+// others, and the error names each node that may still carry the label.
 func removeNICDaemonWaitLabel(ctx context.Context, clientset k8sclient.Interface, nodes []string) error {
 	patch, err := json.Marshal(map[string]any{
 		"metadata": map[string]any{"labels": map[string]any{nicDaemonWaitLabel: nil}},
@@ -986,19 +1022,21 @@ func removeNICDaemonWaitLabel(ctx context.Context, clientset k8sclient.Interface
 	if err != nil {
 		return errors.Wrap(errors.ErrCodeInternal, "failed to encode the node label patch", err)
 	}
-	g, gctx := errgroup.WithContext(ctx)
+	errs := make([]error, len(nodes))
+	var g errgroup.Group
 	g.SetLimit(defaults.NICDaemonNodePatchConcurrency)
-	for _, node := range nodes {
+	for i, node := range nodes {
 		g.Go(func() error {
-			_, patchErr := clientset.CoreV1().Nodes().Patch(gctx, node, types.MergePatchType, patch, metav1.PatchOptions{})
+			_, patchErr := clientset.CoreV1().Nodes().Patch(ctx, node, types.MergePatchType, patch, metav1.PatchOptions{})
 			if patchErr != nil && !apierrors.IsNotFound(patchErr) {
-				return errors.Wrap(errors.ErrCodeInternal,
+				errs[i] = errors.Wrap(errors.ErrCodeInternal,
 					"failed to remove the label "+nicDaemonWaitLabel+" from node "+node, patchErr)
 			}
 			return nil
 		})
 	}
-	return g.Wait()
+	_ = g.Wait()
+	return stderrors.Join(errs...)
 }
 
 // deleteNICDaemonCRD deletes a CRD the bootstrap created. It leaves the CRD,

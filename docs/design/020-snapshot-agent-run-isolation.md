@@ -129,6 +129,8 @@ At runtime aicr deletes an object if and only if it is run-owned. Exactly one
 object kind falls in each of the other two classes. `tools/cleanup` sits outside
 this boundary as a developer utility; its name-based removal of the legacy
 `aicr-node-reader` pair is a one-time migration step, not run cleanup.
+A `--bootstrap-nic-daemon` run also deletes objects that are not run-owned;
+see the [bootstrap amendment](#amendment-opt-in-nic-configuration-daemon-bootstrap).
 
 ### 4. The Namespace stays user-specified
 
@@ -177,6 +179,9 @@ The verb this needs is covered by decision 10's gate.
 The staging ConfigMap is created by the in-pod agent, not the controller, so its
 UID is not captured at create time. It must be recorded when the controller reads
 it so its deletion is UID-pinned like every other run-owned object.
+
+The objects a `--bootstrap-nic-daemon` run installs are outside this rule,
+apart from the CRDs; see the [bootstrap amendment](#amendment-opt-in-nic-configuration-daemon-bootstrap).
 
 ### 7. Labels
 
@@ -280,6 +285,9 @@ Implementation must remember: report every missing permission in one failure,
 naming the verb, the resource, the scope, and which of the two subjects lacked
 it. An operator fixing a constrained identity should need one run to see the
 whole list, not one run per missing verb.
+
+A `--bootstrap-nic-daemon` run has a second check after this gate; see the
+[bootstrap amendment](#amendment-opt-in-nic-configuration-daemon-bootstrap).
 
 ## Non-Goals
 
@@ -397,3 +405,28 @@ namespace without the DaemonSet and stops with `CONFLICT`. Those checks
 precede the install and are not atomic with it: a run, or a Network Operator
 install, that creates the same-named objects between the two has them
 overwritten by the bootstrap and removed with it.
+
+A bootstrap run is therefore an exception to three decisions above. They
+stand unchanged for the agent's own objects and for every run without the
+flag.
+
+- **Decision 3, delete if and only if run-owned.** The bootstrap deletes
+  objects that are in none of the three classes. The namespace
+  `nvidia-k8s-launch-kit`, with the ServiceAccount, ConfigMap, ResourceQuota
+  and DaemonSet in it, and the ClusterRole and ClusterRoleBinding
+  `k8s-launch-kit-nic-config-daemon` are created and deleted by fixed name,
+  without a run-ID suffix. In place of the suffix, the bootstrap refuses to
+  start when any of the three cluster-scoped names already exists.
+- **Decision 6, UID-pinned cleanup.** Only the CRDs are pinned: the bootstrap
+  records the UID of each CRD it created and deletes with that precondition,
+  and leaves a CRD that predates it, was replaced, or still has objects. The
+  namespace, ClusterRole and ClusterRoleBinding are removed by
+  k8s-launch-kit's `Cleanup`, by name, so a same-named object that replaced
+  one of them during the run is deleted with the rest.
+- **Decision 10, one pre-flight gate.** The bootstrap's permission check is a
+  second gate. It runs after the agent's gate has passed and before the
+  bootstrap's first write, so nothing is created before both, but a caller
+  short of permissions for both sees them in two failures, not one. It also
+  cannot cover the API server's RBAC escalation check on the ClusterRole and
+  ClusterRoleBinding, which can still refuse the install after the gate; the
+  bootstrap then removes what it wrote.

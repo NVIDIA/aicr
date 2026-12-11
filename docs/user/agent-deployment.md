@@ -730,7 +730,10 @@ being probed. A failed discovery, including one on a cluster that has no
 warning and the snapshot is still written. That result is
 [deprecated](deprecations.md#snapshots-written-without-networktopology-when-network-discovery-fails)
 and fails the snapshot from v2.0.0. With `--bootstrap-nic-daemon` a failed
-discovery fails the snapshot now, and nothing is written.
+discovery fails the snapshot now, and nothing is written. That holds with an
+agent `--image` older than the flag too: such an agent skips the measurement,
+and the CLI fails the run when the snapshot it returns has no
+`NetworkTopology`.
 
 ### Bootstrapping the NIC configuration daemon
 
@@ -766,12 +769,21 @@ daemon's pods are admitted on a cluster whose Pod Security default is
 `baseline` or `restricted`, Talos included, but the daemon itself is untested
 on Talos.
 
+The daemon's pods run at `system-node-critical` priority. GKE admits that
+class outside `kube-system` only in a namespace with a ResourceQuota scoped
+to it, so the bootstrap creates one, `aicr-nic-daemon-critical-pods`, in its
+namespace on every cluster. It caps the namespace at two critical-priority
+pods per selected node and is removed with the namespace. The quota is
+covered by unit tests only: the bootstrap has not been run on GKE, and
+whether the daemon works on GKE's node images is not known.
+
 Your identity needs:
 
 - `get`, `create` and `delete` on namespaces, CustomResourceDefinitions,
   ClusterRoles and ClusterRoleBindings, and `patch` on namespaces;
-- `get` and `create` on ServiceAccounts and ConfigMaps, and `get`, `create`,
-  `list` and `watch` on DaemonSets, in `nvidia-k8s-launch-kit`;
+- `get` and `create` on ServiceAccounts and ConfigMaps, `create` on
+  ResourceQuotas, and `get`, `create`, `list` and `watch` on DaemonSets, in
+  `nvidia-k8s-launch-kit`;
 - `get` on DaemonSets in `nvidia-network-operator` and `network-operator`,
   to look for an existing daemon;
 - `list` and `patch` on nodes, `list` on every `configuration.net.nvidia.com`
@@ -792,8 +804,9 @@ fails and removes what it had written.
 What it creates, and removes when the snapshot ends:
 
 - the `nvidia-k8s-launch-kit` namespace, labeled for privileged pods, with a
-  ServiceAccount, a ConfigMap and the `nic-configuration-daemon` DaemonSet,
-  whose image is pulled from `nvcr.io/nvidia/mellanox` by digest;
+  ServiceAccount, a ConfigMap, a ResourceQuota and the
+  `nic-configuration-daemon` DaemonSet, whose image is pulled from
+  `nvcr.io/nvidia/mellanox` by digest;
 - the `k8s-launch-kit-nic-config-daemon` ClusterRole and ClusterRoleBinding;
 - the `configuration.net.nvidia.com` CRDs that were not already installed. A
   CRD that predates the bootstrap, was replaced during it, or still has
@@ -858,8 +871,9 @@ agent resources, and the node label with it. Remove that daemon, with the
 steps below, before you install the Network Operator: the operator installs
 its own daemon in its own namespace, a later bootstrap then no longer reports
 the leftover one, and the two act on the same nodes. A bootstrap that fails or is interrupted is rolled back
-regardless. If that removal itself fails, a warning names what may remain;
-remove it with the steps below. Do not run two bootstrapping snapshots
+regardless. If that removal itself fails, a warning names what may remain,
+including every node the label could not be removed from; remove it with the
+steps below. Do not run two bootstrapping snapshots
 against one cluster at the same time: the second uses the first's daemon and
 fails when the first removes it. Do not install the Network Operator while
 one runs either. The checks above are made before the install, not together
