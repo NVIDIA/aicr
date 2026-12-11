@@ -258,9 +258,17 @@ jobs:
           nodes=$(kubectl get nodes -o jsonpath='{.items[*].metadata.name}')
           [ -n "$nodes" ] || { echo "::error::kubectl listed no nodes"; exit 1; }
           missing=0
+          err=$(mktemp)
           for node in $nodes; do
-            # stderr carries only config-migration warnings.
-            if ! docker exec "$node" containerd config dump 2>/dev/null | grep -Eq "runtimes\.'?nvidia'?\]"; then
+            # A failed dump is reported with its stderr, not as a missing
+            # handler. A successful dump's stderr carries only
+            # config-migration warnings, so it is dropped.
+            if ! dump=$(docker exec "$node" containerd config dump 2>"$err"); then
+              echo "::error::containerd config dump failed on node $node: $(cat "$err")"
+              missing=1
+              continue
+            fi
+            if ! grep -Eq "runtimes\.'?nvidia'?\]" <<<"$dump"; then
               echo "::error::node $node has no nvidia containerd runtime handler"
               missing=1
             fi
