@@ -109,8 +109,10 @@ for any `rendered` list, which images the chart renders by tag and every
 values path that renders each, and update that file.
 `TestDeclaredImagesAnchored` fails `make test` until the file has an entry
 for the new version, but it checks only that the entry exists and parses,
-not that what it lists matches the new version, so the re-read is a manual
-check.
+not that what it lists matches the new version. `make bom-docs` checks
+which images a `rendered` list names against the chart render, for each
+version it surveys, so re-reading the launched images and the rendered
+list's values paths is a manual check.
 
 Unlike the `.settings.yaml` manager, these annotations carry `registryUrl`
 inline:
