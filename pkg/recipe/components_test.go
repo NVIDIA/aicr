@@ -1846,6 +1846,24 @@ func TestComponentRegistryValidate_OwnsCRDsExcludeSubcharts(t *testing.T) {
 	}
 }
 
+// TestComponentRegistry_KubeflowTrainerDiffAPIVersions pins the shipped entry
+// that fixes #4346: without it, helm-diff renders kubeflow-trainer with no
+// cluster API versions and the JobSet subchart's ServiceMonitor template fails
+// every helmfile diff and apply, which only a live cluster would show.
+func TestComponentRegistry_KubeflowTrainerDiffAPIVersions(t *testing.T) {
+	registry, err := GetComponentRegistry()
+	if err != nil {
+		t.Fatalf("failed to load component registry: %v", err)
+	}
+	component := registry.Get("kubeflow-trainer")
+	if component == nil {
+		t.Fatal("kubeflow-trainer not found in registry")
+	}
+	if !slices.Contains(component.DiffAPIVersions, "monitoring.coreos.com/v1/ServiceMonitor") {
+		t.Errorf("kubeflow-trainer diffAPIVersions = %v, want it to contain monitoring.coreos.com/v1/ServiceMonitor", component.DiffAPIVersions)
+	}
+}
+
 func TestComponentRegistryValidate_DiffAPIVersions(t *testing.T) {
 	const sm = "monitoring.coreos.com/v1/ServiceMonitor"
 	tests := []struct {
@@ -1872,6 +1890,13 @@ func TestComponentRegistryValidate_DiffAPIVersions(t *testing.T) {
 		{name: "too many segments are rejected", selfRef: true, apiVersions: []string{"a/b/c/d"},
 			wantErrs: []string{"must be a unique group/version/Kind"}},
 		{name: "duplicate entry is rejected", selfRef: true, apiVersions: []string{sm, sm},
+			wantErrs: []string{"must be a unique group/version/Kind"}},
+		{name: "group/version entry passes", selfRef: true, apiVersions: []string{"monitoring.coreos.com/v1"}},
+		{name: "option-shaped entry is rejected", selfRef: true, apiVersions: []string{"--kube-context=a/b"},
+			wantErrs: []string{"must be a unique group/version/Kind"}},
+		{name: "segment with = is rejected", selfRef: true, apiVersions: []string{"monitoring.coreos.com/v1=x/ServiceMonitor"},
+			wantErrs: []string{"must be a unique group/version/Kind"}},
+		{name: "segment with a leading dash is rejected", selfRef: true, apiVersions: []string{"-x/v1/ServiceMonitor"},
 			wantErrs: []string{"must be a unique group/version/Kind"}},
 	}
 	for _, tt := range tests {

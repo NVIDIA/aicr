@@ -131,9 +131,9 @@ func defaultHelmDefaults() HelmDefaults {
 // injected -pre / -post folders inherit the parent component's namespace.
 // dynamicValues maps ComponentRef.Name → dynamic value paths; presence
 // drives whether cluster-values.yaml is referenced in the release values:.
-// flags maps ComponentRef.Name → registry-marked behavioral flags
-// (currently just HasSelfRefCRDs) and drives per-release
-// DisableValidation. A nil map disables those features.
+// flags maps ComponentRef.Name → registry-marked behavioral flags (see
+// componentFlags) and drives per-release DisableValidation and, on those
+// releases, APIVersions. A nil map disables those features.
 //
 // serial selects the needs: edge policy. When false (default), releases are
 // chained only within a component (its -pre -> primary -> -post folders), so

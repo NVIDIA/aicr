@@ -21,7 +21,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"unicode"
 
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
@@ -1102,6 +1101,12 @@ func (r *ComponentRegistry) validateArgoCDWhenComponents() []error {
 	return errs
 }
 
+// diffAPIVersionSegment is one segment of a diffAPIVersions entry: a
+// Kubernetes group, version or Kind. It admits no leading "-" or "=", because
+// helmfile passes each entry to helm-diff as its own argv element, where an
+// option-shaped value such as --kube-context=a/b would be read as a flag.
+var diffAPIVersionSegment = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$`)
+
 // validateDiffAPIVersions runs at load, so an external registry cannot hand
 // helm-diff a malformed --api-versions value either.
 func validateDiffAPIVersions(comp *ComponentConfig) error {
@@ -1112,10 +1117,13 @@ func validateDiffAPIVersions(comp *ComponentConfig) error {
 	seen := make(map[string]bool, len(comp.DiffAPIVersions))
 	for _, v := range comp.DiffAPIVersions {
 		parts := strings.Split(v, "/")
-		malformed := len(parts) < 2 || len(parts) > 3 || slices.Contains(parts, "") || strings.ContainsFunc(v, unicode.IsSpace)
+		malformed := len(parts) < 2 || len(parts) > 3 || slices.ContainsFunc(parts, func(seg string) bool {
+			return !diffAPIVersionSegment.MatchString(seg)
+		})
 		if malformed || seen[v] {
-			return errors.New(errors.ErrCodeInvalidRequest,
-				fmt.Sprintf("component %q: diffAPIVersions entry %q must be a unique group/version/Kind or version/Kind", comp.Name, v))
+			return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+				"component %q: diffAPIVersions entry %q must be a unique group/version/Kind, group/version or version/Kind equal to the chart's .Capabilities.APIVersions.Has argument",
+				comp.Name, v))
 		}
 		seen[v] = true
 	}
