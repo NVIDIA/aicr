@@ -551,10 +551,45 @@ edits `.github/workflows/`, which decides what an approved run executes and on
 which runners, or one with too many changed files, or a failed lookup, for
 that to be checked. Read those PRs' workflow files in full.
 
-Approving runs the contributor's code in AICR CI, and the verdict only tells
-you where to look first. Read the full diff, looking hardest at `.github/`, the
-`Makefile`, `.goreleaser.yaml`, `tools/`, scripts, `go.mod` and `go.sum`, and
-tests, including fixtures. The reminder never approves anything itself.
+### Screening Flags
+
+Fixed rules then read the waiting commit's changed files from the GitHub API,
+never by checking out the PR. Each line ends in one of these:
+
+- `flags:` and what fired: up to eight flags, each with up to three files,
+  then a count of the rest.
+- `no flags`, only when no rule fired and `ci-safety` passed on that commit.
+- `screening incomplete, needs a human`, when no rule fired but the
+  `ci-safety` result is pending, missing, inconclusive or from an earlier
+  commit, or the changed files could not be read.
+
+A `FAILED` verdict with no rule flags ends with the verdict itself.
+
+| Flag | Fires on |
+|------|----------|
+| `first-time contributor` | An author who has not committed to the repository before. |
+| `N changed lines` | More than 2,000 added and deleted lines. |
+| `only the first 300 files checked` | A file list the compare API capped. |
+| A path label, such as `CI definition`, `Makefile`, `tools/`, `script`, `Go module files`, `agent instructions` or `CodeRabbit config` | A changed or renamed file under a path that decides what CI runs, how it builds, or what agents are told. |
+| A code label, such as `runs processes`, `network access`, `reads the environment`, `TestMain`, `credential name`, `network tool` or `home or runner path` | An added line that does more than build and test AICR. The Go labels apply only to `.go` files. |
+| `long base64-like string`, `hex-escaped bytes`, `hidden Unicode` | An added line that could hide a payload or disguise code. |
+| `very long added line` | An added line over 4,000 characters. The other line rules skip it. |
+| `no text diff (binary or too large)` | An added or changed file with no patch to read. |
+| `text aimed at automated reviewers` | An added line, or the PR title or description, addressed to a reviewing bot or model. |
+| `YAML step that runs a command` | A `script`, `command`, `shell`, `run` or `args` step added under `tests/` or `kwok/`. |
+| `image or chart source not used on main` | An image or chart reference under `recipes/`, `tests/`, `kwok/`, `validators/`, `infra/` or `deploy/` whose registry, or registry and org on a shared registry such as `ghcr.io`, matches no image in `docs/user/container-images.md` and no source field in `recipes/registry.yaml` on `main`. A reference without a registry host counts as Docker Hub. Validator `testdata/` counts, because validator images ship it. |
+| `unusual file name` | A file name with characters outside letters, digits and `._/@+-`. Such names are never shown. |
+
+The rules live in `.github/scripts/pr-approval-notify.cjs`. Its tests include
+planted attacks that must each be flagged with `ci-safety` passing; rerun them
+after any rule change. A rule match is a reason to read a file first, not a
+finding. A clean result is not an approval either.
+
+Approving runs the contributor's code in AICR CI, and the verdict and flags
+only tell you where to look first. Read the full diff, starting with the
+flagged files, and looking hardest at `.github/`, the `Makefile`,
+`.goreleaser.yaml`, `tools/`, scripts, `go.mod` and `go.sum`, and tests,
+including fixtures. The reminder never approves anything itself.
 
 ## Reviewing Recipe Contributions
 
