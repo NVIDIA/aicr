@@ -944,9 +944,11 @@ func validateCmdFlags() []cli.Flag {
 	The secondary-network-attachment check then probes the networks that bundle's
 	deployer rendered. For a Flux bundle that is the rendering with the chart
 	version and namespace the bundle records; without --bundle, a templated network
-	manifest is only compared across guessed values. Fails when the directory is
-	not a bundle, or a Flux bundle builds no chart from a component's network
-	manifests (it was then built from another recipe).`,
+	manifest is only compared across guessed values. For OCI output, pass the
+	./bundle directory aicr bundle stages, not the oci-layout: directory.
+	A directory that is not a bundle fails every run, --no-cluster included.
+	A cluster run also fails when the bundle leaves out a component, or a Flux
+	bundle builds no chart, for a manifest that declares a secondary network.`,
 			Category: catInput,
 		},
 		&cli.StringSliceFlag{

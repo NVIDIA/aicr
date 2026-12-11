@@ -27,6 +27,7 @@ import (
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/validator/catalog"
+	"aicr.run/pkg/validator/ctrf"
 	"aicr.run/pkg/validator/derive"
 	v1 "aicr.run/pkg/validator/v1"
 )
@@ -277,5 +278,52 @@ func TestShippedLeavesValidateAgainstTheirFluxBundle(t *testing.T) {
 	}
 	if len(checked) == 0 {
 		t.Fatal("no shipped leaf runs the attachment check; this test proves nothing")
+	}
+}
+
+// A directory that is not a bundle fails both entry points before the
+// --no-cluster short-circuit, so a wrong bundle is never ignored.
+func TestValidateRejectsANonBundleWithoutACluster(t *testing.T) {
+	entryPoints := map[string]func(*Validator) error{
+		"ValidatePhases": func(v *Validator) error {
+			_, err := v.ValidatePhases(t.Context(), []Phase{PhaseDeployment}, installerInput(), nil)
+			return err
+		},
+		"ValidatePhase": func(v *Validator) error {
+			_, err := v.ValidatePhase(t.Context(), PhaseDeployment, installerInput(), nil)
+			return err
+		},
+	}
+	for name, run := range entryPoints {
+		t.Run(name, func(t *testing.T) {
+			if err := run(New(WithNoCluster(true))); err != nil {
+				t.Fatalf("without a bundle: %v; the input must pass for this case to test the bundle", err)
+			}
+			err := run(New(WithNoCluster(true), WithBundle(t.TempDir())))
+			errorstest.WantReportedCode(t, err, errors.ErrCodeNotFound)
+		})
+	}
+}
+
+// WithBundle reaches the version guard: an image below the input version
+// that carries the networks has its attachment verdict reported other, with
+// the embedded catalog, and is credited without a bundle.
+func TestWithBundleWithholdsAnOlderImagesAttachmentVerdict(t *testing.T) {
+	attachment := v1.SecondaryNetworkAttachmentCheckName
+	for _, tt := range []struct {
+		name   string
+		opts   []Option
+		status string
+	}{
+		{"with a bundle", []Option{WithBundle(t.TempDir())}, ctrf.StatusOther},
+		{"without a bundle", nil, ctrf.StatusPassed},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			result := &ctrf.ValidatorResult{Name: attachment, FromContainer: true}
+			requireCatalogInputVersion(New(tt.opts...).selectedCatalog(), attachment, result)
+			if got := result.CTRFStatus(); got != tt.status {
+				t.Errorf("status = %s, want %s", got, tt.status)
+			}
+		})
 	}
 }

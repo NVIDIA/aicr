@@ -146,6 +146,34 @@ func TestReadDeployment(t *testing.T) {
 	}
 }
 
+// A release that does not name its manifest has its HelmRelease read from
+// helmrelease.yaml in its directory.
+func TestReadDeploymentWithoutAManifestPath(t *testing.T) {
+	t.Parallel()
+	dir := writeTestBundle(t, "flux", map[string]string{
+		"nets-post/Chart.yaml": testChart, "nets-post/helmrelease.yaml": helmRelease("apps"),
+	})
+	path := filepath.Join(dir, bundleinfo.FileName)
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const manifest = "      manifest: nets-post/helmrelease.yaml\n"
+	if !strings.Contains(string(content), manifest) {
+		t.Fatalf("%s does not record the release manifest as %q:\n%s", path, manifest, content)
+	}
+	if err = os.WriteFile(path, []byte(strings.Replace(string(content), manifest, "", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadDeployment(context.Background(), dir)
+	if err != nil {
+		t.Fatalf("ReadDeployment() error = %v", err)
+	}
+	if want := (FluxChart{Version: "1.7.0", Namespace: "apps"}); got.FluxCharts["nets-post"] != want {
+		t.Errorf("nets-post = %+v, want %+v", got.FluxCharts["nets-post"], want)
+	}
+}
+
 func TestReadDeploymentWithoutABundle(t *testing.T) {
 	t.Parallel()
 	_, err := ReadDeployment(context.Background(), t.TempDir())
@@ -174,6 +202,7 @@ func TestDiscoverSecondaryNetworks_Deployed(t *testing.T) {
 		}
 		return doc + "spec:\n  config: '{\"type\":\"macvlan\"}'\n"
 	}
+	configMap := "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: settings\n"
 	// Local formats keep the explicit false; Flux's default replaces it.
 	localOnly := `{{- if not (default true .Values.nets.enabled) }}` + "\n" + nad("apps") + "{{- end }}\n"
 	ref := recipe.ComponentRef{Name: "nets", Chart: "nets", ManifestFiles: []string{path},
@@ -207,17 +236,27 @@ func TestDiscoverSecondaryNetworks_Deployed(t *testing.T) {
 			manifest: "{{- if ne (trimSuffix \"ffffffffffff\" .Chart.Version) .Chart.Version }}\ndata: [unclosed\n{{- else }}\n" +
 				nad("apps") + "{{- end }}\n",
 			deployment: ociFlux, wantCode: errors.ErrCodeInternal, wantErr: "failed to parse secondary networks"},
+		{name: "OCI flux deployment rejects a network present only under an all-zero digest",
+			manifest:   "{{- if ne (trimSuffix \"000000000000\" .Chart.Version) .Chart.Version }}\n" + nad("apps") + "{{- end }}\n",
+			deployment: ociFlux, wantErr: "pulls its chart from an OCI artifact"},
 		{name: "OCI flux deployment rejects a network gated on the bare chart version",
 			manifest:   "{{- if eq .Chart.Version \"1.7.0\" }}\n" + nad("apps") + "{{- end }}\n",
 			deployment: ociFlux, wantErr: "pulls its chart from an OCI artifact"},
 		{name: "OCI flux deployment accepts a network gated on the major version",
 			manifest:   "{{- if eq (trunc 2 .Chart.Version) \"1.\" }}\n" + nad("apps") + "{{- end }}\n",
 			deployment: ociFlux, wantKeys: "apps/rdma-net"},
-		{name: "component the bundle left out is skipped", manifest: nad("apps"),
+		{name: "component the bundle left out that declares no network is skipped", manifest: configMap,
 			deployment: &Deployment{Deployer: "flux", Components: map[string]bool{"other": true}, FluxCharts: map[string]FluxChart{}}},
-		{name: "flux deployment without the component's chart", manifest: nad("apps"),
+		{name: "component the bundle left out that declares a network fails", manifest: nad("apps"),
+			deployment: &Deployment{Deployer: "helm", Components: map[string]bool{"other": true}},
+			wantErr:    "the bundle does not deploy component nets"},
+		{name: "flux deployment without the chart of a network manifest", manifest: nad("apps"),
 			deployment: &Deployment{Deployer: "flux", Components: map[string]bool{"nets": true}, FluxCharts: map[string]FluxChart{}},
 			wantErr:    "builds no Flux chart nets-post"},
+		{name: "flux deployment without the chart of a manifest that renders no network",
+			manifest:   "{{- if .Values.nets.enabled }}\n" + nad("apps") + "{{- end }}\n",
+			deployment: &Deployment{Deployer: "flux", Components: map[string]bool{"nets": true}, FluxCharts: map[string]FluxChart{}},
+			wantKeys:   ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

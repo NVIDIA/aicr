@@ -104,4 +104,10 @@ func TestValidateCmdReadsTheDeployingBundle(t *testing.T) {
 	if err = validate(t.TempDir()); err == nil || !strings.Contains(err.Error(), "bundle-info.yaml") {
 		t.Errorf("aicr validate --bundle <not a bundle> error = %v, want it to name bundle-info.yaml", err)
 	}
+	err = RootCommand().Run(t.Context(), []string{"aicr", "validate",
+		"--recipe", recipePath, "--snapshot", snapshotPath, "--no-cluster", "--phase", "deployment",
+		"--data", fixture, "--external-only", "--bundle", bundleDir, "--bundle", t.TempDir()})
+	if err == nil || !strings.Contains(err.Error(), "--bundle can only be specified once") {
+		t.Errorf("aicr validate with --bundle twice error = %v, want it refused", err)
+	}
 }

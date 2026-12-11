@@ -946,19 +946,26 @@ digest ends in `a` is absent under all three versions. The networks must not
 depend on the digest.
 
 A component the bundle leaves out, such as `dra-node-labeler` without DRA
-eviction, deploys no networks and is skipped; the bundle's releases list the
-components it deploys. The SR-IOV resource prefix is resolved from the
+eviction, is skipped when its manifests declare no secondary network, as
+the local bundle formats render them; the bundle's releases list the
+components it deploys. A left-out component whose manifests declare one
+fails with `INVALID_REQUEST`, so the check does not skip that network as
+absent from the recipe. The SR-IOV resource prefix is resolved from the
 components the bundle deploys too, so a `network-operator` the bundle leaves
 out does not set it.
 
 An image that derives the networks itself reads the recipe's refs, not the
 bundle, so with a bundle the `secondary-network-attachment` verdict needs
 validation input version 3 whatever the catalog mode
-(`requireCatalogInputVersion`); an older image's verdict is reported `other`. A Flux bundle that deploys a component but builds no
-chart from its network manifests fails with `INVALID_REQUEST`, and a
-directory that is not a bundle fails before the `--no-cluster`
-short-circuit. Nothing else ties the bundle to the recipe: a bundle of
-another recipe that builds the same charts is accepted.
+(`requireCatalogInputVersion`); an older image's verdict is reported `other`.
+A Flux bundle that deploys a component but builds no chart from a manifest
+that declares a secondary network fails with `INVALID_REQUEST`; the bundler
+builds no chart when every manifest of one renders empty, and such a
+manifest declares nothing to probe. These checks run where the inputs are
+derived, so a `--no-cluster` run makes none of them. A directory that is not
+a bundle fails before the `--no-cluster` short-circuit. Nothing else ties
+the bundle to the recipe: a bundle of another recipe that builds the same
+charts is accepted.
 
 The bundle supplies only the render context. Manifests and values are still
 read from the selected catalog and the recipe, so a value set at bundle time
@@ -1017,12 +1024,14 @@ and `digest` a recipe records as `metadata.catalog`. Every check that derives
 its expectations from the recipe catalog is listed in
 `v1.CatalogInputVersion`, so a listed check's verdict describes that catalog
 unless it is reported `other` as above. The exception is the embedded catalog
-with no inventory, where no verdict is withheld. The cutoff is per check: an
+with no inventory and no deploying bundle, where no verdict is withheld; with
+a bundle, an image below version 3 has its `secondary-network-attachment`
+verdict reported `other`. The cutoff is per check: an
 image that reports a version below a check's minimum computes that check's
 verdict from the catalog built into the image, while checks at or below the
 image's version use the caller's inputs. A version-2 image with a version-3
-`aicr`, for example, reads the caller's inputs for `expected-resources` and
-its own catalog for `secondary-network-attachment`. Such a verdict matches the
+`aicr`, for example, reads the caller's inputs for `expected-resources` and,
+without a bundle, its own catalog for `secondary-network-attachment`. Such a verdict matches the
 reported digest when the image's built-in catalog has the same contents,
 whichever builds the two come from, and not otherwise, as after an image tag
 override (`AICR_VALIDATOR_IMAGE_TAG`). It is absent when the
