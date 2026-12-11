@@ -120,7 +120,10 @@ The `eks` rows likewise do not apply to the `os=amazonlinux` leaves
 (`*-eks-amazonlinux-inference` and `h100-eks-amazonlinux-inference-dynamo`).
 Those leaves disable `nodewright-customizations` entirely (`enabled: false`),
 so no setup or tuning package is rendered and host setup and tuning must come
-from the AMI.
+from the AMI. That includes the container toolkit's device-isolation keys: set
+them through the node's `NodeConfig` (`spec.nvidiaContainerRuntime.config`), as
+described in [EKS AL2023 Container Toolkit Device
+Isolation](../../user/component-catalog.md#eks-al2023-container-toolkit-device-isolation).
 
 The `tuningEnabled` gate (default `true`; only an explicit `false` disables)
 applies uniformly across the tuning manifests: on the shared `tuning.yaml` it
