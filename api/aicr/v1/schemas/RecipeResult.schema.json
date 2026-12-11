@@ -16,6 +16,9 @@
       "items": {
         "type": "object",
         "properties": {
+          "archiveDigest": {
+            "type": "string"
+          },
           "chart": {
             "type": "string"
           },

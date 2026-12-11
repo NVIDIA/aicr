@@ -4017,6 +4017,18 @@ Bundles now pin `nvidia-network-operator.v26.7.1` on channel `v26.7` with Manual
 
 This is not a component version boundary, so `aicr upgrade-check` does not report it.
 
+### `nfd-ocp-olm`: Subscription pinned per OpenShift release
+
+Bundles now ship the NFD OperatorGroup and Subscription as ordinary release resources instead of Helm hooks, and can pin NFD: `--set nfdocpolm:openshiftVersion=<release>` installs the build pinned for that OpenShift release with Manual approval, as [NFD](../integrator/openshift.md#nfd) describes, and `subscription.startingCSV` now pins a build the same way, where earlier templates ignored it. Without either, NFD keeps following its channel, as before: under Automatic approval by default, or, with `subscription.installPlanApproval` set to `Manual`, waiting for each InstallPlan to be approved. Before upgrading:
+
+- Setting `openshiftVersion` on a cluster deployed from an earlier bundle: check the installed CSV and any InstallPlan still running, then approve, re-pin or keep Automatic approval as [Existing installs](../integrator/openshift.md#existing-installs) describes. A cluster already newer than the pinned build cannot move back to it. A pinned cluster no longer picks up in-channel upgrades on its own, including security fixes; see [Later versions](../integrator/openshift.md#later-versions).
+- On Flux, with or without `openshiftVersion`, set `spec.upgrade.serverSideApply: enabled` on the `nfd-ocp-olm` `HelmRelease` before the first upgrade if Flux first installed it client-side; otherwise the upgrade adopts the Subscription without its new spec, so a pin does not apply. The field needs helm-controller v1.5.0, so on Flux older than v2.8.0 upgrade Flux first. Do not roll back past that upgrade, including through rollback remediation you configured on the HelmRelease: the rollback removes the OperatorGroup and Subscription, the earlier hooks do not run to re-create them, and the CSV fails with `NoOperatorGroup`. Remove any upgrade remediation from this HelmRelease until the first upgrade has succeeded. See [Deployers](../integrator/openshift.md#deployers).
+- Under Manual approval, the default whenever NFD is pinned, a fresh install stops at `nfd-ocp` until NFD's InstallPlan is approved, and on Argo CD the Subscription carries `argocd.argoproj.io/ignore-healthcheck: "true"`; see [Approving the install](../integrator/openshift.md#approving-the-install) and [Deployers](../integrator/openshift.md#deployers).
+- Compatibility change with `--readiness-hooks`: the `nfd-ocp-olm` readiness gate now accepts only the CSV OLM installed for the stock `nfd` package in the `openshift-nfd` namespace, so it no longer passes on cert-manager's copied CSV. A bundle that overrides `subscription.name` passed the earlier gate on any `Succeeded` CSV in that namespace; it now times out unless you supply a matching gate as `components/nfd-ocp-olm/readiness.yaml` in the directory you pass to `aicr bundle --data`; that directory also needs a [`registry.yaml`](../integrator/data-extension.md#registryyaml-is-required).
+- Unchanged limitation: the gate does not check the version, so an older CSV of the same package also passes it. Check the pinned CSV by name as [Approving the install](../integrator/openshift.md#approving-the-install) describes.
+
+This is not a component version boundary, so `aicr upgrade-check` does not report it.
+
 ### `grove`: `v0.1.0-alpha.8` (or earlier) to `v0.1.0-alpha.12`
 
 alpha.8's `clustertopologies.grove.io` CRD (kind `ClusterTopology`, shortname

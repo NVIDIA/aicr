@@ -17,8 +17,11 @@ package recipe
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -26,6 +29,7 @@ import (
 	"aicr.run/pkg/errors"
 
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/serializer"
 	"gopkg.in/yaml.v3"
 )
 
@@ -1882,6 +1886,269 @@ func TestLoadComponentRegistry_HelmDefaultDigest(t *testing.T) {
 			}
 			if tt.name == "valid" && reg.Get("example").Helm.DefaultDigest != validDigest {
 				t.Errorf("DefaultDigest = %q, want %q", reg.Get("example").Helm.DefaultDigest, validDigest)
+			}
+		})
+	}
+}
+
+const testArchiveDigest = "sha256:0d3b0d3f8f5c2b7a9e1c4d6f8a0b2c4e6f8a0b2c4d6e8f0a1b3c5d7e9f1a3b5c"
+
+// TestDecodeRecipeResult_AcceptsArchiveDigest covers the reader half of
+// ADR-022 §3 for componentRefs[].archiveDigest: a profile RecipeResult is
+// decoded strictly, so a reader without the field rejects every recipe that
+// carries it.
+func TestDecodeRecipeResult_AcceptsArchiveDigest(t *testing.T) {
+	refs := "componentRefs:\n  - name: gpu-operator\n    type: Helm\n    source: https://charts.example.com\n" +
+		"    chart: gpu-operator\n    version: v1.0.0\n    archiveDigest: " + testArchiveDigest + "\n"
+	tests := []struct {
+		name     string
+		document string
+	}{
+		{"profile, decoded strictly", "apiVersion: " + RecipeProfileAPIVersion + "\nkind: RecipeResult\n" +
+			"metadata:\n  selectedProfile:\n    name: gpuStack\n    value: driver-installed\n    ownedPaths: {}\n" + refs},
+		{"stable, decoded leniently", "apiVersion: " + RecipeResultAPIVersion + "\nkind: RecipeResult\n" + refs},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fromYAML, err := DecodeRecipeResult([]byte(tt.document), serializer.FormatYAML)
+			if err != nil {
+				t.Fatalf("DecodeRecipeResult(YAML) error = %v", err)
+			}
+			encoded, err := json.Marshal(fromYAML)
+			if err != nil {
+				t.Fatalf("json.Marshal() error = %v", err)
+			}
+			fromJSON, err := DecodeRecipeResult(encoded, serializer.FormatJSON)
+			if err != nil {
+				t.Fatalf("DecodeRecipeResult(JSON) error = %v", err)
+			}
+			for format, result := range map[string]*RecipeResult{"YAML": fromYAML, "JSON": fromJSON} {
+				if got := result.ComponentRefs[0].ArchiveDigest; got != testArchiveDigest {
+					t.Errorf("%s ArchiveDigest = %q, want %q", format, got, testArchiveDigest)
+				}
+			}
+		})
+	}
+
+	t.Run("recipe file loads", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "recipe.yaml")
+		recipe := "apiVersion: " + RecipeResultAPIVersion + "\nkind: RecipeResult\n" +
+			"componentRefs:\n  - name: custom\n    type: Helm\n    source: https://example.invalid/charts\n" +
+			"    chart: custom\n    version: 1.2.3\n    archiveDigest: " + testArchiveDigest + "\n" +
+			"deploymentOrder: [custom]\n"
+		if err := os.WriteFile(path, []byte(recipe), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		result, err := LoadFromFileWithProvider(t.Context(), path, "", "", catalogProvider(t, smallCatalogDir(t, nil), true))
+		if err != nil {
+			t.Fatalf("LoadFromFileWithProvider() error = %v", err)
+		}
+		if got := result.ComponentRefs[0].ArchiveDigest; got != testArchiveDigest {
+			t.Errorf("ArchiveDigest = %q, want %q", got, testArchiveDigest)
+		}
+	})
+}
+
+// TestAuthoredArchiveDigestRejected covers every path that reads an authored
+// overlay or mixin. The digest comes only from the registry, and an authored
+// one would reach recipes a release before readers accept it.
+func TestAuthoredArchiveDigestRejected(t *testing.T) {
+	const wantMessage = `sets archiveDigest on component "custom"`
+	digestLine := "      archiveDigest: " + testArchiveDigest + "\n"
+	overlay := smallOverlayHeader + "direct\nspec:\n  base: base\n  criteria:\n    service: eks\n" +
+		"  componentRefs:\n    - name: custom\n" + digestLine
+	mixin := "apiVersion: aicr.run/v1beta1\nkind: RecipeMixin\nmetadata:\n  name: digest\n" +
+		"spec:\n  componentRefs:\n    - name: custom\n" + digestLine
+	writeFile := func(t *testing.T, content string) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "authored.yaml")
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	for _, tt := range []struct {
+		name, catalogPath, content string
+	}{
+		{"overlay", "overlays/direct.yaml", overlay},
+		{"mixin", "mixins/digest.yaml", mixin},
+	} {
+		withDigest := func(files map[string][]byte) { files[tt.catalogPath] = []byte(tt.content) }
+		t.Run("catalog load/"+tt.name, func(t *testing.T) {
+			_, err := LoadMetadataStoreFor(t.Context(), catalogProvider(t, smallCatalogDir(t, withDigest), true))
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, wantMessage)
+		})
+		t.Run("static catalog validation/"+tt.name, func(t *testing.T) {
+			diagnostics, err := ValidateStaticDirectory(t.Context(), smallCatalogDir(t, withDigest))
+			if err != nil {
+				t.Fatalf("ValidateStaticDirectory() error = %v", err)
+			}
+			if !slices.ContainsFunc(diagnostics, func(d StaticDiagnostic) bool {
+				return strings.Contains(d.Message, wantMessage)
+			}) {
+
+				t.Errorf("diagnostics = %+v, want one containing %q", diagnostics, wantMessage)
+			}
+		})
+		t.Run("static file validation/"+tt.name, func(t *testing.T) {
+			diagnostics, err := ValidateStatic(t.Context(), writeFile(t, tt.content), smallCatalogDir(t, nil))
+			if err != nil {
+				t.Fatalf("ValidateStatic() error = %v", err)
+			}
+			if !slices.ContainsFunc(diagnostics, func(d StaticDiagnostic) bool {
+				return d.Field == "spec.componentRefs" && strings.Contains(d.Message, wantMessage)
+			}) {
+
+				t.Errorf("diagnostics = %+v, want a spec.componentRefs diagnostic containing %q", diagnostics, wantMessage)
+			}
+		})
+	}
+
+	t.Run("overlay as recipe input", func(t *testing.T) {
+		_, err := LoadFromFileWithProvider(t.Context(), writeFile(t, overlay), "", "",
+			catalogProvider(t, smallCatalogDir(t, nil), true))
+		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, wantMessage)
+	})
+
+	t.Run("overlay without a digest still loads", func(t *testing.T) {
+		if _, err := LoadMetadataStoreFor(t.Context(), catalogProvider(t, smallCatalogDir(t, nil), true)); err != nil {
+			t.Fatalf("LoadMetadataStoreFor() error = %v", err)
+		}
+	})
+}
+
+// TestUsesRegistryChart pins the three coordinates a ref keeps to name its
+// registry entry's chart archive.
+func TestUsesRegistryChart(t *testing.T) {
+	cfg := &ComponentConfig{Name: "custom", Helm: HelmConfig{
+		DefaultRepository: "https://example.invalid/charts", DefaultChart: "alias/custom", DefaultVersion: "v1.2.3"}}
+	pinned := ComponentRef{Name: "custom", Type: ComponentTypeHelm}
+	pinned.ApplyRegistryDefaults(cfg)
+	with := func(edit func(*ComponentRef)) ComponentRef { ref := pinned; edit(&ref); return ref }
+
+	tests := []struct {
+		name string
+		ref  ComponentRef
+		cfg  *ComponentConfig
+		want bool
+	}{
+		{"registry-resolved ref, repo alias stripped", pinned, cfg, true},
+		{"version without its v prefix", with(func(r *ComponentRef) { r.Version = "1.2.3" }), cfg, true},
+		{"version override", with(func(r *ComponentRef) { r.Version = "1.2.4" }), cfg, false},
+		{"source override", with(func(r *ComponentRef) { r.Source = "https://other.invalid" }), cfg, false},
+		{"chart override", with(func(r *ComponentRef) { r.Chart = "other" }), cfg, false},
+		{"no registry entry", pinned, nil, false},
+		{"entry without a Helm chart", pinned, &ComponentConfig{Name: "custom"}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := UsesRegistryChart(tt.ref, tt.cfg); got != tt.want {
+				t.Errorf("UsesRegistryChart() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestPinnedArchiveDigest(t *testing.T) {
+	const registryDigest = "sha256:" + "1111111111111111111111111111111111111111111111111111111111111111"
+	cfg := &ComponentConfig{Name: "custom", Helm: HelmConfig{DefaultRepository: "https://example.invalid/charts",
+		DefaultChart: "custom", DefaultVersion: "1.2.3", DefaultDigest: registryDigest}}
+	undigested := &ComponentConfig{Name: "custom", Helm: HelmConfig{DefaultRepository: "https://example.invalid/charts",
+		DefaultChart: "custom", DefaultVersion: "1.2.3"}}
+	pinned := ComponentRef{Name: "custom", Type: ComponentTypeHelm}
+	pinned.ApplyRegistryDefaults(cfg)
+	with := func(digest, version string) ComponentRef {
+		ref := pinned
+		ref.ArchiveDigest = digest
+		if version != "" {
+			ref.Version = version
+		}
+		return ref
+	}
+
+	tests := []struct {
+		name    string
+		ref     ComponentRef
+		cfg     *ComponentConfig
+		want    string
+		wantErr bool
+	}{
+		{name: "registry digest for a pinned ref", ref: pinned, cfg: cfg, want: registryDigest},
+		{name: "pinned ref repeating the registry digest", ref: with(registryDigest, ""), cfg: cfg, want: registryDigest},
+		{name: "pinned ref contradicting the registry digest", ref: with(testArchiveDigest, ""), cfg: cfg, wantErr: true},
+		{name: "overridden version keeps its own digest", ref: with(testArchiveDigest, "9.9.9"), cfg: cfg, want: testArchiveDigest},
+		{name: "overridden version without a digest", ref: with("", "9.9.9"), cfg: cfg},
+		{name: "entry without a digest", ref: with(testArchiveDigest, ""), cfg: undigested, want: testArchiveDigest},
+		{name: "component absent from the registry", ref: with(testArchiveDigest, ""), want: testArchiveDigest},
+		{name: "nothing pins a digest", ref: pinned, cfg: undigested},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := PinnedArchiveDigest(tt.ref, tt.cfg)
+			if tt.wantErr {
+				errorstest.WantError(t, err, errors.ErrCodeConflict, "one of them is wrong")
+				return
+			}
+			if err != nil {
+				t.Fatalf("PinnedArchiveDigest() error = %v", err)
+			}
+			if got != tt.want {
+				t.Errorf("PinnedArchiveDigest() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestLoadRecipe_ArchiveDigestAgainstRegistry covers the file-load boundary
+// (PrepareAndValidate): a recipe whose archiveDigest contradicts the registry
+// digest for the same chart archive is rejected before anything is bundled.
+func TestLoadRecipe_ArchiveDigestAgainstRegistry(t *testing.T) {
+	const registryDigest = "sha256:" + "2222222222222222222222222222222222222222222222222222222222222222"
+	withRegistryDigest := func(files map[string][]byte) {
+		files["registry.yaml"] = bytes.Replace(files["registry.yaml"],
+			[]byte("      defaultChart: custom\n      defaultVersion: 1.2.3\n"),
+			[]byte("      defaultChart: custom\n      defaultVersion: 1.2.3\n      defaultDigest: "+registryDigest+"\n"), 1)
+	}
+	dp := catalogProvider(t, smallCatalogDir(t, withRegistryDigest), true)
+	registry, err := GetComponentRegistryFor(dp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := registry.Get("custom").Helm.DefaultDigest; got != registryDigest {
+		t.Fatalf("test registry digest = %q, want %q", got, registryDigest)
+	}
+
+	tests := []struct {
+		name, version, digest, enabled string
+		wantErr                        bool
+	}{
+		{name: "matching digest", version: "1.2.3", digest: registryDigest},
+		{name: "contradicting digest", version: "1.2.3", digest: testArchiveDigest, wantErr: true},
+		{name: "contradicting digest on a v-prefixed version", version: "v1.2.3", digest: testArchiveDigest, wantErr: true},
+		{name: "digest for another version", version: "9.9.9", digest: testArchiveDigest},
+		{name: "contradicting digest on a disabled ref", version: "1.2.3", digest: testArchiveDigest, enabled: "false"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			recipe := "apiVersion: " + RecipeResultAPIVersion + "\nkind: RecipeResult\n" +
+				"componentRefs:\n  - name: custom\n    type: Helm\n    source: https://example.invalid/charts\n" +
+				"    chart: custom\n    version: " + tt.version + "\n    archiveDigest: " + tt.digest + "\n"
+			if tt.enabled != "" {
+				recipe += "    overrides:\n      enabled: " + tt.enabled + "\n"
+			}
+			recipe += "deploymentOrder: [custom]\n"
+			path := filepath.Join(t.TempDir(), "recipe.yaml")
+			if err := os.WriteFile(path, []byte(recipe), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := LoadFromFileWithProvider(t.Context(), path, "", "", dp)
+			if tt.wantErr {
+				errorstest.WantError(t, err, errors.ErrCodeConflict, `component "custom" has archiveDigest`)
+				return
+			}
+			if err != nil {
+				t.Fatalf("LoadFromFileWithProvider() error = %v", err)
 			}
 		})
 	}

@@ -83,8 +83,8 @@ one entry per chart version, and `mirror list` adds the entry for the chart
 version the recipe deploys. With `--data`, `components/<name>/images.yaml` in
 the data directory replaces the embedded one. A declared image is listed at the
 reference the file names, whatever the override, unless it has a `template`.
-The embedded `images.yaml` files declare no `template` yet. An image with a
-template is listed at the reference the template resolves to in the chart
+Whether an image has one is in its entry in the component's `images.yaml`. An
+image with a template is listed at the reference the template resolves to in the chart
 render, so it follows a `--set` override of the registry or tag the operator
 reads. A template that does not resolve, including when the chart does not
 render, lists its image at the reference the file names with a warning. When
@@ -330,8 +330,8 @@ alias from the registry (e.g., `gpuoperator` for `gpu-operator`).
 
 `--set <component>:enabled=false` drops the component and every image its
 `images.yaml` declares. Apart from that, an override changes a declared image
-only when the image has a `template`. The embedded `images.yaml` files declare
-no `template` yet. An image with a template is listed at the reference the
+only when the image's entry in `images.yaml` has a `template`. An image with a
+template is listed at the reference the
 template resolves to in the chart render, so it follows an override that
 points the operator at another registry or tag. An image with no template is
 listed at the reference the file names whatever the override, and so is an
