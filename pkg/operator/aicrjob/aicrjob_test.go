@@ -488,3 +488,31 @@ func TestPushedDigest(t *testing.T) {
 		}
 	}
 }
+
+// TestRegistryTokenOutlastsEveryPushingJob: a pushing Job carries the registry
+// token it started with, so a cached token the operator keeps serving while
+// minting fails must outlast the Job's deadline and its termination grace
+// (the Kubernetes default of 30s when the Job sets none).
+func TestRegistryTokenOutlastsEveryPushingJob(t *testing.T) {
+	t.Parallel()
+	const kubernetesDefaultGrace = 30 * time.Second
+	for stage := range stages {
+		if !stage.Pushes() {
+			continue
+		}
+		job, err := Build(request(stage))
+		if err != nil {
+			t.Fatalf("Build(%s) = %v", stage, err)
+		}
+		lifetime := time.Duration(*job.Spec.ActiveDeadlineSeconds) * time.Second
+		if grace := job.Spec.Template.Spec.TerminationGracePeriodSeconds; grace != nil {
+			lifetime += time.Duration(*grace) * time.Second
+		} else {
+			lifetime += kubernetesDefaultGrace
+		}
+		if lifetime > defaults.RegistryTokenMinServeValidity {
+			t.Errorf("the %s Job can run %v with its grace, longer than RegistryTokenMinServeValidity (%v)",
+				stage, lifetime, defaults.RegistryTokenMinServeValidity)
+		}
+	}
+}

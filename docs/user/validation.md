@@ -1158,6 +1158,40 @@ mechanism is a validation failure by design, never a silent fallback to the
 other mechanism. Only recipe-less standalone runs (`unspecified`) keep the
 capability-driven automatic selection.
 
+## Checking a cluster for Snapshot
+
+The `snapshot-requirements` deployment check verifies that a cluster meets the prerequisites of Snapshot ([ai-dynamo/snapshot](https://github.com/ai-dynamo/snapshot), GPU checkpoint/restore). It is unrelated to the `aicr snapshot` command, which captures cluster state.
+
+It runs only for a recipe that declares the `snapshot` component and skips otherwise. No stock recipe declares `snapshot`, so a recipe that does must also list the check in its deployment checks:
+
+```yaml
+validation:
+  deployment:
+    checks:
+      - snapshot-requirements
+```
+
+It evaluates every requirement and reports all that fail. If the GPU nodes cannot be listed, or no node carries `nvidia.com/gpu.present=true`, `gpu-nodes` fails and says so, and the four node requirements (`kernel`, `container-runtime`, `driver`, `mig`) are not evaluated.
+
+| Requirement | Passes when |
+|-------------|-------------|
+| `gpu-nodes` | At least one node carries `nvidia.com/gpu.present=true` |
+| `kernel` | Every GPU node runs Linux 5.13 or newer |
+| `container-runtime` | Every GPU node runs the same runtime, containerd or CRI-O. The node agent is configured for one runtime, so GPU nodes on more than one fail, naming which nodes run which |
+| `driver` | Every GPU node reports a CUDA driver major version of 580 or newer |
+| `mig` | No GPU node has MIG enabled |
+| `gpu-operator` | The GPU Operator is 26.3 or newer; a release candidate counts as its release. An image pinned by digest only has no version to compare and fails unless the Deployment carries the `app.kubernetes.io/version` label or the `nvidia.com/gpu-operator-version` annotation. An OLM install (OpenShift) pins the image that way, and OLM drops a label or annotation you add when it rewrites the Deployment at an operator install or upgrade, so set it again after each |
+| `checkpoint-store` | The Snapshot operator Deployment (a name ending in `-operator` and the label `app.kubernetes.io/component=operator`) exists, and the checkpoint claim it mounts exists, is bound, is a filesystem claim, and is ReadWriteMany. A ReadWriteOnce claim fails, also on a cluster with one GPU node |
+| `privileged-namespace` | The snapshot namespace exists and admits the privileged node agent. A `pod-security.kubernetes.io/enforce` level other than `privileged` fails. Once the agent DaemonSet targets a node, the result rests on the agent's own pods, because the DaemonSet controller creates them and admission can weigh who creates a pod (OpenShift SCCs do): it passes when the DaemonSet has a pod on every node it targets, and otherwise fails with the newest `FailedCreate` event on the DaemonSet. Before that, `enforce=privileged` passes on the label, and with no label the API server is asked, as a server-side dry run, to admit a pod shaped like the node agent: privileged, with the host paths the agent mounts for the runtime the GPU nodes report (containerd's when none is known). The validator sends that dry run, so it shows admission for the validator's identity only. Only a Pod Security refusal gets the advice to label the namespace privileged; another refusal, such as a policy webhook's or a ValidatingAdmissionPolicy's denial (whatever status code it carries) or an exhausted ResourceQuota, fails with its message; any other error means admission was not evaluated. Admission webhooks that act on pod creation may see the dry run |
+
+The deployment phase runs after the install, so a missing operator Deployment, checkpoint claim or snapshot namespace is a failure.
+
+The thresholds are the prerequisites in Snapshot's documentation, so a cluster below a documented floor fails even if checkpoint and restore work on it. The snapshot namespace is the `namespace` of the recipe's `snapshot` component, or `snapshot`.
+
+Snapshot's documentation asks for a ReadWriteMany checkpoint store. A ReadWriteOnce store can work when the node agent and the operator share one GPU node, and [ai-dynamo/snapshot#625](https://github.com/ai-dynamo/snapshot/pull/625) proposes to document it. Until Snapshot documents it, the check requires ReadWriteMany.
+
+A prerequisite that cannot be read is a failure. The check reports one error code for the run: `UNAUTHORIZED` if a read that a requirement rests on was denied, else `TIMEOUT` if one timed out, else `SERVICE_UNAVAILABLE` if the API server could not serve one or the connection dropped, and otherwise `INTERNAL`, which also covers unmet requirements. A read that only explains a failure, such as the agent DaemonSet's events, does not set the code.
+
 ## Running all phases
 
 ```bash
