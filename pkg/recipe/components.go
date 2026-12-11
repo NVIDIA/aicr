@@ -1102,9 +1102,6 @@ func (r *ComponentRegistry) validateArgoCDWhenComponents() []error {
 	return errs
 }
 
-// validateArgoCDSyncRetry rejects a registry argocd.syncRetry that would not
-// retry: a component default exists to add retries, so its limit must be at
-// least 1.
 // validateDiffAPIVersions runs at load, so an external registry cannot hand
 // helm-diff a malformed --api-versions value either.
 func validateDiffAPIVersions(comp *ComponentConfig) error {
@@ -1125,6 +1122,9 @@ func validateDiffAPIVersions(comp *ComponentConfig) error {
 	return nil
 }
 
+// validateArgoCDSyncRetry rejects a registry argocd.syncRetry that would not
+// retry: a component default exists to add retries, so its limit must be at
+// least 1.
 func validateArgoCDSyncRetry(comp *ComponentConfig) error {
 	retry := comp.ArgoCD.SyncRetry
 	if retry == nil || retry.Limit >= 1 {
