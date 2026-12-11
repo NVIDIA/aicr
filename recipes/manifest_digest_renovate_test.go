@@ -15,10 +15,12 @@
 package recipes
 
 import (
+	"bytes"
 	"io/fs"
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -31,6 +33,9 @@ import (
 // crdDigestLineRE finds every digest held in a CRD sibling field, the two
 // shapes the crd-digest Renovate managers exist to rotate.
 var crdDigestLineRE = regexp.MustCompile(`(?m)^\s*(?:version|containerSHA):\s*["']?(sha256:[a-f0-9]{64})`)
+
+// probeDigest stands in for one matched digest at a time. No manifest holds it.
+var probeDigest = "sha256:" + strings.Repeat("0", 64)
 
 // crdDigestMatchStrings returns the crd-digest customManager matchStrings
 // from .github/renovate.json5, keyed by the CRD field holding the digest.
@@ -103,27 +108,32 @@ func TestCRDDigestPinsAreRenovateTracked(t *testing.T) {
 		if len(pinned) == 0 {
 			return nil
 		}
-		images, perr := bom.ExtractImagesFromYAML(data)
-		if perr != nil {
-			t.Errorf("%s: parse: %v", p, perr)
-			return nil
-		}
-		extracted := map[string]bool{}
-		for _, img := range images {
-			extracted[img] = true
+		if bytes.Contains(data, []byte(probeDigest)) {
+			t.Fatalf("%s already holds the probe digest %s", p, probeDigest)
 		}
 
 		matched := map[string]int{}
 		for field, re := range matchers {
 			dep, tag, digest := re.SubexpIndex("depName"), re.SubexpIndex("currentValue"), re.SubexpIndex("currentDigest")
-			for _, m := range re.FindAllStringSubmatch(string(data), -1) {
-				matched[m[digest]]++
-				ref := m[dep] + "@" + m[digest]
+			for _, m := range re.FindAllSubmatchIndex(data, -1) {
+				group := func(i int) string { return string(data[m[2*i]:m[2*i+1]]) }
+				matched[group(digest)]++
+				name := group(dep)
 				if field == "containerSHA" {
-					ref = m[dep] + ":" + m[tag] + "@" + m[digest]
+					name += ":" + group(tag)
 				}
-				if !extracted[ref] {
-					t.Errorf("%s: Renovate would rotate %q, which the manifest's fields do not name", p, ref)
+				// Only the descriptor owning this field can name the probe
+				// digest, so another image in the file, such as a container
+				// env value, cannot vouch for the depName.
+				probe := slices.Concat(data[:m[2*digest]], []byte(probeDigest), data[m[2*digest+1]:])
+				images, perr := bom.ExtractImagesFromYAML(probe)
+				if perr != nil {
+					t.Errorf("%s: parse: %v", p, perr)
+					continue
+				}
+				if !slices.Contains(images, name+"@"+probeDigest) {
+					t.Errorf("%s: Renovate would rotate %q, which the manifest's fields do not name",
+						p, name+"@"+group(digest))
 				}
 			}
 		}
