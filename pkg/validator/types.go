@@ -103,6 +103,10 @@ type Validator struct {
 	// catalog. When nil, catalog.Load falls back to the package-global provider.
 	dataProvider recipe.DataProvider
 
+	// bundleDir is the bundle that deployed the recipe (WithBundle). Empty
+	// derives secondary networks without one.
+	bundleDir string
+
 	// kubeClientFactory is an internal test seam for explicit-path client
 	// creation. Production validators leave it nil and use BuildKubeClient.
 	kubeClientFactory kubeClientFactory

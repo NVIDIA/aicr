@@ -25,6 +25,8 @@ import (
 	"time"
 
 	bundleconfig "aicr.run/pkg/bundler/config"
+	aicrerrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/recipe"
 	"gopkg.in/yaml.v3"
 )
@@ -244,5 +246,28 @@ func TestStandaloneFixtureValidateStateUsesTheFixtureCatalog(t *testing.T) {
 	}
 	if !slices.Equal(checks, []string{"secondary-network-attachment"}) {
 		t.Errorf("deployment checks = %v, want only the fixture's secondary-network-attachment", checks)
+	}
+}
+
+// WithValidationBundle reaches the validator: a directory that is not a
+// bundle fails the run, without a cluster, where the same run without the
+// option passes.
+func TestStandaloneFixtureValidateStateReadsTheBundle(t *testing.T) {
+	client := fixtureClient(t, standaloneFixtureDir(t))
+	result, err := client.ResolveRecipe(t.Context(), RecipeRequest{Service: "eks", Intent: "training"})
+	if err != nil {
+		t.Fatalf("ResolveRecipe() error = %v", err)
+	}
+	validate := func(opts ...ValidateOption) error {
+		opts = append([]ValidateOption{WithValidationNoCluster(true), WithValidationPhases(PhaseDeployment)}, opts...)
+		_, verr := client.ValidateState(t.Context(), result, &Snapshot{}, opts...)
+		return verr
+	}
+	if err = validate(); err != nil {
+		t.Fatalf("ValidateState() without a bundle error = %v", err)
+	}
+	err = validate(WithValidationBundle(t.TempDir()))
+	if errorstest.ReportedCode(err) != aicrerrors.ErrCodeNotFound || !strings.Contains(err.Error(), "bundle-info.yaml") {
+		t.Errorf("ValidateState() with a directory that is not a bundle error = %v, want NOT_FOUND naming bundle-info.yaml", err)
 	}
 }
