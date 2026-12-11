@@ -247,7 +247,7 @@ func TestFinishValidationExpiredOutputBudget(t *testing.T) {
 
 // TestFinishValidationWritesAfterWriterCreation guards that the partial-output
 // budget is checked only before the writer exists. Creating a file output
-// truncates it, so a check after creation would abandon an empty file.
+// creates the file, so a check after creation would abandon an empty one.
 func TestFinishValidationWritesAfterWriterCreation(t *testing.T) {
 	client, rec := phaseLogRecipe(t) // Outside the bubble: the client is not part of the timing.
 	synctest.Test(t, func(t *testing.T) {

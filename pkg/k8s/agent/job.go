@@ -324,6 +324,13 @@ func (d *Deployer) buildEnvVars() []corev1.EnvVar {
 		})
 	}
 
+	if d.config.RequireNetworkTopology {
+		envVars = append(envVars, corev1.EnvVar{
+			Name:  "AICR_REQUIRE_NETWORK_TOPOLOGY",
+			Value: strconv.FormatBool(true),
+		})
+	}
+
 	// The runtime-class path requests no GPU resource of its own, so AICR sets
 	// NVIDIA_VISIBLE_DEVICES=all on the agent container explicitly.
 	if d.config.RuntimeClassName != "" {

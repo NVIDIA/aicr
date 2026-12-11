@@ -137,12 +137,28 @@ func TestNodeSnapshotter_Measure(t *testing.T) {
 		}
 	})
 
-	t.Run("fails when the network collector fails", func(t *testing.T) {
+	t.Run("skips a failed network collector", func(t *testing.T) {
 		ser := &mockSerializer{}
-		networkErr := errors.New(errors.ErrCodeNotFound, "no nic-configuration-daemon")
 		snapshotter := &NodeSnapshotter{
 			Version:    "1.0.0",
-			Factory:    &mockFactory{networkError: networkErr},
+			Factory:    &mockFactory{networkError: errors.New(errors.ErrCodeNotFound, "no nic-configuration-daemon")},
+			Serializer: ser,
+		}
+
+		if err := snapshotter.Measure(context.Background()); err != nil {
+			t.Fatalf("Measure() = %v, want nil", err)
+		}
+		if ser.data == nil {
+			t.Error("no snapshot was serialized")
+		}
+	})
+
+	t.Run("fails when a required network collector fails", func(t *testing.T) {
+		t.Setenv(requireNetworkTopologyEnv, "true")
+		ser := &mockSerializer{}
+		snapshotter := &NodeSnapshotter{
+			Version:    "1.0.0",
+			Factory:    &mockFactory{networkError: errors.New(errors.ErrCodeNotFound, "no nic-configuration-daemon")},
 			Serializer: ser,
 		}
 

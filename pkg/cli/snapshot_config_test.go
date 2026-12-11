@@ -582,6 +582,7 @@ func TestSnapshotCmdOptions_ToAgentConfig(t *testing.T) {
 		aksGPUPoolsPath:    "/aks/pools.json",
 		gkeGPUPoolsPath:    "/gke/pools.json",
 		discoverNetwork:    true,
+		bootstrapNICDaemon: true,
 		requests:           corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1")},
 		limits:             corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("2Gi")},
 		tmplOpts: &snapshotTemplateOptions{
@@ -618,6 +619,7 @@ func TestSnapshotCmdOptions_ToAgentConfig(t *testing.T) {
 		{"AKSGPUPoolsPath", ac.AKSGPUPoolsPath, "/aks/pools.json"},
 		{"GKEGPUPoolsPath", ac.GKEGPUPoolsPath, "/gke/pools.json"},
 		{"DiscoverNetwork", ac.DiscoverNetwork, true},
+		{"BootstrapNICDaemon", ac.BootstrapNICDaemon, true},
 		{"NameBase", ac.NameBase, name},
 	}
 	for _, w := range wants {

@@ -105,7 +105,7 @@ type Collector struct {
 	// DiscoverNetwork enables read-only live discovery via l8k's
 	// DiscoverReadOnly. It requires the Network Operator's
 	// nic-configuration-daemon to already be running; when it is not,
-	// Collect returns ErrCodeNotFound, which fails the snapshot.
+	// Collect returns ErrCodeNotFound.
 	DiscoverNetwork bool
 
 	// KubeconfigPath overrides the kubeconfig used by the live-discovery
