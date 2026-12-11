@@ -24,9 +24,9 @@
 # owns the CRD, a Helm upgrade of that release to a manifest that no longer
 # holds it, or an Argo CD sync that prunes it, deletes it, and with it every
 # job of its kind in the cluster. Helm reads keep from the release's stored
-# manifest, so it has to ship in the bundle. Neither stops an explicit kubectl
-# delete. Keep both when re-vendoring (TestKubeflowTrainingOperatorVendoredCRDs
-# checks them).
+# manifest when it uninstalls the release, so it has to ship in the bundle.
+# Neither stops an explicit kubectl delete. Keep both when re-vendoring
+# (TestKubeflowTrainingOperatorVendoredCRDs checks them).
 #
 # Nothing else is changed. The descriptions are 60% of these CRDs: with them,
 # the Helm release record (chart templates and rendered manifest, gzipped and

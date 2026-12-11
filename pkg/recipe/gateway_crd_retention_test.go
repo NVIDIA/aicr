@@ -31,8 +31,8 @@ import (
 // the release that owns the CRD, a Helm upgrade of that release to a manifest
 // that no longer holds it, or an Argo CD sync that prunes it, deletes it, with
 // every resource of its kind. Helm reads keep from the release's stored
-// manifest, so they have to ship in the bundle that installs the CRD, not only
-// on the live object.
+// manifest when it uninstalls the release, so they have to ship in the bundle
+// that installs the CRD, not only on the live object.
 var crdRetentionGuards = map[string]string{
 	"helm.sh/resource-policy":         "keep",
 	"argocd.argoproj.io/sync-options": "Delete=false,Prune=false",
