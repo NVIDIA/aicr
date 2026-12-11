@@ -317,7 +317,37 @@ reviews:
     from: 26.7.1
     to: 26.10.1
     candidates:
-      - minor 26.10.1
+      - minor 26.10.0   # report run 47770184304 (2026-12-07)
+      - minor 26.10.1   # from the NGC chart (2026-12-11), ahead of any report
+    recommends: "26.10.1"
+    verdict: take
+    reviewed: 2026-12-11
+    reason: >-
+      No values path lost; the 19 CRDs keep their served versions and only
+      gain fields. 26.10.1 differs from 26.10.0 in image tags only, and its
+      maintenance-operator image carries the Pod-cache fix
+      (Mellanox/maintenance-operator#277) that 26.10.0 lacks. The NVLink 5
+      note is a GPU Operator known issue (nvlsm holds ib_umad during a
+      containerized DOCA-OFED install), not specific to this release.
+    revisit_when: "#4308 lands"
+  - component: nktp
+    from: 0.2.0
+    to: 0.3.0
+    candidates:
+      - minor 0.3.0
+    verdict: defer
+    reviewed: 2026-11-23
+    reason: >-
+      Upstream (dsx-ai-factory/nvke-telemetry-pipeline) requires applying the
+      OTel CRDs before helm upgrade, and every node now needs a writable
+      hostPath at /var/lib/nktp/log-checkpoints (on by default). A manual
+      record with steps for all five deployers.
+    revisit_when: the nktp owner confirms the CRD ordering and hostPath for NVKE
+  - component: node-problem-detector
+    from: 2.4.1
+    to: 2.4.2
+    candidates:
+      - patch 2.4.2
     verdict: take
     reviewed: 2026-12-21
     reason: >-

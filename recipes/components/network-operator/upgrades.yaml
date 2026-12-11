@@ -16,15 +16,19 @@ apiVersion: aicr.run/v1beta1
 kind: ComponentUpgrades
 component: network-operator
 transitions:
-  # Manual rather than safe: only the NVKE GB200 and Vera Rubin NVL72 training leaves pin
-  # 26.10.0, and neither has run the in-place path live. A run that keeps a
-  # pod starting more than an hour after the rollout can flip this to safe.
+  # Manual rather than safe: no leaf has run the in-place path live. A run
+  # that keeps a pod starting more than an hour after the rollout on a
+  # thick-multus leaf, and one covering a DOCA driver leaf, can flip this to
+  # safe.
   - from: ">=26.7.1 <26.10.0"
-    to: "=26.10.0"
+    to: ">=26.10.0 <26.11.0"
+    skips: ["26.10.1"]
     verdict: manual
     summary: >-
-      26.10.0 updates the CRDs in place (NicClusterPolicy only gains fields)
-      and rolls the operator, the SR-IOV operator and their operands. Where
+      The 26.10 line updates the CRDs in place (NicClusterPolicy only gains
+      fields) and rolls the operator, the SR-IOV operator and their operands.
+      The ceiling covers the whole line: 26.10.1 is a patch with no chart
+      template or CRD change. Where
       the NicClusterPolicy sets secondaryNetwork.multus.deploymentType: thick
       (the NVKE GB200 and Vera Rubin NVL72 training leaves), the same apply switches
       multus from thin to thick: the operator replaces the kube-multus-ds pods
@@ -45,7 +49,7 @@ transitions:
       after a 10-second delay that equals the pod's termination grace period.
       That file sorts ahead of the thin conf and calls a multus-shim nothing
       listens to, so delete it on each node once the thin pods run. Fresh
-      installations at 26.10.0 do not cross this transition.
+      installations on the 26.10 line do not cross this transition.
     affectedResources:
       - group: mellanox.com
         kinds: [NicClusterPolicy]
@@ -107,7 +111,7 @@ transitions:
               check covers new pods only; recreate-unattached-pods covers the
               ones admitted during the rollout.
             reason: >-
-              Ready means the 26.10.0 operator reconciled the policy. On a
+              Ready means the 26.10 operator reconciled the policy. On a
               thick-multus cluster, a pod that fails sandbox creation with
               Unauthorized an hour later means a node still runs thin multus.
       - deployers: [helm]
@@ -169,7 +173,7 @@ transitions:
               check covers new pods only; recreate-unattached-pods covers the
               ones admitted during the rollout.
             reason: >-
-              Ready means the 26.10.0 operator reconciled the policy. On a
+              Ready means the 26.10 operator reconciled the policy. On a
               thick-multus cluster, a pod that fails sandbox creation with
               Unauthorized an hour later means a node still runs thin multus.
       - deployers: [terraform]
@@ -232,7 +236,7 @@ transitions:
               check covers new pods only; recreate-unattached-pods covers the
               ones admitted during the rollout.
             reason: >-
-              Ready means the 26.10.0 operator reconciled the policy. On a
+              Ready means the 26.10 operator reconciled the policy. On a
               thick-multus cluster, a pod that fails sandbox creation with
               Unauthorized an hour later means a node still runs thin multus.
       - steps:
@@ -292,13 +296,28 @@ transitions:
               check covers new pods only; recreate-unattached-pods covers the
               ones admitted during the rollout.
             reason: >-
-              Ready means the 26.10.0 operator reconciled the policy. On a
+              Ready means the 26.10 operator reconciled the policy. On a
               thick-multus cluster, a pod that fails sandbox creation with
               Unauthorized an hour later means a node still runs thin multus.
     references:
       - https://github.com/Mellanox/network-operator/releases/tag/v26.10.0
       - https://github.com/Mellanox/network-operator/blob/v26.10.0/manifests/state-multus-cni/0050-multus-ds.yml
       - https://github.com/Mellanox/network-operator/issues/1363
+  - from: ">=26.10.0 <26.10.1"
+    to: "26.10.1"
+    verdict: safe
+    verifiedBy: >-
+      Upstream release notes v26.10.1 (Mellanox/network-operator), which list
+      dependency, base image and DOCA driver default updates and no breaking
+      change. The 26.10.1 chart differs from 26.10.0 only in image tags: its
+      templates, values keys and CRDs are identical. The
+      maintenance-operator image it pins adds the fix that stops caching every
+      Pod (Mellanox/maintenance-operator#277).
+    summary: >-
+      Patch release; CRDs and chart templates are unchanged and only the
+      operator and operand image tags move. Nothing to change on upgrade.
+    references:
+      - https://github.com/Mellanox/network-operator/releases/tag/v26.10.1
   # Manual rather than safe: the in-place path has not been run live. A run
   # covering the AICR NicClusterPolicy and DOCA driver pins can flip this to
   # safe with that run in verifiedBy.
