@@ -167,10 +167,10 @@ spec:
     # ofedDriver: NVKE runs the host's inbox mlx5_core, and DOCA-OFED must not
     # be installed on these nodes.
     #
-    # Pinned to chart 26.10.0, ahead of the registry default, for thick multus
-    # (the first release with secondaryNetwork.multus.deploymentType): NVKE
-    # disables service-account token extension, so thin multus loses its
-    # token after an hour and pod creation on the node stops (#3482).
+    # Needs chart 26.10.0 or later for thick multus (the first release with
+    # secondaryNetwork.multus.deploymentType): NVKE disables service-account
+    # token extension, so thin multus loses its token after an hour and pod
+    # creation on the node stops (#3482).
     #
     # Needs chart 26.7.1 or later in any case. The daemon in 26.7.0 has no
     # firmware-discovery fallback, so a flint failure is fatal, and flint
@@ -191,7 +191,6 @@ spec:
     # and the default route, so it cannot be carved.
     - name: network-operator
       type: Helm
-      version: "26.10.0"
       valuesFile: components/network-operator/values-nvke-gb200.yaml
       manifestFiles:
         - components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml

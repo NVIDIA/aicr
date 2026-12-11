@@ -30,7 +30,7 @@ The catalog lists the driver version that the default chart render carries. Vers
 ## Summary
 
 - Components: **65**
-- Unique images: **192**
+- Unique images: **190**
 - Distinct registries: **13**
 
 Registries: `602401143452.dkr.ecr.us-west-2.amazonaws.com`, `cr.agentgateway.dev`, `cr.eu-north1.nebius.cloud`, `docker.io`, `gcr.io`, `ghcr.io`, `gke.gcr.io`, `nvcr.io`, `public.ecr.aws`, `quay.io`, `registry.access.redhat.com`, `registry.k8s.io`, `us-docker.pkg.dev`
@@ -75,7 +75,7 @@ _Rendering fidelity:_ `catalog-parity: charts are rendered with the shared recip
 | mariadb-operator | helm | mariadb-operator | 26.10.2 | 1 |
 | mariadb-operator-crds | helm | mariadb-operator-crds | 26.10.2 | 0 |
 | mpi-operator | manifest | — | — | 1 |
-| network-operator | helm | nvidia/network-operator | 26.7.1 | 21 |
+| network-operator | helm | nvidia/network-operator | 26.10.1 | 21 |
 | network-operator-ocp | manifest | — | — | 0 |
 | network-operator-ocp-olm | manifest | — | — | 0 |
 | nfd | helm | node-feature-discovery | 0.20.1 | 1 |
@@ -116,7 +116,6 @@ from the component's registry default above.
 |-----------|-----------------|-------------|--------|
 | kubeflow-trainer | 2.2.1 | gb300-eks-ubuntu-training-kubeflow | 4 |
 | network-operator | 25.7.0 | b300-mk8s-ubuntu-inference-dynamo | 21 |
-| network-operator | 26.10.0 | gb200-nvke-ubuntu-training, vera-rubin-nvl72-nvke-ubuntu-training | 21 |
 
 ## Images by component
 
@@ -319,18 +318,18 @@ _No images extracted._
 - `ghcr.io/mellanox/nic-configuration-operator-daemon@sha256:35e38f05004116ee3c0489c9da9dc0639d69e0a75e9a5b90a5a44be2cdee72bd`
 - `ghcr.io/mellanox/nic-configuration-operator@sha256:8e2247c3832bdbd8f046731a2be1cfbf446e2ff8eb1b173b7dea8965ed470796`
 - `ghcr.io/mellanox/nvidia-k8s-ipam@sha256:47e1bb84ac97f9af49f97b49c2de44b4ba82b890b487880edc5c9adf86a176f7`
-- `nvcr.io/nvidia/cloud-native/network-operator:v26.7.1`
+- `nvcr.io/nvidia/cloud-native/network-operator:v26.10.1`
 - `nvcr.io/nvidia/doca/doca_telemetry@sha256:f0d3c4a00616343e74e465e259a7475d69920a8dbff530117253cb1939e366f6`
 - `nvcr.io/nvidia/mellanox/doca-driver:doca3.2.0-25.10-1.2.8.0-2-ubuntu24.04-amd64`
 - `nvcr.io/nvidia/mellanox/doca-driver:doca3.4.0-26.04-0.8.6.0-0-ubuntu24.04-arm64`
-- `nvcr.io/nvidia/mellanox/k8s-rdma-shared-dev-plugin@sha256:842b3816c66623cef061daf9d904c411085c525898e8b95777e531d77b3a7b4e`
-- `nvcr.io/nvidia/mellanox/multus-cni@sha256:f4539e04013284b4c37021766852a8702190ac4b7d4e100dd15a5da883a43ec8`
-- `nvcr.io/nvidia/mellanox/network-operator-init-container:network-operator-v26.7.1`
-- `nvcr.io/nvidia/mellanox/nic-configuration-operator-daemon@sha256:77437fd7b9b6737b811d639266d77e46b50527fda192c6dd0d639fe0cb0468a4`
-- `nvcr.io/nvidia/mellanox/nic-configuration-operator@sha256:50e3114bc7ead03c62ba8924fc274592243bb7fd6c994406db5a53c07fdbb13d`
-- `nvcr.io/nvidia/mellanox/nvidia-k8s-ipam@sha256:f2f35a3576a03ef1f05a589185f8150f49ca0d60019917ad8a2a8749688c1b32`
-- `nvcr.io/nvidia/mellanox/plugins@sha256:75408477333bb2aed761dafb521f34c91f734f969384882bb385ab1c892ccbdf`
-- `nvcr.io/nvidia/mellanox/rdma-cni:network-operator-v26.7.1@sha256:7e5935818437bdeb3461f1c8a7107e2725dcba30a62e14bffcdaa4ea703d70f3`
+- `nvcr.io/nvidia/mellanox/k8s-rdma-shared-dev-plugin@sha256:7a7be1a7a3ad4a57eaa2397ddeec23f9746a0d069fbb4b42772575104b786e11`
+- `nvcr.io/nvidia/mellanox/multus-cni@sha256:0ccf0166d970367966c7c747b5e3d9c53a62a23832351c0505cf137fabcdc457`
+- `nvcr.io/nvidia/mellanox/network-operator-init-container:network-operator-v26.10.1`
+- `nvcr.io/nvidia/mellanox/nic-configuration-operator-daemon@sha256:1b9a3aadd1845bba7a4f7304ecc168711d45f7b299643f8fcb8a78a0b54f1a1b`
+- `nvcr.io/nvidia/mellanox/nic-configuration-operator@sha256:d7f67cff0cd07756b28cd0c4b517e0e6aae130d000360bd3428b0100bee94aa9`
+- `nvcr.io/nvidia/mellanox/nvidia-k8s-ipam@sha256:562a435ce3c1fc01e454ce769a1c673a8074432c2ba8a1eff88a46cf745ce285`
+- `nvcr.io/nvidia/mellanox/plugins@sha256:cc0365370672a9e305bc981ba43866e54128add78f979a3a7de312c99b9a4876`
+- `nvcr.io/nvidia/mellanox/rdma-cni:network-operator-v26.10.1@sha256:22b33071907d2bcfbef05a9368b5e89131867e5431ad0bbb50aefc1aff75540c`
 
 ### network-operator-ocp
 
@@ -558,38 +557,14 @@ _No images extracted._
 - `nvcr.io/nvidia/doca/doca_telemetry@sha256:f0d3c4a00616343e74e465e259a7475d69920a8dbff530117253cb1939e366f6`
 - `nvcr.io/nvidia/mellanox/doca-driver:doca3.2.0-25.10-1.2.8.0-2-ubuntu24.04-amd64`
 - `nvcr.io/nvidia/mellanox/doca-driver:doca3.4.0-26.04-0.8.6.0-0-ubuntu24.04-arm64`
-- `nvcr.io/nvidia/mellanox/k8s-rdma-shared-dev-plugin@sha256:842b3816c66623cef061daf9d904c411085c525898e8b95777e531d77b3a7b4e`
-- `nvcr.io/nvidia/mellanox/multus-cni@sha256:f4539e04013284b4c37021766852a8702190ac4b7d4e100dd15a5da883a43ec8`
+- `nvcr.io/nvidia/mellanox/k8s-rdma-shared-dev-plugin@sha256:7a7be1a7a3ad4a57eaa2397ddeec23f9746a0d069fbb4b42772575104b786e11`
+- `nvcr.io/nvidia/mellanox/multus-cni@sha256:0ccf0166d970367966c7c747b5e3d9c53a62a23832351c0505cf137fabcdc457`
 - `nvcr.io/nvidia/mellanox/network-operator-init-container:network-operator-v25.7.0`
-- `nvcr.io/nvidia/mellanox/nic-configuration-operator-daemon@sha256:77437fd7b9b6737b811d639266d77e46b50527fda192c6dd0d639fe0cb0468a4`
-- `nvcr.io/nvidia/mellanox/nic-configuration-operator@sha256:50e3114bc7ead03c62ba8924fc274592243bb7fd6c994406db5a53c07fdbb13d`
-- `nvcr.io/nvidia/mellanox/nvidia-k8s-ipam@sha256:f2f35a3576a03ef1f05a589185f8150f49ca0d60019917ad8a2a8749688c1b32`
-- `nvcr.io/nvidia/mellanox/plugins@sha256:75408477333bb2aed761dafb521f34c91f734f969384882bb385ab1c892ccbdf`
-- `nvcr.io/nvidia/mellanox/rdma-cni:network-operator-v26.7.1@sha256:7e5935818437bdeb3461f1c8a7107e2725dcba30a62e14bffcdaa4ea703d70f3`
-
-### network-operator@26.10.0 (variant)
-
-- `cr.eu-north1.nebius.cloud/marketplace/nebius/nvidia-network-operator/image/doca-driver:doca3.1.0-25.07-0.9.7.0-0-ubuntu24.04-amd64`
-- `docker.io/library/busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4`
-- `ghcr.io/k8snetworkplumbingwg/multus-cni@sha256:6bebbda31416810875367484b8125026b2816885b79c89c2df863a6ed77dd4a6`
-- `ghcr.io/k8snetworkplumbingwg/plugins@sha256:fd99966bdb5e7e7dc674aba612cecd224fffb8a4b37c0c384b7a60cb804023f4`
-- `ghcr.io/k8snetworkplumbingwg/sriov-network-device-plugin@sha256:cabce074d10a0f1d62135e2cc5442d65b49094b95b8297fdd024a1a5f461319f`
-- `ghcr.io/mellanox/k8s-rdma-shared-dev-plugin@sha256:9f468fdc4449e65e4772575f83aa85840a00f97165f9a00ba34695c91d610fbd`
-- `ghcr.io/mellanox/nic-configuration-operator-daemon@sha256:35e38f05004116ee3c0489c9da9dc0639d69e0a75e9a5b90a5a44be2cdee72bd`
-- `ghcr.io/mellanox/nic-configuration-operator@sha256:8e2247c3832bdbd8f046731a2be1cfbf446e2ff8eb1b173b7dea8965ed470796`
-- `ghcr.io/mellanox/nvidia-k8s-ipam@sha256:47e1bb84ac97f9af49f97b49c2de44b4ba82b890b487880edc5c9adf86a176f7`
-- `nvcr.io/nvidia/cloud-native/network-operator:v26.10.0`
-- `nvcr.io/nvidia/doca/doca_telemetry@sha256:f0d3c4a00616343e74e465e259a7475d69920a8dbff530117253cb1939e366f6`
-- `nvcr.io/nvidia/mellanox/doca-driver:doca3.2.0-25.10-1.2.8.0-2-ubuntu24.04-amd64`
-- `nvcr.io/nvidia/mellanox/doca-driver:doca3.4.0-26.04-0.8.6.0-0-ubuntu24.04-arm64`
-- `nvcr.io/nvidia/mellanox/k8s-rdma-shared-dev-plugin@sha256:842b3816c66623cef061daf9d904c411085c525898e8b95777e531d77b3a7b4e`
-- `nvcr.io/nvidia/mellanox/multus-cni@sha256:f4539e04013284b4c37021766852a8702190ac4b7d4e100dd15a5da883a43ec8`
-- `nvcr.io/nvidia/mellanox/network-operator-init-container:network-operator-v26.10.0`
-- `nvcr.io/nvidia/mellanox/nic-configuration-operator-daemon@sha256:77437fd7b9b6737b811d639266d77e46b50527fda192c6dd0d639fe0cb0468a4`
-- `nvcr.io/nvidia/mellanox/nic-configuration-operator@sha256:50e3114bc7ead03c62ba8924fc274592243bb7fd6c994406db5a53c07fdbb13d`
-- `nvcr.io/nvidia/mellanox/nvidia-k8s-ipam@sha256:f2f35a3576a03ef1f05a589185f8150f49ca0d60019917ad8a2a8749688c1b32`
-- `nvcr.io/nvidia/mellanox/plugins@sha256:75408477333bb2aed761dafb521f34c91f734f969384882bb385ab1c892ccbdf`
-- `nvcr.io/nvidia/mellanox/rdma-cni:network-operator-v26.7.1@sha256:7e5935818437bdeb3461f1c8a7107e2725dcba30a62e14bffcdaa4ea703d70f3`
+- `nvcr.io/nvidia/mellanox/nic-configuration-operator-daemon@sha256:1b9a3aadd1845bba7a4f7304ecc168711d45f7b299643f8fcb8a78a0b54f1a1b`
+- `nvcr.io/nvidia/mellanox/nic-configuration-operator@sha256:d7f67cff0cd07756b28cd0c4b517e0e6aae130d000360bd3428b0100bee94aa9`
+- `nvcr.io/nvidia/mellanox/nvidia-k8s-ipam@sha256:562a435ce3c1fc01e454ce769a1c673a8074432c2ba8a1eff88a46cf745ce285`
+- `nvcr.io/nvidia/mellanox/plugins@sha256:cc0365370672a9e305bc981ba43866e54128add78f979a3a7de312c99b9a4876`
+- `nvcr.io/nvidia/mellanox/rdma-cni:network-operator-v26.10.1@sha256:22b33071907d2bcfbef05a9368b5e89131867e5431ad0bbb50aefc1aff75540c`
 
 <!-- END AICR-BOM -->
 

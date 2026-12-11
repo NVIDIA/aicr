@@ -61,7 +61,7 @@ spec:
   # dies with "failed to discover NIC devices". Measured on both images:
   # network-operator-v26.7.0 fails exactly that way, v26.7.1 logs "flint
   # failed, falling back to sysfs" and discovers every port. ConnectX-7/8
-  # platforms never hit it because flint works there. network-operator-v26.10.0
+  # platforms never hit it because flint works there. network-operator-v26.10.1
   # carries the same fallback (pkg/devicediscovery/utils.go on its release
   # branch); it has not been measured on this platform.
   nicConfigurationOperator:
@@ -69,13 +69,13 @@ spec:
     operator:
       image: nic-configuration-operator
       repository: nvcr.io/nvidia/mellanox
-      # renovate: datasource=docker depName=nvcr.io/nvidia/mellanox/nic-configuration-operator tag=network-operator-v26.10.0
-      version: sha256:50e3114bc7ead03c62ba8924fc274592243bb7fd6c994406db5a53c07fdbb13d
+      # renovate: datasource=docker depName=nvcr.io/nvidia/mellanox/nic-configuration-operator tag=network-operator-v26.10.1
+      version: sha256:d7f67cff0cd07756b28cd0c4b517e0e6aae130d000360bd3428b0100bee94aa9
     configurationDaemon:
       image: nic-configuration-operator-daemon
       repository: nvcr.io/nvidia/mellanox
-      # renovate: datasource=docker depName=nvcr.io/nvidia/mellanox/nic-configuration-operator-daemon tag=network-operator-v26.10.0
-      version: sha256:77437fd7b9b6737b811d639266d77e46b50527fda192c6dd0d639fe0cb0468a4
+      # renovate: datasource=docker depName=nvcr.io/nvidia/mellanox/nic-configuration-operator-daemon tag=network-operator-v26.10.1
+      version: sha256:1b9a3aadd1845bba7a4f7304ecc168711d45f7b299643f8fcb8a78a0b54f1a1b
       imagePullSecrets: []
       # Unset by default, so the operator applies its own default
       # (manifests/state-nic-configuration-operator/070-config-daemon.yaml).
@@ -100,13 +100,13 @@ spec:
   nvIpam:
     image: nvidia-k8s-ipam
     repository: nvcr.io/nvidia/mellanox
-    # renovate: datasource=docker depName=nvcr.io/nvidia/mellanox/nvidia-k8s-ipam tag=network-operator-v26.10.0
-    version: sha256:f2f35a3576a03ef1f05a589185f8150f49ca0d60019917ad8a2a8749688c1b32
+    # renovate: datasource=docker depName=nvcr.io/nvidia/mellanox/nvidia-k8s-ipam tag=network-operator-v26.10.1
+    version: sha256:562a435ce3c1fc01e454ce769a1c673a8074432c2ba8a1eff88a46cf745ce285
     enableWebhook: false
   # Required for the rails: a SriovNetwork renders a NetworkAttachmentDefinition
   # and multus is what attaches it to a pod.
   #
-  # multus runs thick (Network Operator >= 26.10.0, pinned in the overlay): thin
+  # multus runs thick (Network Operator >= 26.10.0): thin
   # multus copies the service-account token into a host kubeconfig once, and
   # with NVKE's --service-account-extend-token-expiration=false that copy
   # expires after an hour, after which every pod on the node fails with
@@ -124,13 +124,13 @@ spec:
     cniPlugins:
       image: plugins
       repository: nvcr.io/nvidia/mellanox
-      # renovate: datasource=docker depName=nvcr.io/nvidia/mellanox/plugins tag=network-operator-v26.10.0
-      version: sha256:75408477333bb2aed761dafb521f34c91f734f969384882bb385ab1c892ccbdf
+      # renovate: datasource=docker depName=nvcr.io/nvidia/mellanox/plugins tag=network-operator-v26.10.1
+      version: sha256:cc0365370672a9e305bc981ba43866e54128add78f979a3a7de312c99b9a4876
     multus:
       image: multus-cni
       repository: nvcr.io/nvidia/mellanox
-      # renovate: datasource=docker depName=nvcr.io/nvidia/mellanox/multus-cni tag=network-operator-v26.10.0
-      version: sha256:f4539e04013284b4c37021766852a8702190ac4b7d4e100dd15a5da883a43ec8
+      # renovate: datasource=docker depName=nvcr.io/nvidia/mellanox/multus-cni tag=network-operator-v26.10.1
+      version: sha256:0ccf0166d970367966c7c747b5e3d9c53a62a23832351c0505cf137fabcdc457
       deploymentType: thick
       # Operator default is 50Mi limit and 100m CPU limit: kube-multus is OOM-killed
       # and throttled on pod start (#4292).

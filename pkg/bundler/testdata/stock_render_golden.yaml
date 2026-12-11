@@ -40,13 +40,13 @@ a100-aks-ubuntu-training-kubeflow:
   007-nfd/values.yaml: f24b7ada5e8abef34705a8f65606f6dd7179ffe1bc999f3b9613f720603a6566
   008-network-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   008-network-operator/install.sh: ab1373954c6566f840b95a565837f850de320f4e6d01b39208547ceb7dd8253e
-  008-network-operator/upstream.env: 9902e458d052e294c1e3d81d3082b5a5474e29e09b6e896c2d95309cdfc3bfbd
+  008-network-operator/upstream.env: dababea4effd3fe5def1844177746660cf0ffbabd3fd66b34e57d45be8f23029
   008-network-operator/values.yaml: e63dfe21cdad75cb78b6b02f6f75f05eba527e3bb7cec75be2b197cd2ab0494c
-  009-network-operator-post/Chart.yaml: e5a71c6d0ba97bef989a82cd6a0fc9d9904c4eec8706c16278737ae8140a83e4
+  009-network-operator-post/Chart.yaml: 1277b99ceb41c93ed19ac5000b8dd8ac26ca6a5b92bc08a5502de6c44abb3065
   009-network-operator-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   009-network-operator-post/install.sh: 95f69b34ff635b03c53c5f2558235ab92b3ef34b1e0db07d4d37c0c94226562f
-  009-network-operator-post/templates/nfd-network-rule.yaml: 79422ee77ae5c0fa1f81ceedf6841f4f7d492bdd918ee9a4f72486a4fc36ce1b
-  009-network-operator-post/templates/nic-cluster-policy-aks.yaml: bf3f4cb74ad9cd871da384eaff90ff1e2ef767d9c30d8dba95f8fada13273737
+  009-network-operator-post/templates/nfd-network-rule.yaml: fd69cfe080c032e96ff40facd15f671f5cd7687e2f625ca68b52ea5279673c81
+  009-network-operator-post/templates/nic-cluster-policy-aks.yaml: b058f1a0e348781e99ad5c85500bc9d504a46ef8cdfc772358c0989cc0b03ab1
   009-network-operator-post/templates/nvidia-peermem-reloader.yaml: 0f5e1719cde9230b5bc05175b58fa0695965dbc3fbe20f7662378e9c86c3ec3d
   009-network-operator-post/values.yaml: e63dfe21cdad75cb78b6b02f6f75f05eba527e3bb7cec75be2b197cd2ab0494c
   010-gpu-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -84,12 +84,12 @@ a100-aks-ubuntu-training-kubeflow:
   017-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   017-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   017-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: 943e6504b8a5e98489c2caf3504acd550727bfc1a9337bbe2691225ab23dda49
-  UPGRADING.md: c2188bcb8d42dd4576b5ef1aaa157a1df543443805b288feab359b3be77cde78
-  bundle-info.yaml: cf76b9f4f2c62fe1b7da45b6985e9a9f5db62faa3d19340001f947f609b5ab88
-  checksums.txt: 68bc978f2a53845d1e5fb5606605a4930e73f0acec4ef027b2221a8084b78df8
+  README.md: 7bfb38a5bdbcc58995cee0532225dc4765a69e288fff2ff3c37cb518fb1dafa6
+  UPGRADING.md: 0891dd924d3bba159bc3275cb1b97aedcbd1470035ac56ee49a22c494fa32538
+  bundle-info.yaml: 4f891e9482eb9e3cad5ccdfaf1e6f733b5e5db98464b9cb28d3560fec5a4a8bd
+  checksums.txt: 257ca0e36525a9439ccc7cc0cdca0af2a880afbec9bdfbdbb338bf0bf1883080
   deploy.sh: 88f77c20f48089775cec774118b0bf088781dfb55fc511b0fe7a5546860f9893
-  recipe.yaml: 5eb0821638147f6a0bdf0b2eec14a900744cd89a418e3608b7c14d1a3f1025b0
+  recipe.yaml: f1df02a08e18eb1b3ec7daf0048dbcfcff6ac16eced2810059fd170da519f7ba
 a100-any:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
@@ -409,13 +409,13 @@ aks-ubuntu:
   007-nfd/values.yaml: 4794bd870af126b1c4c06ae658e640548a5ba22a3caa8abd60c90a91a0db9810
   008-network-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   008-network-operator/install.sh: ab1373954c6566f840b95a565837f850de320f4e6d01b39208547ceb7dd8253e
-  008-network-operator/upstream.env: 9902e458d052e294c1e3d81d3082b5a5474e29e09b6e896c2d95309cdfc3bfbd
+  008-network-operator/upstream.env: dababea4effd3fe5def1844177746660cf0ffbabd3fd66b34e57d45be8f23029
   008-network-operator/values.yaml: e63dfe21cdad75cb78b6b02f6f75f05eba527e3bb7cec75be2b197cd2ab0494c
-  009-network-operator-post/Chart.yaml: e5a71c6d0ba97bef989a82cd6a0fc9d9904c4eec8706c16278737ae8140a83e4
+  009-network-operator-post/Chart.yaml: 1277b99ceb41c93ed19ac5000b8dd8ac26ca6a5b92bc08a5502de6c44abb3065
   009-network-operator-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   009-network-operator-post/install.sh: 95f69b34ff635b03c53c5f2558235ab92b3ef34b1e0db07d4d37c0c94226562f
-  009-network-operator-post/templates/nfd-network-rule.yaml: 79422ee77ae5c0fa1f81ceedf6841f4f7d492bdd918ee9a4f72486a4fc36ce1b
-  009-network-operator-post/templates/nic-cluster-policy-aks.yaml: bf3f4cb74ad9cd871da384eaff90ff1e2ef767d9c30d8dba95f8fada13273737
+  009-network-operator-post/templates/nfd-network-rule.yaml: fd69cfe080c032e96ff40facd15f671f5cd7687e2f625ca68b52ea5279673c81
+  009-network-operator-post/templates/nic-cluster-policy-aks.yaml: b058f1a0e348781e99ad5c85500bc9d504a46ef8cdfc772358c0989cc0b03ab1
   009-network-operator-post/templates/nvidia-peermem-reloader.yaml: 0f5e1719cde9230b5bc05175b58fa0695965dbc3fbe20f7662378e9c86c3ec3d
   009-network-operator-post/values.yaml: e63dfe21cdad75cb78b6b02f6f75f05eba527e3bb7cec75be2b197cd2ab0494c
   010-gpu-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -444,12 +444,12 @@ aks-ubuntu:
   015-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   015-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   015-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: 7c3c05e4742470104927585f8a4a8a08be73cc57546688aaef68c269114e0c05
-  UPGRADING.md: c998fa501fe87df6f8a134c1e0acfd4c49754bcd4ec61149ccd96fd277bf5451
-  bundle-info.yaml: 25026cbbb88bac1e2fa0407126d0c169e11057f9f1497ed9e102487c02320aff
-  checksums.txt: 7167de2376e3a1798b1a5fd4a028f0f7f1c1fbcd22835fb19d22f29b6f97a235
+  README.md: 199483556eb8d96427ac0830397749e648d4241c92de68f415a0af1a5f50b942
+  UPGRADING.md: 03df48038d60245e54c4b1159c0ca29484ccb665209c83d0e0fae5f25915693f
+  bundle-info.yaml: 7106303358c30b79bce881e1514486bcc357bc4837258ac79fbabf1e8928d216
+  checksums.txt: b406f2382972cbe11d762e95527d2d98351c835300682d456b5378e8c8700551
   deploy.sh: f786262aa8c1527d475de06ca45bbb806ebe81c7843c0dc9569dc2e2ba619776
-  recipe.yaml: 6ce34d148eca72509cb6e5d0650fbf36748ca68cc6f4d01b766b185f5a2eb8a5
+  recipe.yaml: daf7c6b35555de2e6d2a220ccd97928063cab8504e8a16f456b3821d2d433f3c
 b200-any:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
@@ -778,10 +778,10 @@ b300-mk8s-ubuntu-inference-dynamo:
   008-dynamo-platform/values.yaml: 6eec9a1bef9e4bb8556a6bbaad52819900f79d77735ecd6b531b3edf99138379
   README.md: 4c99d0ac51a35b9cec02fd7f7842afed0771670877f4c08e4b0d9854ddb9bb40
   UPGRADING.md: 8a53b20b6298c39430e0c83b29b1f0cc6bd585a592d9056b0b84238c288db485
-  bundle-info.yaml: 858787d7f67a6613c02ef1e95c4b67d19d8051a0ea15dd551f98b1d1abf3641e
-  checksums.txt: 423c9bf88e5f05aad18d03fcb28594db7b56faeae8b47deb2a45e75845dd1385
+  bundle-info.yaml: 8422f478c66e7e5e68260a676cb5f6f3ae97dcd9dcc4cfab15b154a479de8f93
+  checksums.txt: 4fbd9e29baa6352a10ba08e07ee61977a84d1ab4ce5c2de80ecde8d20e5a1013
   deploy.sh: 872714ef4d58d0491bc20c40a69771f20cec05af068b5b7191a14ab0f8ec21c6
-  recipe.yaml: 4901b07a62d6c515807db5a0180851e24977ea2da209163fd5a25f63d8ebab65
+  recipe.yaml: b39577a03dfc7c689f70351879747a71ad558979e5a87fa352bf30f1b71c84b1
 bcm-inference:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
@@ -1056,12 +1056,12 @@ gb10-nvke-ubuntu-training-kubeflow:
   010-kubeflow-trainer-post/values.yaml: a6691e2d4436ac71d5e0b454e0a0e190e1978b310e8c53153c9cb31ac8d6bb14
   011-network-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   011-network-operator/install.sh: ab1373954c6566f840b95a565837f850de320f4e6d01b39208547ceb7dd8253e
-  011-network-operator/upstream.env: 9902e458d052e294c1e3d81d3082b5a5474e29e09b6e896c2d95309cdfc3bfbd
+  011-network-operator/upstream.env: dababea4effd3fe5def1844177746660cf0ffbabd3fd66b34e57d45be8f23029
   011-network-operator/values.yaml: b09bf6a970986a198aacd44019dd2c7bc96b0fb07bafaf0ace95e7dff5e968d8
-  012-network-operator-post/Chart.yaml: e5a71c6d0ba97bef989a82cd6a0fc9d9904c4eec8706c16278737ae8140a83e4
+  012-network-operator-post/Chart.yaml: 1277b99ceb41c93ed19ac5000b8dd8ac26ca6a5b92bc08a5502de6c44abb3065
   012-network-operator-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   012-network-operator-post/install.sh: 95f69b34ff635b03c53c5f2558235ab92b3ef34b1e0db07d4d37c0c94226562f
-  012-network-operator-post/templates/nic-cluster-policy-nvke-gb10.yaml: e0d813caf0494eb3b658fd7c2b5f591510b45133a225779d697e9d3efe37ce60
+  012-network-operator-post/templates/nic-cluster-policy-nvke-gb10.yaml: 8c3f7c0364122270b4db76b4ac2c901e6c4c3c7315fc27cd8fd4959ff20d16a7
   012-network-operator-post/values.yaml: b09bf6a970986a198aacd44019dd2c7bc96b0fb07bafaf0ace95e7dff5e968d8
   013-nktp/apply-crds.sh: 0402e6f84d86d16247ad8882956ad657900872f629df633c69845d3c8b165e02
   013-nktp/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -1081,12 +1081,12 @@ gb10-nvke-ubuntu-training-kubeflow:
   016-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   016-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   016-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: 7c9f37429f47ca321857112cc2bd128c4a6bc5c5ce7448b7298092dc3336a0db
-  UPGRADING.md: d1e2fdbff52db39a1659c4a45833089453fb1fa7181428b8446755ce354a13b3
-  bundle-info.yaml: 7cba180ac96df5d412ae53a2c734e4e6c5117f137081c1a282819b4e2ddadbe0
-  checksums.txt: 159a54555ce079f7b58b2be1b5259380a417e54f474e91ce1a03b4f55aa3a7d9
+  README.md: f2c4f9149d8c40f098b68b6a6813bd03a7ea982b4ef403694b867d172123079f
+  UPGRADING.md: 44f14715553e330994730eb4ad0d4c7a61d179af2a7e6e3f25fcc21ddb347265
+  bundle-info.yaml: 2b018ef2d410b09e3af52fbb863a67e32f0e493f3354c5f8ed62c34b288778a2
+  checksums.txt: f4f1a8d6836ce58cee82db1a2d043b8792dbd3e4be9acab67d66b1dbe6446a6d
   deploy.sh: efd5c05a6f4f3c5953987ef2f73d239e677ca2728c5ed77ad53bf858bfd3e5a7
-  recipe.yaml: 35596b79fb9937720cb097e74868420ac2888eedf0be465b81aaf71a95fc1909
+  recipe.yaml: 8f11f534a19b6f20766adc3db6fa0c1e901160a83230b2e8c70163a7ca07c2e5
 gb200-any:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
@@ -1950,12 +1950,12 @@ gb200-nvke-ubuntu-training-kubeflow:
   014-kubeflow-trainer-post/values.yaml: a6691e2d4436ac71d5e0b454e0a0e190e1978b310e8c53153c9cb31ac8d6bb14
   015-network-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   015-network-operator/install.sh: ab1373954c6566f840b95a565837f850de320f4e6d01b39208547ceb7dd8253e
-  015-network-operator/upstream.env: ee9a0ab5df40c94705acd1595efebcf4c9a7bd498285a48065c7209c2ca5722a
+  015-network-operator/upstream.env: dababea4effd3fe5def1844177746660cf0ffbabd3fd66b34e57d45be8f23029
   015-network-operator/values.yaml: e9d6f1481a61bac0626eecd824ba302bde4ea1258648b8bfd0fd8ca6a96330fc
-  016-network-operator-post/Chart.yaml: 8494f0b792c6ee63558a69da1dfd0c42749b6beb9363d0b95fbbbed4459a76fe
+  016-network-operator-post/Chart.yaml: 1277b99ceb41c93ed19ac5000b8dd8ac26ca6a5b92bc08a5502de6c44abb3065
   016-network-operator-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-network-operator-post/install.sh: 95f69b34ff635b03c53c5f2558235ab92b3ef34b1e0db07d4d37c0c94226562f
-  016-network-operator-post/templates/nic-cluster-policy-nvke-gb200.yaml: 947db0f46099fcde61edb4d5ad16e7956eaa06e7a59b76751e70b4e0521293be
+  016-network-operator-post/templates/nic-cluster-policy-nvke-gb200.yaml: b378e2b85411ffe5223ff6cc71b376ca7b19a0a9157d1fb3ba032502ed59ecff
   016-network-operator-post/values.yaml: e9d6f1481a61bac0626eecd824ba302bde4ea1258648b8bfd0fd8ca6a96330fc
   017-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   017-nvidia-dra-driver-gpu/install.sh: de3850a471fce9565ff715d9dee990b48ec22c474a7065e499234c090d0cb167
@@ -1971,12 +1971,12 @@ gb200-nvke-ubuntu-training-kubeflow:
   019-sriov-ib-networks/install.sh: 8f4bff183a9169f137fd0c47dc059b67b1fa6121531af7d3000b093de7c277fc
   019-sriov-ib-networks/templates/nvke-gb200.yaml: 1d78efb71cf8ecff1e40e37775d37270e9a3d9515fc23c5686ba590d611a454f
   019-sriov-ib-networks/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  README.md: 8aa42505dac48a96c9740581042e07fe6e564022194109fb5553405fccfe858c
-  UPGRADING.md: bd1e18df70512e9a18ac8a8fdfc07cc4a29533579a4fde70d3058a467b4548eb
-  bundle-info.yaml: 9b46009a6d07c80c50ad6a85548a326b9f5aeeefb7dd5ef190f37e3fb6e767f1
-  checksums.txt: 6e87b2c67ca9541198603ba7b4a6ea73309a214b47ba750ed26522f583041027
+  README.md: cd570b80516f4c13ae859bf2f9a09d989e165346910afc056b7350541ac4e13e
+  UPGRADING.md: 3eba5583f3d6891ecebc8ac54ef2e1a0dd5496c8c435e43eaab20cc5e8d5e645
+  bundle-info.yaml: 817d41bba4236b9435198b59e45b297248637cb138a8e789192c2e9678bb0485
+  checksums.txt: 98491d519c1625a69d734eb7b03119b3e589b1f9a88983261393d1c302770ee2
   deploy.sh: 2e8bf23e3330c1acc5c1d3b3cae01fb5e7cc5578e75c3c0375db67b97f4bd11a
-  recipe.yaml: 9c10d574fb0adcaa95c19d46a4b39c2dc310fd6e74bfd7e0b5c3f55d3d81a7ed
+  recipe.yaml: 4d1843a51057d136afd8ad8419aa594c7eff6f2f1e667b4f1a960e9a858d0385
 gb200-oke-ubuntu-inference-dynamo:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
@@ -2120,12 +2120,12 @@ gb200-oke-ubuntu-training-kubeflow:
   012-kubeflow-trainer-post/values.yaml: a6691e2d4436ac71d5e0b454e0a0e190e1978b310e8c53153c9cb31ac8d6bb14
   013-network-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   013-network-operator/install.sh: ab1373954c6566f840b95a565837f850de320f4e6d01b39208547ceb7dd8253e
-  013-network-operator/upstream.env: 9902e458d052e294c1e3d81d3082b5a5474e29e09b6e896c2d95309cdfc3bfbd
+  013-network-operator/upstream.env: dababea4effd3fe5def1844177746660cf0ffbabd3fd66b34e57d45be8f23029
   013-network-operator/values.yaml: f4f86a8650429b79283247cdaf95aadfd0d4ba5a9ce8546ace51f331c871ffdb
-  014-network-operator-post/Chart.yaml: e5a71c6d0ba97bef989a82cd6a0fc9d9904c4eec8706c16278737ae8140a83e4
+  014-network-operator-post/Chart.yaml: 1277b99ceb41c93ed19ac5000b8dd8ac26ca6a5b92bc08a5502de6c44abb3065
   014-network-operator-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   014-network-operator-post/install.sh: 95f69b34ff635b03c53c5f2558235ab92b3ef34b1e0db07d4d37c0c94226562f
-  014-network-operator-post/templates/nic-cluster-policy-oke-gb200.yaml: 8698650f18c77d0b771b7c2e0f039c853764030d56a597fe536f6f8ef4d93f51
+  014-network-operator-post/templates/nic-cluster-policy-oke-gb200.yaml: d3884a043956ef40be786da10687b81e4c30152be9de37d203e40c53f68e2ff7
   014-network-operator-post/values.yaml: f4f86a8650429b79283247cdaf95aadfd0d4ba5a9ce8546ace51f331c871ffdb
   015-nktp/apply-crds.sh: 0402e6f84d86d16247ad8882956ad657900872f629df633c69845d3c8b165e02
   015-nktp/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -2145,12 +2145,12 @@ gb200-oke-ubuntu-training-kubeflow:
   018-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   018-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   018-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: 164c3614c672ce00a4273066ea5e3389a1665c6f24c4b8b4bccc74e355aaea94
-  UPGRADING.md: d1e2fdbff52db39a1659c4a45833089453fb1fa7181428b8446755ce354a13b3
-  bundle-info.yaml: 8d6fd6a9c6916da5a903ce4153c8383948b1048742652f0a0c2c85b0c911ec92
-  checksums.txt: 07b46c9a47dc828d630151c0c19bf156ab1dd7cd838a25a3366713e195205643
+  README.md: 836a530ca81bba14482d833ee71d4f48a2e71631ccd1a728e6ff5b3bf7cd1563
+  UPGRADING.md: 44f14715553e330994730eb4ad0d4c7a61d179af2a7e6e3f25fcc21ddb347265
+  bundle-info.yaml: ca7d931592ef8fca7c5e9eae891be4055d2b7ba79806d830ad6c7f9584eac8d9
+  checksums.txt: 5a08e80382b0ce4a05bf68ac56b1b688a36c0c0b8aeebf6be170c87e0fb05e40
   deploy.sh: bcde08596172db7b1aaa74d5edded2b04e4ed91f09bf392c2f9e9935088c7e47
-  recipe.yaml: a3b1979f99baf1808f29f9b1690b17e96ff0c4b2dfc33c9a602589e8e9346714
+  recipe.yaml: bfdd92940e2a66bee01d2b2c9d7b2c32226347afba757f4206c59b3c31e66a1e
 gb300-any:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
@@ -2621,12 +2621,12 @@ gb300-generic-ubuntu-training:
   009-kai-scheduler/values.yaml: 228a01377933bb03d4b9fe4e495016e4e4c15a8f8a441e7d61de89bb910ca0f3
   010-network-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   010-network-operator/install.sh: ab1373954c6566f840b95a565837f850de320f4e6d01b39208547ceb7dd8253e
-  010-network-operator/upstream.env: 9902e458d052e294c1e3d81d3082b5a5474e29e09b6e896c2d95309cdfc3bfbd
+  010-network-operator/upstream.env: dababea4effd3fe5def1844177746660cf0ffbabd3fd66b34e57d45be8f23029
   010-network-operator/values.yaml: 0c20d67c4cf6e58c197fbeb73896543ec41d5c64692d06dd73d9fa9614883cd0
-  011-network-operator-post/Chart.yaml: e5a71c6d0ba97bef989a82cd6a0fc9d9904c4eec8706c16278737ae8140a83e4
+  011-network-operator-post/Chart.yaml: 1277b99ceb41c93ed19ac5000b8dd8ac26ca6a5b92bc08a5502de6c44abb3065
   011-network-operator-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   011-network-operator-post/install.sh: 95f69b34ff635b03c53c5f2558235ab92b3ef34b1e0db07d4d37c0c94226562f
-  011-network-operator-post/templates/nic-cluster-policy-generic-gb300.yaml: 113676a221bc1db3b98c072a0e3f6779acab2339c6dc1f51f00984438c41ba38
+  011-network-operator-post/templates/nic-cluster-policy-generic-gb300.yaml: 448b814efdc8b23945ec164b96dfdbb36f3409b7d3d32488b480764481513713
   011-network-operator-post/values.yaml: 0c20d67c4cf6e58c197fbeb73896543ec41d5c64692d06dd73d9fa9614883cd0
   012-nktp/apply-crds.sh: 0402e6f84d86d16247ad8882956ad657900872f629df633c69845d3c8b165e02
   012-nktp/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -2646,12 +2646,12 @@ gb300-generic-ubuntu-training:
   015-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   015-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   015-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: 931cb058fd6a311b44793b182633fe1b9073aaaf87ccd12c2864b21213e5a278
-  UPGRADING.md: 28241bd6177ca8d0ca5f3a7d8a17440e57628dcd5bc786933ed0d8e34c2d143e
-  bundle-info.yaml: 265cda3444ca8abf766f8316ae14b2089167ced2b99518e84387b95ae32fc408
-  checksums.txt: dd06237481cb19ed66b43c64680e78ace7c210442c5d74d8b2c490cc7bd96a9f
+  README.md: 94266a790aa9775e45a55becc0c2adbeccebede63f63cfb5953fd2192230924f
+  UPGRADING.md: 9fc9f480476b3445ef644435a8de000a9e4927f4f481d28c048b530aef6490a6
+  bundle-info.yaml: e4f612de58aca3af6f9e79c489a806c2e26415f92d3865c01a2a12ba9f22645c
+  checksums.txt: ad0d0357c5dc97e77108c1a4d51f706c873efd2044a6865a95222b5c45de620a
   deploy.sh: 87051e22f1a9e31a93804193326c200de7816c385a29f51d28f1c04aa97b60e7
-  recipe.yaml: e5ee6b57849e3d58d8bd5f42b9ad86a08ebc1c1be3b8d77fa16d6c5510a09f36
+  recipe.yaml: 75c3f0ccbed511cc116940ae76c2cc0976822217028738be1d5b4d91d72c8632
 gb300-gke-cos-inference-dynamo:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
@@ -3057,13 +3057,13 @@ gb300-oke-ubuntu-training:
   006-nfd/values.yaml: 5502caf5b640dd363a9ccda88e5b07ef5453bdbf164577ff7fe8ad6eefedd174
   007-network-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   007-network-operator/install.sh: ab1373954c6566f840b95a565837f850de320f4e6d01b39208547ceb7dd8253e
-  007-network-operator/upstream.env: 9902e458d052e294c1e3d81d3082b5a5474e29e09b6e896c2d95309cdfc3bfbd
+  007-network-operator/upstream.env: dababea4effd3fe5def1844177746660cf0ffbabd3fd66b34e57d45be8f23029
   007-network-operator/values.yaml: 788ee60408815f995c544a5cf4da0fa5d3803c35f8bdaf669902b182a201e1c7
-  008-network-operator-post/Chart.yaml: e5a71c6d0ba97bef989a82cd6a0fc9d9904c4eec8706c16278737ae8140a83e4
+  008-network-operator-post/Chart.yaml: 1277b99ceb41c93ed19ac5000b8dd8ac26ca6a5b92bc08a5502de6c44abb3065
   008-network-operator-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   008-network-operator-post/install.sh: 95f69b34ff635b03c53c5f2558235ab92b3ef34b1e0db07d4d37c0c94226562f
-  008-network-operator-post/templates/nic-cluster-policy-oke-gb300.yaml: 201c12b5ec84bd828bb4a17e78c40963f54548e895f070ffe2ef76d2b5ecaec4
-  008-network-operator-post/templates/rdma-net-oke-gb300.yaml: ea9c11fd4f105a65630134e280b64a9a5559332d8888fa92ef00a7448b3de717
+  008-network-operator-post/templates/nic-cluster-policy-oke-gb300.yaml: 4008580fcc537c3709cce7d8d3a499e743abe896e9e400fe80b507091803e806
+  008-network-operator-post/templates/rdma-net-oke-gb300.yaml: 1347653cd6070bdbaa67b84e26cfcbd711cd6bfb38dd84b93496a88fd6231f58
   008-network-operator-post/values.yaml: 788ee60408815f995c544a5cf4da0fa5d3803c35f8bdaf669902b182a201e1c7
   009-nktp/apply-crds.sh: 0402e6f84d86d16247ad8882956ad657900872f629df633c69845d3c8b165e02
   009-nktp/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -3097,12 +3097,12 @@ gb300-oke-ubuntu-training:
   015-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   015-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   015-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: 4892e40b0b5d12ea8eaa43b3c9ce2766e77fb4b721438942a0c9f1994606089f
-  UPGRADING.md: ef8bf0089132e41de806012648580784a5ac0e3b5c0265ade44d9fd13132965f
-  bundle-info.yaml: 3816061dbe3a19bd9fd3d4820f9f9972572d8b3c93a0832ffb5cc6df8a8bf23d
-  checksums.txt: 2df9039be6d3d8f19cac008d403c3f2596fc6c277a6004d065eb49fc54124013
+  README.md: b90c2e4bb9c7fc098ab6967e0d43805d4d7c5f077d664f122bf53d6f355ef38e
+  UPGRADING.md: 920f4fb382b4e5919e3e6af21656c554baf4283c180960db499456528ad4f6a1
+  bundle-info.yaml: 80d26287fc14514a5e0399c1a9fff1f4ad069a9afe06adb65e5652e10df9f341
+  checksums.txt: 677c221adac9a85bed55bed4427c40b112acd0b55bf2d2a1a35fcbdd3158db74
   deploy.sh: 4ba968b8fd1f1acab904ebe4c7a3db4177f749fafd09562c91fe2cb72b0ab078
-  recipe.yaml: 3fb18d4613ad4de63ec48c1acc0d56f04e43ae043dea553f568df9c4775ab172
+  recipe.yaml: 47c8da7f0582373e8ac80b697938f28d34c9c5b050a78eab3ce1b651663aac44
 h100-aks-ubuntu-inference-dynamo:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90
@@ -3159,13 +3159,13 @@ h100-aks-ubuntu-inference-dynamo:
   012-nfd/values.yaml: f24b7ada5e8abef34705a8f65606f6dd7179ffe1bc999f3b9613f720603a6566
   013-network-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   013-network-operator/install.sh: ab1373954c6566f840b95a565837f850de320f4e6d01b39208547ceb7dd8253e
-  013-network-operator/upstream.env: 9902e458d052e294c1e3d81d3082b5a5474e29e09b6e896c2d95309cdfc3bfbd
+  013-network-operator/upstream.env: dababea4effd3fe5def1844177746660cf0ffbabd3fd66b34e57d45be8f23029
   013-network-operator/values.yaml: e63dfe21cdad75cb78b6b02f6f75f05eba527e3bb7cec75be2b197cd2ab0494c
-  014-network-operator-post/Chart.yaml: e5a71c6d0ba97bef989a82cd6a0fc9d9904c4eec8706c16278737ae8140a83e4
+  014-network-operator-post/Chart.yaml: 1277b99ceb41c93ed19ac5000b8dd8ac26ca6a5b92bc08a5502de6c44abb3065
   014-network-operator-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   014-network-operator-post/install.sh: 95f69b34ff635b03c53c5f2558235ab92b3ef34b1e0db07d4d37c0c94226562f
-  014-network-operator-post/templates/nfd-network-rule.yaml: 79422ee77ae5c0fa1f81ceedf6841f4f7d492bdd918ee9a4f72486a4fc36ce1b
-  014-network-operator-post/templates/nic-cluster-policy-aks.yaml: bf3f4cb74ad9cd871da384eaff90ff1e2ef767d9c30d8dba95f8fada13273737
+  014-network-operator-post/templates/nfd-network-rule.yaml: fd69cfe080c032e96ff40facd15f671f5cd7687e2f625ca68b52ea5279673c81
+  014-network-operator-post/templates/nic-cluster-policy-aks.yaml: b058f1a0e348781e99ad5c85500bc9d504a46ef8cdfc772358c0989cc0b03ab1
   014-network-operator-post/templates/nvidia-peermem-reloader.yaml: 0f5e1719cde9230b5bc05175b58fa0695965dbc3fbe20f7662378e9c86c3ec3d
   014-network-operator-post/values.yaml: e63dfe21cdad75cb78b6b02f6f75f05eba527e3bb7cec75be2b197cd2ab0494c
   015-gpu-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -3198,12 +3198,12 @@ h100-aks-ubuntu-inference-dynamo:
   021-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   021-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   021-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: e9142080e83cbcd1ba79f1f2584513101cdeea61ede941b2e72af3cc7aeadd68
-  UPGRADING.md: 8200e50c4d4d4586ed5bc965d6ddf4bf0960f7f2696b50ae545720e25b606089
-  bundle-info.yaml: 5b2c79dabd6d779701d9cb2538a76dea533995c5c25845f45beaab490660d933
-  checksums.txt: 185e2ebe0af40abc2db8a01edb4a553099934446f3742a72747da14403e087dd
+  README.md: 86f5ad21a805612874228285746676591c3534e8ee750e20fb9150f5b37878df
+  UPGRADING.md: 5a69ea38a6e1e7d4c6b0fbfdf05c60dfc8c6b843f9aa7355c25ca031153d6bb5
+  bundle-info.yaml: 12415e4a47953e9b4e6d410105a74e8fc8e438e3343b139a2a33ade6bf805817
+  checksums.txt: 45e3582568e25960a3535187c873e198dfab65a9961ad61a3c5eb3952a85fd64
   deploy.sh: e1ba7010852e217963fb1725528c2c4eeb059720e7c75375bc2ef5b9badbd6aa
-  recipe.yaml: 24f9d30c9c1bf389c1d68a8869de90e2c43dd890c8b1cbd1a6d3c303bcc54e87
+  recipe.yaml: 3d92bbbc755ff341424a8312222c6e0a99ff03533785cf84d747deee17551516
 h100-aks-ubuntu-training-kubeflow:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
@@ -3237,13 +3237,13 @@ h100-aks-ubuntu-training-kubeflow:
   007-nfd/values.yaml: f24b7ada5e8abef34705a8f65606f6dd7179ffe1bc999f3b9613f720603a6566
   008-network-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   008-network-operator/install.sh: ab1373954c6566f840b95a565837f850de320f4e6d01b39208547ceb7dd8253e
-  008-network-operator/upstream.env: 9902e458d052e294c1e3d81d3082b5a5474e29e09b6e896c2d95309cdfc3bfbd
+  008-network-operator/upstream.env: dababea4effd3fe5def1844177746660cf0ffbabd3fd66b34e57d45be8f23029
   008-network-operator/values.yaml: e63dfe21cdad75cb78b6b02f6f75f05eba527e3bb7cec75be2b197cd2ab0494c
-  009-network-operator-post/Chart.yaml: e5a71c6d0ba97bef989a82cd6a0fc9d9904c4eec8706c16278737ae8140a83e4
+  009-network-operator-post/Chart.yaml: 1277b99ceb41c93ed19ac5000b8dd8ac26ca6a5b92bc08a5502de6c44abb3065
   009-network-operator-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   009-network-operator-post/install.sh: 95f69b34ff635b03c53c5f2558235ab92b3ef34b1e0db07d4d37c0c94226562f
-  009-network-operator-post/templates/nfd-network-rule.yaml: 79422ee77ae5c0fa1f81ceedf6841f4f7d492bdd918ee9a4f72486a4fc36ce1b
-  009-network-operator-post/templates/nic-cluster-policy-aks.yaml: bf3f4cb74ad9cd871da384eaff90ff1e2ef767d9c30d8dba95f8fada13273737
+  009-network-operator-post/templates/nfd-network-rule.yaml: fd69cfe080c032e96ff40facd15f671f5cd7687e2f625ca68b52ea5279673c81
+  009-network-operator-post/templates/nic-cluster-policy-aks.yaml: b058f1a0e348781e99ad5c85500bc9d504a46ef8cdfc772358c0989cc0b03ab1
   009-network-operator-post/templates/nvidia-peermem-reloader.yaml: 0f5e1719cde9230b5bc05175b58fa0695965dbc3fbe20f7662378e9c86c3ec3d
   009-network-operator-post/values.yaml: e63dfe21cdad75cb78b6b02f6f75f05eba527e3bb7cec75be2b197cd2ab0494c
   010-gpu-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -3286,12 +3286,12 @@ h100-aks-ubuntu-training-kubeflow:
   018-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   018-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   018-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: d7db0a218cbadfc3b549d50923768c1aa76dffef9ee46b6bc00776f74e6eebe5
-  UPGRADING.md: 0342232d2de22788a1a4a06fe86a997ae881f555d1099540910833649ab78921
-  bundle-info.yaml: 1ea24baa03628a58967b9050d13dcddcbbeea0ac19ea4cbd4efddab034986137
-  checksums.txt: 35a2979289c9c3c3e2e7f9517f61b2c489f8566f2ecf9762f4e5ebff17ebdadd
+  README.md: 2af17dc0f7e1fc5dee63f2beb21242eb6d360853c61fe90a9a0aae2edbb84e42
+  UPGRADING.md: e0b739fdb1c24388566b104d2fafb8d3573a4493a27728e035cdbc40fae7ea6a
+  bundle-info.yaml: 244a1167aabcb14c61a0f0f2889528b9f98d843bde046ca971d3c380812764ca
+  checksums.txt: 7833e0cad8ce095cc723cae6b8e1f52df7d808e12944d552f621a4090cd8bb77
   deploy.sh: b45a85e04488bf5de48a544d414652abacf2e40245ccca44ae9929f017c21fca
-  recipe.yaml: bcddffbe5db593d840e9ed65658d739c33a5e06f9aca308f7b74add6c55fc013
+  recipe.yaml: 6076f413a93337a58632ba0af996a15b3cb538291ac40378bfdaa0682ef91cc6
 h100-aks-ubuntu-training-slurm:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
@@ -3325,13 +3325,13 @@ h100-aks-ubuntu-training-slurm:
   007-nfd/values.yaml: f24b7ada5e8abef34705a8f65606f6dd7179ffe1bc999f3b9613f720603a6566
   008-network-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   008-network-operator/install.sh: ab1373954c6566f840b95a565837f850de320f4e6d01b39208547ceb7dd8253e
-  008-network-operator/upstream.env: 9902e458d052e294c1e3d81d3082b5a5474e29e09b6e896c2d95309cdfc3bfbd
+  008-network-operator/upstream.env: dababea4effd3fe5def1844177746660cf0ffbabd3fd66b34e57d45be8f23029
   008-network-operator/values.yaml: e63dfe21cdad75cb78b6b02f6f75f05eba527e3bb7cec75be2b197cd2ab0494c
-  009-network-operator-post/Chart.yaml: e5a71c6d0ba97bef989a82cd6a0fc9d9904c4eec8706c16278737ae8140a83e4
+  009-network-operator-post/Chart.yaml: 1277b99ceb41c93ed19ac5000b8dd8ac26ca6a5b92bc08a5502de6c44abb3065
   009-network-operator-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   009-network-operator-post/install.sh: 95f69b34ff635b03c53c5f2558235ab92b3ef34b1e0db07d4d37c0c94226562f
-  009-network-operator-post/templates/nfd-network-rule.yaml: 79422ee77ae5c0fa1f81ceedf6841f4f7d492bdd918ee9a4f72486a4fc36ce1b
-  009-network-operator-post/templates/nic-cluster-policy-aks.yaml: bf3f4cb74ad9cd871da384eaff90ff1e2ef767d9c30d8dba95f8fada13273737
+  009-network-operator-post/templates/nfd-network-rule.yaml: fd69cfe080c032e96ff40facd15f671f5cd7687e2f625ca68b52ea5279673c81
+  009-network-operator-post/templates/nic-cluster-policy-aks.yaml: b058f1a0e348781e99ad5c85500bc9d504a46ef8cdfc772358c0989cc0b03ab1
   009-network-operator-post/templates/nvidia-peermem-reloader.yaml: 0f5e1719cde9230b5bc05175b58fa0695965dbc3fbe20f7662378e9c86c3ec3d
   009-network-operator-post/values.yaml: e63dfe21cdad75cb78b6b02f6f75f05eba527e3bb7cec75be2b197cd2ab0494c
   010-gpu-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -3377,12 +3377,12 @@ h100-aks-ubuntu-training-slurm:
   019-slinky-slurm/install.sh: e42da451f77183abb1fee67e9e4709cc88f905480c8d5b037e7e5f9c94082bb3
   019-slinky-slurm/upstream.env: 8f14c622fc81ef6fce0cee9b3eb48b60cf8da07881f14ead4e3ff7c8a76a5523
   019-slinky-slurm/values.yaml: efd9525d04fb69ffea430a76aae43654b7ac9ab8970fcff9f32dbf9b01c06de5
-  README.md: 04c686d7b3fda3fe99ba66f82157dc4e0dd4f56e70ea2e24f398c7074606f9d8
-  UPGRADING.md: 156fe1bb319915401fd0c3f8595d1e6d97f53e273f4d50414da2c9e0fbd854c1
-  bundle-info.yaml: 8c86255b2972fd2f91eecd951bc6028b2b12da74973b3b17deaf60f6f6601ddc
-  checksums.txt: dffbd1e9c76dae2fc4c8b5f82fdf10c83673c97e253dab54d50896425d64d18b
+  README.md: ba4b34cad19b669d65cc3c58c9b8b141e785944d6a458ef87925d63650484e8a
+  UPGRADING.md: 6256768a417f207bcf1f15bcb835893bfc3a613fba7944e8486625b918556ee4
+  bundle-info.yaml: c38b106e290b7c84a4cd65c0d6b809d7e6367fd2068d7da9714c24d43762884b
+  checksums.txt: 4f341819a8ae00025170fd5ad6baf967adc2da7007a59ddc39ea761ed8d81889
   deploy.sh: 3e7a456a4943fc44fe8c4bbd6954e4827f39a5cd92b896882204265c954e70b5
-  recipe.yaml: c982c614ba58d80d2c1aee46b9fcff25dfc47c01b954e52cac5c8461ef56f8c0
+  recipe.yaml: 6005e1f2dc942024a09d24f45cefccf03057ddb50bd531ce030a7f10eb9dd980
 h100-any:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
@@ -5990,7 +5990,7 @@ h100-kind-inference-dynamo:
   014-dynamo-platform/values.yaml: 43b20f8253b25847236cbace3ca7b6907be1d51994a6d5d27f34d8bfd3267235
   015-network-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   015-network-operator/install.sh: ab1373954c6566f840b95a565837f850de320f4e6d01b39208547ceb7dd8253e
-  015-network-operator/upstream.env: 9902e458d052e294c1e3d81d3082b5a5474e29e09b6e896c2d95309cdfc3bfbd
+  015-network-operator/upstream.env: dababea4effd3fe5def1844177746660cf0ffbabd3fd66b34e57d45be8f23029
   015-network-operator/values.yaml: 6df5921704772c966cf0ef1f80fe84e30bd34b0b0578f24c6b797002debe2439
   016-nktp/apply-crds.sh: 0402e6f84d86d16247ad8882956ad657900872f629df633c69845d3c8b165e02
   016-nktp/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -6010,12 +6010,12 @@ h100-kind-inference-dynamo:
   019-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   019-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   019-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: d147eda7530aed611f284b125cc7607f8751c7db33d2bcc48d567d70d3db9fae
-  UPGRADING.md: 5dc7e207fab248f7bdbc3aff77730b2e185b22b0b20d3cf4ec73875baf393803
-  bundle-info.yaml: 962f34f48ebc82751b574d9c81ddf9e060e6a926ce881eca8aae8865b583a30b
-  checksums.txt: d30798b566a939dbcdedd681ed7c36365bd20365156de89e8ceee1bd8ef8d8ba
+  README.md: 3500d6eace6857e0551b35249793b5887ef0112ec7110c2e75d8ec02aebff95e
+  UPGRADING.md: 3e411a70afdf19c7e026286ba7e84bcc56226feae353998efb42d6ca9bb6e4d5
+  bundle-info.yaml: 7a9fe990105f268835aec226ff6dbd5ac28009a49f32478577f4b31561ea3360
+  checksums.txt: 675bdb5b01fbaec7b5521f3f00c74300f09838b128fc5c0d494521e3aa818e7f
   deploy.sh: 53db37e379cc06613d1977eba76d997d237de49053af172527629bad961f583a
-  recipe.yaml: fab386d7371314d35021934393504237e4cb3eba64aa32b8bf54cf16301b3509
+  recipe.yaml: 4949cdd0785cf89903718eb417e3df0150260a1e08b8f629ac584aba5609f5e9
 h100-kind-training-kubeflow:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
@@ -6060,7 +6060,7 @@ h100-kind-training-kubeflow:
   010-kubeflow-trainer-post/values.yaml: a6691e2d4436ac71d5e0b454e0a0e190e1978b310e8c53153c9cb31ac8d6bb14
   011-network-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   011-network-operator/install.sh: ab1373954c6566f840b95a565837f850de320f4e6d01b39208547ceb7dd8253e
-  011-network-operator/upstream.env: 9902e458d052e294c1e3d81d3082b5a5474e29e09b6e896c2d95309cdfc3bfbd
+  011-network-operator/upstream.env: dababea4effd3fe5def1844177746660cf0ffbabd3fd66b34e57d45be8f23029
   011-network-operator/values.yaml: 6df5921704772c966cf0ef1f80fe84e30bd34b0b0578f24c6b797002debe2439
   012-nktp/apply-crds.sh: 0402e6f84d86d16247ad8882956ad657900872f629df633c69845d3c8b165e02
   012-nktp/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -6080,12 +6080,12 @@ h100-kind-training-kubeflow:
   015-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   015-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   015-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: b8dc1c2d0365a318c5b85040ec805f7dabdec31ea4c7ae34254522d10ccc0793
-  UPGRADING.md: d1e2fdbff52db39a1659c4a45833089453fb1fa7181428b8446755ce354a13b3
-  bundle-info.yaml: bfc98ffa60f7019e858628f33bc0ab341ad25ce22af7d63990b27880148d9c3b
-  checksums.txt: 642b2ca0a638ae9c1e153a7bf76a27f2277bac6e4229ef6397aa739ee75211cd
+  README.md: c6ac32ad167d184bc41f9bbf6a9c94d026ab0dc5f7e87d84bda7330256aed345
+  UPGRADING.md: 44f14715553e330994730eb4ad0d4c7a61d179af2a7e6e3f25fcc21ddb347265
+  bundle-info.yaml: 58763f1140184087c2a103f22d2120aa30b557d701913775b65709b029beabf3
+  checksums.txt: 128959d5466b4db6e845f501fbf401041bbf8c34b79a7e1e1b4a14aab760d876
   deploy.sh: efd5c05a6f4f3c5953987ef2f73d239e677ca2728c5ed77ad53bf858bfd3e5a7
-  recipe.yaml: 5fff8bdac8083f413452d8db9c16328e11bb3dc0b61f3df8b81be9c4104c8b47
+  recipe.yaml: d05048aa6efc0bcb23e9380b1ef77b992ffea3f4c91968df91499c7b4382bc9a
 h100-kind-training-kueue:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
@@ -6121,7 +6121,7 @@ h100-kind-training-kueue:
   008-kai-scheduler/values.yaml: 228a01377933bb03d4b9fe4e495016e4e4c15a8f8a441e7d61de89bb910ca0f3
   009-network-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   009-network-operator/install.sh: ab1373954c6566f840b95a565837f850de320f4e6d01b39208547ceb7dd8253e
-  009-network-operator/upstream.env: 9902e458d052e294c1e3d81d3082b5a5474e29e09b6e896c2d95309cdfc3bfbd
+  009-network-operator/upstream.env: dababea4effd3fe5def1844177746660cf0ffbabd3fd66b34e57d45be8f23029
   009-network-operator/values.yaml: 6df5921704772c966cf0ef1f80fe84e30bd34b0b0578f24c6b797002debe2439
   010-nktp/apply-crds.sh: 0402e6f84d86d16247ad8882956ad657900872f629df633c69845d3c8b165e02
   010-nktp/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -6157,12 +6157,12 @@ h100-kind-training-kueue:
   016-kueue-post/templates/tas-flavor.yaml: 96016a5899b403b6fc980013e7deee18f51c4ae820be6c840ba18cd17d7ce3ed
   016-kueue-post/templates/topology-accelerator.yaml: 1ca4ffa711704422d5ec1796cac645bfc0e10d0b1538e2d48c22013300609ea9
   016-kueue-post/values.yaml: 9ae0af1abd28154ef1efc514bd20ee1daf35cfccbfaa0c6d97e08092b211d6fc
-  README.md: 4db098e15dbd29c3b54e1d7bd75ee256b48ed94bf0c462be2a1309b62dd05ade
-  UPGRADING.md: 016e7e0ff9dfddea77c335a1d76809b445775fe434330a7d39397dd7101a5d05
-  bundle-info.yaml: 2afe304638bf2a737de0ef84d10a9302f4c47cb357e2d2158f3aefaf463c6c68
-  checksums.txt: 68058c0ae653ae19267d0b839b2dddc8da665f41eda837d9f69f7f23d33eba6c
+  README.md: fef5d7007eeb75d9a7f65061a25264498b7615c55d9cc3f4253c62031e9da8d3
+  UPGRADING.md: d413192b3b0c6a769f7f7ae6fd17460ed824f2c6078aef67acf4194d0ee26ef5
+  bundle-info.yaml: 0c7fb778c770975e8b04a1ed2e59952ca97b9782843ec70e67c6a5ec467e1862
+  checksums.txt: 9efaf8114165b355dd3ae9e8247f820beab0f87ae4df5029a4d9b7cf561ae6d1
   deploy.sh: 3b790555e2ca68d0e64fa0498df0e788fc3b99e787e07bd3e07ec7136f9890d4
-  recipe.yaml: 3645ac06931944bdfcf94e0b2adedc2d377fe4307acbf1a6942117d4995e2a36
+  recipe.yaml: 155ab9e039416bf3f686cb17047c0cf7b5ef390e9da94dafcaf00ca0de3a9bb2
 h100-kind-training-slurm:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
@@ -6198,7 +6198,7 @@ h100-kind-training-slurm:
   008-kai-scheduler/values.yaml: 228a01377933bb03d4b9fe4e495016e4e4c15a8f8a441e7d61de89bb910ca0f3
   009-network-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   009-network-operator/install.sh: ab1373954c6566f840b95a565837f850de320f4e6d01b39208547ceb7dd8253e
-  009-network-operator/upstream.env: 9902e458d052e294c1e3d81d3082b5a5474e29e09b6e896c2d95309cdfc3bfbd
+  009-network-operator/upstream.env: dababea4effd3fe5def1844177746660cf0ffbabd3fd66b34e57d45be8f23029
   009-network-operator/values.yaml: 6df5921704772c966cf0ef1f80fe84e30bd34b0b0578f24c6b797002debe2439
   010-nktp/apply-crds.sh: 0402e6f84d86d16247ad8882956ad657900872f629df633c69845d3c8b165e02
   010-nktp/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -6239,12 +6239,12 @@ h100-kind-training-slurm:
   018-slinky-topograph/install.sh: a9032e234a557bd3b089d34005689e9e385682c085676ff137c8b532b3423dc6
   018-slinky-topograph/upstream.env: d32cbe72cd04b530223757972705433808bbdb9e7f7c32c4c0df401a173e513e
   018-slinky-topograph/values.yaml: c9015074818102d8727cfd38e96941c5c285175852fa71f81182c4323f751e05
-  README.md: 6110d1d560c4802feec77d9b9be0f49b82e054849669596084478747f97cb5a6
-  UPGRADING.md: c88e0b84705b19467354b47d08797ce568d6fbbda3c9488b92c7c8e25681fe68
-  bundle-info.yaml: 4d5a686deb4051580054e4313fbe18d393ef1b92e9d4fec6f4a75ae94903a75e
-  checksums.txt: 9f74b330ce1f4e4570e7957e586040c4d1ee1e9f29aa7cb13eede35b271017c7
+  README.md: a7b0afb9214ae74cb0363fbff38e821181618c35eb67c7b2cadd8c40316e954f
+  UPGRADING.md: 28609b7334bb8af4dc1d2330c8a96ef40b9ccd0e7e2ffed49748a377a3589051
+  bundle-info.yaml: 352840eec0a803b01a89d8de2429bbeab3d04c06d75a91c31997e38fca898c1b
+  checksums.txt: 9a08e66ec2740b99184d650fbdb3ea2d718cdc7a790c902767d01d91320cfbc8
   deploy.sh: c04daffc5a0966dc9f171e1e2035f9814ad2c981a5d8549a164873c6afe6fe64
-  recipe.yaml: a4caaabb82c529e78161cade039614916a685f1bc1bf6511588528710a5e4848
+  recipe.yaml: 69612bd5722ba961eef3f9c246bc99c8211958901c493b40043e4a2975bfd477
 h200-any:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
@@ -6912,12 +6912,12 @@ l40s-oke-training-kubeflow:
   011-kubeflow-trainer-post/values.yaml: a6691e2d4436ac71d5e0b454e0a0e190e1978b310e8c53153c9cb31ac8d6bb14
   012-network-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   012-network-operator/install.sh: ab1373954c6566f840b95a565837f850de320f4e6d01b39208547ceb7dd8253e
-  012-network-operator/upstream.env: 9902e458d052e294c1e3d81d3082b5a5474e29e09b6e896c2d95309cdfc3bfbd
+  012-network-operator/upstream.env: dababea4effd3fe5def1844177746660cf0ffbabd3fd66b34e57d45be8f23029
   012-network-operator/values.yaml: f4f86a8650429b79283247cdaf95aadfd0d4ba5a9ce8546ace51f331c871ffdb
-  013-network-operator-post/Chart.yaml: e5a71c6d0ba97bef989a82cd6a0fc9d9904c4eec8706c16278737ae8140a83e4
+  013-network-operator-post/Chart.yaml: 1277b99ceb41c93ed19ac5000b8dd8ac26ca6a5b92bc08a5502de6c44abb3065
   013-network-operator-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   013-network-operator-post/install.sh: 95f69b34ff635b03c53c5f2558235ab92b3ef34b1e0db07d4d37c0c94226562f
-  013-network-operator-post/templates/nic-cluster-policy-oke-l40s.yaml: 65ca31581ce2a80c3b3c19ed5a72daa33d975d91dcfd99f902e58f7828d28447
+  013-network-operator-post/templates/nic-cluster-policy-oke-l40s.yaml: f307242abd822fe934eb367b7f339fd639c33bf1b45793ed5352bda690c8a921
   013-network-operator-post/values.yaml: f4f86a8650429b79283247cdaf95aadfd0d4ba5a9ce8546ace51f331c871ffdb
   014-nktp/apply-crds.sh: 0402e6f84d86d16247ad8882956ad657900872f629df633c69845d3c8b165e02
   014-nktp/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -6937,12 +6937,12 @@ l40s-oke-training-kubeflow:
   017-prometheus-adapter/install.sh: c895aedc8dbf7bdbebb4dcd2e56138db3914fb9855a245469a947cbd2166aeaa
   017-prometheus-adapter/upstream.env: 1d36de5e4d6375e4e2247b72db4ddf2d34d51a8fcd13c0c8a25c99da1dcf47d0
   017-prometheus-adapter/values.yaml: 0de36c32320f70aea065ab76bae71f531672f7e7c5e8462a6de4ecf8b6e32a11
-  README.md: 1888158d5f6de99462464a5c3a6cf2e0d5be0b25f14103075994850d9f7187c5
-  UPGRADING.md: d1e2fdbff52db39a1659c4a45833089453fb1fa7181428b8446755ce354a13b3
-  bundle-info.yaml: 256359be472f18f56e2683ca75ae32282d2b4f136600f8d1ba587f8cbc25928e
-  checksums.txt: 0ee5f1de31ff061ebe641f4d934ba5a1a660f521372ae4da3d17fb91f608979b
+  README.md: c7e5f646f26e9c6a70d656d26a541eb5bece8ecb238b3aea9881a95002960bbf
+  UPGRADING.md: 44f14715553e330994730eb4ad0d4c7a61d179af2a7e6e3f25fcc21ddb347265
+  bundle-info.yaml: 9e43df6444d4ca8420ff1de3738fa7820cf2334bb73fbed8d61f5048a4e57090
+  checksums.txt: 9533e475c156b58a2fab37183ce7dd3a2925364406ad805476d37f9128549264
   deploy.sh: bcde08596172db7b1aaa74d5edded2b04e4ed91f09bf392c2f9e9935088c7e47
-  recipe.yaml: 1a21e3ad4a50ed0f80c80c6fbf4f2daff744e271f47a4deb0adb2df0d282e385
+  recipe.yaml: eaa20fabebc0362960c98afa2b8420586efc3142080d9ac8252255fd49224869
 monitoring-hpa:
   001-nodewright-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-nodewright-operator/install.sh: 5c369f979f2008b30aeab8658a89ba0868f36ae5df1df39557138401048ccdb7
@@ -7952,12 +7952,12 @@ vera-rubin-nvl72-nvke-ubuntu-training-kubeflow:
   013-kubeflow-trainer-post/values.yaml: a6691e2d4436ac71d5e0b454e0a0e190e1978b310e8c53153c9cb31ac8d6bb14
   014-network-operator/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   014-network-operator/install.sh: ab1373954c6566f840b95a565837f850de320f4e6d01b39208547ceb7dd8253e
-  014-network-operator/upstream.env: ee9a0ab5df40c94705acd1595efebcf4c9a7bd498285a48065c7209c2ca5722a
+  014-network-operator/upstream.env: dababea4effd3fe5def1844177746660cf0ffbabd3fd66b34e57d45be8f23029
   014-network-operator/values.yaml: e9d6f1481a61bac0626eecd824ba302bde4ea1258648b8bfd0fd8ca6a96330fc
-  015-network-operator-post/Chart.yaml: 8494f0b792c6ee63558a69da1dfd0c42749b6beb9363d0b95fbbbed4459a76fe
+  015-network-operator-post/Chart.yaml: 1277b99ceb41c93ed19ac5000b8dd8ac26ca6a5b92bc08a5502de6c44abb3065
   015-network-operator-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   015-network-operator-post/install.sh: 95f69b34ff635b03c53c5f2558235ab92b3ef34b1e0db07d4d37c0c94226562f
-  015-network-operator-post/templates/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml: 68d0cbc34806cd1e2fb1073ac968a5cb098a082fd055b3a8192a2cda37ee1355
+  015-network-operator-post/templates/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml: b583a8586db365fab910c4daf613a1ad169c9e529aac7533d0a882ea954d60fd
   015-network-operator-post/values.yaml: e9d6f1481a61bac0626eecd824ba302bde4ea1258648b8bfd0fd8ca6a96330fc
   016-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-nvidia-dra-driver-gpu/install.sh: de3850a471fce9565ff715d9dee990b48ec22c474a7065e499234c090d0cb167
@@ -7973,12 +7973,12 @@ vera-rubin-nvl72-nvke-ubuntu-training-kubeflow:
   018-sriov-ib-networks/install.sh: 8f4bff183a9169f137fd0c47dc059b67b1fa6121531af7d3000b093de7c277fc
   018-sriov-ib-networks/templates/nvke-vera-rubin-nvl72.yaml: 11535c9d40ce1c34e749cadc2ec5a44970ff1b596202a34e643b0e14a3743cd5
   018-sriov-ib-networks/values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
-  README.md: 9ab1a4608872b75b4b36afbe3d292abef48d7eb6cb36f5c5dadb77f3586ec2c0
-  UPGRADING.md: bd1e18df70512e9a18ac8a8fdfc07cc4a29533579a4fde70d3058a467b4548eb
-  bundle-info.yaml: 5f0f1cde08af241b1053ca5a1ea213ad3b88555851b66034cd14bf8e1e2b1bc3
-  checksums.txt: 2ada8f78ab4c6b5d4c5206ae61c8ac58b82c4963e5fa16147c28829e0ffad0bb
+  README.md: b75e5b4d18c5e36c3b30452a824cb28ce53ceb3f47117f82c1ea4491d21be399
+  UPGRADING.md: 3eba5583f3d6891ecebc8ac54ef2e1a0dd5496c8c435e43eaab20cc5e8d5e645
+  bundle-info.yaml: 035dc1fef34cf976380ef8a11a1bc89d4d003bb842c59fafe74dd0640cdd797d
+  checksums.txt: ea0140ff7d02f0377761e26dd1b7e4e3aadfb44635eb49bb1fd66e96404888a7
   deploy.sh: 2e8bf23e3330c1acc5c1d3b3cae01fb5e7cc5578e75c3c0375db67b97f4bd11a
-  recipe.yaml: 35f712c04416c088711da8484c56b8c5db1755fee1ea2239beacbf42328b4f2f
+  recipe.yaml: ba9ee2cb843abe33956e0771a061580ccaf77086c6a33f7d3d62b3d3cce671d1
 vera-rubin-nvl72-rke2-ubuntu-inference-dynamo:
   001-agentgateway-crds/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   001-agentgateway-crds/install.sh: cc0986fb5c9696e0c6ccfaa6f98e8cc7eebd611975b786b353c31593a23d5b90

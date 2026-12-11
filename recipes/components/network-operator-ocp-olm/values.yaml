@@ -18,8 +18,8 @@
 namespace: nvidia-network-operator
 subscription:
   # The certified-operators catalog publishes the operator as package
-  # nvidia-network-operator (#4155). v26.7 matches the network-operator Helm
-  # chart pin (26.7.x).
+  # nvidia-network-operator (#4155). v26.7 trails the network-operator Helm
+  # chart pin (26.10.1) until the catalog publishes 26.10.1.
   name: nvidia-network-operator
   channel: v26.7
   # The exact version to install (#3660); OpenShift 4.19-4.22 all offer it.
