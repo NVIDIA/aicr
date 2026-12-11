@@ -655,7 +655,7 @@ func TestComponentRegistry_Validations(t *testing.T) {
 	// Verify specific validations exist
 	foundWorkloadSelector := false
 	foundAcceleratedSelector := false
-	foundOKEGB300AcceleratedSelector := false
+	var blockingAcceleratedSelector []string
 	for _, v := range validations {
 		if v.Function == "CheckWorkloadSelectorMissing" {
 			foundWorkloadSelector = true
@@ -674,15 +674,18 @@ func TestComponentRegistry_Validations(t *testing.T) {
 				t.Error("CheckWorkloadSelectorMissing should have a message")
 			}
 		}
-		// The OKE GB300 entry is blocking and keyed on service + accelerator
+		// The GB300 entries are blocking and keyed on service + accelerator
 		// rather than intent; the general entry below stays advisory.
 		if v.Function == "CheckAcceleratedSelectorMissing" && v.Conditions["service"] != nil {
-			foundOKEGB300AcceleratedSelector = true
+			blockingAcceleratedSelector = append(blockingAcceleratedSelector, v.Conditions["service"]...)
 			if v.Severity != "error" {
-				t.Errorf("OKE GB300 CheckAcceleratedSelectorMissing should have severity 'error', got %q", v.Severity)
+				t.Errorf("CheckAcceleratedSelectorMissing for service %v should have severity 'error', got %q", v.Conditions["service"], v.Severity)
 			}
-			if !slices.Equal(v.Conditions["service"], []string{"oke"}) || !slices.Equal(v.Conditions["accelerator"], []string{"gb300"}) {
-				t.Errorf("OKE GB300 CheckAcceleratedSelectorMissing conditions = %v, want service [oke] and accelerator [gb300]", v.Conditions)
+			if len(v.Conditions["service"]) != 1 || !slices.Equal(v.Conditions["accelerator"], []string{"gb300"}) {
+				t.Errorf("blocking CheckAcceleratedSelectorMissing conditions = %v, want one service and accelerator [gb300]", v.Conditions)
+			}
+			if v.Message == "" {
+				t.Errorf("CheckAcceleratedSelectorMissing for service %v should have a message", v.Conditions["service"])
 			}
 			continue
 		}
@@ -712,11 +715,25 @@ func TestComponentRegistry_Validations(t *testing.T) {
 		}
 	}
 
+	granule := slices.IndexFunc(validations, func(v ComponentValidationConfig) bool {
+		return v.Function == "CheckGB300HostKernelGranule"
+	})
+	if granule < 0 {
+		t.Fatal("nodewright-customizations should have CheckGB300HostKernelGranule validation")
+	}
+	if v := validations[granule]; v.Severity != "info" ||
+		!slices.Equal(v.Conditions["service"], []string{"generic", "mistral", "oke"}) ||
+		!slices.Equal(v.Conditions["accelerator"], []string{"gb300"}) {
+
+		t.Errorf("CheckGB300HostKernelGranule = severity %q, conditions %v; want info, service [generic mistral oke], accelerator [gb300]",
+			v.Severity, v.Conditions)
+	}
+
 	if !foundWorkloadSelector {
 		t.Error("nodewright-customizations should have CheckWorkloadSelectorMissing validation")
 	}
-	if !foundOKEGB300AcceleratedSelector {
-		t.Error("nodewright-customizations should have a blocking OKE GB300 CheckAcceleratedSelectorMissing validation")
+	if want := []string{"oke", "mistral"}; !slices.Equal(blockingAcceleratedSelector, want) {
+		t.Errorf("blocking CheckAcceleratedSelectorMissing services = %v, want %v", blockingAcceleratedSelector, want)
 	}
 	if !foundAcceleratedSelector {
 		t.Error("nodewright-customizations should have CheckAcceleratedSelectorMissing validation")
