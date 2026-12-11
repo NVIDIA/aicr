@@ -1955,7 +1955,7 @@ gb200-nvke-ubuntu-training-kubeflow:
   016-network-operator-post/Chart.yaml: 8494f0b792c6ee63558a69da1dfd0c42749b6beb9363d0b95fbbbed4459a76fe
   016-network-operator-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   016-network-operator-post/install.sh: 95f69b34ff635b03c53c5f2558235ab92b3ef34b1e0db07d4d37c0c94226562f
-  016-network-operator-post/templates/nic-cluster-policy-nvke-gb200.yaml: 032ead21c7d93ece51e16f07b02dd2983dc5da91c46d24392f3a315301b0b40c
+  016-network-operator-post/templates/nic-cluster-policy-nvke-gb200.yaml: 947db0f46099fcde61edb4d5ad16e7956eaa06e7a59b76751e70b4e0521293be
   016-network-operator-post/values.yaml: e9d6f1481a61bac0626eecd824ba302bde4ea1258648b8bfd0fd8ca6a96330fc
   017-nvidia-dra-driver-gpu/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   017-nvidia-dra-driver-gpu/install.sh: de3850a471fce9565ff715d9dee990b48ec22c474a7065e499234c090d0cb167
@@ -1974,7 +1974,7 @@ gb200-nvke-ubuntu-training-kubeflow:
   README.md: 8aa42505dac48a96c9740581042e07fe6e564022194109fb5553405fccfe858c
   UPGRADING.md: bd1e18df70512e9a18ac8a8fdfc07cc4a29533579a4fde70d3058a467b4548eb
   bundle-info.yaml: 9b46009a6d07c80c50ad6a85548a326b9f5aeeefb7dd5ef190f37e3fb6e767f1
-  checksums.txt: f4d2a670e2de27df671040782e1c70c29989b1129bbc879697e68d339128f0c8
+  checksums.txt: 094e6cec2c076dedfb5045d992b248e0a8d2b1860c18f38a49048e5003d7fefb
   deploy.sh: d53f0dd9aeba38cd386e164d6f4e11d741c5d0571b046de9f754e1b1dd55eee4
   recipe.yaml: 9c10d574fb0adcaa95c19d46a4b39c2dc310fd6e74bfd7e0b5c3f55d3d81a7ed
 gb200-oke-ubuntu-inference-dynamo:
@@ -3012,7 +3012,7 @@ gb300-oke-ubuntu-training:
   008-network-operator-post/Chart.yaml: e5a71c6d0ba97bef989a82cd6a0fc9d9904c4eec8706c16278737ae8140a83e4
   008-network-operator-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   008-network-operator-post/install.sh: 95f69b34ff635b03c53c5f2558235ab92b3ef34b1e0db07d4d37c0c94226562f
-  008-network-operator-post/templates/nic-cluster-policy-oke-gb300.yaml: 6d9e2547b3701bccde97c12d34f8294d4aab6ac089cde18769d7312a0cb339c2
+  008-network-operator-post/templates/nic-cluster-policy-oke-gb300.yaml: 201c12b5ec84bd828bb4a17e78c40963f54548e895f070ffe2ef76d2b5ecaec4
   008-network-operator-post/templates/rdma-net-oke-gb300.yaml: ea9c11fd4f105a65630134e280b64a9a5559332d8888fa92ef00a7448b3de717
   008-network-operator-post/values.yaml: 788ee60408815f995c544a5cf4da0fa5d3803c35f8bdaf669902b182a201e1c7
   009-nktp/apply-crds.sh: 0402e6f84d86d16247ad8882956ad657900872f629df633c69845d3c8b165e02
@@ -3050,7 +3050,7 @@ gb300-oke-ubuntu-training:
   README.md: 4892e40b0b5d12ea8eaa43b3c9ce2766e77fb4b721438942a0c9f1994606089f
   UPGRADING.md: ef8bf0089132e41de806012648580784a5ac0e3b5c0265ade44d9fd13132965f
   bundle-info.yaml: 3816061dbe3a19bd9fd3d4820f9f9972572d8b3c93a0832ffb5cc6df8a8bf23d
-  checksums.txt: 1e75899650e128ec668c2de98341238955ac564e4b0f5d025d9fd3f915c41413
+  checksums.txt: bc1eac43ce3e1d0422fbdc1ee2d28fbf619ee09531b0c41c02c1157b18d4d4a1
   deploy.sh: 97fb0e5746cd38c7ebacf8f244db40e0b099de80e2b476e80fce63866c3f36f7
   recipe.yaml: 3fb18d4613ad4de63ec48c1acc0d56f04e43ae043dea553f568df9c4775ab172
 h100-aks-ubuntu-inference-dynamo:
@@ -6867,7 +6867,7 @@ l40s-oke-training-kubeflow:
   013-network-operator-post/Chart.yaml: e5a71c6d0ba97bef989a82cd6a0fc9d9904c4eec8706c16278737ae8140a83e4
   013-network-operator-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   013-network-operator-post/install.sh: 95f69b34ff635b03c53c5f2558235ab92b3ef34b1e0db07d4d37c0c94226562f
-  013-network-operator-post/templates/nic-cluster-policy-oke-l40s.yaml: 1808c2a1831777d1c6102ee62d63602eb76d583c449bb22d49e19c78ea9256fe
+  013-network-operator-post/templates/nic-cluster-policy-oke-l40s.yaml: 65ca31581ce2a80c3b3c19ed5a72daa33d975d91dcfd99f902e58f7828d28447
   013-network-operator-post/values.yaml: f4f86a8650429b79283247cdaf95aadfd0d4ba5a9ce8546ace51f331c871ffdb
   014-nktp/apply-crds.sh: 0402e6f84d86d16247ad8882956ad657900872f629df633c69845d3c8b165e02
   014-nktp/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -6890,7 +6890,7 @@ l40s-oke-training-kubeflow:
   README.md: 1888158d5f6de99462464a5c3a6cf2e0d5be0b25f14103075994850d9f7187c5
   UPGRADING.md: d1e2fdbff52db39a1659c4a45833089453fb1fa7181428b8446755ce354a13b3
   bundle-info.yaml: 256359be472f18f56e2683ca75ae32282d2b4f136600f8d1ba587f8cbc25928e
-  checksums.txt: 1128b0583904e3a41835164b655470ff82c330efb48887405550c0b83dbabea1
+  checksums.txt: 07d5a2368a853b7ab9927e9e079606bddd633413d71e26fb9f8a6272667d02e9
   deploy.sh: ede474aba1ebaff7e3954203dea3deb40201621b1127343d5a6a102ff415e75a
   recipe.yaml: 1a21e3ad4a50ed0f80c80c6fbf4f2daff744e271f47a4deb0adb2df0d282e385
 monitoring-hpa:
@@ -7893,7 +7893,7 @@ vera-rubin-nvl72-nvke-ubuntu-training-kubeflow:
   012-network-operator-post/Chart.yaml: 8494f0b792c6ee63558a69da1dfd0c42749b6beb9363d0b95fbbbed4459a76fe
   012-network-operator-post/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
   012-network-operator-post/install.sh: 95f69b34ff635b03c53c5f2558235ab92b3ef34b1e0db07d4d37c0c94226562f
-  012-network-operator-post/templates/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml: c1a7d0a2a04f96ee844b4797dd55b9e21f1517b8ee52a365e16de0b6c3e97268
+  012-network-operator-post/templates/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml: 68d0cbc34806cd1e2fb1073ac968a5cb098a082fd055b3a8192a2cda37ee1355
   012-network-operator-post/values.yaml: e9d6f1481a61bac0626eecd824ba302bde4ea1258648b8bfd0fd8ca6a96330fc
   013-nktp/apply-crds.sh: 0402e6f84d86d16247ad8882956ad657900872f629df633c69845d3c8b165e02
   013-nktp/cluster-values.yaml: 49f560d440b0b58c4ec35c7f72fc187f23b94a69f5f7135482fa7070310bae26
@@ -7921,7 +7921,7 @@ vera-rubin-nvl72-nvke-ubuntu-training-kubeflow:
   README.md: 8838b8028686ecbeb0e15dcb70c56d6d3ff2739805b8791d6150dcec9cff317b
   UPGRADING.md: bd912b731d53075920d02ff0b0a3221ad5cf8d485e60d2b20830a34362e84cb9
   bundle-info.yaml: e371fcc32401263676cd41f8a4b100fcba23d9cb9c5b8e1db91b762943531eab
-  checksums.txt: 442c66be59e1ce0696a256a970d43b070396bb45b0cb920f676e590fea171377
+  checksums.txt: 3b796e09bd4ae06221c1617734835ee9eb6f9a063525d05fe4f3027b1a82c3ea
   deploy.sh: d55b51ae7dbf0f34bd6f5376d9c948715c726e8ff2b9517c6e9e077143300c55
   recipe.yaml: ec1cf46015f5f7d314d4db4cb259313e89e1f25c1b6205e038bdfda1223818c9
 vera-rubin-nvl72-rke2-ubuntu-inference-dynamo:
