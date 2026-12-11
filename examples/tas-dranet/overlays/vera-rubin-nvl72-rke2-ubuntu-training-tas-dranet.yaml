@@ -40,16 +40,20 @@ spec:
     - name: K8s.server.version
       value: ">= 1.37.0"
 
-  # Topograph labels nodes with fabric.topograph.run/tier-N (and
-  # accelerator.topograph.run/domain on NVLink systems); DRANET, inherited
-  # from the base, allocates one RDMA NIC per pod through ResourceClaims.
+  # NVLink-domain path only. The "dra" provider derives
+  # accelerator.topograph.run/domain from the nvidia.com/gpu.clique node label
+  # and needs no credentials. It does not discover the switch fabric between
+  # NVLink partitions, so this leaf writes no fabric.topograph.run/tier-N
+  # labels and cannot show tier-0 placement. Within one NVL72 domain, GPU
+  # traffic rides MNNVL rather than the NICs DRANET allocates; the demo shows
+  # domain-scoped gang placement plus one NIC claim per pod.
   #
-  # provider.name is a per-cluster choice. "dra" derives domains from the
-  # nvidia.com/gpu.clique node label and needs no credentials. On clusters
-  # that already label topology (EKS, GKE) the k8s-node-labels provider
-  # normalizes those labels to fabric.topograph.run/tier-N, also without
-  # credentials. A provider that calls a cloud or UFM API needs a Secret or
-  # workload identity; never commit one.
+  # For tier-N labels, switch provider.name to one that writes them and key the
+  # PodGroup on fabric.topograph.run/tier-0: "netq" (NVLink domain plus switch
+  # tiers, needs a credentials Secret), or on EKS/GKE "k8s-node-labels". Any
+  # provider that calls a cloud, NetQ or UFM API needs a Secret or workload
+  # identity; never commit one. DRANET, inherited from the base, allocates one
+  # RDMA NIC per pod through ResourceClaims.
   componentRefs:
     - name: topograph
       type: Helm

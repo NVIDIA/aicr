@@ -1,0 +1,148 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Negative check for the Kind overlay: a gang of 5 that cannot fit in any one
+# accelerator.topograph.run/domain (nvl-a holds 4 fake devices; the cluster
+# holds 8 across domains). All five pods must stay Pending; if they schedule,
+# the topology constraint is not being enforced. Delete the demo first so its
+# claims free the fake devices. Same alpha requirements as tas-dranet-demo.yaml.
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: rdma-nic
+spec:
+  spec:
+    devices:
+      requests:
+        - name: nic
+          exactly:
+            deviceClassName: mlnx-cx9
+            count: 1
+---
+apiVersion: scheduling.k8s.io/v1beta1
+kind: PodGroup
+metadata:
+  name: train-big
+spec:
+  schedulingPolicy:
+    gang:
+      minCount: 5
+  schedulingConstraints:
+    topology:
+      - key: accelerator.topograph.run/domain
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: train-big-0
+  labels:
+    app: train-big
+spec:
+  restartPolicy: Never
+  schedulingGroup:
+    podGroupName: train-big
+  resourceClaims:
+    - name: nic
+      resourceClaimTemplateName: rdma-nic
+  containers:
+    - name: worker
+      image: ubuntu:24.04
+      command: ["sh", "-c", "ls /sys/class/infiniband; sleep 300"]
+      resources:
+        claims:
+          - name: nic
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: train-big-1
+  labels:
+    app: train-big
+spec:
+  restartPolicy: Never
+  schedulingGroup:
+    podGroupName: train-big
+  resourceClaims:
+    - name: nic
+      resourceClaimTemplateName: rdma-nic
+  containers:
+    - name: worker
+      image: ubuntu:24.04
+      command: ["sh", "-c", "ls /sys/class/infiniband; sleep 300"]
+      resources:
+        claims:
+          - name: nic
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: train-big-2
+  labels:
+    app: train-big
+spec:
+  restartPolicy: Never
+  schedulingGroup:
+    podGroupName: train-big
+  resourceClaims:
+    - name: nic
+      resourceClaimTemplateName: rdma-nic
+  containers:
+    - name: worker
+      image: ubuntu:24.04
+      command: ["sh", "-c", "ls /sys/class/infiniband; sleep 300"]
+      resources:
+        claims:
+          - name: nic
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: train-big-3
+  labels:
+    app: train-big
+spec:
+  restartPolicy: Never
+  schedulingGroup:
+    podGroupName: train-big
+  resourceClaims:
+    - name: nic
+      resourceClaimTemplateName: rdma-nic
+  containers:
+    - name: worker
+      image: ubuntu:24.04
+      command: ["sh", "-c", "ls /sys/class/infiniband; sleep 300"]
+      resources:
+        claims:
+          - name: nic
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: train-big-4
+  labels:
+    app: train-big
+spec:
+  restartPolicy: Never
+  schedulingGroup:
+    podGroupName: train-big
+  resourceClaims:
+    - name: nic
+      resourceClaimTemplateName: rdma-nic
+  containers:
+    - name: worker
+      image: ubuntu:24.04
+      command: ["sh", "-c", "ls /sys/class/infiniband; sleep 300"]
+      resources:
+        claims:
+          - name: nic

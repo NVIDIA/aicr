@@ -2,9 +2,11 @@
 
 An opt-in, external recipe (issue [#4234](https://github.com/NVIDIA/aicr/issues/4234))
 that installs [Topograph](../../docs/user/component-catalog.md) and DRANET together.
-Topograph labels each node with its fabric position; DRANET hands each pod its
-own RDMA NIC through a `ResourceClaim`. Together, a multi-node job lands in one
-fabric domain with one NIC per pod. It is loaded with `--data` and changes no
+Topograph labels each node with its NVLink domain (`accelerator.topograph.run/domain`);
+DRANET hands each pod its own RDMA NIC through a `ResourceClaim`. Together, a
+multi-node job lands in one NVLink domain with one NIC per pod. The hardware
+overlay's `dra` provider writes no switch-tier labels, so it does not show
+tier-0 placement. It is loaded with `--data` and changes no
 embedded recipe.
 
 ## Contents
@@ -18,6 +20,8 @@ embedded recipe.
   `schedulingConstraints.topology` key is `accelerator.topograph.run/domain`
   (one NVLink domain), plus 4 Pods that each reference a
   `ResourceClaimTemplate` on the `mlnx-cx9` DeviceClass. Used by both overlays.
+- `workload/tas-dranet-oversize.yaml` — a gang of 5 that fits no single domain on
+  the Kind overlay; it must stay `Pending`, which shows the constraint is enforced.
 
 The Kind overlay is separate; see [Local test on Kind](#local-test-on-kind-no-hardware).
 
@@ -107,6 +111,18 @@ Expect all four `train-*` pods on `tas-lab-worker` and `tas-lab-worker2`
 (domain `nvl-a`). It is the only domain with room: each worker has two fake
 devices, so `nvl-a` holds four claims, while `nvl-b` and `nvl-c` hold two.
 
+Then check that the constraint, not chance, keeps the gang together. Delete the
+demo and apply a five-pod gang. `nvl-a` holds only four claims, but the cluster
+holds eight in total, so without the topology constraint the scheduler could
+place all five. With it they must stay `Pending`:
+
+```shell
+kubectl delete -f examples/tas-dranet/workload/tas-dranet-demo.yaml
+kubectl apply -f examples/tas-dranet/workload/tas-dranet-oversize.yaml
+kubectl get pods -l app=train-big   # all five Pending
+kubectl delete -f examples/tas-dranet/workload/tas-dranet-oversize.yaml
+```
+
 What this does and does not show:
 - It shows Topograph writing the labels and the `PodGroup` constraint keeping the
   gang in one NVLink domain, with each pod's claim allocated from the fake slices.
@@ -116,17 +132,23 @@ What this does and does not show:
   hardware.
 - Do not apply the fake slices on a cluster that runs the real DRANET.
 - The `test` provider reads a model built into the image; `tas-lab-multitier.yaml`
-  must be in the Topograph version you install (it is expected in the 1.2.0 pin, not
-  checked against the image). The node names are fixed by that model.
+  is in the Topograph 1.2.0 source tree (`tests/models/`) that AICR pins, though
+  it has not been checked against the published image. The node names are fixed
+  by that model.
 
 ## Provider and credentials
 
 The hardware overlay sets Topograph `provider.name: dra`, which reads the
 `nvidia.com/gpu.clique` node label and needs no credentials. It yields the
-NVLink domain (`accelerator.topograph.run/domain`), not fabric tiers. For
-`fabric.topograph.run/tier-N` use another provider: `aws`/`gcp` need IAM (IRSA,
-Pod Identity or Workload Identity), InfiniBand/UFM needs its own credentials,
-and on EKS/GKE `k8s-node-labels` needs none. Supply credentials from a Secret
+NVLink domain (`accelerator.topograph.run/domain`), not fabric tiers; it does not
+discover the backend switch fabric between NVLink partitions. Inside one NVL72
+domain, GPU traffic rides MNNVL rather than the NICs DRANET allocates, so this
+leaf demonstrates domain-scoped placement, not tier-0 placement. For
+`fabric.topograph.run/tier-N` use another provider and key the `PodGroup` on
+`fabric.topograph.run/tier-0`: `netq` writes both the switch tiers and the NVLink
+domain and needs a credentials Secret; `aws`/`gcp` need IAM (IRSA, Pod Identity
+or Workload Identity), InfiniBand/UFM needs its own credentials, and on EKS/GKE
+`k8s-node-labels` needs none. Supply credentials from a Secret
 or workload identity; never commit them. On rail-optimized fabrics confirm
 tier 0 is a leaf group before using it as the topology key.
 
