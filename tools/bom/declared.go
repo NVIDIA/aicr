@@ -181,7 +181,7 @@ func probeContainers(data []byte) ([]byte, error) {
 	var out bytes.Buffer
 	enc := yaml.NewEncoder(&out)
 	err := bom.EachYAMLDocument(data, func(doc *yaml.Node) error {
-		probeNode(doc)
+		probeNode(doc, map[*yaml.Node]bool{})
 		return enc.Encode(doc)
 	})
 	if err != nil {
@@ -193,29 +193,38 @@ func probeContainers(data []byte) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-func probeNode(n *yaml.Node) {
+// probeNode probes the containers under n. seen holds the mappings already
+// probed, since yaml.v3 does not reject a merge cycle in a yaml.Node.
+func probeNode(n *yaml.Node, seen map[*yaml.Node]bool) {
 	if n.Kind == yaml.MappingNode {
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			key, val := n.Content[i].Value, dealiasNode(n.Content[i+1])
 			if (key == "containers" || key == "initContainers") && val.Kind == yaml.SequenceNode {
 				for _, c := range val.Content {
-					probeContainer(dealiasNode(c))
+					probeContainer(dealiasNode(c), seen)
 				}
 			}
 		}
 	}
 	for _, c := range n.Content {
-		probeNode(c)
+		probeNode(c, seen)
 	}
 }
 
-func probeContainer(c *yaml.Node) {
-	if c.Kind != yaml.MappingNode {
+// probeContainer probes container c and the mappings it merges, which the
+// resolver reads through YAML merge keys.
+func probeContainer(c *yaml.Node, seen map[*yaml.Node]bool) {
+	if c.Kind != yaml.MappingNode || seen[c] {
 		return
 	}
+	seen[c] = true
 	for i := 0; i+1 < len(c.Content); i += 2 {
 		key, val := c.Content[i].Value, dealiasNode(c.Content[i+1])
 		switch {
+		case key == "<<":
+			for _, m := range mergeSources(val) {
+				probeContainer(m, seen)
+			}
 		case key == "image":
 			setProbe(val, "")
 		case (key == "args" || key == "command") && val.Kind == yaml.SequenceNode:
@@ -231,17 +240,41 @@ func probeContainer(c *yaml.Node) {
 			}
 		case key == "env" && val.Kind == yaml.SequenceNode:
 			for _, e := range val.Content {
-				if e = dealiasNode(e); e.Kind != yaml.MappingNode {
-					continue
-				}
-				for j := 0; j+1 < len(e.Content); j += 2 {
-					if e.Content[j].Value == "value" {
-						setProbe(dealiasNode(e.Content[j+1]), "")
-					}
-				}
+				probeEnv(dealiasNode(e), seen)
 			}
 		}
 	}
+}
+
+// probeEnv probes the value of env entry e and of the mappings it merges.
+func probeEnv(e *yaml.Node, seen map[*yaml.Node]bool) {
+	if e.Kind != yaml.MappingNode || seen[e] {
+		return
+	}
+	seen[e] = true
+	for i := 0; i+1 < len(e.Content); i += 2 {
+		switch e.Content[i].Value {
+		case "value":
+			setProbe(dealiasNode(e.Content[i+1]), "")
+		case "<<":
+			for _, m := range mergeSources(dealiasNode(e.Content[i+1])) {
+				probeEnv(m, seen)
+			}
+		}
+	}
+}
+
+// mergeSources returns the mappings a YAML merge key value n names, one or a
+// sequence of them.
+func mergeSources(n *yaml.Node) []*yaml.Node {
+	if n.Kind != yaml.SequenceNode {
+		return []*yaml.Node{n}
+	}
+	out := make([]*yaml.Node, 0, len(n.Content))
+	for _, c := range n.Content {
+		out = append(out, dealiasNode(c))
+	}
+	return out
 }
 
 // setProbe sets scalar n to prefix followed by probeValue.

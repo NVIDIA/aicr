@@ -353,6 +353,14 @@ func TestVerifyTemplates(t *testing.T) {
 			"base: &c {name: op, image: example.com/op/operator:1.0.0, " +
 			"env: [{name: INIT_IMAGE, value: example.com/op/initc:1.0.0}]}\nspec:\n  containers: [*c]\n",
 			wantMsg: readsManifest},
+		{name: "env entry a manifest merges in", declared: initc, manifest: "kind: Pod\n" +
+			"base: &e {name: INIT_IMAGE, value: example.com/op/initc:1.0.0}\n" +
+			"spec:\n  containers: [{name: op, image: example.com/op/operator:1.0.0, env: [{<<: *e}]}]\n",
+			wantMsg: readsManifest},
+		{name: "env a manifest container merges in", declared: initc, manifest: "kind: Pod\n" +
+			"base: &c {image: example.com/op/operator:1.0.0, env: [{name: INIT_IMAGE, value: example.com/op/initc:1.0.0}]}\n" +
+			"spec:\n  containers: [{<<: [*c], name: op}]\n",
+			wantMsg: readsManifest},
 		{name: "manifest container the template does not read", declared: initc, chart: render,
 			manifest: opDeployment + "        env: [{name: OTHER, value: x}]\n"},
 		{name: "manifest rendered with the component's values", declared: initc, manifest: templatedEnv,
