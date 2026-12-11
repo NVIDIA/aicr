@@ -159,6 +159,11 @@ func TestVerifyRenderedPins(t *testing.T) {
 			images: []string{"hub"},
 		},
 		{
+			name:   "image listed by its short name, which the chart renders by its full name",
+			file:   renderedFixture(`{image: "busybox:1.36", pins: [{tag: hub.tag}]}`),
+			images: []string{"hubfull"},
+		},
+		{
 			name:   "image the chart renders with no tag",
 			file:   renderedFixture(`{image: "example.com/op/bare:latest", blockedBy: "https://example.com/1"}`),
 			images: []string{"bare"},
@@ -185,6 +190,12 @@ func TestVerifyRenderedPins(t *testing.T) {
 			name:   "short name with no tag is not checked",
 			file:   renderedFixture(blockedItem),
 			images: []string{"shortbare", "blocked"},
+		},
+		{
+			name:     "short name with no tag cannot have an item",
+			file:     renderedFixture(blockedItem, `{image: "busybox:latest", blockedBy: "https://example.com/1"}`),
+			images:   []string{"shortbare", "blocked"},
+			wantMsgs: []string{`image "busybox:latest" is listed but the chart does not render it`},
 		},
 		{
 			name:   "short name tagged latest is checked",

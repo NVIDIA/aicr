@@ -33,8 +33,9 @@ import (
 // show.
 //
 // It covers the images the BOM lists. A reference with no tag, no digest and
-// no registry host, such as busybox, is not in the BOM and is not checked. A
-// driver descriptor is not checked either. Its operator completes the tag
+// no registry host, such as busybox, is not in the BOM, so a list cannot name
+// it yet. An item for it fails as listed but not rendered. A driver
+// descriptor is not checked either. Its operator completes the tag
 // with the node OS, so no values path pins one image, and the BOM lists it
 // through bom.DriverImage.Qualify.
 //

@@ -781,7 +781,8 @@ charts:
   Read each path from the chart's templates at that version, not from the
   value's name. An entry with no `rendered` list, or an empty one, has not
   recorded its rendered images. A non-empty list must name every image the
-  chart renders that is not already pinned by digest, and no other.
+  chart renders that is not already pinned by digest, and no other, apart
+  from the images the check below does not cover.
 
   `make bom-docs` checks the list of each chart version it surveys, the
   registry pin and each overlay or mixin variant. It renders the chart with
@@ -791,10 +792,12 @@ charts:
   image. `make bom-pinning-check` runs the BOM with `-skip-helm`, so it does
   not run this check, and neither does `make test`. The check covers the
   images the BOM lists. A reference with no tag, no digest and no registry
-  host, such as `busybox`, is not in the BOM and is not checked. Nor is a
-  driver descriptor, such as a ClusterPolicy `spec.driver`. Its operator
-  completes the tag with the node OS, so no values path pins one image, and
-  the list does not name it.
+  host, such as `busybox`, is not in the BOM, so the list cannot name it
+  yet. An item for it needs a tag, such as `busybox:latest`, and fails as
+  listed but not rendered. Nor does the check cover a driver descriptor,
+  such as a ClusterPolicy `spec.driver`. Its operator completes the tag
+  with the node OS, so no values path pins one image, and the list does not
+  name it.
 
   Nothing proves that a pin path pins its image, or writes these pins, yet.
   Both follow in [#3662](https://github.com/NVIDIA/aicr/issues/3662).
