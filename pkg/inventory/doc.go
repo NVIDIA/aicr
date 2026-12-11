@@ -66,8 +66,12 @@
 // named explicitly. Application-only namespaces need no cluster Secret access
 // and cannot supply cluster registrations. Missing or conflicting
 // destinations follow the existing unproven/error rules. Read's operator plans
-// additionally require their configured namespace to be included;
-// ReadReleases never reads plans.
+// use only Options.OperatorNamespace (default "aicr-system"), independently of
+// Options.Namespaces. A matched, synced operator-managed Application in apps
+// can therefore resolve its version with only list ConfigMaps in the operator
+// namespace; no Application or Helm reads are added there. Plans are read only
+// when a matched operator Application has a deployed digest. ReadReleases
+// never reads plans.
 // With non-empty Namespaces, an absent component means no record in the read
 // namespaces; it may still be installed elsewhere.
 //

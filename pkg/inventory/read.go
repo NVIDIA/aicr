@@ -142,9 +142,9 @@ type Options struct {
 
 	// Namespaces restricts Helm release and Argo CD Application reads to these
 	// storage/Application namespaces. It does not filter a release's install
-	// destination or Argo CD cluster Secret reads. Empty preserves cluster-wide
-	// reads. Entries must be distinct, nonempty namespace names. Operator plans
-	// may only be read if their namespace is included. Unresolved named
+	// destination, Argo CD cluster Secret reads or operator-plan reads. Empty
+	// preserves cluster-wide reads. Entries must be distinct, nonempty namespace
+	// names. Operator plans use OperatorNamespace independently. Unresolved named
 	// destinations follow the existing unproven/error rules. Resolving named
 	// destinations requires permission to list Secrets in ArgoNamespaces.
 	Namespaces []string
@@ -172,7 +172,8 @@ type Options struct {
 	// OperatorNamespace is where the AICR Operator keeps the plans that
 	// version the Argo CD Applications it writes. Empty is
 	// defaults.AICROperatorNamespace. Plans are read nowhere else: only that
-	// namespace is guarded by the operator's admission policy.
+	// namespace is guarded by the operator's admission policy. It need not
+	// appear in Namespaces and does not add Application or Helm reads there.
 	OperatorNamespace string
 }
 
