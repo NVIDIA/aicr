@@ -45,7 +45,7 @@ The resolver checks the node groups and AICR's snapshot before it renders.
 | `PlacementOverlap` | Nodes match both selectors; the message lists them | Make the selectors disjoint |
 | `AcceleratedGroupHeterogeneous` | The accelerated nodes differ, or AICR sampled more than one GPU product. A node whose container runtime is restarting (`containerd://Unknown`) is not counted | One runtime manages one homogeneous profile; narrow the accelerated selector |
 | `SnapshotIncomplete` | AICR measured no service, accelerator or OS; before the GPU stack is installed the accelerator is often unmeasured | Declare the missing dimension in `spec.criteria` |
-| `CriteriaConflict` | The snapshot disagrees with `spec.criteria`, or with the criteria of the active plan | Correct `spec.criteria`, or find out why the cluster changed. A Mistral Compute cluster whose plan was resolved as `metal3` has no fix (see [below](#a-metal3-runtime-on-a-mistral-cluster)) |
+| `CriteriaConflict` | The snapshot disagrees with `spec.criteria`, or with the criteria of the active plan | Correct `spec.criteria`, or find out why the cluster changed |
 
 The latest snapshot is a ConfigMap in the operator namespace
 (`status.discovery.snapshot.configMap`). Once the cause is fixed, the next
@@ -54,20 +54,6 @@ resolution picks it up; to re-run discovery now, request a snapshot:
 ```shell
 kubectl annotate clusterruntime cluster operator.aicr.run/resnapshot="$(date +%s)" --overwrite
 ```
-
-### A Metal3 runtime on a Mistral cluster
-
-AICR releases before the `mistral` service read a Mistral Compute cluster as
-`service: metal3`. A runtime whose active plan was resolved that way now gets
-a snapshot that reads `mistral`, and reports `CriteriaConflict`. It keeps its
-active plan; no `spec.criteria` value clears the conflict.
-
-AICR ships no `metal3` recipe, so the Mistral GB300 recipe is the first for
-these clusters and no existing plan upgrades to it. No supported path moves
-such a runtime to it: the runtime stays on its active plan, and every new
-resolution stops with this conflict. Only a runtime that starts on a cluster
-AICR reads as `mistral` uses the Mistral recipe; see
-[Mistral GB300 Setup](../integrator/mistral-gb300-setup.md).
 
 ## Render and registry content
 

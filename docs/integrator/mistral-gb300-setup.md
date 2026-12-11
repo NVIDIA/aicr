@@ -105,14 +105,15 @@ Mistral nodes are provisioned by Metal3. A snapshot resolves
 `service=mistral` when its nodes also carry a non-empty
 `mistralcompute.ai/node-pool` label; without one it reports `metal3`.
 
-Earlier AICR releases resolved these clusters as `service: metal3`. A
-`--data` overlay keyed on `service: metal3` for a Mistral cluster no longer
-matches a snapshot of it: rekey that overlay to `service: mistral`.
+Earlier AICR releases read these clusters as `service: metal3`. A `--data`
+overlay keyed on `service: metal3` for a Mistral cluster no longer matches a
+snapshot of it: rekey that overlay to `service: mistral`.
 
-This is the first recipe for Mistral clusters, and no existing plan upgrades
-to it: an AICR Operator `ClusterRuntime` whose active plan was resolved as
-`metal3` reports `CriteriaConflict` and keeps its plan. See
-[A Metal3 runtime on a Mistral cluster](../operator/troubleshooting.md#a-metal3-runtime-on-a-mistral-cluster).
+AICR ships no `metal3` recipe, so this is the first recipe for Mistral
+clusters and no existing plan upgrades to it. An AICR Operator
+`ClusterRuntime` on a Mistral cluster resolved no plan before the `mistral`
+service, because its recipe stage requests the snapshot's service and no
+recipe provides `metal3`; it now resolves `mistral`.
 
 ```bash
 GB300_NODES="mistralcompute.ai/node-pool=<gb300-pool>"
