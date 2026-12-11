@@ -98,8 +98,8 @@ func verifyTemplates(repoRoot string, c component, declared []bom.DeclaredImage,
 			ComponentName: c.Name,
 			Namespace:     c.Helm.DefaultNamespace,
 			// The local-format deployers name the chart without its repository
-			// prefix. Flux renders manifests in a generated <name>-post chart
-			// instead, with that name and the AICR version.
+			// prefix. Flux renders manifests in a generated <name>-pre or
+			// <name>-post chart instead, with that name and the AICR version.
 			ChartName:    path.Base(c.effectiveChart()),
 			ChartVersion: deployer.NormalizeVersionWithDefault(helm.ChartVersion(c.Helm.DefaultRepository, c.Helm.DefaultVersion)),
 			Values:       values,
