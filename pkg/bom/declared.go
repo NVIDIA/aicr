@@ -105,12 +105,13 @@ type DeclaredImage struct {
 // ParseDeclaredImages decodes and validates the images.yaml document of the
 // named component. It returns an ErrCodeInvalidRequest error for an empty
 // document, an unknown field, a missing required field, a second YAML
-// document, a component other than component, a duplicate entry or image, a
-// charts entry with no launched or rendered image, a manifests entry with no
-// launched image, a charts entry with no launched image when component is in
-// LaunchingComponents, a manifests entry with no operatorImage or one that is
-// not a valid reference with a tag or digest, a launched image that is not a
-// valid reference with a tag or digest, or a template that does not parse. A
+// document, a component other than component, both charts and manifests
+// entries, a duplicate entry or image, a charts entry with no launched or
+// rendered image, a manifests entry with no launched image, a charts entry
+// with no launched image when component is in LaunchingComponents, a
+// manifests entry with no operatorImage or one that is not a valid reference
+// with a tag or digest, a launched image that is not a valid reference with a
+// tag or digest, or a template that does not parse. A
 // rendered image is also rejected when it has no tag or has a digest, has both
 // or neither of pins and a blockedBy, has an empty pins, has a pin with no form
 // or several or that sets clearTag without digest, names an empty, malformed
@@ -146,6 +147,10 @@ func ParseDeclaredImages(component string, data []byte) (*DeclaredImages, error)
 func (d *DeclaredImages) validate() error {
 	if len(d.Charts) == 0 && len(d.Manifests) == 0 {
 		return d.invalid("declares no charts or manifests")
+	}
+	if len(d.Charts) > 0 && len(d.Manifests) > 0 {
+		return d.invalid("declares both charts and manifests entries. A component that deploys a Helm chart takes " +
+			"charts entries only, and one with neither a chart nor a Kustomize source takes manifests entries only")
 	}
 	seen := map[string]struct{}{}
 	for _, c := range d.Charts {
@@ -359,18 +364,9 @@ type DeployedComponent struct {
 // component they are those of the charts entry ChartFor selects, and for a
 // TypeManifest component those of every manifests entry ManifestsFor selects,
 // in file order. It returns the ErrCodeInvalidRequest error ChartFor or
-// ManifestsFor returns, and an ErrCodeInvalidRequest error for a TypeHelm
-// component whose file has manifests entries, a TypeManifest component whose
-// file has charts entries, a TypeKustomize component, or any other Type.
+// ManifestsFor returns, and an ErrCodeInvalidRequest error for a
+// TypeKustomize component or any other Type.
 func (d *DeclaredImages) LaunchedFor(c DeployedComponent) ([]DeclaredImage, error) {
-	switch {
-	case c.Type == TypeHelm && len(d.Manifests) > 0:
-		return nil, d.invalid("a component that deploys a Helm chart takes charts entries only, " +
-			"not manifests entries")
-	case c.Type == TypeManifest && len(d.Charts) > 0:
-		return nil, d.invalid("a component that deploys no Helm chart or Kustomize source takes manifests " +
-			"entries only, not charts entries")
-	}
 	switch c.Type {
 	case TypeHelm:
 		entry, err := d.ChartFor(c.Repository, c.Chart, c.Version)

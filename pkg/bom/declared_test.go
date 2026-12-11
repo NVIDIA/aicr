@@ -150,6 +150,9 @@ charts:
 		{"no component", "charts: []\n", `name component ""`},
 		{"other component", "component: d\ncharts: []\n", `of component "c" name component "d"`},
 		{"no entries", "component: c\n", "declares no charts or manifests"},
+		{"charts and manifests entries", declaredValid + strings.TrimPrefix(declaredManifests, "component: c\n"),
+			`declared images of component "c": declares both charts and manifests entries. A component that ` +
+				`deploys a Helm chart takes charts entries only`},
 		{"empty charts and manifests", "component: c\ncharts: []\nmanifests: []\n", "declares no charts or manifests"},
 		{"chart missing version", `component: c
 charts:
@@ -463,7 +466,6 @@ func TestDeclaredImagesLaunchedFor(t *testing.T) {
 	}
 	charts := parse(declaredValid)
 	manifests := parse(declaredManifests)
-	mixed := parse(declaredValid + strings.TrimPrefix(declaredManifests, "component: c\n"))
 	op := "example.com/c/op:v1@sha256:" + testDigest
 
 	tests := []struct {
@@ -477,19 +479,12 @@ func TestDeclaredImagesLaunchedFor(t *testing.T) {
 			Chart: "c", Version: "1.0.0", ManifestImages: []string{op}}, []string{"mirror.example.com/c/initc:1.0.0"}, ""},
 		{"helm chart with no entry", charts, DeployedComponent{Type: TypeHelm, Repository: "oci://example.com/charts",
 			Chart: "c", Version: "9.0.0"}, nil, "no entry for chart oci://example.com/charts c@9.0.0"},
-		{"helm chart in a file that also has manifests entries", mixed, DeployedComponent{Type: TypeHelm,
-			Repository: "https://mirror.example.com", Chart: "c", Version: "1.0.0"}, nil,
-			`component "c": a component that deploys a Helm chart takes charts entries only, not manifests entries`},
 		{"manifest entries of every deployed operator, in file order", manifests, DeployedComponent{Type: TypeManifest,
 			ManifestImages: []string{"example.com/c/helper:v1", op}},
 			[]string{"docker.io/library/alpine:3.10", "example.com/c/helper-init:v1"}, ""},
 		{"manifest with no entry", manifests, DeployedComponent{Type: TypeManifest,
 			ManifestImages: []string{"example.com/x:1"}}, nil,
 			"no entry for an operator image among the images its manifests deploy"},
-		{"manifest in a file that also has charts entries", mixed, DeployedComponent{Type: TypeManifest,
-			ManifestImages: []string{op}}, nil,
-			`component "c": a component that deploys no Helm chart or Kustomize source takes manifests entries only, ` +
-				`not charts entries`},
 		{"manifest deploying another version of a declared operator", manifests, DeployedComponent{Type: TypeManifest,
 			ManifestImages: []string{"example.com/c/helper:v2", op}}, nil,
 			"no entry for operator image example.com/c/helper:v2, which its manifests deploy"},

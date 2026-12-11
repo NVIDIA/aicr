@@ -801,8 +801,7 @@ charts:
   as a `charts` entry. A `manifests` entry has no `rendered` list, so it
   needs at least one launched image. A Helm component uses `charts` only,
   and a component with neither a chart nor a Kustomize source uses
-  `manifests` only. A reader that selects entries for a component rejects
-  a file with the other list.
+  `manifests` only, and the parser rejects a file that has both lists.
 
   ```yaml
   manifests:
@@ -818,7 +817,8 @@ charts:
   component with no chart that has the file fails `make bom-docs`, and
   `aicr mirror list` warns on it and omits its declared images.
 - The file is parsed fail-closed. An unknown key, a second YAML document,
-  a `component` other than the directory name, a duplicate entry or image,
+  a `component` other than the directory name, both `charts` and
+  `manifests` entries, a duplicate entry or image,
   a `charts` entry with no launched or rendered image, a `manifests` entry
   with no launched image, no `operatorImage`, or an `operatorImage` with no
   tag or digest, a launched image with no tag or digest, a launched image
