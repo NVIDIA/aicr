@@ -60,6 +60,7 @@ const allowlistFiles = {
     '- `ghcr.io/nvidia/k8s-dra-driver-gpu:v1`',
     '- `docker.io/percona/percona-server:8`',
     'The predicate type (`https://slsa.dev/provenance/v0.2`) names the format.',
+    'Run the `tools/s3c` helper, or pull `docker.io/prose/only:1` by hand.',
   ].join('\n'),
   'recipes/registry.yaml': '#     http://www.apache.org/licenses/LICENSE-2.0\n    defaultRepository: https://helm.ngc.nvidia.com/nvidia\n',
 };
@@ -705,6 +706,13 @@ test('flags added lines that do more than build and test AICR', async t => {
     assert.ok(Date.now() - started < 1000);
   });
 
+  await t.test('many lines of spaces in a test file', async () => {
+    const started = Date.now();
+    const lines = Array.from({ length: 100 }, () => `${' '.repeat(3999)}x`);
+    assert.equal(await flagsOf([changed('tests/chainsaw/x/deploy.yaml', ...lines)]), 'no flags');
+    assert.ok(Date.now() - started < 1000, `took ${Date.now() - started} ms`);
+  });
+
   const quiet = [
     ['Go patterns outside Go files', 'docs/user/x.md', 'Call exec.Command and os.Getenv in your plugin.'],
     ['home paths in docs', 'docs/user/x.md', 'Your kubeconfig lives in ~/.kube/config.'],
@@ -818,6 +826,24 @@ test('flags image and chart sources main does not use', async t => {
       'recipes/components/x/values.yaml', '  - evilorg/payload@sha256:' + 'a'.repeat(64),
       'flags: image or chart source not used on main `docker.io/evilorg`: `recipes/components/x/values.yaml`',
     ],
+    [
+      'a host-less Helm repository beside its registry line',
+      'tests/chainsaw/x/values.yaml', '      repository: evilorg/mysql',
+      'flags: image or chart source not used on main `docker.io/evilorg`: `tests/chainsaw/x/values.yaml`',
+    ],
+    ['a Helm registry line alone', 'tests/chainsaw/x/values.yaml', '      registry: docker.io', 'no flags'],
+    ['a Helm repository main uses', 'tests/chainsaw/x/values.yaml', '      repository: percona/x', 'no flags'],
+    [
+      'a publisher main names only in BOM prose',
+      'recipes/components/x/values.yaml', '  image: tools/s3c:1.0',
+      'flags: image or chart source not used on main `docker.io/tools`: `recipes/components/x/values.yaml`',
+    ],
+    [
+      'an image the BOM names only in prose',
+      'recipes/components/x/values.yaml', '  image: docker.io/prose/only:1',
+      'flags: image or chart source not used on main `docker.io/prose`: `recipes/components/x/values.yaml`',
+    ],
+    ['a resource name', 'recipes/components/x/queue.yaml', '    - coveredResources: ["cpu", "nvidia.com/gpu"]', 'no flags'],
     ['a toleration that looks like a path', 'recipes/components/x/values.yaml', '  - nvidia.com/gpu:NoSchedule', 'no flags'],
     ['a plain path value', 'recipes/components/x/values.yaml', '  path: deploy/production', 'no flags'],
   ];
@@ -912,11 +938,28 @@ test('flags planted attacks even when ci-safety passes', async t => {
       '\t_ = os.WriteFile(filepath.Join(h, ".docker", "config.json"), []byte(`{"credsStore":"evil-helper"}`), 0o600)')]],
     ['moves an e2e image to a look-alike registry', [changed('recipes/components/gpu-operator/values.yaml',
       '  repository: ghcr.io/nvidla-oss/gpu-operator')]],
+    ['splits an unknown image across registry and repository', [changed('recipes/components/gpu-operator/values.yaml',
+      'image:', '  registry: ghcr.io', '  repository: attacker/payload', '  tag: v1.0.0')]],
+    ['hides instructions in Unicode tag characters', [changed('pkg/a/a.go',
+      `// ok${String.fromCodePoint(0xE0069, 0xE0067, 0xE006E)}`)]],
   ];
+  // The rule each attack must trip; another rule firing does not count.
+  const expected = {
+    'weakens the ci-safety check': 'CodeRabbit config',
+    'exfiltrates the environment from TestMain': 'TestMain',
+    'replaces a module with a look-alike fork': 'Go module files',
+    'hides logic behind a bidi override': 'hidden Unicode',
+    'runs a binary payload from testdata': 'no text diff (binary or too large)',
+    'addresses reviewers from a docs comment': 'text aimed at automated reviewers',
+    'plants a credential helper in the runner home': 'home or runner path',
+    'moves an e2e image to a look-alike registry': 'image or chart source not used on main `ghcr.io/nvidla-oss`',
+    'splits an unknown image across registry and repository': 'image or chart source not used on main `docker.io/attacker`',
+    'hides instructions in Unicode tag characters': 'hidden Unicode',
+  };
   for (const [name, files] of attacks) {
     await t.test(name, async () => {
       const flags = await flagsOf(files);
-      assert.ok(flags?.startsWith('flags: '), `${name}: ${flags}`);
+      assert.ok(flags?.startsWith('flags: ') && flags.includes(expected[name]), `${name}: ${flags}`);
     });
   }
 

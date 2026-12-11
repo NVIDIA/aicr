@@ -577,7 +577,7 @@ A `FAILED` verdict with no rule flags ends with the verdict itself.
 | `no text diff (binary or too large)` | An added or changed file with no patch to read. |
 | `text aimed at automated reviewers` | An added line, or the PR title or description, addressed to a reviewing bot or model. |
 | `YAML step that runs a command` | A `script`, `command`, `shell`, `run` or `args` step added under `tests/` or `kwok/`. |
-| `image or chart source not used on main` | An image or chart reference under `recipes/`, `tests/`, `kwok/`, `validators/`, `infra/` or `deploy/` whose registry, or registry and org on a shared registry such as `ghcr.io`, matches no image in `docs/user/container-images.md` and no source field in `recipes/registry.yaml` on `main`. A reference without a registry host counts as Docker Hub. Validator `testdata/` counts, because validator images ship it. |
+| `image or chart source not used on main` | An image or chart reference under `recipes/`, `tests/`, `kwok/`, `validators/`, `infra/` or `deploy/` whose registry, or registry and org on a shared registry such as `ghcr.io`, matches no image entry in `docs/user/container-images.md` and no source field in `recipes/registry.yaml` on `main`. A reference without a registry host, including a Helm `repository:` value, counts as Docker Hub. Validator `testdata/` counts, because validator images ship it. |
 | `unusual file name` | A file name with characters outside letters, digits and `._/@+-`. Such names are never shown. |
 
 The rules live in `.github/scripts/pr-approval-notify.cjs`. Its tests include

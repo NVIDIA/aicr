@@ -96,7 +96,7 @@ const anyPatterns = [
   [/\b(curl|wget|nc|ncat)\s/, 'network tool'],
   [/[A-Za-z0-9+/]{200,}={0,2}/, 'long base64-like string'],
   [/(\\x[0-9a-fA-F]{2}){8,}/, 'hex-escaped bytes'],
-  [/[​-‏‪-‮⁠-⁤⁦-⁩﻿]/, 'hidden Unicode'],
+  [/[؜​-‏‪-‮⁠-⁤⁦-⁩﻿\u{E0000}-\u{E007F}]/u, 'hidden Unicode'],
 ];
 // Docs mention these paths legitimately, so only other files are checked.
 const homePathPattern = [
@@ -113,7 +113,7 @@ const injectionPattern = [
   'text aimed at automated reviewers',
 ];
 // Chainsaw and KWOK tests run these steps on the runner.
-const yamlStepPattern = [/^\s*-?\s*(script|command|shell|run|args)\s*:/, 'YAML step that runs a command'];
+const yamlStepPattern = [/^\s*(?:-\s*)?(script|command|shell|run|args)\s*:/, 'YAML step that runs a command'];
 
 // Image and chart sources. A reference passes when an image in main's BOM or
 // a source field in its registry already uses its prefix: registry and org on
@@ -121,20 +121,20 @@ const yamlStepPattern = [/^\s*-?\s*(script|command|shell|run|args)\s*:/, 'YAML s
 // checkout on each run, so it follows main without hand edits.
 const bomFile = 'docs/user/container-images.md';
 const registryFile = 'recipes/registry.yaml';
-// The BOM lists each image, and each registry it pulls from, in backticks.
-const bomImage = /`([^`\s]+)`/g;
+// The BOM's generated image entries are list items holding one backticked
+// reference; backticked paths in its prose are not sources.
+const bomImage = /^\s*-\s+`([^`\s]+)`\s*$/gm;
 // Validator images ship their testdata directories, so those count.
 const sourceScope = /^(?:validators\/.*|(?:recipes|tests|kwok|infra|deploy)\/(?!(?:.*\/)?testdata\/).*)\.(ya?ml|json|tpl)$/;
-const sourceKeyLine = /^\s*-?\s*["']?[A-Za-z_.-]*(image|repository|registry|repo|source|chart|url)[A-Za-z_]*["']?\s*[:=]/i;
+const sourceKeyLine = /^\s*(?:-\s*)?["']?[A-Za-z_.-]*(image|repository|registry|repo|source|chart|url)[A-Za-z_]*["']?\s*[:=]/i;
 const sourceRef = () => /(?:oci:\/\/|https?:\/\/)?((?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?)(?:\/([A-Za-z0-9._-]+))?/gi;
 const templateExpression = /\$?\{\{.*?\}\}/g;
 // Outside a source key, only a lone value that reads as an image with a tag or
 // digest counts, such as a list item or a nested name: field.
 const loneValue = /^\s*(?:-\s+)?(?:["']?[A-Za-z_][\w.-]*["']?\s*:\s+)?["']?([^\s"'#]+)["']?\s*(?:#.*)?$/;
 const taggedImage = /^[a-z0-9][a-z0-9._-]*(?::\d+)?(?:\/[a-z0-9._-]+)+(?:(?::v?\d[\w.-]*|:latest)(?:@sha256:[0-9a-f]{64})?|@sha256:[0-9a-f]{64})$/i;
-// BOM entries need no such guard: any tag, a digest, or both.
+// BOM entries may carry any tag, a digest, or both.
 const bomImageRef = /^[a-z0-9][a-z0-9._-]*(?::\d+)?(?:\/[a-z0-9._-]+)+(?::[\w.-]+)?(?:@sha256:[0-9a-f]{64})?$/i;
-const bareHost = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?$/i;
 // A first segment with no dot, port or localhost is a Docker Hub org.
 const hubImage = /^([a-z0-9][a-z0-9_-]*)(?:\/[a-z0-9._-]+)+(?::[\w.-]+)?(?:@sha256:[0-9a-f]{64})?$/i;
 const sharedRegistries = new Set(['ghcr.io', 'docker.io', 'quay.io', 'gcr.io', 'public.ecr.aws', 'github.com',
@@ -324,7 +324,7 @@ function loadSourceAllowlist(core, readFile) {
   const allowed = new Set();
   try {
     for (const match of readFile(bomFile).matchAll(bomImage)) {
-      const key = bareHost.test(match[1]) ? sourceKey(match[1], '') : imageKey(match[1], bomImageRef);
+      const key = imageKey(match[1], bomImageRef);
       if (key) {
         allowed.add(key);
       }
@@ -368,17 +368,23 @@ function imageKey(value, pattern = taggedImage) {
 
 // Returns the source keys a line names.
 function lineSources(line) {
-  if (sourceKeyLine.test(line)) {
+  const colon = line.indexOf(':');
+  // Kubernetes resource names such as coveredResources hold nvidia.com/gpu.
+  if (sourceKeyLine.test(line) && !/resource/i.test(line.slice(0, colon))) {
     const keys = [];
-    const colon = line.indexOf(':');
     const value = line.slice(colon + 1).replace(templateExpression, ' ');
     for (const match of value.matchAll(sourceRef())) {
-      if (!exampleHost.test(match[1].toLowerCase().split(':')[0])) {
+      const host = match[1].toLowerCase();
+      // A shared registry alone names no publisher; its repository line does.
+      const sharedOnly = sharedRegistries.has(host) && !match[2];
+      if (!sharedOnly && !exampleHost.test(host.split(':')[0])) {
         keys.push(sourceKey(match[1], match[2]));
       }
     }
     const bare = value.trim().replace(/^["']|["']$/g, '');
-    const hub = /image/i.test(line.slice(0, colon)) ? hubKey(bare) : null;
+    // Helm splits registry and repository; a host-less repository is read as
+    // Docker Hub, so a new org is flagged whichever registry line it pairs with.
+    const hub = /image|repository/i.test(line.slice(0, colon)) ? hubKey(bare) : null;
     if (keys.length === 0 && hub) {
       keys.push(hub);
     }
