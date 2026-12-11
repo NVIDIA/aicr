@@ -88,13 +88,14 @@ func Read[T any](ctx context.Context, image string, read func(io.Reader) (T, err
 	}
 	// Extract writes the tar footer when a layer fails between entries, so a
 	// reader that stops at the footer gets io.EOF instead of the error.
-	if _, err = io.Copy(io.Discard, rc); err != nil {
-		return zero, errors.WrapWithContext(errors.ErrCodeUnavailable, "extract image", err, errCtx)
-	}
+	_, err = io.Copy(io.Discard, rc)
 	// A layer checks ctx only while it reads, so the timeout can pass while
 	// the last layer is finished and read consumes it.
-	if err = ctx.Err(); err != nil {
-		return zero, errors.WrapCtxErrWithContext(err, errors.ErrCodeTimeout, "extract image", errCtx)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return zero, errors.WrapCtxErrWithContext(ctxErr, errors.ErrCodeTimeout, "extract image", errCtx)
+	}
+	if err != nil {
+		return zero, errors.WrapWithContext(errors.ErrCodeUnavailable, "extract image", err, errCtx)
 	}
 	return out, nil
 }

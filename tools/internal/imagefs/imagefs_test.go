@@ -104,16 +104,24 @@ func TestRead(t *testing.T) {
 		})
 	}
 
-	t.Run("canceled once read returns", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		_, err := Read(ctx, host+"/op:1", func(r io.Reader) ([]string, error) {
-			out, err := names(r)
-			cancel()
-			return out, err
+	for _, tt := range []struct {
+		name string
+		read func(io.Reader) ([]string, error)
+	}{
+		{"canceled once read returns", names},
+		{"canceled before read consumes the stream", func(io.Reader) ([]string, error) { return nil, nil }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			_, err := Read(ctx, host+"/op:1", func(r io.Reader) ([]string, error) {
+				out, err := tt.read(r)
+				cancel()
+				return out, err
+			})
+			errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
 		})
-		errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
-	})
+	}
 
 	t.Run("lower layer fails after the upper layer", func(t *testing.T) {
 		lower, err := crane.Layer(map[string][]byte{"opt/lower.txt": []byte("l")})
