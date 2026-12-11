@@ -395,22 +395,93 @@ function lineSources(line) {
   return key ? [key] : [];
 }
 
-function newSources(file, lines, allowlist) {
+// Helm charts often split an image into registry: and repository: siblings,
+// so an added one is read with its sibling from the same hunk, added or not.
+const helmRegistry = /^(\s*)["']?registry["']?\s*:\s*["']?([^\s"'#]*)["']?\s*(?:#.*)?$/;
+const helmRepository = /^(\s*)["']?repository["']?\s*:\s*["']?([^\s"'#]*)["']?\s*(?:#.*)?$/;
+const helmSiblingReach = 3;
+
+// Returns the patch as hunks of the lines the new file holds.
+function patchHunks(file) {
+  const hunks = [];
+  for (const line of typeof file.patch === 'string' ? file.patch.split('\n') : []) {
+    if (line.startsWith('@@')) {
+      hunks.push([]);
+    } else if (hunks.length > 0 && !line.startsWith('-') && line.length <= longLineLimit + 1) {
+      hunks.at(-1).push({ added: line.startsWith('+'), text: line.slice(1) });
+    }
+  }
+  return hunks;
+}
+
+function helmSibling(hunk, index, pattern, indent) {
+  for (let distance = 1; distance <= helmSiblingReach; distance++) {
+    for (const other of [hunk[index - distance], hunk[index + distance]]) {
+      const match = other && pattern.exec(other.text);
+      if (match && match[1] === indent) {
+        return match[2];
+      }
+    }
+  }
+  return null;
+}
+
+const plainHost = host => /^[a-z0-9.-]+(?::\d+)?$/i.test(host) && !exampleHost.test(host.toLowerCase().split(':')[0]);
+const sharedHost = host => sharedRegistries.has(host.toLowerCase()) || host.toLowerCase().endsWith('.pkg.dev');
+
+// Returns { keys, unresolved } for an added Helm registry line, or a host-less
+// repository line with a registry sibling; null for any other line.
+function helmSources(hunk, index) {
+  const registry = helmRegistry.exec(hunk[index].text);
+  if (registry) {
+    const host = registry[2];
+    if (!plainHost(host)) {
+      return null;
+    }
+    const repository = helmSibling(hunk, index, helmRepository, registry[1]);
+    const org = repository === null ? null : hubImage.exec(repository)?.[1];
+    if (org) {
+      return { keys: [sourceKey(host, org)], unresolved: false };
+    }
+    // A shared registry names no publisher on its own.
+    return sharedHost(host) ? { keys: [], unresolved: true } : { keys: [sourceKey(host)], unresolved: false };
+  }
+  const repository = helmRepository.exec(hunk[index].text);
+  const org = repository && hubImage.exec(repository[2])?.[1];
+  if (org) {
+    const host = helmSibling(hunk, index, helmRegistry, repository[1]);
+    if (host !== null && plainHost(host)) {
+      return { keys: [sourceKey(host, org)], unresolved: false };
+    }
+  }
+  return null;
+}
+
+function newSources(file, allowlist) {
   if (!sourceScope.test(file.filename)) {
     return [];
   }
   const found = new Set();
-  for (const line of lines) {
-    for (const key of lineSources(line)) {
-      if (allowlist === null || !allowlist.has(key)) {
-        found.add(key);
+  let unresolved = false;
+  for (const hunk of patchHunks(file)) {
+    hunk.forEach((line, index) => {
+      if (!line.added) {
+        return;
       }
-    }
+      const helm = helmSources(hunk, index);
+      unresolved ||= helm?.unresolved ?? false;
+      for (const key of helm ? helm.keys : lineSources(line.text)) {
+        if (allowlist === null || !allowlist.has(key)) {
+          found.add(key);
+        }
+      }
+    });
   }
+  const flags = unresolved ? ['image registry changed, publisher not checked'] : [];
   if (found.size > 0 && allowlist === null) {
-    return ['image or chart source not checked, allowlist unavailable'];
+    return [...flags, 'image or chart source not checked, allowlist unavailable'];
   }
-  return [...found].sort().map(key => `image or chart source not used on main \`${key}\``);
+  return [...flags, ...[...found].sort().map(key => `image or chart source not used on main \`${key}\``)];
 }
 
 function fileFlags(file, allowlist) {
@@ -448,7 +519,7 @@ function fileFlags(file, allowlist) {
       flags.push(label);
     }
   }
-  flags.push(...newSources(file, lines, allowlist));
+  flags.push(...newSources(file, allowlist));
   return flags;
 }
 
