@@ -156,7 +156,7 @@ func rootedNames(ctx context.Context, r io.Reader, w io.Writer) error {
 	tr := tar.NewReader(r)
 	tw := tar.NewWriter(w)
 	var whiteouts []string
-	deferred := sets.New[string]()
+	deferred, written := sets.New[string](), sets.New[string]()
 	deferWhiteout := func(name string) {
 		if !deferred.Has(name) {
 			deferred.Insert(name)
@@ -239,9 +239,12 @@ func rootedNames(ctx context.Context, r io.Reader, w io.Writer) error {
 		// mutate.Extract skips this entry, and the mask it records for the
 		// paths below it, when a layer above has a directory at its path. An
 		// opaque marker hides those paths in the layers below either way.
-		if hdr.Typeflag != tar.TypeDir {
+		// Extract keeps the first entry at a path in a layer, so a later one
+		// adds no marker.
+		if hdr.Typeflag != tar.TypeDir && !written.Has(hdr.Name) {
 			deferWhiteout(hdr.Name + "/.wh..wh..opq")
 		}
+		written.Insert(hdr.Name)
 	}
 }
 

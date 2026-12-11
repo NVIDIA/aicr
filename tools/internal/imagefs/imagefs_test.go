@@ -465,6 +465,11 @@ func TestFiles(t *testing.T) {
 			wantFiles(t, fmt.Sprintf("recreated%d", n), tt.want, lower, tarLayer(t, tt.middle), recreated)
 		})
 	}
+	// mutate.Extract keeps the first entry at a path in a layer.
+	t.Run("link after a directory at the same path over an older layer", func(t *testing.T) {
+		wantFiles(t, "shadowed", map[string]string{"var/s/a.yaml": "lower", "var/s/b.yaml": "b"},
+			lower, tarLayer(t, tarEntry{name: "var/s", typ: tar.TypeDir}, symlink("var/s", "x")))
+	})
 
 	// mutate.Extract rejects a relative name it takes for a Windows path.
 	t.Run("names that look like Windows paths", func(t *testing.T) {
