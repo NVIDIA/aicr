@@ -378,6 +378,31 @@ aicr recipe --service eks --accelerator h100 --os ubuntu --intent training -o re
 
 The output lists every component with its pinned version and configuration values.
 
+## EKS AL2023 Container Toolkit Device Isolation
+
+The `os=amazonlinux` EKS leaves (`h100-`, `gb200-`, `gb300-` and `rtx-pro-6000-eks-amazonlinux-inference`, plus `h100-eks-amazonlinux-inference-dynamo`, which inherits from the h100 leaf) run on the NVIDIA AL2023 AMI (`AL2023_x86_64_NVIDIA` or `AL2023_ARM_64_NVIDIA`). The AMI preinstalls the NVIDIA container toolkit, and the leaves set `toolkit.enabled=false`, so no GPU Operator toolkit DaemonSet writes `/etc/nvidia-container-runtime/config.toml`. AICR also disables `nodewright-customizations` on these leaves, so no NodeWright package sets the toolkit keys either. They are set at node boot, through the AMI's `nodeadm` configuration.
+
+The toolkit's upstream defaults are permissive: `accept-nvidia-visible-devices-envvar-when-unprivileged = true` lets an unprivileged pod whose image sets `NVIDIA_VISIBLE_DEVICES=all` (the default in most CUDA base images) receive every GPU on the host with no Kubernetes allocation, which breaks container-level GPU isolation and fails the `secure-accelerator-access` conformance check. These leaves list that check, so a node that keeps those defaults fails it. Set both keys through the node's `NodeConfig` (EKS AMI [`v20261107`](https://github.com/awslabs/amazon-eks-ami/releases/tag/v20261107) or newer, [amazon-eks-ami#2875](https://github.com/awslabs/amazon-eks-ami/pull/2875)):
+
+```yaml
+---
+apiVersion: node.eks.aws/v1alpha1
+kind: NodeConfig
+spec:
+  nvidiaContainerRuntime:
+    config: |
+      accept-nvidia-visible-devices-envvar-when-unprivileged = false
+      accept-nvidia-visible-devices-as-volume-mounts = true
+```
+
+`nodeadm` merges the inline TOML into `/etc/nvidia-container-runtime/config.toml` when it runs at boot, and ignores it, with a warning, on a node that has no NVIDIA container runtime, so the same `NodeConfig` can be shared with CPU node groups. Supply it in the node's user data alongside the rest of the `NodeConfig` (for a managed node group, the launch template's user data), or as a drop-in file under `/etc/eks/nodeadm.d/`. It applies at boot, so replace running GPU nodes to pick it up. An AMI older than `v20261107` has no `nvidiaContainerRuntime` field; use a newer AMI. See the [nodeadm documentation](https://github.com/awslabs/amazon-eks-ami/blob/main/nodeadm/doc/examples.md#configuring-the-nvidia-container-runtime) for the merge behaviour.
+
+Pods the device plugin allocates should still get their GPUs: the base GPU Operator values list `cdi-cri,cdi-annotations,volume-mounts` as the device-list strategy, none of which relies on the env var that the first key closes.
+
+**Scope of the hardening.** Setting the env-var key to `false` closes the `NVIDIA_VISIBLE_DEVICES` env-var path, which is the path `secure-accelerator-access` exercises. Setting `accept-nvidia-visible-devices-as-volume-mounts = true` keeps the volume-mounts allocation strategy working for legitimately allocated pods, but it leaves the **volume-mounts device-request path open**: a pod that declares a `/dev/null`-backed mount whose destination is under `/var/run/nvidia-container-devices` can still select devices. This is the same posture as the AKS and OKE recipes, and as GPU-Operator-managed mode. Full multi-tenant isolation additionally requires an admission policy that restricts such a mount. A green `secure-accelerator-access` result confirms the env-var path is closed, not that isolation is complete.
+
+AICR cannot read a node's `config.toml` or `NodeConfig`, so `aicr bundle` does not check that the keys are set. Run `aicr validate --recipe recipe.yaml --phase conformance` to confirm. Live validation of this procedure on an AL2023 GPU node is tracked under [#3272](https://github.com/NVIDIA/aicr/issues/3272).
+
 ## GKE Device-Plugin Ownership
 
 **Device-plugin ownership is a configuration profile.** The GKE recipes declare an ADR-015 `gpuStack` profile with three qualified values, selected at recipe generation and recorded in `metadata.selectedProfile`:
