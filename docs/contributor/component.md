@@ -713,9 +713,10 @@ charts:
   Read it from the chart and operator source at that version, and check
   that it pulls, for example with `crane digest`.
 - `template` rebuilds the reference from the rendered containers. Add one
-  whenever the reference comes from the render, such as an env var or
-  flag on the operator container. `image` stays the reference at the base
-  `values.yaml`. The template is a Go `text/template` with these
+  whenever the reference comes from the chart render, such as an env var
+  or flag on the operator container. An image whose reference only a
+  component manifest sets takes no template. `image` stays the reference
+  at the base `values.yaml`. The template is a Go `text/template` with these
   functions. Each fails when the render sets more than one distinct
   value, and each but `envOr` fails when it sets none:
   - `env NAME`, the value of env var `NAME` on any container

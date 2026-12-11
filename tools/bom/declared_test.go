@@ -324,6 +324,7 @@ func TestVerifyTemplates(t *testing.T) {
 		templatedEnv = opDeployment + "        env: [{name: INIT_IMAGE, value: {{ .Values.op.initImage }}}]\n"
 		// gatedEnv is a manifest whose INIT_IMAGE renders only when extra is on.
 		gatedEnv = opDeployment + "        {{- if .Values.op.extra }}\n" + initEnv + "        {{- end }}\n"
+		initFlag = opDeployment + "        args: [--init-image=example.com/op/initc:1.0.0]\n"
 	)
 	initc := []bom.DeclaredImage{{Image: "example.com/op/initc:1.0.0", Template: `{{env "INIT_IMAGE"}}`}}
 	tests := []struct {
@@ -345,22 +346,28 @@ func TestVerifyTemplates(t *testing.T) {
 		}, chart: opDeployment, manifest: render, wantMsg: readsManifest},
 		{name: "env the chart and a manifest both set", declared: initc, chart: render, manifest: render,
 			wantMsg: readsManifest},
-		{name: "flag a manifest sets", declared: []bom.DeclaredImage{
+		{name: "flag the chart and a manifest both set", declared: []bom.DeclaredImage{
 			{Image: "example.com/op/initc:1.0.0", Template: `{{arg "--init-image"}}`},
-		}, manifest: opDeployment + "        args: [--init-image=example.com/op/initc:1.0.0]\n",
-			wantMsg: readsManifest},
-		{name: "env an aliased manifest container sets", declared: initc, manifest: "kind: Pod\n" +
+		}, chart: initFlag, manifest: initFlag, wantMsg: readsManifest},
+		{name: "image tag the chart and a manifest both set", declared: []bom.DeclaredImage{
+			{Image: "example.com/op/x:1.0.0", Template: `example.com/op/x:{{imageTag "op"}}`},
+		}, chart: opDeployment, manifest: opDeployment, wantMsg: readsManifest},
+		{name: "env an aliased manifest container sets", declared: initc, chart: render, manifest: "kind: Pod\n" +
 			"base: &c {name: op, image: example.com/op/operator:1.0.0, " +
 			"env: [{name: INIT_IMAGE, value: example.com/op/initc:1.0.0}]}\nspec:\n  containers: [*c]\n",
 			wantMsg: readsManifest},
-		{name: "env entry a manifest merges in", declared: initc, manifest: "kind: Pod\n" +
+		{name: "env entry a manifest merges in", declared: initc, chart: render, manifest: "kind: Pod\n" +
 			"base: &e {name: INIT_IMAGE, value: example.com/op/initc:1.0.0}\n" +
 			"spec:\n  containers: [{name: op, image: example.com/op/operator:1.0.0, env: [{<<: *e}]}]\n",
 			wantMsg: readsManifest},
-		{name: "env a manifest container merges in", declared: initc, manifest: "kind: Pod\n" +
+		{name: "env a manifest container merges in", declared: initc, chart: render, manifest: "kind: Pod\n" +
 			"base: &c {image: example.com/op/operator:1.0.0, env: [{name: INIT_IMAGE, value: example.com/op/initc:1.0.0}]}\n" +
 			"spec:\n  containers: [{<<: [*c], name: op}]\n",
 			wantMsg: readsManifest},
+		{name: "manifest container that merges itself", declared: initc, chart: render, manifest: "kind: Pod\n" +
+			"spec:\n  containers: [&c {name: other, image: example.com/op/other:1.0.0, <<: *c}]\n"},
+		{name: "manifest the base values gate off", declared: initc, chart: render,
+			manifest: "{{- if .Values.op.extra }}" + render + "{{- end }}\n"},
 		{name: "branch a manifest value selects", declared: []bom.DeclaredImage{{Image: "example.com/op/initc:1.0.0",
 			Template: `{{if envOr "USE_INIT" ""}}example.com/op/initc:1.0.0{{else}}example.com/op/other:1.0.0{{end}}`}},
 			chart: opDeployment, manifest: opDeployment + "        env: [{name: USE_INIT, value: \"true\"}]\n",

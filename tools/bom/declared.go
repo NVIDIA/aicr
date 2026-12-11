@@ -132,7 +132,12 @@ func verifyTemplates(repoRoot string, c component, declared []bom.DeclaredImage,
 		}
 	}
 	if len(problems) == 0 && len(manifests) > 0 {
-		problems = manifestReads(templated, chartRender, renders[1:])
+		if reads := manifestReads(templated, chartRender, renders[1:]); len(reads) > 0 {
+			return errors.NewWithContext(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("component %q: %s template depends on the component's manifests at chart version %s: %s",
+					c.Name, bom.DeclaredImagesFile, c.Helm.DefaultVersion, strings.Join(reads, "; ")),
+				map[string]any{componentContextKey: c.Name})
+		}
 	}
 	if len(problems) == 0 {
 		return nil
@@ -192,12 +197,19 @@ func resolvesTo(d bom.DeclaredImage, rc *bom.RenderedContainers) bool {
 func probeContainers(data []byte) ([]byte, error) {
 	var out bytes.Buffer
 	enc := yaml.NewEncoder(&out)
+	encoded := false
 	err := bom.EachYAMLDocument(data, func(doc *yaml.Node) error {
 		probeNode(doc, map[*yaml.Node]bool{})
+		encoded = true
 		return enc.Encode(doc)
 	})
 	if err != nil {
 		return nil, err
+	}
+	// Close fails on an encoder that encoded nothing, as for a manifest the
+	// base values gate off.
+	if !encoded {
+		return nil, nil
 	}
 	if err := enc.Close(); err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInternal, "encode probed manifest", err)
