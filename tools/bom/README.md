@@ -83,7 +83,9 @@ supply-chain dashboards without conversion.
   invalid file, a file on a component that deploys no Helm chart, or a
   missing file for a component in `launchingComponents` in
   `pkg/bom/declared.go` fails the run in every mode. An entry of such a
-  component that lists no `launched` images makes the file invalid. See
+  component that lists no `launched` images makes the file invalid. A
+  template that does not resolve to its `image` fails the run too, but
+  only without `-skip-helm` and when the chart renders with no warning. See
   [Declared Images](../../docs/contributor/component.md#declared-images).
 - A Helm chart that legitimately renders no images (CRD-only charts) must be
   listed in `expectedNoImages` in `main.go`, with a reason. Under `-strict`,
