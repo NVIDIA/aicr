@@ -32,7 +32,8 @@
 # rule fired and ci-safety passed on that commit (#4331), and reads "screening
 # incomplete, needs a human" when no rule fired but the verdict is not final or
 # the files could not be read. The image-source rule
-# reads its allowlist from this checkout of main. The verdict and the flags help
+# reads its allowlist from this checkout: main on scheduled runs, the selected
+# branch on a manual run. The verdict and the flags help
 # the maintainer decide where to look; they do not replace reading the diff
 # (#4311). docs/contributor/maintaining.md explains each verdict and rule.
 #

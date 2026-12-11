@@ -366,6 +366,20 @@ function imageKey(value, pattern = taggedImage) {
   return match && !exampleHost.test(match[1].toLowerCase().split(':')[0]) ? sourceKey(match[1], match[2]) : null;
 }
 
+// One-line JSON objects put source fields after a brace or comma.
+const jsonPair = /"([^"\\]{1,100})"\s*:\s*"([^"\\]*)"/g;
+const sourceKeyName = /^[A-Za-z_.-]*(image|repository|registry|repo|source|chart|url)[A-Za-z_]*$/i;
+
+function jsonSources(line) {
+  const keys = [];
+  for (const [, key, value] of line.matchAll(jsonPair)) {
+    if (sourceKeyName.test(key)) {
+      keys.push(...lineSources(`${key}: ${value}`));
+    }
+  }
+  return keys;
+}
+
 // Returns the source keys a line names.
 function lineSources(line) {
   const colon = line.indexOf(':');
@@ -490,7 +504,7 @@ function newSources(file, allowlist) {
       }
       const helm = helmSources(hunk.lines, index);
       unresolved ||= helm?.unresolved ?? false;
-      for (const key of helm ? helm.keys : lineSources(line.text)) {
+      for (const key of helm ? helm.keys : [...lineSources(line.text), ...jsonSources(line.text)]) {
         if (allowlist === null || !allowlist.has(key)) {
           found.add(key);
         }
