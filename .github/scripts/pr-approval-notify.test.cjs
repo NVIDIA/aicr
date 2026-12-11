@@ -831,7 +831,22 @@ test('flags image and chart sources main does not use', async t => {
       'tests/chainsaw/x/values.yaml', '      repository: evilorg/mysql',
       'flags: image or chart source not used on main `docker.io/evilorg`: `tests/chainsaw/x/values.yaml`',
     ],
-    ['a Helm registry line alone', 'tests/chainsaw/x/values.yaml', '      registry: docker.io', 'no flags'],
+    [
+      'a shared Helm registry with no repository beside it',
+      'tests/chainsaw/x/values.yaml', '      registry: docker.io',
+      'flags: image registry changed, publisher not checked: `tests/chainsaw/x/values.yaml`',
+    ],
+    [
+      'a Helm registry and repository changed together',
+      'tests/chainsaw/x/values.yaml', ['      registry: ghcr.io', '      repository: percona/x'],
+      'flags: image or chart source not used on main `ghcr.io/percona`: `tests/chainsaw/x/values.yaml`',
+    ],
+    ['a Helm registry and repository main uses', 'tests/chainsaw/x/values.yaml', ['      registry: docker.io', '      repository: percona/x'], 'no flags'],
+    [
+      'a non-shared Helm registry alone',
+      'tests/chainsaw/x/values.yaml', '      registry: registry.attacker.dev',
+      'flags: image or chart source not used on main `registry.attacker.dev`: `tests/chainsaw/x/values.yaml`',
+    ],
     ['a Helm repository main uses', 'tests/chainsaw/x/values.yaml', '      repository: percona/x', 'no flags'],
     [
       'a publisher main names only in BOM prose',
@@ -849,7 +864,37 @@ test('flags image and chart sources main does not use', async t => {
   ];
   for (const [name, path, line, expected] of cases) {
     await t.test(name, async () => {
-      assert.equal(await flagsOf([changed(path, line)]), expected);
+      assert.equal(await flagsOf([changed(path, ...[line].flat())]), expected);
+    });
+  }
+
+  // An edit to one sibling is read with the unchanged other from the hunk.
+  const edited = (patch) => ({ filename: 'tests/chainsaw/x/values.yaml', status: 'modified', additions: 1, deletions: 1, patch });
+  const helmEdits = [
+    [
+      'a registry-only edit moves a publisher to a registry main does not use it on',
+      '@@ -1,3 +1,3 @@\n image:\n-  registry: docker.io\n+  registry: ghcr.io\n   repository: percona/x',
+      'flags: image or chart source not used on main `ghcr.io/percona`: `tests/chainsaw/x/values.yaml`',
+    ],
+    [
+      'a repository-only edit under a registry main uses',
+      '@@ -1,3 +1,3 @@\n image:\n   registry: docker.io\n-  repository: percona/x\n+  repository: percona/y',
+      'no flags',
+    ],
+    [
+      'a repository-only edit to a new publisher',
+      '@@ -1,3 +1,3 @@\n image:\n   registry: ghcr.io\n-  repository: nvidia/x\n+  repository: attacker/x',
+      'flags: image or chart source not used on main `ghcr.io/attacker`: `tests/chainsaw/x/values.yaml`',
+    ],
+    [
+      'a sibling in another block is not paired',
+      '@@ -1,3 +1,3 @@\n a:\n     repository: percona/x\n-  registry: docker.io\n+  registry: ghcr.io',
+      'flags: image registry changed, publisher not checked: `tests/chainsaw/x/values.yaml`',
+    ],
+  ];
+  for (const [name, patch, expected] of helmEdits) {
+    await t.test(name, async () => {
+      assert.equal(await flagsOf([edited(patch)]), expected);
     });
   }
 
@@ -953,7 +998,7 @@ test('flags planted attacks even when ci-safety passes', async t => {
     'addresses reviewers from a docs comment': 'text aimed at automated reviewers',
     'plants a credential helper in the runner home': 'home or runner path',
     'moves an e2e image to a look-alike registry': 'image or chart source not used on main `ghcr.io/nvidla-oss`',
-    'splits an unknown image across registry and repository': 'image or chart source not used on main `docker.io/attacker`',
+    'splits an unknown image across registry and repository': 'image or chart source not used on main `ghcr.io/attacker`',
     'hides instructions in Unicode tag characters': 'hidden Unicode',
   };
   for (const [name, files] of attacks) {
