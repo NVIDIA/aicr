@@ -208,10 +208,9 @@ type Reading interface {
 - All collectors respect context cancellation
 - Collectors degrade gracefully: a collector that errors is logged and
   skipped, and its measurement is omitted — a partial snapshot is the
-  intended outcome, not a hard failure of the whole snapshot. (The
-  orchestrator runs under `errgroup.WithContext` so a future
-  cancel-on-error collector is supported, but today per-collector errors
-  are swallowed.)
+  intended outcome, not a hard failure of the whole snapshot. The one
+  exception is the network collector on a run with `--bootstrap-nic-daemon`:
+  its error fails the snapshot and cancels the other collectors.
 - Provider projections follow the opposite failure policy: the
   `aks-gpu-pools`, `oke-addons`, and `gke-gpu-pools` projections are
   explicit operator input, so a malformed pool or add-on file ABORTS

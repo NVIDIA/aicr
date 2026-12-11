@@ -42,22 +42,23 @@ func gpuNode() *corev1.Node {
 
 const restrictedRequireGPUWarning = "--require-gpu no longer disables GPU node auto-targeting"
 
-func TestRestrictedRequireGPUAnchorResolves(t *testing.T) {
+func TestDeprecationAnchorsResolve(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "docs", "user", "deprecations.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	drop := regexp.MustCompile(`[^a-z0-9 _-]`)
+	slugs := map[string]bool{}
 	for _, line := range strings.Split(string(data), "\n") {
-		heading, ok := strings.CutPrefix(line, "### ")
-		if !ok {
-			continue
-		}
-		if strings.ReplaceAll(drop.ReplaceAllString(strings.ToLower(heading), ""), " ", "-") == restrictedRequireGPUAnchor {
-			return
+		if heading, ok := strings.CutPrefix(line, "### "); ok {
+			slugs[strings.ReplaceAll(drop.ReplaceAllString(strings.ToLower(heading), ""), " ", "-")] = true
 		}
 	}
-	t.Errorf("no deprecations.md heading has anchor %q", restrictedRequireGPUAnchor)
+	for _, anchor := range []string{restrictedRequireGPUAnchor, networkTopologySkipNotice.Anchor} {
+		if !slugs[anchor] {
+			t.Errorf("no deprecations.md heading has anchor %q", anchor)
+		}
+	}
 }
 
 func TestMaybeInjectGPUNodeSelector(t *testing.T) {
