@@ -830,7 +830,8 @@ charts:
           source: Default of the operator's --init-image flag, which the vendored Deployment does not set.
   ```
 
-  A component that deploys a Helm chart and has `manifests` entries fails
+  A component that deploys a Helm chart or a Kustomize source and has
+  `manifests` entries fails
   `make bom-docs`, `TestDeclaredImagesAnchored` and `aicr mirror list`.
   Nothing reads the launched images of a `manifests` entry yet. Until the
   BOM, `TestDeclaredImagesAnchored` and `aicr mirror list` do, which

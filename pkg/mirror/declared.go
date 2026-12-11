@@ -42,8 +42,8 @@ import (
 //
 // It returns an ErrCodeInvalidRequest error for a component name that is not
 // a single path segment, for a malformed file, or for manifests entries on a
-// component that deploys an external Helm chart, and an error when ctx or the
-// read deadline ends.
+// component that is not a manifest-only Helm component, and an error when ctx
+// or the read deadline ends.
 func declaredImages(ctx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, ci *ComponentImages) ([]string, error) {
 	if ref.Name == "" || ref.Name == "." || ref.Name == ".." || strings.ContainsAny(ref.Name, `/\`) {
 		return nil, errors.New(errors.ErrCodeInvalidRequest,
@@ -69,10 +69,10 @@ func declaredImages(ctx context.Context, dp recipe.DataProvider, ref recipe.Comp
 	if err != nil {
 		return nil, err
 	}
-	if len(d.Manifests) > 0 && ref.HasExternalChart() {
+	if len(d.Manifests) > 0 && !ref.IsManifestOnlyHelm() {
 		return nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-			"component %q deploys a Helm chart, but its %s has manifests entries, which only a component "+
-				"with neither a chart nor a Kustomize source takes", ref.Name, bom.DeclaredImagesFile))
+			"component %q deploys a Helm chart or a Kustomize source, but its %s has manifests entries, "+
+				"which only a component with neither takes", ref.Name, bom.DeclaredImagesFile))
 	}
 	if !ref.HasExternalChart() {
 		warn(ci, ref.Name, "declared images omitted", errors.New(errors.ErrCodeInvalidRequest,

@@ -166,7 +166,15 @@ func TestDeclaredImages(t *testing.T) {
 			name:     "manifests entries on a Helm ref",
 			ref:      declaredHelmRef("oci://example.com/charts", "1.0.0"),
 			file:     manifestsFixture,
-			wantCode: errors.ErrCodeInvalidRequest, wantMsg: `component "op" deploys a Helm chart, but its images.yaml has manifests entries`,
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantMsg:  `component "op" deploys a Helm chart or a Kustomize source, but its images.yaml has manifests entries`,
+		},
+		{
+			name: "manifests entries on a kustomize ref",
+			ref: recipe.ComponentRef{Name: "op", Type: recipe.ComponentTypeKustomize,
+				Source: "https://github.com/example/op", Path: "deploy", Tag: "v1.0.0"},
+			file:     manifestsFixture,
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "has manifests entries",
 		},
 		{
 			name: "manifests entries on a manifest-only ref warn and declare nothing",
