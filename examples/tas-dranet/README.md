@@ -86,6 +86,9 @@ account, credentials or RDMA NICs.
 ```shell
 kind create cluster --config examples/tas-dranet/kind/kind-config.yaml \
   --image kindest/node:v1.37.0
+# Required: the Topograph node observer only reacts to nodes carrying this label
+# (nodeObserver.topograph.trigger.nodeSelector in the overlay). Without it, node
+# events never trigger a topology refresh and no domain labels are written.
 kubectl label nodes -l '!node-role.kubernetes.io/control-plane' tas-lab=worker
 
 aicr recipe --data examples/tas-dranet --service kind \
@@ -114,12 +117,28 @@ devices, so `nvl-a` holds four claims, while `nvl-b` and `nvl-c` hold two.
 Then check that the constraint, not chance, keeps the gang together. Delete the
 demo and apply a five-pod gang. `nvl-a` holds only four claims, but the cluster
 holds eight in total, so without the topology constraint the scheduler could
-place all five. With it they must stay `Pending`:
+place all five. With it, none may be scheduled. `Pending` alone is not proof
+(a pod can be scheduled and still be `Pending` while its containers start), so
+wait for the scheduler to reject the gang, then confirm no pod has a node:
 
 ```shell
 kubectl delete -f examples/tas-dranet/workload/tas-dranet-demo.yaml
+kubectl wait --for=delete pod -l app=train --timeout=60s
 kubectl apply -f examples/tas-dranet/workload/tas-dranet-oversize.yaml
-kubectl get pods -l app=train-big   # all five Pending
+
+# Wait up to 60s for a scheduling rejection that names the gang.
+for i in $(seq 30); do
+  kubectl get events --field-selector reason=FailedScheduling | grep -q train-big && break
+  sleep 2
+done
+kubectl get events --field-selector reason=FailedScheduling | grep train-big
+
+# Hold for a bounded period, then check that no pod was bound to a node.
+sleep 20
+kubectl get pods -l app=train-big \
+  -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,PHASE:.status.phase
+# Pass: NODE is <none> for all five pods.
+
 kubectl delete -f examples/tas-dranet/workload/tas-dranet-oversize.yaml
 ```
 
