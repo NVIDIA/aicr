@@ -88,7 +88,8 @@ supply-chain dashboards without conversion.
   only without `-skip-helm` and when the chart renders with no warning. See
   [Declared Images](../../docs/contributor/component.md#declared-images).
 - When the entry also has a `rendered` list, each chart version that
-  renders is checked against it. A mismatch fails the run in every mode.
+  renders is checked against it, and rendered once more with a probe digest
+  at each pin path. A mismatch fails the run in every mode.
   Under `-skip-helm`, or when the chart fails to render, the list is not
   checked. The check covers the images the BOM lists. A reference with no
   tag, no digest and no registry host, such as `busybox`, is not in the BOM,

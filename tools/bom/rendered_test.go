@@ -18,11 +18,13 @@ import (
 	"context"
 	stderrors "errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"aicr.run/pkg/bom"
+	pkgcomponent "aicr.run/pkg/component"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/helm"
@@ -30,24 +32,38 @@ import (
 
 var fakePinnedImage = "example.com/op/pinned:1.0.0@sha256:" + strings.Repeat("a", 64)
 
-// fakeChart renders one Deployment container per name in images:
-//   - app, sidecar, agent and blocked render example.com/op/<name>:1.0.0.
+// fakeChart renders one Deployment container per name in images, reading
+// the values a chart would:
+//   - app reads app.image as the whole reference.
+//   - sidecar reads sidecar.tag.
+//   - agent reads agent.digest, and agent.tag unless it is empty.
+//   - logger1 and logger2 render example.com/op/logger, reading logger.a.tag
+//     and logger.b.tag.
+//   - x and y both read global.tag.
+//   - fixed renders the sidecar image at a tag no value sets.
+//   - helper reads agent.tag.
 //   - hub renders a Docker Hub image by its short name, and hubfull renders
-//     the same image by its full name.
+//     the same image by its full name. Both read hub.tag.
+//   - dropper reads dropper.digest, and drops the tag when it is set.
+//   - vtag reads vtag.tag and prefixes it with v.
 //   - bare renders an image with no tag.
 //   - shortbare renders a Docker Hub short name with no tag, and shortlatest
 //     renders it tagged latest.
 //   - broken renders a reference with an empty tag, which does not parse.
 //   - digestonly renders an image pinned by digest with no tag.
 //   - pinned renders an image already pinned by digest, with its tag.
+//   - any other name renders example.com/op/<name>:1.0.0, which no value sets.
 //
-// With failDefault set, a render fails. extra holds YAML documents the render
-// appends.
+// extra holds YAML documents the render appends. A render without values
+// returns defaultErr when it is set. A render with values returns probeErr
+// when it is set, and otherwise probeOut when that is set.
 type fakeChart struct {
-	images      []string
-	extra       string
-	failDefault bool
-	inputs      []helm.ChartInput
+	images     []string
+	extra      string
+	defaultErr error
+	probeErr   error
+	probeOut   string
+	inputs     []helm.ChartInput
 }
 
 // clusterPolicyDrivers is a ClusterPolicy with an enabled driver descriptor
@@ -68,18 +84,60 @@ spec:
 
 func (f *fakeChart) Render(_ context.Context, in helm.ChartInput) ([]byte, error) {
 	f.inputs = append(f.inputs, in)
-	if f.failDefault {
-		return nil, stderrors.New("chart not found")
+	switch {
+	case in.Values == nil && f.defaultErr != nil:
+		return nil, f.defaultErr
+	case in.Values != nil && f.probeErr != nil:
+		return nil, f.probeErr
+	case in.Values != nil && f.probeOut != "":
+		return []byte(f.probeOut), nil
+	}
+	value := func(valuePath, def string) string {
+		if v, ok := pkgcomponent.GetValueByPath(in.Values, valuePath); ok {
+			if s, ok := v.(string); ok {
+				return s
+			}
+		}
+		return def
 	}
 	var b strings.Builder
 	b.WriteString("apiVersion: apps/v1\nkind: Deployment\nspec:\n  template:\n    spec:\n      containers:\n")
 	for _, name := range f.images {
 		image := "example.com/op/" + name + ":1.0.0"
 		switch name {
+		case "app":
+			image = value("app.image", image)
+		case "sidecar":
+			image = "example.com/op/sidecar:" + value("sidecar.tag", "1.0.0")
+		case "agent":
+			tag := value("agent.tag", "1.0.0")
+			image = "example.com/op/agent:" + tag
+			if d := value("agent.digest", ""); d != "" {
+				image = "example.com/op/agent@" + d
+				if tag != "" {
+					image = "example.com/op/agent:" + tag + "@" + d
+				}
+			}
+		case "logger1":
+			image = "example.com/op/logger:" + value("logger.a.tag", "1.0.0")
+		case "logger2":
+			image = "example.com/op/logger:" + value("logger.b.tag", "1.0.0")
+		case "x", "y":
+			image = "example.com/op/" + name + ":" + value("global.tag", "1.0.0")
+		case "fixed":
+			image = "example.com/op/sidecar:1.0.0"
+		case "helper":
+			image = "example.com/op/helper:" + value("agent.tag", "1.0.0")
 		case "hub":
-			image = "busybox:1.36"
+			image = "busybox:" + value("hub.tag", "1.36")
 		case "hubfull":
-			image = "docker.io/library/busybox:1.36"
+			image = "docker.io/library/busybox:" + value("hub.tag", "1.36")
+		case "dropper":
+			if d := value("dropper.digest", ""); d != "" {
+				image = "example.com/op/dropper@" + d
+			}
+		case "vtag":
+			image = "example.com/op/vtag:v" + value("vtag.tag", "1.0.0")
 		case "bare":
 			image = "example.com/op/bare"
 		case "shortbare":
@@ -140,28 +198,80 @@ charts:
 }
 
 func TestVerifyRenderedPins(t *testing.T) {
+	appProbe := probeDigest("example.com/op/app:1.0.0", 0)
+	sidecarProbe := probeDigest("example.com/op/sidecar:1.0.0", 0)
+	agentProbe := probeDigest("example.com/op/agent:1.0.0", 0)
+	loggerProbe0 := probeDigest("example.com/op/logger:1.0.0", 0)
+	loggerProbe1 := probeDigest("example.com/op/logger:1.0.0", 1)
 	tests := []struct {
-		name     string
-		file     string // images.yaml of op, none when empty
-		images   []string
-		extra    string   // YAML documents the render appends
-		wantMsgs []string // substrings of the error, none when it passes
-		wantOnce string   // a substring the error contains exactly once
+		name       string
+		file       string // images.yaml of op, none when empty
+		images     []string
+		extra      string         // YAML documents the render appends
+		probeErr   error          // error of the probe render
+		probeOut   string         // output of the probe render, the chart's when empty
+		wantMsgs   []string       // substrings of the error, none when it passes
+		wantOnce   string         // a substring the error contains exactly once
+		wantProbe  map[string]any // values of the probe render, unchecked when nil
+		wantRender int            // renders the check makes
 	}{
 		{
 			name:   "complete list with each pin form and a blockedBy item",
 			file:   renderedFixture(appItem, sidecarItem, agentItem, blockedItem),
 			images: baseImages,
+			wantProbe: map[string]any{
+				"app":     map[string]any{"image": "example.com/op/app@" + appProbe},
+				"sidecar": map[string]any{"tag": "1.0.0@" + sidecarProbe},
+				"agent":   map[string]any{"digest": agentProbe, "tag": ""},
+			},
+			wantRender: 1,
 		},
 		{
-			name:   "image listed in another spelling than the chart renders",
-			file:   renderedFixture(`{image: "docker.io/library/busybox:1.36", pins: [{tag: hub.tag}]}`),
-			images: []string{"hub"},
+			name:       "digest form that keeps the tag",
+			file:       renderedFixture(`{image: "example.com/op/agent:1.0.0", pins: [{digest: agent.digest}]}`),
+			images:     []string{"agent"},
+			wantProbe:  map[string]any{"agent": map[string]any{"digest": agentProbe}},
+			wantRender: 1,
 		},
 		{
-			name:   "image listed by its short name, which the chart renders by its full name",
-			file:   renderedFixture(`{image: "busybox:1.36", pins: [{tag: hub.tag}]}`),
-			images: []string{"hubfull"},
+			name:   "one image at two values paths, each pinned",
+			file:   renderedFixture(`{image: "example.com/op/logger:1.0.0", pins: [{tag: logger.a.tag}, {tag: logger.b.tag}]}`),
+			images: []string{"logger1", "logger2"},
+			wantProbe: map[string]any{"logger": map[string]any{
+				"a": map[string]any{"tag": "1.0.0@" + loggerProbe0},
+				"b": map[string]any{"tag": "1.0.0@" + loggerProbe1},
+			}},
+			wantRender: 1,
+		},
+		{
+			name:       "one image at two values paths, one pinned",
+			file:       renderedFixture(`{image: "example.com/op/logger:1.0.0", pins: [{tag: logger.a.tag}]}`),
+			images:     []string{"logger1", "logger2"},
+			wantRender: 1,
+			wantMsgs: []string{`image "example.com/op/logger:1.0.0" still renders by tag after writing a probe ` +
+				`digest through each of its pins. Add a pin for every value that renders it`},
+		},
+		{
+			name:       "second pin of an item that pins nothing",
+			file:       renderedFixture(`{image: "example.com/op/logger:1.0.0", pins: [{tag: logger.a.tag}, {tag: logger.c.tag}]}`),
+			images:     []string{"logger1", "logger2"},
+			wantRender: 1,
+			wantMsgs: []string{`image "example.com/op/logger:1.0.0" with pin tag logger.c.tag: writing probe digest ` +
+				loggerProbe1 + " does not render the image at that digest",
+				`image "example.com/op/logger:1.0.0" still renders by tag`},
+			wantOnce: "does not render the image at that digest",
+		},
+		{
+			name:       "image listed in another spelling than the chart renders",
+			file:       renderedFixture(`{image: "docker.io/library/busybox:1.36", pins: [{tag: hub.tag}]}`),
+			images:     []string{"hub"},
+			wantRender: 1,
+		},
+		{
+			name:       "image listed by its short name, which the chart renders by its full name",
+			file:       renderedFixture(`{image: "busybox:1.36", pins: [{tag: hub.tag}]}`),
+			images:     []string{"hubfull"},
+			wantRender: 1,
 		},
 		{
 			name:   "image the chart renders with no tag",
@@ -169,9 +279,118 @@ func TestVerifyRenderedPins(t *testing.T) {
 			images: []string{"bare"},
 		},
 		{
-			name:   "incomplete list",
-			file:   renderedFixture(appItem, sidecarItem, agentItem),
-			images: baseImages,
+			name:   "blockedBy items are not probed",
+			file:   renderedFixture(blockedItem),
+			images: []string{"blocked", "pinned"},
+		},
+		{
+			name: "path that pins nothing",
+			file: renderedFixture(appItem, `{image: "example.com/op/sidecar:1.0.0", pins: [{tag: sidecar.version}]}`,
+				agentItem, blockedItem),
+			images:     baseImages,
+			wantRender: 1,
+			wantMsgs: []string{
+				`image "example.com/op/sidecar:1.0.0" with pin tag sidecar.version: writing probe digest ` +
+					sidecarProbe + " does not render the image at that digest",
+				`image "example.com/op/sidecar:1.0.0" still renders by tag after writing a probe digest`,
+			},
+		},
+		{
+			name: "pin form the chart does not accept",
+			file: renderedFixture(appItem, `{image: "example.com/op/sidecar:1.0.0", pins: [{reference: sidecar.tag}]}`,
+				agentItem, blockedItem),
+			images:     baseImages,
+			wantRender: 1,
+			wantMsgs: []string{`image "example.com/op/sidecar:1.0.0" with pin reference sidecar.tag: writing probe ` +
+				`digest ` + sidecarProbe + " does not render the image at that digest"},
+		},
+		{
+			name:       "reference form on a value that holds the tag of a short name",
+			file:       renderedFixture(`{image: "busybox:1.36", pins: [{reference: hub.tag}]}`),
+			images:     []string{"hub"},
+			wantRender: 1,
+			wantMsgs: []string{`image "busybox:1.36" with pin reference hub.tag: writing probe digest ` +
+				probeDigest("busybox:1.36", 0) + " renders busybox:busybox@" + probeDigest("busybox:1.36", 0) +
+				", a tag the form does not give"},
+		},
+		{
+			name:       "clearTag path the chart does not read",
+			file:       renderedFixture(`{image: "example.com/op/agent:1.0.0", pins: [{digest: agent.digest, clearTag: agent.version}]}`),
+			images:     []string{"agent"},
+			wantRender: 1,
+			wantMsgs: []string{`image "example.com/op/agent:1.0.0" with pin digest agent.digest and clearTag ` +
+				`agent.version: writing probe digest ` + agentProbe + " renders example.com/op/agent:1.0.0@"},
+		},
+		{
+			name:       "image at its probe digest that another value still renders by tag",
+			file:       renderedFixture(sidecarItem),
+			images:     []string{"sidecar", "fixed"},
+			wantRender: 1,
+			wantMsgs: []string{`image "example.com/op/sidecar:1.0.0" still renders by tag after writing a probe ` +
+				`digest through each of its pins`},
+		},
+		{
+			name:       "clearTag that also clears the tag of another image",
+			file:       renderedFixture(agentItem, `{image: "example.com/op/helper:1.0.0", blockedBy: "https://example.com/1"}`),
+			images:     []string{"agent", "helper"},
+			wantRender: 1,
+			wantMsgs: []string{`image "example.com/op/helper:1.0.0", which no pin writes, is gone after writing ` +
+				`the probe digests. One of these pins also sets it: image "example.com/op/agent:1.0.0" with pin ` +
+				`digest agent.digest and clearTag agent.tag`,
+				`writing the probe digests renders image "example.com/op/helper:", which the default render does ` +
+					`not show. Check the path and form of each pin: image "example.com/op/agent:1.0.0" with pin ` +
+					`digest agent.digest and clearTag agent.tag`},
+		},
+		{
+			name: "probe digest lands on a second repository",
+			file: renderedFixture(`{image: "example.com/op/x:1.0.0", pins: [{tag: global.tag}]}`,
+				`{image: "example.com/op/y:1.0.0", blockedBy: "https://example.com/1"}`),
+			images:     []string{"x", "y"},
+			wantRender: 1,
+			wantMsgs: []string{`image "example.com/op/x:1.0.0" with pin tag global.tag: probe digest ` +
+				probeDigest("example.com/op/x:1.0.0", 0) + " also lands on example.com/op/y. Pin with a value only " +
+				"this image reads",
+				`image "example.com/op/y:1.0.0", which no pin writes, is gone after writing the probe digests`},
+		},
+		{
+			name:       "digest form on a chart that drops the tag",
+			file:       renderedFixture(`{image: "example.com/op/dropper:1.0.0", pins: [{digest: dropper.digest}]}`),
+			images:     []string{"dropper"},
+			wantRender: 1,
+		},
+		{
+			name:       "tag form on a chart that prefixes the tag",
+			file:       renderedFixture(`{image: "example.com/op/vtag:v1.0.0", pins: [{tag: vtag.tag}]}`),
+			images:     []string{"vtag"},
+			wantRender: 1,
+			wantMsgs: []string{`image "example.com/op/vtag:v1.0.0" with pin tag vtag.tag: writing probe digest ` +
+				probeDigest("example.com/op/vtag:v1.0.0", 0) + " renders example.com/op/vtag:vv1.0.0@" +
+				probeDigest("example.com/op/vtag:v1.0.0", 0) + ", a tag the form does not give"},
+		},
+		{
+			name:       "chart does not render with the probe values",
+			file:       renderedFixture(appItem, sidecarItem, agentItem, blockedItem),
+			images:     baseImages,
+			probeErr:   stderrors.New("template: values do not render"),
+			wantRender: 1,
+			wantMsgs: []string{"the chart does not render with a probe digest written to each pin path: template: " +
+				`values do not render. Check the path and form of each pin: image "example.com/op/app:1.0.0" with pin ` +
+				`reference app.image; image "example.com/op/sidecar:1.0.0" with pin tag sidecar.tag; image ` +
+				`"example.com/op/agent:1.0.0" with pin digest agent.digest and clearTag agent.tag`},
+		},
+		{
+			name:       "probe render that is not YAML",
+			file:       renderedFixture(appItem, sidecarItem, agentItem, blockedItem),
+			images:     baseImages,
+			probeOut:   ":\n  - [\n",
+			wantRender: 1,
+			wantMsgs:   []string{"read images of the render with probe digests"},
+		},
+		{
+			name:       "incomplete list",
+			file:       renderedFixture(appItem, sidecarItem, agentItem),
+			images:     baseImages,
+			wantRender: 1,
 			wantMsgs: []string{`component "op" chart https://charts.example.com op@1.0.0: the rendered list in ` +
 				`recipes/components/op/images.yaml does not match the chart`,
 				`the chart renders image "example.com/op/blocked:1.0.0", which the list does not name. ` +
@@ -237,16 +456,22 @@ func TestVerifyRenderedPins(t *testing.T) {
 			wantMsgs: []string{`image "example.com/op/pinned:1.0.0" is listed but the chart does not render it`},
 		},
 		{
-			name:   "every mismatch in one error",
-			file:   renderedFixture(appItem, sidecarItem, blockedItem, `{image: "example.com/op/gone:1.0.0", pins: [{tag: gone.tag}]}`),
-			images: baseImages,
+			name: "every mismatch in one error",
+			file: renderedFixture(appItem, `{image: "example.com/op/sidecar:1.0.0", pins: [{tag: sidecar.version}]}`,
+				blockedItem, `{image: "example.com/op/gone:1.0.0", pins: [{tag: gone.tag}]}`),
+			images:     baseImages,
+			wantRender: 1,
 			wantMsgs: []string{`image "example.com/op/gone:1.0.0" is listed but the chart does not render it`,
-				`the chart renders image "example.com/op/agent:1.0.0", which the list does not name`},
+				`the chart renders image "example.com/op/agent:1.0.0", which the list does not name`,
+				`image "example.com/op/sidecar:1.0.0" with pin tag sidecar.version: writing probe digest ` +
+					sidecarProbe + " does not render the image at that digest"},
 		},
 		{
-			name:   "stale item",
-			file:   renderedFixture(appItem, sidecarItem, agentItem, blockedItem, `{image: "example.com/op/gone:1.0.0", pins: [{tag: gone.tag}]}`),
-			images: baseImages,
+			name: "stale item",
+			file: renderedFixture(appItem, sidecarItem, agentItem, blockedItem,
+				`{image: "example.com/op/gone:1.0.0", pins: [{tag: gone.tag}]}`),
+			images:     baseImages,
+			wantRender: 1,
 			wantMsgs: []string{`image "example.com/op/gone:1.0.0" is listed but the chart does not render it. ` +
 				`Remove its item, or correct the image to the reference the chart renders`},
 		},
@@ -266,32 +491,39 @@ charts:
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := declaredTree(t, tt.file)
-			chart := &fakeChart{images: tt.images, extra: tt.extra}
-			err := verifyRenderedPins(root, helmOp(), chart.defaultRender(t))
+			chart := &fakeChart{images: tt.images, extra: tt.extra, probeErr: tt.probeErr, probeOut: tt.probeOut}
+			err := verifyRenderedPins(context.Background(), root, helmOp(), chart, chart.defaultRender(t))
 			if len(tt.wantMsgs) == 0 {
 				if err != nil {
 					t.Fatalf("verifyRenderedPins() error = %v", err)
 				}
-				return
-			}
-			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantMsgs[0])
-			if err == nil {
-				return
-			}
-			for _, msg := range tt.wantMsgs[1:] {
-				if !strings.Contains(err.Error(), msg) {
-					t.Errorf("error = %q, want it to contain %q", err, msg)
+			} else {
+				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantMsgs[0])
+				if err == nil {
+					return
+				}
+				for _, msg := range tt.wantMsgs[1:] {
+					if !strings.Contains(err.Error(), msg) {
+						t.Errorf("error = %q, want it to contain %q", err, msg)
+					}
+				}
+				if tt.wantOnce != "" && strings.Count(err.Error(), tt.wantOnce) != 1 {
+					t.Errorf("error = %q, want it to contain %q once", err, tt.wantOnce)
 				}
 			}
-			if tt.wantOnce != "" && strings.Count(err.Error(), tt.wantOnce) != 1 {
-				t.Errorf("error = %q, want it to contain %q once", err, tt.wantOnce)
+			if len(chart.inputs) != tt.wantRender {
+				t.Fatalf("renders = %d, want %d", len(chart.inputs), tt.wantRender)
+			}
+			if tt.wantProbe != nil && !reflect.DeepEqual(chart.inputs[0].Values, tt.wantProbe) {
+				t.Errorf("probe values = %v, want %v", chart.inputs[0].Values, tt.wantProbe)
 			}
 		})
 	}
 }
 
 func TestVerifyRenderedPinsErrors(t *testing.T) {
-	render := (&fakeChart{images: baseImages}).defaultRender(t)
+	chart := &fakeChart{images: baseImages}
+	render := chart.defaultRender(t)
 	unlisted := helmOp()
 	unlisted.Helm.DefaultVersion = "3.0.0"
 	tests := []struct {
@@ -309,8 +541,33 @@ func TestVerifyRenderedPinsErrors(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := verifyRenderedPins(declaredTree(t, tt.file), tt.c, tt.render)
+			err := verifyRenderedPins(context.Background(), declaredTree(t, tt.file), tt.c, chart, tt.render)
 			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantMsg)
+		})
+	}
+}
+
+func TestVerifyRenderedPinsProbeRenderStops(t *testing.T) {
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	tests := []struct {
+		name     string
+		ctx      context.Context
+		probeErr error
+		wantCode errors.ErrorCode
+	}{
+		{"probe render times out", context.Background(),
+			errors.New(errors.ErrCodeTimeout, "helm template timed out"), errors.ErrCodeTimeout},
+		{"probe render canceled", context.Background(),
+			errors.New(errors.ErrCodeCanceled, "helm template canceled"), errors.ErrCodeCanceled},
+		{"context canceled", canceled, nil, errors.ErrCodeCanceled},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			chart := &fakeChart{images: baseImages, probeErr: tt.probeErr}
+			root := declaredTree(t, renderedFixture(appItem, sidecarItem, agentItem, blockedItem))
+			err := verifyRenderedPins(tt.ctx, root, helmOp(), chart, chart.defaultRender(t))
+			errorstest.WantReportedCode(t, err, tt.wantCode)
 		})
 	}
 }
@@ -324,27 +581,27 @@ func TestSurveyComponentChecksRenderedPins(t *testing.T) {
 		name        string
 		file        string
 		skipHelm    bool
-		failDefault bool
+		defaultErr  error    // error of the default render
 		wantImages  []string // nil when the survey fails
 		wantMsg     string
 		wantRenders int
 	}{
 		{
-			name: "entry with rendered only adds no images", file: complete, wantRenders: 1,
+			name: "entry with rendered only adds no images", file: complete, wantRenders: 2,
 			wantImages: []string{"busybox:1.36", "example.com/op/agent:1.0.0", "example.com/op/app:1.0.0",
 				"example.com/op/blocked:1.0.0", fakePinnedImage, "example.com/op/sidecar:1.0.0"},
 		},
 		{
-			name: "mismatched list fails the survey", file: incomplete, wantRenders: 1,
+			name: "mismatched list fails the survey", file: incomplete, wantRenders: 2,
 			wantMsg: `the chart renders image "example.com/op/blocked:1.0.0", which the list does not name`,
 		},
 		{name: "skip-helm does not run the check", file: incomplete, skipHelm: true, wantImages: []string{}},
-		{name: "failed default render does not run the check", file: incomplete, failDefault: true,
-			wantRenders: 1, wantImages: []string{}},
+		{name: "failed default render does not run the check", file: incomplete,
+			defaultErr: stderrors.New("chart not found"), wantRenders: 1, wantImages: []string{}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			chart := &fakeChart{images: images, failDefault: tt.failDefault}
+			chart := &fakeChart{images: images, defaultErr: tt.defaultErr}
 			res, err := surveyComponent(context.Background(), declaredTree(t, tt.file), helmOp(), chart, tt.skipHelm, catalogDriverTargets{})
 			if tt.wantMsg != "" {
 				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantMsg)
@@ -354,7 +611,7 @@ func TestSurveyComponentChecksRenderedPins(t *testing.T) {
 			if tt.wantImages != nil && !slices.Equal(res.Images, tt.wantImages) {
 				t.Errorf("images = %v, want %v", res.Images, tt.wantImages)
 			}
-			if tt.failDefault && len(res.Warnings) == 0 {
+			if tt.defaultErr != nil && len(res.Warnings) == 0 {
 				t.Error("failed default render left no warning")
 			}
 			if len(chart.inputs) != tt.wantRenders {
@@ -375,8 +632,13 @@ func TestSurveyVariantChecksRenderedPins(t *testing.T) {
 	if _, err := surveyVariant(context.Background(), root, variant, helmOp(), chart, false, catalogDriverTargets{}); err != nil {
 		t.Fatalf("surveyVariant() error = %v", err)
 	}
-	if len(chart.inputs) != 1 || chart.inputs[0].Version != "2.0.0" {
-		t.Errorf("renders = %+v, want one at the variant version 2.0.0", chart.inputs)
+	if len(chart.inputs) != 2 {
+		t.Fatalf("renders = %d, want the default render and the probe render", len(chart.inputs))
+	}
+	for _, in := range chart.inputs {
+		if in.Version != "2.0.0" {
+			t.Errorf("rendered version %q, want the variant version 2.0.0", in.Version)
+		}
 	}
 
 	root = declaredTree(t, renderedVersions(complete, incomplete))
