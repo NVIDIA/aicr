@@ -401,23 +401,32 @@ const helmRegistry = /^(\s*)["']?registry["']?\s*:\s*["']?([^\s"'#]*)["']?\s*(?:
 const helmRepository = /^(\s*)["']?repository["']?\s*:\s*["']?([^\s"'#]*)["']?\s*(?:#.*)?$/;
 const helmSiblingReach = 3;
 
-// Returns the patch as hunks of the lines the new file holds.
+// Returns the patch as hunks: the lines the new file holds, and the removed ones.
 function patchHunks(file) {
   const hunks = [];
   for (const line of typeof file.patch === 'string' ? file.patch.split('\n') : []) {
     if (line.startsWith('@@')) {
-      hunks.push([]);
-    } else if (hunks.length > 0 && !line.startsWith('-') && line.length <= longLineLimit + 1) {
-      hunks.at(-1).push({ added: line.startsWith('+'), text: line.slice(1) });
+      hunks.push({ lines: [], removed: [] });
+    } else if (hunks.length > 0 && line.length <= longLineLimit + 1) {
+      if (line.startsWith('-')) {
+        hunks.at(-1).removed.push(line.slice(1));
+      } else {
+        hunks.at(-1).lines.push({ added: line.startsWith('+'), text: line.slice(1) });
+      }
     }
   }
   return hunks;
 }
 
-function helmSibling(hunk, index, pattern, indent) {
-  for (let distance = 1; distance <= helmSiblingReach; distance++) {
-    for (const other of [hunk[index - distance], hunk[index + distance]]) {
-      const match = other && pattern.exec(other.text);
+// A sibling shares the key's mapping: a shallower line closes it.
+function helmSibling(lines, index, pattern, indent) {
+  for (const step of [-1, 1]) {
+    for (let distance = 1; distance <= helmSiblingReach; distance++) {
+      const other = lines[index + step * distance];
+      if (!other || (other.text.trim() !== '' && /^\s*/.exec(other.text)[0].length < indent.length)) {
+        break;
+      }
+      const match = pattern.exec(other.text);
       if (match && match[1] === indent) {
         return match[2];
       }
@@ -426,19 +435,29 @@ function helmSibling(hunk, index, pattern, indent) {
   return null;
 }
 
+// Removing a registry or repository override hands the choice back to the
+// chart default, which the screen cannot read; an edit that replaces it in
+// the same hunk is read through the added line instead.
+function removedHelmSource(hunk) {
+  return hunk.removed.some(text => [helmRegistry, helmRepository].some(pattern => {
+    const match = pattern.exec(text);
+    return match && !hunk.lines.some(line => line.added && pattern.exec(line.text)?.[1] === match[1]);
+  }));
+}
+
 const plainHost = host => /^[a-z0-9.-]+(?::\d+)?$/i.test(host) && !exampleHost.test(host.toLowerCase().split(':')[0]);
 const sharedHost = host => sharedRegistries.has(host.toLowerCase()) || host.toLowerCase().endsWith('.pkg.dev');
 
 // Returns { keys, unresolved } for an added Helm registry line, or a host-less
 // repository line with a registry sibling; null for any other line.
-function helmSources(hunk, index) {
-  const registry = helmRegistry.exec(hunk[index].text);
+function helmSources(lines, index) {
+  const registry = helmRegistry.exec(lines[index].text);
   if (registry) {
     const host = registry[2];
     if (!plainHost(host)) {
       return null;
     }
-    const repository = helmSibling(hunk, index, helmRepository, registry[1]);
+    const repository = helmSibling(lines, index, helmRepository, registry[1]);
     const org = repository === null ? null : hubImage.exec(repository)?.[1];
     if (org) {
       return { keys: [sourceKey(host, org)], unresolved: false };
@@ -446,10 +465,10 @@ function helmSources(hunk, index) {
     // A shared registry names no publisher on its own.
     return sharedHost(host) ? { keys: [], unresolved: true } : { keys: [sourceKey(host)], unresolved: false };
   }
-  const repository = helmRepository.exec(hunk[index].text);
+  const repository = helmRepository.exec(lines[index].text);
   const org = repository && hubImage.exec(repository[2])?.[1];
   if (org) {
-    const host = helmSibling(hunk, index, helmRegistry, repository[1]);
+    const host = helmSibling(lines, index, helmRegistry, repository[1]);
     if (host !== null && plainHost(host)) {
       return { keys: [sourceKey(host, org)], unresolved: false };
     }
@@ -464,11 +483,12 @@ function newSources(file, allowlist) {
   const found = new Set();
   let unresolved = false;
   for (const hunk of patchHunks(file)) {
-    hunk.forEach((line, index) => {
+    unresolved ||= removedHelmSource(hunk);
+    hunk.lines.forEach((line, index) => {
       if (!line.added) {
         return;
       }
-      const helm = helmSources(hunk, index);
+      const helm = helmSources(hunk.lines, index);
       unresolved ||= helm?.unresolved ?? false;
       for (const key of helm ? helm.keys : lineSources(line.text)) {
         if (allowlist === null || !allowlist.has(key)) {
@@ -477,7 +497,7 @@ function newSources(file, allowlist) {
       }
     });
   }
-  const flags = unresolved ? ['image registry changed, publisher not checked'] : [];
+  const flags = unresolved ? ['image source changed, publisher not checked'] : [];
   if (found.size > 0 && allowlist === null) {
     return [...flags, 'image or chart source not checked, allowlist unavailable'];
   }

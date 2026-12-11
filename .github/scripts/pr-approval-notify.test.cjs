@@ -834,7 +834,7 @@ test('flags image and chart sources main does not use', async t => {
     [
       'a shared Helm registry with no repository beside it',
       'tests/chainsaw/x/values.yaml', '      registry: docker.io',
-      'flags: image registry changed, publisher not checked: `tests/chainsaw/x/values.yaml`',
+      'flags: image source changed, publisher not checked: `tests/chainsaw/x/values.yaml`',
     ],
     [
       'a Helm registry and repository changed together',
@@ -889,9 +889,26 @@ test('flags image and chart sources main does not use', async t => {
     [
       'a sibling in another block is not paired',
       '@@ -1,3 +1,3 @@\n a:\n     repository: percona/x\n-  registry: docker.io\n+  registry: ghcr.io',
-      'flags: image registry changed, publisher not checked: `tests/chainsaw/x/values.yaml`',
+      'flags: image source changed, publisher not checked: `tests/chainsaw/x/values.yaml`',
     ],
   ];
+  helmEdits.push(
+    [
+      'adjacent mappings at the same depth are not paired',
+      '@@ -1,6 +1,6 @@\n curl:\n   registry: docker.io\n   repository: percona/curl\n netcat:\n-  registry: docker.io\n+  registry: ghcr.io\n   image: netcat',
+      'flags: image source changed, publisher not checked: `tests/chainsaw/x/values.yaml`',
+    ],
+    [
+      'removing a registry override hands it to the chart default',
+      '@@ -1,3 +1,2 @@\n mysql:\n-  registry: docker.io\n   repository: library/mysql',
+      'flags: image source changed, publisher not checked: `tests/chainsaw/x/values.yaml`',
+    ],
+    [
+      'removing a repository override hands it to the chart default',
+      '@@ -1,3 +1,2 @@\n mysql:\n   registry: docker.io\n-  repository: library/mysql',
+      'flags: image source changed, publisher not checked: `tests/chainsaw/x/values.yaml`',
+    ],
+  );
   for (const [name, patch, expected] of helmEdits) {
     await t.test(name, async () => {
       assert.equal(await flagsOf([edited(patch)]), expected);
