@@ -103,7 +103,7 @@ oc get packagemanifests -n "${CATALOG_NAMESPACE}" \
   -o jsonpath='{.items[0].status.channels[?(@.name=="stable")].currentCSV}' | cut -d. -f2,3
 ```
 
-Without `openshiftVersion` or `subscription.startingCSV`, NFD keeps following its channel under Automatic approval, as in earlier releases. A disconnected cluster's mirrored catalog must carry the pinned build itself, whether `openshiftVersion` or `subscription.startingCSV` chose it, not only the channel head.
+Without `openshiftVersion` or `subscription.startingCSV`, NFD keeps following its channel, as in earlier releases: under Automatic approval by default, or, with `subscription.installPlanApproval` set to `Manual`, waiting for each InstallPlan, the first included, to be approved. A disconnected cluster's mirrored catalog must carry the pinned build itself, whether `openshiftVersion` or `subscription.startingCSV` chose it, not only the channel head.
 
 #### Approving the install
 
