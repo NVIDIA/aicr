@@ -16,15 +16,18 @@ package mirror
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	"aicr.run/pkg/helm"
 	"aicr.run/pkg/helm/helmtest"
 	"aicr.run/pkg/recipe"
 )
@@ -65,6 +68,46 @@ func declaredHelmRef(source, version string) recipe.ComponentRef {
 		Source: source, Chart: "op", Version: version}
 }
 
+// templated returns declaredFixture with initc and proxy as the templates of
+// its two images, with no template where one is empty.
+func templated(initc, proxy string) string {
+	out := declaredFixture
+	for _, t := range []struct{ image, template string }{
+		{"example.com/op/initc:1.0.0", initc}, {"example.com/op/proxy:1.0.0", proxy},
+	} {
+		if t.template != "" {
+			out = strings.Replace(out, "image: "+t.image+"\n",
+				"image: "+t.image+"\n        template: '"+t.template+"'\n", 1)
+		}
+	}
+	return out
+}
+
+// operatorPod returns defaultPod with its container setting each NAME=value
+// in env.
+func operatorPod(env ...string) string {
+	var b strings.Builder
+	b.WriteString(defaultPod + "    env:\n")
+	for _, e := range env {
+		name, value, _ := strings.Cut(e, "=")
+		fmt.Fprintf(&b, "    - name: %s\n      value: %q\n", name, value)
+	}
+	return b.String()
+}
+
+// valuesRenderer renders operatorPod with INIT_REGISTRY set to the chart's
+// initRegistry value.
+type valuesRenderer struct{}
+
+func (valuesRenderer) Render(_ context.Context, in helm.ChartInput) ([]byte, error) {
+	return []byte(operatorPod(fmt.Sprintf("INIT_REGISTRY=%v", in.Values["initRegistry"]))), nil
+}
+
+const (
+	initcTemplate = `{{env "INIT_REGISTRY"}}/op/initc:1.0.0`
+	proxyTemplate = `{{env "PROXY_REGISTRY"}}/op/proxy:1.0.0`
+)
+
 func TestDeclaredImages(t *testing.T) {
 	canceled := func() context.Context {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -96,10 +139,12 @@ func TestDeclaredImages(t *testing.T) {
 		ref      recipe.ComponentRef
 		file     string // images.yaml content, absent when empty
 		read     func(context.Context, string) ([]byte, error)
+		renders  []string
 		want     []string
 		wantCode errors.ErrorCode // empty when no error is expected
 		wantMsg  string
-		wantWarn string // substring of the only warning, empty when none
+		// wantWarns holds, for each warning in order, substrings it contains.
+		wantWarns [][]string
 	}{
 		{
 			name: "no images.yaml declares nothing",
@@ -111,10 +156,107 @@ func TestDeclaredImages(t *testing.T) {
 			read: boundedRead,
 		},
 		{
-			name: "entry for the deployed chart version",
+			name: "entry for the deployed chart version, with no template and no render",
 			ref:  declaredHelmRef("oci://example.com/charts", "1.0.0"),
 			file: declaredFixture,
 			want: []string{"example.com/op/initc:1.0.0", "example.com/op/proxy:1.0.0"},
+		},
+		{
+			name:    "template resolves to another reference",
+			ref:     declaredHelmRef("oci://example.com/charts", "1.0.0"),
+			file:    templated(initcTemplate, proxyTemplate),
+			renders: []string{operatorPod("INIT_REGISTRY=registry.internal", "PROXY_REGISTRY=registry.internal")},
+			want:    []string{"registry.internal/op/initc:1.0.0", "registry.internal/op/proxy:1.0.0"},
+		},
+		{
+			name:    "template resolves to its image",
+			ref:     declaredHelmRef("oci://example.com/charts", "1.0.0"),
+			file:    templated(initcTemplate, proxyTemplate),
+			renders: []string{operatorPod("INIT_REGISTRY=example.com", "PROXY_REGISTRY=example.com")},
+			want:    []string{"example.com/op/initc:1.0.0", "example.com/op/proxy:1.0.0"},
+		},
+		{
+			name:    "templated image beside an untemplated one",
+			ref:     declaredHelmRef("oci://example.com/charts", "1.0.0"),
+			file:    templated(initcTemplate, ""),
+			renders: []string{operatorPod("INIT_REGISTRY=registry.internal", "PROXY_REGISTRY=registry.internal")},
+			want:    []string{"registry.internal/op/initc:1.0.0", "example.com/op/proxy:1.0.0"},
+		},
+		{
+			name:    "env the render does not set lists that image at its default and resolves the other",
+			ref:     declaredHelmRef("oci://example.com/charts", "1.0.0"),
+			file:    templated(initcTemplate, proxyTemplate),
+			renders: []string{operatorPod("PROXY_REGISTRY=registry.internal")},
+			want:    []string{"example.com/op/initc:1.0.0", "registry.internal/op/proxy:1.0.0"},
+			wantWarns: [][]string{{"declared image example.com/op/initc:1.0.0 listed at its default reference: ",
+				"the render sets no env INIT_REGISTRY"}},
+		},
+		{
+			name:    "two templates that do not resolve warn once each",
+			ref:     declaredHelmRef("oci://example.com/charts", "1.0.0"),
+			file:    templated(initcTemplate, proxyTemplate),
+			renders: []string{defaultPod},
+			want:    []string{"example.com/op/initc:1.0.0", "example.com/op/proxy:1.0.0"},
+			wantWarns: [][]string{
+				{"declared image example.com/op/initc:1.0.0 listed at its default reference: ", "env INIT_REGISTRY"},
+				{"declared image example.com/op/proxy:1.0.0 listed at its default reference: ", "env PROXY_REGISTRY"},
+			},
+		},
+		{
+			name:    "templates resolve across several rendered documents",
+			ref:     declaredHelmRef("oci://example.com/charts", "1.0.0"),
+			file:    templated(initcTemplate, proxyTemplate),
+			renders: []string{operatorPod("INIT_REGISTRY=registry.internal"), operatorPod("PROXY_REGISTRY=registry.other")},
+			want:    []string{"registry.internal/op/initc:1.0.0", "registry.other/op/proxy:1.0.0"},
+		},
+		{
+			name: "env the render sets to two values",
+			ref:  declaredHelmRef("oci://example.com/charts", "1.0.0"),
+			file: templated(initcTemplate, ""),
+			renders: []string{operatorPod("INIT_REGISTRY=registry.internal") + "---\n" +
+				operatorPod("INIT_REGISTRY=registry.other")},
+			want: []string{"example.com/op/initc:1.0.0", "example.com/op/proxy:1.0.0"},
+			wantWarns: [][]string{{"declared image example.com/op/initc:1.0.0 listed at its default reference: ",
+				"the render sets env INIT_REGISTRY to 2 values"}},
+		},
+		{
+			name:    "template that yields an invalid reference",
+			ref:     declaredHelmRef("oci://example.com/charts", "1.0.0"),
+			file:    templated(initcTemplate, ""),
+			renders: []string{operatorPod("INIT_REGISTRY=Not A Registry")},
+			want:    []string{"example.com/op/initc:1.0.0", "example.com/op/proxy:1.0.0"},
+			wantWarns: [][]string{{"declared image example.com/op/initc:1.0.0 listed at its default reference: ",
+				`yields "Not A Registry/op/initc:1.0.0"`}},
+		},
+		{
+			name:    "reference with neither tag nor digest is listed as latest",
+			ref:     declaredHelmRef("oci://example.com/charts", "1.0.0"),
+			file:    templated(`{{env "INIT_REGISTRY"}}/op/initc`, ""),
+			renders: []string{operatorPod("INIT_REGISTRY=registry.internal")},
+			want:    []string{"registry.internal/op/initc:latest", "example.com/op/proxy:1.0.0"},
+		},
+		{
+			name: "no render lists every templated image at its default with one warning",
+			ref:  declaredHelmRef("oci://example.com/charts", "1.0.0"),
+			file: templated(initcTemplate, proxyTemplate),
+			want: []string{"example.com/op/initc:1.0.0", "example.com/op/proxy:1.0.0"},
+			wantWarns: [][]string{{"declared images listed at their default references: ",
+				"no chart render to resolve their templates against"}},
+		},
+		{
+			name:      "render that does not decode lists every templated image at its default with one warning",
+			ref:       declaredHelmRef("oci://example.com/charts", "1.0.0"),
+			file:      templated(initcTemplate, proxyTemplate),
+			renders:   []string{"a: [\n"},
+			want:      []string{"example.com/op/initc:1.0.0", "example.com/op/proxy:1.0.0"},
+			wantWarns: [][]string{{"declared images listed at their default references: ", "index the chart render"}},
+		},
+		{
+			name:    "file with no template does not index the render",
+			ref:     declaredHelmRef("oci://example.com/charts", "1.0.0"),
+			file:    declaredFixture,
+			renders: []string{"a: [\n"},
+			want:    []string{"example.com/op/initc:1.0.0", "example.com/op/proxy:1.0.0"},
 		},
 		{
 			name: "source-only ref matches by component name",
@@ -130,36 +272,36 @@ func TestDeclaredImages(t *testing.T) {
 			want: []string{"example.com/op/initc:1.0.0", "example.com/op/proxy:1.0.0"},
 		},
 		{
-			name:     "no entry for the deployed version warns and declares nothing",
-			ref:      declaredHelmRef("oci://example.com/charts", "2.0.0"),
-			file:     declaredFixture,
-			wantWarn: `component "op": no entry for chart oci://example.com/charts op@2.0.0`,
+			name:      "no entry for the deployed version warns and declares nothing",
+			ref:       declaredHelmRef("oci://example.com/charts", "2.0.0"),
+			file:      declaredFixture,
+			wantWarns: [][]string{{`component "op": no entry for chart oci://example.com/charts op@2.0.0`}},
 		},
 		{
-			name:     "relocated chart declared under two other repositories warns",
-			ref:      declaredHelmRef("oci://registry.internal/charts", "1.0.0"),
-			file:     declaredFixture + secondRepoEntry,
-			wantWarn: "matches 2 entries from other repositories. Add an entry for oci://registry.internal/charts",
+			name:      "relocated chart declared under two other repositories warns",
+			ref:       declaredHelmRef("oci://registry.internal/charts", "1.0.0"),
+			file:      declaredFixture + secondRepoEntry,
+			wantWarns: [][]string{{"matches 2 entries from other repositories. Add an entry for oci://registry.internal/charts"}},
 		},
 		{
 			name: "manifest-only ref warns and declares nothing",
 			ref: recipe.ComponentRef{Name: "op", Type: recipe.ComponentTypeHelm,
 				ManifestFiles: []string{"components/op/manifests/operator.yaml"}},
-			file:     declaredFixture,
-			wantWarn: `component "op" declares images in images.yaml but deploys no Helm chart`,
+			file:      declaredFixture,
+			wantWarns: [][]string{{`component "op" declares images in images.yaml but deploys no Helm chart`}},
 		},
 		{
 			name: "kustomize ref warns and declares nothing",
 			ref: recipe.ComponentRef{Name: "op", Type: recipe.ComponentTypeKustomize,
 				Source: "https://github.com/example/op", Path: "deploy", Tag: "v1.0.0"},
-			file:     declaredFixture,
-			wantWarn: "deploys no Helm chart",
+			file:      declaredFixture,
+			wantWarns: [][]string{{"deploys no Helm chart"}},
 		},
 		{
-			name:     "read failure warns and declares nothing",
-			ref:      declaredHelmRef("oci://example.com/charts", "1.0.0"),
-			read:     failRead,
-			wantWarn: "declared images omitted: ",
+			name:      "read failure warns and declares nothing",
+			ref:       declaredHelmRef("oci://example.com/charts", "1.0.0"),
+			read:      failRead,
+			wantWarns: [][]string{{"declared images omitted: "}},
 		},
 		{
 			name:     "canceled context",
@@ -239,8 +381,12 @@ func TestDeclaredImages(t *testing.T) {
 				dp.files[declaredPath] = []byte(tt.file)
 			}
 			ci := &ComponentImages{Component: "op"}
+			var renders [][]byte
+			for _, r := range tt.renders {
+				renders = append(renders, []byte(r))
+			}
 
-			got, err := declaredImages(ctx, dp, tt.ref, ci)
+			got, err := declaredImages(ctx, dp, tt.ref, renders, ci)
 			if tt.wantCode != "" {
 				errorstest.WantError(t, err, tt.wantCode, tt.wantMsg)
 				return
@@ -251,14 +397,15 @@ func TestDeclaredImages(t *testing.T) {
 			if !slices.Equal(got, tt.want) {
 				t.Errorf("declaredImages() = %v, want %v", got, tt.want)
 			}
-			if tt.wantWarn == "" {
-				if len(ci.Warnings) != 0 {
-					t.Errorf("warnings = %q, want none", ci.Warnings)
-				}
-				return
+			if len(ci.Warnings) != len(tt.wantWarns) {
+				t.Fatalf("warnings = %q, want %d containing %q", ci.Warnings, len(tt.wantWarns), tt.wantWarns)
 			}
-			if len(ci.Warnings) != 1 || !strings.Contains(ci.Warnings[0], tt.wantWarn) {
-				t.Errorf("warnings = %q, want one containing %q", ci.Warnings, tt.wantWarn)
+			for i, subs := range tt.wantWarns {
+				for _, s := range subs {
+					if !strings.Contains(ci.Warnings[i], s) {
+						t.Errorf("warning %d = %q, want it to contain %q", i, ci.Warnings[i], s)
+					}
+				}
 			}
 		})
 	}
@@ -266,15 +413,18 @@ func TestDeclaredImages(t *testing.T) {
 
 func TestDiscover_DeclaredImages(t *testing.T) {
 	tests := []struct {
-		name     string
-		version  string
-		file     string // images.yaml content, absent when empty
-		render   string // chart render, the default pod when empty
-		readFail bool   // the images.yaml read fails with a non-not-found error
-		want     []string
-		wantCode errors.ErrorCode // empty when no error is expected
-		wantMsg  string
-		wantWarn string // substring of the component's only warning, empty when none
+		name       string
+		version    string
+		file       string // images.yaml content, absent when empty
+		render     string // chart render, the default pod when empty
+		renderFail bool   // the chart fails to render
+		readFail   bool   // the images.yaml read fails with a non-not-found error
+		manifest   string // a manifest the component also deploys, absent when empty
+		override   string // a --set override, rendered by valuesRenderer when set
+		want       []string
+		wantCode   errors.ErrorCode // empty when no error is expected
+		wantMsg    string
+		wantWarns  []string // substring of each of the component's warnings, in order
 	}{
 		{
 			name:    "declared images join the rendered ones",
@@ -294,23 +444,93 @@ func TestDiscover_DeclaredImages(t *testing.T) {
 				"example.com/op/rendered:1.0.0"},
 		},
 		{
+			name:    "templated image follows the render",
+			version: "1.0.0",
+			file:    templated(initcTemplate, ""),
+			render:  operatorPod("INIT_REGISTRY=registry.internal"),
+			want: []string{"example.com/op/proxy:1.0.0", "example.com/op/rendered:1.0.0",
+				"registry.internal/op/initc:1.0.0"},
+		},
+		{
+			name:    "resolved reference the render also names is listed once",
+			version: "1.0.0",
+			file:    templated(initcTemplate, ""),
+			render: operatorPod("INIT_REGISTRY=registry.internal") + `  - name: initc
+    image: registry.internal/op/initc:1.0.0
+`,
+			want: []string{"example.com/op/proxy:1.0.0", "example.com/op/rendered:1.0.0",
+				"registry.internal/op/initc:1.0.0"},
+		},
+		{
+			name:       "chart that fails to render lists templated images at their defaults",
+			version:    "1.0.0",
+			file:       templated(initcTemplate, proxyTemplate),
+			renderFail: true,
+			want:       []string{"example.com/op/initc:1.0.0", "example.com/op/proxy:1.0.0"},
+			wantWarns: []string{"helm template failed: ",
+				"declared images listed at their default references: "},
+		},
+		{
+			name:       "chart that fails to render warns only once for untemplated images",
+			version:    "1.0.0",
+			file:       declaredFixture,
+			renderFail: true,
+			want:       []string{"example.com/op/initc:1.0.0", "example.com/op/proxy:1.0.0"},
+			wantWarns:  []string{"helm template failed: "},
+		},
+		{
+			name:    "two templates the render does not resolve warn once each",
+			version: "1.0.0",
+			file:    templated(initcTemplate, proxyTemplate),
+			want: []string{"example.com/op/initc:1.0.0", "example.com/op/proxy:1.0.0",
+				"example.com/op/rendered:1.0.0"},
+			wantWarns: []string{"declared image example.com/op/initc:1.0.0 listed at its default reference: ",
+				"declared image example.com/op/proxy:1.0.0 listed at its default reference: "},
+		},
+		{
+			name:    "chart render that does not decode lists templated images at their defaults",
+			version: "1.0.0",
+			file:    templated(initcTemplate, proxyTemplate),
+			render:  "a: [\n",
+			want:    []string{"example.com/op/initc:1.0.0", "example.com/op/proxy:1.0.0"},
+			wantWarns: []string{"image extraction failed: ",
+				"declared images listed at their default references: "},
+		},
+		{
+			name:     "templated image follows a value override",
+			version:  "1.0.0",
+			file:     templated(initcTemplate, ""),
+			override: "op:initRegistry=registry.internal",
+			want: []string{"example.com/op/proxy:1.0.0", "example.com/op/rendered:1.0.0",
+				"registry.internal/op/initc:1.0.0"},
+		},
+		{
+			name:     "manifests are not read to resolve a template",
+			version:  "1.0.0",
+			file:     templated(initcTemplate, ""),
+			render:   operatorPod("INIT_REGISTRY=registry.internal"),
+			manifest: "{{- if .Values.enabled }}\n" + operatorPod("INIT_REGISTRY=registry.manifest") + "{{- end }}\n",
+			want: []string{"example.com/op/proxy:1.0.0", "example.com/op/rendered:1.0.0",
+				"registry.internal/op/initc:1.0.0"},
+		},
+		{
 			name:    "no images.yaml lists only the render",
 			version: "1.0.0",
 			want:    []string{"example.com/op/rendered:1.0.0"},
 		},
 		{
-			name:     "no entry for the deployed version keeps the rendered images",
-			version:  "2.0.0",
-			file:     declaredFixture,
-			want:     []string{"example.com/op/rendered:1.0.0"},
-			wantWarn: "op@2.0.0",
+			name:      "no entry for the deployed version keeps the rendered images",
+			version:   "2.0.0",
+			file:      declaredFixture,
+			want:      []string{"example.com/op/rendered:1.0.0"},
+			wantWarns: []string{"op@2.0.0"},
 		},
 		{
-			name:     "read failure keeps the rendered images",
-			version:  "1.0.0",
-			readFail: true,
-			want:     []string{"example.com/op/rendered:1.0.0"},
-			wantWarn: "mount stalled",
+			name:      "read failure keeps the rendered images",
+			version:   "1.0.0",
+			readFail:  true,
+			want:      []string{"example.com/op/rendered:1.0.0"},
+			wantWarns: []string{"mount stalled"},
 		},
 		{
 			name:     "malformed file fails discovery",
@@ -334,18 +554,32 @@ func TestDiscover_DeclaredImages(t *testing.T) {
 					return (&inMemoryDataProvider{files: files}).ReadFile(ctx, p)
 				}
 			}
+			ref := declaredHelmRef("oci://example.com/charts", tt.version)
+			if tt.manifest != "" {
+				ref.ManifestFiles = []string{"components/op/manifests/op.yaml"}
+				dp.files[ref.ManifestFiles[0]] = []byte(tt.manifest)
+			}
 			rec := &recipe.RecipeResult{
 				APIVersion:    recipe.RecipeResultAPIVersion,
-				ComponentRefs: []recipe.ComponentRef{declaredHelmRef("oci://example.com/charts", tt.version)},
+				ComponentRefs: []recipe.ComponentRef{ref},
 			}
 			rec.BindDataProvider(dp)
 			render := tt.render
 			if render == "" {
 				render = defaultPod
 			}
-			renderer := &helmtest.MockRenderer{Rendered: map[string][]byte{"op": []byte(render)}}
+			mock := &helmtest.MockRenderer{Rendered: map[string][]byte{"op": []byte(render)}}
+			if tt.renderFail {
+				mock.Errs = map[string]error{"op": errors.New(errors.ErrCodeUnavailable, "chart unreachable")}
+			}
+			opts := []Option{WithHelmRenderer(mock)}
+			if tt.override != "" {
+				dp.files["registry.yaml"] = []byte("apiVersion: aicr.run/v1beta1\nkind: ComponentRegistry\ncomponents: []\n")
+				opts = []Option{WithHelmRenderer(valuesRenderer{}),
+					WithValueOverrides([]config.ComponentPath{mustParseOverride(t, tt.override)})}
+			}
 
-			got, err := NewLister(WithHelmRenderer(renderer)).Discover(context.Background(), rec)
+			got, err := NewLister(opts...).Discover(context.Background(), rec)
 			if tt.wantCode != "" {
 				errorstest.WantError(t, err, tt.wantCode, tt.wantMsg)
 				return
@@ -360,14 +594,13 @@ func TestDiscover_DeclaredImages(t *testing.T) {
 				t.Errorf("component images = %v, want %v", c.Images, tt.want)
 			}
 			warnings := got.Components[0].Warnings
-			if tt.wantWarn == "" {
-				if len(warnings) != 0 {
-					t.Errorf("warnings = %q, want none", warnings)
-				}
-				return
+			if len(warnings) != len(tt.wantWarns) {
+				t.Fatalf("warnings = %q, want %d containing %q", warnings, len(tt.wantWarns), tt.wantWarns)
 			}
-			if len(warnings) != 1 || !strings.Contains(warnings[0], tt.wantWarn) {
-				t.Errorf("warnings = %q, want one containing %q", warnings, tt.wantWarn)
+			for i, w := range tt.wantWarns {
+				if !strings.Contains(warnings[i], w) {
+					t.Errorf("warning %d = %q, want it to contain %q", i, warnings[i], w)
+				}
 			}
 		})
 	}
