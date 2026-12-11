@@ -24,7 +24,9 @@
 # DCGM exporter and operator-validator read, and stages the IMEX
 # /proc/devices entries the DRA driver's compute-domain kubelet plugin reads.
 # The setup follows Mokka's GPU Operator guide (docs/guides/gpu-operator.md
-# in k8s-test-infra) at the pinned nvml-mock release.
+# in k8s-test-infra) and, for the DRA driver, its compute-domain guide
+# (docs/guides/compute-domain/dra-driver.values.yaml) at the pinned nvml-mock
+# release.
 #
 # What it proves: the recipe's gpu-operator and DRA driver values deploy,
 # every gpu-operator operand and the DRA kubelet plugin reach Ready, and the
@@ -92,8 +94,11 @@ on:
       - '!**.mdx'
   workflow_dispatch: {}
   schedule:
-    # Daily, so drift in the upstream chart or the Mokka image surfaces here
-    # rather than on the leased hardware lanes.
+    # Daily, for what the pull_request trigger misses: changes on main
+    # outside the path filter, and inputs pinned by tag rather than digest
+    # (the gpu-operator, NFD and DRA driver charts and their images, and
+    # kindest/node), so their drift surfaces here rather than on the leased
+    # hardware lanes. nvml-mock is pinned by digest and cannot drift.
     - cron: '30 3 * * *'
 
 permissions:
@@ -282,7 +287,10 @@ jobs:
           #
           # COUPLED to the nvml-mock pin in .settings.yaml
           # (testing.component_test). Revisit them with any bump of that pin,
-          # against the guide at the new release.
+          # against Mokka's GPU Operator guide (docs/guides/gpu-operator.md)
+          # for the gpuoperator overrides and its compute-domain guide
+          # (docs/guides/compute-domain/dra-driver.values.yaml) for the
+          # dradriver ones, at the new release.
           env_json() { printf '[{"name":"%s","value":"%s"}]' "$1" "$2"; }
           overrides=(
             # No kernel module exists to load, so symlink creation aborts

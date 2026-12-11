@@ -350,9 +350,11 @@ testing:
     #
     # COUPLED to the bundle overrides in
     # .github/workflows/gpu-operator-mokka-test.yaml ("Generate the Kind
-    # recipe and bundle it for Mokka"), which follow Mokka's GPU Operator guide
-    # (docs/guides/gpu-operator.md in k8s-test-infra) at this release. Revisit
-    # them against the guide at the new release with any bump of this pin.
+    # recipe and bundle it for Mokka"), which follow two Mokka guides in
+    # k8s-test-infra at this release: docs/guides/gpu-operator.md for the
+    # gpu-operator overrides, and docs/guides/compute-domain/dra-driver.values.yaml
+    # for the DRA driver ones. Revisit them against both guides at the new
+    # release with any bump of this pin.
     nvml_mock_chart: 'ghcr.io/nvidia/k8s-test-infra/chart/nvml-mock'
     nvml_mock_chart_version: '0.9.0'
     # The chart and the image are installed by DIGEST; the two version keys

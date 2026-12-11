@@ -108,7 +108,7 @@ for pair in a100=580.65.06 b200=580.65.06 gb200=580.65.06 gb300=580.65.06 \
 done
 
 # 4. The image is pinned by digest on both chart generations: image.digest for
-#    0.9.0 and later, and "<version>@<digest>" in the tag for charts that render
+#    0.5.0 and later, and "<version>@<digest>" in the tag for charts that render
 #    only "<repository>:<tag>".
 run GPU_PROFILE=h100 NVML_MOCK_VERSION=1.2.3 NVML_MOCK_IMAGE_DIGEST=sha256:abc
 check_rc "digest-install-succeeds" 0

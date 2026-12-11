@@ -59,10 +59,10 @@ GPU_COUNT="${GPU_COUNT:-$(yq -r '.testing.component_test.default_gpu_count // 8'
 MOCK_READY_TIMEOUT="${MOCK_READY_TIMEOUT:-300s}"
 MANIFEST_FILE="${SCRIPT_DIR}/manifests/nvml-mock.yaml"
 
-# Charts before 0.9.0 and the fallback manifest render the image as
+# Charts before 0.5.0 and the fallback manifest render the image as
 # "<repository>:<tag>", so the digest rides on the tag: "<version>@<digest>" is
 # a reference the runtime pulls by digest, and the version stays readable in
-# the pod spec. The Helm path also sets image.digest, which 0.9.0 and later
+# the pod spec. The Helm path also sets image.digest, which 0.5.0 and later
 # charts render instead of the tag.
 NVML_MOCK_IMAGE_TAG="${NVML_MOCK_VERSION}${NVML_MOCK_IMAGE_DIGEST:+@${NVML_MOCK_IMAGE_DIGEST}}"
 
