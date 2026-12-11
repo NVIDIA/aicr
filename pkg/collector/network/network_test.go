@@ -239,7 +239,7 @@ func TestCollect_Discover_Success(t *testing.T) {
 	}
 }
 
-// TestCollect_Discover_NotInstalled pins the fail-closed contract: without a
+// TestCollect_Discover_NotInstalled pins the not-installed contract: without a
 // running nic-configuration-daemon the collector returns ErrCodeNotFound
 // with l8k's sentinel preserved in the chain, and the message names the
 // remedy.

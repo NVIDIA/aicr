@@ -17,6 +17,7 @@ package snapshotter
 import (
 	"context"
 	stderrors "errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -26,9 +27,11 @@ import (
 	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
+	l8kconfig "github.com/nvidia/k8s-launch-kit/pkg/config"
 	"github.com/nvidia/k8s-launch-kit/pkg/nicconfigdaemon"
 	appsv1 "k8s.io/api/apps/v1"
 	authorizationv1 "k8s.io/api/authorization/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apiextv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -141,7 +144,9 @@ func newNICDaemonHarness(t *testing.T, existingCRDs []string, clusterObjects ...
 	origClient, origDevices := newNICDaemonClient, newNICDeviceClient
 	origEnsure, origCleanup, origWait := ensureNICDaemon, cleanupNICDaemon, waitNICDaemonNamespaceDeleted
 	origReady, origDeviceWait := nicDaemonReadyTimeout, nicDeviceWaitTimeout
+	origDefaults := launchKitDefaults
 	t.Cleanup(func() {
+		launchKitDefaults = origDefaults
 		newNICDaemonClient, newNICDeviceClient = origClient, origDevices
 		ensureNICDaemon, cleanupNICDaemon, waitNICDaemonNamespaceDeleted = origEnsure, origCleanup, origWait
 		nicDaemonReadyTimeout, nicDeviceWaitTimeout = origReady, origDeviceWait
@@ -165,6 +170,17 @@ func newNICDaemonHarness(t *testing.T, existingCRDs []string, clusterObjects ...
 		// has by the time a later manifest is refused.
 		if h.ensureErr != nil {
 			return h.ensureErr
+		}
+		if _, createErr := h.clientset.CoreV1().Namespaces().Create(ctx,
+			&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: nicconfigdaemon.Namespace}}, metav1.CreateOptions{}); createErr != nil {
+			return createErr
+		}
+		// The daemon labels its node when it starts.
+		for _, node := range opts.NodeNames {
+			if _, patchErr := h.clientset.CoreV1().Nodes().Patch(ctx, node, types.MergePatchType,
+				[]byte(`{"metadata":{"labels":{"`+nicDaemonWaitLabel+`":"true"}}}`), metav1.PatchOptions{}); patchErr != nil {
+				return patchErr
+			}
 		}
 		nodes := int32(len(opts.NodeNames)) //nolint:gosec // test node counts are tiny
 		if _, createErr := h.clientset.AppsV1().DaemonSets(nicconfigdaemon.Namespace).Create(ctx,
@@ -230,8 +246,10 @@ func TestBootstrapNICDaemon_InstallsAndRemovesOnlyWhatItCreated(t *testing.T) {
 	}
 	preexisting := crdNames[0]
 
+	labeled := nicTestNode("ready-b", true, false)
+	labeled.Labels = map[string]string{"pool": "gpu", nicDaemonWaitLabel: "false"}
 	h := newNICDaemonHarness(t, []string{preexisting},
-		nicTestNode("ready-b", true, false),
+		labeled,
 		nicTestNode("ready-a", true, false),
 		nicTestNode("not-ready", false, false),
 		nicTestNode("cordoned", true, true),
@@ -261,11 +279,29 @@ func TestBootstrapNICDaemon_InstallsAndRemovesOnlyWhatItCreated(t *testing.T) {
 	if got := h.crdNames(t); !slices.Equal(got, crdNames) {
 		t.Fatalf("CRDs after bootstrap = %v, want %v", got, crdNames)
 	}
+	ns, err := h.clientset.CoreV1().Namespaces().Get(context.Background(), nicconfigdaemon.Namespace, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get namespace: %v", err)
+	}
+	for key, want := range nicDaemonPodSecurityLabels {
+		if got := ns.Labels[key]; got != want {
+			t.Errorf("namespace label %s = %q, want %q", key, got, want)
+		}
+	}
 
 	teardown()
 
 	if h.cleanups != 1 {
 		t.Errorf("cleanup calls = %d, want 1", h.cleanups)
+	}
+	for node, wantLabeled := range map[string]bool{"ready-a": false, "ready-b": true} {
+		got, getErr := h.clientset.CoreV1().Nodes().Get(context.Background(), node, metav1.GetOptions{})
+		if getErr != nil {
+			t.Fatalf("get node %s: %v", node, getErr)
+		}
+		if _, isLabeled := got.Labels[nicDaemonWaitLabel]; isLabeled != wantLabeled {
+			t.Errorf("node %s carries %s = %v, want %v", node, nicDaemonWaitLabel, isLabeled, wantLabeled)
+		}
 	}
 	if got := h.crdNames(t); !slices.Equal(got, []string{preexisting}) {
 		t.Errorf("CRDs after teardown = %v, want only the pre-existing %q", got, preexisting)
@@ -382,6 +418,41 @@ func TestBootstrapNICDaemon_Failures(t *testing.T) {
 			wantCode: errors.ErrCodeInvalidRequest,
 		},
 		{
+			name: "a ClusterRoleBinding alone is not adopted",
+			nodes: []runtime.Object{
+				nicTestNode("n1", true, false),
+				&rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: nicconfigdaemon.ClusterRoleBindingName}},
+			},
+			wantCode: errors.ErrCodeConflict,
+		},
+		{
+			name:  "a k8s-launch-kit release the digest was not recorded for",
+			nodes: []runtime.Object{nicTestNode("n1", true, false)},
+			arrange: func(*nicDaemonHarness) {
+				launchKitDefaults = func() (*l8kconfig.LaunchKitConfig, error) {
+					cfg, err := l8kconfig.DefaultLaunchKitConfig()
+					if err == nil {
+						cfg.NetworkOperator.ComponentVersion = "network-operator-v0.0.0"
+					}
+					return cfg, err
+				}
+			},
+			wantCode: errors.ErrCodeInternal,
+		},
+		{
+			name:  "a refused namespace label rolls the install back",
+			nodes: []runtime.Object{nicTestNode("n1", true, false)},
+			arrange: func(h *nicDaemonHarness) {
+				h.clientset.PrependReactor("patch", "namespaces", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "namespaces"},
+						nicconfigdaemon.Namespace, stderrors.New("denied"))
+				})
+			},
+			wantCode:    errors.ErrCodeUnauthorized,
+			wantEnsures: 1,
+			wantCleanup: 1,
+		},
+		{
 			name:        "ensure fails and partial install is removed",
 			nodes:       []runtime.Object{nicTestNode("n1", true, false)},
 			arrange:     func(h *nicDaemonHarness) { h.ensureErr = stderrors.New("apply failed") },
@@ -492,6 +563,7 @@ func TestDeployAndWaitForResult_BootstrapRunsAfterFreeRejections(t *testing.T) {
 		Cleanup:            true,
 		DiscoverNetwork:    true,
 		BootstrapNICDaemon: true,
+		NodeSelector:       nicTestSelector,
 		AKSGPUPoolsPath:    filepath.Join(t.TempDir(), "missing.json"),
 	}, "run", "cm://aicr/aicr-snapshot", false)
 	if err == nil {
@@ -499,6 +571,85 @@ func TestDeployAndWaitForResult_BootstrapRunsAfterFreeRejections(t *testing.T) {
 	}
 	if len(h.ensured) != 0 || h.cleanups != 0 {
 		t.Errorf("daemon touched before the rejection: ensure calls=%d cleanup calls=%d", len(h.ensured), h.cleanups)
+	}
+}
+
+// Only a bootstrapped run makes a failed discovery fail the in-pod snapshot.
+func TestBuildAgentConfig_RequireNetworkTopologyFollowsBootstrap(t *testing.T) {
+	for _, bootstrap := range []bool{false, true} {
+		got := buildAgentConfig(&AgentConfig{DiscoverNetwork: true, BootstrapNICDaemon: bootstrap}, "run", "cm://aicr/out", false)
+		if got.RequireNetworkTopology != bootstrap {
+			t.Errorf("BootstrapNICDaemon=%v: RequireNetworkTopology = %v", bootstrap, got.RequireNetworkTopology)
+		}
+	}
+}
+
+// The agent's own preflight rejects the run before the daemon is installed.
+func TestDeployAndWaitForResult_BootstrapRunsAfterAgentPreflight(t *testing.T) {
+	h := newNICDaemonHarness(t, nil, nicTestNode("n1", true, false))
+
+	_, err := deployAndWaitForResult(context.Background(), h.clientset, &rest.Config{}, &AgentConfig{
+		Namespace:          "aicr",
+		Image:              "ghcr.io/nvidia/aicr:test",
+		Cleanup:            true,
+		DiscoverNetwork:    true,
+		BootstrapNICDaemon: true,
+		NodeSelector:       nicTestSelector,
+		RuntimeClassName:   "missing",
+	}, "20260821-142233-9f3a1c0b7e2d4a55", "cm://aicr/aicr-snapshot", false)
+	if err == nil {
+		t.Fatal("deployAndWaitForResult() = nil error, want the missing RuntimeClass rejection")
+	}
+	if len(h.ensured) != 0 || h.cleanups != 0 {
+		t.Errorf("daemon touched before the rejection: ensure calls=%d cleanup calls=%d", len(h.ensured), h.cleanups)
+	}
+}
+
+// The daemon is installed before the agent Job and removed after it, also
+// when the Job does not succeed, and the error blames the agent only when the
+// Job itself failed.
+func TestDeployAndWaitForResult_BootstrapIsTornDownAfterAgentJob(t *testing.T) {
+	const agentHint = "the agent exited with an error"
+	tests := []struct {
+		name      string
+		jobFails  bool
+		wantCode  errors.ErrorCode
+		wantAgent bool
+	}{
+		{name: "the Job fails", jobFails: true, wantCode: errors.ErrCodeInternal, wantAgent: true},
+		{name: "the Job wait times out", wantCode: errors.ErrCodeTimeout},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newNICDaemonHarness(t, nil, nicTestNode("n1", true, false))
+			if tt.jobFails {
+				h.clientset.PrependReactor("create", "jobs", func(action k8stesting.Action) (bool, runtime.Object, error) {
+					job, _ := action.(k8stesting.CreateAction).GetObject().(*batchv1.Job)
+					job.Status.Conditions = append(job.Status.Conditions, batchv1.JobCondition{
+						Type: batchv1.JobFailed, Status: corev1.ConditionTrue, Reason: "BackoffLimitExceeded",
+					})
+					return false, nil, nil
+				})
+			}
+
+			_, err := deployAndWaitForResult(context.Background(), h.clientset, &rest.Config{}, &AgentConfig{
+				Namespace:          "aicr",
+				Image:              "ghcr.io/nvidia/aicr:test",
+				Cleanup:            true,
+				DiscoverNetwork:    true,
+				BootstrapNICDaemon: true,
+				NodeSelector:       nicTestSelector,
+				Timeout:            200 * time.Millisecond,
+			}, "20260821-142233-9f3a1c0b7e2d4a55", "cm://aicr/aicr-snapshot", false)
+
+			errorstest.WantReportedCode(t, err, tt.wantCode)
+			if got := err != nil && strings.Contains(err.Error(), agentHint); got != tt.wantAgent {
+				t.Errorf("error blames the agent = %v, want %v: %v", got, tt.wantAgent, err)
+			}
+			if len(h.ensured) != 1 || h.cleanups != 1 {
+				t.Errorf("ensure calls=%d cleanup calls=%d, want 1 and 1", len(h.ensured), h.cleanups)
+			}
+		})
 	}
 }
 
@@ -720,6 +871,13 @@ func TestDrainWatch(t *testing.T) {
 			}},
 			wantErr: true,
 		},
+		{
+			name: "an unauthenticated watch is an error",
+			event: watch.Event{Type: watch.Error, Object: &metav1.Status{
+				Status: metav1.StatusFailure, Reason: metav1.StatusReasonUnauthorized, Code: 401,
+			}},
+			wantErr: true,
+		},
 	}
 
 	for _, tt := range tests {
@@ -734,8 +892,8 @@ func TestDrainWatch(t *testing.T) {
 			if (err != nil) != tt.wantErr {
 				t.Errorf("drainWatch() error = %v, wantErr %v", err, tt.wantErr)
 			}
-			if tt.wantErr && !apierrors.IsForbidden(err) {
-				t.Errorf("drainWatch() error = %v, want Forbidden", err)
+			if tt.wantErr {
+				errorstest.WantReportedCode(t, wrapNICDaemonErr(context.Background(), err, "watch"), errors.ErrCodeUnauthorized)
 			}
 		})
 	}
@@ -769,6 +927,212 @@ func TestDeployAndCollect_BootstrapRequiresDiscoverNetwork(t *testing.T) {
 	_, _, err := DeployAndCollect(context.Background(), &AgentConfig{
 		Namespace:          "default",
 		BootstrapNICDaemon: true,
+		Kubeconfig:         filepath.Join(t.TempDir(), "absent"),
 	})
-	errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+	errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "requires --discover-network")
+}
+
+func TestDeployAndCollect_BootstrapRejectsDaemonNamespace(t *testing.T) {
+	tests := []struct {
+		name      string
+		namespace string
+		output    string
+	}{
+		{name: "agent namespace", namespace: nicconfigdaemon.Namespace},
+		{name: "cm output", namespace: "default", output: "cm://" + nicconfigdaemon.Namespace + "/result"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, _, err := DeployAndCollect(context.Background(), &AgentConfig{
+				Namespace:          tt.namespace,
+				Output:             tt.output,
+				DiscoverNetwork:    true,
+				BootstrapNICDaemon: true,
+				Kubeconfig:         filepath.Join(t.TempDir(), "absent"),
+			})
+			errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, "creates and removes the namespace")
+		})
+	}
+}
+
+func TestRejectExistingNICDevices(t *testing.T) {
+	tests := []struct {
+		name     string
+		listErr  error
+		devices  []runtime.Object
+		wantCode errors.ErrorCode
+	}{
+		{name: "none"},
+		{
+			name:    "the kind is not served",
+			listErr: apierrors.NewNotFound(nicDeviceGVR.GroupResource(), ""),
+		},
+		{
+			name:     "an unreadable kind is not an empty one",
+			listErr:  apierrors.NewForbidden(nicDeviceGVR.GroupResource(), "", stderrors.New("denied")),
+			wantCode: errors.ErrCodeUnauthorized,
+		},
+		{
+			name:     "one exists",
+			devices:  []runtime.Object{nicTestDeviceIn("other", "a", "n1")},
+			wantCode: errors.ErrCodeConflict,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			devices := nicTestDynamicClient(tt.devices...)
+			if tt.listErr != nil {
+				devices.(*dynamicfake.FakeDynamicClient).PrependReactor("list", nicDeviceGVR.Resource,
+					func(k8stesting.Action) (bool, runtime.Object, error) { return true, nil, tt.listErr })
+			}
+			err := rejectExistingNICDevices(context.Background(), devices)
+			if tt.wantCode == "" {
+				if err != nil {
+					t.Fatalf("rejectExistingNICDevices() = %v, want nil", err)
+				}
+				return
+			}
+			errorstest.WantReportedCode(t, err, tt.wantCode)
+		})
+	}
+}
+
+// Each verb teardown needs is checked before anything is written.
+func TestCheckNICDaemonBootstrapPermissions_NamesDeniedVerb(t *testing.T) {
+	tests := []struct {
+		name           string
+		verb, resource string
+		want           string
+	}{
+		{"CRD delete", "delete", "customresourcedefinitions", "delete customresourcedefinitions.apiextensions.k8s.io"},
+		{"namespace delete", "delete", "namespaces", "delete namespaces"},
+		{"namespace patch", "patch", "namespaces", "patch namespaces"},
+		{"node patch", "patch", "nodes", "patch nodes"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clientset := fake.NewClientset()
+			clientset.PrependReactor("create", "selfsubjectaccessreviews",
+				func(action k8stesting.Action) (bool, runtime.Object, error) {
+					review, _ := action.(k8stesting.CreateAction).GetObject().(*authorizationv1.SelfSubjectAccessReview)
+					attrs := review.Spec.ResourceAttributes
+					review.Status.Allowed = attrs.Verb != tt.verb || attrs.Resource != tt.resource
+					return true, review, nil
+				})
+			err := checkNICDaemonBootstrapPermissions(context.Background(), clientset)
+			errorstest.WantError(t, err, errors.ErrCodeUnauthorized, "missing permissions to bootstrap the nic-configuration-daemon: "+tt.want)
+		})
+	}
+}
+
+// A CRD someone replaced after the bootstrap created it is not this run's.
+func TestBootstrapNICDaemon_LeavesReplacedCRD(t *testing.T) {
+	h := newNICDaemonHarness(t, nil, nicTestNode("n1", true, false))
+
+	teardown, err := bootstrapNICDaemon(context.Background(), h.clientset, &rest.Config{},
+		&AgentConfig{Cleanup: true, NodeSelector: nicTestSelector})
+	if err != nil {
+		t.Fatalf("bootstrapNICDaemon: %v", err)
+	}
+	replaced := h.crdNames(t)[0]
+	ctx := context.Background()
+	if err = h.crClient.Delete(ctx, &apiextv1.CustomResourceDefinition{ObjectMeta: metav1.ObjectMeta{Name: replaced}}); err != nil {
+		t.Fatalf("delete CRD: %v", err)
+	}
+	if err = h.crClient.Create(ctx, &apiextv1.CustomResourceDefinition{
+		ObjectMeta: metav1.ObjectMeta{Name: replaced, UID: "someone-else"},
+	}); err != nil {
+		t.Fatalf("recreate CRD: %v", err)
+	}
+
+	teardown()
+
+	if got := h.crdNames(t); !slices.Equal(got, []string{replaced}) {
+		t.Errorf("CRDs after teardown = %v, want only the replaced %q", got, replaced)
+	}
+}
+
+// A watch the apiserver ends is followed by a fresh list, not a failure.
+func TestAwaitCluster_RelistsAfterWatchEnds(t *testing.T) {
+	t.Parallel()
+	expired := apierrors.NewResourceExpired("too old")
+	tests := []struct {
+		name       string
+		startWatch func() (watch.Interface, error)
+	}{
+		{"the resource version expired", func() (watch.Interface, error) { return nil, expired }},
+		{"the watch is gone", func() (watch.Interface, error) {
+			return nil, &apierrors.StatusError{ErrStatus: metav1.Status{
+				Status: metav1.StatusFailure, Reason: metav1.StatusReasonGone, Code: 410,
+			}}
+		}},
+		{"the apiserver closed the watch", func() (watch.Interface, error) {
+			watcher := watch.NewFake()
+			watcher.Stop()
+			return watcher, nil
+		}},
+		{"the watch sent an expired error event", func() (watch.Interface, error) {
+			watcher := watch.NewFakeWithChanSize(1, false)
+			watcher.Error(&expired.ErrStatus)
+			return watcher, nil
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			lists, watches := 0, 0
+			err := awaitCluster(context.Background(),
+				func(context.Context) (string, bool, error) {
+					lists++
+					return "1", lists > 1, nil
+				},
+				func(context.Context, string) (watch.Interface, error) {
+					watches++
+					return tt.startWatch()
+				},
+				func(watch.Event) bool { return false },
+			)
+			if err != nil {
+				t.Fatalf("awaitCluster() = %v, want nil", err)
+			}
+			if lists != 2 || watches != 1 {
+				t.Errorf("lists=%d watches=%d, want 2 and 1", lists, watches)
+			}
+		})
+	}
+}
+
+func TestAwaitCluster_WatchErrorIsReturned(t *testing.T) {
+	denied := apierrors.NewForbidden(nicDeviceGVR.GroupResource(), "", stderrors.New("denied"))
+	err := awaitCluster(context.Background(),
+		func(context.Context) (string, bool, error) { return "1", false, nil },
+		func(context.Context, string) (watch.Interface, error) { return nil, denied },
+		func(watch.Event) bool { return false },
+	)
+	if !apierrors.IsForbidden(err) {
+		t.Errorf("awaitCluster() = %v, want the Forbidden watch error", err)
+	}
+}
+
+// The digest is recorded twice: here, and in the recipe manifest Renovate
+// updates. A Renovate bump must be followed here.
+func TestNICDaemonImageDigestMatchesRecipePin(t *testing.T) {
+	const manifest = "../../recipes/components/network-operator/manifests/nic-cluster-policy-nvke-vera-rubin-nvl72.yaml"
+	data, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatalf("read recipe manifest: %v", err)
+	}
+	marker := "depName=nvcr.io/nvidia/mellanox/nic-configuration-operator-daemon tag=" + defaults.NICDaemonImageVersion
+	_, after, found := strings.Cut(string(data), marker)
+	if !found {
+		t.Fatalf("%s has no Renovate pin %q; update defaults.NICDaemonImageVersion and NICDaemonImageDigest together with it", manifest, marker)
+	}
+	lines := strings.SplitN(after, "\n", 3)
+	if len(lines) < 2 {
+		t.Fatalf("no version line follows the Renovate pin in %s", manifest)
+	}
+	got := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(lines[1]), "version:"))
+	if got != defaults.NICDaemonImageDigest {
+		t.Errorf("recipe pins %s, defaults.NICDaemonImageDigest is %s", got, defaults.NICDaemonImageDigest)
+	}
 }
