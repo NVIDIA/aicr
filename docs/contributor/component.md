@@ -92,9 +92,10 @@ operator:
 ```
 
 **4. Declare the images the operator launches.** If the chart's operator
-starts or injects images that no rendered `image:` field names, list them in
-`recipes/components/my-operator/images.yaml` so the BOM and `aicr mirror list`
-include them. See
+starts or injects images that the BOM does not find in the render, either in
+an `image:` field or as a container argument or environment value, list them
+in `recipes/components/my-operator/images.yaml` so the BOM and
+`aicr mirror list` include them. See
 [Declared Images](#declared-images).
 
 **5. Optional blocks** on the registry entry:
@@ -569,8 +570,22 @@ PR. Still run `make bom-docs` locally on any chart-touching change.
 
 Apart from the driver images whose tags it completes from the recipe and the
 images a component declares in its `images.yaml`, `aicr mirror list` finds
-the images a rendered chart or manifest names, so it misses other images an
-operator launches or injects at run time.
+the images a rendered chart or manifest names. In a
+mapping with a nonempty scalar `image:` field, set directly or through a YAML
+merge key, it also checks each whole `args`, `command` and `env` value and
+the part after the first `=` in an `args` or `command` element that starts
+with `-`. It lists such a value when it is a tagged or digested reference
+whose registry host contains a `.` or is `localhost`, optionally with a port,
+and whose tag is not a Kubernetes taint effect. It skips an `env` value that a
+later entry of the same name always replaces. The check applies to any such
+mapping, including a custom resource's component spec, such as a
+NicClusterPolicy `ofedDriver` with `image:` and `env`. A mapping without such
+an `image:` field is not checked this way. `aicr mirror list` misses other
+images an operator launches or injects at run time, such as one whose tag the
+operator appends itself, one named without such a registry host
+(`nvidia/cuda:12.8.0`), one inside a shell command, or one tagged with a
+Kubernetes taint effect such as `NoSchedule`.
+
 `tools/mirror-coverage` prints each image a cluster's pods request that the
 list does not name in the requested form. It compares the image of every
 regular, init and ephemeral container in the pod specs, injected ones such as
@@ -669,7 +684,12 @@ often launches more at run time, such as the operands it starts, the init
 containers it injects, or a proxy for each resource it manages. Some of
 those names are compiled into the operator, so no render can find them.
 The BOM and `aicr mirror list` also read
-`recipes/components/<name>/images.yaml`, which lists them by hand.
+`recipes/components/<name>/images.yaml`, which lists them by hand. An image
+the chart passes to its operator as a container argument or environment value
+is found from the render only under the rules in
+[Checking a cluster's running images](#checking-a-clusters-running-images).
+Declare any other such image, such as `nvidia/cuda:12.8.0` or one inside a
+shell command.
 
 ```yaml
 component: example-operator
