@@ -227,7 +227,7 @@ This boundary is enforced mechanically by a CI gate — see
 | `pkg/manifest`, `pkg/helm`, `pkg/bom` | Manifest rendering, chart inspection, BOM extraction |
 | **Supply chain** | |
 | `pkg/evidence` | Conformance evidence capture, signing, verification |
-| `pkg/oci` | OCI artifact push/pull for evidence and bundles |
+| `pkg/oci` | OCI artifact push/pull for evidence and bundles, and image tag to digest lookup |
 | `pkg/mirror` | Air-gap mirror for charts and images |
 | `pkg/trust` | Sigstore trust root management |
 | `pkg/corroborate` | Recipe corroboration consensus over distinct verified signers; emits the interim evidence dashboard |

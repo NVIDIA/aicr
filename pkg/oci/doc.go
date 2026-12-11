@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package oci provides functionality for packaging and pushing artifacts to OCI-compliant registries.
+// Package oci provides functionality for packaging and pushing artifacts to OCI-compliant registries,
+// and for looking up the digests container image tags point at.
 //
 // This package enables bundled artifacts to be pushed to any OCI-compliant registry
 // (Docker Hub, GHCR, ECR, local registries, etc.) using the ORAS (OCI Registry As Storage) library.
@@ -20,7 +21,7 @@
 //
 // # Overview
 //
-// The package provides eight main operations:
+// The package provides nine main operations:
 //   - ParseOutputTarget: Parses output targets (file paths, OCI URIs, or oci-layout: targets) into Reference
 //   - Package: Creates a local OCI artifact in OCI Image Layout format
 //   - PushFromStore: Pushes one required immutable descriptor from a local layout
@@ -29,6 +30,7 @@
 //   - WriteLayout: Writes the artifact PackageAndPush would push as an OCI image layout directory
 //   - WriteHelmChartLayout: Writes the chart PackageAndPushHelmChart would push as an OCI image layout directory
 //   - PushReferrer: Publishes a single-blob OCI 1.1 referrer
+//   - ImageResolver.Resolve and ImageResolver.ResolveAll: Look up the digest a container image tag points at
 //
 // The Reference type encapsulates parsed output target information, making it easy to
 // determine if output is destined for the local filesystem or an OCI registry.
@@ -45,6 +47,8 @@
 //   - PushResult: Result of a successful push (digest, reference)
 //   - ReferrerOptions: Configuration for referrer publication and optional
 //     trusted-root exclusions
+//   - ImageResolver: Looks up the digests image tags point at
+//   - ImageDigest: Result of resolving one reference in ResolveAll
 //
 // # URI Scheme
 //
@@ -190,11 +194,36 @@
 //   - PlainHTTP: Use HTTP instead of HTTPS (for local development registries)
 //   - InsecureTLS: Skip TLS certificate verification
 //
+// # Image Digests
+//
+// ImageResolver returns the digest of the manifest an image tag points at, or
+// of the image index for a multi-platform image. A tag can move, so the digest
+// is what the tag pointed at when the lookup ran, and a later lookup of the
+// same tag can return another digest. References are read as a container
+// runtime reads them, so busybox means docker.io/library/busybox:latest, and
+// a reference that already carries a digest returns it without a request.
+//
+// Resolve one image or a list:
+//
+//	resolver := oci.NewImageResolver()
+//	dgst, err := resolver.Resolve(ctx, "nvcr.io/nvidia/gpu-operator:v25.3.0")
+//	results := resolver.ResolveAll(ctx, []string{"busybox:1.36", "ghcr.io/org/app:v1"})
+//
+// Each call asks the registry again. ResolveAll looks up references that
+// normalize to the same image once, so pass every image of one bundle build
+// in one ResolveAll call to give each image one digest.
+//
+// ImageResolver talks to registries through go-containerregistry. It retries
+// throttled and failed requests, and it reaches a registry over plain HTTP
+// only when WithPlainHTTPHosts names it.
+//
 // # Authentication
 //
 // The package automatically uses Docker credential helpers for authentication.
-// Credentials are loaded from the standard Docker configuration (~/.docker/config.json)
-// using the ORAS credentials package.
+// Credentials are loaded from the standard Docker configuration (~/.docker/config.json),
+// using the ORAS credentials package for pushes and pulls and
+// go-containerregistry's default keychain for ImageResolver, which reads the
+// Podman auth file when there is no Docker configuration.
 //
 // # Artifact Type
 //

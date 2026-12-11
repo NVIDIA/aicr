@@ -685,14 +685,23 @@ func validateExpectedManifest(expected ociv1.Descriptor) error {
 	if err := expected.Digest.Validate(); err != nil {
 		return apperrors.Wrap(apperrors.ErrCodeInvalidRequest, "expected OCI manifest digest is invalid", err)
 	}
-	switch expected.MediaType {
+	if !isImageManifestMediaType(expected.MediaType) {
+		return apperrors.New(apperrors.ErrCodeInvalidRequest, "expected descriptor is not a supported OCI manifest")
+	}
+	return nil
+}
+
+// isImageManifestMediaType reports whether mediaType is an OCI or Docker
+// image manifest or image index.
+func isImageManifestMediaType(mediaType string) bool {
+	switch mediaType {
 	case ociv1.MediaTypeImageManifest,
 		ociv1.MediaTypeImageIndex,
 		"application/vnd.docker.distribution.manifest.v2+json",
 		"application/vnd.docker.distribution.manifest.list.v2+json":
-		return nil
+		return true
 	default:
-		return apperrors.New(apperrors.ErrCodeInvalidRequest, "expected descriptor is not a supported OCI manifest")
+		return false
 	}
 }
 

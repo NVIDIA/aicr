@@ -1,0 +1,361 @@
+// Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package oci
+
+import (
+	"context"
+	stderrors "errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"mime"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/distribution/reference"
+	"github.com/google/go-containerregistry/pkg/authn"
+	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
+	"github.com/google/go-containerregistry/pkg/v1/types"
+	"github.com/opencontainers/go-digest"
+	"golang.org/x/sync/errgroup"
+
+	"aicr.run/pkg/defaults"
+	apperrors "aicr.run/pkg/errors"
+)
+
+// ImageResolver looks up the digest an image tag points at in its registry.
+// A tag can move, so a digest is what the tag pointed at when it was looked
+// up, and each call asks the registry again. Create one with
+// NewImageResolver. It is safe for concurrent use.
+type ImageResolver struct {
+	plainHTTP   []string
+	remote      []remote.Option
+	timeout     time.Duration
+	concurrency int
+}
+
+// ImageResolverOption configures an ImageResolver.
+type ImageResolverOption func(*ImageResolver)
+
+// WithPlainHTTPHosts lets the registries at hosts be reached over plain HTTP.
+// go-containerregistry tries HTTPS first, starts a plain HTTP attempt 300ms
+// later, and uses whichever answers first, so plain HTTP can be chosen while
+// HTTPS is merely slow. Plain HTTP protects neither the request, credentials
+// included, nor the digest in transit, so it suits only local and test
+// registries. Each host must match the registry as written in the image
+// reference: the host alone, such as registry.local, or host:port when the
+// reference sets a port, such as localhost:5000. Every other registry is
+// reached over HTTPS only.
+func WithPlainHTTPHosts(hosts ...string) ImageResolverOption {
+	return func(r *ImageResolver) {
+		r.plainHTTP = append(r.plainHTTP, hosts...)
+	}
+}
+
+// NewImageResolver returns an ImageResolver that authenticates with the
+// credentials the Docker configuration holds for each registry, or, when
+// there is no Docker configuration, the Podman auth file (REGISTRY_AUTH_FILE
+// or containers/auth.json). When the credentials of a registry cannot be
+// read, because the configuration does not parse or its credential helper
+// fails, it logs a warning and looks up that registry anonymously. The time a
+// credential helper takes counts toward the lookup timeout, but the timeout
+// does not interrupt it.
+//
+// Registry requests that fail with status 408, 429, 499, 500, 502, 503, 504
+// or 522, or with a temporary network error, are retried with backoff.
+// go-containerregistry sleeps between retries without watching the context,
+// so a lookup can end one backoff wait, a few seconds at most, after its
+// timeout or ctx ends.
+func NewImageResolver(opts ...ImageResolverOption) *ImageResolver {
+	r := &ImageResolver{
+		timeout:     defaults.ImageDigestLookupTimeout,
+		concurrency: defaults.ImageDigestLookupConcurrency,
+	}
+	for _, opt := range opts {
+		opt(r)
+	}
+	r.remote = []remote.Option{
+		remote.WithAuthFromKeychain(&dockerKeychain{}),
+		remote.WithTransport(boundedBodies{next: httpsOnly{next: remote.DefaultTransport, plainHTTP: r.plainHTTP}}),
+	}
+	return r
+}
+
+// dockerKeychain reads each registry's credentials from the Docker
+// configuration and falls back to anonymous for a registry whose credentials
+// cannot be read, so that registry's failure leaves the others' credentials
+// in use. It warns once per registry.
+type dockerKeychain struct {
+	warned sync.Map
+}
+
+func (k *dockerKeychain) Resolve(target authn.Resource) (authn.Authenticator, error) {
+	auth, err := authn.DefaultKeychain.Resolve(target)
+	if err != nil {
+		if _, seen := k.warned.LoadOrStore(target.RegistryStr(), true); !seen {
+			slog.Warn("failed to read Docker credentials, looking up the registry anonymously",
+				"registry", target.RegistryStr(), "error", err)
+		}
+		return authn.Anonymous, nil
+	}
+	return auth, nil
+}
+
+// Resolve returns the digest, written sha256:<hex>, of the manifest that the
+// tag in ref points at. For a multi-platform image that is the digest of the
+// image index. ref is read as a container runtime reads it, so busybox means
+// docker.io/library/busybox:latest. A ref that carries a digest returns that
+// digest without a request.
+//
+// The error names the reference and carries one of these codes:
+//   - ErrCodeInvalidRequest: ref does not parse, or carries a digest that is
+//     not sha256
+//   - ErrCodeNotFound: the registry has no manifest for the tag
+//   - ErrCodeUnauthorized: the registry refused the request (401 or 403)
+//   - ErrCodeRateLimitExceeded: the registry throttled the request (429)
+//   - ErrCodeTimeout: ctx expired, or the lookup ran past its own timeout
+//   - ErrCodeCanceled: ctx was canceled
+//   - ErrCodeUnavailable: any other registry or network failure
+func (r *ImageResolver) Resolve(ctx context.Context, ref string) (string, error) {
+	tagged, pinned, err := tagToResolve(ref)
+	if err != nil || pinned != "" {
+		return pinned, err
+	}
+	return r.lookup(ctx, tagged)
+}
+
+// ImageDigest is the outcome of resolving one image reference.
+type ImageDigest struct {
+	// Reference is the image reference as given.
+	Reference string
+	// Digest is the resolved digest. It is empty when Err is set.
+	Digest string
+	// Err is why the reference could not be resolved, with the codes Resolve
+	// documents.
+	Err error
+}
+
+// ResolveAll resolves every reference in refs as Resolve does and returns one
+// result per reference, in the order of refs. References that normalize to
+// the same image, such as busybox and docker.io/library/busybox:latest, are
+// looked up once and share the result, so they never get different digests.
+// A failure does not stop the other lookups. Once ctx ends, each lookup that
+// has not finished reports the context error.
+func (r *ImageResolver) ResolveAll(ctx context.Context, refs []string) []ImageDigest {
+	results := make([]ImageDigest, len(refs))
+	firstOf := make(map[string]int, len(refs))
+	sameAs := map[int]int{}
+	var group errgroup.Group
+	group.SetLimit(r.concurrency)
+	for i, ref := range refs {
+		results[i].Reference = ref
+		tagged, pinned, err := tagToResolve(ref)
+		if err != nil || pinned != "" {
+			results[i].Digest, results[i].Err = pinned, err
+			continue
+		}
+		key := tagged.String()
+		if first, ok := firstOf[key]; ok {
+			sameAs[i] = first
+			continue
+		}
+		firstOf[key] = i
+		group.Go(func() error {
+			results[i].Digest, results[i].Err = r.lookup(ctx, tagged)
+			return nil
+		})
+	}
+	// Every goroutine returns nil, so Wait only waits.
+	_ = group.Wait()
+	for i, first := range sameAs {
+		results[i].Digest, results[i].Err = results[first].Digest, results[first].Err
+	}
+	return results
+}
+
+// tagToResolve returns the normalized tagged reference that ref names, or,
+// when ref carries a digest, that digest.
+func tagToResolve(ref string) (reference.NamedTagged, string, error) {
+	named, err := parseImageReference(ref)
+	if err != nil {
+		return nil, "", err
+	}
+	if digested, ok := named.(reference.Digested); ok {
+		return nil, digested.Digest().String(), nil
+	}
+	tagged, ok := named.(reference.NamedTagged)
+	if !ok {
+		return nil, "", apperrors.New(apperrors.ErrCodeInternal,
+			fmt.Sprintf("image reference %q has neither a tag nor a digest after normalization", ref))
+	}
+	return tagged, "", nil
+}
+
+// parseImageReference parses ref as a container runtime does. It adds the
+// latest tag when ref has neither a tag nor a digest, and drops the tag when
+// ref has both.
+func parseImageReference(ref string) (reference.Named, error) {
+	named, err := reference.ParseDockerRef(ref)
+	if err != nil {
+		return nil, apperrors.Wrap(apperrors.ErrCodeInvalidRequest,
+			fmt.Sprintf("invalid image reference %q", ref), err)
+	}
+	if digested, ok := named.(reference.Digested); ok && digested.Digest().Algorithm() != digest.SHA256 {
+		return nil, apperrors.New(apperrors.ErrCodeInvalidRequest,
+			fmt.Sprintf("image reference %q carries a %s digest, not sha256", ref, digested.Digest().Algorithm()))
+	}
+	return named, nil
+}
+
+// lookup asks the registry which digest named's tag points at.
+func (r *ImageResolver) lookup(ctx context.Context, named reference.NamedTagged) (string, error) {
+	key := named.String()
+	if err := ctx.Err(); err != nil {
+		return "", apperrors.WrapCtxErr(err, apperrors.ErrCodeTimeout, "resolve image "+key)
+	}
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
+
+	tag, err := name.NewTag(key)
+	if err == nil && slices.Contains(r.plainHTTP, tag.RegistryStr()) {
+		tag, err = name.NewTag(key, name.Insecure)
+	}
+	if err != nil {
+		return "", apperrors.Wrap(apperrors.ErrCodeInvalidRequest,
+			fmt.Sprintf("invalid image reference %s", key), err)
+	}
+	opts := append([]remote.Option{remote.WithContext(ctx)}, r.remote...)
+
+	desc, err := remote.Head(tag, opts...)
+	_, refused := stderrors.AsType[*transport.Error](err)
+	_, unreached := stderrors.AsType[*url.Error](err)
+	if err != nil && !refused && !unreached && ctx.Err() == nil {
+		// The HEAD failed with neither an HTTP status nor a transport error,
+		// as when a registry answers 200 without a usable digest, content
+		// type or length. A GET returns the manifest itself, which is then
+		// digested.
+		var got *remote.Descriptor
+		if got, err = remote.Get(tag, opts...); err == nil {
+			desc = &got.Descriptor
+		}
+	}
+	if err != nil {
+		return "", classifyImageLookupError(ctx, key, err)
+	}
+	if desc.Digest.Algorithm != string(digest.SHA256) {
+		return "", apperrors.New(apperrors.ErrCodeUnavailable,
+			fmt.Sprintf("resolve image %s: registry returned a %s digest, not sha256", key, desc.Digest.Algorithm))
+	}
+	if !isImageManifestContentType(desc.MediaType) {
+		return "", apperrors.New(apperrors.ErrCodeUnavailable,
+			fmt.Sprintf("resolve image %s: registry answered with %q, not an image manifest or index", key, desc.MediaType))
+	}
+	return desc.Digest.String(), nil
+}
+
+// isImageManifestContentType reports whether a Content-Type header names an
+// image manifest or index, ignoring parameters such as charset.
+func isImageManifestContentType(contentType types.MediaType) bool {
+	mediaType, _, err := mime.ParseMediaType(string(contentType))
+	return err == nil && isImageManifestMediaType(mediaType)
+}
+
+// httpsOnly refuses a plain HTTP request to a host that WithPlainHTTPHosts
+// did not name. go-containerregistry otherwise reaches loopback, .localhost
+// and private network registries over plain HTTP on its own.
+type httpsOnly struct {
+	next      http.RoundTripper
+	plainHTTP []string
+}
+
+func (t httpsOnly) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Scheme == "http" && !slices.Contains(t.plainHTTP, req.URL.Host) {
+		return nil, apperrors.New(apperrors.ErrCodeUnavailable,
+			fmt.Sprintf("refusing plain HTTP to %s, which WithPlainHTTPHosts did not name", req.URL.Host))
+	}
+	return t.next.RoundTrip(req)
+}
+
+// boundedBodies fails a registry response whose body grows past
+// defaults.ImageManifestMaxBytes, so a lookup never holds more than that much
+// of a manifest it only digests. It bounds every response, not only those to
+// manifest paths, because a manifest request can be redirected to any path.
+type boundedBodies struct {
+	next http.RoundTripper
+}
+
+func (t boundedBodies) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.next.RoundTrip(req)
+	if err == nil {
+		resp.Body = &boundedBody{ReadCloser: resp.Body}
+	}
+	return resp, err
+}
+
+type boundedBody struct {
+	io.ReadCloser
+	read int64
+}
+
+func (b *boundedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	b.read += int64(n)
+	if b.read > defaults.ImageManifestMaxBytes {
+		return n, apperrors.New(apperrors.ErrCodeUnavailable,
+			fmt.Sprintf("registry response exceeds %d bytes", defaults.ImageManifestMaxBytes))
+	}
+	return n, err
+}
+
+// classifyImageLookupError maps a failed lookup of ref onto an error code.
+// ctx is the lookup's own context, so a lookup that ran past its timeout is
+// reported as a timeout whatever error the transport surfaced. A 404 means
+// the tag is missing only when it answered a manifest request, not the ping
+// or token exchange before it.
+func classifyImageLookupError(ctx context.Context, ref string, err error) error {
+	message := "resolve image " + ref
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return apperrors.WrapCtxErr(ctxErr, apperrors.ErrCodeTimeout, message)
+	}
+	code := apperrors.ErrCodeUnavailable
+	if response, ok := stderrors.AsType[*transport.Error](err); ok {
+		switch response.StatusCode {
+		case http.StatusNotFound:
+			if askedForManifest(response.Request) {
+				code = apperrors.ErrCodeNotFound
+			}
+		case http.StatusUnauthorized, http.StatusForbidden:
+			code = apperrors.ErrCodeUnauthorized
+		case http.StatusTooManyRequests:
+			code = apperrors.ErrCodeRateLimitExceeded
+		}
+	}
+	return apperrors.Wrap(code, message, err)
+}
+
+// askedForManifest reports whether req, or the request whose redirects led to
+// it, asked for a manifest.
+func askedForManifest(req *http.Request) bool {
+	for req != nil && req.Response != nil && req.Response.Request != nil {
+		req = req.Response.Request
+	}
+	return req != nil && req.URL != nil && strings.Contains(req.URL.Path, "/manifests/")
+}
