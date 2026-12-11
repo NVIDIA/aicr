@@ -88,6 +88,6 @@ rtx-pro-6000-eks-ubuntu-training-kubeflow: fab262f855cc89ba4c1e9319f44026b652450
 rtx-pro-6000-lke-ubuntu-inference: 142c9d09829d8acf78aae4ecc91bc8e8058a021ca6e8027724309ba683ca5dd4
 rtx-pro-6000-lke-ubuntu-training-kubeflow: b2f65be01ef8d82c1de998dfadcafc3da2d6f8f1d9a3736cc636bb99ecea1779
 vera-rubin-nvl72-nvke-ubuntu-inference-dynamo: dceb536305623a5b0e21e6d466794287a6242351921696ccda632e31a3aea1fb
-vera-rubin-nvl72-nvke-ubuntu-training-kubeflow: a014dc09883f2a5919a3579400d1729cc537d5a536c44caf0c0211082bd1a0f4
+vera-rubin-nvl72-nvke-ubuntu-training-kubeflow: da19f6ce89c6b6d4ccccef917e08f761b99dcf1a6cbdb824e64607e11a72dd01
 vera-rubin-nvl72-rke2-ubuntu-inference-dynamo: 86828e6f8ff14151787da1e24fcee05bae3d97d388f470e1b89baabdc6b3b956
 vera-rubin-nvl72-rke2-ubuntu-training-kubeflow: 4add46cc2b12375c65ba775e0856dcb41cddb03963ecf4fd4f0ae13d24c0d34b
