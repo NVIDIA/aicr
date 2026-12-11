@@ -107,6 +107,10 @@ type Release struct {
 	// (ManifestsUseChartCRDs). All other wrappers keep the safety
 	// check. Issues #914, #929.
 	DisableValidation bool `yaml:"disableValidation,omitempty"`
+	// APIVersions is passed to helm-diff as --api-versions. It is set
+	// only on a release with DisableValidation, whose render otherwise
+	// sees none of the cluster's API versions (issue #4346).
+	APIVersions []string `yaml:"apiVersions,omitempty"`
 }
 
 // defaultHelmDefaults returns the cluster-wide defaults applied to every
@@ -254,6 +258,9 @@ func buildHelmfile(folders []localformat.Folder, namespaceByComponent map[string
 		// CRDs) keep the mapper sanity check per issue #929.
 		if f.CarriesPostManifests && flags[f.Parent].ManifestsUseChartCRDs {
 			rel.DisableValidation = true
+		}
+		if rel.DisableValidation {
+			rel.APIVersions = flags[f.Parent].DiffAPIVersions
 		}
 
 		releases = append(releases, rel)

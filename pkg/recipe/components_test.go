@@ -1846,6 +1846,55 @@ func TestComponentRegistryValidate_OwnsCRDsExcludeSubcharts(t *testing.T) {
 	}
 }
 
+func TestComponentRegistryValidate_DiffAPIVersions(t *testing.T) {
+	const sm = "monitoring.coreos.com/v1/ServiceMonitor"
+	tests := []struct {
+		name         string
+		selfRef      bool
+		postManifest bool
+		apiVersions  []string
+		wantErrs     []string
+	}{
+		{name: "with hasSelfRefCRDs passes", selfRef: true, apiVersions: []string{sm, "v1/ConfigMap"}},
+		{name: "with manifestsUseChartCRDs passes", postManifest: true, apiVersions: []string{sm}},
+		{name: "unset passes without either flag"},
+		{name: "without a disableValidation flag is rejected", apiVersions: []string{sm},
+			wantErrs: []string{"set without hasSelfRefCRDs or manifestsUseChartCRDs"}},
+		{name: "empty entry is rejected", selfRef: true, apiVersions: []string{""}, wantErrs: []string{`entry ""`}},
+		{name: "entry without a slash is rejected", selfRef: true, apiVersions: []string{"ServiceMonitor"},
+			wantErrs: []string{`entry "ServiceMonitor"`}},
+		{name: "entry with a space is rejected", selfRef: true, apiVersions: []string{"monitoring.coreos.com/v1/ Service"},
+			wantErrs: []string{"must be a unique group/version/Kind"}},
+		{name: "duplicate entry is rejected", selfRef: true, apiVersions: []string{sm, sm},
+			wantErrs: []string{"must be a unique group/version/Kind"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			registry := &ComponentRegistry{
+				Components: []ComponentConfig{{
+					Name:                  "test-component",
+					DisplayName:           "Test Component",
+					HasSelfRefCRDs:        tt.selfRef,
+					ManifestsUseChartCRDs: tt.postManifest,
+					DiffAPIVersions:       tt.apiVersions,
+				}},
+			}
+			errs := registry.Validate()
+			if len(errs) != len(tt.wantErrs) {
+				t.Fatalf("Validate() = %v, want %d error(s) containing %q", errs, len(tt.wantErrs), tt.wantErrs)
+			}
+			for i, want := range tt.wantErrs {
+				if !strings.Contains(errs[i].Error(), want) {
+					t.Errorf("Validate()[%d] = %v, want it to contain %q", i, errs[i], want)
+				}
+				if errorstest.ReportedCode(errs[i]) != errors.ErrCodeInvalidRequest {
+					t.Errorf("Validate()[%d] code = %v, want ErrCodeInvalidRequest", i, errs[i])
+				}
+			}
+		})
+	}
+}
+
 // TestLoadComponentRegistry_HelmDefaultDigest pins the load-time contract for
 // helm.defaultDigest: the SHA-256 of the pinned chart archive, written
 // sha256:<64 lowercase hex>, and only on an entry that pins both a chart and

@@ -254,6 +254,19 @@ type ComponentConfig struct {
 	// ClusterTrainingRuntime CR whose CRD the chart installs).
 	ManifestsUseChartCRDs bool `yaml:"manifestsUseChartCRDs,omitempty"`
 
+	// DiffAPIVersions lists the API versions (e.g.
+	// "monitoring.coreos.com/v1/ServiceMonitor") that the helmfile
+	// deployer passes to helm-diff for this component's releases that
+	// carry `disableValidation: true`. Disabling validation also drops
+	// the cluster's discovered API versions from the render, so a chart
+	// that gates on `.Capabilities.APIVersions.Has` sees none of them
+	// and either omits the resource or, as kubeflow-trainer's JobSet
+	// ServiceMonitor does, fails the render. A fresh install skips the
+	// diff, so this surfaces only on a re-apply. Valid only with
+	// HasSelfRefCRDs or ManifestsUseChartCRDs.
+	// See https://github.com/NVIDIA/aicr/issues/4346.
+	DiffAPIVersions []string `yaml:"diffAPIVersions,omitempty"`
+
 	// MixinSafeOverridePaths declares the exact dotted value paths (e.g.
 	// "global.tracing.enabled") a RecipeMixin may set on THIS component
 	// via ComponentRef.Overrides. Declared by the component owner, not the
@@ -969,6 +982,18 @@ func (r *ComponentRegistry) Validate() []error {
 				errs = append(errs, errors.New(errors.ErrCodeInvalidRequest,
 					fmt.Sprintf("component %q: ownsCRDsExcludeSubcharts entry %q must be a bare subchart name", comp.Name, name)))
 			}
+		}
+		if len(comp.DiffAPIVersions) > 0 && !comp.HasSelfRefCRDs && !comp.ManifestsUseChartCRDs {
+			errs = append(errs, errors.New(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("component %q: diffAPIVersions is set without hasSelfRefCRDs or manifestsUseChartCRDs", comp.Name)))
+		}
+		seenAPIVersions := make(map[string]bool, len(comp.DiffAPIVersions))
+		for _, v := range comp.DiffAPIVersions {
+			if v == "" || strings.ContainsAny(v, " \t") || !strings.Contains(v, "/") || seenAPIVersions[v] {
+				errs = append(errs, errors.New(errors.ErrCodeInvalidRequest,
+					fmt.Sprintf("component %q: diffAPIVersions entry %q must be a unique group/version/Kind or version/Kind", comp.Name, v)))
+			}
+			seenAPIVersions[v] = true
 		}
 	}
 

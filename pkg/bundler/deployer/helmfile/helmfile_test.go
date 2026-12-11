@@ -824,6 +824,66 @@ func TestBuildHelmfile_DisableValidationBothFlags(t *testing.T) {
 	}
 }
 
+// TestBuildHelmfile_DiffAPIVersions pins issue #4346: disableValidation
+// also strips the cluster's API versions from helm-diff's render, so the
+// registry's diffAPIVersions must reach every release of the component that
+// carries the bypass, and no other release. kubeflow-trainer's JobSet
+// subchart fails its render without ServiceMonitor, which broke every
+// re-apply of a training bundle.
+func TestBuildHelmfile_DiffAPIVersions(t *testing.T) {
+	const sm = "monitoring.coreos.com/v1/ServiceMonitor"
+	folders := []localformat.Folder{
+		{Index: 1, Dir: "001-kubeflow-trainer", Kind: localformat.KindUpstreamHelm,
+			Name: "kubeflow-trainer", Parent: "kubeflow-trainer",
+			Upstream: &localformat.Upstream{Chart: "kubeflow-trainer", Repo: "oci://ghcr.io/kubeflow/charts", Version: "2.4.0"}},
+		{Index: 2, Dir: "002-kubeflow-trainer-post", Kind: localformat.KindLocalHelm,
+			Name: "kubeflow-trainer-post", Parent: "kubeflow-trainer",
+			CarriesPostManifests: true},
+		{Index: 3, Dir: "003-network-operator-pre", Kind: localformat.KindLocalHelm,
+			Name: "network-operator-pre", Parent: "network-operator"},
+		{Index: 4, Dir: "004-network-operator", Kind: localformat.KindUpstreamHelm,
+			Name: "network-operator", Parent: "network-operator",
+			Upstream: &localformat.Upstream{Chart: "network-operator", Repo: "https://helm.ngc.nvidia.com/nvidia", Version: "26.1.1"}},
+		{Index: 5, Dir: "005-nfd", Kind: localformat.KindUpstreamHelm,
+			Name: "nfd", Parent: "nfd",
+			Upstream: &localformat.Upstream{Chart: "node-feature-discovery", Repo: "https://example.com", Version: "1.0.0"}},
+	}
+	ns := map[string]string{"kubeflow-trainer": "kubeflow", "network-operator": "nvidia-network-operator", "nfd": "node-feature-discovery"}
+	flags := map[string]componentFlags{
+		"kubeflow-trainer": {HasSelfRefCRDs: true, ManifestsUseChartCRDs: true, DiffAPIVersions: []string{sm}},
+		// diffAPIVersions without a bypass on these releases must not leak:
+		// the -pre wrapper and the primary keep their live-cluster render.
+		"network-operator": {ManifestsUseChartCRDs: true, DiffAPIVersions: []string{sm}},
+	}
+	doc, err := buildHelmfile(folders, ns, nil, flags, false)
+	if err != nil {
+		t.Fatalf("buildHelmfile() error = %v", err)
+	}
+	want := map[string][]string{
+		"kubeflow-trainer":      {sm},
+		"kubeflow-trainer-post": {sm},
+		"network-operator-pre":  nil,
+		"network-operator":      nil,
+		"nfd":                   nil,
+	}
+	if len(doc.Releases) != len(want) {
+		t.Fatalf("expected %d releases, got %d", len(want), len(doc.Releases))
+	}
+	for _, rel := range doc.Releases {
+		if !slices.Equal(rel.APIVersions, want[rel.Name]) {
+			t.Errorf("release %s APIVersions = %v, want %v", rel.Name, rel.APIVersions, want[rel.Name])
+		}
+	}
+
+	out, err := yaml.Marshal(doc.Releases[0])
+	if err != nil {
+		t.Fatalf("yaml.Marshal() error = %v", err)
+	}
+	if !strings.Contains(string(out), "apiVersions:\n    - "+sm+"\n") {
+		t.Errorf("rendered release lacks the helmfile apiVersions key:\n%s", out)
+	}
+}
+
 // TestGenerate_NamespaceOwningPreManifest is the integration counterpart:
 // a pre-manifest containing a Namespace resource flows end-to-end through
 // localformat.Write → buildHelmfile and surfaces as `createNamespace: false`
