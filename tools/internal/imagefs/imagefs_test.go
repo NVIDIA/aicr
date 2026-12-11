@@ -397,17 +397,34 @@ func TestFiles(t *testing.T) {
 		{"opaque directory with a leading /", lower, reg("/var/s/.wh..wh..opq", ""), map[string]string{}},
 		{"opaque root with a leading /", lower, reg("/.wh..wh..opq", ""), map[string]string{}},
 	}
+	wantFiles := func(t *testing.T, tag string, want map[string]string, layers ...v1.Layer) {
+		t.Helper()
+		push(t, tag, layers...)
+		got, err := Files(t.Context(), host+"/op:"+tag, []string{"var/s"})
+		if err != nil {
+			t.Fatalf("Files() error = %v", err)
+		}
+		if !maps.EqualFunc(got, want, sameString) {
+			t.Errorf("Files() = %q, want %q", got, want)
+		}
+	}
 	for n, tt := range masks {
 		t.Run(tt.name, func(t *testing.T) {
-			tag := fmt.Sprintf("mask%d", n)
-			push(t, tag, tt.lower, tarLayer(t, tt.upper))
-			got, err := Files(t.Context(), host+"/op:"+tag, []string{"var/s"})
-			if err != nil {
-				t.Fatalf("Files() error = %v", err)
-			}
-			if !maps.EqualFunc(got, tt.want, sameString) {
-				t.Errorf("Files() = %q, want %q", got, tt.want)
-			}
+			wantFiles(t, fmt.Sprintf("mask%d", n), tt.want, tt.lower, tarLayer(t, tt.upper))
+		})
+	}
+	// A whiteout hides only the layers below it, so a file it shares a layer
+	// with survives in either order.
+	for n, tt := range []struct {
+		name  string
+		upper []tarEntry
+	}{
+		{"whiteout before a replacement", []tarEntry{reg("var/s/.wh.a.yaml", ""), reg("var/s/a.yaml", "upper")}},
+		{"whiteout with a leading / before a replacement", []tarEntry{reg("/var/s/.wh.a.yaml", ""), reg("var/s/a.yaml", "upper")}},
+		{"replacement before a whiteout with a leading /", []tarEntry{reg("var/s/a.yaml", "upper"), reg("/var/s/.wh.a.yaml", "")}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			wantFiles(t, fmt.Sprintf("same%d", n), replaced, lower, tarLayer(t, tt.upper...))
 		})
 	}
 
@@ -520,9 +537,9 @@ func (w *failAfter) Write(p []byte) (int, error) {
 func TestRelativeNames(t *testing.T) {
 	long := strings.Repeat("p", 120) + "/f"
 	symlink := func(name, target string) tarEntry { return tarEntry{name: name, link: target, typ: tar.TypeSymlink} }
-	stream := tarStream(t, reg("/d/a", "aaaa"), tarEntry{name: "/", typ: tar.TypeDir}, reg("./x", "x"), reg("/"+long, "f"),
-		symlink("/d/l", "a"), symlink("/d/up", "../../x"), symlink("/d/abs", "/../y"), tarEntry{name: "/e/h", link: "d/a", typ: tar.TypeLink},
-		tarEntry{name: "/", typ: tar.TypeXGlobalHeader})
+	stream := tarStream(t, reg("/d/a", "aaaa"), reg("/d/.wh.gone", ""), tarEntry{name: "/", typ: tar.TypeDir}, reg("./x", "x"), reg("/"+long, "f"),
+		symlink("/d/l", "a"), symlink("/d/up", "../../x"), symlink("/d/abs", "/../y"), symlink("/d/t", "s/../value"), symlink("/d/e", ""),
+		tarEntry{name: "/e/h", link: "d/a", typ: tar.TypeLink}, tarEntry{name: "/", typ: tar.TypeXGlobalHeader})
 	var out bytes.Buffer
 	if err := relativeNames(t.Context(), bytes.NewReader(stream), &out); err != nil {
 		t.Fatalf("relativeNames() error = %v", err)
@@ -548,7 +565,7 @@ func TestRelativeNames(t *testing.T) {
 		}
 		got = append(got, hdr.Name+"="+string(body))
 	}
-	want := []string{"d/a=aaaa", ".=", "x=x", long + "=f", "d/l->/d/a", "d/up->/x", "d/abs->/y", "e/h->/d/a"}
+	want := []string{"d/a=aaaa", ".=", "x=x", long + "=f", "d/l->/d/a", "d/up->/d/../../x", "d/abs->/../y", "d/t->/d/s/../value", "d/e=", "e/h->/d/a", "d/.wh.gone="}
 	if !slices.Equal(got, want) {
 		t.Errorf("entries = %q, want %q", got, want)
 	}
@@ -619,6 +636,7 @@ func TestRelativeNames(t *testing.T) {
 		{"PAX sparse entry", t.Context(), bytes.NewReader(paxSparse(t, "/d/p")), io.Discard, errors.ErrCodeUnavailable, `"d/p" is a sparse file`},
 		{"header write fails", t.Context(), bytes.NewReader(stream), &failAfter{0}, errors.ErrCodeUnavailable, `copy layer entry "d/a"`},
 		{"body write fails", t.Context(), bytes.NewReader(stream), &failAfter{512}, errors.ErrCodeUnavailable, `copy layer entry "d/a"`},
+		{"whiteout write fails", t.Context(), bytes.NewReader(stream), &failAfter{outLen - 1536}, errors.ErrCodeUnavailable, "finish layer"},
 		{"footer write fails", t.Context(), bytes.NewReader(stream), &failAfter{outLen - 1024}, errors.ErrCodeUnavailable, "finish layer"},
 	}
 	for _, tt := range tests {

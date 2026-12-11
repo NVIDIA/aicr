@@ -51,10 +51,11 @@ const (
 // image, as a tar stream, and returns its result. Entry names are made
 // relative to the image root before layers are merged, so /a in an upper
 // layer masks a in a lower one. An entry whose name leaves the root, a
-// non-directory entry at the root, or a sparse file fails Read. Link
-// targets are made absolute, clamped at the root, so a link masks the layers
-// below it wherever it points. The fetch and read together are bounded by a
-// timeout.
+// non-directory entry at the root, or a sparse file fails Read. A whiteout
+// hides only the layers below it, whatever its order in its own layer. Link
+// targets are made absolute, resolving to the same file, so a link masks the
+// layers below it wherever it points. The fetch and read together are bounded
+// by a timeout.
 //
 // A malformed reference is an ErrCodeInvalidRequest error, and a failed fetch,
 // or a layer failure reported after read returns, an ErrCodeUnavailable one.
@@ -130,11 +131,12 @@ func (l relativeLayer) Uncompressed() (io.ReadCloser, error) {
 }
 
 // relativeNames copies the tar stream r to w with leading slashes stripped
-// from each entry name and the result cleaned, each link target made absolute
-// and clamped at the root, the size of each entry with no body zeroed, and
-// global headers dropped. It reads r to its end. A non-directory entry at the
-// root, a sparse file, or a failed read or write is an ErrCodeUnavailable
-// error, and a done ctx an ErrCodeCanceled or ErrCodeTimeout one.
+// from each entry name and the result cleaned, each link target made
+// absolute, the size of each entry with no body zeroed, global headers
+// dropped, and whiteouts moved after the layer's other entries. It reads r to
+// its end. A non-directory entry at the root, a sparse file, or a failed read
+// or write is an ErrCodeUnavailable error, and a done ctx an ErrCodeCanceled
+// or ErrCodeTimeout one.
 func relativeNames(ctx context.Context, r io.Reader, w io.Writer) error {
 	fail := func(msg string, err error) error {
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -145,11 +147,19 @@ func relativeNames(ctx context.Context, r io.Reader, w io.Writer) error {
 	r = ctxReader{ctx: ctx, r: r}
 	tr := tar.NewReader(r)
 	tw := tar.NewWriter(w)
+	var whiteouts []string
 	for {
 		hdr, err := tr.Next()
 		if stderrors.Is(err, io.EOF) {
 			// The layer checks its digest only once it is read to the end.
 			if _, err = io.Copy(io.Discard, r); err == nil {
+				for _, name := range whiteouts {
+					if err = tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o644, Format: tar.FormatPAX}); err != nil {
+						break
+					}
+				}
+			}
+			if err == nil {
 				err = tw.Close()
 			}
 			if err != nil {
@@ -172,6 +182,12 @@ func relativeNames(ctx context.Context, r io.Reader, w io.Writer) error {
 		// mutate.Extract masks every later entry under a non-directory root.
 		if hdr.Name == "." && hdr.Typeflag != tar.TypeDir {
 			return errors.New(errors.ErrCodeUnavailable, "the image root is not a directory")
+		}
+		// A whiteout hides only the layers below, but mutate.Extract also
+		// skips a later entry at its path in the same layer.
+		if strings.HasPrefix(path.Base(hdr.Name), ".wh.") {
+			whiteouts = append(whiteouts, hdr.Name)
+			continue
 		}
 		// tr yields a sparse file's holes without reading r, so copying one
 		// would not be bounded by the layer, even where a layer above masks it.
@@ -198,15 +214,20 @@ func relativeNames(ctx context.Context, r io.Reader, w io.Writer) error {
 	}
 }
 
-// linkTarget returns the target of the link hdr as an absolute path, cleaned
-// lexically and clamped at the root. A symlink's relative target is joined to
-// the link's directory, and a hard link's target names an entry from the root.
+// linkTarget returns the target of the link hdr as an absolute path that
+// resolves to the same file. A symlink's relative target is prefixed with the
+// link's directory and keeps every component, since a .. after another
+// symlink resolves against that symlink's target. A hard link's target names
+// an entry from the root. An empty or absolute target is returned unchanged.
 func linkTarget(hdr *tar.Header) string {
 	target := hdr.Linkname
-	if hdr.Typeflag == tar.TypeSymlink && !path.IsAbs(target) {
-		target = path.Join(path.Dir(hdr.Name), target) //nolint:gosec // a link target, clamped at the root below, not a path written to disk
+	if target == "" || path.IsAbs(target) {
+		return target
 	}
-	return "/" + cleanPath(target)
+	if dir := path.Dir(hdr.Name); hdr.Typeflag == tar.TypeSymlink && dir != "." {
+		target = dir + "/" + target
+	}
+	return "/" + target
 }
 
 // isSparse reports whether hdr is a GNU sparse file, in the old format or in
