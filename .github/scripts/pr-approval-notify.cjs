@@ -483,8 +483,8 @@ function removedHelmSource(hunk) {
 const plainHost = host => /^[a-z0-9.-]+(?::\d+)?$/i.test(host) && !exampleHost.test(host.toLowerCase().split(':')[0]);
 const sharedHost = host => sharedRegistries.has(host.toLowerCase()) || host.toLowerCase().endsWith('.pkg.dev');
 
-// Returns { keys, unresolved } for an added Helm registry line, or a host-less
-// repository line with a registry sibling; null for any other line.
+// Returns { keys, unresolved } for an added Helm registry line or host-less
+// repository line; null for any other line.
 function helmSources(lines, index) {
   const registry = helmRegistry.exec(lines[index].text);
   if (registry) {
@@ -507,6 +507,9 @@ function helmSources(lines, index) {
     if (host !== null && plainHost(host)) {
       return { keys: [sourceKey(host, org)], unresolved: false };
     }
+    // Without a registry in the same mapping, the chart's default registry
+    // applies, and it need not be Docker Hub.
+    return { keys: [], unresolved: true };
   }
   return null;
 }

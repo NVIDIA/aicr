@@ -827,9 +827,9 @@ test('flags image and chart sources main does not use', async t => {
       'flags: image or chart source not used on main `docker.io/evilorg`: `recipes/components/x/values.yaml`',
     ],
     [
-      'a host-less Helm repository beside its registry line',
+      'a host-less Helm repository with no registry in its mapping',
       'tests/chainsaw/x/values.yaml', '      repository: evilorg/mysql',
-      'flags: image or chart source not used on main `docker.io/evilorg`: `tests/chainsaw/x/values.yaml`',
+      'flags: image source changed, publisher not checked: `tests/chainsaw/x/values.yaml`',
     ],
     [
       'a shared Helm registry with no repository beside it',
@@ -847,7 +847,11 @@ test('flags image and chart sources main does not use', async t => {
       'tests/chainsaw/x/values.yaml', '      registry: registry.attacker.dev',
       'flags: image or chart source not used on main `registry.attacker.dev`: `tests/chainsaw/x/values.yaml`',
     ],
-    ['a Helm repository main uses', 'tests/chainsaw/x/values.yaml', '      repository: percona/x', 'no flags'],
+    [
+      'a repository-only override that inherits the chart default registry',
+      'tests/chainsaw/x/values.yaml', ['logServer:', '  image:', '    repository: percona/x'],
+      'flags: image source changed, publisher not checked: `tests/chainsaw/x/values.yaml`',
+    ],
     [
       'a publisher main names only in BOM prose',
       'recipes/components/x/values.yaml', '  image: tools/s3c:1.0',
@@ -926,7 +930,7 @@ test('flags image and chart sources main does not use', async t => {
     ],
     [
       'an in-place edit is read through its replacement',
-      '@@ -1,3 +1,3 @@\n image:\n-  repository: percona/mongodb\n+  repository: percona/mongodb2\n   tag: "8.0"',
+      '@@ -1,4 +1,4 @@\n image:\n   registry: docker.io\n-  repository: percona/mongodb\n+  repository: percona/mongodb2\n   tag: "8.0"',
       'no flags',
     ],
     [
