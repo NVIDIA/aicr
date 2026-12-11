@@ -536,9 +536,12 @@ func (w *failAfter) Write(p []byte) (int, error) {
 
 func TestRelativeNames(t *testing.T) {
 	long := strings.Repeat("p", 120) + "/f"
+	// Both fit USTAR as written, and the rewritten target does not.
+	longDir, longTarget := strings.Repeat("q", 60), strings.Repeat("r", 50)
 	symlink := func(name, target string) tarEntry { return tarEntry{name: name, link: target, typ: tar.TypeSymlink} }
 	stream := tarStream(t, reg("/d/a", "aaaa"), reg("/d/.wh.gone", ""), reg("d/.wh.gone", ""), tarEntry{name: "/", typ: tar.TypeDir}, reg("./x", "x"), reg("/"+long, "f"),
 		symlink("/d/l", "a"), symlink("/d/up", "../../x"), symlink("/d/abs", "/../y"), symlink("/d/t", "s/../value"), symlink("/d/e", ""),
+		symlink(longDir+"/l", longTarget),
 		tarEntry{name: "/e/h", link: "d/a", typ: tar.TypeLink}, tarEntry{name: "/", typ: tar.TypeXGlobalHeader})
 	var out bytes.Buffer
 	if err := relativeNames(t.Context(), bytes.NewReader(stream), &out); err != nil {
@@ -565,7 +568,7 @@ func TestRelativeNames(t *testing.T) {
 		}
 		got = append(got, hdr.Name+"="+string(body))
 	}
-	want := []string{"d/a=aaaa", ".=", "x=x", long + "=f", "d/l->/d/a", "d/up->/d/../../x", "d/abs->/../y", "d/t->/d/s/../value", "d/e=", "e/h->/d/a", "d/.wh.gone="}
+	want := []string{"d/a=aaaa", ".=", "x=x", long + "=f", "d/l->/d/a", "d/up->/d/../../x", "d/abs->/../y", "d/t->/d/s/../value", "d/e=", longDir + "/l->/" + longDir + "/" + longTarget, "e/h->/d/a", "d/.wh.gone="}
 	if !slices.Equal(got, want) {
 		t.Errorf("entries = %q, want %q", got, want)
 	}
@@ -576,6 +579,9 @@ func TestRelativeNames(t *testing.T) {
 		for _, hdr := range []*tar.Header{
 			{Name: "d/", Typeflag: tar.TypeDir, Size: 4096, Mode: 0o755},
 			{Name: "d/l", Linkname: "../../x", Typeflag: tar.TypeSymlink, Size: 7, Mode: 0o777},
+			{Name: "d/p", Typeflag: tar.TypeFifo, Size: 7, Mode: 0o644},
+			{Name: "d/c", Typeflag: tar.TypeChar, Size: 7, Mode: 0o644},
+			{Name: "d/b", Typeflag: tar.TypeBlock, Size: 7, Mode: 0o644},
 		} {
 			if err := tw.WriteHeader(hdr); err != nil {
 				t.Fatal(err)
@@ -602,8 +608,8 @@ func TestRelativeNames(t *testing.T) {
 				t.Errorf("%s size = %d, want 0", hdr.Name, hdr.Size)
 			}
 		}
-		if entries != 2 {
-			t.Errorf("entries = %d, want 2", entries)
+		if entries != 5 {
+			t.Errorf("entries = %d, want 5", entries)
 		}
 	})
 	canceled, cancel := context.WithCancel(t.Context())
@@ -631,7 +637,10 @@ func TestRelativeNames(t *testing.T) {
 			io.Discard, errors.ErrCodeUnavailable, "finish layer"},
 		{"canceled after the footer", midDrain, io.MultiReader(bytes.NewReader(stream), cancelOnRead{cancelMidDrain, bytes.NewReader([]byte("trailing"))}),
 			io.Discard, errors.ErrCodeCanceled, "finish layer"},
-		{"root that is not a directory", t.Context(), bytes.NewReader(tarStream(t, symlink("/", "x"))), io.Discard, errors.ErrCodeUnavailable, "the image root is not a directory"},
+		{"symlink at the root", t.Context(), bytes.NewReader(tarStream(t, symlink("/", "x"))), io.Discard, errors.ErrCodeUnavailable, "the image root is not a directory"},
+		{"regular file at the root", t.Context(), bytes.NewReader(tarStream(t, reg(".", "x"))), io.Discard, errors.ErrCodeUnavailable, "the image root is not a directory"},
+		{"hard link at the root", t.Context(), bytes.NewReader(tarStream(t, tarEntry{name: "/", link: "x", typ: tar.TypeLink})), io.Discard,
+			errors.ErrCodeUnavailable, "the image root is not a directory"},
 		{"old GNU sparse entry", t.Context(), bytes.NewReader(gnuSparse(t, "/d/s", 4)), io.Discard, errors.ErrCodeUnavailable, `"d/s" is a sparse file`},
 		{"sparse entry named like a whiteout", t.Context(), bytes.NewReader(gnuSparse(t, "/d/.wh.a", 4)), io.Discard, errors.ErrCodeUnavailable, `"d/.wh.a" is a sparse file`},
 		{"PAX sparse entry", t.Context(), bytes.NewReader(paxSparse(t, "/d/p")), io.Discard, errors.ErrCodeUnavailable, `"d/p" is a sparse file`},
@@ -697,6 +706,27 @@ func (layersFail) Layers() ([]v1.Layer, error) { return nil, stderrors.New("no l
 func TestRelativeImageLayersError(t *testing.T) {
 	_, err := relativeImage{Image: layersFail{}, ctx: t.Context()}.Layers()
 	errorstest.WantError(t, err, errors.ErrCodeUnavailable, "list image layers")
+}
+
+// TestRelativeImageContext reads a layer of an image whose context is done.
+func TestRelativeImageContext(t *testing.T) {
+	img, err := mutate.AppendLayers(empty.Image, tarLayer(t, reg("d/a", "a")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	layers, err := relativeImage{Image: img, ctx: ctx}.Layers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc, err := layers[0].Uncompressed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close() // read-only stream
+	_, err = io.ReadAll(rc)
+	errorstest.WantError(t, err, errors.ErrCodeCanceled, "read layer")
 }
 
 // anonymousAuth points authn.DefaultKeychain at empty config directories, so
