@@ -544,13 +544,6 @@ type fakeHPAControlPlane struct {
 	// has held the baseline for a while and lets a differently named pod
 	// replace it, as a Deployment does after an eviction.
 	replacePodDuringNegativeControl bool
-	// unreadableAfter and unreadableFor make the HPA report, with the metric
-	// at baseline, that it cannot read the metric (ScalingActive=False,
-	// FailedGetPodsMetric) from unreadableAfter after the HPA appeared, for
-	// unreadableFor, as an aggregated-API outage does. The HPA keeps its
-	// replica count meanwhile, as the real controller does.
-	unreadableAfter time.Duration
-	unreadableFor   time.Duration
 	// holdNewPodPendingFor keeps every pod the HPA adds Pending, with no
 	// Ready condition and no sample, for this long before it becomes Ready.
 	holdNewPodPendingFor time.Duration
@@ -572,7 +565,6 @@ type fakeHPAControlPlane struct {
 	scaledUp     bool
 	replaced     bool
 	heldPending  bool
-	wasUnread    bool
 	pendingSince map[string]time.Time
 	stop         chan struct{}
 	stopped      chan struct{}
@@ -684,41 +676,8 @@ func (f *fakeHPAControlPlane) decide(value int) int32 {
 	}
 }
 
-// metricUnreadable reports whether the configured outage is in effect.
-func (f *fakeHPAControlPlane) metricUnreadable(value int) bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.unreadableFor == 0 || value != hpaBaselineValue || f.hpaSeen.IsZero() {
-		return false
-	}
-	since := time.Since(f.hpaSeen)
-	if since < f.unreadableAfter || since >= f.unreadableAfter+f.unreadableFor {
-		return false
-	}
-	f.wasUnread = true
-	return true
-}
-
-func (f *fakeHPAControlPlane) didReportUnreadable() bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.wasUnread
-}
-
 func (f *fakeHPAControlPlane) reconcileHPA(ctx context.Context, hpa *autoscalingv2.HorizontalPodAutoscaler, deploy *appsv1.Deployment, value int) {
 	desired := f.decide(value)
-	if f.metricUnreadable(value) {
-		current := ptr.Deref(deploy.Spec.Replicas, 0)
-		hpa.Status = autoscalingv2.HorizontalPodAutoscalerStatus{
-			DesiredReplicas: current,
-			CurrentReplicas: current,
-			Conditions: []autoscalingv2.HorizontalPodAutoscalerCondition{{Type: autoscalingv2.ScalingActive,
-				Status: corev1.ConditionFalse, Reason: "FailedGetPodsMetric",
-				Message: "unable to fetch metrics from custom metrics API: the server is currently unable to handle the request"}},
-		}
-		_, _ = f.c.AutoscalingV2().HorizontalPodAutoscalers(f.ns).Update(ctx, hpa, metav1.UpdateOptions{})
-		return
-	}
 	avg := resource.MustParse(strconv.Itoa(value))
 	hpa.Status = autoscalingv2.HorizontalPodAutoscalerStatus{
 		DesiredReplicas: desired,
@@ -951,32 +910,6 @@ func TestHPAScenarioPhases(t *testing.T) {
 			wantMsg: "did not hold 1 replica",
 		},
 		{
-			name: "metric briefly unreadable during the negative control still passes",
-			configure: func(f *fakeHPAControlPlane) {
-				f.unreadableAfter, f.unreadableFor = 100*time.Millisecond, 50*time.Millisecond
-			},
-			wantPhase: hpaPhaseScaleDown,
-		},
-		{
-			// Still unreadable when the window ends: the window must close on
-			// a readable observation, so the outage outlasting the grace
-			// fails even though it began late.
-			name: "metric unreadable across the window end beyond the grace",
-			configure: func(f *fakeHPAControlPlane) {
-				f.unreadableAfter, f.unreadableFor = 300*time.Millisecond, 10*time.Second
-			},
-			wantPhase: hpaPhaseNegativeControl, wantCode: errors.ErrCodeNotFound,
-			wantMsg: "cannot read the custom metric",
-		},
-		{
-			name: "metric unreadable beyond the grace",
-			configure: func(f *fakeHPAControlPlane) {
-				f.unreadableAfter, f.unreadableFor = 100*time.Millisecond, 10*time.Second
-			},
-			wantPhase: hpaPhaseNegativeControl, wantCode: errors.ErrCodeNotFound,
-			wantMsg: "cannot read the custom metric",
-		},
-		{
 			name:      "HPA never scales up",
 			configure: func(f *fakeHPAControlPlane) { f.neverScaleUp = true },
 			wantPhase: hpaPhaseScaleUp, wantCode: errors.ErrCodeInternal,
@@ -1006,9 +939,6 @@ func TestHPAScenarioPhases(t *testing.T) {
 			}
 			if cp.replacePodDuringNegativeControl && !cp.didReplacePod() {
 				t.Error("the fake never replaced the baseline pod, so the case did not exercise pod churn")
-			}
-			if cp.unreadableFor > 0 && !cp.didReportUnreadable() {
-				t.Error("the fake never reported the metric unreadable, so the case did not exercise the grace")
 			}
 			if cp.holdNewPodPendingFor > 0 && !cp.didHoldPodPending() {
 				t.Error("the fake never held a new pod Pending, so the case did not exercise the scale-up wait set")
@@ -1435,5 +1365,182 @@ func TestPruneStaleHPAPodMonitors(t *testing.T) {
 	want := []string{hpaWorkloadName + "-live", hpaWorkloadName + "-unlabeled", "someone-elses"}
 	if !slices.Equal(got, want) {
 		t.Errorf("PodMonitors left = %v, want %v", got, want)
+	}
+}
+
+// scriptedHPAClient serves a Deployment at one replica and, for each HPA read,
+// the HPA script returns. read counts the checker's HPA reads from 1; since is
+// the time since the first read. Nothing else writes the HPA, so the script
+// alone decides what each observation sees, however the runner is loaded.
+func scriptedHPAClient(ns string, script func(read int, since time.Duration) *autoscalingv2.HorizontalPodAutoscaler) *k8sfake.Clientset {
+	c := k8sfake.NewClientset(&appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: hpaWorkloadName, Namespace: ns},
+		Spec:       appsv1.DeploymentSpec{Replicas: ptr.To(hpaMinReplicas)},
+	})
+	var mu sync.Mutex
+	var reads int
+	var first time.Time
+	c.PrependReactor("get", "horizontalpodautoscalers", func(k8stesting.Action) (bool, runtime.Object, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		reads++
+		if first.IsZero() {
+			first = time.Now()
+		}
+		hpa := script(reads, time.Since(first))
+		hpa.Name, hpa.Namespace = hpaWorkloadName, ns
+		return true, hpa, nil
+	})
+	return c
+}
+
+// TestHoldStateToleratesMetricReadGaps pins the negative control's hold: a
+// gap in which the HPA cannot read its metric while still at one replica is
+// ridden out for up to the grace, a gap that outlasts it fails with the
+// check's verdict, and the window closes only on an accepted observation.
+func TestHoldStateToleratesMetricReadGaps(t *testing.T) {
+	t.Parallel()
+	const window = 200 * time.Millisecond
+	readable := func() *autoscalingv2.HorizontalPodAutoscaler {
+		return hpaWithStatus(corev1.ConditionTrue, "ValidMetricFound", hpaBaselineValue, hpaMinReplicas, hpaMinReplicas)
+	}
+	unreadable := func() *autoscalingv2.HorizontalPodAutoscaler {
+		return hpaWithStatus(corev1.ConditionFalse, "FailedGetPodsMetric", hpaBaselineValue, hpaMinReplicas, hpaMinReplicas)
+	}
+	tests := []struct {
+		name     string
+		grace    time.Duration
+		script   func(read int, since time.Duration) *autoscalingv2.HorizontalPodAutoscaler
+		wantErr  string
+		wantGaps int
+		// minElapsed is the least the hold may take; zero skips the check.
+		minElapsed time.Duration
+	}{
+		{
+			name:   "always readable passes with no gap",
+			grace:  time.Second,
+			script: func(int, time.Duration) *autoscalingv2.HorizontalPodAutoscaler { return readable() },
+		},
+		{
+			name:  "one brief gap passes",
+			grace: time.Second,
+			script: func(read int, _ time.Duration) *autoscalingv2.HorizontalPodAutoscaler {
+				if read == 1 || read == 2 {
+					return unreadable()
+				}
+				return readable()
+			},
+			wantGaps: 1,
+		},
+		{
+			name:  "two separate gaps pass and are counted",
+			grace: time.Second,
+			script: func(read int, _ time.Duration) *autoscalingv2.HorizontalPodAutoscaler {
+				if read == 1 || read == 3 {
+					return unreadable()
+				}
+				return readable()
+			},
+			wantGaps: 2,
+		},
+		{
+			name:  "a gap outlasting the grace fails",
+			grace: 20 * time.Millisecond,
+			script: func(int, time.Duration) *autoscalingv2.HorizontalPodAutoscaler {
+				return unreadable()
+			},
+			wantErr:  "not recovered within 20ms",
+			wantGaps: 1,
+		},
+		{
+			// Unreadable from mid-window until well past its end: the hold
+			// must wait for the recovery rather than pass at the end.
+			name:  "a gap open at the window end holds until it recovers",
+			grace: time.Second,
+			script: func(_ int, since time.Duration) *autoscalingv2.HorizontalPodAutoscaler {
+				if since >= window/2 && since < window+80*time.Millisecond {
+					return unreadable()
+				}
+				return readable()
+			},
+			wantGaps:   1,
+			minElapsed: window + 80*time.Millisecond,
+		},
+		{
+			name:  "a scale decision is not tolerated",
+			grace: time.Second,
+			script: func(int, time.Duration) *autoscalingv2.HorizontalPodAutoscaler {
+				return hpaWithStatus(corev1.ConditionTrue, "ValidMetricFound", hpaBaselineValue, hpaMaxReplicas, hpaMinReplicas)
+			},
+			wantErr: "desiredReplicas=2, want 1",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			const ns = defaults.PodAutoscalingTestNamespacePrefix + "hold-unit"
+			c := scriptedHPAClient(ns, tt.script)
+			s := &hpaScenario{clientset: c, testRun: &gpuTestRun{namespace: ns}, pollInterval: time.Millisecond}
+			// Bounds a hold that never ends, so a regression fails this case
+			// instead of hanging the package.
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			start := time.Now()
+			last, gaps, err := s.holdState(ctx, window, tt.grace,
+				func(st hpaState) error { return checkHPADecided(st, hpaMinReplicas, hpaBaselineValue) },
+				hpaHeldWhileUnreadable)
+			elapsed := time.Since(start)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("holdState() error = %v, want pass", err)
+				}
+				if _, unreadable := hpaMetricsUnreadable(last.hpa); unreadable {
+					t.Error("the hold passed on an unreadable observation")
+				}
+			} else {
+				if err == nil {
+					t.Fatalf("holdState() passed, want an error containing %q", tt.wantErr)
+				}
+				if !strings.Contains(err.Error(), tt.wantErr) {
+					t.Errorf("holdState() error = %v, want it to contain %q", err, tt.wantErr)
+				}
+			}
+			if gaps.count != tt.wantGaps {
+				t.Errorf("gaps.count = %d, want %d", gaps.count, tt.wantGaps)
+			}
+			if elapsed < tt.minElapsed {
+				t.Errorf("hold took %s, want at least %s", elapsed, tt.minElapsed)
+			}
+		})
+	}
+}
+
+// TestHPAHeldWhileUnreadable pins what the negative control tolerates: only
+// an unreadable metric with the Deployment still at one replica.
+func TestHPAHeldWhileUnreadable(t *testing.T) {
+	t.Parallel()
+	deploy := func(n int32) *appsv1.Deployment {
+		return &appsv1.Deployment{Spec: appsv1.DeploymentSpec{Replicas: ptr.To(n)}}
+	}
+	unreadable := hpaWithStatus(corev1.ConditionFalse, "FailedGetPodsMetric", 1, 1, 1)
+	tests := []struct {
+		name string
+		st   hpaState
+		want bool
+	}{
+		{name: "unreadable at one replica", st: hpaState{hpa: unreadable, deployment: deploy(1)}, want: true},
+		{name: "unreadable after scaling", st: hpaState{hpa: unreadable, deployment: deploy(2)}},
+		{name: "unreadable without a Deployment", st: hpaState{hpa: unreadable}},
+		{name: "readable", st: hpaState{hpa: hpaWithStatus(corev1.ConditionTrue, "ValidMetricFound", 1, 1, 1), deployment: deploy(1)}},
+		{name: "inactive for another reason", st: hpaState{hpa: hpaWithStatus(corev1.ConditionFalse, "InvalidSelector", 1, 1, 1), deployment: deploy(1)}},
+		{name: "no HPA", st: hpaState{deployment: deploy(1)}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := hpaHeldWhileUnreadable(tt.st); got != tt.want {
+				t.Errorf("hpaHeldWhileUnreadable() = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
