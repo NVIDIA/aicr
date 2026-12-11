@@ -988,6 +988,14 @@ test('flags image and chart sources main does not use', async t => {
     assert.equal(await flagsOf(file(`{${logServer},${mysql}}`)), expected);
   });
 
+  await t.test('a brace inside a JSON string is not an object boundary', async () => {
+    const line = '{"image":{"registry":"ghcr.io","repository":"{{ $nvidiaDriver.repository }}"}}';
+    assert.equal(
+      await flagsOf([changed('tests/chainsaw/x/values.json', line)]),
+      'flags: image source changed, publisher not checked: `tests/chainsaw/x/values.json`',
+    );
+  });
+
   await t.test('every source when the allowlist cannot be read', async () => {
     const f = fixture({
       ...oneWaiting,

@@ -370,10 +370,9 @@ function imageKey(value, pattern = taggedImage) {
 const jsonPair = /"([^"\\]{1,100})"\s*:\s*"([^"\\]*)"/g;
 const sourceKeyName = /^[A-Za-z_.-]*(image|repository|registry|repo|source|chart|url)[A-Za-z_]*$/i;
 
-// Reads one JSON object's own fields into result, registry and repository
-// together as Helm values pair them.
-function objectSources(text, result) {
-  const pairs = [...text.matchAll(jsonPair)].map(([, key, value]) => [key.toLowerCase(), value]);
+// Reads one JSON object's own string fields, as [lowercase key, value] pairs,
+// into result: registry and repository together, as Helm values pair them.
+function objectSources(pairs, result) {
   const registry = pairs.find(([key, value]) => key === 'registry' && plainHost(value))?.[1] ?? null;
   const hostless = pairs.some(([key, value]) => key === 'repository' && repositoryOrg(value, null));
   for (const [key, value] of pairs) {
@@ -397,20 +396,43 @@ function objectSources(text, result) {
   }
 }
 
-// Returns { keys, unresolved } for the JSON objects on a line. Innermost
-// objects are read and replaced first, so each object pairs only its own
-// fields, never a neighbour's.
+function walkJson(node, result) {
+  if (Array.isArray(node)) {
+    node.forEach(item => walkJson(item, result));
+  } else if (node !== null && typeof node === 'object') {
+    const entries = Object.entries(node);
+    objectSources(entries.filter(([, value]) => typeof value === 'string').map(([key, value]) => [key.toLowerCase(), value]), result);
+    entries.forEach(([, value]) => walkJson(value, result));
+  }
+}
+
+const textPairs = text => [...text.matchAll(jsonPair)].map(([, key, value]) => [key.toLowerCase(), value]);
+
+// Returns { keys, unresolved } for the JSON objects on a line. A line that
+// parses is walked object by object. Otherwise innermost brace pairs are read
+// and replaced first, so each object pairs only its own fields; a brace inside
+// a string can then mislead it, but only toward an extra flag.
 const innermostObject = /\{[^{}]*\}/g;
 function jsonSources(line) {
   const result = { keys: [], unresolved: false };
+  let parsed = null;
+  try {
+    parsed = JSON.parse(line.trim().replace(/,$/, ''));
+  } catch {
+    parsed = null;
+  }
+  if (parsed !== null && typeof parsed === 'object') {
+    walkJson(parsed, result);
+    return result;
+  }
   let rest = line;
   while (rest.search(innermostObject) !== -1) {
     for (const [object] of rest.matchAll(innermostObject)) {
-      objectSources(object, result);
+      objectSources(textPairs(object), result);
     }
     rest = rest.replace(innermostObject, '0');
   }
-  objectSources(rest, result);
+  objectSources(textPairs(rest), result);
   return result;
 }
 
