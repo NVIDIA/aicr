@@ -359,3 +359,45 @@ func TestEnsureDataConfigMapsRejectsOversizedInput(t *testing.T) {
 		}
 	})
 }
+
+// With the deploying bundle, the attachment check's networks come from the
+// bundle, which an image that derives them itself does not see, so its
+// verdict needs the input version that carries them even when the catalog is
+// the embedded one. Other checks are credited as before.
+func TestRequireCatalogInputVersionWithABundle(t *testing.T) {
+	attachment := v1.SecondaryNetworkAttachmentCheckName
+	required, derives := v1.CatalogInputVersion(attachment)
+	if !derives {
+		t.Fatalf("%s derives nothing from the catalog", attachment)
+	}
+	embeddedWithBundle := catalogSelection{bundle: true}
+	tests := []struct {
+		name     string
+		check    string
+		reported int
+		withheld bool
+	}{
+		{name: "attachment pass from an image without a version", check: attachment, withheld: true},
+		{name: "attachment pass from an image one version short", check: attachment, reported: required - 1, withheld: true},
+		{name: "attachment pass from an image with the needed version", check: attachment, reported: required},
+		{name: "another derived check is credited", check: v1.ExpectedResourcesCheckName},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := &ctrf.ValidatorResult{Name: tt.check, InputVersion: tt.reported, FromContainer: true}
+			requireCatalogInputVersion(embeddedWithBundle, tt.check, result)
+			if !tt.withheld {
+				if result.CTRFStatus() != ctrf.StatusPassed {
+					t.Errorf("status = %s, want the pass credited", result.CTRFStatus())
+				}
+				return
+			}
+			if result.CTRFStatus() != ctrf.StatusOther {
+				t.Errorf("status = %s, want %s", result.CTRFStatus(), ctrf.StatusOther)
+			}
+			if !strings.Contains(result.TerminationMsg, "bundle that deployed the recipe") {
+				t.Errorf("message %q does not name the bundle", result.TerminationMsg)
+			}
+		})
+	}
+}
