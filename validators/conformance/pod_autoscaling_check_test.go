@@ -540,6 +540,10 @@ type fakeHPAControlPlane struct {
 	flipAtBaselineAfter time.Duration
 	// adapterBroken makes the custom metrics API answer NotFound.
 	adapterBroken bool
+	// unreadableFrom and unreadableFor make the HPA report FailedGetPodsMetric,
+	// still deciding on one replica, for unreadableFor starting unreadableFrom
+	// after it appeared, as during a brief custom metrics API outage.
+	unreadableFrom, unreadableFor time.Duration
 	// replacePodDuringNegativeControl evicts the baseline pod once the HPA
 	// has held the baseline for a while and lets a differently named pod
 	// replace it, as a Deployment does after an eviction.
@@ -560,15 +564,17 @@ type fakeHPAControlPlane struct {
 	// monitorPool is the PodMonitor's scrape pool, set by newTestHPAScenario.
 	monitorPool string
 
-	mu           sync.Mutex
-	hpaSeen      time.Time
-	scaledUp     bool
-	replaced     bool
-	heldPending  bool
-	pendingSince map[string]time.Time
-	stop         chan struct{}
-	stopped      chan struct{}
-	stopOnce     sync.Once
+	mu       sync.Mutex
+	hpaSeen  time.Time
+	scaledUp bool
+	replaced bool
+	// wentUnreadable records that the unreadable window was served.
+	wentUnreadable bool
+	heldPending    bool
+	pendingSince   map[string]time.Time
+	stop           chan struct{}
+	stopped        chan struct{}
+	stopOnce       sync.Once
 	// lastMetric is the value the fake adapter serves: the ConfigMap value as
 	// of the last reconcile, so a sample trails the reconcile the way a scrape
 	// trails the kubelet, and a poll that sees a new value also sees the pods
@@ -676,6 +682,27 @@ func (f *fakeHPAControlPlane) decide(value int) int32 {
 	}
 }
 
+// unreadable reports whether the HPA is inside the unreadableFrom window.
+func (f *fakeHPAControlPlane) unreadable() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.unreadableFor == 0 || f.hpaSeen.IsZero() {
+		return false
+	}
+	since := time.Since(f.hpaSeen)
+	if since >= f.unreadableFrom && since < f.unreadableFrom+f.unreadableFor {
+		f.wentUnreadable = true
+		return true
+	}
+	return false
+}
+
+func (f *fakeHPAControlPlane) didGoUnreadable() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.wentUnreadable
+}
+
 func (f *fakeHPAControlPlane) reconcileHPA(ctx context.Context, hpa *autoscalingv2.HorizontalPodAutoscaler, deploy *appsv1.Deployment, value int) {
 	desired := f.decide(value)
 	avg := resource.MustParse(strconv.Itoa(value))
@@ -688,6 +715,13 @@ func (f *fakeHPAControlPlane) reconcileHPA(ctx context.Context, hpa *autoscaling
 			Pods: &autoscalingv2.PodsMetricStatus{Metric: autoscalingv2.MetricIdentifier{Name: hpaMetricSeries},
 				Current: autoscalingv2.MetricValueStatus{AverageValue: &avg}},
 		}},
+	}
+	if f.unreadable() {
+		hpa.Status.DesiredReplicas = hpaMinReplicas
+		hpa.Status.CurrentMetrics = nil
+		hpa.Status.Conditions = []autoscalingv2.HorizontalPodAutoscalerCondition{{Type: autoscalingv2.ScalingActive,
+			Status: corev1.ConditionFalse, Reason: "FailedGetPodsMetric", Message: "the server is currently unable to handle the request"}}
+		desired = hpaMinReplicas
 	}
 	_, _ = f.c.AutoscalingV2().HorizontalPodAutoscalers(f.ns).Update(ctx, hpa, metav1.UpdateOptions{})
 	if ptr.Deref(deploy.Spec.Replicas, 0) != desired {
@@ -968,6 +1002,33 @@ func TestHPAScenarioPhases(t *testing.T) {
 				t.Errorf("PodMonitor %s/%s not deleted after the run: %v", s.monitorNamespace, s.monitorName, getErr)
 			}
 		})
+	}
+}
+
+// TestHPAScenarioNegativeControlToleratesMetricGap drives the full cycle with
+// the HPA unable to read its metric for well under the grace during the
+// negative control, and requires a pass whose evidence counts the gap. It is
+// not parallel: it captures stdout, where the evidence is written.
+func TestHPAScenarioNegativeControlToleratesMetricGap(t *testing.T) {
+	c := k8sfake.NewClientset()
+	cp := newFakeHPAControlPlane(c, defaults.PodAutoscalingTestNamespacePrefix+"gap-unit")
+	cp.unreadableFrom, cp.unreadableFor = 100*time.Millisecond, 40*time.Millisecond
+	s := newTestHPAScenario(t, cp, c)
+	cp.start()
+	defer cp.shutdown()
+
+	var err error
+	out := captureStdout(t, func() {
+		err = s.runWithCleanup(&validators.Context{Ctx: context.Background(), Clientset: c})
+	})
+	if err != nil {
+		t.Fatalf("want pass, got %v", err)
+	}
+	if !cp.didGoUnreadable() {
+		t.Fatal("the fake never reported FailedGetPodsMetric, so the case did not exercise a gap")
+	}
+	if !strings.Contains(out, "Metric read gaps: 1,") {
+		t.Errorf("negative control evidence does not count one metric read gap:\n%s", out)
 	}
 }
 
@@ -1379,7 +1440,13 @@ type scriptedHold struct {
 	reads int
 }
 
-const holdStep = 5 * time.Second
+// holdStep spaces reads as the HPA poll does; holdOffset keeps every read off
+// the window's end, as in production, where the first read after the end
+// always lands strictly after it.
+const (
+	holdStep   = 5 * time.Second
+	holdOffset = time.Second
+)
 
 type holdRead struct {
 	hpa *autoscalingv2.HorizontalPodAutoscaler
@@ -1401,7 +1468,7 @@ func (h *scriptedHold) client(ns string, script func(read int) holdRead) *k8sfak
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		h.reads++
-		h.now = h.start.Add(time.Duration(h.reads-1) * holdStep)
+		h.now = h.start.Add(holdOffset + time.Duration(h.reads-1)*holdStep)
 		r := script(h.reads)
 		if r.err != nil {
 			return true, nil, r.err
@@ -1413,10 +1480,11 @@ func (h *scriptedHold) client(ns string, script func(read int) holdRead) *k8sfak
 }
 
 // TestHoldStateToleratesMetricReadGaps pins the negative control's hold with
-// a 60s window and 30s grace, read every 5s (read 13 is at the window's end).
-// A gap in which the HPA cannot read its metric while still at one replica is
-// tolerated if the metric is readable again within the grace, measured to the
-// recovering read, and before the window ends.
+// a 60s window and 30s grace, read every 5s from 1s in (read 13, at 61s, is
+// the first after the window's end). A gap in which the HPA cannot read its
+// metric while still at one replica is tolerated if the metric is readable
+// again within the grace, measured to the recovering read, even when that
+// read comes after the window's end.
 func TestHoldStateToleratesMetricReadGaps(t *testing.T) {
 	t.Parallel()
 	const window, grace = time.Minute, 30 * time.Second
@@ -1446,6 +1514,7 @@ func TestHoldStateToleratesMetricReadGaps(t *testing.T) {
 		{name: "always readable passes at the window end", script: unreadableAt(), wantReads: 13},
 		{name: "one brief gap passes", script: unreadableAt(3, 4), wantGaps: 1, wantLongest: 10 * time.Second, wantReads: 13},
 		{name: "two separate gaps pass and are counted", script: unreadableAt(3, 6), wantGaps: 2, wantLongest: 5 * time.Second, wantReads: 13},
+		{name: "the longest gap is reported when it comes first", script: unreadableAt(3, 4, 5, 9), wantGaps: 2, wantLongest: 15 * time.Second, wantReads: 13},
 		{
 			name:    "a gap outlasting the grace fails",
 			script:  unreadableAt(2, 3, 4, 5, 6, 7, 8, 9, 10),
@@ -1480,14 +1549,19 @@ func TestHoldStateToleratesMetricReadGaps(t *testing.T) {
 			wantGaps: 1, wantLongest: 15 * time.Second, wantReads: 13,
 		},
 		{
-			name:    "unreadable at the window end fails within the grace",
-			script:  unreadableAt(12, 13),
-			wantErr: "still failing when the 1m0s window ended", wantGaps: 1, wantLongest: 5 * time.Second, wantReads: 13,
+			name:     "a gap that recovers on the first read after the window passes",
+			script:   unreadableAt(12),
+			wantGaps: 1, wantLongest: 5 * time.Second, wantReads: 13,
 		},
 		{
-			// An API read error at the deadline must not let a recovery seen
-			// only after it pass.
-			name: "a gap open at the window end that recovers after it fails",
+			name:     "a gap open at the window end passes once it recovers within the grace",
+			script:   unreadableAt(12, 13),
+			wantGaps: 1, wantLongest: 10 * time.Second, wantReads: 14,
+		},
+		{
+			// An API read error at the window end leaves the gap open; the
+			// hold ends only on the accepted read that closes it.
+			name: "an API error at the window end keeps the gap open until it recovers",
 			script: func(read int) holdRead {
 				switch read {
 				case 12:
@@ -1497,12 +1571,12 @@ func TestHoldStateToleratesMetricReadGaps(t *testing.T) {
 				}
 				return ok()
 			},
-			wantErr: "still failing when the 1m0s window ended", wantGaps: 1, wantLongest: 10 * time.Second, wantReads: 14,
+			wantGaps: 1, wantLongest: 10 * time.Second, wantReads: 14,
 		},
 		{
-			name:     "a gap that recovers at the window end passes",
-			script:   unreadableAt(12),
-			wantGaps: 1, wantLongest: 5 * time.Second, wantReads: 13,
+			name:    "a gap open at the window end that outlasts the grace fails",
+			script:  unreadableAt(12, 13, 14, 15, 16, 17, 18, 19, 20),
+			wantErr: "not recovered within 30s", wantGaps: 1, wantLongest: 35 * time.Second, wantReads: 19,
 		},
 		{
 			name: "a scale decision is not tolerated",

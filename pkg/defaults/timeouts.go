@@ -814,9 +814,9 @@ const (
 
 	// HPAMetricUnreadableGrace bounds how long the negative control
 	// tolerates the HPA reporting it cannot read its metric
-	// (FailedGetPodsMetric) while the Deployment stays at one replica: two
-	// 15s sync periods, enough to ride out a brief aggregated-API outage
-	// without hiding a metric that stays unreadable.
+	// (FailedGetPodsMetric) while the Deployment stays at one replica: one
+	// failed 15s sync period plus poll slack, enough to ride out a brief
+	// aggregated-API outage without hiding a metric that stays unreadable.
 	HPAMetricUnreadableGrace = 30 * time.Second
 
 	// HPAPollInterval is the interval for observing the HPA, the Deployment,

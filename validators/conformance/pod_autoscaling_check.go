@@ -202,7 +202,9 @@ exec python3 -c "$HPA_METRIC_SERVER"`
 //     schedule), and the custom metrics API reports 1 for the pod; only then
 //     is the HPA created, and it must reconcile at
 //     one replica; a one-minute negative control requires it to keep deciding
-//     on one replica while the metric is below target;
+//     on one replica while the metric is below target, tolerating a stretch
+//     at one replica in which it cannot read the metric for up to
+//     HPAMetricUnreadableGrace;
 //  3. scale-up: the metric is raised to 100; the HPA must scale to two
 //     replicas, every pod Running and Ready and reporting 100;
 //  4. scale-down: the metric is lowered to 2; the HPA must return to one
@@ -1246,12 +1248,13 @@ type holdGaps struct {
 	longest time.Duration
 }
 
-// holdState requires check to accept every observation for window, including
-// one at or after its end. An observation check rejects but tolerate accepts
-// opens a gap, measured from that observation to the next accepted one. A gap
-// longer than grace fails, as does one not closed by the window's end: a
-// tolerated observation at or after the end, or a recovery seen only after it.
-// Both fail with check's verdict on the gap's last rejected observation.
+// holdState requires check to accept every observation for window and ends
+// at the first accepted observation at or after its end. An observation check
+// rejects but tolerate accepts opens a gap, measured from that observation to
+// the next accepted one; a gap longer than grace fails with check's verdict on
+// its last rejected observation. A gap still open when the window ends is
+// polled until it closes or outlasts grace, so the hold never passes on a
+// tolerated observation and a late gap gets the same grace as an early one.
 func (s *hpaScenario) holdState(ctx context.Context, window, grace time.Duration,
 	check func(hpaState) error, tolerate func(hpaState) bool) (hpaState, holdGaps, error) {
 
@@ -1284,10 +1287,6 @@ func (s *hpaScenario) holdState(ctx context.Context, window, grace time.Duration
 					return gapLast, gaps, errors.Wrap(errors.ErrCodeTimeout,
 						fmt.Sprintf("not recovered within %s", grace), gapProblem)
 				}
-				if now.After(end) {
-					return gapLast, gaps, errors.Wrap(errors.ErrCodeTimeout,
-						fmt.Sprintf("still failing when the %s window ended", window), gapProblem)
-				}
 			}
 			if problem == nil {
 				gapStart = time.Time{}
@@ -1295,10 +1294,6 @@ func (s *hpaScenario) holdState(ctx context.Context, window, grace time.Duration
 					return last, gaps, nil
 				}
 				break
-			}
-			if !now.Before(end) {
-				return gapLast, gaps, errors.Wrap(errors.ErrCodeTimeout,
-					fmt.Sprintf("still failing when the %s window ended", window), gapProblem)
 			}
 			slog.Warn("tolerating a transient problem during the negative control", "problem", problem,
 				"for", now.Sub(gapStart).Round(time.Second), "grace", grace)
