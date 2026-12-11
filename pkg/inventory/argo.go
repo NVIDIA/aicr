@@ -144,7 +144,7 @@ func argoApplications(ctx context.Context, client dynamic.Interface, within scop
 				// cluster is counted and never read as this cluster's install.
 				local, err := dests.local(ctx, item)
 				if err != nil {
-					if conf != confident && !stderrors.Is(err, errors.New(errors.ErrCodeUnavailable, "")) {
+					if conf != confident && !stderrors.Is(err, errPageBudgetExceeded) {
 						unreadable++
 						applications = append(applications, unprovenApplication(item))
 

@@ -39,8 +39,9 @@
 // version table. It returns every record attributed to each component, plus
 // the AICR-stamped Helm records that match none, for a caller that acts on the
 // records themselves, such as one removing what AICR installed. Its Record
-// projection contains only source, release name, storage namespace, install
-// namespace, status and the injected-folder flag. It does not expose chart
+// projection contains only source, release or Application name, storage
+// namespace or an Application's destination namespace, install namespace, status
+// and the injected-folder flag. It does not expose chart
 // name/version, revision or app version, even though the internal version
 // reader decodes them. Neither result retains Secret objects, release values,
 // manifests, hooks or arbitrary annotations. Encoded Helm payloads are held
@@ -58,7 +59,8 @@
 // explicit storage/Application namespaces. It does not constrain workload
 // destinations, which may differ from storage namespaces. When scoped, Argo CD
 // cluster Secret reads use only Options.ArgoNamespaces (default "argocd"),
-// independently of Options.Namespaces. To resolve named destinations, name every
+// independently of Options.Namespaces. Setting Options.ArgoNamespaces requires
+// non-empty Options.Namespaces. To resolve named destinations, name every
 // needed Argo instance namespace there and grant list Secrets in those namespaces.
 // For example, Namespaces=[apps] and ArgoNamespaces=[argocd] lists Applications
 // only in apps and cluster Secrets only in argocd.
@@ -77,7 +79,7 @@
 //
 // Options.MaxPages caps the total List calls, including empty pages and
 // auxiliary reads, across all resources and namespaces. Exhaustion fails with
-// ErrCodeUnavailable and no partial result. Zero preserves unlimited paging;
+// ErrCodeInvalidRequest and no partial result. Zero preserves unlimited paging;
 // the existing page sizes, decode cap and reader timeouts still apply. Caller
 // deadlines can tighten those timeouts. Response byte caps, transport retries,
 // warnings and credential lifetime are controlled by the injected client.

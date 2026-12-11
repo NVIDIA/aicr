@@ -17,6 +17,7 @@ package inventory
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -204,7 +205,7 @@ func TestReadReleasesPageBudget(t *testing.T) {
 				Components: []Component{fixtureGPUOperator}, MaxPages: tt.maxPages, Namespaces: tt.namespaces})
 			switch {
 			case tt.wantErr:
-				errorstest.WantReportedCode(t, err, errors.ErrCodeUnavailable)
+				errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
 				if !reflect.DeepEqual(got, Releases{}) {
 					t.Fatalf("partial result leaked: %+v", got)
 				}
@@ -300,7 +301,7 @@ func TestReadReleasesArgoAuxiliaryScope(t *testing.T) {
 			got, err := ReadReleases(context.Background(), Options{DynamicClient: dyn, Deployer: DeployerArgoCD,
 				Components: []Component{fixtureCertManager}, Namespaces: []string{"argocd"}, MaxPages: tt.maxPages})
 			if tt.wantErr {
-				errorstest.WantReportedCode(t, err, errors.ErrCodeUnavailable)
+				errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
 				if !reflect.DeepEqual(got, Releases{}) {
 					t.Fatalf("partial result: %+v", got)
 				}
@@ -377,12 +378,14 @@ func TestReadRemembersClusterSecretDenial(t *testing.T) {
 
 func TestReadReleasesArgoInstanceNamespaceValidation(t *testing.T) {
 	tests := []struct {
-		name       string
-		namespaces []string
+		name          string
+		namespaces    []string
+		appNamespaces []string
 	}{
-		{"empty cannot widen access", []string{""}},
-		{"invalid namespace", []string{"Argo_Custom"}},
-		{"duplicate namespace", []string{"apps-only", "apps-only"}},
+		{"empty cannot widen access", []string{""}, []string{"apps-only"}},
+		{"invalid namespace", []string{"Argo_Custom"}, []string{"apps-only"}},
+		{"duplicate namespace", []string{"apps-only", "apps-only"}, []string{"apps-only"}},
+		{"ArgoNamespaces requires Namespaces", []string{"gitops"}, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -390,15 +393,13 @@ func TestReadReleasesArgoInstanceNamespaceValidation(t *testing.T) {
 			app.SetNamespace("apps-only")
 			dyn := argoClient(app)
 			got, err := ReadReleases(t.Context(), Options{DynamicClient: dyn, Deployer: DeployerArgoCD,
-				Components: []Component{fixtureCertManager}, Namespaces: []string{"apps-only"}, ArgoNamespaces: tt.namespaces})
+				Components: []Component{fixtureCertManager}, Namespaces: tt.appNamespaces, ArgoNamespaces: tt.namespaces})
 			errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
 			if !reflect.DeepEqual(got, Releases{}) {
 				t.Fatalf("partial result: %+v", got)
 			}
-			for _, action := range dyn.Actions() {
-				if action.GetResource().Resource == "secrets" {
-					t.Errorf("invalid instance namespace performed a Secret read: %v", action)
-				}
+			if len(dyn.Actions()) != 0 {
+				t.Errorf("invalid instance namespace contacted the API: %v", dyn.Actions())
 			}
 		})
 	}
@@ -624,7 +625,7 @@ func TestReadUsesCallerAccess(t *testing.T) {
 		{"default operator namespace", "", 0, false, "", 2},
 		{"custom operator namespace", "aicr-ops", 0, false, "", 2},
 		{"exact page budget", "", 2, false, "", 2},
-		{"operator plans share the page budget", "", 1, false, errors.ErrCodeUnavailable, 1},
+		{"operator plans share the page budget", "", 1, false, errors.ErrCodeInvalidRequest, 1},
 		{"plan denial stays in operator namespace", "aicr-ops", 0, true, errors.ErrCodeUnauthorized, 2},
 	}
 	for _, tt := range tests {
@@ -723,10 +724,92 @@ func TestReadReleasesScopedDenials(t *testing.T) {
 				if !strings.Contains(err.Error(), "grant 'list "+resource+"' "+want) {
 					t.Errorf("denial suggests the wrong scope: %v", err)
 				}
+				listScope := "across all namespaces"
+				if namespace != "" {
+					listScope = `in namespace "argocd"`
+				}
+				if !strings.Contains(err.Error(), "cannot list "+resource+" "+listScope) {
+					t.Errorf("denial describes the wrong scope: %v", err)
+				}
 				for _, action := range append(typed.Actions(), dyn.Actions()...) {
 					if action.GetNamespace() != namespace {
 						t.Errorf("denial caused an out-of-scope fallback: %v", action)
 					}
+				}
+			})
+		}
+	}
+}
+
+func TestReadAccessBeforeListIn(t *testing.T) {
+	tests := []struct {
+		name       string
+		access     *readAccess
+		namespace  string
+		namespaces []string
+		wantCode   errors.ErrorCode
+		wantBudget bool
+		wantPages  int
+	}{
+		{"nil access", nil, "other", []string{"tenant-a"}, "", false, 0},
+		{"cluster scope", &readAccess{}, "other", []string{metav1.NamespaceAll}, "", false, 1},
+		{"admitted namespace", &readAccess{}, "tenant-a", []string{"tenant-a"}, "", false, 1},
+		{"out of scope", &readAccess{}, "other", []string{"tenant-a"}, errors.ErrCodeInvalidRequest, false, 0},
+		{"exhausted budget", &readAccess{maxPages: 1, pages: 1}, "tenant-a", []string{"tenant-a"}, errors.ErrCodeInvalidRequest, true, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.access.beforeListIn(tt.namespace, resourceSecrets, tt.namespaces)
+			if tt.wantCode != "" {
+				errorstest.WantReportedCode(t, err, tt.wantCode)
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if stderrors.Is(err, errPageBudgetExceeded) != tt.wantBudget {
+				t.Errorf("budget error = %v, want budget=%t", err, tt.wantBudget)
+			}
+			if errors.IsTransient(err) {
+				t.Errorf("access rejection must not be retryable: %v", err)
+			}
+			if tt.access != nil && tt.access.pages != tt.wantPages {
+				t.Errorf("pages = %d, want %d", tt.access.pages, tt.wantPages)
+			}
+		})
+	}
+}
+
+func TestReadReleasesScopedDestinationDiagnostics(t *testing.T) {
+	for _, namespaces := range [][]string{nil, {"gitops", "gitops-alt"}} {
+		for _, deny := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%v/deny=%t", namespaces, deny), func(t *testing.T) {
+				app := destinedTo(t, "cert-manager", "", "local-cluster")
+				app.SetNamespace("apps")
+				secret := clusterSecret("local", "local-cluster", argoInClusterServer)
+				secret.SetNamespace("elsewhere")
+				dyn := argoClient(app, secret)
+				if deny {
+					dyn.PrependReactor("list", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
+						return true, nil, forbidden("secrets")
+					})
+				}
+				got, err := ReadReleases(t.Context(), Options{DynamicClient: dyn, Deployer: DeployerArgoCD,
+					Components: []Component{fixtureCertManager}, Namespaces: []string{"apps"}, ArgoNamespaces: namespaces})
+				code := errors.ErrCodeInternal
+				if deny {
+					code = errors.ErrCodeUnauthorized
+				}
+				errorstest.WantReportedCode(t, err, code)
+				searched := namespaces
+				if len(searched) == 0 {
+					searched = []string{"argocd"}
+				}
+				for _, text := range []string{fmt.Sprintf("searched Argo CD namespaces %q", searched), "Options.ArgoNamespaces"} {
+					if !strings.Contains(err.Error(), text) {
+						t.Errorf("error = %v, want %q", err, text)
+					}
+				}
+				if !reflect.DeepEqual(got, Releases{}) {
+					t.Fatalf("partial result: %+v", got)
 				}
 			})
 		}

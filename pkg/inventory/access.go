@@ -15,6 +15,7 @@
 package inventory
 
 import (
+	stderrors "errors"
 	"fmt"
 	"slices"
 
@@ -22,6 +23,8 @@ import (
 
 	"aicr.run/pkg/errors"
 )
+
+var errPageBudgetExceeded = stderrors.New("inventory page budget exhausted")
 
 // readAccess is request-local API scope and a shared List-call budget.
 // A nil value preserves the internal readers' cluster-wide, unlimited defaults.
@@ -73,9 +76,9 @@ func (a *readAccess) beforeListIn(namespace, resource string, namespaces []strin
 			fmt.Sprintf("inventory read of %s in namespace %q is outside the requested namespaces", resource, namespace))
 	}
 	if a.maxPages > 0 && a.pages >= a.maxPages {
-		return errors.New(errors.ErrCodeUnavailable,
+		return errors.Wrap(errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("inventory MaxPages limit of %d reached while listing %s; no complete result is available",
-				a.maxPages, resource))
+				a.maxPages, resource), errPageBudgetExceeded)
 	}
 	a.pages++
 

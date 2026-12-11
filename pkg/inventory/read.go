@@ -153,12 +153,12 @@ type Options struct {
 	// when Namespaces is set. Empty defaults to "argocd"; custom or multiple
 	// instances must be named explicitly. Entries must be distinct, nonempty
 	// namespace names and need not appear in Namespaces.
-	// Ignored when Namespaces is empty, preserving cluster-wide Secret reads.
+	// Requires non-empty Namespaces; otherwise validation fails.
 	ArgoNamespaces []string
 
 	// MaxPages caps List calls across all namespaces and resources, including
 	// empty pages and Argo CD's auxiliary reads. Zero is unlimited. Exhaustion
-	// returns ErrCodeUnavailable and no partial result; negative is invalid.
+	// returns ErrCodeInvalidRequest and no partial result; negative is invalid.
 	// Page sizes and reader timeouts retain their existing defaults. Transport
 	// retries and response byte limits remain the injected client's concern.
 	MaxPages int
@@ -410,6 +410,9 @@ func (o Options) validate() error {
 	}
 	if o.MaxPages < 0 {
 		return errors.New(errors.ErrCodeInvalidRequest, "inventory MaxPages must not be negative")
+	}
+	if len(o.ArgoNamespaces) > 0 && len(o.Namespaces) == 0 {
+		return errors.New(errors.ErrCodeInvalidRequest, "inventory ArgoNamespaces requires non-empty Namespaces")
 	}
 	for _, namespaces := range [][]string{o.Namespaces, o.ArgoNamespaces} {
 		seenNamespaces := make(map[string]struct{}, len(namespaces))

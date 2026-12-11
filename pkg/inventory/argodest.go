@@ -94,7 +94,8 @@ func (d *argoDestinations) local(ctx context.Context, item *unstructured.Unstruc
 		}
 
 		return false, destinationError(item,
-			fmt.Sprintf("names destination cluster %q, which no Argo CD cluster Secret defines", name))
+			fmt.Sprintf("names destination cluster %q, which no Argo CD cluster Secret defines%s",
+				name, d.access.argoSecretScopeHint()))
 	}
 	inCluster := 0
 	for _, s := range servers {
@@ -150,7 +151,7 @@ func argoClusterSecrets(ctx context.Context, client dynamic.Interface, access *r
 			}
 			page, err := client.Resource(secretGVR).Namespace(namespace).List(ctx, opts)
 			if err != nil {
-				return nil, argoClusterSecretError(err, namespace)
+				return nil, argoClusterSecretError(err, namespace, access)
 			}
 			for i := range page.Items {
 				name, nameOK := secretField(&page.Items[i], "name")
@@ -196,7 +197,7 @@ func destinationError(item *unstructured.Unstructured, problem string) error {
 }
 
 // argoClusterSecretError classifies a failed List of the cluster Secrets.
-func argoClusterSecretError(err error, namespace string) error {
+func argoClusterSecretError(err error, namespace string, access *readAccess) error {
 	errCtx := map[string]any{ctxKeyResource: resourceSecrets}
 
 	if stderrors.Is(err, context.Canceled) || stderrors.Is(err, context.DeadlineExceeded) {
@@ -205,10 +206,20 @@ func argoClusterSecretError(err error, namespace string) error {
 	if apierrors.IsForbidden(err) {
 		return errors.WrapWithContext(errors.ErrCodeUnauthorized,
 			fmt.Sprintf("cannot list secrets %s, so an Argo CD Application's named destination cluster "+
-				"cannot be resolved; grant 'list secrets' %s and re-run", listScope(namespace), listPermissionScope(namespace)),
+				"cannot be resolved%s; grant 'list secrets' %s and re-run",
+				listScope(namespace), access.argoSecretScopeHint(), listPermissionScope(namespace)),
 			err, errCtx)
 	}
 
 	return errors.WrapWithContext(errors.ErrCodeInternal,
 		"failed to list the Argo CD cluster Secrets that resolve a named destination", err, errCtx)
+}
+
+func (a *readAccess) argoSecretScopeHint() string {
+	if a == nil || len(a.namespaces) == 0 {
+		return ""
+	}
+
+	return fmt.Sprintf("; searched Argo CD namespaces %q (configure Options.ArgoNamespaces for custom or multiple instances)",
+		a.listArgoNamespaces())
 }

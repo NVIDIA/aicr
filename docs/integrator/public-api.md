@@ -53,7 +53,7 @@ in the [Go library integration guide](./go-library.md).
 | `pkg/chainsaw` | Internal | In-process Chainsaw assertion executor and read-only operation allowlist used by health checks. |
 | `pkg/chainsawgate` | Internal | Chainsaw-test evaluation and readiness state machine for the standalone `gate` CLI. |
 | `pkg/deprecation` | Internal | Runtime deprecation warnings for the CLI, artifact loaders, and REST handlers. Active deprecations are listed in [Deprecations](../user/deprecations.md). The `Notice` type is the exception: the facade returns it, as [Facade type ownership](#facade-type-ownership) describes. |
-| `pkg/inventory` | Internal | Installed component inventory read from a live cluster, and the at-risk scan. External consumers use `Client.UpgradeCheck` with `aicr.FromCluster`. |
+| `pkg/inventory` | Internal | Installed component inventory read from a live cluster, and the at-risk scan. External consumers use `Client.UpgradeCheck` with `aicr.FromCluster`. The exceptions are `ReadReleases` and `Read`, their input and result types, and the `Options` fields `Client`, `DynamicClient`, `Namespaces`, `ArgoNamespaces`, `OperatorNamespace` and `MaxPages`, which are Public (evolving) for callers that need to control inventory access. The rest stays Internal. |
 | `pkg/runid` | Internal | Run identifiers shared by the validator and the snapshot agent. |
 | `pkg/schema` | Internal | JSON Schema generation from artifact Go types. The committed schemas under `api/aicr/v1/schemas/` are the contract, not this package. |
 | `pkg/testgrid` | Internal | Recipe-to-evidence-dashboard coordinate mapping and dashboard presence. |
