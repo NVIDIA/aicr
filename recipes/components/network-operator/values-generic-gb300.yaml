@@ -47,9 +47,13 @@ maintenance-operator-chart:
 # Scheduling of what the NicClusterPolicy deploys, read by the recipe's
 # manifest, not the chart: deployment* for the Deployments the operator
 # creates from the policy, tolerations for its fabric DaemonSets (DOCA driver,
-# RDMA shared device plugin, NIC configuration daemon). The bundle's
-# scheduling flags do not reach these. An empty list is left out of the
-# policy; an absent one gets the entries below from the manifest.
+# RDMA shared device plugin, NIC configuration daemon).
+# --accelerated-node-toleration adds to tolerations, which the overlay that
+# selects this file restates to make it so; a recipe with the list only here
+# has it replaced by the flag. The other scheduling flags do not reach these.
+# An empty list is left out of the policy. An absent deploymentTolerations
+# gets the entry below from the manifest; an absent tolerations is written by
+# the flag or its default, else by the manifest.
 nicClusterPolicy:
   # A whole NodeAffinity; empty leaves the field out of the policy.
   deploymentNodeAffinity: {}

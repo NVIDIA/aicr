@@ -749,6 +749,41 @@ func TestGenericGB300NicClusterPolicyValues(t *testing.T) {
 	}
 }
 
+// TestGenericGB300NicClusterPolicyTolerationsRestated checks that the generic
+// GB300 overlay restates the NicClusterPolicy tolerations of its values file.
+// The overlay's copy is what makes --accelerated-node-toleration add to the
+// list. The values file's copy states the recipe's default beside the other
+// policy values, where a reader and `aicr query` look for it; nothing renders
+// from it once the overlay sets the path, so only this test keeps it true.
+func TestGenericGB300NicClusterPolicyTolerationsRestated(t *testing.T) {
+	t.Parallel()
+
+	ref, _, _ := genericGB300NicClusterPolicy(t)
+	withoutOverrides := *ref
+	withoutOverrides.Overrides = nil
+	fromFile, err := recipe.GetComponentValuesWithContext(t.Context(), nil, &withoutOverrides)
+	if err != nil {
+		t.Fatalf("resolve network-operator values without the overlay's overrides: %v", err)
+	}
+	const path = "nicClusterPolicy.tolerations"
+	restated, ok := component.GetValueByPath(ref.Overrides, path)
+	if !ok {
+		t.Fatalf("the overlay's overrides do not restate %s, so the toleration flag would replace it", path)
+	}
+	inFile, ok := component.GetValueByPath(fromFile, path)
+	if !ok {
+		t.Fatalf("the values file does not set %s", path)
+	}
+	got, gotErr := yaml.Marshal(restated)
+	want, wantErr := yaml.Marshal(inFile)
+	if gotErr != nil || wantErr != nil {
+		t.Fatalf("marshal %s: overlay %v, values file %v", path, gotErr, wantErr)
+	}
+	if string(got) != string(want) {
+		t.Errorf("%s in the overlay =\n%swant the values file's\n%s", path, got, want)
+	}
+}
+
 // assertDaemonResources checks the nic-configuration-daemon resources of a
 // rendered NicClusterPolicy. An empty wantLimitMem means the policy must set
 // none.

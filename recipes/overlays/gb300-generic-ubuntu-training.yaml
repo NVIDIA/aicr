@@ -104,6 +104,17 @@ spec:
       valuesFile: components/network-operator/values-generic-gb300.yaml
       manifestFiles:
         - components/network-operator/manifests/nic-cluster-policy-generic-gb300.yaml
+      overrides:
+        # Restates the list in values-generic-gb300.yaml: set here,
+        # --accelerated-node-toleration adds to it; set only in the values
+        # file, the flag replaces it. base.yaml sets gpu-operator's
+        # daemonsets.tolerations in its overrides for the same reason.
+        nicClusterPolicy:
+          tolerations:
+            - key: nvidia.com/gpu
+              operator: Exists
+            - key: CriticalAddonsOnly
+              operator: Exists
       dependencyRefs:
         - nfd
         - cert-manager

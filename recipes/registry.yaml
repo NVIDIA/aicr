@@ -253,6 +253,11 @@ components:
           - sriov-network-operator.operator.tolerations
           - node-feature-discovery.master.tolerations
           - node-feature-discovery.gc.tolerations
+      # Read by the generic GB300 NicClusterPolicy manifest for its fabric
+      # DaemonSets, not by the chart; inert in a recipe without that policy.
+      accelerated:
+        tolerationPaths:
+          - nicClusterPolicy.tolerations
 
   - name: gke-nccl-tcpxo
     displayName: gke-nccl-tcpxo
