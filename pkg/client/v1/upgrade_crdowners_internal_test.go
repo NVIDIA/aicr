@@ -528,7 +528,8 @@ func TestUpgradeCheckCRDOwnersFailure(t *testing.T) {
 			if err != nil {
 				t.Fatalf("UpgradeCheck failed on an advisory check's error: %v", err)
 			}
-			if report.CRDOwners.Checked || !strings.Contains(report.CRDOwners.Reason, "forbidden") {
+			reason := report.CRDOwners.Reason
+			if report.CRDOwners.Checked || !strings.HasPrefix(reason, "the check failed: ") || !strings.Contains(reason, "forbidden") {
 				t.Errorf("CRDOwners = %+v, want it unchecked with the cause named", report.CRDOwners)
 			}
 			if failing := rowsFailing(report); report.Summary.Failing != failing {
