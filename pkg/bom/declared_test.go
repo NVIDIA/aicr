@@ -453,39 +453,55 @@ manifests:
 }
 
 func TestDeclaredImagesLaunchedFor(t *testing.T) {
-	d, err := ParseDeclaredImages("c", []byte(declaredValid+strings.TrimPrefix(declaredManifests, "component: c\n")))
-	if err != nil {
-		t.Fatalf("ParseDeclaredImages() error = %v", err)
+	parse := func(data string) *DeclaredImages {
+		t.Helper()
+		d, err := ParseDeclaredImages("c", []byte(data))
+		if err != nil {
+			t.Fatalf("ParseDeclaredImages() error = %v", err)
+		}
+		return d
 	}
+	charts := parse(declaredValid)
+	manifests := parse(declaredManifests)
+	mixed := parse(declaredValid + strings.TrimPrefix(declaredManifests, "component: c\n"))
 	op := "example.com/c/op:v1@sha256:" + testDigest
 
 	tests := []struct {
 		name    string
+		d       *DeclaredImages
 		c       DeployedComponent
 		want    []string
 		wantMsg string // substring, empty when images are expected
 	}{
-		{"helm chart entry", DeployedComponent{Type: TypeHelm, Repository: "https://mirror.example.com", Chart: "c",
-			Version: "1.0.0", ManifestImages: []string{op}}, []string{"mirror.example.com/c/initc:1.0.0"}, ""},
-		{"helm chart with no entry", DeployedComponent{Type: TypeHelm, Repository: "oci://example.com/charts",
+		{"helm chart entry", charts, DeployedComponent{Type: TypeHelm, Repository: "https://mirror.example.com",
+			Chart: "c", Version: "1.0.0", ManifestImages: []string{op}}, []string{"mirror.example.com/c/initc:1.0.0"}, ""},
+		{"helm chart with no entry", charts, DeployedComponent{Type: TypeHelm, Repository: "oci://example.com/charts",
 			Chart: "c", Version: "9.0.0"}, nil, "no entry for chart oci://example.com/charts c@9.0.0"},
-		{"manifest entries of every deployed operator, in file order", DeployedComponent{Type: TypeManifest,
+		{"helm chart in a file that also has manifests entries", mixed, DeployedComponent{Type: TypeHelm,
+			Repository: "https://mirror.example.com", Chart: "c", Version: "1.0.0"}, nil,
+			`component "c": a component that deploys a Helm chart takes charts entries only, not manifests entries`},
+		{"manifest entries of every deployed operator, in file order", manifests, DeployedComponent{Type: TypeManifest,
 			ManifestImages: []string{"example.com/c/helper:v1", op}},
 			[]string{"docker.io/library/alpine:3.10", "example.com/c/helper-init:v1"}, ""},
-		{"manifest with no entry", DeployedComponent{Type: TypeManifest, ManifestImages: []string{"example.com/x:1"}},
-			nil, "no entry for an operator image among the images its manifests deploy"},
-		{"kustomize", DeployedComponent{Type: TypeKustomize}, nil,
-			`component "c" declares images in images.yaml, which does not support a Kustomize source`},
-		{"unknown type", DeployedComponent{Type: "Helm"}, nil,
-			`component "c" has unknown deployment type "Helm", want "helm", "kustomize" or "manifest"`},
-		{"empty type", DeployedComponent{}, nil, `component "c" has unknown deployment type ""`},
-		{"manifest deploying another version of a declared operator", DeployedComponent{Type: TypeManifest,
+		{"manifest with no entry", manifests, DeployedComponent{Type: TypeManifest,
+			ManifestImages: []string{"example.com/x:1"}}, nil,
+			"no entry for an operator image among the images its manifests deploy"},
+		{"manifest in a file that also has charts entries", mixed, DeployedComponent{Type: TypeManifest,
+			ManifestImages: []string{op}}, nil,
+			`component "c": a component that deploys no Helm chart or Kustomize source takes manifests entries only, ` +
+				`not charts entries`},
+		{"manifest deploying another version of a declared operator", manifests, DeployedComponent{Type: TypeManifest,
 			ManifestImages: []string{"example.com/c/helper:v2", op}}, nil,
 			"no entry for operator image example.com/c/helper:v2, which its manifests deploy"},
+		{"kustomize", charts, DeployedComponent{Type: TypeKustomize}, nil,
+			`component "c" declares images in images.yaml, which does not support a Kustomize source`},
+		{"unknown type", charts, DeployedComponent{Type: "Helm"}, nil,
+			`component "c" has unknown deployment type "Helm", want "helm", "kustomize" or "manifest"`},
+		{"empty type", charts, DeployedComponent{}, nil, `component "c" has unknown deployment type ""`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := d.LaunchedFor(tt.c)
+			got, err := tt.d.LaunchedFor(tt.c)
 			if tt.wantMsg != "" {
 				errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, tt.wantMsg)
 				return

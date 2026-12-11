@@ -359,9 +359,18 @@ type DeployedComponent struct {
 // component they are those of the charts entry ChartFor selects, and for a
 // TypeManifest component those of every manifests entry ManifestsFor selects,
 // in file order. It returns the ErrCodeInvalidRequest error ChartFor or
-// ManifestsFor returns, and an ErrCodeInvalidRequest error for a
-// TypeKustomize component or any other Type.
+// ManifestsFor returns, and an ErrCodeInvalidRequest error for a TypeHelm
+// component whose file has manifests entries, a TypeManifest component whose
+// file has charts entries, a TypeKustomize component, or any other Type.
 func (d *DeclaredImages) LaunchedFor(c DeployedComponent) ([]DeclaredImage, error) {
+	switch {
+	case c.Type == TypeHelm && len(d.Manifests) > 0:
+		return nil, d.invalid("a component that deploys a Helm chart takes charts entries only, " +
+			"not manifests entries")
+	case c.Type == TypeManifest && len(d.Charts) > 0:
+		return nil, d.invalid("a component that deploys no Helm chart or Kustomize source takes manifests " +
+			"entries only, not charts entries")
+	}
 	switch c.Type {
 	case TypeHelm:
 		entry, err := d.ChartFor(c.Repository, c.Chart, c.Version)
