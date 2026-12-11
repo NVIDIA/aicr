@@ -149,7 +149,9 @@ const probeValue = "aicr-probe.invalid/probe:probe"
 // manifestReads names each image in templated whose template reads a value
 // from manifestRenders, given that each resolves to its image in chartRender
 // plus manifestRenders. aicr mirror list reads the chart render alone, so it
-// could list such an image at a fallback without a warning.
+// could list such an image at a fallback without a warning. A template reads
+// a manifest value when it does not resolve to its image in chartRender
+// alone, or once probeContainers replaces the values of manifestRenders.
 func manifestReads(templated []bom.DeclaredImage, chartRender []byte, manifestRenders [][]byte) []string {
 	probed := [][]byte{chartRender}
 	for _, r := range manifestRenders {
@@ -159,18 +161,28 @@ func manifestReads(templated []bom.DeclaredImage, chartRender []byte, manifestRe
 		}
 		probed = append(probed, p)
 	}
+	chartOnly, err := bom.IndexRenderedContainers(chartRender)
+	if err != nil {
+		return []string{err.Error()}
+	}
 	containers, err := bom.IndexRenderedContainers(probed...)
 	if err != nil {
 		return []string{err.Error()}
 	}
 	var problems []string
 	for _, d := range templated {
-		if got, err := d.Resolve(containers); err != nil || got != d.Image {
+		if !resolvesTo(d, chartOnly) || !resolvesTo(d, containers) {
 			problems = append(problems, fmt.Sprintf(
 				"template of %s reads a value from a component manifest, which aicr mirror list does not read", d.Image))
 		}
 	}
 	return problems
+}
+
+// resolvesTo reports whether d resolves to its image in rc.
+func resolvesTo(d bom.DeclaredImage, rc *bom.RenderedContainers) bool {
+	got, err := d.Resolve(rc)
+	return err == nil && got == d.Image
 }
 
 // probeContainers returns the YAML documents of data with every container

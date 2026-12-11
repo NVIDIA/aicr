@@ -361,6 +361,10 @@ func TestVerifyTemplates(t *testing.T) {
 			"base: &c {image: example.com/op/operator:1.0.0, env: [{name: INIT_IMAGE, value: example.com/op/initc:1.0.0}]}\n" +
 			"spec:\n  containers: [{<<: [*c], name: op}]\n",
 			wantMsg: readsManifest},
+		{name: "branch a manifest value selects", declared: []bom.DeclaredImage{{Image: "example.com/op/initc:1.0.0",
+			Template: `{{if envOr "USE_INIT" ""}}example.com/op/initc:1.0.0{{else}}example.com/op/other:1.0.0{{end}}`}},
+			chart: opDeployment, manifest: opDeployment + "        env: [{name: USE_INIT, value: \"true\"}]\n",
+			wantMsg: readsManifest},
 		{name: "manifest container the template does not read", declared: initc, chart: render,
 			manifest: opDeployment + "        env: [{name: OTHER, value: x}]\n"},
 		{name: "manifest rendered with the component's values", declared: initc, manifest: templatedEnv,
