@@ -164,7 +164,7 @@ func TestDiscoverSecondaryNetworks_RealManifests(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := discoverSecondaryNetworks(context.Background(), nil, tt.refs)
+			got, err := discoverSecondaryNetworks(context.Background(), nil, tt.refs, nil)
 			if err != nil {
 				t.Fatalf("discoverSecondaryNetworks() error = %v", err)
 			}
@@ -204,7 +204,7 @@ func TestDiscoverSecondaryNetworks_FailsClosed(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := discoverSecondaryNetworks(context.Background(), nil, []recipe.ComponentRef{tt.ref})
+			_, err := discoverSecondaryNetworks(context.Background(), nil, []recipe.ComponentRef{tt.ref}, nil)
 			if err == nil || !strings.Contains(err.Error(), tt.wantErrSub) {
 				t.Fatalf("discoverSecondaryNetworks() error = %v, want substring %q", err, tt.wantErrSub)
 			}
@@ -510,7 +510,7 @@ spec:
 	}}
 	other := recipe.ComponentRef{Name: "other-nets", Namespace: "other", ManifestFiles: []string{"components/other-nets/manifests/nad.yaml"}}
 
-	got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{custom})
+	got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{custom}, nil)
 	if err != nil {
 		t.Fatalf("discoverSecondaryNetworks() error = %v", err)
 	}
@@ -520,7 +520,7 @@ spec:
 		t.Errorf("networks = %+v, want %+v", got.networks, want)
 	}
 
-	_, err = discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{custom, other})
+	_, err = discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{custom, other}, nil)
 	if err == nil || !strings.Contains(err.Error(), "apps/shared is declared twice with different content") {
 		t.Errorf("discoverSecondaryNetworks() error = %v, want the duplicate-declaration failure", err)
 	}
@@ -679,7 +679,7 @@ spec:
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := discoverSecondaryNetworks(context.Background(), dp, tt.refs)
+			got, err := discoverSecondaryNetworks(context.Background(), dp, tt.refs, nil)
 			if tt.wantErrSub != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErrSub) {
 					t.Fatalf("discoverSecondaryNetworks() error = %v, want substring %q", err, tt.wantErrSub)
@@ -798,7 +798,7 @@ spec:
 	custom := recipe.ComponentRef{Name: "custom-nets", Namespace: "apps",
 		ValuesFile: "components/custom-nets/values.yaml", ManifestFiles: []string{"components/custom-nets/manifests/templated.yaml"}}
 
-	got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{custom})
+	got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{custom}, nil)
 	if err != nil {
 		t.Fatalf("discoverSecondaryNetworks() error = %v", err)
 	}
@@ -811,11 +811,11 @@ spec:
 			ValuesFile: "components/plain/values-only-in-data.yaml", ManifestFiles: files}
 	}
 	if _, err := discoverSecondaryNetworks(context.Background(), dp,
-		[]recipe.ComponentRef{unresolvable("components/plain/manifests/configmap.yaml")}); err != nil {
+		[]recipe.ComponentRef{unresolvable("components/plain/manifests/configmap.yaml")}, nil); err != nil {
 		t.Errorf("an untemplated file without a kind name failed discovery: %v", err)
 	}
 	if _, err := discoverSecondaryNetworks(context.Background(), dp,
-		[]recipe.ComponentRef{unresolvable("components/plain/manifests/templated.yaml")}); err == nil {
+		[]recipe.ComponentRef{unresolvable("components/plain/manifests/templated.yaml")}, nil); err == nil {
 		t.Error("a templated file whose values cannot be resolved passed discovery, want an error")
 	}
 }
@@ -875,7 +875,7 @@ spec:
 	// A ref with no manifest reads nothing, so only the loop's own check
 	// reports the canceled context; SecondaryNetworks would report it on
 	// entry, so the loop is called directly.
-	_, err = discoverSecondaryNetworks(canceled, dp, []recipe.ComponentRef{{Name: "gpu-operator"}})
+	_, err = discoverSecondaryNetworks(canceled, dp, []recipe.ComponentRef{{Name: "gpu-operator"}}, nil)
 	errorstest.WantReportedCode(t, err, errors.ErrCodeCanceled)
 }
 
@@ -897,7 +897,7 @@ items:
 `),
 	})
 	ref := recipe.ComponentRef{Name: "custom-nets", Namespace: "custom", ManifestFiles: []string{"components/custom-nets/manifests/list.yaml"}}
-	got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref})
+	got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref}, nil)
 	if err != nil {
 		t.Fatalf("discoverSecondaryNetworks() error = %v", err)
 	}
@@ -923,9 +923,24 @@ func TestDiscoverSecondaryNetworks_ConfiguredSriovPrefix(t *testing.T) {
 		Namespace:     testNetworkOperatorNamespace,
 		ManifestFiles: []string{"components/sriov-ib-networks/manifests/nvke-gb200.yaml"},
 	}}
-	got, err := discoverSecondaryNetworks(t.Context(), nil, refs)
+	got, err := discoverSecondaryNetworks(t.Context(), nil, refs, nil)
 	if err != nil {
 		t.Fatalf("discoverSecondaryNetworks() error = %v", err)
+	}
+	// A bundle that leaves the operator out deploys the networks without
+	// its configured prefix, so they request the operator's default.
+	omitted, err := discoverSecondaryNetworks(t.Context(), nil, refs,
+		&Deployment{Deployer: "helm", Components: map[string]bool{sriovIBNetworksComponent: true}})
+	if err != nil {
+		t.Fatalf("discoverSecondaryNetworks() without the operator error = %v", err)
+	}
+	if len(omitted.networks) != len(got.networks) {
+		t.Fatalf("without the operator, %d networks derived, want %d", len(omitted.networks), len(got.networks))
+	}
+	for _, n := range omitted.networks {
+		if !strings.HasPrefix(n.Resource, SriovOperatorResourcePrefix+"/") {
+			t.Errorf("without the operator, network %s probes %s; want the default %s/ prefix", n.Name, n.Resource, SriovOperatorResourcePrefix)
+		}
 	}
 	fabric, err := RDMAFabricResources(t.Context(), nil, ncp, refs)
 	if err != nil {
@@ -984,7 +999,7 @@ func TestDiscoverSecondaryNetworks_KindSpelledWithAnEscape(t *testing.T) {
 	})
 	ref := recipe.ComponentRef{Name: "custom-nets", Namespace: "apps",
 		ManifestFiles: []string{"components/custom-nets/manifests/nad.yaml"}}
-	got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref})
+	got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref}, nil)
 	if err != nil {
 		t.Fatalf("discoverSecondaryNetworks() error = %v", err)
 	}
@@ -1012,7 +1027,7 @@ func TestDiscoverSecondaryNetworks_SkipsHelmNotesAndPartials(t *testing.T) {
 		"components/custom-nets/manifests/_fragment.yaml",
 		"components/custom-nets/manifests/nad.yaml",
 	}}
-	got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref})
+	got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref}, nil)
 	if err != nil {
 		t.Fatalf("discoverSecondaryNetworks() error = %v", err)
 	}
@@ -1035,7 +1050,7 @@ func TestDiscoverSecondaryNetworks_TypedListItemWithoutKind(t *testing.T) {
 		dp := providertest.NewMap(map[string][]byte{"components/custom-nets/manifests/nads.yaml": []byte(manifest)})
 		ref := recipe.ComponentRef{Name: "custom-nets", Namespace: "apps",
 			ManifestFiles: []string{"components/custom-nets/manifests/nads.yaml"}}
-		got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref})
+		got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref}, nil)
 		if err != nil {
 			t.Fatalf("%s: discoverSecondaryNetworks() error = %v", name, err)
 		}
@@ -1091,7 +1106,7 @@ func TestDiscoverSecondaryNetworks_DeployerDependentNetwork(t *testing.T) {
 			dp := providertest.NewMap(map[string][]byte{path: []byte(strings.Replace(nad, "name: rdma-net", "name: "+tc.nadName, 1))})
 			ref := tc.ref
 			ref.ManifestFiles = []string{path}
-			got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref})
+			got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref}, nil)
 			if tc.wantErr {
 				if err == nil {
 					t.Errorf("%s: discoverSecondaryNetworks() = %v, want an error", tc.name, networkKeys(got.networks))
@@ -1121,7 +1136,7 @@ func TestDiscoverSecondaryNetworks_DeployerDependentNetwork(t *testing.T) {
 		dp := providertest.NewMap(map[string][]byte{path: []byte(template)})
 		ref := recipe.ComponentRef{Name: "custom-nets", Namespace: "apps", ManifestFiles: []string{path},
 			Overrides: map[string]any{"rdmaCni": map[string]any{"enabled": false}}}
-		got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref})
+		got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref}, nil)
 		if err == nil {
 			t.Fatalf("discoverSecondaryNetworks() = %v, %v, want an error", networkKeys(got.networks), got.poolSubnets)
 		}
@@ -1136,7 +1151,7 @@ func TestDiscoverSecondaryNetworks_DeployerDependentNetwork(t *testing.T) {
 		path := "components/custom-nets/manifests/nad.yaml"
 		dp := providertest.NewMap(map[string][]byte{path: []byte(strings.Replace(nad, "name: rdma-net", "name: {{ .Chart.Name }}-net", 1))})
 		ref := recipe.ComponentRef{Name: "custom-nets", Namespace: "apps", PreManifestFiles: []string{path}}
-		got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref})
+		got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref}, nil)
 		if err == nil {
 			t.Fatalf("discoverSecondaryNetworks() = %v, want an error", networkKeys(got.networks))
 		}
@@ -1154,7 +1169,7 @@ func TestDiscoverSecondaryNetworks_DeployerDependentNetwork(t *testing.T) {
 		dp := providertest.NewMap(map[string][]byte{path: []byte(template)})
 		ref := recipe.ComponentRef{Name: "custom-nets", Namespace: "apps", ManifestFiles: []string{path},
 			Overrides: map[string]any{"rdmaCni": map[string]any{"enabled": false}}}
-		got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref})
+		got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref}, nil)
 		if err != nil {
 			t.Fatalf("discoverSecondaryNetworks() error = %v", err)
 		}
@@ -1169,7 +1184,7 @@ func TestDiscoverSecondaryNetworks_DeployerDependentNetwork(t *testing.T) {
 			dp := providertest.NewMap(map[string][]byte{path: []byte(tt.gate + "\n" + nad + "{{- end }}\n")})
 			ref := recipe.ComponentRef{Name: "custom-nets", Namespace: "apps", ManifestFiles: []string{path},
 				Overrides: map[string]any{"rdmaCni": map[string]any{"enabled": tt.enabled}}}
-			got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref})
+			got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref}, nil)
 			if tt.wantErr {
 				if err == nil {
 					t.Fatalf("discoverSecondaryNetworks() = %v, want an error", networkKeys(got.networks))
@@ -1234,7 +1249,7 @@ func TestDiscoverSecondaryNetworks_UnknownDeploymentInputs(t *testing.T) {
 			dp := providertest.NewMap(map[string][]byte{path: []byte(tt.template)})
 			ref := recipe.ComponentRef{Name: "custom-nets", Namespace: tt.namespace, ManifestFiles: []string{path},
 				Overrides: map[string]any{"rdmaCni": map[string]any{"enabled": tt.enabled}}}
-			got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref})
+			got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref}, nil)
 			if tt.wantErr != "" {
 				if err == nil {
 					t.Fatalf("discoverSecondaryNetworks() = %v, want an error", networkKeys(got.networks))
@@ -1279,7 +1294,7 @@ func TestDiscoverSecondaryNetworks_ProbeRenderFailure(t *testing.T) {
 			dp := providertest.NewMap(map[string][]byte{path: []byte(tt.template)})
 			ref := recipe.ComponentRef{Name: "custom-nets", Namespace: "apps", Chart: "upstream",
 				Source: "https://example.invalid/charts", Version: "1.2.3", ManifestFiles: []string{path}}
-			got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref})
+			got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref}, nil)
 			if tt.wantErr {
 				if err == nil {
 					t.Fatalf("discoverSecondaryNetworks() = %v, want an error", networkKeys(got.networks))
@@ -1323,7 +1338,7 @@ func TestDiscoverSecondaryNetworks_ProbeDecodeFailure(t *testing.T) {
 			dp := providertest.NewMap(map[string][]byte{path: []byte(tt.template)})
 			ref := recipe.ComponentRef{Name: "custom-nets", Namespace: "apps", Chart: "upstream",
 				Source: "https://example.invalid/charts", Version: "1.2.3", ManifestFiles: []string{path}}
-			got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref})
+			got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref}, nil)
 			if tt.wantErr {
 				if err == nil {
 					t.Fatalf("discoverSecondaryNetworks() = %v, want an error", networkKeys(got.networks))
@@ -1352,14 +1367,14 @@ func TestDiscoverSecondaryNetworks_EveryProbeFails(t *testing.T) {
 	path := "components/custom-nets/manifests/nad.yaml"
 	dp := providertest.NewMap(map[string][]byte{path: []byte(template)})
 	ref := recipe.ComponentRef{Name: "custom-nets", ManifestFiles: []string{path}}
-	local, flux, err := networkManifest(context.Background(), dp, ref, path, false)
+	local, _, flux, err := networkManifest(context.Background(), dp, ref, path, false, nil)
 	if err != nil {
 		t.Fatalf("networkManifest() error = %v", err)
 	}
 	if len(local) == 0 || flux == nil || len(flux) != 0 {
 		t.Fatalf("networkManifest() = %d local bytes, flux %v; want a local rendering and an empty, non-nil flux", len(local), flux)
 	}
-	got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref})
+	got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref}, nil)
 	if err != nil {
 		t.Fatalf("discoverSecondaryNetworks() error = %v", err)
 	}
@@ -1396,7 +1411,7 @@ func TestDiscoverSecondaryNetworks_ProbeNamespaceAfterSkippedProbe(t *testing.T)
 			dp := providertest.NewMap(map[string][]byte{path: []byte(guard + nad(tt.namespaceLine))})
 			ref := recipe.ComponentRef{Name: "custom-nets", Chart: "upstream", Source: "https://example.invalid/charts",
 				Version: "1.2.3", ManifestFiles: []string{path}}
-			got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref})
+			got, err := discoverSecondaryNetworks(context.Background(), dp, []recipe.ComponentRef{ref}, nil)
 			if tt.wantErr {
 				if err == nil {
 					t.Fatalf("discoverSecondaryNetworks() = %v, want an error", networkKeys(got.networks))

@@ -42,8 +42,10 @@
 #   a firmware limit, not a tuning choice: eight ports give eight VFs in
 #   total, one per rail, so a second pod per node cannot take a rail.
 #
-#   No ib_ipoib, and no rdma-modules dependency. GB200's VF netdevs are IPoIB
-#   children; RoCE VF netdevs are plain Ethernet.
+#   RoCE VF netdevs are plain Ethernet, so ib_ipoib goes unused here (GB200's
+#   are IPoIB children). rdma-modules is still required: it loads rdma_ucm,
+#   without which NFD never sets the rdma.available label these policies
+#   select on (see below).
 #
 #   NO VF attributes at all -- no linkState, no trust, no spoofChk. GB200 sets
 #   linkState: enable; it cannot be used here. Measured: the PF driver refuses

@@ -92,9 +92,10 @@ operator:
 ```
 
 **4. Declare the images the operator launches.** If the chart's operator
-starts or injects images that no rendered `image:` field names, list them in
-`recipes/components/my-operator/images.yaml` so the BOM and `aicr mirror list`
-include them. See
+starts or injects images that the BOM does not find in the render, either in
+an `image:` field or as a container argument or environment value, list them
+in `recipes/components/my-operator/images.yaml` so the BOM and
+`aicr mirror list` include them. See
 [Declared Images](#declared-images).
 
 **5. Optional blocks** on the registry entry:
@@ -569,8 +570,22 @@ PR. Still run `make bom-docs` locally on any chart-touching change.
 
 Apart from the driver images whose tags it completes from the recipe and the
 images a component declares in its `images.yaml`, `aicr mirror list` finds
-the images a rendered chart or manifest names, so it misses other images an
-operator launches or injects at run time.
+the images a rendered chart or manifest names. In a
+mapping with a nonempty scalar `image:` field, set directly or through a YAML
+merge key, it also checks each whole `args`, `command` and `env` value and
+the part after the first `=` in an `args` or `command` element that starts
+with `-`. It lists such a value when it is a tagged or digested reference
+whose registry host contains a `.` or is `localhost`, optionally with a port,
+and whose tag is not a Kubernetes taint effect. It skips an `env` value that a
+later entry of the same name always replaces. The check applies to any such
+mapping, including a custom resource's component spec, such as a
+NicClusterPolicy `ofedDriver` with `image:` and `env`. A mapping without such
+an `image:` field is not checked this way. `aicr mirror list` misses other
+images an operator launches or injects at run time, such as one whose tag the
+operator appends itself, one named without such a registry host
+(`nvidia/cuda:12.8.0`), one inside a shell command, or one tagged with a
+Kubernetes taint effect such as `NoSchedule`.
+
 `tools/mirror-coverage` prints each image a cluster's pods request that the
 list does not name in the requested form. It compares the image of every
 regular, init and ephemeral container in the pod specs, injected ones such as
@@ -669,7 +684,12 @@ often launches more at run time, such as the operands it starts, the init
 containers it injects, or a proxy for each resource it manages. Some of
 those names are compiled into the operator, so no render can find them.
 The BOM and `aicr mirror list` also read
-`recipes/components/<name>/images.yaml`, which lists them by hand.
+`recipes/components/<name>/images.yaml`, which lists them by hand. An image
+the chart passes to its operator as a container argument or environment value
+is found from the render only under the rules in
+[Checking a cluster's running images](#checking-a-clusters-running-images).
+Declare any other such image, such as `nvidia/cuda:12.8.0` or one inside a
+shell command.
 
 ```yaml
 component: example-operator
@@ -684,7 +704,7 @@ charts:
 
 - A `charts` entry is the unit the file is keyed on. It names a chart by
   repository, chart and version, like `crds.yaml`, so a pin bump has no
-  entry until someone reads the operator's images at the new version.
+  entry until someone adds one for the new version.
 - `launched` lists the images the chart's operator launches at run time.
   Each image is the reference at the component's default values, with a
   tag or digest. Its `source` says where the reference comes from, such
@@ -728,13 +748,58 @@ charts:
   it resolves to `image`, and `aicr mirror list` resolving it, follow in
   [#3659](https://github.com/NVIDIA/aicr/issues/3659). A reference the
   operator compiles in, which no value changes, needs no template.
-- A second list in the same entry, `rendered`, for images the chart
-  renders only behind a value the default values leave off, follows in
-  [#3662](https://github.com/NVIDIA/aicr/issues/3662).
+- `rendered` lists the images the chart renders by tag at the component's
+  values, each with how to pin it by digest. An entry needs `launched`,
+  `rendered`, or both. Each item's `image` is the reference the chart
+  renders, with its tag, and the item has exactly one of a non-empty
+  `pins` and `blockedBy`. One item covers one image, and its `pins` list
+  every values path that renders that image. `blockedBy` is the https URL
+  of the upstream issue, for an image no chart value can pin. Each pin
+  names one value that pins the image, as a dot-separated path into the
+  chart's values, in exactly one form:
+
+  ```yaml
+  rendered:
+    - image: registry.example.com/example/operator:v1.2.0
+      pins:
+        - reference: operator.image  # the value holds <repository>@sha256:<digest>
+    - image: registry.example.com/example/webhook:v1.2.0
+      pins:
+        - digest: webhook.image.digest  # the value holds sha256:<digest>
+          clearTag: webhook.image.tag   # optional, set to ""
+    - image: registry.example.com/example/sidecar:v1.2.0
+      pins:  # two values render this image
+        - tag: controller.sidecar.image.tag  # the value holds <tag>@sha256:<digest>
+        - tag: worker.sidecar.image.tag
+    - image: registry.example.com/example/helper:v1.2.0
+      blockedBy: https://github.com/example/example/issues/1
+  ```
+
+  Read each path from the chart's templates at that version, not from the
+  value's name. An entry with no `rendered` list, or an empty one, has not
+  recorded its rendered images. A non-empty list must name every image the
+  chart renders that is not already pinned by digest, and no other.
+
+  Nothing checks a list against the chart or writes its pins yet. Both
+  follow in [#3662](https://github.com/NVIDIA/aicr/issues/3662).
 - The file is parsed fail-closed. An unknown key, a second YAML document,
   a `component` other than the directory name, a duplicate entry or image,
-  an image with no tag or digest, an image with no `source`, and a
-  template that does not parse are all errors.
+  an entry with no launched or rendered image, a launched image with no tag
+  or digest, a launched image with no `source`, and a template that does
+  not parse are all errors. So is a
+  rendered item whose image has no tag or has a digest, that has both or
+  neither of `pins` and `blockedBy`, whose `pins` is empty, that has a pin
+  with no form or several or that sets `clearTag` without `digest`, that
+  has a path that is empty or malformed or that overlaps another path of
+  any pin of the same or another item, or whose `blockedBy` is not an https
+  URL with a hostname and no credentials.
+- `launchingComponents` in `pkg/bom/declared.go` names the components
+  whose operators launch images. Every entry of such a component must list
+  `launched` images, so an entry of one that lists only `rendered` images
+  makes the file invalid. The parser enforces this, so every reader fails
+  on it: `make bom-docs`, `make lint` (through `bom-pinning-check`),
+  `TestDeclaredImagesAnchored` and `aicr mirror list`. Add a component
+  there only if every entry must list launched images.
 
 **Lookup.** The BOM lists each entry's `launched` images under the chart
 version it surveys, both the registry pin and every overlay or mixin
@@ -755,21 +820,26 @@ repository are duplicates.
 `make qualify` fail when a surveyed version has no entry, when several
 entries from other repositories match, when the file is invalid, when a
 component that deploys no Helm chart has the file, or when a component in
-`declaredRequiredComponents` in `tools/bom/declared.go` has no file.
+`launchingComponents` in `pkg/bom/declared.go` has no file. An entry of
+such a component that lists no `launched` images makes the file invalid.
 
 `TestDeclaredImagesAnchored` in `tools/bom` fails `make test` when the
 file no longer matches the chart pins AICR ships. It looks up each chart
 pin the registry or a leaf recipe deploys, and each version the BOM
 surveys, the way the BOM does. It fails when one of them resolves to no
-entry, when an entry matches none of them, or when a component in
-`declaredRequiredComponents` has no file. A pin bump therefore cannot
-merge until someone re-reads the images the operator launches at the new
-pin and adds its entry, and the entry for the old pin goes in the same
-change once nothing pins it. The test reads the recipes and the registry
-only, and renders no chart. In CI it runs in the `Race + coverage` job of
-the merge gate's `tests` job, which runs for every change outside
-`docs/`, Markdown and `LICENSE`, so a pin bump that touches only
-`recipes/` runs it.
+entry, when an entry matches none of them, when the file is invalid, or
+when a component in `launchingComponents` has no file. A pin bump
+therefore cannot merge until it adds an entry for the new pin. The test
+checks only that the entry exists and parses, not that what it lists
+matches the new version, so re-reading the images the operator launches
+at the new pin and, for any `rendered` list, which images the chart
+renders by tag and every values path that renders each, is a manual
+check. The entry for the old pin goes in the same
+change once nothing pins it. The test reads the recipes
+and the registry only, and renders no chart. In CI it runs in the
+`Race + coverage` job of the merge gate's `tests` job, which runs for
+every change outside `docs/`, Markdown and `LICENSE`, so a pin bump that
+touches only `recipes/` runs it.
 
 **`aicr mirror list`.** For each component a recipe deploys, `mirror list`
 adds the `launched` images of the entry for the chart repository, chart

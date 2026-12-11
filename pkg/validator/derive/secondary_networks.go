@@ -22,6 +22,8 @@ import (
 	"log/slog"
 	"maps"
 	"net/netip"
+	pathpkg "path"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"sort"
@@ -134,6 +136,20 @@ type declaredSecondaryNetworks struct {
 //   - ErrCodeInternal when a manifest cannot be read, rendered or parsed, or
 //     one NAD or IPPool is declared twice with different content.
 func SecondaryNetworks(ctx context.Context, dp recipe.DataProvider, refs []recipe.ComponentRef) (*v1.SecondaryNetworks, error) {
+	return SecondaryNetworksDeployed(ctx, dp, refs, nil)
+}
+
+// SecondaryNetworksDeployed is SecondaryNetworks for a recipe deployed by the
+// bundle deployment describes (ReadDeployment). Each manifest is rendered
+// once, as that bundle's deployer renders it: for Flux, with the chart
+// version and namespace the bundle records, so a network whose name,
+// namespace or presence depends on them is derived as Flux deployed it. A nil
+// deployment is SecondaryNetworks.
+//
+// Errors are SecondaryNetworks', and ErrCodeInvalidRequest when a Flux
+// bundle builds no chart from a component's network manifests, since it was
+// then not built from this recipe.
+func SecondaryNetworksDeployed(ctx context.Context, dp recipe.DataProvider, refs []recipe.ComponentRef, deployment *Deployment) (*v1.SecondaryNetworks, error) {
 	// Checked before filtering: with every ref disabled, no derivation would
 	// observe the context.
 	if err := ctx.Err(); err != nil {
@@ -145,7 +161,7 @@ func SecondaryNetworks(ctx context.Context, dp recipe.DataProvider, refs []recip
 			enabled = append(enabled, ref)
 		}
 	}
-	declared, err := discoverSecondaryNetworks(ctx, dp, enabled)
+	declared, err := discoverSecondaryNetworks(ctx, dp, enabled, deployment)
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +206,8 @@ func SecondaryNetworks(ctx context.Context, dp recipe.DataProvider, refs []recip
 // spells a kind play any part.
 //
 // dp is the data provider the manifests and values are read from; nil reads
-// the embedded catalog.
+// the embedded catalog. deployment, when not nil, is the bundle that deployed
+// the recipe (networkManifest).
 //
 // Fail-closed contract: a read, render, or parse failure is an error, and so
 // is the same NAD or IPPool declared twice with different content, or a
@@ -198,24 +215,41 @@ func SecondaryNetworks(ctx context.Context, dp recipe.DataProvider, refs []recip
 // bundle formats' (networkManifest), since the networks deployed then depend
 // on the deployer. "Could not derive the networks" must never read as "the
 // recipe ships none".
-func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, refs []recipe.ComponentRef) (declaredSecondaryNetworks, error) {
+func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, refs []recipe.ComponentRef, deployment *Deployment) (declaredSecondaryNetworks, error) {
 	out := declaredSecondaryNetworks{poolSubnets: map[string]netip.Prefix{}}
 	byKey := map[string]secondaryNetwork{}
 	// sriovPrefix is the SR-IOV operator's resource prefix, resolved once, when
 	// a network manifest is first found, from the recipe's network-operator
 	// values as the fabric check resolves it.
 	var sriovPrefix string
-
+	// deployed are the refs the bundle deploys; the SR-IOV prefix is
+	// resolved from them too, so an operator the bundle left out does not
+	// set it.
+	deployed := make([]recipe.ComponentRef, 0, len(refs))
 	for _, ref := range refs {
+		if deployment.deploys(ref.Name) {
+			deployed = append(deployed, ref)
+			continue
+		}
+		if err := checkOmittedComponent(goCtx, dp, ref); err != nil {
+			return declaredSecondaryNetworks{}, err
+		}
+	}
+
+	for _, ref := range deployed {
 		if err := goCtx.Err(); err != nil {
 			return declaredSecondaryNetworks{}, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "deriving secondary networks from the recipe catalog")
 		}
 		paths := append(append([]string(nil), ref.PreManifestFiles...), ref.ManifestFiles...)
+		// charts holds the ref's rendered Flux charts, by whether they are
+		// built from its pre-manifests.
+		charts := map[bool]fluxChart{}
 		for i, path := range paths {
 			if !v1.DeploysObjects(path) {
 				continue
 			}
-			local, flux, err := networkManifest(goCtx, dp, ref, path, i < len(ref.PreManifestFiles))
+			local, localNamespace, flux, err := manifestRenderings(goCtx, dp, ref, path,
+				i < len(ref.PreManifestFiles), deployment, charts)
 			if err != nil {
 				return declaredSecondaryNetworks{}, err
 			}
@@ -239,6 +273,11 @@ func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, re
 			anyNetwork := slices.ContainsFunc(objects, isSecondaryNetworkObject)
 			for _, rendering := range flux {
 				decoded, derr := renderedObjects(rendering.rendered)
+				if derr != nil && deployment != nil {
+					// Not a guess: the digest stand-ins are both values
+					// helm-controller can render with.
+					return declaredSecondaryNetworks{}, parseFailed(derr)
+				}
 				if derr != nil {
 					slog.Debug("secondary network manifest does not decode under a Flux probe value; skipping that comparison",
 						"manifest", path, "component", ref.Name, "namespace", rendering.namespace, "error", derr)
@@ -256,11 +295,11 @@ func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, re
 					"manifest", path, "component", ref.Name)
 			}
 			if sriovPrefix == "" {
-				if sriovPrefix, err = operatorResourcePrefix(goCtx, dp, refs); err != nil {
+				if sriovPrefix, err = operatorResourcePrefix(goCtx, dp, deployed); err != nil {
 					return declaredSecondaryNetworks{}, err
 				}
 			}
-			networks, pools, err := secondaryNetworksFromObjects(objects, ref.Namespace, sriovPrefix)
+			networks, pools, err := secondaryNetworksFromObjects(objects, localNamespace, sriovPrefix)
 			if err != nil {
 				return declaredSecondaryNetworks{}, parseFailed(err)
 			}
@@ -270,6 +309,13 @@ func discoverSecondaryNetworks(goCtx context.Context, dp recipe.DataProvider, re
 					return declaredSecondaryNetworks{}, parseFailed(ferr)
 				}
 				if !sameSecondaryNetworks(networks, fluxNetworks) || !maps.Equal(pools, fluxPools) {
+					if deployment != nil {
+						return declaredSecondaryNetworks{}, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+							"manifest %s for component %s declares different secondary networks when Flux pulls its chart "+
+								"from an OCI artifact, whose chart version helm-controller gives the artifact digest as build "+
+								"metadata unless chart digest tracking is disabled: the networks deployed depend on the digest, "+
+								"so do not use .Chart.Version's build metadata in them", path, ref.Name))
+					}
 					return declaredSecondaryNetworks{}, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
 						"manifest %s for component %s declares different secondary networks as Flux renders it in the cluster, "+
 							"with Helm's default and its own chart and namespace, than as the local bundle formats render it, "+
@@ -328,31 +374,37 @@ var templateActionOpen = []byte("{{")
 // for every deployer and returns a nil flux; every other file is rendered and
 // returns a non-nil one. A local render failure is an error; a Flux rendering
 // that fails under a probe value is left out, since the probe is a guess.
-func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, path string, pre bool) (local []byte, flux []fluxRendering, err error) {
+//
+// localNamespace is the release namespace local's objects default to. A
+// non-nil deployment of a deployer other than Flux ships the local
+// rendering, so flux is then nil; a Flux deployment is rendered by
+// fluxChartRenderings instead.
+func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, path string, pre bool, deployment *Deployment) (local []byte, localNamespace string, flux []fluxRendering, err error) {
+	localNamespace = ref.Namespace
 	content, err := recipe.GetManifestContentWithContext(goCtx, dp, path)
 	if err != nil {
-		return nil, nil, catalogReadError(goCtx, err,
+		return nil, "", nil, catalogReadError(goCtx, err,
 			fmt.Sprintf("failed to load manifest %s for component %s", path, ref.Name))
 	}
 	if !bytes.Contains(content, templateActionOpen) {
-		return content, nil, nil
+		return content, localNamespace, nil, nil
 	}
 	if err = goCtx.Err(); err != nil {
-		return nil, nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout,
+		return nil, "", nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout,
 			fmt.Sprintf("interrupted while rendering secondary network manifest %s", path))
 	}
 	values, err := recipe.GetComponentValuesWithContext(goCtx, dp, &ref)
 	if err != nil {
-		return nil, nil, catalogReadError(goCtx, err,
+		return nil, "", nil, catalogReadError(goCtx, err,
 			fmt.Sprintf("failed to resolve effective values for component %s", ref.Name))
-	}
-	renderFailed := func(err error) error {
-		return errors.Wrap(errors.ErrCodeInternal,
-			fmt.Sprintf("failed to render secondary network manifest %s for component %s", path, ref.Name), err)
 	}
 	input := componentRenderInput(ref, values)
 	if local, err = manifest.Render(content, input); err != nil {
-		return nil, nil, renderFailed(err)
+		return nil, "", nil, errors.Wrap(errors.ErrCodeInternal,
+			fmt.Sprintf("failed to render secondary network manifest %s for component %s", path, ref.Name), err)
+	}
+	if deployment != nil {
+		return local, localNamespace, nil, nil
 	}
 	input.SprigDefault = true
 	input.ChartName = fluxdeployer.ManifestChartName(ref, pre)
@@ -375,8 +427,196 @@ func networkManifest(goCtx context.Context, dp recipe.DataProvider, ref recipe.C
 		}
 		flux = append(flux, fluxRendering{rendered: rendered, namespace: namespace})
 	}
-	return local, flux, nil
+	return local, localNamespace, flux, nil
 }
+
+// manifestRenderings returns path's renderings for discovery: networkManifest's
+// without a Flux deployment, and with one the renderings of path in the chart
+// the bundle builds from it (fluxChartRenderings), the first as local and the
+// rest as flux. charts caches ref's rendered charts by pre.
+func manifestRenderings(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, path string, pre bool,
+	deployment *Deployment, charts map[bool]fluxChart) (local []byte, localNamespace string, flux []fluxRendering, err error) {
+
+	if !deployment.isFlux() {
+		return networkManifest(goCtx, dp, ref, path, pre, deployment)
+	}
+	chartName := fluxdeployer.ManifestChartName(ref, pre)
+	deployed, ok := deployment.FluxCharts[chartName]
+	if !ok {
+		// The bundler builds no chart when every manifest renders empty, so a
+		// missing chart is an error only for a manifest that declares a
+		// network; one that declares none deploys nothing to probe.
+		declares, derr := localDeclaresNetwork(goCtx, dp, ref, path)
+		if derr != nil {
+			return nil, "", nil, derr
+		}
+		if declares {
+			return nil, "", nil, errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+				"the bundle builds no Flux chart %s for component %s, whose manifest %s declares secondary networks: "+
+					"pass the bundle built from the recipe being validated", chartName, ref.Name, path))
+		}
+		return nil, "", nil, nil
+	}
+	chart, cached := charts[pre]
+	if !cached {
+		if chart, err = fluxChartRenderings(goCtx, dp, ref, pre, chartName, deployed); err != nil {
+			return nil, "", nil, err
+		}
+		charts[pre] = chart
+	}
+	renderings := chart.renderings[fluxTemplateName(fluxdeployer.ManifestChartName(ref, pre), path)]
+	if len(renderings) == 0 {
+		return nil, "", nil, errors.New(errors.ErrCodeInternal, fmt.Sprintf(
+			"rendering Flux chart %s produced no output for manifest %s", fluxdeployer.ManifestChartName(ref, pre), path))
+	}
+	for _, rendered := range renderings[1:] {
+		flux = append(flux, fluxRendering{rendered: rendered, namespace: chart.namespace})
+	}
+	return renderings[0], chart.namespace, flux, nil
+}
+
+// localRendering is a deployment whose deployer ships the local rendering,
+// which networkManifest then returns alone.
+var localRendering = &Deployment{Deployer: "local"}
+
+// localDeclaresNetwork reports whether path declares a secondary network as
+// the local bundle formats render it with ref's values: what the recipe
+// declares, for a manifest the bundle does not deploy.
+func localDeclaresNetwork(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, path string) (bool, error) {
+	local, _, _, err := networkManifest(goCtx, dp, ref, path, false, localRendering)
+	if err != nil {
+		return false, err
+	}
+	objects, err := renderedObjects(local)
+	if err != nil {
+		return false, errors.Wrap(errors.ErrCodeInternal,
+			fmt.Sprintf("failed to parse secondary networks in manifest %s for component %s", path, ref.Name), err)
+	}
+	return slices.ContainsFunc(objects, isSecondaryNetworkObject), nil
+}
+
+// checkOmittedComponent fails when ref, a component the bundle does not
+// deploy, has a manifest that declares a secondary network: the check would
+// otherwise skip that network as absent from the recipe, which it is not.
+// The bundler leaves out components that declare none, such as
+// dra-node-labeler without DRA eviction.
+func checkOmittedComponent(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef) error {
+	for _, path := range append(append([]string(nil), ref.PreManifestFiles...), ref.ManifestFiles...) {
+		if !v1.DeploysObjects(path) {
+			continue
+		}
+		declares, err := localDeclaresNetwork(goCtx, dp, ref, path)
+		if err != nil {
+			return err
+		}
+		if declares {
+			return errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+				"the bundle does not deploy component %s, whose manifest %s declares secondary networks: "+
+					"validate with the recipe.yaml the bundle was built from, or pass a bundle that deploys the component",
+				ref.Name, path))
+		}
+	}
+	return nil
+}
+
+// fluxChart is the chart a Flux bundle builds from one component's
+// pre-manifests or manifests, rendered: each deployed file's renderings, one
+// per chart version (fluxChartVersions), by its template name
+// (fluxTemplateName), and the namespace its objects default to.
+type fluxChart struct {
+	renderings map[string][][]byte
+	namespace  string
+}
+
+// fluxChartRenderings renders the chart deployment's Flux bundle builds from
+// ref's pre-manifests (pre) or manifests as Helm renders it: every file of
+// the chart, partials included, in one template set, so a manifest that
+// includes, templates or overrides a block with another file's define renders
+// as Flux renders it. It uses Helm's default, the chart's name (chartName),
+// and the version and namespace the bundle records for it (deployed), once
+// per version fluxChartVersions gives. A read or render failure is an error.
+func fluxChartRenderings(goCtx context.Context, dp recipe.DataProvider, ref recipe.ComponentRef, pre bool,
+	chartName string, deployed FluxChart) (fluxChart, error) {
+
+	paths := ref.ManifestFiles
+	if pre {
+		paths = ref.PreManifestFiles
+	}
+	files := make(map[string][]byte, len(paths))
+	templated := false
+	for _, file := range paths {
+		content, err := recipe.GetManifestContentWithContext(goCtx, dp, file)
+		if err != nil {
+			return fluxChart{}, catalogReadError(goCtx, err,
+				fmt.Sprintf("failed to load manifest %s for component %s", file, ref.Name))
+		}
+		files[fluxTemplateName(chartName, file)] = content
+		templated = templated || bytes.Contains(content, templateActionOpen)
+	}
+	var values map[string]any
+	if templated {
+		var err error
+		if values, err = recipe.GetComponentValuesWithContext(goCtx, dp, &ref); err != nil {
+			return fluxChart{}, catalogReadError(goCtx, err,
+				fmt.Sprintf("failed to resolve effective values for component %s", ref.Name))
+		}
+	}
+	input := componentRenderInput(ref, values)
+	input.SprigDefault = true
+	input.ChartName = chartName
+	input.Namespace = deployed.Namespace
+	out := fluxChart{renderings: map[string][][]byte{}, namespace: deployed.Namespace}
+	for _, version := range fluxChartVersions(deployed) {
+		if err := goCtx.Err(); err != nil {
+			return fluxChart{}, errors.WrapCtxErr(err, errors.ErrCodeTimeout,
+				fmt.Sprintf("interrupted while rendering Flux chart %s", chartName))
+		}
+		input.ChartVersion = version
+		rendered, err := manifest.RenderChart(files, input)
+		if err != nil {
+			return fluxChart{}, errors.Wrap(errors.ErrCodeInternal,
+				fmt.Sprintf("failed to render Flux chart %s of component %s", chartName, ref.Name), err)
+		}
+		for name, content := range rendered {
+			out.renderings[name] = append(out.renderings[name], content)
+		}
+	}
+	return out, nil
+}
+
+// fluxTemplateName is the name Helm gives the template Flux writes for path
+// in chart: Flux writes the file to templates/ at its cleaned path, and Helm
+// names it <chart>/templates/<path>. The name sets the file's place in Helm's
+// parse order and is what another template calls it by. Two spellings of one
+// path, such as net.yaml and ./net.yaml, name one file.
+func fluxTemplateName(chart, path string) string {
+	return pathpkg.Join(chart, "templates", pathpkg.Clean(filepath.ToSlash(path)))
+}
+
+// fluxChartVersions are the chart versions Flux can render chart with. A
+// chart Flux pulls from an OCI artifact gets the artifact digest as build
+// metadata from helm-controller, which no bundle records, or keeps its
+// version when chart digest tracking is disabled, which the bundle does not
+// record either: it is rendered at its version and under two stand-ins for
+// the digest (ociDigestStandIns), and all must declare the same networks.
+func fluxChartVersions(chart FluxChart) []string {
+	versions := []string{chart.Version}
+	if !chart.OCI {
+		return versions
+	}
+	base, _, _ := strings.Cut(chart.Version, "+")
+	for _, standIn := range ociDigestStandIns {
+		versions = append(versions, base+"+"+standIn)
+	}
+	return versions
+}
+
+// ociDigestStandIns stand in for the build metadata helm-controller sets on
+// an OCI chart's version, 12 characters of the artifact digest. They differ
+// in every character, so a network that prints the digest, or part of it,
+// renders differently under them; one that tests the digest for a value
+// neither stand-in has does not.
+var ociDigestStandIns = [2]string{"000000000000", "ffffffffffff"}
 
 // fluxRendering is one Flux rendering of a manifest with the release
 // namespace it was rendered in, which is the namespace its objects default

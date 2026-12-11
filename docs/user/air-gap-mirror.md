@@ -20,6 +20,30 @@ you must supply `--data` again on each `mirror list` run that needs the
 overlay. The output is available in four formats — two general-purpose
 (YAML, JSON) and two tool-specific (Hauler, Zarf).
 
+An image is found in a rendered container's `image:` field, and in its
+`args`, `command` and `env` values. Such a value is listed when it is a whole
+image reference. In `args` and `command`, the part after the first `=` in an
+element that starts with `-` is also checked, such as kube-prometheus-stack's
+`--prometheus-config-reloader=<image>`. An `env` value is checked only as a
+whole, and one that a later entry of the same name always replaces is
+skipped. The reference must carry a tag or digest, and its registry host must
+contain a `.` or be `localhost`, optionally with a port. A chart passes an
+operator an image it launches at run time as such an argument or environment
+value.
+
+An `args`, `command` or `env` value with neither a tag nor a digest is not
+listed, nor is one such as `registry:5000/team/app:v1` or
+`nvidia/cuda:12.8.0`, or a reference inside a shell command. A value tagged
+`NoSchedule`, `PreferNoSchedule` or `NoExecute`, with or without the trailing
+`-` kubectl uses to remove a taint, is not listed either, because a
+Kubernetes taint such as `nvidia.com/gpu:NoSchedule` has the same shape as an
+image reference. Mirror any real image these rules miss yourself, along with
+any image an operator builds from parts or has compiled in, unless its
+component declares it in `images.yaml` (see below). A value shaped like an
+image that is not one, such as the extended resource and quantity
+`example.com/foo:1`, cannot be told apart and is listed. Pulling it fails, so
+remove such an entry from the list before mirroring.
+
 > **Trust boundary:** Discovery shells out to `helm template`, which executes
 > the full Go template engine (`tpl`, `include`, `lookup`). AICR recipes
 > reference trusted, pinned charts from known repositories. Do not run

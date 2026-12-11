@@ -71,6 +71,15 @@ spec:
       repository: ghcr.io/k8snetworkplumbingwg
       # renovate: datasource=docker depName=ghcr.io/k8snetworkplumbingwg/multus-cni tag=v4.2.1
       version: sha256:6bebbda31416810875367484b8125026b2816885b79c89c2df863a6ed77dd4a6
+      # Operator default is 50Mi limit and 100m CPU limit: kube-multus is OOM-killed
+      # and throttled on pod start (#4292).
+      containerResources:
+        - name: kube-multus
+          requests:
+            cpu: 100m
+            memory: 50Mi
+          limits:
+            memory: 500Mi
   sriovDevicePlugin:
     image: sriov-network-device-plugin
     repository: ghcr.io/k8snetworkplumbingwg

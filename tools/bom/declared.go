@@ -28,10 +28,9 @@ import (
 	"aicr.run/pkg/errors"
 )
 
-// declaredRequiredComponents names the components whose operators launch
-// images that no render of their chart shows. Each must keep an images.yaml,
-// so deleting one fails the survey instead of narrowing the BOM.
-var declaredRequiredComponents = sets.New("agentgateway", "grove", "runai-cluster")
+// declaredRequiredComponents holds bom.LaunchingComponents. Each must keep an
+// images.yaml, so deleting one fails the survey instead of narrowing the BOM.
+var declaredRequiredComponents = sets.New(bom.LaunchingComponents()...)
 
 // readDeclaredImages returns the launched images of the entry that
 // bom.DeclaredImages.ChartFor selects in c's images.yaml for c's registry
@@ -100,9 +99,9 @@ func declaredWithoutChart(name string) error {
 // declaredRequiredComponents that has no images.yaml.
 func missingDeclaredImages(name string) error {
 	return errors.NewWithContext(errors.ErrCodeNotFound, fmt.Sprintf(
-		"component %q has no recipes/components/%s/%s, which declaredRequiredComponents requires. Restore it, or, "+
+		"component %q has no recipes/components/%s/%s, which bom.LaunchingComponents requires. Restore it, or, "+
 			"if its operator no longer launches images its chart does not render, remove the component from "+
-			"declaredRequiredComponents in tools/bom/declared.go",
+			"launchingComponents in pkg/bom/declared.go",
 		name, name, bom.DeclaredImagesFile),
 		map[string]any{componentContextKey: name})
 }

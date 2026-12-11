@@ -14,6 +14,8 @@ This page lists every container image AICR can deploy across all registered comp
 
 The image set below is regenerated from the live Helm chart catalog, the embedded manifests under `recipes/components/*/manifests/`, and the images an operator launches at run time that a component declares in `recipes/components/<name>/images.yaml`. The auto-generated section is refreshed weekly by the [`bom-refresh`](https://github.com/NVIDIA/aicr/actions/workflows/bom-refresh.yaml) GitHub Action, which opens a chore PR whenever upstream chart rerenders cause drift. Contributors changing recipes are expected to regenerate locally with `make bom-docs` and commit the result alongside their change.
 
+In the charts and manifests, each container's `image:` field is read, and so is any of its `args`, `command` or `env` values that is a whole image reference with a tag or digest and a registry host that contains a `.` or is `localhost`, optionally with a port. In `args` and `command`, the value after the first `=` in an element that starts with `-` is also checked, and an `env` value is checked only as a whole and skipped when a later entry of the same name always replaces it. That is how a chart passes an operator the images it launches, such as kube-prometheus-stack's `--prometheus-config-reloader=<image>`. A value tagged with a Kubernetes taint effect, such as `nvidia.com/gpu:NoSchedule`, is not listed.
+
 A machine-readable **CycloneDX 1.6 JSON** companion to this page is produced by `make bom` and published as a release asset. Tooling that consumes SBOMs (Trivy, Grype, Cosign attestation, in-toto) should prefer the JSON; this Markdown is the human-readable view.
 
 ## Driver images
@@ -28,7 +30,7 @@ The catalog lists the driver version that the default chart render carries. Vers
 ## Summary
 
 - Components: **65**
-- Unique images: **185**
+- Unique images: **192**
 - Distinct registries: **13**
 
 Registries: `602401143452.dkr.ecr.us-west-2.amazonaws.com`, `cr.agentgateway.dev`, `cr.eu-north1.nebius.cloud`, `docker.io`, `gcr.io`, `ghcr.io`, `gke.gcr.io`, `nvcr.io`, `public.ecr.aws`, `quay.io`, `registry.access.redhat.com`, `registry.k8s.io`, `us-docker.pkg.dev`
@@ -43,7 +45,7 @@ _Rendering fidelity:_ `catalog-parity: charts are rendered with the shared recip
 | agentgateway-crds | helm | agentgateway-crds | v1.7.0 | 0 |
 | aws-ebs-csi-driver | helm | aws-ebs-csi-driver/aws-ebs-csi-driver | 2.68.1 | 6 |
 | aws-efa | helm | aws-efa-k8s-device-plugin | v0.5.29 | 1 |
-| cert-manager | helm | jetstack/cert-manager | v1.20.5 | 4 |
+| cert-manager | helm | jetstack/cert-manager | v1.20.5 | 5 |
 | cert-manager-ocp | manifest | — | — | 0 |
 | cert-manager-ocp-olm | manifest | — | — | 0 |
 | dra-node-labeler | manifest | — | — | 1 |
@@ -65,7 +67,7 @@ _Rendering fidelity:_ `catalog-parity: charts are rendered with the shared recip
 | kai-scheduler | helm | kai-scheduler | v0.18.8 | 12 |
 | knative-operator | helm | knative-operator | v1.23.1 | 2 |
 | knative-serving | manifest | — | — | 0 |
-| kube-prometheus-stack | helm | prometheus-community/kube-prometheus-stack | 88.6.5 | 2 |
+| kube-prometheus-stack | helm | prometheus-community/kube-prometheus-stack | 88.6.5 | 4 |
 | kubeflow-trainer | helm | kubeflow-trainer | 2.4.0 | 4 |
 | kubeflow-training-operator | manifest | — | — | 1 |
 | kueue | helm | kueue | 0.19.14 | 1 |
@@ -73,7 +75,7 @@ _Rendering fidelity:_ `catalog-parity: charts are rendered with the shared recip
 | mariadb-operator | helm | mariadb-operator | 26.10.2 | 1 |
 | mariadb-operator-crds | helm | mariadb-operator-crds | 26.10.2 | 0 |
 | mpi-operator | manifest | — | — | 1 |
-| network-operator | helm | nvidia/network-operator | 26.7.1 | 20 |
+| network-operator | helm | nvidia/network-operator | 26.7.1 | 21 |
 | network-operator-ocp | manifest | — | — | 0 |
 | network-operator-ocp-olm | manifest | — | — | 0 |
 | nfd | helm | node-feature-discovery | 0.20.1 | 1 |
@@ -82,7 +84,7 @@ _Rendering fidelity:_ `catalog-parity: charts are rendered with the shared recip
 | nktp | helm | nktp | 0.2.0 | 8 |
 | node-problem-detector | helm | node-problem-detector | 2.4.2 | 1 |
 | nodewright-customizations | manifest | — | — | 8 |
-| nodewright-operator | helm | nodewright | v0.22.0 | 2 |
+| nodewright-operator | helm | nodewright | v0.22.0 | 3 |
 | nvcre | helm | cluster-readiness-engine | v0.12.0 | 5 |
 | nvidia-dra-driver-gpu | helm | dra-driver-nvidia-gpu | 0.5.1 | 1 |
 | nvidia-dra-driver-gpu-ocp | helm | dra-driver-nvidia-gpu | 0.5.1 | 1 |
@@ -113,8 +115,8 @@ from the component's registry default above.
 | Component | Variant Version | Declared By | Images |
 |-----------|-----------------|-------------|--------|
 | kubeflow-trainer | 2.2.1 | gb300-eks-ubuntu-training-kubeflow | 4 |
-| network-operator | 25.7.0 | b300-mk8s-ubuntu-inference-dynamo | 20 |
-| network-operator | 26.10.0 | gb200-nvke-ubuntu-training, vera-rubin-nvl72-nvke-ubuntu-training | 20 |
+| network-operator | 25.7.0 | b300-mk8s-ubuntu-inference-dynamo | 21 |
+| network-operator | 26.10.0 | gb200-nvke-ubuntu-training, vera-rubin-nvl72-nvke-ubuntu-training | 21 |
 
 ## Images by component
 
@@ -142,6 +144,7 @@ _No images extracted._
 
 ### cert-manager
 
+- `quay.io/jetstack/cert-manager-acmesolver:v1.20.5`
 - `quay.io/jetstack/cert-manager-cainjector:v1.20.5`
 - `quay.io/jetstack/cert-manager-controller:v1.20.5`
 - `quay.io/jetstack/cert-manager-startupapicheck:v1.20.5`
@@ -269,8 +272,10 @@ _No images extracted._
 
 ### kube-prometheus-stack
 
+- `quay.io/prometheus-operator/prometheus-config-reloader:v0.93.1`
 - `quay.io/prometheus-operator/prometheus-operator:v0.93.1`
 - `quay.io/prometheus/prometheus:v3.14.0-distroless`
+- `quay.io/thanos/thanos:v0.42.4`
 
 ### kubeflow-trainer
 
@@ -320,6 +325,7 @@ _No images extracted._
 - `nvcr.io/nvidia/mellanox/doca-driver:doca3.4.0-26.04-0.8.6.0-0-ubuntu24.04-arm64`
 - `nvcr.io/nvidia/mellanox/k8s-rdma-shared-dev-plugin@sha256:842b3816c66623cef061daf9d904c411085c525898e8b95777e531d77b3a7b4e`
 - `nvcr.io/nvidia/mellanox/multus-cni@sha256:f4539e04013284b4c37021766852a8702190ac4b7d4e100dd15a5da883a43ec8`
+- `nvcr.io/nvidia/mellanox/network-operator-init-container:network-operator-v26.7.1`
 - `nvcr.io/nvidia/mellanox/nic-configuration-operator-daemon@sha256:77437fd7b9b6737b811d639266d77e46b50527fda192c6dd0d639fe0cb0468a4`
 - `nvcr.io/nvidia/mellanox/nic-configuration-operator@sha256:50e3114bc7ead03c62ba8924fc274592243bb7fd6c994406db5a53c07fdbb13d`
 - `nvcr.io/nvidia/mellanox/nvidia-k8s-ipam@sha256:f2f35a3576a03ef1f05a589185f8150f49ca0d60019917ad8a2a8749688c1b32`
@@ -375,6 +381,7 @@ _No images extracted._
 ### nodewright-operator
 
 - `docker.io/alpine/kubectl:1.36.2@sha256:01d138ce994b684abc62d9cfdff44de42a4c8996dcc12626dd0193afc3fb5a95`
+- `ghcr.io/nvidia/nodewright/agent:v7.0.0@sha256:7cf394273374142370473cd3df191b9a40d2d1a7f0ac119b922e5c90c88a592b`
 - `ghcr.io/nvidia/nodewright/operator:v0.22.0@sha256:cd2a5f4c4240b81de9bf150c643696af8e03bea2eab416c7839ef2c8751d1e66`
 
 ### nvcre
@@ -406,9 +413,9 @@ _No images extracted._
 
 ### nvsentinel-mongodb
 
-- `docker.io/percona/fluentbit:5.1.4-1@sha256:037b5ea087dffd844f619c61f4d211a32bec73dae0971143795579db1a3a6992`
+- `docker.io/percona/fluentbit:5.2.1-1@sha256:a8a37acf33a24892faf40b55c0a016ebfc23b46634283f79d8fc025400311c79`
 - `docker.io/percona/mongodb_exporter:0.55.0@sha256:97036738a551ced8134e4fb5e742df9dcac1a94a654b3a4cd9027c20ce59bb2a`
-- `docker.io/percona/percona-backup-mongodb:2.17.0@sha256:d3b1f82393991542ca1222c8c80a83830383a2fd51f064f6da939af776b9c01d`
+- `docker.io/percona/percona-backup-mongodb:2.17.1@sha256:4ca3b7d67106a2a90cef6b697d8da6b7154c0fdebd2641b2ec57e6db5e0450d9`
 - `docker.io/percona/percona-server-mongodb:8.0.38-16@sha256:60ec65283ad2108622762910fc964ed4a2617efd05301c691dcb203a04566d97`
 - `docker.io/percona/pmm-client:3.11.0@sha256:e38678bc3b16eba0b0a823ddb26d31f0e85bc960b579deaba00fdd74cabd5587`
 
@@ -553,6 +560,7 @@ _No images extracted._
 - `nvcr.io/nvidia/mellanox/doca-driver:doca3.4.0-26.04-0.8.6.0-0-ubuntu24.04-arm64`
 - `nvcr.io/nvidia/mellanox/k8s-rdma-shared-dev-plugin@sha256:842b3816c66623cef061daf9d904c411085c525898e8b95777e531d77b3a7b4e`
 - `nvcr.io/nvidia/mellanox/multus-cni@sha256:f4539e04013284b4c37021766852a8702190ac4b7d4e100dd15a5da883a43ec8`
+- `nvcr.io/nvidia/mellanox/network-operator-init-container:network-operator-v25.7.0`
 - `nvcr.io/nvidia/mellanox/nic-configuration-operator-daemon@sha256:77437fd7b9b6737b811d639266d77e46b50527fda192c6dd0d639fe0cb0468a4`
 - `nvcr.io/nvidia/mellanox/nic-configuration-operator@sha256:50e3114bc7ead03c62ba8924fc274592243bb7fd6c994406db5a53c07fdbb13d`
 - `nvcr.io/nvidia/mellanox/nvidia-k8s-ipam@sha256:f2f35a3576a03ef1f05a589185f8150f49ca0d60019917ad8a2a8749688c1b32`
@@ -576,6 +584,7 @@ _No images extracted._
 - `nvcr.io/nvidia/mellanox/doca-driver:doca3.4.0-26.04-0.8.6.0-0-ubuntu24.04-arm64`
 - `nvcr.io/nvidia/mellanox/k8s-rdma-shared-dev-plugin@sha256:842b3816c66623cef061daf9d904c411085c525898e8b95777e531d77b3a7b4e`
 - `nvcr.io/nvidia/mellanox/multus-cni@sha256:f4539e04013284b4c37021766852a8702190ac4b7d4e100dd15a5da883a43ec8`
+- `nvcr.io/nvidia/mellanox/network-operator-init-container:network-operator-v26.10.0`
 - `nvcr.io/nvidia/mellanox/nic-configuration-operator-daemon@sha256:77437fd7b9b6737b811d639266d77e46b50527fda192c6dd0d639fe0cb0468a4`
 - `nvcr.io/nvidia/mellanox/nic-configuration-operator@sha256:50e3114bc7ead03c62ba8924fc274592243bb7fd6c994406db5a53c07fdbb13d`
 - `nvcr.io/nvidia/mellanox/nvidia-k8s-ipam@sha256:f2f35a3576a03ef1f05a589185f8150f49ca0d60019917ad8a2a8749688c1b32`
@@ -635,13 +644,13 @@ The three remediation mixins (see [Graded Remediation](component-catalog.md#grad
 
 Every step also adds the `psmdb-operator` and `nvsentinel-mongodb` components, NVSentinel's datastore. Their six Percona images are pinned in those components' values files, so the BOM above lists them; NVSentinel's datastore setup Job reuses `docker.io/percona/percona-server-mongodb` from that list. The six NVIDIA images and the six Percona images are in the weekly image scan and the mirror lane. `TestNVSentinelRemediationChartRender` pins each step's images against the rendered chart, and `TestNVSentinelMongoDBChartRender` pins the two Percona components to exactly their listed images.
 
-The `nvsentinel-remediation` mixin pins the reboot Job image through `janitor-provider.csp.generic.rebootImage`, replacing the chart's `public.ecr.aws/docker/library/busybox:1.37.0` with the busybox already in the scan. `aicr mirror` cannot discover it, because janitor-provider passes it as the `GENERIC_REBOOT_IMAGE` environment variable rather than an `image:` field; mirror it yourself unless another component in the recipe already pulls it.
+The `nvsentinel-remediation` mixin pins the reboot Job image through `janitor-provider.csp.generic.rebootImage`, replacing the chart's `public.ecr.aws/docker/library/busybox:1.37.0` with the busybox already in the scan. janitor-provider receives it as the `GENERIC_REBOOT_IMAGE` environment variable, and `aicr mirror` lists it.
 
 The opt-in `nvsentinel-slinky-drainer` mixin (see [Slurm Drain Through Slinky](component-catalog.md#slurm-drain-through-slinky)) adds the image-less `slinky-drainer-crds` component and the `slinky-drainer` component, whose one image, `ghcr.io/nvidia/nvsentinel/slinky-drainer:v1.34.0`, is digest-pinned in its vendored manifest, so the BOM above lists it. Only recipes that compose the mixin deploy it. It is in the weekly image scan and the mirror lane, and `TestSlinkyDrainerImagePinnedEverywhere` keeps its tag at `nvsentinel`'s chart version.
 
 The AKS `gpuStack` profile is the twelfth case. Its default value, `azure-managed`, holds the GPU Operator device plugin at `nvcr.io/nvidia/k8s-device-plugin:v0.20.1` instead of the chart's v0.20.2 ([#4096](https://github.com/NVIDIA/aicr/issues/4096)), so every default AKS recipe deploys v0.20.1, which the `gpu-operator` row above does not list. GPU Feature Discovery in those recipes still runs the chart's `k8s-device-plugin:v0.20.2`, so mirror both tags. AKS `operator-managed` recipes and the other families deploy only v0.20.2.
 
-**An image an operator injects at run time is a fifth gap.** The `kubeflow-training-operator` row above lists one image, the operator itself. The operator also adds an `init-pytorch` init container to the worker pods of every PyTorchJob that has a Master replica, and that container runs `alpine:3.10`, which the container runtime resolves to `docker.io/library/alpine:3.10`. The reference is a default compiled into the operator (its `--pytorch-init-container-image` flag, which the vendored Deployment does not set), not an `image:` field in any manifest, so neither this BOM nor `aicr mirror` can discover it, and `aicr mirror list` on a Run:ai recipe lists only the operator image for this component, with no warning. On a cluster that cannot pull from Docker Hub the operator installs and passes its health check, and PyTorch workers then wait in `Init:ImagePullBackOff`. Mirror `docker.io/library/alpine:3.10` yourself. AICR has no value that rewrites the reference, so the nodes' container runtime must redirect `docker.io` to your registry, for example with a containerd registry mirror for that host. Keep the `library/alpine` path and the `3.10` tag in the mirror. The tag is upstream's default, not an AICR pin. Only the Run:ai leaves deploy this component. A Helm component can declare such images in its `images.yaml`, and this BOM and `aicr mirror list` list them, but a manifest-only component such as this one cannot yet. That is tracked in [#3659](https://github.com/NVIDIA/aicr/issues/3659).
+**An image an operator injects at run time is a fifth gap.** The `kubeflow-training-operator` row above lists one image, the operator itself. The operator also adds an `init-pytorch` init container to the worker pods of every PyTorchJob that has a Master replica, and that container runs `alpine:3.10`, which the container runtime resolves to `docker.io/library/alpine:3.10`. The reference is a default compiled into the operator (its `--pytorch-init-container-image` flag, which the vendored Deployment does not set), not an `image:` field or a container argument in any manifest, so neither this BOM nor `aicr mirror` can discover it, and `aicr mirror list` on a Run:ai recipe lists only the operator image for this component, with no warning. On a cluster that cannot pull from Docker Hub the operator installs and passes its health check, and PyTorch workers then wait in `Init:ImagePullBackOff`. Mirror `docker.io/library/alpine:3.10` yourself. AICR has no value that rewrites the reference, so the nodes' container runtime must redirect `docker.io` to your registry, for example with a containerd registry mirror for that host. Keep the `library/alpine` path and the `3.10` tag in the mirror. The tag is upstream's default, not an AICR pin. Only the Run:ai leaves deploy this component. A Helm component can declare such images in its `images.yaml`, and this BOM and `aicr mirror list` list them, but a manifest-only component such as this one cannot yet. That is tracked in [#3659](https://github.com/NVIDIA/aicr/issues/3659).
 
 ### Registries spanned
 

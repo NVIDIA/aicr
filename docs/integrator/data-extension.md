@@ -66,9 +66,18 @@ sends the checks what they need from it:
   NetworkAttachmentDefinition the recipe renders, directly or from a
   `SriovNetwork` or `SriovIBNetwork`, and each nv-ipam IPPool's subnet.
 
+If you deploy with Flux and your network manifests are templates, pass the
+bundle you deployed with `aicr validate --bundle <dir>`. Flux renders those
+templates in the cluster, with a chart version and namespace that only the
+bundle records, and `--bundle` makes validation render them in that context.
+Validation still reads the manifests and values from your catalog and the
+recipe, so validate with the catalog the bundle was built from; a value
+changed with `aicr bundle --set` is not seen.
+
 Each validator image reports the input version it reads. With `--data` or
 an artifact inventory, a check's verdict is reported `other` when its image
-reports a version below the one that check needs, or none. The cutoff is per
+reports a version below the one that check needs, or none. With `--bundle`,
+the same applies to `secondary-network-attachment` with any catalog. The cutoff is per
 check: an image that reads version 2 keeps its NCCL and `expected-resources`
 verdicts, and only its `secondary-network-attachment` verdict is reported
 `other`. The reverse

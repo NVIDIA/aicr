@@ -1,0 +1,192 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Routing table for .settings.yaml changes, read by tools/settings-routes.
+#
+# It says which workflow groups read each pin, so a PR that changes one pin
+# runs only the workflows that use it (#4281). Rules:
+#   - A key no route matches selects every group. List only keys whose readers
+#     are known; a new key runs everything until it is routed here. That is a
+#     runtime fallback only: TestRepoTable and -check fail on an unrouted key,
+#     so a new pin still needs a route to merge.
+#   - A deleted key selects every group.
+#   - A PR that changes .settings.yaml and also edits this file,
+#     tools/settings-routes or .github/actions/settings-route selects every
+#     group. An edit to this file or the tool alone triggers none of the
+#     routed workflows. An edit to the action alone triggers the six whose
+#     pull_request paths list it; they run in full, which exercises only the
+#     action's unchanged-settings branch, not pin selection.
+#   - `groups: []` marks keys none of the routed workflows read. The merge
+#     gate's qualification still runs on any .settings.yaml change.
+#   - A key matching several routes selects the union of their groups.
+# Patterns are dot-separated key paths; `*` matches one segment. Use `*` only
+# for list indices: a map wildcard would route a future key there too, and a
+# new key must run everything until someone routes it.
+# Every route declares `groups`; omitting it is an error.
+#
+# Groups and the workflows they stand for:
+#   nvsentinel   the 14 nvsentinel-*-e2e and npd-nvsentinel-* workflows
+#   operator     operator-e2e, operator-e2e-commit, operator-main-aicr
+#   signing      kms-ministack-e2e, vault-kms-e2e, server-kms-e2e,
+#                sigstore-scaffolding-e2e
+#   mirror       mirror-e2e
+#   kwok         every kwok-recipes cell, and kwok-nvsentinel-remediation
+#   kwok-git     the argocd-git and flux-git kwok-recipes cells
+#   kwok-argocd  the argocd-oci, argocd-helm-oci and argocd-git kwok-recipes
+#                cells, and kwok-nvsentinel-remediation's argocd-oci cell
+#   kwok-flux    the flux-oci and flux-git kwok-recipes cells, and
+#                kwok-nvsentinel-remediation's flux-oci cell
+#
+# Run `go run ./tools/settings-routes -check` after editing, and
+# `go run ./tools/settings-routes -replay <range>` to see what past changes
+# would have selected.
+
+groups: [nvsentinel, operator, signing, mirror, kwok, kwok-git, kwok-argocd, kwok-flux]
+
+routes:
+  # load-versions validates the mirror URL and fails the step on a bad value;
+  # every routed workflow calls it.
+  - keys: [build.dockerhub_mirror]
+    groups: [nvsentinel, operator, signing, mirror, kwok]
+
+  # Cluster tools installed by nearly every group.
+  - keys: [testing_tools.kind, testing_tools.kubectl, testing_tools.helm]
+    groups: [nvsentinel, operator, signing, mirror, kwok]
+  - keys: [testing_tools.yq]
+    groups: [nvsentinel, operator, mirror, kwok]
+
+  - keys: [build_tools.goreleaser]
+    groups: [mirror, signing]
+  - keys: [build_tools.crane]
+    groups: [mirror, operator]
+  - keys: [build_tools.ko]
+    groups: [operator]
+  - keys: [testing_tools.ctlptl, testing_tools.hauler, testing_tools.zarf]
+    groups: [mirror]
+
+  # KWOK. Each cell validates all four image-cache pins (kwok/scripts/lib/
+  # image-cache.sh), so a malformed Gitea or Redis ref still fails the cells
+  # routed here even though operator-kind checks the same pins.
+  - keys:
+      - testing_tools.registry_image
+      - testing_tools.chainsaw
+      - testing_tools.chainsaw_checksums.linux_amd64
+    groups: [kwok]
+  - keys: [testing_tools.gitea_image]
+    groups: [kwok-git]
+  - keys: [testing_tools.flux_version]
+    groups: [kwok-flux]
+  - keys: [testing_tools.argocd_chart]
+    groups: [kwok-argocd, operator]
+  - keys: [testing_tools.argocd_redis_image]
+    groups: [kwok-argocd, operator]
+  - keys: [testing_tools.registry_image]
+    groups: [operator]
+  - keys: [testing.kind_node_image]
+    groups: [kwok, operator, signing]
+
+  # Signing.
+  - keys: [security_tools.cosign]
+    groups: [signing]
+  - keys: [testing_tools.chainsaw, testing_tools.chainsaw_checksums.linux_amd64]
+    groups: [signing]
+  - keys:
+      - testing_tools.awscli
+      - testing_tools.ministack_image
+      - testing_tools.openbao_image
+      - testing_tools.mkcert
+      - testing_tools.mkcert_checksums.linux_amd64
+      - testing_tools.scaffold_chart
+    groups: [signing]
+
+  # Operator.
+  - keys:
+      - operator.aicr_version
+      - operator.aicr_image
+      - operator.aicr_validator_images.deployment
+      - operator.aicr_validator_images.performance
+      - operator.aicr_validator_images.conformance
+      - operator.aicr_e2e.*.version
+      - operator.aicr_e2e.*.image
+      - operator.aicr_e2e.*.validator_images
+      - operator.kind_node_image_floor
+    groups: [operator]
+
+  # Read when the Makefile loads, by every make call; only emptiness matters
+  # there. Routed to the groups that run make, to stay conservative.
+  - keys: [build.image_registry, quality.lint_timeout, quality.test_timeout]
+    groups: [nvsentinel, operator, mirror]
+
+  # Read by none of the routed workflows: the merge gate, release, scans,
+  # UAT and the GPU lanes use them.
+  - keys:
+      - build_tools.git_cliff
+      # Passed to the kwok-test action as kwok_version but never used: the
+      # KWOK charts install without --version, so a bump tests nothing.
+      - testing_tools.kwok
+      - linting.addlicense
+      - linting.addlicense_sha256_linux_amd64
+      - linting.golangci_lint
+      - linting.oasdiff
+      - linting.oasdiff_sha256_linux_amd64
+      - linting.yamllint
+      - quality.coverage_threshold
+      - security_tools.clamav
+      - security_tools.clamav_sha256_linux_amd64
+      - security_tools.gitleaks
+      - security_tools.gitleaks_sha256_linux_amd64
+      - security_tools.grype
+      - security_tools.grype_sha256_linux_amd64
+      - security_tools.oras
+      - security_tools.oras_sha256_linux_amd64
+      - security_tools.syft
+      - testing_tools.kubelogin
+      - testing_tools.nvkind
+      - testing_tools.tilt
+      - testing_tools.karpenter
+      - testing_tools.setup_envtest
+      - testing_tools.setup_envtest_sha256_linux_amd64
+      - testing_tools.helm_diff
+      - testing_tools.helm_diff_checksums.linux_amd64
+      - testing_tools.helm_diff_checksums.linux_arm64
+      - testing_tools.helm_diff_checksums.darwin_amd64
+      - testing_tools.helm_diff_checksums.darwin_arm64
+      - testing_tools.helmfile
+      - testing_tools.helmfile_checksums.linux_amd64
+      - testing_tools.helmfile_checksums.linux_arm64
+      - testing_tools.helmfile_checksums.darwin_amd64
+      - testing_tools.helmfile_checksums.darwin_arm64
+      - testing_tools.chainsaw_checksums.linux_arm64
+      - testing_tools.chainsaw_checksums.darwin_amd64
+      - testing_tools.chainsaw_checksums.darwin_arm64
+      - testing_tools.mkcert_checksums.linux_arm64
+      - testing.h100_kind_node_image
+      - testing.mokka_kind_node_image
+      - testing.gpu_operator_chart_version
+      - testing.snapshot_agent_base_image
+      - testing.component_test.cluster_name
+      - testing.component_test.default_gpu_count
+      - testing.component_test.default_gpu_profile
+      - testing.component_test.health_check_timeout
+      - testing.component_test.helm_timeout
+      - testing.component_test.nvml_mock_chart
+      - testing.component_test.nvml_mock_chart_digest
+      - testing.component_test.nvml_mock_chart_version
+      - testing.component_test.nvml_mock_image
+      - testing.component_test.nvml_mock_image_digest
+      - testing.component_test.nvml_mock_version
+      - operator.aicr_version_range
+      - operator.controller_gen
+      - operator.envtest_kubernetes_floor
+    groups: []

@@ -81,8 +81,9 @@ supply-chain dashboards without conversion.
   entry for each surveyed chart version, default and variant, with or
   without `-skip-helm`. A file with no entry for a surveyed version, an
   invalid file, a file on a component that deploys no Helm chart, or a
-  missing file for a component in `declaredRequiredComponents` fails the
-  run in every mode. See
+  missing file for a component in `launchingComponents` in
+  `pkg/bom/declared.go` fails the run in every mode. An entry of such a
+  component that lists no `launched` images makes the file invalid. See
   [Declared Images](../../docs/contributor/component.md#declared-images).
 - A Helm chart that legitimately renders no images (CRD-only charts) must be
   listed in `expectedNoImages` in `main.go`, with a reason. Under `-strict`,
@@ -97,6 +98,21 @@ supply-chain dashboards without conversion.
   reference. Other fields are ignored. Descriptors that rely on separate
   `registry` or `digest` fields are unsupported and can yield an incomplete or
   incorrectly resolved reference.
+- A mapping with an `image:` scalar is treated as a container. Each of its
+  `args` and `command` elements and each `env` entry's `value` is also listed
+  when it parses on its own as an image reference, with a lowercase path and
+  no whitespace, URL scheme, or leading `/` or `.`. Its first path segment
+  must be a registry host that contains a `.` or is `localhost` (optionally
+  with a port), followed by a repository path, and it must carry a tag or
+  digest. For an `args` or `command` element that starts with `-`, such as
+  `--flag=value` or `-flag=value`, the part after the first `=` is checked,
+  and a flag with no `=` is skipped. An `env` value is checked only as a
+  whole, and one that a later entry of the same name always replaces is
+  skipped. A value with neither a tag nor a digest, such as a repository prefix
+  an operator completes, is not listed. A value tagged with a taint effect
+  (`nvidia.com/gpu:NoSchedule`, or `nvidia.com/gpu:NoSchedule-` to remove it)
+  is taken to be a taint and is not listed. An extended resource and quantity
+  such as `example.com/foo:1` cannot be told apart from an image and is listed.
 - False positives are possible but rare in valid Kubernetes manifests. CRDs
   that use `image` as an unrelated scalar field may be flagged.
 - Unrendered Go template directives (`{{ .Values.image }}`) are skipped — they
