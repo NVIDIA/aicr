@@ -85,7 +85,7 @@ check_no_helm_arg() { # <name> <prefix>
 }
 
 # 1. A requested driver reaches the chart, which otherwise reports the
-#    profile's (h100 is 550.163.01 in the pinned chart).
+#    profile's (h100 is 580.65.06 in the pinned chart).
 run GPU_PROFILE=h100 DRIVER_VERSION=570.158.01
 check_rc "override-install-succeeds" 0
 check_helm_arg "override-forwarded" "driverVersion=570.158.01"
@@ -98,14 +98,28 @@ check_rc "default-install-succeeds" 0
 check_no_helm_arg "default-not-forwarded" "driverVersion="
 
 # 3. The logged default follows each profile of the pinned chart
-#    (profiles/<name>.yaml system.driver_version at 0.4.0-rc2).
-for pair in a100=550.163.01 b200=560.35.03 gb200=580.65.06 gb300=570.124.06 \
-    h100=550.163.01 l40s=550.163.01 t4=550.163.01; do
+#    (profiles/<name>.yaml system.driver_version at 0.9.0).
+for pair in a100=580.65.06 b200=580.65.06 gb200=580.65.06 gb300=580.65.06 \
+    h100=580.65.06 l40s=580.65.06 t4=580.65.06 vrnvl72=615.71.09; do
     profile="${pair%%=*}"
     driver="${pair#*=}"
     run GPU_PROFILE="${profile}"
     check_out "default-${profile}-logged" "driver=${driver}"
 done
+
+# 4. The image is pinned by digest on both chart generations: image.digest for
+#    0.5.0 and later, and "<version>@<digest>" in the tag for charts that render
+#    only "<repository>:<tag>".
+run GPU_PROFILE=h100 NVML_MOCK_VERSION=1.2.3 NVML_MOCK_IMAGE_DIGEST=sha256:abc
+check_rc "digest-install-succeeds" 0
+check_helm_arg "digest-in-tag" "image.tag=1.2.3@sha256:abc"
+check_helm_arg "digest-in-digest" "image.digest=sha256:abc"
+
+# 5. An empty digest pulls by tag alone.
+run GPU_PROFILE=h100 NVML_MOCK_VERSION=1.2.3 NVML_MOCK_IMAGE_DIGEST=
+check_rc "tag-only-install-succeeds" 0
+check_helm_arg "tag-only-tag" "image.tag=1.2.3"
+check_no_helm_arg "tag-only-no-digest" "image.digest="
 
 if [[ "${fails}" -gt 0 ]]; then
     echo "${fails} check(s) failed"
