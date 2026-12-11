@@ -370,13 +370,12 @@ function imageKey(value, pattern = taggedImage) {
 const jsonPair = /"([^"\\]{1,100})"\s*:\s*"([^"\\]*)"/g;
 const sourceKeyName = /^[A-Za-z_.-]*(image|repository|registry|repo|source|chart|url)[A-Za-z_]*$/i;
 
-// Returns { keys, unresolved } for the fields of a one-line JSON object,
-// reading registry and repository fields together as Helm values do.
-function jsonSources(line) {
-  const pairs = [...line.matchAll(jsonPair)].map(([, key, value]) => [key.toLowerCase(), value]);
+// Reads one JSON object's own fields into result, registry and repository
+// together as Helm values pair them.
+function objectSources(text, result) {
+  const pairs = [...text.matchAll(jsonPair)].map(([, key, value]) => [key.toLowerCase(), value]);
   const registry = pairs.find(([key, value]) => key === 'registry' && plainHost(value))?.[1] ?? null;
   const hostless = pairs.some(([key, value]) => key === 'repository' && repositoryOrg(value, null));
-  const result = { keys: [], unresolved: false };
   for (const [key, value] of pairs) {
     if (key === 'repository' && repositoryOrg(value, null)) {
       if (registry === null) {
@@ -396,6 +395,22 @@ function jsonSources(line) {
       result.keys.push(...lineSources(`${key}: ${value}`));
     }
   }
+}
+
+// Returns { keys, unresolved } for the JSON objects on a line. Innermost
+// objects are read and replaced first, so each object pairs only its own
+// fields, never a neighbour's.
+const innermostObject = /\{[^{}]*\}/g;
+function jsonSources(line) {
+  const result = { keys: [], unresolved: false };
+  let rest = line;
+  while (rest.search(innermostObject) !== -1) {
+    for (const [object] of rest.matchAll(innermostObject)) {
+      objectSources(object, result);
+    }
+    rest = rest.replace(innermostObject, '0');
+  }
+  objectSources(rest, result);
   return result;
 }
 

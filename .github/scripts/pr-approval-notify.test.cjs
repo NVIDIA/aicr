@@ -871,12 +871,12 @@ test('flags image and chart sources main does not use', async t => {
     ],
     [
       'a repository in a one-line JSON object',
-      'tests/chainsaw/x/values.json', '{"image":{"repository":"percona/x","tag":"1"}',
+      'tests/chainsaw/x/values.json', '{"image":{"repository":"percona/x","tag":"1"}}',
       'flags: image source changed, publisher not checked: `tests/chainsaw/x/values.json`',
     ],
     [
       'a registry and repository in a one-line JSON object',
-      'tests/chainsaw/x/values.json', '{"image":{"registry":"ghcr.io","repository":"attacker/x"}',
+      'tests/chainsaw/x/values.json', '{"image":{"registry":"ghcr.io","repository":"attacker/x"}}',
       'flags: image or chart source not used on main `ghcr.io/attacker`: `tests/chainsaw/x/values.json`',
     ],
     [
@@ -976,6 +976,17 @@ test('flags image and chart sources main does not use', async t => {
       assert.equal(await flagsOf([edited(patch)]), expected);
     });
   }
+
+  await t.test('JSON objects on one line pair only their own fields', async () => {
+    const logServer = '"logServer":{"image":{"registry":"ghcr.io","repository":"sigstore/trillian_log_server"}}';
+    const mysql = '"mysql":{"image":{"registry":"docker.io","repository":"library/mysql"}}';
+    const file = line => [changed('tests/chainsaw/x/values.json', line)];
+    const expected = 'flags: image or chart source not used on main `ghcr.io/sigstore`: `tests/chainsaw/x/values.json`';
+    assert.equal(await flagsOf(file(`{${logServer}}`)), expected);
+    assert.equal(await flagsOf(file(`{${mysql}}`)), 'no flags');
+    assert.equal(await flagsOf(file(`{${mysql},${logServer}}`)), expected);
+    assert.equal(await flagsOf(file(`{${logServer},${mysql}}`)), expected);
+  });
 
   await t.test('every source when the allowlist cannot be read', async () => {
     const f = fixture({
