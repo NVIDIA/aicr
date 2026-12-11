@@ -452,20 +452,30 @@ func warnOnGPUPlacementMismatch(snap *Snapshot) {
 	)
 }
 
-// warnOnSkippedNetworkTopology repeats networkTopologySkipNotice in the
-// process that deployed the agent, which otherwise carries it only in the
-// agent's streamed logs.
-func warnOnSkippedNetworkTopology(config *AgentConfig, snap *Snapshot) {
+// checkNetworkTopology handles, in the process that deployed the agent, a
+// snapshot without the NetworkTopology measurement the run asked for. It
+// repeats networkTopologySkipNotice, which is otherwise only in the agent's
+// streamed logs. A run that asked for the nic-configuration-daemon bootstrap
+// fails instead: an agent image that predates requireNetworkTopologyEnv
+// skips a failed discovery where a current one fails the snapshot.
+func checkNetworkTopology(config *AgentConfig, snap *Snapshot) error {
 	if !config.DiscoverNetwork {
-		return
+		return nil
 	}
 	for _, m := range snap.Measurements {
 		if m != nil && m.Type == measurement.TypeNetworkTopology {
-			return
+			return nil
 		}
+	}
+	if config.BootstrapNICDaemon {
+		return errors.New(errors.ErrCodeInternal,
+			"the agent returned a snapshot with no NetworkTopology measurement on a --bootstrap-nic-daemon run: "+
+				"network discovery failed in the agent, and the agent image did not fail the snapshot "+
+				"(an image older than this CLI ignores "+requireNetworkTopologyEnv+")")
 	}
 	slog.Warn("snapshot has no NetworkTopology measurement: network discovery failed in the agent")
 	warnDeprecated(networkTopologySkipNotice)
+	return nil
 }
 
 // attachProviderProjection merges an operator-supplied provider projection

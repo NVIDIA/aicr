@@ -149,7 +149,7 @@ type Factory interface {
 it does not import collector subpackages directly. To add a new
 collector kind, extend the `Factory` interface, add a constructor on
 `DefaultFactory`, and add a `g.Go(collectSafe(..., factory.CreateXxx()))`
-line in the snapshotter's `measure` function. The network collector is the
+line in the snapshotter's `runCollectors` function. The network collector is the
 one exception: it is registered with `collectNetwork`.
 
 There is no `init()`-based self-registration. Adding a collector is

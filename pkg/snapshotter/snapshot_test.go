@@ -164,6 +164,23 @@ func TestNodeSnapshotter_Measure(t *testing.T) {
 		}
 	})
 
+	t.Run("an invalid require value does not fail the snapshot", func(t *testing.T) {
+		t.Setenv(requireNetworkTopologyEnv, "maybe")
+		ser := &mockSerializer{}
+		snapshotter := &NodeSnapshotter{
+			Version:    "1.0.0",
+			Factory:    &mockFactory{networkError: errors.New(errors.ErrCodeNotFound, "no nic-configuration-daemon")},
+			Serializer: ser,
+		}
+
+		if err := snapshotter.Measure(context.Background()); err != nil {
+			t.Fatalf("Measure() = %v, want nil", err)
+		}
+		if ser.data == nil {
+			t.Error("no snapshot was serialized")
+		}
+	})
+
 	t.Run("fails when a required network collector fails", func(t *testing.T) {
 		t.Setenv(requireNetworkTopologyEnv, "true")
 		notices := captureDeprecations(t)
@@ -197,28 +214,39 @@ func captureDeprecations(t *testing.T) *[]deprecation.Notice {
 }
 
 // A caller of DeployAndCollect is told in its own process that the agent
-// skipped the measurement it asked for.
-func TestParseAgentSnapshot_WarnsOnSkippedNetworkTopology(t *testing.T) {
+// skipped the measurement it asked for, and a bootstrap run fails on it
+// whatever the agent image did.
+func TestParseAgentSnapshot_SkippedNetworkTopology(t *testing.T) {
 	const (
 		without = "measurements:\n- type: K8s\n"
 		with    = without + "- type: NetworkTopology\n"
 	)
 	tests := []struct {
-		name     string
-		discover bool
-		document string
-		want     bool
+		name      string
+		discover  bool
+		bootstrap bool
+		document  string
+		want      bool
+		wantErr   bool
 	}{
-		{"discovery not requested", false, without, false},
-		{"NetworkTopology present", true, with, false},
-		{"NetworkTopology missing", true, without, true},
+		{name: "discovery not requested", document: without},
+		{name: "NetworkTopology present", discover: true, document: with},
+		{name: "NetworkTopology missing", discover: true, document: without, want: true},
+		{name: "NetworkTopology present on a bootstrap run", discover: true, bootstrap: true, document: with},
+		{name: "NetworkTopology missing on a bootstrap run", discover: true, bootstrap: true, document: without, wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			notices := captureDeprecations(t)
 			logs := loggingtest.CaptureText(t, slog.LevelWarn)
 
-			if _, err := parseAgentSnapshot(&AgentConfig{DiscoverNetwork: tt.discover}, []byte(tt.document)); err != nil {
+			snap, err := parseAgentSnapshot(&AgentConfig{DiscoverNetwork: tt.discover, BootstrapNICDaemon: tt.bootstrap}, []byte(tt.document))
+			if tt.wantErr {
+				errorstest.WantError(t, err, errors.ErrCodeInternal, "no NetworkTopology measurement")
+				if snap != nil {
+					t.Error("a snapshot was returned alongside the error")
+				}
+			} else if err != nil {
 				t.Fatalf("parseAgentSnapshot: %v", err)
 			}
 
