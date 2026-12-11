@@ -780,6 +780,12 @@ func TestGPUNodeLabelsMissing(t *testing.T) {
 		"kubernetes.io/os":       {"linux"},
 		"nvidia.com/gpu.product": {"NVIDIA-GB200"},
 	}, map[string]int{"nvidia.com/gpu.product=NVIDIA-GB200": 2})
+	// The GPU collector emits no subtypes when hardware detection fails.
+	noSubtypes := &measurement.Measurement{Type: measurement.TypeGPU}
+	noPresentKey := measurement.NewMeasurement(measurement.TypeGPU).
+		WithSubtypeBuilder(measurement.NewSubtypeBuilder("hardware").
+			Set("gpu-count", measurement.Int(1))).
+		Build()
 	emptyLabels := measurement.NewMeasurement(measurement.TypeNodeTopology).
 		WithSubtype(measurement.Subtype{Name: "label", Data: map[string]measurement.Reading{}}).
 		Build()
@@ -799,6 +805,8 @@ func TestGPUNodeLabelsMissing(t *testing.T) {
 		{"item form, no node labeled", []*measurement.Measurement{gpuHardwareMeasurement(""), itemsUnlabeled}, true},
 		{"item form, nodes labeled", []*measurement.Measurement{gpuHardwareMeasurement(""), itemsLabeled}, false},
 		{"empty label subtype (no client)", []*measurement.Measurement{gpuHardwareMeasurement(""), emptyLabels}, false},
+		{"GPU measurement without subtypes (detection failed)", []*measurement.Measurement{noSubtypes, unlabeled}, false},
+		{"hardware subtype without gpu-present", []*measurement.Measurement{noPresentKey, unlabeled}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
