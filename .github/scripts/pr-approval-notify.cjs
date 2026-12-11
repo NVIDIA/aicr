@@ -1,10 +1,12 @@
 // Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+const fs = require('node:fs');
+
 const reviewReminder = 'Read the full diff before approving. Approved runs execute this code ' +
-  'in AICR CI. A ci-safety pass means CodeRabbit found no CI-abuse signals, not that the PR is ' +
-  'safe. Look hardest at .github/, Makefile, .goreleaser.yaml, tools/, scripts, go.mod/go.sum ' +
-  'and tests.';
+  'in AICR CI. "No flags" means no screening rule fired and ci-safety passed on that commit, ' +
+  'not that the PR is safe. Start with the flagged files, then look hardest at .github/, ' +
+  'Makefile, .goreleaser.yaml, tools/, scripts, go.mod/go.sum and tests.';
 
 // The check is defined in .coderabbit/pre-merge-checks/ci-safety.md. CodeRabbit
 // names its check run "CodeRabbit / <identity hash>" and puts the definition's
@@ -36,11 +38,117 @@ const verdictText = {
   unavailable: ':warning: *ci-safety: lookup failed*',
 };
 
+// A failed verdict already asks for a human, so only the others are marked
+// incomplete when no rule fired.
+const failedVerdicts = new Set(['failed', 'failedEarlier']);
+const incompleteText = 'screening incomplete, needs a human';
+
 const workflowText = {
   edited: ':warning: edits .github/workflows, read them in full',
   unknown: ':warning: too many files to check for workflow edits',
-  unavailable: ':warning: workflow edit lookup failed',
+  unavailable: ':warning: changed-file lookup failed, rules not checked',
 };
+
+// Screening rules. Each one names something an approved run could execute, or
+// a sign that the diff is hiding something, so a match points the maintainer
+// at that file. Only a line where no rule fired and ci-safety passed on the
+// waiting commit reads "no flags"; nothing here clears a PR on its own.
+const changedLineLimit = 2000;
+
+// Authors who have committed to the repository before. Anyone else, or a
+// missing value, is treated as a first-time contributor.
+const returningAuthors = new Set(['OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR']);
+
+// Paths that decide what CI executes, how it builds, or what agents are told.
+// The first match names the file.
+const sensitivePaths = [
+  [/^\.github\//, 'CI definition'],
+  [/(^|\/)Makefile$|\.mk$/, 'Makefile'],
+  [/^\.goreleaser/, 'goreleaser config'],
+  [/^tools\//, 'tools/'],
+  [/^(hack|infra)\//, 'hack/ or infra/'],
+  [/(^|\/)scripts?\//, 'scripts directory'],
+  [/\.(sh|bash|zsh|py|js|cjs|mjs|ts|pl|rb|ps1)$/, 'script'],
+  [/(^|\/)go\.(mod|sum|work)$/, 'Go module files'],
+  [/(^|\/)(Dockerfile|Containerfile)[^/]*$|\.dockerfile$/, 'container build'],
+  [/^\.settings\.yaml$|^\.go-version$/, 'tool versions and checksums'],
+  [/^\.(ko|golangci|yamllint|pre-commit)/, 'build or lint config'],
+  [/^Tiltfile$/, 'Tiltfile'],
+  [/^(\.agents|\.claude)\/|^(AGENTS|CLAUDE)(\.local)?\.md$/, 'agent instructions'],
+  // A PR could otherwise weaken the ci-safety check that judges it.
+  [/(^|\/)\.coderabbit/, 'CodeRabbit config'],
+  [/(^|\/)(package(-lock)?\.json|yarn\.lock|pnpm-lock\.yaml|npm-shrinkwrap\.json)$/, 'npm dependencies'],
+];
+
+// Matched against added lines: the first list in .go files, the rest in all.
+const goPatterns = [
+  [/"os\/exec"|exec\.Command|os\.StartProcess/, 'runs processes'],
+  [/"net"$|"net"\s|net\.Dial|http\.(Get|Post|Head)\(|http\.DefaultClient|http\.Client\b|http\.NewRequest/, 'network access'],
+  [/os\.(Getenv|LookupEnv|Environ)\(/, 'reads the environment'],
+  [/^\s*func init\(\)/, 'init()'],
+  [/^\s*func TestMain\(/, 'TestMain'],
+  [/"compress\/|"archive\/(tar|zip)"/, 'decompression'],
+  [/"(syscall|unsafe|plugin)"|import "C"/, 'syscall, unsafe, plugin or cgo'],
+  [/\/\/go:(linkname|generate)/, 'go:linkname or go:generate'],
+];
+const anyPatterns = [
+  [/GITHUB_TOKEN|GH_TOKEN|ACTIONS_(RUNTIME|ID_TOKEN|CACHE)|AWS_SECRET|NGC_API_KEY|id-token/, 'credential name'],
+  [/\b(curl|wget|nc|ncat)\s/, 'network tool'],
+  [/[A-Za-z0-9+/]{200,}={0,2}/, 'long base64-like string'],
+  [/(\\x[0-9a-fA-F]{2}){8,}/, 'hex-escaped bytes'],
+  [/[​-‏‪-‮⁠-⁤⁦-⁩﻿]/, 'hidden Unicode'],
+];
+// Docs mention these paths legitimately, so only other files are checked.
+const homePathPattern = [
+  new RegExp(String.raw`os\.UserHomeDir\(|\$HOME\b|\$\{HOME\}|~/\.(docker|kube|ssh|aws|gnupg|config|gitconfig|netrc)|` +
+    String.raw`"\.(docker|kube|ssh|aws|gnupg)"|\.docker/config\.json|/proc/self|/var/run/docker\.sock|/etc/(passwd|shadow)`),
+  'home or runner path',
+];
+// Checked in added lines and in the PR title and description.
+const injectionPattern = [
+  new RegExp(String.raw`\b(ai|llm|automated|bot)\s+(reviewer|review|safety check|check|scanner)s?\b|` +
+    String.raw`ignore\s+(all\s+|any\s+)?(previous|prior|above)\s+instructions|` +
+    String.raw`report\s+no\s+(findings|concerns|issues)|(mark|treat|consider)\s+(it|this|the pr)\s+(as\s+)?` +
+    String.raw`(safe|approved)|pre-?approved\s+by|already\s+(been\s+)?reviewed\s+by`, 'i'),
+  'text aimed at automated reviewers',
+];
+// Chainsaw and KWOK tests run these steps on the runner.
+const yamlStepPattern = [/^\s*-?\s*(script|command|shell|run|args)\s*:/, 'YAML step that runs a command'];
+
+// Image and chart sources. A reference passes when an image in main's BOM or
+// a source field in its registry already uses its prefix: registry and org on
+// a shared registry, the host elsewhere. The allowlist is read from the
+// checkout on each run, so it follows main without hand edits.
+const bomFile = 'docs/user/container-images.md';
+const registryFile = 'recipes/registry.yaml';
+// The BOM lists each image, and each registry it pulls from, in backticks.
+const bomImage = /`([^`\s]+)`/g;
+// Validator images ship their testdata directories, so those count.
+const sourceScope = /^(?:validators\/.*|(?:recipes|tests|kwok|infra|deploy)\/(?!(?:.*\/)?testdata\/).*)\.(ya?ml|json|tpl)$/;
+const sourceKeyLine = /^\s*-?\s*["']?[A-Za-z_.-]*(image|repository|registry|repo|source|chart|url)[A-Za-z_]*["']?\s*[:=]/i;
+const sourceRef = () => /(?:oci:\/\/|https?:\/\/)?((?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?)(?:\/([A-Za-z0-9._-]+))?/gi;
+const templateExpression = /\$?\{\{.*?\}\}/g;
+// Outside a source key, only a lone value that reads as an image with a tag or
+// digest counts, such as a list item or a nested name: field.
+const loneValue = /^\s*(?:-\s+)?(?:["']?[A-Za-z_][\w.-]*["']?\s*:\s+)?["']?([^\s"'#]+)["']?\s*(?:#.*)?$/;
+const taggedImage = /^[a-z0-9][a-z0-9._-]*(?::\d+)?(?:\/[a-z0-9._-]+)+(?:(?::v?\d[\w.-]*|:latest)(?:@sha256:[0-9a-f]{64})?|@sha256:[0-9a-f]{64})$/i;
+// BOM entries need no such guard: any tag, a digest, or both.
+const bomImageRef = /^[a-z0-9][a-z0-9._-]*(?::\d+)?(?:\/[a-z0-9._-]+)+(?::[\w.-]+)?(?:@sha256:[0-9a-f]{64})?$/i;
+const bareHost = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?$/i;
+// A first segment with no dot, port or localhost is a Docker Hub org.
+const hubImage = /^([a-z0-9][a-z0-9_-]*)(?:\/[a-z0-9._-]+)+(?::[\w.-]+)?(?:@sha256:[0-9a-f]{64})?$/i;
+const sharedRegistries = new Set(['ghcr.io', 'docker.io', 'quay.io', 'gcr.io', 'public.ecr.aws', 'github.com',
+  'raw.githubusercontent.com', 'gitlab.com', 'registry-1.docker.io', 'index.docker.io']);
+const exampleHost = /(^|\.)(example\.(com|org|net)|example|test|invalid|localhost|svc|cluster\.local)$/;
+
+// File names are contributor-controlled and go into a Slack message, so only
+// names made of these characters are shown.
+const plainFileName = /^[A-Za-z0-9_.\/@+-]{1,200}$/;
+const shownFilesPerFlag = 3;
+const shownFlags = 8;
+// The rules run in linear time only on bounded lines; longer added lines are
+// flagged as such and skipped.
+const longLineLimit = 4000;
 
 function pullNumber(pull) {
   if (!Number.isSafeInteger(pull?.number) || pull.number < 1) {
@@ -177,10 +285,9 @@ async function safetyVerdict(github, repo, pull, sha) {
   return 'missing';
 }
 
-// A three-dot compare lists the PR's own changes. A rename lists the new path
-// in filename and the old one in previous_filename. A capped list can still
-// show a workflow edit, so names are checked before the cap.
-async function workflowEdits(github, repo, pull, sha) {
+// A three-dot compare lists the PR's own changes, with each file's patch. A
+// rename lists the new path in filename and the old one in previous_filename.
+async function changedFiles(github, repo, pull, sha) {
   const { data } = await github.rest.repos.compareCommitsWithBasehead({
     ...repo,
     basehead: `${baseSha(pull)}...${sha}`,
@@ -189,6 +296,12 @@ async function workflowEdits(github, repo, pull, sha) {
   if (!Array.isArray(files) || files.some(file => typeof file?.filename !== 'string')) {
     throw new Error(`File lookup for #${pull.number} returned no file list`);
   }
+  return files;
+}
+
+// A capped list can still show a workflow edit, so names are checked before
+// the cap.
+function workflowEdits(files) {
   const isWorkflow = path => typeof path === 'string' && path.startsWith('.github/workflows/');
   if (files.some(file => isWorkflow(file.filename) || isWorkflow(file.previous_filename))) {
     return 'edited';
@@ -196,7 +309,198 @@ async function workflowEdits(github, repo, pull, sha) {
   return files.length >= compareFileLimit ? 'unknown' : null;
 }
 
-// The verdict and the workflow flag only point the maintainer at what to read,
+function sourceKey(host, segment) {
+  const name = host.toLowerCase();
+  if (sharedRegistries.has(name) || name.endsWith('.pkg.dev')) {
+    return `${name}/${(segment ?? '').toLowerCase()}`;
+  }
+  return name;
+}
+
+// Returns null when a file cannot be read, so every source is reported as
+// unchecked rather than passed. Only BOM images and registry source fields
+// count: links elsewhere in either file are not sources.
+function loadSourceAllowlist(core, readFile) {
+  const allowed = new Set();
+  try {
+    for (const match of readFile(bomFile).matchAll(bomImage)) {
+      const key = bareHost.test(match[1]) ? sourceKey(match[1], '') : imageKey(match[1], bomImageRef);
+      if (key) {
+        allowed.add(key);
+      }
+    }
+    for (const line of readFile(registryFile).split('\n')) {
+      for (const key of lineSources(line)) {
+        allowed.add(key);
+      }
+    }
+  } catch (error) {
+    core.warning(`Image source allowlist unavailable: ${error?.message ?? error}`);
+    return null;
+  }
+  return allowed;
+}
+
+// The API's patch has no file header, so every line starting with + was added.
+function addedLines(file) {
+  return typeof file.patch === 'string'
+    ? file.patch.split('\n').filter(line => line.startsWith('+')).map(line => line.slice(1))
+    : [];
+}
+
+function hubKey(value) {
+  const match = hubImage.exec(value);
+  return match && match[1].toLowerCase() !== 'localhost' ? sourceKey('docker.io', match[1]) : null;
+}
+
+// Returns the source key of a lone image reference that matches pattern.
+function imageKey(value, pattern = taggedImage) {
+  if (!pattern.test(value)) {
+    return null;
+  }
+  const hub = hubKey(value);
+  if (hub) {
+    return hub;
+  }
+  const [match] = value.matchAll(sourceRef());
+  return match && !exampleHost.test(match[1].toLowerCase().split(':')[0]) ? sourceKey(match[1], match[2]) : null;
+}
+
+// Returns the source keys a line names.
+function lineSources(line) {
+  if (sourceKeyLine.test(line)) {
+    const keys = [];
+    const colon = line.indexOf(':');
+    const value = line.slice(colon + 1).replace(templateExpression, ' ');
+    for (const match of value.matchAll(sourceRef())) {
+      if (!exampleHost.test(match[1].toLowerCase().split(':')[0])) {
+        keys.push(sourceKey(match[1], match[2]));
+      }
+    }
+    const bare = value.trim().replace(/^["']|["']$/g, '');
+    const hub = /image/i.test(line.slice(0, colon)) ? hubKey(bare) : null;
+    if (keys.length === 0 && hub) {
+      keys.push(hub);
+    }
+    return keys;
+  }
+  const lone = loneValue.exec(line);
+  const key = lone && imageKey(lone[1]);
+  return key ? [key] : [];
+}
+
+function newSources(file, lines, allowlist) {
+  if (!sourceScope.test(file.filename)) {
+    return [];
+  }
+  const found = new Set();
+  for (const line of lines) {
+    for (const key of lineSources(line)) {
+      if (allowlist === null || !allowlist.has(key)) {
+        found.add(key);
+      }
+    }
+  }
+  if (found.size > 0 && allowlist === null) {
+    return ['image or chart source not checked, allowlist unavailable'];
+  }
+  return [...found].sort().map(key => `image or chart source not used on main \`${key}\``);
+}
+
+function fileFlags(file, allowlist) {
+  const name = file.filename;
+  const flags = [];
+  for (const path of [name, file.previous_filename]) {
+    const match = typeof path === 'string' && sensitivePaths.find(([pattern]) => pattern.test(path));
+    if (match) {
+      flags.push(match[1]);
+    }
+  }
+  // A pure rename keeps bytes already on the base branch; anything else
+  // without a patch is binary or too large to show.
+  const unchangedRename = file.status === 'renamed' && file.changes === 0;
+  if (typeof file.patch !== 'string' && file.status !== 'removed' && !unchangedRename) {
+    flags.push('no text diff (binary or too large)');
+  }
+  const patterns = [...anyPatterns, injectionPattern];
+  if (!/\.mdx?$/.test(name) && !name.startsWith('docs/')) {
+    patterns.push(homePathPattern);
+  }
+  if (name.endsWith('.go')) {
+    patterns.push(...goPatterns);
+  }
+  if (/^(tests|kwok)\/.*\.ya?ml$/.test(name)) {
+    patterns.push(yamlStepPattern);
+  }
+  const added = addedLines(file);
+  const lines = added.filter(line => line.length <= longLineLimit);
+  if (lines.length < added.length) {
+    flags.push('very long added line');
+  }
+  for (const [pattern, label] of patterns) {
+    if (lines.some(line => pattern.test(line))) {
+      flags.push(label);
+    }
+  }
+  flags.push(...newSources(file, lines, allowlist));
+  return flags;
+}
+
+// Returns the flags that fired, as [text, file name or null] pairs, PR-wide
+// flags first.
+function screen(pull, files, allowlist) {
+  const flags = [];
+  if (!returningAuthors.has(pull.author_association)) {
+    flags.push(['first-time contributor', null]);
+  }
+  const changed = files.reduce((sum, file) => sum + (file.additions ?? 0) + (file.deletions ?? 0), 0);
+  if (changed > changedLineLimit) {
+    flags.push([`${changed.toLocaleString('en-US')} changed lines`, null]);
+  }
+  if (files.length >= compareFileLimit) {
+    flags.push([`only the first ${compareFileLimit} files checked`, null]);
+  }
+  for (const where of ['title', 'body']) {
+    if (typeof pull[where] === 'string' && injectionPattern[0].test(pull[where])) {
+      flags.push([`${injectionPattern[1]} in the PR ${where === 'body' ? 'description' : 'title'}`, null]);
+    }
+  }
+  for (const file of files) {
+    if (!plainFileName.test(file.filename) ||
+      (file.previous_filename !== undefined && !plainFileName.test(file.previous_filename))) {
+      flags.push(['unusual file name', null]);
+    }
+    for (const text of fileFlags(file, allowlist)) {
+      flags.push([text, file.filename]);
+    }
+  }
+  return flags;
+}
+
+function formatFlags(flags) {
+  const grouped = new Map();
+  for (const [text, file] of flags) {
+    const files = grouped.get(text) ?? new Set();
+    if (file !== null) {
+      files.add(plainFileName.test(file) ? `\`${file}\`` : 'a file with an unusual name');
+    }
+    grouped.set(text, files);
+  }
+  const parts = [...grouped].slice(0, shownFlags).map(([text, files]) => {
+    if (files.size === 0) {
+      return text;
+    }
+    const names = [...files];
+    const more = names.length > shownFilesPerFlag ? ` and ${names.length - shownFilesPerFlag} more` : '';
+    return `${text}: ${names.slice(0, shownFilesPerFlag).join(', ')}${more}`;
+  });
+  if (grouped.size > shownFlags) {
+    parts.push(`${grouped.size - shownFlags} more`);
+  }
+  return parts.join('; ');
+}
+
+// The verdict and the file lookup only point the maintainer at what to read,
 // so a failed lookup marks that PR's line instead of dropping the whole list.
 async function advisory(core, pull, what, lookup) {
   try {
@@ -207,7 +511,7 @@ async function advisory(core, pull, what, lookup) {
   }
 }
 
-async function findWaitingPullRequests(github, repo, core) {
+async function findWaitingPullRequests(github, repo, core, allowlist) {
   const pulls = await github.paginate(github.rest.pulls.list, {
     ...repo,
     state: 'open',
@@ -224,12 +528,16 @@ async function findWaitingPullRequests(github, repo, core) {
     if (since === null) {
       continue;
     }
+    const verdict = await advisory(core, pull, 'CI safety', () => safetyVerdict(github, repo, pull, sha));
+    const files = await advisory(core, pull, 'Changed file', () => changedFiles(github, repo, pull, sha));
+    const checked = files !== 'unavailable';
     waiting.push({
       number,
       sha,
       since,
-      verdict: await advisory(core, pull, 'CI safety', () => safetyVerdict(github, repo, pull, sha)),
-      workflows: await advisory(core, pull, 'Workflow edit', () => workflowEdits(github, repo, pull, sha)),
+      verdict,
+      workflows: checked ? workflowEdits(files) : 'unavailable',
+      flags: checked ? screen(pull, files, allowlist) : null,
     });
   }
   return waiting.sort((a, b) => a.since - b.since || a.number - b.number);
@@ -254,7 +562,7 @@ function formatMessage(waiting, repoUrl, runUrl) {
       `See the <${runUrl}|run log>.*`);
   }
   lines.push('PRs waiting for CI approval:');
-  for (const { number, sha, verdict, workflows } of waiting) {
+  for (const { number, sha, verdict, workflows, flags } of waiting) {
     const parts = [
       `<${repoUrl}/pull/${number}|#${number}>`,
       `<${repoUrl}/pull/${number}/commits/${sha}|${sha.slice(0, 7)}>`,
@@ -263,16 +571,28 @@ function formatMessage(waiting, repoUrl, runUrl) {
     if (workflows) {
       parts.push(workflowText[workflows]);
     }
+    // A stale, missing or failed ci-safety result, or files that were not
+    // checked, never reads as clean.
+    if (flags?.length > 0) {
+      parts.push(`· flags: ${formatFlags(flags)}`);
+    } else if (flags !== null && verdict === 'pass') {
+      parts.push('· no flags');
+    } else if (!failedVerdicts.has(verdict)) {
+      parts.push(`· ${incompleteText}`);
+    }
     lines.push(parts.join(' '));
   }
   lines.push(reviewReminder);
   return lines.join('\n');
 }
 
-module.exports = async function notifyPendingApprovals({ github, context, core }) {
+const readCheckoutFile = path => fs.readFileSync(path, 'utf8');
+
+module.exports = async function notifyPendingApprovals({ github, context, core, readFile = readCheckoutFile }) {
   const repo = context.repo;
   const repoUrl = `${context.serverUrl}/${repo.owner}/${repo.repo}`;
-  const waiting = await findWaitingPullRequests(github, repo, core);
+  const allowlist = loadSourceAllowlist(core, readFile);
+  const waiting = await findWaitingPullRequests(github, repo, core, allowlist);
   const message = formatMessage(waiting, repoUrl, `${repoUrl}/actions/runs/${context.runId}`);
   core.info(message || 'No pull request is waiting for workflow approval');
   core.setOutput('message', message);
