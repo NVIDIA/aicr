@@ -2525,7 +2525,8 @@ func TestGenerate_OrphanedCRDScanFollowsInstalledReleases(t *testing.T) {
 
 // TestDeployScript_OrphanedCRDScanMatchesGroupExactly fails when the scan of
 // a group reports a CRD of one of its subgroups, which another release or the
-// provider owns. The scan is run by a real shell against a stub kubectl.
+// provider owns, or of a group a dot in the pattern matches as any character.
+// The scan is run by a real shell against a stub kubectl.
 func TestDeployScript_OrphanedCRDScanMatchesGroupExactly(t *testing.T) {
 	bashPath, err := exec.LookPath("bash")
 	if err != nil {
@@ -2548,7 +2549,7 @@ func TestDeployScript_OrphanedCRDScanMatchesGroupExactly(t *testing.T) {
 		t.Fatalf("mkdir: %v", mkErr)
 	}
 	const prefix = "customresourcedefinition.apiextensions.k8s.io/"
-	crds := []string{"clusterpolicies.nvidia.com", "ippools.nv-ipam.nvidia.com", "nodefeatures.nfd.k8s-sigs.io", "nimservices.apps.nvidia.com"}
+	crds := []string{"clusterpolicies.nvidia.com", "ippools.nv-ipam.nvidia.com", "nodefeatures.nfd.k8s-sigs.io", "nimservices.apps.nvidia.com", "clusterpolicies.nvidiaxcom"}
 	stub := "#!/bin/sh\n"
 	for _, crd := range crds {
 		stub += "echo " + prefix + crd + "\n"
