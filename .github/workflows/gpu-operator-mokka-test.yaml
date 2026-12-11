@@ -96,9 +96,10 @@ on:
   schedule:
     # Daily, for what the pull_request trigger misses: changes on main
     # outside the path filter, and inputs pinned by tag rather than digest
-    # (the gpu-operator, NFD and DRA driver charts and their images, and
-    # kindest/node), so their drift surfaces here rather than on the leased
-    # hardware lanes. nvml-mock is pinned by digest and cannot drift.
+    # (the prometheus-operator-crds, gpu-operator, NFD and DRA driver charts
+    # and their images, and kindest/node), so their drift surfaces here
+    # rather than on the leased hardware lanes. nvml-mock is pinned by
+    # digest and cannot drift.
     - cron: '30 3 * * *'
 
 permissions:
