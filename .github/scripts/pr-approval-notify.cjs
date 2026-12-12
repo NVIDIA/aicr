@@ -134,8 +134,9 @@ const sourceScope = /^(?:validators\/.*|(?:recipes|tests|kwok|infra|deploy|chart
 const sourceKeyLine = /^\s*(?:-\s*)?["']?[A-Za-z_.-]*(image|repository|registry|repo|source|chart|url)[A-Za-z_]*["']?\s*[:=]/i;
 const sourceRef = () => /(?:oci:\/\/|https?:\/\/)?((?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?)(?:\/([A-Za-z0-9._-]+))?/gi;
 const templateExpression = /\$?\{\{.*?\}\}/g;
-// A template comment renders as nothing, so it joins the text around it.
-const templateComment = /\{\{-?\s*\/\*.*?\*\/\s*-?\}\}/g;
+// A template comment renders as nothing, so it joins the text around it; a
+// trim marker also takes the whitespace on its side.
+const templateComment = /(?:\s*\{\{-\s|\{\{)\s*\/\*.*?\*\/\s*(?:\s-\}\}\s*|\}\})/g;
 // Outside a source key, only a lone value that reads as an image with a tag or
 // digest counts, such as a list item or a nested name: field.
 const loneValue = /^\s*(?:-\s+)?(?:["']?[A-Za-z_][\w.-]*["']?\s*:\s+)?["']?([^\s"'#]+)["']?\s*(?:#.*)?$/;
