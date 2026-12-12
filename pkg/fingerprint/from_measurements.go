@@ -539,3 +539,35 @@ func normalizeOSID(id string) string {
 		return ""
 	}
 }
+
+// GPUNodeLabelsMissing reports whether measurements show NVIDIA GPU hardware
+// on the agent's node while no node carries the nvidia.com/gpu.product label,
+// which GPU Feature Discovery sets. That pairing means the GPU stack has not
+// finished labeling the nodes, typically right after it was installed, so
+// GPUNodeCount reads 0. It returns false when either signal was not collected.
+func GPUNodeLabelsMissing(measurements []*measurement.Measurement) bool {
+	var gpuPresent, labelsCollected bool
+	gpuNodes := 0
+	for _, m := range measurements {
+		if m == nil {
+			continue
+		}
+		if m.Type == measurement.TypeGPU {
+			if st := m.GetSubtype(subtypeGPUHardware); st != nil {
+				if v := st.Get(measurement.KeyGPUPresent); v != nil {
+					b, ok := v.Any().(bool)
+					gpuPresent = ok && b
+				}
+			}
+		}
+		if m.Type == measurement.TypeNodeTopology {
+			// The collector writes an empty label subtype when it has no
+			// Kubernetes client; a cluster always carries some labels.
+			if st := m.GetSubtype(subtypeTopologyLabel); st != nil && (len(st.Data) > 0 || topology.HasLosslessReadings(st)) {
+				labelsCollected = true
+				gpuNodes = countGPUNodes(st)
+			}
+		}
+	}
+	return gpuPresent && labelsCollected && gpuNodes == 0
+}
