@@ -556,6 +556,144 @@ you where to look first. Read the full diff, looking hardest at `.github/`, the
 `Makefile`, `.goreleaser.yaml`, `tools/`, scripts, `go.mod` and `go.sum`, and
 tests, including fixtures. The reminder never approves anything itself.
 
+## Scheduled Run Failure Notifications
+
+`Notify on Scheduled Run Failure`
+(`.github/workflows/scheduled-run-failure-notify.yaml`) posts to Slack through
+the `SLACK_SERVICE` webhook when a scheduled run on `main` of a watched
+workflow fails. Most scheduled workflows report their result as their last
+step, so a run that fails earlier, times out or never starts would otherwise
+post nothing, and a failed week would look like a quiet one. The message names
+the workflow, gives the run's conclusion and links the run. A run that would
+post still posts when a lookup it needs fails. If the decide step fails or
+times out, the message says the notifier could not tell why the run ended. It
+posts through the same webhook as the workflows it watches, so it cannot
+report a webhook that Slack rejects. A watched run that fails for that reason,
+such as the UAT Status Dashboard's 11:00 UTC run, and the notifier's message
+about it both fail, and the failure shows only as failed runs in Actions.
+
+It posts on `failure`, `timed_out` and `startup_failure`. GitHub concludes a
+run whose job exceeded its `timeout-minutes` as `cancelled`, so for a
+cancelled run the notifier reads the cancelled jobs' annotations. A cancelled
+run stays quiet in two cases. In the first, an annotation shows that a newer
+run in the same concurrency group replaced it, no job timed out, a newer
+scheduled run was waiting to report in its place, and the newest completed run
+among the ten newest listed scheduled runs created before it exists and was
+not cancelled, since a chain of replaced runs would otherwise never report. In
+the second, it was cancelled before any job was created, which happens when it
+is replaced while it waits behind another run of the same workflow, and a
+newer scheduled run was waiting to run in its place. A newer scheduled run was
+waiting when it was created before the cancelled run completed. One created
+later does not count, since a manual dispatch in the same concurrency group
+may be what replaced the run, and a dispatched run never posts. Every other
+cancel posts,
+including a timeout and a person's cancel of a run that has a job, with a
+short detail saying what the notifier found. The notifier reads the
+annotations of at most 50 cancelled jobs of a run, so a run with more posts
+even when a newer run replaced it. Runs started by a push, a pull request or a
+manual dispatch never post, and neither does a re-run attempt.
+
+For a few workflows a plain `failure` does not post, and every other conclusion
+is handled as above. Rekor Monitor and Release Re-Verification classify their
+own failures. A security finding opens an issue and posts to Slack at once, and
+an operational one opens an issue after three failed runs in a row. That count
+reads the workflow's own run history, and a failed read counts nothing, so a
+GitHub API outage that fails both the run and that read reports nowhere, and the
+notifier does not post it either. The operator nightly's failure posts through
+`main-red-notify.yaml`, which ignores a timeout and a run that never started.
+
+A run that would post stays quiet when the previous run would also have posted
+by the rules above, completed on the same UTC date, and the notifier's run for
+its first attempt left a receipt, so a workflow that keeps failing posts about
+once per UTC day. A receipt is that notifier run's `Post to Slack` step
+succeeding, which it does only once Slack accepted the message with HTTP 200 and
+the body `ok`, or its `Held by an earlier message` step succeeding, which it
+does only when this rule held it on an earlier receipt. A message Slack never
+accepted does not hold the next one, and neither does a notifier run that
+succeeded without posting for any other reason, such as a re-run's. Only the
+previous run and its receipt are read, so a message passed on this way stands
+for the rest of the day even after the run it names succeeds on a re-run. That
+success says nothing of the later runs, which each failed on their own. The
+chain ends at a run that would not post, a run re-run before the next one
+decides, a missing receipt, or the end of the UTC day. The notifier finds its
+run by its `run-name`, which starts with the id and attempt of the run it
+notified for, and reads that run's steps in every one of its attempts, so a
+re-run of the notifier run that failed or is still running does not hide an
+earlier attempt's receipt. The previous run is the newest completed scheduled
+run created before this one, skipping a run whose only attempt was cancelled
+before any job was created, which never stands for the day's message. Only one
+run stands as the previous run, only if it was created less than two days before
+this run, and only among the ten newest listed scheduled runs created before
+this one. The next failure posts again when the previous run would not have
+posted, such as a success or a replaced cancel, or when its latest attempt is a
+re-run. That attempt is read again after the receipt is found, so a re-run
+started after the runs were listed counts. A re-run started after that read came
+after the next failure was decided. A run still in progress is skipped as the
+previous run, unless it is a re-run, whose first attempt may have ended the
+failures, so the next failure posts. A previous run that was cancelled is judged
+by the cancel rules above from its own creation and completion times, as its
+notifier judged it, so one a dispatched run replaced, which posted, holds the
+next failure. When a newer run replaced the previous run while a newer scheduled
+run was waiting, and no job of it timed out, the scheduled run before it decides
+whether the previous run posted. The next failure then posts if that run was
+re-run, is still running, completed after the previous one, or may exist past
+the page of runs the notifier lists, and that run's attempt is read again after
+the receipt is found, so a change since the runs were listed posts. A previous
+run that timed out, or that a dispatched run replaced, posted whatever the run
+before it was, so that run is not read. If a lookup of why the previous run was
+cancelled fails, or the notifier runs cannot be listed, the next failure posts.
+A message ends with "If the next scheduled run also fails by the end of
+2026-06-30 (UTC), this message may stand for it, and it may not post. This
+message stands for no later run if this run is re-run first or the notifier
+cannot confirm it." only when the next failure would stay quiet once the
+notifier confirms this message. It says "may" because the next run reads this
+one only once it completed and while it was created less than two days earlier,
+which a long or overlapping run may miss. A re-run or a missing receipt keeps
+this message from standing for the next run, which may still stay quiet by
+another rule, such as a plain failure of Rekor Monitor. The date is the UTC date
+this run completed, which the rule compares, not the date the message arrives.
+Without that line, the next failure the same day may post again.
+
+When you add or rename a scheduled workflow,
+`TestScheduledRunNotifyCoversEveryScheduledWorkflow` in `tests/releasepolicy`
+fails until you do one of two things. Add its exact `name:` to the notifier's
+`workflows:` list, in a single-quoted entry with `\` before any `\`, `+`, `*`,
+`?`, `[` or leading `!`, since each entry is a filter pattern. The test fails on
+any other entry, a glob included, even one that matches only this workflow
+today. That escaping is the filter's. YAML's single quoting also applies, so an
+apostrophe in the name is written twice, as in `'Bob''s Nightly Scan'`. Or add
+it to `scheduledRunNotifyExempt` in
+`tests/releasepolicy/scheduled_run_notify_test.go` with the reason it is not
+watched, saying which of its failures reach someone and how. A workflow that
+posts only when it succeeds is not exempt. The test also fails on an exemption
+that names no scheduled workflow, so when you rename an exempt workflow, rename
+its `scheduledRunNotifyExempt` entry too, or remove the entry if you add the new
+name to the `workflows:` list instead. A watched workflow that
+`main-red-notify.yaml` also watches must be listed in `POSTED_BY_MAIN_RED` in
+the notifier's decide step, so its failure posts once.
+
+UAT Nightly Batch is exempt. One failing cell fails the whole batch, so it often
+fails, and a message for each failure would repeat the UAT Status Dashboard's
+nightly digest. A batch that fails before it dispatches a cell, or never starts,
+leaves `no-run` in that digest for every enrolled `main` lane with no nightly
+cell created since 04:00 UTC. A cell from a batch someone dispatched on `main`
+since then still counts, since the dashboard reads cells, not which batch
+dispatched them. The dashboard run the batch's completion starts is not
+scheduled, so the notifier ignores it. The dashboard's own 11:00 UTC scheduled
+run tries to send the digest when no earlier run delivered it, and the notifier
+watches that run, but only for its own failure. With `SLACK_SERVICE` unset, that
+run skips the post and succeeds, so neither the digest nor a failure message
+reaches Slack. The digest is the dashboard's delivery of cell results, not a
+report that the batch failed, and nothing posts a batch failure itself. The
+dashboard reports only `main` cells. A failed release cell shows in the
+on-demand `aicr-uat-report` skill only when it is run with `--all-versions`. A
+rejected compatibility floor in `tests/uat/compat.yaml` shows only as an error
+annotation on the failed UAT Nightly Batch run, so nothing reports it.
+
+The notifier cannot see a run that never happened, such as a schedule GitHub
+disabled after 60 days without repository activity, or a scheduled run GitHub
+dropped. If a weekly digest stops arriving, check that workflow's run history.
+
 ## Reviewing Recipe Contributions
 
 A recipe PR touches `recipes/overlays/`, `recipes/mixins/`,
