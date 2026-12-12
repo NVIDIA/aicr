@@ -111,7 +111,7 @@ in `recipes/components/my-operator/images.yaml` so the BOM and
 - `storageClassPaths:` — where `--storage-class` is injected
 - `sharedStorageClassPaths:` — where `--shared-storage-class` is injected
 - `podScheduling.workload.workloadSelectorPaths` — for workload-pod placement
-- `gkeCriticalPriority`, `hasSelfRefCRDs`, `manifestsUseChartCRDs` — narrow service-specific quirks (see godoc on `ComponentConfig` for when these apply)
+- `gkeCriticalPriority`, `hasSelfRefCRDs`, `manifestsUseChartCRDs`, `diffAPIVersions` — narrow service-specific quirks (see godoc on `ComponentConfig` for when these apply)
 
 **6. Run `make bom-docs`** and commit the regenerated
 `docs/user/container-images.md` in the same PR. CLAUDE.md treats this
@@ -182,7 +182,7 @@ One-liner per field:
 | `telemetry.promql` | `monitorsFrom` (components whose monitors expose the data) and `series` (RE2 patterns on the scraped metric name) a component queries from the runtime Prometheus server ([recipe-development.md](../integrator/recipe-development.md#runtime-metrics-declarations)) |
 | `telemetry.promqlServer` | `namespaceSelectorPaths`, `monitorSelectorPaths`, `scrapeClassesPath`: value paths the bundler owns on the runtime Prometheus server and fills from the enabled consumers' declarations |
 | `argocd.syncRetry` | Default `spec.syncPolicy.retry` (`limit`, `backoff.duration`, `backoff.factor`, `backoff.maxDuration`) for the component's primary Argo CD Application, applied only when the recipe includes every component in `whenComponents`. A bundle-wide sync retry replaces it. `dynamo-platform` uses it to wait out its Grove preflight hook |
-| `gkeCriticalPriority`, `hasSelfRefCRDs`, `manifestsUseChartCRDs` | Narrow service-specific flags (see godoc) |
+| `gkeCriticalPriority`, `hasSelfRefCRDs`, `manifestsUseChartCRDs`, `diffAPIVersions` | Narrow service-specific flags (see godoc) |
 
 ## `nodeScheduling.system` vs `accelerated`
 

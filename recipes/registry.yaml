@@ -1787,6 +1787,12 @@ components:
     # the primary release (#929); this flag extends the helm-diff
     # bypass to the manifest-bearing folder. See #1666.
     manifestsUseChartCRDs: true
+    # disableValidation also hides the cluster's API versions from
+    # helm-diff, and the JobSet subchart fails its render when
+    # ServiceMonitor is absent (jobset.prometheus.enable), which failed
+    # every `helmfile diff` and `helmfile apply`. See #4346.
+    diffAPIVersions:
+      - monitoring.coreos.com/v1/ServiceMonitor
     healthCheck:
       assertFile: checks/kubeflow-trainer/health-check.yaml
     upgrades:
