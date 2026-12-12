@@ -103,12 +103,11 @@ aicr recipe list --with ./base-catalog --with ./partner-catalog
 ```
 
 Each value is `nvidia`, the built-in catalog, or the path of a catalog
-directory. Repeat the flag to add a catalog; do not pack several into one
-value, because commands differ in whether they split a slice flag on commas
-(`aicr bundle` does not). `--with` is available wherever `--external-only` is,
-except `recipe validate`, which checks one directory and rejects it. In an
-`AICRConfig`, list the catalogs under `spec.recipe.catalogs`; each entry is
-taken whole, so a directory whose path contains a comma can be named there.
+directory. Repeat the flag to add a catalog. Each value is taken whole, so a
+directory whose path contains a comma can be named. `--with` is available
+wherever `--external-only` is, except `recipe validate`, which checks one
+directory and rejects it. In an `AICRConfig`, list the catalogs under
+`spec.recipe.catalogs`; each entry is also taken whole.
 `--with` on the command line replaces that list. With neither `--with` nor
 `spec.recipe.catalogs`, nothing changes: the built-in catalog is used, and
 `--data` and `--external-only` behave as described above.
@@ -158,9 +157,10 @@ error that names both, never a silent override:
 | A second base recipe | a `base.yaml` in any `overlays/` directory, at any depth |
 
 A composition has exactly one base recipe, the resolution root of every
-overlay that does not name another overlay as its `spec.base`. Two catalogs
-that both supply one fail; a composition in which none does fails too, naming
-the first overlay that needs it:
+overlay that does not name another overlay as its `spec.base`. Two base
+files fail, even when one catalog ships both. A composition in which no
+catalog supplies one fails too, naming the first overlay that needs it, or
+saying that no catalog provides a base when no overlay names one:
 
 ```text
 catalog "partner": overlays/leaf.yaml extends the base recipe, which no composed catalog provides (composed: partner);
@@ -171,12 +171,13 @@ So the `--with ./base-catalog --with ./partner-catalog` example above works
 because `./base-catalog` ships an `overlays/base.yaml`.
 
 Only files that a loader reads take part: `.yaml` files, any file under
-`components/`, and any file that the catalog's `registry.yaml` names by path
-(`healthCheck.assertFile`, `upgrades.file` or `manifestFiles`), whatever its
-extension or directory. Other files, such as a catalog's `README.md` or
-`LICENSE`, are neither served nor compared, so two catalogs may each ship one.
-A path that one catalog's registry names and another catalog ships is a
-collision like any other.
+`components/`, any file that the catalog's `registry.yaml` names by path
+(`healthCheck.assertFile`, `upgrades.file` or `manifestFiles`), and any file
+an overlay, base or mixin names in a `componentRef` (`valuesFile`,
+`manifestFiles` or `preManifestFiles`), whatever its extension or directory.
+Other files, such as a catalog's `README.md` or `LICENSE`, are neither served
+nor compared, so two catalogs may each ship one. A path that one catalog
+names and another catalog ships is a collision like any other.
 
 **Identity is never silently overridden; behavior can still be extended.**
 Composition protects what a node is called. It does not stop a partner

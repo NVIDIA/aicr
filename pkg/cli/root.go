@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -112,16 +113,15 @@ var (
 	}
 
 	withFlag = func() cli.Flag {
-		return &cli.StringSliceFlag{
-			Name: "with",
+		return &cli.GenericFlag{
+			Name:  "with",
+			Value: &catalogRefsValue{},
 			Usage: `Compose catalogs by graph union (repeatable). Each value is "nvidia" (the
 	built-in catalog) or the path of a catalog directory whose registry.yaml declares
 	metadata.name. The result does not depend on the order given. Two catalogs that
 	define the same component, validator, overlay, mixin or file fail with an error
-	naming both. Repeat the flag to add a catalog (--with nvidia --with ./partner); do not
-	pack several into one value, because commands differ in whether they split a slice
-	flag on commas (bundle does not). A directory whose path contains a comma can be
-	listed under spec.recipe.catalogs instead. With no --with and no spec.recipe.catalogs
+	naming both. Repeat the flag to add a catalog (--with nvidia --with ./partner); each
+	value is taken whole, commas included. With no --with and no spec.recipe.catalogs
 	the built-in catalog is used. --data still layers one override directory over the
 	composition, last wins. Not compatible with --external-only, and not with --attest
 	when a value is a directory.`,
@@ -482,12 +482,32 @@ func recipeClientFromCmd(
 	return client, nil
 }
 
+// catalogRefsValue holds the --with values. Each occurrence of the flag adds
+// one catalog, taken whole: a slice flag would split a value on commas on every
+// command except bundle, which disables the split for all its slice flags.
+type catalogRefsValue struct {
+	refs []string
+}
+
+func (v *catalogRefsValue) Set(ref string) error {
+	v.refs = append(v.refs, ref)
+	return nil
+}
+
+func (v *catalogRefsValue) Get() any {
+	return slices.Clone(v.refs)
+}
+
+func (v *catalogRefsValue) String() string {
+	return strings.Join(v.refs, ", ")
+}
+
 // catalogRefsFromCmd returns the catalogs to compose: the values of the
 // repeatable --with flag, or spec.recipe.catalogs when the flag is not set.
 // Each is "nvidia" or a catalog directory. It returns nil when none is set,
 // which leaves the built-in catalog (and --data) behaving exactly as before.
 func catalogRefsFromCmd(cmd *cli.Command, cfg *aicr.Config) ([]string, error) {
-	refs := cmd.StringSlice("with")
+	refs, _ := cmd.Value("with").([]string)
 	if len(refs) == 0 {
 		refs = cfg.CatalogList()
 	}

@@ -407,7 +407,10 @@ func TestComposedProviderCatalogNameGrammar(t *testing.T) {
 	for _, name := range []string{"a", "acme", "acme-2", "0day", strings.Repeat("a", maxCatalogNameLength)} {
 		t.Run("valid "+name, func(t *testing.T) {
 			t.Parallel()
-			in := mapCatalog("./x", false, map[string]string{"registry.yaml": registryDoc(name)})
+			in := mapCatalog("./x", false, map[string]string{
+				"registry.yaml":      registryDoc(name),
+				"overlays/base.yaml": overlayDoc("base", "", ""),
+			})
 			if _, err := NewComposedDataProvider(t.Context(), []CatalogInput{in}); err != nil {
 				t.Fatalf("name %q rejected: %v", name, err)
 			}

@@ -896,7 +896,8 @@ func mergeEmbeddedAndExternal[T any](
 	embeddedData, err := embedded.ReadFile(ctx, fileName)
 	missingBase := baseOptional && stderrors.Is(err, fs.ErrNotExist)
 	if err != nil && !missingBase {
-		return nil, aicrerrors.Wrap(aicrerrors.ErrCodeInternal, "failed to read embedded "+kind, err)
+		// A canceled or timed-out read from the base keeps its code.
+		return nil, aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInternal, "failed to read embedded "+kind)
 	}
 
 	var embeddedVal T

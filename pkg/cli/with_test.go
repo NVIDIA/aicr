@@ -302,6 +302,12 @@ func TestCatalogRefsFromCmd(t *testing.T) {
 			t.Fatalf("refs = %v, error = %v", refs, err)
 		}
 	})
+	t.Run("flag values keep their commas", func(t *testing.T) {
+		refs, err := catalogRefs(t, nil, "--with", "nvidia", "--with", "./team,a/catalog")
+		if err != nil || !slices.Equal(refs, []string{"nvidia", "./team,a/catalog"}) {
+			t.Fatalf("refs = %v, error = %v", refs, err)
+		}
+	})
 	t.Run("config entries keep their commas", func(t *testing.T) {
 		refs, err := catalogRefs(t, configWithCatalogs("nvidia", "./team,a/catalog"))
 		if err != nil || !slices.Equal(refs, []string{"nvidia", "./team,a/catalog"}) {

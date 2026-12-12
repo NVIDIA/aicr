@@ -15,6 +15,7 @@
 package recipe
 
 import (
+	"bytes"
 	"context"
 	stderrors "errors"
 	"fmt"
@@ -107,12 +108,18 @@ type ComposedDataProvider struct {
 	// path whatever their extension or directory, so they take part like any
 	// other catalog content.
 	referenced map[string]bool
+	// unclaimed records, for each file a walk found that is not catalog
+	// content, the catalogs that ship it. A path an overlay, base or mixin
+	// names by path (a valuesFile, a manifest) is claimed from it once the node
+	// documents are read.
+	unclaimed map[string][]int
 
-	registry      []byte
-	validators    []byte
-	hasValidators bool
-	validatorsSrc string
-	registrySrc   string
+	registry       []byte
+	validators     []byte
+	hasValidators  bool
+	validatorsSrc  string
+	validatorsFrom string // the declared names of the catalogs that ship validators/catalog.yaml
+	registrySrc    string
 }
 
 // NewComposedDataProvider composes the given catalogs. Each must serve a
@@ -178,14 +185,20 @@ func NewComposedDataProvider(ctx context.Context, inputs []CatalogInput) (*Compo
 		}
 	}
 
-	p := &ComposedDataProvider{catalogs: catalogs, owner: make(map[string]int), referenced: make(map[string]bool)}
+	p := &ComposedDataProvider{
+		catalogs:   catalogs,
+		owner:      make(map[string]int),
+		referenced: make(map[string]bool),
+		unclaimed:  make(map[string][]int),
+	}
 	p.collectReferencedFiles()
 
 	validatorCatalogs, err := p.indexFiles(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if err = p.checkNodeNames(ctx); err != nil {
+	hasBase, err := p.checkNodeNames(ctx)
+	if err != nil {
 		return nil, err
 	}
 	if err = p.mergeRegistries(); err != nil {
@@ -193,6 +206,15 @@ func NewComposedDataProvider(ctx context.Context, inputs []CatalogInput) (*Compo
 	}
 	if err = p.mergeValidatorCatalogs(ctx, validatorCatalogs); err != nil {
 		return nil, err
+	}
+	// Checked last, so a collision is reported ahead of it. The metadata store
+	// cannot resolve anything without a base, so a composition without one
+	// fails here rather than later with a bare "base.yaml not found".
+	if !hasBase {
+		return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+			fmt.Sprintf("no composed catalog provides the base recipe (composed: %s); "+
+				"add the catalog that supplies overlays/base.yaml, such as nvidia, with --with",
+				strings.Join(p.Names(), ", ")))
 	}
 
 	names := p.Names()
@@ -290,6 +312,7 @@ func (p *ComposedDataProvider) indexFiles(ctx context.Context) ([]int, error) {
 				return nil
 			}
 			if !p.carriesContent(rel) {
+				p.unclaimed[rel] = append(p.unclaimed[rel], i)
 				return nil
 			}
 			if prev, dup := p.owner[rel]; dup {
@@ -355,6 +378,40 @@ type nodeDoc struct {
 	} `yaml:"spec"`
 }
 
+// nodeRefsDoc is the part of a node document that names catalog files. It is
+// parsed apart from nodeDoc so a malformed componentRef cannot hide the node's
+// identity from the collision checks; the metadata store reports it instead.
+type nodeRefsDoc struct {
+	Spec struct {
+		ComponentRefs []nodeFileRef `yaml:"componentRefs"`
+	} `yaml:"spec"`
+}
+
+// nodeFileRef is the part of a componentRef that names catalog files by path.
+type nodeFileRef struct {
+	ValuesFile       string   `yaml:"valuesFile"`
+	ManifestFiles    []string `yaml:"manifestFiles"`
+	PreManifestFiles []string `yaml:"preManifestFiles"`
+}
+
+// files returns the catalog paths the componentRef names, cleaned.
+func (r *nodeFileRef) files() []string {
+	var out []string
+	add := func(ref string) {
+		if ref != "" {
+			out = append(out, cleanCatalogPath(ref))
+		}
+	}
+	add(r.ValuesFile)
+	for _, f := range r.ManifestFiles {
+		add(f)
+	}
+	for _, f := range r.PreManifestFiles {
+		add(f)
+	}
+	return out
+}
+
 // isNodeOf reports whether the document is a node of the given kind: a
 // RecipeMixin for a mixin, a supported RecipeMetadata for an overlay or base.
 // A document that is neither is left for the metadata store to report with its
@@ -383,7 +440,7 @@ func (d *nodeDoc) isNodeOf(kind, path string) bool {
 //   - an overlay that extends the base (spec.base empty or "base") needs a
 //     base to exist, so a composition without nvidia fails here, naming the
 //     overlay, rather than later with a bare "base.yaml not found"
-func (p *ComposedDataProvider) checkNodeNames(ctx context.Context) error {
+func (p *ComposedDataProvider) checkNodeNames(ctx context.Context) (bool, error) {
 	type nodeKey struct{ kind, name string }
 	type nodeOwner struct {
 		catalog int
@@ -407,6 +464,7 @@ func (p *ComposedDataProvider) checkNodeNames(ctx context.Context) error {
 		base     *nodeOwner
 		rootRefs []nodeOwner
 		edges    []edge
+		nodeRefs []string
 	)
 	for _, path := range paths {
 		kind := catalogDocKind(path)
@@ -416,7 +474,7 @@ func (p *ComposedDataProvider) checkNodeNames(ctx context.Context) error {
 		idx := p.owner[path]
 		data, err := p.catalogs[idx].provider.ReadFile(ctx, path)
 		if err != nil {
-			return aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInvalidRequest,
+			return false, aicrerrors.PropagateOrWrap(err, aicrerrors.ErrCodeInvalidRequest,
 				fmt.Sprintf("failed to read %s from catalog %q", path, p.catalogs[idx].name))
 		}
 		var doc nodeDoc
@@ -426,16 +484,23 @@ func (p *ComposedDataProvider) checkNodeNames(ctx context.Context) error {
 			continue
 		}
 
+		var refsDoc nodeRefsDoc
+		if yaml.Unmarshal(data, &refsDoc) == nil {
+			for j := range refsDoc.Spec.ComponentRefs {
+				nodeRefs = append(nodeRefs, refsDoc.Spec.ComponentRefs[j].files()...)
+			}
+		}
+
 		if kind == nodeKindBase {
-			switch {
-			case base == nil:
-				base = &nodeOwner{catalog: idx, path: path}
-			case base.catalog != idx:
-				return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+			// The store keeps one base and a later file silently replaces it,
+			// so a second base fails even when one catalog ships both.
+			if base != nil {
+				return false, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
 					fmt.Sprintf("catalog collision: the base recipe is provided by both catalog %q (%s) and catalog %q (%s); "+
 						"a composition has exactly one base",
 						p.catalogs[base.catalog].name, base.path, p.catalogs[idx].name, path))
 			}
+			base = &nodeOwner{catalog: idx, path: path}
 			continue
 		}
 
@@ -445,7 +510,7 @@ func (p *ComposedDataProvider) checkNodeNames(ctx context.Context) error {
 		key := nodeKey{kind: kind, name: doc.Metadata.Name}
 		if prev, dup := seen[key]; dup {
 			if prev.catalog != idx {
-				return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+				return false, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
 					fmt.Sprintf("catalog collision: %s %q is defined by both catalog %q (%s) and catalog %q (%s)",
 						kind, doc.Metadata.Name, p.catalogs[prev.catalog].name, prev.path, p.catalogs[idx].name, path))
 			}
@@ -469,18 +534,43 @@ func (p *ComposedDataProvider) checkNodeNames(ctx context.Context) error {
 		if _, ok := seen[nodeKey{kind: e.targetKind, name: e.target}]; ok {
 			continue
 		}
-		return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+		return false, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
 			fmt.Sprintf("catalog %q: %s references %s %q, which no composed catalog defines (composed: %s); "+
 				"add the catalog that provides it with --with",
 				p.catalogs[e.catalog].name, e.path, e.targetKind, e.target, strings.Join(p.Names(), ", ")))
 	}
 	if base == nil && len(rootRefs) > 0 {
 		ref := rootRefs[0]
-		return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+		return false, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
 			fmt.Sprintf("catalog %q: %s extends the base recipe, which no composed catalog provides (composed: %s); "+
 				"add the catalog that supplies overlays/base.yaml, such as nvidia, with --with",
 				p.catalogs[ref.catalog].name, ref.path, strings.Join(p.Names(), ", ")))
 	}
+	return base != nil, p.claimNodeReferences(nodeRefs)
+}
+
+// claimNodeReferences makes the files an overlay, base or mixin names by path
+// (a componentRef's valuesFile, manifestFiles or preManifestFiles) catalog
+// content, whatever their extension or directory, as collectReferencedFiles
+// does for the files a registry names. A path two catalogs ship is a
+// collision. A path no catalog ships is left for the reader to report.
+func (p *ComposedDataProvider) claimNodeReferences(refs []string) error {
+	sort.Strings(refs)
+	for _, ref := range refs {
+		owners, ok := p.unclaimed[ref]
+		if !ok {
+			continue
+		}
+		if len(owners) > 1 {
+			return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+				fmt.Sprintf("catalog collision: file %q is provided by both catalog %q and catalog %q",
+					ref, p.catalogs[owners[0]].name, p.catalogs[owners[1]].name))
+		}
+		p.owner[ref] = owners[0]
+		p.referenced[ref] = true
+		delete(p.unclaimed, ref)
+	}
+	p.unclaimed = nil
 	return nil
 }
 
@@ -571,6 +661,11 @@ func (p *ComposedDataProvider) mergeValidatorCatalogs(ctx context.Context, index
 	p.validators = data
 	p.hasValidators = true
 	p.validatorsSrc = p.sourceOf(indexes)
+	shipping := make([]string, 0, len(indexes))
+	for _, i := range indexes {
+		shipping = append(shipping, p.catalogs[i].name)
+	}
+	p.validatorsFrom = strings.Join(shipping, " + ")
 	return nil
 }
 
@@ -639,15 +734,12 @@ func (p *ComposedDataProvider) Names() []string {
 // names of the contributing catalogs joined with " + " for a merged file. It
 // returns "" for a path no catalog provides.
 func (p *ComposedDataProvider) CatalogOf(path string) string {
-	rel := filepath.ToSlash(path)
+	rel := cleanCatalogPath(path)
 	switch rel {
 	case registryFileName:
 		return strings.Join(p.Names(), " + ")
 	case catalogFileName:
-		if !p.hasValidators {
-			return ""
-		}
-		return strings.Join(p.Names(), " + ")
+		return p.validatorsFrom
 	}
 	if i, ok := p.owner[rel]; ok {
 		return p.catalogs[i].name
@@ -664,12 +756,14 @@ func (p *ComposedDataProvider) ReadFile(ctx context.Context, path string) ([]byt
 	rel := cleanCatalogPath(path)
 	switch rel {
 	case registryFileName:
-		return p.registry, nil
+		// The merged documents are copied so a caller that edits the bytes
+		// cannot change what the next reader sees.
+		return bytes.Clone(p.registry), nil
 	case catalogFileName:
 		if !p.hasValidators {
 			return nil, &fs.PathError{Op: "open", Path: rel, Err: fs.ErrNotExist}
 		}
-		return p.validators, nil
+		return bytes.Clone(p.validators), nil
 	}
 	i, ok := p.owner[rel]
 	if !ok {
@@ -689,6 +783,12 @@ func (p *ComposedDataProvider) WalkDir(ctx context.Context, root string, fn fs.W
 	}
 	seen := make(map[string]bool)
 	var skipped []string
+	// A root one catalog lacks is that catalog's absence, not the walk's: the
+	// others are still walked, and the missing root is reported only when no
+	// catalog has it.
+	cleanRoot := cleanCatalogPath(root)
+	var rootMissing error
+	rootFound := false
 	// fs.SkipAll ends the whole walk, not just one catalog's. Each child walk
 	// consumes the sentinel and returns nil, so it is recorded here and every
 	// later callback and catalog is cut short.
@@ -697,6 +797,13 @@ func (p *ComposedDataProvider) WalkDir(ctx context.Context, root string, fn fs.W
 		err := p.catalogs[i].provider.WalkDir(ctx, root, func(path string, d fs.DirEntry, err error) error {
 			if stopped {
 				return fs.SkipAll
+			}
+			if err != nil && cleanCatalogPath(path) == cleanRoot && stderrors.Is(err, fs.ErrNotExist) {
+				rootMissing = err
+				return nil
+			}
+			if err == nil && cleanCatalogPath(path) == cleanRoot {
+				rootFound = true
 			}
 			if err != nil {
 				fnErr := fn(path, d, err)
@@ -734,6 +841,12 @@ func (p *ComposedDataProvider) WalkDir(ctx context.Context, root string, fn fs.W
 			return nil
 		}
 	}
+	if !rootFound && rootMissing != nil {
+		fnErr := fn(root, nil, rootMissing)
+		if fnErr != nil && !stderrors.Is(fnErr, fs.SkipDir) && !stderrors.Is(fnErr, fs.SkipAll) {
+			return fnErr
+		}
+	}
 	return nil
 }
 
@@ -759,7 +872,7 @@ func composedUnderSkipped(skipped []string, path string) bool {
 // the package acts on. A merged file reports the merged value. Use CatalogOf
 // for the declared catalog name.
 func (p *ComposedDataProvider) Source(path string) string {
-	rel := filepath.ToSlash(path)
+	rel := cleanCatalogPath(path)
 	switch rel {
 	case registryFileName:
 		return p.registrySrc

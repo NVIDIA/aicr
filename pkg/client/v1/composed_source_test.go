@@ -384,3 +384,36 @@ func TestMakeBundleAttestRejectsComposedDirectoryCatalogs(t *testing.T) {
 		t.Fatalf("MakeBundle without Attest: %v, %+v", err, artifact)
 	}
 }
+
+// TestComposedSourceResolvesRelativeDirsAtConstruction pins that relative
+// catalog directories mean the directories they named when the client was
+// built, not whatever they name after a later change of working directory.
+// It changes the process working directory, so it does not run in parallel.
+func TestComposedSourceResolvesRelativeDirsAtConstruction(t *testing.T) {
+	alpha, beta := composedCatalogDirs(t)
+	t.Chdir(filepath.Dir(alpha))
+	relAlpha, relBeta := "./"+filepath.Base(alpha), "./"+filepath.Base(beta)
+	if filepath.Dir(beta) != filepath.Dir(alpha) {
+		var err error
+		if relBeta, err = filepath.Rel(filepath.Dir(alpha), beta); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	client, err := NewClientContext(t.Context(), WithRecipeSource(ComposedSource(
+		CatalogSource(relAlpha), CatalogSource(relBeta))))
+	if err != nil {
+		t.Fatalf("NewClientContext: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	t.Chdir(t.TempDir())
+	result, err := client.ResolveRecipe(t.Context(), RecipeRequest{Service: "eks", Intent: "training"})
+	if err != nil {
+		t.Fatalf("ResolveRecipe after a change of working directory: %v", err)
+	}
+	values, err := result.internal.GetValuesForComponentWithContext(t.Context(), "extra")
+	if err != nil || values["beta"] != true {
+		t.Fatalf("beta's values = %v, error = %v", values, err)
+	}
+}

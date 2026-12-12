@@ -1760,8 +1760,12 @@ func buildComposedDataProvider(ctx context.Context, s recipeSource) (recipe.Data
 				Embedded: true,
 			})
 		case sourceKindFilesystem:
+			dirPath, err := absCatalogDir(child.path)
+			if err != nil {
+				return nil, err
+			}
 			dir, err := recipe.NewLayeredDataProvider(nil, recipe.LayeredProviderConfig{
-				ExternalDir:  child.path,
+				ExternalDir:  dirPath,
 				ExternalOnly: true,
 			})
 			if err != nil {
@@ -1782,12 +1786,28 @@ func buildComposedDataProvider(ctx context.Context, s recipeSource) (recipe.Data
 	if override == "" {
 		return composed, nil
 	}
-	layered, err := recipe.NewLayeredDataProviderOver(composed, recipe.LayeredProviderConfig{ExternalDir: override})
+	overrideDir, err := absCatalogDir(override)
+	if err != nil {
+		return nil, err
+	}
+	layered, err := recipe.NewLayeredDataProviderOver(composed, recipe.LayeredProviderConfig{ExternalDir: overrideDir})
 	if err != nil {
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest,
 			fmt.Sprintf("layer %q over the composed catalogs", override))
 	}
 	return layered, nil
+}
+
+// absCatalogDir resolves a composed catalog or override directory once, when
+// the client is built. The provider opens the directory on every read, so a
+// relative path would otherwise follow a later change of working directory.
+func absCatalogDir(dir string) (string, error) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", errors.Wrap(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("resolve catalog directory %q", dir), err)
+	}
+	return abs, nil
 }
 
 // layeredProviderError returns the error for a failure to open a
