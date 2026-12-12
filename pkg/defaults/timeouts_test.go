@@ -60,6 +60,7 @@ func TestTimeoutConstants(t *testing.T) {
 		// HTTP client timeouts
 		{"HTTPClientTimeout", HTTPClientTimeout, 10 * time.Second, 60 * time.Second},
 		{"HTTPConnectTimeout", HTTPConnectTimeout, 1 * time.Second, 15 * time.Second},
+		{"ImageDigestLookupTimeout", ImageDigestLookupTimeout, 10 * time.Second, 2 * time.Minute},
 
 		// Validation phase timeouts
 		{"ResourceVerificationTimeout", ResourceVerificationTimeout, 5 * time.Second, 30 * time.Second},

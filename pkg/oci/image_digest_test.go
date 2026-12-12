@@ -1,0 +1,1238 @@
+// Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package oci
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/registry"
+	ggcrremote "github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/opencontainers/go-digest"
+	"github.com/opencontainers/image-spec/specs-go"
+	ociv1 "github.com/opencontainers/image-spec/specs-go/v1"
+	"oras.land/oras-go/v2/registry/remote"
+
+	"aicr.run/pkg/defaults"
+	apperrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
+)
+
+const dockerContentDigestHeader = "Docker-Content-Digest"
+
+// manifestRequests counts the manifest requests other than PUT that a test
+// registry receives, keyed by method and request path.
+type manifestRequests struct {
+	mu     sync.Mutex
+	counts map[string]int
+	seen   chan struct{}
+}
+
+func (m *manifestRequests) record(r *http.Request) {
+	if !strings.Contains(r.URL.Path, "/manifests/") || r.Method == http.MethodPut {
+		return
+	}
+	m.mu.Lock()
+	m.counts[r.Method+" "+r.URL.Path]++
+	m.mu.Unlock()
+	select {
+	case m.seen <- struct{}{}:
+	default:
+	}
+}
+
+func (m *manifestRequests) count(method, repository, ref string) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.counts[method+" /v2/"+repository+"/manifests/"+ref]
+}
+
+func (m *manifestRequests) total() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	total := 0
+	for _, n := range m.counts {
+		total += n
+	}
+	return total
+}
+
+func isManifestHead(r *http.Request) bool {
+	return r.Method == http.MethodHead && strings.Contains(r.URL.Path, "/manifests/")
+}
+
+// receive returns the next value from ch, failing the test if none arrives
+// within ten seconds.
+func receive[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(10 * time.Second):
+		t.Fatalf("timed out waiting for %s", what)
+		var zero T
+		return zero
+	}
+}
+
+// startTestRegistry serves an in-memory registry, with wrap, when non-nil,
+// placed in front of it. It returns the registry's host:port.
+func startTestRegistry(t *testing.T, wrap func(http.Handler) http.Handler) (string, *manifestRequests, *httptest.Server) {
+	t.Helper()
+	requests := &manifestRequests{counts: map[string]int{}, seen: make(chan struct{}, 1)}
+	handler := registry.New(registry.Logger(log.New(io.Discard, "", 0)))
+	if wrap != nil {
+		handler = wrap(handler)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.record(r)
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	return strings.TrimPrefix(server.URL, "http://"), requests, server
+}
+
+// testRetryAttempts is how many times a test resolver sends a request that
+// keeps failing with a status it retries.
+const testRetryAttempts = 3
+
+// newTestImageResolver returns a resolver that reaches host over plain HTTP
+// and retries without waiting. When isolateConfig is true it reads
+// credentials from an empty Docker configuration. Otherwise the test must set
+// DOCKER_CONFIG itself.
+func newTestImageResolver(t *testing.T, host string, isolateConfig bool) *ImageResolver {
+	t.Helper()
+	if isolateConfig {
+		t.Setenv("DOCKER_CONFIG", t.TempDir())
+	}
+	isolateRegistryCredentials(t)
+	resolver := NewImageResolver(WithPlainHTTPHosts(host))
+	resolver.remote = append(resolver.remote, ggcrremote.WithRetryBackoff(ggcrremote.Backoff{
+		Duration: time.Millisecond, Factor: 1, Steps: testRetryAttempts}))
+	return resolver
+}
+
+// isolateRegistryCredentials clears DOCKER_AUTH_CONFIG and points the Podman
+// credential locations, which the default keychain reads when there is no
+// Docker config, at an empty directory.
+func isolateRegistryCredentials(t *testing.T) {
+	t.Helper()
+	t.Setenv("DOCKER_AUTH_CONFIG", "")
+	empty := t.TempDir()
+	t.Setenv("REGISTRY_AUTH_FILE", filepath.Join(empty, "auth.json"))
+	t.Setenv("XDG_RUNTIME_DIR", empty)
+	t.Setenv("XDG_CONFIG_HOME", empty)
+}
+
+func pushTestContent(t *testing.T, server *httptest.Server, host, repository, mediaType string,
+	content []byte, tag string) ociv1.Descriptor {
+
+	t.Helper()
+	repo, err := remote.NewRepository(host + "/" + repository)
+	if err != nil {
+		t.Fatalf("NewRepository() error = %v", err)
+	}
+	repo.PlainHTTP = true
+	repo.Client = server.Client()
+	desc := ociv1.Descriptor{MediaType: mediaType, Digest: digest.FromBytes(content), Size: int64(len(content))}
+	if tag == "" {
+		err = repo.Push(t.Context(), desc, bytes.NewReader(content))
+	} else {
+		err = repo.PushReference(t.Context(), desc, bytes.NewReader(content), tag)
+	}
+	if err != nil {
+		t.Fatalf("push %s to %s: %v", mediaType, repository, err)
+	}
+	return desc
+}
+
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	data, err := json.Marshal(v)
+	if err != nil {
+		t.Fatalf("json.Marshal() error = %v", err)
+	}
+	return data
+}
+
+// pushTestImage pushes a single-platform image for arch and returns its
+// manifest descriptor. An empty tag pushes the manifest by digest only.
+func pushTestImage(t *testing.T, server *httptest.Server, host, repository, tag, arch string) ociv1.Descriptor {
+	t.Helper()
+	config := pushTestContent(t, server, host, repository, ociv1.MediaTypeImageConfig,
+		[]byte(fmt.Sprintf(`{"architecture":%q,"os":"linux"}`, arch)), "")
+	manifest := mustJSON(t, ociv1.Manifest{
+		Versioned: specs.Versioned{SchemaVersion: 2},
+		MediaType: ociv1.MediaTypeImageManifest,
+		Config:    config,
+		Layers:    []ociv1.Descriptor{},
+	})
+	return pushTestContent(t, server, host, repository, ociv1.MediaTypeImageManifest, manifest, tag)
+}
+
+// pushTestIndex pushes a two-platform image and returns the index descriptor
+// and the descriptors of its platform manifests.
+func pushTestIndex(t *testing.T, server *httptest.Server, host, repository, tag string) (ociv1.Descriptor, []ociv1.Descriptor) {
+	t.Helper()
+	archs := []string{"amd64", "arm64"}
+	platforms := make([]ociv1.Descriptor, 0, len(archs))
+	for _, arch := range archs {
+		desc := pushTestImage(t, server, host, repository, "", arch)
+		desc.Platform = &ociv1.Platform{Architecture: arch, OS: "linux"}
+		platforms = append(platforms, desc)
+	}
+	index := mustJSON(t, ociv1.Index{
+		Versioned: specs.Versioned{SchemaVersion: 2},
+		MediaType: ociv1.MediaTypeImageIndex,
+		Manifests: platforms,
+	})
+	return pushTestContent(t, server, host, repository, ociv1.MediaTypeImageIndex, index, tag), platforms
+}
+
+func TestImageResolverResolve(t *testing.T) {
+	var accepts sync.Map
+	host, requests, server := startTestRegistry(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if isManifestHead(r) {
+				accepts.Store(r.URL.Path, r.Header.Get("Accept"))
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	single := pushTestImage(t, server, host, "team/single", "v1", "amd64")
+	latest := pushTestImage(t, server, host, "team/untagged", "latest", "amd64")
+	index, platforms := pushTestIndex(t, server, host, "team/multi", "v2")
+	pinned := digest.FromString("pinned elsewhere")
+
+	tests := []struct {
+		name      string
+		ref       string
+		want      digest.Digest
+		wantPath  string
+		wantHEADs int
+	}{
+		{name: "single-platform image", ref: host + "/team/single:v1", want: single.Digest,
+			wantPath: "team/single:v1", wantHEADs: 1},
+		{name: "multi-platform image resolves to its index", ref: host + "/team/multi:v2", want: index.Digest,
+			wantPath: "team/multi:v2", wantHEADs: 1},
+		{name: "untagged reference resolves latest", ref: host + "/team/untagged", want: latest.Digest,
+			wantPath: "team/untagged:latest", wantHEADs: 1},
+		{name: "digest only makes no request", ref: host + "/team/single@" + pinned.String(), want: pinned},
+		{name: "tag and digest makes no request", ref: host + "/team/single:v1@" + pinned.String(), want: pinned},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resolver := newTestImageResolver(t, host, true)
+			before := requests.total()
+			got, err := resolver.Resolve(t.Context(), tt.ref)
+			if err != nil {
+				t.Fatalf("Resolve(%q) error = %v", tt.ref, err)
+			}
+			if got != tt.want.String() {
+				t.Errorf("Resolve(%q) = %s, want %s", tt.ref, got, tt.want)
+			}
+			if tt.wantPath == "" {
+				if n := requests.total() - before; n != 0 {
+					t.Errorf("Resolve(%q) made %d manifest requests, want 0", tt.ref, n)
+				}
+				return
+			}
+			repository, tag, _ := strings.Cut(tt.wantPath, ":")
+			if n := requests.count(http.MethodHead, repository, tag); n != tt.wantHEADs {
+				t.Errorf("HEAD %s requests = %d, want %d", tt.wantPath, n, tt.wantHEADs)
+			}
+			if n := requests.count(http.MethodGet, repository, tag); n != 0 {
+				t.Errorf("GET %s requests = %d, want 0", tt.wantPath, n)
+			}
+		})
+	}
+
+	for _, platform := range platforms {
+		if platform.Digest == index.Digest {
+			t.Fatalf("platform manifest %s shares the index digest", platform.Digest)
+		}
+	}
+	// A registry that negotiates on Accept returns the index only when the
+	// request offers the index types.
+	accept, _ := accepts.Load("/v2/team/multi/manifests/v2")
+	for _, mediaType := range []string{ociv1.MediaTypeImageIndex, "application/vnd.docker.distribution.manifest.list.v2+json"} {
+		if !strings.Contains(fmt.Sprint(accept), mediaType) {
+			t.Errorf("HEAD Accept = %q, want it to offer %s", accept, mediaType)
+		}
+	}
+}
+
+func TestParseImageReference(t *testing.T) {
+	sum := digest.FromString("image").String()
+	tests := []struct {
+		name     string
+		ref      string
+		want     string
+		wantHost string
+		wantPath string
+		wantErr  bool
+	}{
+		{name: "docker hub short name", ref: "busybox",
+			want: "docker.io/library/busybox:latest", wantHost: "index.docker.io", wantPath: "library/busybox"},
+		{name: "docker hub short name with tag", ref: "busybox:1.36",
+			want: "docker.io/library/busybox:1.36", wantHost: "index.docker.io", wantPath: "library/busybox"},
+		{name: "docker hub user repository", ref: "bitnami/kubectl:1.33",
+			want: "docker.io/bitnami/kubectl:1.33", wantHost: "index.docker.io", wantPath: "bitnami/kubectl"},
+		{name: "other registry", ref: "nvcr.io/nvidia/gpu-operator:v25.3.0",
+			want: "nvcr.io/nvidia/gpu-operator:v25.3.0", wantHost: "nvcr.io", wantPath: "nvidia/gpu-operator"},
+		{name: "registry with port and no tag", ref: "localhost:5000/team/app",
+			want: "localhost:5000/team/app:latest", wantHost: "localhost:5000", wantPath: "team/app"},
+		{name: "digest keeps no added tag", ref: "ghcr.io/org/app@" + sum,
+			want: "ghcr.io/org/app@" + sum, wantHost: "ghcr.io", wantPath: "org/app"},
+		{name: "tag and digest keeps the digest", ref: "ghcr.io/org/app:v1@" + sum,
+			want: "ghcr.io/org/app@" + sum, wantHost: "ghcr.io", wantPath: "org/app"},
+		{name: "empty", ref: "", wantErr: true},
+		{name: "upper case repository", ref: "ghcr.io/Org/App:v1", wantErr: true},
+		{name: "invalid tag", ref: "ghcr.io/org/app:bad tag", wantErr: true},
+		{name: "truncated digest", ref: "ghcr.io/org/app@sha256:abc", wantErr: true},
+		{name: "non-sha256 digest", ref: "ghcr.io/org/app@" + digest.SHA512.FromString("image").String(), wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			named, err := parseImageReference(tt.ref)
+			if tt.wantErr {
+				errorstest.WantError(t, err, apperrors.ErrCodeInvalidRequest, fmt.Sprintf("%q", tt.ref))
+				return
+			}
+			if err != nil {
+				t.Fatalf("parseImageReference(%q) error = %v", tt.ref, err)
+			}
+			if named.String() != tt.want {
+				t.Errorf("parseImageReference(%q) = %s, want %s", tt.ref, named, tt.want)
+			}
+			parsed, err := name.ParseReference(named.String())
+			if err != nil {
+				t.Fatalf("name.ParseReference(%q) error = %v", named, err)
+			}
+			repository := parsed.Context()
+			if repository.RegistryStr() != tt.wantHost || repository.RepositoryStr() != tt.wantPath {
+				t.Errorf("repository = %s/%s, want %s/%s",
+					repository.RegistryStr(), repository.RepositoryStr(), tt.wantHost, tt.wantPath)
+			}
+		})
+	}
+}
+
+func TestImageResolverInvalidReferenceMakesNoRequest(t *testing.T) {
+	host, requests, _ := startTestRegistry(t, nil)
+	resolver := newTestImageResolver(t, host, true)
+	ref := host + "/team/app:bad tag"
+	_, err := resolver.Resolve(t.Context(), ref)
+	errorstest.WantError(t, err, apperrors.ErrCodeInvalidRequest, ref)
+	if n := requests.total(); n != 0 {
+		t.Errorf("manifest requests = %d, want 0", n)
+	}
+}
+
+func TestImageResolverResolveAllLooksUpEachImageOnce(t *testing.T) {
+	host, requests, server := startTestRegistry(t, nil)
+	image := pushTestImage(t, server, host, "team/app", "latest", "amd64")
+	resolver := newTestImageResolver(t, host, true)
+
+	refs := []string{
+		host + "/team/app",
+		host + "/team/missing:v1",
+		host + "/team/app:latest",
+		host + "/team/missing:v1",
+		host + "/team/app",
+	}
+	for i, result := range resolver.ResolveAll(t.Context(), refs) {
+		if result.Reference != refs[i] {
+			t.Errorf("result %d reference = %q, want %q", i, result.Reference, refs[i])
+		}
+		if strings.Contains(refs[i], "missing") {
+			errorstest.WantError(t, result.Err, apperrors.ErrCodeNotFound, host+"/team/missing:v1")
+			continue
+		}
+		if result.Err != nil || result.Digest != image.Digest.String() {
+			t.Errorf("result %d = %q, %v, want %s", i, result.Digest, result.Err, image.Digest)
+		}
+	}
+	if n := requests.count(http.MethodHead, "team/app", "latest"); n != 1 {
+		t.Errorf("HEAD team/app:latest requests = %d, want 1", n)
+	}
+	if n := requests.count(http.MethodHead, "team/missing", "v1"); n != 1 {
+		t.Errorf("HEAD team/missing:v1 requests = %d, want 1", n)
+	}
+
+	// Each call asks the registry again.
+	if _, err := resolver.Resolve(t.Context(), host+"/team/app:latest"); err != nil {
+		t.Fatalf("Resolve() error = %v", err)
+	}
+	if n := requests.count(http.MethodHead, "team/app", "latest"); n != 2 {
+		t.Errorf("HEAD team/app:latest requests after Resolve = %d, want 2", n)
+	}
+}
+
+func TestImageResolverResolveAllKeepsOrderPastFailures(t *testing.T) {
+	host, _, server := startTestRegistry(t, nil)
+	first := pushTestImage(t, server, host, "team/first", "v1", "amd64")
+	index, _ := pushTestIndex(t, server, host, "team/last", "v1")
+	pinned := digest.FromString("pinned").String()
+	resolver := newTestImageResolver(t, host, true)
+	resolver.concurrency = 2
+
+	refs := []string{
+		host + "/team/first:v1",
+		host + "/team/missing:v1",
+		"not a reference",
+		host + "/team/pinned@" + pinned,
+		host + "/team/last:v1",
+	}
+	want := []struct {
+		digest string
+		code   apperrors.ErrorCode
+	}{
+		{digest: first.Digest.String()},
+		{code: apperrors.ErrCodeNotFound},
+		{code: apperrors.ErrCodeInvalidRequest},
+		{digest: pinned},
+		{digest: index.Digest.String()},
+	}
+	results := resolver.ResolveAll(t.Context(), refs)
+	if len(results) != len(refs) {
+		t.Fatalf("ResolveAll() returned %d results, want %d", len(results), len(refs))
+	}
+	for i, result := range results {
+		if result.Reference != refs[i] {
+			t.Errorf("result %d reference = %q, want %q", i, result.Reference, refs[i])
+		}
+		if want[i].code != "" {
+			errorstest.WantReportedCode(t, result.Err, want[i].code)
+			if result.Digest != "" {
+				t.Errorf("result %d digest = %q, want empty", i, result.Digest)
+			}
+			continue
+		}
+		if result.Err != nil || result.Digest != want[i].digest {
+			t.Errorf("result %d = %q, %v, want %s", i, result.Digest, result.Err, want[i].digest)
+		}
+	}
+}
+
+func TestImageResolverResolveAllBoundsConcurrency(t *testing.T) {
+	var inFlight, peak atomic.Int64
+	release := make(chan struct{})
+	host, _, _ := startTestRegistry(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if isManifestHead(r) {
+				n := inFlight.Add(1)
+				for {
+					old := peak.Load()
+					if n <= old || peak.CompareAndSwap(old, n) {
+						break
+					}
+				}
+				<-release
+				inFlight.Add(-1)
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	resolver := newTestImageResolver(t, host, true)
+	resolver.concurrency = 2
+
+	refs := make([]string, 6)
+	for i := range refs {
+		refs[i] = fmt.Sprintf("%s/team/app:t%d", host, i)
+	}
+	done := make(chan []ImageDigest, 1)
+	go func() { done <- resolver.ResolveAll(t.Context(), refs) }()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for inFlight.Load() < int64(resolver.concurrency) && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	// Give lookups past the limit time to reach the registry if nothing
+	// holds them back.
+	time.Sleep(100 * time.Millisecond)
+	close(release)
+	results := receive(t, done, "ResolveAll")
+
+	if got := peak.Load(); got != int64(resolver.concurrency) {
+		t.Errorf("peak concurrent lookups = %d, want %d", got, resolver.concurrency)
+	}
+	for i, result := range results {
+		if result.Reference != refs[i] {
+			t.Errorf("result %d reference = %q, want %q", i, result.Reference, refs[i])
+		}
+		errorstest.WantReportedCode(t, result.Err, apperrors.ErrCodeNotFound)
+	}
+}
+
+func TestImageResolverErrors(t *testing.T) {
+	status := func(code int) func(http.Handler) http.Handler {
+		return func(http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(code)
+			})
+		}
+	}
+	blockManifests := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(r.URL.Path, "/manifests/") {
+				<-r.Context().Done()
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+	tokenRealmMissing := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.URL.Path == "/v2/":
+				w.Header().Set("WWW-Authenticate",
+					fmt.Sprintf(`Bearer realm="http://%s/auth/manifests/token",service="test"`, r.Host))
+				w.WriteHeader(http.StatusUnauthorized)
+			case strings.HasPrefix(r.URL.Path, "/auth/"):
+				http.NotFound(w, r)
+			default:
+				next.ServeHTTP(w, r)
+			}
+		})
+	}
+	redirectToMissing := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case strings.Contains(r.URL.Path, "/manifests/"):
+				http.Redirect(w, r, "/storage/missing", http.StatusTemporaryRedirect)
+			case strings.HasPrefix(r.URL.Path, "/storage/"):
+				http.NotFound(w, r)
+			default:
+				next.ServeHTTP(w, r)
+			}
+		})
+	}
+	// Rows with blocked set leave the manifest HEAD unanswered until the
+	// lookup ends. They use go-containerregistry's default retry backoff, so a
+	// retry after the context ends would take at least a second.
+	tests := []struct {
+		name     string
+		wrap     func(http.Handler) http.Handler
+		closed   bool
+		blocked  bool
+		timeout  time.Duration
+		deadline time.Duration
+		cancel   bool
+		wantCode apperrors.ErrorCode
+	}{
+		{name: "missing tag", wantCode: apperrors.ErrCodeNotFound},
+		{name: "manifest redirected to a 404", wrap: redirectToMissing, wantCode: apperrors.ErrCodeNotFound},
+		{name: "404 before the manifest request", wrap: status(http.StatusNotFound), wantCode: apperrors.ErrCodeUnavailable},
+		{name: "404 from a token realm whose path names manifests", wrap: tokenRealmMissing,
+			wantCode: apperrors.ErrCodeUnavailable},
+		{name: "401", wrap: status(http.StatusUnauthorized), wantCode: apperrors.ErrCodeUnauthorized},
+		{name: "403", wrap: status(http.StatusForbidden), wantCode: apperrors.ErrCodeUnauthorized},
+		{name: "429", wrap: status(http.StatusTooManyRequests), wantCode: apperrors.ErrCodeRateLimitExceeded},
+		{name: "500", wrap: status(http.StatusInternalServerError), wantCode: apperrors.ErrCodeUnavailable},
+		{name: "502", wrap: status(http.StatusBadGateway), wantCode: apperrors.ErrCodeUnavailable},
+		{name: "unreachable registry", closed: true, wantCode: apperrors.ErrCodeUnavailable},
+		{name: "lookup timeout", wrap: blockManifests, blocked: true, timeout: 50 * time.Millisecond,
+			wantCode: apperrors.ErrCodeTimeout},
+		{name: "caller deadline", wrap: blockManifests, blocked: true, deadline: 50 * time.Millisecond,
+			wantCode: apperrors.ErrCodeTimeout},
+		{name: "caller canceled during the manifest request", wrap: blockManifests, blocked: true, cancel: true,
+			wantCode: apperrors.ErrCodeCanceled},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			host, requests, server := startTestRegistry(t, tt.wrap)
+			if tt.closed {
+				server.Close()
+			}
+			resolver := newTestImageResolver(t, host, true)
+			if tt.blocked {
+				resolver = NewImageResolver(WithPlainHTTPHosts(host))
+			}
+			if tt.timeout != 0 {
+				resolver.timeout = tt.timeout
+			}
+			ctx := t.Context()
+			if tt.deadline != 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, tt.deadline)
+				defer cancel()
+			}
+			if tt.cancel {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				defer cancel()
+				go func() {
+					select {
+					case <-requests.seen:
+						cancel()
+					case <-ctx.Done():
+					}
+				}()
+			}
+			ref := host + "/team/app:v1"
+			start := time.Now()
+			got, err := resolver.Resolve(ctx, ref)
+			elapsed := time.Since(start)
+			errorstest.WantError(t, err, tt.wantCode, ref)
+			if got != "" {
+				t.Errorf("Resolve() = %q, want empty", got)
+			}
+			if !tt.blocked {
+				return
+			}
+			if n := requests.count(http.MethodHead, "team/app", "v1"); n != 1 {
+				t.Errorf("HEAD requests = %d, want 1", n)
+			}
+			if n := requests.total(); n != 1 {
+				t.Errorf("manifest requests = %d, want 1", n)
+			}
+			if elapsed >= time.Second {
+				t.Errorf("Resolve() took %s, want under a second with no retry", elapsed)
+			}
+		})
+	}
+}
+
+func TestRegistryTag(t *testing.T) {
+	tests := []struct {
+		name           string
+		ref            string
+		plainHTTP      []string
+		wantRegistry   string
+		wantRepository string
+		wantTag        string
+		wantScheme     string
+	}{
+		{name: "uppercase single-label registry", ref: "REGISTRY/team/app:v1",
+			wantRegistry: "REGISTRY", wantRepository: "team/app", wantTag: "v1", wantScheme: "https"},
+		{name: "Docker Hub short name", ref: "busybox",
+			wantRegistry: "index.docker.io", wantRepository: "library/busybox", wantTag: "latest", wantScheme: "https"},
+		{name: "registry named for plain HTTP", ref: "registry.example:5000/team/app:v1",
+			plainHTTP:    []string{"registry.example:5000"},
+			wantRegistry: "registry.example:5000", wantRepository: "team/app", wantTag: "v1", wantScheme: "http"},
+		{name: "registry not named for plain HTTP", ref: "registry.example:5000/team/app:v1",
+			plainHTTP:    []string{"registry.example"},
+			wantRegistry: "registry.example:5000", wantRepository: "team/app", wantTag: "v1", wantScheme: "https"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tagged, _, err := tagToResolve(tt.ref)
+			if err != nil {
+				t.Fatalf("tagToResolve(%q) error = %v", tt.ref, err)
+			}
+			tag, err := registryTag(tagged, tt.plainHTTP)
+			if err != nil {
+				t.Fatalf("registryTag(%q) error = %v", tt.ref, err)
+			}
+			if got := tag.RegistryStr(); got != tt.wantRegistry {
+				t.Errorf("registry = %q, want %q", got, tt.wantRegistry)
+			}
+			if got := tag.RepositoryStr(); got != tt.wantRepository {
+				t.Errorf("repository = %q, want %q", got, tt.wantRepository)
+			}
+			if got := tag.TagStr(); got != tt.wantTag {
+				t.Errorf("tag = %q, want %q", got, tt.wantTag)
+			}
+			if got := tag.Scheme(); got != tt.wantScheme {
+				t.Errorf("scheme = %q, want %q", got, tt.wantScheme)
+			}
+		})
+	}
+}
+
+func TestImageResolverStopsWaitingForCredentialHelper(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake credential helper is a shell script")
+	}
+	host, requests, _ := startTestRegistry(t, nil)
+	helpers := t.TempDir()
+	runs := filepath.Join(helpers, "runs")
+	t.Setenv("AICR_TEST_HELPER_RUNS", runs)
+	helper := filepath.Join(helpers, "docker-credential-aicr-test-hung")
+	script := "#!/bin/sh\necho run >> \"$AICR_TEST_HELPER_RUNS\"\nsleep 1\n"
+	if err := os.WriteFile(helper, []byte(script), 0o755); err != nil { //nolint:gosec // test needs an executable stub
+		t.Fatalf("write credential helper: %v", err)
+	}
+	t.Setenv("PATH", helpers+string(os.PathListSeparator)+os.Getenv("PATH"))
+	config := t.TempDir()
+	t.Setenv("DOCKER_CONFIG", config)
+	writeTestFile(t, filepath.Join(config, "config.json"),
+		[]byte(fmt.Sprintf(`{"credHelpers":{%q:"aicr-test-hung"}}`, host)))
+	helperRuns := func() int {
+		data, err := os.ReadFile(runs)
+		if err != nil {
+			return 0
+		}
+		return strings.Count(string(data), "run\n")
+	}
+
+	resolver := newTestImageResolver(t, host, false)
+	resolver.timeout = 100 * time.Millisecond
+	ref := host + "/team/app:v1"
+	for i := range 3 {
+		start := time.Now()
+		_, err := resolver.Resolve(t.Context(), ref)
+		elapsed := time.Since(start)
+		errorstest.WantError(t, err, apperrors.ErrCodeTimeout, ref)
+		if elapsed >= time.Second {
+			t.Errorf("lookup %d took %s, want it to stop waiting at its timeout", i, elapsed)
+		}
+	}
+	if n := requests.total(); n != 0 {
+		t.Errorf("manifest requests = %d, want 0", n)
+	}
+
+	// Once the first helper exits, a lookup that already returned must not
+	// start another one.
+	select {
+	case credentialReads <- struct{}{}:
+		<-credentialReads
+	case <-time.After(5 * time.Second):
+		t.Fatal("the credential read never finished")
+	}
+	for deadline := time.Now().Add(1500 * time.Millisecond); time.Now().Before(deadline); {
+		if n := helperRuns(); n > 1 {
+			t.Fatalf("credential helper ran %d times, want 1", n)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if n := helperRuns(); n != 1 {
+		t.Errorf("credential helper ran %d times, want 1", n)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestHTTPSOnlyMatchesHostAsWritten(t *testing.T) {
+	tests := []struct {
+		name        string
+		listed      string
+		url         string
+		wantRefused bool
+	}{
+		{name: "host without a port listed without one", listed: "registry.local",
+			url: "http://registry.local/v2/"},
+		{name: "host without a port listed with the default port", listed: "registry.local:80",
+			url: "http://registry.local/v2/", wantRefused: true},
+		{name: "host with a port", listed: "localhost:5000", url: "http://localhost:5000/v2/"},
+		{name: "unlisted host", listed: "localhost:5000", url: "http://registry.local/v2/", wantRefused: true},
+		{name: "HTTPS to an unlisted host", listed: "localhost:5000", url: "https://registry.local/v2/"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reached := false
+			next := roundTripFunc(func(*http.Request) (*http.Response, error) {
+				reached = true
+				return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+			})
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, tt.url, nil)
+			if err != nil {
+				t.Fatalf("NewRequest() error = %v", err)
+			}
+			resp, err := httpsOnly{next: next, plainHTTP: []string{tt.listed}}.RoundTrip(req)
+			if resp != nil {
+				_ = resp.Body.Close()
+			}
+			if tt.wantRefused {
+				errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, "refusing plain HTTP")
+			} else if err != nil {
+				t.Fatalf("RoundTrip() error = %v", err)
+			}
+			if reached == tt.wantRefused {
+				t.Errorf("request reached the transport = %t, want %t", reached, !tt.wantRefused)
+			}
+		})
+	}
+}
+
+func TestImageResolverRetries(t *testing.T) {
+	tests := []struct {
+		name      string
+		failures  int32
+		status    int
+		wantCode  apperrors.ErrorCode
+		wantHEADs int
+	}{
+		{name: "transient failure", failures: 1, status: http.StatusServiceUnavailable, wantHEADs: 2},
+		{name: "rate limited throughout", failures: testRetryAttempts, status: http.StatusTooManyRequests,
+			wantCode: apperrors.ErrCodeRateLimitExceeded, wantHEADs: testRetryAttempts},
+		{name: "not found is not retried", failures: testRetryAttempts, status: http.StatusNotFound,
+			wantCode: apperrors.ErrCodeNotFound, wantHEADs: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var failed atomic.Int32
+			host, requests, server := startTestRegistry(t, func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if isManifestHead(r) && failed.Add(1) <= tt.failures {
+						w.WriteHeader(tt.status)
+						return
+					}
+					next.ServeHTTP(w, r)
+				})
+			})
+			image := pushTestImage(t, server, host, "team/app", "v1", "amd64")
+			ref := host + "/team/app:v1"
+			got, err := newTestImageResolver(t, host, true).Resolve(t.Context(), ref)
+			if tt.wantCode != "" {
+				errorstest.WantError(t, err, tt.wantCode, ref)
+			} else if err != nil || got != image.Digest.String() {
+				t.Fatalf("Resolve() = %q, %v, want %s", got, err, image.Digest)
+			}
+			if n := requests.count(http.MethodHead, "team/app", "v1"); n != tt.wantHEADs {
+				t.Errorf("HEAD requests = %d, want %d", n, tt.wantHEADs)
+			}
+		})
+	}
+}
+
+func TestImageResolverDroppedConnectionMakesNoGet(t *testing.T) {
+	host, requests, _ := startTestRegistry(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !isManifestHead(r) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if err != nil {
+				t.Errorf("Hijack() error = %v", err)
+				return
+			}
+			_ = conn.Close()
+		})
+	})
+	ref := host + "/team/app:v1"
+	_, err := newTestImageResolver(t, host, true).Resolve(t.Context(), ref)
+	errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, ref)
+	if n := requests.count(http.MethodHead, "team/app", "v1"); n == 0 {
+		t.Errorf("HEAD requests = 0, want at least 1")
+	}
+	if n := requests.count(http.MethodGet, "team/app", "v1"); n != 0 {
+		t.Errorf("GET requests = %d, want 0", n)
+	}
+}
+
+func TestImageResolverRefusesUnlistedPlainHTTP(t *testing.T) {
+	host, requests, server := startTestRegistry(t, nil)
+	pushTestImage(t, server, host, "team/app", "v1", "amd64")
+	t.Setenv("DOCKER_CONFIG", t.TempDir())
+	isolateRegistryCredentials(t)
+	resolver := NewImageResolver()
+	ref := host + "/team/app:v1"
+	_, err := resolver.Resolve(t.Context(), ref)
+	errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, ref)
+	if n := requests.total(); n != 0 {
+		t.Errorf("manifest requests = %d, want 0", n)
+	}
+}
+
+func TestImageResolverRefusesRedirectToUnlistedPlainHTTP(t *testing.T) {
+	var unlistedHits atomic.Int32
+	unlisted := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		unlistedHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(unlisted.Close)
+	host, _, _ := startTestRegistry(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(r.URL.Path, "/manifests/") {
+				http.Redirect(w, r, unlisted.URL+r.URL.Path, http.StatusTemporaryRedirect)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	ref := host + "/team/app:v1"
+	_, err := newTestImageResolver(t, host, true).Resolve(t.Context(), ref)
+	errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, "refusing plain HTTP")
+	if n := unlistedHits.Load(); n != 0 {
+		t.Errorf("requests to the unlisted host = %d, want 0", n)
+	}
+}
+
+func TestImageResolverCanceledContext(t *testing.T) {
+	host, requests, server := startTestRegistry(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if isManifestHead(r) {
+				<-r.Context().Done()
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	pushTestImage(t, server, host, "team/app", "v1", "amd64")
+	resolver := newTestImageResolver(t, host, true)
+	resolver.concurrency = 2
+
+	t.Run("canceled before the call makes no request", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		_, err := resolver.Resolve(ctx, host+"/team/app:v1")
+		errorstest.WantError(t, err, apperrors.ErrCodeCanceled, host+"/team/app:v1")
+		if n := requests.total(); n != 0 {
+			t.Errorf("manifest requests = %d, want 0", n)
+		}
+	})
+
+	t.Run("canceled during a list ends every remaining lookup", func(t *testing.T) {
+		refs := make([]string, 6)
+		for i := range refs {
+			refs[i] = fmt.Sprintf("%s/team/app:t%d", host, i)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go func() {
+			select {
+			case <-requests.seen:
+			case <-time.After(10 * time.Second):
+			}
+			cancel()
+		}()
+		start := time.Now()
+		results := resolver.ResolveAll(ctx, refs)
+		if elapsed := time.Since(start); elapsed > defaults.ImageDigestLookupTimeout/2 {
+			t.Errorf("ResolveAll() took %v after cancellation", elapsed)
+		}
+		for i, result := range results {
+			if result.Reference != refs[i] {
+				t.Errorf("result %d reference = %q, want %q", i, result.Reference, refs[i])
+			}
+			errorstest.WantReportedCode(t, result.Err, apperrors.ErrCodeCanceled)
+		}
+		if n := requests.total(); n > resolver.concurrency {
+			t.Errorf("manifest requests = %d, want at most %d", n, resolver.concurrency)
+		}
+	})
+}
+
+// headerRewriter lets a test change the headers of a registry response before
+// they are sent.
+type headerRewriter struct {
+	http.ResponseWriter
+	rewrite func(http.Header)
+	done    bool
+}
+
+func (w *headerRewriter) WriteHeader(code int) {
+	if !w.done {
+		w.done = true
+		w.rewrite(w.Header())
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *headerRewriter) Write(b []byte) (int, error) {
+	if !w.done {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+// rewriteManifestHeaders applies rewrite to the headers of every manifest
+// HEAD and GET response.
+func rewriteManifestHeaders(rewrite func(http.Header)) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if (r.Method == http.MethodHead || r.Method == http.MethodGet) && strings.Contains(r.URL.Path, "/manifests/") {
+				w = &headerRewriter{ResponseWriter: w, rewrite: rewrite}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func TestImageResolverHeadWithoutDigest(t *testing.T) {
+	host, requests, server := startTestRegistry(t, rewriteManifestHeaders(func(h http.Header) {
+		h.Del(dockerContentDigestHeader)
+	}))
+	single := pushTestImage(t, server, host, "team/single", "v1", "amd64")
+	index, _ := pushTestIndex(t, server, host, "team/multi", "v1")
+	resolver := newTestImageResolver(t, host, true)
+
+	for _, tc := range []struct {
+		repository string
+		want       digest.Digest
+	}{
+		{repository: "team/single", want: single.Digest},
+		{repository: "team/multi", want: index.Digest},
+	} {
+		got, err := resolver.Resolve(t.Context(), host+"/"+tc.repository+":v1")
+		if err != nil || got != tc.want.String() {
+			t.Errorf("Resolve(%s) = %q, %v, want %s", tc.repository, got, err, tc.want)
+		}
+		if n := requests.count(http.MethodGet, tc.repository, "v1"); n != 1 {
+			t.Errorf("GET %s requests = %d, want 1", tc.repository, n)
+		}
+	}
+}
+
+func TestImageResolverHeadWithoutDigestThenFailedGet(t *testing.T) {
+	host, requests, _ := startTestRegistry(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if isManifestHead(r) {
+				w.Header().Set("Content-Type", ociv1.MediaTypeImageManifest)
+				w.Header().Set("Content-Length", "2")
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/manifests/") {
+				w.WriteHeader(http.StatusTooManyRequests)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	resolver := newTestImageResolver(t, host, true)
+	ref := host + "/team/app:v1"
+	_, err := resolver.Resolve(t.Context(), ref)
+	errorstest.WantError(t, err, apperrors.ErrCodeRateLimitExceeded, ref)
+	if n := requests.count(http.MethodGet, "team/app", "v1"); n != testRetryAttempts {
+		t.Errorf("GET requests = %d, want %d", n, testRetryAttempts)
+	}
+}
+
+func TestImageResolverUnreadableDockerConfigResolvesAnonymously(t *testing.T) {
+	host, _, server := startTestRegistry(t, nil)
+	image := pushTestImage(t, server, host, "team/app", "v1", "amd64")
+	dir := t.TempDir()
+	t.Setenv("DOCKER_CONFIG", dir)
+	writeTestFile(t, filepath.Join(dir, "config.json"), []byte(`{"auths":`))
+
+	got, err := newTestImageResolver(t, host, false).Resolve(t.Context(), host+"/team/app:v1")
+	if err != nil || got != image.Digest.String() {
+		t.Fatalf("Resolve() = %q, %v, want %s", got, err, image.Digest)
+	}
+}
+
+func TestImageResolverBoundsManifestBody(t *testing.T) {
+	oversized := bytes.Repeat([]byte(" "), int(defaults.ImageManifestMaxBytes)+1)
+	serveOversized := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", ociv1.MediaTypeImageManifest)
+		w.Header().Set("Content-Length", fmt.Sprint(len(oversized)))
+		w.WriteHeader(http.StatusOK)
+		if r.Method == http.MethodGet {
+			_, _ = w.Write(oversized)
+		}
+	}
+	tests := []struct {
+		name     string
+		redirect bool
+	}{
+		{name: "served at the manifest path"},
+		{name: "redirected to another path", redirect: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			host, requests, _ := startTestRegistry(t, func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch {
+					case strings.Contains(r.URL.Path, "/manifests/") && tt.redirect:
+						http.Redirect(w, r, "/storage/manifest", http.StatusTemporaryRedirect)
+					case strings.Contains(r.URL.Path, "/manifests/"), strings.HasPrefix(r.URL.Path, "/storage/"):
+						serveOversized(w, r)
+					default:
+						next.ServeHTTP(w, r)
+					}
+				})
+			})
+			ref := host + "/team/app:v1"
+			_, err := newTestImageResolver(t, host, true).Resolve(t.Context(), ref)
+			errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, "registry response exceeds")
+			if n := requests.count(http.MethodGet, "team/app", "v1"); n != 1 {
+				t.Errorf("GET requests = %d, want 1", n)
+			}
+		})
+	}
+}
+
+func TestImageResolverHeadWithoutDigestThenNotAManifest(t *testing.T) {
+	const page = "<html>not a registry</html>"
+	host, requests, _ := startTestRegistry(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !strings.Contains(r.URL.Path, "/manifests/") {
+				next.ServeHTTP(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "text/html")
+			w.Header().Set("Content-Length", fmt.Sprint(len(page)))
+			w.WriteHeader(http.StatusOK)
+			if r.Method == http.MethodGet {
+				_, _ = io.WriteString(w, page)
+			}
+		})
+	})
+	resolver := newTestImageResolver(t, host, true)
+	ref := host + "/team/app:v1"
+	got, err := resolver.Resolve(t.Context(), ref)
+	errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, ref)
+	if got != "" {
+		t.Errorf("Resolve() = %q, want empty", got)
+	}
+	if n := requests.count(http.MethodHead, "team/app", "v1"); n != 1 {
+		t.Errorf("HEAD requests = %d, want 1", n)
+	}
+	if n := requests.count(http.MethodGet, "team/app", "v1"); n != 1 {
+		t.Errorf("GET requests = %d, want 1", n)
+	}
+}
+
+func TestImageResolverChecksManifestContentType(t *testing.T) {
+	tests := []struct {
+		name        string
+		contentType func(original string) string
+		wantErr     bool
+	}{
+		{name: "media type with a parameter",
+			contentType: func(original string) string { return original + "; charset=utf-8" }},
+		{name: "OCI image index",
+			contentType: func(string) string { return ociv1.MediaTypeImageIndex }},
+		{name: "Docker image manifest",
+			contentType: func(string) string { return "application/vnd.docker.distribution.manifest.v2+json" }},
+		{name: "Docker manifest list",
+			contentType: func(string) string { return "application/vnd.docker.distribution.manifest.list.v2+json" }},
+		{name: "Docker schema 1 manifest",
+			contentType: func(string) string { return "application/vnd.docker.distribution.manifest.v1+prettyjws" },
+			wantErr:     true},
+		{name: "not a manifest despite a digest",
+			contentType: func(string) string { return "text/html" }, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			host, requests, server := startTestRegistry(t, rewriteManifestHeaders(func(h http.Header) {
+				h.Set("Content-Type", tt.contentType(h.Get("Content-Type")))
+			}))
+			image := pushTestImage(t, server, host, "team/app", "v1", "amd64")
+			resolver := newTestImageResolver(t, host, true)
+			ref := host + "/team/app:v1"
+
+			got, err := resolver.Resolve(t.Context(), ref)
+			if tt.wantErr {
+				errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, ref)
+			} else if err != nil || got != image.Digest.String() {
+				t.Fatalf("Resolve() = %q, %v, want %s", got, err, image.Digest)
+			}
+			if n := requests.count(http.MethodHead, "team/app", "v1"); n != 1 {
+				t.Errorf("HEAD requests = %d, want 1", n)
+			}
+			if n := requests.count(http.MethodGet, "team/app", "v1"); n != 0 {
+				t.Errorf("GET requests = %d, want 0", n)
+			}
+		})
+	}
+}
+
+func TestImageResolverRejectsNonSHA256RegistryDigest(t *testing.T) {
+	host, _, server := startTestRegistry(t, rewriteManifestHeaders(func(h http.Header) {
+		h.Set(dockerContentDigestHeader, digest.SHA512.FromString("manifest").String())
+	}))
+	pushTestImage(t, server, host, "team/app", "v1", "amd64")
+	resolver := newTestImageResolver(t, host, true)
+	ref := host + "/team/app:v1"
+	_, err := resolver.Resolve(t.Context(), ref)
+	errorstest.WantError(t, err, apperrors.ErrCodeUnavailable, "sha512 digest")
+}
+
+func TestImageResolverUsesDockerCredentials(t *testing.T) {
+	const (
+		username = "registry-user"
+		password = "registry-secret"
+	)
+	encoded := base64.StdEncoding.EncodeToString([]byte(username + ":" + password))
+	var requireAuth atomic.Bool
+	host, _, server := startTestRegistry(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if requireAuth.Load() && r.Header.Get("Authorization") != "Basic "+encoded {
+				w.Header().Set("WWW-Authenticate", `Basic realm="registry"`)
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	image := pushTestImage(t, server, host, "team/private", "v1", "amd64")
+	requireAuth.Store(true)
+	ref := host + "/team/private:v1"
+
+	writeConfig := func(t *testing.T, auth string, failingHelperFor string) {
+		t.Helper()
+		dir := t.TempDir()
+		t.Setenv("DOCKER_CONFIG", dir)
+		helpers := ""
+		if failingHelperFor != "" {
+			helpers = fmt.Sprintf(`,"credHelpers":{%q:"aicr-test-missing-helper"}`, failingHelperFor)
+		}
+		writeTestFile(t, filepath.Join(dir, "config.json"),
+			[]byte(fmt.Sprintf(`{"auths":{%q:{"auth":%q}}%s}`, host, auth, helpers)))
+	}
+
+	t.Run("credential from Docker config", func(t *testing.T) {
+		writeConfig(t, encoded, "")
+		got, err := newTestImageResolver(t, host, false).Resolve(t.Context(), ref)
+		if err != nil || got != image.Digest.String() {
+			t.Fatalf("Resolve() = %q, %v, want %s", got, err, image.Digest)
+		}
+	})
+
+	t.Run("failing helper for another registry keeps this credential", func(t *testing.T) {
+		writeConfig(t, encoded, "index.docker.io")
+		got, err := newTestImageResolver(t, host, false).Resolve(t.Context(), ref)
+		if err != nil || got != image.Digest.String() {
+			t.Fatalf("Resolve() = %q, %v, want %s", got, err, image.Digest)
+		}
+	})
+
+	t.Run("failing helper for this registry looks it up anonymously", func(t *testing.T) {
+		writeConfig(t, encoded, host)
+		_, err := newTestImageResolver(t, host, false).Resolve(t.Context(), ref)
+		errorstest.WantError(t, err, apperrors.ErrCodeUnauthorized, ref)
+	})
+
+	t.Run("no credential", func(t *testing.T) {
+		_, err := newTestImageResolver(t, host, true).Resolve(t.Context(), ref)
+		errorstest.WantError(t, err, apperrors.ErrCodeUnauthorized, ref)
+	})
+
+	t.Run("wrong credential is not echoed", func(t *testing.T) {
+		const wrongPassword = "wrong-secret"
+		wrong := base64.StdEncoding.EncodeToString([]byte(username + ":" + wrongPassword))
+		writeConfig(t, wrong, "")
+		_, err := newTestImageResolver(t, host, false).Resolve(t.Context(), ref)
+		errorstest.WantError(t, err, apperrors.ErrCodeUnauthorized, ref)
+		for _, secret := range []string{wrongPassword, wrong, password, encoded} {
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("error %q contains a credential", err)
+			}
+		}
+	})
+}
