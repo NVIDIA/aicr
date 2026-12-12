@@ -213,8 +213,8 @@ reservations:
   # is the aws-h100 tenancy, so the GitHub OIDC provider, github-actions-role-aicr
   # and the us-east-1 state bucket already exist.
   #
-  # One slot at desired: 2 leaves 2 instances free. In bring-up: inference
-  # only, no nightly cells until a manual intent=inference dispatch is green.
+  # One slot at desired: 2 leaves 2 instances free. Inference only: the
+  # l4-eks-ubuntu-inference recipe has no training counterpart.
   - name: aws-l4
     slug: al4
     cloud: aws
@@ -223,7 +223,7 @@ reservations:
     gpu-count: 8
     cluster-config-path: tests/uat/aws/cluster-config-l4.yaml
     test-config-dir: tests/uat/aws/tests
-    nightly-intents: []
+    nightly-intents: [inference]
   - name: gcp-h100
     slug: gh1
     cloud: gcp
