@@ -156,6 +156,44 @@ func TestExtractHardwareInfo(t *testing.T) {
 			wantDriver:  false,
 		},
 		{
+			// Paired with the next case: the same device ID must resolve only
+			// for the subsystem this table covers.
+			name: "Vera Rubin NVL72 resolves on its subsystem",
+			pciFeatures: &nfdv1alpha1.Features{
+				Instances: map[string]nfdv1alpha1.InstanceFeatureSet{
+					nfdPCIDeviceFeature: {
+						Elements: []nfdv1alpha1.InstanceFeature{
+							{Attributes: map[string]string{
+								"vendor": nvidiaVendorID, "class": pciClass3D,
+								"device": "3041", "subsystem_device": "221a",
+							}},
+						},
+					},
+				},
+			},
+			wantPresent: true,
+			wantCount:   1,
+			wantSKU:     "vera-rubin-nvl72",
+		},
+		{
+			name: "shared device ID on another subsystem stays unknown",
+			pciFeatures: &nfdv1alpha1.Features{
+				Instances: map[string]nfdv1alpha1.InstanceFeatureSet{
+					nfdPCIDeviceFeature: {
+						Elements: []nfdv1alpha1.InstanceFeature{
+							{Attributes: map[string]string{
+								"vendor": nvidiaVendorID, "class": pciClass3D,
+								"device": "3041", "subsystem_device": "2304",
+							}},
+						},
+					},
+				},
+			},
+			wantPresent: true,
+			wantCount:   1,
+			wantSKU:     "",
+		},
+		{
 			name:        "empty features",
 			pciFeatures: &nfdv1alpha1.Features{},
 			wantPresent: false,

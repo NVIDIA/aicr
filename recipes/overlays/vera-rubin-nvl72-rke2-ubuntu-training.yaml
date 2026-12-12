@@ -36,13 +36,14 @@ spec:
     os: ubuntu
     intent: training
 
-  # SKU auto-detection cannot identify vera-rubin-nvl72 on the reference image:
-  # its 615 host driver reports the generic "NVIDIA Graphics Device" placeholder.
+  # SKU auto-detection identifies vera-rubin-nvl72 on this image from the PCI
+  # device ID, which pkg/collector/gpu/device_ids.go resolves without a driver.
+  # The gpu.product label does not: the reference image's 615 host driver
+  # reports the generic "NVIDIA Graphics Device" placeholder, and
   # pkg/fingerprint/gpu_sku.go matches "NVIDIA VR NVL72", the name drivers from
-  # 620.70.06 on report. Until the image ships one, snapshot-backed recipe
-  # generation on Vera Rubin NVL72 hardware resolves accelerator: any and this
-  # leaf must be selected explicitly with --accelerator vera-rubin-nvl72 (or
-  # --service rke2 --accelerator vera-rubin-nvl72 by query).
+  # 620.70.06 on report. The PCI path is a fallback after the label, so
+  # snapshot-backed recipe generation selects this leaf without
+  # --accelerator vera-rubin-nvl72.
 
   # The os-ubuntu mixin is NOT used: it pins VERSION_ID "24.04" / kernel
   # >= 6.8, while the Vera Rubin NVL72 reference image ships Ubuntu 26.04

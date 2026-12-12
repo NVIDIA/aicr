@@ -114,7 +114,7 @@ matter: `GB200` is never read as `B200`, nor `L40S` as `L4`):
 | `RTX PRO 6000` | rtx-pro-6000 |
 | `GH200` | unresolved: Grace Hopper Superchip, not the discrete H200 GPU |
 
-`vera-rubin-nvl72` is detected when the driver names the GPU `NVIDIA VR NVL72`, which drivers from 620.70.06 on do. A 615 driver, including the RKE2 reference image's host driver, reports `NVIDIA Graphics Device`; pass `--accelerator vera-rubin-nvl72` explicitly.
+`vera-rubin-nvl72` is detected two ways, which land in different measurements. The GPU Feature Discovery node label `nvidia.com/gpu.product` reaches `NodeTopology.label.nvidia.com/gpu.product`, and resolves the board only when the driver names it `NVIDIA VR NVL72`, which drivers from 620.70.06 on do; a 615 driver, including the RKE2 reference image's host driver, reports `NVIDIA Graphics Device` instead. The PCI device ID reaches `GPU.hardware.model` and resolves the board on any driver, because it reads the device rather than a driver-supplied name — so a snapshot names the accelerator even where the label does not.
 
 ### Step 4: Extract OS Info
 
@@ -346,7 +346,7 @@ aicr recipe \
 | Criteria | Extracted From | Valid Values |
 |----------|---------------|--------------|
 | service | K8s.node.provider / K8s.server.version | eks, gke, aks, oke, kind, lke |
-| accelerator | GPU.smi.gpu.model (see Step 3) | h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000; vera-rubin-nvl72 on driver 620.70.06 and later, explicit on 615 |
+| accelerator | NodeTopology.label.nvidia.com/gpu.product, else GPU.hardware.model (see Step 3) | h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000, vera-rubin-nvl72 |
 | os | OS.release.ID | ubuntu, rhel, cos, amazonlinux, talos, ol, sles, rocky |
 | intent | User-specified | training, inference |
 | platform | User-specified | dynamo, kubeflow, kueue, nim, runai, slurm |
