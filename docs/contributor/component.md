@@ -952,7 +952,8 @@ warns on the component and omits its declared images, still listing its
 other images, when:
 
 - the deployed chart version has no entry, or several entries from other
-  repositories match. The warning names the version.
+  repositories match. The warning names the version. A file in which no
+  entry lists `launched` images omits nothing here, so it adds no warning.
 - the file has `charts` entries and the component deploys no external
   Helm chart.
 - the file cannot be read.

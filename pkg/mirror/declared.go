@@ -39,7 +39,8 @@ import (
 // The following declare nothing and add a warning to ci:
 //   - a file that cannot be read
 //   - a file with no entry for the deployed chart version, or one in which
-//     several entries from other repositories match
+//     several entries from other repositories match, unless no entry lists
+//     launched images, so that nothing is omitted
 //   - a file with charts entries on a component that deploys no external
 //     Helm chart
 //
@@ -84,6 +85,9 @@ func declaredImages(ctx context.Context, dp recipe.DataProvider, ref recipe.Comp
 	}
 	entry, err := d.ChartFor(ref.Source, ref.EffectiveChart(), ref.Version)
 	if err != nil {
+		if !slices.ContainsFunc(d.Charts, func(c bom.DeclaredChart) bool { return len(c.Launched) > 0 }) {
+			return nil, nil
+		}
 		warn(ci, ref.Name, "declared images omitted", err)
 		return nil, nil
 	}

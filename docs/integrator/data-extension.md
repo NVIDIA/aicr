@@ -163,7 +163,9 @@ version leaves that component unchecked, and overlays cannot carry a digest
 If the component has a `components/<name>/images.yaml`, copy it into your
 directory and add an entry for the new version. When the file
 `aicr mirror list` reads has no entry for that version, it warns and omits the
-images the component's operator launches. With `--external-only`, a directory without the
+images the component's operator launches. A file whose entries list no
+`launched` images, only `rendered` pins, omits nothing, so it does not warn.
+With `--external-only`, a directory without the
 file omits them with no warning. The copy replaces the embedded file, so keep
 the entries your other recipes still use.
 [Declared Images](../contributor/component.md#declared-images) describes how
