@@ -40,7 +40,8 @@ import (
 //   - a pin names no form,
 //   - the pins name a path twice, or a path their form does not write, such
 //     as a second form or a clearTag beside a reference,
-//   - a path holds a map or a list, or
+//   - a path holds a map or a list,
+//   - an ancestor of a path is a nil map, or
 //   - an ancestor of a path exists and is not a map, including an ancestor
 //     that another of item's paths writes.
 //
@@ -86,6 +87,17 @@ func pinRenderedImage(values map[string]any, item bom.RenderedImage, dgst string
 		current, _ := component.GetValueByPath(values, path)
 		if kind := reflect.ValueOf(current).Kind(); kind == reflect.Map || kind == reflect.Slice || kind == reflect.Array {
 			return refuse(fmt.Sprintf("path %q holds a map or a list, not a value a pin can replace", path))
+		}
+		// The writer panics writing into a nil map, and the trial cannot see
+		// one, since the copy turns it into an empty map.
+		for i := range len(path) {
+			if path[i] != '.' {
+				continue
+			}
+			v, _ := component.GetValueByPath(values, path[:i])
+			if m, isMap := v.(map[string]any); isMap && m == nil {
+				return refuse(fmt.Sprintf("path %q runs through a nil map at %q", path, path[:i]))
+			}
 		}
 		overrides[path] = pins[path]
 	}

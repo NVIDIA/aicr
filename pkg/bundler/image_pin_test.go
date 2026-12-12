@@ -184,6 +184,7 @@ func TestPinRenderedImageRefuses(t *testing.T) {
 		name      string
 		nilValues bool
 		values    map[string]any
+		before    map[string]any
 		item      bom.RenderedImage
 		dgst      string
 		want      string
@@ -360,6 +361,30 @@ func TestPinRenderedImageRefuses(t *testing.T) {
 			want:   `path segment "operator" exists but is not a map`,
 		},
 		{
+			name:   "ancestor is a nil map",
+			values: map[string]any{"operator": map[string]any(nil)},
+			before: map[string]any{"operator": map[string]any(nil)},
+			item:   valid,
+			dgst:   pinTestDigest,
+			want:   `path "operator.image" runs through a nil map at "operator"`,
+		},
+		{
+			name:   "deeper ancestor is a nil map",
+			values: map[string]any{"a": map[string]any{"b": map[string]any(nil)}},
+			before: map[string]any{"a": map[string]any{"b": map[string]any(nil)}},
+			item:   pinItem(&bom.ImagePin{Tag: pinPath("a.b.c.tag")}),
+			dgst:   pinTestDigest,
+			want:   `path "a.b.c.tag" runs through a nil map at "a.b"`,
+		},
+		{
+			name:   "path holds a nil map",
+			values: map[string]any{"operator": map[string]any{"image": map[string]any(nil)}},
+			before: map[string]any{"operator": map[string]any{"image": map[string]any(nil)}},
+			item:   valid,
+			dgst:   pinTestDigest,
+			want:   `path "operator.image" holds a map or a list`,
+		},
+		{
 			name:   "path holds a map",
 			values: map[string]any{"operator": map[string]any{"image": map[string]any{"pullSecret": pinTestSecret}}},
 			item:   valid,
@@ -395,6 +420,14 @@ func TestPinRenderedImageRefuses(t *testing.T) {
 			want:   `path "z.tag" holds a map or a list`,
 		},
 		{
+			name:   "second pin runs through a nil map and the first stays unwritten",
+			values: map[string]any{"z": map[string]any(nil)},
+			before: map[string]any{"z": map[string]any(nil)},
+			item:   pinItem(&bom.ImagePin{Reference: pinPath("a.image")}, &bom.ImagePin{Tag: pinPath("z.c.tag")}),
+			dgst:   pinTestDigest,
+			want:   `path "z.c.tag" runs through a nil map at "z"`,
+		},
+		{
 			name:   "a path below another path of the item",
 			values: map[string]any{},
 			item:   pinItem(&bom.ImagePin{Reference: pinPath("x.image")}, &bom.ImagePin{Tag: pinPath("x.image.tag")}),
@@ -408,8 +441,10 @@ func TestPinRenderedImageRefuses(t *testing.T) {
 			if values == nil && !tt.nilValues {
 				values = map[string]any{"operator": map[string]any{"token": pinTestSecret}}
 			}
-			var before map[string]any
-			if values != nil {
+			// The copy turns a nil map into an empty one, so a case holding a nil
+			// map gives its own before.
+			before := tt.before
+			if before == nil && values != nil {
 				before = component.DeepCopyMap(values)
 			}
 			err := pinRenderedImage(values, tt.item, tt.dgst)
