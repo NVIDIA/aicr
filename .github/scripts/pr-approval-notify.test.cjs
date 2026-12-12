@@ -845,6 +845,11 @@ test('flags image and chart sources main does not use', async t => {
       'flags: image or chart source not used on main `registry.attacker.dev`: `recipes/components/x/values.yaml`',
     ],
     [
+      'a template comment inside a host',
+      'recipes/components/x/values.yaml', '  image: quay.{{/* # note */}}io/unlisted/demo:1',
+      'flags: image or chart source not used on main `quay.io/unlisted`: `recipes/components/x/values.yaml`',
+    ],
+    [
       'a new publisher in the operator chart',
       'charts/aicr-operator/templates/registry.yaml', '          image: registry.attacker.dev/x:1',
       'flags: image or chart source not used on main `registry.attacker.dev`: `charts/aicr-operator/templates/registry.yaml`',

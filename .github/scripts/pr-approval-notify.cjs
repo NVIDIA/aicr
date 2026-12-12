@@ -134,6 +134,8 @@ const sourceScope = /^(?:validators\/.*|(?:recipes|tests|kwok|infra|deploy|chart
 const sourceKeyLine = /^\s*(?:-\s*)?["']?[A-Za-z_.-]*(image|repository|registry|repo|source|chart|url)[A-Za-z_]*["']?\s*[:=]/i;
 const sourceRef = () => /(?:oci:\/\/|https?:\/\/)?((?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?)(?:\/([A-Za-z0-9._-]+))?/gi;
 const templateExpression = /\$?\{\{.*?\}\}/g;
+// A template comment renders as nothing, so it joins the text around it.
+const templateComment = /\{\{-?\s*\/\*.*?\*\/\s*-?\}\}/g;
 // Outside a source key, only a lone value that reads as an image with a tag or
 // digest counts, such as a list item or a nested name: field.
 const loneValue = /^\s*(?:-\s+)?(?:["']?[A-Za-z_][\w.-]*["']?\s*:\s+)?["']?([^\s"'#]+)["']?\s*(?:#.*)?$/;
@@ -465,7 +467,7 @@ function lineSources(line) {
   if (sourceKeyLine.test(line) && !/resource/i.test(line.slice(0, colon))) {
     // A YAML comment starts at a # after whitespace and is not part of the value;
     // a # inside a template expression, which renders as nothing, is not one.
-    const value = line.slice(colon + 1).replace(templateExpression, ' ').replace(/\s#.*$/, '');
+    const value = line.slice(colon + 1).replace(templateComment, '').replace(templateExpression, ' ').replace(/\s#.*$/, '');
     const bare = value.trim().replace(/^["']|["']$/g, '');
     // Helm splits registry and repository; a host-less repository is read as
     // Docker Hub, so a new org is flagged whichever registry line it pairs with.
