@@ -3367,7 +3367,11 @@ What the first cut leaves out:
   External URLs need an inference domain, its certificate, and a route from an
   ingress controller or Gateway to the Kourier Service.
 - **Dynamo.** The leaves install no `dynamo-platform`, so the
-  `inference-perf` check, which drives Dynamo, is not declared on them.
+  `inference-perf` check, which drives Dynamo, is not declared on them. Nor
+  is `robust-controller`, which validates only `kubeflow-trainer` or
+  `dynamo-platform` and could only skip here. `robust_controller` is a CNCF
+  MUST, so `aicr validate --cncf-submission` refuses these leaves at
+  pre-flight; a plain `aicr validate` logs the gap and runs.
 - **One optional Knative flag.** Below `knative`, Run:ai's report lists
   `multi-container-probing` as unavailable: the recipe does not enable it in
   `config-features`, and neither Run:ai's installer nor its install guide
@@ -3404,8 +3408,9 @@ What has run, all by hand on GKE under Run:ai 3.0.26:
   webhook already off.** `RunaiConfig` reached Available, Run:ai's report
   showed `lws` and `knative` available, the deployment checks passed, the
   conformance checks passed except `robust-controller`, which skips because
-  the leaf has neither `kubeflow-trainer` nor `dynamo-platform`, and the
-  `runai-serve` step passed. No NIM service was created on that install.
+  the leaf has neither `kubeflow-trainer` nor `dynamo-platform` (both Run:ai
+  inference leaves have since dropped that check), and the `runai-serve` step
+  passed. No NIM service was created on that install.
 
 On that GKE cluster every NIM container also needed `/usr/local/nvidia/lib64`
 on `LD_LIBRARY_PATH` to find the GPU driver GKE installs, with or without
