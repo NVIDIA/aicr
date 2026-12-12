@@ -94,7 +94,12 @@ Detection is driver-free: it reads PCI identity from sysfs and never links NVML
 or executes `nvidia-smi`. An earlier `GPU.smi` subtype did shell out to
 `nvidia-smi` and carried CUDA, VBIOS, GSP-firmware, persistence-mode and
 addressing-mode readings; it was removed once the PCI device ID could name the
-SKU, so none of those appear in a current snapshot. Do not look for them.
+SKU, so none of those appear in a current snapshot. Do not look for them, and do
+not substitute a proxy: GPU persistence mode in particular is a per-GPU setting
+that only `nvidia-smi` reported, and `nvidia-persistenced.service` being active
+does not establish it — the daemon keeps running after `nvidia-smi -pm 0`
+disables persistence on every GPU. A current snapshot cannot tell you the
+persistence mode.
 
 **Accelerator mapping** (case-insensitive, on whole words of the product name
 split at spaces and hyphens, as `pkg/fingerprint/gpu_sku.go` does, so order does
@@ -257,11 +262,11 @@ existence of an external database such as RDS. Never infer
 
 ### Step 8: Check SystemD Services
 
-From `SystemD.containerd.service`, `SystemD.kubelet.service`, `SystemD.docker.service`,
-and — when the snapshot was taken with them configured —
-`SystemD.nvidia-persistenced.service` and `SystemD.nvidia-dcgm.service`. Since the
-`GPU.smi` subtype was removed, the persistence daemon's unit state is the only
-place persistence mode is observable:
+From `SystemD.containerd.service`, `SystemD.kubelet.service`, `SystemD.docker.service`
+— the three units the collector gathers by default
+(`pkg/collector/factory.go`). Any other unit, `nvidia-persistenced.service`
+among them, is collected only if the caller configured it, which no shipped
+snapshot path does:
 
 | Field | What to Check |
 |-------|---------------|
@@ -293,7 +298,7 @@ Table: source-node, provider, K8s version, node count, GPU model, total GPUs
 ### 6. Job Scheduling (Slurm/Slinky presence, HPC vs cloud-native)
 ### 7. Networking Stack (CNI, RDMA, SR-IOV, DOCA/MOFED)
 ### 8. Security (Confidential Computing, PSA, DRA)
-### 9. Operational Signals (sysctl tuning, hugepages, `nvidia-persistenced` unit state)
+### 9. Operational Signals (sysctl tuning, hugepages)
 
 ## Software Stack
 ### Key Container Images (table)
@@ -303,8 +308,8 @@ Table: source-node, provider, K8s version, node count, GPU model, total GPUs
 List nodes by rack/block/pool
 
 ## Operational Flags
-Anything unusual: GPU health issues, an inactive `nvidia-persistenced` unit,
-missing hugepages, NVSentinel remediation failures, etc.
+Anything unusual: GPU health issues, missing hugepages, NVSentinel
+remediation failures, etc.
 ```
 
 ## What Makes Each Provider Unique
