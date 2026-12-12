@@ -22,10 +22,11 @@ name: UAT Janitor
 # missed, reconciling each aicr-uat-<run_id> deployment against its owning
 # GitHub run. See .github/scripts/uat-janitor.sh for the full safety model.
 #
-# ENFORCEMENT: scheduled runs enforce (DRY_RUN=false) and reap every candidate
-# the safety model clears. A workflow_dispatch reports only unless enforce=true;
-# any other event reports only. A failed reap fails the job once every
-# candidate has been attempted.
+# ROLLOUT: dry-run-first. The scheduled run always reports only (DRY_RUN=true) —
+# it never deletes. To actually reap, dispatch this workflow with enforce=true
+# (a deliberate human action). Once the scheduled dry-run logs have been trusted
+# over a few cycles, flip the schedule to enforce by changing the DRY_RUN env
+# expression below to default false for the schedule event.
 #
 # PREREQUISITE: each cloud's OIDC/WIF trust must permit this workflow. The
 # federated identities are subject-pinned to NVIDIA/aicr refs
@@ -79,22 +80,22 @@ permissions:
 #     (SKIP:lifecycle-active) to the next hourly cycle. This is a liveness PROBE,
 #     not a mutex: it collapses the common race (a down already running) to near
 #     zero but leaves a residual TOCTOU window — a down that STARTS in the ~1h
-#     between the check and the reap. The daytime>=24h floor backstops that
-#     window (break_state_lock is best-effort and idempotent; an AWS destroy has
-#     no lock but the actuator destroy is itself idempotent).
-# Scheduled runs enforce with that residual window accepted (#3669): the
-# liveness probe and the age floors keep it small enough that it does not
-# justify a cross-workflow lease for this backstop; a shared cross-workflow
-# lease (#2132) is the path to a hard "never races" guarantee.
+#     between the check and the reap. The daytime>=24h floor and the DRY_RUN
+#     default backstop that window (break_state_lock is best-effort and idempotent;
+#     an AWS destroy has no lock but the actuator destroy is itself idempotent).
+# For a hard "never races" guarantee a shared cross-workflow lease would be
+# required; that is the tracked follow-up (#2132) to revisit before scheduled
+# enforcement is enabled. With DRY_RUN defaulting true, the liveness probe, and the
+# age floors, the residual window does not justify that coupling for this backstop
+# today.
 concurrency:
   group: uat-janitor
   cancel-in-progress: false
 
 env:
-  # 'false' (enforce) for the schedule event and for a dispatch with
-  # enforce=true; 'true' for any other dispatch or event. inputs.enforce is null
-  # on schedule, so the event_name test is what enforces there.
-  DRY_RUN: ${{ (github.event_name == 'schedule' || inputs.enforce == true) && 'false' || 'true' }}
+  # Scheduled runs are always dry-run; only an explicit enforce=true dispatch
+  # deletes. inputs.enforce is null for the schedule event, so this is 'true' there.
+  DRY_RUN: ${{ inputs.enforce == true && 'false' || 'true' }}
 
 jobs:
   gcp:
