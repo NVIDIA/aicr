@@ -693,7 +693,7 @@ func (p *ComposedDataProvider) mergeValidatorCatalogs(ctx context.Context, index
 		}
 		// validatorEntry decodes each name as the loader reads it, a string.
 		for _, v := range cat.Validators {
-			name, _ := v["name"].(string)
+			name, _ := v[validatorNameKey].(string)
 			if name != "" {
 				if prev, dup := validatorOwner[name]; dup {
 					return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,

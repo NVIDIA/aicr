@@ -481,7 +481,7 @@ func TestComposedValidatorNamesKeepTheirSpelling(t *testing.T) {
 	if err := yaml.Unmarshal(data, &typed); err != nil {
 		t.Fatal(err)
 	}
-	var names []string
+	names := make([]string, 0, len(typed.Validators))
 	for _, v := range typed.Validators {
 		names = append(names, v.Name)
 	}

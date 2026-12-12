@@ -1067,6 +1067,9 @@ type catalogForMerge struct {
 // than becoming the number 8.
 type validatorEntry map[string]any
 
+// validatorNameKey is the field that names a validator in its catalog.
+const validatorNameKey = "name"
+
 func (v *validatorEntry) UnmarshalYAML(node *yaml.Node) error {
 	var m map[string]any
 	if err := node.Decode(&m); err != nil {
@@ -1074,8 +1077,8 @@ func (v *validatorEntry) UnmarshalYAML(node *yaml.Node) error {
 	}
 	if node.Kind == yaml.MappingNode {
 		for i := 0; i+1 < len(node.Content); i += 2 {
-			if node.Content[i].Value == "name" && node.Content[i+1].Kind == yaml.ScalarNode {
-				m["name"] = node.Content[i+1].Value
+			if node.Content[i].Value == validatorNameKey && node.Content[i+1].Kind == yaml.ScalarNode {
+				m[validatorNameKey] = node.Content[i+1].Value
 			}
 		}
 	}
@@ -1117,7 +1120,7 @@ func mergeCatalogs(embedded, external *catalogForMerge) *catalogForMerge {
 		Kind:       embedded.Kind,
 		Metadata:   embedded.Metadata,
 		Validators: mergeByName(embedded.Validators, external.Validators,
-			func(v validatorEntry) string { s, _ := v["name"].(string); return s }),
+			func(v validatorEntry) string { s, _ := v[validatorNameKey].(string); return s }),
 	}
 	if embedded.APIVersion == "" && embedded.Kind == "" {
 		// The base shipped no validator catalog, so the external one supplies
