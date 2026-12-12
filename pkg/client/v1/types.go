@@ -208,7 +208,9 @@ type AgentConfig struct {
 	// NodeSelector matches, or the nvidia.com/gpu.present=true nodes when
 	// it is unset; with neither, CollectSnapshot returns
 	// ErrCodeInvalidRequest, as it does without DiscoverNetwork. A cluster
-	// that already has NicDevice objects is refused with ErrCodeConflict.
+	// that already has NicDevice objects, or objects of another
+	// configuration.net.nvidia.com kind the daemon uses, is refused with
+	// ErrCodeConflict.
 	// Unlike the agent's own access this is a cluster write: a namespace
 	// labeled for privileged pods, a ResourceQuota for critical-priority
 	// pods, a privileged DaemonSet, a ClusterRole and binding, and the

@@ -157,7 +157,7 @@ aicr snapshot \
 - `--oke-addons`: Path to an `oci ce cluster list-addons --cluster-id <cluster-ocid> --all --output json` dump, projected into the `K8s.oke-addons.nvidia-gpu-plugin` and `K8s.oke-addons.nvidia-network-operator` readings. It runs controller-side, so it works in agent Job mode too. The file never enters the pod, and the CLI merges the projection into the returned snapshot.
 - `--aks-gpu-pools`: Path to an `az aks nodepool list -o json` dump, projected into the `K8s.aks-gpu-pools.gpu-driver` reading. Controller-side: works in agent Job mode too — the file never enters the pod; the CLI merges the projection into the returned snapshot.
 - `--gke-gpu-pools`: Path to a `gcloud container node-pools list --cluster <cluster> --format=json` dump, projected into the `K8s.gke-gpu-pools.gpu-driver-installation` reading (required only to resolve the GKE `bundle-installer` and `dra` gpuStack values from a snapshot). Controller-side: works in agent Job mode too. The file never enters the pod. The CLI merges the projection into the returned snapshot.
-- `--discover-network`: Enable read-only live l8k discovery to populate the NetworkTopology measurement. Reads the NicDevices an already-running Network Operator `nic-configuration-daemon` publishes; no writes, no pod exec. When no daemon is running or discovery fails, the measurement is skipped with a warning; that is [deprecated](deprecations.md#snapshots-written-without-networktopology-when-network-discovery-fails) and fails the snapshot from v2.0.0. On a cluster without the Network Operator add `--bootstrap-nic-daemon`, which fails the snapshot now. If any daemon pod is not Ready, discovery waits up to 5 minutes before proceeding with the Ready nodes, which exceeds the default `--timeout` of `5m`; set `--timeout` to at least `8m` on such clusters.
+- `--discover-network`: Enable read-only live l8k discovery to populate the NetworkTopology measurement. Reads the NicDevices an already-running Network Operator `nic-configuration-daemon` publishes; no writes, no pod exec. When no daemon is running or discovery fails, the measurement is skipped with a warning; that is [deprecated](deprecations.md#snapshots-written-without-networktopology-when-network-discovery-fails) and fails the snapshot from v2.0.0. On a cluster without the Network Operator add `--bootstrap-nic-daemon`; with it, a failed discovery fails the snapshot now. If any daemon pod is not Ready, discovery waits up to 5 minutes before proceeding with the Ready nodes, which exceeds the default `--timeout` of `5m`; set `--timeout` to at least `8m` on such clusters.
 - `--bootstrap-nic-daemon`: **Writes to the cluster.** With `--discover-network` on a cluster that has no `nic-configuration-daemon`, install k8s-launch-kit's discovery daemon before the agent Job and remove it afterwards. Use it on an empty cluster with no Network Operator when you want a full snapshot including the fabric. Runs with your credentials, not the agent's; installs nothing when a daemon already exists. See [Bootstrapping the NIC configuration daemon](#bootstrapping-the-nic-configuration-daemon).
 
 ### 4. Check Agent Logs (Debugging)
@@ -837,8 +837,12 @@ On a cluster with no `NicDevice` objects and no Network Operator, the daemon
 inventories NICs, publishes `NicDevice` objects and sets the node label
 above, nothing else. It does act on
 `NicDevice` objects that already exist: it applies the configuration in their
-spec and deletes the ones it does not observe on its node. The bootstrap
-therefore refuses to install when any `NicDevice` exists.
+spec and deletes the ones it does not observe on its node. A
+nic-configuration-operator in turn writes its templates into every `NicDevice`
+they select, the bootstrap's included. The bootstrap therefore refuses to
+install when an object of any `configuration.net.nvidia.com` kind the daemon
+uses exists: a `NicDevice`, a `NicConfigurationTemplate`, a
+`NicFirmwareTemplate`, a `NicFirmwareSource` or a `NicInterfaceNameTemplate`.
 
 The bootstrap waits up to 5 minutes for the daemon to be Ready on every
 selected node, then up to 3 minutes for each node to publish. If a daemon pod
@@ -863,9 +867,10 @@ When the bootstrap does not install:
   without the DaemonSet. The snapshot fails with `CONFLICT` and changes
   nothing, because the bootstrap would overwrite and then delete objects it
   did not create.
-- A `NicDevice` object exists in any namespace although no daemon was found.
-  It belongs to a Network Operator installed in another namespace, or was
-  left by one that was removed. The snapshot fails with `CONFLICT` and
+- A `NicDevice`, or an object of another `configuration.net.nvidia.com` kind
+  the daemon uses, exists in any namespace although no daemon was found. It
+  belongs to a Network Operator installed in another namespace, or was left
+  by one that was removed. The snapshot fails with `CONFLICT` and
   changes nothing. Remove the objects, or run the daemon that owns them.
 
 `--no-cleanup` leaves a working bootstrapped daemon in place along with the

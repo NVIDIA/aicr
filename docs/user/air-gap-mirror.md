@@ -443,8 +443,8 @@ the submission cites. Without that egress the run exits 6
 (`SERVICE_UNAVAILABLE`); see
 [Exit status of a submission run](validation.md#exit-status-of-a-submission-run).
 
-Release builds use each image at the CLI's own version tag. Copy them into your
-registry, then point AICR at the copies:
+Release builds use the agent and validator images at the CLI's own version tag.
+Copy those into your registry, then point AICR at the copies:
 
 ```shell
 AICR_VERSION=vX.Y.Z  # release tag; `aicr --version` prints it without the leading v

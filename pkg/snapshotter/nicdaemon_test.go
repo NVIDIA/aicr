@@ -33,6 +33,7 @@ import (
 	"aicr.run/pkg/logging/loggingtest"
 	l8kconfig "github.com/nvidia/k8s-launch-kit/pkg/config"
 	"github.com/nvidia/k8s-launch-kit/pkg/nicconfigdaemon"
+	"gopkg.in/yaml.v3"
 	appsv1 "k8s.io/api/apps/v1"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	batchv1 "k8s.io/api/batch/v1"
@@ -94,9 +95,26 @@ func nicTestDeviceIn(namespace, name, node string) *unstructured.Unstructured {
 	}}
 }
 
+var nicTemplateGVR = nicDeviceGVR.GroupVersion().WithResource("nicconfigurationtemplates")
+
 func nicTestDynamicClient(objects ...runtime.Object) dynamic.Interface {
 	return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{nicDeviceGVR: "NicDeviceList"}, objects...)
+		map[schema.GroupVersionResource]string{
+			nicDeviceGVR:   "NicDeviceList",
+			nicTemplateGVR: "NicConfigurationTemplateList",
+		}, objects...)
+}
+
+// nicTestCRD is the served CRD of a configuration.net.nvidia.com kind.
+func nicTestCRD(gvr schema.GroupVersionResource) *apiextv1.CustomResourceDefinition {
+	return &apiextv1.CustomResourceDefinition{
+		ObjectMeta: metav1.ObjectMeta{Name: gvr.GroupResource().String()},
+		Spec: apiextv1.CustomResourceDefinitionSpec{
+			Group:    gvr.Group,
+			Names:    apiextv1.CustomResourceDefinitionNames{Plural: gvr.Resource},
+			Versions: []apiextv1.CustomResourceDefinitionVersion{{Name: gvr.Version, Served: true}},
+		},
+	}
 }
 
 func allowNICDaemonAccess(clientset *fake.Clientset, allowed bool) {
@@ -451,6 +469,7 @@ func TestBootstrapNICDaemon_Failures(t *testing.T) {
 			name:  "existing NicDevices are not handed to a new daemon",
 			nodes: []runtime.Object{nicTestNode("n1", true, false)},
 			arrange: func(h *nicDaemonHarness) {
+				_ = h.crClient.Create(context.Background(), nicTestCRD(nicDeviceGVR))
 				_, _ = h.devices.Resource(nicDeviceGVR).Namespace("custom-network-operator").Create(context.Background(),
 					nicTestDeviceIn("custom-network-operator", "left-behind", "n1"), metav1.CreateOptions{})
 			},
@@ -1269,44 +1288,88 @@ func TestDeployAndCollect_BootstrapRejectsDaemonNamespace(t *testing.T) {
 	}
 }
 
-func TestRejectExistingNICDevices(t *testing.T) {
+func TestRejectExistingNICDaemonObjects(t *testing.T) {
+	template := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": nicTemplateGVR.GroupVersion().String(),
+		"kind":       "NicConfigurationTemplate",
+		"metadata":   map[string]any{"name": "tuned", "namespace": "other"},
+	}}
+	both := []schema.GroupVersionResource{nicDeviceGVR, nicTemplateGVR}
+	forbidden := func(gvr schema.GroupVersionResource) error {
+		return apierrors.NewForbidden(gvr.GroupResource(), "", stderrors.New("denied"))
+	}
 	tests := []struct {
 		name     string
+		crds     []schema.GroupVersionResource
+		objects  []runtime.Object
 		listErr  error
-		devices  []runtime.Object
+		failList schema.GroupVersionResource
 		wantCode errors.ErrorCode
+		wantName string
 	}{
-		{name: "none"},
+		{name: "no CRD"},
+		{name: "CRDs without objects", crds: both},
 		{
-			name:    "the kind is not served",
-			listErr: apierrors.NewNotFound(nicDeviceGVR.GroupResource(), ""),
+			name:     "the kind is not served",
+			crds:     both,
+			listErr:  apierrors.NewNotFound(nicDeviceGVR.GroupResource(), ""),
+			failList: nicDeviceGVR,
 		},
 		{
-			name:     "an unreadable kind is not an empty one",
-			listErr:  apierrors.NewForbidden(nicDeviceGVR.GroupResource(), "", stderrors.New("denied")),
+			name:     "an unreadable NicDevice kind is not an empty one",
+			crds:     both,
+			listErr:  forbidden(nicDeviceGVR),
+			failList: nicDeviceGVR,
 			wantCode: errors.ErrCodeUnauthorized,
 		},
 		{
-			name:     "one exists",
-			devices:  []runtime.Object{nicTestDeviceIn("other", "a", "n1")},
+			name:     "an unreadable template kind is not an empty one",
+			crds:     both,
+			listErr:  forbidden(nicTemplateGVR),
+			failList: nicTemplateGVR,
+			wantCode: errors.ErrCodeUnauthorized,
+		},
+		{
+			name:     "a NicDevice exists",
+			crds:     both,
+			objects:  []runtime.Object{nicTestDeviceIn("other", "a", "n1")},
 			wantCode: errors.ErrCodeConflict,
+			wantName: "other/a",
+		},
+		{
+			name:     "a template exists and no NicDevice",
+			crds:     both,
+			objects:  []runtime.Object{template},
+			wantCode: errors.ErrCodeConflict,
+			wantName: "other/tuned",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			devices := nicTestDynamicClient(tt.devices...)
+			scheme := runtime.NewScheme()
+			if err := apiextv1.AddToScheme(scheme); err != nil {
+				t.Fatalf("add apiextensions scheme: %v", err)
+			}
+			builder := ctrlfake.NewClientBuilder().WithScheme(scheme)
+			for _, gvr := range tt.crds {
+				builder = builder.WithObjects(nicTestCRD(gvr))
+			}
+			devices := nicTestDynamicClient(tt.objects...)
 			if tt.listErr != nil {
-				devices.(*dynamicfake.FakeDynamicClient).PrependReactor("list", nicDeviceGVR.Resource,
+				devices.(*dynamicfake.FakeDynamicClient).PrependReactor("list", tt.failList.Resource,
 					func(k8stesting.Action) (bool, runtime.Object, error) { return true, nil, tt.listErr })
 			}
-			err := rejectExistingNICDevices(context.Background(), devices)
+			err := rejectExistingNICDaemonObjects(context.Background(), builder.Build(), devices)
 			if tt.wantCode == "" {
 				if err != nil {
-					t.Fatalf("rejectExistingNICDevices() = %v, want nil", err)
+					t.Fatalf("rejectExistingNICDaemonObjects() = %v, want nil", err)
 				}
 				return
 			}
 			errorstest.WantReportedCode(t, err, tt.wantCode)
+			if !strings.Contains(err.Error(), tt.wantName) {
+				t.Errorf("error %q does not name %q", err, tt.wantName)
+			}
 		})
 	}
 }
@@ -1495,13 +1558,63 @@ func TestNICDaemonImageDigestMatchesRecipePins(t *testing.T) {
 		t.Fatalf("walk %s: %v", root, err)
 	}
 
-	const guide = "../../docs/user/air-gap-mirror.md"
+	opts, err := nicDaemonOptions(nil)
+	if err != nil {
+		t.Fatalf("nicDaemonOptions: %v", err)
+	}
+	guide := filepath.Join("../..", nicDaemonImageGuide)
 	data, err := os.ReadFile(guide)
 	if err != nil {
 		t.Fatalf("read %s: %v", guide, err)
 	}
-	if want := ":" + defaults.NICDaemonImageVersion + "@" + defaults.NICDaemonImageDigest; !strings.Contains(string(data), want) {
+	if want := opts.Image(); !strings.Contains(string(data), want) {
 		t.Errorf("%s does not name the daemon image as %s", guide, want)
+	}
+}
+
+// nicDaemonImageGuide is the guide TestNICDaemonImageDigestMatchesRecipePins
+// reads, relative to the repository root.
+const nicDaemonImageGuide = "docs/user/air-gap-mirror.md"
+
+// A docs-only pull request skips the tests job, so the merge gate's nicdigest
+// path filter is what runs the pin test when the guide changes.
+func TestMergeGateWatchesNICDaemonImageGuide(t *testing.T) {
+	data, err := os.ReadFile("../../.github/workflows/merge-gate.yaml")
+	if err != nil {
+		t.Fatalf("read merge gate: %v", err)
+	}
+	var wf struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				With struct {
+					Filters string `yaml:"filters"`
+				} `yaml:"with"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err = yaml.Unmarshal(data, &wf); err != nil {
+		t.Fatalf("parse merge gate: %v", err)
+	}
+	var found [][]string
+	for _, job := range wf.Jobs {
+		for _, step := range job.Steps {
+			if step.With.Filters == "" {
+				continue
+			}
+			var filters map[string][]string
+			if err = yaml.Unmarshal([]byte(step.With.Filters), &filters); err != nil {
+				t.Fatalf("parse paths-filter filters: %v", err)
+			}
+			if paths, ok := filters["nicdigest"]; ok {
+				found = append(found, paths)
+			}
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("merge gate defines the nicdigest filter %d times, want 1", len(found))
+	}
+	if !slices.Contains(found[0], nicDaemonImageGuide) {
+		t.Errorf("nicdigest filter %v does not list %s", found[0], nicDaemonImageGuide)
 	}
 }
 

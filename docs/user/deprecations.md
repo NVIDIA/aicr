@@ -543,9 +543,11 @@ already fails when discovery fails, whatever the agent image: the process
 that deployed the agent returns an error when the snapshot has no
 `NetworkTopology`. The flag is new, so no earlier result changes.
 
-**What to do.** Treat the warning as a failed run. Check that the Network
-Operator's `nic-configuration-daemon` is Ready on the GPU nodes, or add
-`--bootstrap-nic-daemon` on a cluster without the Network Operator.
+**What to do.** Treat the warning as a failed run. For `--discover-network`,
+check that the Network Operator's `nic-configuration-daemon` is Ready on the
+GPU nodes, or add `--bootstrap-nic-daemon` on a cluster without the Network
+Operator. For `--cluster-config`, correct the path or the file so that it is a
+readable k8s-launch-kit `cluster-config.yaml`.
 
 ### Missing values and manifest files in `aicr recipe validate`
 

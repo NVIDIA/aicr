@@ -177,9 +177,10 @@ func parseRequireNetworkTopologyEnv() bool {
 // fail the snapshot. Until then the snapshot is written without the
 // NetworkTopology measurement.
 var networkTopologySkipNotice = deprecation.Notice{
-	Subject:   "writing a snapshot without NetworkTopology when --discover-network or --cluster-config fails",
-	RemovedIn: "v2.0.0",
-	Anchor:    "snapshots-written-without-networktopology-when-network-discovery-fails",
+	Subject:     "writing a snapshot without NetworkTopology when --discover-network or --cluster-config fails",
+	RemovedIn:   "v2.0.0",
+	Replacement: "a Ready nic-configuration-daemon (--bootstrap-nic-daemon installs one) or a readable --cluster-config file",
+	Anchor:      "snapshots-written-without-networktopology-when-network-discovery-fails",
 }
 
 // warnDeprecated is a seam for tests, which the process-wide recorder's

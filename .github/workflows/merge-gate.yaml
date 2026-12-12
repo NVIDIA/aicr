@@ -268,12 +268,14 @@ jobs:
               - '.github/workflows/merge-gate.yaml'
             nicdigest:
               # TestNICDaemonImageDigestMatchesRecipePins requires the air-gap
-              # guide to name the nic-configuration-daemon image by the pinned
-              # version and digest. The `tests` job runs it on any code change
-              # (a pin edit is code), but a docs-only PR rewriting that line
-              # skips `tests`, so it is gated here on the doc. The test is
-              # listed so renaming it re-runs the check, and this workflow so
-              # a change to the job cannot skip it.
+              # guide to name the nic-configuration-daemon image the bootstrap
+              # pulls. The `tests` job runs it on any code change (a pin edit
+              # is code), but a docs-only PR rewriting that line skips
+              # `tests`, so it is gated here on the doc. The test is listed so
+              # renaming it re-runs the check, and this workflow so a change
+              # to the job cannot skip it.
+              # TestMergeGateWatchesNICDaemonImageGuide fails when this filter
+              # stops listing the guide.
               - 'docs/user/air-gap-mirror.md'
               - 'pkg/snapshotter/nicdaemon_test.go'
               - '.github/workflows/merge-gate.yaml'
@@ -1036,15 +1038,17 @@ jobs:
         # renamed test makes `go test -run` exit 0 having run nothing.
         run: |
           set -uo pipefail
-          out=$(go test ./pkg/snapshotter/ -run '^TestNICDaemonImageDigestMatchesRecipePins$' -v -count=1 2>&1) && rc=0 || rc=$?
+          out=$(go test ./pkg/snapshotter/ -run '^(TestNICDaemonImageDigestMatchesRecipePins|TestMergeGateWatchesNICDaemonImageGuide)$' -v -count=1 2>&1) && rc=0 || rc=$?
           echo "$out"
           if [ "$rc" -ne 0 ]; then
             exit "$rc"
           fi
-          if ! grep -q "^--- PASS: TestNICDaemonImageDigestMatchesRecipePins" <<<"$out"; then
-            echo "::error::TestNICDaemonImageDigestMatchesRecipePins did not execute (renamed or removed?); the NIC daemon image pin gate would silently pass. Update this job to run it."
-            exit 1
-          fi
+          for name in TestNICDaemonImageDigestMatchesRecipePins TestMergeGateWatchesNICDaemonImageGuide; do
+            if ! grep -q "^--- PASS: $name" <<<"$out"; then
+              echo "::error::$name did not execute (renamed or removed?); the NIC daemon image pin gate would silently pass. Update this job to run it."
+              exit 1
+            fi
+          done
 
   nic-daemon-image-pin-skip:
     needs: [check-paths]
