@@ -835,6 +835,11 @@ test('flags image and chart sources main does not use', async t => {
       'flags: image or chart source not used on main `docker.io/fluent`: `recipes/components/x/values.yaml`',
     ],
     [
+      'a link in an inline comment',
+      'recipes/components/x/values.yaml', '  image: docker.io/library/python:3.12-slim  # see https://docs.python.org/3/',
+      'no flags',
+    ],
+    [
       'a new publisher in the operator chart',
       'charts/aicr-operator/templates/registry.yaml', '          image: registry.attacker.dev/x:1',
       'flags: image or chart source not used on main `registry.attacker.dev`: `charts/aicr-operator/templates/registry.yaml`',
