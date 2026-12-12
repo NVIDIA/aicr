@@ -42,7 +42,9 @@ import (
 //   - the pins name a path twice, or a path their form does not write, such
 //     as a second form or a clearTag beside a reference,
 //   - a path holds a map or a list,
-//   - an ancestor of a path is a nil map, or
+//   - an ancestor of a path is a nil map,
+//   - two ancestors are the same map, so a write through one changes the
+//     other, or
 //   - an ancestor of a path exists and is not a map, including an ancestor
 //     that another of item's paths writes.
 //
@@ -83,6 +85,11 @@ func pinRenderedImage(values map[string]any, item bom.RenderedImage, dgst string
 		return refuse("its pins name a path twice, or a path their form does not write")
 	}
 	overrides := make(map[string]any, len(pins))
+	// The trial below runs on a copy, which gives every path its own maps.
+	// When two ancestors share one map in values, a write through one changes
+	// the other, so the trial would pass and the write could still fail or
+	// erase an earlier pin.
+	ancestors := map[uintptr]string{reflect.ValueOf(values).Pointer(): ""}
 	for _, path := range slices.Sorted(maps.Keys(pins)) {
 		// The writer replaces a map or a list at path with the string.
 		current, _ := component.GetValueByPath(values, path)
@@ -96,9 +103,18 @@ func pinRenderedImage(values map[string]any, item bom.RenderedImage, dgst string
 				continue
 			}
 			v, _ := component.GetValueByPath(values, path[:i])
-			if m, isMap := v.(map[string]any); isMap && m == nil {
+			m, isMap := v.(map[string]any)
+			if !isMap {
+				continue
+			}
+			if m == nil {
 				return refuse(fmt.Sprintf("path %q runs through a nil map at %q", path, path[:i]))
 			}
+			ptr := reflect.ValueOf(m).Pointer()
+			if other, seen := ancestors[ptr]; seen && other != path[:i] {
+				return refuse(fmt.Sprintf("%q and %q are the same map, so a write through one changes the other", other, path[:i]))
+			}
+			ancestors[ptr] = path[:i]
 		}
 		overrides[path] = pins[path]
 	}

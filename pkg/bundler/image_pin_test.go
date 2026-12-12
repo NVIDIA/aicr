@@ -180,6 +180,9 @@ func TestPinRenderedImageWrites(t *testing.T) {
 
 func TestPinRenderedImageRefuses(t *testing.T) {
 	valid := pinItem(&bom.ImagePin{Reference: pinPath("operator.image")})
+	// Two keys holding one map, as no YAML decode produces but Go code can.
+	shared := map[string]any{"value": "v1"}
+	sharedEmpty := map[string]any{}
 	tests := []struct {
 		name      string
 		nilValues bool
@@ -413,14 +416,18 @@ func TestPinRenderedImageRefuses(t *testing.T) {
 			want:   `path "operator.image" holds a map or a list`,
 		},
 		{
-			name: "two paths fail and the error names the first in sorted order",
-			values: map[string]any{
-				"a": map[string]any{"image": map[string]any{"token": pinTestSecret}},
-				"z": map[string]any{"tag": map[string]any{"token": pinTestSecret}},
-			},
-			item: pinItem(&bom.ImagePin{Tag: pinPath("z.tag")}, &bom.ImagePin{Reference: pinPath("a.image")}),
-			dgst: pinTestDigest,
-			want: `path "a.image" holds a map or a list`,
+			name:   "a clearTag through a shared map would erase the digest",
+			values: map[string]any{"x": shared, "y": shared},
+			item:   pinItem(&bom.ImagePin{Digest: pinPath("x.value"), ClearTag: pinPath("y.value")}),
+			dgst:   pinTestDigest,
+			want:   `"x" and "y" are the same map`,
+		},
+		{
+			name:   "a write through a shared map would break a later path",
+			values: map[string]any{"x": sharedEmpty, "y": sharedEmpty},
+			item:   pinItem(&bom.ImagePin{Reference: pinPath("x.image")}, &bom.ImagePin{Tag: pinPath("y.image.tag")}),
+			dgst:   pinTestDigest,
+			want:   `"x" and "y" are the same map`,
 		},
 		{
 			name:   "second pin fails and the first stays unwritten",
@@ -479,6 +486,24 @@ func TestPinRenderedImageRefuses(t *testing.T) {
 				t.Errorf("values = %#v after a refusal, want them unchanged %#v", values, before)
 			}
 		})
+	}
+}
+
+// TestPinRenderedImageNamesFirstSortedPath repeats the call because map
+// iteration over two keys starts at the sorted-last key only about one time in
+// eight, so a single call would rarely catch an unsorted loop.
+func TestPinRenderedImageNamesFirstSortedPath(t *testing.T) {
+	item := pinItem(&bom.ImagePin{Tag: pinPath("z.tag")}, &bom.ImagePin{Reference: pinPath("a.image")})
+	for range 64 {
+		values := map[string]any{
+			"a": map[string]any{"image": map[string]any{"token": pinTestSecret}},
+			"z": map[string]any{"tag": map[string]any{"token": pinTestSecret}},
+		}
+		err := pinRenderedImage(values, item, pinTestDigest)
+		errorstest.WantError(t, err, errors.ErrCodeInvalidRequest, `path "a.image" holds a map or a list`)
+		if t.Failed() {
+			return
+		}
 	}
 }
 
