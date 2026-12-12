@@ -87,7 +87,7 @@ Key fields from `GPU.hardware`:
 | `gpu-present` | true | Whether any NVIDIA GPU was enumerated |
 | `gpu-count` | 4 | GPUs per node |
 | `driver-loaded` | true | Whether the nvidia kernel module is loaded |
-| `driver-version` | 620.70.10 | Running kernel-module version; absent when the module is not loaded, and when it is loaded but neither source file yields a version — the latter is a node anomaly the collector warns about, not "no driver" |
+| `driver-version` | 620.70.10 | Running kernel-module version; absent when the module is not loaded. Before concluding anything from its absence beside `driver-loaded: true`, check the snapshot could carry it at all: the key was added in #4370, and evidence bundles redacted under a policy before `v15` drop it even when the snapshot recorded one. On a snapshot that does record it, an absent value with the module loaded is a node anomaly the collector warns about, not "no driver" |
 | `detection-source` | nfd | How the hardware was enumerated |
 
 Detection is driver-free: it reads PCI identity from sysfs and never links NVML
@@ -105,7 +105,10 @@ persistence mode.
 split at spaces and hyphens, as `pkg/fingerprint/gpu_sku.go` does, so order does
 not matter: `GB200` is never read as `B200`, nor `L40S` as `L4`). This maps the
 `nvidia.com/gpu.product` label value; `GPU.hardware.model` is already a
-normalized SKU and needs no mapping:
+normalized SKU and needs no mapping. Either way the result is an accelerator
+only if it appears in the Valid Values list below — `gh200`, `h800`, `a10` and
+`t4` are recognized hardware that the recipe enum does not carry, so they
+fingerprint as `unknown-sku`:
 
 | gpu.product word(s) | Accelerator |
 |-------------------|-------------|
@@ -262,11 +265,16 @@ existence of an external database such as RDS. Never infer
 
 ### Step 8: Check SystemD Services
 
-From `SystemD.containerd.service`, `SystemD.kubelet.service`, `SystemD.docker.service`
-— the three units the collector gathers by default
+On a systemd host: `SystemD.containerd.service`, `SystemD.kubelet.service`
+and `SystemD.docker.service` — the three units the collector gathers by default
 (`pkg/collector/factory.go`). Any other unit, `nvidia-persistenced.service`
 among them, is collected only if the caller configured it, which no shipped
-snapshot path does:
+snapshot path does.
+
+Under `os: talos` the same `SystemD` measurement type is produced by the Talos
+service collector instead, which derives `containerd.service` and
+`kubelet.service` from Node info. There is no `docker.service`, and none of the
+unit properties below are present:
 
 | Field | What to Check |
 |-------|---------------|
