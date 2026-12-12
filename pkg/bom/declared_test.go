@@ -152,7 +152,7 @@ charts:
 		{"no entries", "component: c\n", "declares no charts or manifests"},
 		{"charts and manifests entries", declaredValid + strings.TrimPrefix(declaredManifests, "component: c\n"),
 			`declared images of component "c": declares both charts and manifests entries. A component that ` +
-				`deploys a Helm chart takes charts entries only`},
+				`deploys an external Helm chart takes charts entries only`},
 		{"empty charts and manifests", "component: c\ncharts: []\nmanifests: []\n", "declares no charts or manifests"},
 		{"chart missing version", `component: c
 charts:

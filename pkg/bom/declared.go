@@ -149,8 +149,8 @@ func (d *DeclaredImages) validate() error {
 		return d.invalid("declares no charts or manifests")
 	}
 	if len(d.Charts) > 0 && len(d.Manifests) > 0 {
-		return d.invalid("declares both charts and manifests entries. A component that deploys a Helm chart takes " +
-			"charts entries only, and one with neither a chart nor a Kustomize source takes manifests entries only")
+		return d.invalid("declares both charts and manifests entries. A component that deploys an external Helm " +
+			"chart takes charts entries only, and one with neither a chart nor a Kustomize source takes manifests entries only")
 	}
 	seen := map[string]struct{}{}
 	for _, c := range d.Charts {

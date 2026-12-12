@@ -76,7 +76,7 @@ type componentPins struct {
 //   - A component whose registry entry deploys no Helm chart must have no
 //     file, as make bom-docs requires.
 //   - No file may have manifests entries, which neither make bom-docs nor
-//     this test reads yet.
+//     this test reads yet, whatever the component's registry entry.
 func TestDeclaredImagesAnchored(t *testing.T) {
 	ctx := t.Context()
 	repoRoot := filepath.Join("..", "..")
@@ -167,20 +167,19 @@ func chartPins(name string, c *component, variants []bom.VariantResult, leaves [
 // them. Each pin is looked up with bom.DeclaredImages.ChartFor, as make
 // bom-docs looks it up. A surveyed pin that is also deployed is reported once,
 // as deployed. A nil d is a missing file, which is a problem, since only a
-// component in declaredRequiredComponents is checked without one. A file on a
-// component the registry deploys with no Helm chart is the only problem
-// reported for it, since make bom-docs rejects the file outright. So is a file
-// with manifests entries, whatever its pins.
+// component in declaredRequiredComponents is checked without one. A file with
+// manifests entries is the only problem reported for it, whatever its pins
+// and registry entry. So is any other file on a component the registry
+// deploys with no Helm chart. make bom-docs rejects both outright.
 func declaredProblems(name string, d *bom.DeclaredImages, pins componentPins) []string {
 	if d == nil {
 		return []string{missingDeclaredImages(name).Error()}
 	}
+	if len(d.Manifests) > 0 {
+		return []string{declaredManifests(name).Error()}
+	}
 	if pins.registryWithoutChart {
 		return []string{declaredWithoutChart(name).Error()}
-	}
-	if len(d.Manifests) > 0 {
-		return []string{fmt.Sprintf("component %q has manifests entries in recipes/components/%s/%s, which "+
-			"neither make bom-docs nor this test reads yet", name, name, bom.DeclaredImagesFile)}
 	}
 	var problems []string
 	used := sets.New[*bom.DeclaredChart]()
@@ -296,7 +295,10 @@ manifests:
 			want: []string{`component "op" has manifests entries in recipes/components/op/images.yaml`}},
 		{name: "manifests entries on a component with a deployed pin", manifests: true,
 			deployed: map[chartPin][]string{current: {"the registry"}},
-			want:     []string{"which neither make bom-docs nor this test reads yet"}},
+			want:     []string{"which neither make bom-docs nor TestDeclaredImagesAnchored reads yet"}},
+		{name: "manifests entries on a component the registry deploys with no Helm chart", manifests: true,
+			withoutChart: true,
+			want:         []string{`component "op" has manifests entries in recipes/components/op/images.yaml`}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
