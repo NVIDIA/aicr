@@ -28,7 +28,7 @@ import (
 // its shipped values and checks the OpenShift DCGM operand pin (#4146): both
 // operands must render repository, image and a sha256 digest version, because
 // a lost field breaks the operator's image lookup and losing all three
-// silently restores the installed CSV's exporter.
+// silently restores the installed CSV's images.
 func TestGPUOperatorOCPDCGMPins(t *testing.T) {
 	const component = "gpu-operator-ocp"
 	raw, err := fs.ReadFile(FS, "components/"+component+"/values.yaml")
