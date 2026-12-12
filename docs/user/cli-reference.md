@@ -3938,8 +3938,9 @@ is listed at the reference the file names, whatever the `--set` overrides, unles
 template is listed at the reference the template resolves to in the chart render, so it
 follows `--set`. A template that does not resolve lists its image at the reference the file
 names with a warning. A deployed chart
-version with no entry omits that component's declared images with a warning,
-and a malformed `images.yaml` fails the command (see
+version with no entry omits that component's declared images with a warning.
+A malformed `images.yaml`, or one with `manifests` entries, which `mirror list`
+does not read yet, fails the command (see
 [Declared Images](../contributor/component.md#declared-images)).
 
 For an end-to-end walkthrough covering Hauler and Zarf workflows, see

@@ -45,9 +45,10 @@ var declaredRequiredComponents = sets.New(bom.LaunchingComponents()...)
 // bom.DeclaredImages.ChartFor selects in c's images.yaml for c's registry
 // repository, chart and version, or nil when c has no images.yaml. It returns
 // an ErrCodeNotFound error when c is in declaredRequiredComponents and has no
-// images.yaml, an ErrCodeInvalidRequest error when the file is invalid, when
-// no entry or several entries apply, or when c deploys no Helm chart, and an
-// ErrCodeInternal error when the recipes directory cannot be opened.
+// images.yaml, an ErrCodeInvalidRequest error when the file is invalid, has
+// manifests entries, has no entry or several entries that apply, or belongs
+// to a component that deploys no Helm chart, and an ErrCodeInternal error when
+// the recipes directory cannot be opened.
 func readDeclaredImages(repoRoot string, c component, version string) ([]bom.DeclaredImage, error) {
 	d, found, err := loadDeclaredImages(repoRoot, c.Name)
 	if err != nil {
@@ -58,6 +59,9 @@ func readDeclaredImages(repoRoot string, c component, version string) ([]bom.Dec
 			return nil, missingDeclaredImages(c.Name)
 		}
 		return nil, nil
+	}
+	if len(d.Manifests) > 0 {
+		return nil, declaredManifests(c.Name)
 	}
 	if c.kind() != kindHelm {
 		return nil, declaredWithoutChart(c.Name)
@@ -365,6 +369,15 @@ func loadDeclaredImages(repoRoot, name string) (d *bom.DeclaredImages, found boo
 		return nil, false, err
 	}
 	return d, true, nil
+}
+
+// declaredManifests returns the ErrCodeInvalidRequest error for an images.yaml
+// with manifests entries.
+func declaredManifests(name string) error {
+	return errors.NewWithContext(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+		"component %q has manifests entries in recipes/components/%s/%s, which neither make bom-docs nor "+
+			"TestDeclaredImagesAnchored reads yet", name, name, bom.DeclaredImagesFile),
+		map[string]any{componentContextKey: name})
 }
 
 // declaredWithoutChart returns the ErrCodeInvalidRequest error for an

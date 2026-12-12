@@ -52,6 +52,13 @@ charts:
       - image: mirror.example.com/op/initc:1.0.0
         source: INIT_IMAGE env of the operator
 `
+	manifestsFixture = `component: op
+manifests:
+  - operatorImage: example.com/op/operator:1.0.0
+    launched:
+      - image: example.com/op/initc:1.0.0
+        source: INIT_IMAGE env of the operator
+`
 	defaultPod = `apiVersion: v1
 kind: Pod
 metadata:
@@ -298,6 +305,27 @@ func TestDeclaredImages(t *testing.T) {
 			wantWarns: [][]string{{"deploys no Helm chart"}},
 		},
 		{
+			name:     "manifests entries on a Helm ref",
+			ref:      declaredHelmRef("oci://example.com/charts", "1.0.0"),
+			file:     manifestsFixture,
+			wantCode: errors.ErrCodeInvalidRequest,
+			wantMsg:  `component "op" has manifests entries in images.yaml, which mirror list does not read yet`,
+		},
+		{
+			name: "manifests entries on a kustomize ref",
+			ref: recipe.ComponentRef{Name: "op", Type: recipe.ComponentTypeKustomize,
+				Source: "https://github.com/example/op", Path: "deploy", Tag: "v1.0.0"},
+			file:     manifestsFixture,
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "has manifests entries",
+		},
+		{
+			name: "manifests entries on a manifest-only ref",
+			ref: recipe.ComponentRef{Name: "op", Type: recipe.ComponentTypeHelm,
+				ManifestFiles: []string{"components/op/manifests/operator.yaml"}},
+			file:     manifestsFixture,
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "has manifests entries",
+		},
+		{
 			name:      "read failure warns and declares nothing",
 			ref:       declaredHelmRef("oci://example.com/charts", "1.0.0"),
 			read:      failRead,
@@ -536,6 +564,12 @@ func TestDiscover_DeclaredImages(t *testing.T) {
 			version:  "1.0.0",
 			file:     "component: op\nbogus: 1\n",
 			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "parse declared images",
+		},
+		{
+			name:     "manifests entries on a Helm component fail discovery",
+			version:  "1.0.0",
+			file:     manifestsFixture,
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "has manifests entries",
 		},
 	}
 	for _, tt := range tests {
