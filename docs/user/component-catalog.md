@@ -468,6 +468,8 @@ Two entries above are turned back on by AICR's shipped recipes: `nicHealthMonito
 
 **The practical effect.** A stock AICR bundle surfaces GPU faults; it does not act on them. A node that needs a reboot is reported, not rebooted, and an operator intervenes. That is deliberate: `janitor` can reboot or terminate nodes, and enabling it without the operator having chosen to is not a safe default.
 
+**On `rke2-sles`.** SLES 16 enforces SELinux by default and RKE2 runs with `selinux: true`, so confined (`container_t`) pods cannot use their host paths, such as the `platform-connectors` socket ([NVIDIA/NVSentinel#1953](https://github.com/NVIDIA/NVSentinel/issues/1953)). The `rke2-sles` overlay sets the chart's `global.seLinuxOptions` to `type: spc_t`, which disables SELinux confinement for every non-privileged NVSentinel pod that mounts a host path, also with opt-in components or audit logging on. In a stock `rke2-sles` bundle those are the `platform-connectors`, `gpuHealthMonitor`, `syslogHealthMonitor` and `pod-device-mapper` DaemonSets. Nodes with SELinux disabled ignore the setting.
+
 ### Audit Logging and Tracing
 
 Both are off by default and independent of the detection/remediation path above — pure observability, no datastore, no remediation dependency.
@@ -898,7 +900,7 @@ aicr bundle -r recipe.yaml -o ./bundles \
 
 **Health check.** The `slinky-drainer-crds` check asserts the CRD is Established, and the `slinky-drainer` check asserts that again, the template ConfigMap carries `drain-template.yaml`, and the plugin's Deployment has rolled out.
 
-**Uninstalling.** The plugin puts a finalizer, `nvsentinel.nvidia.com/slinky-drainer`, on each request and removes it only after the node leaves quarantine, so a node still quarantined at uninstall keeps its request, whichever component goes first. Uncordon such nodes first; otherwise a request left behind blocks deleting the CRD until its finalizer is cleared: `kubectl -n nvsentinel patch drainrequest <name> --type=merge -p '{"metadata":{"finalizers":null}}'`. Clearing it by hand skips the plugin's cleanup, which removes the node's `nodeset.slinky.slurm.net/node-cordon-reason` annotation once the node loses its `dgxc.nvidia.com/nvsentinel-state` label. Slinky's operator reuses a reason it finds there the next time the node is cordoned, and the plugin keeps an existing reason rather than writing the new fault, so a later drain would report the old one. Where the annotation starts with `[T] [NVSentinel]`, remove it: `kubectl annotate node <node> nodeset.slinky.slurm.net/node-cordon-reason-`.
+**Uninstalling.** The `DrainRequest` CRD carries `helm.sh/resource-policy: keep` and the Argo CD `Delete=false,Prune=false` sync options, so uninstalling or pruning `slinky-drainer-crds` leaves the CRD and every request in place. Under the `helm`, `helmfile`, `terraform` and `flux` deployers that holds only once the release itself was installed or upgraded from a bundle that carries `keep`. Helm reads it from the manifest stored in the release record, not from the live CRD, so a release installed from an older bundle still deletes the CRD on uninstall, even if you annotate the live object. Upgrade first, then confirm before you uninstall: `helm get manifest slinky-drainer-crds -n nvsentinel | grep -E '^\s+helm\.sh/resource-policy:'` prints `helm.sh/resource-policy: "keep"`. Under Flux the release is `nvsentinel-slinky-drainer-crds` and helm-controller stores it in the HelmRelease's namespace, which is the bundle's `--flux-namespace`: `helm get manifest nvsentinel-slinky-drainer-crds -n flux-system | grep -E '^\s+helm\.sh/resource-policy:'`. Fleet adds `keep` to every CRD it deploys unless the bundle sets `deleteCRDResources`, which AICR's does not, so an older Fleet bundle loses nothing. Under Argo CD, deleting the Application leaves the CRD, cascading or not, because Argo CD never deletes a CRD when it deletes an Application. A sync that prunes the CRD does delete it, and every request with it, unless the live CRD carries `Prune=false`, which an older bundle does not set. Sync a bundle that carries the options first, then confirm before you remove anything: `kubectl get crd drainrequests.nvsentinel.nvidia.com -o jsonpath='{.metadata.annotations.argocd\.argoproj\.io/sync-options}'` prints `Delete=false,Prune=false`. To remove them, delete the CRD yourself with `kubectl delete crd drainrequests.nvsentinel.nvidia.com`. The plugin puts a finalizer, `nvsentinel.nvidia.com/slinky-drainer`, on each request and removes it only after the node leaves quarantine, so a node still quarantined at uninstall keeps its request, whichever component goes first. Uncordon such nodes first; otherwise a request left behind blocks deleting the CRD until its finalizer is cleared: `kubectl -n nvsentinel patch drainrequest <name> --type=merge -p '{"metadata":{"finalizers":null}}'`. Clearing it by hand skips the plugin's cleanup, which removes the node's `nodeset.slinky.slurm.net/node-cordon-reason` annotation once the node loses its `dgxc.nvidia.com/nvsentinel-state` label. Slinky's operator reuses a reason it finds there the next time the node is cordoned, and the plugin keeps an existing reason rather than writing the new fault, so a later drain would report the old one. Where the annotation starts with `[T] [NVSentinel]`, remove it: `kubectl annotate node <node> nodeset.slinky.slurm.net/node-cordon-reason-`.
 
 **What is qualified.** The render tests pin `node-drainer`'s rendered `[customDrain]` table, mount and RBAC, and the plugin's manifests; a KWOK lane bundles and deploys the mixin with `nvsentinel-quarantine` onto a Slurm leaf; and a Kind e2e (`tests/e2e/nvsentinel-slinky-drainer/`) drives a fatal fault through cordon, `DrainRequest`, the simulated Slurm drain and slurmd pod deletion to `DrainComplete`. The path was also run by hand against slurm-operator 1.2.0 on a two-node Kind cluster with simulated H100s (nvml-mock 0.4.0) and `nvsentinel-remediation`: the cordon drained the Slurm node with the fault as its reason, a running job finished, slurmd was deleted, the request completed, a `GPUReset` was created, and after recovery and `State=RESUME` a new job ran. No CI job runs real Slinky.
 
@@ -3367,7 +3369,11 @@ What the first cut leaves out:
   External URLs need an inference domain, its certificate, and a route from an
   ingress controller or Gateway to the Kourier Service.
 - **Dynamo.** The leaves install no `dynamo-platform`, so the
-  `inference-perf` check, which drives Dynamo, is not declared on them.
+  `inference-perf` check, which drives Dynamo, is not declared on them. Nor
+  is `robust-controller`, which validates only `kubeflow-trainer` or
+  `dynamo-platform` and could only skip here. `robust_controller` is a CNCF
+  MUST, so `aicr validate --cncf-submission` refuses these leaves at
+  pre-flight; a plain `aicr validate` logs the gap and runs.
 - **One optional Knative flag.** Below `knative`, Run:ai's report lists
   `multi-container-probing` as unavailable: the recipe does not enable it in
   `config-features`, and neither Run:ai's installer nor its install guide
@@ -3404,8 +3410,9 @@ What has run, all by hand on GKE under Run:ai 3.0.26:
   webhook already off.** `RunaiConfig` reached Available, Run:ai's report
   showed `lws` and `knative` available, the deployment checks passed, the
   conformance checks passed except `robust-controller`, which skips because
-  the leaf has neither `kubeflow-trainer` nor `dynamo-platform`, and the
-  `runai-serve` step passed. No NIM service was created on that install.
+  the leaf has neither `kubeflow-trainer` nor `dynamo-platform` (both Run:ai
+  inference leaves have since dropped that check), and the `runai-serve` step
+  passed. No NIM service was created on that install.
 
 On that GKE cluster every NIM container also needed `/usr/local/nvidia/lib64`
 on `LD_LIBRARY_PATH` to find the GPU driver GKE installs, with or without

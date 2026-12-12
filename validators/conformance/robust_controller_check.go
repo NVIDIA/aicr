@@ -139,7 +139,7 @@ func CheckRobustController(ctx *validators.Context) error {
 		return errors.New(errors.ErrCodeInvalidRequest, "kubernetes client is not available")
 	}
 
-	if recipeHasComponent(ctx, "kubeflow-trainer") {
+	if recipeHasComponent(ctx, kubeflowTrainerComponent) {
 		slog.Info("robust-controller: validating Kubeflow Trainer (kubeflow-trainer in recipe)")
 		// The Kubeflow path creates a per-run namespace for the TrainJob, so
 		// its work is bounded to leave the cleanup reserve intact — see
@@ -156,7 +156,7 @@ func CheckRobustController(ctx *validators.Context) error {
 		return checkRobustKubeflowTrainer(&work)
 	}
 
-	if recipeHasComponent(ctx, "dynamo-platform") {
+	if recipeHasComponent(ctx, dynamoPlatformComponent) {
 		slog.Info("robust-controller: validating Dynamo operator (dynamo-platform in recipe)")
 		return checkRobustDynamo(ctx)
 	}
@@ -172,8 +172,11 @@ func CheckRobustController(ctx *validators.Context) error {
 // 5. A valid TrainJob on the default ClusterTrainingRuntime reconciles to
 // Complete within defaults.TrainJobReconcileTimeout
 func checkRobustKubeflowTrainer(ctx *validators.Context) error {
+	namespace, source := resolveComponentNamespace(ctx, kubeflowTrainerComponent, kubeflowTrainerNamespace)
+	recordComponentNamespace(ctx, "Kubeflow Trainer namespace", namespace, source)
+
 	// 1. Controller deployment running
-	deploy, deployErr := getDeploymentIfAvailable(ctx, kubeflowTrainerNamespace, "kubeflow-trainer-controller-manager")
+	deploy, deployErr := getDeploymentIfAvailable(ctx, namespace, "kubeflow-trainer-controller-manager")
 	if deployErr != nil {
 		return errors.Wrap(errors.ErrCodeNotFound, "Kubeflow Trainer controller not found", deployErr)
 	}
@@ -182,15 +185,15 @@ func checkRobustKubeflowTrainer(ctx *validators.Context) error {
 		expected = *deploy.Spec.Replicas
 	}
 	recordRawTextArtifact(ctx, "Kubeflow Trainer Deployment",
-		"kubectl get deploy -n kubeflow",
+		"kubectl get deploy -n "+namespace,
 		fmt.Sprintf("Name:      %s/%s\nReplicas:  %d/%d available\nImage:     %s",
 			deploy.Namespace, deploy.Name,
 			deploy.Status.AvailableReplicas, expected,
 			firstContainerImage(deploy.Spec.Template.Spec.Containers)))
 
-	operatorPods, podErr := ctx.Clientset.CoreV1().Pods(kubeflowTrainerNamespace).List(ctx.Ctx, metav1.ListOptions{})
+	operatorPods, podErr := ctx.Clientset.CoreV1().Pods(namespace).List(ctx.Ctx, metav1.ListOptions{})
 	if podErr != nil {
-		recordRawTextArtifact(ctx, "Kubeflow Trainer pods", "kubectl get pods -n kubeflow",
+		recordRawTextArtifact(ctx, "Kubeflow Trainer pods", "kubectl get pods -n "+namespace,
 			fmt.Sprintf("failed to list pods: %v", podErr))
 	} else {
 		var podSummary strings.Builder
@@ -198,7 +201,7 @@ func checkRobustKubeflowTrainer(ctx *validators.Context) error {
 			fmt.Fprintf(&podSummary, "%-46s ready=%s phase=%s node=%s\n",
 				p.Name, podReadyCount(p), p.Status.Phase, valueOrUnknown(p.Spec.NodeName))
 		}
-		recordRawTextArtifact(ctx, "Kubeflow Trainer pods", "kubectl get pods -n kubeflow", podSummary.String())
+		recordRawTextArtifact(ctx, "Kubeflow Trainer pods", "kubectl get pods -n "+namespace, podSummary.String())
 	}
 
 	// 2. Validating webhook operational
@@ -725,8 +728,11 @@ func validateKubeflowWebhookRejects(ctx *validators.Context) (*webhookRejectionR
 
 // checkRobustDynamo validates the Dynamo operator (original implementation).
 func checkRobustDynamo(ctx *validators.Context) error {
+	namespace, source := resolveComponentNamespace(ctx, dynamoPlatformComponent, namespaceDynamoSystem)
+	recordComponentNamespace(ctx, "Dynamo operator namespace", namespace, source)
+
 	// 1. Dynamo operator controller-manager deployment running
-	deploy, deployErr := getDeploymentIfAvailable(ctx, "dynamo-system", "dynamo-platform-dynamo-operator-controller-manager")
+	deploy, deployErr := getDeploymentIfAvailable(ctx, namespace, "dynamo-platform-dynamo-operator-controller-manager")
 	if deployErr != nil {
 		return errors.Wrap(errors.ErrCodeNotFound, "Dynamo operator controller not found", deployErr)
 	}
@@ -735,15 +741,15 @@ func checkRobustDynamo(ctx *validators.Context) error {
 		expected = *deploy.Spec.Replicas
 	}
 	recordRawTextArtifact(ctx, "Dynamo Operator Deployment",
-		"kubectl get deploy -n dynamo-system",
+		"kubectl get deploy -n "+namespace,
 		fmt.Sprintf("Name:      %s/%s\nReplicas:  %d/%d available\nImage:     %s",
 			deploy.Namespace, deploy.Name,
 			deploy.Status.AvailableReplicas, expected,
 			firstContainerImage(deploy.Spec.Template.Spec.Containers)))
 
-	operatorPods, podErr := ctx.Clientset.CoreV1().Pods("dynamo-system").List(ctx.Ctx, metav1.ListOptions{})
+	operatorPods, podErr := ctx.Clientset.CoreV1().Pods(namespace).List(ctx.Ctx, metav1.ListOptions{})
 	if podErr != nil {
-		recordRawTextArtifact(ctx, "Dynamo operator pods", "kubectl get pods -n dynamo-system",
+		recordRawTextArtifact(ctx, "Dynamo operator pods", "kubectl get pods -n "+namespace,
 			fmt.Sprintf("failed to list pods: %v", podErr))
 	} else {
 		var podSummary strings.Builder
@@ -751,7 +757,7 @@ func checkRobustDynamo(ctx *validators.Context) error {
 			fmt.Fprintf(&podSummary, "%-46s ready=%s phase=%s node=%s\n",
 				p.Name, podReadyCount(p), p.Status.Phase, valueOrUnknown(p.Spec.NodeName))
 		}
-		recordRawTextArtifact(ctx, "Dynamo operator pods", "kubectl get pods -n dynamo-system", podSummary.String())
+		recordRawTextArtifact(ctx, "Dynamo operator pods", "kubectl get pods -n "+namespace, podSummary.String())
 	}
 
 	// 2. Validating webhook operational
@@ -872,7 +878,7 @@ func checkRobustDynamo(ctx *validators.Context) error {
 	}
 
 	// 4. Validating webhook actively rejects invalid resources.
-	rejectionReport, err := validateDynamoWebhookRejects(ctx)
+	rejectionReport, err := validateDynamoWebhookRejects(ctx, namespace)
 	if err != nil {
 		return err
 	}
@@ -885,8 +891,8 @@ func checkRobustDynamo(ctx *validators.Context) error {
 }
 
 // validateDynamoWebhookRejects verifies that the Dynamo validating webhook actively rejects
-// invalid DynamoGraphDeployment resources.
-func validateDynamoWebhookRejects(ctx *validators.Context) (*webhookRejectionReport, error) {
+// invalid DynamoGraphDeployment resources, submitted in namespace, the Dynamo operator's.
+func validateDynamoWebhookRejects(ctx *validators.Context, namespace string) (*webhookRejectionReport, error) {
 	dynClient, err := getDynamicClient(ctx)
 	if err != nil {
 		return nil, err
@@ -904,7 +910,7 @@ func validateDynamoWebhookRejects(ctx *validators.Context) (*webhookRejectionRep
 			keyKind:       "DynamoGraphDeployment",
 			keyMetadata: map[string]any{
 				keyName:      name,
-				keyNamespace: namespaceDynamoSystem,
+				keyNamespace: namespace,
 			},
 			keySpec: map[string]any{
 				"components": []any{},
@@ -912,11 +918,11 @@ func validateDynamoWebhookRejects(ctx *validators.Context) (*webhookRejectionRep
 		},
 	}
 
-	_, createErr := dynClient.Resource(dgdGVR).Namespace(namespaceDynamoSystem).Create(
+	_, createErr := dynClient.Resource(dgdGVR).Namespace(namespace).Create(
 		ctx.Ctx, dgd, metav1.CreateOptions{})
 
 	if createErr == nil {
-		_ = dynClient.Resource(dgdGVR).Namespace(namespaceDynamoSystem).Delete(
+		_ = dynClient.Resource(dgdGVR).Namespace(namespace).Delete(
 			ctx.Ctx, name, metav1.DeleteOptions{})
 		return nil, errors.New(errors.ErrCodeInternal,
 			"validating webhook did not reject invalid DynamoGraphDeployment")
@@ -924,7 +930,7 @@ func validateDynamoWebhookRejects(ctx *validators.Context) (*webhookRejectionRep
 
 	report := &webhookRejectionReport{
 		ResourceName: name,
-		Namespace:    "dynamo-system",
+		Namespace:    namespace,
 		Reason:       statusUnknown,
 		Message:      createErr.Error(),
 	}

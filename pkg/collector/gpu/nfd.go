@@ -95,6 +95,7 @@ func (d *NFDHardwareDetector) Detect(ctx context.Context) (*HardwareInfo, error)
 
 	info := extractHardwareInfo(pciFeatures, kernelFeatures)
 	info.DetectionSource = detectionSourceNFD
+	info = withDriverVersion(ctx, info, sysfsDriverVersionPath, procDriverVersionPath)
 
 	return info, nil
 }
@@ -122,7 +123,7 @@ func extractHardwareInfo(pciFeatures, kernelFeatures *nfdv1alpha1.Features) *Har
 			class := dev.Attributes["class"]
 			if vendor == nvidiaVendorID && (class == pciClassVGA || class == pciClass3D) {
 				info.GPUCount++
-				if sku := skuForDeviceID(dev.Attributes["device"]); sku != "" {
+				if sku := skuForDevice(dev.Attributes["device"], dev.Attributes["subsystem_device"]); sku != "" {
 					skus[sku] = struct{}{}
 				}
 			}
