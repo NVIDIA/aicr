@@ -56,8 +56,8 @@ type NFDHardwareDetector struct{}
 //
 // This method requires Linux with sysfs/procfs mounted. On other platforms
 // (macOS, containers without /sys), PCI discovery will fail and an error
-// is returned. The caller (Collector.Collect) handles this gracefully by
-// falling back to nvidia-smi-only collection.
+// is returned. The caller (Collector.Collect) logs it and returns a GPU
+// measurement with no subtypes; there is no other source to fall back to.
 func (d *NFDHardwareDetector) Detect(ctx context.Context) (*HardwareInfo, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaults.NFDDetectionTimeout)
 	defer cancel()

@@ -83,11 +83,11 @@ Key fields from `GPU.hardware`:
 
 | Field | Example | Significance |
 |-------|---------|-------------|
-| `model` | vera-rubin-nvl72 | Normalized SKU resolved from the PCI device ID; absent when the ID is unrecognized |
+| `model` | vera-rubin-nvl72 | Normalized SKU resolved from the PCI device ID; absent when the ID is unrecognized, and when the node carries more than one distinct SKU (deliberate, so heterogeneity is not flattened to whichever device enumerated first) |
 | `gpu-present` | true | Whether any NVIDIA GPU was enumerated |
 | `gpu-count` | 4 | GPUs per node |
 | `driver-loaded` | true | Whether the nvidia kernel module is loaded |
-| `driver-version` | 620.70.10 | Running kernel-module version; absent when the module is not loaded |
+| `driver-version` | 620.70.10 | Running kernel-module version; absent when the module is not loaded, and when it is loaded but neither source file yields a version — the latter is a node anomaly the collector warns about, not "no driver" |
 | `detection-source` | nfd | How the hardware was enumerated |
 
 Detection is driver-free: it reads PCI identity from sysfs and never links NVML
@@ -292,7 +292,7 @@ Table: source-node, provider, K8s version, node count, GPU model, total GPUs
 ## Provider-Differentiating Insights
 ### 1. Provider Type (cloud vs bare-metal, managed vs self-managed)
 ### 2. CPU Architecture (homogeneous vs heterogeneous, ARM vs x86)
-### 3. GPU Hardware (model, driver, count from `GPU.hardware`; architecture, memory, CUDA, MIG from `nvidia.com/*` labels)
+### 3. GPU Hardware (model, driver, count from `GPU.hardware`; family, memory, CUDA, MIG from `nvidia.com/*` labels)
 ### 4. Network Topology (NVLink blocks, cliques, compute domains, RDMA, SR-IOV)
 ### 5. Management Layer (K8SaaS, NVSentinel health, cordon state)
 ### 6. Job Scheduling (Slurm/Slinky presence, HPC vs cloud-native)
@@ -334,7 +334,6 @@ remediation failures, etc.
 - ARM64 Grace CPUs (heterogeneous with x86 head node)
 - Slurm/Slinky HPC scheduling
 - RDMA + SR-IOV networking with DOCA drivers
-- ATS GPU addressing mode (unified memory)
 - Liquid-cooled chassis machine types (LCC in machine name)
 
 ### Self-Managed / Kind
