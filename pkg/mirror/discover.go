@@ -152,11 +152,14 @@ func (c *mirrorCandidate) componentValues(ctx context.Context, rec *recipe.Recip
 //
 // Each component also contributes the images its images.yaml declares for the
 // chart version it deploys, such as images its operator launches at run time.
-// They are listed at the references the file names, and value overrides do not
-// change them. An images.yaml that is unreadable, has no entry for that
-// version, matches several entries from other repositories, or belongs to a
-// component that deploys no external Helm chart is a warning on the component.
-// A malformed one, or a read that is canceled or times out, is a fatal error.
+// An image with a template is listed at the reference the template resolves to
+// in the chart render, so it follows value overrides. One with no template, or
+// whose template does not resolve, is listed at the reference the file names,
+// the latter with a warning. An images.yaml that is unreadable, has no entry
+// for that version, matches several entries from other repositories, or
+// belongs to a component that deploys no external Helm chart is a warning on
+// the component. A malformed one, or a read that is canceled or times out, is
+// a fatal error.
 //
 // A component whose values cannot be hydrated is a fatal error, not a warning.
 // The returned MirrorList is a completeness claim — the full set of images an
@@ -205,7 +208,10 @@ func (l *Lister) Discover(ctx context.Context, rec *recipe.RecipeResult) (*Mirro
 				Type:      strings.ToLower(string(compRef.Type)),
 			}
 
-			var allImages []string
+			var (
+				allImages []string
+				renders   [][]byte
+			)
 
 			// Helm components with an external chart: render it and extract
 			// images. Manifest-only refs (neither chart nor source) have no
@@ -241,6 +247,7 @@ func (l *Lister) Discover(ctx context.Context, rec *recipe.RecipeResult) (*Mirro
 					ci.Warnings = append(ci.Warnings,
 						fmt.Sprintf("helm template failed: %v", renderErr))
 				} else {
+					renders = append(renders, rendered)
 					set, extractErr := bom.ExtractImageSetFromYAML(rendered)
 					if extractErr != nil {
 						if bom.IsInvalidStructuredImageDescriptor(extractErr) {
@@ -294,7 +301,7 @@ func (l *Lister) Discover(ctx context.Context, rec *recipe.RecipeResult) (*Mirro
 				}
 			}
 
-			declared, declaredErr := declaredImages(gctx, dp, compRef, &ci)
+			declared, declaredErr := declaredImages(gctx, dp, compRef, renders, &ci)
 			if declaredErr != nil {
 				return declaredErr
 			}
