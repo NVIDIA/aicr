@@ -840,6 +840,11 @@ test('flags image and chart sources main does not use', async t => {
       'no flags',
     ],
     [
+      'a # inside a template comment',
+      'recipes/components/x/values.yaml', '  image: {{/* # note */}}registry.attacker.dev/x:1',
+      'flags: image or chart source not used on main `registry.attacker.dev`: `recipes/components/x/values.yaml`',
+    ],
+    [
       'a new publisher in the operator chart',
       'charts/aicr-operator/templates/registry.yaml', '          image: registry.attacker.dev/x:1',
       'flags: image or chart source not used on main `registry.attacker.dev`: `charts/aicr-operator/templates/registry.yaml`',

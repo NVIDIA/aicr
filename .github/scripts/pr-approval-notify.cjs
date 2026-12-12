@@ -463,8 +463,9 @@ function lineSources(line) {
   const colon = line.indexOf(':');
   // Kubernetes resource names such as coveredResources hold nvidia.com/gpu.
   if (sourceKeyLine.test(line) && !/resource/i.test(line.slice(0, colon))) {
-    // A YAML comment starts at a # after whitespace and is not part of the value.
-    const value = line.slice(colon + 1).replace(/\s#.*$/, '').replace(templateExpression, ' ');
+    // A YAML comment starts at a # after whitespace and is not part of the value;
+    // a # inside a template expression, which renders as nothing, is not one.
+    const value = line.slice(colon + 1).replace(templateExpression, ' ').replace(/\s#.*$/, '');
     const bare = value.trim().replace(/^["']|["']$/g, '');
     // Helm splits registry and repository; a host-less repository is read as
     // Docker Hub, so a new org is flagged whichever registry line it pairs with.
