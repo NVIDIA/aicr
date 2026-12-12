@@ -198,7 +198,7 @@ func bootstrapNICDaemon(ctx context.Context, clientset k8sclient.Interface, rest
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to create NicDevice client")
 	}
 
-	if err = rejectExistingNICDevices(ctx, nicDevices); err != nil {
+	if err = rejectExistingNICDaemonObjects(ctx, crClient, nicDevices); err != nil {
 		return nil, err
 	}
 	missingCRDs, err := missingNICDaemonCRDs(ctx, crClient)
@@ -425,25 +425,40 @@ func rejectNICDaemonLeftovers(ctx context.Context, clientset k8sclient.Interface
 	return nil
 }
 
-// rejectExistingNICDevices fails when the cluster already has a NicDevice.
-// The daemon would act on it, and discovery would read it as the fabric.
-func rejectExistingNICDevices(ctx context.Context, nicDevices dynamic.Interface) error {
-	list, err := nicDevices.Resource(nicDeviceGVR).List(ctx, metav1.ListOptions{Limit: 1})
-	switch {
-	case apierrors.IsNotFound(err):
-		return nil
-	case err != nil:
-		return wrapNICDaemonErr(ctx, err, "failed to check for existing NicDevice objects")
-	case len(list.Items) == 0:
-		return nil
+// rejectExistingNICDaemonObjects fails when the cluster already has an object
+// of a kind in nicDaemonCRDNames. The daemon applies the spec of a NicDevice
+// on its node and deletes the ones it does not observe, and a
+// nic-configuration-operator writes the other kinds into the spec of every
+// NicDevice they select, the bootstrap's included.
+func rejectExistingNICDaemonObjects(ctx context.Context, c ctrlclient.Client, nicDevices dynamic.Interface) error {
+	names, err := nicDaemonCRDNames()
+	if err != nil {
+		return err
 	}
-	first := list.Items[0].GetNamespace() + "/" + list.Items[0].GetName()
-	return errors.NewWithContext(errors.ErrCodeConflict,
-		"cannot bootstrap the nic-configuration-daemon: NicDevice objects already exist (for example "+first+
-			") although no daemon was found in "+strings.Join(nicDaemonNamespaces, ", ")+
-			". The daemon applies the spec of the NicDevices on its node and deletes the ones it does not observe; "+
-			"remove them, or run the daemon that owns them, then retry",
-		map[string]any{"nicDevice": first})
+	for _, name := range names {
+		var crd apiextv1.CustomResourceDefinition
+		if getErr := c.Get(ctx, ctrlclient.ObjectKey{Name: name}, &crd); getErr != nil {
+			if apierrors.IsNotFound(getErr) {
+				continue
+			}
+			return wrapNICDaemonErr(ctx, getErr, "failed to check for an existing CRD "+name)
+		}
+		first, listErr := firstNICDaemonObject(ctx, nicDevices, &crd)
+		if listErr != nil {
+			return wrapNICDaemonErr(ctx, listErr, "failed to check for existing objects of CRD "+name)
+		}
+		if first == "" {
+			continue
+		}
+		return errors.NewWithContext(errors.ErrCodeConflict,
+			"cannot bootstrap the nic-configuration-daemon: objects of "+name+" already exist (for example "+first+
+				") although no daemon was found in "+strings.Join(nicDaemonNamespaces, ", ")+
+				". The daemon applies the spec of the NicDevices on its node and deletes the ones it does not observe, "+
+				"and a nic-configuration-operator applies the other kinds to every NicDevice they select; "+
+				"remove them, or run the daemon that owns them, then retry",
+			map[string]any{"crd": name, "object": first})
+	}
+	return nil
 }
 
 type nicDaemonAccess struct {
@@ -1075,19 +1090,32 @@ func deleteNICDaemonCRD(ctx context.Context, c ctrlclient.Client, nicDevices dyn
 }
 
 func nicDaemonCRDInUse(ctx context.Context, nicDevices dynamic.Interface, crd *apiextv1.CustomResourceDefinition) (bool, error) {
+	first, err := firstNICDaemonObject(ctx, nicDevices, crd)
+	if err != nil {
+		return false, errors.Wrap(errors.ErrCodeInternal, "failed to list objects of CRD "+crd.Name, err)
+	}
+	return first != "", nil
+}
+
+// firstNICDaemonObject returns the namespace/name of one object of crd's
+// first served version, or "" when there is none or the kind is not served.
+// The list error is returned as is: each caller wraps it with its own code.
+func firstNICDaemonObject(ctx context.Context, nicDevices dynamic.Interface, crd *apiextv1.CustomResourceDefinition) (string, error) {
 	for _, version := range crd.Spec.Versions {
 		if !version.Served {
 			continue
 		}
 		gvr := schema.GroupVersionResource{Group: crd.Spec.Group, Version: version.Name, Resource: crd.Spec.Names.Plural}
 		list, err := nicDevices.Resource(gvr).List(ctx, metav1.ListOptions{Limit: 1})
-		if err != nil {
-			if apierrors.IsNotFound(err) {
-				return false, nil
-			}
-			return false, errors.Wrap(errors.ErrCodeInternal, "failed to list objects of CRD "+crd.Name, err)
+		switch {
+		case apierrors.IsNotFound(err):
+			return "", nil
+		case err != nil:
+			return "", err
+		case len(list.Items) == 0:
+			return "", nil
 		}
-		return len(list.Items) > 0, nil
+		return list.Items[0].GetNamespace() + "/" + list.Items[0].GetName(), nil
 	}
-	return false, nil
+	return "", nil
 }
