@@ -697,7 +697,7 @@ CI also posts per-package deltas post-push via `go-coverage-report` (`on-push-co
 |-------|-------|
 | K8s connection fails | `~/.kube/config` or `KUBECONFIG` env |
 | GPU not detected | Agent ran on a GPU node (`--node-selector nvidia.com/gpu.present=true`); `/sys/bus/pci/devices` readable. Snapshot detection is driver-free PCI enumeration, not `nvidia-smi`, and matches vendor `10de` with class `0300`/`0302` |
-| GPU SKU reported `unknown-sku` | Device ID missing from `pkg/collector/gpu/device_ids.go`. The GPU is still counted — this does not reduce `gpu-count` |
+| Fingerprint accelerator is `unknown-sku` | Check `GPU.hardware.model` first: absent means the device ID is missing from `pkg/collector/gpu/device_ids.go`; present (e.g. `a10`) means the hardware was recognized but the SKU is outside the `CriteriaAcceleratorType` enum in `pkg/recipe/criteria.go`. Either way the GPU is still counted — this does not reduce `gpu-count` |
 | Linter errors | Use `errors.Is()` not `==`; add `return` after `t.Fatal()` |
 | Race conditions | Run with `-race` flag |
 | Build failures | Run `make tidy` |
