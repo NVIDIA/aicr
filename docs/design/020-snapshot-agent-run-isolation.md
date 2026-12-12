@@ -426,7 +426,8 @@ flag.
 - **Decision 10, one pre-flight gate.** The bootstrap's permission check is a
   second gate. It runs after the agent's gate has passed and before the
   bootstrap's first write, so nothing is created before both, but a caller
-  short of permissions for both sees them in two failures, not one. It also
+  short of permissions for both sees them in separate failures: each read the
+  bootstrap makes before its own check also fails alone. It also
   cannot cover the API server's RBAC escalation check on the ClusterRole and
   ClusterRoleBinding, which can still refuse the install after the gate; the
   bootstrap then removes what it wrote.

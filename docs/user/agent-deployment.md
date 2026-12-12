@@ -730,10 +730,12 @@ being probed. A failed discovery, including one on a cluster that has no
 warning and the snapshot is still written. That result is
 [deprecated](deprecations.md#snapshots-written-without-networktopology-when-network-discovery-fails)
 and fails the snapshot from v2.0.0. With `--bootstrap-nic-daemon` a failed
-discovery fails the snapshot now, and nothing is written. That holds with an
-agent `--image` older than the flag too: such an agent skips the measurement,
-and the CLI fails the run when the snapshot it returns has no
-`NetworkTopology`.
+discovery fails the snapshot now, and nothing is written. An agent `--image`
+older than the flag skips the measurement instead, and the CLI fails the run
+when the snapshot it returns has no `NetworkTopology`. Nothing is written to a
+file or stdout output then either, but with a `cm://` output the agent has
+already written the ConfigMap by the time the run fails: it holds a snapshot
+without `NetworkTopology`, in place of any earlier one.
 
 ### Bootstrapping the NIC configuration daemon
 
@@ -905,7 +907,10 @@ reads — the ServiceAccount named by `--service-account-name` — is read with
 `get`. A failed gate therefore leaves the cluster exactly as it found it.
 
 All failures are reported together, so one run tells you everything to fix.
-Each line names the verb, the resource, the scope, and which of the two
+A `--bootstrap-nic-daemon` run is the exception: the bootstrap's own
+permissions are checked after this gate has passed and
+[reported separately](#bootstrapping-the-nic-configuration-daemon). Each line
+names the verb, the resource, the scope, and which of the two
 identities lacked it:
 
 ```text
