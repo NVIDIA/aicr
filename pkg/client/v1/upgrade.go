@@ -559,19 +559,12 @@ func bundleCRDOwners(ctx context.Context, dir string, d inventory.Deployer,
 			if len(files) == 0 {
 				continue
 			}
-			if pre && slices.Contains(deployed, ref.Name+"-pre") {
-				// The bundler refuses a recipe that deploys both, so no bundle
-				// it wrote has one, and the release of that name could be either.
-				return nil, "", errors.New(errors.ErrCodeInvalidRequest, fmt.Sprintf(
-					"component %s lists preManifestFiles, and the recipe also deploys a component named %q, "+
-						"so the bundle cannot say which release installs its pre-manifest CRDs",
-					ref.Name, ref.Name+"-pre"))
-			}
 			release := manifestRelease(info.Layout.Releases, deployed, ref.Name, pre)
 			if release == nil && pre && d != inventory.DeployerFlux {
 				// The writer emits no "-pre" release when every pre-manifest
-				// renders empty, so its absence installs no CRD. Flux emits
-				// one whenever pre-manifest files are listed.
+				// renders empty, so its absence installs no CRD. That is also
+				// the only case in which it deploys a component of that name.
+				// Flux emits one whenever pre-manifest files are listed.
 				continue
 			}
 			if release == nil {
