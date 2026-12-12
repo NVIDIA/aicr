@@ -468,6 +468,8 @@ Two entries above are turned back on by AICR's shipped recipes: `nicHealthMonito
 
 **The practical effect.** A stock AICR bundle surfaces GPU faults; it does not act on them. A node that needs a reboot is reported, not rebooted, and an operator intervenes. That is deliberate: `janitor` can reboot or terminate nodes, and enabling it without the operator having chosen to is not a safe default.
 
+**On `rke2-sles`.** SLES 16 enforces SELinux by default and RKE2 runs with `selinux: true`, so confined (`container_t`) pods cannot use their host paths, such as the `platform-connectors` socket ([NVIDIA/NVSentinel#1953](https://github.com/NVIDIA/NVSentinel/issues/1953)). The `rke2-sles` overlay sets the chart's `global.seLinuxOptions` to `type: spc_t`, which disables SELinux confinement for every non-privileged NVSentinel pod that mounts a host path, also with opt-in components or audit logging on. In a stock `rke2-sles` bundle those are the `platform-connectors`, `gpuHealthMonitor`, `syslogHealthMonitor` and `pod-device-mapper` DaemonSets. Nodes with SELinux disabled ignore the setting.
+
 ### Audit Logging and Tracing
 
 Both are off by default and independent of the detection/remediation path above — pure observability, no datastore, no remediation dependency.
