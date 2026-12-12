@@ -559,7 +559,7 @@ func TestComposedProviderServesReferencedFiles(t *testing.T) {
 			t.Errorf("CatalogOf(%q) = %q, want partner", path, gotCatalog)
 		}
 	}
-	// Naming one file does not make its neighbours catalog content.
+	// Naming one file does not make its neighbors catalog content.
 	if _, readErr := p.ReadFile(t.Context(), "assert/unreferenced.yml"); !isNotExist(readErr) {
 		t.Errorf("ReadFile of an unreferenced non-yaml file err = %v, want fs.ErrNotExist", readErr)
 	}
@@ -998,6 +998,8 @@ func TestComposedWalkDirSkipAll(t *testing.T) {
 	}
 	for name, dp := range map[string]DataProvider{"composition": composed, "composition with --data": layered} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
 			var files []string
 			walkErr := dp.WalkDir(t.Context(), "", func(path string, d fs.DirEntry, entryErr error) error {
 				if entryErr != nil || d.IsDir() {
@@ -1013,6 +1015,41 @@ func TestComposedWalkDirSkipAll(t *testing.T) {
 				t.Errorf("callback ran for %v, want one file: fs.SkipAll must end the walk", files)
 			}
 		})
+	}
+}
+
+// TestNewLayeredDataProviderOverRequiresBase pins that a layered provider that
+// is not external-only fails at construction without a base, instead of
+// panicking on the first read that falls through to it. NewLayeredDataProvider
+// holds the same contract for a nil embedded provider.
+func TestNewLayeredDataProviderOverRequiresBase(t *testing.T) {
+	t.Parallel()
+
+	dir := providertest.WriteDir(t, map[string][]byte{"registry.yaml": []byte(providertest.EmptyRegistryYAML)})
+	config := LayeredProviderConfig{ExternalDir: dir}
+
+	builders := map[string]func() (*LayeredDataProvider, error){
+		"nil base":              func() (*LayeredDataProvider, error) { return NewLayeredDataProviderOver(nil, config) },
+		"nil embedded provider": func() (*LayeredDataProvider, error) { return NewLayeredDataProvider(nil, config) },
+	}
+	for name, build := range builders {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			dp, err := build()
+			if err == nil {
+				t.Fatalf("construction without a base succeeded (%v), want an error", dp)
+			}
+			if !strings.Contains(err.Error(), "base catalog is required") {
+				t.Errorf("error = %q, want it to say a base catalog is required", err)
+			}
+			errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+		})
+	}
+
+	external := LayeredProviderConfig{ExternalDir: dir, ExternalOnly: true}
+	if _, err := NewLayeredDataProviderOver(nil, external); err != nil {
+		t.Errorf("an external-only provider needs no base, got %v", err)
 	}
 }
 

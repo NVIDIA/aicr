@@ -416,8 +416,9 @@ func NewLayeredDataProvider(embedded *EmbeddedDataProvider, config LayeredProvid
 // catalogs). The external directory is the last override layer: it wins over
 // base file by file, exactly as it does over the embedded catalog.
 //
-// base may be nil only when config.ExternalOnly is set; a nil base otherwise
-// fails on the first read that falls through to it.
+// base may be nil only when config.ExternalOnly is set; without it, a nil base
+// is rejected here with ErrCodeInvalidRequest rather than panicking on the first
+// read that falls through to it.
 func NewLayeredDataProviderOver(base DataProvider, config LayeredProviderConfig) (*LayeredDataProvider, error) {
 	slog.Debug("creating layered data provider",
 		"external_dir", config.ExternalDir,
@@ -429,6 +430,9 @@ func NewLayeredDataProviderOver(base DataProvider, config LayeredProviderConfig)
 	}
 	if config.ExternalOnly {
 		base = nil
+	} else if base == nil {
+		return nil, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+			"a base catalog is required unless the catalog is external-only")
 	}
 
 	if config.MaxFileSize == 0 {
