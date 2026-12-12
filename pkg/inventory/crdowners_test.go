@@ -31,6 +31,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	k8stesting "k8s.io/client-go/testing"
 
+	"aicr.run/pkg/defaults"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/k8s/labels"
@@ -351,6 +352,94 @@ func TestScanCRDOwnersPages(t *testing.T) {
 	defer mu.Unlock()
 	if wantTokens := []string{"", "page-2"}; !reflect.DeepEqual(tokens, wantTokens) {
 		t.Errorf("continue tokens sent = %q, want %q", tokens, wantTokens)
+	}
+}
+
+// A 410 for an expired continue token offers a token into a later snapshot.
+// Following it would join two snapshots, so the scan reads the list again
+// from its first page, a bounded number of times.
+func TestScanCRDOwnersRestartsAnExpiredList(t *testing.T) {
+	t.Parallel()
+
+	want := gatewayOwner()
+	// dropped is on the first page of the abandoned snapshot only. The
+	// restarted list no longer holds it, so it is neither installed nor found.
+	dropped := want
+	dropped.Name = "dropped.example.io"
+	tests := []struct {
+		name string
+		// expiries is how many times the second page answers with a 410.
+		expiries    int
+		wantErr     bool
+		wantRestart int
+	}{
+		{"an expired page restarts the list", 1, false, 1},
+		{"expiring on every restart fails the scan", defaults.CRDOwnersListRestarts + 1, true,
+			defaults.CRDOwnersListRestarts},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var mu sync.Mutex
+			var tokens []string
+			expired, firsts := 0, 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				token := r.URL.Query().Get("continue")
+				mu.Lock()
+				defer mu.Unlock()
+				tokens = append(tokens, token)
+				w.Header().Set("Content-Type", "application/json")
+				switch token {
+				case "":
+					firsts++
+					if firsts == 1 {
+						_, _ = w.Write([]byte(crdPage("page-2", "widgets.example.io", dropped.Name)))
+
+						return
+					}
+					_, _ = w.Write([]byte(crdPage("page-2", "widgets.example.io")))
+				case "page-2":
+					if expired < tt.expiries {
+						expired++
+						w.WriteHeader(http.StatusGone)
+						_, _ = w.Write([]byte(expiredCRDList("later-snapshot")))
+
+						return
+					}
+					_, _ = w.Write([]byte(crdPage("", want.Name)))
+				default:
+					t.Errorf("request sent continue token %q, which joins two snapshots", token)
+					w.WriteHeader(http.StatusBadRequest)
+				}
+			}))
+			t.Cleanup(srv.Close)
+
+			got, err := scanCRDOwners(t.Context(), metadataClient(t, srv), []CRDOwner{want, dropped})
+			mu.Lock()
+			restarts := 0
+			for _, token := range tokens[1:] {
+				if token == "" {
+					restarts++
+				}
+			}
+			mu.Unlock()
+			if restarts != tt.wantRestart {
+				t.Errorf("restarts = %d, want %d (tokens sent: %q)", restarts, tt.wantRestart, tokens)
+			}
+			if tt.wantErr {
+				errorstest.WantError(t, err, errors.ErrCodeUnavailable, "snapshot")
+
+				return
+			}
+			if err != nil {
+				t.Fatalf("scanCRDOwners() error = %v", err)
+			}
+			if got.Installed != 1 || len(got.Findings) != 1 || got.Findings[0].Name != want.Name {
+				t.Errorf("result = %+v, want only %s installed and found, nothing from the abandoned snapshot",
+					got, want.Name)
+			}
+		})
 	}
 }
 
