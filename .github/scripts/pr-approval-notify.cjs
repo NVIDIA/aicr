@@ -407,6 +407,25 @@ function walkJson(node, result) {
 }
 
 const textPairs = text => [...text.matchAll(jsonPair)].map(([, key, value]) => [key.toLowerCase(), value]);
+// A string value holding an escape, which jsonPair cannot decode.
+const escapedPair = /"([^"\\]{1,100})"\s*:\s*"(?:[^"\\]|\\.)*\\/g;
+
+// Returns the object a line holds as complete JSON, or as one property of a
+// pretty-printed object; null otherwise.
+function parseJsonLine(line) {
+  const text = line.trim().replace(/,$/, '');
+  for (const candidate of [text, `{${text}}`]) {
+    try {
+      const parsed = JSON.parse(candidate);
+      if (parsed !== null && typeof parsed === 'object') {
+        return parsed;
+      }
+    } catch {
+      // Not JSON in this form.
+    }
+  }
+  return null;
+}
 
 // Returns { keys, unresolved } for the JSON objects on a line. A line that
 // parses is walked object by object. Otherwise innermost brace pairs are read
@@ -415,15 +434,13 @@ const textPairs = text => [...text.matchAll(jsonPair)].map(([, key, value]) => [
 const innermostObject = /\{[^{}]*\}/g;
 function jsonSources(line) {
   const result = { keys: [], unresolved: false };
-  let parsed = null;
-  try {
-    parsed = JSON.parse(line.trim().replace(/,$/, ''));
-  } catch {
-    parsed = null;
-  }
-  if (parsed !== null && typeof parsed === 'object') {
+  const parsed = parseJsonLine(line);
+  if (parsed !== null) {
     walkJson(parsed, result);
     return result;
+  }
+  if ([...line.matchAll(escapedPair)].some(([, key]) => sourceKeyName.test(key))) {
+    result.unresolved = true;
   }
   let rest = line;
   while (rest.search(innermostObject) !== -1) {
@@ -441,8 +458,16 @@ function lineSources(line) {
   const colon = line.indexOf(':');
   // Kubernetes resource names such as coveredResources hold nvidia.com/gpu.
   if (sourceKeyLine.test(line) && !/resource/i.test(line.slice(0, colon))) {
-    const keys = [];
     const value = line.slice(colon + 1).replace(templateExpression, ' ');
+    const bare = value.trim().replace(/^["']|["']$/g, '');
+    // Helm splits registry and repository; a host-less repository is read as
+    // Docker Hub, so a new org is flagged whichever registry line it pairs with.
+    // Its first segment has no dot, so a later one is not taken for a host.
+    const hub = /image|repository/i.test(line.slice(0, colon)) ? hubKey(bare) : null;
+    if (hub) {
+      return [hub];
+    }
+    const keys = [];
     for (const match of value.matchAll(sourceRef())) {
       const host = match[1].toLowerCase();
       // A shared registry alone names no publisher; its repository line does.
@@ -450,13 +475,6 @@ function lineSources(line) {
       if (!sharedOnly && !exampleHost.test(host.split(':')[0])) {
         keys.push(sourceKey(match[1], match[2]));
       }
-    }
-    const bare = value.trim().replace(/^["']|["']$/g, '');
-    // Helm splits registry and repository; a host-less repository is read as
-    // Docker Hub, so a new org is flagged whichever registry line it pairs with.
-    const hub = /image|repository/i.test(line.slice(0, colon)) ? hubKey(bare) : null;
-    if (keys.length === 0 && hub) {
-      keys.push(hub);
     }
     return keys;
   }
@@ -484,10 +502,13 @@ function patchHunks(file) {
   let addedInRun = 0;
   for (const line of typeof file.patch === 'string' ? file.patch.split('\n') : []) {
     if (line.startsWith('@@')) {
-      hunks.push({ lines: [], removed: [] });
+      hunks.push({ lines: [], removed: [], skippedRemoval: false });
       removedRun = [];
       addedInRun = 0;
-    } else if (hunks.length > 0 && line.length <= longLineLimit + 1) {
+    } else if (hunks.length > 0 && line.length > longLineLimit + 1) {
+      // Too long to read; a long addition is flagged on its own.
+      hunks.at(-1).skippedRemoval ||= line.startsWith('-');
+    } else if (hunks.length > 0) {
       const text = line.slice(1);
       if (line.startsWith('-')) {
         if (addedInRun > 0) {
@@ -530,14 +551,41 @@ function helmSibling(lines, index, pattern, indent) {
   return null;
 }
 
+// Returns where the JSON objects on a line hold registry or repository fields.
+function jsonOverrideFields(text) {
+  const fields = new Set();
+  const visit = (node, path) => {
+    if (node !== null && typeof node === 'object') {
+      for (const [key, value] of Object.entries(node)) {
+        if (/^(registry|repository)$/i.test(key)) {
+          fields.add([...path, key.toLowerCase()].join('.'));
+        }
+        visit(value, [...path, key]);
+      }
+    }
+  };
+  const parsed = parseJsonLine(text);
+  if (parsed !== null) {
+    visit(parsed, []);
+  } else {
+    textPairs(text).filter(([key]) => /^(registry|repository)$/.test(key)).forEach(([key]) => fields.add(key));
+  }
+  return fields;
+}
+
 // Removing a registry or repository override hands the choice back to the
 // chart default, which the screen cannot read; an in-place edit is read
-// through its replacement instead.
+// through its replacement instead. A removed line too long to read may have
+// been one.
 function removedHelmSource(hunk) {
-  return hunk.removed.some(({ text, replacement }) => [helmRegistry, helmRepository].some(pattern => {
-    const match = pattern.exec(text);
-    return match && (replacement === null || pattern.exec(replacement)?.[1] !== match[1]);
-  }));
+  return hunk.skippedRemoval || hunk.removed.some(({ text, replacement }) => {
+    const helm = [helmRegistry, helmRepository].some(pattern => {
+      const match = pattern.exec(text);
+      return match && (replacement === null || pattern.exec(replacement)?.[1] !== match[1]);
+    });
+    const kept = replacement === null ? new Set() : jsonOverrideFields(replacement);
+    return helm || [...jsonOverrideFields(text)].some(field => !kept.has(field));
+  });
 }
 
 const plainHost = host => /^[a-z0-9.-]+(?::\d+)?$/i.test(host) && !exampleHost.test(host.toLowerCase().split(':')[0]);
