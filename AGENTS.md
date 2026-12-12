@@ -696,7 +696,7 @@ CI also posts per-package deltas post-push via `go-coverage-report` (`on-push-co
 | Issue | Check |
 |-------|-------|
 | K8s connection fails | `~/.kube/config` or `KUBECONFIG` env |
-| GPU not detected | `nvidia-smi` in PATH |
+| GPU not detected | `/sys` mounted and readable (detection is driver-free PCI enumeration, not `nvidia-smi`); NVIDIA devices present with PCI class `0300`/`0302`; device ID listed in `pkg/collector/gpu/device_ids.go` |
 | Linter errors | Use `errors.Is()` not `==`; add `return` after `t.Fatal()` |
 | Race conditions | Run with `-race` flag |
 | Build failures | Run `make tidy` |
