@@ -58,9 +58,9 @@ manager:
 rbac:
   scope: cluster
 
-# Chart default is true and requires prometheus-operator CRDs. NVCRE is not
-# on any shipped overlay, so keep the monitor off until a recipe that already
-# installs those CRDs opts in with --set cre:metrics.serviceMonitor.enabled=true.
+# Chart default is true and requires prometheus-operator CRDs. Keep the monitor
+# off until a recipe that already installs those CRDs opts in with
+# --set cre:metrics.serviceMonitor.enabled=true.
 metrics:
   serviceMonitor:
     enabled: false

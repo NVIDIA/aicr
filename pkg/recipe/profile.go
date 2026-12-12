@@ -43,6 +43,7 @@ const RecipeProfileAPIVersion = header.ProfileGroupVersion
 
 const (
 	profileComponentEnabledPath = "enabled"
+	profileComponentInstallPath = componentInstallOverrideKey
 	profileJSONSafeIntegerMax   = 1<<53 - 1
 )
 
@@ -289,10 +290,8 @@ func ValidateProfileDeclaration(decl *ProfileDeclaration) (map[string][]string, 
 			}
 			seenComponents[ref.Name] = struct{}{}
 
-			if _, assignsEnabled := ref.Overrides[profileComponentEnabledPath]; assignsEnabled {
-				return nil, errors.New(errors.ErrCodeInvalidRequest,
-					fmt.Sprintf("profile %q value %q component %q may not assign overrides.enabled",
-						decl.Name, valueName, ref.Name))
+			if err := validateProfileDeploymentGates(decl.Name, valueName, value.Advertiser, ref); err != nil {
+				return nil, err
 			}
 			paths, err := flattenProfileOverrides(ref.Overrides)
 			if err != nil {
@@ -338,6 +337,79 @@ func ValidateProfileDeclaration(decl *ProfileDeclaration) (map[string][]string, 
 		owned[component] = slices.Sorted(maps.Keys(paths))
 	}
 	return owned, nil
+}
+
+// validateProfileDeploymentGates rejects a root enabled key and accepts a root
+// install key only as a bool on a reference that owns presence. A value that
+// gates off the GPU Operator removes its device plugin from the #1327 closure,
+// so it must declare advertiser: external.
+func validateProfileDeploymentGates(profile, value, advertiser string, ref ProfileComponentRef) error {
+	if _, assignsEnabled := ref.Overrides[profileComponentEnabledPath]; assignsEnabled {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("profile %q value %q component %q may not assign overrides.enabled",
+				profile, value, ref.Name))
+	}
+	install, assigned := ref.Overrides[profileComponentInstallPath]
+	if !assigned {
+		return nil
+	}
+	if _, ok := install.(bool); !ok {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("profile %q value %q component %q overrides.install must be a bool",
+				profile, value, ref.Name))
+	}
+	if ref.Optional {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("profile %q value %q optional component %q may not assign overrides.install",
+				profile, value, ref.Name))
+	}
+	installs, _ := install.(bool)
+	operator := ref.Name == allocpolicy.ComponentGPUOperator || ref.Name == allocpolicy.ComponentGPUOperatorOCP
+	if !installs && operator && advertiser != allocpolicy.AdvertiserExternal {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			fmt.Sprintf("profile %q value %q gates off %q, so it must declare advertiser: %s",
+				profile, value, ref.Name, allocpolicy.AdvertiserExternal))
+	}
+	return nil
+}
+
+// ProfileGatedOff reports whether the selected profile's install gate turned
+// ref off. Such a component stays in the recipe inventory, including a
+// bundle's emitted recipe, so a reload can check it against the value.
+func (r *RecipeResult) ProfileGatedOff(ref *ComponentRef) bool {
+	if r == nil || r.Metadata.SelectedProfile == nil || ref == nil {
+		return false
+	}
+	return profileInstallGatedOff(ref, r.Metadata.SelectedProfile.OwnedPaths[ref.Name])
+}
+
+// profileInstallGatedOff reports whether a component is disabled solely by a
+// profile-owned install gate set to false by the selected value.
+func profileInstallGatedOff(ref *ComponentRef, ownedPaths []string) bool {
+	if ref == nil || !slices.Contains(ownedPaths, profileComponentInstallPath) {
+		return false
+	}
+	if enabled, set := ref.Overrides[profileComponentEnabledPath].(bool); set && !enabled {
+		return false
+	}
+	install, ok := ref.Overrides[profileComponentInstallPath].(bool)
+	return ok && !install
+}
+
+// validateProfileKustomizeOwnership rejects a Kustomize component that owns
+// any path but presence. ADR-015 admits a Kustomize component in a fragment
+// only as a valueless reference for the enabled presence lock, so even the
+// install gate, which IsEnabled honors for every type, is not ownable.
+func validateProfileKustomizeOwnership(ref *ComponentRef, paths []string) error {
+	if ref.Type != ComponentTypeKustomize || !slices.ContainsFunc(paths, func(path string) bool {
+		return path != profileComponentEnabledPath
+	}) {
+
+		return nil
+	}
+	return errors.New(errors.ErrCodeInvalidRequest,
+		fmt.Sprintf("profile-owned component %q has type %q, so a profile may own only its presence",
+			ref.Name, ref.Type))
 }
 
 // validateProfileRefOptionality enforces the optional-reference rules: every
@@ -840,9 +912,8 @@ func (r *RecipeResult) prepareAndValidateWithSource(ctx context.Context, source 
 }
 
 // ValidateProfileValuesWithContext rejects recipe-side blocked paths,
-// unsupported values, missing/disabled locked components, and value-bearing
-// ownership of Kustomize components, which do not consume Helm values
-// overrides.
+// unsupported values, missing/disabled locked components, and ownership of
+// any Kustomize path but presence.
 func (r *RecipeResult) ValidateProfileValuesWithContext(ctx context.Context) error {
 	_, err := r.validateProfileValuesWithContext(ctx)
 	return err
@@ -878,16 +949,19 @@ func (r *RecipeResult) validateProfileValuesWithContext(
 			if !slices.Contains(paths, profileComponentEnabledPath) {
 				continue
 			}
+			if profileInstallGatedOff(ref, declared[component]) {
+				// A gate set to false gets the verdict its sibling value
+				// setting it to true gets below.
+				if err := validateProfileKustomizeOwnership(ref, paths); err != nil {
+					return nil, err
+				}
+				continue
+			}
 			return nil, errors.New(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("profile-owned component %q is missing or disabled", component))
 		}
-		if ref.Type == ComponentTypeKustomize && slices.ContainsFunc(paths, func(path string) bool {
-			return path != profileComponentEnabledPath
-		}) {
-
-			return nil, errors.New(errors.ErrCodeInvalidRequest,
-				fmt.Sprintf("profile-owned component %q has type %q, which does not consume values overrides",
-					component, ref.Type))
+		if err := validateProfileKustomizeOwnership(ref, paths); err != nil {
+			return nil, err
 		}
 		// Inline canonical maps and slices must be acyclic before hydration:
 		// resolveComponentValues deep-copies those containers recursively.
@@ -1239,6 +1313,12 @@ func (r *RecipeResult) ValidateProfileLock(
 	if err != nil {
 		return err
 	}
+	// A recipe saved by an earlier release declares the tuning accelerator
+	// in its earlier spelling. A caller may or may not have brought its
+	// candidate to the current one, so both sides are read in it.
+	for component, values := range baselineValuesByComponent {
+		canonicalTunedAccelerator(component, values)
+	}
 
 	candidateEnabled := make(map[string]bool, len(candidateRefs))
 	for _, ref := range candidateRefs {
@@ -1267,6 +1347,13 @@ func (r *RecipeResult) ValidateProfileLock(
 			return errors.New(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("profile-owned component %q is absent from the recipe", component))
 		}
+		if profileInstallGatedOff(baselineRef, r.Metadata.SelectedProfile.OwnedPaths[component]) {
+			if candidateEnabled[component] {
+				return errors.New(errors.ErrCodeInvalidRequest,
+					fmt.Sprintf("profile-owned component presence diverged for %q", component))
+			}
+			continue
+		}
 		if !candidateEnabled[component] {
 			return errors.New(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("profile-owned component %q is absent or disabled in the output", component))
@@ -1277,6 +1364,7 @@ func (r *RecipeResult) ValidateProfileLock(
 			return errors.New(errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("profile-owned component %q has no candidate values", component))
 		}
+		candidate = withCurrentTunedAccelerator(component, candidate)
 
 		for _, lockedPath := range paths {
 			for _, dynamicPath := range dynamicPaths[component] {

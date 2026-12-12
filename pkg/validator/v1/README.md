@@ -55,13 +55,33 @@ runID := v1.GenerateRunID()
 
 ### 2. Create the snapshot + validation ConfigMaps
 
+Derive what the checks read from the recipe catalog first. The checks listed
+in `v1.CatalogInputVersion` take their expectations from
+`validationInput.Catalog` and fail with `INVALID_REQUEST` without it; they
+never read the catalog built into the validator image. Pass the
+`recipe.DataProvider` the recipe was resolved from, or `nil` for the embedded
+catalog, and the validator catalog, which says which checks the declared
+entries run. Load the validator catalog from the same provider, so an entry
+a `--data` overlay adds is planned and gets its inputs, and plan from it in
+step 3.
+
 ```go
 import (
     v1 "aicr.run/pkg/validator/v1"
     "aicr.run/pkg/validator"
+    "aicr.run/pkg/validator/catalog"
 )
 
-err := validator.EnsureDataConfigMaps(
+cat, err := catalog.LoadWithDataProvider(ctx, dataProvider, version, commit)
+if err != nil {
+    return err
+}
+
+if err := validator.DeriveCatalogInputs(ctx, dataProvider, cat, validationInput); err != nil {
+    return err
+}
+
+err = validator.EnsureDataConfigMaps(
     ctx,
     clientset,
     namespace,
@@ -74,18 +94,14 @@ err := validator.EnsureDataConfigMaps(
 `EnsureDataConfigMaps` stays in `pkg/validator` because it touches
 Kubernetes API objects and is not part of the v1 wire contract.
 
-### 3. Load the catalog and plan
+### 3. Plan
+
+Plan from the catalog loaded in step 2.
 
 ```go
 import (
     v1 "aicr.run/pkg/validator/v1"
-    "aicr.run/pkg/validator/catalog"
 )
-
-cat, err := catalog.LoadWithDataProvider(ctx, nil, version, commit)
-if err != nil {
-    return err
-}
 
 serviceAccount := "my-validator-sa-" + runID
 
@@ -108,8 +124,8 @@ plans, err := v1.Plan(
 
 Notes:
 
-- `LoadWithDataProvider(ctx, nil, …)` uses the embedded catalog. Pass a
-  layered `recipe.DataProvider` to honor a `--data` overlay.
+- A `nil` `dataProvider` in step 2 reads the embedded catalog for both
+  calls. Pass a layered `recipe.DataProvider` to honor a `--data` overlay.
 - `serviceAccount` is yours to name. AICR's own CLI uses
   `aicr-validator-<runID>`; external controllers should pick a strategy
   consistent with their RBAC.
@@ -276,14 +292,19 @@ func RunValidation(
 ) error {
     runID := v1.GenerateRunID()
 
-    if err := validator.EnsureDataConfigMaps(
-        ctx, clientset, namespace, runID, snapshot, validationInput,
-    ); err != nil {
+    cat, err := catalog.LoadWithDataProvider(ctx, nil, version, commit)
+    if err != nil {
         return err
     }
 
-    cat, err := catalog.LoadWithDataProvider(ctx, nil, version, commit)
-    if err != nil {
+    // nil reads the embedded catalog, as LoadWithDataProvider does above.
+    if err := validator.DeriveCatalogInputs(ctx, nil, cat, validationInput); err != nil {
+        return err
+    }
+
+    if err := validator.EnsureDataConfigMaps(
+        ctx, clientset, namespace, runID, snapshot, validationInput,
+    ); err != nil {
         return err
     }
 

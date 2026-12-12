@@ -692,7 +692,7 @@ func TestApplyNCCLResourcesCustomRuntimeIMEX(t *testing.T) {
 			ctx := &validators.Context{Ctx: context.Background(), DynamicClient: fakeClient, Namespace: ns}
 			config := &gpuConfiguration{WorkerCount: 2, GPUCountPerNode: 4, TotalGPUCount: 8, Namespace: ns}
 			if aerr := applyNCCLResources(ctx, fakeClient, config,
-				recipe.CriteriaAcceleratorVR200, recipe.CriteriaServiceRKE2, tt.variant,
+				recipe.CriteriaAcceleratorVeraRubinNVL72, recipe.CriteriaServiceRKE2, tt.variant,
 				tt.runtime, "", plan); aerr != nil {
 				t.Fatalf("applyNCCLResources failed: %v", aerr)
 			}

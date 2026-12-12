@@ -484,6 +484,38 @@ func TestGenerateAuthoredArtifactsDeclareNothingRequired(t *testing.T) {
 	}
 }
 
+// TestGenerateLeavesEmittedFieldsOutOfAuthoredArtifacts covers the
+// schema:"emitted" tag: a field AICR writes and its loaders reject when
+// authored appears in an emitted artifact's schema only.
+func TestGenerateLeavesEmittedFieldsOutOfAuthoredArtifacts(t *testing.T) {
+	type ref struct {
+		Name   string `json:"name"`
+		Digest string `json:"digest,omitempty" schema:"emitted"`
+	}
+	tests := []struct {
+		name       string
+		authored   bool
+		wantDigest bool
+	}{
+		{"emitted artifact", false, true},
+		{"authored artifact", true, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			generated, err := Generate(reflect.TypeOf(ref{}), Options{Title: "Ref", Authored: tt.authored})
+			if err != nil {
+				t.Fatalf("Generate: %v", err)
+			}
+			if _, ok := generated.Properties["name"]; !ok {
+				t.Error("name is missing; only the tagged field may be left out")
+			}
+			if _, ok := generated.Properties["digest"]; ok != tt.wantDigest {
+				t.Errorf("digest in properties = %v, want %v", ok, tt.wantDigest)
+			}
+		})
+	}
+}
+
 // TestGenerateDescribesDefinedByteSlices covers a named type whose underlying
 // type is []byte.
 //

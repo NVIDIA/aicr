@@ -45,6 +45,10 @@
 #     file:              Path to a ComponentUpgrades YAML file, relative to
 #                        the data directory (e.g.,
 #                        "components/nodewright-operator/upgrades.yaml")
+#   sizing:            Node-count memory sizing tiers (ADR-030)
+#     file:              Path to a ComponentSizing YAML file, relative to
+#                        the data directory (e.g.,
+#                        "components/gpu-operator/sizing.yaml")
 #   telemetry:         Runtime metrics contract (ADR-026)
 #     promql:            monitorsFrom (components exposing the data) and series
 #                        (RE2 patterns) a component queries from Prometheus
@@ -126,6 +130,8 @@ components:
       assertFile: checks/gpu-operator/health-check.yaml
     upgrades:
       file: components/gpu-operator/upgrades.yaml
+    sizing:
+      file: components/gpu-operator/sizing.yaml
     helm:
       defaultRepository: https://helm.ngc.nvidia.com/nvidia
       defaultChart: nvidia/gpu-operator
@@ -221,6 +227,12 @@ components:
     helm:
       defaultRepository: https://helm.ngc.nvidia.com/nvidia
       defaultChart: nvidia/network-operator
+      # Not sized by node count (ADR-030): both controllers cache every Pod,
+      # so their memory tracks pods, not GPU nodes. Measure each on a fixed
+      # release and add components/network-operator/sizing.yaml then:
+      # operator.resources from 26.10.0 (Mellanox/network-operator#3173),
+      # maintenance-operator-chart.operator.resources from the release that
+      # carries Mellanox/maintenance-operator#276.
       # renovate: datasource=helm depName=network-operator registryUrl=https://helm.ngc.nvidia.com/nvidia
       defaultVersion: "26.7.1"
       defaultNamespace: nvidia-network-operator
@@ -255,7 +267,7 @@ components:
       defaultNamespace: kube-system
 
   # DraNet DRA network driver (kubernetes-sigs/dranet) for the ConnectX-9 RDMA
-  # fabric on VR200 (Vera Rubin NVL72) RKE2 clusters. Manifest-only (vendored
+  # fabric on Vera Rubin NVL72 RKE2 clusters. Manifest-only (vendored
   # dranet.yaml) — evaluated as a lean alternative to the NVIDIA Network
   # Operator. Publishes the mlx5 NICs as ResourceSlices (driver dra.net) and
   # injects them into pods via NRI; DeviceClass mlnx-cx9.
@@ -540,6 +552,20 @@ components:
         message: "The OKE GB300 tuning CR reboots every node it matches and
           makes CRI-O depend on Multus. Pass --accelerated-node-selector with a
           label only the GB300 pool carries."
+      - function: CheckAcceleratedSelectorMissing
+        # Blocking for Mistral GB300: tuning-gb300.yaml tolerates every taint
+        # and its bootloader profile reboots each node it matches, so an
+        # unscoped CR would retune and reboot the CPU and system pools.
+        severity: error
+        conditions:
+          service:
+            - mistral
+          accelerator:
+            - gb300
+        message: "The GB300 tuning CR tolerates every taint and reboots every
+          node it matches, so without a selector it retunes the CPU and system
+          nodes too. Pass --accelerated-node-selector with a label only the
+          GB300 nodes carry; see docs/integrator/mistral-gb300-setup.md."
       - function: CheckNetworkOperatorEnabled
         # Blocking for OKE GB300: tuning-oke-gb300.yaml sets CRI-O's default
         # network to Multus, which network-operator installs; without it, pod
@@ -575,6 +601,7 @@ components:
         conditions:
           service:
             - generic
+            - mistral
             - oke
           accelerator:
             - gb300
@@ -797,15 +824,17 @@ components:
       # driver pod. Where the driver ships in the node image (or the host)
       # and no driver pod exists (AKS gpuStack=azure-managed, GKE COS
       # gpuStack=gke-default, OKE gpuStack=oci-managed,
-      # Kind), the label is never applied and
+      # Kind), or its pods lack the labeler's app label (Mistral
+      # gpuStack=mistral-managed), the label is never applied and
       # metadata-collector plus both syslog-health-monitor DaemonSets sit
       # at 0 desired pods — with no error and no event, while
       # gpu-health-monitor stays healthy on the DCGM label. The chart
       # automates the remedy via labeler.assumeDriverInstalled
       # (--assume-driver-installed, NVSentinel design 018's Manual
       # Labeling Procedure). Every one of those recipes now assigns it
-      # itself — from the gpuStack profile on AKS, GKE-COS, and OKE, at
-      # overlay level on Kind (#2181) — so this gate is defense in depth
+      # itself — from the gpuStack profile on AKS, GKE-COS, OKE, and
+      # Mistral, at overlay level on Kind (#2181) — so this gate is defense
+      # in depth
       # rather than the primary mechanism. GKE
       # gpuStack=bundle-installer and gpuStack=dra, and AKS
       # gpuStack=operator-managed,
@@ -1162,11 +1191,13 @@ components:
       - prometheusadapter
     healthCheck:
       assertFile: checks/prometheus-adapter/health-check.yaml
+    upgrades:
+      file: components/prometheus-adapter/upgrades.yaml
     helm:
       defaultRepository: https://prometheus-community.github.io/helm-charts
       defaultChart: prometheus-community/prometheus-adapter
       # renovate: datasource=helm depName=prometheus-adapter registryUrl=https://prometheus-community.github.io/helm-charts
-      defaultVersion: 5.3.0
+      defaultVersion: 5.4.2
       defaultNamespace: monitoring
     nodeScheduling:
       system:
@@ -1300,11 +1331,13 @@ components:
       - k8sephemeralstoragemetrics
     healthCheck:
       assertFile: checks/k8s-ephemeral-storage-metrics/health-check.yaml
+    upgrades:
+      file: components/k8s-ephemeral-storage-metrics/upgrades.yaml
     helm:
       defaultRepository: https://jmcgrath207.github.io/k8s-ephemeral-storage-metrics/chart
       defaultChart: k8s-ephemeral-storage-metrics/k8s-ephemeral-storage-metrics
       # renovate: datasource=helm depName=k8s-ephemeral-storage-metrics registryUrl=https://jmcgrath207.github.io/k8s-ephemeral-storage-metrics/chart
-      defaultVersion: "1.19.2"
+      defaultVersion: "1.21.3"
       defaultNamespace: monitoring
     nodeScheduling:
       system:
@@ -1391,7 +1424,7 @@ components:
       defaultRepository: oci://ghcr.io/ai-dynamo/grove
       defaultChart: grove-charts
       # renovate: datasource=docker depName=ghcr.io/ai-dynamo/grove/grove-charts
-      defaultVersion: "v0.1.0-alpha.14"
+      defaultVersion: "v0.1.0-alpha.17"
       defaultNamespace: dynamo-system
     nodeScheduling:
       system:
@@ -1444,6 +1477,13 @@ components:
         tolerationPaths:
           - dynamo-operator.controllerManager.tolerations
           - nats.podTemplate.merge.spec.tolerations
+    # The one path the opt-in dynamo-snapshot mixin sets: it turns on the
+    # operator's checkpoint/restore feature, which needs the snapshot component
+    # installed first. The chart default is false. A mixin that introduces
+    # dynamo-platform with a valuesFile or another path is warned about until
+    # v2.0.0 and fails from then (docs/user/deprecations.md).
+    mixinSafeOverridePaths:
+      - dynamo-operator.checkpoint.enabled
     # What the planner queries at ai-dynamo/dynamo v1.6.2
     # (components/src/dynamo/planner/monitoring/traffic_metrics.py), in
     # frontend and router mode, plus the engines' speculative-decoding
@@ -1462,6 +1502,52 @@ components:
           - vllm:spec_decode_num_(accepted_tokens|drafts)_total
           - sglang:spec_accept_length
           - trtllm_spec_decode_acceptance_length
+
+  # Snapshot (github.com/ai-dynamo/snapshot): GPU checkpoint/restore, not the
+  # `aicr snapshot` command. Opt-in: no stock overlay references it, and the
+  # dynamo-snapshot mixin links it to dynamo-platform.
+  # The pin follows dynamo-platform: Dynamo 1.6.2 declares 0.2.0, and 0.3.0
+  # breaks its restore.
+  # No ownsCRDs: the chart's crd-installer applies the CRDs on every rollout.
+  # No testTier: values.yaml has no GPU reference, so the harness picks deploy.
+  - name: snapshot
+    displayName: Snapshot
+    class: ops
+    valueOverrideKeys:
+      - snapshot
+    healthCheck:
+      assertFile: checks/snapshot/health-check.yaml
+    helm:
+      defaultRepository: oci://ghcr.io/ai-dynamo/snapshot
+      defaultChart: snapshot
+      # renovate: datasource=docker depName=ghcr.io/ai-dynamo/snapshot/snapshot
+      defaultVersion: "0.2.0"
+      # The chart's installation guide gives the privileged node agent a
+      # namespace of its own and runs workloads in others.
+      defaultNamespace: snapshot
+    # The checkpoint store is a ReadWriteMany claim by default (the chart's
+    # pvc template hard-codes the access mode), and AICR ships no shared
+    # storage, so the class is a bundle-time input: --shared-storage-class.
+    sharedStorageClassPaths:
+      - storage.pvc.storageClass
+    validations:
+      # Advisory: without a class, the claim binds only on a cluster whose
+      # default StorageClass supports ReadWriteMany.
+      - function: CheckSnapshotSharedStorageClass
+        severity: warning
+    nodeScheduling:
+      system:
+        nodeSelectorPaths:
+          - operator.nodeSelector
+        tolerationPaths:
+          - operator.tolerations
+      accelerated:
+        nodeSelectorPaths:
+          - daemonset.nodeSelector
+        # The chart lists these after a fixed tolerate-all entry, so they
+        # widen nothing; only the node selector places the agent.
+        tolerationPaths:
+          - daemonset.tolerations
 
   - name: agentgateway-crds
     displayName: agentgateway-crds
@@ -1489,6 +1575,23 @@ components:
       # renovate: datasource=docker depName=cr.agentgateway.dev/charts/agentgateway-crds
       defaultVersion: v1.7.0
       defaultNamespace: agentgateway-system
+
+  - name: gateway-api-crds
+    displayName: gateway-api-crds
+    class: ops
+    valueOverrideKeys:
+      - gatewayapicrds
+    healthCheck:
+      assertFile: checks/gateway-api-crds/health-check.yaml
+    # Manifest-only: the Kubernetes Gateway API standard-channel CRDs and the
+    # Gateway API Inference Extension CRDs, for an inference gateway other
+    # than agentgateway to depend on. Its ref lists the files vendored under
+    # components/agentgateway-crds/manifests/ rather than a copy. No shipped
+    # recipe enables it; see docs/integrator/data-extension.md before enabling
+    # it next to agentgateway-crds.
+    helm:
+      defaultRepository: ""
+      defaultNamespace: gateway-api-system
 
   - name: agentgateway
     displayName: agentgateway
@@ -1539,9 +1642,10 @@ components:
 
   # Knative Serving is two components because it spans two namespaces: the
   # operator chart, and the KnativeServing resource the operator turns into
-  # Serving and Kourier. Both are opt-in: no stock overlay or mixin references
-  # them (TestKnativeRegisteredWithoutOverlay). An adopting overlay adds both,
-  # with knative-serving depending on knative-operator.
+  # Serving and Kourier. Only the Run:ai inference leaves reference them
+  # (TestKnativeRegisteredAdoptedOnlyByRunaiInferenceOverlays); everywhere
+  # else both are opt-in. An adopting overlay adds both, with knative-serving
+  # depending on knative-operator.
   - name: knative-operator
     displayName: Knative Operator
     class: ops
@@ -1625,9 +1729,10 @@ components:
         tolerationPaths:
           - controllerManager.tolerations
 
-  # LeaderWorkerSet (ADR-024): registered so a custom overlay can opt in, but
-  # referenced by no stock overlay or mixin. TestLWSRegisteredWithoutOverlay
-  # keeps it that way until an adopting recipe amends the ADR.
+  # LeaderWorkerSet (ADR-024): registered so a custom overlay can opt in, and
+  # referenced only by the Run:ai inference leaves the ADR's adoption
+  # amendment names. TestLWSRegisteredAdoptedOnlyByRunaiInferenceOverlays
+  # keeps it that way until a further amendment adds a recipe.
   #
   # No ownsCRDs: the LeaderWorkerSet CRD uses spec.conversion.strategy:
   # Webhook, which the ownsCRDs audit excludes. A pin bump therefore needs the
@@ -1682,6 +1787,12 @@ components:
     # the primary release (#929); this flag extends the helm-diff
     # bypass to the manifest-bearing folder. See #1666.
     manifestsUseChartCRDs: true
+    # disableValidation also hides the cluster's API versions from
+    # helm-diff, and the JobSet subchart fails its render when
+    # ServiceMonitor is absent (jobset.prometheus.enable), which failed
+    # every `helmfile diff` and `helmfile apply`. See #4346.
+    diffAPIVersions:
+      - monitoring.coreos.com/v1/ServiceMonitor
     healthCheck:
       assertFile: checks/kubeflow-trainer/health-check.yaml
     upgrades:
@@ -1735,8 +1846,8 @@ components:
   # components/kubeflow-training-operator/manifests/training-operator.yaml for
   # provenance and the deliberate differences). The CRDs are in the vendored
   # manifests, so the health check's CRD assertions anchor there and the
-  # component has no crds.yaml. Added by the Run:ai leaves, which also map the
-  # image tag to its version for the Run:ai operator in
+  # component has no crds.yaml. Added by the Run:ai training leaves, which
+  # also map the image tag to its version for the Run:ai operator in
   # components/runai-cluster/values.yaml. See #3302 (Phase 1.3).
   - name: kubeflow-training-operator
     displayName: Kubeflow Training Operator
@@ -1776,8 +1887,8 @@ components:
   # the health check's CRD assertion anchors there and the component has no
   # crds.yaml. Run:ai needs no value in components/runai-cluster/values.yaml
   # for it: unlike the training operator, it reads this operator's version
-  # straight from the image reference. Added by the Run:ai leaves. See #3302
-  # (Phase 3).
+  # straight from the image reference. Added by the Run:ai training leaves.
+  # See #3302 (Phase 3).
   - name: mpi-operator
     displayName: Kubeflow MPI Operator
     class: ops
@@ -1837,8 +1948,8 @@ components:
       # version: every image the chart renders, and every operand image
       # runai-operator deploys (agent, cluster-sync and the other
       # nvcr.io/nvidia/runai-oss images it runs). The chart does not render
-      # the operands, so the BOM does not list them, and NGC tags the two
-      # sets independently.
+      # the operands, so components/runai-cluster/images.yaml declares them,
+      # and NGC tags the two sets independently.
       # renovate: datasource=helm depName=runai-cluster registryUrl=https://helm.ngc.nvidia.com/nvidia/runai-oss
       defaultVersion: "3.0.26"
       # SHA-256 of runai-cluster-3.0.26.tgz as served by NGC (matches the
@@ -1871,9 +1982,9 @@ components:
   # TrainingRuntime); the chart does not install Trainer. A referencing
   # recipe therefore needs two things this registry entry cannot supply:
   #
-  #   1. kubeflow-trainer in componentRefs, declared in the overlay at the
-  #      version NVCRE supports (below); the platform-kubeflow mixin brings
-  #      the registry default instead. dependencyRefs only
+  #   1. kubeflow-trainer in componentRefs, either from the platform-kubeflow
+  #      mixin at the registry default or declared in the overlay at the
+  #      version NVCRE supports (below). dependencyRefs only
   #      orders components that are already present; it does not add one,
   #      and naming an absent component fails resolution outright
   #      (ValidateDependencies: "references unknown dependency").
@@ -1897,8 +2008,9 @@ components:
   #
   # NVCRE pins kubeflowTrainerVersion = "v2.2.1", and its `setup status`
   # reports any other Trainer as unsupported. The registry's kubeflow-trainer
-  # default is newer, so an NVCRE overlay declares Trainer at 2.2.1 rather
-  # than taking it from platform-kubeflow (#3949).
+  # default is newer. The H100 overlays take that default from
+  # platform-kubeflow, on which the CRE checks have passed on aks x h100 only;
+  # the GB300 overlay declares Trainer at 2.2.1 instead (#3949).
   #
   # Only the overlays in nvcreAdoptingOverlays reference this component
   # (TestNVCRERegisteredAdoptedOnlyByQualifiedOverlays); ADR-025 admits them.
@@ -2151,7 +2263,7 @@ components:
       defaultRepository: https://helm.ngc.nvidia.com/nvidia/topograph
       defaultChart: topograph/topograph
       # renovate: datasource=helm depName=topograph registryUrl=https://helm.ngc.nvidia.com/nvidia/topograph
-      defaultVersion: "1.1.0"
+      defaultVersion: "1.2.0"
       defaultNamespace: topograph
     nodeScheduling:
       system:
@@ -2188,7 +2300,7 @@ components:
       defaultRepository: https://helm.ngc.nvidia.com/nvidia/topograph
       defaultChart: topograph/topograph
       # renovate: datasource=helm depName=topograph registryUrl=https://helm.ngc.nvidia.com/nvidia/topograph
-      defaultVersion: "1.1.0"
+      defaultVersion: "1.2.0"
       defaultNamespace: topograph
     nodeScheduling:
       system:
@@ -2361,11 +2473,13 @@ components:
       - prometheusadapterocp
     healthCheck:
       assertFile: checks/prometheus-adapter-ocp/health-check.yaml
+    upgrades:
+      file: components/prometheus-adapter-ocp/upgrades.yaml
     helm:
       defaultRepository: https://prometheus-community.github.io/helm-charts
       defaultChart: prometheus-community/prometheus-adapter
       # renovate: datasource=helm depName=prometheus-adapter registryUrl=https://prometheus-community.github.io/helm-charts
-      defaultVersion: 5.3.0
+      defaultVersion: 5.4.2
       defaultNamespace: monitoring
     nodeScheduling:
       system:

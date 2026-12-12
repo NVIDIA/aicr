@@ -177,6 +177,9 @@ func TestSkeleton(t *testing.T) {
 		assertApplication(ctx, t, third, "30m")
 		first = third
 	})
+	t.Run("a resource the API server rejects fails the rollout before any sync", func(t *testing.T) {
+		rejectedAtComparison(ctx, t, first)
+	})
 	t.Run("a failed sync left behind by a recovery does not keep the runtime NotReady", func(t *testing.T) {
 		failedSyncRecovers(ctx, t, first)
 	})

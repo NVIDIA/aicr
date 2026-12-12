@@ -49,7 +49,7 @@ top-level folder named like a component folder, three digits and a hyphen such
 as `001-gpu-operator/`, is replaced or removed whatever it holds, even one you
 created. So is a top-level file the new bundle also writes, such as
 `README.md`, along with
-`provenance.yaml`, `undeploy.sh` and an empty `static/` or `sources/`. Any
+`provenance.yaml`, `undeploy.sh` and an empty `static/`, `sizing/` or `sources/`. Any
 other file, including one under a directory such as `data/`, is replaced or
 removed only when the new bundle writes a file at the same path, or the
 earlier bundle's `checksums.txt` lists it and its content still matches, such
@@ -524,18 +524,22 @@ profile's owned paths are locked. The lock is enforced per surface:
   directory. An existing install that sets these values at install time
   fails after upgrading; see the
   [upgrade note](component-catalog.md#gpu-operator-and-nvidia-dra-driver-gpu-argocd-helm-rejects-install-time-driver-ownership-values).
-- **Component presence (the synthetic `enabled` owned path)**: not
-  changeable by selecting a different profile value — profile fragments
-  cannot assign `enabled`, so no `--profile` choice adds or removes a
+- **Component presence (the synthetic `enabled` owned path)**: profile
+  fragments cannot assign `enabled`, so no `--profile` choice adds a
   component. The lock rejects removing (or bundle-subsetting away) an
   owned component; changing which components are present is a
   catalog/composition change. A component the profile references as
   `optional` has no presence lock: it may be removed, and its owned
   value paths are enforced only when it ships.
+- **Install gate (the root `install` owned path)**: a profile value may
+  set `install: false` on a composed component, as Mistral's
+  `mistral-managed` does for the GPU Operator. The component stays in
+  the recipe, and in the bundle's `recipe.yaml`, but is not deployed. A
+  bundle-time `<component>:install=…` that differs from the selected
+  value is rejected in both directions.
 
-Change owned **value** paths by regenerating with
-`aicr recipe --profile name=value` instead; component presence is not
-affected by reselection.
+Change owned **value** paths, including an `install` gate, by
+regenerating with `aicr recipe --profile name=value` instead.
 
 `--set` is scalar-only. For list or object values use `--set-json` (inline JSON)
 or `--set-file` (value read from a file); both deep-merge objects and replace
@@ -555,14 +559,86 @@ LoadBalancer provider, `--set agentgateway:serviceType=ClusterIP` gives the
 gateway a ClusterIP Service instead, to which source ranges do not apply. See
 [Inference Gateway Network Exposure](component-catalog.md#inference-gateway-network-exposure).
 
-### Size controllers for large clusters
+### Size controller memory to the cluster
 
 Some controllers' memory grows with node count. The controllers below ship
 default memory **limits** that cover clusters of about 2500 nodes, in the
 recipes each row names; a row with no recipe applies to all of them. Their
-**requests** are sized for small clusters, so a large cluster schedules them
-with far less reserved than they use. On large clusters, raise the requests so
-the scheduler reserves memory on the system nodes:
+**requests** are sized for small clusters.
+
+**Smaller clusters: state a GPU node count and ask for sizing.**
+`aicr bundle --nodes N --size-memory` lowers the memory of each controller
+that has a sizing table (`recipes/components/<name>/sizing.yaml`) to the
+measured tier covering N GPU nodes. Today that is the GPU Operator, whose
+tiers lower its memory limit. Sizing only lowers a value: each request and
+limit a tier names becomes the smaller of the recipe's value and the tier's.
+`--nodes` alone sizes nothing, and `--size-memory` without a node count
+(`--nodes`, or `scheduling.nodes` in `--config`) is rejected. Without `--size-memory`, or with a count above the highest tier, the
+rendered values are unchanged; an `argocd-helm` bundle carries the sizing rows
+either way. Sizing never touches a path set by the recipe's inline overrides,
+a profile-locked path, a `--dynamic` path, or a `--set`, `--set-json` or
+`--set-file` override, and a bundle whose count and override leave a memory
+request above its limit at the selected tier fails. That check does not see
+a `--dynamic` request, whose value arrives at install: one above the sized
+limit is rejected by the API server then. Make `limits.memory` dynamic
+together with the request. When `--size-memory`
+changes nothing, the bundle logs a warning: the OpenShift GPU Operator
+components have no sizing table, and the Kind recipes set the operator's
+memory themselves.
+
+```bash
+aicr bundle --recipe recipe.yaml --nodes 200 --size-memory --output ./bundles
+```
+
+Count the GPU nodes the cluster will reach before you next regenerate the
+bundle: a count too high leaves the memory higher than the cluster needs,
+up to the recipe's own values, while one too low risks OOM kills. A cluster with a large CPU pool or far more pods per node
+than usual should state a higher count or override; a tier's readings record
+the cluster's total nodes, and its pods where known.
+
+Turning sizing on, or changing the count across a tier bound, changes the pod
+template of each sized controller, so the controller restarts. This applies
+to a regenerated bundle and to `deployer.sizing.nodeCount` set at install or
+upgrade. A count that stays within a tier restarts nothing.
+
+An `argocd-helm` bundle sizes its upstream charts at install time instead,
+from the root value `deployer.sizing.nodeCount`, which defaults to the bundle's
+`--nodes` when it was generated with `--size-memory`, and to 0 otherwise.
+Generate a bundle meant for clusters of different sizes without
+`--size-memory`, and set the count when installing. `repoURL` is the registry
+namespace the bundle was published to; a bundle pushed with
+`--output oci://` already carries it:
+
+```bash
+helm install aicr-bundle . \
+  --set repoURL=oci://ghcr.io/myorg \
+  --set deployer.sizing.nodeCount=200
+```
+
+With `--vendor-charts` the charts are sized when the bundle is generated,
+like local charts, so pass `--nodes` and `--size-memory` then. Setting
+`deployer.sizing.nodeCount` at install changes nothing for them, neither
+lowering nor raising their memory. A cluster that outgrows the count the
+bundle was generated with needs a regenerated bundle.
+
+Each sized child Application carries `aicr.run/sizing-node-count`, and
+`aicr.run/sizing-tier` naming the selected tier when that tier lowers a
+value. A component's own root-chart values still win over the tier the
+annotation names, and so does a `--dynamic`
+path: a request or limit made dynamic is not sized. The chart does not compare
+quantities, so an install-time request above the selected limit is rejected
+by the API server when Argo CD syncs, not by `helm install`.
+
+A memory request raised when the bundle is generated is handled differently: a
+tier whose limit is below that request leaves the limit unchanged at install,
+with no error and no `aicr.run/sizing-tier` annotation. To keep that tier's
+limit, keep the request at or below it and leave `limits.memory` alone.
+Raising `limits.memory` with the request also builds, but a limit you set is
+no longer sized: it stays at your value at every node count.
+
+**Large clusters: raise the requests** so the scheduler reserves memory on
+the system nodes. A large cluster otherwise schedules these controllers with
+far less reserved than they use:
 
 | Controller | Override key | Resources path |
 |---|---|---|
@@ -574,11 +650,24 @@ the scheduler reserves memory on the system nodes:
 The Network Operator limit is sized for large clusters only in the generic
 GB300 recipe. Other recipes keep a lower limit (2Gi on OKE, the chart default
 elsewhere), so raise `limits.memory` together with the request there: a
-request above its limit is rejected.
+request above its limit is rejected. The same holds for the GPU Operator when
+you request memory sizing (`--size-memory`): every tier up to 2000 GPU nodes lowers its limit
+below 4Gi, so a raised request needs `limits.memory` with it.
+
+The multus DaemonSet (`kube-multus-ds`), which the Network Operator deploys per
+node from the `NicClusterPolicy`, is not sized by AICR either. The NVKE GB200,
+NVKE Vera Rubin NVL72, OKE GB300 and OKE L40S policies set a fixed
+`containerResources` entry for its `kube-multus` container: requests of 100m CPU
+and 50Mi memory, a 500Mi memory limit and no CPU limit. Without that entry the
+operator applies a 50Mi memory limit, which OOM-kills the container, and a 100m
+CPU limit equal to the request, which throttles it on pod start. These are
+manifest constants, not cluster-size tiers,
+because multus memory follows pods starting on a node, not cluster size, and
+they have no `--set` path.
 
 The NIC configuration daemon, a per-node DaemonSet whose pods each cache every
 `NicDevice` in the cluster, is not sized by AICR. The generic GB300 and NVKE
-VR200 recipes' `NicClusterPolicy` sets no resources for it, so the Network
+Vera Rubin NVL72 recipes' `NicClusterPolicy` sets no resources for it, so the Network
 Operator applies its own default (100m CPU and 512Mi memory requests, 5Gi
 memory limit). To set them yourself, use the `networkoperator` values path
 `nicConfigurationOperator.configurationDaemon.resources`, which the policy
@@ -601,13 +690,16 @@ Earlier releases documented overriding `limits.memory` alone, which kept
 AICR's own requests. That command now fails: add `requests.memory` and
 `requests.cpu` to it.
 
-The `helm`, `helmfile`, `terraform`, `argocd`, and `argocd-helm` deployers
+The `helm`, `helmfile`, `terraform`, `argocd`, `argocd-helm`, and `fleet` deployers
 render this manifest when the bundle is generated, so the install-time overrides
 below do not reach it. A `flux` bundle ships the manifest as a template, and Flux renders
 it at install time from the values in `network-operator-post/helmrelease.yaml`.
 Set `spec.values.network-operator.nicConfigurationOperator.configurationDaemon.resources`
 there to resize the daemon without regenerating the bundle, with the same three
-fields: an override missing either memory value fails when Flux renders the
+fields. Under `flux`, as under the other deployers, `aicr bundle` refuses an
+override missing either memory value. The exception is `flux` alone: its
+check skips `network-operator` when a `--dynamic` path is declared for it. A
+value edited in the HelmRelease afterwards is checked when Flux renders the
 release.
 
 At bundle time, scope each resources path in the table with its override key:
@@ -615,6 +707,7 @@ At bundle time, scope each resources path in the table with its override key:
 ```bash
 aicr bundle --recipe recipe.yaml \
   --set gpuoperator:operator.resources.requests.memory=4Gi \
+  --set gpuoperator:operator.resources.limits.memory=8Gi \
   --set networkoperator:operator.resources.requests.memory=8Gi \
   --set networkoperator:maintenance-operator-chart.operator.resources.requests.memory=8Gi \
   --set nodewright:controllerManager.manager.resources.requests.memory=8Gi \
@@ -645,6 +738,62 @@ reverts them.
 
 These overrides only change requests and limits. Free memory on the system
 nodes still decides whether the controllers fit.
+
+### Schedule and tune the generic GB300 NicClusterPolicy
+
+The generic GB300 recipe's `NicClusterPolicy` is a recipe manifest, not part
+of the Network Operator chart. It reads these `networkoperator` values:
+
+| Values path | Sets in the policy | Recipe value |
+|---|---|---|
+| `nicClusterPolicy.tolerations` | Tolerations of the fabric DaemonSets: the DOCA driver, the RDMA shared device plugin and the NIC configuration daemon | `nvidia.com/gpu` and `CriticalAddonsOnly` |
+| `nicClusterPolicy.deploymentTolerations` | Tolerations of the Deployments the operator creates from the policy | `CriticalAddonsOnly` |
+| `nicClusterPolicy.deploymentNodeAffinity` | Node affinity of those Deployments | none |
+| `ofedDriver.upgradePolicy.maxParallelUpgrades` | Nodes whose DOCA driver is upgraded at once; `0` is no limit | `1` |
+| `ofedDriver.upgradePolicy.drain.timeoutSeconds` | Drain timeout of a driver upgrade; `0` waits without a limit | `300` |
+| `ofedDriver.repoConfig.name` | ConfigMap of package repositories mounted into the DOCA build, for a kernel that comes from one | none; `repoConfig` is left out |
+
+The scheduling flags (`--system-node-selector`, `--system-node-toleration`,
+`--accelerated-node-selector`, `--accelerated-node-toleration`) do not reach
+the policy. Set the affinity or a toleration list with `--set-json`. An
+affinity object is merged key by key into the recipe's, which is empty by
+default; lists inside it are replaced. A toleration list replaces the
+recipe's, so repeat the entries you want to keep. `[]` leaves the list out
+of the policy; a recipe whose values do not set a list gets the entries in
+the table:
+
+```bash
+aicr bundle --recipe recipe.yaml \
+  --set-json 'networkoperator:nicClusterPolicy.tolerations=[{"key":"nvidia.com/gpu","operator":"Exists"},{"key":"CriticalAddonsOnly","operator":"Exists"},{"key":"example.com/reserved","operator":"Exists"}]' \
+  --output ./bundles
+```
+
+Set the other values with `--set`:
+
+```bash
+aicr bundle --recipe recipe.yaml \
+  --set networkoperator:ofedDriver.upgradePolicy.maxParallelUpgrades=18 \
+  --set networkoperator:ofedDriver.repoConfig.name=kernel-ppa \
+  --output ./bundles
+```
+
+Each upgrade-policy number must be a whole number from `0` to `999999`. Any
+other value fails the bundle. The exception is a `flux` bundle with a
+`--dynamic` path on the Network Operator: `aicr bundle` skips the check
+there, and the release fails when Flux renders it.
+
+Set `ofedDriver.repoConfig.name` only when that ConfigMap exists in the
+Network Operator's namespace. `--set` converts any name it can read as a
+number, and the policy then carries the converted text, not the name:
+`00123` becomes `123`, `6.10` becomes `6.1`, `1e3` becomes `1000`, and `inf`
+becomes `+Inf`. That covers a name made of digits, with or without a decimal
+point or an exponent, a hexadecimal float such as `0x1p4`, and the words
+`inf`, `infinity` and `nan`. Give such a name with `--set-json` and quotes:
+`--set-json 'networkoperator:ofedDriver.repoConfig.name="6.10"'`.
+
+As with the daemon resources above, the policy is rendered when the bundle is
+generated under every deployer except `flux`, so a `--dynamic` path on these
+values takes an install-time value only there.
 
 ### Required and install-time secret inputs
 
@@ -785,11 +934,31 @@ time. `flux` renders those manifests at reconcile time, with the dynamic
 values from the ConfigMap that each `-pre` or `-post` HelmRelease
 references.
 
+`aicr bundle` also renders the manifests of a `flux` bundle once, with the
+bundle-time values, and discards the result, so values that a template
+rejects with `fail` fail the bundle before it reaches the cluster. It
+skips a component that has a `--dynamic` path, because that path's value is
+completed in the ConfigMap at install time, and logs a warning that names
+the component and its `--dynamic` paths. Flux reports a template that
+rejects the result when it reconciles the release.
+
+That check uses AICR's own renderer, not Helm, and only a template's own
+`fail` refuses the bundle. For the check alone, `default` follows Helm's rule
+and returns its fallback for `false`, `0` and an empty list or map, so that
+`default` does not steer the check away from what Helm does; the other
+deployers keep such a value when they render. A manifest that the renderer
+cannot evaluate, such as one in an external `--data` directory that uses
+`.Release.Name`, `include` or `required`, is logged as not checked and left
+for Flux to render. The other deployers render with AICR's renderer when the
+bundle is built, so they refuse such a manifest. The check also leaves out a
+file whose name starts with `_`, which Helm treats as a partial and does not
+render on its own; the other deployers render it like any other manifest.
+
 A component whose presence a configuration profile owns cannot be removed
 at all — `enabled=false` on it is rejected regardless of the rule above.
 NVSentinel is in that position on the AKS family, whose `gpuStack`
-profile names it. On the GKE-COS and OKE families the `gpuStack` profile
-references NVSentinel as optional, so `--set nv-sentinel:enabled=false`
+profile names it. On the GKE-COS, OKE and Mistral families the `gpuStack`
+profile references NVSentinel as optional, so `--set nv-sentinel:enabled=false`
 removes it, for example when NVSentinel is deployed outside AICR. The
 profile's `labeler.assumeDriverInstalled` value still applies whenever
 the bundle includes NVSentinel. A recipe generated by an earlier release

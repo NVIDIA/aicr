@@ -13,7 +13,7 @@ You need `aws`, `kubectl`, `helm`, `oras`, `yq`, `envsubst`, `gh` and the
 - an EKS cluster on Kubernetes 1.34 or later;
 - a system node group and a GPU node group, the GPU nodes on Ubuntu (AICR's
   EKS training recipes require Ubuntu GPU nodes);
-- Argo CD v3.4.2 installed in `argocd` ([Argo CD](argocd.md));
+- Argo CD v3.6.4 installed in `argocd` ([Argo CD](argocd.md));
 - a cluster without other installations of the stack's components, such as GPU
   Operator, cert-manager or the Prometheus stack. The operator never adopts
   resources it did not create.

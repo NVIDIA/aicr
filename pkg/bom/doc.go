@@ -19,7 +19,14 @@
 //
 //   - ExtractImagesFromYAML walks rendered Helm output (or any K8s manifest
 //     bundle) and returns the unique sorted set of scalar `image:` references
-//     plus recognized structured `image:` and `scalingPodImage:` descriptors.
+//     plus recognized structured `image:` and `scalingPodImage:` descriptors,
+//     and the tagged or digested references a container passes to its
+//     process as a whole `args`, `command` or `env` value, or as the part
+//     after the first "=" in an `args` or `command` element that starts with
+//     "-". Shell commands are not parsed, so a reference inside one is not
+//     returned. Such a reference is returned when its registry host contains
+//     a "." or is "localhost", either with an optional port, and its tag is
+//     not a Kubernetes taint effect such as NoSchedule.
 //     Invalid members in a recognized descriptor return an error rather than
 //     silently producing an incomplete inventory.
 //   - ExtractImageSetFromYAML does the same but keeps operator-built driver
@@ -27,6 +34,15 @@
 //     node OS (and architecture) the operator appends.
 //   - ParseImageRef splits a container image string into registry, repository,
 //     tag, and digest components.
+//   - ParseDeclaredImages reads a component's images.yaml, the images its
+//     operator launches that no render shows, recorded against the chart
+//     version or the vendored operator image they were read for, and, when
+//     recorded for a chart version, the images its chart renders by tag, each
+//     with the values paths that pin it or the upstream issue that blocks
+//     pinning it.
+//   - IndexRenderedContainers indexes the containers of rendered YAML, and
+//     DeclaredImage.Resolve rebuilds a declared image's reference from them
+//     with its template.
 //   - BuildBOM assembles a CycloneDX 1.6 document from per-component image
 //     surveys, modeling AICR as the root component, each AICR component
 //     (gpu-operator, network-operator, ...) as an `application`, and each

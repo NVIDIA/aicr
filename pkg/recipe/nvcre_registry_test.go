@@ -41,6 +41,8 @@ var sha256DigestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 // cluster-scoped RBAC for every consumer of the overlay.
 var nvcreAdoptingOverlays = []string{
 	"overlays/gb300-eks-ubuntu-training-kubeflow.yaml",
+	"overlays/h100-eks-ubuntu-training-kubeflow.yaml",
+	"overlays/h100-aks-ubuntu-training-kubeflow.yaml",
 }
 
 // TestNVCRERegisteredAdoptedOnlyByQualifiedOverlays keeps the public CRE chart

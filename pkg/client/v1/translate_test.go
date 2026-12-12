@@ -403,3 +403,23 @@ func nonZeroFieldValue(t *testing.T, name string, typ reflect.Type, seed int) re
 	}
 	return reflect.Value{}
 }
+
+// The SDK takes criteria and allowlists as plain strings, so a caller written
+// against an earlier release still passes the earlier accelerator value.
+func TestToInternalCriteria_EarlierAcceleratorValue(t *testing.T) {
+	const earlier = "vr200"
+
+	got := ToInternalCriteria(&Criteria{Service: "rke2", Accelerator: earlier})
+	if got.Accelerator != recipe.CriteriaAcceleratorVeraRubinNVL72 {
+		t.Errorf("accelerator = %q, want %q", got.Accelerator, recipe.CriteriaAcceleratorVeraRubinNVL72)
+	}
+	if untouched := ToInternalCriteria(&Criteria{Accelerator: "h100"}); untouched.Accelerator != recipe.CriteriaAcceleratorH100 {
+		t.Errorf("a current value was rewritten to %q", untouched.Accelerator)
+	}
+
+	lists := ToInternalAllowLists(&AllowLists{Accelerators: []string{"h100", earlier}})
+	want := []recipe.CriteriaAcceleratorType{recipe.CriteriaAcceleratorH100, recipe.CriteriaAcceleratorVeraRubinNVL72}
+	if !reflect.DeepEqual(lists.Accelerators, want) {
+		t.Errorf("allowlist accelerators = %v, want %v", lists.Accelerators, want)
+	}
+}

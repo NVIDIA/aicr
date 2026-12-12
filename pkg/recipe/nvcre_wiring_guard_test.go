@@ -489,15 +489,16 @@ func (p *fileOverrideProvider) Source(path string) string {
 	return p.base.Source(path)
 }
 
-// TestNVCRETrainerRefMatchesMixin keeps the two copies of platform-kubeflow's
-// kubeflow-trainer ref, in the NVCRE leaf and in the catalog fragment, in step
-// with the mixin. They exist only to hold the Trainer version NVCRE supports
-// (#3949), so the version is the one field allowed to differ from the mixin,
-// and the two copies must hold the same one.
+// TestNVCRETrainerRefMatchesMixin keeps every copy of platform-kubeflow's
+// kubeflow-trainer ref, in an NVCRE-adopting overlay and in the catalog
+// fragment, in step with the mixin. A copy exists only to hold the Trainer
+// version NVCRE supports (#3949), so the version is the one field allowed to
+// differ from the mixin, and every copy must hold the same one. An adopting
+// overlay that composes the mixin instead carries no copy.
 func TestNVCRETrainerRefMatchesMixin(t *testing.T) {
 	const (
-		mixinPath = "mixins/platform-kubeflow.yaml"
-		leafPath  = "overlays/gb300-eks-ubuntu-training-kubeflow.yaml"
+		mixinName = "platform-kubeflow"
+		mixinPath = "mixins/" + mixinName + ".yaml"
 	)
 
 	embedded := func(t *testing.T, path string) []byte {
@@ -511,8 +512,29 @@ func TestNVCRETrainerRefMatchesMixin(t *testing.T) {
 
 	mixin := rawTrainerRef(t, mixinPath, embedded(t, mixinPath))
 	copies := map[string]map[string]any{
-		leafPath:    rawTrainerRef(t, leafPath, embedded(t, leafPath)),
 		catalogPath: rawTrainerRef(t, catalogPath, readEnablingNVCREFragmentYAML(t)),
+	}
+	for _, path := range nvcreAdoptingOverlays {
+		raw := embedded(t, path)
+		var doc struct {
+			Spec struct {
+				Mixins        []string         `yaml:"mixins"`
+				ComponentRefs []map[string]any `yaml:"componentRefs"`
+			} `yaml:"spec"`
+		}
+		if err := yaml.Unmarshal(raw, &doc); err != nil {
+			t.Fatalf("parse %s: %v", path, err)
+		}
+		declares := slices.ContainsFunc(doc.Spec.ComponentRefs, func(r map[string]any) bool {
+			return r["name"] == nvcreTrainerComponent
+		})
+		switch {
+		case declares:
+			copies[path] = rawTrainerRef(t, path, raw)
+		case !slices.Contains(doc.Spec.Mixins, mixinName):
+			t.Errorf("%s adopts nvcre but neither composes %s nor declares %s",
+				path, mixinName, nvcreTrainerComponent)
+		}
 	}
 	for _, p := range nvcreTrainerRefDrift(mixin, copies) {
 		t.Error(p)

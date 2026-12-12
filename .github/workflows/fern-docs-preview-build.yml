@@ -19,7 +19,9 @@
 # safe to run on fork PRs via the regular pull_request trigger.
 #
 # The companion workflow (fern-docs-preview-comment.yml) picks up the artifact,
-# builds the preview with DOCS_FERN_TOKEN, and posts the PR comment.
+# builds the preview with DOCS_FERN_TOKEN, and posts the PR comment. It does so
+# only for pull requests whose branch lives in this repository; for a pull
+# request from a fork this workflow still runs, and no preview is built.
 
 name: "Preview Fern Docs: Build"
 

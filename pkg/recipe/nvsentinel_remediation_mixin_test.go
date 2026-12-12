@@ -577,9 +577,8 @@ func TestSplitImageRef(t *testing.T) {
 }
 
 // TestRemediationRebootImageIsInitContainerImage pins the generic reboot Job's
-// image to the digest-pinned busybox already used for init containers. aicr
-// mirror cannot discover it (janitor-provider receives it as an env var), so
-// the scan matrix and the image docs are its only coverage.
+// image to the digest-pinned busybox already used for init containers, which
+// the image scan matrix covers.
 func TestRemediationRebootImageIsInitContainerImage(t *testing.T) {
 	const valuesPath = "components/nvsentinel/values.yaml"
 	data, err := defaultEmbeddedProvider.ReadFile(context.Background(), valuesPath)

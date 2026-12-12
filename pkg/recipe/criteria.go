@@ -26,6 +26,7 @@ import (
 	"strings"
 
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/header"
 	"aicr.run/pkg/recipe/oskind"
@@ -68,6 +69,7 @@ const (
 	CriteriaServiceMK8s    CriteriaServiceType = "mk8s"
 	CriteriaServiceNVKE    CriteriaServiceType = "nvke"
 	CriteriaServiceCKS     CriteriaServiceType = "cks"
+	CriteriaServiceMistral CriteriaServiceType = "mistral"
 )
 
 // ParseService parses a string into a CriteriaServiceType against this
@@ -116,6 +118,8 @@ func (r *CriteriaRegistry) ParseService(s string) (CriteriaServiceType, error) {
 		return CriteriaServiceNVKE, nil
 	case "cks", "coreweave":
 		return CriteriaServiceCKS, nil
+	case "mistral":
+		return CriteriaServiceMistral, nil
 	default:
 		if r.Has(FieldService, s) {
 			return CriteriaServiceType(normalizeCriteriaValue(s)), nil
@@ -129,7 +133,7 @@ func (r *CriteriaRegistry) ParseService(s string) (CriteriaServiceType, error) {
 // across `--data` configurations; for the union of static + registry
 // (including values contributed by `--data`), use AllCriteriaServiceTypes.
 func GetCriteriaServiceTypes() []string {
-	return []string{"aks", "bcm", "cks", "eks", "generic", "gke", "k0s", "kind", "lke", "metal3", "mk8s", "nvke", "ocp", "oke", "rke2"}
+	return []string{"aks", "bcm", "cks", "eks", "generic", "gke", "k0s", "kind", "lke", "metal3", "mistral", "mk8s", "nvke", "ocp", "oke", "rke2"}
 }
 
 // AllServiceTypes returns the union of the static OSS list and values
@@ -152,11 +156,58 @@ const (
 	CriteriaAcceleratorB200       CriteriaAcceleratorType = "b200"
 	CriteriaAcceleratorB300       CriteriaAcceleratorType = "b300"
 	CriteriaAcceleratorA100       CriteriaAcceleratorType = "a100"
+	CriteriaAcceleratorL4         CriteriaAcceleratorType = "l4"
 	CriteriaAcceleratorL40        CriteriaAcceleratorType = "l40"
 	CriteriaAcceleratorL40S       CriteriaAcceleratorType = "l40s"
 	CriteriaAcceleratorRTXPro6000 CriteriaAcceleratorType = "rtx-pro-6000"
-	CriteriaAcceleratorVR200      CriteriaAcceleratorType = "vr200"
+
+	CriteriaAcceleratorVeraRubinNVL72 CriteriaAcceleratorType = "vera-rubin-nvl72"
 )
+
+// CriteriaAcceleratorVR200 is the earlier spelling of
+// CriteriaAcceleratorVeraRubinNVL72. It is still accepted as input and
+// normalized to the replacement, so no resolved recipe carries it.
+//
+// Deprecated: use CriteriaAcceleratorVeraRubinNVL72. Removed in v2.0.0.
+const CriteriaAcceleratorVR200 CriteriaAcceleratorType = "vr200"
+
+// legacyAcceleratorAnchor is the docs/user/deprecations.md entry for the
+// earlier Vera Rubin accelerator value and the names built from it, and
+// legacyAcceleratorRemovedIn the release that stops accepting them.
+const (
+	legacyAcceleratorAnchor    = "earlier-vera-rubin-accelerator-value"
+	legacyAcceleratorRemovedIn = "v2.0.0"
+)
+
+// DeprecatedAcceleratorNotice returns the deprecation notice owed when raw is
+// a deprecated accelerator spelling, so a caller that only holds the request
+// text (an HTTP handler setting response headers) can announce it.
+func DeprecatedAcceleratorNotice(raw string) (deprecation.Notice, bool) {
+	if normalizeCriteriaValue(raw) != string(CriteriaAcceleratorVR200) {
+		return deprecation.Notice{}, false
+	}
+	return deprecation.Notice{
+		Subject:     fmt.Sprintf("accelerator %q", normalizeCriteriaValue(raw)),
+		Replacement: fmt.Sprintf("%q", string(CriteriaAcceleratorVeraRubinNVL72)),
+		RemovedIn:   legacyAcceleratorRemovedIn,
+		Anchor:      legacyAcceleratorAnchor,
+	}, true
+}
+
+// NormalizeDeprecated rewrites a deprecated criteria value to its replacement
+// and returns the notice owed for it. Loaders that decode criteria without
+// going through the Parse functions call it so that a file written against an
+// earlier release matches the same overlays as the current spelling.
+func (c *Criteria) NormalizeDeprecated() (deprecation.Notice, bool) {
+	if c == nil {
+		return deprecation.Notice{}, false
+	}
+	notice, deprecated := DeprecatedAcceleratorNotice(string(c.Accelerator))
+	if deprecated {
+		c.Accelerator = CriteriaAcceleratorVeraRubinNVL72
+	}
+	return notice, deprecated
+}
 
 // ParseAccelerator parses a string into a CriteriaAcceleratorType against
 // this registry. See (*CriteriaRegistry).ParseService for the
@@ -181,15 +232,21 @@ func (r *CriteriaRegistry) ParseAccelerator(s string) (CriteriaAcceleratorType, 
 		return CriteriaAcceleratorB300, nil
 	case "a100":
 		return CriteriaAcceleratorA100, nil
+	case "l4":
+		return CriteriaAcceleratorL4, nil
 	case "l40":
 		return CriteriaAcceleratorL40, nil
 	case "l40s":
 		return CriteriaAcceleratorL40S, nil
 	case "rtx-pro-6000":
 		return CriteriaAcceleratorRTXPro6000, nil
-	case "vr200":
-		return CriteriaAcceleratorVR200, nil
+	case string(CriteriaAcceleratorVeraRubinNVL72):
+		return CriteriaAcceleratorVeraRubinNVL72, nil
 	default:
+		if notice, deprecated := DeprecatedAcceleratorNotice(s); deprecated {
+			warnDeprecated(notice)
+			return CriteriaAcceleratorVeraRubinNVL72, nil
+		}
 		if r.Has(FieldAccelerator, s) {
 			return CriteriaAcceleratorType(normalizeCriteriaValue(s)), nil
 		}
@@ -201,7 +258,7 @@ func (r *CriteriaRegistry) ParseAccelerator(s string) (CriteriaAcceleratorType, 
 // types sorted alphabetically. For the union of static + registry, use
 // AllCriteriaAcceleratorTypes.
 func GetCriteriaAcceleratorTypes() []string {
-	return []string{"a100", "b200", "b300", "gb10", "gb200", "gb300", "h100", "h200", "l40", "l40s", "rtx-pro-6000", "vr200"}
+	return []string{"a100", "b200", "b300", "gb10", "gb200", "gb300", "h100", "h200", "l4", "l40", "l40s", "rtx-pro-6000", "vera-rubin-nvl72"}
 }
 
 // AllAcceleratorTypes returns the union of the static OSS list and values
@@ -403,10 +460,10 @@ func mergeCriteriaTypes(staticTypes, registered []string) []string {
 // Criteria represents the input parameters for recipe matching.
 // All fields are optional and default to "any" if not specified.
 type Criteria struct {
-	// Service is the Kubernetes service type (eks, gke, aks, oke, ocp, kind, lke, bcm, metal3, rke2, generic, k0s, mk8s, nvke, cks).
+	// Service is the Kubernetes service type (eks, gke, aks, oke, ocp, kind, lke, bcm, metal3, rke2, generic, k0s, mk8s, nvke, cks, mistral).
 	Service CriteriaServiceType `json:"service,omitempty" yaml:"service,omitempty"`
 
-	// Accelerator is the GPU/accelerator type (h100, h200, gb10, gb200, gb300, b200, b300, a100, l40, l40s, rtx-pro-6000, vr200).
+	// Accelerator is the GPU/accelerator type (h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000, vera-rubin-nvl72).
 	Accelerator CriteriaAcceleratorType `json:"accelerator,omitempty" yaml:"accelerator,omitempty"`
 
 	// Intent is the workload intent (training, inference).

@@ -24,6 +24,7 @@ import (
 	"log/slog"
 	"math"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -166,13 +167,24 @@ type ComponentRef struct {
 	// Type is the deployment type (Helm, Kustomize).
 	Type ComponentType `json:"type" yaml:"type"`
 
-	// Source is the repository URL or OCI reference.
+	// Source is the chart repository URL or OCI reference (for Helm), or the
+	// git repository URL (for Kustomize).
 	Source string `json:"source" yaml:"source"`
 
 	// Version is the chart/component version (for Helm).
 	Version string `json:"version,omitempty" yaml:"version,omitempty"`
 
-	// Tag is the image/resource tag (for Kustomize).
+	// ArchiveDigest is the sha256:<hex> of the chart archive (the .tgz, for
+	// OCI charts too) that Source, Chart and Version name: the registry
+	// entry's helm.defaultDigest, for a ref that keeps the entry's chart pin.
+	// Overlays and mixins cannot set it. Readers accept it a release before
+	// AICR generates it (ADR-022 §3): one that contradicts the registry's
+	// digest for the same archive is rejected (see PinnedArchiveDigest), a
+	// vendored chart is verified against it, and a bundle's recipe.yaml
+	// carries it as given.
+	ArchiveDigest string `json:"archiveDigest,omitempty" yaml:"archiveDigest,omitempty" schema:"emitted"`
+
+	// Tag is the git tag, branch or commit ID (for Kustomize).
 	Tag string `json:"tag,omitempty" yaml:"tag,omitempty"`
 
 	// ValuesFile is the path to the values file (relative to data directory).
@@ -287,11 +299,7 @@ func (ref *ComponentRef) ApplyRegistryDefaults(config *ComponentConfig) {
 			ref.Namespace = config.Helm.DefaultNamespace
 		}
 		if ref.Chart == "" && config.Helm.DefaultChart != "" {
-			chart := config.Helm.DefaultChart
-			if idx := strings.LastIndex(chart, "/"); idx >= 0 {
-				chart = chart[idx+1:]
-			}
-			ref.Chart = chart
+			ref.Chart = registryChartName(config.Helm.DefaultChart)
 		}
 	case ComponentTypeKustomize:
 		// Apply Kustomize defaults
@@ -311,7 +319,7 @@ func (ref *ComponentRef) ApplyRegistryDefaults(config *ComponentConfig) {
 	// into the shared registry config (see slice-aliasing overlay-merge
 	// anti-pattern in CLAUDE.md).
 	if len(ref.ManifestFiles) == 0 && len(config.ManifestFiles) > 0 {
-		ref.ManifestFiles = slices.Clone(config.ManifestFiles)
+		ref.ManifestFiles = currentRegistryManifests(config.Name, config.ManifestFiles)
 	}
 
 	// healthCheck.assertFile hydration is NOT performed in this method.
@@ -638,13 +646,17 @@ func walkStrings(node any, maxDepth int, visit func(path []string, s string) (st
 //     conversely, is rejected outright by the Helm-only Flux generator — see
 //     #1588.);
 //   - a Kustomize ref needs a Path to build from;
-//   - a Tag is only meaningful with a Source (git repo / OCI ref);
+//   - a Tag is only meaningful with a Source (a git repository);
+//   - a Kustomize ref's source, path and tag are each well formed (see
+//     KustomizeFieldProblem);
 //   - a Helm ref that is not manifest-only must pin a chart version — an
 //     empty version reaches Helm as "latest" through the helmfile/flux/argocd
-//     deployers (see #1615); and
+//     deployers (see #1615);
 //   - no deployer applies ComponentRef.Patches, so a ref that declares patch
 //     files is rejected rather than silently producing an unpatched bundle
-//     (see #1588).
+//     (see #1588); and
+//   - an archiveDigest is a well-formed sha256 digest on a Helm ref with a
+//     chart source, the only ref that names a chart archive.
 //
 // Keep these in lockstep with the localformat rules.
 func (ref *ComponentRef) coherenceProblem() string {
@@ -654,6 +666,17 @@ func (ref *ComponentRef) coherenceProblem() string {
 	if len(ref.Patches) > 0 {
 		return fmt.Sprintf("component %q declares patches, but no deployer applies patch files; "+
 			"remove `patches` (removing it does not change the generated bundle). See #1588.", ref.Name)
+	}
+
+	if ref.ArchiveDigest != "" {
+		if !helmDigestPattern.MatchString(ref.ArchiveDigest) {
+			return fmt.Sprintf("component %q has archiveDigest %q; it must be sha256:<64 lowercase hex>, "+
+				"the SHA-256 of the chart archive", ref.Name, ref.ArchiveDigest)
+		}
+		if !strings.EqualFold(string(ref.Type), string(ComponentTypeHelm)) || ref.Source == "" {
+			return fmt.Sprintf("component %q sets archiveDigest but names no chart archive; "+
+				"only a Helm ref with a chart source carries one", ref.Name)
+		}
 	}
 
 	hasTag, hasPath := ref.Tag != "", ref.Path != ""
@@ -759,6 +782,9 @@ func (ref *ComponentRef) coherenceProblem() string {
 			return fmt.Sprintf("component %q is Kustomize with tag %q but no source; a tag is only "+
 				"meaningful with a git source", ref.Name, ref.Tag)
 		}
+		if p := KustomizeFieldProblem(ref.Source, ref.Path, ref.Tag); p != "" {
+			return fmt.Sprintf("Kustomize component %q has %s", ref.Name, p)
+		}
 		// A Kustomize ref wraps a single primary source; the deployers reject a
 		// ref that also carries post-manifests (ManifestFiles). PreManifestFiles
 		// are pre-injected separately and remain supported.
@@ -777,6 +803,177 @@ func (ref *ComponentRef) coherenceProblem() string {
 			ref.Name, ref.Type, ComponentTypeHelm, ComponentTypeKustomize)
 	}
 	return ""
+}
+
+// KustomizeFieldProblem reports why the source, path and tag of a Kustomize
+// component do not name a kustomization to build, or "" when they do. The
+// deployers join the three into one build target (source//path?ref=tag) that
+// kustomize takes apart again, so each must stay inside its own part of that
+// target:
+//
+//   - source is a git repository URL in a form kustomize clones (see
+//     splitKustomizeSource). Its value is left out of the problem text,
+//     because a repository URL can carry credentials;
+//   - path carries no control character. With a source it is a path that
+//     stays inside the repository (a leading "/" is ignored, as kustomize
+//     ignores it) and carries no "?", and no "_git/" unless the source has
+//     one, because kustomize ends the repository at the first "_git/".
+//     Without a source it is a local directory;
+//   - tag is a git ref name or commit ID (see git-check-ref-format) that does
+//     not begin with "-" or "+", which git fetch reads as an option and as a
+//     forced update.
+//
+// Empty values are not judged here; which of the three a component must set
+// is a ComponentRef coherence rule.
+func KustomizeFieldProblem(source, path, tag string) string {
+	repoPath, problem := splitKustomizeSource(source)
+	if problem != "" {
+		return problem
+	}
+	if strings.ContainsFunc(path, unicode.IsControl) {
+		return fmt.Sprintf("path %q, which contains a control character", path)
+	}
+	if source != "" && path != "" {
+		if strings.Contains(path, "?") {
+			return fmt.Sprintf("path %q, which contains \"?\"; set the git ref in tag", path)
+		}
+		if rel := strings.TrimLeft(path, "/"); rel != "" && !filepath.IsLocal(filepath.FromSlash(rel)) {
+			return fmt.Sprintf("path %q, which does not stay inside the repository", path)
+		}
+		if strings.Contains(path, kustomizeGitRootMarker) && !strings.Contains(repoPath, kustomizeGitRootMarker) {
+			return fmt.Sprintf("path %q, which contains %q; kustomize ends the repository there",
+				path, kustomizeGitRootMarker)
+		}
+	}
+	if !isKustomizeTag(tag) {
+		return fmt.Sprintf("tag %q, which is not a git ref name or commit ID", tag)
+	}
+	return ""
+}
+
+// kustomizeGitRootMarker is the path element kustomize reads as the parent of
+// the repository root (the Azure DevOps URL layout), ahead of the "//" the
+// deployers put between source and path.
+const kustomizeGitRootMarker = "_git/"
+
+// splitKustomizeSource returns the part of a Kustomize source that follows its
+// host, or the reason kustomize would not clone the source as a git
+// repository. It follows the URL forms kustomize accepts
+// (sigs.k8s.io/kustomize/api/internal/git, NewRepoSpecFromURL): a build target
+// in any other form is read as a local directory. An empty source is not a
+// problem.
+func splitKustomizeSource(source string) (repoPath, problem string) {
+	if source == "" {
+		return "", ""
+	}
+	if strings.HasPrefix(source, "-") || strings.Contains(source, "?") ||
+		strings.ContainsFunc(source, isSpaceOrControl) {
+
+		return "", "a source that is not a git repository URL: it must not begin with \"-\" " +
+			"or contain whitespace, a control character or \"?\""
+	}
+
+	const notClonable = "a source that kustomize does not read as a git repository: use an https, " +
+		"http, ssh or file URL, user@host:path, or github.com/org/repo, and name the repository after the host"
+	rest, _ := cutPrefixFold(source, "git::")
+	scheme := ""
+	for _, prefix := range []string{"ssh://", "https://", "http://", "file://"} {
+		if after, found := cutPrefixFold(rest, prefix); found {
+			scheme, rest = prefix, after
+			break
+		}
+	}
+	if strings.Contains(rest, "//") {
+		return "", "a source with \"//\" after its scheme, where kustomize would end the repository"
+	}
+	// A file URL has no host: all of it is the repository.
+	repoPath = rest
+	if scheme != "file://" {
+		host, after, found := cutKustomizeHost(rest, scheme == "")
+		if !found {
+			return "", notClonable
+		}
+		// What kustomize takes for the host can be a user and password with
+		// nothing after them, or only a port.
+		if name := host[strings.LastIndex(host, "@")+1:]; name == "" || name[0] == ':' {
+			return "", "a source with no host name"
+		}
+		repoPath = after
+	}
+	if strings.Trim(repoPath, "/") == "" {
+		return "", notClonable
+	}
+	if _, after, found := strings.Cut(repoPath, kustomizeGitRootMarker); found {
+		if repo := strings.TrimSuffix(after, "/"); repo == "" || strings.Contains(repo, "/") {
+			return "", fmt.Sprintf("a source with more than the repository name after %q, "+
+				"where kustomize ends the repository", kustomizeGitRootMarker)
+		}
+	}
+	return repoPath, ""
+}
+
+// cutKustomizeHost returns the host of a Kustomize source whose scheme, if
+// any, is already removed, and what follows it. It reports false when
+// kustomize finds no host there.
+func cutKustomizeHost(rest string, noScheme bool) (host, after string, found bool) {
+	hostAndPath := rest
+	if user := kustomizeSCPUser.FindString(rest); user != "" {
+		hostAndPath = rest[len(user):]
+	}
+	// Without a scheme kustomize accepts user@host:path, and github.com with
+	// or without a user, and ends the host at a ":" that comes before any "/".
+	sep := strings.Index(hostAndPath, "/")
+	if noScheme {
+		lower := strings.ToLower(hostAndPath)
+		if hostAndPath == rest && !strings.HasPrefix(lower, "github.com/") && !strings.HasPrefix(lower, "github.com:") {
+			return "", "", false
+		}
+		if colon := strings.Index(hostAndPath, ":"); sep < 0 || (colon > 0 && colon < sep) {
+			sep = colon
+		}
+	}
+	if sep <= 0 {
+		return "", "", false
+	}
+	return hostAndPath[:sep], hostAndPath[sep+1:], true
+}
+
+// kustomizeSCPUser matches the user name kustomize requires before the host
+// of a user@host:path source.
+var kustomizeSCPUser = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9-]*@`)
+
+// cutPrefixFold is strings.CutPrefix for an ASCII lowercase prefix, ignoring
+// the case of s.
+func cutPrefixFold(s, prefix string) (string, bool) {
+	if len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix) {
+		return s[len(prefix):], true
+	}
+	return s, false
+}
+
+// isKustomizeTag reports whether tag is empty or a name git accepts as a ref
+// (git-check-ref-format --allow-onelevel) and git fetch reads as that ref
+// alone.
+func isKustomizeTag(tag string) bool {
+	if tag == "" {
+		return true
+	}
+	if tag == "@" || strings.HasPrefix(tag, "-") || strings.HasPrefix(tag, "+") ||
+		strings.HasSuffix(tag, ".") || strings.Contains(tag, "..") || strings.Contains(tag, "@{") ||
+		strings.ContainsAny(tag, "~^:?*[\\") || strings.ContainsFunc(tag, isSpaceOrControl) {
+
+		return false
+	}
+	for part := range strings.SplitSeq(tag, "/") {
+		if part == "" || strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".lock") {
+			return false
+		}
+	}
+	return true
+}
+
+func isSpaceOrControl(r rune) bool {
+	return unicode.IsSpace(r) || unicode.IsControl(r)
 }
 
 // IsManifestOnlyHelm reports whether a Helm-typed ref ships only local
@@ -953,8 +1150,9 @@ func (r *RecipeResult) NormalizeKind() error {
 // incoherent ones, in the required order: validate the profile contract;
 // reject refs named with the reserved deployer override key (all refs, enabled
 // or disabled); reject duplicate non-empty ref names; back-fill missing types
-// on enabled refs from the registry; canonicalize the type casing; then validate
-// coherence (which itself only inspects enabled refs). Boundaries
+// on enabled refs from the registry; canonicalize the type casing; validate
+// coherence (which itself only inspects enabled refs); then reject an enabled
+// ref's archiveDigest that contradicts its registry entry's. Boundaries
 // that produce a RecipeResult WITHOUT running ApplyRegistryDefaults — file load
 // (LoadFromFileWithProvider) and external adoption (client adoptRecipe) — call
 // this single method so these gates cannot drift or be partially applied
@@ -992,7 +1190,36 @@ func (r *RecipeResult) PrepareAndValidate() error {
 		return err
 	}
 	canonicalizeComponentTypes(r.ComponentRefs)
-	return r.ValidateCoherence()
+	if err := r.ValidateCoherence(); err != nil {
+		return err
+	}
+	return r.validateArchiveDigests()
+}
+
+// validateArchiveDigests rejects an enabled ref whose archiveDigest
+// contradicts the helm.defaultDigest its registry entry pins for the same
+// chart archive (see PinnedArchiveDigest). The registry is read only when an
+// enabled ref carries a digest.
+func (r *RecipeResult) validateArchiveDigests() error {
+	var registry *ComponentRegistry
+	for i := range r.ComponentRefs {
+		ref := r.ComponentRefs[i]
+		if ref.ArchiveDigest == "" || !ref.IsEnabled() {
+			continue
+		}
+		if registry == nil {
+			loaded, err := GetComponentRegistryFor(r.provider)
+			if err != nil {
+				return errors.PropagateOrWrap(err, errors.ErrCodeInternal,
+					"failed to load component registry to check archive digests")
+			}
+			registry = loaded
+		}
+		if _, err := PinnedArchiveDigest(ref, registry.Get(ref.Name)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // validateRefNames rejects duplicate non-empty component-ref names (enabled
@@ -1092,9 +1319,9 @@ type RecipeMetadataSpec struct {
 	Criteria *Criteria `json:"criteria,omitempty" yaml:"criteria,omitempty"`
 
 	// Mixins is a list of mixin names to compose into this overlay.
-	// Mixins are loaded from recipes/mixins/ and carry only constraints
-	// and componentRefs. This field is loader metadata and is stripped
-	// from the materialized recipe result.
+	// Mixins are loaded from recipes/mixins/ and carry only constraints,
+	// componentRefs, and requiredComponents (see [RecipeMixin]). This field
+	// is loader metadata and is stripped from the materialized recipe result.
 	Mixins []string `json:"mixins,omitempty" yaml:"mixins,omitempty"`
 
 	// Constraints are deployment assumptions/requirements.
@@ -1116,9 +1343,9 @@ type RecipeMetadataSpec struct {
 // RecipeMixinKind is the kind value for mixin files.
 const RecipeMixinKind = "RecipeMixin"
 
-// RecipeMixin represents a composable fragment that carries only constraints
-// and componentRefs. Mixins live in recipes/mixins/ and are referenced by
-// overlay spec.mixins fields.
+// RecipeMixin represents a composable fragment that carries only constraints,
+// componentRefs and the components it requires. Mixins live in
+// recipes/mixins/ and are referenced by overlay spec.mixins fields.
 type RecipeMixin struct {
 	Kind       string `json:"kind" yaml:"kind"`
 	APIVersion string `json:"apiVersion" yaml:"apiVersion"`
@@ -1128,6 +1355,10 @@ type RecipeMixin struct {
 	Spec struct {
 		Constraints   []Constraint   `json:"constraints,omitempty" yaml:"constraints,omitempty"`
 		ComponentRefs []ComponentRef `json:"componentRefs,omitempty" yaml:"componentRefs,omitempty"`
+		// RequiredComponents names components the recipe must already
+		// include, from its inheritance chain or an earlier mixin, for the
+		// mixin to apply.
+		RequiredComponents []string `json:"requiredComponents,omitempty" yaml:"requiredComponents,omitempty"`
 	} `json:"spec" yaml:"spec"`
 }
 
@@ -1151,6 +1382,10 @@ type RecipeMetadata struct {
 
 	// Spec contains the recipe specification.
 	Spec RecipeMetadataSpec `json:"spec" yaml:"spec"`
+
+	// renamedFrom is the metadata.name the file declared, when loading read
+	// it as the current name of an overlay renamed with its accelerator.
+	renamedFrom string
 }
 
 // ConstraintWarning represents a warning about an overlay that matched criteria

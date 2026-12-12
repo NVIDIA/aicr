@@ -160,6 +160,11 @@ type bundleRun struct {
 
 	// warnings stores warning messages to be added to deployment notes.
 	warnings []string
+
+	// profileGated holds the references the selected profile's install gate
+	// turned off. Deployers never see them, but recipe.yaml keeps them so a
+	// reload can hold their absence to the selected value.
+	profileGated []recipe.ComponentRef
 }
 
 // Option defines a functional option for configuring DefaultBundler.
@@ -323,6 +328,14 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	// a provider-preserving defensive copy — a struct copy keeps the bound
 	// provider, and a fresh ComponentRefs slice keeps type back-fill/
 	// canonicalization from mutating the caller's RecipeResult. See #1584.
+	//
+	// A recipe saved by an earlier release is bundled in the current
+	// spellings, on a copy: the bundle then names nothing by an earlier
+	// name, and the caller's recipe keeps the digest of its file.
+	if err := recipeResult.RenamedManifestNamedTwice(); err != nil {
+		return nil, err
+	}
+	recipeResult = recipeResult.InCurrentSpellings()
 	validated := *recipeResult
 	validated.ComponentRefs = append([]recipe.ComponentRef(nil), recipeResult.ComponentRefs...)
 	if err := validated.PrepareAndValidateWithContext(ctx); err != nil {
@@ -330,6 +343,7 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	}
 	recipeResult = &validated
 	profileBaseline := recipeResult
+	r.profileGated = profileGatedRefs(profileBaseline)
 
 	if err := r.enforceConfigurationOwnership(recipeResult); err != nil {
 		return nil, err
@@ -391,9 +405,6 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	if scopeErr := r.injectPromQLScrapeScope(recipeResult, platformRefs, componentValues); scopeErr != nil {
 		return nil, scopeErr
 	}
-	if warningErr := r.warnPeermemReadinessDisabled(ctx, recipeResult, componentValues); warningErr != nil {
-		return nil, warningErr
-	}
 	if nicErr := r.checkNFDNICLabelMismatch(componentValues, dynamicValues); nicErr != nil {
 		return nil, nicErr
 	}
@@ -406,6 +417,13 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 	if exposureErr := r.resolveAgentgatewayExposure(componentValues); exposureErr != nil {
 		return nil, exposureErr
 	}
+	// A value override can still spell the tuning accelerator the earlier
+	// way. Bring it to the current value before the locks compare it.
+	for component, values := range componentValues {
+		if notice, earlier := recipe.CanonicalTunedAccelerator(component, values); earlier {
+			warnDeprecated(notice)
+		}
+	}
 
 	if artifactErr := profileBaseline.ValidateArtifactLock(ctx, recipeResult.ComponentRefs, componentValues, dynamicValues); artifactErr != nil {
 		return nil, artifactErr
@@ -414,6 +432,14 @@ func (b *DefaultBundler) Make(ctx context.Context, recipeResult *recipe.RecipeRe
 		ctx, recipeResult.ComponentRefs, componentValues, dynamicValues,
 	); lockErr != nil {
 		return nil, lockErr
+	}
+	// After the locks: they compare against what the recipe and its profile
+	// declare, which is the AICR value, not the one deployed.
+	ResolveNodewrightTunedAccelerator(componentValues)
+	// After every value change: under Flux the warning renders manifest
+	// charts with these values, so they must be the ones Flux deploys.
+	if warningErr := r.warnPeermemReadinessDisabled(ctx, recipeResult, componentValues, dynamicValues); warningErr != nil {
+		return nil, warningErr
 	}
 
 	// Run component-specific validations against the SAME resolved values
@@ -507,7 +533,7 @@ var staleOutputFiles = []string{localformat.ProvenanceFileName, "undeploy.sh"}
 
 // staleOutputDirs are top-level directories of an earlier bundle that
 // publishing removes when they are empty.
-var staleOutputDirs = []string{"static", "sources"}
+var staleOutputDirs = []string{"static", "sizing", "sources"}
 
 // bundleStage is the private directory a single bundle is built in. When dir
 // is absent the stage sits beside it and one rename publishes it. When dir
@@ -1355,6 +1381,10 @@ func (b *DefaultBundler) buildDeployer(ctx context.Context, recipeResult *recipe
 			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 				"failed to collect component readiness gates")
 		}
+		sizingRows, err := b.installSizing(ctx, recipeResult, componentValues)
+		if err != nil {
+			return nil, err
+		}
 		return &argocdhelm.Generator{
 			RecipeResult:           recipeResult,
 			ComponentValues:        componentValues,
@@ -1367,6 +1397,8 @@ func (b *DefaultBundler) buildDeployer(ctx context.Context, recipeResult *recipe
 			ComponentPreManifests:  componentPreManifests,
 			ComponentPostManifests: componentPostManifests,
 			ComponentReadiness:     componentReadiness,
+			SizingRows:             sizingRows,
+			SizingNodeCount:        b.Config.SizingNodeCount(),
 			VendorCharts:           b.Config.VendorCharts(),
 			UpgradeNotice:          upgradeNotice,
 			Serial:                 b.Config.Serial(),
@@ -1667,7 +1699,7 @@ func (r *bundleRun) runDeployer(ctx context.Context, d deployer.Deployer, recipe
 		output.Files = append(output.Files, guidePath)
 		output.TotalSize += guideSize
 	}
-	recipeSize, writeErr := r.writeRecipeFile(recipeResult, dir)
+	recipeSize, writeErr := r.writeRecipeFile(r.emittedRecipe(recipeResult), dir)
 	if writeErr != nil {
 		return nil, nil, errors.Wrap(errors.ErrCodeInternal, "failed to write recipe file", writeErr)
 	}
@@ -1865,6 +1897,7 @@ func deployerResultNames(dt config.DeployerType, terraformChildModule bool) (typ
 func (b *DefaultBundler) extractComponentValues(ctx context.Context, recipeResult *recipe.RecipeResult) (map[string]map[string]any, error) {
 	componentValues := make(map[string]map[string]any)
 	provider := recipeResult.DataProvider()
+	sizedAny := false
 
 	for _, ref := range recipeResult.ComponentRefs {
 		if err := ctx.Err(); err != nil {
@@ -1876,6 +1909,11 @@ func (b *DefaultBundler) extractComponentValues(ctx context.Context, recipeResul
 		if err != nil {
 			return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal,
 				fmt.Sprintf("failed to resolve values for component %q", ref.Name))
+		}
+
+		plan, err := b.planSizing(ctx, recipeResult, &ref, values)
+		if err != nil {
+			return nil, err
 		}
 
 		// Apply user value overrides from --set flags.
@@ -1999,6 +2037,12 @@ func (b *DefaultBundler) extractComponentValues(ctx context.Context, recipeResul
 			}
 		}
 
+		sized, sizeErr := b.finishSizing(plan, &ref, values, provider)
+		if sizeErr != nil {
+			return nil, sizeErr
+		}
+		sizedAny = sizedAny || sized
+
 		// Requires every override, including --set-json/--set-file, to have
 		// already been applied; see validateRequiredNodeSelectors.
 		if err := b.validateRequiredNodeSelectors(ref.Name, values, provider, policy); err != nil {
@@ -2024,6 +2068,11 @@ func (b *DefaultBundler) extractComponentValues(ctx context.Context, recipeResul
 		}
 
 		componentValues[ref.Name] = values
+	}
+
+	if n := b.Config.SizingNodeCount(); n > 0 && !sizedAny {
+		slog.Warn("memory sizing was requested but changed nothing: no component in this bundle has a sizing table "+
+			"that lowers a value at this count, or overrides cover every value it names", "gpuNodes", n)
 	}
 
 	return componentValues, nil
@@ -3933,6 +3982,34 @@ func writeBinaryAttestation(dir, publishedDir string, data []byte) error {
 	return nil
 }
 
+// profileGatedRefs returns the references the selected profile's install gate
+// turned off, in recipe order.
+func profileGatedRefs(rr *recipe.RecipeResult) []recipe.ComponentRef {
+	var gated []recipe.ComponentRef
+	for i := range rr.ComponentRefs {
+		if rr.ProfileGatedOff(&rr.ComponentRefs[i]) {
+			gated = append(gated, rr.ComponentRefs[i])
+		}
+	}
+	return gated
+}
+
+// emittedRecipe is the recipe written to recipe.yaml: the deployed components
+// plus the ones the selected profile gated off.
+func (r *bundleRun) emittedRecipe(recipeResult *recipe.RecipeResult) *recipe.RecipeResult {
+	if len(r.profileGated) == 0 {
+		return recipeResult
+	}
+	emitted := *recipeResult
+	emitted.ComponentRefs = slices.Clone(recipeResult.ComponentRefs)
+	for _, ref := range r.profileGated {
+		if recipeResult.GetComponentRef(ref.Name) == nil {
+			emitted.ComponentRefs = append(emitted.ComponentRefs, ref)
+		}
+	}
+	return &emitted
+}
+
 // writeRecipeFile serializes the recipe to the bundle directory.
 // Uses deterministic YAML marshaling so the bundle's recipe.yaml is
 // byte-stable across runs — required because the file feeds checksums.txt
@@ -5021,16 +5098,17 @@ func (b *DefaultBundler) injectDRAChartVersionAnnotation(
 		// the OLM Subscription channel (gpu-operator-ocp-olm) as the
 		// rollout-trigger value instead.
 		//
-		// KNOWN LIMITATION: the channel pin (e.g. "v25.10") only
-		// changes on a channel re-pin, not on every operator update.
-		// With installPlanApproval: Automatic (the default —
-		// components/gpu-operator-ocp-olm/values.yaml), OLM can
-		// upgrade to newer CSVs inside the same channel — reloading
-		// the driver — without the channel string changing, so this
-		// annotation catches bundle-driven operator bumps (a recipe
-		// regenerated against a different channel) but NOT in-channel
-		// auto-upgrades. The stale-NVML gap this annotation exists to
-		// close (#973) remains open for that case on OCP. See #2135.
+		// KNOWN LIMITATION: the channel (e.g. "v26.7") only changes
+		// on a channel re-pin, not on every operator update. The stock
+		// CSV pin defaults installPlanApproval to Manual
+		// (components/gpu-operator-ocp-olm/values.yaml), but an
+		// approved upgrade, or an automatic one once the pin is dropped
+		// or approval is set to Automatic, moves to a newer CSV inside
+		// the same channel — reloading the driver — without the
+		// channel string changing. This annotation therefore catches
+		// bundle-driven channel changes but NOT in-channel upgrades.
+		// The stale-NVML gap this annotation exists to close (#973)
+		// remains open for that case on OCP. See #2135.
 		if olmValues, ok := componentValues[gpuOperatorOCPOLMComponentName]; ok {
 			if sub, ok := olmValues["subscription"].(map[string]any); ok {
 				if channel, ok := sub["channel"].(string); ok {
@@ -5084,5 +5162,13 @@ func (b *DefaultBundler) injectDRAChartVersionAnnotation(
 			section["podAnnotations"] = annotations
 		}
 		annotations[draChartVersionAnnotation] = gpuOperatorVersion
+	}
+}
+
+// ResolveNodewrightTunedAccelerator applies recipe.ResolveTunedAccelerator to
+// every component's resolved values.
+func ResolveNodewrightTunedAccelerator(componentValues map[string]map[string]any) {
+	for component, values := range componentValues {
+		recipe.ResolveTunedAccelerator(component, values)
 	}
 }

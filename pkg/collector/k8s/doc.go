@@ -32,6 +32,10 @@
 //   - containerRuntime: Runtime and version (containerd, cri-o, docker)
 //   - architecture: CPU architecture (amd64, arm64)
 //   - hostname: Node name
+//   - topology-manager-policy, topology-manager-scope: the kubelet Topology
+//     Manager settings from the node's NodeResourceTopology, with
+//     topology-manager-source and, when no source answers,
+//     topology-manager-unavailable
 //
 // 2. server - Kubernetes server information:
 //   - version: Kubernetes version with vendor suffix (e.g., v1.33.5-eks-3025e55)
@@ -55,6 +59,8 @@
 //   - DCGM exporter configuration
 //   - MIG manager settings (mode, strategy)
 //   - Node feature discovery configuration
+//   - installedBy: who installed the NVIDIA ClusterPolicy (none, aicr,
+//     foreign, unknown), from its aicr.run/installed-by label
 //
 // 6. slinky-slurm - Slinky Slurm declared topology:
 //   - Fail-closed Controller presence state
@@ -133,12 +139,20 @@
 // # Error Handling
 //
 // The collector continues on non-critical errors:
-//   - No ClusterPolicy found: Emits an empty policy subtype
+//   - No ClusterPolicy found: Emits a policy subtype holding only
+//     installedBy=none, or installedBy=unknown when API discovery was
+//     incomplete and found no NVIDIA API
 //   - No nodes found: Returns error
 //   - API server unavailable during initialization: Returns an empty K8s
 //     measurement with custom-resource detection marked unknown
 //   - Slinky, MariaDB, StorageClass, or Percona discovery/List failure:
 //     Preserves other subtypes and reports unknown or partial state
+//   - NodeResourceTopology discovery or Get failure: Keeps the rest of the
+//     node subtype and records topology-manager-source unavailable, with the
+//     reason in topology-manager-unavailable; only a canceled or expired
+//     context stops the collection
+//   - No node name in the environment: Leaves the node subtype empty, the
+//     topology-manager keys included
 //
 // Partial data is returned when possible.
 //
@@ -185,6 +199,9 @@
 //	- apiGroups: ["psmdb.percona.com"]
 //	  resources: ["perconaservermongodbs"]
 //	  verbs: ["list"]
+//	- apiGroups: ["topology.node.k8s.io"]
+//	  resources: ["noderesourcetopologies"]
+//	  verbs: ["get"]
 //
 // # Use in Recipes
 //

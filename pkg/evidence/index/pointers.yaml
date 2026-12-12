@@ -118,6 +118,10 @@ recipes:
     sources:
       - slug: 5bf9e82f0e90a11528ac85f4bcb866c8
         class: community
+  - id: h100-gke-cos-inference-runai-gpustack-gke-default
+    sources:
+      - slug: dbb56e2a4e1e31849b47b0b98968fae7
+        class: community
   - id: h100-gke-cos-training
     sources:
       - slug: 7c4c0edc8c765a95a0f3afdb3bbb8e91
@@ -126,6 +130,10 @@ recipes:
     sources:
       - slug: 1d70c50bfd60eaaf472544f2a3cf2b8b
         class: community
+  - id: h100-gke-cos-training-runai-gpustack-gke-default
+    sources:
+      - slug: dbb56e2a4e1e31849b47b0b98968fae7
+        class: community
   - id: h200-k0s-ubuntu-training
     sources:
       - slug: 9d71833b5a62cb2928c1b40fffc6c20f
@@ -133,6 +141,22 @@ recipes:
   - id: rtx-pro-6000-eks-ubuntu-inference-dynamo
     sources:
       - slug: 5bf9e82f0e90a11528ac85f4bcb866c8
+        class: community
+  - id: vera-rubin-nvl72-nvke-ubuntu-inference
+    sources:
+      - slug: c0e6951cd501b85118706a01b76f2bb5
+        class: community
+  - id: vera-rubin-nvl72-nvke-ubuntu-inference-dynamo
+    sources:
+      - slug: c0e6951cd501b85118706a01b76f2bb5
+        class: community
+  - id: vera-rubin-nvl72-nvke-ubuntu-training
+    sources:
+      - slug: c0e6951cd501b85118706a01b76f2bb5
+        class: community
+  - id: vera-rubin-nvl72-nvke-ubuntu-training-kubeflow
+    sources:
+      - slug: c0e6951cd501b85118706a01b76f2bb5
         class: community
   - id: vr200-nvke-ubuntu-inference-dynamo
     sources:

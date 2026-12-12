@@ -31,6 +31,7 @@ import (
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/component"
 	"aicr.run/pkg/defaults"
+	"aicr.run/pkg/deprecation"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/helm"
 	"aicr.run/pkg/recipe"
@@ -142,11 +143,24 @@ func (c *mirrorCandidate) componentValues(ctx context.Context, rec *recipe.Recip
 // Discover takes a loaded RecipeResult and returns a MirrorList by
 // rendering each component's chart and extracting images.
 //
-// Manifest and component-values reads both route through the recipe's bound
-// DataProvider (rec.DataProvider()), so a recipe built against a `--data`
-// overlay sees overlay-provided manifests and values consistently. When the
+// Manifest, component-values and images.yaml reads route through the recipe's
+// bound DataProvider (rec.DataProvider()), so a recipe built against a `--data`
+// overlay sees overlay-provided manifests, values and declared images
+// consistently. When the
 // recipe carries no bound provider, reads fall back to the package-global
 // embedded provider inside recipe.GetManifestContentWithContext.
+//
+// Each component also contributes the images its images.yaml declares for the
+// chart version it deploys, such as images its operator launches at run time.
+// An image with a template is listed at the reference the template resolves to
+// in the chart render, so it follows value overrides. One with no template, or
+// whose template does not resolve, is listed at the reference the file names,
+// the latter with a warning. An images.yaml that is unreadable, has no entry
+// for that version, matches several entries from other repositories, or has
+// charts entries on a component that deploys no external Helm chart is a
+// warning on the component. A malformed one, one with manifests entries, which
+// discovery does not read yet, or a read that is canceled or times out, is a
+// fatal error.
 //
 // A component whose values cannot be hydrated is a fatal error, not a warning.
 // The returned MirrorList is a completeness claim — the full set of images an
@@ -195,7 +209,10 @@ func (l *Lister) Discover(ctx context.Context, rec *recipe.RecipeResult) (*Mirro
 				Type:      strings.ToLower(string(compRef.Type)),
 			}
 
-			var allImages []string
+			var (
+				allImages []string
+				renders   [][]byte
+			)
 
 			// Helm components with an external chart: render it and extract
 			// images. Manifest-only refs (neither chart nor source) have no
@@ -231,6 +248,7 @@ func (l *Lister) Discover(ctx context.Context, rec *recipe.RecipeResult) (*Mirro
 					ci.Warnings = append(ci.Warnings,
 						fmt.Sprintf("helm template failed: %v", renderErr))
 				} else {
+					renders = append(renders, rendered)
 					set, extractErr := bom.ExtractImageSetFromYAML(rendered)
 					if extractErr != nil {
 						if bom.IsInvalidStructuredImageDescriptor(extractErr) {
@@ -283,6 +301,12 @@ func (l *Lister) Discover(ctx context.Context, rec *recipe.RecipeResult) (*Mirro
 					}
 				}
 			}
+
+			declared, declaredErr := declaredImages(gctx, dp, compRef, renders, &ci)
+			if declaredErr != nil {
+				return declaredErr
+			}
+			allImages = append(allImages, declared...)
 
 			slices.Sort(allImages)
 			ci.Images = slices.Compact(allImages)
@@ -463,6 +487,9 @@ func prepareMirrorCandidate(
 	// the profile owns advertisement, so mirror preparation hydrates and
 	// guards closure-locked components exactly like declared ones.
 	owned := rec.EffectiveLockSet()
+	if notice, deprecated := recipe.DeprecatedTunedOverride(overrideLookup, rec.DataProvider()); deprecated {
+		warnDeprecated(notice)
+	}
 	for _, ref := range rec.ComponentRefs {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, errors.Wrap(
@@ -571,3 +598,7 @@ func extractVersion(expr string) string {
 	}
 	return s
 }
+
+// warnDeprecated is deprecation.Warn, a variable so tests can observe each
+// notice.
+var warnDeprecated = deprecation.Warn

@@ -31,6 +31,7 @@ import (
 	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/bundler/drainscope"
 	"aicr.run/pkg/component"
+	"aicr.run/pkg/deprecation"
 	aicrerrors "aicr.run/pkg/errors"
 	"aicr.run/pkg/recipe"
 )
@@ -86,6 +87,7 @@ func init() {
 	registerCheck("CheckNVSentinelMongoDBCoherent", CheckNVSentinelMongoDBCoherent)
 	registerCheck("CheckNVSentinelDatastorePrerequisites", CheckNVSentinelDatastorePrerequisites)
 	registerCheck("CheckNKTPExportersHaveBackend", CheckNKTPExportersHaveBackend)
+	registerCheck("CheckSnapshotSharedStorageClass", CheckSnapshotSharedStorageClass)
 }
 
 // registerCheck is a helper to register validation functions from checks.go.
@@ -189,7 +191,11 @@ func checkConditions(recipeResult *recipe.RecipeResult, conditions map[string][]
 		case "service":
 			actualValue = string(recipeResult.Criteria.Service)
 		case "accelerator":
-			actualValue = string(recipeResult.Criteria.Accelerator)
+			// A saved recipe can carry the earlier value; it was announced
+			// when the recipe loaded.
+			actual := recipe.Criteria{Accelerator: recipeResult.Criteria.Accelerator}
+			actual.NormalizeDeprecated()
+			actualValue = string(actual.Accelerator)
 		case "os":
 			actualValue = string(recipeResult.Criteria.OS)
 		case "platform":
@@ -202,6 +208,9 @@ func checkConditions(recipeResult *recipe.RecipeResult, conditions map[string][]
 		// Check if actualValue matches any of the expected values (OR matching)
 		found := false
 		for _, expectedStr := range expectedValues {
+			if key == "accelerator" {
+				expectedStr = currentAccelerator(expectedStr)
+			}
 			// Use recipe.MatchesCriteriaField for consistent matching logic
 			if recipe.MatchesCriteriaField(actualValue, expectedStr) {
 				found = true
@@ -423,10 +432,10 @@ func CheckNPDNotDuplicatingProviderNPD(ctx context.Context, componentName string
 const tuningEnabledKey = "tuningEnabled"
 
 // CheckGB300HostKernelGranule warns that the GB300 tuned profile assumes a
-// 64k-granule ARM64 host kernel. Scope it via registry conditions to the leaf
-// that has no nvidia-setup to pin one (service: generic, accelerator: gb300);
-// every other GB300 route runs nvidia-setup-kernel, which installs the pinned
-// 64k kernel itself.
+// 64k-granule ARM64 host kernel. Scope it via registry conditions to the
+// leaves that have no nvidia-setup to pin one (service: generic, mistral or
+// oke, accelerator: gb300); every other GB300 route runs nvidia-setup-kernel,
+// which installs the pinned 64k kernel itself.
 //
 // nvidia-gb300-performance sizes its hugepage pools for that granule
 // (hugepagesz=512M, and no 1G, which a 64k granule cannot register). A
@@ -1300,11 +1309,11 @@ func CheckDriverOwnershipCoherence(ctx context.Context, componentName string, re
 	// --dynamic declarations targeting an ownership path defer that value
 	// to install-time editing: the deployer moves the path (seeding it
 	// even when absent) into the operator-editable cluster-values.yaml
-	// (splitDynamicPaths, pkg/bundler/deployer/localformat), where no
-	// bundle-time gate runs. Flipping ownership there recreates exactly
-	// the driver/DRA incoherence this check exists to block, so such
-	// declarations are rejected up front — before values resolution, so
-	// the rejection fires even when resolution itself fails.
+	// (component.SplitDynamicValues), where no bundle-time gate runs.
+	// Flipping ownership there recreates exactly the driver/DRA
+	// incoherence this check exists to block, so such declarations are
+	// rejected up front — before values resolution, so the rejection fires
+	// even when resolution itself fails.
 	if dynMsgs := dynamicOwnershipViolations(bundlerConfig, componentName, gpuOpKeys,
 		config.GPUOperatorDriverOwnership.Paths); len(dynMsgs) > 0 {
 		for _, msg := range dynMsgs {
@@ -1710,9 +1719,11 @@ func labelerObservesDriverPod(recipeResult *recipe.RecipeResult) bool {
 //   - labeler.assumeDriverInstalled is not truthy in nvsentinel's
 //     effective values.
 //
-// It stays silent when the GPU Operator is absent or disabled: no AICR
-// recipe ships nvsentinel without it, and with no driver-ownership
-// signal to key on the gate would be guessing rather than detecting.
+// It stays silent when the GPU Operator is absent or disabled: with no
+// driver-ownership signal to key on the gate would be guessing rather than
+// detecting. Mistral gpuStack=mistral-managed is the one recipe that ships
+// nvsentinel that way, and its profile lock assigns
+// labeler.assumeDriverInstalled.
 //
 // When the driver toggle cannot be read as a boolean the gate defers to
 // CheckDriverOwnershipCoherence, which rejects that on the same values,
@@ -4160,4 +4171,17 @@ func CheckNVSentinelPreflightGangSchedulerRequired(ctx context.Context, componen
 			"resolution and the webhook (failurePolicy: Ignore) admits every GPU pod unchecked. Re-enable %s or drop the "+
 			"nvsentinel-preflight mixin", componentName, strings.Join(declared, " and "), verb, strings.Join(kaiPodGroupCRDProviders, ", "),
 			strings.Join(declared, " or ")))}
+}
+
+// currentAccelerator returns the current spelling of the accelerator value a
+// registry condition names, and warns when the condition was written against
+// an earlier release and names it by a deprecated value.
+func currentAccelerator(value string) string {
+	criteria := recipe.Criteria{Accelerator: recipe.CriteriaAcceleratorType(value)}
+	if notice, deprecated := criteria.NormalizeDeprecated(); deprecated {
+		notice.Subject += " in a registry condition"
+		deprecation.Warn(notice)
+		return string(criteria.Accelerator)
+	}
+	return value
 }

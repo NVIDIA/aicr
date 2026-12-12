@@ -15,8 +15,11 @@
 package flux
 
 import (
+	"bytes"
 	"context"
 	"flag"
+	"fmt"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -27,7 +30,9 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"aicr.run/pkg/bundler/config"
 	"aicr.run/pkg/bundler/deployer"
+	"aicr.run/pkg/bundler/deployer/localformat"
 	"aicr.run/pkg/bundler/deployer/localformat/localformattest"
 	"aicr.run/pkg/errors"
 	"aicr.run/pkg/errors/errorstest"
@@ -1054,68 +1059,75 @@ func TestGenerate_WithDynamicValues_ManifestComponent(t *testing.T) {
 	}
 }
 
-func TestSplitDynamicPaths(t *testing.T) {
-	tests := []struct {
-		name         string
-		values       map[string]any
-		dynamicPaths []string
-		wantStatic   map[string]any
-		wantDynamic  map[string]any
-	}{
-		{
-			name: "split existing path",
-			values: map[string]any{
-				"driver": map[string]any{
-					"enabled": true,
-					"version": "570.86.16",
-				},
-				"toolkit": map[string]any{"enabled": true},
-			},
-			dynamicPaths: []string{"driver.version"},
-			wantStatic: map[string]any{
-				"driver":  map[string]any{"enabled": true},
-				"toolkit": map[string]any{"enabled": true},
-			},
-			wantDynamic: map[string]any{
-				"driver": map[string]any{"version": "570.86.16"},
-			},
-		},
-		{
-			name:         "missing path gets empty string",
-			values:       map[string]any{"foo": "bar"},
-			dynamicPaths: []string{"nonexistent.path"},
-			wantStatic:   map[string]any{"foo": "bar"},
-			wantDynamic: map[string]any{
-				"nonexistent": map[string]any{"path": ""},
-			},
-		},
-		{
-			name:         "no dynamic paths returns original",
-			values:       map[string]any{"foo": "bar"},
-			dynamicPaths: nil,
-			wantStatic:   map[string]any{"foo": "bar"},
-			wantDynamic:  map[string]any{},
-		},
+// TestGenerate_OverlappingDynamicPathsKeepValues checks that a dynamic path
+// named twice, or named with its parent in either order, reaches the ConfigMap
+// with the value it had and leaves the inline values, for each kind of chart
+// that takes dynamic values.
+func TestGenerate_OverlappingDynamicPathsKeepValues(t *testing.T) {
+	const comp = "gpu-operator"
+	chartRef := recipe.ComponentRef{
+		Name:      comp,
+		Namespace: "gpu-operator",
+		Chart:     "gpu-operator",
+		Version:   "v25.3.3",
+		Type:      recipe.ComponentTypeHelm,
+		Source:    "https://helm.ngc.nvidia.com/nvidia",
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := splitDynamicPaths(tt.values, tt.dynamicPaths)
-
-			// Verify static values.
-			staticYAML, _ := yaml.Marshal(got.static)
-			wantStaticYAML, _ := yaml.Marshal(tt.wantStatic)
-			if string(staticYAML) != string(wantStaticYAML) {
-				t.Errorf("static values mismatch:\ngot:  %s\nwant: %s", staticYAML, wantStaticYAML)
-			}
-
-			// Verify dynamic values.
-			dynamicYAML, _ := yaml.Marshal(got.dynamic)
-			wantDynamicYAML, _ := yaml.Marshal(tt.wantDynamic)
-			if string(dynamicYAML) != string(wantDynamicYAML) {
-				t.Errorf("dynamic values mismatch:\ngot:  %s\nwant: %s", dynamicYAML, wantDynamicYAML)
-			}
-		})
+	shapes := []struct {
+		name   string
+		ref    recipe.ComponentRef
+		vendor bool
+	}{
+		{name: "manifest chart", ref: recipe.ComponentRef{Name: comp, Namespace: "gpu-operator", Type: recipe.ComponentTypeHelm}},
+		{name: "upstream chart", ref: chartRef},
+		{name: "vendored chart", ref: chartRef, vendor: true},
+	}
+	orders := []struct {
+		name  string
+		paths []string
+	}{
+		{"repeated path", []string{"limits.memory", "limits.memory"}},
+		{"parent before child", []string{"limits", "limits.memory"}},
+		{"child before parent", []string{"limits.memory", "limits"}},
+	}
+	for _, shape := range shapes {
+		for _, order := range orders {
+			t.Run(shape.name+"/"+order.name, func(t *testing.T) {
+				recipeResult := &recipe.RecipeResult{}
+				recipeResult.Metadata.Version = testVersion
+				recipeResult.ComponentRefs = []recipe.ComponentRef{shape.ref}
+				g := &Generator{
+					RecipeResult: recipeResult,
+					ComponentValues: map[string]map[string]any{
+						comp: {"limits": map[string]any{"memory": "dynamic-4Gi"}, "keep": "inline"},
+					},
+					DynamicValues: map[string][]string{comp: order.paths},
+					Version:       "v0.9.0",
+					RepoURL:       "https://github.com/my-org/gitops.git",
+				}
+				if shape.ref.Chart == "" {
+					g.ComponentManifests = map[string]map[string][]byte{
+						comp: {"configmap.yaml": []byte("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: plain\n")},
+					}
+				}
+				if shape.vendor {
+					g.VendorCharts = true
+					g.Puller = localformattest.StubPuller{}
+				}
+				outputDir := t.TempDir()
+				if _, err := g.Generate(context.Background(), outputDir); err != nil {
+					t.Fatalf("Generate() error = %v", err)
+				}
+				configMap := readFile(t, filepath.Join(outputDir, comp, "configmap-values.yaml"))
+				if !strings.Contains(configMap, "memory: dynamic-4Gi") {
+					t.Errorf("configmap-values.yaml does not carry limits.memory:\n%s", configMap)
+				}
+				release := readFile(t, filepath.Join(outputDir, comp, "helmrelease.yaml"))
+				if strings.Contains(release, "dynamic-4Gi") || !strings.Contains(release, "keep: inline") {
+					t.Errorf("helmrelease.yaml inline values want keep without limits.memory:\n%s", release)
+				}
+			})
+		}
 	}
 }
 
@@ -3585,6 +3597,544 @@ func TestGenerate_ManifestChartsDisableWait(t *testing.T) {
 						t.Errorf("%s: spec.%s.disableWait present, want absent\n%s", dir, section, raw)
 					}
 				}
+			}
+		})
+	}
+}
+
+// TestGenerate_ManifestTemplatesRenderedAtBundleTime covers the trial render
+// of the charts generated from recipe manifests, in every chart shape. Values
+// a template refuses fail the bundle with the template's own code, before
+// anything is written. The templates ship unrendered. A component with a
+// dynamic path is not rendered.
+func TestGenerate_ManifestTemplatesRenderedAtBundleTime(t *testing.T) {
+	const (
+		comp    = "network-operator"
+		guarded = `kind: ConfigMap
+metadata:
+  name: guarded
+{{- with (index .Values "network-operator").resources }}
+{{- if not .limits }}
+{{- fail "resources must set limits" }}
+{{- end }}
+data:
+  limits: {{ .limits | quote }}
+{{- end }}
+`
+		refuses = `{{- fail "refused" }}
+`
+		// guardOn and needsReplicas decide whether to fail through default.
+		// Helm's default returns the fallback for false and zero, so with
+		// those values guardOn fails only under Helm's and needsReplicas
+		// only without it.
+		guardOn = `{{- if default true (index .Values "network-operator").guard }}
+{{- fail "guard is on" }}
+{{- end }}
+kind: ConfigMap
+`
+		needsReplicas = `{{- if not (default 1 (index .Values "network-operator").replicas) }}
+{{- fail "replicas required" }}
+{{- end }}
+kind: ConfigMap
+`
+		unparsed = `kind: ConfigMap
+metadata:
+  name: {{ .Values.name
+`
+		// helmFunction and helmObject render under Helm, but manifest.Render
+		// has neither the function nor the object.
+		helmFunction = `kind: ConfigMap
+metadata:
+  name: {{ required "a name" "from-helm" }}
+`
+		helmObject = `kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}
+`
+		plain = `kind: ConfigMap
+metadata:
+  name: plain
+`
+	)
+	chartRef := recipe.ComponentRef{
+		Name:      comp,
+		Namespace: "nvidia-network-operator",
+		Chart:     "network-operator",
+		Version:   "v25.4.0",
+		Type:      recipe.ComponentTypeHelm,
+		Source:    "https://helm.ngc.nvidia.com/nvidia",
+	}
+	manifestOnlyRef := recipe.ComponentRef{Name: comp, Namespace: "nvidia-network-operator", Type: recipe.ComponentTypeHelm}
+	incomplete := map[string]any{"resources": map[string]any{"requests": "1Gi"}}
+	complete := map[string]any{"resources": map[string]any{"requests": "1Gi", "limits": "2Gi"}}
+	one := func(template string) map[string]string { return map[string]string{"guarded.yaml": template} }
+	// chartIs is a template that renders only as the named chart, at the AICR
+	// version, in the component's namespace.
+	chartIs := func(chart string) string {
+		return `{{- if not (and (eq .Chart.Name "` + chart + `") (eq .Chart.Version "0.9.0") (eq .Release.Namespace "nvidia-network-operator")) }}` +
+			`{{- fail (printf "rendered as %s %s in %s" .Chart.Name .Chart.Version .Release.Namespace) }}{{- end }}` + "\nkind: ConfigMap\n"
+	}
+
+	tests := []struct {
+		name    string
+		ref     recipe.ComponentRef
+		pre     map[string]string
+		main    map[string]string
+		values  map[string]any
+		dynamic []string
+		oci     string
+		// wantCode and wantMsg describe the expected failure; empty wantCode
+		// expects a bundle.
+		wantCode errors.ErrorCode
+		wantMsg  string
+		// wantConfigMap is a line the main chart's ConfigMap must carry.
+		wantConfigMap string
+		// wantWarn names the manifests a warning must say were not checked;
+		// empty expects no such warning.
+		wantWarn []string
+	}{
+		{name: "post chart, refused values", ref: chartRef, main: one(guarded), values: incomplete,
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "resources must set limits"},
+		{name: "pre chart, refused values", ref: chartRef, pre: one(guarded), values: incomplete,
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "resources must set limits"},
+		{name: "pre chart refused beside an accepted post chart", ref: chartRef, pre: one(guarded), main: one(plain), values: incomplete,
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "resources must set limits"},
+		{name: "post chart refused beside an accepted pre chart", ref: chartRef, pre: one(plain), main: one(guarded), values: incomplete,
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "resources must set limits"},
+		{name: "manifest-only chart, refused values", ref: manifestOnlyRef, main: one(guarded), values: incomplete,
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "resources must set limits"},
+		{name: "chartRef shape, refused values", ref: chartRef, main: one(guarded), values: incomplete, oci: "aicr-bundle",
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "resources must set limits"},
+		{name: "first refusing template by name is reported", ref: chartRef, values: complete,
+			main:     map[string]string{"c.yaml": refuses, "b.yaml": refuses, "a.yaml": plain},
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "render manifest b.yaml for network-operator"},
+		{name: "refusal after templates only Helm renders", ref: chartRef, values: complete,
+			main:     map[string]string{"a.yaml": helmFunction, "b.yaml": helmObject, "c.yaml": refuses},
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "render manifest c.yaml for network-operator",
+			wantWarn: []string{"a.yaml", "b.yaml"}},
+		{name: "no values", ref: chartRef, main: one(refuses),
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "refused"},
+		{name: "refusal beside a partial", ref: chartRef, values: complete,
+			main:     map[string]string{"_helpers.tpl": refuses, "_dir/under_score.yaml": refuses},
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "render manifest _dir/under_score.yaml for network-operator"},
+		{name: "fail Helm reaches because default replaces false", ref: chartRef, main: one(guardOn),
+			values:   map[string]any{"guard": false},
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "guard is on"},
+
+		{name: "accepted values", ref: chartRef, main: one(guarded), values: complete},
+		{name: "partial is not rendered", ref: chartRef, values: complete,
+			pre:  map[string]string{"_helpers.yaml": refuses, "pre.yaml": plain},
+			main: map[string]string{"_helpers.tpl": refuses, "nested/_helpers.tpl": helmObject, "post.yaml": plain}},
+		{name: "fail Helm skips because default replaces zero", ref: chartRef, main: one(needsReplicas),
+			values: map[string]any{"replicas": 0}},
+		{name: "template using a Helm function is left for Helm", ref: chartRef, main: one(helmFunction), values: complete,
+			wantWarn: []string{"guarded.yaml"}},
+		{name: "template using a Helm object is left for Helm", ref: chartRef, main: one(helmObject), values: complete,
+			wantWarn: []string{"guarded.yaml"}},
+		{name: "template that does not parse is left for Helm", ref: chartRef, main: one(unparsed), values: complete,
+			wantWarn: []string{"guarded.yaml"}},
+		{name: "accepted values, pre and post charts", ref: chartRef, pre: one(guarded), main: one(guarded), values: complete},
+		{name: "accepted values, manifest-only chart", ref: manifestOnlyRef, main: one(guarded), values: complete},
+		{name: "no values, accepted", ref: chartRef, main: one(guarded)},
+		{name: "dynamic path with a bundle-time value is not rendered", ref: chartRef, pre: one(refuses), main: one(refuses), values: complete,
+			dynamic: []string{"resources.limits"}, wantConfigMap: "limits: 2Gi"},
+		{name: "dynamic path with no bundle-time value is not rendered", ref: chartRef, pre: one(refuses), main: one(refuses), values: incomplete,
+			dynamic: []string{"resources.limits"}, wantConfigMap: `limits: ""`},
+		{name: "dynamic path with only a pre chart is not rendered", ref: chartRef, pre: one(refuses), values: complete,
+			dynamic: []string{"resources.limits"}},
+		{name: "dynamic paths are logged sorted and once each", ref: chartRef, main: one(refuses), values: complete,
+			dynamic: []string{"resources.requests", "resources.limits", "resources.requests"}, wantConfigMap: "limits: 2Gi"},
+		{name: "dynamic path with no values at all is not rendered", ref: chartRef, main: one(refuses),
+			dynamic: []string{"resources.limits"}, wantConfigMap: `limits: ""`},
+
+		{name: "pre chart is rendered as the chart Flux installs", ref: chartRef, values: complete,
+			pre: one(chartIs("network-operator-pre"))},
+		{name: "post chart is rendered as the chart Flux installs", ref: chartRef, values: complete,
+			main: one(chartIs("network-operator-post"))},
+		{name: "manifest-only chart is rendered as the chart Flux installs", ref: manifestOnlyRef, values: complete,
+			main: one(chartIs("network-operator"))},
+		{name: "a template sees no other chart", ref: chartRef, values: complete, main: one(chartIs("network-operator")),
+			wantCode: errors.ErrCodeInvalidRequest, wantMsg: "rendered as network-operator-post 0.9.0 in nvidia-network-operator"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			recipeResult := &recipe.RecipeResult{}
+			recipeResult.Metadata.Version = testVersion
+			recipeResult.ComponentRefs = []recipe.ComponentRef{tt.ref}
+			asManifests := func(templates map[string]string) map[string]map[string][]byte {
+				if templates == nil {
+					return nil
+				}
+				files := make(map[string][]byte, len(templates))
+				for name, content := range templates {
+					files[name] = []byte(content)
+				}
+				return map[string]map[string][]byte{comp: files}
+			}
+			g := &Generator{
+				RecipeResult:          recipeResult,
+				ComponentPreManifests: asManifests(tt.pre),
+				ComponentManifests:    asManifests(tt.main),
+				Version:               "v0.9.0",
+				RepoURL:               "https://github.com/my-org/gitops.git",
+				OCISourceName:         tt.oci,
+			}
+			if tt.values != nil {
+				g.ComponentValues = map[string]map[string]any{comp: tt.values}
+			}
+			if tt.dynamic != nil {
+				g.DynamicValues = map[string][]string{comp: tt.dynamic}
+			}
+
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(previous) })
+
+			outputDir := t.TempDir()
+			_, err := g.Generate(context.Background(), outputDir)
+			var skipWarnings []string
+			for _, line := range strings.Split(logs.String(), "\n") {
+				if strings.Contains(line, "manifest templates of a component with dynamic paths not checked at bundle time") {
+					skipWarnings = append(skipWarnings, line)
+				}
+			}
+			wantSkipWarnings := 0
+			if len(tt.dynamic) > 0 {
+				wantSkipWarnings = 1
+			}
+			if len(skipWarnings) != wantSkipWarnings {
+				t.Fatalf("logged %d skipped-component warnings, want %d:\n%s", len(skipWarnings), wantSkipWarnings, logs.String())
+			}
+			if wantSkipWarnings == 1 {
+				// Sorted, each path once, whatever order and repeats it was
+				// given in.
+				paths := slices.Clone(tt.dynamic)
+				slices.Sort(paths)
+				paths = slices.Compact(paths)
+				// The text handler quotes a value that contains a space.
+				want := fmt.Sprintf("component=%s dynamicPaths=%s", comp, fmt.Sprint(paths))
+				if len(paths) > 1 {
+					want = fmt.Sprintf("component=%s dynamicPaths=%q", comp, fmt.Sprint(paths))
+				}
+				if !strings.Contains(skipWarnings[0], want) {
+					t.Errorf("skipped-component warning %q does not contain %q", skipWarnings[0], want)
+				}
+			}
+			if got := strings.Count(logs.String(), "manifest template not checked at bundle time"); got != len(tt.wantWarn) {
+				t.Errorf("logged %d unchecked-template warnings, want %d:\n%s", got, len(tt.wantWarn), logs.String())
+			}
+			for _, name := range tt.wantWarn {
+				if !strings.Contains(logs.String(), "manifest="+name) {
+					t.Errorf("no unchecked-template warning names %s:\n%s", name, logs.String())
+				}
+			}
+			if tt.wantCode != "" {
+				if err == nil {
+					t.Fatal("Generate() error = nil, want the template's failure")
+				}
+				errorstest.WantReportedCode(t, err, tt.wantCode)
+				if !strings.Contains(err.Error(), tt.wantMsg) {
+					t.Errorf("Generate() error = %q, want it to contain %q", err, tt.wantMsg)
+				}
+				entries, readErr := os.ReadDir(outputDir)
+				if readErr != nil {
+					t.Fatalf("read output directory: %v", readErr)
+				}
+				if len(entries) != 0 {
+					t.Errorf("Generate() wrote %d entries before failing, want none", len(entries))
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Generate() error = %v", err)
+			}
+			mainDir := comp + "-post"
+			if tt.ref.Chart == "" && tt.ref.Source == "" {
+				mainDir = comp
+			}
+			for dir, templates := range map[string]map[string]string{comp + "-pre": tt.pre, mainDir: tt.main} {
+				for name, want := range templates {
+					if got := readFile(t, filepath.Join(outputDir, dir, "templates", name)); got != want {
+						t.Errorf("%s/templates/%s was rewritten, want the unrendered template:\n%s", dir, name, got)
+					}
+				}
+			}
+			if tt.wantConfigMap != "" {
+				cm := readFile(t, filepath.Join(outputDir, mainDir, "configmap-values.yaml"))
+				if !strings.Contains(cm, tt.wantConfigMap) {
+					t.Errorf("configmap-values.yaml does not carry %q:\n%s", tt.wantConfigMap, cm)
+				}
+			}
+		})
+	}
+}
+
+// TestGenerate_ManifestTemplatesRenderedInReleaseNamespace checks that a
+// component with no namespace is rendered in the namespace its release
+// installs into: its HelmRelease's, since the release names no target.
+func TestGenerate_ManifestTemplatesRenderedInReleaseNamespace(t *testing.T) {
+	const guardFormat = `{{- if ne .Release.Namespace "%s" }}{{- fail (printf "rendered in %%q" .Release.Namespace) }}{{- end }}
+kind: ConfigMap
+`
+	tests := []struct {
+		name          string
+		fluxNamespace string
+		oci           string
+		want          string
+	}{
+		{name: "default flux namespace", want: config.DefaultFluxNamespace},
+		{name: "configured flux namespace", fluxNamespace: "gitops", want: "gitops"},
+		{name: "chartRef shape", fluxNamespace: "gitops", oci: "aicr-bundle", want: "gitops"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			const comp = "network-operator"
+			recipeResult := &recipe.RecipeResult{}
+			recipeResult.Metadata.Version = testVersion
+			recipeResult.ComponentRefs = []recipe.ComponentRef{{
+				Name:    comp,
+				Chart:   "network-operator",
+				Version: "v25.4.0",
+				Type:    recipe.ComponentTypeHelm,
+				Source:  "https://helm.ngc.nvidia.com/nvidia",
+			}}
+			guard := []byte(fmt.Sprintf(guardFormat, tt.want))
+			g := &Generator{
+				RecipeResult:          recipeResult,
+				ComponentPreManifests: map[string]map[string][]byte{comp: {"pre.yaml": guard}},
+				ComponentManifests:    map[string]map[string][]byte{comp: {"post.yaml": guard}},
+				Version:               "v0.9.0",
+				RepoURL:               "https://github.com/my-org/gitops.git",
+				Namespace:             tt.fluxNamespace,
+				OCISourceName:         tt.oci,
+			}
+			outputDir := t.TempDir()
+			if _, err := g.Generate(context.Background(), outputDir); err != nil {
+				t.Fatalf("Generate() error = %v", err)
+			}
+			for _, dir := range []string{comp + "-pre", comp + "-post"} {
+				var release struct {
+					Metadata struct {
+						Namespace string `yaml:"namespace"`
+					} `yaml:"metadata"`
+					Spec struct {
+						TargetNamespace *string `yaml:"targetNamespace"`
+					} `yaml:"spec"`
+				}
+				raw := readFile(t, filepath.Join(outputDir, dir, "helmrelease.yaml"))
+				if err := yaml.Unmarshal([]byte(raw), &release); err != nil {
+					t.Fatalf("parse %s/helmrelease.yaml: %v\n%s", dir, err, raw)
+				}
+				if release.Metadata.Namespace != tt.want {
+					t.Errorf("%s: metadata.namespace = %q, want %q", dir, release.Metadata.Namespace, tt.want)
+				}
+				if release.Spec.TargetNamespace != nil {
+					t.Errorf("%s: spec.targetNamespace = %q, want none", dir, *release.Spec.TargetNamespace)
+				}
+			}
+		})
+	}
+}
+
+// TestGenerate_DynamicComponentWithoutManifestsLogsNoSkip checks that the
+// skipped-check warning is kept for components that have templates to check.
+func TestGenerate_DynamicComponentWithoutManifestsLogsNoSkip(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	recipeResult := &recipe.RecipeResult{}
+	recipeResult.Metadata.Version = testVersion
+	recipeResult.ComponentRefs = []recipe.ComponentRef{{
+		Name:      "gpu-operator",
+		Namespace: "gpu-operator",
+		Chart:     "gpu-operator",
+		Version:   "v25.3.3",
+		Type:      recipe.ComponentTypeHelm,
+		Source:    "https://helm.ngc.nvidia.com/nvidia",
+	}}
+	g := &Generator{
+		RecipeResult:    recipeResult,
+		ComponentValues: map[string]map[string]any{"gpu-operator": {"driver": map[string]any{"version": "580"}}},
+		DynamicValues:   map[string][]string{"gpu-operator": {"driver.version"}},
+		Version:         "v0.9.0",
+		RepoURL:         "https://github.com/my-org/gitops.git",
+	}
+	if _, err := g.Generate(context.Background(), t.TempDir()); err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+	if strings.Contains(logs.String(), "not checked at bundle time") {
+		t.Errorf("logged a skipped check for a component with no manifests:\n%s", logs.String())
+	}
+}
+
+// TestGenerate_UncheckedManifestLeavesLaterComponentsChecked checks that a
+// template left for Helm in one component does not stop a later component's
+// refusal.
+func TestGenerate_UncheckedManifestLeavesLaterComponentsChecked(t *testing.T) {
+	recipeResult := &recipe.RecipeResult{}
+	recipeResult.Metadata.Version = testVersion
+	recipeResult.ComponentRefs = []recipe.ComponentRef{
+		{Name: "first", Namespace: "first", Type: recipe.ComponentTypeHelm},
+		{Name: "second", Namespace: "second", Type: recipe.ComponentTypeHelm},
+	}
+	recipeResult.DeploymentOrder = []string{"first", "second"}
+	g := &Generator{
+		RecipeResult: recipeResult,
+		ComponentManifests: map[string]map[string][]byte{
+			"first":  {"helm-only.yaml": []byte("kind: ConfigMap\nmetadata:\n  name: {{ .Release.Name }}\n")},
+			"second": {"refuses.yaml": []byte("{{- fail \"refused\" }}\n")},
+		},
+		Version: "v0.9.0",
+		RepoURL: "https://github.com/my-org/gitops.git",
+	}
+
+	_, err := g.Generate(context.Background(), t.TempDir())
+	if err == nil {
+		t.Fatal("Generate() error = nil, want the second component's refusal")
+	}
+	errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+	if want := "render manifest refuses.yaml for second"; !strings.Contains(err.Error(), want) {
+		t.Errorf("Generate() error = %q, want it to contain %q", err, want)
+	}
+}
+
+// TestTrialRenderManifests_ContextCanceled checks that the trial render stops
+// before rendering the next manifest once the context is done, whether that
+// manifest is the first, in the same chart, or in the component's other chart.
+func TestTrialRenderManifests_ContextCanceled(t *testing.T) {
+	plain := []byte("kind: ConfigMap\n")
+	refuses := []byte("{{- fail \"refused\" }}\n")
+	tests := []struct {
+		name string
+		// liveChecks is how many times the context reports no error before
+		// it reports ctxErr.
+		liveChecks int
+		ctxErr     error
+		pre        map[string][]byte
+		main       map[string][]byte
+		wantCode   errors.ErrorCode
+	}{
+		{name: "before the first manifest", liveChecks: 0, ctxErr: context.Canceled,
+			main: map[string][]byte{"a.yaml": refuses}, wantCode: errors.ErrCodeCanceled},
+		{name: "between manifests of one chart", liveChecks: 3, ctxErr: context.Canceled,
+			main:     map[string][]byte{"a.yaml": plain, "b.yaml": plain, "c.yaml": plain, "d.yaml": refuses},
+			wantCode: errors.ErrCodeCanceled},
+		{name: "between the pre and main charts", liveChecks: 2, ctxErr: context.Canceled,
+			pre: map[string][]byte{"a.yaml": plain, "b.yaml": plain}, main: map[string][]byte{"c.yaml": refuses},
+			wantCode: errors.ErrCodeCanceled},
+		{name: "deadline passed between manifests", liveChecks: 1, ctxErr: context.DeadlineExceeded,
+			main: map[string][]byte{"a.yaml": plain, "b.yaml": refuses}, wantCode: errors.ErrCodeTimeout},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			const comp = "network-operator"
+			g := &Generator{
+				ComponentPreManifests: map[string]map[string][]byte{comp: tt.pre},
+				ComponentManifests:    map[string]map[string][]byte{comp: tt.main},
+			}
+			ctx := &doneAfter{Context: context.Background(), live: tt.liveChecks, err: tt.ctxErr}
+			err := g.trialRenderManifests(ctx, []recipe.ComponentRef{{Name: comp, Chart: comp, Type: recipe.ComponentTypeHelm}})
+			errorstest.WantReportedCode(t, err, tt.wantCode)
+		})
+	}
+}
+
+// doneAfter is a context whose Err returns nil for the first live calls and
+// err after that. Its Done channel never closes.
+type doneAfter struct {
+	context.Context
+	live int
+	err  error
+}
+
+func (c *doneAfter) Err() error {
+	if c.live > 0 {
+		c.live--
+		return nil
+	}
+	return c.err
+}
+
+// TestGenerate_ManifestTemplatesRenderedBeforePull checks that refused values
+// fail a vendored bundle before any upstream chart is pulled.
+func TestGenerate_ManifestTemplatesRenderedBeforePull(t *testing.T) {
+	recipeResult := &recipe.RecipeResult{}
+	recipeResult.Metadata.Version = testVersion
+	recipeResult.ComponentRefs = []recipe.ComponentRef{
+		{
+			Name:      "cert-manager",
+			Namespace: "cert-manager",
+			Chart:     "cert-manager",
+			Version:   "v1.17.2",
+			Type:      recipe.ComponentTypeHelm,
+			Source:    "https://charts.jetstack.io",
+		},
+		{
+			Name:      "network-operator",
+			Namespace: "nvidia-network-operator",
+			Chart:     "network-operator",
+			Version:   "v25.4.0",
+			Type:      recipe.ComponentTypeHelm,
+			Source:    "https://helm.ngc.nvidia.com/nvidia",
+		},
+	}
+	recipeResult.DeploymentOrder = []string{"cert-manager", "network-operator"}
+
+	puller := &countingPuller{}
+	g := &Generator{
+		RecipeResult: recipeResult,
+		ComponentManifests: map[string]map[string][]byte{
+			"network-operator": {"refuses.yaml": []byte("{{- fail \"refused\" }}\n")},
+		},
+		Version:      "v0.9.0",
+		RepoURL:      "https://github.com/my-org/gitops.git",
+		VendorCharts: true,
+		Puller:       puller,
+	}
+
+	_, err := g.Generate(context.Background(), t.TempDir())
+	if err == nil {
+		t.Fatal("Generate() error = nil, want the template's failure")
+	}
+	errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+	if puller.pulls != 0 {
+		t.Errorf("pulled %d charts before the template failed, want 0", puller.pulls)
+	}
+}
+
+// countingPuller is a StubPuller that counts its pulls.
+type countingPuller struct {
+	localformattest.StubPuller
+	pulls int
+}
+
+func (p *countingPuller) Pull(ctx context.Context, c localformat.Component) ([]byte, localformat.VendorRecord, string, error) {
+	p.pulls++
+	return p.StubPuller.Pull(ctx, c)
+}
+
+func TestManifestChartName(t *testing.T) {
+	withChart := recipe.ComponentRef{Name: "nets", Chart: "upstream"}
+	withSource := recipe.ComponentRef{Name: "nets", Source: "https://example.invalid/charts"}
+	manifestOnly := recipe.ComponentRef{Name: "nets"}
+	tests := []struct {
+		name string
+		ref  recipe.ComponentRef
+		pre  bool
+		want string
+	}{
+		{"pre-manifests", withChart, true, "nets-pre"},
+		{"manifests of a chart component", withChart, false, "nets-post"},
+		{"manifests of a source component", withSource, false, "nets-post"},
+		{"manifest-only component", manifestOnly, false, "nets"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ManifestChartName(tt.ref, tt.pre); got != tt.want {
+				t.Errorf("ManifestChartName() = %q, want %q", got, tt.want)
 			}
 		})
 	}

@@ -420,6 +420,21 @@ func resolveValidatorServiceAccount(
 	return name, err
 }
 
+// warnGPUNodeLabelsMissing warns when the live snapshot saw GPU hardware but no
+// node carried nvidia.com/gpu.product. The checks wait for the GPU stack and
+// read the live cluster, but the snapshot is fixed at capture: its fingerprint,
+// any attestation built from it, and readiness constraints on GPU-node labels
+// would describe a cluster whose GPU stack had not finished labeling it.
+// Advisory only, as a cluster validated before its GPU stack is deployed
+// produces the same pairing.
+func warnGPUNodeLabelsMissing(snap *aicr.Snapshot) {
+	if !snap.GPUNodeLabelsMissing() {
+		return
+	}
+	slog.Warn("snapshot found GPU hardware but no node labeled nvidia.com/gpu.product; its fingerprint records gpuNodeCount 0",
+		slog.String("hint", "if the GPU stack was just installed, wait until every node that runs GPU workloads carries nvidia.com/gpu.product, then re-run"))
+}
+
 // warnRetainedValidatorBinding warns that --no-cleanup leaves the per-run
 // cluster-admin ClusterRoleBinding in place. A run using an existing validator
 // ServiceAccount created no binding, so it has none to warn about.
@@ -433,6 +448,9 @@ func warnRetainedValidatorBinding(shared validateSharedResolved, validatorSA str
 		"cleanupHint", "kubectl delete clusterrolebinding -l app.kubernetes.io/name=aicr-validator")
 }
 
+// flagBundle names the bundle that deployed the recipe being validated.
+const flagBundle = "bundle"
+
 // validationConfig holds all parameters for a validation run.
 type validationConfig struct {
 	// Input
@@ -442,6 +460,10 @@ type validationConfig struct {
 	// (--skip-check / spec.validate.execution.skipChecks). Empty runs every
 	// check the recipe declares.
 	skipChecks []string
+
+	// bundleDir is the bundle that deployed the recipe (--bundle). Empty
+	// validates without one.
+	bundleDir string
 
 	// runID is generated once, up front, for the whole `aicr validate`
 	// invocation (see validateCmd's Action) and reused here instead of a
@@ -642,6 +664,9 @@ func runValidation(
 	// knob did.
 	if len(cfg.skipChecks) > 0 {
 		opts = append(opts, aicr.WithValidationSkipChecks(cfg.skipChecks...))
+	}
+	if cfg.bundleDir != "" {
+		opts = append(opts, aicr.WithValidationBundle(cfg.bundleDir))
 	}
 
 	results, validationErr := client.ValidateState(ctx, rec, snap, opts...)
@@ -926,6 +951,19 @@ func validateCmdFlags() []cli.Flag {
 			Usage: `Path/URI to snapshot file containing actual system measurements.
 	Supports: file paths, HTTP/HTTPS URLs, or ConfigMap URIs (cm://namespace/name).
 	If not provided, an agent will be deployed to capture a fresh snapshot.`,
+			Category: catInput,
+		},
+		&cli.StringFlag{
+			Name: flagBundle,
+			Usage: `Directory of the bundle, as aicr bundle wrote it, that deployed the recipe.
+	The secondary-network-attachment check then probes the networks that bundle's
+	deployer rendered. For a Flux bundle that is the rendering with the chart
+	version and namespace the bundle records; without --bundle, a templated network
+	manifest is only compared across guessed values. For OCI output, pass the
+	./bundle directory aicr bundle stages, not the oci-layout: directory.
+	A directory that is not a bundle fails every run, --no-cluster included.
+	A cluster run also fails when the bundle leaves out a component, or a Flux
+	bundle builds no chart, for a manifest that declares a secondary network.`,
 			Category: catInput,
 		},
 		&cli.StringSliceFlag{
@@ -1297,7 +1335,7 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 `,
 		Flags: validateCmdFlags(),
 		Action: func(ctx context.Context, cmd *cli.Command) error {
-			if err := validateSingleValueFlags(cmd, "recipe", "snapshot", "output", "config", "namespace", "image", "job-name", "service-account-name", flagValidatorSA, "timeout", "data", "evidence-dir", "emit-attestation", "bom", "aks-gpu-pools", "oke-addons", "gke-gpu-pools", flagPush, flagImageRefs, flagIdentityToken, flagSigningKey, flagFulcioURL, flagRekorURL, flagSigningConfig); err != nil {
+			if err := validateSingleValueFlags(cmd, "recipe", "snapshot", flagBundle, "output", "config", "namespace", "image", "job-name", "service-account-name", flagValidatorSA, "timeout", "data", "evidence-dir", "emit-attestation", "bom", "aks-gpu-pools", "oke-addons", "gke-gpu-pools", flagPush, flagImageRefs, flagIdentityToken, flagSigningKey, flagFulcioURL, flagRekorURL, flagSigningConfig); err != nil {
 				return err
 			}
 
@@ -1489,6 +1527,7 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 				if deployErr != nil {
 					return deployErr
 				}
+				warnGPUNodeLabelsMissing(snap)
 			}
 
 			// Advisory: warn when the running binary, the recipe-producing
@@ -1511,6 +1550,7 @@ constraint (e.g. K8s version) is not met — --fail-on-error scopes to phase che
 			return runValidation(ctx, client, rec, snap, validationConfig{
 				phases:                      phases,
 				skipChecks:                  skipChecks,
+				bundleDir:                   cmd.String(flagBundle),
 				runID:                       runID,
 				kubeconfig:                  kubeconfig,
 				output:                      cmd.String("output"),
@@ -1556,6 +1596,10 @@ func validateClient(ctx context.Context, cmd *cli.Command, cfg *aicr.Config, evi
 	client, err := recipeClientFromCmd(ctx, cmd, cfg)
 	if err != nil {
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to initialize data provider")
+	}
+	if err = checkOutputPaths(client, serializerOutputPath(cmd.String("output")), lexicalOutputPath(cmd.String(flagImageRefs))); err != nil {
+		_ = client.Close()
+		return nil, err
 	}
 	if evidenceDir == "" {
 		return client, nil

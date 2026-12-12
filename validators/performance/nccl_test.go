@@ -702,6 +702,22 @@ func TestPlatformWorkerScheduling(t *testing.T) {
 			t.Errorf("NVKE tolerations = %v, want tolerate-all", tols)
 		}
 	})
+	t.Run("Mistral pins to shared gpu.product and tolerates taints", func(t *testing.T) {
+		nodes := []corev1.Node{
+			{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{gpuProductLabel: "NVIDIA-GB300"}}},
+			{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{gpuProductLabel: "NVIDIA-GB300"}}},
+		}
+		ns, tols, err := platformWorkerScheduling(recipe.CriteriaServiceMistral, "", nodes)
+		if err != nil {
+			t.Fatalf("platformWorkerScheduling() error = %v", err)
+		}
+		if ns[gpuProductLabel] != "NVIDIA-GB300" {
+			t.Errorf("Mistral nodeSelector = %v, want %s=NVIDIA-GB300", ns, gpuProductLabel)
+		}
+		if len(tols) != 1 || tols[0].Operator != corev1.TolerationOpExists {
+			t.Errorf("Mistral tolerations = %v, want tolerate-all", tols)
+		}
+	})
 	t.Run("unknown service returns nil", func(t *testing.T) {
 		ns, tols, err := platformWorkerScheduling("unknown", "", nil)
 		if err != nil {
@@ -1033,7 +1049,7 @@ func TestNVLSRuntimeYAMLReferencesIMEXClaim(t *testing.T) {
 	// pod admission fails with an opaque "claim not found" error.
 	// Derived by globbing rather than listed, so a new accelerator/service
 	// runtime is covered the moment its template lands. An explicit list
-	// silently excludes anything added later, which is how vr200/rke2 was
+	// silently excludes anything added later, which is how vera-rubin-nvl72/rke2 was
 	// left uncovered when it was introduced.
 	paths, err := filepath.Glob(filepath.Join("testdata", "*", "*", "runtime-nvls.yaml"))
 	if err != nil {
@@ -1093,19 +1109,19 @@ func TestSupportedNCCLCombinations_Variants(t *testing.T) {
 		},
 		{
 			// NVKE carries both NVL72 generations on the NET variant too:
-			// GB200 over IB rails, VR200 over RoCE rails. GB10 (DGX Spark) runs
+			// GB200 over IB rails, Vera Rubin NVL72 over RoCE rails. GB10 (DGX Spark) runs
 			// RoCE over a direct link through the RDMA shared device plugin.
 			name:    "NET NVKE",
 			variant: variantNET,
 			service: recipe.CriteriaServiceNVKE,
-			want:    []recipe.CriteriaAcceleratorType{recipe.CriteriaAcceleratorGB200, recipe.CriteriaAcceleratorVR200, recipe.CriteriaAcceleratorGB10},
+			want:    []recipe.CriteriaAcceleratorType{recipe.CriteriaAcceleratorGB200, recipe.CriteriaAcceleratorVeraRubinNVL72, recipe.CriteriaAcceleratorGB10},
 		},
 		{
 			// NVKE carries three NVL72 generations on the NVLS variant.
 			name:    "NVLS NVKE",
 			variant: variantNVLS,
 			service: recipe.CriteriaServiceNVKE,
-			want:    []recipe.CriteriaAcceleratorType{recipe.CriteriaAcceleratorGB200, recipe.CriteriaAcceleratorGB300, recipe.CriteriaAcceleratorVR200},
+			want:    []recipe.CriteriaAcceleratorType{recipe.CriteriaAcceleratorGB200, recipe.CriteriaAcceleratorGB300, recipe.CriteriaAcceleratorVeraRubinNVL72},
 		},
 		{
 			name:    "NVLS GKE GB200",
@@ -1116,10 +1132,10 @@ func TestSupportedNCCLCombinations_Variants(t *testing.T) {
 		{
 			// This table asserts only on explicitly listed service keys, so a
 			// new matrix entry passes silently unless a case is added here.
-			name:    "NVLS RKE2 VR200",
+			name:    "NVLS RKE2 Vera Rubin NVL72",
 			variant: variantNVLS,
 			service: recipe.CriteriaServiceRKE2,
-			want:    []recipe.CriteriaAcceleratorType{recipe.CriteriaAcceleratorVR200},
+			want:    []recipe.CriteriaAcceleratorType{recipe.CriteriaAcceleratorVeraRubinNVL72},
 		},
 	}
 	for _, tt := range tests {
@@ -1241,6 +1257,19 @@ func TestGB300NVKENVLSRuntimeMatchesGB200(t *testing.T) {
 	if gb200 != gb300 {
 		t.Errorf("testdata/gb300/nvke/runtime-nvls.yaml diverged from the GB200 NVKE NVLS template "+
 			"(comparing bodies after stripping leading comment headers).\nGB200:\n%s\nGB300:\n%s", gb200, gb300)
+	}
+}
+
+// TestGB300MistralNVLSRuntimeMatchesGeneric enforces the "starts from the
+// gb300/generic NVLS runtime" contract in the header of
+// testdata/gb300/mistral/runtime-nvls.yaml, whose recipe floor is the generic
+// GB300 floor.
+func TestGB300MistralNVLSRuntimeMatchesGeneric(t *testing.T) {
+	generic := readTemplateBody(t, filepath.Join("testdata", "gb300", "generic", "runtime-nvls.yaml"))
+	mistral := readTemplateBody(t, filepath.Join("testdata", "gb300", "mistral", "runtime-nvls.yaml"))
+	if generic != mistral {
+		t.Errorf("testdata/gb300/mistral/runtime-nvls.yaml diverged from the generic GB300 NVLS template "+
+			"(comparing bodies after stripping leading comment headers).\nGeneric:\n%s\nMistral:\n%s", generic, mistral)
 	}
 }
 

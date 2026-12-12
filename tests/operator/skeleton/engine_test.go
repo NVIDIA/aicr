@@ -217,49 +217,118 @@ func removeCascades(ctx context.Context, t *testing.T, active string) {
 		t.Errorf("the cascade left %d Deployments", n)
 	}
 	if crdGone(ctx, t, nfdCRD) {
-		t.Error("the cascade deleted a CRD; Argo CD v3.4.2 never should")
+		t.Error("the cascade deleted a CRD; Argo CD never should")
 	}
+}
+
+// compareOptionsAnnotation sets an Application's diff strategy in Argo CD.
+const compareOptionsAnnotation = "argocd.argoproj.io/compare-options"
+
+func setSelection(ctx context.Context, t *testing.T, s v1alpha1.Selection) {
+	t.Helper()
+	rt := getRuntime(ctx, t)
+	patch := client.MergeFrom(rt.DeepCopy())
+	rt.Spec.Selection = s
+	if err := k8s.Patch(ctx, rt, patch); err != nil {
+		t.Fatalf("set selection %+v: %v", s, err)
+	}
+}
+
+// restoreActive pins the active plan until the runtime is Ready on it, then
+// restores the overrides and automatic selection.
+func restoreActive(ctx context.Context, t *testing.T, active string, base []v1alpha1.Override) {
+	t.Helper()
+	setSelection(ctx, t, v1alpha1.Selection{Policy: v1alpha1.SelectionPinned, PinnedPlanDigest: active})
+	waitReadyOn(ctx, t, active)
+	setOverrides(ctx, t, base)
+	setSelection(ctx, t, v1alpha1.Selection{Policy: v1alpha1.SelectionAutomatic})
+	waitReadyOn(ctx, t, active)
+}
+
+// restoreActiveOnFailure runs restoreActive when the subtest fails: later
+// subtests start from the state it leaves.
+func restoreActiveOnFailure(ctx context.Context, t *testing.T, active string) {
+	t.Helper()
+	base := getRuntime(ctx, t).Spec.Overrides
+	t.Cleanup(func() {
+		if t.Failed() {
+			restoreActive(context.WithoutCancel(ctx), t, active, base)
+		}
+	})
+}
+
+// waitRolloutFailed waits for the runtime to stall on a failed rollout whose
+// message contains want. A step that failed at its action timeout fails the
+// test: the engine reported the failure, so the step must end on it.
+func waitRolloutFailed(ctx context.Context, t *testing.T, want string) {
+	t.Helper()
+	waitFor(t, resolveTimeout+rolloutTimeout, "the rollout did not fail with "+want, func() bool {
+		c := meta.FindStatusCondition(getRuntime(ctx, t).Status.Conditions, v1alpha1.ConditionStalled)
+		if c == nil || c.Status != metav1.ConditionTrue || c.Reason != "RolloutFailed" {
+			return false
+		}
+		if !strings.Contains(c.Message, want) || strings.Contains(c.Message, "not ready within") {
+			t.Fatalf("the rollout failed with %q, want %q", c.Message, want)
+		}
+		t.Logf("stalled: %s: %s", c.Reason, c.Message)
+		return true
+	})
+}
+
+// rejectedAtComparison fails a values-only rollout on a CPU request above
+// cert-manager's 50m limit. Argo CD v3.6 compares an Application that syncs
+// with server-side apply through a server-side apply dry run, so the API
+// server's rejection arrives as a ComparisonError and no sync starts: the
+// step fails on it. Pinning the active plan recovers. The request differs
+// from failedSyncRecovers', so the two resolve to different plans.
+func rejectedAtComparison(ctx context.Context, t *testing.T, active string) {
+	t.Helper()
+	base := getRuntime(ctx, t).Spec.Overrides
+	restoreActiveOnFailure(ctx, t, active)
+
+	lastSync := func() string {
+		started, _, _ := unstructured.NestedString(application(ctx, t).Object, "status", "operationState", "startedAt")
+		return started
+	}
+	before := lastSync()
+	setCPU(ctx, t, `"200m"`)
+	waitRolloutFailed(ctx, t, "release "+release+": "+argocd.ReasonResourceRejected+": Deployment/"+release+": ")
+	if after := lastSync(); after != before {
+		t.Errorf("a sync started at %s after the one at %s: the rejected values reached a sync", after, before)
+	}
+	restoreActive(ctx, t, active, base)
 }
 
 // failedSyncRecovers fails a values-only rollout in Argo CD's sync, then
 // recovers by pinning the active plan. The restored values already match the
 // live objects, so Argo CD starts no sync and the failed operation stays the
 // Application's last one; the runtime is Ready and Available regardless.
+//
+// The Application opts out of server-side diff for this subtest, so a CPU
+// request above the limit reaches a sync, as on Argo CD v3.5 and earlier.
 func failedSyncRecovers(ctx context.Context, t *testing.T, active string) {
 	t.Helper()
 	base := getRuntime(ctx, t).Spec.Overrides
-	selection := func(ctx context.Context, s v1alpha1.Selection) {
+	// A nil value removes the annotation.
+	compareOptions := func(ctx context.Context, value any) {
 		t.Helper()
-		rt := getRuntime(ctx, t)
-		patch := client.MergeFrom(rt.DeepCopy())
-		rt.Spec.Selection = s
-		if err := k8s.Patch(ctx, rt, patch); err != nil {
-			t.Fatalf("set selection %+v: %v", s, err)
+		patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]any{compareOptionsAnnotation: value}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := k8s.Patch(ctx, application(ctx, t), client.RawPatch(types.MergePatchType, patch), client.FieldOwner("e2e-skeleton")); err != nil {
+			t.Fatalf("set %s to %v: %v", compareOptionsAnnotation, value, err)
 		}
 	}
-	restore := func(ctx context.Context) {
-		setOverrides(ctx, t, base)
-		selection(ctx, v1alpha1.Selection{Policy: v1alpha1.SelectionAutomatic})
-	}
-	// Later subtests start from the state this one leaves, even when it fails.
-	t.Cleanup(func() { restore(context.WithoutCancel(ctx)) })
+	restoreActiveOnFailure(ctx, t, active)
+	// Cleanups run last first: the annotation goes before the restore.
+	t.Cleanup(func() { compareOptions(context.WithoutCancel(ctx), nil) })
 
-	// A request above cert-manager's 50m CPU limit fails the sync.
+	compareOptions(ctx, "ServerSideDiff=false")
 	setCPU(ctx, t, `"100m"`)
-	waitFor(t, resolveTimeout+rolloutTimeout, "the rollout did not fail on its sync", func() bool {
-		c := meta.FindStatusCondition(getRuntime(ctx, t).Status.Conditions, v1alpha1.ConditionStalled)
-		if c == nil || c.Status != metav1.ConditionTrue || c.Reason != "RolloutFailed" {
-			return false
-		}
-		// The step fails on the sync, not at its action timeout.
-		if !strings.Contains(c.Message, "release "+release+": Sync") || strings.Contains(c.Message, "not ready within") {
-			t.Fatalf("the rollout failed with %q, want its sync failure", c.Message)
-		}
-		t.Logf("stalled: %s: %s", c.Reason, c.Message)
-		return true
-	})
+	waitRolloutFailed(ctx, t, "release "+release+": Sync")
 
-	selection(ctx, v1alpha1.Selection{Policy: v1alpha1.SelectionPinned, PinnedPlanDigest: active})
+	setSelection(ctx, t, v1alpha1.Selection{Policy: v1alpha1.SelectionPinned, PinnedPlanDigest: active})
 	waitReadyOn(ctx, t, active)
 	if phase, _, _ := unstructured.NestedString(application(ctx, t).Object, "status", "operationState", "phase"); phase != "Failed" {
 		t.Fatalf("the Application's last operation is %q: Argo CD synced again, so the failed sync was not left behind", phase)
@@ -270,8 +339,8 @@ func failedSyncRecovers(ctx context.Context, t *testing.T, active string) {
 		t.Fatalf("Available = %+v after the recovery", c)
 	}
 
-	restore(ctx)
-	waitReadyOn(ctx, t, active)
+	compareOptions(ctx, nil)
+	restoreActive(ctx, t, active, base)
 }
 
 // foreignConflict creates an Application without the operator's ownership

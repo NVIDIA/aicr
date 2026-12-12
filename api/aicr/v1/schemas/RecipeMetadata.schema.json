@@ -154,10 +154,11 @@
                 "gb300",
                 "h100",
                 "h200",
+                "l4",
                 "l40",
                 "l40s",
                 "rtx-pro-6000",
-                "vr200"
+                "vera-rubin-nvl72"
               ]
             },
             "intent": {
@@ -211,6 +212,7 @@
                 "kind",
                 "lke",
                 "metal3",
+                "mistral",
                 "mk8s",
                 "nvke",
                 "ocp",

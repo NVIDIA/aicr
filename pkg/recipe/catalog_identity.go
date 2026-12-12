@@ -93,6 +93,80 @@ func (c *CatalogIdentity) validate(artifacts *artifact.Provenance) error {
 	return nil
 }
 
+// CatalogIdentityStatus is how the catalog identity a recipe records compares
+// with the catalog a provider serves: the provider cannot identify its catalog
+// (unverified), the recipe records no identity (unrecorded), the two are equal
+// (matched), both are embedded catalogs with different digests, as after an
+// aicr upgrade (revised), or they differ in any other way (mismatched).
+type CatalogIdentityStatus int
+
+const (
+	CatalogIdentityUnverified CatalogIdentityStatus = iota
+	CatalogIdentityUnrecorded
+	CatalogIdentityMatched
+	CatalogIdentityRevised
+	CatalogIdentityMismatched
+)
+
+// CatalogIdentityComparison is the result of CompareCatalogIdentity. Recorded
+// is nil when the recipe records no identity, and Selected is nil when the
+// provider cannot identify its catalog.
+type CatalogIdentityComparison struct {
+	Status   CatalogIdentityStatus
+	Recorded *CatalogIdentity
+	Selected *CatalogIdentity
+}
+
+// CompareCatalogIdentity compares the identity r records in metadata.catalog
+// with the catalog provider serves. It reports the difference and leaves the
+// decision to the caller.
+func (r *RecipeResult) CompareCatalogIdentity(provider DataProvider) (CatalogIdentityComparison, error) {
+	var out CatalogIdentityComparison
+	if r == nil {
+		return out, nil
+	}
+	out.Recorded = r.Metadata.Catalog.Clone()
+	identified, ok := provider.(catalogIdentifier)
+	if !ok {
+		return out, nil
+	}
+	selected, err := identified.CatalogIdentity()
+	if err != nil {
+		return out, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to identify recipe catalog")
+	}
+	if selected == nil {
+		return out, nil
+	}
+	out.Selected = selected
+	switch {
+	case out.Recorded == nil:
+		out.Status = CatalogIdentityUnrecorded
+	case *out.Recorded == *selected:
+		out.Status = CatalogIdentityMatched
+	case out.Recorded.Mode == CatalogModeEmbedded && selected.Mode == CatalogModeEmbedded:
+		out.Status = CatalogIdentityRevised
+	default:
+		out.Status = CatalogIdentityMismatched
+	}
+	return out, nil
+}
+
+// IdentifyCatalog returns the identity of the catalog dp serves, the one a
+// recipe resolved from it records in metadata.catalog. It is nil when dp
+// cannot identify its catalog, as for a --data directory that was not
+// captured.
+func IdentifyCatalog(dp DataProvider) (*CatalogIdentity, error) {
+	identified, ok := dp.(catalogIdentifier)
+	if !ok {
+		return nil, nil //nolint:nilnil // nil, nil is the documented "cannot identify" result
+	}
+	identity, err := identified.CatalogIdentity()
+	if err != nil {
+		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, "failed to identify recipe catalog")
+	}
+	return identity, nil
+}
+
 // catalogIdentifier is implemented by providers whose catalog bytes are fixed
 // for their lifetime, so an identity computed once describes every read.
 type catalogIdentifier interface {
@@ -481,7 +555,21 @@ func (s *CatalogSnapshot) ReadFile(ctx context.Context, name string) ([]byte, er
 	if err := ctx.Err(); err != nil {
 		return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "read captured catalog")
 	}
-	data, ok := s.files[path.Clean(filepath.ToSlash(name))]
+	clean := path.Clean(filepath.ToSlash(name))
+	data, ok := s.files[clean]
+	if !ok {
+		if current, renamed := renamedCatalogFile(name); renamed {
+			data, ok = s.files[current]
+		}
+	}
+	// Capture lists a site file under overlays/ that is named for the
+	// earlier accelerator value under its current path. A reference that
+	// still uses the path the site gave it reads the same file.
+	if !ok {
+		if current, renamed := currentOverlayPath(clean); renamed {
+			data, ok = s.files[current]
+		}
+	}
 	if !ok {
 		missing := &fs.PathError{Op: "read", Path: name, Err: fs.ErrNotExist}
 		if len(s.embedded) == 0 {
@@ -500,8 +588,17 @@ func (s *CatalogSnapshot) WalkDir(ctx context.Context, root string, fn fs.WalkDi
 
 // Source reports where a captured file came from, as LayeredDataProvider.Source does.
 func (s *CatalogSnapshot) Source(name string) string {
-	if source, ok := s.origins[path.Clean(filepath.ToSlash(name))]; ok {
+	clean := path.Clean(filepath.ToSlash(name))
+	if source, ok := s.origins[clean]; ok {
 		return source
+	}
+	// A file the site still ships under the path it had before the
+	// accelerator rename is listed under its current path, and is read by
+	// either. Its origin follows the same alias.
+	if current, renamed := currentCatalogPath(clean); renamed {
+		if source, ok := s.origins[current]; ok {
+			return source
+		}
 	}
 	return sourceEmbedded
 }

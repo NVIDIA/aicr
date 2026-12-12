@@ -107,6 +107,10 @@ type Release struct {
 	// (ManifestsUseChartCRDs). All other wrappers keep the safety
 	// check. Issues #914, #929.
 	DisableValidation bool `yaml:"disableValidation,omitempty"`
+	// APIVersions is passed to helm-diff as --api-versions. It is set
+	// only on a release with DisableValidation, whose render otherwise
+	// sees none of the cluster's API versions (issue #4346).
+	APIVersions []string `yaml:"apiVersions,omitempty"`
 }
 
 // defaultHelmDefaults returns the cluster-wide defaults applied to every
@@ -127,9 +131,9 @@ func defaultHelmDefaults() HelmDefaults {
 // injected -pre / -post folders inherit the parent component's namespace.
 // dynamicValues maps ComponentRef.Name → dynamic value paths; presence
 // drives whether cluster-values.yaml is referenced in the release values:.
-// flags maps ComponentRef.Name → registry-marked behavioral flags
-// (currently just HasSelfRefCRDs) and drives per-release
-// DisableValidation. A nil map disables those features.
+// flags maps ComponentRef.Name → registry-marked behavioral flags (see
+// componentFlags) and drives per-release DisableValidation and, on those
+// releases, APIVersions. A nil map disables those features.
 //
 // serial selects the needs: edge policy. When false (default), releases are
 // chained only within a component (its -pre -> primary -> -post folders), so
@@ -254,6 +258,9 @@ func buildHelmfile(folders []localformat.Folder, namespaceByComponent map[string
 		// CRDs) keep the mapper sanity check per issue #929.
 		if f.CarriesPostManifests && flags[f.Parent].ManifestsUseChartCRDs {
 			rel.DisableValidation = true
+		}
+		if rel.DisableValidation {
+			rel.APIVersions = flags[f.Parent].DiffAPIVersions
 		}
 
 		releases = append(releases, rel)

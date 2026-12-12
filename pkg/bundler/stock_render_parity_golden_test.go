@@ -105,8 +105,10 @@ type overlayAddition struct {
 // values are placeholders a cluster would never accept, so the golden pins
 // the shape of the bundle, not a registration.
 var stockRenderLeafInputs = map[string][]config.Option{
-	"h100-eks-ubuntu-training-runai": runaiStockRenderInputs(),
-	"h100-gke-cos-training-runai":    runaiStockRenderInputs(),
+	"h100-eks-ubuntu-inference-runai": runaiStockRenderInputs(),
+	"h100-eks-ubuntu-training-runai":  runaiStockRenderInputs(),
+	"h100-gke-cos-inference-runai":    runaiStockRenderInputs(),
+	"h100-gke-cos-training-runai":     runaiStockRenderInputs(),
 }
 
 func runaiStockRenderInputs() []config.Option {
@@ -121,6 +123,12 @@ func runaiStockRenderInputs() []config.Option {
 }
 
 var stockRenderOptIns = []stockRenderOptIn{
+	{
+		// The stock leaves pin a node count without memory sizing.
+		name: "h100-eks-ubuntu-training-kubeflow+size-memory",
+		leaf: "h100-eks-ubuntu-training-kubeflow",
+		opts: []config.Option{config.WithSizeMemory(true)},
+	},
 	{
 		name:   "h100-eks-ubuntu-training-kubeflow+dra-eviction-node-label",
 		leaf:   "h100-eks-ubuntu-training-kubeflow",
@@ -151,8 +159,9 @@ var stockRenderOptIns = []stockRenderOptIn{
 		covers: []string{"node-problem-detector", "nvcre", "gatekeeper"},
 	},
 	{
-		// No stock recipe selects Knative yet. The KnativeServing resource
-		// needs the operator's CRD, hence the dependency edge.
+		// Only the Run:ai inference leaves select Knative; this is the
+		// opt-in path on any other recipe. The KnativeServing resource needs
+		// the operator's CRD, hence the dependency edge.
 		name: "h100-gke-cos-inference-dynamo+knative",
 		leaf: "h100-gke-cos-inference-dynamo",
 		overlay: &overlayAddition{
@@ -187,7 +196,8 @@ var stockRenderOptIns = []stockRenderOptIn{
 		covers: []string{"nktp"},
 	},
 	{
-		// No stock recipe selects lws yet (ADR-024); it has no dependencies.
+		// Only the Run:ai inference leaves select lws (ADR-024); this is the
+		// opt-in path on any other recipe. It has no dependencies.
 		name: "h100-eks-ubuntu-inference-nim+lws",
 		leaf: "h100-eks-ubuntu-inference-nim",
 		overlay: &overlayAddition{
@@ -200,6 +210,13 @@ var stockRenderOptIns = []stockRenderOptIn{
 		covers: []string{"lws"},
 	},
 	{
+		// No stock recipe selects snapshot; the opt-in mixin adds it.
+		name:    "h100-eks-ubuntu-inference-dynamo+dynamo-snapshot",
+		leaf:    "h100-eks-ubuntu-inference-dynamo",
+		overlay: &overlayAddition{mixins: []string{"dynamo-snapshot"}},
+		covers:  []string{"snapshot"},
+	},
+	{
 		// The gpuStack=dra value (#2517) renders a different advertiser
 		// shape than the gke-default stock pass: the installer DaemonSet
 		// on, both device plugins off, whole-GPU DRA armed. No covers
@@ -210,6 +227,25 @@ var stockRenderOptIns = []stockRenderOptIn{
 		name:    "h100-gke-cos-training-kubeflow+gpustack-dra",
 		leaf:    "h100-gke-cos-training-kubeflow",
 		profile: "gpuStack=dra",
+	},
+	{
+		// No stock recipe selects gateway-api-crds: agentgateway-crds installs
+		// the same CRDs for the shipped inference recipes. A training leaf has
+		// no inference gateway, so adding it here renders the manifest-only
+		// component on its own.
+		name: "h100-eks-ubuntu-training-kubeflow+gateway-api-crds",
+		leaf: "h100-eks-ubuntu-training-kubeflow",
+		overlay: &overlayAddition{
+			componentRefs: []recipe.ComponentRef{{
+				Name: "gateway-api-crds",
+				Type: recipe.ComponentTypeHelm,
+				ManifestFiles: []string{
+					"components/agentgateway-crds/manifests/gateway-api-crds.yaml",
+					"components/agentgateway-crds/manifests/inference-extension-crds.yaml",
+				},
+			}},
+		},
+		covers: []string{"gateway-api-crds"},
 	},
 	{
 		name: "h100-eks-ubuntu-training-slurm+nvsentinel-slinky-drainer",

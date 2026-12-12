@@ -567,7 +567,7 @@ func snapshotCmdFlags() []cli.Flag {
 		&cli.BoolFlag{
 			Name:     "require-gpu",
 			Sources:  cli.EnvVars("AICR_REQUIRE_GPU"),
-			Usage:    "Require GPU detection. Fails the snapshot if no GPU is found. In agent mode, also requests nvidia.com/gpu resource for the pod (required in CDI environments).",
+			Usage:    "Require GPU detection. Fails the snapshot if no GPU is found. In privileged agent mode, also requests nvidia.com/gpu resource for the pod (required in CDI environments).",
 			Category: catAgentDeployment,
 		},
 		&cli.StringFlag{
@@ -602,7 +602,7 @@ func snapshotCmdFlags() []cli.Flag {
 		},
 		&cli.StringFlag{
 			Name:     "limits",
-			Usage:    "Override agent container resource limits as a comma-separated list of name=quantity pairs (e.g. 'cpu=1,memory=2Gi,ephemeral-storage=2Gi'). Unspecified resources keep their built-in defaults. With --require-gpu, the default nvidia.com/gpu=1 is applied only when --limits does not already contain that key; an explicit --limits nvidia.com/gpu=N wins.",
+			Usage:    "Override agent container resource limits as a comma-separated list of name=quantity pairs (e.g. 'cpu=1,memory=2Gi,ephemeral-storage=2Gi'). Unspecified resources keep their built-in defaults. With --require-gpu in privileged mode, the default nvidia.com/gpu=1 is applied only when --limits does not already contain that key. An explicit --limits nvidia.com/gpu=N wins.",
 			Sources:  cli.EnvVars("AICR_LIMITS"),
 			Category: catAgentDeployment,
 		},

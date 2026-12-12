@@ -77,35 +77,36 @@ Every AKS recipe also carries a second NodeWright CR, `toolkit-hardening` (`tool
 
 Every OKE recipe carries the same `toolkit-hardening` CR from `toolkit-hardening-oke.yaml`, running `nvidia-setup` as `oci-any` on every node OKE labels `nvidia.com/gpu=true`. The OKE rows below without a tuning package are that CR; the `oke gb300` row describes the GB300 `tuning` CR beside it. See [OKE GPU setup](../oke-gpu-setup.md).
 
-The table below is generated from the recipes by `make tuning-docs` — **do not edit it by hand**. **Setup** and **Tuning** are the pinned nodewright package versions applied for each service + accelerator. **Profile** is the tuning profile accelerator when it differs from the selected accelerator (for example, `h200` and `a100` nodes use the `h100` profile), and `-` when identical. In the **Setup** and **Tuning** columns, `-` means no such package is applied for that service + accelerator. `*` means the recipe pins no value for that dimension.
+The table below is generated from the recipes by `make tuning-docs` — **do not edit it by hand**. **Setup** and **Tuning** are the pinned nodewright package versions applied for each service + accelerator. **Profile** is the tuning profile accelerator when it differs from the selected accelerator (for example, `h200` and `a100` nodes use the `h100` profile), and `-` when identical. The `rke2` / `vera-rubin-nvl72` row is the one exception to "identical": the recipe selects that accelerator's own profile, which the tuning package publishes under an earlier Vera Rubin identifier. In the **Setup** and **Tuning** columns, `-` means no such package is applied for that service + accelerator. `*` means the recipe pins no value for that dimension.
 
 {/* BEGIN AICR-TUNING */}
 
-| Service | Accelerator  | Profile | Setup               | Tuning                  |
-|---------|--------------|---------|---------------------|-------------------------|
-| aks     | *            | -       | nvidia-setup 0.10.0 | -                       |
-| aks     | a100         | h100    | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
-| aks     | h100         | -       | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
-| bcm     | *            | h100    | nvidia-setup 0.3.0  | -                       |
-| bcm     | h100         | -       | nvidia-setup 0.3.0  | -                       |
-| eks     | a100         | h100    | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
-| eks     | gb200        | -       | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
-| eks     | gb300        | -       | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
-| eks     | h100         | -       | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
-| eks     | h200         | h100    | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
-| eks     | rtx-pro-6000 | generic | -                   | nvidia-tuned 0.11.0     |
-| generic | gb300        | -       | -                   | nvidia-tuned 0.11.0     |
-| gke     | a100         | h100    | -                   | nvidia-tuning-gke 0.1.2 |
-| gke     | b200         | -       | -                   | nvidia-tuning-gke 0.1.2 |
-| gke     | gb200        | -       | -                   | nvidia-tuning-gke 0.1.2 |
-| gke     | gb300        | gb200   | -                   | nvidia-tuning-gke 0.1.2 |
-| gke     | h100         | -       | -                   | nvidia-tuning-gke 0.1.2 |
-| oke     | a100         | -       | nvidia-setup 0.10.0 | -                       |
-| oke     | gb200        | -       | nvidia-setup 0.10.0 | -                       |
-| oke     | gb300        | -       | -                   | nvidia-tuned 0.11.2     |
-| oke     | l40s         | -       | nvidia-setup 0.10.0 | -                       |
-| rke2    | *            | generic | -                   | nvidia-tuned 0.11.0     |
-| rke2    | vr200        | -       | -                   | nvidia-tuned 0.11.0     |
+| Service | Accelerator      | Profile | Setup               | Tuning                  |
+|---------|------------------|---------|---------------------|-------------------------|
+| aks     | *                | -       | nvidia-setup 0.10.0 | -                       |
+| aks     | a100             | h100    | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
+| aks     | h100             | -       | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
+| bcm     | *                | h100    | nvidia-setup 0.3.0  | -                       |
+| bcm     | h100             | -       | nvidia-setup 0.3.0  | -                       |
+| eks     | a100             | h100    | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
+| eks     | gb200            | -       | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
+| eks     | gb300            | -       | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
+| eks     | h100             | -       | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
+| eks     | h200             | h100    | nvidia-setup 0.11.0 | nvidia-tuned 0.11.1     |
+| eks     | rtx-pro-6000     | generic | -                   | nvidia-tuned 0.11.0     |
+| generic | gb300            | -       | -                   | nvidia-tuned 0.11.0     |
+| gke     | a100             | h100    | -                   | nvidia-tuning-gke 0.1.2 |
+| gke     | b200             | -       | -                   | nvidia-tuning-gke 0.1.2 |
+| gke     | gb200            | -       | -                   | nvidia-tuning-gke 0.1.2 |
+| gke     | gb300            | gb200   | -                   | nvidia-tuning-gke 0.1.2 |
+| gke     | h100             | -       | -                   | nvidia-tuning-gke 0.1.2 |
+| mistral | gb300            | -       | -                   | nvidia-tuned 0.11.0     |
+| oke     | a100             | -       | nvidia-setup 0.10.0 | -                       |
+| oke     | gb200            | -       | nvidia-setup 0.10.0 | -                       |
+| oke     | gb300            | -       | -                   | nvidia-tuned 0.11.2     |
+| oke     | l40s             | -       | nvidia-setup 0.10.0 | -                       |
+| rke2    | *                | generic | -                   | nvidia-tuned 0.11.0     |
+| rke2    | vera-rubin-nvl72 | -       | -                   | nvidia-tuned 0.11.0     |
 
 {/* END AICR-TUNING */}
 
@@ -120,7 +121,10 @@ The `eks` rows likewise do not apply to the `os=amazonlinux` leaves
 (`*-eks-amazonlinux-inference` and `h100-eks-amazonlinux-inference-dynamo`).
 Those leaves disable `nodewright-customizations` entirely (`enabled: false`),
 so no setup or tuning package is rendered and host setup and tuning must come
-from the AMI.
+from the AMI. That includes the container toolkit's device-isolation keys: set
+them through the node's `NodeConfig` (`spec.nvidiaContainerRuntime.config`), as
+described in [EKS AL2023 Container Toolkit Device
+Isolation](../../user/component-catalog.md#eks-al2023-container-toolkit-device-isolation).
 
 The `tuningEnabled` gate (default `true`; only an explicit `false` disables)
 applies uniformly across the tuning manifests: on the shared `tuning.yaml` it
@@ -139,12 +143,12 @@ so default renderings are unchanged elsewhere.
 `tuning-rke2.yaml` also carries an optional `rdma-netns-exclusive` package,
 gated by `rdmaNetnsExclusive` (default `false`; only an explicit `true`
 enables). It persists the host RDMA exclusive network-namespace mode
-(`ib_core netns_mode=0`) that `dranet` relies on, and the VR200 RKE2 recipes
+(`ib_core netns_mode=0`) that `dranet` relies on, and the Vera Rubin NVL72 RKE2 recipes
 enable it. It lives in the tuning CR rather than its own CR so that one
 `interruptionBudget` bounds every reboot, and nodewright coalesces the two
 packages' reboots into one per node
 ([#2572](https://github.com/NVIDIA/aicr/issues/2572)). The two gates are
-independent: `tuningEnabled=false` on a VR200 recipe drops `nvidia-tuned` but
+independent: `tuningEnabled=false` on a Vera Rubin NVL72 recipe drops `nvidia-tuned` but
 keeps the CR with the RDMA package, and the CR is suppressed only when both
 packages are off. `--set nodewrightcustomizations:rdmaNetnsExclusive=false`
 drops the RDMA package from the CR but does not restore shared mode on nodes
@@ -210,12 +214,14 @@ operator Deployment's `RUNTIME_REQUIRED_TAINT` env, so a `--workload-gate`
 value passed at bundle time is what the gate waits on, together with the legacy
 `skyhook.nvidia.com=runtime-required:NoSchedule` the operator still removes
 during its deprecation window. That check derives its expected names from the
-effective values, so a CR the values suppress is never waited on.
+effective values, rendered by `aicr validate` from the selected catalog, so a
+CR the values suppress is never waited on.
 
 Value-gated readiness: the chainsaw health check asserts a `NodeWright` CR
-reaches `status.status: complete` and cannot read effective values itself. The
-deployment validator renders those values and suppresses the assert only when
-they produce no CR at all — `tuningEnabled: false` on a
+reaches `status.status: complete` and cannot read effective values itself.
+`aicr validate` renders the recipe's manifests with those values from the
+selected catalog before the validator Jobs run, and the deployment validator
+suppresses the assert only when they produce no CR at all — `tuningEnabled: false` on a
 `tuning-gke.yaml`/`tuning-generic.yaml`/`tuning-gb300.yaml` recipe (or on a
 `tuning-rke2.yaml` recipe without `rdmaNetnsExclusive`), or `enabled: false`
 anywhere, including `tuning-oke-gb300.yaml`, whose CR otherwise always renders
@@ -274,9 +280,10 @@ Restore the budget before the cluster starts taking work.
 `nvidia-setup-kernel` installs the pinned 64k kernel, so profile and host agree
 by construction.
 
-On `--service generic` there is no `nvidia-setup` to pin one: it dispatches on
-`<service>-<accelerator>` and ships no `generic-*` config, so a bare-metal GB300
-node takes its kernel from the host image. A **64k-granule host kernel is the
+On `--service generic` and `--service mistral` there is no `nvidia-setup` to pin
+one: it dispatches on `<service>-<accelerator>` and ships no `generic-*` or
+`mistral-*` config, so a bare-metal GB300 node takes its kernel from the host
+image. A **64k-granule host kernel is the
 recommended image** there.
 
 A 4k-granule kernel is not fatal. Linux rejects the invalid `hugepagesz=512M`

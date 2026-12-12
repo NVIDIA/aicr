@@ -21,6 +21,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	stderrors "errors"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -63,7 +64,21 @@ func (p *ArtifactProvider) ReadFile(ctx context.Context, name string) ([]byte, e
 	if err := ctx.Err(); err != nil {
 		return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "read captured artifact catalog")
 	}
-	data, ok := p.files[path.Clean(filepath.ToSlash(name))]
+	clean := path.Clean(filepath.ToSlash(name))
+	data, ok := p.files[clean]
+	if !ok {
+		if current, renamed := renamedCatalogFile(name); renamed {
+			data, ok = p.files[current]
+		}
+	}
+	// Capture lists a site file under overlays/ that is named for the
+	// earlier accelerator value under its current path. A reference that
+	// still uses the path the site gave it reads the same file.
+	if !ok {
+		if current, renamed := currentOverlayPath(clean); renamed {
+			data, ok = p.files[current]
+		}
+	}
 	if !ok {
 		return nil, &fs.PathError{Op: "read", Path: name, Err: fs.ErrNotExist}
 	}
@@ -71,10 +86,25 @@ func (p *ArtifactProvider) ReadFile(ctx context.Context, name string) ([]byte, e
 }
 
 func (p *ArtifactProvider) Source(name string) string {
-	if source, ok := p.origins[path.Clean(filepath.ToSlash(name))]; ok {
+	clean := path.Clean(filepath.ToSlash(name))
+	if source, ok := p.origins[clean]; ok {
 		return source
 	}
+	// A file the site still ships under the path it had before the
+	// accelerator rename is listed under its current path, and is read by
+	// either. Its origin follows the same alias.
+	if current, renamed := currentCatalogPath(clean); renamed {
+		if source, ok := p.origins[current]; ok {
+			return source
+		}
+	}
 	return sourceEmbedded
+}
+
+// ExternalFiles returns the sorted paths captured from the external
+// directory, as that directory named them.
+func (p *ArtifactProvider) ExternalFiles() []string {
+	return slices.Sorted(maps.Keys(p.external))
 }
 
 func (p *ArtifactProvider) WalkDir(ctx context.Context, root string, fn fs.WalkDirFunc) error {
@@ -264,6 +294,19 @@ func captureExternalLayer(ctx context.Context, p *LayeredDataProvider, modes map
 }
 
 func mergeCapturedCatalog(embedded, external map[string][]byte, origins map[string]string) (map[string][]byte, error) {
+	// The merge below is by path. A file the external directory ships under
+	// the path it had before the accelerator rename replaces the embedded
+	// file at the current path, as it did while the two shared a path. A
+	// directory that ships both keeps both, so the catalog load can report
+	// the duplicate.
+	external = maps.Clone(external)
+	for name, data := range external {
+		current, renamed := currentCatalogPath(name)
+		if _, both := external[current]; renamed && !both {
+			external[current] = data
+			delete(external, name)
+		}
+	}
 	for name := range external {
 		origins[name] = sourceExternal
 	}
@@ -355,9 +398,14 @@ func artifactFileList(files map[string][]byte, excluded map[string]bool) [][3]an
 }
 
 func readArtifactOverride(ctx context.Context, name string) ([]byte, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, errors.WrapCtxErr(err, errors.ErrCodeTimeout, "read inventory override")
-	}
+	return readExternalFileWith(ctx, name, defaults.ArtifactDocumentBytes, func() (io.ReadCloser, error) {
+		return openArtifactOverride(name)
+	})
+}
+
+// openArtifactOverride opens the inventory override name, which must be a
+// regular file and not a symlink.
+func openArtifactOverride(name string) (io.ReadCloser, error) {
 	info, err := os.Lstat(name)
 	if err != nil {
 		return nil, errors.Wrap(errors.ErrCodeInvalidRequest, "open artifact inventory", err)
@@ -365,5 +413,5 @@ func readArtifactOverride(ctx context.Context, name string) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, artifact.Invalid("artifact-invalid", "inventory must be a regular file")
 	}
-	return readExternalFile(filepath.Dir(name), filepath.Base(name), defaults.ArtifactDocumentBytes, false)
+	return openExternalReader(filepath.Dir(name), filepath.Base(name), false)
 }

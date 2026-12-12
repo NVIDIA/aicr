@@ -977,3 +977,96 @@ func TestNewCatalogSnapshotChecksDeadlineAfterReads(t *testing.T) {
 		}
 	})
 }
+
+// identifiedProvider is a DataProvider that reports a fixed catalog identity.
+type identifiedProvider struct {
+	DataProvider
+	identity *CatalogIdentity
+	err      error
+}
+
+func (p identifiedProvider) CatalogIdentity() (*CatalogIdentity, error) { return p.identity, p.err }
+
+func TestCompareCatalogIdentity(t *testing.T) {
+	const (
+		digestA = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		digestB = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	)
+	identity := func(mode, digest string) *CatalogIdentity { return &CatalogIdentity{Mode: mode, Digest: digest} }
+	tests := []struct {
+		name     string
+		recorded *CatalogIdentity
+		provider DataProvider
+		want     CatalogIdentityStatus
+	}{
+		{"provider without an identity", identity(CatalogModeEmbedded, digestA), struct{ DataProvider }{}, CatalogIdentityUnverified},
+		{"provider reporting none", identity(CatalogModeEmbedded, digestA), identifiedProvider{}, CatalogIdentityUnverified},
+		{"nothing recorded", nil, identifiedProvider{identity: identity(CatalogModeLayered, digestA)}, CatalogIdentityUnrecorded},
+		{"equal", identity(CatalogModeLayered, digestA), identifiedProvider{identity: identity(CatalogModeLayered, digestA)}, CatalogIdentityMatched},
+		{"embedded digests differ", identity(CatalogModeEmbedded, digestA), identifiedProvider{identity: identity(CatalogModeEmbedded, digestB)}, CatalogIdentityRevised},
+		{"layered digests differ", identity(CatalogModeLayered, digestA), identifiedProvider{identity: identity(CatalogModeLayered, digestB)}, CatalogIdentityMismatched},
+		{"standalone digests differ", identity(CatalogModeStandalone, digestA), identifiedProvider{identity: identity(CatalogModeStandalone, digestB)}, CatalogIdentityMismatched},
+		{"embedded recipe, layered catalog", identity(CatalogModeEmbedded, digestA), identifiedProvider{identity: identity(CatalogModeLayered, digestB)}, CatalogIdentityMismatched},
+		{"layered recipe, embedded catalog", identity(CatalogModeLayered, digestA), identifiedProvider{identity: identity(CatalogModeEmbedded, digestB)}, CatalogIdentityMismatched},
+		{"modes differ, digests equal", identity(CatalogModeLayered, digestA), identifiedProvider{identity: identity(CatalogModeStandalone, digestA)}, CatalogIdentityMismatched},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := &RecipeResult{}
+			rec.Metadata.Catalog = tt.recorded
+			got, err := rec.CompareCatalogIdentity(tt.provider)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Status != tt.want {
+				t.Fatalf("status = %d, want %d", got.Status, tt.want)
+			}
+			if (got.Recorded == nil) != (tt.recorded == nil) || (got.Recorded != nil && *got.Recorded != *tt.recorded) {
+				t.Errorf("recorded = %+v, want %+v", got.Recorded, tt.recorded)
+			}
+			if got.Recorded != nil && got.Recorded == tt.recorded {
+				t.Error("recorded identity is shared with the recipe")
+			}
+		})
+	}
+
+	t.Run("nil recipe", func(t *testing.T) {
+		var rec *RecipeResult
+		got, err := rec.CompareCatalogIdentity(identifiedProvider{identity: identity(CatalogModeEmbedded, digestA)})
+		if err != nil || got.Status != CatalogIdentityUnverified || got.Selected != nil {
+			t.Fatalf("comparison = %+v, %v; want unverified", got, err)
+		}
+	})
+	t.Run("identity failure", func(t *testing.T) {
+		rec := &RecipeResult{}
+		_, err := rec.CompareCatalogIdentity(identifiedProvider{err: aicrerrors.New(aicrerrors.ErrCodeUnavailable, "catalog unreadable")})
+		if errorstest.ReportedCode(err) != aicrerrors.ErrCodeUnavailable {
+			t.Fatalf("error = %v, want the provider's code", err)
+		}
+	})
+}
+
+func TestIdentifyCatalog(t *testing.T) {
+	embedded := NewEmbeddedDataProvider(GetEmbeddedFS(), "")
+	want, err := embedded.CatalogIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := IdentifyCatalog(embedded)
+	if err != nil || got == nil || *got != *want || got.Mode != CatalogModeEmbedded {
+		t.Errorf("IdentifyCatalog(embedded) = %+v, %v; want %+v", got, err, want)
+	}
+
+	// A provider that cannot identify its catalog has no identity.
+	layered := catalogProvider(t, smallCatalogDir(t, nil), true)
+	if unidentified, idErr := IdentifyCatalog(layered); unidentified != nil || idErr != nil {
+		t.Errorf("IdentifyCatalog(uncaptured) = %+v, %v; want nil, nil", unidentified, idErr)
+	}
+
+	failing := &cancelingIdentity{DataProvider: layered, cancel: func() {}}
+	got, err = IdentifyCatalog(failing)
+	if got != nil {
+		t.Errorf("IdentifyCatalog(failing) = %+v, want nil with the error", got)
+	}
+	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInternal)
+}

@@ -511,6 +511,18 @@ if err != nil {
 }
 ```
 
+`LoadRecipe` and `AdoptRecipe` compare the catalog the recipe records
+(`metadata.catalog`) with the Client's catalog. A recipe from the embedded
+catalog of another `aicr` release loads against the embedded catalog. Any
+other difference is deprecated: through v1.x the recipe loads, once any
+artifact provenance checks have passed, a warning is
+logged, and `RecipeResult.CatalogNotice()` returns the deprecation notice.
+Read its fields and methods, such as `RemovedIn` and `URL()`, from the
+returned value; do not import `pkg/deprecation`. From v2.0.0 both methods
+return `ErrCodeInvalidRequest`, except for one case the entry lists as still
+loading and two it lists as not settled. See
+[Recipes loaded against a different catalog](../user/deprecations.md#recipes-loaded-against-a-different-catalog).
+
 `LoadRecipe` hydrates overlay inputs (`kind: RecipeMetadata`) against the
 Client's own data provider and returns a Client-owned `*RecipeResult`
 ready for `ValidateState` / `BundleComponents` — it passes the same
@@ -574,6 +586,13 @@ are created. The other facade options cover the production-controller knobs:
   to `ValidateSettings().ServiceAccountName`, which names the snapshot agent's
   ServiceAccount. Not in v1.0.0 or earlier. See
   [Running under a pre-provisioned ServiceAccount](../user/validation.md#running-under-a-pre-provisioned-serviceaccount).
+- `WithValidationBundle(dir)` names the directory of the bundle, as
+  `aicr bundle` wrote it, that deployed the recipe. The
+  `secondary-network-attachment` check then probes the networks that bundle's
+  deployer rendered, and its verdict needs a validator image that reads
+  validation input version 3. A directory that is not a bundle fails with
+  `ErrCodeNotFound`, `--no-cluster` included. The `aicr validate --bundle`
+  flag. Not in v1.4.0 or earlier.
 
 `PreflightSkipChecks(ctx, recipe, opts...)` runs only the skip-list guard
 from `ValidateState`, with no Kubernetes call, so a caller that does its own
@@ -919,12 +938,54 @@ client, err := aicr.NewClient(
   `AICR_ALLOWED_INTENTS`, and `AICR_ALLOWED_OS` environment variables.
   It returns `nil` when none are set — `WithAllowLists` treats a `nil`
   `AllowLists` as allow-all, so the result is always safe to pass straight
-  to `WithAllowLists`.
+  to `WithAllowLists`. It accepts only the built-in criteria values, so it
+  rejects a value that only a `FilesystemSource` catalog defines.
+- **`WithAllowListsFromEnv()`** reads the same variables, but parses them
+  against the Client's own catalog. When the policy comes from those
+  variables and the source is not embedded, use it instead of the two options
+  above. Construction loads the catalog to learn its values. By default, a
+  value that is neither built in nor defined by the catalog fails
+  construction; with `AICR_CRITERIA_STRICT=1`, a value only the catalog
+  defines fails it too ([strict mode](data-extension.md#strict-mode--gating-the-oss-catalog)).
+  Construction does not check that the catalog has a recipe for a value; a
+  request for one it has none for fails at resolution. It replaces any
+  `WithAllowLists`, so with the variables unset the Client accepts every
+  value: a caller whose policy comes from its own configuration keeps
+  `WithAllowLists` and does not add this option.
+- **`WithRequiredCatalogCapture()`** makes construction fail with
+  `INVALID_REQUEST` when a filesystem source cannot be captured, instead of
+  loading it uncaptured with no catalog identity. When the capture refuses the
+  directory, the error names the reason and the fix. With an artifact
+  inventory (`artifacts/inventory.yaml`), composing the inventory captures the
+  catalog instead, so a refusal there fails construction with its own error
+  and no remedy. A catalog directory the process cannot read or search fails
+  earlier, when the directory is first opened, also without a remedy.
 - **`WithOCISourceTempDir(parent string)`** selects an existing writable
   parent for an OCI-backed Client's private workspace. It is rejected for
   embedded and filesystem sources. Budget capacity for up to a 64 MiB staged
   compressed layer plus a 128 MiB extracted tree, along with filesystem and
   manifest overhead.
+
+A constructed Client reports what it serves:
+
+- **`Client.AllowLists()`** returns a copy of the allowlists that fence its
+  resolve path, or `nil` when none were set. With `WithAllowListsFromEnv` this
+  is the parsed result. An empty `AllowLists`, as from
+  `WithAllowLists(&aicr.AllowLists{})`, restricts nothing but is returned as a
+  non-nil empty copy, so check its lists, not only `nil`, to tell whether a
+  value is restricted.
+- **`Client.CatalogIdentity()`** returns the catalog's mode and content
+  digest, as each recipe it resolves records them in `metadata.catalog`. The
+  identity is `nil` for a directory that was not captured, and the error is
+  set for a nil or closed Client.
+- **`Client.VerifyCatalogReferences(ctx)`** checks that the catalog serves
+  every values file and manifest its recipes read: each overlay's own recipe
+  and the base recipe. It returns `INVALID_REQUEST` naming every missing file
+  such a recipe reads, or when an overlay's own recipe does not resolve. A
+  registry entry's health check (`healthCheck.assertFile`) is required too,
+  whether or not any recipe uses the component. It logs other missing
+  references as warnings. It is
+  stricter than `aicr recipe validate`.
 
 `AllowLists` is a facade-owned struct whose `Accelerators`, `Services`,
 `Intents`, and `OSTypes` fields are plain `[]string` slices, so callers
@@ -1483,7 +1544,7 @@ guarantee.
 
 ### What `BundleOptions()` does and does not carry
 
-`BundleOptions()` returns 20 bundler settings (those `spec.bundle.deployment`,
+`BundleOptions()` returns 21 bundler settings (those `spec.bundle.deployment`,
 `spec.bundle.scheduling` and `spec.bundle.runtimeMetrics` configure, plus the
 two attestation flags the bundler itself reads) as plain fields — not a built `Config` — so you read and
 override individual settings directly, the same as `ValidateSettings()`. It
@@ -1501,7 +1562,7 @@ opts.Nodes = 32 // caller wins, visibly
 `Config` is still on the struct, as an escape hatch: when you already have a
 fully built `*BundleConfig` from something the flat fields cannot express (a
 CLI-flag-only setting such as `Version` or `Serial`, or a config object you
-mutate in place), set it and it wins outright over the 20 bundler-config flat
+mutate in place), set it and it wins outright over the 21 bundler-config flat
 fields (`Deployer` through `ArgoCD`) and over `Split`, which follows them
 and is caller-set only: no config file setting derives it. `BundleOptions()`
 leaves `Config` and `Split` unset. `Config` does NOT override `Attester`, `OIDCResolve`,
@@ -2410,11 +2471,27 @@ a production run.
 you get the deprecation channel for free with no AICR-specific tooling.
 
 A deprecated behavior has no identifier to mark, so it warns through `slog` at
-run time instead. One is active: `NewClient` and `NewClientContext` still load a
-`--data` directory the startup capture refuses, until v2.0.0, when they fail
-instead. `staticcheck` reports nothing for it, so keep `slog` warnings from the
-SDK visible. See
-[`--data` directories the startup capture refuses](../user/deprecations.md#--data-directories-the-startup-capture-refuses).
+run time instead. `staticcheck` reports nothing for it, so keep `slog` warnings
+from the SDK visible. Three are active. The first two fail from v2.0.0, and
+the third does with the exceptions its bullet names:
+
+- `NewClient` and `NewClientContext` still load a `--data` directory the
+  startup capture refuses. See
+  [`--data` directories the startup capture refuses](../user/deprecations.md#--data-directories-the-startup-capture-refuses).
+- `MakeBundle`, `SignCatalog` and the evidence writers still write to an
+  output path inside the directory of a `FilesystemSource` or
+  `ExternalFilesystemSource`.
+  Call `Client.CheckOutputPath` with the path of any other output you write,
+  such as a serialized recipe. See
+  [Outputs written inside the `--data` directory](../user/deprecations.md#outputs-written-inside-the---data-directory).
+- `LoadRecipe` and `AdoptRecipe` still accept a recipe that records a catalog
+  other than the Client's. A recipe from the embedded catalog of another
+  `aicr` release, loaded against the embedded catalog, is not deprecated and
+  logs at info level only. From v2.0.0 the two methods return
+  `ErrCodeInvalidRequest`, except for one case the entry lists as still
+  loading and two it lists as not settled. `RecipeResult.CatalogNotice`
+  reports the deprecated case as well. See
+  [Recipes loaded against a different catalog](../user/deprecations.md#recipes-loaded-against-a-different-catalog).
 
 Each marker names the replacement and the removal release. The complete list of
 active deprecations across all surfaces is in

@@ -36,8 +36,8 @@
 #
 # CAUTION: removing the secondaryNetwork section leaves the multus conf in
 # /etc/cni/net.d on every node, ahead of the OVN-Kubernetes conf, and pod
-# creation then fails cluster-wide (measured on VR200 NVKE; see
-# nic-cluster-policy-nvke-vr200.yaml).
+# creation then fails cluster-wide (measured on Vera Rubin NVL72 NVKE; see
+# nic-cluster-policy-nvke-vera-rubin-nvl72.yaml).
 apiVersion: mellanox.com/v1alpha1
 kind: NicClusterPolicy
 metadata:
@@ -83,6 +83,15 @@ spec:
       # renovate: datasource=docker depName=nvcr.io/nvidia/mellanox/multus-cni tag=network-operator-v26.10.0
       version: sha256:f4539e04013284b4c37021766852a8702190ac4b7d4e100dd15a5da883a43ec8
       deploymentType: thick
+      # Operator default is 50Mi limit and 100m CPU limit: kube-multus is OOM-killed
+      # and throttled on pod start (#4292).
+      containerResources:
+        - name: kube-multus
+          requests:
+            cpu: 100m
+            memory: 50Mi
+          limits:
+            memory: 500Mi
   deploymentTolerations:
     - key: CriticalAddonsOnly
       operator: Exists

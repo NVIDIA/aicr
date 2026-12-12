@@ -52,3 +52,42 @@ aicr_deployer_for() {
             ;;
     esac
 }
+
+# kwok_route_groups_for <matrix-deployer>
+#
+# Prints, as a JSON array, the .github/settings-routes.yaml groups whose pins
+# a KWOK cell of this deployer reads: every cell is in `kwok`, and the -git,
+# argocd- and flux- cells are also in the group named after them. Returns 1
+# for an empty name.
+kwok_route_groups_for() {
+    local deployer="${1:-}" groups='"kwok"'
+    if [[ -z "${deployer}" ]]; then
+        echo "no route groups for an empty matrix deployer" >&2
+        return 1
+    fi
+    [[ "${deployer}" == *-git ]] && groups+=',"kwok-git"'
+    [[ "${deployer}" == argocd-* ]] && groups+=',"kwok-argocd"'
+    [[ "${deployer}" == flux-* ]] && groups+=',"kwok-flux"'
+    echo "[${groups}]"
+}
+
+# kwok_cell_selected <matrix-deployer> <selected-groups-json>
+#
+# Returns 0 when the route's selected groups include one of the cell's
+# groups, 1 when they do not, and 2 on any other failure: an empty deployer,
+# input that is not a JSON array, or jq itself failing. Callers must treat 2
+# as an error, never as "not selected", or a broken input would skip the
+# cell and report success.
+kwok_cell_selected() {
+    local cell rc=0
+    cell=$(kwok_route_groups_for "${1:-}") || return 2
+    jq -e --argjson cell "${cell}" '
+        if type != "array" then error("selected groups are not a JSON array")
+        else any(.[]; . as $g | $cell | index($g) != null) end
+    ' <<<"${2:-}" >/dev/null 2>&1 || rc=$?
+    case "${rc}" in
+        0) return 0 ;;
+        1) return 1 ;;
+        *) return 2 ;;
+    esac
+}

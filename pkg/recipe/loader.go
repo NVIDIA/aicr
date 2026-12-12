@@ -146,6 +146,10 @@ func LoadFromFileWithProviderProfile(
 			return nil, errors.PropagateOrWrap(parseErr, errors.ErrCodeInvalidRequest,
 				fmt.Sprintf("failed to parse overlay from %q", path))
 		}
+		if refsErr := validateAuthoredComponentRefs(overlay.Spec.ComponentRefs, path); refsErr != nil {
+			return nil, refsErr
+		}
+		normalizeDeprecatedOverlay(&overlay, path)
 		if profileErr := ValidateRecipeMetadataProfile(&overlay); profileErr != nil {
 			return nil, profileErr
 		}
@@ -195,6 +199,11 @@ func LoadFromFileWithProviderProfile(
 				return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest,
 					fmt.Sprintf("failed to strictly decode profile recipe from %q", path))
 			}
+		}
+		// Announced, not rewritten: the recipe is used as it was written.
+		if notice, deprecated := rec.DeprecatedNotice(); deprecated {
+			notice.Subject += " in " + path
+			warnDeprecated(notice)
 		}
 		if err := CheckArtifactInputs(rec.Metadata.Artifacts, dp); err != nil {
 			return nil, err

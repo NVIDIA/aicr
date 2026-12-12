@@ -46,6 +46,7 @@ func TestParseCriteriaServiceType(t *testing.T) {
 		{"cks", "cks", CriteriaServiceCKS, false},
 		{"CKS whitespace", " CKS ", CriteriaServiceCKS, false},
 		{"CoreWeave alias", " CoreWeave ", CriteriaServiceCKS, false},
+		{"mistral", " Mistral ", CriteriaServiceMistral, false},
 		{"NVKE whitespace", " NVKE ", CriteriaServiceNVKE, false},
 		{"legacy NKE name", "nke", CriteriaServiceAny, true},
 		{"raw NICo provider", "nico", CriteriaServiceAny, true},
@@ -102,6 +103,9 @@ func TestParseCriteriaAcceleratorType(t *testing.T) {
 		{"GB10 uppercase", "GB10", CriteriaAcceleratorGB10, false},
 		{"gb300 distinct", "gb300", CriteriaAcceleratorGB300, false},
 		{"a100", "a100", CriteriaAcceleratorA100, false},
+		{"l4", "l4", CriteriaAcceleratorL4, false},
+		{"L4 uppercase", "L4", CriteriaAcceleratorL4, false},
+		{"l4 whitespace", " l4 ", CriteriaAcceleratorL4, false},
 		{"l40", "l40", CriteriaAcceleratorL40, false},
 		{"l40s", "l40s", CriteriaAcceleratorL40S, false},
 		{"rtx-pro-6000", "rtx-pro-6000", CriteriaAcceleratorRTXPro6000, false},
@@ -733,7 +737,7 @@ func TestGetCriteriaServiceTypes(t *testing.T) {
 	types := GetCriteriaServiceTypes()
 
 	// Should return sorted list
-	expected := []string{"aks", "bcm", "cks", "eks", "generic", "gke", "k0s", "kind", "lke", "metal3", "mk8s", "nvke", "ocp", "oke", "rke2"}
+	expected := []string{"aks", "bcm", "cks", "eks", "generic", "gke", "k0s", "kind", "lke", "metal3", "mistral", "mk8s", "nvke", "ocp", "oke", "rke2"}
 	if len(types) != len(expected) {
 		t.Errorf("GetCriteriaServiceTypes() returned %d types, want %d", len(types), len(expected))
 	}
@@ -757,7 +761,7 @@ func TestGetCriteriaAcceleratorTypes(t *testing.T) {
 	types := GetCriteriaAcceleratorTypes()
 
 	// Should return sorted list
-	expected := []string{"a100", "b200", "b300", "gb10", "gb200", "gb300", "h100", "h200", "l40", "l40s", "rtx-pro-6000", "vr200"}
+	expected := []string{"a100", "b200", "b300", "gb10", "gb200", "gb300", "h100", "h200", "l4", "l40", "l40s", "rtx-pro-6000", "vera-rubin-nvl72"}
 	if len(types) != len(expected) {
 		t.Errorf("GetCriteriaAcceleratorTypes() returned %d types, want %d", len(types), len(expected))
 	}

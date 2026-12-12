@@ -392,25 +392,38 @@ func TestClientFailsOnCaptureErrorThatIsNotARefusal(t *testing.T) {
 	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeConflict)
 }
 
-// TestUncapturedCatalogNoticeAnchor keeps the warning's link on its
-// deprecations.md entry when the heading changes.
-func TestUncapturedCatalogNoticeAnchor(t *testing.T) {
+// TestCatalogNoticeAnchors keeps each warning's link on its deprecations.md
+// entry when the heading changes.
+func TestCatalogNoticeAnchors(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "user", "deprecations.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	drop := regexp.MustCompile(`[^a-z0-9 _-]`)
+	removal := regexp.MustCompile(`\*\*Removed in:\*\* (\S+)`)
+	// removedIn maps each entry's anchor to the release its header names.
+	removedIn := map[string]string{}
+	slug := ""
 	for _, line := range strings.Split(string(data), "\n") {
-		heading, ok := strings.CutPrefix(line, "### ")
-		if !ok {
+		if heading, ok := strings.CutPrefix(line, "### "); ok {
+			slug = strings.ReplaceAll(drop.ReplaceAllString(strings.ToLower(heading), ""), " ", "-")
+			removedIn[slug] = ""
 			continue
 		}
-		slug := strings.ReplaceAll(drop.ReplaceAllString(strings.ToLower(heading), ""), " ", "-")
-		if slug == uncapturedCatalogNotice.Anchor {
-			return
+		if m := removal.FindStringSubmatch(line); m != nil && slug != "" && removedIn[slug] == "" {
+			removedIn[slug] = m[1]
 		}
 	}
-	t.Errorf("no deprecations.md heading has anchor %q", uncapturedCatalogNotice.Anchor)
+	for _, notice := range []deprecation.Notice{uncapturedCatalogNotice, outputInsideCatalogNotice, catalogMismatchNotice} {
+		release, ok := removedIn[notice.Anchor]
+		if !ok {
+			t.Errorf("no deprecations.md heading has anchor %q", notice.Anchor)
+			continue
+		}
+		if notice.RemovedIn == "" || notice.RemovedIn != release {
+			t.Errorf("notice %q is removed in %q, but its deprecations.md entry says %q", notice.Anchor, notice.RemovedIn, release)
+		}
+	}
 }
 
 func bundledCatalogIdentity(t *testing.T, bundleDir string) *recipe.CatalogIdentity {
