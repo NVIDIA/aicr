@@ -41,6 +41,12 @@ floors:
     reason: >-
       #2705: main's training config sets spec.recipe.configuration.gke.tcpxoInterfaces
       (unknown field pre-v0.22.0) and needs the torch-distributed-tcpxo runtime
+  - lane: aws
+    intents: [inference]
+    min-release: v1.5.0
+    reason: >-
+      #4171: main's aws-l4 inference config sets accelerator l4, unknown to releases
+      through v1.4.0 (applies to every aws reservation)
   - lane: azure
     intents: [training]
     min-release: v0.18.0
