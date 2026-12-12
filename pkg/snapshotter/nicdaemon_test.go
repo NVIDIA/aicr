@@ -732,6 +732,12 @@ func TestDeployAndWaitForResult_BootstrapIsTornDownAfterAgentJob(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			h := newNICDaemonHarness(t, nil, nicTestNode("n1", true, false))
 			daemonAtJobCreate := stderrors.New("no Job was created")
+			daemonAtJobDelete := stderrors.New("no Job was deleted")
+			h.clientset.PrependReactor("delete", "jobs", func(k8stesting.Action) (bool, runtime.Object, error) {
+				_, daemonAtJobDelete = h.clientset.Tracker().Get(appsv1.SchemeGroupVersion.WithResource("daemonsets"),
+					nicconfigdaemon.Namespace, nicconfigdaemon.DaemonSetName)
+				return false, nil, nil
+			})
 			h.clientset.PrependReactor("create", "jobs", func(k8stesting.Action) (bool, runtime.Object, error) {
 				_, daemonAtJobCreate = h.clientset.Tracker().Get(appsv1.SchemeGroupVersion.WithResource("daemonsets"),
 					nicconfigdaemon.Namespace, nicconfigdaemon.DaemonSetName)
@@ -763,6 +769,9 @@ func TestDeployAndWaitForResult_BootstrapIsTornDownAfterAgentJob(t *testing.T) {
 			}
 			if daemonAtJobCreate != nil {
 				t.Errorf("the daemon was not installed when the agent Job was created: %v", daemonAtJobCreate)
+			}
+			if daemonAtJobDelete != nil {
+				t.Errorf("the daemon was not still installed when the agent Job was deleted: %v", daemonAtJobDelete)
 			}
 			if len(h.ensured) != 1 || h.cleanups != 1 {
 				t.Errorf("ensure calls=%d cleanup calls=%d, want 1 and 1", len(h.ensured), h.cleanups)
@@ -869,6 +878,55 @@ func TestDeleteNICDaemonCRD(t *testing.T) {
 
 // Every node is patched whatever happens to the others, a node that is gone
 // is not a failure, and the error names each node that kept the label.
+// A failed teardown step is reported and does not stop the steps after it.
+func TestTearDownNICDaemon_FailedStepDoesNotStopTheRest(t *testing.T) {
+	stepErr := stderrors.New("step failed")
+	tests := []struct {
+		name string
+		fail func()
+	}{
+		{"the daemon cleanup fails", func() {
+			cleanupNICDaemon = func(context.Context, ctrlclient.Client) error { return stepErr }
+		}},
+		{"the namespace wait fails", func() {
+			waitNICDaemonNamespaceDeleted = func(context.Context, ctrlclient.Client, time.Duration) error { return stepErr }
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newNICDaemonHarness(t, nil, nicTestNode("n1", true, false))
+			if _, err := bootstrapNICDaemon(context.Background(), h.clientset, &rest.Config{},
+				&AgentConfig{Cleanup: true, NodeSelector: nicTestSelector}); err != nil {
+				t.Fatalf("bootstrapNICDaemon: %v", err)
+			}
+			created := map[string]types.UID{}
+			for _, name := range h.crdNames(t) {
+				created[name] = types.UID("uid-" + name)
+			}
+			if len(created) == 0 {
+				t.Fatal("the bootstrap created no CRDs")
+			}
+			tt.fail()
+
+			err := tearDownNICDaemon(h.crClient, h.clientset, h.devices, created, []string{"n1"})
+
+			if !stderrors.Is(err, stepErr) {
+				t.Errorf("tearDownNICDaemon() = %v, want the failed step's error", err)
+			}
+			node, getErr := h.clientset.CoreV1().Nodes().Get(context.Background(), "n1", metav1.GetOptions{})
+			if getErr != nil {
+				t.Fatalf("get node: %v", getErr)
+			}
+			if _, labeled := node.Labels[nicDaemonWaitLabel]; labeled {
+				t.Errorf("node n1 still carries %s", nicDaemonWaitLabel)
+			}
+			if got := h.crdNames(t); len(got) != 0 {
+				t.Errorf("CRDs after teardown = %v, want none", got)
+			}
+		})
+	}
+}
+
 func TestRemoveNICDaemonWaitLabel(t *testing.T) {
 	labeled := func(name string) *corev1.Node {
 		return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{nicDaemonWaitLabel: "true"}}}
