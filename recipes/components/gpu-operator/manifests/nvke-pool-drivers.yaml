@@ -1,0 +1,131 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+{{- $vals := index .Values "gpu-operator" }}
+{{- $defaults := $vals.poolDriverDefaults }}
+{{- $configuration := $vals.poolConfiguration }}
+{{- $injectedEnv := index $vals.driver "manager" }}
+{{- if $injectedEnv }}{{ $injectedEnv = $injectedEnv.env }}{{ end }}
+{{- if or (ne (toString $vals.driver.enabled) "true") (not $vals.driver.nvidiaDriverCRD.enabled) (ne (toString $vals.driver.nvidiaDriverCRD.deployDefaultCR) "false") }}{{ fail "pool policies require operator-managed drivers, driver CRD mode and no automatic default policy" }}{{ end }}
+{{- if or (ne $vals.driver.version nil) (ne $vals.driver.image nil) (ne $vals.driver.repository nil) (ne $vals.driver.upgradePolicy nil) }}{{ fail "legacy global driver identity and upgrade settings must be unset in pool mode" }}{{ end }}
+{{- if not $configuration.poolLabelKey }}{{ fail "poolConfiguration.poolLabelKey is required" }}{{ end }}
+{{- if not $configuration.pools }}{{ fail "at least one named pool must be declared" }}{{ end }}
+{{- range $i, $pool := $configuration.pools }}
+{{- range $key, $value := $pool }}
+{{- if and (ne $key "name") (ne $key "nodeSelector") (ne $key "driver") (ne $key "objects") (ne $key "rdma") }}{{ fail "unsupported pool configuration field" }}{{ end }}
+{{- end }}
+{{- if ne (index $pool "rdma") nil }}{{ if not $pool.rdma.rails }}{{ fail "RDMA pool requires at least one rail" }}{{ end }}{{ end }}
+{{- if ne (printf "%T" $pool.name) "string" }}{{ fail "pool name must be a string" }}{{ end }}
+{{- if ne (printf "%T" $pool.driver.version) "string" }}{{ fail "driver.version must be a string" }}{{ end }}
+{{- range $key, $value := $pool.nodeSelector }}{{ if ne (printf "%T" $value) "string" }}{{ fail "node selector values must be strings" }}{{ end }}{{ end }}
+{{- if not $pool.name }}{{ fail "pool name is required" }}{{ end }}
+{{- if not $pool.driver.version }}{{ fail "each pool requires an explicit driver.version" }}{{ end }}
+{{- if not (index $pool.nodeSelector $configuration.poolLabelKey) }}{{ fail "each pool must select a value on the common pool label key" }}{{ end }}
+{{- if ne (index $pool.driver "default") nil }}{{ fail "driver.default is reserved" }}{{ end }}
+{{- if ne (index $pool.driver "nodeSelector") nil }}{{ fail "driver.nodeSelector is reserved; use pool.nodeSelector" }}{{ end }}
+{{- range $j, $other := $configuration.pools }}
+{{- if lt $j $i }}
+{{- if eq $pool.name $other.name }}{{ fail "duplicate pool name" }}{{ end }}
+{{- if eq (index $pool.nodeSelector $configuration.poolLabelKey) (index $other.nodeSelector $configuration.poolLabelKey) }}{{ fail "pool selectors overlap on the common membership label" }}{{ end }}
+{{- end }}
+{{- end }}
+{{- range $key, $value := $pool.driver }}
+{{- if not (index $vals.poolDriverAllowedFields $key) }}{{ fail "unsupported pool driver field" }}{{ end }}
+{{- end }}
+{{- if ne (index $pool.driver "manager") nil }}
+{{- range $key, $value := $defaults.manager }}
+{{- if eq (index $pool.driver.manager $key) nil }}{{ fail "manager overrides must provide the complete manager object" }}{{ end }}
+{{- end }}
+{{- end }}
+{{- if ne (index $pool.driver "upgradePolicy") nil }}
+{{- range $key, $value := $defaults.upgradePolicy }}
+{{- if eq (index $pool.driver.upgradePolicy $key) nil }}{{ fail "upgradePolicy overrides must provide the complete policy" }}{{ end }}
+{{- if or (eq $key "drain") (eq $key "podDeletion") (eq $key "waitForCompletion") }}
+{{- range $subkey, $subvalue := $value }}
+{{- if eq (index $pool.driver.upgradePolicy $key $subkey) nil }}{{ fail "upgradePolicy overrides must provide complete sections" }}{{ end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if $pool.driver.kernelModuleConfig }}
+{{- $found := false }}
+{{- range $object := $pool.objects }}
+{{- if and (eq $object.kind "ConfigMap") (eq $object.metadata.name $pool.driver.kernelModuleConfig.name) (eq $object.metadata.namespace $.Release.Namespace) }}{{ $found = true }}{{ end }}
+{{- end }}
+{{- if not $found }}{{ fail "kernel ConfigMap reference must be supplied by the owning pool" }}{{ end }}
+{{- end }}
+{{- range $objectIndex, $object := $pool.objects }}
+{{- if and (eq $object.kind "ConfigMap") (not $object.metadata.namespace) }}{{ fail "pool ConfigMaps require an explicit metadata.namespace" }}{{ end }}
+{{- range $j, $other := $configuration.pools }}
+{{- range $otherIndex, $candidate := $other.objects }}
+{{- if or (lt $j $i) (and (eq $j $i) (lt $otherIndex $objectIndex)) }}
+{{- if and (eq $object.apiVersion $candidate.apiVersion) (eq $object.kind $candidate.kind) (eq $object.metadata.name $candidate.metadata.name) (eq $object.metadata.namespace $candidate.metadata.namespace) }}{{ fail "duplicate auxiliary resource identity" }}{{ end }}
+{{- end }}
+{{- end }}
+{{- end }}
+---
+{{ toYaml $object }}
+{{- end }}
+---
+apiVersion: nvidia.com/v1alpha1
+kind: NVIDIADriver
+metadata:
+  name: {{ $pool.name | quote }}
+  annotations:
+    aicr/skip-hook-validation: "true"
+spec:
+  default: false
+  nodeSelector:
+    {{- toYaml $pool.nodeSelector | nindent 4 }}
+{{- range $key, $value := $defaults }}
+{{- if and (ne $key "manager") (eq (index $pool.driver $key) nil) }}
+  {{ $key }}:
+    {{- toYaml $value | nindent 4 }}
+{{- end }}
+{{- end }}
+{{- $manager := default $defaults.manager $pool.driver.manager }}
+  manager:
+{{- range $key, $value := $manager }}
+{{- if ne $key "env" }}
+    {{ $key }}:
+      {{- toYaml $value | nindent 6 }}
+{{- end }}
+{{- end }}
+    env:
+{{- if or $manager.env $injectedEnv }}
+{{- range $env := $manager.env }}
+{{- $duplicate := false }}
+{{- range $injected := $injectedEnv }}
+{{- if eq $env.name $injected.name }}
+{{- if ne (toYaml $env) (toYaml $injected) }}{{ fail "pool manager env conflicts with bundler-injected driver manager env" }}{{ end }}
+{{- $duplicate = true }}
+{{- end }}
+{{- end }}
+{{- if not $duplicate }}
+      - {{ toYaml $env | nindent 8 }}
+{{- end }}
+{{- end }}
+{{- range $env := $injectedEnv }}
+      - {{ toYaml $env | nindent 8 }}
+{{- end }}
+{{- else }}
+      {{- toYaml $manager.env | nindent 6 }}
+{{- end }}
+{{- range $key, $value := $pool.driver }}
+{{- if ne $key "manager" }}
+  {{ $key }}:
+    {{- toYaml $value | nindent 4 }}
+{{- end }}
+{{- end }}
+{{- end }}

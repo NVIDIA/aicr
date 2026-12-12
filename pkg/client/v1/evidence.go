@@ -29,6 +29,7 @@ import (
 	"aicr.run/pkg/validator"
 	"aicr.run/pkg/validator/catalog"
 	"aicr.run/pkg/validator/ctrf"
+	validatorv1 "aicr.run/pkg/validator/v1"
 )
 
 // OIDCResolveOptions selects how a pushed evidence bundle is signed: with the
@@ -585,7 +586,7 @@ func resolveConformanceVersion(opts RenderCNCFEvidenceOptions) (cncf.Version, er
 //     closed, opts.Dir is empty, opts.Features is non-empty, opts.NoCluster
 //     is true, opts.NotApplicable names a requirement that may not be
 //     declared not applicable, opts.Documented is malformed, or rec is nil,
-//     unresolved or owned by another Client.
+//     unresolved, owned by another Client, or declares unsupported pool configuration.
 //   - The snapshot, validator and render errors propagate with their own
 //     codes (ErrCodeTimeout when a stage's deadline expires).
 //   - ErrCodeInternal instead when privileged RBAC revocation also fails
@@ -649,6 +650,10 @@ func (c *Client) CollectCNCFEvidence(ctx context.Context, rec *RecipeResult, opt
 	c.inflight.Add(1)
 	c.mu.RUnlock()
 	defer c.inflight.Done()
+
+	if err := validatorv1.CheckPoolValidationSupported(ctx, rec.internal.ComponentRefs); err != nil {
+		return err
+	}
 
 	dir, err := filepath.Abs(opts.Dir)
 	if err != nil {

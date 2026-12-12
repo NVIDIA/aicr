@@ -2645,6 +2645,9 @@ func applyAgentDefaults(cfg *snapshotter.AgentConfig, version string) {
 //     names no validator in the catalog (or would empty a requested phase).
 //   - The catalog loader's own structured code when the catalog cannot be
 //     loaded; ErrCodeInternal only when that failure carries no code.
+//
+// Pool-configured recipes are rejected even with an empty skip list, so a
+// caller can preflight before capturing a snapshot or creating resources.
 func (c *Client) PreflightSkipChecks(
 	ctx context.Context,
 	recipe *RecipeResult,
@@ -2678,6 +2681,10 @@ func (c *Client) PreflightSkipChecks(
 	c.inflight.Add(1)
 	c.mu.RUnlock()
 	defer c.inflight.Done()
+
+	if err := validatorv1.CheckPoolValidationSupported(ctx, recipe.internal.ComponentRefs); err != nil {
+		return err
+	}
 
 	// After the Client guards, not before, so a closed Client is reported as
 	// such whether or not there is a list to check: a caller must not learn
@@ -2820,6 +2827,9 @@ func (c *Client) ValidateState(
 			"RecipeResult has no internal recipe state — call Client.ResolveRecipe to obtain a validatable RecipeResult")
 	}
 	if err := c.assertOwns(recipe); err != nil {
+		return nil, err
+	}
+	if err := validatorv1.CheckPoolValidationSupported(ctx, recipe.internal.ComponentRefs); err != nil {
 		return nil, err
 	}
 	if snap == nil {
