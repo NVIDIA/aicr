@@ -99,6 +99,7 @@ matter: `GB200` is never read as `B200`, nor `L40S` as `L4`):
 
 | gpu.model word(s) | Accelerator |
 |-------------------|-------------|
+| `VR NVL72` | vera-rubin-nvl72 |
 | `GB300` | gb300 |
 | `GB200` | gb200 |
 | `GB10` | gb10 (DGX Spark) |
@@ -113,7 +114,7 @@ matter: `GB200` is never read as `B200`, nor `L40S` as `L4`):
 | `RTX PRO 6000` | rtx-pro-6000 |
 | `GH200` | unresolved: Grace Hopper Superchip, not the discrete H200 GPU |
 
-`vera-rubin-nvl72` is never detected from a snapshot; pass `--accelerator vera-rubin-nvl72` explicitly.
+`vera-rubin-nvl72` is detected when the driver names the GPU `NVIDIA VR NVL72`, which drivers from 620.70.06 on do. A 615 driver, including the RKE2 reference image's host driver, reports `NVIDIA Graphics Device`; pass `--accelerator vera-rubin-nvl72` explicitly.
 
 ### Step 4: Extract OS Info
 
@@ -345,7 +346,7 @@ aicr recipe \
 | Criteria | Extracted From | Valid Values |
 |----------|---------------|--------------|
 | service | K8s.node.provider / K8s.server.version | eks, gke, aks, oke, kind, lke |
-| accelerator | GPU.smi.gpu.model (see Step 3) | h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000; vera-rubin-nvl72 explicit only |
+| accelerator | GPU.smi.gpu.model (see Step 3) | h100, h200, gb10, gb200, gb300, b200, b300, a100, l4, l40, l40s, rtx-pro-6000; vera-rubin-nvl72 on driver 620.70.06 and later, explicit on 615 |
 | os | OS.release.ID | ubuntu, rhel, cos, amazonlinux, talos, ol, sles, rocky |
 | intent | User-specified | training, inference |
 | platform | User-specified | dynamo, kubeflow, kueue, nim, runai, slurm |
