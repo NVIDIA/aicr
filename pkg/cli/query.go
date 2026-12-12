@@ -110,6 +110,7 @@ The selector uses dot-delimited paths consistent with Helm --set notation:
   criteria.<field>                  Recipe criteria
   deploymentOrder                   Component deployment order
   constraints                       Merged constraints
+  validation.<phase>                Validation phase checks (for example validation.scale)
 
 Scalar values are printed as plain text (shell-friendly).
 Complex values are printed as YAML or JSON (with --format).

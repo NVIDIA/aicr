@@ -98,6 +98,10 @@ func LoadFromFileWithProviderProfile(
 				kind, RecipeResultKind))
 	}
 
+	if scaleErr := rejectScaleExtraFields(sourceData, sourceFormat, sourceHeader.Kind == RecipeMetadataKind, path); scaleErr != nil {
+		return nil, scaleErr
+	}
+
 	sourceReader, err := serializer.NewReader(sourceFormat, bytes.NewReader(sourceData))
 	if err != nil {
 		return nil, errors.PropagateOrWrap(err, errors.ErrCodeInvalidRequest,

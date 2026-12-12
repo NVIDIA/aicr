@@ -35,6 +35,7 @@ import (
 	aicr "aicr.run/pkg/client/v1"
 	"aicr.run/pkg/deprecation"
 	aicrerrors "aicr.run/pkg/errors"
+	"aicr.run/pkg/errors/errorstest"
 	"aicr.run/pkg/header"
 	"aicr.run/pkg/recipe"
 )
@@ -243,6 +244,37 @@ func TestDecodeBundleRecipeV2ContentType(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("decodeBundleRecipe() error = %v, want containing %q", err, tt.wantErr)
 			}
+		})
+	}
+}
+
+// TestDecodeBundleRecipe_ScaleClosedFieldSet verifies a posted recipe carries
+// only checks under validation.scale, on the default track that decodes
+// leniently as well as the strict one.
+func TestDecodeBundleRecipe_ScaleClosedFieldSet(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		scale   string
+		wantErr string
+	}{
+		{"checks only", `{"checks":["alpha"]}`, ""},
+		{"checks with a JSON-only escape", `{"checks":["al\/pha"]}`, ""},
+		{"timeout", `{"checks":["alpha"],"timeout":"5m"}`, "timeout"},
+		{"constraints", `{"checks":["alpha"],"constraints":[]}`, "constraints"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			body := `{"kind":"RecipeResult","apiVersion":"aicr.run/v1","criteria":{"service":"eks"},"componentRefs":[],"validation":{"scale":` + tt.scale + `}}`
+			_, err := decodeBundleRecipe(strings.NewReader(body), "application/json")
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("decodeBundleRecipe() error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("decodeBundleRecipe() error = %v, want containing %q", err, tt.wantErr)
+			}
+			errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
 		})
 	}
 }

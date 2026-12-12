@@ -1200,7 +1200,8 @@ dropped from DEPENDS ON. `--selector components` still lists every component, in
 disabled ones.
 Constraints and applied overlays keep recipe order. Validation phases always appear
 in run order: readiness, then deployment, conformance, performance as `aicr validate`
-runs them, omitting phases without checks. Empty sections and empty table cells use
+runs them, then the explicit-only scale phase when the recipe opts in, omitting phases
+without checks. Empty sections and empty table cells use
 `-`; a recipe with no components still shows the component table header. Unspecified
 criteria display as `any`.
 `--format yaml` and `--format json` emit the typed summary document rather than the
@@ -1224,6 +1225,7 @@ Uses dot-delimited paths consistent with Helm `--set` and `yq`:
 | `metadata.selectedProfile` | Selected profile identity and lock surface; present only on profiled recipes |
 | `deploymentOrder` | Component deployment order list |
 | `constraints` | Merged constraint list |
+| `validation.<phase>` | Effective validation phase (`readiness`, `deployment`, `performance`, `conformance`, `scale`); `validation.scale` is present only when the recipe opts in, see [Scale checks](validation.md#scale-checks-preview) |
 | `.` or empty | Entire hydrated recipe |
 
 Leading dots are optional (yq-style): `.components.gpu-operator.chart` and
@@ -1337,7 +1339,7 @@ aicr validate [flags]
 | `--snapshot` | `-s` | string | | Path/URI to snapshot file containing measurements (omit to capture live) |
 | `--bundle` | | string | | Directory of the bundle, as `aicr bundle` wrote it, that deployed the recipe. `secondary-network-attachment` then probes the networks that bundle's deployer rendered: for a `flux` bundle, the rendering with the chart version and install namespace the bundle records, which a templated network manifest can depend on; without `--bundle`, such a manifest is only compared across guessed values. For a `flux` bundle pushed to an OCI registry, pass the `./bundle` directory `aicr bundle` stages in the working directory, not the `oci-layout:` directory. helm-controller adds the artifact digest to the chart version as build metadata unless chart digest tracking is disabled, and the bundle records neither the digest nor that setting, so each network manifest is rendered at the chart's version and under two stand-in digests and fails with `INVALID_REQUEST` when they declare different networks. That catches common dependences on the digest, not every one, so a network must not depend on it. With `--bundle`, a `secondary-network-attachment` verdict also needs a validator image that reads validation input version 3, whatever the catalog; an older image's verdict is reported `other`. The bundle's own files are read before any validator Job is created, with `--no-cluster` too, but after the snapshot agent runs when `--snapshot` is omitted; that read fails with `NOT_FOUND` when the directory has no `bundle-info.yaml`, and with `INVALID_REQUEST` when a bundle file is malformed. The checks against the recipe run only when a cluster run derives the `secondary-network-attachment` inputs, so `--no-cluster` does not make them: they fail with `INVALID_REQUEST` when the bundle leaves out a component whose manifests declare a secondary network, or a `flux` bundle builds no chart from a component's network manifest. Whether the bundle was built from this recipe is not otherwise checked. The bundle supplies only the render context: manifests and values are still read from the catalog and the recipe, so a value set when the bundle was built (`aicr bundle --set`) is not seen, and can make the networks validation derives differ from the ones deployed even for a bundle of the same recipe. |
 | `--config` | | string | | Path or HTTP/HTTPS URL to an AICRConfig file (YAML/JSON). CLI flags override values from this file. See [Validate Config File Mode](#validate-config-file-mode). |
-| `--phase` | | string[] | all | Validation phase to run: deployment, performance, conformance, all (repeatable) |
+| `--phase` | | string[] | all | Validation phase to run: deployment, performance, conformance, scale, all (repeatable). `scale` is an explicit opt-in: it is never part of `all`, it must be the only phase, and the recipe must declare `validation.scale.checks`. This release resolves and validates the scale contract but does not run scenarios: a live run exits with `SERVICE_UNAVAILABLE` before any cluster object is created, and `--no-cluster` reports the selected scenarios as skipped. `scale` is rejected with `--emit-attestation`, `--push`, `--skip-check`, `--node-selector`, `--toleration` and `--cncf-submission`. |
 | `--skip-check` | | string[] | | Check to withhold from every phase that runs, one level below `--phase` (repeatable). For a caller that cannot satisfy a check the recipe declares, e.g. a lane deploying a subset of the recipe. Each named check is **reported as skipped**, not dropped, so the CTRF report and the recipe-evidence bundle still account for it. Rejected before any validation resource is created when a name matches no check, when the list would leave a requested phase with nothing to run, or when it is combined with `--evidence-dir` (a withheld check leaves its requirement `NOT TESTED`, so the run is narrower than the recipe and cannot evidence it). A `cm://` recipe is read from the cluster first, so that form contacts the API server before the list is judged. Mirrors `spec.validate.execution.skipChecks`. |
 | `--fail-on-error` | | bool | true | Exit with non-zero status if any phase check reports `failed` or `other` (crash/OOM/timeout). Scopes to phase checks only — the readiness pre-flight always fails closed with exit 2 regardless of this flag (see the readiness note under [Validation Phases](#validation-phases)). |
 | `--fail-fast` | | bool | false | Stop after the first phase that fails. By default all phases run and produce results. |
@@ -1394,7 +1396,8 @@ Validation can be run in different phases to validate different aspects of the d
 | `deployment` | Validates component deployment completeness plus post-install GPU readiness signals (see below) | After deploying components |
 | `performance` | Validates system performance and network fabric health | After components are running |
 | `conformance` | Validates workload-specific requirements and conformance | Before running production workloads |
-| `all` | Runs all phases sequentially; results collected regardless of failures | Complete end-to-end validation |
+| `scale` | Validates the recipe's `validation.scale.checks` contract; explicit opt-in, must be the only phase, and does not run scenarios in this release (see [Scale checks](validation.md#scale-checks-preview)) | When the recipe declares `validation.scale` |
+| `all` | Runs every phase except `scale` sequentially; results collected regardless of failures | Complete end-to-end validation |
 
 > **Note:** Readiness constraints (K8s version, OS, kernel) are always evaluated implicitly before any phase runs. If readiness fails, validation stops before deploying any Jobs and exits 2 (`INVALID_REQUEST`). This gate always fails closed — `--fail-on-error=false` scopes to phase check results and does not downgrade a readiness failure.
 >

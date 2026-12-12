@@ -873,6 +873,19 @@ func TestValidateResolve_AllPhaseSpecialValue(t *testing.T) {
 	}
 }
 
+func TestValidateResolve_ScalePhaseAccepted(t *testing.T) {
+	v := &config.ValidateSpec{Execution: &config.ValidateExecutionSpec{
+		Phases: []string{"scale"},
+	}}
+	got, err := v.Resolve()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !reflect.DeepEqual(got.Phases, []string{"scale"}) {
+		t.Errorf("Phases = %v, want [scale]", got.Phases)
+	}
+}
+
 func TestValidateResolve_ZeroTimeoutPreserved(t *testing.T) {
 	// A config-supplied "0s" must surface as a non-nil zero, distinct from
 	// "field unset" (nil), so callers like durationFlagOrConfig can honor

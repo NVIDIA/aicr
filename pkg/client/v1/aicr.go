@@ -2704,6 +2704,70 @@ func (c *Client) PreflightSkipChecks(
 	return v.PreflightSkipChecks(ctx, internalPhases, validationInput)
 }
 
+// PreflightScale resolves the scale contract on its own, without running any
+// validation, so a caller that does cluster work of its own before
+// ValidateState can reject an unusable scale selection first. It checks that
+// the recipe opts in with validation.scale.checks, that every check names a
+// scale catalog entry, and that each selected entry is well formed, references
+// enabled recipe components and fits the operation budget. No Kubernetes call
+// is made.
+//
+// The CLI is that caller: `aicr validate --phase scale` without --snapshot
+// would otherwise deploy a snapshot-capture agent before the contract is
+// judged. Pass the same options ValidateState will get; WithValidationCommit
+// matters because the catalog load resolves images against that commit.
+// ValidateState runs the same guard itself, so running both is idempotent.
+//
+// Errors:
+//   - ErrCodeInvalidRequest when the Client or recipe is nil, when recipe
+//     lacks internal state, when the Client has been Closed, or when the
+//     scale contract is not met.
+//   - The catalog loader's own structured code when the catalog cannot be
+//     loaded; ErrCodeInternal only when that failure carries no code.
+func (c *Client) PreflightScale(
+	ctx context.Context,
+	recipe *RecipeResult,
+	opts ...ValidateOption,
+) error {
+
+	if c == nil {
+		return errors.New(errors.ErrCodeInvalidRequest, "aicr client not initialized")
+	}
+	if ctx == nil {
+		return errors.New(errors.ErrCodeInvalidRequest, "context is required (got nil)")
+	}
+	if recipe == nil {
+		return errors.New(errors.ErrCodeInvalidRequest, "nil RecipeResult")
+	}
+	if recipe.internal == nil {
+		return errors.New(errors.ErrCodeInvalidRequest,
+			"RecipeResult has no internal recipe state: call Client.ResolveRecipe to obtain a validatable RecipeResult")
+	}
+	if err := c.assertOwns(recipe); err != nil {
+		return err
+	}
+
+	c.mu.RLock()
+	if c.builder == nil {
+		c.mu.RUnlock()
+		return errors.New(errors.ErrCodeInvalidRequest, "aicr client not initialized (or already closed)")
+	}
+	dp := c.dp
+	clientVersion := c.version
+	c.inflight.Add(1)
+	c.mu.RUnlock()
+	defer c.inflight.Done()
+
+	valOpts := append(validateOptionsFromConfig(buildValidateConfig(opts)),
+		validator.WithDataProvider(dp),
+		validator.WithVersion(clientVersion))
+	validationInput, err := validatorv1.ToValidationInputWithContext(ctx, recipe.internal)
+	if err != nil {
+		return err
+	}
+	return validator.New(valOpts...).PreflightScale(ctx, validationInput)
+}
+
 // PreflightValidatorServiceAccount runs ValidateState's check of the
 // ServiceAccount named by WithValidatorServiceAccountName on its own, so a
 // caller that does cluster work of its own before ValidateState can fail
@@ -2756,7 +2820,11 @@ func (c *Client) PreflightValidatorServiceAccount(ctx context.Context, opts ...V
 // snapshot, runs the selected validation phases (by default
 // PhaseDeployment, PhaseConformance, PhasePerformance) in order, and
 // returns one PhaseResult per phase run. Pass WithValidationPhases to
-// restrict the run to a subset. On interruption, the returned results include
+// restrict the run to a subset. PhaseScale is never run by default; request
+// it alone with WithValidationPhases(PhaseScale). In this release it resolves
+// and validates the scale contract, then returns ErrCodeUnavailable because no
+// scale runner exists yet; with WithValidationNoCluster(true) it reports the
+// selected scenarios as skipped. On interruption, the returned results include
 // completed checks and the partial current phase alongside ErrCodeCanceled
 // (operator abort) or ErrCodeTimeout (deadline). If privileged RBAC revocation
 // also fails after either interruption, ErrCodeInternal preserves both causes
@@ -2892,9 +2960,11 @@ func (c *Client) ValidateState(
 	// and surface as an empty/skipped result instead of an error. Fail
 	// closed with ErrCodeInvalidRequest.
 	if len(cfg.phases) > 0 {
-		valid := make([]string, len(validator.PhaseOrder))
-		for i, p := range validator.PhaseOrder {
-			valid[i] = string(p)
+		valid := make([]string, 0, len(validator.PhaseNames))
+		for _, name := range validator.PhaseNames {
+			if name != validator.PhaseAll {
+				valid = append(valid, name)
+			}
 		}
 		for _, p := range cfg.phases {
 			if _, ok := validator.ParsePhase(string(p)); !ok {

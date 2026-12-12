@@ -23,6 +23,7 @@ import (
 	"aicr.run/pkg/header"
 	"aicr.run/pkg/recipe"
 	"aicr.run/pkg/server"
+	"aicr.run/pkg/validator"
 	"gopkg.in/yaml.v3"
 )
 
@@ -780,6 +781,55 @@ func TestOpenAPICatalogHeadersOnHandlerResponses(t *testing.T) {
 		}
 		if operations == 0 {
 			t.Errorf("%s: the spec declares no operation to check", path)
+		}
+	}
+}
+
+// TestOpenAPIValidationPhaseEnumsMatchGoTypes asserts that both validation
+// objects in the spec (ProfileRecipeResponse and ConfiguredRecipeResponse)
+// accept exactly the phases the validator vocabulary names, plus the
+// recipe-only readiness phase. The wildcard "all" is a CLI selection, not a
+// recipe key.
+func TestOpenAPIValidationPhaseEnumsMatchGoTypes(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "api", "aicr", "v1", "server.yaml"))
+	if err != nil {
+		t.Fatalf("read spec: %v", err)
+	}
+	want := []string{"readiness"}
+	for _, name := range validator.PhaseNames {
+		if name != validator.PhaseAll {
+			want = append(want, name)
+		}
+	}
+	sort.Strings(want)
+
+	type validationSchema struct {
+		Properties struct {
+			Validation struct {
+				PropertyNames struct {
+					Enum []string `yaml:"enum"`
+				} `yaml:"propertyNames"`
+			} `yaml:"validation"`
+		} `yaml:"properties"`
+	}
+	var schemas struct {
+		Components struct {
+			Schemas map[string]struct {
+				AllOf []validationSchema `yaml:"allOf"`
+			} `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err = yaml.Unmarshal(data, &schemas); err != nil {
+		t.Fatalf("parse spec: %v", err)
+	}
+	for _, name := range []string{"ProfileRecipeResponse", "ConfiguredRecipeResponse"} {
+		var got []string
+		for _, part := range schemas.Components.Schemas[name].AllOf {
+			got = append(got, part.Properties.Validation.PropertyNames.Enum...)
+		}
+		sort.Strings(got)
+		if !equalStrings(got, want) {
+			t.Errorf("%s.validation phases = %v, want %v", name, got, want)
 		}
 	}
 }

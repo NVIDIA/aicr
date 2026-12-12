@@ -329,6 +329,8 @@ func validationWithChecks(checksByPhase map[Phase][]string) *v1.ValidationInput 
 			vi.Config.Performance = vp
 		case PhaseConformance:
 			vi.Config.Conformance = vp
+		case PhaseScale:
+			vi.Config.Scale = &recipe.ScalePhase{Checks: checks}
 		}
 	}
 	return vi

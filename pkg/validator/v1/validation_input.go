@@ -14,7 +14,11 @@
 
 package v1
 
-import "aicr.run/pkg/recipe"
+import (
+	"slices"
+
+	"aicr.run/pkg/recipe"
+)
 
 const (
 	// KindValidationInput is the Kubernetes kind for ValidationInput resources.
@@ -34,6 +38,9 @@ type ValidationConfig struct {
 
 	// Conformance defines conformance validation phase settings.
 	Conformance *ValidationPhase `json:"conformance,omitempty" yaml:"conformance,omitempty"`
+
+	// Scale carries the recipe's scale opt-in (checks only).
+	Scale *recipe.ScalePhase `json:"scale,omitempty" yaml:"scale,omitempty"`
 }
 
 // ValidationPhase represents a single validation phase configuration.
@@ -188,6 +195,7 @@ func ToValidationInput(r *recipe.RecipeResult) *ValidationInput {
 			Deployment:  convertValidationPhase(r.Validation.Deployment),
 			Performance: convertValidationPhase(r.Validation.Performance),
 			Conformance: convertValidationPhase(r.Validation.Conformance),
+			Scale:       convertScalePhase(r.Validation.Scale),
 		}
 	}
 
@@ -217,6 +225,14 @@ func convertValidationPhase(phase *recipe.ValidationPhase) *ValidationPhase {
 		NodeSelection:  convertNodeSelection(phase.NodeSelection),
 		Infrastructure: phase.Infrastructure,
 	}
+}
+
+// convertScalePhase copies a recipe.ScalePhase so the input does not alias the recipe.
+func convertScalePhase(phase *recipe.ScalePhase) *recipe.ScalePhase {
+	if phase == nil {
+		return nil
+	}
+	return &recipe.ScalePhase{Checks: slices.Clone(phase.Checks)}
 }
 
 // convertNodeSelection converts a recipe.NodeSelection to v1.NodeSelection.

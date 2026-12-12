@@ -998,6 +998,7 @@ type catalogForMerge struct {
 	Kind       string           `yaml:"kind"`
 	Metadata   map[string]any   `yaml:"metadata"`
 	Validators []map[string]any `yaml:"validators"`
+	Scale      []map[string]any `yaml:"scale,omitempty"`
 }
 
 // getMergedCatalog returns the merged catalogFileName content.
@@ -1013,8 +1014,8 @@ func (p *LayeredDataProvider) getMergedCatalog(ctx context.Context) ([]byte, err
 }
 
 // mergeCatalogs merges external catalog into embedded.
-// Validators with the same name are replaced by external version.
-// New validators from external are added.
+// Validators and scale entries with the same name are replaced by the
+// external version. New entries from external are added.
 func mergeCatalogs(embedded, external *catalogForMerge) *catalogForMerge {
 	slog.Debug("starting catalog merge",
 		"embedded_count", len(embedded.Validators),
@@ -1034,6 +1035,8 @@ func mergeCatalogs(embedded, external *catalogForMerge) *catalogForMerge {
 		Kind:       embedded.Kind,
 		Metadata:   embedded.Metadata,
 		Validators: mergeByName(embedded.Validators, external.Validators,
+			func(v map[string]any) string { s, _ := v["name"].(string); return s }),
+		Scale: mergeByName(embedded.Scale, external.Scale,
 			func(v map[string]any) string { s, _ := v["name"].(string); return s }),
 	}
 }

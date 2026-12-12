@@ -1072,3 +1072,35 @@ spec:
 		}
 	})
 }
+
+func TestQueryCmdValidationScaleSelector(t *testing.T) {
+	_, resolved, _ := queryRecipeFixture(t)
+
+	t.Run("recipe that opts in", func(t *testing.T) {
+		withScale := *resolved
+		validation := *resolved.Validation
+		validation.Scale = &recipe.ScalePhase{Checks: []string{"alpha", "beta"}}
+		withScale.Validation = &validation
+		path := writeQueryRecipeFixture(t, &withScale)
+
+		output := runQueryValue(t, "query", "-r", path, "--selector=validation.scale")
+		if !strings.Contains(output, "alpha") || !strings.Contains(output, "beta") {
+			t.Errorf("validation.scale output = %q, want both checks", output)
+		}
+		if deployment := runQueryValue(t, "query", "-r", path, "--selector=validation.deployment.checks"); deployment == "" {
+			t.Error("other phases must be queryable through validation.<phase>")
+		}
+		summary := runQueryValue(t, "query", "-r", path, "--summary")
+		if !strings.Contains(summary, "Scale") || !strings.Contains(summary, "alpha") {
+			t.Errorf("summary lacks the scale phase:\n%s", summary)
+		}
+	})
+
+	t.Run("recipe without an opt-in", func(t *testing.T) {
+		path := writeQueryRecipeFixture(t, resolved)
+		cmd := queryCmd()
+		cmd.Writer = &bytes.Buffer{}
+		err := cmd.Run(t.Context(), []string{"query", "-r", path, "--selector=validation.scale"})
+		errorstest.WantReportedCode(t, err, errors.ErrCodeNotFound)
+	})
+}

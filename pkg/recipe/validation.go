@@ -29,6 +29,17 @@ type ValidationConfig struct {
 
 	// Conformance defines conformance validation phase settings.
 	Conformance *ValidationPhase `json:"conformance,omitempty" yaml:"conformance,omitempty"`
+
+	// Scale opts the recipe into named scale scenarios (ADR-033). It is
+	// explicit-only: the default validation run never includes it.
+	Scale *ScalePhase `json:"scale,omitempty" yaml:"scale,omitempty"`
+}
+
+// ScalePhase is the recipe's opt-in to scale scenarios. It declares check
+// names only; it has no other field, so a recipe cannot configure a scenario.
+type ScalePhase struct {
+	// Checks are the names of the scale catalog entries the recipe opts into.
+	Checks []string `json:"checks,omitempty" yaml:"checks,omitempty"`
 }
 
 // ValidationPhase represents a single validation phase configuration.
@@ -75,6 +86,7 @@ func cloneValidationConfig(v *ValidationConfig) *ValidationConfig {
 		Deployment:  cloneValidationPhase(v.Deployment),
 		Performance: cloneValidationPhase(v.Performance),
 		Conformance: cloneValidationPhase(v.Conformance),
+		Scale:       cloneScalePhase(v.Scale),
 	}
 }
 
@@ -118,25 +130,7 @@ func mergeValidationPhase(base, overlay *ValidationPhase) *ValidationPhase {
 	// unions with base. yaml.v3 decodes `checks: []` as non-nil empty and an
 	// omitted/null key as nil, so authors can intentionally drop inherited
 	// checks (e.g., Slurm leaves dropping nccl-all-reduce-bw).
-	switch {
-	case overlay.Checks != nil && len(overlay.Checks) == 0:
-		out.Checks = []string{}
-	case len(base.Checks)+len(overlay.Checks) > 0:
-		seen := make(map[string]bool, len(base.Checks)+len(overlay.Checks))
-		out.Checks = make([]string, 0, len(base.Checks)+len(overlay.Checks))
-		for _, c := range base.Checks {
-			if !seen[c] {
-				seen[c] = true
-				out.Checks = append(out.Checks, c)
-			}
-		}
-		for _, c := range overlay.Checks {
-			if !seen[c] {
-				seen[c] = true
-				out.Checks = append(out.Checks, c)
-			}
-		}
-	}
+	out.Checks = unionChecks(base.Checks, overlay.Checks)
 
 	// Constraints: same nil-vs-empty rule as Checks. Non-empty overlay
 	// unions by Name; overlay value wins on same-name. Order preserves
@@ -220,4 +214,57 @@ func cloneValidationPhase(p *ValidationPhase) *ValidationPhase {
 	}
 	out.NodeSelection = cloneNodeSelection(p.NodeSelection)
 	return &out
+}
+
+// unionChecks applies the checks inheritance rule shared by every phase: an
+// omitted overlay list (nil) inherits base, an explicit empty list clears it,
+// and a non-empty list unions with base, deduplicated, base entries first.
+func unionChecks(base, overlay []string) []string {
+	switch {
+	case overlay != nil && len(overlay) == 0:
+		return []string{}
+	case len(base)+len(overlay) > 0:
+		seen := make(map[string]bool, len(base)+len(overlay))
+		out := make([]string, 0, len(base)+len(overlay))
+		for _, c := range base {
+			if !seen[c] {
+				seen[c] = true
+				out = append(out, c)
+			}
+		}
+		for _, c := range overlay {
+			if !seen[c] {
+				seen[c] = true
+				out = append(out, c)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+// mergeScalePhase merges overlay into base with the same checks rule as
+// mergeValidationPhase. A nil overlay returns base untouched; a nil base
+// returns a deep clone of overlay.
+func mergeScalePhase(base, overlay *ScalePhase) *ScalePhase {
+	if overlay == nil {
+		return base
+	}
+	if base == nil {
+		return cloneScalePhase(overlay)
+	}
+	return &ScalePhase{Checks: unionChecks(base.Checks, overlay.Checks)}
+}
+
+// cloneScalePhase returns a deep copy of p, preserving nil versus empty Checks.
+func cloneScalePhase(p *ScalePhase) *ScalePhase {
+	if p == nil {
+		return nil
+	}
+	out := &ScalePhase{}
+	if p.Checks != nil {
+		out.Checks = make([]string, len(p.Checks))
+		copy(out.Checks, p.Checks)
+	}
+	return out
 }

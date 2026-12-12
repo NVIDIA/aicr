@@ -31,13 +31,15 @@ const RecipeSummaryAPIVersion = header.GroupVersionV1Beta1
 
 // Validation phase names as they appear in Summary.Validation, in run order:
 // the readiness pre-flight, then validator.PhaseOrder (deployment,
-// conformance, performance). pkg/recipe cannot import pkg/validator, so this
-// order is kept by hand; a pkg/cli test fails if it drifts.
+// conformance, performance), then the explicit-only scale phase. pkg/recipe
+// cannot import pkg/validator, so this order is kept by hand; a pkg/cli test
+// fails if it drifts.
 const (
 	SummaryPhaseReadiness   = "readiness"
 	SummaryPhaseDeployment  = "deployment"
 	SummaryPhaseConformance = "conformance"
 	SummaryPhasePerformance = "performance"
+	SummaryPhaseScale       = "scale"
 )
 
 // Summary is the in-memory projection of an already loaded or resolved
@@ -232,6 +234,9 @@ func summaryPhases(v *ValidationConfig) []SummaryPhase {
 			continue
 		}
 		out = append(out, SummaryPhase{Name: p.name, Checks: append([]string(nil), p.phase.Checks...)})
+	}
+	if v.Scale != nil && len(v.Scale.Checks) > 0 {
+		out = append(out, SummaryPhase{Name: SummaryPhaseScale, Checks: append([]string(nil), v.Scale.Checks...)})
 	}
 	return out
 }

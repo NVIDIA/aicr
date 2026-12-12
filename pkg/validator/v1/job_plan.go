@@ -15,6 +15,7 @@
 package v1
 
 import (
+	"math"
 	"strings"
 	"time"
 
@@ -175,6 +176,7 @@ func Plan(
 	}
 
 	// Iterate through all phases
+	// PhaseScale is absent: it is explicit-only and has no Job in this release.
 	phases := []Phase{PhaseDeployment, PhaseConformance, PhasePerformance}
 	for _, phase := range phases {
 		// Get all entries for this phase
@@ -215,6 +217,29 @@ func WaitEnvelopeFor(checkTimeout time.Duration) time.Duration {
 	return JobDeadlineFor(checkTimeout) +
 		defaults.ValidatorTerminationGracePeriod +
 		defaults.ValidatorTerminationWaitMargin
+}
+
+// ScaleCheckEnvelope returns the longest one scale check occupies the run: the
+// orchestrator wait, result capture, the pod termination wait and the
+// abandoned-workload namespace cleanup. It is the sum the embedded-catalog
+// tests bound by defaults.ValidationOperationTimeout. A zero timeout uses
+// defaults.ValidatorDefaultTimeout. A timeout too large for the sum to be
+// representable yields math.MaxInt64 rather than wrapping negative, so every
+// budget comparison still rejects it.
+func ScaleCheckEnvelope(checkTimeout time.Duration) time.Duration {
+	if checkTimeout == 0 {
+		checkTimeout = defaults.ValidatorDefaultTimeout
+	}
+	overhead := defaults.ValidatorJobDeadlineHeadroom +
+		defaults.ValidatorTerminationGracePeriod +
+		defaults.ValidatorTerminationWaitMargin +
+		defaults.K8sCleanupTimeout +
+		defaults.K8sPodTerminationWaitTimeout +
+		defaults.ValidatorWorkloadNamespaceCleanupTimeout
+	if checkTimeout > math.MaxInt64-overhead {
+		return math.MaxInt64
+	}
+	return checkTimeout + overhead
 }
 
 // OrchestratorWaitFor returns how much longer a caller should wait for a

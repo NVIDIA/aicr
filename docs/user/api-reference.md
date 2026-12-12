@@ -321,6 +321,8 @@ curl -s -X POST "http://localhost:8080/v1/recipe" \
 }
 ```
 
+`validation` is keyed by phase: `readiness`, `deployment`, `performance`, `conformance` and `scale`. The `scale` key (additive; no existing value changed) is explicit-only and carries `checks` only, and the response omits it for a recipe that has not opted in. `GET` and `POST /v1/query` select it with `validation.scale`; a recipe without the opt-in returns `404 Not Found` for that selector. A request body carrying another key under `validation.scale` is rejected with `INVALID_REQUEST`.
+
 `metadata.excludedOverlays` is optional and appears only for snapshot-driven recipes. When present, each entry includes the overlay `name` and a machine-readable `reason` such as `constraint-failed` or `mixin-constraint-failed`.
 
 `metadata.gpuDriverState` is optional and appears only for snapshot-driven recipes. It records the NVIDIA kernel driver state observed on the sampled GPU node — `preinstalled` or `absent` — and is omitted when no snapshot was provided or the snapshot carried no usable driver-loaded reading. The bundle-time `CheckDriverOwnershipCoherence` validation consumes it: a recipe whose snapshot observed no driver (`absent`) is blocked from bundling with the preinstalled-driver assumption, since that would leave GPU nodes driverless.

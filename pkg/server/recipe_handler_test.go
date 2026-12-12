@@ -663,3 +663,28 @@ func TestHandleQuery_EarlierAcceleratorValue(t *testing.T) {
 		})
 	}
 }
+
+// TestHandleQuery_ValidationSelector verifies /v1/query projects the effective
+// validation phases: a resolved phase is selectable, and scale, which no
+// shipped recipe opts into, is a 404 like any absent key.
+func TestHandleQuery_ValidationSelector(t *testing.T) {
+	h := newTestHandler(t, nil)
+	tests := []struct {
+		selector   string
+		wantStatus int
+	}{
+		{"validation.deployment.checks", http.StatusOK},
+		{"validation.scale", http.StatusNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.selector, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet,
+				"/v1/query?service=eks&accelerator=h100&intent=training&selector="+tt.selector, nil)
+			w := httptest.NewRecorder()
+			h.HandleQuery(w, req)
+			if w.Code != tt.wantStatus {
+				t.Fatalf("status = %d, want %d; body: %s", w.Code, tt.wantStatus, w.Body.String())
+			}
+		})
+	}
+}

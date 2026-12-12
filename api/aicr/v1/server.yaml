@@ -2371,8 +2371,11 @@ components:
                 type: string
             validation:
               type: object
+              description: >-
+                Validation phases. The scale phase is explicit-only and carries
+                only checks; the server rejects any other key under scale.
               propertyNames:
-                enum: [readiness, deployment, performance, conformance]
+                enum: [readiness, deployment, performance, conformance, scale]
               additionalProperties:
                 type: object
                 propertyNames:
@@ -2533,8 +2536,11 @@ components:
                   enum: [name, value, severity, remediation, unit]
             validation:
               type: object
+              description: >-
+                Validation phases. The scale phase is explicit-only and carries
+                only checks; the server rejects any other key under scale.
               propertyNames:
-                enum: [readiness, deployment, performance, conformance]
+                enum: [readiness, deployment, performance, conformance, scale]
               additionalProperties:
                 type: object
                 propertyNames:

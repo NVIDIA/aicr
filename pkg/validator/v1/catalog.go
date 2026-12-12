@@ -36,6 +36,11 @@ const (
 
 	// PhaseConformance is the conformance validation phase.
 	PhaseConformance Phase = "conformance"
+
+	// PhaseScale is the scale validation phase (ADR-033). It is explicit-only:
+	// the default run never includes it, and it has no ValidatorEntry because
+	// a scale check resolves to a ScaleEntry.
+	PhaseScale Phase = "scale"
 )
 
 // ValidatorCatalog is the top-level catalog document.
@@ -67,6 +72,10 @@ type ValidatorCatalog struct {
 
 	// Validators is the list of validator entries (required).
 	Validators []ValidatorEntry `json:"validators" yaml:"validators"`
+
+	// Scale is the list of scale scenario definitions (optional). A scale
+	// check named in a recipe's validation.scale.checks resolves to one entry.
+	Scale []ScaleEntry `json:"scale,omitempty" yaml:"scale,omitempty"`
 }
 
 // CatalogMetadata contains catalog-level metadata.
@@ -166,6 +175,10 @@ func checksForPhase(phase Phase, validationInput *ValidationInput) []string {
 	case PhaseConformance:
 		if validationInput.Config.Conformance != nil {
 			return validationInput.Config.Conformance.Checks
+		}
+	case PhaseScale:
+		if validationInput.Config.Scale != nil {
+			return validationInput.Config.Scale.Checks
 		}
 	}
 	return nil
