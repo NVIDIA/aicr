@@ -27,9 +27,11 @@ import (
 	"aicr.run/validators"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 const testDigest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -284,6 +286,165 @@ func TestGetGPUOperatorVersion(t *testing.T) {
 			}
 			if version != tt.wantVer || pinned != tt.wantPinned {
 				t.Errorf("getGPUOperatorVersion() = (%q, %q), want (%q, %q)", version, pinned, tt.wantVer, tt.wantPinned)
+			}
+		})
+	}
+}
+
+// TestGetGPUOperatorVersionKeepsADeniedRead: a Forbidden read must survive a
+// NotFound, a Deployment with no version source or another failed read in any
+// other namespace, before or after it, so a caller can name RBAC as the cause.
+func TestGetGPUOperatorVersionKeepsADeniedRead(t *testing.T) {
+	for _, denied := range []string{gpuOperatorNamespace, "nvidia-gpu-operator"} {
+		t.Run("denied in "+denied, func(t *testing.T) {
+			client := k8sfake.NewClientset()
+			client.PrependReactor("get", "deployments", func(action k8stesting.Action) (bool, runtime.Object, error) {
+				if action.GetNamespace() == denied {
+					return true, nil, apierrors.NewForbidden(corev1.Resource("deployments"), "gpu-operator", fmt.Errorf("RBAC: access denied"))
+				}
+				return false, nil, nil
+			})
+
+			_, _, err := getGPUOperatorVersion(context.Background(), client)
+			if !apierrors.IsForbidden(err) {
+				t.Fatalf("getGPUOperatorVersion() error = %v, want the Forbidden read to be kept", err)
+			}
+			if got := errorstest.ReportedCode(err); got != errors.ErrCodeUnauthorized {
+				t.Errorf("code = %s, want %s", got, errors.ErrCodeUnauthorized)
+			}
+			if strings.Contains(err.Error(), string(errors.ErrCodeNotFound)) {
+				t.Errorf("error %q calls a denied read NOT_FOUND", err)
+			}
+		})
+	}
+
+	// The highest-ranked error wins whatever the order: denied, then timed
+	// out, then unavailable, and a Deployment with no version source ranks
+	// below every failed read.
+	forbidden := apierrors.NewForbidden(corev1.Resource("deployments"), "gpu-operator", fmt.Errorf("RBAC: access denied"))
+	timedOut := apierrors.NewTimeoutError("request timed out", 1)
+	unavailable := apierrors.NewServiceUnavailable("API server unavailable")
+	tests := []struct {
+		name       string
+		objects    []runtime.Object
+		errs       map[string]error // by namespace
+		wantCode   errors.ErrorCode
+		wantDenied bool
+		wantMsg    string
+	}{
+		{
+			name:       "denied, then timed out",
+			errs:       map[string]error{gpuOperatorNamespace: forbidden, "nvidia-gpu-operator": timedOut},
+			wantCode:   errors.ErrCodeUnauthorized,
+			wantDenied: true,
+		},
+		{
+			name:       "timed out, then denied",
+			errs:       map[string]error{gpuOperatorNamespace: timedOut, "nvidia-gpu-operator": forbidden},
+			wantCode:   errors.ErrCodeUnauthorized,
+			wantDenied: true,
+		},
+		{
+			name:       "unversioned, then denied",
+			objects:    []runtime.Object{operatorDeployment("nvcr.io/nvidia/gpu-operator", nil, nil)},
+			errs:       map[string]error{"nvidia-gpu-operator": forbidden},
+			wantCode:   errors.ErrCodeUnauthorized,
+			wantDenied: true,
+		},
+		{
+			name: "denied everywhere names the first",
+			errs: map[string]error{
+				gpuOperatorNamespace: forbidden, "nvidia-gpu-operator": forbidden, "kube-system": forbidden,
+			},
+			wantCode:   errors.ErrCodeUnauthorized,
+			wantDenied: true,
+			wantMsg:    "failed to get deployment gpu-operator/gpu-operator",
+		},
+		{
+			name:     "unavailable, then timed out",
+			errs:     map[string]error{gpuOperatorNamespace: unavailable, "nvidia-gpu-operator": timedOut},
+			wantCode: errors.ErrCodeTimeout,
+		},
+		{
+			name:     "missing, then a failed read",
+			errs:     map[string]error{"nvidia-gpu-operator": fmt.Errorf("connection closed")},
+			wantCode: errors.ErrCodeInternal,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := k8sfake.NewClientset(tt.objects...)
+			client.PrependReactor("get", "deployments", func(action k8stesting.Action) (bool, runtime.Object, error) {
+				if err, ok := tt.errs[action.GetNamespace()]; ok {
+					return true, nil, err
+				}
+				return false, nil, nil
+			})
+
+			_, _, err := getGPUOperatorVersion(context.Background(), client)
+			if got := errorstest.ReportedCode(err); got != tt.wantCode {
+				t.Errorf("code = %s, want %s (error %v)", got, tt.wantCode, err)
+			}
+			if apierrors.IsForbidden(err) != tt.wantDenied {
+				t.Errorf("IsForbidden(%v) = %v, want %v", err, !tt.wantDenied, tt.wantDenied)
+			}
+			if !strings.Contains(fmt.Sprint(err), tt.wantMsg) {
+				t.Errorf("error %v should contain %q", err, tt.wantMsg)
+			}
+		})
+	}
+}
+
+// TestGPUOperatorReadRank: a missing Deployment ranks below one with no
+// version source, both rank below an error without a code, which ranks with
+// INTERNAL, and all rank below an unavailable API server.
+func TestGPUOperatorReadRank(t *testing.T) {
+	missing := gpuOperatorReadRank(errors.Wrap(errors.ErrCodeNotFound, "failed to get deployment",
+		apierrors.NewNotFound(appsv1.Resource("deployments"), "gpu-operator")))
+	unversioned := gpuOperatorReadRank(errors.New(errors.ErrCodeNotFound, "could not determine version"))
+	noCode := gpuOperatorReadRank(fmt.Errorf("connection closed"))
+	internal := gpuOperatorReadRank(errors.New(errors.ErrCodeInternal, "failed"))
+	unavailable := gpuOperatorReadRank(errors.New(errors.ErrCodeUnavailable, "down"))
+	if missing >= unversioned || unversioned >= noCode || noCode != internal || internal >= unavailable {
+		t.Errorf("ranks: missing %d, unversioned %d, no code %d, INTERNAL %d, SERVICE_UNAVAILABLE %d; "+
+			"want missing < unversioned < no code = INTERNAL < SERVICE_UNAVAILABLE",
+			missing, unversioned, noCode, internal, unavailable)
+	}
+}
+
+// TestGetGPUOperatorVersionNotFoundCode: a cluster with no candidate
+// Deployment and a Deployment with no version source both report NOT_FOUND.
+func TestGetGPUOperatorVersionNotFoundCode(t *testing.T) {
+	tests := []struct {
+		name        string
+		deployments []runtime.Object
+		wantMsg     string
+	}{
+		{
+			name:    "no candidate deployment",
+			wantMsg: "could not find GPU operator deployment",
+		},
+		{
+			name:        "a deployment with no version source",
+			deployments: []runtime.Object{operatorDeployment("nvcr.io/nvidia/gpu-operator", nil, nil)},
+			wantMsg:     "could not determine version from deployment",
+		},
+		{
+			name: "a deployment with no version source after a missing one",
+			deployments: []runtime.Object{
+				deploymentIn("nvidia-gpu-operator", gpuOperatorNamespace, nil, nil, "nvcr.io/nvidia/gpu-operator"),
+			},
+			wantMsg: "could not determine version from deployment nvidia-gpu-operator/gpu-operator",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, _, err := getGPUOperatorVersion(context.Background(), k8sfake.NewClientset(tt.deployments...))
+			if got := errorstest.ReportedCode(err); got != errors.ErrCodeNotFound {
+				t.Errorf("code = %s, want %s (error %v)", got, errors.ErrCodeNotFound, err)
+			}
+			if !strings.Contains(fmt.Sprint(err), tt.wantMsg) {
+				t.Errorf("error %v should contain %q", err, tt.wantMsg)
 			}
 		})
 	}

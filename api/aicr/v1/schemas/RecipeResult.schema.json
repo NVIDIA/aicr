@@ -16,6 +16,9 @@
       "items": {
         "type": "object",
         "properties": {
+          "archiveDigest": {
+            "type": "string"
+          },
           "chart": {
             "type": "string"
           },
@@ -269,6 +272,7 @@
             "kind",
             "lke",
             "metal3",
+            "mistral",
             "mk8s",
             "nvke",
             "ocp",

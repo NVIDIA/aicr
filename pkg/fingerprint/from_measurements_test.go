@@ -383,6 +383,8 @@ func TestFromMeasurements_ServiceDetection(t *testing.T) {
 		{"nico://0c6f2a4e-6d0e-4a1b-9f3c-2b7d8e9f0a11", "nvke"},
 		{"vxnip", "nvke"},
 		{"vxnip://7f3e2a10-4b5c-4d8e-9a1f-2c3b4d5e6f70", "nvke"},
+		{"launchlayer", "nvke"},
+		{"launchlayer://5b1d9c2e-8a47-4f60-b3d1-6e0c7a9f2d34/instance/c4e8f1a2-3b6d-4c7e-9f05-1a2b3c4d5e6f", "nvke"},
 		{"nke", "nke"},
 		{"kind", "kind"},
 		{"", ""},
@@ -720,6 +722,43 @@ func TestDistinctLabelValuesDedupes(t *testing.T) {
 	}
 }
 
+func TestFromMeasurements_Mistral(t *testing.T) {
+	tests := []struct {
+		name, provider, labelKey, labelValue, wantService string
+	}{
+		{"mistral", "metal3", "mistralcompute.ai/node-pool", "gpu-pool1", "mistral"},
+		{"raw provider", "metal3://c834d919-ede8-49da-b6a2-19fd754d262d", "mistralcompute.ai/node-pool", "gpu-pool1", "mistral"},
+		{"plain metal3", "metal3", "topology.kubernetes.io/zone", "z1", "metal3"},
+		{"empty label value", "metal3", "mistralcompute.ai/node-pool", "", "metal3"},
+		{"prefix collision", "metal3", "mistralcompute.ai/node-pool-extra", "gpu-pool1", "metal3"},
+		{"wrong provider", "eks", "mistralcompute.ai/node-pool", "gpu-pool1", "eks"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, topo := range []*measurement.Measurement{
+				topologyMeasurement(1, map[string]string{tt.labelKey: tt.labelValue + "|node1"}),
+				topologyItemsMeasurement(1, map[string][]string{tt.labelKey: {tt.labelValue}}, nil),
+			} {
+				for _, ms := range [][]*measurement.Measurement{
+					{k8sMeasurement("", tt.provider), topo}, {topo, k8sMeasurement("", tt.provider)},
+				} {
+					got := FromMeasurements(ms)
+					want := tt.wantService
+					if want == "metal3" && strings.HasPrefix(tt.provider, "metal3://") {
+						want = tt.provider
+					}
+					if got.Service.Value != want {
+						t.Errorf("fingerprint service = %+v, want %s", got.Service, want)
+					}
+					if tt.wantService == "mistral" && got.ToCriteria(nil).Service != "mistral" {
+						t.Errorf("criteria service = %s, want mistral", got.ToCriteria(nil).Service)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestFromMeasurements_MK8sB300(t *testing.T) {
 	tests := []struct {
 		name, provider, labelKey, labelValue, wantService string
@@ -758,4 +797,59 @@ func TestFromMeasurements_MK8sB300(t *testing.T) {
 			t.Errorf("B300 PCI fingerprint/criteria not recognized: %+v", got.Accelerator)
 		}
 	})
+}
+
+func TestGPUNodeLabelsMissing(t *testing.T) {
+	noGPU := measurement.NewMeasurement(measurement.TypeGPU).
+		WithSubtypeBuilder(measurement.NewSubtypeBuilder("hardware").
+			Set("gpu-present", measurement.Bool(false))).
+		Build()
+	// Labels were collected, but none is nvidia.com/gpu.product.
+	unlabeled := topologyMeasurement(3, map[string]string{
+		"kubernetes.io/os": "linux|n1,n2,n3",
+	})
+	labeled := topologyMeasurement(3, map[string]string{
+		"kubernetes.io/os":       "linux|n1,n2,n3",
+		"nvidia.com/gpu.product": "NVIDIA-GB200|n2,n3",
+	})
+	itemsUnlabeled := topologyItemsMeasurement(3, map[string][]string{"kubernetes.io/os": {"linux"}}, nil)
+	itemsLabeled := topologyItemsMeasurement(3, map[string][]string{
+		"kubernetes.io/os":       {"linux"},
+		"nvidia.com/gpu.product": {"NVIDIA-GB200"},
+	}, map[string]int{"nvidia.com/gpu.product=NVIDIA-GB200": 2})
+	// The GPU collector emits no subtypes when hardware detection fails.
+	noSubtypes := &measurement.Measurement{Type: measurement.TypeGPU}
+	noPresentKey := measurement.NewMeasurement(measurement.TypeGPU).
+		WithSubtypeBuilder(measurement.NewSubtypeBuilder("hardware").
+			Set("gpu-count", measurement.Int(1))).
+		Build()
+	emptyLabels := measurement.NewMeasurement(measurement.TypeNodeTopology).
+		WithSubtype(measurement.Subtype{Name: "label", Data: map[string]measurement.Reading{}}).
+		Build()
+
+	tests := []struct {
+		name         string
+		measurements []*measurement.Measurement
+		want         bool
+	}{
+		{"GPU present, no node labeled", []*measurement.Measurement{gpuHardwareMeasurement(""), unlabeled}, true},
+		{"GPU present, nodes labeled", []*measurement.Measurement{gpuHardwareMeasurement(""), labeled}, false},
+		{"no GPU on agent node", []*measurement.Measurement{noGPU, unlabeled}, false},
+		{"labels not collected", []*measurement.Measurement{gpuHardwareMeasurement(""), topologyMeasurement(3, nil)}, false},
+		{"no GPU measurement", []*measurement.Measurement{unlabeled}, false},
+		{"nil measurement skipped", []*measurement.Measurement{nil, gpuHardwareMeasurement(""), unlabeled}, true},
+		{"empty", nil, false},
+		{"item form, no node labeled", []*measurement.Measurement{gpuHardwareMeasurement(""), itemsUnlabeled}, true},
+		{"item form, nodes labeled", []*measurement.Measurement{gpuHardwareMeasurement(""), itemsLabeled}, false},
+		{"empty label subtype (no client)", []*measurement.Measurement{gpuHardwareMeasurement(""), emptyLabels}, false},
+		{"GPU measurement without subtypes (detection failed)", []*measurement.Measurement{noSubtypes, unlabeled}, false},
+		{"hardware subtype without gpu-present", []*measurement.Measurement{noPresentKey, unlabeled}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := GPUNodeLabelsMissing(tt.measurements); got != tt.want {
+				t.Errorf("GPUNodeLabelsMissing() = %v, want %v", got, tt.want)
+			}
+		})
+	}
 }

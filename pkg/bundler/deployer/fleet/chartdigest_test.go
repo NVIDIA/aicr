@@ -34,7 +34,7 @@ import (
 
 func TestGenerate_VendorChartsVerifiesRegistryDigest(t *testing.T) {
 	archive := digestChartArchive(t, deployertest.DigestedComponent, deployertest.DigestChartVersion)
-	mismatch := "sha256:" + strings.Repeat("0", 64)
+	matching, mismatch := "sha256:"+localformat.ArchiveSHA256(archive), "sha256:"+strings.Repeat("0", 64)
 	tests := []struct {
 		name     string
 		digest   string
@@ -42,7 +42,7 @@ func TestGenerate_VendorChartsVerifiesRegistryDigest(t *testing.T) {
 		noVendor bool
 		wantCode errors.ErrorCode
 	}{
-		{name: "matching archive", digest: "sha256:" + localformat.ArchiveSHA256(archive)},
+		{name: "matching archive", digest: matching},
 		{name: "mismatching archive", digest: mismatch, wantCode: errors.ErrCodeConflict},
 		{name: "omitted pin"},
 		{name: "malformed pin", digest: "sha256:abc", wantCode: errors.ErrCodeInvalidRequest},
@@ -50,6 +50,17 @@ func TestGenerate_VendorChartsVerifiesRegistryDigest(t *testing.T) {
 		{name: "chart override", digest: mismatch, mutate: func(r *recipe.ComponentRef) { r.Chart = "other-chart" }},
 		{name: "version override", digest: mismatch, mutate: func(r *recipe.ComponentRef) { r.Version = "9.9.9" }},
 		{name: "normalized version still pinned", digest: mismatch, mutate: func(r *recipe.ComponentRef) { r.Version = "v1.2.3" }, wantCode: errors.ErrCodeConflict},
+		{name: "recipe digest, matching archive", mutate: func(r *recipe.ComponentRef) { r.ArchiveDigest = matching }},
+		{name: "recipe digest, mismatching archive", mutate: func(r *recipe.ComponentRef) { r.ArchiveDigest = mismatch }, wantCode: errors.ErrCodeConflict},
+		{name: "recipe digest contradicting the registry", digest: matching, mutate: func(r *recipe.ComponentRef) { r.ArchiveDigest = mismatch }, wantCode: errors.ErrCodeConflict},
+		{name: "version override matching its recipe digest", digest: mismatch, mutate: func(r *recipe.ComponentRef) {
+			r.Version = "9.9.9"
+			r.ArchiveDigest = "sha256:" + localformat.ArchiveSHA256(digestChartArchive(t, r.EffectiveChart(), r.Version))
+		}},
+		{name: "version override mismatching its recipe digest", digest: matching, mutate: func(r *recipe.ComponentRef) {
+			r.Version = "9.9.9"
+			r.ArchiveDigest = mismatch
+		}, wantCode: errors.ErrCodeConflict},
 		{name: "non-vendored mismatch", digest: mismatch, noVendor: true},
 	}
 	for _, tt := range tests {
@@ -71,7 +82,7 @@ func TestGenerate_VendorChartsVerifiesRegistryDigest(t *testing.T) {
 			output, err := g.Generate(t.Context(), dir)
 			if tt.wantCode != "" {
 				if err == nil {
-					t.Fatal("Generate() error = nil, want registry digest rejection")
+					t.Fatal("Generate() error = nil, want digest rejection")
 				}
 				errorstest.WantReportedCode(t, err, tt.wantCode)
 				if output != nil {

@@ -100,6 +100,7 @@ The table below is generated from the recipes by `make tuning-docs` — **do not
 | gke     | gb200            | -       | -                   | nvidia-tuning-gke 0.1.2 |
 | gke     | gb300            | gb200   | -                   | nvidia-tuning-gke 0.1.2 |
 | gke     | h100             | -       | -                   | nvidia-tuning-gke 0.1.2 |
+| mistral | gb300            | -       | -                   | nvidia-tuned 0.11.0     |
 | oke     | a100             | -       | nvidia-setup 0.10.0 | -                       |
 | oke     | gb200            | -       | nvidia-setup 0.10.0 | -                       |
 | oke     | gb300            | -       | -                   | nvidia-tuned 0.11.2     |
@@ -120,7 +121,10 @@ The `eks` rows likewise do not apply to the `os=amazonlinux` leaves
 (`*-eks-amazonlinux-inference` and `h100-eks-amazonlinux-inference-dynamo`).
 Those leaves disable `nodewright-customizations` entirely (`enabled: false`),
 so no setup or tuning package is rendered and host setup and tuning must come
-from the AMI.
+from the AMI. That includes the container toolkit's device-isolation keys: set
+them through the node's `NodeConfig` (`spec.nvidiaContainerRuntime.config`), as
+described in [EKS AL2023 Container Toolkit Device
+Isolation](../../user/component-catalog.md#eks-al2023-container-toolkit-device-isolation).
 
 The `tuningEnabled` gate (default `true`; only an explicit `false` disables)
 applies uniformly across the tuning manifests: on the shared `tuning.yaml` it
@@ -276,9 +280,10 @@ Restore the budget before the cluster starts taking work.
 `nvidia-setup-kernel` installs the pinned 64k kernel, so profile and host agree
 by construction.
 
-On `--service generic` there is no `nvidia-setup` to pin one: it dispatches on
-`<service>-<accelerator>` and ships no `generic-*` config, so a bare-metal GB300
-node takes its kernel from the host image. A **64k-granule host kernel is the
+On `--service generic` and `--service mistral` there is no `nvidia-setup` to pin
+one: it dispatches on `<service>-<accelerator>` and ships no `generic-*` or
+`mistral-*` config, so a bare-metal GB300 node takes its kernel from the host
+image. A **64k-granule host kernel is the
 recommended image** there.
 
 A 4k-granule kernel is not fatal. Linux rejects the invalid `hugepagesz=512M`

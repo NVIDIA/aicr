@@ -124,6 +124,7 @@ func TestValidateStaticRejectsMalformedYAML(t *testing.T) {
 }
 
 func TestValidateStaticMixinComponentTypes(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		ref     ComponentRef
@@ -143,6 +144,7 @@ func TestValidateStaticMixinComponentTypes(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			if err := os.CopyFS(dir, GetEmbeddedFS()); err != nil {
 				t.Fatal(err)
@@ -199,6 +201,7 @@ func TestValidateStaticMixinComponentTypes(t *testing.T) {
 }
 
 func TestValidateStaticFileOverlayNames(t *testing.T) {
+	t.Parallel()
 	const original = "h100-eks-ubuntu-training.yaml"
 	tests := []struct {
 		name, inputFile, overlayName string
@@ -218,6 +221,7 @@ func TestValidateStaticFileOverlayNames(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			if tt.partialCatalog {
 				if err := os.Mkdir(filepath.Join(dir, "overlays"), 0o700); err != nil {
@@ -320,12 +324,14 @@ func TestValidateStaticCatalog(t *testing.T) {
 }
 
 func TestValidateStaticInheritedProfileValues(t *testing.T) {
+	t.Parallel()
 	for _, collision := range []bool{false, true} {
 		name := "valid"
 		if collision {
 			name = "leaf constraint collision"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			if err := os.CopyFS(dir, GetEmbeddedFS()); err != nil {
 				t.Fatal(err)
@@ -706,6 +712,7 @@ func TestValidateStaticRejectsUnknownOverlayFields(t *testing.T) {
 }
 
 func TestValidateStaticDirectoryDoesNotMaskDeletions(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name            string
 		removeFile      string
@@ -720,6 +727,7 @@ func TestValidateStaticDirectoryDoesNotMaskDeletions(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			if err := os.CopyFS(dir, GetEmbeddedFS()); err != nil {
 				t.Fatal(err)
@@ -838,6 +846,7 @@ func TestValidateStaticRenamedManifestNamedTwice(t *testing.T) {
 // mixin file and in a --data catalog: an empty, repeated or unknown name is
 // an error, and a registry component is accepted.
 func TestValidateStaticMixinRequiredComponents(t *testing.T) {
+	t.Parallel()
 	const header = "apiVersion: aicr.run/v1beta1\nkind: RecipeMixin\nmetadata:\n  name: test-required\nspec:\n  requiredComponents:\n"
 	tests := []struct{ name, list, want string }{
 		{"empty name", "    - \"\"\n", "required component name is empty"},
@@ -847,6 +856,7 @@ func TestValidateStaticMixinRequiredComponents(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			path := filepath.Join(t.TempDir(), "input.yaml")
 			if err := os.WriteFile(path, []byte(header+tt.list), 0o600); err != nil {
 				t.Fatal(err)

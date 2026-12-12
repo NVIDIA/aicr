@@ -198,6 +198,10 @@ func validateStaticArtifactDocument(ctx context.Context, dp DataProvider, path, 
 }
 
 func validateStaticCatalogInput(ctx context.Context, dp DataProvider, path, dataDir string, data []byte, hdr RecipeMetadataHeader, add func(string, string, error)) error {
+	// Opened here, on the provider artifact composition has settled on, so
+	// every overlay this run resolves shares one hydration read of each
+	// assertFile.
+	defer beginAssertFileScope(dp)()
 	registry, err := GetComponentRegistryFor(dp)
 	if err != nil {
 		add("registry.yaml", "components", err)
@@ -479,7 +483,7 @@ func validateStaticAuthoringFile(ctx context.Context, dp DataProvider, path stri
 		if err := validateRecipeMixinCatalogHeader(mix.Kind, mix.APIVersion, path); err != nil {
 			add(path, "apiVersion", err)
 		}
-		if err := renamedManifestNamedTwice(mix.Spec.ComponentRefs, path); err != nil {
+		if err := validateAuthoredComponentRefs(mix.Spec.ComponentRefs, path); err != nil {
 			add(path, "spec.componentRefs", err)
 		}
 		if err := validateConstraintPaths(mix.Spec.Constraints, path, locSpecConstraints); err != nil {
@@ -496,7 +500,7 @@ func validateStaticAuthoringFile(ctx context.Context, dp DataProvider, path stri
 		add(path, "spec", err)
 		return
 	}
-	if err := renamedManifestNamedTwice(overlay.Spec.ComponentRefs, path); err != nil {
+	if err := validateAuthoredComponentRefs(overlay.Spec.ComponentRefs, path); err != nil {
 		add(path, "spec.componentRefs", err)
 	}
 	normalizeDeprecatedOverlay(&overlay, path)

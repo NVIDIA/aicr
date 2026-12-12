@@ -1,0 +1,285 @@
+// Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package bom
+
+import (
+	"cmp"
+	stderrors "errors"
+	"fmt"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+
+	"github.com/distribution/reference"
+)
+
+// RenderedImage is an image a chart renders at the component's values, with
+// either a pin for every values path that renders it or the upstream issue
+// that blocks pinning it.
+type RenderedImage struct {
+	Image     string      `yaml:"image"`
+	Pins      []*ImagePin `yaml:"pins"`
+	BlockedBy *string     `yaml:"blockedBy"`
+}
+
+// ImagePin names one chart value that pins an image by digest, in exactly one
+// of three forms. Each path is a dot-separated path of map keys into the
+// chart's values. It cannot index a list or escape a dot.
+//   - Reference holds the whole reference, pinned as <repository>@<digest>.
+//   - Digest holds the digest alone. ClearTag, when set, is set to the empty
+//     string.
+//   - Tag holds the tag, pinned as <tag>@<digest>.
+type ImagePin struct {
+	Reference *string `yaml:"reference"`
+	Digest    *string `yaml:"digest"`
+	ClearTag  *string `yaml:"clearTag"`
+	Tag       *string `yaml:"tag"`
+}
+
+// PinValues returns the values that pin r.Image to dgst through all of its
+// pins, keyed by path. It returns nil when r has no pins, and skips a nil pin
+// and a pin that names no form.
+func (r RenderedImage) PinValues(dgst string) map[string]string {
+	if len(r.Pins) == 0 {
+		return nil
+	}
+	repository, tag := splitTag(r.Image)
+	values := map[string]string{}
+	for _, p := range r.Pins {
+		switch {
+		case p == nil:
+		case p.Reference != nil:
+			values[*p.Reference] = repository + "@" + dgst
+		case p.Digest != nil:
+			values[*p.Digest] = dgst
+			if p.ClearTag != nil {
+				values[*p.ClearTag] = ""
+			}
+		case p.Tag != nil:
+			values[*p.Tag] = tag + "@" + dgst
+		}
+	}
+	return values
+}
+
+// Form returns the name of p's form and its path, or empty strings when p is
+// nil or names no form.
+func (p *ImagePin) Form() (form, path string) {
+	switch {
+	case p == nil:
+	case p.Reference != nil:
+		return "reference", *p.Reference
+	case p.Digest != nil:
+		return "digest", *p.Digest
+	case p.Tag != nil:
+		return "tag", *p.Tag
+	}
+	return "", ""
+}
+
+// splitTag returns image as written without its tag, and the tag.
+func splitTag(image string) (repository, tag string) {
+	named, err := reference.ParseNormalizedNamed(image)
+	if err != nil {
+		return image, ""
+	}
+	tagged, ok := named.(reference.Tagged)
+	if !ok {
+		return image, ""
+	}
+	return strings.TrimSuffix(image, ":"+tagged.Tag()), tagged.Tag()
+}
+
+// checkRendered validates the rendered list of the entry named key.
+func (d *DeclaredImages) checkRendered(key string, items []RenderedImage) error {
+	overlap := func(image, p, prev string) error {
+		return d.invalid(fmt.Sprintf("%s: rendered image %q: path %q overlaps path %q, "+
+			"which this or another item already writes", key, image, p, prev))
+	}
+	images := map[string]struct{}{}
+	seen := map[string]struct{}{}
+	var written []writtenPath
+	for _, i := range items {
+		normalized, err := validRenderedRef(i.Image)
+		if err != nil {
+			return d.invalid(fmt.Sprintf("%s: rendered image %q: %v", key, i.Image, err))
+		}
+		if _, dup := images[normalized]; dup {
+			return d.invalid(fmt.Sprintf("%s lists rendered image %q twice", key, i.Image))
+		}
+		images[normalized] = struct{}{}
+		itemPaths, err := i.checkPinsOrBlocker()
+		if err != nil {
+			return d.invalid(fmt.Sprintf("%s: rendered image %q %v", key, i.Image, err))
+		}
+		for _, p := range itemPaths {
+			if !wellFormedValuePath(p) {
+				return d.invalid(fmt.Sprintf("%s: rendered image %q: path %q is not a well-formed dotted path. "+
+					"A path names map keys separated by dots, with no empty segment and no whitespace, bracket "+
+					"or backslash, so it cannot index a list or escape a dot", key, i.Image, p))
+			}
+			if _, dup := seen[p]; dup {
+				return overlap(i.Image, p, p)
+			}
+			seen[p] = struct{}{}
+			written = append(written, writtenPath{path: p, image: i.Image, order: len(written)})
+		}
+	}
+	if later, earlier, found := overlappingPaths(written); found {
+		return overlap(later.image, later.path, earlier.path)
+	}
+	return nil
+}
+
+// writtenPath is a path a rendered item writes, with the item's image and the
+// path's position in the entry.
+type writtenPath struct {
+	path  string
+	image string
+	order int
+}
+
+// overlappingPaths returns two paths of which one equals the other or lies
+// below it, later in entry order first, and reports whether there are any.
+func overlappingPaths(paths []writtenPath) (writtenPath, writtenPath, bool) {
+	sorted := slices.Clone(paths)
+	slices.SortFunc(sorted, func(a, b writtenPath) int {
+		return cmp.Or(compareSegments(a.path, b.path), cmp.Compare(a.order, b.order))
+	})
+	// Sorted segment by segment, the paths below p come directly after p, so
+	// any overlap shows between neighbors.
+	for k := 1; k < len(sorted); k++ {
+		a, b := sorted[k-1], sorted[k]
+		if b.path == a.path || len(b.path) > len(a.path) && b.path[len(a.path)] == '.' &&
+			strings.HasPrefix(b.path, a.path) {
+
+			if a.order > b.order {
+				return a, b, true
+			}
+			return b, a, true
+		}
+	}
+	return writtenPath{}, writtenPath{}, false
+}
+
+// compareSegments orders dotted paths segment by segment by ranking the dot
+// below every other byte.
+func compareSegments(a, b string) int {
+	for i := 0; i < len(a) && i < len(b); i++ {
+		switch {
+		case a[i] == b[i]:
+			continue
+		case a[i] == '.':
+			return -1
+		case b[i] == '.':
+			return 1
+		}
+		return cmp.Compare(a[i], b[i])
+	}
+	return cmp.Compare(len(a), len(b))
+}
+
+// checkPinsOrBlocker returns the paths r's pins write. It fails unless r has
+// exactly one of a non-empty pins and a blocker, each pin has exactly one form
+// and uses clearTag only with digest, and the blocker is an https URL with a
+// hostname and no credentials.
+func (r RenderedImage) checkPinsOrBlocker() ([]string, error) {
+	switch {
+	case r.Pins != nil && r.BlockedBy != nil:
+		return nil, stderrors.New("has both pins and blockedBy. Keep one")
+	case r.Pins == nil && r.BlockedBy == nil:
+		return nil, stderrors.New("needs pins, or a blockedBy URL when no values path can pin it")
+	case r.BlockedBy != nil:
+		return nil, checkBlockedBy(*r.BlockedBy)
+	case len(r.Pins) == 0:
+		return nil, stderrors.New("lists no pins. Give a pin for every values path that renders the image, " +
+			"or a blockedBy URL")
+	}
+	var paths []string
+	for i, p := range r.Pins {
+		pinPaths, err := p.paths()
+		if err != nil {
+			return nil, stderrors.New("pin " + strconv.Itoa(i+1) + " " + err.Error())
+		}
+		paths = append(paths, pinPaths...)
+	}
+	return paths, nil
+}
+
+// paths returns the paths p writes. It fails unless p is non-nil, has exactly
+// one form and uses clearTag only with digest.
+func (p *ImagePin) paths() ([]string, error) {
+	if p == nil {
+		return nil, stderrors.New("names no form. Give one of reference, digest or tag")
+	}
+	var paths []string
+	for _, f := range []*string{p.Reference, p.Digest, p.Tag} {
+		if f != nil {
+			paths = append(paths, *f)
+		}
+	}
+	switch {
+	case len(paths) == 0:
+		return nil, stderrors.New("names no form. Give one of reference, digest or tag")
+	case len(paths) > 1:
+		return nil, stderrors.New("names several forms. Give one of reference, digest or tag")
+	case p.ClearTag != nil && p.Digest == nil:
+		return nil, stderrors.New("sets clearTag without digest")
+	case p.ClearTag != nil:
+		paths = append(paths, *p.ClearTag)
+	}
+	return paths, nil
+}
+
+// checkBlockedBy rejects raw unless it is an https URL with a hostname, no
+// user part and no whitespace. The error never quotes raw, since any part of
+// a rejected URL can hold a credential.
+func checkBlockedBy(raw string) error {
+	u, err := url.Parse(raw)
+	if err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil &&
+		!strings.ContainsFunc(raw, unicode.IsSpace) {
+
+		return nil
+	}
+	return stderrors.New("blockedBy is not an https URL with a hostname and no credentials")
+}
+
+// validRenderedRef returns ref in its fully qualified form, such as
+// docker.io/library/nginx:1.27 for nginx:1.27. It rejects a reference that
+// does not parse, has no tag, or is already pinned by digest.
+func validRenderedRef(ref string) (string, error) {
+	named, err := reference.ParseNormalizedNamed(ref)
+	if err != nil {
+		return "", err
+	}
+	if _, ok := named.(reference.Digested); ok {
+		return "", stderrors.New("is already pinned by digest. List only images the chart renders by tag")
+	}
+	if _, ok := named.(reference.Tagged); !ok {
+		return "", stderrors.New("needs the tag the chart renders")
+	}
+	return named.String(), nil
+}
+
+// wellFormedValuePath reports whether p is a non-empty dotted path of map keys
+// with no empty segment and no whitespace. A path that indexes a list, such as
+// workers[0].image, or escapes a dot, such as a\.b, is not one, since the
+// writer splits on dots only.
+func wellFormedValuePath(p string) bool {
+	return p != "" && !strings.HasPrefix(p, ".") && !strings.HasSuffix(p, ".") && !strings.Contains(p, "..") &&
+		!strings.ContainsAny(p, `[]\`) && !strings.ContainsFunc(p, unicode.IsSpace)
+}

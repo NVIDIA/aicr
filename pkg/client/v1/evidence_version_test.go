@@ -288,3 +288,40 @@ func TestValidateCNCFRecipeCoverage(t *testing.T) {
 		errorstest.WantReportedCode(t, c.ValidateCNCFRecipeCoverage(coverageRecipe(complete...), RenderCNCFEvidenceOptions{}), aicrerrors.ErrCodeInvalidRequest)
 	})
 }
+
+func TestSnapshotGPUNodeLabelsMissing(t *testing.T) {
+	t.Parallel()
+
+	gpu := measurement.NewMeasurement(measurement.TypeGPU).
+		WithSubtypeBuilder(measurement.NewSubtypeBuilder("hardware").
+			Set(measurement.KeyGPUPresent, measurement.Bool(true))).
+		Build()
+	labels := func(key string) *measurement.Measurement {
+		return measurement.NewMeasurement(measurement.TypeNodeTopology).
+			WithSubtypeBuilder(measurement.NewSubtypeBuilder("label").
+				Set(key, measurement.Str("x|n1,n2"))).
+			Build()
+	}
+	wrap := func(ms ...*measurement.Measurement) *Snapshot {
+		return WrapSnapshot(&snapshotter.Snapshot{Measurements: ms})
+	}
+
+	tests := []struct {
+		name string
+		snap *Snapshot
+		want bool
+	}{
+		{"nil receiver", nil, false},
+		{"no measurements", &Snapshot{}, false},
+		{"GPU present, no node labeled", wrap(gpu, labels("kubernetes.io/os")), true},
+		{"GPU present, nodes labeled", wrap(gpu, labels("nvidia.com/gpu.product")), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := tt.snap.GPUNodeLabelsMissing(); got != tt.want {
+				t.Errorf("GPUNodeLabelsMissing() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

@@ -32,8 +32,13 @@ driver: the NVKE node image pre-bakes none, so GPU Operator installs it.
 - **Ubuntu 26.04.** The recipe constrains `OS.release.VERSION_ID` to `26.04`.
 - **The `nvidia-bos-64k` kernel line.** This is the hard prerequisite and the
   recipe cannot express it. See below.
-- Nodes carry `providerID: nico://<uuid>`, so `aicr snapshot` resolves
-  `service: nvke` without `--service`.
+- Nodes carry `providerID: nico://<uuid>` on Forge/NICo, or
+  `launchlayer://<vpc-id>/instance/<instance-id>` on LaunchLayer-provisioned
+  tenants. `aicr snapshot` maps both to `service: nvke`, so
+  `aicr recipe --snapshot` needs no `--service`. The `launchlayer://` mapping
+  assumes LaunchLayer provisions no other service AICR supports. On a
+  LaunchLayer cluster that is not NVKE, select the service explicitly:
+  `aicr recipe --snapshot <file> --service <service>`.
 
 ## The nvidia-bos-64k kernel is mandatory and unconstrainable
 
@@ -190,7 +195,11 @@ claimed. Measured on both workers of the reference cluster, identical on each:
   release.
 - Kernel: `linux-image-nvidia-bos-64k` 7.0.0-2022.23, Ubuntu 26.04.1 LTS.
 - RDMA userspace: `libibverbs1` and `ibverbs-providers` both 2607.0.8-1.
-  Neither `rdma-core` nor `librdmacm` is installed.
+  Neither `rdma-core` nor `librdmacm` is installed, so nothing loads
+  `rdma_ucm`. NFD sets `rdma.available`, which the rail policies select on,
+  only once `ib_uverbs` and `rdma_ucm` are both loaded, so the training leaf
+  carries the `rdma-modules` component as the GB200 leaf does (see
+  [rdma-modules and node tainting](nvke-gb200-setup.md#rdma-modules-and-node-tainting)).
 - NIC firmware: 82.48.4222 (PSID MT_0000001658) on the eight ConnectX-9 ports,
   82.48.4238 (MT_0000001875) on the BlueField ports. **This baseline predates
   the current stable line.** NVIDIA's published ConnectX-9 firmware runs

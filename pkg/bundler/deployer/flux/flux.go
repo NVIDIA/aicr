@@ -470,8 +470,8 @@ func (g *Generator) Generate(ctx context.Context, outputDir string) (*deployer.O
 	return output, nil
 }
 
-// resolveVendoring returns the chart puller and the registry-pinned chart
-// digests for a vendored bundle. When VendorCharts is off it returns g.Puller
+// resolveVendoring returns the chart puller and the chart digests pinned for
+// each ref (see deployer.ResolveChartDigests) for a vendored bundle. When VendorCharts is off it returns g.Puller
 // unchanged and no digests.
 func (g *Generator) resolveVendoring(
 	ctx context.Context,

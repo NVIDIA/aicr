@@ -292,8 +292,17 @@ question, and the sizing file's `basis` field leaves room for it.
 non-negative integer; 0 means no count. A negative count is rejected with
 `ErrCodeInvalidRequest` on the CLI, config-file, REST and SDK paths. On
 `argocd-helm` the schema declares it an integer of at least 0, and because
-schema validation can be skipped, the template also fails on a negative or
-fractional `sizing.nodeCount` rather than truncating it into a lower tier.
+schema validation can be skipped, every child Application template also
+fails on a `sizing.nodeCount` that is not a whole number, zero or positive.
+That rejects negative counts, fractional counts, booleans and strings.
+Without the check, integer conversion could move a fractional count into a
+lower tier, or treat a boolean or a numeric string as a count. A null count
+passes the check as no count. On a direct render, such as
+`deployer.includeRootApp=false`, the template treats it as 0 and sizes
+nothing. When the parent Application re-renders the children, Helm has
+already dropped the null key, so the parent forwards no count and the
+children render with the bundle's default. Set 0 to turn sizing off either
+way. A bundle with no sized component makes the same check.
 
 ### The sizing file
 
