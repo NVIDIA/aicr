@@ -137,7 +137,7 @@ DEPLOYER="helm"   # the deployer you deploy with: the report's release names dep
 KCFG="${KUBECONFIG:-${HOME}/.kube/config}"   # one file: aicr and kubectl must read the same cluster
 OLD_RELEASES="agentgateway-system/agentgateway-crds-post"   # space-separated
 if [[ "${KCFG}" == *:* ]]; then
-  echo "KCFG lists several files; set it to the one kubeconfig file of the cluster OWNED BY was read from" >&2
+  echo "KCFG lists several files; edit the KCFG line above to name the one kubeconfig file of the cluster OWNED BY was read from" >&2
 elif ! aicr upgrade-check --from cluster --to new-recipe.yaml --deployer "${DEPLOYER}" \
     --kubeconfig "${KCFG}" --format json --fail-on-error=false > crd-owners.json; then
   echo "upgrade-check failed; see its error above" >&2
