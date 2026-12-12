@@ -86,14 +86,15 @@
 #     An unparsable `updated_at` skips rather than reading as infinitely old.
 #   * AGE FLOOR — keyed off the RUN's updated_at (uniform across clouds), not the
 #     cloud resource's create time. Nightly/ad-hoc: NIGHTLY_MIN_AGE_HOURS (default
-#     24h). Well above the 280-min job cap, so a still-finishing run's just-created
-#     cluster is never touched. No nightly cluster is a debugging hold:
-#     uat-run.yaml refuses `skip_delete` on a nightly cloud run (#3670), so a
-#     hold is a `lifecycle=daytime-up` cluster under the daytime floor below. A
-#     real mid-cancel orphan persists up to ~a day, which is acceptable — quota
-#     pressure builds over days, and the hourly janitor reaps within the hour once
-#     the floor clears. (Lower it only if a cloud's quota headroom demands faster
-#     reclamation.) Daytime:
+#     2h). No nightly cluster is a debugging hold: uat-run.yaml refuses
+#     `skip_delete` on a nightly cloud run (#3670), so a hold is a
+#     `lifecycle=daytime-up` cluster under the daytime floor below, and a nightly
+#     cluster whose run has completed is an orphan. The floor is short because
+#     such an orphan can hold its reservation's GPUs: one left by a run GitHub
+#     cancelled before teardown failed every gcp-h100 cell of the next nightly
+#     batch (#3669). It leaves time to re-run the failed jobs, which puts the
+#     run back in progress (skipped above); a re-run that starts while the
+#     janitor is destroying the same id can still collide with it. Daytime:
 #     DAYTIME_MIN_AGE_HOURS (default 24h). daytime-up is on-demand (workflow_dispatch), so its run is
 #     already `completed` while the cluster is legitimately HELD for the working
 #     day; the sole daytime schedule is the evening daytime-down (uat-daytime.yaml,
@@ -123,7 +124,7 @@ REPO="${GITHUB_REPOSITORY:-NVIDIA/aicr}"
 # AWS/Azure discovery only. GCP matches a second shape too (see ALLOWLIST above),
 # so it spells its patterns out inline rather than using this.
 NAME_PREFIX="aicr-uat-"
-NIGHTLY_MIN_AGE_HOURS="${NIGHTLY_MIN_AGE_HOURS:-24}"
+NIGHTLY_MIN_AGE_HOURS="${NIGHTLY_MIN_AGE_HOURS:-2}"
 DAYTIME_MIN_AGE_HOURS="${DAYTIME_MIN_AGE_HOURS:-24}"
 
 # Directory of this script, so sibling helpers (uat-aws-cleanup-lb.sh) resolve

@@ -154,9 +154,9 @@ check() { # check <label> <expected> <actual>
 }
 
 echo "shipped age-floor defaults:"
-# Asserted from the sourced defaults (floors were unset above), so a regression in
-# the shipped skip_delete retention policy is caught here, not silently pinned.
-check "nightly default is 24h" "24" "${NIGHTLY_MIN_AGE_HOURS}"
+# Asserted from the sourced defaults (floors were unset above), so a change to the
+# shipped floors is caught here, not silently pinned.
+check "nightly default is 2h" "2" "${NIGHTLY_MIN_AGE_HOURS}"
 check "daytime default is 24h" "24" "${DAYTIME_MIN_AGE_HOURS}"
 
 echo "run_id_of:"
@@ -273,7 +273,7 @@ echo "classify (age floors):"
 REPO_REACHABLE=yes
 # Boundary cases use an explicit nightly floor (6h) via a plain assignment —
 # classify() reads the global at call time — so the arithmetic is exercised at a
-# known threshold independent of the shipped 24h default asserted above.
+# known threshold independent of the shipped 2h default asserted above.
 NIGHTLY_MIN_AGE_HOURS=6
 GH_STUB="ok:completed:$(ago 2)"
 check "nightly under floor" "SKIP:too-young(2h < 6h)" "$(classify aicr-uat-7)"
