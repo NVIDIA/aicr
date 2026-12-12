@@ -38,6 +38,7 @@ var gpuSKURegistry = []struct {
 	tokens []string
 	sku    string
 }{
+	{[]string{"VR", "NVL72"}, "vera-rubin-nvl72"},
 	{[]string{"GB300"}, "gb300"},
 	{[]string{"GB10"}, "gb10"},
 	{[]string{"GB200"}, "gb200"},
