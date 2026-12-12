@@ -151,8 +151,9 @@ error that names both, never a silent override:
 | Collision | Where it is found |
 |---|---|
 | The same component name | `registry.yaml` |
+| The same override key: a component name or a `valueOverrideKeys` alias that another catalog's component also uses | `registry.yaml` |
 | The same validator name | `validators/catalog.yaml` |
-| The same overlay name, or the same mixin name | any `.yaml` file, at any path |
+| The same overlay name, or the same mixin name; an overlay name is compared under its current spelling, so `vr200-x` collides with `vera-rubin-nvl72-x` | any `.yaml` file, at any path |
 | The same file path (values, manifests, health checks, upgrade records) | any |
 | A second base recipe | a `base.yaml` in any `overlays/` directory, at any depth |
 

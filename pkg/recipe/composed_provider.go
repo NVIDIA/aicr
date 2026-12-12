@@ -507,12 +507,21 @@ func (p *ComposedDataProvider) checkNodeNames(ctx context.Context) (bool, error)
 		if doc.Metadata.Name == "" {
 			continue
 		}
-		key := nodeKey{kind: kind, name: doc.Metadata.Name}
+		// Overlay names and bases are compared under their current spelling,
+		// as the metadata store renames an earlier one before loading it.
+		// Otherwise an overlay named with the earlier spelling would pass here
+		// and then replace the other catalog's overlay in the store.
+		name, base := doc.Metadata.Name, doc.Spec.Base
+		if kind == nodeKindOverlay {
+			name, _ = CurrentRecipeName(name)
+			base, _ = CurrentRecipeName(base)
+		}
+		key := nodeKey{kind: kind, name: name}
 		if prev, dup := seen[key]; dup {
 			if prev.catalog != idx {
 				return false, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
 					fmt.Sprintf("catalog collision: %s %q is defined by both catalog %q (%s) and catalog %q (%s)",
-						kind, doc.Metadata.Name, p.catalogs[prev.catalog].name, prev.path, p.catalogs[idx].name, path))
+						kind, name, p.catalogs[prev.catalog].name, prev.path, p.catalogs[idx].name, path))
 			}
 		} else {
 			seen[key] = nodeOwner{catalog: idx, path: path}
@@ -520,10 +529,10 @@ func (p *ComposedDataProvider) checkNodeNames(ctx context.Context) (bool, error)
 		if kind != nodeKindOverlay {
 			continue
 		}
-		if doc.Spec.Base == "" || doc.Spec.Base == baseRecipeName {
+		if base == "" || base == baseRecipeName {
 			rootRefs = append(rootRefs, nodeOwner{catalog: idx, path: path})
 		} else {
-			edges = append(edges, edge{catalog: idx, path: path, targetKind: nodeKindOverlay, target: doc.Spec.Base})
+			edges = append(edges, edge{catalog: idx, path: path, targetKind: nodeKindOverlay, target: base})
 		}
 		for _, mixin := range doc.Spec.Mixins {
 			edges = append(edges, edge{catalog: idx, path: path, targetKind: nodeKindMixin, target: mixin})
@@ -579,6 +588,15 @@ func (p *ComposedDataProvider) claimNodeReferences(refs []string) error {
 func (p *ComposedDataProvider) mergeRegistries() error {
 	var components []ComponentConfig
 	componentOwner := make(map[string]int)
+	type keyClaim struct {
+		catalog   int
+		component string
+	}
+	// keyOwner maps each override key (a component name or one of its
+	// valueOverrideKeys) to the component that claims it. GetByOverrideKey
+	// returns the first match, so a key two catalogs claim would route to
+	// whichever catalog sorts first.
+	keyOwner := make(map[string]keyClaim)
 	names := make([]string, 0, len(p.catalogs))
 	for i := range p.catalogs {
 		c := p.catalogs[i]
@@ -591,6 +609,17 @@ func (p *ComposedDataProvider) mergeRegistries() error {
 						comp.Name, p.catalogs[prev].name, c.name))
 			}
 			componentOwner[comp.Name] = i
+			for _, key := range append([]string{comp.Name}, comp.ValueOverrideKeys...) {
+				prev, claimed := keyOwner[key]
+				if claimed && prev.catalog != i {
+					return aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+						fmt.Sprintf("catalog collision: override key %q is claimed by component %q in catalog %q and component %q in catalog %q",
+							key, prev.component, p.catalogs[prev.catalog].name, comp.Name, c.name))
+				}
+				if !claimed {
+					keyOwner[key] = keyClaim{catalog: i, component: comp.Name}
+				}
+			}
 			components = append(components, comp)
 		}
 	}

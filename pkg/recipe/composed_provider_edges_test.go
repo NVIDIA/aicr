@@ -232,3 +232,85 @@ func TestMergeKeepsBaseReadCode(t *testing.T) {
 	}
 	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeCanceled)
 }
+
+// TestComposedProviderComparesCurrentOverlayNames pins that overlay names and
+// bases are compared under their current spelling, as the metadata store loads
+// them: an overlay under an earlier name collides with the overlay it would
+// replace, and an earlier-name base reaches the overlay it now names.
+func TestComposedProviderComparesCurrentOverlayNames(t *testing.T) {
+	t.Parallel()
+
+	nvidia := mapCatalog("embedded", true, map[string]string{
+		"registry.yaml":      registryDoc("nvidia"),
+		"overlays/base.yaml": overlayDoc("base", "", ""),
+		"overlays/x.yaml":    overlayDoc("vera-rubin-nvl72-x", "base", "nv-service"),
+	})
+
+	t.Run("an earlier name collides", func(t *testing.T) {
+		t.Parallel()
+		partner := mapCatalog("./partner", false, map[string]string{
+			"registry.yaml":        registryDoc("partner"),
+			"overlays/p-leaf.yaml": overlayDoc("vr200-x", "base", "partner-service"),
+		})
+		_, err := NewComposedDataProvider(t.Context(), []CatalogInput{nvidia, partner})
+		if err == nil || !strings.Contains(err.Error(), `overlay "vera-rubin-nvl72-x" is defined by both`) {
+			t.Fatalf("error = %v, want a collision on vera-rubin-nvl72-x", err)
+		}
+		errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+	})
+
+	t.Run("an earlier-name base resolves", func(t *testing.T) {
+		t.Parallel()
+		partner := mapCatalog("./partner", false, map[string]string{
+			"registry.yaml":        registryDoc("partner"),
+			"overlays/p-leaf.yaml": overlayDoc("p-leaf", "vr200-x", "partner-service"),
+		})
+		if _, err := NewComposedDataProvider(t.Context(), []CatalogInput{nvidia, partner}); err != nil {
+			t.Fatalf("NewComposedDataProvider: %v", err)
+		}
+	})
+}
+
+// TestComposedProviderOverrideKeyCollision pins that two catalogs may not
+// claim the same override key, a component name or a valueOverrideKeys alias,
+// since the lookup would route it to whichever catalog sorts first.
+func TestComposedProviderOverrideKeyCollision(t *testing.T) {
+	t.Parallel()
+
+	registry := func(name, component, keys string) string {
+		return "apiVersion: aicr.run/v1beta1\nkind: ComponentRegistry\nmetadata:\n  name: " + name +
+			"\ncomponents:\n  - name: " + component + "\n    valueOverrideKeys: [" + keys + "]\n"
+	}
+	catalog := func(name, component, keys string) CatalogInput {
+		files := map[string]string{"registry.yaml": registry(name, component, keys)}
+		if name == "nvidia" {
+			files["overlays/base.yaml"] = overlayDoc("base", "", "")
+		}
+		return mapCatalog("./"+name, name == "nvidia", files)
+	}
+
+	cases := map[string]CatalogInput{
+		"an alias another catalog uses":           catalog("acme", "acme-op", "gpuoperator"),
+		"an alias that is another component name": catalog("acme", "acme-op", "gpu-operator"),
+		"a name that is another catalog's alias":  catalog("acme", "gpuoperator", "acmeop"),
+	}
+	for name, partner := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := NewComposedDataProvider(t.Context(), []CatalogInput{catalog("nvidia", "gpu-operator", "gpuoperator"), partner})
+			if err == nil || !strings.Contains(err.Error(), "catalog collision: override key") {
+				t.Fatalf("error = %v, want an override-key collision", err)
+			}
+			errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+		})
+	}
+
+	t.Run("distinct keys compose", func(t *testing.T) {
+		t.Parallel()
+		if _, err := NewComposedDataProvider(t.Context(), []CatalogInput{
+			catalog("nvidia", "gpu-operator", "gpuoperator"), catalog("acme", "acme-op", "acmeop"),
+		}); err != nil {
+			t.Fatalf("NewComposedDataProvider: %v", err)
+		}
+	})
+}
