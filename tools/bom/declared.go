@@ -15,6 +15,7 @@
 package main
 
 import (
+	"bytes"
 	stderrors "errors"
 	"fmt"
 	"io/fs"
@@ -44,9 +45,10 @@ var declaredRequiredComponents = sets.New(bom.LaunchingComponents()...)
 // bom.DeclaredImages.ChartFor selects in c's images.yaml for c's registry
 // repository, chart and version, or nil when c has no images.yaml. It returns
 // an ErrCodeNotFound error when c is in declaredRequiredComponents and has no
-// images.yaml, an ErrCodeInvalidRequest error when the file is invalid, when
-// no entry or several entries apply, or when c deploys no Helm chart, and an
-// ErrCodeInternal error when the recipes directory cannot be opened.
+// images.yaml, an ErrCodeInvalidRequest error when the file is invalid, has
+// manifests entries, has no entry or several entries that apply, or belongs
+// to a component that deploys no Helm chart, and an ErrCodeInternal error when
+// the recipes directory cannot be opened.
 func readDeclaredImages(repoRoot string, c component, version string) ([]bom.DeclaredImage, error) {
 	d, found, err := loadDeclaredImages(repoRoot, c.Name)
 	if err != nil {
@@ -57,6 +59,9 @@ func readDeclaredImages(repoRoot string, c component, version string) ([]bom.Dec
 			return nil, missingDeclaredImages(c.Name)
 		}
 		return nil, nil
+	}
+	if len(d.Manifests) > 0 {
+		return nil, declaredManifests(c.Name)
 	}
 	if c.kind() != kindHelm {
 		return nil, declaredWithoutChart(c.Name)
@@ -74,7 +79,8 @@ func readDeclaredImages(repoRoot string, c component, version string) ([]bom.Dec
 // deployers render it. It returns an ErrCodeInvalidRequest error naming every manifest that
 // does not render. When they all render, the error carries the decode error
 // of a render that is not YAML, or names every image that does not resolve to
-// its image. It also returns the errors of loadBaseValues.
+// its image or that reads a value from a manifest. It also returns the errors
+// of loadBaseValues.
 func verifyTemplates(repoRoot string, c component, declared []bom.DeclaredImage, chartRender []byte,
 	manifests map[string][]byte) error {
 
@@ -129,6 +135,14 @@ func verifyTemplates(repoRoot string, c component, declared []bom.DeclaredImage,
 			}
 		}
 	}
+	if len(problems) == 0 && len(manifests) > 0 {
+		if reads := manifestReads(templated, chartRender, renders[1:]); len(reads) > 0 {
+			return errors.NewWithContext(errors.ErrCodeInvalidRequest,
+				fmt.Sprintf("component %q: %s template depends on the component's manifests at chart version %s: %s",
+					c.Name, bom.DeclaredImagesFile, c.Helm.DefaultVersion, strings.Join(reads, "; ")),
+				map[string]any{componentContextKey: c.Name})
+		}
+	}
 	if len(problems) == 0 {
 		return nil
 	}
@@ -136,6 +150,173 @@ func verifyTemplates(repoRoot string, c component, declared []bom.DeclaredImage,
 		fmt.Sprintf("component %q: %s template does not match the render of chart version %s: %s",
 			c.Name, bom.DeclaredImagesFile, c.Helm.DefaultVersion, strings.Join(problems, "; ")),
 		map[string]any{componentContextKey: c.Name})
+}
+
+// probeValue replaces each value a template can read from a manifest container.
+const probeValue = "aicr-probe.invalid/probe:probe"
+
+// manifestReads names each image in templated whose template reads a value
+// from manifestRenders, given that each resolves to its image in chartRender
+// plus manifestRenders. aicr mirror list reads the chart render alone, so it
+// could list such an image at a fallback without a warning. A template reads
+// a manifest value when it does not resolve to its image in chartRender
+// alone, or once probeContainers replaces the values of manifestRenders.
+func manifestReads(templated []bom.DeclaredImage, chartRender []byte, manifestRenders [][]byte) []string {
+	probed := [][]byte{chartRender}
+	for _, r := range manifestRenders {
+		p, err := probeContainers(r)
+		if err != nil {
+			return []string{err.Error()}
+		}
+		probed = append(probed, p)
+	}
+	chartOnly, err := bom.IndexRenderedContainers(chartRender)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	containers, err := bom.IndexRenderedContainers(probed...)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	var problems []string
+	for _, d := range templated {
+		if !resolvesTo(d, chartOnly) || !resolvesTo(d, containers) {
+			problems = append(problems, fmt.Sprintf(
+				"template of %s reads a value from a component manifest, which aicr mirror list does not read", d.Image))
+		}
+	}
+	return problems
+}
+
+// resolvesTo reports whether d resolves to its image in rc.
+func resolvesTo(d bom.DeclaredImage, rc *bom.RenderedContainers) bool {
+	got, err := d.Resolve(rc)
+	return err == nil && got == d.Image
+}
+
+// probeContainers returns the YAML documents of data with every container
+// image, arg, command and env value replaced by probeValue. A flag written as
+// FLAG=value keeps FLAG, and an arg that starts with "-" and has no value is
+// kept, so a template still finds the flag and reads the probe as its value.
+func probeContainers(data []byte) ([]byte, error) {
+	var out bytes.Buffer
+	enc := yaml.NewEncoder(&out)
+	encoded := false
+	err := bom.EachYAMLDocument(data, func(doc *yaml.Node) error {
+		probeNode(doc, map[*yaml.Node]bool{})
+		encoded = true
+		return enc.Encode(doc)
+	})
+	if err != nil {
+		return nil, err
+	}
+	// Close fails on an encoder that encoded nothing, as for a manifest the
+	// base values gate off.
+	if !encoded {
+		return nil, nil
+	}
+	if err := enc.Close(); err != nil {
+		return nil, errors.Wrap(errors.ErrCodeInternal, "encode probed manifest", err)
+	}
+	return out.Bytes(), nil
+}
+
+// probeNode probes the containers under n. seen holds the mappings already
+// probed, since yaml.v3 does not reject a merge cycle in a yaml.Node.
+func probeNode(n *yaml.Node, seen map[*yaml.Node]bool) {
+	if n.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			key, val := n.Content[i].Value, dealiasNode(n.Content[i+1])
+			if (key == "containers" || key == "initContainers") && val.Kind == yaml.SequenceNode {
+				for _, c := range val.Content {
+					probeContainer(dealiasNode(c), seen)
+				}
+			}
+		}
+	}
+	for _, c := range n.Content {
+		probeNode(c, seen)
+	}
+}
+
+// probeContainer probes container c and the mappings it merges, which the
+// resolver reads through YAML merge keys.
+func probeContainer(c *yaml.Node, seen map[*yaml.Node]bool) {
+	if c.Kind != yaml.MappingNode || seen[c] {
+		return
+	}
+	seen[c] = true
+	for i := 0; i+1 < len(c.Content); i += 2 {
+		key, val := c.Content[i].Value, dealiasNode(c.Content[i+1])
+		switch {
+		case key == "<<":
+			for _, m := range mergeSources(val) {
+				probeContainer(m, seen)
+			}
+		case key == "image":
+			setProbe(val, "")
+		case (key == "args" || key == "command") && val.Kind == yaml.SequenceNode:
+			for _, a := range val.Content {
+				a = dealiasNode(a)
+				flag, _, hasValue := strings.Cut(a.Value, "=")
+				switch {
+				case !strings.HasPrefix(a.Value, "-"):
+					setProbe(a, "")
+				case hasValue:
+					setProbe(a, flag+"=")
+				}
+			}
+		case key == "env" && val.Kind == yaml.SequenceNode:
+			for _, e := range val.Content {
+				probeEnv(dealiasNode(e), seen)
+			}
+		}
+	}
+}
+
+// probeEnv probes the value of env entry e and of the mappings it merges.
+func probeEnv(e *yaml.Node, seen map[*yaml.Node]bool) {
+	if e.Kind != yaml.MappingNode || seen[e] {
+		return
+	}
+	seen[e] = true
+	for i := 0; i+1 < len(e.Content); i += 2 {
+		switch e.Content[i].Value {
+		case "value":
+			setProbe(dealiasNode(e.Content[i+1]), "")
+		case "<<":
+			for _, m := range mergeSources(dealiasNode(e.Content[i+1])) {
+				probeEnv(m, seen)
+			}
+		}
+	}
+}
+
+// mergeSources returns the mappings a YAML merge key value n names, one or a
+// sequence of them.
+func mergeSources(n *yaml.Node) []*yaml.Node {
+	if n.Kind != yaml.SequenceNode {
+		return []*yaml.Node{n}
+	}
+	out := make([]*yaml.Node, 0, len(n.Content))
+	for _, c := range n.Content {
+		out = append(out, dealiasNode(c))
+	}
+	return out
+}
+
+// setProbe sets scalar n to prefix followed by probeValue.
+func setProbe(n *yaml.Node, prefix string) {
+	if n.Kind == yaml.ScalarNode {
+		n.Value, n.Tag, n.Style = prefix+probeValue, "!!str", 0
+	}
+}
+
+func dealiasNode(n *yaml.Node) *yaml.Node {
+	for n.Kind == yaml.AliasNode && n.Alias != nil {
+		n = n.Alias
+	}
+	return n
 }
 
 // loadBaseValues returns the named component's values.yaml under repoRoot, or
@@ -188,6 +369,15 @@ func loadDeclaredImages(repoRoot, name string) (d *bom.DeclaredImages, found boo
 		return nil, false, err
 	}
 	return d, true, nil
+}
+
+// declaredManifests returns the ErrCodeInvalidRequest error for an images.yaml
+// with manifests entries.
+func declaredManifests(name string) error {
+	return errors.NewWithContext(errors.ErrCodeInvalidRequest, fmt.Sprintf(
+		"component %q has manifests entries in recipes/components/%s/%s, which neither make bom-docs nor "+
+			"TestDeclaredImagesAnchored reads yet", name, name, bom.DeclaredImagesFile),
+		map[string]any{componentContextKey: name})
 }
 
 // declaredWithoutChart returns the ErrCodeInvalidRequest error for an
