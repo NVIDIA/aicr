@@ -24,7 +24,9 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -508,6 +510,20 @@ func TestImageResolverErrors(t *testing.T) {
 			next.ServeHTTP(w, r)
 		})
 	}
+	tokenRealmMissing := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.URL.Path == "/v2/":
+				w.Header().Set("WWW-Authenticate",
+					fmt.Sprintf(`Bearer realm="http://%s/auth/manifests/token",service="test"`, r.Host))
+				w.WriteHeader(http.StatusUnauthorized)
+			case strings.HasPrefix(r.URL.Path, "/auth/"):
+				http.NotFound(w, r)
+			default:
+				next.ServeHTTP(w, r)
+			}
+		})
+	}
 	redirectToMissing := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch {
@@ -536,6 +552,8 @@ func TestImageResolverErrors(t *testing.T) {
 		{name: "missing tag", wantCode: apperrors.ErrCodeNotFound},
 		{name: "manifest redirected to a 404", wrap: redirectToMissing, wantCode: apperrors.ErrCodeNotFound},
 		{name: "404 before the manifest request", wrap: status(http.StatusNotFound), wantCode: apperrors.ErrCodeUnavailable},
+		{name: "404 from a token realm whose path names manifests", wrap: tokenRealmMissing,
+			wantCode: apperrors.ErrCodeUnavailable},
 		{name: "401", wrap: status(http.StatusUnauthorized), wantCode: apperrors.ErrCodeUnauthorized},
 		{name: "403", wrap: status(http.StatusForbidden), wantCode: apperrors.ErrCodeUnauthorized},
 		{name: "429", wrap: status(http.StatusTooManyRequests), wantCode: apperrors.ErrCodeRateLimitExceeded},
@@ -601,6 +619,84 @@ func TestImageResolverErrors(t *testing.T) {
 				t.Errorf("Resolve() took %s, want under a second with no retry", elapsed)
 			}
 		})
+	}
+}
+
+func TestRegistryTag(t *testing.T) {
+	tests := []struct {
+		name           string
+		ref            string
+		plainHTTP      []string
+		wantRegistry   string
+		wantRepository string
+		wantTag        string
+		wantScheme     string
+	}{
+		{name: "uppercase single-label registry", ref: "REGISTRY/team/app:v1",
+			wantRegistry: "REGISTRY", wantRepository: "team/app", wantTag: "v1", wantScheme: "https"},
+		{name: "Docker Hub short name", ref: "busybox",
+			wantRegistry: "index.docker.io", wantRepository: "library/busybox", wantTag: "latest", wantScheme: "https"},
+		{name: "registry named for plain HTTP", ref: "registry.example:5000/team/app:v1",
+			plainHTTP:    []string{"registry.example:5000"},
+			wantRegistry: "registry.example:5000", wantRepository: "team/app", wantTag: "v1", wantScheme: "http"},
+		{name: "registry not named for plain HTTP", ref: "registry.example:5000/team/app:v1",
+			plainHTTP:    []string{"registry.example"},
+			wantRegistry: "registry.example:5000", wantRepository: "team/app", wantTag: "v1", wantScheme: "https"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tagged, _, err := tagToResolve(tt.ref)
+			if err != nil {
+				t.Fatalf("tagToResolve(%q) error = %v", tt.ref, err)
+			}
+			tag, err := registryTag(tagged, tt.plainHTTP)
+			if err != nil {
+				t.Fatalf("registryTag(%q) error = %v", tt.ref, err)
+			}
+			if got := tag.RegistryStr(); got != tt.wantRegistry {
+				t.Errorf("registry = %q, want %q", got, tt.wantRegistry)
+			}
+			if got := tag.RepositoryStr(); got != tt.wantRepository {
+				t.Errorf("repository = %q, want %q", got, tt.wantRepository)
+			}
+			if got := tag.TagStr(); got != tt.wantTag {
+				t.Errorf("tag = %q, want %q", got, tt.wantTag)
+			}
+			if got := tag.Scheme(); got != tt.wantScheme {
+				t.Errorf("scheme = %q, want %q", got, tt.wantScheme)
+			}
+		})
+	}
+}
+
+func TestImageResolverStopsWaitingForCredentialHelper(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake credential helper is a shell script")
+	}
+	host, requests, _ := startTestRegistry(t, nil)
+	helpers := t.TempDir()
+	helper := filepath.Join(helpers, "docker-credential-aicr-test-hung")
+	if err := os.WriteFile(helper, []byte("#!/bin/sh\nsleep 2\n"), 0o755); err != nil { //nolint:gosec // test needs an executable stub
+		t.Fatalf("write credential helper: %v", err)
+	}
+	t.Setenv("PATH", helpers+string(os.PathListSeparator)+os.Getenv("PATH"))
+	config := t.TempDir()
+	t.Setenv("DOCKER_CONFIG", config)
+	writeTestFile(t, filepath.Join(config, "config.json"),
+		[]byte(fmt.Sprintf(`{"credHelpers":{%q:"aicr-test-hung"}}`, host)))
+
+	resolver := newTestImageResolver(t, host, false)
+	resolver.timeout = 100 * time.Millisecond
+	ref := host + "/team/app:v1"
+	start := time.Now()
+	_, err := resolver.Resolve(t.Context(), ref)
+	elapsed := time.Since(start)
+	errorstest.WantError(t, err, apperrors.ErrCodeTimeout, ref)
+	if elapsed >= time.Second {
+		t.Errorf("Resolve() took %s, want it to stop waiting for the helper at its timeout", elapsed)
+	}
+	if n := requests.total(); n != 0 {
+		t.Errorf("manifest requests = %d, want 0", n)
 	}
 }
 

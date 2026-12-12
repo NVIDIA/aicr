@@ -24,7 +24,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -75,9 +74,11 @@ func WithPlainHTTPHosts(hosts ...string) ImageResolverOption {
 // there is no Docker configuration, the Podman auth file (REGISTRY_AUTH_FILE
 // or containers/auth.json). When the credentials of a registry cannot be
 // read, because the configuration does not parse or its credential helper
-// fails, it logs a warning and looks up that registry anonymously. The time a
-// credential helper takes counts toward the lookup timeout, but the timeout
-// does not interrupt it.
+// fails, it logs a warning and looks up that registry anonymously. A lookup
+// stops waiting for a credential helper when its timeout or ctx ends, and the
+// helper finishes in the background. go-containerregistry reads credentials
+// for one lookup at a time, so a slow helper delays the lookups queued behind
+// it until it returns or their own timeouts end.
 //
 // Registry requests that fail with status 408, 429, 499, 500, 502, 503, 504
 // or 522, or with a temporary network error, are retried with backoff.
@@ -117,6 +118,28 @@ func (k *dockerKeychain) Resolve(target authn.Resource) (authn.Authenticator, er
 		return authn.Anonymous, nil
 	}
 	return auth, nil
+}
+
+// ResolveContext resolves target as Resolve does but returns once ctx ends.
+// A credential helper cannot be interrupted, so it keeps running until it
+// exits and its result is dropped.
+func (k *dockerKeychain) ResolveContext(ctx context.Context, target authn.Resource) (authn.Authenticator, error) {
+	type resolved struct {
+		auth authn.Authenticator
+		err  error
+	}
+	done := make(chan resolved, 1)
+	go func() {
+		auth, err := k.Resolve(target)
+		done <- resolved{auth: auth, err: err}
+	}()
+	select {
+	case r := <-done:
+		return r.auth, r.err
+	case <-ctx.Done():
+		return nil, apperrors.WrapCtxErr(ctx.Err(), apperrors.ErrCodeTimeout,
+			"read registry credentials for "+target.RegistryStr())
+	}
 }
 
 // Resolve returns the digest, written sha256:<hex>, of the manifest that the
@@ -234,10 +257,7 @@ func (r *ImageResolver) lookup(ctx context.Context, named reference.NamedTagged)
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 
-	tag, err := name.NewTag(key)
-	if err == nil && slices.Contains(r.plainHTTP, tag.RegistryStr()) {
-		tag, err = name.NewTag(key, name.Insecure)
-	}
+	tag, err := registryTag(named, r.plainHTTP)
 	if err != nil {
 		return "", apperrors.Wrap(apperrors.ErrCodeInvalidRequest,
 			fmt.Sprintf("invalid image reference %s", key), err)
@@ -258,7 +278,7 @@ func (r *ImageResolver) lookup(ctx context.Context, named reference.NamedTagged)
 		}
 	}
 	if err != nil {
-		return "", classifyImageLookupError(ctx, key, err)
+		return "", classifyImageLookupError(ctx, tag, key, err)
 	}
 	if desc.Digest.Algorithm != string(digest.SHA256) {
 		return "", apperrors.New(apperrors.ErrCodeUnavailable,
@@ -269,6 +289,22 @@ func (r *ImageResolver) lookup(ctx context.Context, named reference.NamedTagged)
 			fmt.Sprintf("resolve image %s: registry answered with %q, not an image manifest or index", key, desc.MediaType))
 	}
 	return desc.Digest.String(), nil
+}
+
+// registryTag returns the go-containerregistry tag for named, built from the
+// registry, repository and tag that distribution/reference parsed. Reparsing
+// named's string with go-containerregistry would reject registries that
+// distribution/reference accepts, such as an uppercase single-label host.
+func registryTag(named reference.NamedTagged, plainHTTP []string) (name.Tag, error) {
+	domain := reference.Domain(named)
+	registry, err := name.NewRegistry(domain)
+	if err == nil && slices.Contains(plainHTTP, registry.RegistryStr()) {
+		registry, err = name.NewRegistry(domain, name.Insecure)
+	}
+	if err != nil {
+		return name.Tag{}, err
+	}
+	return registry.Repo(reference.Path(named)).Tag(named.Tag()), nil
 }
 
 // isImageManifestContentType reports whether a Content-Type header names an
@@ -325,12 +361,12 @@ func (b *boundedBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// classifyImageLookupError maps a failed lookup of ref onto an error code.
-// ctx is the lookup's own context, so a lookup that ran past its timeout is
-// reported as a timeout whatever error the transport surfaced. A 404 means
-// the tag is missing only when it answered a manifest request, not the ping
-// or token exchange before it.
-func classifyImageLookupError(ctx context.Context, ref string, err error) error {
+// classifyImageLookupError maps a failed lookup of tag, written ref, onto an
+// error code. ctx is the lookup's own context, so a lookup that ran past its
+// timeout is reported as a timeout whatever error the transport surfaced. A
+// 404 means the tag is missing only when it answered the manifest request for
+// tag, not the ping or token exchange before it.
+func classifyImageLookupError(ctx context.Context, tag name.Tag, ref string, err error) error {
 	message := "resolve image " + ref
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return apperrors.WrapCtxErr(ctxErr, apperrors.ErrCodeTimeout, message)
@@ -339,7 +375,7 @@ func classifyImageLookupError(ctx context.Context, ref string, err error) error 
 	if response, ok := stderrors.AsType[*transport.Error](err); ok {
 		switch response.StatusCode {
 		case http.StatusNotFound:
-			if askedForManifest(response.Request) {
+			if askedForManifest(response.Request, tag) {
 				code = apperrors.ErrCodeNotFound
 			}
 		case http.StatusUnauthorized, http.StatusForbidden:
@@ -352,10 +388,14 @@ func classifyImageLookupError(ctx context.Context, ref string, err error) error 
 }
 
 // askedForManifest reports whether req, or the request whose redirects led to
-// it, asked for a manifest.
-func askedForManifest(req *http.Request) bool {
+// it, was the HEAD or GET of tag's manifest at its registry.
+func askedForManifest(req *http.Request, tag name.Tag) bool {
 	for req != nil && req.Response != nil && req.Response.Request != nil {
 		req = req.Response.Request
 	}
-	return req != nil && req.URL != nil && strings.Contains(req.URL.Path, "/manifests/")
+	if req == nil || req.URL == nil || (req.Method != http.MethodHead && req.Method != http.MethodGet) {
+		return false
+	}
+	return req.URL.Host == tag.RegistryStr() &&
+		req.URL.Path == "/v2/"+tag.RepositoryStr()+"/manifests/"+tag.TagStr()
 }
