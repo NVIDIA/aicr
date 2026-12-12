@@ -86,14 +86,15 @@
 #     An unparsable `updated_at` skips rather than reading as infinitely old.
 #   * AGE FLOOR — keyed off the RUN's updated_at (uniform across clouds), not the
 #     cloud resource's create time. Nightly/ad-hoc: NIGHTLY_MIN_AGE_HOURS (default
-#     24h). Well above the 280-min job cap, so a still-finishing run's just-created
-#     cluster is never touched. No nightly cluster is a debugging hold:
-#     uat-run.yaml refuses `skip_delete` on a nightly cloud run (#3670), so a
-#     hold is a `lifecycle=daytime-up` cluster under the daytime floor below. A
-#     real mid-cancel orphan persists up to ~a day, which is acceptable — quota
-#     pressure builds over days, and the hourly janitor reaps within the hour once
-#     the floor clears. (Lower it only if a cloud's quota headroom demands faster
-#     reclamation.) Daytime:
+#     2h). No nightly cluster is a debugging hold: uat-run.yaml refuses
+#     `skip_delete` on a nightly cloud run (#3670), so a hold is a
+#     `lifecycle=daytime-up` cluster under the daytime floor below, and a nightly
+#     cluster whose run has completed is an orphan. The floor is short because
+#     such an orphan can hold its reservation's GPUs: one left by a run GitHub
+#     cancelled before teardown failed every gcp-h100 cell of the next nightly
+#     batch (#3669). It leaves time to re-run the failed jobs, which puts the
+#     run back in progress (skipped above); a re-run that starts while the
+#     janitor is destroying the same id can still collide with it. Daytime:
 #     DAYTIME_MIN_AGE_HOURS (default 24h). daytime-up is on-demand (workflow_dispatch), so its run is
 #     already `completed` while the cluster is legitimately HELD for the working
 #     day; the sole daytime schedule is the evening daytime-down (uat-daytime.yaml,
@@ -103,12 +104,13 @@
 #     evening daytime-down = an orphan the nightly teardown missed. (Do NOT lower
 #     this to the nightly floor: a completed daytime-up run does not mean the
 #     cluster should be gone.)
-#   * DRY_RUN — defaults to true. It reports every decision and never deletes until
-#     a caller sets DRY_RUN=false (the workflow's `enforce` dispatch input). Only
-#     the exact strings `true`/`false` are accepted; anything else aborts before
-#     discovery rather than being resolved toward enforce. In dry-run the summary
-#     counts "would-reap", never "reaped" — a report must not claim a destroy
-#     that did not happen.
+#   * DRY_RUN — defaults to true for a direct run: it reports every decision and
+#     never deletes until a caller sets DRY_RUN=false. uat-janitor.yaml sets false
+#     for scheduled runs and for a dispatch with enforce=true, and true for any
+#     other run. Only the exact strings `true`/`false` are accepted; anything
+#     else aborts before discovery rather than being resolved toward enforce.
+#     In dry-run the summary counts "would-reap", never "reaped" — a report must
+#     not claim a destroy that did not happen.
 #
 # Usage:   DRY_RUN=true ./uat-janitor.sh <gcp|aws|azure>
 # Requires: gh (GH_TOKEN in env, actions:read), jq, yq, docker, and the cloud CLI
@@ -122,7 +124,7 @@ REPO="${GITHUB_REPOSITORY:-NVIDIA/aicr}"
 # AWS/Azure discovery only. GCP matches a second shape too (see ALLOWLIST above),
 # so it spells its patterns out inline rather than using this.
 NAME_PREFIX="aicr-uat-"
-NIGHTLY_MIN_AGE_HOURS="${NIGHTLY_MIN_AGE_HOURS:-24}"
+NIGHTLY_MIN_AGE_HOURS="${NIGHTLY_MIN_AGE_HOURS:-2}"
 DAYTIME_MIN_AGE_HOURS="${DAYTIME_MIN_AGE_HOURS:-24}"
 
 # Directory of this script, so sibling helpers (uat-aws-cleanup-lb.sh) resolve
@@ -198,8 +200,9 @@ age_hours_since() {
 # This is a liveness PROBE, not a mutex: it collapses the common race (a
 # scheduled/dispatched down already running) to near zero, but a residual TOCTOU
 # window remains — a down that STARTS in the ~1h between this check and the reap.
-# The 24h floor and DRY_RUN-default backstop that window; a shared cross-workflow
-# lease (#2132) is the tracked follow-up for a hard "never races" guarantee.
+# Scheduled runs enforce with that window accepted, backstopped by the 24h
+# daytime floor; a shared cross-workflow lease (#2132) is the path to a hard
+# "never races" guarantee.
 #
 # Fails CLOSED: any API error, or a 200 whose body is not a well-formed run list
 # (`{"message":...}`, `{"workflow_runs":null}`), reads as "active" (defer) rather
@@ -210,8 +213,8 @@ uat_lifecycle_active() {
   # Filter to in_progress SERVER-SIDE (?status=in_progress) rather than reading the
   # newest N mixed-status runs and filtering here — that removes any dependence on
   # dispatch volume fitting in one page. in_progress is the state of a run actually
-  # executing a teardown; a run still queued / about to start is the documented
-  # TOCTOU residual, backstopped by the 24h floor + DRY_RUN default. per_page=100
+  # executing a teardown; a run still queued / about to start is the accepted
+  # TOCTOU residual, backstopped by the 24h daytime floor. per_page=100
   # is far above the number of concurrently-executing uat-run runs (the lease
   # serializes per reservation), so the count is effectively unbounded for our need.
   json="$(gh api "repos/${REPO}/actions/workflows/${LIFECYCLE_WORKFLOW}/runs?status=in_progress&per_page=100" 2>/dev/null)" || return 0
@@ -280,8 +283,9 @@ classify() {
   # only daytime needs it — a nightly cluster's owning run IS the one the gate
   # above already checked, but a daytime name points at the daytime-UP run, not
   # the daytime-DOWN run (a uat-run.yaml run) that tears it down. Defer if any
-  # uat-run lifecycle run is in flight. Reduces, does not eliminate, the race
-  # (residual TOCTOU per uat_lifecycle_active); fails closed.
+  # uat-run lifecycle run is in flight. Reduces, does not eliminate, the race:
+  # scheduled runs enforce with the residual TOCTOU accepted (see
+  # uat_lifecycle_active), backstopped by the 24h daytime floor. Fails closed.
   if is_daytime "$id" && uat_lifecycle_active; then
     echo "SKIP:lifecycle-active(run ${run_id})"; return
   fi
@@ -420,8 +424,7 @@ azure_sweep_aks() {
 
 # Destroy one orphaned deployment via the actuator (destroy == apply w/ destroy=true).
 # Returns the actuator's exit status so the caller counts only destroys that
-# actually happened — the rollout asks operators to trust these logs before
-# enabling enforce, so a reported reap must be a real one.
+# actually happened, and a failed one fails the run.
 reap() {
   local id="$1" cfg rc=0
   # `reap` is invoked as `if reap "$id"`, which disables errexit for this whole
@@ -752,8 +755,8 @@ main() {
   done <<<"$candidates"
 
   # In dry-run nothing was destroyed, so the count is of candidates that WOULD
-  # be — never label it "reaped". Operators read these logs to decide whether to
-  # trust enforce; a report claiming destroys that never happened poisons that.
+  # be — never label it "reaped". A dry run is a workflow_dispatch without
+  # enforce=true, read to see what an enforce run would destroy.
   local mode verb
   if [ "$DRY_RUN" = true ]; then mode=dry-run; verb=would-reap; else mode=enforce; verb=reaped; fi
   log "summary: ${reaped} ${verb}, ${failed} failed, ${skipped} skipped (${mode})"
