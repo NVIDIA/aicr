@@ -844,11 +844,39 @@ charts:
   Nothing writes these pins yet. Pinning chart-default images when a
   bundle is built follows in
   [#3662](https://github.com/NVIDIA/aicr/issues/3662).
+- A component that deploys vendored manifests and neither a Helm chart nor
+  a Kustomize source keys its entries on its operator image instead, in a
+  top-level `manifests` list. Each entry names `operatorImage`, the
+  operator's image reference exactly as the vendored manifests name it,
+  with its tag or digest, and lists `launched` images with the same rules
+  as a `charts` entry. A `manifests` entry has no `rendered` list, so it
+  needs at least one launched image. A component that deploys an external
+  Helm chart uses `charts` only, a component with neither a chart nor a
+  Kustomize source uses `manifests` only, and the parser rejects a file
+  that has both lists.
+
+  ```yaml
+  manifests:
+    - operatorImage: registry.example.com/example/operator:v1.2.0@sha256:<digest>
+      launched:
+        - image: docker.io/library/alpine:3.10
+          source: Default of the operator's --init-image flag, which the vendored Deployment does not set.
+  ```
+
+  Only the parser reads `manifests` today. Until the BOM,
+  `TestDeclaredImagesAnchored` and `aicr mirror list` read it, which
+  follows in [#3659](https://github.com/NVIDIA/aicr/issues/3659),
+  `TestDeclaredImagesAnchored` and `aicr mirror list` fail on a file with
+  `manifests` entries, and so does `make bom-docs` for a component in the
+  registry.
 - The file is parsed fail-closed. An unknown key, a second YAML document,
-  a `component` other than the directory name, a duplicate entry or image,
-  an entry with no launched or rendered image, a launched image with no tag
-  or digest, a launched image with no `source`, and a template that does
-  not parse are all errors. So is a
+  a `component` other than the directory name, both `charts` and
+  `manifests` entries, a duplicate entry or image,
+  a `charts` entry with no launched or rendered image, a `manifests` entry
+  with no launched image, no `operatorImage`, or an `operatorImage` with no
+  tag or digest, a launched image with no tag or digest, a launched image
+  with no `source`, and a template that does not parse are all errors. So
+  is a
   rendered item whose image has no tag or has a digest, that has both or
   neither of `pins` and `blockedBy`, whose `pins` is empty, that has a pin
   with no form or several or that sets `clearTag` without `digest`, that
@@ -925,12 +953,13 @@ other images, when:
 
 - the deployed chart version has no entry, or several entries from other
   repositories match. The warning names the version.
-- the component deploys no external Helm chart.
+- the file has `charts` entries and the component deploys no external
+  Helm chart.
 - the file cannot be read.
 
-A file that is invalid, as described above, and a read that times out or
-is canceled fail the command. A component with no `images.yaml` adds
-nothing.
+A file that is invalid, as described above, a file with `manifests`
+entries, and a read that times out or is canceled fail the command. A
+component with no `images.yaml` adds nothing.
 
 ## Boundary: Components Are Metadata
 
