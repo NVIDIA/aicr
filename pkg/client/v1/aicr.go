@@ -1802,6 +1802,11 @@ func buildComposedDataProvider(ctx context.Context, s recipeSource) (recipe.Data
 // the client is built. The provider opens the directory on every read, so a
 // relative path would otherwise follow a later change of working directory.
 func absCatalogDir(dir string) (string, error) {
+	// filepath.Abs("") is the working directory, so an unset path would
+	// otherwise compose whatever directory the caller runs in.
+	if strings.TrimSpace(dir) == "" {
+		return "", errors.New(errors.ErrCodeInvalidRequest, "a composed catalog directory must not be empty")
+	}
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return "", errors.Wrap(errors.ErrCodeInvalidRequest,

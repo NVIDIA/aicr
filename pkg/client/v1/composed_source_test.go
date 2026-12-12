@@ -417,3 +417,20 @@ func TestComposedSourceResolvesRelativeDirsAtConstruction(t *testing.T) {
 		t.Fatalf("beta's values = %v, error = %v", values, err)
 	}
 }
+
+// TestComposedSourceRejectsEmptyCatalogDir pins that an empty catalog path is
+// refused rather than resolved to the working directory. It runs inside a
+// valid catalog directory, which an empty path would otherwise compose. It
+// changes the working directory, so it does not run in parallel.
+func TestComposedSourceRejectsEmptyCatalogDir(t *testing.T) {
+	alpha, _ := composedCatalogDirs(t)
+	t.Chdir(alpha)
+	for _, dir := range []string{"", "  "} {
+		client, err := NewClientContext(t.Context(), WithRecipeSource(ComposedSource(CatalogSource(dir))))
+		if err == nil {
+			_ = client.Close()
+			t.Fatalf("CatalogSource(%q) composed, want an error", dir)
+		}
+		errorstest.WantReportedCode(t, err, errors.ErrCodeInvalidRequest)
+	}
+}

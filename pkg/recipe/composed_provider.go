@@ -111,7 +111,9 @@ type ComposedDataProvider struct {
 	// unclaimed records, for each file a walk found that is not catalog
 	// content, the catalogs that ship it. A path an overlay, base or mixin
 	// names by path (a valuesFile, a manifest) is claimed from it once the node
-	// documents are read.
+	// documents are read. A path only a later layer names, such as a --data
+	// overlay or registry, is resolved from it when read: served from the one
+	// catalog that ships it, and refused as a collision when several do.
 	unclaimed map[string][]int
 
 	registry       []byte
@@ -610,7 +612,6 @@ func (p *ComposedDataProvider) claimNodeReferences(refs []string) error {
 		p.referenced[ref] = true
 		delete(p.unclaimed, ref)
 	}
-	p.unclaimed = nil
 	return nil
 }
 
@@ -810,10 +811,29 @@ func (p *ComposedDataProvider) CatalogOf(path string) string {
 	case catalogFileName:
 		return p.validatorsFrom
 	}
-	if i, ok := p.owner[rel]; ok {
+	if i, err := p.ownerOf(rel); err == nil {
 		return p.catalogs[i].name
 	}
 	return ""
+}
+
+// ownerOf returns the catalog that serves rel: the owner recorded at
+// construction, or the one catalog shipping a file nothing named then. A file
+// several catalogs ship is a collision, reported when it is first asked for.
+func (p *ComposedDataProvider) ownerOf(rel string) (int, error) {
+	if i, ok := p.owner[rel]; ok {
+		return i, nil
+	}
+	switch owners := p.unclaimed[rel]; len(owners) {
+	case 0:
+		return 0, &fs.PathError{Op: "open", Path: rel, Err: fs.ErrNotExist}
+	case 1:
+		return owners[0], nil
+	default:
+		return 0, aicrerrors.New(aicrerrors.ErrCodeInvalidRequest,
+			fmt.Sprintf("catalog collision: file %q is provided by both catalog %q and catalog %q",
+				rel, p.catalogs[owners[0]].name, p.catalogs[owners[1]].name))
+	}
 }
 
 // ReadFile reads path from the catalog that owns it. registry.yaml and
@@ -834,9 +854,9 @@ func (p *ComposedDataProvider) ReadFile(ctx context.Context, path string) ([]byt
 		}
 		return bytes.Clone(p.validators), nil
 	}
-	i, ok := p.owner[rel]
-	if !ok {
-		return nil, &fs.PathError{Op: "open", Path: rel, Err: fs.ErrNotExist}
+	i, err := p.ownerOf(rel)
+	if err != nil {
+		return nil, err
 	}
 	slog.Debug("reading file from composed provider", "path", rel, "catalog", p.catalogs[i].name)
 	return p.catalogs[i].provider.ReadFile(ctx, rel)
@@ -955,7 +975,11 @@ func (p *ComposedDataProvider) Source(path string) string {
 			return p.validatorsSrc
 		}
 	}
-	if i, ok := p.owner[rel]; ok && !p.catalogs[i].embedded {
+	if i, err := p.ownerOf(rel); err == nil && !p.catalogs[i].embedded {
+		return sourceExternal
+	}
+	if len(p.unclaimed[rel]) > 1 {
+		// Shipped by several catalogs; never report it as built in.
 		return sourceExternal
 	}
 	return sourceEmbedded

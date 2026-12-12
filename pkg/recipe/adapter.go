@@ -361,7 +361,7 @@ func resolveComponentValues(ctx context.Context, provider DataProvider, ref *Com
 			// Load overlay values
 			overlayData, err := provider.ReadFile(ctx, ref.ValuesFile)
 			if err != nil {
-				return nil, errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to read overlay values file %q", ref.ValuesFile), err)
+				return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, fmt.Sprintf("failed to read overlay values file %q", ref.ValuesFile))
 			}
 
 			var overlayValues map[string]any
@@ -375,7 +375,7 @@ func resolveComponentValues(ctx context.Context, provider DataProvider, ref *Com
 			// Just load the base values file
 			data, err := provider.ReadFile(ctx, ref.ValuesFile)
 			if err != nil {
-				return nil, errors.Wrap(errors.ErrCodeInternal, fmt.Sprintf("failed to read values file %q", ref.ValuesFile), err)
+				return nil, errors.PropagateOrWrap(err, errors.ErrCodeInternal, fmt.Sprintf("failed to read values file %q", ref.ValuesFile))
 			}
 
 			if err := yaml.Unmarshal(data, &result); err != nil {

@@ -478,8 +478,9 @@ func TestComposedProviderOverlayNeedsBase(t *testing.T) {
 }
 
 // TestComposedProviderIgnoresNonCatalogFiles pins that only files a loader
-// reads take part: two directory catalogs that each ship a README.md or a
-// LICENSE are independent catalogs, not a collision.
+// reads take part in composition: two directory catalogs that each ship a
+// README.md or a LICENSE compose, and the walk skips those files. Reading one
+// directly is the only point where the two copies conflict.
 func TestComposedProviderIgnoresNonCatalogFiles(t *testing.T) {
 	t.Parallel()
 
@@ -504,8 +505,8 @@ func TestComposedProviderIgnoresNonCatalogFiles(t *testing.T) {
 	}
 	walked := walkFiles(t, p)
 	for _, path := range []string{"README.md", "LICENSE", "overlays/README.md"} {
-		if _, readErr := p.ReadFile(t.Context(), path); !isNotExist(readErr) {
-			t.Errorf("ReadFile(%q) err = %v, want fs.ErrNotExist: not catalog content", path, readErr)
+		if _, readErr := p.ReadFile(t.Context(), path); readErr == nil || !strings.Contains(readErr.Error(), "catalog collision") {
+			t.Errorf("ReadFile(%q) err = %v, want a collision: both catalogs ship it", path, readErr)
 		}
 		if slices.Contains(walked, path) {
 			t.Errorf("WalkDir visited %q, which is not catalog content", path)
@@ -562,9 +563,14 @@ func TestComposedProviderServesReferencedFiles(t *testing.T) {
 			t.Errorf("CatalogOf(%q) = %q, want partner", path, gotCatalog)
 		}
 	}
-	// Naming one file does not make its neighbors catalog content.
-	if _, readErr := p.ReadFile(t.Context(), "assert/unreferenced.yml"); !isNotExist(readErr) {
-		t.Errorf("ReadFile of an unreferenced non-yaml file err = %v, want fs.ErrNotExist", readErr)
+	// Naming one file does not make its neighbors catalog content: they are
+	// not walked, though a later layer that names one can still read it from
+	// the one catalog that ships it.
+	if files := walkFiles(t, p); slices.Contains(files, "assert/unreferenced.yml") {
+		t.Errorf("walk = %v, want no assert/unreferenced.yml", files)
+	}
+	if _, readErr := p.ReadFile(t.Context(), "assert/unreferenced.yml"); readErr != nil {
+		t.Errorf("ReadFile of a file only one catalog ships: %v", readErr)
 	}
 }
 

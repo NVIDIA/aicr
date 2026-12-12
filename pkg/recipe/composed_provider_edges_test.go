@@ -68,8 +68,8 @@ func TestComposedProviderServesNodeReferencedFiles(t *testing.T) {
 			t.Errorf("Source(%q) = %q, want %q", path, got, sourceExternal)
 		}
 	}
-	if _, readErr := p.ReadFile(t.Context(), "values/unreferenced.yml"); !isNotExist(readErr) {
-		t.Errorf("ReadFile of an unreferenced non-yaml file err = %v, want fs.ErrNotExist", readErr)
+	if _, readErr := p.ReadFile(t.Context(), "values/unreferenced.yml"); readErr != nil {
+		t.Errorf("ReadFile of a file only one catalog ships: %v", readErr)
 	}
 	if files := walkFiles(t, p); !slices.Contains(files, "values/extra.yml") || slices.Contains(files, "values/unreferenced.yml") {
 		t.Errorf("walk = %v, want values/extra.yml and not values/unreferenced.yml", files)
@@ -864,4 +864,83 @@ func TestValidatorNamesFromMergeKeys(t *testing.T) {
 			t.Fatalf("error = %v, want a collision on operator-health", err)
 		}
 	})
+}
+
+// TestComposedProviderServesFilesALaterLayerNames pins that a file only a
+// --data layer names, outside what the composition indexes, is served from the
+// one catalog that ships it, and is a collision when several do.
+func TestComposedProviderServesFilesALaterLayerNames(t *testing.T) {
+	t.Parallel()
+
+	partner := func(name string) CatalogInput {
+		return mapCatalog("./"+name, false, map[string]string{
+			"registry.yaml":  registryDoc(name),
+			"presets/ha.yml": "replicaCount: 3\n",
+		})
+	}
+	layer := func(t *testing.T, peers ...CatalogInput) *LayeredDataProvider {
+		t.Helper()
+		composed, err := NewComposedDataProvider(t.Context(), append([]CatalogInput{nvidiaCatalog()}, peers...))
+		if err != nil {
+			t.Fatalf("NewComposedDataProvider: %v", err)
+		}
+		override := providertest.WriteDir(t, map[string][]byte{
+			"registry.yaml":     []byte(providertest.EmptyRegistryYAML),
+			"overlays/ovr.yaml": []byte(overlayWithRefs("ovr", "presets/ha.yml", "components/gpu/vals.yml")),
+		})
+		layered, err := NewLayeredDataProviderOver(composed, LayeredProviderConfig{ExternalDir: override})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return layered
+	}
+
+	t.Run("one catalog ships it", func(t *testing.T) {
+		t.Parallel()
+		dp := layer(t, partner("partner"))
+		data, err := dp.ReadFile(t.Context(), "presets/ha.yml")
+		if err != nil || string(data) != "replicaCount: 3\n" {
+			t.Fatalf("ReadFile = %q, %v; want the partner's file", data, err)
+		}
+		if got := dp.Source("presets/ha.yml"); got != sourceExternal {
+			t.Errorf("Source = %q, want %q", got, sourceExternal)
+		}
+	})
+
+	t.Run("two catalogs ship it", func(t *testing.T) {
+		t.Parallel()
+		dp := layer(t, partner("alpha"), partner("beta"))
+		_, err := dp.ReadFile(t.Context(), "presets/ha.yml")
+		if err == nil || !strings.Contains(err.Error(), `catalog collision: file "presets/ha.yml"`) {
+			t.Fatalf("error = %v, want a collision on presets/ha.yml", err)
+		}
+		errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
+		if got := dp.Source("presets/ha.yml"); got != sourceExternal {
+			t.Errorf("Source = %q, want %q", got, sourceExternal)
+		}
+	})
+}
+
+// TestComponentValuesReportCollisionCode pins that a values file two composed
+// catalogs ship is reported to the values loader as the collision it is,
+// INVALID_REQUEST, not re-coded as an internal error.
+func TestComponentValuesReportCollisionCode(t *testing.T) {
+	t.Parallel()
+
+	peer := func(name string) CatalogInput {
+		return mapCatalog("./"+name, false, map[string]string{
+			"registry.yaml":  registryDoc(name),
+			"presets/ha.yml": "replicaCount: 3\n",
+		})
+	}
+	composed, err := NewComposedDataProvider(t.Context(), []CatalogInput{nvidiaCatalog(), peer("alpha"), peer("beta")})
+	if err != nil {
+		t.Fatalf("NewComposedDataProvider: %v", err)
+	}
+	ref := ComponentRef{Name: "gpu-operator", ValuesFile: "presets/ha.yml"}
+	_, err = GetComponentValuesWithContext(t.Context(), composed, &ref)
+	if err == nil || !strings.Contains(err.Error(), "catalog collision") {
+		t.Fatalf("error = %v, want the collision", err)
+	}
+	errorstest.WantReportedCode(t, err, aicrerrors.ErrCodeInvalidRequest)
 }
