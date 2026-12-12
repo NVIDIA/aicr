@@ -226,7 +226,11 @@ recipes definition](recipe-development.md#preview-recipes):
   `3041` with subsystem `10de:221a`, so snapshot-backed recipe generation does
   select this coordinate without `--accelerator` — but with one path rather than
   two, and it is unavailable where PCI enumeration is. Pass `--accelerator
-  vera-rubin-nvl72` (or the equivalent query parameter) there.
+  vera-rubin-nvl72` (or the equivalent query parameter) there. The same applies
+  during a driver rollout that leaves some nodes reporting `NVIDIA Graphics
+  Device` and others `NVIDIA VR NVL72`: the two label values read as a mixed
+  cluster (`multi-gpu`), which suppresses the PCI fallback, so pass
+  `--accelerator vera-rubin-nvl72` until every node reports the same name.
 - **`Deployment.gpu-operator.version >= v26.7.0` does not gate
   `nvidia-dra-driver-gpu`'s deployed version.** No per-component deployment
   check exists for the DRA driver. The current registry default is
