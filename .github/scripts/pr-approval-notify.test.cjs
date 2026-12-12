@@ -599,7 +599,8 @@ const flagsOf = async (files, pullOptions = {}, options = {}) => {
     files: { [sha(3713)]: files },
     ...options,
   });
-  return line.split(' · ')[1];
+  // Everything after the verdict, so contradictory status text fails.
+  return line.split(' · ').slice(1).join(' · ');
 };
 const binary = (filename, status = 'added') => ({ filename, status, additions: 0, deletions: 0, changes: 0 });
 
@@ -900,6 +901,17 @@ test('flags image and chart sources main does not use', async t => {
       'flags: image or chart source not used on main `registry.attacker.dev`: `deploy/image.json`',
     ],
     ['a JSON field that names no source', 'deploy/image.json', '{"name":"registry.attacker.dev/x:1"}', 'no flags'],
+    [
+      'an escaped value in a pretty-printed JSON property',
+      'tests/chainsaw/x/values.json', '    "image": "quay\\u002eio/team/demo:1",',
+      'flags: image or chart source not used on main `quay.io/team`: `tests/chainsaw/x/values.json`',
+    ],
+    [
+      'an escape that does not decode',
+      'tests/chainsaw/x/values.json', '    "image": "quay\\u00zzio/team/demo:1", "tag": "1"',
+      'flags: image source changed, publisher not checked: `tests/chainsaw/x/values.json`',
+    ],
+    ['a dot after the first segment of a Docker Hub image', 'recipes/components/x/values.yaml', '  image: percona/demo.tools:1', 'no flags'],
     ['a resource name', 'recipes/components/x/queue.yaml', '    - coveredResources: ["cpu", "nvidia.com/gpu"]', 'no flags'],
     ['a toleration that looks like a path', 'recipes/components/x/values.yaml', '  - nvidia.com/gpu:NoSchedule', 'no flags'],
     ['a plain path value', 'recipes/components/x/values.yaml', '  path: deploy/production', 'no flags'],
@@ -963,6 +975,26 @@ test('flags image and chart sources main does not use', async t => {
     [
       'an in-place edit is read through its replacement',
       '@@ -1,4 +1,4 @@\n image:\n   registry: docker.io\n-  repository: percona/mongodb\n+  repository: percona/mongodb2\n   tag: "8.0"',
+      'no flags',
+    ],
+    [
+      'a registry beyond the sibling reach leaves a repository edit unresolved',
+      '@@ -1,6 +1,6 @@\n image:\n   registry: ghcr.io\n   pullPolicy: Always\n   tag: "1"\n   digest: ""\n-  repository: percona/a\n+  repository: percona/b',
+      'flags: image source changed, publisher not checked: `tests/chainsaw/x/values.yaml`',
+    ],
+    [
+      'a removed line too long to read may be an override',
+      `@@ -1,3 +1,2 @@\n mysql:\n-  registry: docker.io # ${'x'.repeat(4000)}\n   repository: library/mysql`,
+      'flags: image source changed, publisher not checked: `tests/chainsaw/x/values.yaml`',
+    ],
+    [
+      'removing an override from a one-line JSON object',
+      '@@ -1 +1 @@\n-{"image":{"registry":"docker.io","repository":"percona/x"}}\n+{"image":{}}',
+      'flags: image source changed, publisher not checked: `tests/chainsaw/x/values.yaml`',
+    ],
+    [
+      'an in-place edit of a one-line JSON object',
+      '@@ -1 +1 @@\n-{"image":{"registry":"docker.io","repository":"percona/x"}}\n+{"image":{"registry":"docker.io","repository":"percona/y"}}',
       'no flags',
     ],
     [
